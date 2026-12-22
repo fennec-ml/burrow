@@ -21,8 +21,8 @@ depends: [
   "tls-eio" {>= "2.0.1"}
   "x509" {>= "1.0.6"}
   "eio_main" {>= "1.2" & with-test}
-  "hunt" {>= "0.1.0" & with-test}
-  "js_of_ocaml-compiler" {>= "6.0.0" & with-test}
+  "hunt" {>= "0.1.1" & with-test}
+  "js_of_ocaml-compiler" {>= "6.0.1" & with-test}
   "odoc" {with-doc}
 ]
 build: [

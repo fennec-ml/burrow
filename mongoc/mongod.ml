@@ -6,13 +6,15 @@ let find () =
   let path = String.split_on_char ':' (Option.value ~default:"" (Sys.getenv_opt "PATH")) in
   List.find_opt executable (List.map (fun d -> Filename.concat d "mongod") (path @ [ "/opt/homebrew/bin"; "/usr/local/bin"; "/usr/bin"; "/snap/bin" ]))
 
-let free_port () =
-  let s = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
-  Fun.protect
-    ~finally:(fun () -> Unix.close s)
-    (fun () ->
-      Unix.bind s (ADDR_INET (Unix.inet_addr_loopback, 0));
-      match Unix.getsockname s with ADDR_INET (_, port) -> port | ADDR_UNIX _ -> assert false)
+(* Below the ports that systems give to connections, from 32768 on: one of those could be gone again before the server has it. *)
+let ports = Random.State.make_self_init ()
+
+let rec free_port () =
+  let port = 20_000 + Random.State.int ports 12_000 and s = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
+  let free = Fun.protect ~finally:(fun () -> Unix.close s) (fun () ->
+      match Unix.bind s (ADDR_INET (Unix.inet_addr_loopback, port)) with () -> true | exception Unix.Unix_error ((EADDRINUSE | EACCES), _, _) -> false)
+  in
+  if free then port else free_port ()
 
 (* The shell waits for the server, and for the end of its input. That comes when this program closes it, or dies: the kernel sees
    to that even for a kill -9. Data that is kept gets a proper shutdown. *)
@@ -89,14 +91,14 @@ let stop t =
     wait t.pid
   end
 
-let start ?dir ?port () =
+let rec start ?dir ?port () =
   let mongod =
     match find () with
     | Some path -> path
     | None -> failwith "mongod is not installed: see https://www.mongodb.com/docs/manual/installation, or brew install mongodb-community"
   in
   let temporary = dir = None in
-  let dir =
+  let place =
     match dir with
     | Some dir -> if not (Sys.file_exists dir) then Unix.mkdir dir 0o700; dir
     | None ->
@@ -105,24 +107,27 @@ let start ?dir ?port () =
       let temp_dir = if Sys.file_exists shm && (try Unix.access shm [ W_OK ]; true with Unix.Unix_error _ -> false) then shm else Filename.get_temp_dir_name () in
       Filename.temp_dir ~temp_dir "mongod-" ""
   in
-  let port = match port with Some p -> p | None -> free_port () in
-  let log = Unix.openfile (Filename.concat dir "mongod.log") [ O_RDWR; O_APPEND; O_CREAT; O_TRUNC; O_CLOEXEC ] 0o600 in
+  let chosen = match port with Some p -> p | None -> free_port () in
+  let log = Unix.openfile (Filename.concat place "mongod.log") [ O_RDWR; O_APPEND; O_CREAT; O_TRUNC; O_CLOEXEC ] 0o600 in
   let ours, alive = Unix.pipe ~cloexec:true () in
   let args =
-    [ "/bin/sh"; "-c"; keeper ~temporary; "mongod"; dir; mongod; "--dbpath"; dir; "--port"; string_of_int port; "--bind_ip"; "127.0.0.1";
+    [ "/bin/sh"; "-c"; keeper ~temporary; "mongod"; place; mongod; "--dbpath"; place; "--port"; string_of_int chosen; "--bind_ip"; "127.0.0.1";
       "--nounixsocket"; "--replSet"; "burrow"; "--setParameter"; "diagnosticDataCollectionEnabled=false" ]
     @ if temporary then [ "--wiredTigerCacheSizeGB"; "0.25" ] else []
   in
   Fun.protect ~finally:(fun () -> Unix.close log) @@ fun () ->
   let pid = Fun.protect ~finally:(fun () -> Unix.close ours) (fun () -> Unix.create_process "/bin/sh" (Array.of_list args) ours log log) in
-  let t = { pid; port; alive; stopped = Atomic.make false } in
+  let t = { pid; port = chosen; alive; stopped = Atomic.make false } in
   let running () =
     match Unix.waitpid [ WNOHANG ] pid with
     | 0, _ -> ()
     | _ -> Atomic.set t.stopped true; Unix.close alive; failwith ("mongod did not start:\n" ^ last_words log)
   in
   let listening () = List.exists (fun l -> contains l "Waiting for connections") (lines log) in
-  match make_primary ~temporary ~port ~running ~listening with () -> t | exception e -> stop t; raise e
+  match make_primary ~temporary ~port:chosen ~running ~listening with
+  | () -> t
+  | exception Failure why when port = None && contains why "in use" -> start ?dir ()
+  | exception e -> stop t; raise e
 
 let uri ?(db = "") t = Printf.sprintf "mongodb://127.0.0.1:%d/%s?directConnection=true" t.port db
 let with_ f = let t = start () in Fun.protect ~finally:(fun () -> stop t) (fun () -> f t)

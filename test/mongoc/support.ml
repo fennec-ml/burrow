@@ -3,7 +3,15 @@ module Client = Burrow_mongoc.Client
 module Mongod = Burrow_mongoc.Mongod
 
 let () = Burrow_mongoc.install ()
-let need_mongod () = if Mongod.find () = None then skip "needs mongod"
+
+(* where opam builds packages on macOS there are no ports *)
+let may_listen () =
+  let s = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
+  Fun.protect ~finally:(fun () -> Unix.close s) (fun () ->
+      match Unix.bind s (ADDR_INET (Unix.inet_addr_loopback, 0)) with () -> true | exception Unix.Unix_error (EPERM, _, _) -> false)
+
+let need_ports () = if Sys.getenv_opt "OPAM_PACKAGE_NAME" <> None && not (may_listen ()) then skip "needs a port"
+let need_mongod () = if Mongod.find () = None then skip "needs mongod" else need_ports ()
 
 (* one server for all tests of a program, each with a database of its own *)
 let server = lazy (Mongod.start ())

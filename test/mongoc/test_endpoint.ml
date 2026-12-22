@@ -24,6 +24,7 @@ let self_signed () =
 let users = [ Burrow_server.user "ada" ~password:"love lace"; Burrow_server.user "reader" ~password:"pw" ~roles:[ Read "contract" ] ]
 
 let%test_unit "the contract, through the driver, logged in" =
+  need_ports ();
   within (fun env ->
       Eio.Switch.run @@ fun outer ->
       let port = serve ~env ~sw:outer ~users () in
@@ -40,6 +41,7 @@ let%test_unit "the contract, through the driver, logged in" =
       check_raises "a wrong password" (function Client.Unreachable _ -> true | _ -> false) (fun () -> Burrow_db.insert stranger (d [])))
 
 let%test_unit "encrypted" =
+  need_ports ();
   within (fun env ->
       Eio.Switch.run @@ fun outer ->
       let port = serve ~env ~sw:outer ~users ~tls:(self_signed ()) () in

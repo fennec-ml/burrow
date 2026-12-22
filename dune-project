@@ -44,11 +44,11 @@
     :with-test))
   (hunt
    (and
-    (>= 0.1.0)
+    (>= 0.1.1)
     :with-test))
   (js_of_ocaml-compiler
    (and
-    (>= 6.0.0)
+    (>= 6.0.1)
     :with-test))))
 
 (package
@@ -75,7 +75,7 @@
     :with-test))
   (hunt
    (and
-    (>= 0.1.0)
+    (>= 0.1.1)
     :with-test))
   (ptime
    (and

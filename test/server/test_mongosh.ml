@@ -52,7 +52,10 @@ let%test_unit "mongosh logs in and works" =
   let net = Eio.Stdenv.net env and dir = directory () in
   let port =
     Eio.Switch.run @@ fun sw ->
-    match Eio.Net.listening_addr (Eio.Net.listen ~sw ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))) with `Tcp (_, port) -> port | `Unix _ -> assert false
+    match Eio.Net.listening_addr (Eio.Net.listen ~sw ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))) with
+    | `Tcp (_, port) -> port
+    | `Unix _ -> assert false
+    | exception Unix.Unix_error (EPERM, _, _) when Sys.getenv_opt "OPAM_PACKAGE_NAME" <> None -> skip "needs a port, and opam gives it none on macOS"
   in
   let databases = Burrow.Databases.at ~sw ~durability:No_sync (Filename.concat dir "data") in
   Burrow_server.serve ~sw ~net ~addr:(`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) ~users:[ Burrow_server.user "ada" ~password:"love/lace" ] databases;
