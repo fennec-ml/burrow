@@ -1,0 +1,49 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        ocaml: ["5.2", "5.4"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: ${{ matrix.ocaml }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/burrow-mongoc
+          key: libmongoc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mongoc/vendor/build.sh') }}
+      # where there is none, the tests that need it are skipped
+      - name: mongod and mongosh
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL https://www.mongodb.org/static/pgp/server-8.0.asc | sudo gpg --dearmor -o /usr/share/keyrings/mongodb.gpg
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/mongodb.gpg] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse" |
+            sudo tee /etc/apt/sources.list.d/mongodb.list
+          sudo apt-get update
+          sudo apt-get install -y mongodb-org-server mongodb-mongosh
+      # until opam has it
+      - run: opam pin add --no-action hunt https://github.com/fennec-ml/hunt.git#0.1.0
+      - run: opam install . --deps-only --with-test
+      - run: opam exec -- dune build @default @runtest
+      - run: opam exec -- dune build --profile release @install
+
+  lower-bounds:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.2"
+      - run: opam pin add --no-action hunt https://github.com/fennec-ml/hunt.git#0.1.0
+      # exactly the versions the packages name as the lowest
+      - run: opam install $(sed -nE 's/^  "([^"]+)" \{>= "([^"]+)".*/\1.\2/p' burrow.opam burrow-mongoc.opam | grep -vE '^(ocaml|dune)\.' | sort -u) conf-cmake conf-openssl conf-pkg-config dune-configurator
+      - run: opam exec -- dune build @default @runtest

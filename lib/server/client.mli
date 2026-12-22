@@ -11,7 +11,9 @@ type t
 val connect : sw:Eio.Switch.t -> net:_ Eio.Net.t -> ?tls:Tls.Config.client -> ?login:string * string -> Eio.Net.Sockaddr.stream -> t
 (** @param login user and password, for SCRAM-SHA-256
     @raise Query.Refused.Refused (18) if they are wrong
-    @raise Scram.Failed if the server does not prove that it knows the password as well *)
+    @raise Impostor if the server does not prove that it knows the password as well *)
+
+exception Impostor
 
 val run : t -> db:string -> (string * Bson.t) list -> Bson.t
 (** The answer to a command. From several fibers they go one after another.

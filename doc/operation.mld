@@ -1,0 +1,56 @@
+{0 Operation}
+
+What to know before a [burrow://] database holds data that matters.
+
+{1 What a returned write means}
+
+It is on the disk. [fsync] can be a lie that disks tell; on macOS Burrow asks for [F_FULLFSYNC], which is not. After a crash or a power failure the
+database opens at once, as it was after the last commit: there is nothing to repair.
+
+[?nosync] in the address leaves out the wait. A process that is killed still loses nothing, but a power failure can leave a file that no longer opens. It is
+for tests, and for data that can be made again.
+
+{1 The files}
+
+A database is a directory with [data.mdb] and [lock.mdb]. Several processes on one machine can have it open; a network file system cannot hold it. The
+file grows as needed and is not made smaller: space of what was deleted is used again. A copy with [~compact:true] is as small as can be.
+
+A disk that is full refuses writes with {!Burrow.Store.Full_disk}. Reading and deleting go on.
+
+{1 Copies}
+
+Do not copy the files while the database is open. {!Burrow.Engine.backup} makes a consistent copy while others write, and the copy is a database:
+
+{[
+  Engine.backup db ~compact:true "/backup/2026-12-23"
+]}
+
+{1 Back to a moment}
+
+Every write is in the log, the last million of them unless [oplog_keep] says otherwise. Opened, a copy says with {!Burrow.Engine.oplog_lsn} how far it goes.
+What came after is in the log of the original, and {!Burrow.Engine.oplog_apply} brings the copy forward as far as you like, entry by entry, each with its
+time. {!Burrow.Replica} does this again and again, which makes a second machine that follows the first. {!Burrow_server.Replication} is the way there over the
+network.
+
+{1 Letting others in}
+
+An address with a port lets [mongosh] and drivers in. By default only programs on the same machine reach it.
+
+- Give it a user. Without one, whoever reaches the port may do everything.
+- For another machine to connect, name the address to listen on, and use [tls], since a password is safe on the way but the documents are not.
+- {!Burrow_server.Role} has roles for whoever should only read, or only one database. [readonly] in the address lets nobody write.
+- [on_event] hears of logins, refusals and slow commands, for your own log.
+
+{1 Limits}
+
+{ul
+{- A document has at most 16 MB, as in MongoDB. {!Burrow_db.Files} is for more.}
+{- A database has at most 4096 collections and indexes, and a terabyte. [max_dbs] and [map_size] of {!Burrow.Engine.open_} change that.}
+{- One write happens at a time. Hundreds of small ones that wait share a trip to the disk, but one that changes a million documents makes the others wait.}
+{- A read that lasts keeps the space of all that is deleted meanwhile from being used again. Cursors and {!Burrow_db.iter} read in parts for that reason.}
+{- A result has to fit into memory unless it is read in parts. [query_limit] refuses what is larger.}}
+
+{1 Finding what is slow}
+
+{!Burrow.Engine.explain} says which index a query uses, and [on_event] with [slow_ms] which commands took long. In tests, {!Burrow.Engine.on_scan} hears of
+each query that had to look at a whole collection.

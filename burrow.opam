@@ -13,7 +13,6 @@ bug-reports: "https://github.com/fennec-ml/burrow/issues"
 depends: [
   "dune" {>= "3.17"}
   "ocaml" {>= "5.2"}
-  "base64" {>= "3.5.0"}
   "digestif" {>= "1.3.0"}
   "eio" {>= "1.2"}
   "mirage-crypto-rng" {>= "1.2.0"}
@@ -41,3 +40,6 @@ build: [
   ]
 ]
 dev-repo: "git+https://github.com/fennec-ml/burrow.git"
+# the file on disk is mapped into memory, and can be larger than 32 bits reach
+available: os != "win32" & arch != "x86_32" & arch != "arm32"
+x-maintenance-intent: ["(latest)"]

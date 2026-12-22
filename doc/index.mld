@@ -1,0 +1,29 @@
+{0 burrow}
+
+MongoDB's documents, queries and live queries inside your program. The
+{{:https://github.com/fennec-ml/burrow} README} shows what it looks like.
+
+{1 Where to begin}
+
+- {!Burrow_db}: a database, wherever its address says it is. With {!Burrow_core.Backend.S}, which has what a collection can do, that is all that
+  most programs need.
+- {!Burrow_core.Bson}: the values that everything is made of.
+- {!Burrow_core.Query}: selectors, updates, projections and pipelines, to be used on any value.
+- {!Burrow_core.Minimongo}: a collection in memory, for the browser and for tests.
+
+{1 Beyond that}
+
+- {!Burrow.Engine}: the database on disk, with copies, sizes, the log and what a query costs. {!Burrow.Databases} has a directory of them.
+- {!Burrow_server}: lets [mongosh] and drivers in.
+- {!page-operation}: what to know before it holds data that matters.
+
+{1 What is refused}
+
+A mistake that MongoDB would refuse raises {!Burrow_core.Query.Refused.Refused} with MongoDB's number, on every kind of database. So a
+unique index can be relied on:
+
+{[
+  match Burrow_db.insert users user with
+  | id -> Some id
+  | exception Refused.Refused (11000, _) -> None
+]}

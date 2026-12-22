@@ -1,3 +1,5 @@
+exception Impostor = Scram.Failed
+
 type t = { send : string -> unit; from : Eio.Buf_read.t; lock : Eio.Mutex.t; mutable last : int }
 
 let ask t command =

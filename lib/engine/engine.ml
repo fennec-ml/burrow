@@ -1,3 +1,5 @@
+exception Other_format = Catalog.Other_format
+
 type collection = Catalog.collection
 type updated = Write.updated = { matched : int; modified : int; upserted : Bson.t option }
 

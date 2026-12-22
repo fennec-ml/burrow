@@ -17,7 +17,7 @@ val at : sw:Eio.Switch.t -> ?durability:Store.durability -> string -> t
 (** The databases under this directory. Nothing is read or created yet. Engines opened through it live as long as [sw]. *)
 
 val valid_name : string -> bool
-(** What MongoDB accepts: 1 to 63 bytes and none of the bytes that MongoDB forbids in one (slashes, dots, quotes, spaces and other signs), so a name never leaves the
+(** What MongoDB accepts: 1 to 63 bytes, without slashes, dots, quotes, spaces and some other signs. So a name never leaves the
     directory. *)
 
 val get : t -> string -> Engine.t

@@ -30,7 +30,9 @@ val open_ :
     @param max_dbs how many collections and indexes there can be, 4096
     @param query_limit the documents that one query may give or sort; beyond it is refused (292)
     @param oplog_keep the entries of the log to keep, a million; with 0 there is no log, and about half as much is written
-    @raise Catalog.Other_format *)
+    @raise Other_format for a file that another version of Burrow wrote and this one cannot read, and says so *)
+
+exception Other_format of string
 
 val close : t -> unit
 (** After what is waiting has been written. The end of [sw] does it as well. Using it afterwards raises {!Closed}. *)

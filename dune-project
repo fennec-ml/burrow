@@ -24,8 +24,6 @@
  (depends
   (ocaml
    (>= 5.2))
-  (base64
-   (>= 3.5.0))
   (digestif
    (>= 1.3.0))
   (eio
@@ -64,6 +62,10 @@
  (depends
   (burrow
    (= :version))
+  (conf-cmake :build)
+  (conf-openssl
+   (<> :os macos))
+  (conf-pkg-config :build)
   (dune-configurator :build)
   (eio
    (>= 1.2))
