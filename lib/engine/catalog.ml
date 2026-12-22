@@ -26,13 +26,15 @@ type t = { meta : Store.db; collections : collection Names.t Atomic.t; mutable g
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;
+  mutable built : index list;
   mutable changes : (collection * change) list;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
 }
   constraint 'm = [< `R | `W ]
 
-let work txn = { txn; created = []; changes = []; undo = []; after = [] }
+let work txn = { txn; created = []; built = []; changes = []; undo = []; after = [] }
+let usable w index = index.ready || List.memq index w.built
 let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
 
 exception Other_format of string
@@ -201,7 +203,9 @@ let set_validator t w c v =
   let v = Option.map (fun v -> (v, Query.Matcher.compile v)) v in
   ignore (create t w c);
   save_collection t w c ~long_ids:c.long_ids ~validator:v;
-  w.after <- (fun () -> c.validator <- v) :: w.after
+  let was = c.validator in
+  c.validator <- v;
+  w.undo <- (fun () -> c.validator <- was) :: w.undo
 
 let note_long_ids t w c =
   if not c.long_ids then begin
@@ -212,21 +216,32 @@ let note_long_ids t w c =
 
 (* ---- indexes ------------------------------------------------------------------------------------------ *)
 
+(* Only a writer changes them, and there is one: what it writes next has to find them as it left them. *)
+let set_indexes w c indexes =
+  let was = c.indexes in
+  c.indexes <- indexes;
+  w.undo <- (fun () -> c.indexes <- was) :: w.undo
+
 let add_index t w c (spec : Query.Key.spec) ~ready =
   ignore (create t w c);
   let table = Store.db w.txn (index_table c.name spec.name) in
   (* what a dropped one of this name may have left *)
   Store.clear w.txn table;
   save_index t w c spec ~multikey:false ~cut:false ~ready;
-  let index = { spec; table; multikey = false; cut = false; ready } in
-  w.after <- (fun () -> c.indexes <- c.indexes @ [ index ]) :: w.after;
+  let index = { spec; table; multikey = false; cut = false; ready = false } in
+  set_indexes w c (c.indexes @ [ index ]);
+  (* others may not ask it before it is on disk *)
+  if ready then begin
+    w.built <- index :: w.built;
+    w.after <- (fun () -> index.ready <- true) :: w.after
+  end;
   index
 
 let drop_index t w c index =
   Store.clear w.txn index.table;
   ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
   touch t w;
-  w.after <- (fun () -> c.indexes <- List.filter (fun i -> i != index) c.indexes) :: w.after
+  set_indexes w c (List.filter (fun i -> i != index) c.indexes)
 
 let set_ready t w c index =
   save_index t w c index.spec ~multikey:index.multikey ~cut:index.cut ~ready:true;
@@ -238,5 +253,5 @@ let note w t c index ~multikey ~cut =
     index.multikey <- index.multikey || multikey;
     index.cut <- index.cut || cut;
     w.undo <- (fun () -> index.multikey <- fst was; index.cut <- snd was) :: w.undo;
-    save_index t w c index.spec ~multikey:index.multikey ~cut:index.cut ~ready:index.ready
+    save_index t w c index.spec ~multikey:index.multikey ~cut:index.cut ~ready:(usable w index)
   end

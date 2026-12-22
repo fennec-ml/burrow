@@ -32,6 +32,7 @@ val open_ : Store.t -> t
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;  (** tables that only this transaction can use so far *)
+  mutable built : index list;  (** as well *)
   mutable changes : (collection * change) list;  (** the latest first *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
@@ -40,6 +41,7 @@ type +'m work = {
 
 val work : 'm Store.txn -> 'm work
 val table : _ work -> collection -> Store.db option
+val usable : _ work -> index -> bool
 
 val fresh : t -> _ Store.txn -> bool
 (** Whether the catalog is still as this one, or another process has changed it. *)
@@ -71,7 +73,7 @@ val note_long_ids : t -> [ `W ] work -> collection -> unit
 (** {2 Indexes} *)
 
 val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -> index
-(** Empty. In memory once the transaction is on disk. *)
+(** Empty. What is written from now on goes into it. If it is to be [ready], it is so for others once the transaction is on disk. *)
 
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit

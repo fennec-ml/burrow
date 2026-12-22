@@ -179,6 +179,42 @@ let creating db =
   transaction (fun () -> ignore (insert (collection db "made") (person "ada")));
   equal "or stays" 1 (count (collection db "made") (doc []))
 
+let indexes_in_transactions db =
+  let c = collection db "indexed" and other = collection db "indexed.other" in
+  let unique c = ensure_index c ~name:"name" ~keys:(doc [ ("name", int 1) ]) ~unique:true ~sparse:false in
+  transaction (fun () ->
+      (* it has read and written before *)
+      ignore (insert other (person "x"));
+      ignore (insert c (person "ada"));
+      unique c;
+      ignore (insert c (person "bob"));
+      unique c);
+  equal "both are there" [ "ada"; "bob" ] (names c);
+  refused "one from before it" 11000 (fun () -> ignore (insert c (person "ada")));
+  refused "one from after it" 11000 (fun () -> ignore (insert c (person "bob")));
+  equal "it is asked" 1 (count c (person "bob"));
+  refused "twice in one transaction" 11000 (fun () ->
+      transaction (fun () -> unique other; ignore (insert other (person "eve")); ignore (insert other (person "eve"))));
+  equal "nothing of it stays" [ "x" ] (names other);
+  let rule = Some (doc [ ("name", doc [ ("$exists", Bson.bool true) ]) ]) in
+  refused "a validator holds at once" 121 (fun () -> transaction (fun () -> ignore (count c (doc [])); ensure_validator c rule; ignore (insert c (doc []))));
+  transaction (fun () -> ignore (count c (doc [])); ensure_validator c None; drop_index c ~name:"name"; ignore (insert c (person "bob")));
+  equal "without the index" 2 (count c (person "bob"))
+
+(* a server keeps what was made for a transaction that then failed *)
+let undone db =
+  let c = collection db "undone" in
+  ignore (insert c (person "ada"));
+  let index () = ensure_index c ~name:"name" ~keys:(doc [ ("name", int 1) ]) ~unique:true ~sparse:false in
+  failing (fun () -> index (); ignore (insert c (person "bob")); ensure_validator c (Some (doc [ ("no", int 1) ])));
+  equal "no index" false (List.mem "name" (index_names c));
+  ignore (insert c (person "ada"));
+  ignore (remove c (person "ada"));
+  index ();
+  failing (fun () -> drop_index c ~name:"name"; ignore (insert c (person "bob")); ignore (insert c (person "bob")));
+  ignore (insert c (person "bob"));
+  refused "the index is back" 11000 (fun () -> ignore (insert c (person "bob")))
+
 let transactions c =
   transaction (fun () ->
       ignore (insert c (person "ada"));
@@ -288,5 +324,6 @@ let run ?(settle = fun _ -> ()) db =
   let on name check = check (collection db name) in
   without_transactions db ~settle;
   creating db;
+  indexes_in_transactions db;
   on "transactions" transactions;
   on "live" (live ~settle)

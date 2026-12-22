@@ -7,6 +7,7 @@ type t = {
   mutable remote : remote option;
   mutable on_commit : (unit -> unit) list; (* newest first *)
   mutable over : bool;
+  mutable outside : string list; (* done on the server for this transaction, but not in it *)
 }
 
 let key : t Eio.Fiber.key = Eio.Fiber.create_key ()
@@ -63,6 +64,18 @@ let commit tx =
   Option.iter (fun r -> r.session.commit ()) remote;
   tx.over <- true
 
+(* A server makes no index in a transaction and lets nobody else make one meanwhile where the transaction has been. So it is
+   given up, the index made, and the transaction begins again. *)
+let outside tx what f =
+  if not (List.mem what tx.outside) then begin
+    let remote = tx.remote in
+    tx.remote <- None;
+    Option.iter (fun r -> r.session.abort ()) remote;
+    f ();
+    tx.outside <- what :: tx.outside;
+    raise (Driver.Try_again (Failure ("a transaction waited too long for " ^ what)))
+  end
+
 let on_commit f = match current () with Some tx -> tx.on_commit <- f :: tx.on_commit | None -> f ()
 let one_at_a_time = Eio.Mutex.create ()
 
@@ -75,7 +88,7 @@ let run f =
   match current () with
   | Some _ -> f ()
   | None ->
-    let tx = { touched = []; engine = None; remote = None; on_commit = []; over = false } in
+    let tx = { touched = []; engine = None; remote = None; on_commit = []; over = false; outside = [] } in
     let deadline = lazy (Unix.gettimeofday () +. patience) in
     let rec go () =
       match

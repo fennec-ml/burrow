@@ -379,33 +379,37 @@ let watch_expiry t =
         `Stop_daemon)
   end
 
-let build t c spec ~logged =
+(* what changes the catalog has a transaction to itself, or is part of an open one *)
+let change t ?tx body = match tx with Some w -> body w | None -> submit t ~alone:true body
+
+let build t ?tx c spec ~logged =
   if not (Query.Key.known spec (specs c)) then begin
+    let at_once = spec.unique || tx <> None in
     let made =
-      submit t ~alone:true (fun w ->
+      change t ?tx (fun w ->
           if Query.Key.known spec (specs c) then None
           else begin
-            let index = Catalog.add_index t.catalog w c spec ~ready:spec.unique in
-            if spec.unique then begin
+            let index = Catalog.add_index t.catalog w c spec ~ready:at_once in
+            if at_once then begin
               let rec all from = Option.iter all (Write.fill t.write w c index ~from ~most:at_a_time) in
               all ""
             end;
             if logged then command t w c.name "createIndex" (Bson.doc (Query.Key.description spec));
-            Some index
+            if at_once then None else Some index
           end)
     in
-    Option.iter (fun (index : Catalog.index) -> if not index.ready then fill t c index) made;
+    Option.iter (fill t c) made;
     if spec.expire_after <> None then watch_expiry t
   end
 
-let create_index t c spec = build t c spec ~logged:true
+let create_index t ?tx c spec = build t ?tx c spec ~logged:true
 
-let ensure_index ?partial ?expire_after t c ~name ~keys ~unique ~sparse =
-  create_index t c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after keys)
+let ensure_index ?partial ?expire_after t ?tx c ~name ~keys ~unique ~sparse =
+  create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after keys)
 
-let drop_index t c ~name =
+let drop_index t ?tx c ~name =
   if List.mem name (index_names c) then
-    submit t ~alone:true (fun w -> if drop_index_in t w c name then command t w c.name "dropIndex" (String name))
+    change t ?tx (fun w -> if drop_index_in t w c name then command t w c.name "dropIndex" (String name))
 
 let drop_in t (w : Write.work) name =
   match Catalog.existing t.catalog name with
@@ -447,9 +451,9 @@ let create_collection t c ?validator () =
         Catalog.set_validator t.catalog w c validator;
         command t w c.name "validator" (Option.value ~default:Bson.Null validator))
 
-let set_validator t c v =
+let set_validator t ?tx c v =
   if not (Option.equal Bson.same (validator c) v) then
-    submit t ~alone:true (fun w ->
+    change t ?tx (fun w ->
         Catalog.set_validator t.catalog w c v;
         command t w c.name "validator" (Option.value ~default:Bson.Null v))
 

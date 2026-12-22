@@ -3,6 +3,9 @@
 type t
 
 val run : (unit -> 'a) -> 'a
+val outside : t -> string -> (unit -> unit) -> unit
+(** Does on the server what cannot be part of this transaction, once, by its name, and begins the transaction again. *)
+
 val on_commit : (unit -> unit) -> unit
 val current : unit -> t option
 

@@ -45,6 +45,9 @@ val transaction : (unit -> 'a) -> 'a
 
     On a server, another program can come in the way. Then the function runs again, and what it wrote before is gone: anything else
     it does belongs into {!on_commit}.
+
+    Indexes and validators made in it are part of it too, except on a server, which cannot do that: there they are made first, and
+    the function runs again.
     {[
       Burrow_db.transaction (fun () ->
           ignore (Burrow_db.update stock ~multi:false ~upsert:false item take_one);

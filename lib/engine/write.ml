@@ -159,7 +159,7 @@ let output t w (o : Output.t) docs =
   let q selector = query ~multi:false (Matcher.compile selector) in
   let unique names =
     let same (i : Catalog.index) =
-      i.ready && i.spec.unique && i.spec.partial = None
+      Catalog.usable w i && i.spec.unique && i.spec.partial = None
       && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.spec.fields) = List.sort compare names
     in
     List.exists same c.indexes
