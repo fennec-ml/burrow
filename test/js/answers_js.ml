@@ -1,9 +1,6 @@
-(* The questions of ../conformance, asked in JavaScript. A browser does not know time zones by name unless a program gives it some. *)
+(* The questions of ../conformance, asked in JavaScript. *)
 
-let zoned (r : Answers.row) = List.mem "Europe" (String.split_on_char '"' (String.map (function '/' -> '"' | c -> c) r.asked))
-
-let different (what, rows) =
-  Option.map (fun why -> what ^ ": " ^ why) (Answers.differences (List.filter (fun r -> not (zoned r)) (rows ())))
+let different (what, rows) = Option.map (fun why -> what ^ ": " ^ why) (Answers.differences (rows ()))
 
 (* what every page with live data loads: 96 KB when compressed. More than this is a mistake or worth a thought. *)
 let most = 300_000

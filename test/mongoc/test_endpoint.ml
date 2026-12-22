@@ -15,10 +15,9 @@ let serve ~env ~sw ?users ?tls () =
 let self_signed () =
   Mirage_crypto_rng_unix.use_default ();
   let key = X509.Private_key.generate ~bits:2048 `RSA in
-  let name = X509.Distinguished_name.[ Relative_distinguished_name.singleton (CN "localhost") ] in
-  let request = Result.get_ok (X509.Signing_request.create name key) in
+  let request = Result.get_ok (X509.Signing_request.create [] key) in
   let at days = Option.get (Ptime.of_float_s (Unix.gettimeofday () +. (days *. 86400.))) in
-  let certificate = Result.get_ok (X509.Signing_request.sign request ~valid_from:(at (-1.)) ~valid_until:(at 1.) key name) in
+  let certificate = Result.get_ok (X509.Signing_request.sign request ~valid_from:(at (-1.)) ~valid_until:(at 1.) key []) in
   Result.get_ok (Tls.Config.server ~certificates:(`Single ([ certificate ], key)) ())
 
 let users = [ Burrow_server.user "ada" ~password:"love lace"; Burrow_server.user "reader" ~password:"pw" ~roles:[ Read "contract" ] ]

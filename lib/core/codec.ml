@@ -212,7 +212,7 @@ let inner s at stop =
   if s.[at + n - 1] <> '\000' then malformed "a document without an end";
   at + n
 
-let unsigned n = if Sys.int_size > 32 then n land 0xffffffff else n
+let unsigned n = if Sys.int_size > 32 then n land ((1 lsl 32) - 1) else n
 
 let size s tag at stop =
   let n =

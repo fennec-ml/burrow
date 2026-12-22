@@ -45,5 +45,5 @@ jobs:
           ocaml-compiler: "5.2"
       - run: opam pin add --no-action hunt.0.1.1 https://github.com/fennec-ml/hunt.git#main
       # exactly the versions the packages name as the lowest
-      - run: opam install $(sed -nE 's/^  "([^"]+)" \{>= "([^"]+)".*/\1.\2/p' burrow.opam burrow-mongoc.opam | grep -vE '^(ocaml|dune)\.' | sort -u) conf-cmake conf-openssl conf-pkg-config dune-configurator
+      - run: opam install $(sed -nE 's/^  "([^"]+)" \{>= "([^"]+)".*/\1.\2/p' burrow.opam burrow-mongoc.opam | grep -vE '^(ocaml|dune)\.' | sort -u) conf-cmake conf-libssl conf-pkg-config dune-configurator
       - run: opam exec -- dune build @default @runtest

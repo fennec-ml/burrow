@@ -63,7 +63,7 @@
   (burrow
    (= :version))
   (conf-cmake :build)
-  (conf-openssl
+  (conf-libssl
    (<> :os macos))
   (conf-pkg-config :build)
   (dune-configurator :build)

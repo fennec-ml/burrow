@@ -14,7 +14,7 @@ depends: [
   "dune" {>= "3.17"}
   "burrow" {= version}
   "conf-cmake" {build}
-  "conf-openssl" {os != "macos"}
+  "conf-libssl" {os != "macos"}
   "conf-pkg-config" {build}
   "dune-configurator" {build}
   "eio" {>= "1.2"}
@@ -42,7 +42,7 @@ dev-repo: "git+https://github.com/fennec-ml/burrow.git"
 available: os != "win32" & arch != "x86_32" & arch != "arm32"
 x-maintenance-intent: ["(latest)"]
 # mongoc/vendor/build.sh looks for it here before it asks the network
-extra-source "mongo-c-driver-2.3.0.tar.gz" {
-  src: "https://github.com/mongodb/mongo-c-driver/releases/download/2.3.0/mongo-c-driver-2.3.0.tar.gz"
-  checksum: "sha256=0ef2c33345482d444ef766ebf3f066b4596bd6867a24ab6889b76dd51cb23878"
+extra-source "mongo-c-driver-2.6.1.tar.gz" {
+  src: "https://github.com/mongodb/mongo-c-driver/releases/download/2.6.1/mongo-c-driver-2.6.1.tar.gz"
+  checksum: "sha256=3bf874a0c3070c5fb2790182cf556404244f51f77290f936618ac18cd99383b0"
 }

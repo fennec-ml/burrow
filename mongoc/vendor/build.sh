@@ -5,8 +5,8 @@
 # on macOS, OpenSSL on Linux), so that it trusts the certificates that the system trusts.
 set -eu
 
-version=2.3.0
-sha256=0ef2c33345482d444ef766ebf3f066b4596bd6867a24ab6889b76dd51cb23878
+version=2.6.1
+sha256=3bf874a0c3070c5fb2790182cf556404244f51f77290f936618ac18cd99383b0
 name=mongo-c-driver-$version.tar.gz
 
 os=$(uname -s)

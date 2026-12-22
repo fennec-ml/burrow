@@ -23,9 +23,13 @@ let expected v = match v with B.Document [ ("error", _) ] -> "refused" | v -> sh
 
 type row = { asked : string; mongod : string; burrow : string }
 
+(* a browser and a small Linux do not know time zones by name *)
+let zones = lazy (match Query.Calendar.zone "Europe/Berlin" 0L with (_ : int64) -> true | exception Refused.Refused _ -> false)
+let zoned r = List.mem "Europe" (String.split_on_char '"' (String.map (function '/' -> '"' | c -> c) r.asked))
+
 (* every difference in one report, or nothing *)
 let differences rows =
-  match List.filter (fun r -> r.mongod <> r.burrow) rows with
+  match List.filter (fun r -> r.mongod <> r.burrow && (Lazy.force zones || not (zoned r))) rows with
   | [] -> None
   | wrong ->
     let line r = Printf.sprintf "\n    %s\n      mongod %s\n      burrow %s" r.asked r.mongod r.burrow in
