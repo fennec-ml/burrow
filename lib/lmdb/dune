@@ -9,4 +9,4 @@
   (language c)
   (names mdb midl lmdb_stubs)
   (flags
-   (-O2 -w -DMDB_USE_POSIX_SEM=1))))
+   (:standard -O2 -w -DMDB_USE_POSIX_SEM=1))))
