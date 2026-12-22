@@ -182,7 +182,9 @@ let creating db =
 let transactions c =
   transaction (fun () ->
       ignore (insert c (person "ada"));
+      equal "it is open" true (in_transaction ());
       equal "it reads its own writes" 1 (count c (doc [])));
+  equal "it is over" false (in_transaction ());
   equal "committed" [ "ada" ] (names c);
   failing (fun () ->
       ignore (insert c (person "bob"));

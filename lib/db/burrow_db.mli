@@ -55,6 +55,9 @@ val on_commit : (unit -> unit) -> unit
 (** Runs this after the outermost transaction has committed, never if it rolls back; at once outside a transaction. For what cannot
     be taken back, like sending a mail. If it raises, the others still run. *)
 
+val in_transaction : unit -> bool
+(** Whether what this fiber writes now is part of one. *)
+
 (** {1 Files}
 
     Of any size. {!Burrow_core.Gridfs} describes them. *)

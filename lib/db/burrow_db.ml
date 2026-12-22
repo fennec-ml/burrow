@@ -58,6 +58,7 @@ let collection t name =
 
 let transaction = Tx.run
 let on_commit = Tx.on_commit
+let in_transaction () = Option.is_some (Tx.current ())
 let rem db (c : Driver.collection) = match Tx.current () with Some tx -> c.within (Tx.in_remote tx db) | None -> c.direct
 
 (* the open transaction, if there is one, which this makes part of it *)
