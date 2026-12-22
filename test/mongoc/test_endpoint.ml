@@ -45,7 +45,8 @@ let%test_unit "encrypted" =
       Eio.Switch.run @@ fun outer ->
       let port = serve ~env ~sw:outer ~users ~tls:(self_signed ()) () in
       Eio.Switch.run @@ fun sw ->
-      let db = Burrow_db.connect ~sw (Printf.sprintf "mongodb://ada:love%%20lace@127.0.0.1:%d/s?authSource=admin&tls=true&tlsInsecure=true&serverSelectionTimeoutMS=5000" port) in
+      (* by name: with OpenSSL the driver sends an address as the name it expects, and ocaml-tls refuses that *)
+      let db = Burrow_db.connect ~sw (Printf.sprintf "mongodb://ada:love%%20lace@localhost:%d/s?authSource=admin&tls=true&tlsInsecure=true&serverSelectionTimeoutMS=5000" port) in
       let c = Burrow_db.collection db "c" in
       ignore (Burrow_db.insert c (d [ ("large", s (String.make 1_000_000 'x')) ]));
       check_eq "back" ~expected:[ Some 1_000_000 ]
