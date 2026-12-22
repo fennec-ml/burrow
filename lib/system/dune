@@ -1,0 +1,6 @@
+; the clock and the time zones of the machine; a browser has its own
+
+(library
+ (name burrow_system)
+ (public_name burrow.system)
+ (libraries burrow.core unix))

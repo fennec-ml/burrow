@@ -17,14 +17,12 @@ let double_string f =
   else if f = Float.neg_infinity then "-Infinity"
   else Printf.sprintf "%.17g" f
 
-let in_int32 n = n >= -2147483648 && n <= 2147483647
-
 (* ---- Bson.t -> canonical extended-JSON AST ------------------------------- *)
 
 let rec to_json : t -> J.t = function
   | Null -> J.Null
   | Bool b -> J.Bool b
-  | Int n -> J.Obj [ ((if in_int32 n then "$numberInt" else "$numberLong"), J.String (string_of_int n)) ]
+  | Int n -> J.Obj [ ((if is_int32 n then "$numberInt" else "$numberLong"), J.String (string_of_int n)) ]
   | Int64 n -> J.Obj [ ("$numberLong", J.String (Int64.to_string n)) ]
   | Float f -> J.Obj [ ("$numberDouble", J.String (double_string f)) ]
   | String s -> J.String s
@@ -34,8 +32,8 @@ let rec to_json : t -> J.t = function
   | Date ms -> J.Obj [ ("$date", J.Obj [ ("$numberLong", J.String (Int64.to_string ms)) ]) ]
   | Timestamp { t; i } ->
       J.Obj [ ("$timestamp", J.Obj [ ("t", J.Number (float_of_int t)); ("i", J.Number (float_of_int i)) ]) ]
-  | Binary { subtype; base64 } ->
-      J.Obj [ ("$binary", J.Obj [ ("base64", J.String base64); ("subType", J.String subtype) ]) ]
+  | Binary { subtype; data } ->
+      J.Obj [ ("$binary", J.Obj [ ("base64", J.String (Base64.encode data)); ("subType", J.String (Printf.sprintf "%02x" subtype)) ]) ]
   | Regex { pattern; options } ->
       J.Obj [ ("$regularExpression", J.Obj [ ("pattern", J.String pattern); ("options", J.String options) ]) ]
   | Decimal128 s -> J.Obj [ ("$numberDecimal", J.String s) ]
@@ -69,6 +67,11 @@ let float_of_json = function
   | J.Number f -> f
   | _ -> 0.
 
+let binary base64 subtype =
+  Binary
+    { data = Option.value ~default:"" (Base64.decode base64);
+      subtype = Option.value ~default:0 (int_of_string_opt ("0x" ^ subtype)) }
+
 let rec of_json : J.t -> t = function
   | J.Null -> Null
   | J.Bool b -> Bool b
@@ -82,6 +85,7 @@ and of_assoc kvs =
   | [ ("$oid", J.String s) ] -> Object_id s
   | [ ("$date", J.Obj [ ("$numberLong", n) ]) ] -> Date (int64_of_json n)
   | [ ("$date", J.Number ms) ] -> Date (Int64.of_float ms)
+  | [ ("$date", J.String s) ] when Option.is_some (Calendar.read Calendar.utc s) -> Date (Option.get (Calendar.read Calendar.utc s))
   | [ ("$numberLong", n) ] -> Int64 (int64_of_json n)
   | [ ("$numberInt", n) ] -> Int (int_of_json n)
   | [ ("$numberDouble", n) ] -> Float (float_of_json n)
@@ -94,8 +98,8 @@ and of_assoc kvs =
   | [ ("$maxKey", _) ] -> Max_key
   | [ ("$binary", J.Obj b) ] ->
       let g k = match List.assoc_opt k b with Some (J.String s) -> s | _ -> "" in
-      Binary { base64 = g "base64"; subtype = g "subType" }
-  | [ ("$binary", J.String data); ("$type", J.String st) ] -> Binary { base64 = data; subtype = st }
+      binary (g "base64") (g "subType")
+  | [ ("$binary", J.String data); ("$type", J.String st) ] -> binary data st
   | [ ("$regularExpression", J.Obj r) ] ->
       let g k = match List.assoc_opt k r with Some (J.String s) -> s | _ -> "" in
       Regex { pattern = g "pattern"; options = g "options" }

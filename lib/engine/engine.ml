@@ -1,482 +1,541 @@
-(* Engine — the public Burrow API: open/close lifecycle, the catalog, and the document operations.
-   Reads run on immutable MVCC snapshots, lock-free. Writes go through a SINGLE group-committing writer
-   fiber: submitters enqueue a job and await; the writer drains all queued jobs, runs each in an LMDB
-   child transaction (per-write failure isolation), and commits the parent ONCE — so one ~8 ms
-   F_FULLFSYNC is amortized across the whole batch (≈125 → 100k+ durable writes/s under load). DDL
-   (catalog/index/validator) takes the same write lock the writer holds, so no two write transactions
-   ever overlap. The {!Backend.S} adapter wrapping this lives in [mongo/dynamic/]. *)
+type collection = Catalog.collection
+type updated = Write.updated = { matched : int; modified : int; upserted : Bson.t option }
 
-module B = Bson
-
-(* a submitted write: [body] runs in a child txn; [reply] resolves the submitter's promise; [coll] is
-   notified to observers after the batch commits. The result type is existential (erased per job). *)
-type job = Job : { body : [ `W ] Store.txn -> 'a; reply : ('a, exn) result -> unit; coll : string } -> job
-type qitem = Do of job | Quit
+(* A write that waits. One that changes the catalog, or makes a collection, is given a transaction [alone]: a table cannot be
+   opened in a child. *)
+type job = Job : { alone : bool; body : Write.work -> 'a; reply : ('a, exn) result -> unit } -> job
 
 type t = {
   store : Store.t;
-  cat : Catalog.t;
-  oplog : Oplog.t; (* the engine-wide change log — every committed write appends to it, in the same txn *)
-  query_limit : int option; (* governance: max documents a read may materialize before Result_too_large *)
-  mutable txn_held_since : float option; (* wall-clock when a workflow txn took the write lock — held-too-long observable *)
-  observers : Observe.t;
-  write_lock : Eio.Mutex.t; (* held during any write txn (the writer's batch OR a DDL Store.write) *)
-  queue : qitem Eio.Stream.t;
-  writer_done : unit Eio.Promise.t;
-  writer_done_u : unit Eio.Promise.u;
+  catalog : Catalog.t;
+  log : Oplog.t;
+  write : Write.t;
+  most : int option;
+  sw : Eio.Switch.t;
+  domain : Domain.id; (* where [sw] is *)
+  lock : Eio.Mutex.t; (* whoever has a write transaction *)
+  queue : job option Eio.Stream.t;
+  closed : bool Atomic.t;
+  ended : unit Eio.Promise.t;
+  mutable crowded : bool; (* the last batch from the queue had several jobs *)
+  mutable at_once : int; (* writes since another fiber could last go on *)
+  mutable seen : int; (* the last transaction whose catalog is known to be this one *)
+  turn : int Atomic.t; (* odd while the catalog in memory changes, see [reading] *)
+  mutable held_since : float option;
+  mutable expiring : bool;
 }
 
-type collection = Catalog.collection
+(* ---- transactions ---------------------------------------------------------------------------------- *)
 
-(* DDL path: plain lock/unlock (not [Mutex.use_rw], which poisons on any exception — an expected write
-   failure leaves the store consistent, so we just release + re-raise). *)
-let with_write t f =
-  Eio.Mutex.lock t.write_lock;
-  Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.write_lock) f
+let rec begin_ t =
+  let txn = Store.begin_write t.store in
+  match
+    let fresh = Catalog.fresh t.catalog txn in
+    if fresh then Oplog.resume t.log txn else Catalog.reload t.catalog txn;
+    fresh
+  with
+  | true -> Catalog.work txn
+  | false -> Store.commit t.store txn; begin_ t
+  | exception e -> Store.abort txn; raise e
 
-(* Run a batch in ONE parent txn — each job in its own child (commit on success, abort on failure, so a
-   Duplicate_key/Validation_failed in one job can't sink the batch), then commit the parent once. A
-   later job sees earlier ones' changes (children merge into the parent), so intra-batch semantics match
-   sequential writes. Observers are notified once per affected collection AFTER the durable commit and
-   BEFORE replies resolve, so a caller's fence sees its deltas delivered by the time its write returns. *)
-let process_batch t (jobs : job list) =
-  Eio.Mutex.lock t.write_lock;
-  let outcome =
-    try
-      let parent = Store.begin_write t.store in
-      match jobs with
-      | [ Job { body; reply; coll } ] ->
-        (* fast path: a single write has no siblings to isolate from, so run it directly in the parent
-           (no child txn). On failure abort the whole (single-job) txn. *)
-        (match body parent with
-         | v -> (
-           match Store.commit_durable t.store parent with
-           | () -> `One ((fun () -> reply (Ok v)), Some coll)
-           | exception e -> `One ((fun () -> reply (Error e)), None))
-         | exception e -> Store.abort parent; `One ((fun () -> reply (Error e)), None))
-      | _ ->
-        (* batch: each job in its own child txn for failure isolation; parent committed once *)
-        let run (Job { body; reply; coll = _ }) =
-          let ch = Store.child parent in
-          let r = match body ch with v -> (match Store.commit_child ch with () -> Ok v | exception e -> Error e) | exception e -> (Store.abort ch; Error e) in
-          fun pe -> reply (match (r, pe) with Ok v, None -> Ok v | Ok _, Some e -> Error e | Error e, _ -> Error e)
-        in
-        let deferred = List.map run jobs in
-        let parent_err = match Store.commit_durable t.store parent with () -> None | exception e -> Some e in
-        `Many (parent_err, deferred)
-    with fatal -> `Fatal fatal
+let give_up (w : Write.work) =
+  List.iter (fun undo -> undo ()) w.undo;
+  Store.abort w.txn
+
+(* The observers' events go into their queues while the lock is held, so that they come in the order of the commits. *)
+let commit t (w : Write.work) =
+  let id = Store.id w.txn in
+  (match if w.changes <> [] then Oplog.trim t.log w.txn; Store.commit t.store w.txn with
+   | () -> ()
+   | exception e -> List.iter (fun undo -> undo ()) w.undo; raise e);
+  if w.after <> [] then begin
+    Atomic.incr t.turn;
+    List.iter (fun after -> after ()) (List.rev w.after);
+    Atomic.incr t.turn
+  end;
+  (* one that wrote nothing leaves its number to the next one, whose catalog may be another *)
+  if Store.writes w.txn > 0 then t.seen <- id;
+  let observed = List.filter (fun ((c : collection), _) -> Fanout.count c.fan > 0) (List.rev w.changes) in
+  List.iter (fun ((c : collection), change) -> Fanout.enqueue c.fan (id, change)) observed;
+  List.fold_left (fun fans ((c : collection), _) -> if List.memq c.fan fans then fans else c.fan :: fans) [] observed
+
+(* A job works in a transaction of its own inside of the batch's, which fails alone. *)
+let apart (w : Write.work) (Job { body; reply; _ }) =
+  let child = Catalog.work (Store.child w.txn) in
+  match body child with
+  | exception e -> give_up child; fun () -> reply (Error e)
+  | v -> (
+    match Store.commit_child child.txn with
+    | exception e -> List.iter (fun undo -> undo ()) child.undo; fun () -> reply (Error e)
+    | () ->
+      w.changes <- child.changes @ w.changes;
+      w.undo <- child.undo @ w.undo;
+      w.after <- child.after @ w.after;
+      fun () -> reply (Ok v))
+
+exception Spoilt
+
+(* That has its price, and what is refused is nearly always refused before anything is written: nothing of it is there then. *)
+let beside (w : Write.work) (Job { body; reply; _ }) =
+  let before = Store.writes w.txn in
+  match body w with
+  | v -> fun () -> reply (Ok v)
+  | exception e when Store.writes w.txn = before -> fun () -> reply (Error e)
+  | exception _ -> raise Spoilt
+
+(* The disk is waited for once. If it is full, that may be for one of the jobs, and they are done again one by one. *)
+let rec run_together t ~how jobs =
+  let w = begin_ t in
+  match List.map (how w) jobs with
+  | exception Spoilt -> give_up w; run_together t ~how:apart jobs
+  | exception e -> give_up w; raise e
+  | replies -> (
+    match commit t w with
+    | fans -> (fans, (fun () -> List.iter (fun reply -> reply ()) replies), [])
+    | exception _ -> ([], ignore, jobs))
+
+let run_alone t (Job { body; reply; _ }) =
+  let w = begin_ t in
+  match body w with
+  | exception e -> give_up w; ([], (fun () -> reply (Error e)), [])
+  | v -> (
+    match commit t w with
+    | fans -> (fans, (fun () -> reply (Ok v)), [])
+    | exception e -> ([], (fun () -> reply (Error e)), []))
+
+(* with the lock held, which it gives back *)
+let rec run t jobs =
+  let fans, answer, again =
+    match match jobs with [ job ] -> run_alone t job | _ -> run_together t ~how:beside jobs with
+    | done_ -> done_
+    | exception e -> ([], (fun () -> List.iter (fun (Job { reply; _ }) -> reply (Error e)) jobs), [])
   in
-  Eio.Mutex.unlock t.write_lock;
-  match outcome with
-  | `One (thunk, coll_opt) ->
-    (match coll_opt with Some coll -> Observe.notify t.observers ~coll | None -> ());
-    thunk ()
-  | `Many (parent_err, deferred) ->
-    (if parent_err = None then
-       List.sort_uniq String.compare (List.map (fun (Job { coll; _ }) -> coll) jobs)
-       |> List.iter (fun coll -> Observe.notify t.observers ~coll));
-    List.iter (fun f -> f parent_err) deferred
-  | `Fatal fatal -> List.iter (fun (Job { reply; _ }) -> reply (Error fatal)) jobs
+  Eio.Mutex.unlock t.lock;
+  (* in a fiber of their own, for an observer may write, and this one may have to do it *)
+  if fans <> [] then Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> List.iter Fanout.pump fans; `Stop_daemon);
+  answer ();
+  List.iter (fun job -> Eio.Mutex.lock t.lock; run t [ job ]) again
 
-(* the writer fiber: block for the first job, drain everything else queued right now into one batch *)
-let rec writer_loop t =
-  let first = Eio.Stream.take t.queue in
-  let rec drain jobs quit =
-    match Eio.Stream.take_nonblocking t.queue with
-    | Some (Do j) -> drain (j :: jobs) quit
-    | Some Quit -> drain jobs true
-    | None -> (List.rev jobs, quit)
+let most_together = 1000
+
+(* What is in the queue once the lock is there is one batch: the longer the disk took for the last one, the more it is. *)
+let rec write_all t =
+  let rec take jobs n =
+    match if n = most_together then None else Eio.Stream.take_nonblocking t.queue with
+    | None -> (List.rev jobs, None, false)
+    | Some None -> (List.rev jobs, None, true)
+    | Some (Some (Job { alone = true; _ } as job)) -> (List.rev jobs, Some job, false)
+    | Some (Some job) -> take (job :: jobs) (n + 1)
   in
-  let jobs, quit = match first with Do j -> drain [ j ] false | Quit -> ([], true) in
-  if jobs <> [] then process_batch t jobs;
-  if quit then Eio.Promise.resolve t.writer_done_u () else writer_loop t
+  match Eio.Stream.take t.queue with
+  | None -> ()
+  | Some (Job { alone; _ } as job) ->
+    Eio.Mutex.lock t.lock;
+    let jobs, next, last = if alone then ([ job ], None, false) else take [ job ] 1 in
+    t.crowded <- List.compare_length_with jobs 1 > 0 || next <> None;
+    run t jobs;
+    Option.iter (fun job -> Eio.Mutex.lock t.lock; run t [ job ]) next;
+    if not last then write_all t
 
-let open_ ~sw ?(durability = Store.Full) ?(map_size_gb = 128) ?query_limit ?oplog_keep path =
-  let store = Store.open_ ~map_size_gb ~max_dbs:1024 ~durability path in
-  let writer_done, writer_done_u = Eio.Promise.create () in
-  let t =
-    { store; cat = Catalog.open_ store; oplog = Oplog.make ?keep:oplog_keep store; query_limit;
-      txn_held_since = None; observers = Observe.create (); write_lock = Eio.Mutex.create ();
-      queue = Eio.Stream.create 4096; writer_done; writer_done_u }
+exception Closed
+
+(* A domain or thread without Eio can ask and write too: it has no fiber to suspend, and looks again. *)
+let rec await promise =
+  match Eio.Promise.await promise with
+  | result -> result
+  | exception Effect.Unhandled _ -> if not (Eio.Promise.is_resolved promise) then Unix.sleepf 0.0002; await promise
+
+let in_fiber () = match Eio.Fiber.check () with () -> true | exception Effect.Unhandled _ -> false
+
+(* Whoever finds nobody else writing does it at once, which saves the way through the queue. Where many write they all go
+   through it, or the first of them would have the disk to itself each time. *)
+let submit t ~alone body =
+  if Atomic.get t.closed then raise Closed;
+  let result =
+    if (not t.crowded) && Domain.self () = t.domain && Eio.Stream.length t.queue = 0 && in_fiber () && Eio.Mutex.try_lock t.lock then begin
+      let result = ref (Error Closed) in
+      Eio.Cancel.protect (fun () ->
+          run t [ Job { alone; body; reply = (fun r -> result := r) } ];
+          (* without a disk to wait for, a loop of writes would keep all others waiting *)
+          t.at_once <- (t.at_once + 1) mod 32;
+          if t.at_once = 0 then Eio.Fiber.yield ());
+      !result
+    end
+    else begin
+      let promise, resolver = Eio.Promise.create () in
+      Eio.Stream.add t.queue (Some (Job { alone; body; reply = Eio.Promise.resolve resolver }));
+      await promise
+    end
   in
-  Eio.Fiber.fork_daemon ~sw (fun () -> writer_loop t; `Stop_daemon);
-  t
+  match result with Ok v -> v | Error e -> raise e
 
-(* enqueue a write and await its durable result (re-raising the body's exception on failure) *)
-let submit t ~coll body =
-  let p, r = Eio.Promise.create () in
-  Eio.Stream.add t.queue (Do (Job { body; reply = Eio.Promise.resolve r; coll }));
-  match Eio.Promise.await p with Ok v -> v | Error e -> raise e
+type session = Write.work
+
+let writing t ?tx (c : collection) body =
+  match tx with Some w -> body w | None -> submit t ~alone:(c.records = None) body
+
+let begin_txn t =
+  Eio.Mutex.lock t.lock;
+  match begin_ t with
+  | w -> t.held_since <- Some (Unix.gettimeofday ()); w
+  | exception e -> Eio.Mutex.unlock t.lock; raise e
+
+let end_txn t f =
+  Fun.protect f ~finally:(fun () -> t.held_since <- None; Eio.Mutex.unlock t.lock)
+
+let commit_txn t w = List.iter Fanout.pump (end_txn t (fun () -> Eio.Cancel.protect (fun () -> commit t w)))
+let abort_txn t w = end_txn t (fun () -> give_up w)
+let transaction_held_for t = Option.map (fun since -> Unix.gettimeofday () -. since) t.held_since
+
+(* What a reader finds in memory has to fit the state that it sees on disk. Its number tells whether the catalog there is
+   the one that was last known, and [turn] whether that changed meanwhile, which another domain may do. *)
+let rec reading t ?(tx : session option) (f : [ `R | `W ] Catalog.work -> 'a) : 'a =
+  if Atomic.get t.closed then raise Closed;
+  match tx with
+  | Some w -> f (w :> [ `R | `W ] Catalog.work)
+  | None -> (
+    let turn = Atomic.get t.turn in
+    let undisturbed () = turn land 1 = 0 && Atomic.get t.turn = turn in
+    let once txn =
+      if Store.id txn = t.seen || Catalog.fresh t.catalog txn then Some (f (Catalog.work (txn :> [ `R | `W ] Store.txn))) else None
+    in
+    match if undisturbed () then Store.read t.store once else None with
+    | Some x when undisturbed () -> x
+    | exception e when undisturbed () -> raise e
+    | _ when not (undisturbed ()) -> Domain.cpu_relax (); reading t f
+    | exception _ | Some _ -> reading t f
+    | None ->
+      (* another process changed the catalog, which the next write transaction reads again *)
+      submit t ~alone:true ignore;
+      reading t f)
+
+(* ---- collections and documents -------------------------------------------------------------------------- *)
+
+let collection t name =
+  if name = "" || String.length name > 255 || String.contains name '\000' || String.contains name '$' then Query.Refused.refuse 73 "Invalid collection name: %S" name;
+  Catalog.collection t.catalog name
+
+let collection_opt t name = Catalog.existing t.catalog name
+let collection_names t = List.map (fun (c : collection) -> c.name) (Catalog.all t.catalog)
+let name (c : collection) = c.name
+let insert t ?tx c doc = writing t ?tx c (fun w -> Write.insert t.write w c doc)
+
+(* a document is refused before anything of it is written, so the others need no transactions of their own *)
+let insert_many t ?tx ?(ordered = true) c docs =
+  writing t ?tx c (fun w ->
+      let rec go = function
+        | [] -> []
+        | doc :: rest -> (
+          match Write.insert t.write w c doc with
+          | id -> Ok id :: go rest
+          | exception ((Query.Refused.Refused _ | Invalid_argument _) as e) -> if ordered then [ Error e ] else Error e :: go rest)
+      in
+      go docs)
+
+let update t ?tx c ~multi ~upsert ?filters selector change =
+  writing t ?tx c (fun w -> Write.update t.write w c ~multi ~upsert ?filters selector change)
+
+let remove t ?tx ?(multi = true) c selector = writing t ?tx c (fun w -> Write.remove t.write w c ~multi selector)
+
+let find_and_modify t ?tx ?sort ?(upsert = false) ?filters c selector what =
+  let q = Observer.query (Backend.query ~selector ?sort ()) in
+  writing t ?tx c (fun w -> Write.find_and_modify t.write w c q ~upsert ?filters what)
+
+let query ?sort ?skip ?limit ?fields selector = Observer.query (Backend.query ~selector ?sort ?skip ?limit ?fields ())
+
+let find t ?tx ?sort ?skip ?limit ?fields c selector =
+  let q = query ?sort ?skip ?limit ?fields selector in
+  reading t ?tx (fun w -> List.of_seq (Seq.map (Reader.project q) (Reader.find ?most:t.most w c q)))
+
+type cursor = { of_ : collection; q : Observer.query; mutable rest : [ `All | `Rest of Reader.rest | `Nothing ]; engine : t }
+
+let cursor engine ?sort ?skip ?limit ?fields c selector = { of_ = c; q = query ?sort ?skip ?limit ?fields selector; rest = `All; engine }
+let at_end cursor = cursor.rest = `Nothing
+
+let next_with cursor ~docs ~bytes ~give ~size =
+  let read from =
+    let { engine; of_; q; _ } = cursor in
+    let taken, rest = reading engine (fun w -> Reader.next ?most:engine.most w of_ q ~from ~docs ~bytes ~give ~size) in
+    cursor.rest <- (match rest with None -> `Nothing | Some rest -> `Rest rest);
+    taken
+  in
+  match cursor.rest with `Nothing -> [] | _ when docs <= 0 -> [] | `All -> read None | `Rest rest -> read (Some rest)
+
+let next cursor docs = next_with cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~size:(fun _ -> 0)
+
+let next_encoded cursor ~docs ~bytes =
+  let give = if cursor.q.projection == Query.Projection.none then Reader.encoded else fun f -> Codec.encode (Reader.project cursor.q f) in
+  next_with cursor ~docs ~bytes ~give ~size:String.length
+
+let find_one t ?tx ?sort ?skip ?fields c selector =
+  match find t ?tx ?sort ?skip ?fields ~limit:1 c selector with [] -> None | d :: _ -> Some d
+
+let count t ?tx c selector =
+  let selector = Query.Matcher.compile selector in
+  reading t ?tx (fun w -> Reader.count w c selector)
+
+let distinct t ?tx c key selector =
+  let selector = Query.Matcher.compile selector in
+  reading t ?tx (fun w -> Reader.distinct w c selector key)
+
+let aggregate t ?tx c stages =
+  let stages, output = Query.Output.split stages in
+  let run w = Reader.aggregate ?most:t.most w t.catalog c stages in
+  match output with
+  | None -> reading t ?tx run
+  | Some o -> writing t ?tx (collection t o.into) (fun w -> Write.output t.write w o (run w)); []
+let explain t ?sort ?limit c selector = reading t (fun w -> Reader.explain w c (query ?sort ?limit selector))
+let on_scan = Reader.on_scan
+
+(* ---- observing ---------------------------------------------------------------------------------------------- *)
+
+(* The observer is registered first and reads then: what it reads has a number, and of what was committed up to that it need
+   not hear. *)
+let observe_changes t (c : collection) q ~added ~changed ~removed =
+  let q = Observer.query q in
+  let since = ref max_int in
+  let window () =
+    reading t (fun w ->
+        since := Store.id w.txn;
+        List.of_seq (Seq.map Reader.document (Reader.find ?most:t.most w c q)))
+  in
+  let observer = Observer.create q ~window ~added ~changed ~removed in
+  let hear (id, (change : Catalog.change)) = if id > !since then Observer.change observer ~before:change.before ~after:change.after in
+  let sub = Fanout.subscribe c.fan ~ready:false hear in
+  match Observer.start observer (window ()) with
+  | () -> Fanout.ready c.fan sub; fun () -> Fanout.unsubscribe c.fan sub
+  | exception e -> Fanout.unsubscribe c.fan sub; raise e
+
+let fence (c : collection) k = Fanout.on_drained c.fan k
+
+(* ---- the catalog ---------------------------------------------------------------------------------------------- *)
+
+(* What changes the catalog is in the log too, for a replica. *)
+let command t (w : Write.work) name what v =
+  Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Some (Codec.encode (Bson.doc [ (what, v) ])))
+
+let specs (c : collection) = List.map (fun (i : Catalog.index) -> i.spec) c.indexes
+let indexes (c : collection) = List.filter_map (fun (i : Catalog.index) -> if i.ready then Some i.spec else None) c.indexes
+let index_names c = List.map (fun (s : Query.Key.spec) -> s.name) (specs c)
+let validator (c : collection) = Option.map fst c.validator
+let at_a_time = 1000
+
+let drop_index_in t w (c : collection) name =
+  match List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes with
+  | None -> false
+  | Some index -> Catalog.drop_index t.catalog w c index; true
+
+(* long work lets others go on in between *)
+let breathe () = if in_fiber () then Eio.Fiber.yield ()
+
+let fill t c index =
+  let rec go from =
+    match submit t ~alone:false (fun w -> if List.memq index c.Catalog.indexes then Write.fill t.write w c index ~from ~most:at_a_time else None) with
+    | Some next -> breathe (); go next
+    | None -> ()
+  in
+  match go "" with
+  | () -> submit t ~alone:true (fun w -> if List.memq index c.indexes then Catalog.set_ready t.catalog w c index)
+  | exception e ->
+    submit t ~alone:true (fun w -> if drop_index_in t w c index.spec.name then command t w c.name "dropIndex" (String index.spec.name));
+    raise e
+
+let expire t =
+  let now = Unix.gettimeofday () in
+  List.iter
+    (fun (c : collection) ->
+      List.iter
+        (fun (i : Catalog.index) ->
+          match (i.spec.expire_after, i.spec.fields) with
+          | Some seconds, [ field ] when i.ready ->
+            let limit = Bson.Date (Int64.of_float ((now -. seconds) *. 1000.)) in
+            let old = (field.name, Bson.doc [ ("$lt", limit) ]) in
+            (* others write in between *)
+            let rec go () =
+              let found = find t c ~limit:at_a_time ~fields:(Bson.doc [ ("_id", Bson.int 1) ]) (Bson.doc [ old ]) in
+              if found <> [] then begin
+                let ids = Bson.array (List.filter_map (fun d -> Bson.get d "_id") found) in
+                ignore (remove t c (Bson.doc [ ("_id", Bson.doc [ ("$in", ids) ]); old ]));
+                if List.compare_length_with found at_a_time = 0 then (breathe (); go ())
+              end
+            in
+            go ()
+          | _ -> ())
+        c.indexes)
+    (Catalog.all t.catalog)
+
+(* begun by the first index that needs it *)
+let watch_expiry t =
+  let needed = List.exists (fun c -> List.exists (fun (s : Query.Key.spec) -> s.expire_after <> None) (specs c)) (Catalog.all t.catalog) in
+  if needed && not t.expiring then begin
+    t.expiring <- true;
+    Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
+        while not (Atomic.get t.closed) do
+          Eio_unix.sleep 60.;
+          try if not (Atomic.get t.closed) then expire t with Closed | Store.Full_disk | Query.Refused.Refused _ -> ()
+        done;
+        `Stop_daemon)
+  end
+
+let build t c spec ~logged =
+  if not (Query.Key.known spec (specs c)) then begin
+    let made =
+      submit t ~alone:true (fun w ->
+          if Query.Key.known spec (specs c) then None
+          else begin
+            let index = Catalog.add_index t.catalog w c spec ~ready:spec.unique in
+            if spec.unique then begin
+              let rec all from = Option.iter all (Write.fill t.write w c index ~from ~most:at_a_time) in
+              all ""
+            end;
+            if logged then command t w c.name "createIndex" (Bson.doc (Query.Key.description spec));
+            Some index
+          end)
+    in
+    Option.iter (fun (index : Catalog.index) -> if not index.ready then fill t c index) made;
+    if spec.expire_after <> None then watch_expiry t
+  end
+
+let create_index t c spec = build t c spec ~logged:true
+
+let ensure_index ?partial ?expire_after t c ~name ~keys ~unique ~sparse =
+  create_index t c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after keys)
+
+let drop_index t c ~name =
+  if List.mem name (index_names c) then
+    submit t ~alone:true (fun w -> if drop_index_in t w c name then command t w c.name "dropIndex" (String name))
+
+let drop_in t (w : Write.work) name =
+  match Catalog.existing t.catalog name with
+  | None -> false
+  | Some c ->
+    if Fanout.count c.fan > 0 then
+      Seq.iter (fun f -> w.changes <- (c, { before = Some (Reader.document f); after = None }) :: w.changes) (Reader.find w c (query (Bson.doc [])));
+    Catalog.drop t.catalog w c;
+    true
+
+let drop_collection t name = submit t ~alone:true (fun w -> if drop_in t w name then command t w name "drop" Null)
+
+let rename_in t (w : Write.work) name into =
+  match Catalog.existing t.catalog name with
+  | None -> Query.Refused.refuse 26 "Source collection %s does not exist" name
+  | Some c when List.exists (fun (i : Catalog.index) -> not i.ready) c.indexes ->
+    Query.Refused.refuse 117 "an index of %s is being built" name
+  | Some c ->
+    let target = Catalog.collection t.catalog into in
+    let told (c : collection) = Fanout.count c.fan > 0 in
+    let docs = if told c || told target then List.of_seq (Seq.map Reader.document (Reader.find w c (query (Bson.doc [])))) else [] in
+    Catalog.rename t.catalog w c target;
+    let tell c change = if told c then List.iter (fun d -> w.changes <- (c, change d) :: w.changes) docs in
+    tell c (fun d -> { Catalog.before = Some d; after = None });
+    tell target (fun d -> { Catalog.before = None; after = Some d })
+
+let rename_collection t ?(replace = false) name ~into =
+  let c = collection t into in
+  if name <> into then
+    submit t ~alone:true (fun w ->
+        if c.listed && not replace then Query.Refused.refuse 48 "target namespace exists";
+        if drop_in t w into then command t w into "drop" Null;
+        rename_in t w name into;
+        command t w name "rename" (String into))
+
+let create_collection t c ?validator () =
+  if not (c.Catalog.listed && Option.equal Bson.same (Option.map fst c.validator) validator) then
+    submit t ~alone:true (fun w ->
+        Catalog.set_validator t.catalog w c validator;
+        command t w c.name "validator" (Option.value ~default:Bson.Null validator))
+
+let set_validator t c v =
+  if not (Option.equal Bson.same (validator c) v) then
+    submit t ~alone:true (fun w ->
+        Catalog.set_validator t.catalog w c v;
+        command t w c.name "validator" (Option.value ~default:Bson.Null v))
+
+type sizes = { documents : int; bytes : int; index_bytes : (string * int) list }
+
+let sizes t c =
+  reading t (fun w ->
+      match Catalog.table w c with
+      | None -> { documents = 0; bytes = 0; index_bytes = [] }
+      | Some records ->
+        { documents = Store.entries w.txn records;
+          bytes = Store.bytes w.txn records;
+          index_bytes = List.map (fun (i : Catalog.index) -> (i.spec.name, Store.bytes w.txn i.table)) c.indexes })
+
+(* ---- the log ------------------------------------------------------------------------------------------------------ *)
+
+let oplog_lsn t = reading t (fun w -> Oplog.last t.log w.txn)
+let oplog_floor t = reading t (fun w -> Oplog.first t.log w.txn)
+let oplog_tail t ~from_lsn ~limit = reading t (fun w -> Oplog.after t.log w.txn from_lsn ~limit)
+
+let apply_command t (e : Oplog.entry) =
+  let c = Catalog.collection t.catalog e.ns in
+  let recorded (w : Write.work) = Oplog.record t.log w.txn e in
+  match Option.map Bson.fields e.doc with
+  | Some [ ("createIndex", spec) ] ->
+    (* where it came from it was given up as well, and its removal is one of the next entries *)
+    (try build t c (Query.Key.of_description spec) ~logged:false with Query.Refused.Refused _ -> ());
+    submit t ~alone:false recorded
+  | Some [ ("dropIndex", String name) ] -> submit t ~alone:true (fun w -> ignore (drop_index_in t w c name); recorded w)
+  | Some [ ("drop", _) ] -> submit t ~alone:true (fun w -> ignore (drop_in t w e.ns); recorded w)
+  | Some [ ("rename", String into) ] -> submit t ~alone:true (fun w -> rename_in t w e.ns into; recorded w)
+  | Some [ ("validator", v) ] ->
+    submit t ~alone:true (fun w -> Catalog.set_validator t.catalog w c (if v = Null then None else Some v); recorded w)
+  | _ -> submit t ~alone:false recorded
+
+let oplog_apply t entries =
+  let last = oplog_lsn t in
+  let rec go = function
+    | [] -> ()
+    | ({ Oplog.op = Command; _ } as e) :: rest -> apply_command t e; go rest
+    | entries ->
+      let rec documents all = function ({ Oplog.op = Command; _ } :: _ | []) as rest -> (List.rev all, rest) | e :: rest -> documents (e :: all) rest in
+      let now, rest = documents [] entries in
+      submit t ~alone:true (fun w -> List.iter (Write.replay t.write w) now);
+      breathe ();
+      go rest
+  in
+  go (List.filter (fun (e : Oplog.entry) -> Int64.compare e.lsn last > 0) entries)
+
+(* ---- opening and closing -------------------------------------------------------------------------------------------- *)
+
+let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?(oplog_keep = 1_000_000) dir =
+  Burrow_system.install ();
+  let store = Store.open_ ?map_size ?max_dbs ?durability dir in
+  match
+    let catalog = Catalog.open_ store in
+    (catalog, Oplog.open_ ~keep:oplog_keep store)
+  with
+  | exception e -> Store.close store; raise e
+  | catalog, log ->
+    let ended, ending = Eio.Promise.create () in
+    let t =
+      { store; catalog; log; write = { catalog; log }; most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create ();
+        queue = Eio.Stream.create 4096; closed = Atomic.make false; ended; crowded = false; at_once = 0; seen = -1; turn = Atomic.make 0; held_since = None; expiring = false }
+    in
+    Eio.Fiber.fork_daemon ~sw (fun () -> write_all t; Eio.Promise.resolve ending (); `Stop_daemon);
+    watch_expiry t;
+    (* indexes that were being built when the process ended *)
+    List.iter
+      (fun (c : collection) ->
+        List.iter
+          (fun (i : Catalog.index) ->
+            if not i.ready then
+              Eio.Fiber.fork_daemon ~sw (fun () -> (try fill t c i with Closed | Query.Refused.Refused _ | Store.Full_disk -> ()); `Stop_daemon))
+          c.indexes)
+      (Catalog.all catalog);
+    Eio.Switch.on_release sw (fun () -> if not (Atomic.exchange t.closed true) then Store.close t.store);
+    t
+
+let is_closed t = Atomic.get t.closed
 
 let close t =
-  Eio.Stream.add t.queue Quit;
-  Eio.Promise.await t.writer_done;
-  Store.close t.store
+  if not (Atomic.exchange t.closed true) then begin
+    Eio.Stream.add t.queue None;
+    Eio.Promise.await t.ended;
+    Eio.Mutex.use_rw ~protect:true t.lock (fun () -> Store.close t.store)
+  end
 
-let store t = t.store
-
-(* Online hot backup (see the .mli): the storage facade copies a consistent snapshot off the write path,
-   so writers keep running. Restore = open the resulting directory as a database. *)
-let backup t ~dir ?compact () = Store.backup t.store ~dir ?compact ()
+let backup t ?(compact = true) dir = Store.backup t.store ~dir ~compact
 let usage t = Store.usage t.store
-
-(* how long the current workflow transaction has held the global write lock (None when idle) — see the
-   .mli; a long hold stalls all writes, so observability/a watchdog polls this to alarm. *)
-let transaction_held_for t =
-  match t.txn_held_since with None -> None | Some since -> Some (Unix.gettimeofday () -. since)
-
-(* the change log (see the .mli): consumers — change streams / PITR / replication — tail it from an LSN *)
-let oplog_lsn t = Oplog.current_lsn t.oplog
-let oplog_floor t = Store.read t.store (fun txn -> Oplog.oldest_lsn t.oplog txn)
-let oplog_tail t ~from_lsn ~limit = Store.read t.store (fun txn -> Oplog.tail t.oplog txn ~from_lsn ~limit)
-
-(* An EXISTING collection resolves without the write lock (the catalog cache is lock-free): a workflow's
-   open transaction holds that lock, so a lookup inside it — the outbox resolving its collection per
-   enqueue, a workflow's second collection — would otherwise wait on itself forever. Only CREATING a
-   collection is DDL; it re-checks under the lock (another fiber may have just created it). *)
-let collection t name =
-  match Catalog.collection_opt t.cat name with
-  | Some c -> c
-  | None -> with_write t (fun () -> Catalog.collection t.cat name)
-let collection_opt t name = Catalog.collection_opt t.cat name
-let collection_names t = List.map (fun (c : Catalog.collection) -> c.Catalog.name) (Catalog.collections t.cat)
-
-(* ---- ids ---------------------------------------------------------------------------------- *)
-
-let id_to_string = function B.Object_id h -> h | B.String s -> s | other -> B.to_string other
-
-(* the inserted document with an [_id] guaranteed (generated as an ObjectId when absent, matching the
-   mongod path Burrow replaces); returns the id value and the (possibly extended) document *)
-let ensure_id (doc : B.t) : B.t * B.t =
-  match doc with
-  | B.Document fields -> (
-    match List.assoc_opt "_id" fields with
-    | Some id -> (id, doc)
-    | None ->
-      let id = B.Object_id (Query.Id.object_id ()) in
-      (id, B.Document (("_id", id) :: fields)))
-  | _ -> invalid_arg "Burrow: insert expects a Document"
-
-(* ---- writes (through the group-committing writer fiber) ----------------------------------- *)
-
-let insert t (c : collection) doc =
-  let id, doc = ensure_id doc in
-  submit t ~coll:c.name (fun txn ->
-      Write.insert txn c doc;
-      Oplog.append t.oplog txn ~op:Oplog.Insert ~ns:c.name ~id ~doc:(Some doc));
-  id_to_string id
-
-let update t (c : collection) ~multi ~upsert selector modifier =
-  submit t ~coll:c.name (fun txn ->
-      let affected = Write.update txn c ~multi ~upsert selector modifier in
-      List.iter
-        (fun (id, new_doc) -> Oplog.append t.oplog txn ~op:Oplog.Update ~ns:c.name ~id ~doc:(Some new_doc))
-        affected;
-      List.length affected)
-
-let remove t (c : collection) selector =
-  submit t ~coll:c.name (fun txn ->
-      let ids = Write.remove txn c selector in
-      List.iter (fun id -> Oplog.append t.oplog txn ~op:Oplog.Delete ~ns:c.name ~id ~doc:None) ids;
-      List.length ids)
-
-(* ---- reads -------------------------------------------------------------------------------- *)
-
-(* only the path that reads everything looks here *)
-let on_scan : (string -> selector:B.t -> unit) ref = ref (fun _ ~selector:_ -> ())
-
-let plan_for (c : collection) ~selector ~sort =
-  match Planner.plan c.indexes ~selector ~sort with
-  | Plan.Collection_scan as plan -> if selector <> B.Document [] then !on_scan c.name ~selector; plan
-  | plan -> plan
-
-let find t (c : collection) ~selector ~sort ~skip ~limit ~fields =
-  Store.read t.store (fun txn ->
-      let plan = plan_for c ~selector ~sort in
-      Executor.find ?cap:t.query_limit txn c plan ~selector ~sort ~skip ~limit ~fields)
-
-let find_one t (c : collection) ~selector ~sort ~skip ~fields =
-  Store.read t.store (fun txn ->
-      let plan = plan_for c ~selector ~sort in
-      Executor.find_one ?cap:t.query_limit txn c plan ~selector ~sort ~skip ~fields)
-
-let count t (c : collection) ~selector =
-  Store.read t.store (fun txn ->
-      let plan = plan_for c ~selector ~sort:(B.Document []) in
-      Executor.count txn c plan ~selector)
-
-(* Describe the access path the planner would choose for the query WITHOUT executing it — the winningPlan
-   doc (Mongo queryPlanner shape): stage + indexName + direction. For diagnostics / the [explain] command. *)
-let explain _t (c : collection) ~selector ~sort : B.t =
-  let ixscan index reverse =
-    B.Document
-      [ ("stage", B.String "IXSCAN"); ("indexName", B.String index);
-        ("direction", B.String (if reverse then "backward" else "forward")) ]
-  in
-  match Planner.plan c.indexes ~selector ~sort with
-  | Plan.Id_point _ -> B.Document [ ("stage", B.String "IDHACK") ]
-  | Plan.Collection_scan -> B.Document [ ("stage", B.String "COLLSCAN"); ("direction", B.String "forward") ]
-  | Plan.Index_scan { index; reverse; _ } -> ixscan index reverse
-  | Plan.Index_union pairs ->
-    B.Document [ ("stage", B.String "OR"); ("inputStages", B.Array (List.map (fun (i, _) -> ixscan i false) pairs)) ]
-  | Plan.Index_intersect pairs ->
-    B.Document [ ("stage", B.String "AND_SORTED"); ("inputStages", B.Array (List.map (fun (i, _) -> ixscan i false) pairs)) ]
-
-(* distinct values of [key] (dotted path) across documents matching [selector]; array values are
-   unwrapped and the result deduped by the total Bson order *)
-let distinct t (c : collection) ~key ~selector =
-  let docs =
-    Store.read t.store (fun txn ->
-        let plan = plan_for c ~selector ~sort:(B.Document []) in
-        Executor.matched ?cap:t.query_limit txn c plan ~selector)
-  in
-  List.sort_uniq B.compare
-    (List.concat_map
-       (fun d -> match Query.Matcher.get_path d key with None -> [] | Some (B.Array els) -> els | Some v -> [ v ])
-       docs)
-
-(* one-shot aggregation pipeline over the collection's documents (reuses the pure pipeline engine);
-   [lookup] resolves a foreign collection for $lookup / $unionWith *)
-let aggregate t (c : collection) ?(lookup = fun _ -> []) pipeline =
-  let docs =
-    Store.read t.store (fun txn ->
-        let acc = ref [] in
-        Record.iter txn c.records (fun ~id_key:_ ~doc -> acc := doc :: !acc; true);
-        List.rev !acc)
-  in
-  (match t.query_limit with
-   | Some n when List.compare_length_with docs n > 0 -> raise (Executor.Result_too_large n)
-   | _ -> ());
-  Query.Aggregate.run ~lookup pipeline docs
-
-(* ---- workflow transactions (the native-rollback backend for [Burrow_db.Tx]) -----------
-   A workflow must commit or roll back ATOMICALLY. [begin_txn] takes the single write lock and opens ONE
-   parent LMDB txn for the whole workflow; the workflow's reads and writes route through it (the [*_in]
-   ops — and because an LMDB write txn reads its own pending writes, read-your-writes is free, matching
-   the in-memory backend). [commit_txn] commits the parent ONCE (one fsync) then reveals the deltas to
-   observers; [abort_txn] discards them (observers never saw the pending intermediate states, so there is
-   nothing to un-notify). The group-committing writer fiber and DDL block on the SAME write lock for the
-   workflow's duration — exactly the single-writer serialization LMDB requires and the in-memory
-   transaction already imposes. The non-transactional path (submit / the writer) is completely untouched.
-   (Holding the lock across an in-workflow external call serializes other writes for that span; shortening
-   the held txn around the cliff is the §7 follow-on, not needed for correctness.) *)
-type session = { sparent : [ `W ] Store.txn; mutable stouched : string list; soplog : Oplog.t }
-
-let begin_txn t : session =
-  Eio.Mutex.lock t.write_lock;
-  t.txn_held_since <- Some (Unix.gettimeofday ());
-  { sparent = Store.begin_write t.store; stouched = []; soplog = t.oplog }
-
-let commit_txn t (s : session) : unit =
-  Fun.protect ~finally:(fun () -> t.txn_held_since <- None; Eio.Mutex.unlock t.write_lock) (fun () ->
-      Store.commit_durable t.store s.sparent);
-  (* committed + durable: reveal each touched collection's new state to observers, once *)
-  List.sort_uniq String.compare s.stouched |> List.iter (fun coll -> Observe.notify t.observers ~coll)
-
-let abort_txn t (s : session) : unit =
-  Fun.protect ~finally:(fun () -> t.txn_held_since <- None; Eio.Mutex.unlock t.write_lock) (fun () -> Store.abort s.sparent)
-
-let touched_in (s : session) (c : collection) = s.stouched <- c.name :: s.stouched
-
-let insert_in (s : session) (c : collection) doc =
-  let id, doc = ensure_id doc in
-  Write.insert s.sparent c doc;
-  Oplog.append s.soplog s.sparent ~op:Oplog.Insert ~ns:c.name ~id ~doc:(Some doc);
-  touched_in s c;
-  id_to_string id
-
-let update_in (s : session) (c : collection) ~multi ~upsert selector modifier =
-  let affected = Write.update s.sparent c ~multi ~upsert selector modifier in
-  List.iter
-    (fun (id, new_doc) -> Oplog.append s.soplog s.sparent ~op:Oplog.Update ~ns:c.name ~id ~doc:(Some new_doc))
-    affected;
-  touched_in s c;
-  List.length affected
-
-let remove_in (s : session) (c : collection) selector =
-  let ids = Write.remove s.sparent c selector in
-  List.iter (fun id -> Oplog.append s.soplog s.sparent ~op:Oplog.Delete ~ns:c.name ~id ~doc:None) ids;
-  touched_in s c;
-  List.length ids
-
-let find_in (s : session) (c : collection) ~selector ~sort ~skip ~limit ~fields =
-  let plan = plan_for c ~selector ~sort in
-  Executor.find s.sparent c plan ~selector ~sort ~skip ~limit ~fields
-
-let find_one_in (s : session) (c : collection) ~selector ~sort ~skip ~fields =
-  let plan = plan_for c ~selector ~sort in
-  Executor.find_one s.sparent c plan ~selector ~sort ~skip ~fields
-
-let count_in (s : session) (c : collection) ~selector =
-  let plan = plan_for c ~selector ~sort:(B.Document []) in
-  Executor.count s.sparent c plan ~selector
-
-let distinct_in (s : session) (c : collection) ~key ~selector =
-  let docs =
-    let plan = plan_for c ~selector ~sort:(B.Document []) in
-    Executor.matched s.sparent c plan ~selector
-  in
-  List.sort_uniq B.compare
-    (List.concat_map
-       (fun d -> match Query.Matcher.get_path d key with None -> [] | Some (B.Array els) -> els | Some v -> [ v ])
-       docs)
-
-let aggregate_in (s : session) (c : collection) ?(lookup = fun _ -> []) pipeline =
-  let docs =
-    let acc = ref [] in
-    Record.iter s.sparent c.records (fun ~id_key:_ ~doc -> acc := doc :: !acc; true);
-    List.rev !acc
-  in
-  Query.Aggregate.run ~lookup pipeline docs
-
-(* ---- live observation (observeChanges) ---------------------------------------------------- *)
-
-let strip_id = function
-  | B.Document fs -> B.Document (List.filter (fun (k, _) -> k <> "_id") fs)
-  | d -> d
-
-(* Register a live observer over the query. The recompute closure re-runs the query (membership via a
-   full recompute, so sort/skip/limit are honored), keying by the document's [_id] and emitting the
-   projected fields with [_id] stripped. Returns the unregister function. *)
-let observe_changes t (c : collection) ~selector ~sort ~skip ~limit ~fields ~added ~changed ~removed =
-  let proj = if fields = B.Document [] then None else Some (Query.Projection.of_fields fields) in
-  let recompute () =
-    Store.read t.store (fun txn ->
-        let plan = plan_for c ~selector ~sort in
-        let docs = Executor.find txn c plan ~selector ~sort ~skip ~limit ~fields:(B.Document []) in
-        List.map
-          (fun d ->
-            let id = id_to_string (Option.value ~default:B.Null (B.get d "_id")) in
-            let f = match proj with None -> d | Some p -> Query.Projection.apply p d in
-            (id, strip_id f))
-          docs)
-  in
-  Observe.add t.observers ~coll:c.name ~recompute ~added ~changed ~removed
-
-(* Notification is synchronous within each write, so by the time a write returns its deltas are
-   delivered; the fence runs immediately. *)
-let fence _t (_c : collection) k = k ()
-
-(* ---- index / validator DDL ---------------------------------------------------------------- *)
-
-(* an online backfill submits this many records per chunk through the writer, so live writes interleave *)
-let online_index_chunk = 1000
-
-(* DDL descriptors carried in a Command oplog entry, so a replica replays the schema change (index build /
-   drop), not just document writes — keeping its query plans in parity with the source. *)
-let ddl_create_index ~name ~keys ~unique ~sparse =
-  B.Document
-    [ ("ddl", B.String "createIndex"); ("name", B.String name); ("keys", keys); ("unique", B.Bool unique);
-      ("sparse", B.Bool sparse) ]
-
-let ddl_drop_index ~name = B.Document [ ("ddl", B.String "dropIndex"); ("name", B.String name) ]
-let ddl_drop_collection () = B.Document [ ("ddl", B.String "dropCollection") ]
-
-let ddl_set_validator v =
-  B.Document (("ddl", B.String "setValidator") :: (match v with Some s -> [ ("validator", s) ] | None -> []))
-
-(* the index build WITHOUT logging — shared by the public [ensure_index] and oplog replay. Returns whether
-   it actually created the index (idempotent: an existing name is a no-op returning [false]). *)
-let ensure_index_core t (c : collection) ~name ~keys ~unique ~sparse =
-  (* an index that already exists is a lock-free no-op (boot-time reconciliation re-ensures every declared
-     index, and may do so inside a workflow's transaction) — the paths below re-check under the lock *)
-  if List.mem name (Catalog.index_names c) then false
-  else if unique then
-    (* unique: build SYNCHRONOUSLY under the write lock. A partial unique index can't validate concurrent
-       writes (a not-yet-backfilled row's conflict would be missed), so it isn't exposed until fully
-       built — the whole backfill runs in one held transaction. *)
-    with_write t (fun () ->
-        match Catalog.ensure_index t.cat c ~name ~keys ~unique ~sparse ~ready:true with
-        | None -> false
-        | Some idx -> Store.write t.store (fun txn -> Write.backfill_index txn c idx); true)
-  else begin
-    (* non-unique: build ONLINE. Phase 1 — register [ready=false]: the planner skips it (a query never
-       sees partial results) while new writes still maintain it (it's in [c.indexes]). Phase 2 — backfill
-       existing records in chunks SUBMITTED THROUGH THE WRITER, so other writes interleave between chunks
-       (no long lock). Phase 3 — flip it ready. A crash mid-build leaves [ready=false] on disk, which
-       {!Catalog.open_} drops on reopen. *)
-    match with_write t (fun () -> Catalog.ensure_index t.cat c ~name ~keys ~unique ~sparse ~ready:false) with
-    | None -> false
-    | Some idx ->
-      let rec backfill from =
-        let n, last = submit t ~coll:c.name (fun txn -> Write.backfill_chunk txn c idx ~from ~limit:online_index_chunk) in
-        if n >= online_index_chunk then backfill last
-      in
-      backfill None;
-      with_write t (fun () -> Catalog.set_index_ready t.cat c idx);
-      true
-  end
-
-let ensure_index t (c : collection) ~name ~keys ~unique ~sparse =
-  (* log the DDL only when an index was actually created, so a repeated ensure at startup isn't re-logged *)
-  if ensure_index_core t c ~name ~keys ~unique ~sparse then
-    submit t ~coll:c.name (fun txn ->
-        Oplog.append t.oplog txn ~op:Oplog.Command ~ns:c.name ~id:B.Null
-          ~doc:(Some (ddl_create_index ~name ~keys ~unique ~sparse)))
-
-(* the index drop WITHOUT logging. Returns whether the index existed (so the public op logs only real drops). *)
-let drop_index_core t (c : collection) ~name =
-  let existed = List.mem name (Catalog.index_names c) in
-  with_write t (fun () -> Catalog.drop_index t.cat c ~name);
-  existed
-
-let drop_index t (c : collection) ~name =
-  if drop_index_core t c ~name then
-    submit t ~coll:c.name (fun txn ->
-        Oplog.append t.oplog txn ~op:Oplog.Command ~ns:c.name ~id:B.Null ~doc:(Some (ddl_drop_index ~name)))
-
-(* drop a whole collection (not just empty it): removes its records, indexes, validator, and catalog entry.
-   Logs a Command only when the collection existed, so a repeated drop isn't re-logged. *)
-let drop_collection t name =
-  if with_write t (fun () -> Catalog.drop_collection t.cat name) then
-    submit t ~coll:name (fun txn ->
-        Oplog.append t.oplog txn ~op:Oplog.Command ~ns:name ~id:B.Null ~doc:(Some (ddl_drop_collection ())))
-let index_names (c : collection) = Catalog.index_names c
-
-let index_specs (c : collection) =
-  List.map (fun (i : Catalog.index) -> (i.Catalog.iname, i.Catalog.keys, i.Catalog.unique)) c.Catalog.indexes
-let validator (c : collection) = Catalog.validator c
-
-(* an unchanged validator is a lock-free no-op — no write, and no oplog entry (boot-time reconciliation
-   installs every declared validator on every start, which must neither re-log the DDL nor wait on a
-   workflow's held write lock) *)
-let set_validator t (c : collection) v =
-  if Option.equal Bson.equal (Catalog.validator c) v then ()
-  else begin
-  with_write t (fun () -> Catalog.set_validator t.cat c v);
-  submit t ~coll:c.name (fun txn ->
-      Oplog.append t.oplog txn ~op:Oplog.Command ~ns:c.name ~id:B.Null ~doc:(Some (ddl_set_validator v)))
-  end
-
-(* replay a DDL command entry on a replica: re-run the schema change via the NON-logging cores *)
-let apply_ddl t ~ns d =
-  match B.get_string d "ddl" with
-  | Some "createIndex" ->
-    ignore
-      (ensure_index_core t (collection t ns)
-         ~name:(Option.value ~default:"" (B.get_string d "name"))
-         ~keys:(Option.value ~default:(B.Document []) (B.get d "keys"))
-         ~unique:(Option.value ~default:false (B.get_bool d "unique"))
-         ~sparse:(Option.value ~default:false (B.get_bool d "sparse")))
-  | Some "dropIndex" -> ignore (drop_index_core t (collection t ns) ~name:(Option.value ~default:"" (B.get_string d "name")))
-  | Some "dropCollection" -> ignore (with_write t (fun () -> Catalog.drop_collection t.cat ns))
-  | Some "setValidator" ->
-    (* resolve the collection OUTSIDE the write lock — [collection] itself takes it, and the mutex is not
-       reentrant (nesting it deadlocks) *)
-    let c = collection t ns in
-    with_write t (fun () -> Catalog.set_validator t.cat c (B.get d "validator"))
-  | _ -> ()
-
-(* apply one change-log entry idempotently to THIS engine — a data OR schema change, NOT re-appended to the
-   oplog (replay must not re-log). Routes CRUD through the writer for the single-writer invariant; a Command
-   replays the DDL via {!apply_ddl}. The PITR-replay / replica-follower path. *)
-let oplog_apply t (e : Oplog.entry) =
-  match e.Oplog.op with
-  | Oplog.Command -> ( match e.Oplog.doc with Some d -> apply_ddl t ~ns:e.Oplog.ns d | None -> ())
-  | _ ->
-    let c = collection t e.Oplog.ns in
-    submit t ~coll:c.name (fun txn ->
-        match (e.Oplog.op, e.Oplog.doc) with
-        | (Oplog.Insert | Oplog.Update), Some d -> Write.replace_by_id txn c ~id:e.Oplog.id d
-        | Oplog.Delete, _ -> Write.remove_by_id txn c ~id:e.Oplog.id
-        | _ -> ())
+let sync t = Store.sync t.store

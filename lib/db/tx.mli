@@ -11,6 +11,3 @@ val touch : t -> Minimongo.t -> unit
 
 val in_engine : t -> Burrow.Engine.t -> Burrow.Engine.session
 val in_remote : t -> Driver.database -> Driver.raw
-
-val holds : Burrow.Engine.t -> bool
-(* whether this fiber's transaction has the write lock of that database *)

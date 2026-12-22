@@ -1,0 +1,135 @@
+(* What indexes refuse, how they come and go, and that they stay with the documents. *)
+open Support
+
+let doc n more = d (("_id", i n) :: more)
+
+let%test_unit "unique" =
+  with_docs [ doc 1 [ ("u", i 1) ]; doc 2 [ ("u", i 2) ] ] (fun db c ->
+      index ~unique:true db c [ ("u", up) ];
+      refused 11000 (fun () -> Engine.insert db c (doc 3 [ ("u", i 1) ]));
+      refused 11000 (fun () -> Engine.insert db c (doc 3 [ ("u", l [ i 5; i 2 ]) ]));
+      check_ids "nothing of them is left" [] (Engine.find db c (d [ ("u", i 5) ]));
+      ignore (Engine.insert db c (doc 3 []));
+      refused 11000 (fun () -> Engine.insert db c (doc 4 []));
+      (* a document may take the value that it gives up *)
+      ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 1) ]) (set [ ("u", l [ i 1; i 7 ]) ]));
+      ignore (Engine.remove db c (d [ ("_id", i 2) ]));
+      ignore (Engine.insert db c (doc 5 [ ("u", i 2) ])))
+
+let%test_unit "unique, of long values that differ at the end" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      index ~unique:true db c [ ("u", up) ];
+      let long e = s (String.make 5000 'x' ^ e) in
+      ignore (Engine.insert db c (doc 1 [ ("u", long "a") ]));
+      ignore (Engine.insert db c (doc 2 [ ("u", long "b") ]));
+      refused 11000 (fun () -> Engine.insert db c (doc 3 [ ("u", long "a") ]));
+      check_ids "found" [ "2" ] (Engine.find db c (d [ ("u", long "b") ])))
+
+let%test_unit "unique and sparse, or only for some" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      index ~unique:true ~sparse:true db c [ ("mail", up) ];
+      index ~unique:true ~partial:(d [ ("live", Bool true) ]) db c [ ("nick", up) ];
+      List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("nick", s "x") ]))) [ 1; 2; 3 ];
+      ignore (Engine.insert db c (doc 4 [ ("mail", s "a"); ("nick", s "x"); ("live", Bool true) ]));
+      refused 11000 (fun () -> Engine.insert db c (doc 5 [ ("mail", s "a") ]));
+      refused 11000 (fun () -> Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 1) ]) (set [ ("live", Bool true) ])))
+
+let%test_unit "one that cannot be made is not there" =
+  with_docs [ doc 1 [ ("u", i 1); ("p", l []); ("q", l []) ]; doc 2 [ ("u", i 1) ] ] (fun db c ->
+      refused 11000 (fun () -> index ~unique:true db c [ ("u", up) ]);
+      refused 171 (fun () -> index db c [ ("p", up); ("q", up) ]);
+      refused 171 (fun () -> index db c [ ("p.x", up); ("q", up) ]);
+      check "none" (Engine.index_names c = []);
+      ignore (Engine.insert db c (doc 3 [ ("u", i 1); ("p", l []); ("q", l []) ])))
+
+let%test_unit "declared again" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      let make ?(name = "one") ?(unique = false) keys = Engine.ensure_index db c ~name ~keys:(d keys) ~unique ~sparse:false in
+      make [ ("a", up) ];
+      make [ ("a", up) ];
+      refused 86 (fun () -> make [ ("b", up) ]);
+      refused 85 (fun () -> make ~name:"two" [ ("a", up) ]);
+      refused 86 (fun () -> make ~unique:true [ ("a", up) ]);
+      make ~name:"two" ~unique:true [ ("a", up) ];
+      Engine.drop_index db c ~name:"two";
+      Engine.drop_index db c ~name:"one";
+      Engine.drop_index db c ~name:"one";
+      make [ ("b", up) ];
+      check "the new one" (Engine.index_names c = [ "one" ]))
+
+let explained db c q name = check_eq "the index in use" ~show:Fun.id ~expected:name ~got:(Option.value ~default:"none" (Bson.get_string (Engine.explain db c q) "indexName"))
+
+let%test_unit "built while others write" =
+  let n = 5000 in
+  with_docs (List.init n (fun k -> doc k [ ("n", i (k mod 7)) ])) (fun db c ->
+      let building = ref true and written = ref 0 in
+      Eio.Fiber.both
+        (fun () -> index db c [ ("n", up) ]; building := false)
+        (fun () ->
+          while !building do
+            let k = !written in
+            incr written;
+            ignore (Engine.insert db c (doc (n + k) [ ("n", i 3) ]));
+            ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i (n - 1 - k)) ]) (set [ ("n", i 3) ]));
+            ignore (Engine.remove db c (d [ ("_id", i k) ]))
+          done);
+      check "several came in between" (!written > 1);
+      let q = d [ ("n", i 3) ] in
+      explained db c q "n_1";
+      let by_id = d [ ("_id", up) ] in
+      let looked = List.filter (fun x -> Bson.get x "n" = Some (Bson.Int 3)) (Engine.find db c ~sort:by_id all) in
+      check_docs "the same documents" looked (Engine.find db c ~sort:by_id q))
+
+let%test_unit "a build that was interrupted is done when the database is opened" =
+  let dir = directory () in
+  with_db ~dir (fun db -> let c = Engine.collection db "t" in for n = 1 to 50 do ignore (Engine.insert db c (doc n [ ("n", i n) ])) done);
+  eio (fun _ ->
+      let store = Store.open_ ~durability:No_sync dir in
+      let catalog = Catalog.open_ store in
+      let work = Catalog.work (Store.begin_write store) in
+      ignore (Catalog.add_index catalog work (Catalog.collection catalog "t") (Query.Key.spec ~name:"n_1" (d [ ("n", up) ])) ~ready:false);
+      Store.commit store work.txn;
+      Store.close store);
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      check_ids "it is right at once" [ "7" ] (Engine.find db c (d [ ("n", i 7) ]));
+      while List.length (Engine.indexes c) = 0 do Eio.Fiber.yield () done;
+      explained db c (d [ ("n", i 7) ]) "n_1";
+      check_ids "and later" [ "7" ] (Engine.find db c (d [ ("n", i 7) ])))
+
+let%test_unit "documents that expire" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      index ~expire_after:60. db c [ ("at", up) ];
+      let ago seconds : Bson.t = Date (Int64.of_float ((Unix.gettimeofday () -. seconds) *. 1000.)) in
+      let docs = [ doc 1 [ ("at", ago 100.) ]; doc 2 [ ("at", ago 10.) ]; doc 3 []; doc 4 [ ("at", i 0) ]; doc 5 [ ("at", l [ ago 0.; ago 100. ]) ] ] in
+      List.iter (fun x -> ignore (Engine.insert db c x)) docs;
+      for n = 100 to 2400 do ignore (Engine.insert db c (doc n [ ("at", ago 1000.) ])) done;
+      Engine.expire db;
+      check_ids "the old ones are gone" [ "2"; "3"; "4" ] (Engine.find db c all))
+
+let%test_unit "all of it is there when the database is opened again" =
+  let dir = directory () in
+  let long = String.make 2000 'x' in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      index ~unique:true ~sparse:true db c [ ("u", down); ("v.w", up) ];
+      index ~expire_after:3600. ~partial:(d [ ("n", d [ ("$gt", i 1) ]) ]) db c [ ("at", up) ];
+      index db c [ ("tags", up) ];
+      Engine.set_validator db c (Some (d [ ("n", d [ ("$gte", i 0) ]) ]));
+      ignore (Engine.insert db c (d [ ("_id", s long); ("n", i 1); ("tags", l [ i 1; i 2 ]); ("u", s long) ])));
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      check "its indexes" (Engine.index_names c = [ "at_1_partial"; "tags_1"; "u_-1_v.w_1" ]);
+      check "with their options"
+        (List.map (fun (k : Query.Key.spec) -> (k.unique, k.sparse, k.partial <> None, k.expire_after)) (Engine.indexes c)
+         = [ (false, false, true, Some 3600.); (false, false, false, None); (true, true, false, None) ]);
+      refused 121 (fun () -> Engine.insert db c (doc 1 [ ("n", i (-1)) ]));
+      refused 11000 (fun () -> Engine.insert db c (doc 1 [ ("n", i 1); ("u", s long) ]));
+      check "one document, once" (List.length (Engine.find db c (d [ ("tags", d [ ("$gt", i 0) ]) ])) = 1);
+      check "by its long id" (Engine.count db c (d [ ("_id", s long) ]) = 1))
+
+let () = exit (run ())

@@ -1,118 +1,133 @@
-(* See store.mli for the contract. The phantom ['m txn] tag is erased at runtime — a [txn] is just the
-   raw [Burrow_lmdb.txn] nativeint; the type checker alone enforces that [put]/[del] need a [`W]. *)
-
 module L = Burrow_lmdb
 
 type durability = Full | No_meta_sync | No_sync
 
 type t = {
   env : L.env;
+  dir : string;
   durability : durability;
-  dbis : (string, L.dbi) Hashtbl.t; (* name -> handle, opened once and cached env-wide *)
-  dbis_mutex : Mutex.t;             (* guards [dbis] and serializes first-open write txns *)
+  idle : L.txn list Atomic.t; (* read transactions that wait to be used again *)
 }
 
-type +'m txn = L.txn constraint 'm = [< `R | `W ]
-
+type +'m txn = { raw : L.txn; mutable cursors : L.cursor list; mutable writes : int } constraint 'm = [< `R | `W ]
 type db = L.dbi
 
-let gib = 1073741824L
-let gib_bytes gb = Int64.mul (Int64.of_int gb) gib
+exception Full_disk
 
-let env_flags_of = function
-  | Full -> L.flag_durable
-  | No_meta_sync -> L.flag_nometasync
-  | No_sync -> L.flag_nosync
+let guarded f x =
+  try f x with
+  | L.Error (n, _) when n = L.map_full -> raise Full_disk
+  | L.Error (28, _) (* ENOSPC, on Linux and macOS *) -> raise Full_disk
 
-(* MDB_NOTLS is always on: read txns aren't pinned to OS-thread TLS, so a reader domain (or a fiber
-   that migrates threads) can hold a snapshot safely — the basis of the lock-free multicore reads. *)
-let open_ ?(map_size_gb = 64) ?(max_dbs = 128) ?(durability = Full) path =
-  let flags = env_flags_of durability lor L.flag_notls in
-  let env = L.env_open path flags (gib_bytes map_size_gb) max_dbs in
-  { env; durability; dbis = Hashtbl.create 32; dbis_mutex = Mutex.create () }
+let rec directory dir =
+  if not (Sys.file_exists dir) then begin
+    ignore (directory (Filename.dirname dir));
+    try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ()
+  end;
+  Unix.realpath dir
 
-let close t = L.env_close t.env
-let durability t = t.durability
+(* LMDB's locks are lost if a process opens a file twice *)
+let opened : (string, unit) Hashtbl.t = Hashtbl.create 8
+let opening = Mutex.create ()
 
-(* Online hot backup: copy the whole env to [dir] as a standalone database. The copy reads a consistent
-   MVCC snapshot, so writers are never paused; [compact] copies only live pages. The dir is created if
-   absent (the copy needs it to exist); the (long) copy runs off the scheduler, like a durable commit. *)
-let backup t ~dir ?(compact = true) () =
-  (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  Eio_unix.run_in_systhread (fun () -> L.env_copy2 t.env dir compact)
+let open_ ?(map_size = 1 lsl 40) ?(max_dbs = 4096) ?(durability = Full) dir =
+  let dir = directory dir in
+  let sync = match durability with Full -> 0 | No_meta_sync -> L.no_meta_sync | No_sync -> L.no_sync in
+  Mutex.protect opening (fun () ->
+      if Hashtbl.mem opened dir then invalid_arg (dir ^ " is open in this process already");
+      let env = L.env_open dir ~flags:(sync lor L.no_tls) ~map_size:(Int64.of_int map_size) ~max_dbs ~max_readers:1024 in
+      Hashtbl.replace opened dir ();
+      { env; dir; durability; idle = Atomic.make [] })
 
-type usage = { used_bytes : int64; map_bytes : int64; fraction : float }
+let rec take_all idle = let l = Atomic.get idle in if Atomic.compare_and_set idle l [] then l else take_all idle
 
-(* Map occupancy from LMDB's in-memory metadata (no I/O): real bytes in use vs the virtual ceiling. *)
-let usage t =
-  let used, map = L.env_usage t.env in
-  let fraction = if map = 0L then 0. else Int64.to_float used /. Int64.to_float map in
-  { used_bytes = used; map_bytes = map; fraction }
+let close t =
+  List.iter L.txn_abort (take_all t.idle);
+  Mutex.protect opening (fun () -> L.env_close t.env; Hashtbl.remove opened t.dir)
 
-(* Open-or-fetch a named sub-DB handle. The common (cached) path takes no transaction. A first open
-   runs a short standalone write txn (LMDB requires a txn to open a dbi, and MDB_CREATE a write one);
-   the handle is cached only after that txn commits, when LMDB makes it valid env-wide. MUST be called
-   outside any open transaction on this fiber — LMDB forbids nesting write txns on one thread. *)
-let db t name =
-  Mutex.lock t.dbis_mutex;
-  Fun.protect ~finally:(fun () -> Mutex.unlock t.dbis_mutex) @@ fun () ->
-  match Hashtbl.find_opt t.dbis name with
-  | Some d -> d
-  | None ->
-    let txn = L.txn_begin t.env false in
-    let d =
-      match L.dbi_open txn name true with
-      | d -> L.txn_commit txn; d
-      | exception e -> L.txn_abort txn; raise e
-    in
-    Hashtbl.replace t.dbis name d;
-    d
+let sync t = L.env_sync t.env
+
+let backup t ~dir ~compact =
+  (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
+  Eio_unix.run_in_systhread (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact) ())
+
+type usage = { used_bytes : int64; map_bytes : int64 }
+
+let usage t = let used_bytes, map_bytes = L.env_usage t.env in { used_bytes; map_bytes }
+
+(* ---- transactions ---------------------------------------------------------------- *)
+
+let rec pop idle =
+  match Atomic.get idle with
+  | [] -> None
+  | txn :: rest as l -> if Atomic.compare_and_set idle l rest then Some txn else pop idle
+
+let rec push idle txn = let l = Atomic.get idle in if not (Atomic.compare_and_set idle l (txn :: l)) then push idle txn
+
+let reading t =
+  match pop t.idle with
+  | None -> L.txn_begin t.env ~read_only:true
+  | Some txn -> ( match L.txn_renew txn with () -> txn | exception e -> L.txn_abort txn; raise e)
 
 let read t f =
-  let txn = L.txn_begin t.env true in
-  (* a read txn only takes a snapshot; abort releases it (cheaper than commit, same effect) *)
-  match f txn with
-  | x -> L.txn_abort txn; x
-  | exception e -> L.txn_abort txn; raise e
-
-let write t ?(blocking = true) f =
-  let txn = L.txn_begin t.env false in
-  match f txn with
-  | x ->
-    (* No_sync commits do no fsync, so a systhread hand-off is pure overhead — commit inline. Full /
-       No_meta_sync do an ~8 ms F_FULLFSYNC, so run that off the scheduler when [blocking]. *)
-    (if blocking && t.durability <> No_sync then Eio_unix.run_in_systhread (fun () -> L.txn_commit_blocking txn)
-     else L.txn_commit txn);
-    x
-  | exception e ->
-    L.txn_abort txn;
-    raise e
-
-(* group-commit primitives: open ONE parent write txn, run each write in a child txn (commit or abort
-   it independently — failure isolation), then commit the parent ONCE (one fsync for the whole batch). *)
-let begin_write t : [ `W ] txn = L.txn_begin t.env false
-let child (txn : [ `W ] txn) : [ `W ] txn = L.txn_begin_child txn
-let commit_child (txn : [ `W ] txn) = L.txn_commit txn (* merge the child's changes into the parent *)
-let abort (txn : [ `W ] txn) = L.txn_abort txn
-
-let commit_durable t (txn : [ `W ] txn) =
-  if t.durability = No_sync then L.txn_commit txn
-  else Eio_unix.run_in_systhread (fun () -> L.txn_commit_blocking txn)
-
-let get txn db key = L.get txn db key
-let put txn db key data = L.put txn db key data
-let del txn db key = L.del txn db key
-let clear txn db = L.drop txn db false
-
-(* Forward scan from an optional lower bound. Opening/closing the cursor brackets the loop; [f]
-   decides when to stop (e.g. once the key leaves the index range). *)
-let iter txn db ?from ?(rev = false) f =
-  let cur = L.cursor_open txn db in
-  Fun.protect ~finally:(fun () -> L.cursor_close cur) @@ fun () ->
-  let start =
-    if rev then L.cursor_move cur L.last
-    else match from with Some k -> L.cursor_seek cur k | None -> L.cursor_move cur L.first
+  let txn = { raw = reading t; cursors = []; writes = 0 } in
+  let finish () =
+    List.iter L.cursor_close txn.cursors;
+    L.txn_reset txn.raw;
+    push t.idle txn.raw
   in
-  let step = if rev then L.prev else L.next in
-  let rec loop = function None -> () | Some (key, data) -> if f ~key ~data then loop (L.cursor_move cur step) in
-  loop start
+  match f txn with x -> finish (); x | exception e -> finish (); raise e
+
+let id txn = L.txn_id txn.raw
+let fresh raw = { raw; cursors = []; writes = 0 }
+let writes txn = txn.writes
+let begin_write t = fresh (L.txn_begin t.env ~read_only:false)
+
+(* LMDB wants no open cursor of a parent that has a child, and forgets them all at the end *)
+let let_go txn = List.iter L.cursor_close txn.cursors; txn.cursors <- []
+let child txn = let_go txn; fresh (L.txn_begin_child txn.raw)
+let commit_child txn = let_go txn; guarded L.txn_commit txn.raw
+let abort txn = let_go txn; L.txn_abort txn.raw
+
+let commit t txn =
+  let_go txn;
+  if t.durability = No_sync then guarded L.txn_commit txn.raw
+  else Eio_unix.run_in_systhread (fun () -> guarded L.txn_commit_blocking txn.raw)
+
+(* ---- tables ------------------------------------------------------------------------- *)
+
+let existing txn name = L.dbi_open txn.raw name ~create:false
+let db txn name = Option.get (guarded (fun () -> L.dbi_open txn.raw name ~create:true) ())
+let entries txn db = L.entries txn.raw db
+let bytes txn db = L.bytes txn.raw db
+let get txn db key = L.get txn.raw db key
+let writing txn f x = txn.writes <- txn.writes + 1; guarded f x
+let put txn db key data = writing txn (L.put txn.raw db key) data
+let add txn db key data = writing txn (L.add txn.raw db key) data || (txn.writes <- txn.writes - 1; false)
+let del txn db key = writing txn (L.del txn.raw db) key || (txn.writes <- txn.writes - 1; false)
+let clear txn db = writing txn (L.clear txn.raw) db
+
+type range = { lo : string; hi : string option }
+
+let everything = { lo = ""; hi = None }
+
+(* LMDB has no empty key, neither to store nor to look for *)
+let start lo = if lo = "" then "\000" else lo
+let count txn db ?(most = max_int) { lo; hi } = L.count txn.raw db ~lo:(start lo) ~hi ~most
+
+let scan txn db ?(rev = false) { lo; hi } =
+  let inside key = if rev then String.compare key lo >= 0 else match hi with None -> true | Some hi -> String.compare key hi < 0 in
+  fun () ->
+    let cursor = L.cursor_open txn.raw db in
+    txn.cursors <- cursor :: txn.cursors;
+    let rec from found () =
+      match found with
+      | Some ((key, _) as entry) when inside key -> Seq.Cons (entry, fun () -> from (if rev then L.cursor_prev cursor else L.cursor_next cursor) ())
+      | _ ->
+        if List.memq cursor txn.cursors then begin
+          txn.cursors <- List.filter (fun c -> c != cursor) txn.cursors;
+          L.cursor_close cursor
+        end;
+        Seq.Nil
+    in
+    from (if rev then L.cursor_before cursor hi else L.cursor_from cursor (start lo)) ()

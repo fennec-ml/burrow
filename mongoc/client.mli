@@ -1,31 +1,63 @@
-(** A connection handle: a thread-safe libmongoc client pool plus the URI it was built from. Cheap to
-    share across fibers — every operation checks a client out of the pool for the call's duration.
+(** Commands to a MongoDB server, over a pool of connections. For what {!Burrow_db} does not have: administration, and the
+    commands of a server alone.
 
     {[
-      let client = connect () in                 (* opens a pool to {!default_uri} *)
-      assert (ping client ~db:"admin");
-      let coll = Collection.create client ~db:"app" ~name:"users" in
-      ignore (Collection.insert_one coll (Bson.doc [ ("name", Bson.str "ada") ]))
+      let c = Client.connect ~sw "mongodb://localhost" in
+      Client.run c ~db:"admin" [ ("setParameter", Bson.int 1); ("notablescan", Bson.bool true) ]
     ]} *)
 
-(** A pooled connection. [pool] is the libmongoc client pool; [uri] is the connection string. *)
-type t = { pool : Ffi.pool; uri : string }
+type t
 
-(** The default local URI: [directConnection=true] (talk to one node, skip replica-set discovery)
-    and [maxPoolSize=256] — an open change stream holds a pooled client for its whole lifetime, so
-    the concurrent-stream ceiling is the pool size (the {!Live} multiplexer keeps it one-per-
-    collection, not one-per-subscriber). *)
-val default_uri : string
+exception Unreachable of string
+(** There is no server, the way there broke, or it does not let us in. *)
 
-(** [connect ?uri ()] initializes the driver and opens a pool to [uri] (default {!default_uri}). *)
-val connect : ?uri:string -> unit -> t
+val connect : sw:Eio.Switch.t -> string -> t
+(** Returns before there is a connection, which the first command waits for.
+    @raise Invalid_argument for an address with a mistake *)
 
-(** [ping t ~db] — whether the server answers a [ping] on [db]. Never raises. *)
-val ping : t -> db:string -> bool
+val run : t -> db:string -> (string * Bson.t) list -> Bson.t
+(** The answer to one command. The first field is its name.
+    @raise Query.Refused.Refused with the number that the server gives, also for the first write of several that it refused *)
 
-(** [command t ~db cmd] runs a raw command document and returns the reply.
-    @raise Failure on a driver or command error. *)
-val command : t -> db:string -> Bson.t -> Bson.t
+(** {2 For the driver} *)
 
-(** [drop_database t ~db] drops the whole database (collections + indexes). Idempotent. *)
-val drop_database : t -> db:string -> unit
+type kind = Raw.kind =
+  | Plain  (** to the primary *)
+  | Read  (** to where the address says that reads go *)
+  | Write
+
+type way
+(** Where a command goes: through any connection, or through the one of a transaction. *)
+
+val any : t -> way
+val ask : way -> kind -> db:string -> (string * Bson.t) list -> Bson.t
+
+val all : way -> kind -> db:string -> (string * Bson.t) list -> Bson.t list
+(** All documents of a command that opens a cursor. *)
+
+val batches : way -> kind -> db:string -> size:int -> (string * Bson.t) list -> (Bson.t list -> unit) -> unit
+(** The same, [size] at a time. *)
+
+val cursor : Bson.t -> string -> int64 * Bson.t list * string
+(** From an answer: which cursor, 0 if it is at its end, the documents in [firstBatch] or [nextBatch], and its collection as
+    [getMore] wants it. *)
+
+type transaction
+
+val begin_ : t -> transaction
+val within : transaction -> way
+
+val commit : transaction -> unit
+(** Ends it, also if this raises. *)
+
+val abort : transaction -> unit
+
+val on_connection : t -> (way -> 'a) -> 'a
+(** One connection and one session for several commands, as a cursor needs it. *)
+
+val time : t -> int
+(** The latest state of the server that it told of: what was written by then is seen by who reads from now on, and a write of ours
+    that was answered is not later. 0 if the server does not say, being alone. *)
+
+val stamp : Bson.t -> int
+(** Such a time from a [Timestamp]. *)

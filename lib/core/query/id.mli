@@ -1,21 +1,16 @@
-(** Id generation. By default, 17-character "unmistakable character" string ids (Meteor's default —
-    no easily-confused glyphs); also 24-hex ObjectIds. The randomness source is a parameter
-    ([rng n] returns an int in [0, n)), so tests can inject a deterministic stream and a JS build
-    can plug in [Math.random]; the logic itself stays pure.
+(** Identifiers. *)
 
-    {[
-      (* the default id generator a Minimongo collection mints _id with *)
-      let _id = Id.random_id () in              (* e.g. "Lp4mK2..." (17 chars) *)
-      let oid = Id.object_id () in              (* 24 lowercase-hex chars *)
-      (* deterministic stream for tests *)
-      let seq = ref 0 in
-      let fixed = Id.random_id ~rng:(fun n -> incr seq; !seq mod n) ()
-    ]} *)
-
-(** [random_id ?n ?rng ()] — an [n]-character id (default 17) drawn from the unmistakable alphabet.
-    [rng] defaults to a self-seeded, per-domain generator (never the fixed-seed global [Random], so
-    two processes or browser tabs don't mint the same sequence). *)
 val random_id : ?n:int -> ?rng:(int -> int) -> unit -> string
+(** Meteor's: 17 letters and digits that no one mistakes for another. [rng n] gives a number below [n]; the one used
+    otherwise is seeded from the system. *)
 
-(** [object_id ?rng ()] — a 24-character lowercase-hex id. *)
-val object_id : ?rng:(int -> int) -> unit -> string
+val object_id : unit -> string
+(** An ObjectId in hex. It begins with the time, so later ones sort later and go to the end of an index;
+    see {!Calendar.now}. *)
+
+val random : unit -> float
+(** From 0 to 1. *)
+
+val check : Bson.t -> unit
+(** An [_id] can be anything but an array or a pattern.
+    @raise Refused.Refused *)

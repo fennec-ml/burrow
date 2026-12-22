@@ -1,0 +1,22 @@
+; The pure part of Burrow in a browser: that it gets there at all, says there what MongoDB says, and stays small.
+
+(executables
+ (names answers_js small)
+ (modules answers_js small)
+ (modes byte)
+ (libraries answers burrow.core unix))
+
+(rule
+ (targets answers.js small.js)
+ (action
+  (progn
+   (run js_of_ocaml --opt 3 %{dep:answers_js.bc} -o answers.js)
+   (run js_of_ocaml --opt 3 %{dep:small.bc} -o small.js))))
+
+(rule
+ (alias runtest)
+ (package burrow)
+ (enabled_if %{bin-available:node})
+ (deps ../conformance/cases.json ../conformance/answers.json small.js)
+ (action
+  (run node %{dep:answers.js})))

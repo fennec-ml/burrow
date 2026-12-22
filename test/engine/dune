@@ -3,29 +3,23 @@
 (tests
  (names
   test_backup
-  test_blob
-  test_concurrent
-  test_diff
-  test_engine
-  test_explain
-  test_governance
-  test_held
-  test_index
+  test_catalog
+  test_conformance
+  test_indexes
   test_key_codec
-  test_multikey
+  test_log
   test_observe
-  test_online_index
-  test_oplog
-  test_pitr
-  test_record_codec
-  test_replica
+  test_plans
+  test_random
   test_store
-  test_txn
-  test_usage
+  test_transactions
   test_writes)
+ (modules :standard)
  (package burrow)
+ (deps
+  (glob_files ../conformance/*.json))
  (flags
-  (:standard -open Burrow__))
- (libraries burrow eio_main hunt.unit unix)
+  (:standard -open Burrow_core -open Burrow__))
+ (libraries answers burrow eio_main hunt.unit unix)
  (preprocess
   (pps hunt.ppx)))

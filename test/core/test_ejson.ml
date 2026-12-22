@@ -28,7 +28,7 @@ let%test "round-trips composite + special types" =
       B.doc [ ("nested", B.doc [ ("deep", B.array [ B.doc [ ("k", B.int 9) ] ]) ]) ];
       B.array []; B.doc [];
       B.Timestamp { t = 1700000000; i = 3 };
-      B.Binary { subtype = "00"; base64 = "aGVsbG8=" };
+      B.Binary { subtype = 0; data = "hello" };
       B.Regex { pattern = "^ab.*"; options = "i" };
       B.Code_with_scope ("return x", [ ("x", B.int 5) ]) ]
 

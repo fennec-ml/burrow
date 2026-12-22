@@ -1,0 +1,116 @@
+(* Which index a query takes, and how little it reads. That the answers are right is for the random tests. *)
+open Support
+
+let stage ?sort ?limit db c q =
+  let e = Engine.explain db ?sort ?limit c (d q) in
+  let name (e : Bson.t) = match Bson.get_string e "indexName" with Some n -> n | None -> Option.get (Bson.get_string e "stage") in
+  let back (e : Bson.t) = if Bson.get_string e "direction" = Some "backward" then " back" else "" in
+  match Bson.get_list e "inputStages" with Some l -> "OR " ^ String.concat " " (List.map name l) | None -> name e ^ back e
+
+let docs = List.init 1000 (fun n -> d [ ("_id", i n); ("a", i (n mod 10)); ("b", i (n mod 100)); ("c", i n); ("t", l [ i n; i (n + 1) ]) ])
+let gt n = d [ ("$gt", i n) ]
+
+let%test_unit "the choice" =
+  with_docs docs (fun db c ->
+      let is ?sort ?limit q expected = check_eq (Bson.to_string (d q)) ~show:Fun.id ~expected ~got:(stage ?sort:(Option.map d sort) ?limit db c q) in
+      is [ ("a", i 1) ] "COLLSCAN";
+      index db c [ ("a", up) ];
+      index db c [ ("a", up); ("c", down) ];
+      index db c [ ("b", up) ];
+      index db c [ ("t", up) ];
+      index ~sparse:true db c [ ("s", up) ];
+      index ~unique:true db c [ ("c", up) ];
+      is [] "COLLSCAN";
+      is [ ("_id", i 1) ] "IDHACK";
+      is [ ("_id", d [ ("$in", l [ i 1; i 2 ]) ]) ] "IDHACK";
+      is [ ("_id", gt 5); ("a", i 1) ] "a_1";
+      is [ ("a", i 1) ] "a_1";
+      is [ ("a", i 1); ("b", i 11) ] "b_1";
+      is [ ("a", i 1); ("c", gt 900) ] "a_1_c_-1";
+      is [ ("a", i 1); ("c", i 11) ] "c_1";
+      is [ ("t", i 7) ] "t_1";
+      is [ ("s", Null) ] "COLLSCAN";
+      is [ ("s", i 1) ] "s_1";
+      is [ ("$or", l [ d [ ("b", i 1) ]; d [ ("c", i 2) ] ]) ] "OR b_1 c_1";
+      is [ ("$or", l [ d [ ("b", i 1) ]; d [ ("x", i 2) ] ]) ] "COLLSCAN";
+      is ~sort:[ ("c", up) ] [] "c_1";
+      is ~sort:[ ("c", down) ] [] "c_1 back";
+      is ~sort:[ ("c", up) ] [ ("a", i 1) ] ~limit:5 "a_1_c_-1 back";
+      is ~sort:[ ("c", down) ] ~limit:5 [ ("a", d [ ("$in", l [ i 1; i 2; i 3 ]) ]) ] "a_1_c_-1";
+      is ~sort:[ ("_id", down) ] ~limit:5 [] "COLLSCAN back")
+
+let%test_unit "whole scans are told of" =
+  with_docs docs (fun db c ->
+      index db c [ ("a", up) ];
+      let told = ref [] in
+      let before = !Engine.on_scan in
+      Engine.on_scan := (fun name ~selector -> told := (name, selector) :: !told);
+      Fun.protect ~finally:(fun () -> Engine.on_scan := before) (fun () ->
+          ignore (Engine.find db c all);
+          ignore (Engine.count db c (d [ ("a", i 1) ]));
+          ignore (Engine.find db c (d [ ("b", i 1) ])));
+      check "the last one" (!told = [ ("t", d [ ("b", i 1) ]) ]))
+
+let%test_unit "a page of a feed reads a page" =
+  with_docs docs (fun db c ->
+      index db c [ ("a", up); ("c", down) ];
+      let page q = ignore (Engine.find db c ~sort:(d [ ("c", down) ]) ~limit:10 (d q)) in
+      let words f = f (); let before = Gc.minor_words () in f (); Gc.minor_words () -. before in
+      let whole = words (fun () -> ignore (Engine.find db c all)) in
+      check "of one" (words (fun () -> page [ ("a", i 3) ]) < whole /. 20.);
+      check "of three, merged" (words (fun () -> page [ ("a", d [ ("$in", l [ i 1; i 2; i 3 ]) ]) ]) < whole /. 10.))
+
+let in_parts cursor size =
+  let rec go parts = if Engine.at_end cursor then List.rev parts else go (Engine.next cursor size :: parts) in
+  go []
+
+let%test_unit "a result in parts is the result" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      List.iter (fun n -> ignore (Engine.insert db c (d [ ("_id", if n mod 3 = 0 then s (string_of_int n) else i n); ("n", i (n * 7 mod 50)); ("tags", l [ i n; i (n + 1) ]) ]))) (List.init 200 Fun.id);
+      index db c [ ("n", up) ];
+      index db c [ ("tags", up) ];
+      let same what ?sort ?skip ?limit selector =
+        let expected = Engine.find db ?sort ?skip ?limit c selector in
+        List.iter
+          (fun size ->
+            let parts = in_parts (Engine.cursor db ?sort ?skip ?limit c selector) size in
+            check "no part is too large" (List.for_all (fun p -> List.length p <= size) parts);
+            check_docs (Printf.sprintf "%s, %d at a time" what size) expected (List.concat parts))
+          [ 1; 7; 100; 200; 1000 ]
+      in
+      same "all" all;
+      same "backwards" ~sort:(d [ ("_id", down) ]) all;
+      same "some of all" (d [ ("n", d [ ("$mod", l [ i 5; i 1 ]) ]) ]);
+      same "a range of ids" (d [ ("_id", d [ ("$gt", i 20); ("$lte", i 121) ]) ]);
+      same "a range of ids backwards" ~sort:(d [ ("_id", down) ]) (d [ ("_id", d [ ("$gt", i 20); ("$lte", i 121) ]) ]);
+      same "ids" (d [ ("_id", d [ ("$in", l [ i 1; i 2; i 4; i 5 ]) ]) ]);
+      same "by an index" (d [ ("n", d [ ("$lt", i 20) ]) ]);
+      same "by an index of arrays" (d [ ("tags", d [ ("$gt", i 100) ]) ]);
+      same "sorted" ~sort:(d [ ("n", down); ("_id", up) ]) all;
+      same "within limits" ~skip:13 ~limit:44 all;
+      same "nothing" (d [ ("n", i 1000) ]);
+      let bytes = Engine.cursor db c all in
+      let first = Engine.next_encoded bytes ~docs:100 ~bytes:150 in
+      check "bytes count, too" (List.length first < 5 && first <> []);
+      check_eq "one is always given" ~expected:1 ~got:(List.length (Engine.next_encoded bytes ~docs:100 ~bytes:1)))
+
+let%test_unit "between two parts others can write" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      List.iter (fun n -> ignore (Engine.insert db c (d [ ("_id", i n); ("n", i n) ]))) (List.init 10 Fun.id);
+      index db c [ ("n", up) ];
+      let lying = Engine.cursor db c all and listed = Engine.cursor db ~sort:(d [ ("n", up) ]) c (d [ ("n", d [ ("$gte", i 0) ]) ]) in
+      let start = ids (Engine.next lying 3) @ ids (Engine.next listed 3) in
+      check_eq "the first" ~show:(String.concat ",") ~expected:[ "0"; "1"; "2"; "0"; "1"; "2" ] ~got:start;
+      ignore (Engine.remove db c (d [ ("_id", d [ ("$in", l [ i 2; i 4; i 9 ]) ]) ]));
+      ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 5) ]) (set [ ("n", i (-1)) ]));
+      Engine.drop_index db c ~name:"n_1";
+      check_ids "without what is gone" [ "3"; "5"; "6"; "7"; "8" ] (List.concat (in_parts lying 2));
+      check_ids "or does not match any more" [ "3"; "6"; "7"; "8" ] (List.concat (in_parts listed 2));
+      let c' = Engine.cursor db c all in
+      ignore (Engine.next c' 1);
+      Engine.drop_collection db "t";
+      check_ids "and a dropped collection has no more" [] (List.concat (in_parts c' 1)))
+
+let () = exit (run ())

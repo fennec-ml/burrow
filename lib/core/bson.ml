@@ -1,8 +1,5 @@
-(* A friendly BSON value type — the canonical in-memory value shared by the query engine,
-   Minimongo, and (later) the native driver. This module is deliberately dependency-free (no
-   Yojson, no Unix, no Eio) so the SAME source compiles to native OCaml and, via js_of_ocaml, to
-   JavaScript. An extended-JSON wire codec can be added as a separate, native-only module; this
-   module stays pure and provides only a debug rendering ({!to_string}). *)
+(* 2^31 and up is an int64 to everyone else, whatever OCaml's int holds *)
+let is_int32 n = n >= -0x40000000 * 2 && n <= 0x3fffffff + 0x40000000
 
 type t =
   | Null
@@ -16,9 +13,9 @@ type t =
   | Object_id of string (* 24-char hex *)
   | Date of int64 (* milliseconds since the Unix epoch *)
   | Timestamp of { t : int; i : int } (* BSON timestamp: seconds + ordinal *)
-  | Binary of { subtype : string; base64 : string } (* subtype is 2-hex *)
+  | Binary of { subtype : int; data : string }
   | Regex of { pattern : string; options : string }
-  | Decimal128 of string (* decimal kept as its canonical string form *)
+  | Decimal128 of string
   | Code of string (* JavaScript code without scope *)
   | Code_with_scope of string * (string * t) list
   | Symbol of string
@@ -51,7 +48,11 @@ let is_operator_key k = String.length k > 0 && k.[0] = '$'
 (* ---- access -------------------------------------------------------------- *)
 
 let fields = function Document kvs -> kvs | _ -> []
-let get t key = match t with Document kvs -> List.assoc_opt key kvs | _ -> None
+let rec field key = function
+  | [] -> None
+  | (k, v) :: rest -> if String.equal k key then Some v else field key rest
+
+let get t key = match t with Document kvs -> field key kvs | _ -> None
 let get_string t key = match get t key with Some (String s) -> Some s | _ -> None
 let get_bool t key = match get t key with Some (Bool b) -> Some b | _ -> None
 let get_list t key = match get t key with Some (Array xs) -> Some xs | _ -> None
@@ -69,36 +70,27 @@ let get_float t key =
   | Some (Int64 n) -> Some (Int64.to_float n)
   | _ -> None
 
-(* numeric projection: the value as a float when it is any numeric (or [Date]), else [None]. The
-   single source of truth for "is this a number" across the engine. *)
 let as_float = function
   | Int n -> Some (float_of_int n)
   | Int64 n -> Some (Int64.to_float n)
   | Float f -> Some f
-  | Date d -> Some (Int64.to_float d)
+  | Decimal128 d -> Option.map Decimal.to_float (Decimal.of_string d)
   | _ -> None
 
-(* ---- equality & ordering ------------------------------------------------- *)
+let decimal = function
+  | Decimal128 s -> Option.value ~default:Decimal.zero (Decimal.of_string s)
+  | Int n -> Decimal.of_int64 (Int64.of_int n)
+  | Int64 n -> Decimal.of_int64 n
+  | Float f -> Decimal.of_float ~digits:34 f
+  | _ -> Decimal.zero
 
-(* Value equality. Numeric types ([Int]/[Int64]/[Float]) compare by numeric value, so [Int 1],
-   [Int64 1L] and [Float 1.0] are equal (as in MongoDB). [Document] equality is order-SENSITIVE on
-   fields (also as in MongoDB). [Float nan] equals nothing, including itself. *)
-let rec equal a b =
-  match (a, b) with
-  | (Int _ | Int64 _ | Float _), (Int _ | Int64 _ | Float _) -> (
-      match (as_float a, as_float b) with Some x, Some y -> x = y | _ -> false)
-  | Document x, Document y ->
-      List.length x = List.length y
-      && List.for_all2 (fun (k1, v1) (k2, v2) -> k1 = k2 && equal v1 v2) x y
-  | Array x, Array y -> ( try List.for_all2 equal x y with Invalid_argument _ -> false)
-  | _ -> a = b
+(* ---- order --------------------------------------------------------------- *)
 
-(* BSON type precedence for cross-type ordering (an INTENTIONAL order, never the arbitrary
-   constructor-declaration order of [Stdlib.compare]). Mirrors MongoDB's canonical ordering. *)
+(* MongoDB's order of the types *)
 let type_rank = function
   | Min_key -> 0
   | Null -> 1
-  | Int _ | Int64 _ | Float _ -> 2
+  | Int _ | Int64 _ | Float _ | Decimal128 _ -> 2
   | String _ | Symbol _ -> 3
   | Document _ -> 4
   | Array _ -> 5
@@ -108,42 +100,70 @@ let type_rank = function
   | Date _ -> 9
   | Timestamp _ -> 10
   | Regex _ -> 11
-  | Code _ | Code_with_scope _ -> 12
-  | Decimal128 _ -> 13
+  | Code _ -> 12
+  | Code_with_scope _ -> 13
   | Max_key -> 14
 
-(* A TOTAL order over all values, for sorting. Cross-type comparisons use {!type_rank}; numbers
-   compare by value with [nan] sorted lowest; the rare composite types fall back to a structural
-   compare WITHIN their own rank (so order never depends on constructor declaration order). *)
-let rec compare a b =
-  let ra = type_rank a and rb = type_rank b in
-  if ra <> rb then Stdlib.compare ra rb
-  else
-    match (a, b) with
-    | (Int _ | Int64 _ | Float _), (Int _ | Int64 _ | Float _) -> (
-        match (as_float a, as_float b) with
-        | Some x, Some y ->
-            let nx = Float.is_nan x and ny = Float.is_nan y in
-            if nx && ny then 0
-            else if nx then -1
-            else if ny then 1
-            else Stdlib.compare x y
-        | _ -> 0)
-    | (String x | Symbol x), (String y | Symbol y) -> String.compare x y
-    | Bool x, Bool y -> Stdlib.compare x y
-    | Object_id x, Object_id y -> String.compare x y
-    | Date x, Date y -> Int64.compare x y
-    | Array x, Array y -> compare_list x y
-    | _ -> Stdlib.compare a b
+let two_63 = 9223372036854775808.
 
-and compare_list a b =
+(* exact, where converting the integer would round it; NaN is below everything *)
+let compare_int64_float n f =
+  if Float.is_nan f || f < -.two_63 then 1
+  else if f >= two_63 then -1
+  else match Int64.compare n (Int64.of_float f) with 0 -> Float.compare 0. (f -. Float.trunc f) | c -> c
+
+let compare_float (x : float) y = if x = y then 0 else Float.compare x y
+
+let rec compare a b =
+  match (a, b) with
+  | Int x, Int y -> Int.compare x y
+  | (String x | Symbol x), (String y | Symbol y) -> String.compare x y
+  | Object_id x, Object_id y -> String.compare x y
+  | Int64 x, Int64 y | Date x, Date y -> Int64.compare x y
+  | Float x, Float y -> compare_float x y
+  | Int x, Int64 y -> Int64.compare (Int64.of_int x) y
+  | Int64 x, Int y -> Int64.compare x (Int64.of_int y)
+  | Int x, Float y -> compare_int64_float (Int64.of_int x) y
+  | Int64 x, Float y -> compare_int64_float x y
+  | Float x, Int y -> -compare_int64_float (Int64.of_int y) x
+  | Float x, Int64 y -> -compare_int64_float y x
+  | Decimal128 _, (Int _ | Int64 _ | Float _ | Decimal128 _) | (Int _ | Int64 _ | Float _), Decimal128 _ ->
+    Decimal.compare (decimal a) (decimal b)
+  | Bool x, Bool y -> Bool.compare x y
+  | Document x, Document y -> compare_fields x y
+  | Array x, Array y -> List.compare compare x y
+  | Timestamp x, Timestamp y -> ( match Int.compare x.t y.t with 0 -> Int.compare x.i y.i | c -> c)
+  | Binary x, Binary y -> (
+    match Int.compare (String.length x.data) (String.length y.data) with
+    | 0 -> ( match Int.compare x.subtype y.subtype with 0 -> String.compare x.data y.data | c -> c)
+    | c -> c)
+  | Regex x, Regex y -> ( match String.compare x.pattern y.pattern with 0 -> String.compare x.options y.options | c -> c)
+  | Code x, Code y -> String.compare x y
+  | Code_with_scope (x, s), Code_with_scope (y, t) -> ( match String.compare x y with 0 -> compare_fields s t | c -> c)
+  | _ -> Int.compare (type_rank a) (type_rank b)
+
+(* field by field: the type of the value, then the name, then the value *)
+and compare_fields a b =
   match (a, b) with
   | [], [] -> 0
   | [], _ -> -1
   | _, [] -> 1
-  | x :: xs, y :: ys ->
-      let c = compare x y in
-      if c <> 0 then c else compare_list xs ys
+  | (k, x) :: a, (l, y) :: b -> (
+    match Int.compare (type_rank x) (type_rank y) with
+    | 0 -> ( match String.compare k l with 0 -> ( match compare x y with 0 -> compare_fields a b | c -> c) | c -> c)
+    | c -> c)
+
+let equal a b = a == b || compare a b = 0
+let same (a : t) b = Stdlib.compare a b = 0
+
+let rec hash v =
+  match v with
+  | Int _ | Int64 _ | Float _ | Decimal128 _ -> (
+    match as_float v with Some f -> Hashtbl.hash (if f = 0. then 0. else f) | None -> 2)
+  | String s | Symbol s | Object_id s | Code s -> Hashtbl.hash s
+  | Document d -> List.fold_left (fun h (k, v) -> (((h * 31) + Hashtbl.hash k) * 31) + hash v) 4 d
+  | Array l -> List.fold_left (fun h v -> (h * 31) + hash v) 5 l
+  | v -> Hashtbl.hash v
 
 (* ---- debug rendering (NOT extended-JSON) --------------------------------- *)
 
@@ -157,7 +177,7 @@ let rec to_string = function
   | Object_id s -> "ObjectId(" ^ s ^ ")"
   | Date d -> "Date(" ^ Int64.to_string d ^ ")"
   | Timestamp { t; i } -> Printf.sprintf "Timestamp(%d,%d)" t i
-  | Binary { subtype; base64 } -> Printf.sprintf "Binary(%s,%s)" subtype base64
+  | Binary { subtype; data } -> Printf.sprintf "Binary(%d,%S)" subtype data
   | Regex { pattern; options } -> Printf.sprintf "/%s/%s" pattern options
   | Decimal128 s -> s
   | Code s -> "Code(" ^ s ^ ")"

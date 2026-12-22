@@ -1,60 +1,80 @@
-(* Catalog — the engine's metadata: which collections exist, their secondary indexes, and their
-   structural validators. Persisted in a dedicated [meta] sub-DB (a tagged-key layout) and fully
-   rebuilt in memory on {!open_}, so an engine reopen restores every collection, index handle, and
-   validator. Collections and indexes each own an LMDB sub-DB; those handles live here. *)
-
+(** Which collections and indexes there are, on disk and in memory, and the transaction that everything else works in. *)
 
 type index = {
-  iname : string;
-  keys : (string * int) list;  (** field path, direction (1 asc | -1 desc) *)
-  unique : bool;
-  sparse : bool;  (** skip a document that omits ALL key fields (MongoDB sparse) *)
-  mutable multikey : bool;  (** set once any document indexes an array field — gates sort-via-index *)
-  mutable ready : bool;  (** false while an online build backfills it — the planner skips a non-ready index *)
-  db : Store.db;  (** the index sub-DB: encoded-key ++ _id -> record key *)
+  spec : Query.Key.spec;
+  table : Store.db;  (** the encoded key and the document's id, to that id *)
+  mutable multikey : bool;  (** some document has an array here, and so several entries *)
+  mutable cut : bool;  (** some key was too long for LMDB and is kept as its beginning and a hash *)
+  mutable ready : bool;  (** not while it is being built: it is written to but not asked *)
 }
 
 type collection = {
   name : string;
-  records : Record.t;
-  meta : Store.db;  (** the shared metadata sub-DB (so a write can persist index flags in its txn) *)
+  mutable records : Store.db option;  (** the encoded [_id] to the document, once there has been one *)
+  mutable listed : bool;
+  mutable long_ids : bool;  (** as [cut], for the ids *)
   mutable indexes : index list;
-  mutable validator : Bson.t option;
+  mutable validator : (Bson.t * Query.Matcher.t) option;
+  fan : (int * change) Fanout.t;  (** what was written, with the number of the transaction *)
 }
+
+and change = { before : Bson.t option; after : Bson.t option }
 
 type t
 
-val persist_index : [ `W ] Store.txn -> collection -> index -> unit
-(** Persist [idx]'s current spec (keys / unique / multikey) into the metadata DB, within the caller's
-    write txn — used to durably record an index flipping to multikey. *)
+exception Other_format of string
+(** The files are of another version of Burrow, or not Burrow's. *)
 
 val open_ : Store.t -> t
-(** Open the catalog over a store, rebuilding all in-memory metadata + sub-DB handles from [meta]. *)
 
-val store : t -> Store.t
+(** {2 Working in a transaction} *)
+
+type +'m work = {
+  txn : 'm Store.txn;
+  mutable created : (collection * Store.db) list;  (** tables that only this transaction can use so far *)
+  mutable changes : (collection * change) list;  (** the latest first *)
+  mutable undo : (unit -> unit) list;  (** if it is given up *)
+  mutable after : (unit -> unit) list;  (** once it is on disk *)
+}
+  constraint 'm = [< `R | `W ]
+
+val work : 'm Store.txn -> 'm work
+val table : _ work -> collection -> Store.db option
+
+val fresh : t -> _ Store.txn -> bool
+(** Whether the catalog is still as this one, or another process has changed it. *)
+
+val reload : t -> [ `W ] Store.txn -> unit
+(** The transaction has to be committed: the tables are opened in it. *)
+
+(** {2 Collections} *)
 
 val collection : t -> string -> collection
-(** Get-or-create a collection (opens/persists its record sub-DB on first use). Call outside a txn. *)
+(** Nothing is written for a new one before its first document. *)
 
-val collection_opt : t -> string -> collection option
-val collections : t -> collection list
-val index_names : collection -> string list
+val existing : t -> string -> collection option
+val all : t -> collection list
+(** The listed ones, by name. *)
 
-val ensure_index :
-  t -> collection -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> ready:bool -> index option
-(** Idempotent by [name]. Returns [Some idx] when newly created (the caller backfills existing records
-    into it), or [None] if an index of that name already existed. [~ready:false] registers it
-    query-invisible for an online build; flip it with {!set_index_ready} once backfilled. *)
+val create : t -> [ `W ] work -> collection -> Store.db
+(** Its table, made and listed now if it is not. *)
 
-val set_index_ready : t -> collection -> index -> unit
-(** Flip a backfilled online index to ready (the planner will use it) and persist the flag. *)
+val drop : t -> [ `W ] work -> collection -> unit
+(** The [collection] stays usable, and comes back with the next document. *)
 
-val drop_index : t -> collection -> name:string -> unit
-(** Idempotent: unregister the index, remove its metadata, and empty its sub-DB. *)
+val rename : t -> [ `W ] work -> collection -> collection -> unit
+(** Copies it all into the other, which is not there or was just dropped, and drops it. *)
 
-val drop_collection : t -> string -> bool
-(** Drop a collection entirely: clear its record + index sub-DBs, remove its metadata (indexes, validator,
-    the collection entry), and forget the handle. Returns whether it existed. Idempotent. *)
+val set_validator : t -> [ `W ] work -> collection -> Bson.t option -> unit
+val note_long_ids : t -> [ `W ] work -> collection -> unit
 
-val validator : collection -> Bson.t option
-val set_validator : t -> collection -> Bson.t option -> unit
+(** {2 Indexes} *)
+
+val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -> index
+(** Empty. In memory once the transaction is on disk. *)
+
+val drop_index : t -> [ `W ] work -> collection -> index -> unit
+val set_ready : t -> [ `W ] work -> collection -> index -> unit
+
+val note : [ `W ] work -> t -> collection -> index -> multikey:bool -> cut:bool -> unit
+(** Remembers those that hold and were not known. *)

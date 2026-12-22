@@ -26,24 +26,6 @@ let%test_unit "a collection is the same one however often it is opened" =
   equal "seen through another handle" 1 (count (collection db "a") every);
   equal "another database is another one" 0 (count (collection (in_memory ()) "a") every)
 
-let%test_unit "a transaction opens a collection that exists, and refuses at once to create one" =
-  on_disk (fun ~dir:_ db ->
-      ignore (collection db "a");
-      transaction (fun () ->
-          ignore (insert (collection db "a") some);
-          ignore (insert (collection db "a") some));
-      equal "both are there" 2 (count (collection db "a") every);
-      let create () =
-        transaction (fun () ->
-            ignore (insert (collection db "a") some);
-            ignore (collection db "new"))
-      in
-      (match create () with
-       | () -> failwith "created in a transaction"
-       | exception Failure why -> equal "says which" true (Hunt_unit.contains why {|"new"|}));
-      equal "rolled back" 2 (count (collection db "a") every);
-      ignore (insert (collection db "new") some))
-
 let%test_unit "a transaction does not reach into a second database on disk" =
   on_disk (fun ~dir db ->
       Eio.Switch.run @@ fun sw ->

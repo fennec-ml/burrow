@@ -1,0 +1,29 @@
+(** BSON's binary form, byte for byte as every MongoDB driver has it: what is on disk, on the wire and given to libmongoc. *)
+
+exception Malformed of string
+(** For bytes that are no BSON. Nothing is read beyond them, whatever lengths they claim. *)
+
+val encode : Bson.t -> string
+(** @raise Invalid_argument for anything but a document, a field name with a zero byte or an ObjectId that is none *)
+
+type part = Value of Bson.t | Raw of string  (** an encoded document *) | Raws of string list | Parts of (string * part) list
+
+val assemble : (string * part) list -> string
+(** A document around others that are encoded already and stay as they are. *)
+
+val decode : string -> Bson.t
+
+val decode_at : string -> int -> Bson.t * int
+(** The document that starts there, and where it ends. *)
+
+val decode_fields : string list -> string -> Bson.t
+(** Only these top-level fields, in the order of the document. The others are stepped over, which is much faster. *)
+
+val length_at : string -> int -> int
+(** How long the document that starts there says it is. *)
+
+val decimal_bytes : Decimal.t -> string
+(** The 16 bytes of a Decimal128. *)
+
+val object_id_bytes : string -> string
+(** The 12 bytes of an ObjectId in hexadecimal. *)

@@ -1,9 +1,9 @@
 type ops = {
   insert : Bson.t -> unit;
-  update : multi:bool -> upsert:bool -> Bson.t -> Bson.t -> int;
+  update : multi:bool -> upsert:bool -> ?filters:Bson.t list -> Bson.t -> Bson.t -> int;
   remove : Bson.t -> int;
   find : Backend.query -> Bson.t list;
-  find_one : Backend.query -> Bson.t option;
+  iter : Backend.query -> size:int -> (Bson.t -> unit) -> unit;
   count : Bson.t -> int;
   aggregate : Bson.t list -> Bson.t list;
   distinct : string -> Bson.t -> Bson.t list;
@@ -22,11 +22,13 @@ type collection = {
     removed:(string -> unit) ->
     Backend.handle;
   fence : (unit -> unit) -> unit;
-  ensure_index : name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit;
+  ensure_index : ?partial:Bson.t -> ?expire_after:float -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit -> unit;
   drop_index : name:string -> unit;
   index_names : unit -> string list;
   ensure_validator : Bson.t option -> unit;
 }
+
+exception Try_again of exn
 
 type database = { collection : string -> collection; begin_ : unit -> session }
 type t = sw:Eio.Switch.t -> uri:string -> db:string -> database

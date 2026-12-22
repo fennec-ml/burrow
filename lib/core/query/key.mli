@@ -1,0 +1,38 @@
+(** What an index is, and the keys it has for a document. Both the collections in memory and those on disk use this. *)
+
+type field = { name : string; path : Path.t; down : bool }
+
+type kind =
+  | Ordered
+  | Places  (** [2dsphere] and [2d], which can be declared; places are found by looking at every document *)
+
+type spec = private {
+  name : string;
+  keys : Bson.t;  (** as declared: [{email: 1}] *)
+  kind : kind;
+  fields : field list;
+  unique : bool;
+  sparse : bool;  (** says nothing of a document without any of the fields *)
+  partial : (Bson.t * Matcher.t) option;  (** speaks only of documents that match *)
+  expire_after : float option;  (** a document goes so many seconds after the date in its field *)
+}
+
+val spec : ?unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> name:string -> Bson.t -> spec
+(** @raise Refused.Refused for keys that are no keys, and [text], which Burrow does not have *)
+
+val description : spec -> (string * Bson.t) list
+(** As [listIndexes] gives it, and [createIndexes] takes it. *)
+
+val of_description : Bson.t -> spec
+
+val known : spec -> spec list -> bool
+(** Whether this very index is among them.
+    @raise Refused.Refused if another has its name, or its keys *)
+
+val of_document : spec -> Bson.t -> Bson.t list list
+(** One value for each field, null where it is missing, and one such key for each element of an array. Distinct, in order;
+    none for a document that the index says nothing of.
+    @raise Refused.Refused for two arrays side by side, which no index can hold *)
+
+val opens : spec -> Bson.t -> bool
+(** Whether the document has an array at one of the fields or on the way, so that the index knows its elements and not it. *)

@@ -1,33 +1,43 @@
-(* A server to test against, or the test is skipped. *)
-
+include Hunt_unit
+module Client = Burrow_mongoc.Client
 module Mongod = Burrow_mongoc.Mongod
-module Server = Burrow_mongoc.Server
 
 let () = Burrow_mongoc.install ()
-let need_mongod () = if Mongod.find () = None then Hunt_unit.skip "needs mongod"
+let need_mongod () = if Mongod.find () = None then skip "needs mongod"
 
-let on_replica_set f =
-  need_mongod ();
+(* one server for all tests of a program, each with a database of its own *)
+let server = lazy (Mongod.start ())
+let databases = ref 0
+
+type here = { env : Eio_unix.Stdenv.base; sw : Eio.Switch.t; uri : string; name : string; db : Burrow_db.t; admin : (string * Bson.t) list -> Bson.t }
+
+let within ?(seconds = 30.) f =
   Eio_main.run @@ fun env ->
-  Server.with_ephemeral ~env @@ fun server ->
-  Eio.Switch.run @@ fun sw -> f ~env ~sw (Server.uri_of server)
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) seconds @@ fun () -> f env
 
-module Mongo = struct
-  include Burrow_db
+let on_server ?seconds f =
+  need_mongod ();
+  let server = Lazy.force server in
+  incr databases;
+  let name = Printf.sprintf "t%d" !databases in
+  let uri = Mongod.uri ~db:name server in
+  within ?seconds @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let client = Client.connect ~sw uri in
+  f { env; sw; uri; name; db = Burrow_db.connect ~sw uri; admin = Client.run client ~db:"admin" }
 
-  let connect uri = uri
-  let collection ~sw uri ~db ~name = collection (connect_to ~sw (Url.Mongo { uri; db })) name
-end
+let d = Bson.doc
+let i = Bson.int
+let s = Bson.str
+let set fields = d [ ("$set", d fields) ]
+let refused n f = check_raises (Printf.sprintf "refused with %d" n) (function Query.Refused.Refused (m, _) -> m = n | _ -> false) f
 
-let serve ~sw ~env ?users ?tls ?audit () =
-  let dir = Filename.temp_dir "burrow" "" in
-  let net = Eio.Stdenv.net env in
-  let port =
-    Eio.Switch.run @@ fun sw ->
-    match Eio.Net.listening_addr (Eio.Net.listen ~sw ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))) with
-    | `Tcp (_, port) -> port
-    | `Unix _ -> assert false
+(* changes arrive over the network *)
+let settle until =
+  let rec go n =
+    if n > 0 && not (until ()) then begin
+      Eio_unix.sleep 0.005;
+      go (n - 1)
+    end
   in
-  Burrow_server.serve ~sw ~net ~addr:(`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) ?users ?tls ?audit
-    (Burrow.Databases.at ~sw ~durability:No_sync dir);
-  port
+  go 1000

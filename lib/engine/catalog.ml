@@ -1,194 +1,242 @@
-module Bin = Record_codec
-module B = Bson
-
 type index = {
-  iname : string;
-  keys : (string * int) list;
-  unique : bool;
-  sparse : bool; (* a sparse index skips a document that omits ALL its key fields (MongoDB sparse) *)
-  mutable multikey : bool; (* set once any document indexes an array field — gates sort-via-index *)
-  mutable ready : bool; (* false while an online build backfills it — the planner skips a non-ready index *)
-  db : Store.db;
+  spec : Query.Key.spec;
+  table : Store.db;
+  mutable multikey : bool;
+  mutable cut : bool;
+  mutable ready : bool;
 }
 
 type collection = {
   name : string;
-  records : Record.t;
-  meta : Store.db; (* the shared metadata sub-DB, so writes can persist index flags in their txn *)
+  mutable records : Store.db option;
+  mutable listed : bool;
+  mutable long_ids : bool;
   mutable indexes : index list;
-  mutable validator : B.t option;
+  mutable validator : (Bson.t * Query.Matcher.t) option;
+  fan : (int * change) Fanout.t;
 }
+
+and change = { before : Bson.t option; after : Bson.t option }
 
 module Names = Map.Make (String)
 
-(* The collection cache is read LOCK-FREE and replaced copy-on-write. Lookups of an existing collection
-   run on any domain and must never wait on the engine's write lock — a workflow's open transaction holds
-   that lock for its whole duration, and a lookup inside the workflow would wait on itself. DDL (the only
-   writer) is serialized by the engine under that lock, so get-then-set below never races another writer;
-   an [Atomic] publishes each new map safely to every domain. *)
-type t = { store : Store.t; meta : Store.db; colls : collection Names.t Atomic.t }
+(* Looking up a collection takes no lock: the map is replaced, never changed. *)
+type t = { meta : Store.db; collections : collection Names.t Atomic.t; mutable generation : string }
 
-let find t name = Names.find_opt name (Atomic.get t.colls)
-let publish t name c = Atomic.set t.colls (Names.add name c (Atomic.get t.colls))
-let forget t name = Atomic.set t.colls (Names.remove name (Atomic.get t.colls))
+type +'m work = {
+  txn : 'm Store.txn;
+  mutable created : (collection * Store.db) list;
+  mutable changes : (collection * change) list;
+  mutable undo : (unit -> unit) list;
+  mutable after : (unit -> unit) list;
+}
+  constraint 'm = [< `R | `W ]
 
-let store t = t.store
+let work txn = { txn; created = []; changes = []; undo = []; after = [] }
+let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
 
-(* meta-db key layout: a 1-char tag, NUL, then NUL-separated names. These are KEYS (length-delimited
-   MDB_vals), so embedded NULs are fine. *)
-let ckey name = "c\000" ^ name
-let ikey coll iname = "i\000" ^ coll ^ "\000" ^ iname
-let vkey coll = "v\000" ^ coll
+exception Other_format of string
 
-(* Sub-DB NAMES, by contrast, are passed to mdb_dbi_open as C strings (NUL-terminated), so they MUST
-   be NUL-free or they'd truncate and collide (every "idx\000..." -> "idx"). Length-prefix the
-   collection so the (coll, iname) split is unambiguous regardless of separator characters. *)
-let rec_db_name coll = "rec:" ^ coll
-let idx_db_name coll iname = Printf.sprintf "idx:%d:%s:%s" (String.length coll) coll iname
+(* ---- on disk ------------------------------------------------------------------------------------
 
-let parse_keys : B.t -> (string * int) list = function
-  | B.Document kvs ->
-    List.map
-      (fun (f, v) ->
-        ( f,
-          match v with
-          | B.Int n -> n
-          | B.Int64 n -> Int64.to_int n
-          | B.Float x -> int_of_float x
-          | _ -> 1 ))
-      kvs
-  | _ -> []
+   One table says what there is: "c" 0 collection, and "i" 0 collection 0 index. The names of tables cannot hold a zero
+   byte, so there the length of the collection's name keeps the two apart. *)
 
-let keys_doc (keys : (string * int) list) : B.t = B.Document (List.map (fun (f, d) -> (f, B.Int d)) keys)
+let format = "2"
+let collection_key name = "c\000" ^ name
+let index_key coll name = "i\000" ^ coll ^ "\000" ^ name
+let records_table name = "rec:" ^ name
+let index_table coll name = Printf.sprintf "idx:%d:%s:%s" (String.length coll) coll name
 
-let index_spec_doc keys unique sparse multikey ready =
-  B.Document
-    [ ("keys", keys_doc keys); ("unique", B.Bool unique); ("sparse", B.Bool sparse);
-      ("multikey", B.Bool multikey); ("ready", B.Bool ready) ]
+let generation meta txn = Option.value ~default:"" (Store.get txn meta "generation")
+let fresh t txn = String.equal (generation t.meta txn) t.generation
 
-let persist_index txn (c : collection) (idx : index) =
-  Store.put txn c.meta (ikey c.name idx.iname)
-    (Bin.encode (index_spec_doc idx.keys idx.unique idx.sparse idx.multikey idx.ready))
+(* Any change here: other processes compare the number, and so do readers in other domains, for whom it must not be ahead of
+   what is in memory. *)
+let touch t w =
+  let next = string_of_int (1 + Option.value ~default:0 (int_of_string_opt (generation t.meta w.txn))) in
+  Store.put w.txn t.meta "generation" next;
+  w.after <- (fun () -> t.generation <- next) :: w.after
 
-let open_ store =
-  let meta = Store.db store "meta" in
-  let t = { store; meta; colls = Atomic.make Names.empty } in
-  (* phase 1: scan meta into plain data (read txn; no sub-DB opens inside it) *)
-  let coll_names = ref [] and idx_entries = ref [] and validators = ref [] in
-  Store.read store (fun txn ->
-      Store.iter txn meta (fun ~key ~data ->
-          let n = String.length key in
-          if n >= 2 && key.[1] = '\000' then begin
-            let rest = String.sub key 2 (n - 2) in
-            match key.[0] with
-            | 'c' -> coll_names := rest :: !coll_names
-            | 'i' -> (
-              match String.index_opt rest '\000' with
-              | Some j ->
-                let coll = String.sub rest 0 j
-                and iname = String.sub rest (j + 1) (String.length rest - j - 1) in
-                idx_entries := (coll, iname, data) :: !idx_entries
-              | None -> ())
-            | 'v' -> validators := (rest, data) :: !validators
-            | _ -> ()
-          end;
-          true));
-  (* phase 2: open record sub-DBs (outside the read txn) *)
-  List.iter
-    (fun name ->
-      let records = Record.make (Store.db store (rec_db_name name)) in
-      publish t name { name; records; meta; indexes = []; validator = None })
-    !coll_names;
-  (* phase 3: attach indexes. An index persisted [ready=false] was caught mid online-build by a crash —
-     it's incomplete, so DROP it (clear its entries + forget it) rather than serve partial results; the
-     caller re-creates it. A missing [ready] field (pre-online-build data) defaults to [true]. *)
-  List.iter
-    (fun (coll, iname, data) ->
-      match find t coll with
-      | None -> ()
-      | Some c ->
-        let spec = Bin.decode data in
-        let kd = Option.value ~default:(B.Document []) (B.get spec "keys") in
-        let unique = match B.get spec "unique" with Some (B.Bool b) -> b | _ -> false in
-        let sparse = match B.get spec "sparse" with Some (B.Bool b) -> b | _ -> false in
-        let multikey = match B.get spec "multikey" with Some (B.Bool b) -> b | _ -> false in
-        let ready = match B.get spec "ready" with Some (B.Bool b) -> b | _ -> true in
-        let db = Store.db store (idx_db_name coll iname) in
-        if ready then c.indexes <- { iname; keys = parse_keys kd; unique; sparse; multikey; ready; db } :: c.indexes
-        else
-          Store.write store (fun txn ->
-              ignore (Store.del txn c.meta (ikey coll iname));
-              Store.clear txn db))
-    !idx_entries;
-  (* phase 4: validators *)
-  List.iter
-    (fun (coll, data) ->
-      match find t coll with Some c -> c.validator <- Some (Bin.decode data) | None -> ())
-    !validators;
-  t
+let save_collection t w c ~long_ids ~validator =
+  let fields = [ ("longIds", Bson.Bool long_ids) ] @ match validator with Some (v, _) -> [ ("validator", v) ] | None -> [] in
+  Store.put w.txn t.meta (collection_key c.name) (Codec.encode (Bson.doc fields));
+  touch t w
 
-let collection_opt = find
-let collections t = Names.fold (fun _ c acc -> c :: acc) (Atomic.get t.colls) []
+let save_index t w c spec ~multikey ~cut ~ready =
+  let flags = [ ("multikey", Bson.Bool multikey); ("cut", Bson.Bool cut); ("ready", Bson.Bool ready) ] in
+  let doc = Bson.doc [ ("spec", Bson.doc (Query.Key.description spec)); ("flags", Bson.doc flags) ] in
+  Store.put w.txn t.meta (index_key c.name spec.name) (Codec.encode doc);
+  touch t w
 
-let collection t name =
-  match find t name with
+(* ---- collections ----------------------------------------------------------------------------------- *)
+
+let nothing name =
+  { name; records = None; listed = false; long_ids = false; indexes = []; validator = None; fan = Fanout.create () }
+
+let existing t name = match Names.find_opt name (Atomic.get t.collections) with Some c when c.listed -> Some c | _ -> None
+
+let rec collection t name =
+  let known = Atomic.get t.collections in
+  match Names.find_opt name known with
   | Some c -> c
   | None ->
-    let records = Record.make (Store.db t.store (rec_db_name name)) in
-    Store.write t.store (fun txn -> Store.put txn t.meta (ckey name) "");
-    let c = { name; records; meta = t.meta; indexes = []; validator = None } in
-    publish t name c;
-    c
+    let c = nothing name in
+    if Atomic.compare_and_set t.collections known (Names.add name c known) then c else collection t name
 
-let index_names c = List.map (fun i -> i.iname) c.indexes
+let all t = List.filter (fun c -> c.listed) (List.map snd (Names.bindings (Atomic.get t.collections)))
 
-let ensure_index t c ~name ~keys ~unique ~sparse ~ready =
-  if List.exists (fun i -> i.iname = name) c.indexes then None
-  else begin
-    let parsed = parse_keys keys in
-    let db = Store.db t.store (idx_db_name c.name name) in
-    Store.write t.store (fun txn ->
-        Store.put txn t.meta (ikey c.name name) (Bin.encode (index_spec_doc parsed unique sparse false ready)));
-    let idx = { iname = name; keys = parsed; unique; sparse; multikey = false; ready; db } in
-    c.indexes <- idx :: c.indexes;
-    Some idx
+let forget c = c.listed <- false; c.indexes <- []; c.validator <- None; c.long_ids <- false
+
+let load t txn =
+  t.generation <- generation t.meta txn;
+  let flag doc name = Bson.get_bool doc name = Some true in
+  let entries prefix = Store.scan txn t.meta { lo = prefix ^ "\000"; hi = Some (prefix ^ "\001") } in
+  let after n s = String.sub s n (String.length s - n) in
+  let listed =
+    Seq.map
+      (fun (key, data) ->
+        let c = collection t (after 2 key) and doc = Codec.decode data in
+        c.records <- Store.existing txn (records_table c.name);
+        c.long_ids <- flag doc "longIds";
+        c.validator <- Option.map (fun v -> (v, Query.Matcher.compile v)) (Bson.get doc "validator");
+        (c, ref []))
+      (entries "c")
+    |> List.of_seq
+  in
+  Seq.iter
+    (fun (key, data) ->
+      let doc = Codec.decode data in
+      let part name = Option.value ~default:Bson.Null (Bson.get doc name) in
+      let coll = after 2 key in
+      let coll = String.sub coll 0 (String.index coll '\000') in
+      match List.find_opt (fun (c, _) -> c.name = coll) listed with
+      | None -> ()
+      | Some (_, indexes) ->
+        let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
+        let table = Option.get (Store.existing txn (index_table coll spec.name)) in
+        indexes := { spec; table; multikey = flag flags "multikey"; cut = flag flags "cut"; ready = flag flags "ready" } :: !indexes)
+    (entries "i");
+  List.iter (fun (c, indexes) -> c.indexes <- List.rev !indexes) listed;
+  Names.iter
+    (fun _ c ->
+      c.listed <- List.exists (fun (l, _) -> l == c) listed;
+      if not c.listed then forget c)
+    (Atomic.get t.collections)
+
+let reload = load
+
+let open_ store =
+  let txn = Store.begin_write store in
+  match
+    let meta = Store.db txn "meta" in
+    (match Store.get txn meta "format" with
+     | Some f when f = format -> ()
+     | Some f -> raise (Other_format (Printf.sprintf "the database has format %s, and this Burrow reads format %s" f format))
+     | None when Store.entries txn meta = 0 -> Store.put txn meta "format" format
+     | None -> raise (Other_format "the database is from before Burrow 0.1, which cannot read it"));
+    let t = { meta; collections = Atomic.make Names.empty; generation = "" } in
+    load t txn;
+    t
+  with
+  | t -> Store.commit store txn; t
+  | exception e -> Store.abort txn; raise e
+
+let create t w c =
+  let records =
+    match table w c with
+    | Some db -> db
+    | None ->
+      let db = Store.db w.txn (records_table c.name) in
+      w.created <- (c, db) :: w.created;
+      w.after <- (fun () -> c.records <- Some db) :: w.after;
+      db
+  in
+  if not c.listed then begin
+    save_collection t w c ~long_ids:c.long_ids ~validator:c.validator;
+    c.listed <- true;
+    w.undo <- (fun () -> c.listed <- false) :: w.undo
+  end;
+  records
+
+let drop t w c =
+  Option.iter (Store.clear w.txn) (table w c);
+  List.iter
+    (fun i ->
+      Store.clear w.txn i.table;
+      ignore (Store.del w.txn t.meta (index_key c.name i.spec.name)))
+    c.indexes;
+  ignore (Store.del w.txn t.meta (collection_key c.name));
+  touch t w;
+  w.after <- (fun () -> forget c) :: w.after
+
+let copy (w : [ `W ] work) from into =
+  Store.clear w.txn into;
+  Seq.iter (fun (key, data) -> Store.put w.txn into key data) (Store.scan w.txn from Store.everything)
+
+(* [into] is not listed, or dropped in the same transaction *)
+let rename t w c into =
+  let records = Store.db w.txn (records_table into.name) in
+  Option.iter (fun from -> copy w from records) (table w c);
+  let long_ids = c.long_ids and validator = c.validator in
+  save_collection t w into ~long_ids ~validator;
+  let index i =
+    let table = Store.db w.txn (index_table into.name i.spec.name) in
+    copy w i.table table;
+    save_index t w into i.spec ~multikey:i.multikey ~cut:i.cut ~ready:i.ready;
+    { i with table }
+  in
+  let indexes = List.map index c.indexes in
+  drop t w c;
+  let after () =
+    into.records <- Some records;
+    into.long_ids <- long_ids;
+    into.validator <- validator;
+    into.indexes <- indexes;
+    into.listed <- true
+  in
+  w.after <- after :: w.after
+
+let set_validator t w c v =
+  let v = Option.map (fun v -> (v, Query.Matcher.compile v)) v in
+  ignore (create t w c);
+  save_collection t w c ~long_ids:c.long_ids ~validator:v;
+  w.after <- (fun () -> c.validator <- v) :: w.after
+
+let note_long_ids t w c =
+  if not c.long_ids then begin
+    c.long_ids <- true;
+    w.undo <- (fun () -> c.long_ids <- false) :: w.undo;
+    save_collection t w c ~long_ids:true ~validator:c.validator
   end
 
-let drop_index t c ~name =
-  match List.find_opt (fun i -> i.iname = name) c.indexes with
-  | None -> ()
-  | Some idx ->
-    c.indexes <- List.filter (fun i -> i.iname <> name) c.indexes;
-    Store.write t.store (fun txn ->
-        ignore (Store.del txn t.meta (ikey c.name name));
-        Store.clear txn idx.db)
+(* ---- indexes ------------------------------------------------------------------------------------------ *)
 
-(* drop a collection entirely: clear its record + index sub-DBs, remove ALL its metadata (each index, the
-   validator, the collection entry), and forget the handle. Returns whether it existed. Idempotent. *)
-let drop_collection t name =
-  match find t name with
-  | None -> false
-  | Some c ->
-    Store.write t.store (fun txn ->
-        List.iter
-          (fun (idx : index) -> ignore (Store.del txn t.meta (ikey name idx.iname)); Store.clear txn idx.db)
-          c.indexes;
-        Record.clear txn c.records;
-        ignore (Store.del txn t.meta (vkey name));
-        ignore (Store.del txn t.meta (ckey name)));
-    forget t name;
-    true
+let add_index t w c (spec : Query.Key.spec) ~ready =
+  ignore (create t w c);
+  let table = Store.db w.txn (index_table c.name spec.name) in
+  (* what a dropped one of this name may have left *)
+  Store.clear w.txn table;
+  save_index t w c spec ~multikey:false ~cut:false ~ready;
+  let index = { spec; table; multikey = false; cut = false; ready } in
+  w.after <- (fun () -> c.indexes <- c.indexes @ [ index ]) :: w.after;
+  index
 
-(* flip a freshly-backfilled online index to ready (query-visible) and persist the flag *)
-let set_index_ready t c (idx : index) =
-  idx.ready <- true;
-  Store.write t.store (fun txn -> persist_index txn c idx)
+let drop_index t w c index =
+  Store.clear w.txn index.table;
+  ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
+  touch t w;
+  w.after <- (fun () -> c.indexes <- List.filter (fun i -> i != index) c.indexes) :: w.after
 
-let validator c = c.validator
+let set_ready t w c index =
+  save_index t w c index.spec ~multikey:index.multikey ~cut:index.cut ~ready:true;
+  w.after <- (fun () -> index.ready <- true) :: w.after
 
-let set_validator t c v =
-  c.validator <- v;
-  Store.write t.store (fun txn ->
-      match v with
-      | Some schema -> Store.put txn t.meta (vkey c.name) (Bin.encode schema)
-      | None -> ignore (Store.del txn t.meta (vkey c.name)))
+let note w t c index ~multikey ~cut =
+  if (multikey && not index.multikey) || (cut && not index.cut) then begin
+    let was = (index.multikey, index.cut) in
+    index.multikey <- index.multikey || multikey;
+    index.cut <- index.cut || cut;
+    w.undo <- (fun () -> index.multikey <- fst was; index.cut <- snd was) :: w.undo;
+    save_index t w c index.spec ~multikey:index.multikey ~cut:index.cut ~ready:index.ready
+  end

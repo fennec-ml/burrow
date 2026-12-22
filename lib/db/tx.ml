@@ -68,22 +68,31 @@ let one_at_a_time = Eio.Mutex.create ()
 
 let after f = try f () with (Stack_overflow | Out_of_memory | Eio.Cancel.Cancelled _) as e -> raise e | _ -> ()
 
+(* for a transaction that others on the server keep getting in the way of; what the drivers of MongoDB do is similar *)
+let patience = 60.
+
 let run f =
   match current () with
   | Some _ -> f ()
   | None ->
     let tx = { touched = []; engine = None; remote = None; on_commit = []; over = false } in
-    let go () =
+    let deadline = lazy (Unix.gettimeofday () +. patience) in
+    let rec go () =
       match
         let v = f () in
         commit tx;
         v
       with
       | v -> v
-      | exception e ->
+      | exception e -> (
         let trace = Printexc.get_raw_backtrace () in
         rollback tx;
-        Printexc.raise_with_backtrace e trace
+        match e with
+        | Driver.Try_again _ when Unix.gettimeofday () < Lazy.force deadline ->
+          Eio_unix.sleep (Random.float 0.01);
+          tx.touched <- []; tx.engine <- None; tx.remote <- None; tx.on_commit <- []; tx.over <- false;
+          go ()
+        | Driver.Try_again e | e -> Printexc.raise_with_backtrace e trace)
     in
     let v =
       match bound () with
@@ -95,4 +104,3 @@ let run f =
     in
     List.iter after (List.rev tx.on_commit);
     v
-let holds engine = match current () with Some { engine = Some e; _ } -> e.db == engine | _ -> false

@@ -1,575 +1,328 @@
-(* In-memory MongoDB (Minimongo) — the _id-keyed store, mutations, cursors, and the reactive
-   observe engine. Mutations emit change events (the "simulated change stream"); observe/
-   observeChanges recompute reactively off those events using the pure matcher/diff/transition core.
-   No Eio, no polling, no systhreads — a mutation IS the event.
-
-   CONCURRENCY: safe under OCaml 5 multicore (the fennec server runs one domain per core). The
-   discipline, enforced structurally rather than by scattered guards:
-   - [t.lock] guards every read snapshot and every commit; nothing else. No callback, no IO, and no
-     other lock is ever taken under it except the Fanout queue's own (a leaf).
-   - Change events enqueue into [t.fan] ATOMICALLY with their commit (under [t.lock]) and are
-     delivered by Fanout's single drainer OUTSIDE all locks, in commit order — so observers may
-     re-entrantly mutate the collection (no reentrant lock needed), a suspended delivery (socket IO)
-     blocks nothing, and every observer sees a linearized stream.
-   - The observe engines register BUFFERING and snapshot under the same [t.lock] acquisition, replay
-     outside it, then flip ready — events landing during the replay are buffered, never lost or
-     reordered (re-delivery of an event the snapshot already contains diffs to a no-op).
-   Compiled to JavaScript all of this collapses to the old synchronous single-threaded behavior.
-
-   Insertion order is kept as a REVERSED id list ([rorder], newest first) so insert is O(1); reads
-   reverse it. All store lookups are total ([find_opt]) so a re-entrant observer that mutates the
-   collection mid-notification can never raise. *)
-
-open Bson
+open Query
+module Docs = Map.Make (Int)
+module By_value = Map.Make (Bson)
+module Places = Set.Make (Int)
 
 type doc = Bson.t
 type change_op = Insert | Update | Remove
+type change = { op : change_op; id : string; new_doc : doc option; old_doc : doc option }
 
-(* A simulated change-stream event. *)
-type change = {
-  op : change_op;
-  id : string;
-  new_doc : doc option; (* full doc after insert/update; None for remove *)
-  old_doc : doc option; (* full doc before update/remove; None for insert *)
+(* the key is an array of one value per field, which sorts right behind its beginnings *)
+type index = { spec : Key.spec; entries : Places.t By_value.t }
+
+(* Everything a collection holds, as one value that never changes: a reader takes it and needs no lock, and a transaction
+   keeps the old one. A document's number is its place in the order of insertion. *)
+type snapshot = {
+  docs : doc Docs.t;
+  ids : int By_value.t;
+  next : int;
+  version : int;
+  indexes : (string * index) list;
+  validator : (Bson.t * Matcher.t) option;
 }
 
-type observer = change -> unit
+type t = { writing : Mutex.t; state : snapshot Atomic.t; fan : (int * change) Fanout.t; gen_id : unit -> string }
 
-type t = {
-  lock : Mutex.t; (* guards store + rorder (commits and snapshots only — never callbacks) *)
-  store : (string, doc) Hashtbl.t; (* _id -> full document *)
-  mutable rorder : string list; (* ids newest-first (reverse insertion order); O(1) insert *)
-  fan : change Fanout.t; (* the change stream: enqueued under [lock], delivered outside *)
-  gen_id : unit -> string; (* must be pure/non-blocking: runs under [lock] *)
-  mutable indexes : (string * (string list * bool * bool)) list; (* name -> (key fields, unique, sparse) *)
-  mutable uniq : (string * (string list * bool * (Bson.t option list, string) Hashtbl.t)) list;
-      (* per UNIQUE index: its key fields, its [sparse] flag, and a live (key-tuple -> id) map, maintained
-         on every commit so the uniqueness check is O(#unique indexes) hash lookups instead of a full store
-         scan (which made bulk-loading N docs O(U·N²)). The key is the raw [Bson.t option list] tuple, so
-         the map's polymorphic equality is byte-identical to the prior [key_of x = key_of y] test. A sparse
-         index skips documents that omit ALL its key fields, so several username-less / email-less users
-         never collide on a "missing" key (MongoDB sparse semantics for the single-field accounts indexes). *)
-  mutable validator : Bson.t option;
-      (* the collection's [{$jsonSchema: …}] document (from a model's codec) or [None]. When set,
-         writes are checked against it in-engine — dev/test parity with the validator mongod enforces. *)
-}
+let empty = { docs = Docs.empty; ids = By_value.empty; next = 0; version = 0; indexes = []; validator = None }
 
-let create ?(gen_id = fun () -> Query.Id.random_id ()) () =
-  { lock = Mutex.create (); store = Hashtbl.create 64; rorder = []; fan = Fanout.create (); gen_id;
-    indexes = []; uniq = []; validator = None }
+let create ?(gen_id = fun () -> Id.random_id ()) () =
+  { writing = Mutex.create (); state = Atomic.make empty; fan = Fanout.create (); gen_id }
 
-(* ---- indexes (in-memory): name tracking for reconcile + UNIQUE enforcement for dev/test parity --
-   Non-unique indexes are tracked (so reconcile's orphan-drop works in-memory too) but don't
-   accelerate scans yet (a noted perf seam); unique indexes are ENFORCED on insert/update. *)
-exception Unique_violation of string
+(* The events go into the queue together with the new state, and out to the observers after the lock. *)
+let commit t f =
+  let result =
+    Mutex.protect t.writing (fun () ->
+        let state, events, result = f (Atomic.get t.state) in
+        let version = state.version + 1 in
+        Atomic.set t.state { state with version };
+        List.iter (fun e -> Fanout.enqueue t.fan (version, e)) events;
+        result)
+  in
+  Fanout.pump t.fan;
+  result
 
-(* the key tuple a unique index reads from a doc (top-level fields) *)
-let key_of fields d = List.map (fun f -> get d f) fields
+let changing t f = commit t (fun s -> (f s, [], ()))
 
-(* a sparse index ignores a document that has NONE of its key fields — so several docs that all omit the
-   field do not collide on the same "absent" key tuple ([get] yields [None] for an absent field). *)
-let all_absent fields d = List.for_all (fun f -> get d f = None) fields
+(* ---- indexes ------------------------------------------------------------------ *)
 
-let with_lock m f =
-  Mutex.lock m;
-  match f () with
-  | v ->
-      Mutex.unlock m;
-      v
-  | exception e ->
-      Mutex.unlock m;
-      raise e
+let forget at doc (name, index) =
+  let without entries key =
+    By_value.update (Bson.Array key)
+      (function Some set -> ( match Places.remove at set with s when Places.is_empty s -> None | s -> Some s) | None -> None)
+      entries
+  in
+  (name, { index with entries = List.fold_left without index.entries (Key.of_document index.spec doc) })
 
-let ensure_index t ~name ~fields ~unique ~sparse =
-  with_lock t.lock (fun () ->
-      t.indexes <- (name, (fields, unique, sparse)) :: List.remove_assoc name t.indexes;
-      t.uniq <- List.remove_assoc name t.uniq;
-      if unique then begin
-        (* build the side-map from current data; last writer wins on any PRE-EXISTING duplicate,
-           matching the prior behavior of validating only on subsequent writes, never on ensure. A sparse
-           index never maps a document that omits all its key fields. *)
-        let m = Hashtbl.create 64 in
-        Hashtbl.iter (fun id d -> if not (sparse && all_absent fields d) then Hashtbl.replace m (key_of fields d) id) t.store;
-        t.uniq <- (name, (fields, sparse, m)) :: t.uniq
-      end)
+let remember ~check at doc (name, index) =
+  let with_ entries key =
+    let add = function
+      | None -> Some (Places.singleton at)
+      | Some set ->
+        if check && index.spec.unique && not (Places.is_empty (Places.remove at set)) then Refused.duplicate ~index:name key;
+        Some (Places.add at set)
+    in
+    By_value.update (Bson.Array key) add entries
+  in
+  (name, { index with entries = List.fold_left with_ index.entries (Key.of_document index.spec doc) })
 
-let drop_index t ~name =
-  with_lock t.lock (fun () ->
-      t.indexes <- List.remove_assoc name t.indexes;
-      t.uniq <- List.remove_assoc name t.uniq)
+let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
+  let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after keys in
+  changing t (fun s ->
+      if Key.known spec (List.map (fun (_, i) -> i.spec) s.indexes) then s
+      else { s with indexes = Docs.fold (remember ~check:true) s.docs (name, { spec; entries = By_value.empty }) :: s.indexes })
 
-let index_names t = List.map fst t.indexes
+let drop_index t ~name = changing t (fun s -> { s with indexes = List.remove_assoc name s.indexes })
+let index_names t = List.map fst (Atomic.get t.state).indexes
 
-(* call under [t.lock], BEFORE committing [d] (which will live under [self_id]): O(1) per unique
-   index via the side-map instead of a full store scan *)
-let check_unique_unlocked t ~self_id (d : doc) =
-  List.iter
-    (fun (name, (fields, sparse, m)) ->
-      if not (sparse && all_absent fields d) then
-        match Hashtbl.find_opt m (key_of fields d) with
-        | Some other when other <> self_id -> raise (Unique_violation name)
-        | _ -> ())
-    t.uniq
+(* ---- reading --------------------------------------------------------------------- *)
 
-(* keep the unique side-maps in sync with a committed change — call under [t.lock], AFTER the store
-   mutation. [old]/[nw] are the doc before/after (None on insert/remove respectively). *)
-let index_commit t ~id ~old ~nw =
-  List.iter
-    (fun (_name, (fields, sparse, m)) ->
-      (match old with
-      | Some o when not (sparse && all_absent fields o) -> (
-          let ko = key_of fields o in
-          match Hashtbl.find_opt m ko with Some i when i = id -> Hashtbl.remove m ko | _ -> ())
-      | _ -> ());
-      match nw with
-      | Some n when not (sparse && all_absent fields n) -> Hashtbl.replace m (key_of fields n) id
-      | _ -> ())
-    t.uniq
+let of_value index v =
+  By_value.to_seq_from (Bson.Array [ v ]) index.entries
+  |> Seq.take_while (function Bson.Array (w :: _), _ -> Bson.equal v w | _ -> false)
+  |> Seq.fold_left (fun all (_, set) -> Places.union all set) Places.empty
 
-(* ---- $jsonSchema validation (dev/test parity with mongod's installed validator) --------------
-   When a validator is set, [insert] checks every new document and [update] checks the post-image of
-   any document that was ALREADY valid ("moderate" — a legacy/invalid doc stays updatable), exactly
-   as mongod's validationLevel:"moderate". The validator IS a selector ([{$jsonSchema: …}]), so the
-   check is the same {!Query.Matcher.doc_matches} the engine already runs. *)
-exception Validation_error of string
+(* the places where a selector can match, if an index or the _id says so *)
+let candidates s selector =
+  let rec look = function
+    | Matcher.Field ("_id", Eq v) -> Some (match By_value.find_opt v s.ids with Some at -> Places.singleton at | None -> Places.empty)
+    | Field ("_id", In (vs, [])) -> Some (Array.fold_left (fun all v -> match By_value.find_opt v s.ids with Some at -> Places.add at all | None -> all) Places.empty vs)
+    | Field (name, Eq v) -> by_index name [| v |]
+    | Field (name, In (vs, [])) -> by_index name vs
+    | And l -> List.find_map look l
+    | _ -> None
+  and by_index name vs =
+    (* an index knows the elements of an array and not the array, and a sparse one does not know what is missing *)
+    let usable (_, i) =
+      match i.spec.fields with
+      | field :: _ when i.spec.kind = Ordered && i.spec.partial = None ->
+        field.name = name && Array.for_all (function Bson.Array _ -> false | Null -> not i.spec.sparse | _ -> true) vs
+      | _ -> false
+    in
+    Option.map
+      (fun (_, i) -> Array.fold_left (fun all v -> Places.union all (of_value i v)) Places.empty vs)
+      (List.find_opt usable s.indexes)
+  in
+  look (Matcher.node selector)
 
-let set_validator t v = with_lock t.lock (fun () -> t.validator <- v)
+let matching s selector =
+  let docs =
+    match candidates s selector with
+    | Some places -> Seq.filter_map (fun at -> Option.map (fun d -> (at, d)) (Docs.find_opt at s.docs)) (Places.to_seq places)
+    | None -> Docs.to_seq s.docs
+  in
+  if Matcher.is_all selector then docs else Seq.filter (fun (_, d) -> Matcher.matches selector d) docs
 
-let valid_unlocked t (d : doc) =
-  match t.validator with None -> true | Some v -> Query.Matcher.doc_matches v d
+type cursor = { coll : t; query : Observer.query }
 
-(* call under [t.lock], BEFORE committing [d] *)
-let check_valid_unlocked t (d : doc) =
-  if not (valid_unlocked t d) then
-    raise (Validation_error (match get d "_id" with Some i -> Query.Diff.id_to_string i | None -> "<doc>"))
+let of_query coll q = { coll; query = Observer.query q }
+let find t ?selector ?sort ?skip ?limit ?fields () = of_query t (Backend.query ?selector ?sort ?skip ?limit ?fields ())
+
+let window s { query = cur; _ } =
+  let docs = Seq.map snd (matching s cur.selector) in
+  let docs =
+    match Matcher.nearest cur.selector with
+    | Some distance when Sorter.fields cur.order = [] ->
+      List.of_seq docs |> List.map (fun d -> (distance d, d)) |> List.stable_sort (fun (a, _) (b, _) -> Float.compare a b)
+      |> List.to_seq |> Seq.map snd
+    | _ when Sorter.fields cur.order = [] -> docs
+    | _ -> List.to_seq (Sorter.sort ?limit:(if cur.limit = 0 then None else Some (cur.skip + cur.limit)) cur.order (List.of_seq docs))
+  in
+  let docs = if cur.skip = 0 then docs else Seq.drop cur.skip docs in
+  if cur.limit = 0 then docs else Seq.take cur.limit docs
+
+let project cur doc = Observer.project cur.query doc
+let state cur = Atomic.get cur.coll.state
+let fetch cur = List.of_seq (Seq.map (project cur) (window (state cur) cur))
+let selected cur = matching (state cur) cur.query.selector
+let count cur = if Matcher.is_all cur.query.selector then Docs.cardinal (state cur).docs else Seq.length (selected cur)
+let is_empty cur = Seq.is_empty (selected cur)
+let for_each cur f = List.iter f (fetch cur)
+let map cur f = List.map f (fetch cur)
+let first cur = Option.map (fun (d, _) -> project cur d) (Seq.uncons (window (state cur) { cur with query = { cur.query with limit = 1 } }))
+let find_one t ?selector ?sort ?skip ?fields () = first (find t ?selector ?sort ?skip ?fields ())
+let distinct t ~key ?selector () =
+  let path = Path.parse key and values = Fold.add_to_set () in
+  let cur = find t ?selector () in
+  Seq.iter
+    (fun d -> Path.keys path d (function Some v when v != Path.empty -> values.add v | _ -> ()))
+    (window (state cur) cur);
+  match values.result () with Array l -> l | _ -> []
+
+(* ---- writing ------------------------------------------------------------------------ *)
+
+let set_validator t v =
+  let compiled = Option.map (fun v -> (v, Matcher.compile v)) v in
+  changing t (fun s -> { s with validator = compiled })
+
+let valid s doc = match s.validator with None -> true | Some (_, m) -> Matcher.matches m doc
+let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
+let event op ?new_doc ?old_doc doc = { op; id = Diff.id_to_string (id_of doc); new_doc; old_doc }
+
+let with_id t doc =
+  match Bson.get doc "_id" with
+  | Some id -> Id.check id; doc
+  | None -> Bson.Document (("_id", String (t.gen_id ())) :: Bson.fields doc)
+
+let store s at doc = { s with docs = Docs.add at doc s.docs; indexes = List.map (remember ~check:true at doc) s.indexes }
+
+let replacing s at old doc = store { s with indexes = List.map (forget at old) s.indexes } at doc
+
+let adding s doc =
+  let id = id_of doc in
+  if By_value.mem id s.ids then Refused.duplicate ~index:"_id_" [ id ];
+  if not (valid s doc) then Refused.invalid doc;
+  let s' = store s s.next doc in
+  { s' with ids = By_value.add id s.next s'.ids; next = s.next + 1 }
+
+let insert t doc =
+  commit t (fun s ->
+      let doc = with_id t doc in
+      (adding s doc, [ event Insert ~new_doc:doc doc ], Diff.id_to_string (id_of doc)))
+
+let put t doc =
+  commit t (fun s ->
+      let doc = with_id t doc in
+      match By_value.find_opt (id_of doc) s.ids with
+      | None -> (adding s doc, [ event Insert ~new_doc:doc doc ], ())
+      | Some at ->
+        let old = Docs.find at s.docs in
+        if Bson.same old doc then (s, [], ())
+        else (replacing s at old doc, [ event Update ~new_doc:doc ~old_doc:old doc ], ()))
+
+let update t ?(multi = false) ?(upsert = false) ?filters selector change =
+  let selector = Matcher.compile selector and change = Modifier.compile ?filters change in
+  let positional = Modifier.positional change in
+  commit t (fun s ->
+      let found = matching s selector in
+      let found = List.of_seq (if multi then found else Seq.take 1 found) in
+      if found = [] && upsert then
+        let doc = with_id t (Modifier.insert change selector) in
+        (adding s doc, [ event Insert ~new_doc:doc doc ], 1)
+      else
+        let one (s, events) (at, old) =
+          let doc = Modifier.apply ?position:(if positional then Matcher.position selector old else None) change old in
+          if doc == old then (s, events)
+          else begin
+            (* what was not valid before may stay so *)
+            if valid s old && not (valid s doc) then Refused.invalid doc;
+            (replacing s at old doc, event Update ~new_doc:doc ~old_doc:old doc :: events)
+          end
+        in
+        let s, events = List.fold_left one (s, []) found in
+        (s, List.rev events, List.length found))
+
+let removing (s, events) (at, old) =
+  ( { s with docs = Docs.remove at s.docs; ids = By_value.remove (id_of old) s.ids; indexes = List.map (forget at old) s.indexes },
+    event Remove ~old_doc:old old :: events )
+
+let remove t selector =
+  let selector = Matcher.compile selector in
+  commit t (fun s ->
+      let found = List.of_seq (matching s selector) in
+      let s, events = List.fold_left removing (s, []) found in
+      (s, List.rev events, List.length found))
+
+let remove_id t id =
+  commit t (fun s ->
+      let known = List.find_map (fun id -> By_value.find_opt id s.ids) [ Bson.String id; Object_id id ] in
+      match known with
+      | None -> (s, [], false)
+      | Some at ->
+        let s, events = removing (s, []) (at, Docs.find at s.docs) in
+        (s, events, true))
+
+(* ---- transactions -------------------------------------------------------------------- *)
+
+let tx_snapshot t = Atomic.get t.state
+
+let tx_restore t before =
+  commit t (fun now ->
+      let undo _ is was =
+        match (is, was) with
+        | Some d, None -> Some (event Remove ~old_doc:d d)
+        | None, Some d -> Some (event Insert ~new_doc:d d)
+        | Some d, Some e when d != e -> Some (event Update ~new_doc:e ~old_doc:d e)
+        | _ -> None
+      in
+      ({ before with version = now.version }, List.map snd (Docs.bindings (Docs.merge undo now.docs before.docs)), ()))
+
+(* ---- observing ------------------------------------------------------------------------ *)
 
 type handle = { stop : unit -> unit }
 
-(* raw simulated change stream: subscribe to insert/update/remove events from now on (tail of the
-   stream — no replay, so it registers live immediately) *)
-let watch t (f : observer) : handle =
-  let sub = Fanout.subscribe t.fan ~ready:true f in
+let watch t f =
+  let sub = Fanout.subscribe t.fan ~ready:true (fun (_, change) -> f change) in
   { stop = (fun () -> Fanout.unsubscribe t.fan sub) }
 
-(* the write fence: run [k] once every change event committed so far has been DELIVERED to the
-   observers — see {!Fanout.on_drained} *)
 let on_drained t k = Fanout.on_drained t.fan k
 
-(* ids in insertion order — call under [t.lock] *)
-let ids_unlocked t = List.rev t.rorder
-
-(* ---- mutations ------------------------------------------------------------
-   Shape of every mutation: with_lock (commit + Fanout.enqueue) → Fanout.pump. The enqueue-inside /
-   pump-outside split is what makes delivery order the commit order without holding the lock across
-   observer callbacks. *)
-
-let ensure_id t (d : doc) : string * doc =
-  match get d "_id" with
-  | Some v -> (Query.Diff.id_to_string v, d)
-  | None ->
-      let id = t.gen_id () in
-      (id, Document (("_id", String id) :: Query.Diff.kvs_of d))
-
-(* commit an insert — call under [t.lock] *)
-let insert_unlocked t (d : doc) : string =
-  let id, d = ensure_id t d in
-  check_valid_unlocked t d;
-  check_unique_unlocked t ~self_id:id d;
-  let prev = Hashtbl.find_opt t.store id in
-  if prev = None then t.rorder <- id :: t.rorder;
-  Hashtbl.replace t.store id d;
-  index_commit t ~id ~old:prev ~nw:(Some d);
-  Fanout.enqueue t.fan { op = Insert; id; new_doc = Some d; old_doc = None };
-  id
-
-let insert t (d : doc) : string =
-  let id = with_lock t.lock (fun () -> insert_unlocked t d) in
-  Fanout.pump t.fan;
-  id
-
-(* A pure point-lookup selector [{_id: <String|ObjectId>}] — the overwhelmingly common shape, which
-   resolves to a single O(1) hash lookup instead of an O(n) scan. Restricted to String/ObjectId (the
-   real _id types) so it is byte-for-byte equivalent to the matcher: a numeric/operator [_id]
-   selector ([{_id: {$in: …}}], [{_id: 5}]) returns [None] and falls through to the full scan, where
-   the matcher's numeric-equality semantics still apply. *)
-let id_point_selector (selector : doc) : string option =
-  match selector with
-  | Document [ ("_id", ((String _ | Object_id _) as v)) ] -> Some (Query.Diff.id_to_string v)
-  | _ -> None
-
-(* matching ids in insertion order — call under [t.lock] *)
-let matching_unlocked t selector =
-  match id_point_selector selector with
-  | Some id -> if Hashtbl.mem t.store id then [ id ] else []
-  | None ->
-      List.filter
-        (fun id ->
-          match Hashtbl.find_opt t.store id with
-          | Some d -> Query.Matcher.doc_matches selector d
-          | None -> false)
-        (ids_unlocked t)
-
-(* update by selector; returns number affected. The match + modify + commit run atomically. *)
-let update t ?(multi = false) ?(upsert = false) (selector : doc) (modifier : doc) : int =
-  let n =
-    with_lock t.lock (fun () ->
-        let ms = matching_unlocked t selector in
-        let ms = if multi then ms else match ms with x :: _ -> [ x ] | [] -> [] in
-        match ms with
-        | [] when upsert ->
-            (* seed an insert from the selector's plain equality fields (keep embedded documents;
-               drop only operator keys and operator-expression values) + the modifier *)
-            let base =
-              Document
-                (List.filter_map
-                   (fun (k, v) ->
-                     if Bson.is_operator_key k then None
-                     else if Query.Modifier.is_operator_doc v then None
-                     else Some (k, v))
-                   (Query.Diff.kvs_of selector))
-            in
-            ignore (insert_unlocked t (Query.Modifier.apply ~insert:true base modifier));
-            1
-        | [] -> 0
-        | _ ->
-            let n = ref 0 in
-            List.iter
-              (fun id ->
-                match Hashtbl.find_opt t.store id with
-                | None -> ()
-                | Some old ->
-                    let nw = Query.Modifier.apply old modifier in
-                    let nw =
-                      match (get nw "_id", get old "_id") with
-                      | None, Some idv -> Document (("_id", idv) :: Query.Diff.kvs_of nw)
-                      | _ -> nw
-                    in
-                    (* moderate: enforce the validator only when the pre-image was already valid *)
-                    if valid_unlocked t old && not (valid_unlocked t nw) then raise (Validation_error id);
-                    check_unique_unlocked t ~self_id:id nw;
-                    Hashtbl.replace t.store id nw;
-                    index_commit t ~id ~old:(Some old) ~nw:(Some nw);
-                    incr n;
-                    Fanout.enqueue t.fan { op = Update; id; new_doc = Some nw; old_doc = Some old })
-              ms;
-            !n)
+(* The observer is registered together with the state it starts from. What changes while it is told of that state waits for
+   it, and what that state already had is not told again. *)
+let observing cur ~start route =
+  let since = ref max_int in
+  let sub, initial =
+    Mutex.protect cur.coll.writing (fun () ->
+        since := (state cur).version;
+        (Fanout.subscribe cur.coll.fan ~ready:false (fun (version, change) -> if version > !since then route change), state cur))
   in
-  Fanout.pump t.fan;
-  n
+  start (List.of_seq (window initial cur));
+  Fanout.ready cur.coll.fan sub;
+  { stop = (fun () -> Fanout.unsubscribe cur.coll.fan sub) }
 
-let remove t (selector : doc) : int =
-  let n =
-    with_lock t.lock (fun () ->
-        let ms = matching_unlocked t selector in
-        let dead = Hashtbl.create (List.length ms + 1) in
-        List.iter (fun id -> Hashtbl.replace dead id ()) ms;
-        List.iter
-          (fun id ->
-            match Hashtbl.find_opt t.store id with
-            | Some old ->
-                Hashtbl.remove t.store id;
-                index_commit t ~id ~old:(Some old) ~nw:None;
-                Fanout.enqueue t.fan { op = Remove; id; new_doc = None; old_doc = Some old }
-            | None -> ())
-          ms;
-        (* single pass over the order list rather than one filter per removed id *)
-        t.rorder <- List.filter (fun x -> not (Hashtbl.mem dead x)) t.rorder;
-        List.length ms)
-  in
-  Fanout.pump t.fan;
-  n
+let observe_changes cur ?(added = fun _ _ -> ()) ?(changed = fun _ _ _ -> ()) ?(removed = fun _ -> ()) () =
+  let now () = List.of_seq (window (state cur) cur) in
+  let observer = Observer.create cur.query ~window:now ~added ~changed ~removed in
+  observing cur ~start:(Observer.start observer) (fun ch -> Observer.change observer ~before:ch.old_doc ~after:ch.new_doc)
 
-(* remove a single document BY its id — an O(1) hash delete (plus one order-list compaction),
-   skipping the O(n) selector scan [remove {_id: …}] would run. Returns whether a doc was present. *)
-let remove_id t (id : string) : bool =
-  let removed =
-    with_lock t.lock (fun () ->
-        match Hashtbl.find_opt t.store id with
-        | None -> false
-        | Some old ->
-            Hashtbl.remove t.store id;
-            index_commit t ~id ~old:(Some old) ~nw:None;
-            t.rorder <- List.filter (fun x -> x <> id) t.rorder;
-            Fanout.enqueue t.fan { op = Remove; id; new_doc = None; old_doc = Some old };
-            true)
-  in
-  if removed then Fanout.pump t.fan;
-  removed
-
-(* ---- transactions (in-memory atomic rollback) -----------------------------
-   The non-web core's transparent transaction context snapshots a collection on the FIRST write to
-   it inside a transaction, and — if the workflow raises — restores it. We capture the store, the
-   insertion order, the unique side-maps, the index set, and the validator under [t.lock]. Document
-   values are immutable [Bson.t], so [Hashtbl.copy] is a true point-in-time snapshot; the unique
-   side-maps (the only other mutable state a write touches) are copied too. [tx_restore] overwrites
-   the live state back to the snapshot and, so a live observer that already saw the rolled-back
-   writes converges, enqueues the COMPENSATING change events (the diff between the doomed state and
-   the snapshot) and pumps. Cost is O(size) per snapshot — paid only inside a transaction, on the
-   in-memory dev/test backend. *)
-type snapshot = {
-  s_store : (string, doc) Hashtbl.t;
-  s_rorder : string list;
-  s_uniq : (string * (string list * bool * (Bson.t option list, string) Hashtbl.t)) list;
-  s_indexes : (string * (string list * bool * bool)) list;
-  s_validator : Bson.t option;
-}
-
-let tx_snapshot t : snapshot =
-  with_lock t.lock (fun () ->
-      {
-        s_store = Hashtbl.copy t.store;
-        s_rorder = t.rorder;
-        s_uniq = List.map (fun (n, (f, s, m)) -> (n, (f, s, Hashtbl.copy m))) t.uniq;
-        s_indexes = t.indexes;
-        s_validator = t.validator;
-      })
-
-let tx_restore t (snap : snapshot) : unit =
-  with_lock t.lock (fun () ->
-      (* compensating events vs the current (doomed) store, computed BEFORE we overwrite it: a doc
-         present now but absent in the snapshot was inserted → Remove; absent now but present in the
-         snapshot was removed → Insert; present in both but different was updated → Update back. *)
-      Hashtbl.iter
-        (fun id cur ->
-          if not (Hashtbl.mem snap.s_store id) then
-            Fanout.enqueue t.fan { op = Remove; id; new_doc = None; old_doc = Some cur })
-        t.store;
-      Hashtbl.iter
-        (fun id snapd ->
-          match Hashtbl.find_opt t.store id with
-          | None -> Fanout.enqueue t.fan { op = Insert; id; new_doc = Some snapd; old_doc = None }
-          | Some cur ->
-              if not (Bson.equal cur snapd) then
-                Fanout.enqueue t.fan { op = Update; id; new_doc = Some snapd; old_doc = Some cur })
-        snap.s_store;
-      (* overwrite the live state back to the snapshot *)
-      Hashtbl.clear t.store;
-      Hashtbl.iter (fun id d -> Hashtbl.replace t.store id d) snap.s_store;
-      t.rorder <- snap.s_rorder;
-      t.uniq <- snap.s_uniq;
-      t.indexes <- snap.s_indexes;
-      t.validator <- snap.s_validator);
-  Fanout.pump t.fan
-
-(* ---- cursors / queries ---------------------------------------------------- *)
-
-type cursor = {
-  coll : t;
-  selector : doc;
-  sort : doc;
-  skip : int;
-  limit : int; (* 0 = unbounded *)
-  fields : doc; (* projection spec *)
-}
-
-let find t ?(selector = Document []) ?(sort = Document []) ?(skip = 0) ?(limit = 0)
-    ?(fields = Document []) () =
-  { coll = t; selector; sort; skip; limit; fields }
-
-(* the pure window pipeline — call the *_unlocked forms under [cur.coll.lock] *)
-let all_docs_unlocked t = List.filter_map (Hashtbl.find_opt t.store) (ids_unlocked t)
-
-let matched_unlocked cur =
-  match id_point_selector cur.selector with
-  | Some id -> ( match Hashtbl.find_opt cur.coll.store id with Some d -> [ d ] | None -> [])
-  | None -> List.filter (Query.Matcher.doc_matches cur.selector) (all_docs_unlocked cur.coll)
-
-let windowed_unlocked cur =
-  let xs = Query.Sorter.sort cur.sort (matched_unlocked cur) in
-  let rec drop n = function [] -> [] | _ :: tl when n > 0 -> drop (n - 1) tl | l -> l in
-  let xs = if cur.skip > 0 then drop cur.skip xs else xs in
-  if cur.limit > 0 then
-    let rec take n acc = function x :: tl when n > 0 -> take (n - 1) (x :: acc) tl | _ -> List.rev acc in
-    take cur.limit [] xs
-  else xs
-
-(* a consistent snapshot of the cursor's window (the lock covers only the snapshot, not callers) *)
-let windowed cur = with_lock cur.coll.lock (fun () -> windowed_unlocked cur)
-let projection cur = Query.Projection.of_fields cur.fields
-let fetch cur = List.map (Query.Projection.apply (projection cur)) (windowed cur)
-
-let count cur =
-  with_lock cur.coll.lock (fun () ->
-      match id_point_selector cur.selector with
-      | Some id -> if Hashtbl.mem cur.coll.store id then 1 else 0
-      | None ->
-          List.fold_left
-            (fun n d -> if Query.Matcher.doc_matches cur.selector d then n + 1 else n)
-            0
-            (all_docs_unlocked cur.coll))
-
-let is_empty cur =
-  with_lock cur.coll.lock (fun () ->
-      not (List.exists (Query.Matcher.doc_matches cur.selector) (all_docs_unlocked cur.coll)))
-
-let for_each cur f = List.iter f (fetch cur)
-let map cur f = List.map f (fetch cur)
-let first cur = match fetch cur with x :: _ -> Some x | [] -> None
-
-let find_one t ?(selector = Document []) ?(sort = Document []) ?(skip = 0)
-    ?(fields = Document []) () =
-  first (find t ~selector ~sort ~skip ~limit:1 ~fields ())
-
-(* run an aggregation pipeline over a SNAPSHOT of the collection (insertion order). The pipeline —
-   and the [lookup] resolver, which may take OTHER collections' locks — runs outside this
-   collection's lock, so cross-collection $lookup can never nest locks (deadlock-free by shape). *)
-let aggregate ?(lookup = fun _ -> []) t (pipeline : Bson.t list) : doc list =
-  let docs = with_lock t.lock (fun () -> all_docs_unlocked t) in
-  Query.Aggregate.run ~lookup pipeline docs
-
-(* distinct values of [key] over the documents matching [selector]; MongoDB unwraps array values
-   (distinct over an array field yields its distinct elements), deduped by BSON equality *)
-let distinct t ~key ?(selector = Document []) () : doc list =
-  let push acc v = if List.exists (Bson.equal v) acc then acc else v :: acc in
-  let add acc d =
-    match Query.Matcher.get_path d key with
-    | None -> acc
-    | Some (Array xs) -> List.fold_left push acc xs
-    | Some v -> push acc v
-  in
-  List.rev (List.fold_left add [] (fetch (find t ~selector ())))
-
-(* ---- reactive observation -------------------------------------------------
-   Both engines follow the buffered-replay protocol: register BUFFERING + snapshot under ONE lock
-   acquisition (so the snapshot is exactly the delivered-prefix state), replay the snapshot outside
-   the lock, then flip ready — Fanout delivers anything that landed in between, in order. An event
-   the snapshot already contained re-delivers harmlessly (the cache/diff turns it into a no-op). *)
-
-(* observeChanges — field-level, unordered membership routing. Honors selector + projection on live
-   deltas. A WINDOWED cursor (skip/limit > 0) maintains its window live: a relevant event re-snapshots
-   the window and diffs it against the cache, so enter/leave/displacement all surface as membership
-   deltas and the cache never exceeds the window. Costs: an un-windowed delta is O(fields) (the
-   single changed doc); a windowed delta is O(M log M + window) for the M selector-matching docs —
-   and O(1) for writes that can't affect the window (non-matching, not cached). *)
-let observe_changes cur ?(added = fun _ _ -> ()) ?(changed = fun _ _ _ -> ())
-    ?(removed = fun _ -> ()) () : handle =
-  let t = cur.coll in
-  let p = projection cur in
-  let cache : (string, doc) Hashtbl.t = Hashtbl.create 64 in
-  (* the cheap incremental path: membership = the selector alone, so one event routes in O(fields) *)
-  let route_incremental (ch : change) =
-    let id = ch.id in
-    match ch.op with
-    | Remove -> if Hashtbl.mem cache id then ( Hashtbl.remove cache id; removed id)
-    | Insert | Update -> (
-        let full = match ch.new_doc with Some d -> d | None -> Document [] in
-        let was = Hashtbl.mem cache id in
-        let now = Query.Matcher.doc_matches cur.selector full in
-        match Query.Diff.transition ~was ~now with
-        | Entered ->
-            let f = Query.Projection.apply p (Query.Diff.fields_without_id full) in
-            Hashtbl.replace cache id f;
-            added id f
-        | Stayed ->
-            let nw = Query.Projection.apply p (Query.Diff.fields_without_id full) in
-            let old = match Hashtbl.find_opt cache id with Some o -> o | None -> Document [] in
-            let chg, cleared = Query.Diff.diff_fields ~old_doc:old ~new_doc:nw in
-            Hashtbl.replace cache id nw;
-            if chg <> [] || cleared <> [] then changed id (Document chg) cleared
-        | Left ->
-            Hashtbl.remove cache id;
-            removed id
-        | Outside -> ())
-  in
-  (* the windowed path: membership depends on sort/skip/limit, so a doc entering can displace another
-     and a doc leaving promotes one — a relevant event re-snapshots the window (a consistent locked
-     read; we are in delivery, outside all locks) and field-diffs it against the cache.
-
-     Relevance is exact: a write can affect the window iff it touches a WINDOW doc, its new form
-     MATCHES the selector (it might enter), or — with skip > 0 — its OLD form matched (a doc leaving
-     the skipped prefix shifts every rank below it, changing the window without itself being in it).
-
-     The boundary short-circuit makes the dominant miss case O(1): with skip = 0 and a FULL window,
-     a matching out-of-window doc that sorts STRICTLY below the last window doc cannot enter — no
-     re-snapshot. (skip = 0 only: a prefix interaction can shift the window from above. Strict
-     comparison only: ties re-snapshot, since relative order at a tie is the sorter's business. The
-     boundary is kept un-projected, so the comparator always sees the sort fields. An empty sort spec
-     compares everything equal — never strictly below — so insertion-order windows never
-     short-circuit.) Per relevant write the cost stays O(N + M log M) over the M matching docs; per
-     short-circuited write it is one match + one compare. *)
-  let cmp = Query.Sorter.of_spec cur.sort in
-  let boundary : doc option ref = ref None in
-  let set_boundary fresh =
-    boundary :=
-      (if cur.skip = 0 && cur.limit > 0 && List.length fresh = cur.limit then
-         List.nth_opt fresh (cur.limit - 1)
-       else None)
-  in
-  let route_windowed (ch : change) =
-    let matches = function Some d -> Query.Matcher.doc_matches cur.selector d | None -> false in
-    let in_window = Hashtbl.mem cache ch.id in
-    let matches_new = match ch.op with Remove -> false | Insert | Update -> matches ch.new_doc in
-    let prefix_affected = cur.skip > 0 && matches ch.old_doc in
-    let cannot_enter =
-      (not in_window) && matches_new && (not prefix_affected) && cur.skip = 0
-      && Hashtbl.length cache = cur.limit
-      && match (ch.new_doc, !boundary) with Some d, Some b -> cmp d b > 0 | _ -> false
+let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fun _ -> ()) () =
+  let shown = ref [] in
+  let show docs =
+    let docs = List.map (fun d -> (Diff.doc_id d, d)) docs in
+    let table l =
+      let t = Hashtbl.create 64 in
+      List.iter (fun (id, d) -> Hashtbl.replace t id d) l;
+      t
     in
-    if (in_window || matches_new || prefix_affected) && not cannot_enter then begin
-      let fresh = windowed cur in
-      set_boundary fresh;
-      let fresh_tbl : (string, doc) Hashtbl.t = Hashtbl.create 16 in
-      List.iter
-        (fun d ->
-          Hashtbl.replace fresh_tbl (Query.Diff.doc_id d)
-            (Query.Projection.apply p (Query.Diff.fields_without_id d)))
-        fresh;
-      let gone = Hashtbl.fold (fun id _ acc -> if Hashtbl.mem fresh_tbl id then acc else id :: acc) cache [] in
-      List.iter (fun id -> Hashtbl.remove cache id; removed id) gone;
-      Hashtbl.iter
-        (fun id f ->
-          match Hashtbl.find_opt cache id with
-          | None ->
-              Hashtbl.replace cache id f;
-              added id f
-          | Some old ->
-              let chg, cleared = Query.Diff.diff_fields ~old_doc:old ~new_doc:f in
-              if chg <> [] || cleared <> [] then begin
-                Hashtbl.replace cache id f;
-                changed id (Document chg) cleared
-              end)
-        fresh_tbl
-    end
+    let was = table !shown and now = table docs in
+    List.iter (fun (id, d) -> if not (Hashtbl.mem now id) then removed d) !shown;
+    List.iter
+      (fun (id, d) ->
+        match Hashtbl.find_opt was id with None -> added d | Some old -> if not (old == d || Bson.same old d) then changed d old)
+      docs;
+    shown := docs
   in
-  let route = if cur.skip > 0 || cur.limit > 0 then route_windowed else route_incremental in
-  let sub, initial =
-    with_lock t.lock (fun () -> (Fanout.subscribe t.fan ~ready:false route, windowed_unlocked cur))
-  in
-  set_boundary initial;
-  List.iter
-    (fun d ->
-      let id = Query.Diff.doc_id d in
-      let f = Query.Projection.apply p (Query.Diff.fields_without_id d) in
-      Hashtbl.replace cache id f;
-      added id f)
-    initial;
-  Fanout.ready t.fan sub;
-  { stop = (fun () -> Fanout.unsubscribe t.fan sub) }
+  observing cur ~start:show (fun _ -> show (List.of_seq (window (state cur) cur)))
 
-(* observe — document-level. Recomputes the ordered window and diffs, so sort/skip/limit are
-   honored and callbacks receive full documents. *)
-let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fun _ -> ()) () :
-    handle =
-  let t = cur.coll in
-  let snap_unlocked () = List.map (fun d -> (Query.Diff.doc_id d, d)) (windowed_unlocked cur) in
-  let prev = ref [] in
-  let recompute (_ : change) =
-    let nw = with_lock t.lock (fun () -> snap_unlocked ()) in
-    Query.Diff.diff_ordered ~old_list:!prev ~new_list:nw
-      ~added_before:(fun id _ _ -> match List.assoc_opt id nw with Some d -> added d | None -> ())
-      ~changed:(fun id _ _ ->
-        match (List.assoc_opt id nw, List.assoc_opt id !prev) with
-        | Some d, Some o -> changed d o
-        | Some d, None -> changed d d
-        | _ -> ())
-      ~moved_before:(fun _ _ -> ())
-      ~removed:(fun id -> match List.assoc_opt id !prev with Some o -> removed o | None -> ());
-    prev := nw
+(* ---- pipelines ----------------------------------------------------------------------------- *)
+
+let aggregate ?others t stages =
+  let stages, output = Output.split stages in
+  let head = Aggregate.split stages in
+  let read =
+    Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others
   in
-  let sub, initial =
-    with_lock t.lock (fun () -> (Fanout.subscribe t.fan ~ready:false recompute, snap_unlocked ()))
-  in
-  prev := initial;
-  List.iter (fun (_, d) -> added d) initial;
-  Fanout.ready t.fan sub;
-  { stop = (fun () -> Fanout.unsubscribe t.fan sub) }
+  let rest = Aggregate.compile ?read head.rest in
+  let cur = find t ~selector:head.selector ~sort:head.sort ~skip:head.skip ?limit:head.limit () in
+  let docs = List.of_seq (Aggregate.run rest (window (state cur) cur)) in
+  match output with
+  | None -> docs
+  | Some o ->
+    let target =
+      match others with
+      | Some other when o.db = None -> other o.into
+      | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
+    in
+    let before = tx_snapshot target in
+    let unique fields =
+      let same (_, i) = i.spec.unique && i.spec.partial = None && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.spec.fields) = List.sort compare fields in
+      List.exists same (state (find target ())).indexes
+    in
+    let ops =
+      { Output.find = (fun selector -> find_one target ~selector ());
+        insert = (fun d -> ignore (insert target d));
+        replace = (fun selector d -> ignore (update target selector d));
+        clear = (fun () -> ignore (remove target (Document [])));
+        unique }
+    in
+    (try Output.write o ops docs with e -> tx_restore target before; raise e);
+    []

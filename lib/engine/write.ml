@@ -1,179 +1,210 @@
-module B = Bson
-module Mod = Query.Modifier
+open Query
 
-exception Duplicate_key of string
-exception Validation_failed of string
+type t = { catalog : Catalog.t; log : Oplog.t }
+type work = [ `W ] Catalog.work
+type updated = { matched : int; modified : int; upserted : Bson.t option }
 
-let id_of doc = match B.get doc "_id" with Some id -> id | None -> invalid_arg "Burrow: document without _id"
+let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
+let valid (c : Catalog.collection) doc = match c.validator with None -> true | Some (_, m) -> Matcher.matches m doc
+let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
 
-(* a validator is a query that every document has to match, most often {$jsonSchema: ...} *)
-let check_validator (c : Catalog.collection) doc =
-  match c.validator with
-  | Some query when not (Query.Matcher.doc_matches query doc) -> raise (Validation_failed c.name)
-  | _ -> ()
+(* MongoDB's limit, which its drivers rely on *)
+let largest = 16 * 1024 * 1024
 
-(* a unique index is violated if any of [doc]'s key tuples already maps to a *different* record *)
-let check_unique txn (c : Catalog.collection) ~record_key ~doc =
-  List.iter
-    (fun idx ->
-      if idx.Catalog.unique then
-        List.iter
-          (fun k ->
-            Store.iter txn idx.Catalog.db ~from:k (fun ~key ~data ->
-                if String.starts_with ~prefix:k key then (
-                  if data <> record_key then raise (Duplicate_key idx.Catalog.iname);
-                  true)
-                else false))
-          (Index.keys_for_doc idx doc))
+let encode doc =
+  let s = Codec.encode doc in
+  if String.length s > largest then Refused.refuse 10334 "BSONObj size: %d is invalid. Size must be between 0 and 16793600(16MB)" (String.length s);
+  s
+
+(* ---- index entries -------------------------------------------------------------------------------- *)
+
+let note t (w : work) c index (e : Index.entries) = Catalog.note w t.catalog c index ~multikey:e.opened ~cut:e.cut
+
+let check_unique (w : work) (index : Catalog.index) ~id doc keys =
+  if index.spec.unique then
+    List.iter
+      (fun key ->
+        let same = Store.scan w.txn index.table { lo = key; hi = Index.successor key } in
+        if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
+          Refused.duplicate ~index:index.spec.name (match Key.of_document index.spec doc with k :: _ -> k | [] -> []))
+      keys
+
+let enter (w : work) (index : Catalog.index) ~id key = Store.put w.txn index.table (key ^ id) id
+let leave (w : work) (index : Catalog.index) ~id key = ignore (Store.del w.txn index.table (key ^ id))
+
+(* both sorted *)
+let rec minus a b =
+  match (a, b) with
+  | [], _ -> []
+  | l, [] -> l
+  | x :: a', y :: b' -> ( match String.compare x y with 0 -> minus a' b' | c when c < 0 -> x :: minus a' b | _ -> minus a b')
+
+(* what each index loses and gains, checked before anything is written *)
+let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
+  let keys index = function Some doc -> (Index.entries index doc : Index.entries) | None -> { keys = []; opened = false; cut = false } in
+  List.filter_map
+    (fun (index : Catalog.index) ->
+      match (before, after) with
+      | Some a, Some b when Index.untouched index a b -> None
+      | _ ->
+        let old = keys index before and now = keys index after in
+        let gained = minus now.keys old.keys in
+        if check then Option.iter (fun doc -> check_unique w index ~id doc gained) after;
+        Some (index, now, minus old.keys now.keys, gained))
     c.indexes
 
-(* force [_id] to be [id] and first — guards against a modifier dropping/altering it *)
-let force_id id = function
-  | B.Document fields -> B.Document (("_id", id) :: List.filter (fun (k, _) -> k <> "_id") fields)
-  | other -> other
-
-(* ---- index maintenance (over the collection's indexes) ------------------------------------- *)
-
-(* the first time a document indexes an array for [idx], flip + persist its multikey flag (within this
-   write txn), so sort-via-index stays disabled for it — durably, across reopen *)
-let note_multikey txn (c : Catalog.collection) (idx : Catalog.index) doc =
-  if (not idx.Catalog.multikey) && Index.is_multikey_doc idx doc then begin
-    idx.Catalog.multikey <- true;
-    Catalog.persist_index txn c idx
-  end
-
-let index_all txn (c : Catalog.collection) ~record_key ~doc =
+let move t w c ~id moves =
   List.iter
-    (fun idx ->
-      note_multikey txn c idx doc;
-      Index.add txn idx ~doc ~record_key)
-    c.indexes
+    (fun (index, now, lost, gained) ->
+      note t w c index now;
+      List.iter (leave w index ~id) lost;
+      List.iter (enter w index ~id) gained)
+    moves
 
-let unindex_all txn (c : Catalog.collection) ~record_key ~doc =
-  List.iter (fun idx -> Index.remove txn idx ~doc ~record_key) c.indexes
+(* ---- single documents ---------------------------------------------------------------------------------- *)
 
-let reindex txn (c : Catalog.collection) ~record_key ~old_doc ~new_doc =
-  List.iter
-    (fun idx ->
-      note_multikey txn c idx new_doc;
-      Index.update txn idx ~old_doc ~new_doc ~record_key)
-    c.indexes
+let with_id doc =
+  match Bson.get doc "_id" with
+  | Some id -> (id, doc)
+  | None ->
+    let id = Bson.Object_id (Id.object_id ()) in
+    (id, Bson.Document (("_id", id) :: Bson.fields doc))
 
-(* populate a freshly-created index from every existing record (and set its multikey flag) *)
-let backfill_index txn (c : Catalog.collection) (idx : Catalog.index) =
-  Record.iter txn c.records (fun ~id_key ~doc ->
-      note_multikey txn c idx doc;
-      Index.add txn idx ~doc ~record_key:id_key;
-      true)
+let insert t (w : work) c doc =
+  let id, doc = with_id doc in
+  let key = Index.id id in
+  if not (valid c doc) then Refused.invalid doc;
+  let encoded = encode doc in
+  let moves = moves w c ~check:true ~id:key ~after:doc () in
+  let records = Catalog.create t.catalog w c in
+  if not (Store.add w.txn records key encoded) then Refused.duplicate ~index:"_id_" [ id ];
+  if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
+  move t w c ~id:key moves;
+  Oplog.append t.log w.txn Insert ~ns:c.name ~id (Some encoded);
+  changed w c ~after:doc ();
+  id
 
-(* ONE chunk of an online backfill: index up to [limit] records from [from] (the boundary record, if
-   any, was already indexed by the previous chunk, so skip it — [Index.add] is idempotent regardless).
-   Returns how many records this chunk indexed and the last key reached, so the engine submits the next
-   chunk through the writer (letting live writes interleave). Fewer than [limit] => the scan is done. *)
-let backfill_chunk txn (c : Catalog.collection) (idx : Catalog.index) ~from ~limit =
-  let n = ref 0 and last = ref None in
-  Record.iter ?from txn c.records (fun ~id_key ~doc ->
-      if Some id_key = from then true
-      else begin
-        note_multikey txn c idx doc;
-        Index.add txn idx ~doc ~record_key:id_key;
-        last := Some id_key;
-        incr n;
-        !n < limit
-      end);
-  (!n, !last)
+let replace t (w : work) c ~before doc =
+  let id = id_of before in
+  let key = Index.id id in
+  (* what was not valid before may stay so *)
+  if c.Catalog.validator <> None && valid c before && not (valid c doc) then Refused.invalid doc;
+  let encoded = encode doc in
+  let moves = moves w c ~check:true ~id:key ~before ~after:doc () in
+  Store.put w.txn (Catalog.create t.catalog w c) key encoded;
+  move t w c ~id:key moves;
+  Oplog.append t.log w.txn Update ~ns:c.name ~id (Some encoded);
+  changed w c ~before ~after:doc ()
 
-(* ---- insert -------------------------------------------------------------------------------- *)
-
-let insert txn (c : Catalog.collection) (doc : B.t) =
+let delete t (w : work) c doc =
   let id = id_of doc in
-  let rk = Record.key_of_id id in
-  check_validator c doc;
-  check_unique txn c ~record_key:rk ~doc;
-  Record.put txn c.records ~id doc;
-  index_all txn c ~record_key:rk ~doc
+  let key = Index.id id in
+  Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
+  move t w c ~id:key (moves w c ~check:false ~id:key ~before:doc ());
+  Oplog.append t.log w.txn Delete ~ns:c.name ~id None;
+  changed w c ~before:doc ()
 
-(* ---- upsert seed --------------------------------------------------------------------------- *)
+(* ---- by selector ------------------------------------------------------------------------------------------ *)
 
-let upsert_seed selector modifier : B.t =
-  let base_fields =
-    match selector with
-    | B.Document kvs ->
-      List.filter_map
-        (fun (k, v) ->
-          if String.length k > 0 && k.[0] = '$' then None
-          else match v with B.Document _ | B.Array _ -> None | _ -> Some (k, v))
-        kvs
-    | _ -> []
+let nothing = Bson.Document []
+
+let query ?(sort = nothing) ~multi selector : Observer.query =
+  { selector; order = Sorter.compile sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none }
+
+(* read to the end before the first of them is written *)
+let targets w c q = List.map Reader.document (List.of_seq (Reader.find w c q))
+
+let modify t w c selector change before =
+  let position = if Modifier.positional change then Matcher.position selector before else None in
+  let after = Modifier.apply ?position change before in
+  if after != before then replace t w c ~before after;
+  after
+
+let upsert t w c selector change =
+  let doc = snd (with_id (Modifier.insert change selector)) in
+  let id = insert t w c doc in
+  (doc, { matched = 0; modified = 0; upserted = Some id })
+
+let update t w c ~multi ~upsert:wanted ?filters selector change =
+  let selector = Matcher.compile selector and change = Modifier.compile ?filters change in
+  match targets w c (query ~multi selector) with
+  | [] when wanted -> snd (upsert t w c selector change)
+  | found ->
+    let one n before = if modify t w c selector change before == before then n else n + 1 in
+    let modified = List.fold_left one 0 found in
+    { matched = List.length found; modified; upserted = None }
+
+let remove t w c ~multi selector =
+  let found = targets w c (query ~multi (Matcher.compile selector)) in
+  List.iter (delete t w c) found;
+  List.length found
+
+let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters what =
+  let found = match targets w c { q with limit = 1 } with [] -> None | d :: _ -> Some d in
+  match (what, found) with
+  | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
+  | `Remove, Some d -> delete t w c d; (Some d, None, { matched = 1; modified = 1; upserted = None })
+  | `Update change, _ -> (
+    let change = Modifier.compile ?filters change in
+    match found with
+    | Some before ->
+      let after = modify t w c q.selector change before in
+      (Some before, Some after, { matched = 1; modified = (if after == before then 0 else 1); upserted = None })
+    | None when wanted -> let doc, updated = upsert t w c q.selector change in (None, Some doc, updated)
+    | None -> (None, None, { matched = 0; modified = 0; upserted = None }))
+
+let output t w (o : Output.t) docs =
+  if o.db <> None then Refused.refuse 40601 "a pipeline can only write into its own database here";
+  let c = Catalog.collection t.catalog o.into in
+  let q selector = query ~multi:false (Matcher.compile selector) in
+  let unique names =
+    let same (i : Catalog.index) =
+      i.ready && i.spec.unique && i.spec.partial = None
+      && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.spec.fields) = List.sort compare names
+    in
+    List.exists same c.indexes
   in
-  let base = B.Document base_fields in
-  let seeded = if Mod.is_operator_doc modifier then Mod.apply ~insert:true base modifier else modifier in
-  match B.get seeded "_id" with
-  | Some _ -> seeded
-  | None ->
-    let id = match B.get base "_id" with Some i -> i | None -> B.Object_id (Query.Id.object_id ()) in
-    force_id id seeded
+  let find selector = match targets w c (q selector) with d :: _ -> Some d | [] -> None in
+  let into : Output.target =
+    { find;
+      insert = (fun d -> ignore (insert t w c d));
+      replace = (fun selector d -> Option.iter (fun before -> replace t w c ~before (Modifier.apply (Modifier.compile d) before)) (find selector));
+      clear = (fun () -> ignore (remove t w c ~multi:true nothing));
+      unique }
+  in
+  Output.write o into docs
 
-(* ---- update -------------------------------------------------------------------------------- *)
+(* ---- replay and filling --------------------------------------------------------------------------------------- *)
 
-let update txn (c : Catalog.collection) ~multi ~upsert selector modifier : (B.t * B.t) list =
-  let plan = Planner.plan c.indexes ~selector ~sort:(B.Document []) in
-  let all = Executor.matched txn c plan ~selector in
-  let targets = if multi then all else match all with [] -> [] | d :: _ -> [ d ] in
-  match targets with
-  | [] when upsert ->
-    let seed = upsert_seed selector modifier in
-    insert txn c seed;
-    [ (id_of seed, seed) ]
-  | [] -> []
-  | ds ->
-    (* returns (_id, resulting-doc) per affected document, so the engine logs idempotent oplog entries *)
-    List.map
-      (fun old_doc ->
-        let id = id_of old_doc in
-        let rk = Record.key_of_id id in
-        let new_doc = force_id id (Mod.apply old_doc modifier) in
-        check_validator c new_doc;
-        check_unique txn c ~record_key:rk ~doc:new_doc;
-        Record.put txn c.records ~id new_doc;
-        reindex txn c ~record_key:rk ~old_doc ~new_doc;
-        (id, new_doc))
-      ds
+let replay t (w : work) (e : Oplog.entry) =
+  let c = Catalog.collection t.catalog e.ns in
+  let key = Index.id e.id in
+  let before = Reader.get w c e.id in
+  (match e.doc with
+   | Some doc ->
+     let moves = moves w c ~check:false ~id:key ?before ~after:doc () in
+     Store.put w.txn (Catalog.create t.catalog w c) key (Codec.encode doc);
+     if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
+     move t w c ~id:key moves
+   | None ->
+     Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
+     move t w c ~id:key (moves w c ~check:false ~id:key ?before ()));
+  if before <> None || e.doc <> None then changed w c ?before ?after:e.doc ();
+  Oplog.record t.log w.txn e
 
-(* ---- remove -------------------------------------------------------------------------------- *)
-
-let remove txn (c : Catalog.collection) selector : B.t list =
-  let plan = Planner.plan c.indexes ~selector ~sort:(B.Document []) in
-  let targets = Executor.matched txn c plan ~selector in
-  (* returns the _id of each removed document, so the engine logs idempotent delete oplog entries *)
-  List.map
-    (fun old_doc ->
-      let id = id_of old_doc in
-      let rk = Record.key_of_id id in
-      ignore (Record.delete txn c.records ~id);
-      unindex_all txn c ~record_key:rk ~doc:old_doc;
-      id)
-    targets
-
-(* ---- oplog replay (PITR / a replica follower) ---------------------------------------------- *)
-
-(* apply an oplog entry idempotently BY _id, maintaining indexes but NOT re-logging. Validation and
-   uniqueness are skipped — the source already enforced them on the original write, and replay must
-   reproduce that outcome exactly. *)
-let replace_by_id txn (c : Catalog.collection) ~id doc =
-  let rk = Record.key_of_id id in
-  match Record.get txn c.records ~id with
-  | Some old_doc ->
-    Record.put txn c.records ~id doc;
-    reindex txn c ~record_key:rk ~old_doc ~new_doc:doc
-  | None ->
-    Record.put txn c.records ~id doc;
-    index_all txn c ~record_key:rk ~doc
-
-let remove_by_id txn (c : Catalog.collection) ~id =
-  match Record.get txn c.records ~id with
-  | Some old_doc ->
-    let rk = Record.key_of_id id in
-    ignore (Record.delete txn c.records ~id);
-    unindex_all txn c ~record_key:rk ~doc:old_doc
-  | None -> () (* already absent — idempotent *)
+let fill t (w : work) c (index : Catalog.index) ~from ~most =
+  match Catalog.table w c with
+  | None -> None
+  | Some records ->
+    let n = ref 0 and last = ref from in
+    Seq.iter
+      (fun (id, data) ->
+        let doc = Codec.decode data in
+        let e = Index.entries index doc in
+        check_unique w index ~id doc e.keys;
+        note t w c index e;
+        List.iter (enter w index ~id) e.keys;
+        incr n;
+        last := id)
+      (Seq.take most (Store.scan w.txn records { lo = from; hi = None }));
+    if !n < most then None else Some (!last ^ "\000")

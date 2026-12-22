@@ -1,0 +1,170 @@
+open Burrow_core.Query
+
+(* ---- the rule for all years after the last known change: CET-1CEST,M3.5.0,M10.5.0/3 ------------ *)
+
+type day = Month_week of int * int * int | Julian of int | Zero_based of int
+type rule = { standard : int; summer : (int * (day * int) * (day * int)) option }
+
+exception No
+
+let parse_rule s =
+  let n = String.length s in
+  let pos = ref 0 in
+  let peek () = if !pos < n then s.[!pos] else '\000' in
+  let accept c = peek () = c && (incr pos; true) in
+  let expect c = if not (accept c) then raise No in
+  let number () =
+    let start = !pos in
+    while (match peek () with '0' .. '9' -> true | _ -> false) do incr pos done;
+    if !pos = start then raise No;
+    int_of_string (String.sub s start (!pos - start))
+  in
+  let name () =
+    if accept '<' then (while not (accept '>') do if !pos >= n then raise No; incr pos done)
+    else while (match peek () with 'a' .. 'z' | 'A' .. 'Z' -> true | _ -> false) do incr pos done
+  in
+  let time () =
+    let sign = if accept '-' then -1 else (ignore (accept '+'); 1) in
+    let h = number () in
+    let m = if accept ':' then number () else 0 in
+    let s = if accept ':' then number () else 0 in
+    sign * ((h * 3600) + (m * 60) + s)
+  in
+  let day () =
+    let d =
+      if accept 'M' then begin
+        let m = number () in
+        expect '.';
+        let w = number () in
+        expect '.';
+        Month_week (m, w, number ())
+      end
+      else if accept 'J' then Julian (number ())
+      else Zero_based (number ())
+    in
+    (d, if accept '/' then time () else 7200)
+  in
+  name ();
+  (* POSIX counts west as positive *)
+  let standard = -time () in
+  let summer =
+    if !pos >= n then None
+    else begin
+      name ();
+      let ahead = match peek () with ',' -> standard + 3600 | _ -> -time () in
+      expect ',';
+      let from = day () in
+      expect ',';
+      Some (ahead, from, day ())
+    end
+  in
+  { standard; summer }
+
+(* seconds since 1970 at the start of a day *)
+let midnight year month day =
+  Int64.to_int
+    (Int64.div (Calendar.of_parts Calendar.utc { year; month; day; hour = 0; minute = 0; second = 0; millisecond = 0 }) 1000L)
+
+let leap y = (y mod 4 = 0 && y mod 100 <> 0) || y mod 400 = 0
+
+let moment year (day, time) =
+  let start =
+    match day with
+    | Zero_based d -> midnight year 1 (d + 1)
+    | Julian d -> midnight year 1 (if leap year && d >= 60 then d + 1 else d)
+    | Month_week (m, w, weekday) ->
+      let first = midnight year m 1 in
+      let first_day = (((first / 86400) + 4) mod 7 + 7) mod 7 in
+      let day = 1 + ((weekday - first_day + 7) mod 7) + (7 * (w - 1)) in
+      let next = if m = 12 then midnight (year + 1) 1 1 else midnight year (m + 1) 1 in
+      let days = (next - first) / 86400 in
+      first + (86400 * ((if day > days then day - 7 else day) - 1))
+  in
+  start + time
+
+let by_rule rule at =
+  match rule.summer with
+  | None -> rule.standard
+  | Some (ahead, from, until) ->
+    let year = (Calendar.parts Calendar.utc (Int64.mul (Int64.of_int (at + rule.standard)) 1000L)).year in
+    let a = moment year from - rule.standard and b = moment year until - ahead in
+    let summer = if a < b then at >= a && at < b else at >= a || at < b in
+    if summer then ahead else rule.standard
+
+(* ---- the file ------------------------------------------------------------------------------------- *)
+
+type file = { changes : int array; offsets : int array; first : int; rule : rule option }
+
+let parse s =
+  let int32 at = Int32.to_int (String.get_int32_be s at) in
+  let header at =
+    if String.sub s at 4 <> "TZif" then raise No;
+    let count i = int32 (at + 20 + (4 * i)) in
+    (count 0, count 1, count 2, count 3, count 4, count 5)
+  in
+  let size (utc, std, leaps, times, types, chars) width = 44 + (times * (width + 1)) + (types * 6) + chars + (leaps * (width + 4)) + std + utc in
+  let at, width = if s.[4] >= '2' then (size (header 0) 4, 8) else (0, 4) in
+  let ((_, _, _, times, types, _) as counts) = header at in
+  let data = at + 44 in
+  let offset i =
+    if i >= types then raise No;
+    int32 (data + (times * (width + 1)) + (6 * i))
+  in
+  let changes = Array.init times (fun i -> if width = 8 then Int64.to_int (String.get_int64_be s (data + (8 * i))) else int32 (data + (4 * i))) in
+  let offsets = Array.init times (fun i -> offset (Char.code s.[data + (times * width) + i])) in
+  let rule =
+    if width = 4 then None
+    else
+      let from = at + size counts 8 + 1 in
+      match String.index_from_opt s from '\n' with
+      | Some until when until > from -> ( try Some (parse_rule (String.sub s from (until - from))) with No -> None)
+      | _ -> None
+  in
+  { changes; offsets; first = offset 0; rule }
+
+let offset z at =
+  let n = Array.length z.changes in
+  if n = 0 || at >= z.changes.(n - 1) then
+    match z.rule with Some rule -> by_rule rule at | None -> if n = 0 then z.first else z.offsets.(n - 1)
+  else if at < z.changes.(0) then z.first
+  else
+    let rec go lo hi = if hi - lo <= 1 then z.offsets.(lo) else let mid = (lo + hi) / 2 in if at >= z.changes.(mid) then go mid hi else go lo mid in
+    go 0 n
+
+let folders = [ "/usr/share/zoneinfo"; "/usr/lib/zoneinfo"; "/usr/share/lib/zoneinfo"; "/etc/zoneinfo" ]
+
+let read name =
+  (* the name comes with a query: nothing but Region/City *)
+  let plain = function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' | '+' | '/' -> true | _ -> false in
+  if name = "" || name.[0] = '/' || not (String.for_all plain name) then None
+  else
+    List.find_map
+      (fun folder ->
+        match In_channel.with_open_bin (Filename.concat folder name) In_channel.input_all with
+        | s -> ( match parse s with z -> Some z | exception (No | Invalid_argument _) -> None)
+        | exception Sys_error _ -> None)
+      folders
+
+(* a zone is read once *)
+let known : (string * file) list Atomic.t = Atomic.make []
+
+let zone name =
+  let zone =
+    match List.assoc_opt name (Atomic.get known) with
+    | Some _ as z -> z
+    | None ->
+      let z = read name in
+      Option.iter (fun z -> Atomic.set known ((name, z) :: Atomic.get known)) z;
+      z
+  in
+  Option.map
+    (fun z ms ->
+      let seconds = Int64.to_int (Int64.div (if ms < 0L then Int64.sub ms 999L else ms) 1000L) in
+      Int64.of_int (1000 * offset z seconds))
+    zone
+
+let now () = Int64.of_float (Unix.gettimeofday () *. 1000.)
+
+let install () =
+  Calendar.zones := zone;
+  Calendar.now := now

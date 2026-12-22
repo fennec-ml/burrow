@@ -1,56 +1,42 @@
-(* GridFS round-trips over minimongo (the pure, JS-side store): base64 for every length class, then
-   upload/download across chunk boundaries (tiny chunk_size so multi-chunk + partial-last-chunk paths
-   are exercised), plus metadata, chunk count, and delete. *)
-module B = Bson
+(* What GridFS does on every database is in the contract. This is what only its own collections show. *)
 
-module MinimongoStore = struct
-  type collection = Minimongo.t
+open Hunt_unit
 
-  let insert c d = ignore (Minimongo.insert c d)
-  let find c ~selector ~sort = Minimongo.fetch (Minimongo.find c ~selector ~sort ())
-  let remove c sel = Minimongo.remove c sel
-  let fields_of = function B.Document kvs -> List.map fst kvs | _ -> []
-  let ensure_index c ~name ~keys ~unique = Minimongo.ensure_index c ~name ~fields:(fields_of keys) ~unique ~sparse:false
-end
+module Files = Gridfs.Make (Memory)
 
-module G = Gridfs.Make (MinimongoStore)
+let () = Query.Calendar.now := fun () -> 1_700_000_000_000L
+
+let bytes n = String.init n (fun i -> Char.chr (((i * 131) + 7) land 255))
+
+let bucket () =
+  let all = Hashtbl.create 2 in
+  let open_ name = match Hashtbl.find_opt all name with Some c -> c | None -> let c = Minimongo.create () in Hashtbl.replace all name c; c in
+  (Files.bucket ~chunk_size:64 open_, open_)
 
 let () =
-  (* base64 must round-trip arbitrary bytes for every length mod 3 *)
-  Random.init 7;
-  for _ = 1 to 1000 do
-    let s = String.init (Random.int 300) (fun _ -> Char.chr (Random.int 256)) in
-    assert (Gridfs.base64_decode (Gridfs.base64_encode s) = s)
-  done;
+  test_unit "the documents are those that MongoDB's own tools write" (fun () ->
+      let files, open_ = bucket () in
+      let id = Files.put files ~filename:"z" ~metadata:(Bson.doc [ ("owner", Bson.str "ada") ]) (bytes 130) in
+      check_eq "file" ~show:Bson.to_string
+        ~expected:
+          (Bson.doc
+             [ ("_id", Object_id id); ("length", Int64 130L); ("chunkSize", Int 64); ("uploadDate", Date 1_700_000_000_000L);
+               ("filename", String "z"); ("metadata", Bson.doc [ ("owner", Bson.str "ada") ]) ])
+        ~got:(Option.get (Files.stat files id));
+      let chunks = Memory.find (open_ "fs.chunks") (Backend.query ~sort:(Bson.doc [ ("n", Int 1) ]) ()) in
+      check_eq "chunks" ~expected:[ Some 0; Some 1; Some 2 ] ~got:(List.map (fun c -> Bson.get_int c "n") chunks);
+      check "of the file" (List.for_all (fun c -> Bson.get c "files_id" = Some (Object_id id)) chunks);
+      check_eq "indexes" ~expected:[ "files_id_1_n_1" ] ~got:(List.filter (( <> ) "_id_") (Memory.index_names (open_ "fs.chunks"))));
+  test_unit "a file with a hole is an error, not a shorter file" (fun () ->
+      let files, open_ = bucket () in
+      let id = Files.put files (bytes 200) in
+      ignore (Memory.remove (open_ "fs.chunks") (Bson.doc [ ("n", Int 1) ]));
+      check_raises "hole" (function Failure _ -> true | _ -> false) (fun () -> Files.get files id));
+  test_unit "one whose source fails leaves nothing" (fun () ->
+      let files, open_ = bucket () in
+      let parts = ref 0 in
+      let next () = incr parts; if !parts > 3 then failwith "gone" else Some (bytes 100) in
+      check_raises "raises on" (function Failure _ -> true | _ -> false) (fun () -> Files.write files next);
+      check_eq "chunks" ~expected:0 ~got:(Memory.count (open_ "fs.chunks") (Bson.doc [])))
 
-  let files = Minimongo.create () and chunks = Minimongo.create () in
-  let b = G.bucket ~chunk_size:64 ~files ~chunks () in
-  let now = 1_700_000_000_000L in
-
-  (* round-trip across the chunk boundary (64): empty, sub-chunk, exact, +1, many, large *)
-  List.iter
-    (fun n ->
-      let s = String.init n (fun i -> Char.chr (((i * 37) + 11) land 0xff)) in
-      let id = G.upload b ~now s in
-      match G.download b id with Some out -> assert (out = s) | None -> assert false)
-    [ 0; 1; 63; 64; 65; 127; 128; 200; 1000; 5000 ];
-
-  (* metadata + chunk count (200 bytes / 64 = 4 chunks) *)
-  let payload = String.make 200 'Z' in
-  let id = G.upload b ~now ~filename:"big.bin" ~metadata:(B.doc [ ("owner", B.str "ada") ]) payload in
-  (match G.stat b id with
-   | Some d ->
-     assert (B.get_string d "filename" = Some "big.bin");
-     assert (B.get_int d "chunkSize" = Some 64);
-     assert (B.get d "length" = Some (B.Int64 200L));
-     (match B.get d "metadata" with Some m -> assert (B.get_string m "owner" = Some "ada") | None -> assert false)
-   | None -> assert false);
-  assert (List.length (MinimongoStore.find chunks ~selector:(B.doc [ ("files_id", B.oid id) ]) ~sort:(B.Document [])) = 4);
-  assert (G.download b id = Some payload);
-
-  (* delete removes the file and its chunks *)
-  G.delete b id;
-  assert (G.download b id = None);
-  assert (MinimongoStore.find chunks ~selector:(B.doc [ ("files_id", B.oid id) ]) ~sort:(B.Document []) = []);
-
-  print_string "gridfs (minimongo / JS-side): OK\n"
+let () = exit (run ())

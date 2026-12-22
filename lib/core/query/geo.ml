@@ -1,221 +1,223 @@
-(* Geospatial predicates for the geo query operators ($geoWithin, $geoIntersects, $near,
-   $nearSphere). Pure computational geometry over GeoJSON and legacy coordinate pairs — no index is
-   needed because Minimongo is an in-memory brute-force scan (the 2dsphere index in real MongoDB is
-   only a performance structure). Coordinates are [longitude, latitude] (GeoJSON order). *)
+let number v = Bson.as_float v
 
-open Bson
-
-type point = float * float (* (lng/x, lat/y) *)
-
-type geom =
-  | Pt of point
-  | Line of point list
-  | Poly of point list list (* rings: exterior first, then holes *)
-  | Multi of geom list
-
-let earth_radius_m = 6378137.0 (* WGS84 equatorial, as MongoDB uses *)
-let deg2rad d = d *. Float.pi /. 180.
-
-(* a coordinate pair from a Bson value: legacy [x, y] or a GeoJSON object with "coordinates" *)
-let as_point v =
-  let pair a b = match (Bson.as_float a, Bson.as_float b) with Some x, Some y -> Some (x, y) | _ -> None in
+(* [x, y], {lng: x, lat: y}, or a GeoJSON point *)
+let as_point (v : Bson.t) =
+  let pair a b = match (number a, number b) with Some x, Some y -> Some (x, y) | _ -> None in
   match v with
   | Array [ a; b ] -> pair a b
-  | Document _ -> ( match Bson.get v "coordinates" with Some (Array [ a; b ]) -> pair a b | _ -> None)
+  | Document [ ("type", String "Point"); ("coordinates", Array [ a; b ]) ] -> pair a b
+  | Document ((_, a) :: (_, b) :: _) -> pair a b
   | _ -> None
 
-let as_ring = function Array pts -> List.filter_map as_point pts | _ -> []
-let as_rings = function Array rings -> List.map as_ring rings | _ -> []
+let plane (x1, y1) (x2, y2) = Float.hypot (x1 -. x2) (y1 -. y2)
 
-(* parse a GeoJSON geometry (or a bare legacy point) *)
-let rec parse (v : Bson.t) : geom option =
-  match (Bson.get_string v "type", Bson.get v "coordinates") with
-  | Some "Point", Some c -> ( match as_point c with Some p -> Some (Pt p) | None -> None)
-  | Some "LineString", Some c -> Some (Line (as_ring c))
-  | Some "Polygon", Some c -> Some (Poly (as_rings c))
-  | Some "MultiPoint", Some c -> Some (Multi (List.map (fun p -> Pt p) (as_ring c)))
-  | Some "MultiLineString", Some (Array ls) -> Some (Multi (List.map (fun l -> Line (as_ring l)) ls))
-  | Some "MultiPolygon", Some (Array ps) -> Some (Multi (List.map (fun p -> Poly (as_rings p)) ps))
-  | Some "GeometryCollection", _ -> (
-      match Bson.get v "geometries" with Some (Array gs) -> Some (Multi (List.filter_map parse gs)) | _ -> None)
-  | _ -> ( match as_point v with Some p -> Some (Pt p) | None -> None)
+(* ---- the sphere: points are unit vectors ------------------------------------------------ *)
 
-(* ---- distances ---- *)
+type vector = { x : float; y : float; z : float }
 
-let euclid (x1, y1) (x2, y2) = sqrt (((x1 -. x2) ** 2.) +. ((y1 -. y2) ** 2.))
+let earth_radius = 6378100. (* MongoDB's, in metres *)
+let tiny = 1e-15
+let dot a b = (a.x *. b.x) +. (a.y *. b.y) +. (a.z *. b.z)
+let cross a b = { x = (a.y *. b.z) -. (a.z *. b.y); y = (a.z *. b.x) -. (a.x *. b.z); z = (a.x *. b.y) -. (a.y *. b.x) }
+let length a = sqrt (dot a a)
+let scale a k = { x = a.x *. k; y = a.y *. k; z = a.z *. k }
+let angle a b = Float.atan2 (length (cross a b)) (dot a b)
+let triple a b c = dot (cross a b) c
 
-(* great-circle central angle (radians) between two lng/lat points *)
-let central_angle (lng1, lat1) (lng2, lat2) =
-  let dlat = deg2rad (lat2 -. lat1) and dlng = deg2rad (lng2 -. lng1) in
-  let a =
-    (sin (dlat /. 2.) ** 2.)
-    +. (cos (deg2rad lat1) *. cos (deg2rad lat2) *. (sin (dlng /. 2.) ** 2.))
-  in
-  (* clamp: rounding can push [a] just past 1.0 for near-antipodal points, which would make
-     [sqrt (1. -. a)] nan and silently drop the match *)
-  let a = Float.min 1.0 (Float.max 0.0 a) in
-  2. *. atan2 (sqrt a) (sqrt (1. -. a))
+let vector (lng, lat) =
+  let r = Float.pi /. 180. in
+  let lng = lng *. r and lat = lat *. r in
+  { x = cos lat *. cos lng; y = cos lat *. sin lng; z = sin lat }
 
-(* parse cache for the (constant) query geometry — the matcher re-enters per document with the same
-   operand, so without this the same polygon would be re-parsed once per document scanned.
-   BOUNDED: reset wholesale when full so a server seeing many distinct geometries can't grow it
-   without limit (a missed entry just re-parses; correctness-neutral). *)
-let parse_cache : (string, geom option) Hashtbl.t = Hashtbl.create 16
-let parse_cache_cap = 4096
+type edge = { a : vector; b : vector; normal : vector }
 
-let parse_memo v =
-  let k = Bson.to_string v in
-  match Hashtbl.find_opt parse_cache k with
-  | Some r -> r
-  | None ->
-      let r = parse v in
-      if Hashtbl.length parse_cache >= parse_cache_cap then Hashtbl.reset parse_cache;
-      Hashtbl.replace parse_cache k r;
-      r
+let edge a b =
+  let n = cross a b in
+  let l = length n in
+  { a; b; normal = (if l = 0. then n else scale n (1. /. l)) }
 
-let rec all_points = function
-  | Pt p -> [ p ]
-  | Line ps -> ps
-  | Poly (ext :: _) -> ext
-  | Poly [] -> []
-  | Multi gs -> List.concat_map all_points gs
+(* whether the point is over the edge and not beyond its ends *)
+let beside e p = dot (cross e.normal e.a) p >= -.tiny && dot (cross e.b e.normal) p >= -.tiny
+let on e p = Float.abs (dot e.normal p) <= tiny && beside e p && dot p e.a +. dot p e.b > 0.
+let to_edge p e = if beside e p && dot p e.a +. dot p e.b > 0. then Float.abs (asin (dot e.normal p)) else Float.min (angle p e.a) (angle p e.b)
 
-let envelope = function
-  | [] -> None
-  | (x0, y0) :: _ as pts ->
-      Some (List.fold_left (fun (a, b, c, d) (x, y) -> (min a x, min b y, max c x, max d y)) (x0, y0, x0, y0) pts)
+(* in the middle of both *)
+let crossing e f =
+  let s = triple e.a f.a e.b in
+  let same t = if s > 0. then t > tiny else t < -.tiny in
+  Float.abs s > tiny && same (triple f.a e.b f.b) && same (triple e.b f.b e.a) && same (triple f.b e.a f.a)
 
-(* cheap axis-aligned bounding-box overlap test, to reject obviously-disjoint geometries before the
-   O(edges²) segment-intersection work *)
-let bbox_overlap a b =
-  match (envelope (all_points a), envelope (all_points b)) with
-  | Some (ax0, ay0, ax1, ay1), Some (bx0, by0, bx1, by1) ->
-      not (ax1 < bx0 || bx1 < ax0 || ay1 < by0 || by1 < ay0)
-  | _ -> true
+let touching e f = crossing e f || on e f.a || on e f.b || on f e.a || on f e.b
 
-let haversine_m p q = earth_radius_m *. central_angle p q
+(* a cap around a ring says of most points at once that they are outside *)
+type ring = { edges : edge array; middle : vector; reach : float }
 
-(* ---- point in polygon (ray casting) ---- *)
+let edges points = Array.init (Array.length points - 1) (fun i -> edge points.(i) points.(i + 1))
 
-let point_in_ring (px, py) ring =
-  let arr = Array.of_list ring in
-  let n = Array.length arr in
-  if n < 3 then false
-  else begin
-    let inside = ref false in
-    let j = ref (n - 1) in
-    for i = 0 to n - 1 do
-      let xi, yi = arr.(i) and xj, yj = arr.(!j) in
-      if (yi > py) <> (yj > py) && px < ((xj -. xi) *. (py -. yi) /. (yj -. yi)) +. xi then
-        inside := not !inside;
-      j := i
-    done;
-    !inside
-  end
+let ring points =
+  let corners = Array.sub points 0 (Array.length points - 1) in
+  let sum = Array.fold_left (fun s p -> { x = s.x +. p.x; y = s.y +. p.y; z = s.z +. p.z }) { x = 0.; y = 0.; z = 0. } corners in
+  let middle = scale sum (1. /. Float.max tiny (length sum)) in
+  { edges = edges points; middle; reach = Array.fold_left (fun r p -> Float.min r (dot middle p)) 1. corners }
 
-let point_in_poly pt = function
-  | [] -> false
-  | ext :: holes -> point_in_ring pt ext && not (List.exists (fun h -> point_in_ring pt h) holes)
+let on_ring r p = Array.exists (fun e -> on e p) r.edges
 
-let rec point_in_geom pt = function
-  | Poly rings -> point_in_poly pt rings
-  | Multi gs -> List.exists (point_in_geom pt) gs
-  | Pt p -> p = pt
-  | Line _ -> false
+(* how often the ring goes around the point *)
+let around r p =
+  let c = dot r.middle p in
+  c >= r.reach -. 1e-12 && c > 0.
+  &&
+  let turn e = Float.atan2 (triple e.a e.b p) (dot e.a e.b -. (dot e.a p *. dot e.b p)) in
+  Float.abs (Array.fold_left (fun sum e -> sum +. turn e) 0. r.edges) > Float.pi
 
-(* ---- segment intersection (for $geoIntersects on lines/polygons) ---- *)
+type shape = Point of vector | Line of edge array | Polygon of ring * ring list
 
-let orient (ax, ay) (bx, by) (cx, cy) =
-  let v = ((bx -. ax) *. (cy -. ay)) -. ((by -. ay) *. (cx -. ax)) in
-  if v > 0. then 1 else if v < 0. then -1 else 0
+let covers outer holes p = on_ring outer p || (around outer p && List.for_all (fun h -> on_ring h p || not (around h p)) holes)
+let edges_of = function Point _ -> [||] | Line l -> l | Polygon (outer, holes) -> Array.concat (outer.edges :: List.map (fun h -> h.edges) holes)
+let corners = function Point p -> [| p |] | s -> Array.concat [ Array.map (fun e -> e.a) (edges_of s); Array.map (fun e -> e.b) (edges_of s) ]
+let some_edges test a b = let b = edges_of b in Array.exists (fun e -> Array.exists (test e) b) (edges_of a)
 
-let seg_cross (p1, p2) (p3, p4) =
-  orient p1 p2 p3 <> orient p1 p2 p4 && orient p3 p4 p1 <> orient p3 p4 p2
-
-let edges_of = function
-  | Line pts | Poly (pts :: _) ->
-      let rec pairs = function a :: (b :: _ as tl) -> (a, b) :: pairs tl | _ -> [] in
-      pairs pts
-  | _ -> []
-
-let vertices_of = function
-  | Pt p -> [ p ]
-  | Line pts -> pts
-  | Poly (ext :: _) -> ext
-  | Poly [] -> []
-  | Multi _ -> []
-
-let rec geom_intersects a b =
+let rec meet a b =
   match (a, b) with
-  | Pt p, _ -> point_in_geom p b || b = Pt p
-  | _, Pt p -> point_in_geom p a
-  | Multi gs, _ -> List.exists (fun g -> geom_intersects g b) gs
-  | _, Multi gs -> List.exists (geom_intersects a) gs
-  | _ ->
-      bbox_overlap a b
-      && (let ea = edges_of a and eb = edges_of b in
-          List.exists (fun s1 -> List.exists (fun s2 -> seg_cross s1 s2) eb) ea
-          || List.exists (fun v -> point_in_geom v b) (vertices_of a)
-          || List.exists (fun v -> point_in_geom v a) (vertices_of b))
+  | Point p, Point q -> angle p q <= tiny
+  | Point p, Line l | Line l, Point p -> Array.exists (fun e -> on e p) l
+  | Point p, Polygon (o, h) | Polygon (o, h), Point p -> covers o h p
+  | Line _, Line _ -> some_edges touching a b
+  | Line l, Polygon (o, h) -> covers o h l.(0).a || some_edges touching a b
+  | Polygon _, Line _ -> meet b a
+  | Polygon (o, h), Polygon (o', h') -> covers o h o'.edges.(0).a || covers o' h' o.edges.(0).a || some_edges touching a b
 
-(* ---- the operators ---- *)
+let contains area shape =
+  match area with
+  | Point _ | Line _ -> false
+  | Polygon (o, holes) -> (
+    Array.for_all (covers o holes) (corners shape)
+    && (not (some_edges crossing area shape))
+    &&
+    match shape with
+    | Polygon (o', h') -> not (List.exists (fun h -> covers o' h' h.middle && not (on_ring o' h.middle)) holes)
+    | _ -> true)
 
-(* $geoWithin: the field point is inside the operand region *)
-let within (fv : Bson.t) (operand : Bson.t) : bool =
-  match (as_point fv, operand) with
-  | Some pt, Document kvs -> (
-      let get k = List.assoc_opt k kvs in
-      let circle r kind cp = match Bson.as_float r with Some rad -> kind pt cp <= rad | None -> false in
-      match get "$geometry" with
-      | Some g -> ( match parse_memo g with Some geom -> point_in_geom pt geom | None -> false)
-      | None -> (
-          match get "$box" with
-          | Some (Array [ a; b ]) -> (
-              match (as_point a, as_point b) with
-              | Some (x1, y1), Some (x2, y2) ->
-                  let px, py = pt in
-                  px >= min x1 x2 && px <= max x1 x2 && py >= min y1 y2 && py <= max y1 y2
-              | _ -> false)
-          | _ -> (
-              match get "$center" with
-              | Some (Array [ c; r ]) -> ( match as_point c with Some cp -> circle r euclid cp | None -> false)
-              | _ -> (
-                  match get "$centerSphere" with
-                  | Some (Array [ c; r ]) -> (
-                      match as_point c with Some cp -> circle r central_angle cp | None -> false)
-                  | _ -> (
-                      match get "$polygon" with
-                      | Some (Array pts) -> point_in_ring pt (List.filter_map as_point pts)
-                      | _ -> false)))))
-  | _ -> false
+let to_shape p = function
+  | Point q -> angle p q
+  | Polygon (o, h) when covers o h p -> 0.
+  | s -> Array.fold_left (fun d e -> Float.min d (to_edge p e)) Float.infinity (edges_of s)
 
-(* $geoIntersects: the field geometry intersects the operand's $geometry *)
-let intersects (fv : Bson.t) (operand : Bson.t) : bool =
+(* ---- GeoJSON ------------------------------------------------------------------------------ *)
+
+exception Malformed
+
+let position v =
+  match as_point v with
+  | Some (lng, lat) when Float.abs lng <= 180. && Float.abs lat <= 90. -> vector (lng, lat)
+  | _ -> raise Malformed
+
+let each f = function Bson.Array l -> List.map f l | _ -> raise Malformed
+let path ~least v = match Array.of_list (each position v) with l when Array.length l >= least -> l | _ -> raise Malformed
+
+let closed v =
+  let l = path ~least:4 v in
+  if l.(0) <> l.(Array.length l - 1) then raise Malformed;
+  ring l
+
+let line v = Line (edges (path ~least:2 v))
+let polygon v = match each closed v with outer :: holes -> Polygon (outer, holes) | [] -> raise Malformed
+
+let rec geometry (v : Bson.t) =
+  let coordinates () = match Bson.get v "coordinates" with Some c -> c | None -> raise Malformed in
+  match Bson.get v "type" with
+  | Some (String "Point") -> [ Point (position (coordinates ())) ]
+  | Some (String "LineString") -> [ line (coordinates ()) ]
+  | Some (String "Polygon") -> [ polygon (coordinates ()) ]
+  | Some (String "MultiPoint") -> each (fun p -> Point (position p)) (coordinates ())
+  | Some (String "MultiLineString") -> each line (coordinates ())
+  | Some (String "MultiPolygon") -> each polygon (coordinates ())
+  | Some (String "GeometryCollection") -> List.concat (each geometry (Option.value ~default:Bson.Null (Bson.get v "geometries")))
+  | Some _ -> raise Malformed
+  | None -> [ Point (position v) ]
+
+let asked name v = match geometry v with [] | (exception Malformed) -> Refused.refuse 2 "%s: malformed geometry: %s" name (Bson.to_string v) | g -> g
+let stored v = match geometry v with g -> g | exception Malformed -> []
+
+(* ---- the operators ---------------------------------------------------------------------------- *)
+
+let places (v : Bson.t) = match v with Array ((Array _ | Document _) :: _ as l) -> l | v -> [ v ]
+
+(* on the plane, edges included *)
+let in_ring ring (x, y) =
+  let n = Array.length ring in
+  let inside = ref false and edge = ref false in
+  for i = 0 to n - 1 do
+    let ax, ay = ring.(i) and bx, by = ring.((i + 1) mod n) in
+    let turn = ((bx -. ax) *. (y -. ay)) -. ((by -. ay) *. (x -. ax)) in
+    if turn = 0. && x >= Float.min ax bx && x <= Float.max ax bx && y >= Float.min ay by && y <= Float.max ay by then edge := true;
+    if ay > y <> (by > y) && x < ((bx -. ax) *. (y -. ay) /. (by -. ay)) +. ax then inside := not !inside
+  done;
+  !inside || !edge
+
+let within (operand : Bson.t) =
+  let bad () = Refused.refuse 2 "unknown geo specifier: %s" (Bson.to_string operand) in
+  let point v = match as_point v with Some p -> p | None -> bad () in
+  let radius v = match number v with Some r when r >= 0. -> r | _ -> bad () in
+  let points test v = List.exists (fun v -> match as_point v with Some p -> test p | None -> false) (places v) in
   match operand with
-  | Document kvs -> (
-      match List.assoc_opt "$geometry" kvs with
-      | Some g -> (
-          match (parse_memo g, parse fv) with Some qg, Some fg -> geom_intersects fg qg | _ -> false)
-      | None -> false)
-  | _ -> false
+  | Document (("$geometry", g) :: _) ->
+    let area = asked "$geoWithin" g in
+    if List.exists (function Polygon _ -> false | _ -> true) area then Refused.refuse 2 "$geoWithin needs a Polygon or a MultiPolygon";
+    fun v ->
+      List.exists (fun v -> match stored v with [] -> false | g -> List.for_all (fun s -> List.exists (fun a -> contains a s) area) g) (places v)
+  | Document [ ("$box", Array [ a; b ]) ] ->
+    let x1, y1 = point a and x2, y2 = point b in
+    points (fun (x, y) -> x >= Float.min x1 x2 && x <= Float.max x1 x2 && y >= Float.min y1 y2 && y <= Float.max y1 y2)
+  | Document [ ("$center", Array [ c; r ]) ] ->
+    let c = point c and r = radius r in
+    points (fun p -> plane p c <= r)
+  | Document [ ("$centerSphere", Array [ c; r ]) ] ->
+    let c = vector (point c) and r = radius r in
+    fun v ->
+      List.exists
+        (fun v -> match stored v with [] -> false | g -> List.for_all (fun s -> Array.for_all (fun p -> angle p c <= r) (corners s)) g)
+        (places v)
+  | Document [ ("$polygon", Array (_ :: _ :: _ :: _ as l)) ] -> points (in_ring (Array.of_list (List.map point l)))
+  | _ -> bad ()
 
-(* $near / $nearSphere: the field point is within [$minDistance, $maxDistance] of the center.
-   GeoJSON ($geometry) uses spherical metres; legacy points are planar unless [force_sphere]. Note:
-   this is the distance FILTER only — result ordering by proximity is a cursor concern. *)
-let near ~force_sphere (fv : Bson.t) (operand : Bson.t) : bool =
-  match (as_point fv, operand) with
-  | Some pt, Document kvs -> (
-      let geojson, center =
-        match List.assoc_opt "$geometry" kvs with
-        | Some g -> (true, as_point g)
-        | None -> (false, match List.assoc_opt "$near" kvs with Some c -> as_point c | None -> None)
-      in
-      match center with
-      | None -> false
-      | Some c ->
-          let sphere = force_sphere || geojson in
-          let dist = if sphere then haversine_m pt c else euclid pt c in
-          let within_max = match List.assoc_opt "$maxDistance" kvs with Some v -> ( match Bson.as_float v with Some m -> dist <= m | None -> true) | None -> true in
-          let within_min = match List.assoc_opt "$minDistance" kvs with Some v -> ( match Bson.as_float v with Some m -> dist >= m | None -> true) | None -> true in
-          within_max && within_min)
-  | _ -> false
+let intersects (operand : Bson.t) =
+  match operand with
+  | Document (("$geometry", g) :: _) ->
+    let g = asked "$geoIntersects" g in
+    fun v -> List.exists (fun v -> List.exists (fun s -> List.exists (meet s) g) (stored v)) (places v)
+  | _ -> Refused.refuse 2 "$geoIntersects needs a $geometry"
+
+type centre = { measure : Bson.t -> float; min : float; max : float }
+
+let centre ~all (name, (v : Bson.t)) =
+  let geometry, options =
+    match v with
+    | Document d when List.mem_assoc "$geometry" d -> (List.assoc_opt "$geometry" d, d)
+    | Document d when List.mem_assoc "coordinates" d -> (Some v, all)
+    | _ -> (None, all)
+  in
+  let point =
+    match as_point (Option.value ~default:v geometry) with
+    | Some p -> p
+    | None -> Refused.refuse 2 "%s requires a point, given %s" name (Bson.to_string v)
+  in
+  let on_sphere unit_ =
+    let c = vector point in
+    fun v -> unit_ *. List.fold_left (fun d s -> Float.min d (to_shape c s)) Float.infinity (stored v)
+  in
+  let measure =
+    match (geometry, name) with
+    | Some _, _ -> on_sphere earth_radius
+    | None, "$nearSphere" -> on_sphere 1.
+    | None, _ -> fun v -> ( match as_point v with Some p -> plane p point | None -> Float.infinity)
+  in
+  let bound key default =
+    match List.assoc_opt key options with
+    | None -> default
+    | Some v -> ( match number v with Some d when d >= 0. -> d | _ -> Refused.refuse 2 "%s must be non-negative" key)
+  in
+  { measure; min = bound "$minDistance" 0.; max = bound "$maxDistance" Float.max_float }
+
+let distance c v = List.fold_left (fun d v -> Float.min d (c.measure v)) Float.infinity (places v)
+let near c v = List.exists (fun v -> let d = c.measure v in d >= c.min && d <= c.max) (places v)

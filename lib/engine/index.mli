@@ -1,29 +1,26 @@
-(* Index — a secondary-index access method over one {!Catalog.index} sub-DB. An entry is
-   [encoded-key-tuple ++ record-key -> record-key]: the record-key suffix makes entries unique and
-   orders ties; the value is the clustered record-store key to fetch the document.
+(** The entries of an index, and the bytes they are looked up by. *)
 
-   Completeness — the invariant the planner relies on: every document yields at least one entry, so an
-   index never has a false negative. A missing / empty / composite-only indexed field is indexed as
-   Null; an array field is multikey-expanded over its scalar elements; a compound key is the cartesian
-   product of its fields' value-sets. Over-produced candidates are filtered by the residual matcher, so
-   the only requirement (never miss a match) holds. Descending fields are byte-complemented, so a
-   forward scan of the sub-DB yields that field in descending value order. *)
+val longest : int
+(** The bytes of an encoded key that an index keeps; {!shorten} makes a longer one fit. *)
 
+val id : Bson.t -> string
+(** The key of a document in the table of its collection.
+    @raise Query.Refused.Refused for an array or a regular expression *)
 
-val encode_value : Bson.t -> int -> string
-(** Encode one field value for a direction (1 asc | -1 desc) — the planner builds scan bounds with
-    this. A composite value collapses to the Null encoding (see completeness, above). *)
+val longest_id : int
+val hash : int
+(** The last bytes of what was cut. *)
 
-val keys_for_doc : Catalog.index -> Bson.t -> string list
-(** The encoded key tuples for a document (multikey / compound expansion), deduped, without the
-    record-key suffix. *)
+val id_is_cut : string -> bool
 
-val is_multikey_doc : Catalog.index -> Bson.t -> bool
-(** Whether [doc] indexes an array for any of [idx]'s fields (so [idx] must be flagged multikey). *)
+val shorten : string -> string
+(** Itself, if it is no longer than {!longest}. *)
 
-val add : [ `W ] Store.txn -> Catalog.index -> doc:Bson.t -> record_key:string -> unit
-val remove : [ `W ] Store.txn -> Catalog.index -> doc:Bson.t -> record_key:string -> unit
+val successor : string -> string option
+(** The first string after all that begin with this one. *)
 
-val update : [ `W ] Store.txn -> Catalog.index -> old_doc:Bson.t -> new_doc:Bson.t -> record_key:string -> unit
-(** Reindex on update, skipping the sub-DB entirely when this index's keys are unchanged. (The executor
-    scans an index directly via {!Store.iter} over its [db]; bound predicates live in the executor.) *)
+type entries = { keys : string list;  (** sorted; to be followed by the id *) opened : bool; cut : bool }
+
+val entries : Catalog.index -> Bson.t -> entries
+val untouched : Catalog.index -> Bson.t -> Bson.t -> bool
+(** Whether an update left alone all that the index looks at. Says no when in doubt. *)

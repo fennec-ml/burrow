@@ -1,56 +1,136 @@
-(* The mutation path: single/multi update, $set/$inc, no-match, upsert insert, remove. *)
-module Eng = Engine
-module S = Store
-module B = Bson
+(* What single writes do and refuse, and what is left when they fail. *)
+open Support
 
-let tmp label =
-  let d = Filename.concat (Filename.get_temp_dir_name ()) ("burrow_" ^ label ^ "_" ^ string_of_int (Unix.getpid ())) in
-  (try Unix.mkdir d 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  d
+let doc n more = d (("_id", i n) :: more)
 
-let doc fields = B.Document fields
-let s = B.str
-let i = B.int
-let empty = B.Document []
+let%test_unit "ids" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      (match Engine.insert db c (d [ ("n", i 1) ]) with
+       | Object_id o -> check "made here" (String.length o = 24)
+       | v -> fail (Bson.to_string v));
+      let odd : Bson.t list = [ Int 7; d [ ("a", i 1); ("b", i 2) ]; Date 5L; String (String.make 3000 'x'); String (String.make 3000 'x' ^ "y"); Null ] in
+      List.iter (fun id -> check "as given" (Bson.same id (Engine.insert db c (d [ ("_id", id) ])))) odd;
+      List.iter
+        (fun id ->
+          refused 11000 (fun () -> Engine.insert db c (d [ ("_id", id); ("again", i 1) ]));
+          check_docs "found by it" [ d [ ("_id", id) ] ] (Engine.find db c (d [ ("_id", d [ ("$eq", id) ]) ])))
+        odd;
+      refused 11000 (fun () -> Engine.insert db c (d [ ("_id", Float 7.) ]));
+      check_raises "no arrays" (function Refused.Refused _ -> true | _ -> false) (fun () -> Engine.insert db c (d [ ("_id", l []) ]));
+      check_eq "nothing else went in" ~show:string_of_int ~expected:7 ~got:(Engine.count db c all))
 
-let () =
-  Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw ->
-  let eng = Eng.open_ ~sw ~durability:S.No_sync (tmp "writes") in
-  let c = Eng.collection eng "t" in
-  let insert d = ignore (Eng.insert eng c d) in
-  let one sel = Eng.find_one eng c ~selector:sel ~sort:empty ~skip:0 ~fields:empty in
+let%test_unit "several at once, until one is refused or past it" =
+  with_docs [ doc 2 [] ] (fun db c ->
+      let docs = [ doc 1 []; doc 2 []; doc 3 [] ] in
+      let ok l = List.map Result.is_ok l in
+      check "ordered" (ok (Engine.insert_many db c docs) = [ true; false ]);
+      check "not ordered" (ok (Engine.insert_many db c ~ordered:false (doc 4 [] :: docs)) = [ true; false; false; true ]);
+      check_ids "in the end" [ "1"; "2"; "3"; "4" ] (Engine.find db c all))
 
-  insert (doc [ ("_id", s "a"); ("n", i 1); ("g", s "x") ]);
-  insert (doc [ ("_id", s "b"); ("n", i 2); ("g", s "x") ]);
-  insert (doc [ ("_id", s "c"); ("n", i 3); ("g", s "y") ]);
+let%test_unit "an update changes all it matches or none" =
+  with_docs (List.init 5 (fun n -> doc n [ ("n", i n) ])) (fun db c ->
+      index ~unique:true db c [ ("n", up) ];
+      let before = Engine.find db c all in
+      refused 11000 (fun () -> Engine.update db c ~multi:true ~upsert:false all (set [ ("n", i 9) ]));
+      check_docs "as before" before (Engine.find db c all);
+      check_ids "and in the index" [ "3" ] (Engine.find db c (d [ ("n", i 3) ])))
 
-  (* single update with $set *)
-  assert (Eng.update eng c ~multi:false ~upsert:false (doc [ ("_id", s "a") ]) (doc [ ("$set", doc [ ("n", i 10) ]) ]) = 1);
-  (match one (doc [ ("_id", s "a") ]) with Some d -> assert (B.get_int d "n" = Some 10) | None -> assert false);
+let%test_unit "counts of what matched and what changed" =
+  with_docs (List.init 4 (fun n -> doc n [ ("n", i (min n 2)) ])) (fun db c ->
+      let r = Engine.update db c ~multi:true ~upsert:false all (set [ ("n", i 2) ]) in
+      check "4 matched, 2 changed" (r = { matched = 4; modified = 2; upserted = None });
+      let r = Engine.update db c ~multi:false ~upsert:true (d [ ("_id", i 9); ("k", s "v") ]) (d [ ("$inc", d [ ("n", i 1) ]) ]) in
+      check "upserted" (r = { matched = 0; modified = 0; upserted = Some (Int 9) });
+      check_docs "with the selector's fields" [ doc 9 [ ("k", s "v"); ("n", i 1) ] ] (Engine.find db c (d [ ("_id", i 9) ]));
+      check "one of four" (Engine.remove db c ~multi:false (d [ ("n", i 2) ]) = 1);
+      check "the rest" (Engine.remove db c all = 4))
 
-  (* multi update with $inc over g=x -> a,b *)
-  assert (Eng.update eng c ~multi:true ~upsert:false (doc [ ("g", s "x") ]) (doc [ ("$inc", doc [ ("n", i 100) ]) ]) = 2);
-  (match one (doc [ ("_id", s "a") ]) with Some d -> assert (B.get_int d "n" = Some 110) | None -> assert false);
-  (match one (doc [ ("_id", s "b") ]) with Some d -> assert (B.get_int d "n" = Some 102) | None -> assert false);
+let%test_unit "find and modify" =
+  with_docs (List.init 3 (fun n -> doc n [ ("n", i n) ])) (fun db c ->
+      let sort = d [ ("n", down) ] in
+      let was, is, _ = Engine.find_and_modify db c ~sort all (`Update (set [ ("n", i (-1)) ])) in
+      check "before" (was = Some (doc 2 [ ("n", i 2) ]) && is = Some (doc 2 [ ("n", i (-1)) ]));
+      let was, is, _ = Engine.find_and_modify db c ~sort all `Remove in
+      check "removed" (was = Some (doc 1 [ ("n", i 1) ]) && is = None);
+      let was, is, r = Engine.find_and_modify db c ~upsert:true (d [ ("_id", i 7) ]) (`Update (set [ ("n", i 7) ])) in
+      check "upserted" (was = None && is = Some (doc 7 [ ("n", i 7) ]) && r.upserted = Some (Int 7));
+      let was, is, r = Engine.find_and_modify db c (d [ ("_id", i 8) ]) `Remove in
+      check "nothing" (was = None && is = None && r.matched = 0))
 
-  (* non-multi update touches at most one even if many match *)
-  assert (Eng.update eng c ~multi:false ~upsert:false (doc [ ("g", s "x") ]) (doc [ ("$set", doc [ ("k", i 1) ]) ]) = 1);
+let%test_unit "a queue for many fibers: each takes a job of its own" =
+  with_docs (List.init 200 (fun n -> doc n [ ("done", Bool false) ])) (fun db c ->
+      let taken = ref [] in
+      let worker () =
+        let rec go () =
+          match Engine.find_and_modify db c (d [ ("done", Bool false) ]) (`Update (set [ ("done", Bool true) ])) with
+          | Some job, _, _ -> taken := job :: !taken; go ()
+          | None, _, _ -> ()
+        in
+        go ()
+      in
+      Eio.Fiber.all (List.init 8 (fun _ -> worker));
+      check_eq "all of them, once" ~show:string_of_int ~expected:200 ~got:(List.length (List.sort_uniq compare !taken));
+      check_eq "none twice" ~show:string_of_int ~expected:200 ~got:(List.length !taken))
 
-  (* no match, no upsert -> 0 *)
-  assert (Eng.update eng c ~multi:false ~upsert:false (doc [ ("_id", s "zzz") ]) (doc [ ("$set", doc [ ("n", i 0) ]) ]) = 0);
+let%test_unit "a validator" =
+  with_docs [ doc 1 []; doc 2 [ ("age", i 3) ] ] (fun db c ->
+      let rule = d [ ("age", d [ ("$gte", i 1) ]) ] in
+      Engine.set_validator db c (Some rule);
+      refused 121 (fun () -> Engine.insert db c (doc 3 []));
+      refused 121 (fun () -> Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 2) ]) (set [ ("age", i 0) ]));
+      ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 1) ]) (set [ ("x", i 0) ]));
+      Engine.set_validator db c None;
+      ignore (Engine.insert db c (doc 3 [])))
 
-  (* upsert insert: seeds from selector equality + modifier *)
-  assert (Eng.update eng c ~multi:false ~upsert:true (doc [ ("_id", s "d"); ("g", s "z") ]) (doc [ ("$set", doc [ ("n", i 7) ]) ]) = 1);
-  (match one (doc [ ("_id", s "d") ]) with
-   | Some d -> assert (B.get_int d "n" = Some 7 && B.get_string d "g" = Some "z")
-   | None -> assert false);
-  assert (Eng.count eng c ~selector:empty = 4);
+let%test_unit "what is too large is refused" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      refused 10334 (fun () -> Engine.insert db c (d [ ("x", s (String.make (17 * 1024 * 1024) 'x')) ]));
+      check "nor is there a collection" (Engine.collection_names db = []);
+      let big = String.make (4 * 1024 * 1024) 'x' in
+      let id = Engine.insert db c (d [ ("x", s big) ]) in
+      check "4 MB" (Bson.get_string (Option.get (Engine.find_one db c (d [ ("_id", id) ]))) "x" = Some big))
 
-  (* remove all matching *)
-  assert (Eng.remove eng c (doc [ ("g", s "x") ]) = 2);
-  assert (Eng.count eng c ~selector:empty = 2);
-  assert (one (doc [ ("_id", s "a") ]) = None);
+let%test_unit "a query has a limit, if wanted" =
+  with_db ~query_limit:5 (fun db ->
+      let c = Engine.collection db "t" in
+      for n = 1 to 10 do ignore (Engine.insert db c (doc n [ ("n", i n) ])) done;
+      refused 292 (fun () -> Engine.find db c all);
+      refused 292 (fun () -> Engine.find db c ~sort:(d [ ("n", up) ]) all);
+      refused 292 (fun () -> Engine.aggregate db c [ d [ ("$match", all) ] ]);
+      check_ids "a few" [ "10"; "9"; "8" ] (Engine.find db c ~sort:(d [ ("n", down) ]) ~limit:3 all);
+      check "counting holds nothing" (Engine.count db c all = 10))
 
-  Eng.close eng;
-  print_string "engine writes: OK\n"
+let%test_unit "a full disk refuses one write, not those beside it" =
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync ~map_size:(8 lsl 20) (directory ()) in
+      let c = Engine.collection db "t" in
+      ignore (Engine.insert db c (doc 0 []));
+      let big = doc 1 [ ("x", s (String.make (12 lsl 20) 'x')) ] in
+      let write x () = match Engine.insert db c x with _ -> "in" | exception Store.Full_disk -> "full" in
+      let results = Eio.Fiber.List.map (fun x -> write x ()) [ doc 2 []; big; doc 3 []; doc 4 [] ] in
+      check_eq "each its own" ~show:(String.concat " ") ~expected:[ "in"; "full"; "in"; "in" ] ~got:results;
+      check_ids "and there they are" [ "0"; "2"; "3"; "4" ] (Engine.find db c all))
+
+let%test_unit "one that fails halfway leaves those beside it alone" =
+  with_docs (List.init 5 (fun n -> doc n [ ("n", i n) ])) (fun db c ->
+      index ~unique:true db c [ ("n", up) ];
+      let insert n () = ignore (Engine.insert db c (doc n [ ("n", i n) ])) in
+      let halfway () = refused 11000 (fun () -> Engine.update db c ~multi:true ~upsert:false (d [ ("n", d [ ("$lt", i 5) ]) ]) (set [ ("n", i 50) ])) in
+      let taken () = refused 11000 (fun () -> Engine.insert db c (doc 3 [])) in
+      Eio.Fiber.all [ insert 10; insert 11; taken; halfway; insert 12; taken; insert 13 ];
+      check_ids "all the others, and the old values" [ "0"; "1"; "2"; "3"; "4"; "10"; "11"; "12"; "13" ] (Engine.find db c ~sort:(d [ ("n", up) ]) all);
+      check "one entry in the log for each" (List.length (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int) = 10))
+
+let%test_unit "after the end" =
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync (directory ()) in
+      let c = Engine.collection db "t" in
+      Engine.close db;
+      Engine.close db;
+      let closed f = check_raises "closed" (( = ) Engine.Closed) f in
+      closed (fun () -> ignore (Engine.insert db c all));
+      closed (fun () -> ignore (Engine.find db c all)))
+
+let () = exit (run ())

@@ -6,6 +6,7 @@
  (libraries
   (re_export burrow.core)
   burrow_lmdb
+  burrow.system
   eio
   eio.unix
   unix))

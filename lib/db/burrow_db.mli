@@ -33,7 +33,7 @@ val embedded : Burrow.Engine.t -> t
 type collection
 
 val collection : t -> string -> collection
-(** Creates it if it is new. A transaction cannot, once it has read or written, so open collections before. *)
+(** Nothing is written for a new one before its first document. *)
 
 include Burrow_core.Backend.S with type collection := collection
 
@@ -42,6 +42,9 @@ include Burrow_core.Backend.S with type collection := collection
 val transaction : (unit -> 'a) -> 'a
 (** What it writes is there when it returns and gone if it raises. It reads its own writes. A transaction in a transaction is
     part of the outer one. They run one after another, so keep them short.
+
+    On a server, another program can come in the way. Then the function runs again, and what it wrote before is gone: anything else
+    it does belongs into {!on_commit}.
     {[
       Burrow_db.transaction (fun () ->
           ignore (Burrow_db.update stock ~multi:false ~upsert:false item take_one);
@@ -51,6 +54,26 @@ val transaction : (unit -> 'a) -> 'a
 val on_commit : (unit -> unit) -> unit
 (** Runs this after the outermost transaction has committed, never if it rolls back; at once outside a transaction. For what cannot
     be taken back, like sending a mail. If it raises, the others still run. *)
+
+(** {1 Files}
+
+    Of any size. {!Burrow_core.Gridfs} describes them. *)
+
+module Files : sig
+  type t
+
+  val bucket : ?name:string -> ?chunk_size:int -> (string -> collection) -> t
+  (** [Files.bucket (Burrow_db.collection db)] *)
+
+  val put : t -> ?filename:string -> ?metadata:Burrow_core.Bson.t -> string -> string
+  val write : t -> ?filename:string -> ?metadata:Burrow_core.Bson.t -> (unit -> string option) -> string
+  val get : t -> string -> string option
+  val read : t -> ?from:int -> ?length:int -> string -> (string -> unit) -> bool
+  val stat : t -> string -> Burrow_core.Bson.t option
+  val named : t -> string -> Burrow_core.Bson.t option
+  val all : t -> Burrow_core.Bson.t list
+  val remove : t -> string -> unit
+end
 
 (** For a package that provides [mongodb://]. *)
 module Driver = Driver

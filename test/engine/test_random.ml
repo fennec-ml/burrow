@@ -1,0 +1,160 @@
+(* The engine and a collection in memory are given the same random writes and have to give the same answers: whatever the
+   indexes, whatever the values. The one in memory has no index, so it looks at every document each time. *)
+open Support
+
+let pick l = List.nth l (Random.int (List.length l))
+
+let scalar () : Bson.t =
+  match Random.int 14 with
+  | 0 -> Null
+  | 1 | 2 | 3 | 4 -> Int (Random.int 6)
+  | 5 -> Float (pick [ 2.5; nan; -1.; 3. ])
+  | 6 -> Decimal128 (pick [ "2.5"; "4"; "1E+3" ])
+  | 7 -> Int64 (pick [ 9007199254740993L; 2L ])
+  | 8 | 9 | 10 -> String (pick [ "x"; "xy"; "y"; "z"; "" ])
+  | 11 -> Bool (Random.bool ())
+  | 12 -> Date (Int64.of_int (Random.int 3))
+  | _ -> String (pick [ "x"; "y" ] ^ String.make 1500 'l' ^ pick [ "a"; "b" ])
+
+let value () : Bson.t =
+  match Random.int 10 with
+  | 0 | 1 -> Array (List.init (Random.int 4) (fun _ -> scalar ()))
+  | 2 -> Document [ ("k", scalar ()) ]
+  | 3 -> Array (List.init (1 + Random.int 2) (fun _ -> d [ ("k", scalar ()); ("m", scalar ()) ]))
+  | _ -> scalar ()
+
+let fields = [ "a"; "b"; "c" ]
+let some_fields f = List.filter_map (fun name -> if Random.int 4 = 0 then None else Some (name, f ())) fields
+let next = ref 0
+
+let new_id () : Bson.t =
+  incr next;
+  match Random.int 8 with
+  | 0 -> String (Printf.sprintf "%d%s" !next (String.make 600 'i'))
+  | 1 -> Document [ ("n", Int !next) ]
+  | 2 -> Float (float_of_int !next +. 0.5)
+  | _ -> Int !next
+
+let document () = d (("_id", new_id ()) :: some_fields value)
+let field () = pick [ "a"; "b"; "c"; "a"; "a.k"; "b.k"; "b.m"; "a.0" ]
+
+let condition () : Bson.t =
+  match Random.int 14 with
+  | 0 | 1 | 2 | 3 -> value ()
+  | 4 -> d [ ("$gt", scalar ()) ]
+  | 5 -> d [ ("$gte", scalar ()); ("$lt", scalar ()) ]
+  | 6 -> d [ ("$lte", scalar ()) ]
+  | 7 | 8 -> d [ ("$in", l (List.init (Random.int 4) (fun _ -> value ()))) ]
+  | 9 -> d [ ("$ne", scalar ()) ]
+  | 10 -> d [ ("$exists", Bool (Random.bool ())) ]
+  | 11 -> d [ ("$regex", s (pick [ "^x"; "y"; "^" ])) ]
+  | 12 -> d [ ("$elemMatch", pick [ d [ ("$gte", scalar ()) ]; d [ ("k", scalar ()) ] ]) ]
+  | _ -> d [ ("$not", d [ ("$gt", scalar ()) ]) ]
+
+let rec selector depth : Bson.t =
+  match if depth = 0 then 0 else Random.int 9 with
+  | 7 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> selector (depth - 1)))) ]
+  | 8 -> d [ ("$and", l [ selector (depth - 1); selector (depth - 1) ]) ]
+  | _ -> d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (1 + Random.int 2) (fun _ -> (field (), condition ()))))
+
+let change () =
+  match Random.int 6 with
+  | 0 | 1 | 2 -> set (List.sort_uniq (fun (a, _) (b, _) -> compare a b) [ (pick fields, value ()) ])
+  | 3 -> d [ ("$unset", d [ (pick fields, i 1) ]) ]
+  | 4 -> d (some_fields value)
+  | _ -> d [ ("$push", d [ (pick fields, scalar ()) ]) ]
+
+(* with the id last, so that there is only one right order *)
+let sort () =
+  let names = List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> pick [ "a"; "b"; "c"; "a.k" ])) in
+  d (List.map (fun n -> (n, pick [ up; down ])) (if Random.bool () then names else List.rev names) @ [ ("_id", pick [ up; down ]) ])
+
+let try_ f = match f () with v -> Ok v | exception Refused.Refused (n, _) -> Error n
+
+let index_sets : (string * (Engine.t -> Engine.collection -> unit)) list =
+  let set name l = (name, fun db c -> List.iter (fun f -> f db c) l) in
+  let on ?sparse ?partial keys db c = index ?sparse ?partial db c keys in
+  [ set "single" [ on [ ("a", up) ]; on [ ("b", down) ]; on [ ("c", up) ] ];
+    set "compound" [ on [ ("a", up); ("b", down) ]; on [ ("b", up); ("c", up); ("a", down) ] ];
+    set "sparse" [ on ~sparse:true [ ("a", up) ]; on ~sparse:true [ ("b", up); ("c", up) ] ];
+    set "dotted" [ on [ ("a.k", up) ]; on [ ("b.k", up); ("b.m", down) ]; on [ ("a.0", up) ] ];
+    set "partial"
+      [ on ~partial:(d [ ("b", d [ ("$gte", i 2) ]) ]) [ ("a", up) ]; on ~partial:(d [ ("c", d [ ("$exists", Bool true) ]) ]) [ ("c", up); ("a", up) ] ] ]
+
+let same_docs = List.equal Bson.same
+let by_id = List.sort (fun a b -> Bson.compare (Option.get (Bson.get a "_id")) (Option.get (Bson.get b "_id")))
+
+let run_one name indexes seed ~arrays =
+  with_db (fun db ->
+      Random.init seed;
+      let c = Engine.collection db "t" and m = Minimongo.create () in
+      indexes db c;
+      let rec plain : Bson.t -> Bson.t = function
+        | Array (x :: _) -> plain x
+        | Array [] -> Null
+        | Document f -> Document (List.map (fun (k, v) -> (k, plain v)) f)
+        | v -> v
+      in
+      let fit v = if arrays then v else plain v in
+      let compare_both what q ours theirs =
+        match (ours, theirs) with
+        | Ok a, Ok b when same_docs a b -> ()
+        | Error a, Error b when a = b -> ()
+        | _ ->
+          let show = function Ok docs -> show_docs docs | Error n -> Printf.sprintf "refused %d" n in
+          fail
+            (Printf.sprintf "%s, seed %d: %s\n%s\nengine:\n%s\nmemory:\n%s\n" name seed what q (show ours) (show theirs))
+      in
+      for n = 1 to 400 do
+        (match Random.int 10 with
+         | 0 | 1 | 2 | 3 | 4 ->
+           let doc = fit (document ()) in
+           let a = try_ (fun () -> Engine.insert db c doc) and b = try_ (fun () -> Minimongo.insert m doc) in
+           (* two arrays in one index are refused by the one that has it *)
+           if a = Error 171 then ignore (Minimongo.remove m (d [ ("_id", Option.get (Bson.get doc "_id")) ])) else if Result.is_error a <> Result.is_error b then fail "one refuses the insert"
+         | 5 | 6 -> (
+           let q = selector 1 and u = fit (change ()) and multi = Random.bool () in
+           let one = Engine.find db c ~sort:(d [ ("_id", up) ]) q in
+           let multi = multi && not (List.exists (fun (k, _) -> k.[0] <> '$') (Bson.fields u)) in
+           (* which one is changed is up to the index, so it is named *)
+           let q = if multi then q else match one with x :: _ -> d [ ("_id", Option.get (Bson.get x "_id")) ] | [] -> q in
+           match try_ (fun () -> Engine.update db c ~multi ~upsert:false q u) with
+           | Ok (a : Engine.updated) -> (
+             match try_ (fun () -> Minimongo.update m ~multi q u) with
+             | Ok n -> if a.matched <> n then fail (Printf.sprintf "seed %d: %s %s: %d and %d" seed (Bson.to_string q) (Bson.to_string u) a.matched n)
+             | Error e -> fail (Printf.sprintf "memory alone refuses %s with %d" (Bson.to_string u) e))
+           | Error 171 -> ()
+           | Error n -> if try_ (fun () -> Minimongo.update m ~multi q u) <> Error n then fail (Printf.sprintf "seed %d: the engine alone refuses %s with %d" seed (Bson.to_string u) n))
+         | 7 ->
+           if Random.int 3 = 0 then begin
+             let q = selector 1 in
+             let a = Engine.remove db c q and b = Minimongo.remove m q in
+             if a <> b then fail (Printf.sprintf "seed %d: %d and %d removed by %s" seed a b (Bson.to_string q))
+           end
+         | _ -> ());
+        if n mod 4 = 0 then begin
+          let q = selector 2 in
+          let text = Bson.to_string q in
+          compare_both "find" text (try_ (fun () -> by_id (Engine.find db c q))) (try_ (fun () -> by_id (Minimongo.fetch (Minimongo.find m ~selector:q ()))));
+          let count = try_ (fun () -> [ d [ ("n", i (Engine.count db c q)) ] ]) in
+          compare_both "count" text count (try_ (fun () -> [ d [ ("n", i (Minimongo.count (Minimongo.find m ~selector:q ()))) ] ]));
+          let q = if Random.int 3 = 0 then all else q in
+          let sort = sort () and skip = Random.int 4 and limit = Random.int 6 in
+          compare_both "sorted"
+            (Printf.sprintf "%s sort %s skip %d limit %d: %s" (Bson.to_string q) (Bson.to_string sort) skip limit (Bson.to_string (Engine.explain db ~sort ~limit c q)))
+            (try_ (fun () -> Engine.find db c ~sort ~skip ~limit q))
+            (try_ (fun () -> Minimongo.fetch (Minimongo.find m ~selector:q ~sort ~skip ~limit ())))
+        end
+      done)
+
+(* more of them with BURROW_ROUNDS=1000 *)
+let rounds = Option.value ~default:12 (Option.bind (Sys.getenv_opt "BURROW_ROUNDS") int_of_string_opt)
+
+let () =
+  List.iter
+    (fun (name, indexes) ->
+      test_unit (name ^ " indexes") (fun () ->
+          for seed = 1 to rounds do run_one name indexes seed ~arrays:(seed mod 2 = 0) done))
+    index_sets
+
+let () = exit (run ())

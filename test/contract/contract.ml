@@ -34,6 +34,62 @@ let crud c =
   equal "remove" 3 (remove c (doc []));
   equal "all gone" 0 (count c (doc []))
 
+let refused what code f =
+  Hunt_unit.check_raises (Printf.sprintf "%s: %d" what code) (function Query.Refused.Refused (n, _) -> n = code | _ -> false) f
+
+let updates c =
+  let id = doc [ ("_id", str "a") ] in
+  ignore (insert c (doc [ ("_id", str "a"); ("marks", Bson.array (List.map int [ 40; 90; 95 ])) ]));
+  equal "array filters" 1
+    (update c ~multi:false ~upsert:false ~filters:[ doc [ ("m", doc [ ("$gte", int 90) ]) ] ] id (doc [ ("$set", doc [ ("marks.$[m]", int 100) ]) ]));
+  equal "the marks" [ Some [ Bson.int 40; Bson.int 100; Bson.int 100 ] ] (List.map (fun d -> Bson.get_list d "marks") (all c));
+  equal "a pipeline" 1 (update c ~multi:false ~upsert:false id (Bson.array [ set [ ("best", doc [ ("$max", str "$marks") ]) ] ]));
+  equal "the best" [ Some 100 ] (List.map (fun d -> Bson.get_int d "best") (all c));
+  equal "one that matches and changes nothing" 1 (update c ~multi:false ~upsert:false id (set [ ("best", int 100) ]));
+  equal "one that matches nothing" 0 (update c ~multi:true ~upsert:false (person "nobody") (set [ ("best", int 1) ]));
+  refused "the id stays" 66 (fun () -> update c ~multi:false ~upsert:false id (set [ ("_id", str "b") ]));
+  refused "a string has no sum" 14 (fun () -> update c ~multi:false ~upsert:false id (doc [ ("$inc", doc [ ("marks", int 1) ]) ]));
+  refused "an id twice" 11000 (fun () -> insert c id);
+  refused "a mistake in the query" 2 (fun () -> find c (query ~selector:(doc [ ("a", doc [ ("$no", int 1) ]) ]) ()))
+
+let parts c =
+  for i = 1 to 250 do ignore (insert c (doc [ ("_id", int i); ("even", Bson.bool (i mod 2 = 0)) ])) done;
+  let ids ?size q = let got = ref [] in iter ?size c q (fun d -> got := Option.get (Bson.get_int d "_id") :: !got); List.rev !got in
+  let sort = doc [ ("_id", int 1) ] in
+  equal "all, in order" (List.init 250 succ) (ids ~size:7 (query ~sort ()));
+  equal "as many as fit exactly" (List.init 250 succ) (ids ~size:125 (query ~sort ()));
+  equal "a query" (List.init 5 (fun i -> 6 + (2 * i))) (ids ~size:2 (query ~selector:(doc [ ("even", Bson.bool true) ]) ~sort ~skip:2 ~limit:5 ()));
+  equal "none" [] (ids (query ~selector:(person "x") ()));
+  equal "and it can write meanwhile" 250
+    (let n = ref 0 in
+     iter ~size:10 c (query ~sort ()) (fun d -> incr n; ignore (update c ~multi:false ~upsert:false d (set [ ("seen", Bson.bool true) ])));
+     !n);
+  equal "all of it was seen" 250 (count c (doc [ ("seen", Bson.bool true) ]));
+  let stopped = ref 0 in
+  (try iter ~size:10 c (query ()) (fun _ -> incr stopped; if !stopped = 15 then raise Boom) with Boom -> ());
+  equal "it can stop" 15 !stopped
+
+(* a result of more than the 16 MB that a server puts into one answer *)
+let large c =
+  let half = String.make 6_000_000 'x' in
+  for _ = 1 to 4 do ignore (insert c (doc [ ("half", str half) ])) done;
+  equal "all of it comes" 24_000_000 (List.fold_left (fun n d -> n + String.length (Option.get (Bson.get_string d "half"))) 0 (all c))
+
+let pipelines db =
+  let orders = collection db "orders" and people = collection db "people" and totals = collection db "totals" in
+  List.iter (fun n -> ignore (insert people (doc [ ("_id", str n); ("name", str (String.uppercase_ascii n)) ]))) [ "ada"; "bob" ];
+  List.iter (fun (who, n) -> ignore (insert orders (doc [ ("who", str who); ("n", int n) ]))) [ ("ada", 1); ("bob", 2); ("ada", 5) ];
+  let join = doc [ ("from", str "people"); ("localField", str "who"); ("foreignField", str "_id"); ("as", str "p") ] in
+  let joined = aggregate orders [ doc [ ("$sort", doc [ ("n", int 1) ]) ]; doc [ ("$lookup", join) ]; doc [ ("$unwind", str "$p") ] ] in
+  equal "joined" [ Some "ADA"; Some "BOB"; Some "ADA" ] (List.map (fun d -> Option.bind (Bson.get d "p") (fun p -> Bson.get_string p "name")) joined);
+  let sum = doc [ ("$group", doc [ ("_id", str "$who"); ("n", doc [ ("$sum", str "$n") ]) ]) ] in
+  let sums () = List.sort compare (List.map (fun d -> (Bson.get_string d "_id", Bson.get_int d "n")) (all totals)) in
+  equal "written, not returned" [] (aggregate orders [ sum; doc [ ("$out", str "totals") ] ]);
+  equal "$out" [ (Some "ada", Some 6); (Some "bob", Some 2) ] (sums ());
+  ignore (insert orders (doc [ ("who", str "cy"); ("n", int 9) ]));
+  ignore (aggregate orders [ sum; doc [ ("$match", doc [ ("_id", str "cy") ]) ]; doc [ ("$merge", str "totals") ] ]);
+  equal "$merge" [ (Some "ada", Some 6); (Some "bob", Some 2); (Some "cy", Some 9) ] (sums ())
+
 let indexes c =
   ensure_index c ~name:"email" ~keys:(doc [ ("email", int 1) ]) ~unique:true ~sparse:true;
   ensure_index c ~name:"email" ~keys:(doc [ ("email", int 1) ]) ~unique:true ~sparse:true;
@@ -58,6 +114,70 @@ let validator c =
   equal "too short" true (refused [ ("title", str "x") ]);
   equal "missing" true (refused []);
   equal "only the valid one is there" 1 (count c (doc []))
+
+let more_indexes c =
+  let paid = doc [ ("paid", Bson.bool true) ] and keys = doc [ ("no", int 1) ] in
+  ensure_index c ~name:"no" ~keys ~unique:true ~sparse:false ~partial:paid;
+  let add no is = insert c (doc [ ("no", int no); ("paid", Bson.bool is) ]) in
+  ignore (add 1 false); ignore (add 1 false); ignore (add 1 true);
+  refused "only among those it is about" 11000 (fun () -> add 1 true);
+  equal "the others are found all the same" 3 (count c (doc [ ("no", int 1) ]));
+  ensure_index c ~name:"at" ~keys:(doc [ ("at", int 1) ]) ~unique:false ~sparse:false ~expire_after:3600.;
+  equal "one that lets documents expire" true (List.mem "at" (index_names c));
+  refused "the same name for another index" 86 (fun () -> ensure_index c ~name:"at" ~keys ~unique:false ~sparse:false)
+
+(* the same documents are valid everywhere *)
+let schemas c =
+  let property what = doc what in
+  let schema =
+    doc
+      [ ("bsonType", str "object"); ("additionalProperties", Bson.bool false);
+        ("properties",
+         doc
+           [ ("_id", property []); ("n", property [ ("bsonType", Bson.array [ str "int"; str "null" ]); ("minimum", int 1); ("maximum", int 9) ]);
+             ("kind", property [ ("enum", Bson.array [ str "a"; str "b" ]) ]); ("mail", property [ ("pattern", str "^.+@.+$") ]);
+             ("tags",
+              property
+                [ ("bsonType", str "array"); ("maxItems", int 2); ("uniqueItems", Bson.bool true); ("items", doc [ ("bsonType", str "string") ]) ]);
+             ("at", property [ ("bsonType", str "object"); ("required", Bson.array [ str "x" ]) ]) ]) ]
+  in
+  ensure_validator c (Some (doc [ ("$jsonSchema", schema) ]));
+  let valid fields = match insert c (doc fields) with _ -> true | exception Query.Refused.Refused (121, _) -> false in
+  let good what fields = equal what true (valid fields) and bad what fields = equal what false (valid fields) in
+  let strings l = Bson.array (List.map str l) in
+  good "empty" []; good "in range" [ ("n", int 9) ]; good "null" [ ("n", Null) ];
+  bad "above" [ ("n", int 10) ]; bad "below" [ ("n", int 0) ]; bad "another type" [ ("n", Float 2.5) ];
+  good "one of" [ ("kind", str "b") ]; bad "none of" [ ("kind", str "c") ];
+  good "pattern" [ ("mail", str "a@b") ]; bad "no pattern" [ ("mail", str "a") ];
+  good "list" [ ("tags", strings [ "x"; "y" ]) ]; bad "too many" [ ("tags", strings [ "x"; "y"; "z" ]) ];
+  bad "twice" [ ("tags", strings [ "x"; "x" ]) ]; bad "of another type" [ ("tags", Bson.array [ int 1 ]) ];
+  good "nested" [ ("at", doc [ ("x", int 1) ]) ]; bad "nested without" [ ("at", doc []) ]; bad "unknown" [ ("other", int 1) ];
+  refused "an update too" 121 (fun () -> update c ~multi:false ~upsert:false (doc [ ("n", int 9) ]) (set [ ("n", int 11) ]));
+  ensure_validator c None;
+  good "without it" [ ("other", int 1) ]
+
+let files db =
+  let bytes n = String.init n (fun i -> Char.chr (((i * 131) + 7) land 255)) in
+  let files = Files.bucket ~chunk_size:100 (collection db) in
+  List.iter (fun n -> equal (Printf.sprintf "%d bytes" n) (Some (bytes n)) (Files.get files (Files.put files (bytes n)))) [ 0; 1; 99; 100; 101; 350; 4096 ];
+  let left = ref 5 in
+  let id = Files.write files ~filename:"parts" (fun () -> if !left = 0 then None else (decr left; Some (bytes 130))) in
+  equal "in parts" (Some (String.concat "" (List.init 5 (fun _ -> bytes 130)))) (Files.get files id);
+  let range from length id = let b = Buffer.create 16 in ignore (Files.read files ~from ~length id (Buffer.add_string b)); Buffer.contents b in
+  let id = Files.put files ~filename:"parts" (bytes 350) in
+  List.iter
+    (fun (from, length) -> equal (Printf.sprintf "%d from %d" length from) (String.sub (bytes 350) from (max 0 (min length (350 - from)))) (range from length id))
+    [ (0, 1); (99, 2); (100, 100); (250, 100); (349, 5); (350, 1); (20, 300) ];
+  equal "the newest of a name" (Some (Bson.Object_id id)) (Option.bind (Files.named files "parts") (fun d -> Bson.get d "_id"));
+  Files.remove files id;
+  equal "removed" (None, false) (Files.get files id, Files.read files id ignore);
+  equal "with its pieces" 0 (count (collection db "fs.chunks") (doc [ ("files_id", Object_id id) ]))
+
+let creating db =
+  failing (fun () -> ignore (insert (collection db "made") (person "ada")));
+  equal "a collection made in a transaction goes with it" 0 (count (collection db "made") (doc []));
+  transaction (fun () -> ignore (insert (collection db "made") (person "ada")));
+  equal "or stays" 1 (count (collection db "made") (doc []))
 
 let transactions c =
   transaction (fun () ->
@@ -116,6 +236,11 @@ let live c ~settle =
   failing (fun () -> add "ghost" 50);
   add "last" 60;
   sees "one that rolled back is not there" [ "kid"; "last" ];
+  let told = ref false in
+  age "last" 61;
+  fence c (fun () -> told := Option.bind (Hashtbl.find_opt seen "last") (fun d -> Bson.get_int d "age") = Some 61);
+  settle (fun () -> !told);
+  equal "a fence opens when the change has come" true !told;
   h.stop ();
   add "after" 70;
   equal "nothing after stop" [ "kid"; "last" ] (adults ())
@@ -143,11 +268,23 @@ let window c ~settle =
   sees "the next one moves up" [ 10; 20 ];
   h.stop ()
 
-let run ?(settle = fun _ -> ()) db =
+let without_transactions db ~settle =
   let on name check = check (collection db name) in
   on "crud" crud;
+  on "updates" updates;
+  on "parts" parts;
+  on "large" large;
+  pipelines db;
   on "indexes" indexes;
+  on "more_indexes" more_indexes;
   on "validator" validator;
-  on "transactions" transactions;
-  on "live" (live ~settle);
+  on "schemas" schemas;
+  files db;
   on "window" (window ~settle)
+
+let run ?(settle = fun _ -> ()) db =
+  let on name check = check (collection db name) in
+  without_transactions db ~settle;
+  creating db;
+  on "transactions" transactions;
+  on "live" (live ~settle)

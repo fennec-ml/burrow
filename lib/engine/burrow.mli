@@ -1,0 +1,12 @@
+(** MongoDB's documents on the disk of this process.
+
+    Most programs open a database with {!Burrow_db} and an address. This is the engine behind [burrow://]: what it can do beyond
+    what every database can is here, like backups, replicas and what a query costs. *)
+
+include module type of struct include Burrow_core end
+
+module Engine = Engine
+module Databases = Databases
+module Oplog = Oplog
+module Replica = Replica
+module Store = Store

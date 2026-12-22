@@ -1,0 +1,13 @@
+; answers.json is what a real mongod said to cases.json; record.sh asks again.
+
+(library
+ (name answers)
+ (modules answers)
+ (libraries burrow.core))
+
+(test
+ (name test_conformance)
+ (modules test_conformance)
+ (package burrow)
+ (deps cases.json answers.json)
+ (libraries answers burrow.system hunt.unit))

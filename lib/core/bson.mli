@@ -1,20 +1,10 @@
-(** The canonical in-memory BSON value — shared by the query engine, Minimongo, and the native
-    driver. Dependency-free (Stdlib only, no Yojson/Unix/Eio) so the same source compiles to native
-    OCaml and, via js_of_ocaml, to JavaScript. An extended-JSON wire codec can be added as a
-    separate, native-only module; this module provides only a debug rendering ({!to_string}).
+(** The values of MongoDB. Everything else here is made of them, on a server as in the browser.
 
     {[
-      (* Build a selector / document with the constructor aliases, then read it back. *)
-      let user = doc [ ("name", str "ada"); ("score", float 4.5); ("active", bool true) ] in
-      get_string user "name"  (* Some "ada" *)
-      |> ignore;
-      get_float user "score"  (* Some 4.5 *)
-      |> ignore;
-      equal (int 1) (float 1.0)  (* true — numeric value equality *)
+      let ada = Bson.(doc [ ("name", str "ada"); ("scores", array [ int 4; int 5 ]) ]) in
+      Bson.get_string ada "name" = Some "ada"
     ]} *)
 
-(** A BSON value. Covers every BSON type; a [Document] is an {e ordered} field list (order is
-    preserved on the wire and through projections, and {!equal} on documents is order-sensitive). *)
 type t =
   | Null
   | Bool of bool
@@ -27,106 +17,89 @@ type t =
   | Object_id of string  (** a 24-character hex string *)
   | Date of int64  (** milliseconds since the Unix epoch *)
   | Timestamp of { t : int; i : int }  (** BSON timestamp: seconds [t] + ordinal [i] *)
-  | Binary of { subtype : string; base64 : string }  (** [subtype] is 2 hex digits; payload base64 *)
+  | Binary of { subtype : int; data : string }  (** [data] is the bytes themselves *)
   | Regex of { pattern : string; options : string }
-  | Decimal128 of string  (** kept as its canonical decimal string form *)
+  | Decimal128 of string  (** in its decimal form, which {!Decimal} computes with *)
   | Code of string  (** JavaScript code without scope *)
   | Code_with_scope of string * (string * t) list
   | Symbol of string
   | Min_key
   | Max_key
 
-(** {2 Constructors} — small aliases for the common variants, so hand-built selectors and update
-    documents read cleanly: [doc [ ("active", bool true); ("score", float 4.5) ]]. *)
+(** {2 Making them} *)
 
-(** [doc fields] is [Document fields]. *)
 val doc : (string * t) list -> t
-
-(** [str s] is [String s]. *)
 val str : string -> t
-
-(** [int n] is [Int n]. *)
 val int : int -> t
-
-(** [int64 n] is [Int64 n]. *)
 val int64 : int64 -> t
-
-(** [float f] is [Float f]. *)
 val float : float -> t
-
-(** [bool b] is [Bool b]. *)
 val bool : bool -> t
-
-(** [array xs] is [Array xs]. *)
 val array : t list -> t
-
-(** The [Null] value. *)
 val null : t
-
-(** [date ms] is [Date ms] (milliseconds since the epoch). *)
 val date : int64 -> t
 
-(** [oid s] is [Object_id s]; not validated — see {!object_id_of_string}. *)
 val oid : string -> t
+(** Not checked, unlike {!object_id_of_string}. *)
 
-(** [object_id_of_string s] is [Some (Object_id s)] when [s] is exactly 24 hex characters, else
-    [None] — the validating constructor for ObjectIds. *)
 val object_id_of_string : string -> t option
+(** [None] unless it is 24 hexadecimal digits. *)
 
-(** [is_operator_key k] — whether a field key names a Mongo operator (starts with ['$']). *)
 val is_operator_key : string -> bool
+(** Whether it begins with [$]. *)
 
-(** {2 Access} *)
+(** {2 Looking into a document}
 
-(** [get t key] is the value of the top-level field [key] when [t] is a [Document], else [None]
-    (also [None] for any non-document). It does {e not} interpret dotted paths — use
-    {!Query.Matcher.get_path} for nested access. *)
+    Only at its own fields, not along a path with dots. Anything but a document has none. *)
+
 val get : t -> string -> t option
-
-(** [fields t] is the field list of a [Document] (or [[]] for any non-document). *)
 val fields : t -> (string * t) list
 
-(** Typed accessors: the top-level field as the requested kind, or [None] if absent or of a
-    different kind. *)
+(** With the type it should have, and [None] if it has another. *)
 
-(** The field as a [String]. *)
 val get_string : t -> string -> string option
 
-(** The field as an [Int] (also accepts [Int64]). *)
 val get_int : t -> string -> int option
+(** Also an [Int64]. *)
 
-(** The field as a [Float] (also accepts [Int]/[Int64]). *)
 val get_float : t -> string -> float option
+(** Any number. *)
 
-(** The field as a [Bool]. *)
 val get_bool : t -> string -> bool option
-
-(** The field as an [Array]'s elements. *)
 val get_list : t -> string -> t list option
 
-(** [as_float v] is the value as a float when [v] is any numeric (or a [Date]), else [None] — the
-    single "is this a number" test used across the engine. *)
 val as_float : t -> float option
+(** Any of the four kinds of number, as a float. *)
 
-(** {2 Equality & ordering} *)
+val decimal : t -> Decimal.t
+(** Any of the four kinds of number, exactly. Zero for anything else. *)
 
-(** Value equality. The numeric types ([Int]/[Int64]/[Float]) compare by numeric {e value} (so
-    [equal (int 1) (float 1.0)] is [true], as in MongoDB); [Document] equality is order-{e sensitive}
-    on fields (also as in MongoDB); [Float nan] equals nothing, including itself. *)
-val equal : t -> t -> bool
+val is_int32 : int -> bool
+(** Whether MongoDB would store this [Int] in 32 bits. A larger one is an int64 there. *)
 
-(** A {e total} order over all values, suitable for sorting. Different BSON types are ordered by a
-    fixed type precedence (mirroring MongoDB's), never by constructor declaration order; numbers
-    compare by value with [nan] sorted lowest. (For range {e queries}, the matcher instead uses
-    same-type comparison — a number query never matches a string.) *)
+(** {2 Order} *)
+
 val compare : t -> t -> int
+(** MongoDB's order over all values: by type first, then by value. Numbers of every kind compare by value and exactly, and
+    NaN comes before them. Documents compare field by field, so the order of fields counts. *)
 
-(** {2 Debug rendering} *)
+val equal : t -> t -> bool
+(** [equal a b] is [compare a b = 0]: [Int 1] equals [Float 1.0]. *)
 
-(** A compact, human-readable rendering for logs, assertions, and the REPL. This is {e not}
-    canonical extended-JSON — it is for debugging only (e.g. [{a: 1, b: "x"}]). *)
+val same : t -> t -> bool
+(** Equal down to the kinds of the numbers, so [Int 1] and [Float 1.0] are not the same: there is nothing to write or to tell. *)
+
+val hash : t -> int
+(** Equal values have equal hashes. *)
+
+val field : string -> (string * t) list -> t option
+(** The first field of that name. *)
+
+val type_rank : t -> int
+(** The place of a value's type in that order; the kinds of number share one. *)
+
+(** {2 Showing them} *)
+
 val to_string : t -> string
+(** For people: [{a: 1, b: "x"}]. {!Ejson} is the form that can be read again. *)
 
-(** [pp] formats via {!to_string} — also a toplevel printer, so BSON documents render readably in a
-    REPL / [dune utop] / [fennec console] instead of as [<abstr>]. *)
 val pp : Format.formatter -> t -> unit [@@ocaml.toplevel_printer]

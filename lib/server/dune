@@ -5,7 +5,6 @@
   (:standard -open Burrow_core))
  (libraries
   burrow
-  base64
   digestif
   eio
   mirage-crypto-rng

@@ -1,33 +1,26 @@
-(** Field projection — true nested (dotted-path) include/exclude, plus the array projection
-    operators [$slice] and [$elemMatch]. Takes the projection spec as a BSON document (Minimongo's
-    [fields] / [projection] option).
+(** Which fields of a document to give back: the [projection] of a find, and the stages [$project], [$addFields] and [$unset].
 
-    A spec compiles to a path tree, so [{"a.b": 1}] keeps only [a.b] (the rest of [a] is dropped),
-    matching MongoDB. Include vs exclude mode is decided by the first plain [0]/[1] field (other than
-    [_id]); [_id] is kept unless explicitly set to [0]. [{"arr": {$slice: 3}}] / [{$slice: [s, n]}]
-    limits an array; [{"arr": {$elemMatch: sel}}] keeps the first array element matching [sel]. The
-    positional projection operator [$] is not supported (it needs the query selector).
+    Fields can be kept ([{name: 1}]), left out ([{secret: 0}]), computed ([{total: {$add: ["$a", "$b"]}}]), and arrays cut
+    with [$slice], [$elemMatch] and [emails.$]. *)
 
-    {[
-      (* how Minimongo's [fetch] projects each result document *)
-      let proj = Projection.of_fields (Bson.Document [ ("name", Int 1); ("address.city", Int 1) ]) in
-      let visible = List.map (Projection.apply proj) docs in   (* keeps _id, name, address.city *)
-      (* observeChanges: don't report an unset of a field the projection hides *)
-      let reportable = Projection.cleared proj [ "name"; "secret" ]   (* = ["name"] *)
-    ]} *)
-
-(** A compiled projection (opaque). Build it with {!of_fields}. *)
 type t
 
-(** Compile a projection spec document into a {!t}. A non-document or empty spec yields the identity
-    projection (returns documents unchanged). *)
-val of_fields : Bson.t -> t
+val none : t
+(** Gives documents back as they are. *)
 
-(** [apply proj d] projects document [d]: in include mode, keeps only the selected paths (plus [_id]
-    unless excluded); in exclude mode, drops the selected paths. Nested paths and [$slice]/
-    [$elemMatch] are applied per the compiled tree. *)
-val apply : t -> Bson.t -> Bson.t
+val compile : ?vars:Expr.vars -> Bson.t -> t
+(** @raise Refused.Refused where MongoDB does: keeping one field and leaving out another. *)
 
-(** [cleared proj names] filters a list of unset/cleared field names down to those the projection
-    would actually surface — so unsetting a hidden field is not reported to a client. *)
-val cleared : t -> string list -> string list
+val add_fields : ?vars:Expr.vars -> Bson.t -> t
+val remove : string list -> t
+
+val apply : ?position:int -> t -> Bson.t -> Bson.t
+(** [position] is the array element that [emails.$] stands for; see {!Matcher.position}. *)
+
+val positional : t -> bool
+
+val fields : t -> string list option
+(** The top-level fields it reads; [None] for the whole document. *)
+
+val shows : t -> string -> bool
+(** Whether a top-level field can appear in the result. *)

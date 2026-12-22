@@ -1,40 +1,29 @@
-(* Write — the mutation path: insert / update / remove / upsert, each maintaining every secondary index
-   inside the caller's single write transaction, so a document and its index entries commit atomically.
-   Matching reuses the {!Executor} within that same transaction, so a write sees a consistent snapshot.
-   ([update] / [remove] return the affected documents so the engine appends the oplog in the same txn.) *)
+(** Changes to documents, with their indexes and the log. What is refused is refused before anything is written, except by an
+    update of several documents: there the ones before it have changed, and the transaction has to be given up. *)
 
+type t = { catalog : Catalog.t; log : Oplog.t }
+type work = [ `W ] Catalog.work
 
-exception Duplicate_key of string
-(** Raised (with the index name) when an insert/update would violate a unique index. The enclosing
-    write transaction aborts, so no partial change is committed. *)
+type updated = { matched : int; modified : int; upserted : Bson.t option  (** the id of a new document *) }
 
-exception Validation_failed of string
-(** Raised (with the collection name) when a write violates the collection's installed [$jsonSchema]
-    validator — the same writes mongod rejects. The enclosing write transaction aborts. *)
-
-val insert : [ `W ] Store.txn -> Catalog.collection -> Bson.t -> unit
-(** Insert a document that already carries an [_id]; adds its index entries. *)
+val insert : t -> work -> Catalog.collection -> Bson.t -> Bson.t
+(** Its id, made here if it has none. *)
 
 val update :
-  [ `W ] Store.txn -> Catalog.collection -> multi:bool -> upsert:bool -> Bson.t -> Bson.t -> (Bson.t * Bson.t) list
-(** Apply the modifier to documents matching the selector (one unless [multi]); on no match with [upsert],
-    seed a document from the selector's equality fields + the modifier. Returns [(_id, resulting-doc)] for
-    each affected document (so the engine logs an idempotent oplog entry per doc), maintaining indexes. *)
+  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?filters:Bson.t list -> Bson.t -> Bson.t -> updated
 
-val remove : [ `W ] Store.txn -> Catalog.collection -> Bson.t -> Bson.t list
-(** Remove all documents matching the selector (and their index entries); returns their [_id]s. *)
+val remove : t -> work -> Catalog.collection -> multi:bool -> Bson.t -> int
 
-val replace_by_id : [ `W ] Store.txn -> Catalog.collection -> id:Bson.t -> Bson.t -> unit
-(** Idempotently replace-or-insert the document for [id] (maintaining indexes; no validation/uniqueness) —
-    the oplog-replay path for PITR / a replica follower. *)
+val find_and_modify :
+  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> [ `Remove | `Update of Bson.t ] ->
+  Bson.t option * Bson.t option * updated
+(** The first document of the query, before and after. *)
 
-val remove_by_id : [ `W ] Store.txn -> Catalog.collection -> id:Bson.t -> unit
-(** Idempotently remove the document for [id] (maintaining indexes) — the oplog-replay path. *)
+val output : t -> work -> Query.Output.t -> Bson.t list -> unit
+(** What comes out of a pipeline into the collection that its last stage names. *)
 
-val backfill_index : [ `W ] Store.txn -> Catalog.collection -> Catalog.index -> unit
-(** Populate a freshly-created index from the existing records, setting its multikey flag as needed. *)
+val replay : t -> work -> Oplog.entry -> unit
+(** Of a document, not a command; without the checks, which it has passed where it was written. *)
 
-val backfill_chunk :
-  [ `W ] Store.txn -> Catalog.collection -> Catalog.index -> from:string option -> limit:int -> int * string option
-(** One chunk of an online backfill: index up to [limit] records from [from] (resuming a chunked walk),
-    returning [(count, last_key)]. A [count < limit] means the scan reached the end. *)
+val fill : t -> work -> Catalog.collection -> Catalog.index -> from:string -> most:int -> string option
+(** Gives an index entries for documents that are there already, and says where to go on. *)

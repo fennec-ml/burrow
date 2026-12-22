@@ -1,32 +1,37 @@
-(** The aggregation pipeline over a document list — every stage is a pure transform, so the whole
-    engine runs in memory with no storage layer (server and browser alike). [$lookup] and
-    [$unionWith] resolve a foreign collection's documents through a caller-supplied hook.
+(** Pipelines.
 
     {[
-      (* how Minimongo's [aggregate] runs a pipeline over a collection (see {!Minimongo.aggregate}) *)
-      let pipeline =
-        [ Bson.Document [ ("$match", Document [ ("active", Bool true) ]) ];
-          Bson.Document [ ("$group", Document [ ("_id", String "$city");
-                                                ("total", Document [ ("$sum", String "$amount") ]) ]) ];
-          Bson.Document [ ("$sort", Document [ ("total", Int (-1)) ]) ] ]
+      let by_city =
+        Query.Aggregate.compile
+          [ Bson.doc [ ("$match", Bson.doc [ ("active", Bson.bool true) ]) ]; Bson.doc [ ("$sortByCount", Bson.str "$city") ] ]
       in
-      let result = Aggregate.run ~lookup:(fun name -> foreign name) pipeline docs
-    ]} *)
+      List.of_seq (Query.Aggregate.run by_city (List.to_seq people))
+    ]}
 
-(** [run ?lookup pipeline docs] runs [pipeline] (a list of stage documents, e.g. [{$match: …}],
-    [{$group: …}]) over [docs] and returns the result documents.
+    Documents flow through one at a time where the stages allow it, so a [$limit] ends the reading. *)
 
-    Supported stages: [$match] [$project] [$addFields]/[$set] [$unset] [$sort] [$limit] [$skip]
-    [$count] [$unwind] [$group] [$sortByCount] [$sample] [$replaceRoot]/[$replaceWith] [$lookup]
-    [$unionWith] [$facet] [$bucket]. Field/computed expressions use {!Expr}. [lookup name] supplies
-    a foreign collection's documents for [$lookup]/[$unionWith] (default: none). [$sample] is a
-    deterministic head sample (the pure engine has no RNG); an unknown stage passes its input
-    through unchanged.
+type t
 
-    Note: [$project]/[$addFields] use {!Expr} for computed fields and have their own inclusion/
-    exclusion handling — they do {e not} share {!Projection}'s find-projection path-tree semantics. *)
-val run : ?lookup:(string -> Bson.t list) -> Bson.t list -> Bson.t list -> Bson.t list
+type read = string -> Bson.t -> Bson.t Seq.t
+(** The documents of another collection that match a selector, for [$lookup], [$graphLookup] and [$unionWith]. *)
 
-(** [group spec docs] is the [$group] stage in isolation: group [docs] by the [_id] expression in
-    [spec] and apply its accumulator fields, preserving first-seen group order. *)
-val group : Bson.t -> Bson.t list -> Bson.t list
+val compile : ?vars:Expr.vars -> ?read:read -> Bson.t list -> t
+(** Every stage of MongoDB's that works on documents. Without [read] the other collections are empty.
+    @raise Refused.Refused *)
+
+val run : t -> Bson.t Seq.t -> Bson.t Seq.t
+(** To be consumed once.
+    @raise Refused.Refused while it is consumed, where MongoDB fails on a document *)
+
+val update : ?vars:Expr.vars -> Bson.t list -> Bson.t -> Bson.t
+(** An update given as a pipeline: only the stages that turn one document into one. *)
+
+(** {2 For a storage engine} *)
+
+type head = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option; rest : Bson.t list }
+
+val fields : Bson.t list -> string list option
+(** The top-level fields that a pipeline reads; [None] for the whole document. *)
+
+val split : Bson.t list -> head
+(** The first stages as a find that an index can answer, and the rest. *)

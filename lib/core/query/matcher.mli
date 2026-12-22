@@ -1,48 +1,75 @@
-(** Selector matching — the pure heart of Minimongo. Supports the comparison, membership, array,
-    element, evaluation, and bitwise operators ([$eq] [$ne] [$exists] [$in] [$nin] [$gt] [$gte]
-    [$lt] [$lte] [$all] [$size] [$elemMatch] [$not] [$type] [$mod] [$regex] [$bitsAllSet]
-    [$bitsAllClear] [$bitsAnySet] [$bitsAnyClear]) and top-level [$and]/[$or]/[$nor], over dotted
-    paths. [$regex] is backed by the pure [Re] library (PCRE-ish, with [$options] [i]/[m]/[s]);
-    [$where] (arbitrary JavaScript) is intentionally omitted; [$jsonSchema] validates the structural
-    subset {!Fennec_pulse.Schema} emits (see {!json_schema_matches}).
+(** Selectors: which documents a query is about.
 
-    Two rules follow MongoDB/minimongo: equality and range comparison are {e type-scoped} — a
-    number query never matches a string (range ops compare same-type only; equality uses
-    {!Bson.equal}, which does treat [Int]/[Int64]/[Float] as numerically equal); and a scalar
-    predicate against an {e array} field matches if the array as a whole or any element matches (so
-    [{tags:"a"}] matches a document whose [tags] is [["a","b"]]). [$type] additionally understands
-    the ["number"] umbrella, and [$exists] treats [false]/[0]/[null] as "must not exist".
+    A selector is read once, by {!compile}, and what MongoDB would refuse is refused there. {!matches} then allocates
+    nothing.
 
     {[
-      (* how Minimongo's [find] filters a collection (see {!Minimongo.matched}) *)
-      let selector =
-        Bson.Document
-          [ ("age", Document [ ("$gte", Int 18) ]);
-            ("tags", String "vip");                  (* matches a tags array too *)
-            ("$or", Array [ Document [ ("vip", Bool true) ];
-                            Document [ ("score", Document [ ("$gt", Int 90) ]) ] ]) ]
-      in
-      let hits = List.filter (Matcher.doc_matches selector) docs in
-      let city = Matcher.get_path doc "address.city"   (* dotted-path access *)
-    ]} *)
+      let adults = Query.Matcher.compile (Bson.doc [ ("age", Bson.doc [ ("$gte", Bson.int 18) ]) ]) in
+      List.filter (Query.Matcher.matches adults) people
+    ]}
 
-(** [get_path d "a.b.c"] walks nested documents by dotted path; [None] if any segment is missing or
-    an intermediate value is not a document. *)
-val get_path : Bson.t -> string -> Bson.t option
+    Everything MongoDB has is here except [$where] and [$text]. [$near] keeps what is in range; {!nearest} has the order. *)
 
-(** The MongoDB type name of a value — ["int"], ["long"], ["double"], ["string"], ["object"],
-    ["array"], ["bool"], ["date"], ["objectId"], etc. (used by [$type] and aggregation's [$type]). *)
-val type_name : Bson.t -> string
+type t
 
-(** [doc_matches selector d] — does document [d] satisfy [selector]? Handles top-level
-    [$and]/[$or]/[$nor], dotted-path field conditions, operator documents, and implicit equality,
-    with an implicit AND over all field conditions. An unknown operator never hides a document. *)
-val doc_matches : Bson.t -> Bson.t -> bool
+val compile : ?vars:Expr.vars -> Bson.t -> t
+(** [vars] are for [$expr].
+    @raise Refused.Refused for an operator that does not exist or an operand it cannot take. *)
 
-(** [json_schema_matches schema v] — does [v] satisfy [schema], the structural subset of JSON Schema
-    that {!Fennec_pulse.Schema} renders from a model's codec (bsonType / required / properties /
-    items / additionalProperties / enum / oneOf / length / pattern / numeric and item bounds /
-    uniqueItems)? Unknown keywords are permissive. This is the rule mongod enforces via an installed
-    [$jsonSchema] validator, so the in-memory engine and the database reject the same writes; it is
-    also reachable as the top-level [$jsonSchema] operator in {!doc_matches}. *)
-val json_schema_matches : Bson.t -> Bson.t -> bool
+val matches : t -> Bson.t -> bool
+
+val all : t
+(** Matches everything, as [{}] does. *)
+
+val is_all : t -> bool
+
+val source : t -> Bson.t
+(** What it was compiled from. *)
+
+val fields : t -> string list option
+(** The top-level fields the answer depends on; [None] when that is the whole document. *)
+
+val position : t -> Bson.t -> int option
+(** The element that made a matching document match: what [$] stands for in an update or a projection. *)
+
+val nearest : t -> (Bson.t -> float) option
+(** For a [$near] selector, how far a document is from the point. *)
+
+(** {2 What a selector says}
+
+    The planner and upserts read these. *)
+
+type condition =
+  | Eq of Bson.t
+  | Lt of Bson.t
+  | Lte of Bson.t
+  | Gt of Bson.t
+  | Gte of Bson.t
+  | In of Bson.t array * Pattern.t list  (** the values sorted and distinct *)
+  | Regex of Pattern.t
+  | Exists
+  | Not of condition list  (** not all of them *)
+  | Element of (Bson.t -> bool)  (** an array with such an element *)
+  | Test of { array : bool; test : Bson.t -> bool }  (** any other; [array] for one that looks at an array as a whole *)
+  | Never
+
+type node =
+  | Field of string * condition
+  | And of node list
+  | Or of node list
+  | Nor of node list
+  | Doc of (Bson.t -> bool)
+
+val node : t -> node
+
+val condition : Bson.t -> condition list
+(** What the operand of a field asks: [{$gt: 1}], a pattern, or a value to equal.  *)
+
+val holds : condition list -> Bson.t -> bool
+(** Whether a value itself meets them all, arrays not opened. *)
+
+val element : ?vars:Expr.vars -> Bson.t -> Bson.t -> bool
+(** The test that [{$elemMatch: _}] puts to each element. *)
+
+val schema : Bson.t -> Bson.t -> bool
+(** [schema s] is the test that [{$jsonSchema: s}] makes. *)

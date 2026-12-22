@@ -1,56 +1,39 @@
-module B = Bson
+open Query
 
-(* invert bytes for a descending field: order-reversing, length-preserving, stays prefix-free *)
-let complement s = String.map (fun c -> Char.chr (0xFF - Char.code c)) s
+(* LMDB takes keys of up to 1982 bytes with the smallest pages it uses. A key has two parts, what is indexed and the id. *)
+let longest = 1400
+let longest_id = 500
+let hash = 16
 
-let encode_value (v : B.t) dir : string =
-  let e = try Key_codec.encode v with Key_codec.Unsupported _ -> Key_codec.encode B.Null in
-  if dir < 0 then complement e else e
+let cut_to most s = String.sub s 0 (most - hash) ^ Digest.BLAKE128.string s
+let shorten s = if String.length s > longest then cut_to longest s else s
 
-(* the scalar value-set to index for one field of a doc — see the completeness note in the .mli *)
-let field_values doc field : B.t list =
-  match Query.Matcher.get_path doc field with
-  | None -> [ B.Null ]
-  | Some (B.Array els) ->
-    let scalars = List.filter_map (function B.Document _ | B.Array _ -> None | v -> Some v) els in
-    if scalars = [] then [ B.Null ] else scalars
-  | Some (B.Document _) -> [ B.Null ]
-  | Some v -> [ v ]
+let id v =
+  Id.check v;
+  let s = Key_codec.encode v in
+  if String.length s > longest_id then cut_to longest_id s else s
 
-(* whether [doc] indexes an array for any of [idx]'s fields — the index must then be flagged multikey *)
-let is_multikey_doc (idx : Catalog.index) (doc : B.t) =
-  List.exists
-    (fun (field, _) -> match Query.Matcher.get_path doc field with Some (B.Array _) -> true | _ -> false)
-    idx.Catalog.keys
+(* A key that was not cut can have just this length, which costs it nothing but the use of the order. *)
+let id_is_cut s = String.length s = longest_id
 
-let keys_for_doc (idx : Catalog.index) (doc : B.t) : string list =
-  (* a sparse index indexes nothing for a document that omits ALL its key fields — so [add]/[remove] make
-     no entry and [check_unique] (which iterates these keys) sees no collision: several docs that all lack
-     the field never clash on a shared "absent" key (MongoDB sparse, for the single-field accounts indexes). *)
-  if idx.Catalog.sparse && List.for_all (fun (field, _) -> Query.Matcher.get_path doc field = None) idx.Catalog.keys
-  then []
-  else
-    let combos =
-      List.fold_left
-        (fun acc (field, dir) ->
-          let encs = List.map (fun v -> encode_value v dir) (field_values doc field) in
-          List.concat_map (fun prefix -> List.map (fun e -> prefix ^ e) encs) acc)
-        [ "" ] idx.Catalog.keys
-    in
-    List.sort_uniq String.compare combos
+let rec successor s =
+  match String.length s with
+  | 0 -> None
+  | n when s.[n - 1] = '\255' -> successor (String.sub s 0 (n - 1))
+  | n -> Some (String.sub s 0 (n - 1) ^ String.make 1 (Char.chr (Char.code s.[n - 1] + 1)))
 
-let add txn (idx : Catalog.index) ~doc ~record_key =
-  List.iter (fun k -> Store.put txn idx.Catalog.db (k ^ record_key) record_key) (keys_for_doc idx doc)
+type entries = { keys : string list; opened : bool; cut : bool }
 
-let remove txn (idx : Catalog.index) ~doc ~record_key =
-  List.iter (fun k -> ignore (Store.del txn idx.Catalog.db (k ^ record_key))) (keys_for_doc idx doc)
+let entries (index : Catalog.index) doc =
+  let encode (f : Key.field) v = let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
+  let cut = ref false in
+  let key values =
+    let s = match (index.spec.fields, values) with [ f ], [ v ] -> encode f v | fields, _ -> String.concat "" (List.map2 encode fields values) in
+    if String.length s > longest then (cut := true; shorten s) else s
+  in
+  let keys = List.sort_uniq String.compare (List.map key (Key.of_document index.spec doc)) in
+  { keys; opened = Key.opens index.spec doc; cut = !cut }
 
-(* Diff-aware reindex on update: recompute this index's keys for the old and new document and touch the
-   sub-DB ONLY if they differ — so an update that doesn't change a field leaves that field's index
-   untouched (the common case: most indexes are unaffected by any given update). *)
-let update txn (idx : Catalog.index) ~old_doc ~new_doc ~record_key =
-  let ok = keys_for_doc idx old_doc and nk = keys_for_doc idx new_doc in
-  if ok <> nk then begin
-    List.iter (fun k -> ignore (Store.del txn idx.Catalog.db (k ^ record_key))) ok;
-    List.iter (fun k -> Store.put txn idx.Catalog.db (k ^ record_key) record_key) nk
-  end
+let untouched (index : Catalog.index) before after =
+  let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in
+  index.spec.partial = None && List.for_all (fun (f : Key.field) -> same f.path.name) index.spec.fields

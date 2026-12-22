@@ -1,91 +1,31 @@
-(* Wire-backed replication: a follower converges to a REMOTE source over the MongoDB wire. Expose a source
-   engine over the wire (unauthenticated, on a Unix socket), write to it THROUGH the wire, then a follower
-   (a local engine + Burrow.Replica) pulls the source's oplog via the oplogFetch command and applies it,
-   converging exactly — an insert batch, then an update + delete delta. Exercises the whole transport:
-   Wire_client, the oplogFetch command, Oplog.entry_of_bson, Replica. *)
-module Eng = Burrow.Engine
-module Rep = Burrow.Replica
-module WC = Burrow_server.Client
-module Repl = Burrow_server.Replication
-module S = Burrow.Store
-module B = Bson
+open Support
+module Engine = Burrow.Engine
+module Replica = Burrow.Replica
 
-let temp suffix =
-  let d = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "burrow_wrepl_%d_%s" (Unix.getpid ()) suffix) in
-  (try Unix.mkdir d 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  List.iter (fun f -> try Sys.remove (Filename.concat d f) with _ -> ()) [ "data.mdb"; "lock.mdb" ];
-  d
+let%test_unit "a replica of a database elsewhere" =
+  with_server ~users:[ Burrow_server.user "replica" ~password:"x" ~roles:[ Read "shop" ] ] (fun server ->
+      let source = Burrow.Databases.get server.databases "shop" in
+      let c = Engine.collection source "c" in
+      let client = server.connect ~login:("replica", "x") () in
+      Eio.Switch.run (fun sw ->
+          let copy = Engine.open_ ~sw ~durability:No_sync (directory ()) in
+          let replica = Replica.create copy in
+          let rec follow () = if Replica.step replica ~pull:(Replication.pull client ~db:"shop" ~limit:7 |> fun pull ~from_lsn -> pull ~from_lsn ()) > 0 then follow () in
+          let same what =
+            follow ();
+            let all e = Engine.find e (Engine.collection e "c") (d []) in
+            check_eq what ~show:string_of_int ~expected:(List.length (all source)) ~got:(List.length (all copy));
+            check "document by document" (List.for_all2 Bson.same (all source) (all copy));
+            let range = Replication.range client ~db:"shop" in
+            check "with nothing missing" (Replica.lag replica ~source_lsn:range.last = 0L && not (Replica.too_stale replica ~source_floor:range.floor))
+          in
+          for n = 1 to 30 do ignore (Engine.insert source c (d [ ("_id", i n); ("n", i n) ])) done;
+          same "inserted";
+          ignore (Engine.update source c ~multi:true ~upsert:false (d [ ("n", d [ ("$gt", i 20) ]) ]) (d [ ("$inc", d [ ("n", i 1) ]) ]));
+          ignore (Engine.remove source c (d [ ("n", d [ ("$lt", i 5) ]) ]));
+          Engine.ensure_index source c ~name:"n" ~keys:(d [ ("n", i 1) ]) ~unique:true ~sparse:false;
+          same "changed";
+          check_eq "indexes, too" ~show:(String.concat " ") ~expected:[ "n" ] ~got:(Engine.index_names (Engine.collection copy "c"));
+          refused 13 (fun () -> Replication.pull client ~db:"other" ~from_lsn:0L ())))
 
-let doc fields = B.Document fields
-let s = B.str
-let i = B.int
-let empty = B.Document []
-let run_cmd client fields = ignore (WC.run client (B.Document fields))
-
-let v_of eng c id =
-  match Eng.find_one eng c ~selector:(doc [ ("_id", s id) ]) ~sort:empty ~skip:0 ~fields:empty with
-  | Some d -> B.get_int d "v"
-  | None -> None
-
-let () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let net = Eio.Stdenv.net env in
-  let path = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "bwr_%d.sock" (Unix.getpid ())) in
-  (try Sys.remove path with _ -> ());
-  let addr = `Unix path in
-
-  (* source: expose an (empty) engine over the wire, unauthenticated, on the unix socket *)
-  Burrow_server.serve ~sw ~net ~addr (Burrow.Databases.at ~sw (temp "src"));
-  let client = WC.connect ~sw ~net addr in
-
-  (* write to the source THROUGH the wire: insert a=1, b=2 into db "shop" *)
-  run_cmd client
-    [ ("insert", s "t"); ("$db", s "shop");
-      ("documents", B.Array [ doc [ ("_id", s "a"); ("v", i 1) ]; doc [ ("_id", s "b"); ("v", i 2) ] ]) ];
-
-  (* follower: a local empty engine + a Replica; pull the source's oplog over the wire and apply *)
-  let follower = Eng.open_ ~sw ~durability:S.No_sync (temp "flw") in
-  let fc = Eng.collection follower "t" in
-  let rep = Rep.create follower in
-  let pull = Repl.pull client ~db:"shop" ~limit:1000 in
-  assert (Rep.step rep ~pull = 2);
-  assert (Eng.count follower fc ~selector:empty = 2);
-  assert (v_of follower fc "a" = Some 1 && v_of follower fc "b" = Some 2);
-
-  (* the source changes more, over the wire: a -> 9, remove b *)
-  run_cmd client
-    [ ("update", s "t"); ("$db", s "shop");
-      ("updates", B.Array [ doc [ ("q", doc [ ("_id", s "a") ]); ("u", doc [ ("$set", doc [ ("v", i 9) ]) ]) ] ]) ];
-  run_cmd client
-    [ ("delete", s "t"); ("$db", s "shop");
-      ("deletes", B.Array [ doc [ ("q", doc [ ("_id", s "b") ]); ("limit", i 1) ] ]) ];
-
-  (* the follower pulls the delta + applies -> converged to the source *)
-  assert (Rep.step rep ~pull = 2);
-  assert (Eng.count follower fc ~selector:empty = 1);
-  assert (v_of follower fc "a" = Some 9);
-  assert (v_of follower fc "b" = None);
-
-  (* the fetch also surfaces the source's retention floor (for too-stale detection) over the wire *)
-  let floor, _ = Repl.fetch client ~db:"shop" ~limit:1000 ~from_lsn:0L in
-  assert (floor = 1L) (* untrimmed source: oldest retained LSN is 1 *);
-  Eng.close follower;
-
-  (* ---- the same, but the source REQUIRES SCRAM-SHA-256 and the follower authenticates ---- *)
-  let path2 = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "bwr_%d_a.sock" (Unix.getpid ())) in
-  (try Sys.remove path2 with _ -> ());
-  let user = Burrow_server.user "repl" ~password:"s3cret" in
-  Burrow_server.serve ~sw ~net ~addr:(`Unix path2) ~users:[ user ] (Burrow.Databases.at ~sw (temp "src2"));
-  let aclient = WC.connect ~auth:("repl", "s3cret") ~sw ~net (`Unix path2) in
-  run_cmd aclient
-    [ ("insert", s "t"); ("$db", s "shop"); ("documents", B.Array [ doc [ ("_id", s "x"); ("v", i 7) ] ]) ];
-  let follower2 = Eng.open_ ~sw ~durability:S.No_sync (temp "flw2") in
-  let fc2 = Eng.collection follower2 "t" in
-  let rep2 = Rep.create follower2 in
-  assert (Rep.step rep2 ~pull:(Repl.pull aclient ~db:"shop" ~limit:1000) = 1);
-  assert (v_of follower2 fc2 "x" = Some 7);
-  Eng.close follower2;
-
-  (* the socket paths are unlinked by Eio when the switch closes the listening sockets — don't remove here *)
-  print_string "replication (wire, unauth + SCRAM): OK\n"
+let () = exit (run ())

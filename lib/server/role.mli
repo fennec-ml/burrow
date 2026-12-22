@@ -3,3 +3,6 @@
 type t = Read of string | Read_write of string | Root
 
 val allows : write:bool -> db:string -> t -> bool
+
+val bson : t -> Bson.t
+(** As MongoDB names it: [{role: "readWrite", db: "shop"}]. *)

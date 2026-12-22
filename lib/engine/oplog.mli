@@ -1,36 +1,35 @@
-(* The engine-wide change log — see oplog.ml. Each committed write appends one entry per affected document,
-   inside the write txn (atomic, no extra fsync); consumers (change streams, PITR, replication) tail it. *)
+(** What was written, in order, in the same transaction that wrote it: for change streams, for replicas, and for taking a
+    backup forward to a later moment.
 
+    An entry has the whole document as it became, or the id of one that is gone. Applying it twice does no harm. *)
 
-type op = Insert | Update | Delete | Command  (** [Command] = a DDL change (index create/drop), Mongo's op "c" *)
+type op = Insert | Update | Delete | Command  (** of the catalog; its [doc] says what *)
 
-type entry = { lsn : int64; ts : float; op : op; ns : string; id : Bson.t; doc : Bson.t option }
-(** [doc] is the RESULTING document (insert / update), a DDL descriptor ([Command]), or [None] (delete), so
-    replaying an entry is an idempotent put-or-delete by [id], or a schema replay. *)
+type entry = { lsn : int64;  (** counts up, with gaps *) ts : float; op : op; ns : string;  (** the collection *) id : Bson.t; doc : Bson.t option }
+
+val entry_of_bson : Bson.t -> entry
+val bson_of_entry : entry -> Bson.t
+
+(** {2 For the engine} *)
 
 type t
 
-val op_str : op -> string
-(** the wire code for an operation: ["i"] / ["u"] / ["d"]. *)
+val open_ : keep:int -> Store.t -> t
+(** With [keep] zero nothing is logged. *)
 
-val entry_of_bson : Bson.t -> entry
-(** Parse an entry from its Bson form — the internal record, or the wire's raw [{lsn,op,ns,id,o?}] (where
-    [ts] is absent and defaults to 0). For a replica rebuilding entries pulled over the wire. *)
+val resume : t -> _ Store.txn -> unit
+(** To be called first in every write transaction: another process may have written. *)
 
-val make : ?keep:int -> Store.t -> t
-(** Open/create the [_oplog] sub-DB and resume the LSN from its highest key. [keep] caps the retained
-    entries (default 1_000_000); older ones are trimmed on append. *)
+val append : t -> [ `W ] Store.txn -> op -> ns:string -> id:Bson.t -> string option -> unit
+(** The document encoded. *)
 
-val current_lsn : t -> int64
-(** The highest assigned LSN (0 when empty). *)
+val record : t -> [ `W ] Store.txn -> entry -> unit
+(** As it was given elsewhere, with its number. *)
 
-val append : t -> [ `W ] Store.txn -> op:op -> ns:string -> id:Bson.t -> doc:Bson.t option -> unit
-(** Append one entry in the caller's write txn (atomic with the data change), assigning the next LSN and
-    trimming to the retention cap. *)
+val trim : t -> [ `W ] Store.txn -> unit
+(** To the last [keep]. *)
 
-val tail : t -> _ Store.txn -> from_lsn:int64 -> limit:int -> entry list
-(** Entries with [lsn > from_lsn], up to [limit], in LSN order — the consumer's tail. *)
-
-val oldest_lsn : t -> _ Store.txn -> int64
-(** The oldest retained LSN (the smallest key), or 0 when empty — the floor below which a follower can no
-    longer catch up by tailing (its needed entries were trimmed) and must re-initial-sync. *)
+val after : t -> _ Store.txn -> int64 -> limit:int -> entry list
+val first : t -> _ Store.txn -> int64
+val last : t -> _ Store.txn -> int64
+(** 0 if there are none. *)

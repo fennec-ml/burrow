@@ -1,82 +1,77 @@
-(* The LMDB FFI — the ONLY unsafe code in the Burrow stack, and this interface is its contract. Handles
-   are abstract here so they cannot be forged from OCaml (a raw nativeint cast segfaults); the typed
-   {!Store} facade above adds phantom read/write txn types and is what the engine consumes.
+(** The binding to LMDB, and the only unsafe code here: a handle that is used after its end crashes the program. [Store] of
+    the engine is what makes that impossible; nothing else uses this.
 
-   Ownership + threading rules the C side assumes (violations are undefined behavior, not exceptions):
-   - ONE write txn at a time per env ({!txn_begin} with [rdonly:false] BLOCKS the whole OS thread — and
-     with it the Eio domain — until the writer lock frees; the engine serializes writers above).
-   - A txn/cursor must be finished (commit/abort/close) on the thread that uses it, and never used after.
-   - {!txn_commit_blocking} releases the OCaml runtime lock around the fsync, so other domains keep
-     running — call it from a systhread for durable commits off the Eio scheduler.
-   - Read txns are MVCC snapshots and never block ([flag_notls] lets them roam across domains). *)
+    Keys and values are copied on their way in and out. *)
+
+exception Error of int * string
+(** LMDB's number and its text for it. *)
+
+val map_full : int
 
 type env
 type txn
 type cursor
 type dbi
 
-val flag_durable : int
+val no_meta_sync : int
+val no_sync : int
+val no_tls : int
+(** A read transaction belongs to no thread. *)
 
-val flag_nometasync : int
-(** MDB_NOMETASYNC — sync data, not meta (meta recovered on crash). *)
+external env_open : string -> flags:int -> map_size:int64 -> max_dbs:int -> max_readers:int -> env = "burrow_env_open"
+(** Takes half of [map_size] again and again where the system does not give so much address space. *)
 
-val flag_nosync : int
-(** MDB_NOSYNC — no fsync; flush periodically via {!env_sync}. *)
+external env_close : env -> unit = "burrow_env_close"
+external env_sync : env -> unit = "burrow_env_sync"
 
-val flag_notls : int
-(** MDB_NOTLS — read txns not pinned to OS-thread TLS; we own reader domains. *)
+external env_copy : env -> string -> compact:bool -> unit = "burrow_env_copy"
+(** Into an existing directory, without holding up a writer. *)
 
-external env_open : string -> int -> int64 -> int -> env = "ml_env_open"
-(** [env_open dir flags map_size max_dbs] — the directory must exist; [flags] ORs the [flag_*] values. *)
+external env_usage : env -> int64 * int64 = "burrow_env_usage"
+(** The bytes in use and the most there can be. *)
 
-external env_close : env -> unit = "ml_env_close"
-external env_sync : env -> bool -> unit = "ml_env_sync"
-(** [env_sync env force] — releases the runtime lock around the fsync. *)
+external txn_begin : env -> read_only:bool -> txn = "burrow_txn_begin"
+external txn_begin_child : txn -> txn = "burrow_txn_begin_child"
+external txn_commit : txn -> unit = "burrow_txn_commit"
 
-external env_copy2 : env -> string -> bool -> unit = "ml_env_copy2"
-(** [env_copy2 env dir compact] — online hot backup (one MVCC snapshot) into [dir]; writers never pause. *)
+external txn_commit_blocking : txn -> unit = "burrow_txn_commit_blocking"
+(** Lets the other threads run meanwhile. *)
 
-external env_usage : env -> int64 * int64 = "ml_env_usage"
-(** [(bytes_in_use, map_ceiling)] of the memory map. *)
+external txn_abort : txn -> unit = "burrow_txn_abort"
 
-external txn_begin : env -> bool -> txn = "ml_txn_begin"
-(** [txn_begin env rdonly] — a write txn ([rdonly:false]) blocks the calling OS THREAD until the single
-    writer lock frees; serialize writers above (see the header). *)
+external txn_reset : txn -> unit = "burrow_txn_reset"
+(** Ends a read transaction and keeps it for {!txn_renew}, which is several times cheaper than a new one. *)
 
-external txn_begin_child : txn -> txn = "ml_txn_begin_child"
-(** A nested write txn under a parent — commit applies into the parent, abort discards (per-job isolation
-    inside a group commit). *)
+external txn_renew : txn -> unit = "burrow_txn_renew"
 
-external txn_commit : txn -> unit = "ml_txn_commit"
-external txn_abort : txn -> unit = "ml_txn_abort"
+external txn_id : txn -> int = "burrow_txn_id"
+(** Of a write transaction its own number, one more than the last; of a read transaction that of the last it sees. *)
 
-external txn_commit_blocking : txn -> unit = "ml_txn_commit_blocking"
-(** Commit with the runtime lock released around the fsync — run on a systhread so the durable commit
-    never stalls the Eio domain. *)
+external dbi_open : txn -> string -> create:bool -> dbi option = "burrow_dbi_open"
+(** Good for every transaction once this one is committed, and for none if it is not. *)
 
-external dbi_open : txn -> string -> bool -> dbi = "ml_dbi_open_named"
-(** [dbi_open txn name create] — named sub-DB handles are env-wide once committed. ⚠ [name] is a C string:
-    it MUST be NUL-free or it silently truncates and sub-DBs collide (the engine length-prefixes). *)
+external clear : txn -> dbi -> unit = "burrow_clear"
+external entries : txn -> dbi -> int = "burrow_entries"
+external bytes : txn -> dbi -> int = "burrow_bytes"
+external put : txn -> dbi -> string -> string -> unit = "burrow_put"
 
-external drop : txn -> dbi -> bool -> unit = "ml_drop"
-(** [drop txn dbi delete] — empty ([false]) or delete ([true]) a sub-DB. *)
+external add : txn -> dbi -> string -> string -> bool = "burrow_add"
+(** [false], and nothing written, if the key is there already. *)
 
-external put : txn -> dbi -> string -> string -> unit = "ml_put"
-external get : txn -> dbi -> string -> string option = "ml_get"
-external del : txn -> dbi -> string -> bool = "ml_del"
+external get : txn -> dbi -> string -> string option = "burrow_get"
+external del : txn -> dbi -> string -> bool = "burrow_del"
 
-external cursor_open : txn -> dbi -> cursor = "ml_cursor_open"
-external cursor_close : cursor -> unit = "ml_cursor_close"
+external count : txn -> dbi -> lo:string -> hi:string option -> most:int -> int = "burrow_count"
+(** The keys from [lo] up to and without [hi], but no more than [most]. *)
 
-external cursor_move : cursor -> int -> (string * string) option = "ml_cursor_move"
-(** Step a cursor with one of {!first} / {!next} / {!last} / {!prev}; [None] at the end. *)
+external cursor_open : txn -> dbi -> cursor = "burrow_cursor_open"
+external cursor_close : cursor -> unit = "burrow_cursor_close"
 
-external cursor_seek : cursor -> string -> (string * string) option = "ml_cursor_seek"
-(** Position at the first key [>=] the probe (LMDB [MDB_SET_RANGE]); [None] past the end. *)
+external cursor_from : cursor -> string -> (string * string) option = "burrow_cursor_from"
+(** The first entry that is not before the key. *)
 
-(** the {!cursor_move} op codes *)
+external cursor_before : cursor -> string option -> (string * string) option = "burrow_cursor_before"
+(** The last entry before the key, or of all. *)
 
-val first : int
-val next : int
-val last : int
-val prev : int
+external cursor_next : cursor -> (string * string) option = "burrow_cursor_next"
+external cursor_prev : cursor -> (string * string) option = "burrow_cursor_prev"

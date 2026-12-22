@@ -1,195 +1,75 @@
-(** In-memory MongoDB — a [Minimongo.t] is one collection: the [_id]-keyed store, mutations,
-    cursors, and a reactive observe engine. A mutation emits a change event (the "simulated change
-    stream"); the observe engines recompute off those events with the pure matcher/diff core. No Eio,
-    no polling, no systhreads. Cross-compiles to JavaScript — and it is the explicit
-    [MONGO_URL=:memory:] backend used by default for app tests and browser/client caches.
-
-    This module is the {b front door}: build selectors, update documents, and projections as plain
-    {!Bson.t} values and pass them to [find]/[update]/[aggregate]. The [Query.*] modules
-    ([Matcher]/[Modifier]/[Projection]/[Sorter]/[Aggregate]/[Expr]/[Geo]) are the underlying engine
-    and are only needed for advanced or standalone (collection-less) use.
-
-    {b Thread-safety:} every operation is safe to call from any OCaml 5 domain. Reads snapshot and
-    mutations commit under a per-collection lock; change events are delivered through {!Fanout}
-    OUTSIDE all locks, in commit order, by one drainer at a time — so observers see a linearized
-    stream, may re-entrantly mutate the collection, and a slow/suspending observer blocks nothing but
-    its own delivery. Two caveats follow from "delivery happens outside the lock": under concurrent
-    writers a mutation may return before its event is delivered (the active drainer delivers it), and
-    a custom [gen_id] must be pure/non-blocking (it runs under the lock). On a single domain — and
-    compiled to JavaScript — behavior is exactly the old synchronous delivery.
-
-    Insert is O(1) and store lookups are total, so a re-entrant observer that mutates the collection
-    during a notification can never raise.
+(** A MongoDB collection in memory. The browser's copy of what a server publishes, and the database of a test.
 
     {[
-      let c = create () in
-      let _id = insert c (Bson.doc [ ("name", Bson.str "ada"); ("score", Bson.int 1) ]) in
-      ignore (update c (Bson.doc [ ("name", Bson.str "ada") ])
-                (Bson.doc [ ("$inc", Bson.doc [ ("score", Bson.int 1) ]) ]));
-      let docs = fetch (find c ~selector:(Bson.doc [ ("name", Bson.str "ada") ]) ()) in
-      (* React to changes: initial set replays as [added], then live deltas. *)
-      let h = observe_changes (find c ()) ~added:(fun id _ -> track id) () in
-      ignore docs; h.stop ()
-    ]} *)
+      let people = Minimongo.create () in
+      let _id = Minimongo.insert people (Bson.doc [ ("name", Bson.str "ada"); ("score", Bson.int 1) ]) in
+      let ada = Bson.doc [ ("name", Bson.str "ada") ] in
+      ignore (Minimongo.update people ada (Bson.doc [ ("$inc", Bson.doc [ ("score", Bson.int 1) ]) ]));
+      let docs = Minimongo.fetch (Minimongo.find people ~selector:ada ())
+    ]}
 
-(** A document — a BSON value (in practice a [Document]). *)
+    Queries, updates and pipelines are those of {!Query}, and what MongoDB refuses raises {!Query.Refused.Refused}.
+
+    Any domain may use a collection. A read takes the current state, which never changes under it, and no lock. Writes come one
+    after another, and observers hear of them in that order, outside the lock: an observer may write, and a slow one holds up
+    nobody's write. With several writers at once, a write may return before its observers have heard; see {!on_drained}. *)
+
+type t
 type doc = Bson.t
 
-(** The kind of mutation a change event describes. *)
-type change_op = Insert | Update | Remove
-
-(** A simulated change-stream event: the op, the document [id], and the full document after
-    ([new_doc], [None] on remove) and before ([old_doc], [None] on insert) the mutation. *)
-type change = {
-  op : change_op;
-  id : string;
-  new_doc : doc option;
-  old_doc : doc option;
-}
-
-(** A raw change-stream subscriber. *)
-type observer = change -> unit
-
-(** A collection: an [_id → document] store with stable insertion order, an id generator, and a set
-    of observers. *)
-type t
-
-(** [create ?gen_id ()] — a fresh empty collection. [gen_id] mints the [_id] for inserts that omit
-    one (default: {!Query.Id.random_id}). *)
 val create : ?gen_id:(unit -> string) -> unit -> t
+(** [gen_id] makes the [_id] of a document that has none, {!Query.Id.random_id} otherwise. Other writes wait for it. *)
 
-(** Raised by [insert]/[update] when a UNIQUE index would be violated (the index name) — the
-    in-memory engine enforces uniqueness for dev/test parity with mongod. *)
-exception Unique_violation of string
+(** {2 Writing} *)
 
-(** Raised by [insert]/[update] when a document fails the collection's [$jsonSchema] validator (see
-    {!set_validator}); the payload is the offending document's [_id]. *)
-exception Validation_error of string
-
-(** Declare an index by name + key fields. [unique] is enforced in-engine; non-unique is tracked
-    (for reconcile) but doesn't accelerate scans yet. *)
-val ensure_index : t -> name:string -> fields:string list -> unique:bool -> sparse:bool -> unit
-
-val drop_index : t -> name:string -> unit
-val index_names : t -> string list
-
-(** [set_validator t v] installs (or clears, with [None]) the collection's structural validator — a
-    [{$jsonSchema: …}] document (typically a model's {!Fennec_pulse.Schema.validator}). When set,
-    [insert] rejects non-conforming documents and [update] rejects post-images of already-valid
-    documents (mongod's [validationLevel:"moderate"]), raising {!Validation_error}. *)
-val set_validator : t -> Bson.t option -> unit
-
-(** A live subscription handle; call [stop] to detach. *)
-type handle = { stop : unit -> unit }
-
-(** [watch t f] subscribes [f] to the raw insert/update/remove change stream (before any
-    selector/projection). Returns a {!handle}. The reactive cursor engines are built on this. *)
-val watch : t -> observer -> handle
-
-(** [on_drained t k] runs [k] once every change event committed {e so far} has been delivered to the
-    observers — the write-fence primitive (fires immediately when idle; see {!Fanout.on_drained}). *)
-val on_drained : t -> (unit -> unit) -> unit
-
-(** {2 Mutations} (each emits a change event) *)
-
-(** [insert t d] inserts [d], minting an [_id] if absent, and returns the id. *)
 val insert : t -> doc -> string
+(** Returns the [_id] as a string.
+    @raise Query.Refused.Refused if it, or a key of a unique index, is taken *)
 
-(** [update t ?multi ?upsert selector modifier] applies [modifier] to documents matching [selector]
-    and returns the number affected. [~multi:true] updates all matches (default: the first only);
-    [~upsert:true] inserts a document seeded from the selector's plain-equality fields (embedded
-    documents kept; operator expressions dropped) when none match. *)
-val update : t -> ?multi:bool -> ?upsert:bool -> doc -> doc -> int
+val put : t -> doc -> unit
+(** Inserts it, or replaces the one with its [_id]: for a copy of what a server says. *)
 
-(** [remove t selector] removes all documents matching [selector]; returns the number removed. *)
+val update : t -> ?multi:bool -> ?upsert:bool -> ?filters:doc list -> doc -> doc -> int
+(** [update t selector change] changes the first one that matches, or with [multi] all, and says how many matched. With [upsert]
+    it inserts one if there is none. [filters] are the [arrayFilters]. All of it happens, or nothing. *)
+
 val remove : t -> doc -> int
+(** All that match, and how many they were. *)
 
-(** [remove_id t id] removes the single document whose id is [id] — an O(1) hash delete (plus one
-    order-list compaction), skipping the O(n) selector scan [remove] runs. Returns whether a document
-    was present. *)
 val remove_id : t -> string -> bool
 
-(** {2 Transactions} (the transparent transaction context's in-memory atomic rollback) *)
+(** {2 Reading} *)
 
-(** An opaque point-in-time snapshot of a collection, captured by {!tx_snapshot}. *)
-type snapshot
-
-(** [tx_snapshot t] captures the collection's full state — documents, insertion order, unique
-    side-maps, index set, and validator. The transparent transaction context takes one on the first
-    write to a collection inside a transaction. O(size); document values are shared (immutable). *)
-val tx_snapshot : t -> snapshot
-
-(** [tx_restore t snap] reverts [t] to [snap] (rolling back a transaction whose workflow raised) and,
-    so a live observer that already saw the rolled-back writes converges, emits the compensating
-    change events — the diff between the current (doomed) state and [snap]. *)
-val tx_restore : t -> snapshot -> unit
-
-(** {2 Cursors & queries} *)
-
-(** A query over a collection: selector + sort/skip/limit/projection. Lazy — evaluated by
-    {!fetch}/{!count}/{!observe_changes}/etc. *)
 type cursor
+(** A query that has not run yet. Each function below runs it. *)
 
-(** [find t ?selector ?sort ?skip ?limit ?fields ()] builds a cursor. [limit = 0] is unbounded;
-    [fields] is a projection spec ([{a:1}] / [{a:0}]). *)
-val find :
-  t ->
-  ?selector:doc ->
-  ?sort:doc ->
-  ?skip:int ->
-  ?limit:int ->
-  ?fields:doc ->
-  unit ->
-  cursor
+val find : t -> ?selector:doc -> ?sort:doc -> ?skip:int -> ?limit:int -> ?fields:doc -> unit -> cursor
+(** Without a [sort] they come in the order in which they were inserted. *)
 
-(** The matching documents in order, windowed by skip/limit, with the projection applied. *)
+val of_query : t -> Backend.query -> cursor
 val fetch : cursor -> doc list
-
-(** How many documents match the cursor's selector (ignores skip/limit/projection). *)
-val count : cursor -> int
-
-(** Whether {e no} document matches the cursor's selector (short-circuits). *)
-val is_empty : cursor -> bool
-
-(** [for_each cur f] applies [f] to each fetched document. *)
+val first : cursor -> doc option
 val for_each : cursor -> (doc -> unit) -> unit
-
-(** [map cur f] maps [f] over the fetched documents. *)
 val map : cursor -> (doc -> 'a) -> 'a list
 
-(** The first document of a cursor (after sort/skip), or [None]. *)
-val first : cursor -> doc option
+val count : cursor -> int
+(** How many match the selector, whatever [skip] and [limit] say. *)
 
-(** [find_one t ?selector ?sort ?skip ?fields ()] — the collection-level [findOne]: the first
-    document matching [selector] (after [sort]/[skip]), or [None]. *)
-val find_one :
-  t -> ?selector:doc -> ?sort:doc -> ?skip:int -> ?fields:doc -> unit -> doc option
+val is_empty : cursor -> bool
+(** Whether none does. *)
 
-(** [aggregate ?lookup t pipeline] runs an aggregation {!Query.Aggregate} pipeline over the
-    collection's documents (in insertion order). [lookup name] supplies a foreign collection's
-    documents for the [$lookup] / [$unionWith] stages (default: none). *)
-val aggregate : ?lookup:(string -> doc list) -> t -> Bson.t list -> doc list
+val find_one : t -> ?selector:doc -> ?sort:doc -> ?skip:int -> ?fields:doc -> unit -> doc option
 
-(** [distinct t ~key ?selector ()] — the distinct values of [key] across documents matching
-    [selector]. Array values are unwrapped (distinct over an array field yields its elements);
-    results are deduped by BSON equality, in first-seen order. *)
+val aggregate : ?others:(string -> t) -> t -> doc list -> doc list
+(** Runs a pipeline, see {!Query.Aggregate}. [others] has the collections that [$lookup] and its like read, and that [$out] and
+    [$merge] write to, all or nothing. Without it there are none. *)
+
 val distinct : t -> key:string -> ?selector:doc -> unit -> doc list
 
-(** {2 Reactive observation} *)
+(** {2 Live queries} *)
 
-(** [observe_changes cur ?added ?changed ?removed ()] — field-level, unordered membership tracking.
-    Fires [added id fields] for each doc in the initial window, then live: [added]/[removed] as docs
-    enter/leave the result set, [changed id changed_fields cleared_names] as winning fields change.
-    Honors selector + projection on live deltas — and a WINDOWED cursor (sort + skip/limit) maintains
-    its window live: a doc entering displaces the boundary doc ([added] + [removed]), one leaving
-    promotes the next, and the tracked set never exceeds the window. Relevance is exact (a change to
-    a skipped-prefix doc that shifts the window is caught via its pre-image). Costs: an un-windowed
-    delta is O(fields of the one changed doc); a windowed delta that can affect the window
-    re-snapshots + diffs — O(M log M) over the M matching docs; everything else is O(1) — including,
-    via the boundary short-circuit, the dominant miss case of a full skip-less window (a matching doc
-    sorting strictly below the last window doc cannot enter, so a hot leaderboard's losing writes
-    cost one match + one compare). This is the incremental path — prefer it where positional
-    ordering callbacks are not needed. *)
+type handle = { stop : unit -> unit }
+
 val observe_changes :
   cursor ->
   ?added:(string -> doc -> unit) ->
@@ -197,14 +77,43 @@ val observe_changes :
   ?removed:(string -> unit) ->
   unit ->
   handle
+(** Tells what the query finds before it returns, all of it as [added], and from then on what changes: [changed id set cleared]
+    has the fields with new values and the names of those that are gone. With a [limit] or [skip] the window is kept as it
+    should be, and only a write that can move it costs a new look at the collection. *)
 
-(** [observe cur ?added ?changed ?removed ()] — document-level. Recomputes the ordered window and
-    diffs on each change, so sort/skip/limit are honored and callbacks receive full documents
-    ([changed new old]). Heavier than {!observe_changes}; use it only when order matters. *)
 val observe :
-  cursor ->
-  ?added:(doc -> unit) ->
-  ?changed:(doc -> doc -> unit) ->
-  ?removed:(doc -> unit) ->
-  unit ->
-  handle
+  cursor -> ?added:(doc -> unit) -> ?changed:(doc -> doc -> unit) -> ?removed:(doc -> unit) -> unit -> handle
+(** The same with whole documents, [changed now before]. It looks at the collection on every change. *)
+
+type change_op = Insert | Update | Remove
+type change = { op : change_op; id : string; new_doc : doc option; old_doc : doc option }
+
+val watch : t -> (change -> unit) -> handle
+(** Every single write. *)
+
+val on_drained : t -> (unit -> unit) -> unit
+(** Runs this when the observers know of all that is written up to now. *)
+
+(** {2 Indexes and rules} *)
+
+val ensure_index : ?partial:doc -> ?expire_after:float -> t -> name:string -> keys:doc -> unique:bool -> sparse:bool -> unit
+(** Over fields, dotted paths and arrays included. It answers equality and [$in] on its first field, and a [unique] one refuses a
+    second document with the same key. [partial] is a selector: other documents are not in the index. [expire_after] is only
+    remembered; nothing expires here.
+    @raise Query.Refused.Refused if [unique] and there are such documents already, or for another index of that name *)
+
+val drop_index : t -> name:string -> unit
+val index_names : t -> string list
+
+val set_validator : t -> doc option -> unit
+(** Refuses what does not match this, usually a [{$jsonSchema: …}]. A document that did not match before can still be changed. *)
+
+(** {2 Going back} *)
+
+type snapshot
+
+val tx_snapshot : t -> snapshot
+(** Costs nothing, however much there is. *)
+
+val tx_restore : t -> snapshot -> unit
+(** Makes everything as it was. Observers hear of that as of any other change. *)

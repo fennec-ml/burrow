@@ -1,194 +1,512 @@
-(* The aggregation pipeline over a document list — every stage is a pure transform
-   [Bson.t list -> Bson.t list], so the whole engine works in memory with no storage layer (the
-   "keep the Collection abstraction" model). $lookup/$unionWith resolve a foreign collection's
-   documents through a caller-supplied [resolve] hook. *)
+open Refused
+module Table = Fold.Table
 
-open Bson
+type read = string -> Bson.t -> Bson.t Seq.t
+type stage = Bson.t Seq.t -> Bson.t Seq.t
+type t = stage
 
-let kvs_of = function Document kvs -> kvs | _ -> []
-let strip_dollar s = if String.length s > 0 && s.[0] = '$' then String.sub s 1 (String.length s - 1) else s
+let missing = Expr.missing
+let everything = Bson.Document []
+let run t docs = t docs
+let or_null v = if v == missing then Bson.Null else v
 
-(* dotted set/unset, straight through the modifier (no operator-document round-trip) *)
-let set_field doc path v = Modifier.set doc path v
-let unset_field doc path = Modifier.unset doc path
-let rec take n = function x :: tl when n > 0 -> x :: take (n - 1) tl | _ -> []
-let rec drop n = function _ :: tl when n > 0 -> drop (n - 1) tl | l -> l
+(* what needs all of its input, but not before someone asks for the output *)
+let all f : stage = fun docs -> fun () -> List.to_seq (f (List.of_seq docs)) ()
 
-(* Group documents by a key string, preserving first-seen order. The key is rendered with
-   {!Bson.to_string} so it is hashable and stable for any value (incl. nan, which {!Bson.equal}
-   would never match — this also avoids the O(n·groups) assoc scan). Returns [(key_value, docs)]
-   pairs in first-seen order. *)
-let group_by (key_of : Bson.t -> Bson.t) (docs : Bson.t list) : (Bson.t * Bson.t list) list =
-  let tbl : (string, Bson.t * Bson.t list ref) Hashtbl.t = Hashtbl.create 64 in
-  let order = ref [] in
-  List.iter
-    (fun d ->
-      let key = key_of d in
-      let ks = Bson.to_string key in
-      match Hashtbl.find_opt tbl ks with
-      | Some (_, lst) -> lst := d :: !lst
-      | None ->
-          Hashtbl.replace tbl ks (key, ref [ d ]);
-          order := ks :: !order)
-    docs;
-  List.filter_map
-    (fun ks -> match Hashtbl.find_opt tbl ks with Some (key, lst) -> Some (key, List.rev !lst) | None -> None)
-    (List.rev !order)
+let stage_of (s : Bson.t) =
+  match s with Document [ (name, spec) ] -> (name, spec) | _ -> refuse 40323 "A pipeline stage specification object must contain exactly one field."
 
-(* the $group stage: group by the _id expression and apply the accumulator fields *)
-let group spec docs =
-  let id_expr = match List.assoc_opt "_id" (kvs_of spec) with Some e -> e | None -> Null in
-  let accs = List.filter (fun (k, _) -> k <> "_id") (kvs_of spec) in
-  List.map
-    (fun (key, gdocs) ->
-      Document (("_id", key) :: List.map (fun (field, acc) -> (field, Expr.accumulate acc gdocs)) accs))
-    (group_by (Expr.eval id_expr) docs)
+let options name known (spec : Bson.t) =
+  match spec with
+  | Document d ->
+    List.iter (fun (k, _) -> if not (List.mem k known) then refuse 40415 "BSON field '%s.%s' is an unknown field." name k) d;
+    (fun k -> Bson.field k d)
+  | _ -> refuse 9 "the %s specification must be an object" name
 
-let rec run ?(lookup = fun _ -> []) (stages : Bson.t list) (docs : Bson.t list) : Bson.t list =
-  List.fold_left (fun docs stage -> apply_stage lookup stage docs) docs stages
+let need name part key = match part key with Some v -> v | None -> refuse 40414 "BSON field '%s.%s' is missing but a required field" name key
 
-and apply_stage lookup (stage : Bson.t) (docs : Bson.t list) : Bson.t list =
-  match stage with
-  | Document [ (name, spec) ] -> (
-      match name with
-      | "$match" -> List.filter (Matcher.doc_matches spec) docs
-      | "$limit" -> ( match Bson.as_float spec with Some n -> take (int_of_float n) docs | None -> docs)
-      | "$skip" -> ( match Bson.as_float spec with Some n -> drop (int_of_float n) docs | None -> docs)
-      | "$sort" -> Sorter.sort spec docs
-      | "$count" -> ( match spec with String name -> [ Document [ (name, Int (List.length docs)) ] ] | _ -> docs)
-      | "$project" -> List.map (project spec) docs
-      | "$addFields" | "$set" ->
-          List.map
-            (fun d -> List.fold_left (fun acc (k, e) -> set_field acc k (Expr.eval e d)) d (kvs_of spec))
-            docs
-      | "$unset" ->
-          let names =
-            match spec with
-            | String s -> [ s ]
-            | Array xs -> List.filter_map (function String s -> Some s | _ -> None) xs
-            | _ -> []
-          in
-          List.map (fun d -> List.fold_left unset_field d names) docs
-      | "$unwind" -> unwind spec docs
-      | "$group" -> group spec docs
-      | "$sortByCount" ->
-          let grouped = group (Document [ ("_id", spec); ("count", Document [ ("$sum", Int 1) ]) ]) docs in
-          Sorter.sort (Document [ ("count", Int (-1)) ]) grouped
-      | "$sample" ->
-          let n = match List.assoc_opt "size" (kvs_of spec) with Some v -> ( match Bson.as_float v with Some f -> int_of_float f | None -> 0) | None -> 0 in
-          take n docs (* no RNG in the pure engine: deterministic head sample *)
-      | "$replaceRoot" ->
-          let e = match List.assoc_opt "newRoot" (kvs_of spec) with Some e -> e | None -> Null in
-          List.map (fun d -> match Expr.eval e d with Document _ as r -> r | _ -> Document []) docs
-      | "$replaceWith" -> List.map (fun d -> match Expr.eval spec d with Document _ as r -> r | _ -> Document []) docs
-      | "$lookup" -> lookup_stage lookup spec docs
-      | "$unionWith" ->
-          let coll, pipe =
-            match spec with
-            | String s -> (s, [])
-            | Document kvs ->
-                ( (match List.assoc_opt "coll" kvs with Some (String s) -> s | _ -> ""),
-                  match List.assoc_opt "pipeline" kvs with Some (Array p) -> p | _ -> [] )
-            | _ -> ("", [])
-          in
-          docs @ run ~lookup pipe (lookup coll)
-      | "$facet" ->
-          [ Document (List.map (fun (k, p) -> (k, Array (run ~lookup (match p with Array xs -> xs | _ -> []) docs))) (kvs_of spec)) ]
-      | "$bucket" -> bucket spec docs
-      | _ -> docs (* unknown stage: pass through unchanged *))
-  | _ -> docs
+let string name key = function
+  | Bson.String s when s <> "" -> s
+  | _ -> refuse 14 "%s '%s' must be a string that is not empty" name key
 
-and project spec doc =
-  let kvs = kvs_of spec in
-  let included = function Int 0 | Bool false -> false | _ -> true in
-  let has_inclusion = List.exists (fun (k, v) -> k <> "_id" && included v) kvs in
-  if has_inclusion then begin
-    let keep_id = match List.assoc_opt "_id" kvs with Some (Int 0) | Some (Bool false) -> false | _ -> true in
-    let acc0 = if keep_id then ( match Bson.get doc "_id" with Some idv -> Document [ ("_id", idv) ] | None -> Document []) else Document [] in
-    List.fold_left
-      (fun acc (k, v) ->
-        if k = "_id" then acc
-        else
-          match v with
-          | Int 0 | Bool false -> acc
-          | Int 1 | Bool true -> ( match Matcher.get_path doc k with Some fv -> set_field acc k fv | None -> acc)
-          | expr -> set_field acc k (Expr.eval expr doc))
-      acc0 kvs
-  end
-  else
-    let excluded = List.filter_map (fun (k, v) -> if included v then None else Some k) kvs in
-    Document (List.filter (fun (k, _) -> not (List.mem k excluded)) (kvs_of doc))
+let count name ~least code v =
+  match Num.to_int64 v with
+  | Some n when Int64.compare n (Int64.of_int least) >= 0 -> if n > 0x3fffffffL then max_int else Int64.to_int n
+  | _ -> refuse code "invalid argument to %s stage: %s" name (Bson.to_string v)
 
-and unwind spec docs =
-  let path, preserve =
+let path name = function
+  | Bson.String s when String.length s > 1 && s.[0] = '$' && s.[1] <> '$' -> String.sub s 1 (String.length s - 1)
+  | _ -> refuse 28818 "%s needs a path that begins with '$'" name
+
+(* ---- one document to one ----------------------------------------------------- *)
+
+let single ?vars name (spec : Bson.t) =
+  match name with
+  | "$project" -> (
     match spec with
-    | String s -> (strip_dollar s, false)
-    | Document kvs ->
-        ( (match List.assoc_opt "path" kvs with Some (String s) -> strip_dollar s | _ -> ""),
-          match List.assoc_opt "preserveNullAndEmptyArrays" kvs with Some (Bool b) -> b | _ -> false )
-    | _ -> ("", false)
-  in
-  List.concat_map
-    (fun d ->
-      match Matcher.get_path d path with
-      | Some (Array (_ :: _ as xs)) -> List.map (fun e -> set_field d path e) xs
-      | Some (Array []) | Some Null | None -> if preserve then [ d ] else []
-      | Some _ -> [ d ])
-    docs
+    | Document (_ :: _) ->
+      let p = Projection.compile ?vars spec in
+      if Projection.positional p then refuse 31324 "Cannot use positional projection in aggregation projection";
+      Some (fun d -> Projection.apply p d)
+    | _ -> refuse 51272 "$project specification must have at least one field")
+  | "$addFields" | "$set" ->
+    let p = Projection.add_fields ?vars spec in
+    Some (fun d -> Projection.apply p d)
+  | "$unset" ->
+    let field = string "$unset" "field" in
+    let p = Projection.remove (match spec with Array (_ :: _ as l) -> List.map field l | v -> [ field v ]) in
+    Some (fun d -> Projection.apply p d)
+  | "$replaceRoot" | "$replaceWith" ->
+    let e = if name = "$replaceWith" then spec else need name (options name [ "newRoot" ] spec) "newRoot" in
+    let e = Expr.compile ?vars e in
+    Some
+      (fun d ->
+        match Expr.run e d with
+        | Document _ as d -> d
+        | v -> refuse 40228 "'newRoot' expression must evaluate to an object, but resulting value was: %s" (Bson.to_string (or_null v)))
+  | _ -> None
 
-and lookup_stage lookup spec docs =
-  let kvs = kvs_of spec in
-  let s k = match List.assoc_opt k kvs with Some (String v) -> v | _ -> "" in
-  let from = s "from" and lf = s "localField" and ff = s "foreignField" and as_ = s "as" in
-  (* index the foreign collection by its join field once (value-equality via the to_string key,
-     which collapses Int/Int64/Float of equal value just like Bson.equal) — O(n+m), not O(n·m) *)
-  let idx : (string, Bson.t list) Hashtbl.t = Hashtbl.create 64 in
-  List.iter
-    (fun fd ->
-      match Matcher.get_path fd ff with
-      | Some v ->
-          let k = Bson.to_string v in
-          let cur = match Hashtbl.find_opt idx k with Some l -> l | None -> [] in
-          Hashtbl.replace idx k (fd :: cur)
-      | None -> ())
-    (lookup from);
-  List.map
-    (fun d ->
-      let matches =
-        match Matcher.get_path d lf with
-        | Some v -> ( match Hashtbl.find_opt idx (Bson.to_string v) with Some l -> List.rev l | None -> [])
-        | None -> []
-      in
-      set_field d as_ (Array matches))
-    docs
-
-and bucket spec docs =
-  let kvs = kvs_of spec in
-  let group_expr = match List.assoc_opt "groupBy" kvs with Some e -> e | None -> Null in
-  let boundaries = match List.assoc_opt "boundaries" kvs with Some (Array b) -> b | _ -> [] in
-  let default = List.assoc_opt "default" kvs in
-  let output = match List.assoc_opt "output" kvs with Some (Document o) -> o | _ -> [ ("count", Document [ ("$sum", Int 1) ]) ] in
-  let barr = Array.of_list boundaries in
-  let bucket_key v =
-    let n = Array.length barr in
-    if n = 0 || Bson.compare v barr.(0) < 0 then default
-    else begin
-      let rec find i =
-        if i + 1 >= n then default (* at or past the last boundary: out of range *)
-        else if Bson.compare v barr.(i) >= 0 && Bson.compare v barr.(i + 1) < 0 then Some barr.(i)
-        else find (i + 1)
-      in
-      find 0
-    end
-  in
-  (* assign each doc to a bucket, group via the shared NaN-safe grouping, then sort by _id *)
-  let in_bucket d = bucket_key (Expr.eval group_expr d) in
-  let assigned = List.filter (fun d -> in_bucket d <> None) docs in
-  let key_of d = match in_bucket d with Some k -> k | None -> Null in
-  let buckets =
+let update ?(vars = []) stages =
+  let stages =
     List.map
-      (fun (key, gdocs) ->
-        Document (("_id", key) :: List.map (fun (field, acc) -> (field, Expr.accumulate acc gdocs)) output))
-      (group_by key_of assigned)
+      (fun s ->
+        let name, spec = stage_of s in
+        match single ~vars name spec with Some f -> f | None -> refuse 72 "%s is not allowed to be used within an update" name)
+      stages
   in
-  Sorter.sort (Document [ ("_id", Int 1) ]) buckets
+  fun doc -> List.fold_left (fun d f -> f d) doc stages
+
+(* ---- $unwind ------------------------------------------------------------------- *)
+
+let rec set path v (doc : Bson.t) : Bson.t =
+  match (path, doc) with
+  | [], _ -> v
+  | k :: rest, Document d ->
+    let v = set rest v (Option.value ~default:everything (Bson.field k d)) in
+    if v == missing then Document (List.remove_assoc k d)
+    else if List.mem_assoc k d then Document (List.map (fun ((l, _) as f) -> if l = k then (l, v) else f) d)
+    else Document (d @ [ (k, v) ])
+  | _, d -> d
+
+let unwind spec : stage =
+  let part = match spec with Bson.String _ -> (function "path" -> Some spec | _ -> None) | _ -> options "$unwind" [ "path"; "includeArrayIndex"; "preserveNullAndEmptyArrays" ] spec in
+  let name = path "$unwind" (need "$unwind" part "path") in
+  let at = String.split_on_char '.' name in
+  let index =
+    Option.map
+      (fun v ->
+        let s = string "$unwind" "includeArrayIndex" v in
+        if s.[0] = '$' then refuse 28822 "includeArrayIndex option to $unwind stage should not be prefixed with a '$': %s" s;
+        String.split_on_char '.' s)
+      (part "includeArrayIndex")
+  in
+  let keep = part "preserveNullAndEmptyArrays" = Some (Bool true) in
+  let number i doc = match index with None -> doc | Some path -> set path (match i with Some i -> Int64 (Int64.of_int i) | None -> Null) doc in
+  Seq.concat_map (fun doc ->
+      match Path.get doc name with
+      | Some (Array (_ :: _ as l)) -> Seq.mapi (fun i v -> number (Some i) (set at v doc)) (List.to_seq l)
+      | None | Some Null -> if keep then Seq.return (number None doc) else Seq.empty
+      | Some (Array []) -> if keep then Seq.return (number None (set at missing doc)) else Seq.empty
+      | Some _ -> Seq.return (number None doc))
+
+(* ---- grouping ---------------------------------------------------------------------- *)
+
+type group = { key : Bson.t; runs : Accumulator.run list }
+
+let accumulators ?vars fields =
+  List.map
+    (fun (name, spec) ->
+      if String.contains name '.' then refuse 40235 "The field name '%s' cannot contain '.'" name;
+      (name, Accumulator.compile ?vars spec))
+    fields
+
+let finish outputs g : Bson.t = Document (("_id", g.key) :: List.map2 (fun (name, _) (r : Accumulator.run) -> (name, r.result ())) outputs g.runs)
+let fresh outputs key = { key; runs = List.map (fun (_, make) -> make ()) outputs }
+let feed g doc = List.iter (fun (r : Accumulator.run) -> r.step doc) g.runs
+
+let group ?vars (spec : Bson.t) : stage =
+  let fields = match spec with Document d -> d | _ -> refuse 15947 "a group's fields must be specified in an object" in
+  let id = match List.assoc_opt "_id" fields with Some v -> v | None -> refuse 15955 "a group specification must include an _id" in
+  let id : Bson.t =
+    match id with
+    | Document ((k, _) :: _ as d) when not (Bson.is_operator_key k) -> Document (List.map (fun (k, v) -> (k, Bson.Document [ ("$ifNull", Array [ v; Null ]) ])) d)
+    | v -> v
+  in
+  let id = Expr.compile ?vars id and outputs = accumulators ?vars (List.remove_assoc "_id" fields) in
+  fun docs () ->
+    let groups = Table.create 64 and order = ref [] in
+    Seq.iter
+      (fun doc ->
+        let key = or_null (Expr.run id doc) in
+        let g =
+          match Table.find_opt groups key with
+          | Some g -> g
+          | None ->
+            let g = fresh outputs key in
+            Table.add groups key g;
+            order := g :: !order;
+            g
+        in
+        feed g doc)
+      docs;
+    Seq.map (finish outputs) (List.to_seq (List.rev !order)) ()
+
+let default_output = Bson.Document [ ("count", Document [ ("$sum", Int 1) ]) ]
+
+let bucket ?vars spec : stage =
+  let part = options "$bucket" [ "groupBy"; "boundaries"; "default"; "output" ] spec in
+  let by = Expr.compile ?vars (need "$bucket" part "groupBy") in
+  let bounds =
+    match need "$bucket" part "boundaries" with
+    | Array (_ :: _ :: _ as l) -> Array.of_list l
+    | _ -> refuse 40192 "The $bucket 'boundaries' field must be an array with at least 2 values"
+  in
+  Array.iteri
+    (fun i b -> if i > 0 && (Bson.compare bounds.(i - 1) b >= 0 || Bson.type_rank bounds.(i - 1) <> Bson.type_rank b) then refuse 40194 "The 'boundaries' option to $bucket must be sorted and of one type")
+    bounds;
+  let outputs = accumulators ?vars (Bson.fields (Option.value ~default:default_output (part "output"))) in
+  let default = part "default" in
+  fun docs () ->
+    let last = Array.length bounds - 1 in
+    let groups = Array.make last None and rest = ref None in
+    let into get put key doc =
+      let g = match get () with Some g -> g | None -> let g = fresh outputs key in put (Some g); g in
+      feed g doc
+    in
+    Seq.iter
+      (fun doc ->
+        let v = or_null (Expr.run by doc) in
+        if Bson.compare v bounds.(0) >= 0 && Bson.compare v bounds.(last) < 0 then begin
+          let rec find lo hi = if hi - lo <= 1 then lo else let mid = (lo + hi) / 2 in if Bson.compare v bounds.(mid) >= 0 then find mid hi else find lo mid in
+          let i = find 0 last in
+          into (fun () -> groups.(i)) (fun g -> groups.(i) <- g) bounds.(i) doc
+        end
+        else match default with
+          | Some key -> into (fun () -> !rest) (fun g -> rest := g) key doc
+          | None -> refuse 7158303 "$bucket could not find a matching bucket for an input, and no default was specified")
+      docs;
+    List.filter_map Fun.id (Array.to_list groups @ [ !rest ])
+    |> List.sort (fun a b -> Bson.compare a.key b.key)
+    |> List.to_seq |> Seq.map (finish outputs) |> fun s -> s ()
+
+let bucket_auto ?vars spec =
+  let part = options "$bucketAuto" [ "groupBy"; "buckets"; "output"; "granularity" ] spec in
+  let by = Expr.compile ?vars (need "$bucketAuto" part "groupBy") in
+  let buckets = count "$bucketAuto" ~least:1 40243 (need "$bucketAuto" part "buckets") in
+  if part "granularity" <> None then refuse 238 "$bucketAuto 'granularity' is not supported";
+  let outputs = accumulators ?vars (Bson.fields (Option.value ~default:default_output (part "output"))) in
+  all (fun docs ->
+      let sorted = List.stable_sort (fun (a, _) (b, _) -> Bson.compare a b) (List.map (fun d -> (or_null (Expr.run by d), d)) docs) in
+      let sorted = Array.of_list sorted in
+      let n = Array.length sorted in
+      let size = max 1 (int_of_float (Float.round (float_of_int n /. float_of_int buckets))) in
+      let key i = fst sorted.(i) in
+      let rec go from made =
+        if from >= n then []
+        else begin
+          let upto = ref (if made = buckets - 1 then n else min n (from + size)) in
+          while !upto < n && Bson.equal (key !upto) (key (!upto - 1)) do incr upto done;
+          let upto = !upto in
+          let id = Bson.Document [ ("min", key from); ("max", if upto < n then key upto else key (n - 1)) ] in
+          let g = fresh outputs id in
+          for i = from to upto - 1 do feed g (snd sorted.(i)) done;
+          finish outputs g :: go upto (made + 1)
+        end
+      in
+      go 0 0)
+
+(* ---- the others ------------------------------------------------------------------------- *)
+
+(* every document equally likely *)
+let sample n =
+  all (fun docs ->
+      let a = Array.of_list docs in
+      let len = Array.length a in
+      List.init (min n len) (fun i ->
+          let j = i + int_of_float (Id.random () *. float_of_int (len - i)) in
+          let v = a.(j) in
+          a.(j) <- a.(i);
+          a.(i) <- v;
+          v))
+
+let redact ?vars spec : stage =
+  let e = Expr.compile ?vars spec in
+  let rec document (d : Bson.t) =
+    match Expr.run e d with
+    | String "KEEP" -> Some d
+    | String "PRUNE" -> None
+    | String "DESCEND" -> Some (Document (List.filter_map (fun (k, v) -> Option.map (fun v -> (k, v)) (inside v)) (Bson.fields d)))
+    | _ -> refuse 17053 "$redact's expression should not return anything aside from the variables $$KEEP, $$DESCEND, and $$PRUNE"
+  and inside (v : Bson.t) =
+    match v with Document _ -> document v | Array l -> Some (Array (List.filter_map inside l)) | v -> Some v
+  in
+  Seq.filter_map document
+
+let geo_near spec : stage =
+  let part =
+    options "$geoNear" [ "near"; "distanceField"; "spherical"; "maxDistance"; "minDistance"; "query"; "distanceMultiplier"; "includeLocs"; "key" ] spec
+  in
+  let field = String.split_on_char '.' (string "$geoNear" "distanceField" (need "$geoNear" part "distanceField")) in
+  let key = string "$geoNear" "key" (need "$geoNear" part "key") in
+  let limits = List.filter_map (fun (k, o) -> Option.map (fun v -> (o, v)) (part k)) [ ("maxDistance", "$maxDistance"); ("minDistance", "$minDistance") ] in
+  let op = if part "spherical" = Some (Bool true) then "$nearSphere" else "$near" in
+  let centre = Geo.centre ~all:limits (op, need "$geoNear" part "near") in
+  let query = Matcher.compile (Option.value ~default:everything (part "query")) in
+  let times = Option.value ~default:1. (Option.bind (part "distanceMultiplier") Bson.as_float) in
+  let place = Option.map (fun v -> String.split_on_char '.' (string "$geoNear" "includeLocs" v)) (part "includeLocs") in
+  all (fun docs ->
+      List.filter_map
+        (fun doc ->
+          match Path.get doc key with
+          | Some at when Geo.near centre at && Matcher.matches query doc -> Some (Geo.distance centre at, at, doc)
+          | _ -> None)
+        docs
+      |> List.stable_sort (fun (a, _, _) (b, _, _) -> Float.compare a b)
+      |> List.map (fun (d, at, doc) ->
+             let doc = set field (Float (d *. times)) doc in
+             match place with None -> doc | Some path -> set path at doc))
+
+(* ---- other collections -------------------------------------------------------------------- *)
+
+(* a batch that doubles, so that a collection without an index is read a few times and not once per document *)
+let batches f : stage =
+  let rec go size docs () =
+    let batch = List.of_seq (Seq.take size docs) in
+    if batch = [] then Seq.Nil
+    else Seq.append (List.to_seq (f batch)) (if List.compare_length_with batch size < 0 then Seq.empty else go (2 * size) (Seq.drop size docs)) ()
+  in
+  fun docs -> go 128 (Seq.memoize docs)
+
+let values path doc =
+  let l = ref [] in
+  Path.keys path doc (fun v -> l := (match v with None -> Bson.Null | Some v when v == Path.empty -> Null | Some v -> v) :: !l);
+  !l
+
+let is_pattern = function Bson.Regex _ -> true | _ -> false
+
+(* the documents of [from] by the values they have at a field *)
+let index read from field keys =
+  let path = Path.parse field in
+  let selector = if List.exists is_pattern keys then everything else Bson.Document [ (field, Document [ ("$in", Array keys) ]) ] in
+  let table = Table.create 64 in
+  Seq.iteri
+    (fun i doc ->
+      List.iter
+        (fun k -> Table.replace table k ((i, doc) :: Option.value ~default:[] (Table.find_opt table k)))
+        (List.sort_uniq Bson.compare (values path doc)))
+    (read from selector);
+  fun keys ->
+    List.concat_map (fun k -> Option.value ~default:[] (Table.find_opt table k)) keys
+    |> List.sort_uniq (fun (i, _) (j, _) -> Int.compare i j)
+    |> List.map snd
+
+let rec compile ?(vars = []) ?(read = fun _ _ -> Seq.empty) stages : t =
+  let rec go = function
+    | [] -> []
+    | (("$sort" as name), spec) :: rest ->
+      (* only the first so many need sorting *)
+      let limit =
+        match rest with
+        | ("$limit", n) :: _ -> Some (count "$limit" ~least:1 15958 n)
+        | ("$skip", s) :: ("$limit", n) :: _ -> Some (count "$skip" ~least:0 5107200 s + count "$limit" ~least:1 15958 n)
+        | _ -> None
+      in
+      if spec = everything then refuse 15976 "%s stage must have at least one sort key" name;
+      let order = Sorter.compile spec in
+      let limit = match limit with Some n when n < 0 -> None | l -> l in
+      all (Sorter.sort ?limit order) :: go rest
+    | (name, spec) :: rest ->
+      let s = stage ~vars ~read name spec in
+      s :: go rest
+  in
+  let compiled = go (List.map stage_of stages) in
+  fun docs -> List.fold_left (fun docs stage -> stage docs) docs compiled
+
+and stage ~vars ~read name (spec : Bson.t) : stage =
+  match single ~vars name spec with
+  | Some f -> Seq.map f
+  | None -> (
+    match name with
+    | "$match" -> (
+      match spec with
+      | Document _ -> Seq.filter (Matcher.matches (Matcher.compile ~vars spec))
+      | _ -> refuse 15959 "the match filter must be an expression in an object")
+    | "$limit" ->
+      let n = count "$limit" ~least:0 5107201 spec in
+      if n = 0 then refuse 15958 "the limit must be positive";
+      Seq.take n
+    | "$skip" -> Seq.drop (count "$skip" ~least:0 5107200 spec)
+    | "$count" ->
+      let field = match spec with String s when s <> "" && s.[0] <> '$' && not (String.contains s '.') -> s | _ -> refuse 40157 "the count field must be a name" in
+      fun docs () ->
+        let n = Seq.length docs in
+        (if n = 0 then Seq.empty else Seq.return (Bson.Document [ (field, Num.of_int64 (Int64.of_int n)) ])) ()
+    | "$unwind" -> unwind spec
+    | "$group" -> group ~vars spec
+    | "$sortByCount" ->
+      (match spec with
+       | String s when String.length s > 1 && s.[0] = '$' -> ()
+       | Document [ (op, _) ] when Bson.is_operator_key op -> ()
+       | _ -> refuse 40149 "the sortByCount field must be defined as a $-prefixed path or an expression");
+      let grouped = group ~vars (Document [ ("_id", spec); ("count", Document [ ("$sum", Int 1) ]) ]) in
+      let order = Sorter.compile (Document [ ("count", Int (-1)) ]) in
+      fun docs -> all (Sorter.sort order) (grouped docs)
+    | "$bucket" -> bucket ~vars spec
+    | "$bucketAuto" -> bucket_auto ~vars spec
+    | "$sample" -> sample (count "$sample" ~least:1 28747 (need "$sample" (options "$sample" [ "size" ] spec) "size"))
+    | "$redact" -> redact ~vars spec
+    | "$geoNear" -> geo_near spec
+    | "$setWindowFields" -> all (Window.fields ~vars spec)
+    | "$densify" -> all (Window.densify spec)
+    | "$fill" -> all (Window.fill ~vars spec)
+    | "$documents" ->
+      let e = Expr.compile ~vars spec in
+      fun _ () -> ( match Expr.run e everything with Array l -> List.to_seq l () | _ -> refuse 5858203 "$documents needs an array")
+    | "$facet" ->
+      let parts =
+        List.map
+          (function name, Bson.Array stages -> (name, compile ~vars ~read stages) | name, _ -> refuse 40169 "arguments to $facet must be arrays, %s is not" name)
+          (match spec with Document (_ :: _ as d) -> d | _ -> refuse 40169 "the $facet specification must be a non-empty object")
+      in
+      fun docs () ->
+        let docs = List.of_seq docs in
+        Seq.return (Bson.Document (List.map (fun (name, t) -> (name, Bson.Array (List.of_seq (t (List.to_seq docs))))) parts)) ()
+    | "$unionWith" ->
+      let from, stages =
+        match spec with
+        | String s -> (s, [])
+        | _ ->
+          let part = options name [ "coll"; "pipeline" ] spec in
+          (string name "coll" (need name part "coll"), pipeline name part)
+      in
+      let other = nested ~vars ~read from stages in
+      fun docs -> Seq.append docs (fun () -> other () ())
+    | "$lookup" -> lookup ~vars ~read spec
+    | "$graphLookup" -> graph ~vars ~read spec
+    | "$out" | "$merge" -> refuse 40601 "%s can only be the final stage in the pipeline" name
+    | _ -> refuse 40324 "Unrecognized pipeline stage name: '%s'" name)
+
+and pipeline name part =
+  match part "pipeline" with None -> [] | Some (Bson.Array l) -> l | Some _ -> refuse 14 "%s 'pipeline' must be an array" name
+
+(* a pipeline over another collection, to be run again and again *)
+and nested ~vars ~read from stages =
+  let selector, rest =
+    match stages with
+    | Bson.Document [ ("$match", s) ] :: rest when (match Matcher.compile s with _ -> true | exception Refused _ -> false) -> (s, rest)
+    | _ -> (everything, stages)
+  in
+  let t = compile ~vars ~read rest in
+  fun () -> t (read from selector)
+
+and lookup ~vars ~read spec : stage =
+  let part = options "$lookup" [ "from"; "localField"; "foreignField"; "as"; "let"; "pipeline" ] spec in
+  let into = String.split_on_char '.' (string "$lookup" "as" (need "$lookup" part "as")) in
+  let from = match part "from" with Some v -> string "$lookup" "from" v | None -> "" in
+  let stages = pipeline "$lookup" part in
+  let lets = List.map (fun (name, e) -> (name, Expr.compile ~vars e, ref Bson.Null)) (Bson.fields (Option.value ~default:everything (part "let"))) in
+  let vars = List.map (fun (name, _, cell) -> (name, cell)) lets @ vars in
+  let bind doc = List.iter (fun (_, e, cell) -> cell := Expr.run e doc) lets in
+  let put doc l = set into (Bson.Array l) doc in
+  match (part "localField", part "foreignField") with
+  | Some local, Some foreign ->
+    let local = Path.parse (string "$lookup" "localField" local) and foreign = string "$lookup" "foreignField" foreign in
+    let rest = if stages = [] then None else Some (compile ~vars ~read stages) in
+    batches (fun docs ->
+        let keyed = List.map (fun d -> (d, values local d)) docs in
+        let find = index read from foreign (List.sort_uniq Bson.compare (List.concat_map snd keyed)) in
+        List.map
+          (fun (doc, keys) ->
+            let found = find keys in
+            put doc
+              (match rest with
+               | None -> found
+               | Some t -> bind doc; List.of_seq (t (List.to_seq found))))
+          keyed)
+  | None, None ->
+    if stages = [] then refuse 9 "$lookup requires either 'pipeline' or both 'localField' and 'foreignField' to be specified";
+    if from = "" && not (match stages with Document [ ("$documents", _) ] :: _ -> true | _ -> false) then refuse 9 "$lookup needs 'from'";
+    let selector, rest =
+      match stages with
+      | Document [ ("$match", s) ] :: rest when (match Matcher.compile s with _ -> true | exception Refused _ -> false) -> (s, rest)
+      | _ -> (everything, stages)
+    in
+    let t = compile ~vars ~read rest in
+    fun docs ->
+      (* read once, for every document *)
+      let foreign = lazy (List.of_seq (read from selector)) in
+      let same = lazy (List.of_seq (t (List.to_seq (Lazy.force foreign)))) in
+      Seq.map (fun doc -> put doc (if lets = [] && vars = [] then Lazy.force same else (bind doc; List.of_seq (t (List.to_seq (Lazy.force foreign)))))) docs
+  | _ -> refuse 9 "$lookup requires both or neither of 'localField' and 'foreignField' to be specified"
+
+and graph ~vars ~read spec : stage =
+  let name = "$graphLookup" in
+  let part = options name [ "from"; "startWith"; "connectFromField"; "connectToField"; "as"; "maxDepth"; "depthField"; "restrictSearchWithMatch" ] spec in
+  let text key = string name key (need name part key) in
+  let from = text "from" and out = Path.parse (text "connectFromField") and into = text "connectToField" in
+  let start = Expr.compile ~vars (need name part "startWith") and as_ = String.split_on_char '.' (text "as") in
+  let depth = Option.map (count name ~least:0 40100) (part "maxDepth") in
+  let field = Option.map (fun v -> String.split_on_char '.' (string name "depthField" v)) (part "depthField") in
+  let also = Option.value ~default:everything (part "restrictSearchWithMatch") in
+  ignore (Matcher.compile also);
+  let read from selector = read from (if also = everything then selector else Document [ ("$and", Array [ selector; also ]) ]) in
+  Seq.map (fun doc ->
+      let seen = Table.create 16 and asked = Table.create 16 and found = ref [] in
+      let rec go level keys =
+        let keys = List.filter (fun k -> (not (Table.mem asked k)) && (Table.add asked k (); true)) keys in
+        if keys <> [] && Option.fold ~none:true ~some:(fun d -> level <= d) depth then begin
+          let next =
+            List.filter
+              (fun d ->
+                let id = Option.value ~default:d (Bson.get d "_id") in
+                (not (Table.mem seen id)) && (Table.add seen id (); true))
+              (index read from into keys keys)
+          in
+          List.iter (fun d -> found := (match field with None -> d | Some f -> set f (Int64 (Int64.of_int level)) d) :: !found) next;
+          go (level + 1) (List.concat_map (values out) next)
+        end
+      in
+      go 0 (match Expr.run start doc with Array l -> l | v -> [ or_null v ]);
+      set as_ (Array (List.rev !found)) doc)
+
+(* ---- for an engine --------------------------------------------------------------------------- *)
+
+type head = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option; rest : Bson.t list }
+
+let fields stages =
+  let ( let* ) = Option.bind in
+  let also names more = List.fold_left (fun names n -> if List.mem n names then names else n :: names) names more in
+  let rec go names = function
+    | [] -> None
+    | stage :: rest ->
+      let name, spec = stage_of stage in
+      let keys = List.map (fun (k, _) -> Path.top k) (Bson.fields spec) in
+      let reads () = Option.map (also names) (Expr.fields spec) in
+      (match name with
+       | "$match" -> let* more = Matcher.(fields (compile spec)) in go (also names more) rest
+       | "$limit" | "$skip" | "$sample" | "$unset" -> go names rest
+       | "$sort" -> go (also names keys) rest
+       | "$unwind" | "$addFields" | "$set" -> let* names = reads () in go (also names keys) rest
+       (* after these there are other documents *)
+       | "$count" -> Some names
+       | "$group" | "$sortByCount" | "$bucket" | "$bucketAuto" | "$replaceRoot" | "$replaceWith" -> reads ()
+       | "$project" ->
+         let* names = reads () in
+         let left_out = Projection.(shows (compile spec) "\000") in
+         if left_out then go names rest else Some ("_id" :: also names keys)
+       | _ -> None)
+  in
+  go [] stages
+
+let split stages =
+  let rec go h stage stages =
+    let continue_ h stage' = go h stage' (List.tl stages) in
+    match stages with
+    | Bson.Document [ ("$match", (Document _ as s)) ] :: _ when stage = 0 ->
+      continue_ { h with selector = (if h.selector = everything then s else Document [ ("$and", Array [ h.selector; s ]) ]) } 0
+    | Document [ ("$sort", (Document (_ :: _) as sort)) ] :: _ when stage = 0 -> continue_ { h with sort } 1
+    | Document [ ("$skip", n) ] :: _ when stage <= 1 -> continue_ { h with skip = count "$skip" ~least:0 5107200 n } 2
+    | Document [ ("$limit", n) ] :: _ when stage <= 2 -> continue_ { h with limit = Some (count "$limit" ~least:1 15958 n) } 3
+    | rest -> { h with rest }
+  in
+  go { selector = everything; sort = everything; skip = 0; limit = None; rest = [] } 0 stages

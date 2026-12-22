@@ -1,62 +1,94 @@
-(* Exercises the new FFI (named sub-DBs, del, cursors, seek) through the typed facade, end-to-end under
-   a real Eio scheduler (write commits run off-scheduler via run_in_systhread). Asserts ordered
-   iteration, lower-bound seek, early-stop, delete semantics, and point lookups. *)
-module S = Store
+(* The table layer: ranges both ways, transactions that see nothing of each other, and no harm from errors. *)
+open Support
 
-let () =
-  Eio_main.run @@ fun _env ->
-  let dir =
-    Filename.concat (Filename.get_temp_dir_name ()) ("burrow_store_t" ^ string_of_int (Unix.getpid ()))
-  in
-  (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
-  let t = S.open_ ~durability:S.No_sync dir in
-  let db = S.db t "main" in
+let with_store f =
+  eio (fun _ ->
+      let dir = directory () in
+      Unix.mkdir dir 0o700;
+      let store = Store.open_ ~durability:No_sync dir in
+      Fun.protect ~finally:(fun () -> Store.close store) (fun () -> f store))
 
-  (* writes (inserted out of order; the B+-tree keeps them ordered) *)
-  S.write t (fun txn ->
-      S.put txn db "b" "2";
-      S.put txn db "a" "1";
-      S.put txn db "c" "3";
-      S.put txn db "d" "4");
+let write store f =
+  let txn = Store.begin_write store in
+  match f txn with v -> Store.commit store txn; v | exception e -> Store.abort txn; raise e
 
-  (* point gets *)
-  let g k = S.read t (fun txn -> S.get txn db k) in
-  assert (g "a" = Some "1");
-  assert (g "c" = Some "3");
-  assert (g "z" = None);
+let letters = [ "a"; "b"; "ba"; "c"; "d" ]
 
-  (* full ordered iteration *)
-  let all = ref [] in
-  S.read t (fun txn -> S.iter txn db (fun ~key ~data -> all := (key, data) :: !all; true));
-  assert (List.rev !all = [ ("a", "1"); ("b", "2"); ("c", "3"); ("d", "4") ]);
+let filled store =
+  write store (fun txn ->
+      let t = Store.db txn "t" in
+      List.iter (fun k -> Store.put txn t k (String.uppercase_ascii k)) letters;
+      t)
 
-  (* lower-bound seek *)
-  let from_c = ref [] in
-  S.read t (fun txn -> S.iter txn db ~from:"c" (fun ~key ~data:_ -> from_c := key :: !from_c; true));
-  assert (List.rev !from_c = [ "c"; "d" ]);
+let%test_unit "ranges, forwards and backwards" =
+  with_store (fun store ->
+      let t = filled store in
+      let scan ?rev lo hi = Store.read store (fun txn -> List.of_seq (Seq.map fst (Store.scan txn t ?rev { lo; hi }))) in
+      let is what expected got = check_eq what ~show:(String.concat " ") ~expected ~got in
+      is "all" letters (scan "" None);
+      is "all, back" (List.rev letters) (scan ~rev:true "" None);
+      is "b to c" [ "b"; "ba" ] (scan "b" (Some "c"));
+      is "b to c, back" [ "ba"; "b" ] (scan ~rev:true "b" (Some "c"));
+      is "between keys" [ "ba"; "c" ] (scan "b\000" (Some "cc"));
+      is "back from beyond the last" [ "d" ] (scan ~rev:true "cc" (Some "z"));
+      is "nothing there" [] (scan "x" None);
+      Store.read store (fun txn ->
+          check_eq "counted" ~show:string_of_int ~expected:3 ~got:(Store.count txn t { lo = "b"; hi = Some "d" });
+          check_eq "counted up to 2" ~show:string_of_int ~expected:2 ~got:(Store.count txn t ~most:2 Store.everything);
+          check_eq "entries" ~show:string_of_int ~expected:5 ~got:(Store.entries txn t)))
 
-  (* early stop after two *)
-  let two = ref [] in
-  S.read t (fun txn -> S.iter txn db (fun ~key ~data:_ -> two := key :: !two; List.length !two < 2));
-  assert (List.rev !two = [ "a"; "b" ]);
+let%test_unit "a reader keeps its state, and is used again" =
+  with_store (fun store ->
+      let t = filled store in
+      Store.read store (fun txn ->
+          let first = Store.id txn in
+          write store (fun w -> Store.put w t "a" "new"; check "the next number" (Store.id w = first + 1));
+          check "still the old one" (Store.get txn t "a" = Some "A");
+          Store.read store (fun txn -> check "another sees the new one" (Store.get txn t "a" = Some "new")));
+      Store.read store (fun txn -> check "and so does the first the next time" (Store.get txn t "a" = Some "new")))
 
-  (* delete semantics: returns whether present *)
-  assert (S.write t (fun txn -> S.del txn db "b"));
-  assert (not (S.write t (fun txn -> S.del txn db "b")));
-  assert (g "b" = None);
+let%test_unit "a child fails alone" =
+  with_store (fun store ->
+      let t = filled store in
+      write store (fun w ->
+          let c = Store.child w in
+          Store.put c t "x" "1";
+          Store.abort c;
+          let c = Store.child w in
+          check "added" (Store.add c t "y" "2");
+          check "not twice" (not (Store.add c t "y" "3"));
+          Store.commit_child c);
+      Store.read store (fun txn -> check "only the second" (Store.get txn t "x" = None && Store.get txn t "y" = Some "2")))
 
-  (* a second named sub-DB is independent *)
-  let other = S.db t "other" in
-  S.write t (fun txn -> S.put txn other "a" "X");
-  assert (S.read t (fun txn -> S.get txn other "a") = Some "X");
-  assert (g "a" = Some "1");
+let%test_unit "a scan that is left early, or by an exception, leaves nothing open" =
+  with_store (fun store ->
+      let t = filled store in
+      for _ = 1 to 2000 do
+        Store.read store (fun txn -> ignore (Seq.uncons (Store.scan txn t Store.everything)));
+        try Store.read store (fun txn -> Seq.iter (fun _ -> raise Exit) (Store.scan txn t Store.everything)) with Exit -> ()
+      done)
 
-  (* durability survives reopen (No_sync still flushes on clean close) *)
-  assert (S.durability t = S.No_sync);
-  S.close t;
-  let t2 = S.open_ ~durability:S.No_sync dir in
-  let db2 = S.db t2 "main" in
-  assert (S.read t2 (fun txn -> S.get txn db2 "d") = Some "4");
-  S.close t2;
+let%test_unit "readers in several domains" =
+  with_store (fun store ->
+      let t = filled store in
+      let read () = for _ = 1 to 5000 do Store.read store (fun txn -> if Store.get txn t "c" <> Some "C" then failwith "lost") done in
+      List.iter Domain.join (List.init 3 (fun _ -> Domain.spawn read)))
 
-  print_string "store smoke: OK\n"
+let%test_unit "a full map refuses the write and nothing else" =
+  eio (fun _ ->
+      let dir = directory () in
+      Unix.mkdir dir 0o700;
+      let store = Store.open_ ~map_size:(4 lsl 20) ~durability:No_sync dir in
+      let t = write store (fun txn -> Store.db txn "t") in
+      let big = String.make 200_000 'x' in
+      let rec go n = match write store (fun txn -> Store.put txn t (string_of_int n) big) with () -> go (n + 1) | exception Store.Full_disk -> n in
+      let n = go 0 in
+      check "some went in" (n > 0);
+      Store.read store (fun txn -> check_eq "all of them are there" ~show:string_of_int ~expected:n ~got:(Store.entries txn t));
+      write store (fun txn -> Store.clear txn t);
+      (* what a transaction frees can be used from the second after it on: a crash may still go back to the one before *)
+      write store (fun txn -> Store.put txn t "small" "x");
+      write store (fun txn -> Store.put txn t "again" big);
+      Store.close store)
+
+let () = exit (run ())

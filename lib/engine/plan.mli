@@ -1,28 +1,31 @@
-(* Plan — the access path the planner chose for a query. The executor interprets it into a candidate
-   document stream that the residual matcher then filters. Pure data (depends only on Bson). *)
+(** How a query finds its documents: by [_id], through an index, through one for each branch of an [$or], or by looking at
+    all of them. *)
 
-type range = {
-  lo : string option;  (** encoded inclusive lower bound to seek to (None = from the start) *)
-  excl_lo : bool;  (** drop entries whose key equals [lo] ([$gt]) *)
-  hi : string option;  (** encoded upper bound (None = to the end) *)
-  excl_hi : bool;  (** exclusive upper ([$lt]) vs inclusive ([$lte] / equality / prefix) *)
+type source =
+  | Records  (** the documents themselves, by [_id] *)
+  | Entries of Catalog.index
+
+type run = { prefix : int;  (** the bytes that all its keys share *) ranges : Store.range list }
+
+type scan = {
+  source : source;
+  runs : run list;  (** several are merged, by what follows their prefixes *)
+  backwards : bool;
 }
-(** A contiguous key range over an index. Equality is [lo = hi]; a compound bound concatenates the
-    leading equality fields into the prefix; an open side is [None]. *)
 
-type t =
-  | Id_point of Bson.t  (** [_id] equality — a single point lookup on the clustered record store *)
-  | Index_scan of {
-      index : string;  (** the index name; the executor resolves it on the collection *)
-      ranges : range list;  (** scanned and unioned (deduped by record key) — one each for [$in] values *)
-      sorted : bool;  (** the scan order already satisfies the query sort, so the executor skips sorting *)
-      reverse : bool;  (** scan back-to-front (LAST->PREV) — an ascending index serving a descending
-                           sort (or vice versa); only paired with a single full range *)
-    }
-  | Index_union of (string * range list) list
-      (** union (deduped by record key) of per-index scans — one entry per [$or] clause when every
-          clause is index-served; the residual matcher then applies the full selector *)
-  | Index_intersect of (string * range list) list
-      (** INTERSECTION (by record key) of per-index scans — for an AND of equality conditions on
-          separately-indexed fields that no single index covers; the residual matcher confirms *)
-  | Collection_scan  (** full scan in [_id] order; the residual matcher filters *)
+type t = {
+  scans : scan list;  (** all of them count, and a document may come up in more than one *)
+  sorted : bool;  (** they give the documents in the order that was asked for *)
+  exact : bool;  (** and only documents that match, each once *)
+  whole : bool;  (** every document of the collection is looked at, to find some of them *)
+}
+
+val one_id : scan -> string option
+(** The key, if this looks for one document in the records. *)
+
+val choose :
+  Catalog.collection -> Query.Matcher.t -> Query.Sorter.t -> limited:bool -> count:(scan -> most:int -> int) -> t
+(** [count] is asked where several indexes would do, and says how many entries a scan has. *)
+
+val explain : t -> Bson.t
+(** The stages as [explain] names them. *)

@@ -1,0 +1,8 @@
+val compile : Bson.t -> Bson.t -> bool
+(** The test a [$jsonSchema] makes. Keywords and types that MongoDB does not know are refused. *)
+
+val type_codes : Bson.t -> int list
+(** What [$type] takes: a name, a number, or an array of them. *)
+
+val type_code : Bson.t -> int
+val type_name : Bson.t -> string
