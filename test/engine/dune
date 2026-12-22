@@ -1,0 +1,31 @@
+; The engine's own modules are tested directly too, through Burrow__.
+
+(tests
+ (names
+  test_backup
+  test_blob
+  test_concurrent
+  test_diff
+  test_engine
+  test_explain
+  test_governance
+  test_held
+  test_index
+  test_key_codec
+  test_multikey
+  test_observe
+  test_online_index
+  test_oplog
+  test_pitr
+  test_record_codec
+  test_replica
+  test_store
+  test_txn
+  test_usage
+  test_writes)
+ (package burrow)
+ (flags
+  (:standard -open Burrow__))
+ (libraries burrow eio_main hunt.unit unix)
+ (preprocess
+  (pps hunt.ppx)))

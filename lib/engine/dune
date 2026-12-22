@@ -1,0 +1,11 @@
+(library
+ (name burrow)
+ (public_name burrow)
+ (flags
+  (:standard -open Burrow_core))
+ (libraries
+  (re_export burrow.core)
+  burrow_lmdb
+  eio
+  eio.unix
+  unix))

@@ -1,0 +1,6 @@
+(tests
+ (names test_db)
+ (package burrow)
+ (libraries burrow.db contract eio_main hunt.unit unix)
+ (preprocess
+  (pps hunt.ppx)))

@@ -1,0 +1,6 @@
+(library
+ (name burrow_db)
+ (public_name burrow.db)
+ (flags
+  (:standard -open Burrow_core))
+ (libraries burrow burrow.server eio unix))

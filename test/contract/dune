@@ -1,0 +1,3 @@
+(library
+ (name contract)
+ (libraries burrow.db hunt.unit eio unix))

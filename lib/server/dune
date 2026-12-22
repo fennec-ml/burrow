@@ -1,0 +1,16 @@
+(library
+ (name burrow_server)
+ (public_name burrow.server)
+ (flags
+  (:standard -open Burrow_core))
+ (libraries
+  burrow
+  base64
+  digestif
+  eio
+  mirage-crypto-rng
+  mirage-crypto-rng.unix
+  tls
+  tls-eio
+  unix
+  x509))

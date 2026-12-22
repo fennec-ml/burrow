@@ -1,0 +1,148 @@
+type endpoint = {
+  host : string;
+  port : int;
+  login : (string * string) option;
+  tls : (string * string) option;
+  read_only : bool;
+}
+
+type t =
+  | Memory
+  | Burrow of { dir : string; db : string; endpoint : endpoint option; sync : bool }
+  | Mongo of { uri : string; db : string }
+
+let default_port = 27017
+let default_db = "test"
+
+let after prefix s =
+  let n = String.length prefix in
+  if String.starts_with ~prefix s then Some (String.sub s n (String.length s - n)) else None
+
+(* "a:b" -> ("a", Some "b") *)
+let cut c s =
+  match String.index_opt s c with
+  | Some i -> (String.sub s 0 i, Some (String.sub s (i + 1) (String.length s - i - 1)))
+  | None -> (s, None)
+
+let hex c =
+  match c with
+  | '0' .. '9' -> Some (Char.code c - 48)
+  | 'a' .. 'f' -> Some (Char.code c - 87)
+  | 'A' .. 'F' -> Some (Char.code c - 55)
+  | _ -> None
+
+let decode s =
+  let b = Buffer.create (String.length s) and n = String.length s in
+  let rec go i =
+    if i < n then
+      match if s.[i] = '%' && i + 2 < n then (hex s.[i + 1], hex s.[i + 2]) else (None, None) with
+      | Some h, Some l ->
+        Buffer.add_char b (Char.chr ((h * 16) + l));
+        go (i + 3)
+      | _ ->
+        Buffer.add_char b s.[i];
+        go (i + 1)
+  in
+  go 0;
+  Buffer.contents b
+
+let ( let* ) = Result.bind
+
+let parse_port = function
+  | None | Some "" -> Ok default_port
+  | Some p -> (
+    match int_of_string_opt p with
+    | Some n when n >= 0 && n < 65536 -> Ok n
+    | _ -> Error (Printf.sprintf "%S is not a port" p))
+
+(* [::1]:27017, 127.0.0.1:27017, :27017 *)
+let parse_host s =
+  match after "[" s with
+  | Some rest -> (
+    match cut ']' rest with
+    | host, Some port ->
+      let* port = parse_port (after ":" port) in
+      Ok (host, port)
+    | _, None -> Error (Printf.sprintf "%S has no closing bracket" s))
+  | None ->
+    let host, port = cut ':' s in
+    let* port = parse_port port in
+    Ok ((if host = "" then "127.0.0.1" else host), port)
+
+type params = { tls_ : bool; cert : string option; key : string option; read_only_ : bool; nosync : bool }
+
+let parse_params query =
+  let flag name = function
+    | None | Some "" | Some "1" | Some "true" -> Ok true
+    | Some "0" | Some "false" -> Ok false
+    | Some v -> Error (Printf.sprintf "%s is true or false, not %S" name v)
+  in
+  List.fold_left
+    (fun acc param ->
+      let* acc = acc in
+      let name, value = cut '=' param in
+      let value = Option.map decode value in
+      match name with
+      | "" -> Ok acc
+      | "tls" -> Result.map (fun tls_ -> { acc with tls_ }) (flag name value)
+      | "cert" -> Ok { acc with cert = value }
+      | "key" -> Ok { acc with key = value }
+      | "readonly" -> Result.map (fun read_only_ -> { acc with read_only_ }) (flag name value)
+      | "nosync" -> Result.map (fun nosync -> { acc with nosync }) (flag name value)
+      | other -> Error (Printf.sprintf "there is no option %S; the options are tls, cert, key, readonly and nosync" other))
+    (Ok { tls_ = false; cert = None; key = None; read_only_ = false; nosync = false })
+    (String.split_on_char '&' query)
+
+let parse_burrow rest =
+  let rest, query = cut '?' rest in
+  let authority, path =
+    match String.index_opt rest '/' with
+    | Some i -> (String.sub rest 0 i, String.sub rest i (String.length rest - i))
+    | None -> (rest, "")
+  in
+  let* p = parse_params (Option.value query ~default:"") in
+  let path = decode path in
+  let db = Filename.basename path in
+  let* () =
+    if path = "" || db = "/" || db = "." then
+      Error "a burrow:// address ends in an absolute path, the last part of it the database: burrow:///var/lib/app/main"
+    else Ok ()
+  in
+  let* tls =
+    match (p.cert, p.key) with
+    | Some cert, Some key -> Ok (Some (cert, key))
+    | None, None when not p.tls_ -> Ok None
+    | _ -> Error "tls takes two files: ?tls&cert=/path/to/cert.pem&key=/path/to/key.pem"
+  in
+  let* endpoint =
+    if authority = "" then
+      if tls <> None || p.read_only_ then Error "tls and readonly are for the endpoint, and this address names no host and port"
+      else Ok None
+    else
+      let login, host =
+        match String.rindex_opt authority '@' with
+        | Some i -> (Some (String.sub authority 0 i), String.sub authority (i + 1) (String.length authority - i - 1))
+        | None -> (None, authority)
+      in
+      let* login =
+        match Option.map (cut ':') login with
+        | None -> Ok None
+        | Some (user, Some password) when user <> "" -> Ok (Some (decode user, decode password))
+        | Some _ -> Error "a login is a user and a password: burrow://user:password@host:port/path"
+      in
+      let* host, port = parse_host host in
+      Ok (Some { host; port; login; tls; read_only = p.read_only_ })
+  in
+  Ok (Burrow { dir = Filename.dirname path; db; endpoint; sync = not p.nosync })
+
+let mongo_db rest =
+  match cut '/' (fst (cut '?' rest)) with _, Some db when db <> "" -> decode db | _ -> default_db
+
+let parse s =
+  let s = String.trim s in
+  match (after "burrow://" s, after "mongodb://" s, after "mongodb+srv://" s) with
+  | Some rest, _, _ -> parse_burrow rest
+  | _, Some rest, _ | _, _, Some rest -> Ok (Mongo { uri = s; db = mongo_db rest })
+  | None, None, None ->
+    if s = ":memory:" then Ok Memory
+    else Error "a database address starts with burrow:// or mongodb://, or it is :memory:"

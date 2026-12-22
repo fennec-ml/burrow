@@ -1,0 +1,15 @@
+; dune exec --release bench/engine.exe
+
+(executables
+ (names durable engine)
+ (modules durable engine)
+ (flags
+  (:standard -open Burrow_core))
+ (libraries burrow eio_main unix))
+
+(executable
+ (name three)
+ (modules three)
+ (flags
+  (:standard -open Burrow_core))
+ (libraries burrow burrow.db burrow-mongoc eio_main unix))

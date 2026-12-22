@@ -1,0 +1,21 @@
+(library
+ (name burrow_mongoc)
+ (public_name burrow-mongoc)
+ (flags
+  (:standard -open Burrow_core))
+ (foreign_stubs
+  (language c)
+  (names mongoc_stubs)
+  (flags
+   (:include c_flags.sexp)))
+ (c_library_flags
+  (:include c_library_flags.sexp))
+ (libraries burrow.core burrow.db eio eio.unix unix))
+
+(rule
+ (targets c_flags.sexp c_library_flags.sexp)
+ (deps
+  (:build vendor/build.sh)
+  (glob_files %{project_root}/mongo-c-driver-*.tar.gz))
+ (action
+  (run vendor/discover.exe -build %{build})))

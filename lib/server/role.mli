@@ -1,0 +1,5 @@
+(** What a login may do. ["*"] stands for every database. *)
+
+type t = Read of string | Read_write of string | Root
+
+val allows : write:bool -> db:string -> t -> bool

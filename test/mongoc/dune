@@ -1,0 +1,30 @@
+; These need a mongod, and mongosh, on the PATH. A test that finds none says so and is skipped.
+
+(library
+ (name support)
+ (modules support)
+ (libraries burrow.server burrow-mongoc eio_main hunt.unit))
+
+(executable
+ (name reap_child)
+ (modules reap_child)
+ (libraries burrow-mongoc))
+
+(tests
+ (names
+  test_burrow_vs_mongod
+  test_contract
+  test_diff
+  test_gridfs_mongod
+  test_mongod
+  test_wire_mongosh
+  test_wire_server
+  test_wire_tls)
+ (modules :standard \ support reap_child)
+ (deps reap_child.exe)
+ (package burrow-mongoc)
+ (flags
+  (:standard -open Support))
+ (libraries burrow burrow.db burrow.server burrow-mongoc contract support eio_main hunt.unit mirage-crypto-rng.unix ptime tls unix x509)
+ (preprocess
+  (pps hunt.ppx)))

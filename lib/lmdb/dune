@@ -1,0 +1,12 @@
+; LMDB 1.0 (mdb.c, midl.c) and the binding to it, the only unsafe code here. A named semaphore guards the writer, as on
+; macOS: LMDB's default on Linux is a mutex that only the thread that took it can release, and a commit runs in another
+; thread than the one its transaction began in.
+
+(library
+ (name burrow_lmdb)
+ (package burrow)
+ (foreign_stubs
+  (language c)
+  (names mdb midl lmdb_stubs)
+  (flags
+   (-O2 -w -DMDB_USE_POSIX_SEM=1))))

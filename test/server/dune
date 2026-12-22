@@ -1,0 +1,8 @@
+(tests
+ (names test_authz test_bson_wire test_change_event test_frame test_replication test_scram)
+ (package burrow)
+ (flags
+  (:standard -open Burrow_server__))
+ (libraries base64 burrow burrow.server digestif eio_main hunt.unit unix)
+ (preprocess
+  (pps hunt.ppx)))
