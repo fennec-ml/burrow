@@ -11,6 +11,7 @@ type t = {
   login_needed : bool;
   key_file : string option;
   replica_set : string option;
+  changes : Burrow.Oplog.reach option;
   slow_ms : int;
   profiling : Burrow_server.profiling;
   parameters : (string * string) list;
@@ -32,6 +33,8 @@ let refuse code fmt = Printf.ksprintf (fun why -> raise (Refused (code, why))) f
 let text given key = match List.assoc_opt key given with Some (Bson.String s) -> Some s | _ -> None
 let number given key ~default = match List.assoc_opt key given with Some (Bson.Int n) -> n | _ -> default
 let flag ?(default = false) given key = match List.assoc_opt key given with Some (Bson.Bool b) -> b | _ -> default
+
+let some_number given key = Option.bind (List.assoc_opt key given) Bson.as_float
 
 let one_of given key ~default values =
   match text given key with
@@ -137,6 +140,13 @@ let parameter (key, v) =
   | key, String value when String.starts_with ~prefix key -> Some (String.sub key (String.length prefix) (String.length key - String.length prefix), value)
   | _ -> None
 
+let changes given =
+  match (some_number given "replication.oplogSizeMB", some_number given "storage.oplogMinRetentionHours") with
+  | None, None -> None
+  | Some size, _ when size <= 0. -> refuse 2 "bad --oplogSize, arg must be greater than 0,found: %g" size
+  | _, Some hours when hours < 0. -> refuse 2 "storage.oplogMinRetentionHours must be greater than or equal to 0"
+  | megabytes, hours -> Some (Burrow.Oplog.resized ?megabytes ?hours Burrow.Oplog.usual)
+
 let is_for_tests (name, _) = name = "enableTestCommands"
 
 let of_given given =
@@ -153,7 +163,7 @@ let of_given given =
   in
   { directory = directory given; port = between given "net.port" 0 65535 ~default:27017; hosts = hosts given; socket;
     most_connections = between given "net.maxIncomingConnections" 5 max_int ~default:1_000_000; tls = tls given; login_needed; key_file;
-    replica_set = (match text given "replication.replSet" with Some name -> Some name | None -> text given "replication.replSetName");
+    replica_set = (match text given "replication.replSet" with Some name -> Some name | None -> text given "replication.replSetName"); changes = changes given;
     slow_ms = between given "operationProfiling.slowOpThresholdMs" (-1) max_int ~default:100; profiling = profiling given; parameters;
     test_commands = List.exists (fun (_, value) -> not (List.mem value [ "0"; "false" ])) for_tests; log; fork;
     pid_file = text given "processManagement.pidFilePath"; time_zones = text given "processManagement.timeZoneInfo"; given = nested given; without_effect }

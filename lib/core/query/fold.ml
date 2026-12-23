@@ -130,7 +130,7 @@ let union () = let all = add_to_set () in { all with add = elements "$setUnion" 
 (* in the place of the field of that name, or behind the others *)
 let[@tail_mod_cons] rec put name v = function
   | [] -> [ (name, v) ]
-  | (k, _) :: rest when String.equal k name -> (name, v) :: rest
+  | (k, _) :: rest when Bson.same_name k name -> (name, v) :: rest
   | field :: rest -> field :: put name v rest
 
 let merge () =

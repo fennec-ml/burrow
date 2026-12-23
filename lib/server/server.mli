@@ -31,7 +31,7 @@ type t = {
 
 val make :
   sw:Eio.Switch.t -> read_only:bool -> max_message_bytes:int -> most_connections:int -> accounts:Accounts.t -> tuning:Tuning.t ->
-  profiling:Profiles.settings -> ?replica_set:Replica_set.t -> ?program:Program.t -> test_commands:bool -> Databases.t -> t
+  profiling:Profiles.settings -> ?replica_set:Replica_set.t -> ?log:Oplog.reach -> ?program:Program.t -> test_commands:bool -> Databases.t -> t
 
 (** {1 Databases} *)
 

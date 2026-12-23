@@ -36,6 +36,19 @@ let%test_unit "a transaction that lost against another program runs again [budge
       check_eq "twice, and committed once" ~expected:(2, 1) ~got:(!runs, !committed);
       check_eq "both changes" ~expected:[ Some 2 ] ~got:(List.map (fun d -> Bson.get_int d "n") (Burrow_db.find c (Backend.query ()))))
 
+let%test_unit "a validator that is there already is left alone [budget 30s: it starts a mongod]" =
+  on_both (fun t ->
+      let c = Burrow_db.collection t.db "c" in
+      let requires field = Some (d [ ("$jsonSchema", d [ ("required", Bson.array [ s field ]) ]) ]) in
+      let point mode data = ignore (t.admin [ ("configureFailPoint", s "failCommand"); ("mode", s mode); ("data", d data) ]) in
+      Burrow_db.ensure_validator c (requires "a");
+      point "alwaysOn" [ ("failCommands", Bson.array [ s "collMod" ]); ("errorCode", i 13) ];
+      Burrow_db.ensure_validator c (requires "a");
+      refused 13 (fun () -> Burrow_db.ensure_validator c (requires "b"));
+      point "off" [];
+      Burrow_db.ensure_validator c (requires "b");
+      refused 121 (fun () -> Burrow_db.insert c (d [ ("a", i 1) ])))
+
 let%test_unit "many at once [budget 30s: it starts a mongod]" =
   on_both (fun t ->
       let c = Burrow_db.collection t.db "c" in

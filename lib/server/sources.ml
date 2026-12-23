@@ -77,7 +77,9 @@ let session_fields = Fields.(make [ ("users", Each (Part Sessions.user_fields));
 let sessions ask name spec =
   is_object name 14 spec;
   Fields.check_all session_fields name spec;
-  Sessions.listed ask ~all:(Fields.flag spec "allUsers")
+  let all = Fields.flag spec "allUsers" and users = Fields.list spec "users" in
+  if all && users <> [] then Refused.refuse 12 "%s may not specify {allUsers:true} and {users:[...]} at the same time" name;
+  Sessions.listed ask ~all ~users
 
 (* ---- all of them --------------------------------------------------------------------------------------------- *)
 
@@ -95,5 +97,5 @@ let of_ (ask : Ask.t) ?vars collection stages =
   | Document [ ("$collStats", spec) ] :: rest, Some name -> Some (Seq.return (collection_stats ask name spec), rest)
   | Document [ ("$indexStats", spec) ] :: rest, Some name -> Some (List.to_seq (index_stats ask name spec), rest)
   | Document [ ("$planCacheStats", spec) ] :: rest, Some name -> plan_stats ask name spec; Some (Seq.empty, rest)
-  | Document [ ("$listSearchIndexes", _) ] :: _, _ -> Refused.refuse 31082 "Burrow has no search indexes"
+  | Document [ ("$listSearchIndexes", _) ] :: _, _ -> Indexes.search ask
   | _ -> None

@@ -1,5 +1,10 @@
 open Refused
-module Names = Map.Make (String)
+
+(* in any order, and most names are as long as no other here *)
+module Names = Map.Make (struct
+  type t = string
+  let compare a b = match Int.compare (String.length a) (String.length b) with 0 -> String.compare a b | c -> c
+end)
 
 type node =
   | Keep

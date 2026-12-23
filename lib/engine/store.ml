@@ -103,6 +103,13 @@ let confirm t id = if t.durability = Full then within t (fun () -> save t id)
 let durability t = t.durability
 let saving t = Atomic.get t.saving <> None
 
+let newest t = within t (fun () -> L.newest t.env)
+let bell t = within t (fun () -> guarded L.bell t.env)
+let listen t = within t (fun () -> L.listen t.env)
+let ring t = try within t (fun () -> L.ring t.env) with Closed -> ()
+let give_time t : Clock.time = L.give_time t.env
+let settle t (time : Clock.time) = within t (fun () -> L.settle t.env time)
+
 let backup t ~dir ~compact =
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
   within t (fun () -> Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ()))
@@ -217,6 +224,8 @@ let nearest txn ~records ~at_once ?(ending = ignore) way centre =
 
 let walk txn db ?at_once ?(rev = false) ?(certain = true) range =
   scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain } ]
+
+let between txn ~now db = Option.map (fun changes -> (changes, hold txn (fun () -> Between.close changes))) (guarded (Between.open_ ~was:txn.raw ~now:now.raw) db)
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in

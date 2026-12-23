@@ -1,66 +1,110 @@
 (** What was written, in order, in the same transaction that wrote it: for change streams, for replicas, and for taking a
-    backup forward to a later moment.
+    backup forward to a later moment. It is kept only if someone has asked for it.
 
     A new document is in it as it is, and a change as {!Query.Delta} has it. So an entry can only be applied to what was there
-    before it, which the numbers tell. *)
+    before it, which the numbers tell.
 
-type op = Insert | Update | Delete | Command  (** of the catalog; its document says what *)
+    All that one transaction has written has one time, and the transaction gets it when it is committed: so what a reader does not
+    see yet is always later than what he sees. *)
 
 type what =
-  | Nothing
-  | Document of string  (** encoded; for an update what has taken the place of another *)
+  | Inserted of string  (** the document, encoded *)
+  | Replaced of string  (** what has taken its place *)
   | Changed of Query.Delta.t
+  | Deleted
+  | Command of Bson.t  (** a change of the catalog: what was done, with its options or names *)
 
 type entry = {
-  lsn : int64;  (** counts from 1 *)
-  time : Clock.time;
-  wall : float;
-  op : op;
-  ns : string;  (** the collection *)
-  id : Bson.t;
+  lsn : int;  (** counts from 1 *)
+  index : int;  (** which of its transaction it is, from 0 *)
+  time : Clock.time;  (** of its transaction *)
+  session : Bson.t option;  (** what change streams tell of the transaction, if a client has begun it: [txnNumber] and [lsid] *)
+  ns : string;  (** the collection, or nothing if it is about all of them *)
+  uuid : string;  (** its UUID, 16 bytes; none of a view or a time series *)
+  id : Bson.t;  (** of the document *)
+  before : string option;  (** the document as it was, if its collection keeps that *)
   what : what;
 }
 
 val encode : entry -> string
+(** By itself, for another machine. *)
+
 val decode : string -> entry
 
-type place = { lsn : int64; time : Clock.time }
+type place = { lsn : int; time : Clock.time }
 (** Behind an entry. *)
 
 val start : place
 (** Before all of them. *)
 
-(** {2 For the engine} *)
+type reach = { bytes : int; seconds : float; at_least : float }
+(** How far back it goes: for so many seconds, but it takes no more than about so many bytes of the file, unless it would go back less
+    than [at_least] seconds then. The last transaction is always there. *)
+
+val usual : reach
+(** Three days, and a gigabyte, at least nothing. *)
+
+val resized : ?megabytes:float -> ?hours:float -> reach -> reach
+(** As MongoDB says it: it may always become so large, whatever its age, and so many hours are always there, whatever their size. *)
+
+(** {2 Reading} *)
 
 type t
 
-val open_ : keep:int -> Store.t -> t
-(** With [keep] zero nothing is logged. *)
+val first : t -> _ Store.txn -> int
+(** The number of the first entry that is there. If there are none, it is that of the next one. *)
+
+val last : t -> _ Store.txn -> place
+(** Behind all of them. *)
+
+val at : t -> _ Store.txn -> Clock.time -> place option
+(** Behind all that are not later than this time; [None] if some of those after it may have been dropped. *)
+
+val transaction : t -> _ Store.txn -> Clock.time -> int option
+(** The number of the first entry that has exactly this time. *)
+
+val read : t -> _ Store.txn -> after:int -> ?upto:int -> ?ns:string -> ?bytes:int -> int -> (entry list * place) option
+(** Looks at so many of the next, or until those that it gives have so many bytes, and says how far it got. [None] if some of
+    them have been dropped.
+    @param ns gives only those of this collection, and all commands *)
+
+val collections : t -> _ Store.txn -> after:int -> string list option
+(** Those that the entries behind this one are about, if they are not too many to look at. *)
+
+(** {2 For the engine} *)
+
+val open_ : ?new_with:reach -> Store.t -> t
+(** @param new_with a database in which nothing was ever written keeps a log from now on, as with {!keep} *)
+
+val reach : t -> reach option
+(** [None] if no log is kept. That is written in the database, for all processes that write to it. *)
 
 val kept : t -> bool
 
-val resume : t -> _ Store.txn -> unit
-(** To be called first in every write transaction: another process may have written. *)
+val reload : t -> _ Store.txn -> unit
+(** Another process may have changed that. *)
 
-val append : t -> [ `W ] Store.txn -> op -> ns:string -> id:Bson.t -> what -> unit
+type added
+(** What one transaction adds. *)
 
-val record : t -> [ `W ] Store.txn -> entry -> unit
-(** As it was given elsewhere, with its number. *)
+val nothing : added
 
-val trim : t -> [ `W ] Store.txn -> unit
-(** To the last [keep]. *)
+val added : t -> _ Store.txn -> added
+(** Nothing yet, at its beginning. *)
 
-val read : t -> _ Store.txn -> after:place -> ?ns:string -> ?bytes:int -> int -> entry list * place
-(** Looks at so many of the next, or until those that it gives have so many bytes, and says how far it got.
-    @param ns gives only those of this collection, and all that are of the catalog *)
+val append : t -> [ `W ] Store.txn -> added -> ns:string -> uuid:string -> id:Bson.t -> ?before:string -> what -> added
+(** If a part of a transaction is given up, the rest goes on from what there was before that. *)
 
-val goes_on : t -> _ Store.txn -> after:place -> bool
-(** Whether all that came after it is still there. *)
+val copy : t -> [ `W ] Store.txn -> entry -> added
+(** One that was written elsewhere, with its number and its time. *)
 
-val first : t -> _ Store.txn -> int64
-(** 0 if there are none. *)
+val keep : t -> [ `W ] Store.txn -> reach option -> empty:bool -> added * (unit -> unit)
+(** Keeps one from now on, or none, and says how to take that back if the transaction is given up. What an earlier one had is gone,
+    for something may have been written since.
+    @param empty there are no collections yet, so this one has all from the beginning *)
 
-val last : t -> _ Store.txn -> place
+val close : t -> [ `W ] Store.txn -> ?session:Bson.t -> added -> place
+(** Gives them their time, and drops old ones. The transaction is to be committed now. *)
 
-val at : t -> _ Store.txn -> Clock.time -> place option
-(** Behind all that are not later than this time; [None] if some of those after it may have been trimmed. *)
+val committed : t -> id:int -> place -> unit
+(** With what {!close} gave, and the number of the transaction. *)

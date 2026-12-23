@@ -22,7 +22,9 @@ let tx state = Option.map (fun h -> h.tx) state.held
 
 (* ---- how long one lasts ---------------------------------------------------------------------------------- *)
 
-let too_old (t, i) = Refused.refuse 239 "Read timestamp Timestamp(%d, %d) is older than the oldest available timestamp." t i
+let too_old time =
+  let seconds, number = Clock.parts time in
+  Refused.refuse 239 "Read timestamp Timestamp(%d, %d) is older than the oldest available timestamp." seconds number
 
 (* who is reading comes to an end first *)
 let close h = if h.over && h.readers = 0 then Engine.abort_txn h.engine h.tx
@@ -94,20 +96,20 @@ let at t engine time =
   match List.find_opt (fun h -> h.engine == engine && h.since <= time && time <= h.until) t.all with
   | Some h -> of_ h time
   | None ->
-    (* what is just being written may have got an earlier time already *)
-    Engine.together engine ignore;
+    Engine.settle engine time;
     let h = latest t engine in
     if h.since > time then too_old time else of_ h time
 
 let take t engine wanted =
-  let ((seconds, i) as now) = Clock.now () in
+  let now = Clock.now () in
   match (engine, wanted) with
-  | _, Some (0, 0) -> Refused.refuse 72 "atClusterTime cannot be a null timestamp"
-  | _, Some ((s, n) as time) when time > now ->
+  | _, Some time when time = Clock.none -> Refused.refuse 72 "atClusterTime cannot be a null timestamp"
+  | _, Some time when time > now ->
+    let s, n = Clock.parts time and seconds, number = Clock.parts now in
     Refused.refuse 72
       "readConcern atClusterTime value must not be greater than the current clusterTime. Requested clusterTime: { ts: Timestamp(%d, %d) }; current clusterTime: { ts: Timestamp(%d, %d) }"
-      s n seconds i
+      s n seconds number
   | None, _ -> { time = Option.value ~default:now wanted; held = None }
-  | Some e, _ when not (Engine.has_log e) -> Refused.refuse 123 "node needs to be a replica set member to use read concern"
+  | Some e, _ when Engine.log e = None -> Refused.refuse 123 "node needs to be a replica set member to use read concern"
   | Some e, None -> let h = latest t e in of_ h (Engine.time e h.tx)
   | Some e, Some time -> at t e time
