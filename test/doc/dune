@@ -1,0 +1,114 @@
+; The compiler reads every example of the documentation, and the first program of README.md has to print what stands there.
+
+(executable
+ (name extract)
+ (modules extract)
+ (flags
+  (:standard \ -open Burrow_core)))
+
+(library
+ (name names)
+ (modules names)
+ (flags
+  (:standard \ -open Burrow_core))
+ (libraries burrow.core))
+
+(rule
+ (deps
+  (:pages ../../README.md ../../doc/index.mld ../../doc/server.mld)
+  (:public ../../lib/db/burrow_db.mli ../../lib/server/burrow_server.mli ../../lib/text/burrow_text.mli ../../mongoc/burrow_mongoc.mli ../../mongoc/mongod.mli)
+  (:core
+   ../../lib/core/backend.ml
+   (glob_files_rec ../../lib/core/*.mli))
+  (:engine ../../doc/operation.mld ../../lib/engine/engine.mli ../../lib/engine/databases.mli)
+  (:within_engine
+   (glob_files ../../lib/engine/*.mli))
+  (:within_raw
+   (glob_files ../../lib/raw/*.mli))
+  (:within_server
+   (glob_files ../../lib/server/*.mli))
+  (:within_text
+   (glob_files_rec ../../lib/text/*.mli))
+  (:within_collation
+   (glob_files ../../lib/collation/*.mli))
+  (:within_mongoc
+   (glob_files ../../mongoc/*.mli)))
+ (action
+  (with-stdout-to
+   examples.ml
+   (run
+    ./extract.exe
+    examples
+    --open
+    Burrow_core
+    %{pages}
+    %{public}
+    %{core}
+    --open
+    Burrow
+    %{engine}
+    --open
+    "Burrow Burrow_raw Burrow__"
+    %{within_engine}
+    --open
+    "Burrow Burrow_raw"
+    %{within_raw}
+    --open
+    "Burrow Burrow__ Burrow_server__"
+    %{within_server}
+    --open
+    "Burrow_core Burrow_text__"
+    %{within_text}
+    --open
+    "Burrow_core Burrow_collation"
+    %{within_collation}
+    --open
+    "Burrow_core Burrow_mongoc Burrow_mongoc__"
+    %{within_mongoc}))))
+
+(library
+ (name examples)
+ (modules examples)
+ (modes byte)
+ (flags
+  (:standard -w -a \ -open Burrow_core))
+ (libraries names burrow burrow.db burrow.server burrow.text burrow-mongoc burrow_raw eio_main))
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (= %{profile} dev))
+ (deps examples.cma)
+ (action
+  (progn)))
+
+(rule
+ (with-stdout-to
+  shop.ml
+  (run ./extract.exe program %{dep:../../README.md})))
+
+(executable
+ (name shop)
+ (modules shop)
+ (flags
+  (:standard \ -open Burrow_core))
+ (libraries burrow.db eio_main))
+
+(rule
+ (with-stdout-to
+  said
+  (run ./extract.exe output %{dep:../../README.md})))
+
+(rule
+ (with-stdout-to
+  printed
+  (pipe-stdout
+   (run ./shop.exe)
+   (run ./extract.exe ids))))
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (= %{profile} dev))
+ (action
+  (diff said printed)))

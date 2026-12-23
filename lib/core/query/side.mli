@@ -6,8 +6,8 @@
     MongoDB asks the library S2, which does it like this, and where corners are whole degrees one can see which side it is.
 
     {[
-      let at lng lat = Globe.point lng lat in
-      Side.of_way (at 0. 0.) (at 2. 0.) (at 1. 1.) = 1 (* north of the equator, to the left of who goes east *)
+      let at lng lat = Query.Globe.point lng lat in
+      Query.Side.of_way (at 0. 0.) (at 2. 0.) (at 1. 1.) = 1 (* north of the equator, to the left of who goes east *)
     ]} *)
 
 val of_way : Globe.t -> Globe.t -> Globe.t -> int

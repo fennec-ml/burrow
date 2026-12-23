@@ -7,7 +7,7 @@
 
     {[
       (* with the lock of whoever writes *)
-      let known = Commits.add commits { id; place } work.touched in
+      let known = Commits.add commits { id; place } touched in
       (* without it *)
       let news = if known then Commits.confirm commits id else Commits.catch_up commits ~refresh in
       List.iter Fanout.pump news

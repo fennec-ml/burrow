@@ -2,12 +2,11 @@
     and live queries work, and only programs on this computer reach it. It ends when this program does, however that ends.
 
     {[
-      let%test_unit "orders" =
-        Mongod.with_ (fun server ->
-            Eio_main.run @@ fun _ ->
-            Eio.Switch.run @@ fun sw ->
-            let db = Burrow_db.connect ~sw (Mongod.uri server ~db:"shop") in
-            …)
+      Burrow_mongoc.Mongod.with_ (fun server ->
+          Eio_main.run @@ fun _ ->
+          Eio.Switch.run @@ fun sw ->
+          let db = Burrow_db.connect ~sw (Burrow_mongoc.Mongod.uri server ~db:"shop") in
+          Burrow_db.count (Burrow_db.collection db "orders") (Bson.doc []) = 0)
     ]}
 
     These functions block, and need no scheduler. *)

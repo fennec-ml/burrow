@@ -1,8 +1,8 @@
 (** What the letters of a text count for in a text index: which separate words, which is the small one of a capital, and which is left of a letter without
     its diacritics.
     {[
-      Letters.fold ~case:false ~diacritics:false "Über Élan" = "uber elan";
-      Letters.fold ~turkish:true ~case:false "DIŞ" = "dış"
+      Letters.fold ~case:false ~diacritics:false "Über Élan" = "uber elan"
+      && Letters.fold ~turkish:true ~case:false "DIŞ" = "dış"
     ]} *)
 
 val separates : int -> bool

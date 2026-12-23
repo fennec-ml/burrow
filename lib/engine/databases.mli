@@ -2,8 +2,7 @@
 
     {[
       let dbs = Databases.at ~sw "/var/lib/app" in
-      let main = Databases.get dbs "main" in
-      ...
+      Engine.collection_names (Databases.get dbs "main")
     ]}
 
     A database is one engine however often it is asked for and through however many handles: within a process its file must be

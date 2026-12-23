@@ -5,8 +5,9 @@
     {[
       let one = Listeners.join listeners ~collection:(Some "orders") Change_event.usual stages in
       let source = { Logs.db = "shop"; engine; at; way = Listeners.hear one ~db:"shop" engine } in
-      Listeners.await one ~seconds:1. (fun () -> Logs.next (Logs.read ~docs:100 [ source ]));
-      Listeners.leave one
+      let first = Listeners.await one ~seconds:1. (fun () -> Logs.next (Logs.read ~docs:100 [ source ])) in
+      Listeners.leave one;
+      first
     ]}
 
     A listener is told the numbers of its entries, and reads them when it wants to. For one that is slow they are kept in a hundred

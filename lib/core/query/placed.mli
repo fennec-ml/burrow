@@ -2,7 +2,7 @@
     beside each value of the other fields.
 
     {[
-      Placed.tuples Cell.sphere [ (Path.parse "category", false); (Path.parse "place", true) ] shop
+      Query.Placed.tuples Query.Cell.sphere [ (Query.Path.parse "category", false); (Query.Path.parse "place", true) ] shop
       = [ [ String "bakery"; Int64 (* a cell *) 2336903210413395968L ] ]
     ]} *)
 

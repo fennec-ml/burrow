@@ -1,9 +1,9 @@
 (** The first so many of all that comes by, in an order: what [$limit] leaves of a [$sort], and what [$topN] and [$minN] keep.
 
     {[
-      let oldest = Query.Best.make 3 (fun a b -> Int.compare b.age a.age) in
-      List.iter (Query.Best.add oldest) people;
-      Query.Best.list oldest
+      let largest = Query.Best.make 3 (fun a b -> Int.compare b a) in
+      List.iter (Query.Best.add largest) [ 4; 1; 5; 9; 2 ];
+      Query.Best.list largest = [ 9; 5; 4 ]
     ]} *)
 
 val sort : prefix:('a -> int) -> ('a -> 'a -> int) -> 'a list -> 'a list

@@ -5,9 +5,9 @@
     ranges of keys.
 
     {[
-      let berlin = Cell.of_point (Globe.point 13.405 52.52) in
-      let around = Cell.above berlin 12 in (* about two kilometres wide *)
-      Cell.first around <= Cell.point berlin && Cell.point berlin < Cell.behind around
+      let berlin = Query.Cell.of_point (Query.Globe.point 13.405 52.52) in
+      let around = Query.Cell.above berlin 12 in (* about two kilometres wide *)
+      Query.Cell.first around <= Query.Cell.point berlin && Query.Cell.point berlin < Query.Cell.behind around
     ]} *)
 
 type t = {

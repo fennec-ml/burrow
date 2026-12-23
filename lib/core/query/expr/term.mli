@@ -3,7 +3,7 @@
     An operator is a function from a {!call}, which is its name and its arguments as they were written, to a {!t}:
 
     {[
-      let half = Term.unary (fun op v -> if Num.is_number v then Num.times v (Float 0.5) else Term.needs 14 op "a number" v)
+      let half = Term.unary (fun op v -> if Query.Num.is_number v then Query.Num.times v (Float 0.5) else Term.needs 14 op "a number" v)
     ]}
 
     Everything here is made for reading an expression once and running it often, by several domains at the same time: whatever

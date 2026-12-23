@@ -2,7 +2,7 @@
     inside, holes that overlap. A hole may touch the border in one corner, and other holes in several, but no two have an edge in
     common.
 
-    {[ Flaw.find (Area.figure (Shape.polygon [ bow_tie ])) = Some "Edges 0 and 2 cross" ]} *)
+    {[ Query.Flaw.find (Query.Area.figure (Query.Shape.polygon [ bow_tie ])) = Some "Edges 0 and 2 cross" ]} *)
 
 val find : Area.figure -> string option
 (** [None] if nothing is. *)

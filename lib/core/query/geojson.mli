@@ -2,7 +2,7 @@
     document; or GeoJSON.
 
     {[
-      Geojson.read Bson.(doc [ ("type", str "Point"); ("coordinates", array [ float 13.4; float 52.5 ]) ]) = At (13.4, 52.5)
+      Query.Geojson.read Bson.(doc [ ("type", str "Point"); ("coordinates", array [ float 13.4; float 52.5 ]) ]) = At (13.4, 52.5)
     ]} *)
 
 type t =

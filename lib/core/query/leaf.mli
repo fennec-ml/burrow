@@ -2,7 +2,7 @@
     is in, the smallest that the library S2 knows. So a point on a border is in what is on either side of it.
 
     {[
-      Leaf.of_point (Globe.point 180. 1.) <> Leaf.of_point (Globe.point (-180.) 1.) (* one on each side of the date line *)
+      Query.Leaf.of_point (Query.Globe.point 180. 1.) <> Query.Leaf.of_point (Query.Globe.point (-180.) 1.) (* one on each side of the date line *)
     ]} *)
 
 type t = { side : int; i : float; j : float }

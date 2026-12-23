@@ -162,7 +162,7 @@ val modify : t -> ?tx:session -> collection -> Bson.t -> unit
 (** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}, [changeStreamPreAndPostImages], and
     [{index: {name, expireAfterSeconds, hidden, prepareUnique, unique, forceNonUnique}}]. The index stays as it is, however large: only
     from when on a document expires is another time, or it is not used for queries any more, or refuses other documents.
-    {[ Engine.modify db sessions (doc [ ("index", doc [ ("name", str "at_1"); ("expireAfterSeconds", int 600) ]) ]) ]}
+    {[ Engine.modify db sessions Bson.(doc [ ("index", doc [ ("name", str "at_1"); ("expireAfterSeconds", int 600) ]) ]) ]}
     @raise Query.Refused.Refused (359) for one that cannot be unique, because some documents are {!alike} *)
 
 val cap : t -> ?tx:session -> collection -> size:int -> unit

@@ -1,8 +1,8 @@
 (** The few cells in which all of an area is, or of what several have in common.
 
     {[
-      let around = Area.cap (Globe.point 13.4 52.5) ~least:0. ~most:(Globe.chord_of (5000. /. Globe.earth)) in
-      Cover.cells Cell.sphere [ around ] ~most:16
+      let around = Query.Area.cap (Query.Globe.point 13.4 52.5) ~least:0. ~most:(Query.Globe.chord_of (5000. /. Query.Globe.earth)) in
+      Query.Cover.cells Query.Cell.sphere [ around ] ~most:16
     ]} *)
 
 type side = Area.where = Outside | Border | Inside

@@ -3,7 +3,7 @@
 
     {[
       let started = Unix.gettimeofday () in
-      let step () = if Unix.gettimeofday () -. started > 5. then raise Too_long else Eio.Fiber.yield () in
+      let step () = if Unix.gettimeofday () -. started > 5. then failwith "it takes too long" else Eio.Fiber.yield () in
       Turns.taking step (fun () -> Engine.count db people selector)
     ]}
 

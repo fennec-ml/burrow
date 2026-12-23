@@ -1,8 +1,8 @@
 (** What selectors ask about places, which are {!Geojson} or plain [[longitude, latitude]] pairs. An array may hold several.
 
     {[
-      let around = Bson.(doc [ ("$centerSphere", array [ array [ float 13.4; float 52.5 ]; float (1000. /. Globe.earth) ]) ]) in
-      (Geo.within "$geoWithin" around).holds (Bson.array [ Float 13.405; Float 52.502 ])
+      let around = Bson.(doc [ ("$centerSphere", array [ array [ float 13.4; float 52.5 ]; float (1000. /. Query.Globe.earth) ]) ]) in
+      (Query.Geo.within "$geoWithin" around).holds (Bson.array [ Float 13.405; Float 52.502 ])
     ]} *)
 
 type t = {

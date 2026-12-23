@@ -3,7 +3,7 @@
 
     {[
       match Views.below catalog w adults with
-      | people, stages -> Reader.aggregate w catalog people (Aggregate.compile (stages @ mine))
+      | people, stages -> Reader.aggregate w catalog people (Query.Aggregate.compile (stages @ mine))
     ]} *)
 
 val is_one : _ Catalog.work -> Catalog.collection -> bool

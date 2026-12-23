@@ -1,41 +1,11 @@
 # burrow
 
-MongoDB's documents, queries and live queries inside your OCaml program. On disk, in memory, in the browser, or on a MongoDB
-server: the address decides, the code stays the same.
+MongoDB's documents, queries and live queries inside your program: on disk, in memory, in the browser, or on a MongoDB server. The address
+decides, the code stays the same.
 
-```ocaml
-open Burrow_core
-
-let () =
-  Eio_main.run @@ fun _ ->
-  Eio.Switch.run @@ fun sw ->
-  let db = Burrow_db.connect ~sw "burrow:///var/lib/shop/main" in
-  let orders = Burrow_db.collection db "orders" in
-  let open_orders = Bson.(doc [ ("paid", bool false) ]) in
-
-  let _watching =
-    Burrow_db.observe_changes orders (Backend.query ~selector:open_orders ())
-      ~added:(fun id order -> Printf.printf "%s is new: %s\n" id (Bson.to_string order))
-      ~changed:(fun _ _ _ -> ())
-      ~removed:(fun id -> Printf.printf "%s is paid\n" id)
-  in
-  let id = Burrow_db.insert orders Bson.(doc [ ("paid", bool false); ("total", int 40) ]) in
-  ignore
-    (Burrow_db.update orders ~multi:false ~upsert:false
-       Bson.(doc [ ("_id", str id) ])
-       Bson.(doc [ ("$set", doc [ ("paid", bool true) ]) ]))
-```
-
-| address | where the documents are |
-|---|---|
-| `:memory:` | In memory, for tests. |
-| `burrow:///var/lib/shop/main` | On disk, in this process. There is no server to run. |
-| `burrow://ops:secret@127.0.0.1:27017/var/lib/shop/main` | The same, and `mongosh`, Compass and every driver can connect. |
-| `mongodb://…`, `mongodb+srv://…` | On a MongoDB server, with the package `burrow-mongoc`. |
-
-A program begins with a file and moves to a cluster by changing its address.
-
-## Set up
+- **In an OCaml program** it is what SQLite is for tables: a database in a directory, without a server to run. This page is about that.
+- **As a server** it is one file that takes the place of a `mongod`, for a laptop, a test run or a small machine: [below](#a-server-of-its-own).
+- **In JavaScript** it is a minimongo with all of MongoDB's queries, the npm package [`@fennec-ml/burrow`](npm/README.md).
 
 ```
 opam install burrow
@@ -47,14 +17,59 @@ opam install burrow
  (libraries burrow.db eio_main))
 ```
 
-For `mongodb://` addresses, `opam install burrow-mongoc`, add `burrow-mongoc` to the libraries, and call `Burrow_mongoc.install ()`
-when the program starts. MongoDB's C driver is built in: nothing has to be there on the machine where the program runs.
+```ocaml
+open Burrow_core
+
+let () =
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let db = Burrow_db.connect ~sw "burrow:///tmp/shop/main" in
+  let orders = Burrow_db.collection db "orders" in
+
+  (* a live query: what is there now, and from then on what changes *)
+  let unpaid = Bson.(doc [ ("paid", bool false) ]) in
+  let _watching =
+    Burrow_db.observe_changes orders (Backend.query ~selector:unpaid ())
+      ~added:(fun id order -> Printf.printf "%s is new: %s\n" id (Bson.to_string order))
+      ~changed:(fun _ _ _ -> ())
+      ~removed:(fun id -> Printf.printf "%s is paid\n" id)
+  in
+  let id = Burrow_db.insert orders Bson.(doc [ ("paid", bool false); ("total", int 40) ]) in
+  let this = Bson.(doc [ ("_id", str id) ]) and pay = Bson.(doc [ ("$set", doc [ ("paid", bool true) ]) ]) in
+  ignore (Burrow_db.update orders ~multi:false ~upsert:false this pay);
+
+  let largest = Backend.query ~sort:Bson.(doc [ ("total", int (-1)) ]) ~limit:3 () in
+  List.iter (fun order -> print_endline (Bson.to_string order)) (Burrow_db.find orders largest)
+```
+
+```
+$ dune exec ./shop.exe
+6tEsYckjzEQENQmd2 is new: {paid: false, total: 40}
+6tEsYckjzEQENQmd2 is paid
+{_id: "6tEsYckjzEQENQmd2", paid: true, total: 40}
+```
+
+Start it again, and there are two orders. The directory of the database is made if it is not there.
+
+## An address for each place
+
+| address | where the documents are |
+|---|---|
+| `burrow:///var/lib/shop/main` | On disk, in this process. The last part is the name of the database. |
+| `burrow://ops:secret@127.0.0.1:27017/var/lib/shop/main` | The same, and `mongosh`, Compass and every driver can connect. |
+| `:memory:` | In memory, for tests. |
+| `mongodb://…`, `mongodb+srv://…` | On a MongoDB server, with the package `burrow-mongoc`. |
+
+A program begins with a file and moves to a cluster by changing its address.
+
+For `mongodb://` it needs `opam install burrow-mongoc`, the library `burrow-mongoc` beside `burrow.db`, and `Burrow_mongoc.install ()` when the program
+starts. MongoDB's C driver is built in, so the machine where the program runs needs nothing for it, but OpenSSL on Linux.
 
 ## What it does
 
 - **MongoDB's language.** Every query operator, every update operator, every aggregation stage for documents and about 170
-  expressions, with its rules for arrays, for missing fields and for numbers of different kinds. 4000 answers of a real server
-  are recorded in this repository, and memory, disk and JavaScript have to give the same.
+  expressions, with its rules for arrays, for missing fields and for numbers of different kinds. More than 4000 answers of a real
+  server are recorded in this repository, and memory, disk and JavaScript have to give the same.
 - **Writes that last.** A write that has returned survives a crash and a power failure. Those that wait at the same time share one
   trip to the disk.
 - **Damage that stays where it is.** Where a disk or another program has changed the file so that it does not fit together any
@@ -84,15 +99,17 @@ why the address is all that changes.
 
 ## A server of its own
 
-```
-burrow --dbpath /var/lib/burrow
-docker run -d -p 27017:27017 -v data:/data/db ghcr.io/fennec-ml/burrow
+```sh
+curl -fsSL "https://github.com/fennec-ml/burrow/releases/latest/download/burrow-$(uname -s)-$(uname -m).tar.gz" | tar xz
+burrow/burrow --memory                       # keeps nothing, for tests
+mkdir data && burrow/burrow --dbpath data    # keeps it in this directory
 ```
 
+Or `docker run -d -p 27017:27017 -v data:/data/db ghcr.io/fennec-ml/burrow`, where the tag `mongosh` has MongoDB's shell as well.
+
 The program `burrow` takes the place of a `mongod`. It has the options, the configuration file, the users, the log and the exit codes of one, so `mongosh`,
-drivers, `mongodump`, Docker Compose, Testcontainers, `mongodb-memory-server` and Meteor stay as they are. It is one file of 14 MB for Linux and macOS, answers
-21 ms after its start, and idles with 13 MB of memory. A page of the [documentation](https://ocaml.org/p/burrow/latest/doc/server.html) says how to change over, and
-what is different.
+drivers, `mongodump`, Docker Compose, Testcontainers, `mongodb-memory-server` and Meteor stay as they are. A page of the
+[documentation](https://ocaml.org/p/burrow/latest/doc/server.html) says how to change over, and what is different.
 
 ## How fast
 
@@ -112,6 +129,8 @@ same machine:
 
 The writes here do not wait for the disk. One that does takes as long as the disk, 4 ms on this one, and with 1000 writers at once it is
 12 µs for each. `dune exec --release bench/databases.exe` and `bench/engine.exe` measure your machine.
+
+The server is one file of 14 MB, answers 21 ms after its start, and idles with 13 MB of memory.
 
 ## In the browser
 
@@ -135,11 +154,12 @@ of MongoDB's driver.
 |---|---|
 | `burrow.core` | `Bson`, `Query`, `Minimongo`, extended JSON and GridFS. Runs in the browser. |
 | `burrow.db` | `Burrow_db`: one database for every address. Most programs need only this. |
+| `burrow-mongoc` | `Burrow_mongoc`: MongoDB servers, and a `mongod` for tests that ends with the program. |
 | `burrow.text` | `Burrow_text`: text indexes and `$text`, on all kinds of databases. |
 | `burrow` | `Burrow.Engine`: the database on disk, with all that only it can do. |
 | `burrow.server` | `Burrow_server`: MongoDB's protocol in front of it. |
 | the program `burrow` | A server of its own, in the place of a `mongod`. |
-| `burrow-mongoc` | `Burrow_mongoc`: MongoDB servers, and a `mongod` for tests that ends with the program. |
+| `burrow.system`, `burrow.collation` | Time zones by name, and the orders of the languages. All but `burrow.core` have them already. |
 
 OCaml 5.2 or later, on Linux and macOS. The [documentation](https://ocaml.org/p/burrow/latest/doc) has a page on operation, and
 [doc/design.md](doc/design.md) says how it works.

@@ -2,7 +2,7 @@
     points.
 
     {[
-      Overlap.within (Area.figure berlin) (Area.figure tiergarten) (* tiergarten is in berlin *)
+      Query.Overlap.within (Query.Area.figure berlin) (Query.Area.figure tiergarten) (* tiergarten is in berlin *)
     ]} *)
 
 val within : Area.figure -> Area.figure -> bool

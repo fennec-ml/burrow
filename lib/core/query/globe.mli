@@ -1,8 +1,8 @@
 (** Points on the earth, as arrows of length one from its middle: without borders or poles, and with little trigonometry.
 
     {[
-      let berlin = Globe.point 13.405 52.52 and paris = Globe.point 2.3522 48.8566 in
-      Globe.earth *. Globe.angle berlin paris (* metres *)
+      let berlin = Query.Globe.point 13.405 52.52 and paris = Query.Globe.point 2.3522 48.8566 in
+      Query.Globe.earth *. Query.Globe.angle berlin paris (* metres *)
     ]} *)
 
 type t = { x : float; y : float; z : float }

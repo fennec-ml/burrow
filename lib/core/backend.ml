@@ -73,8 +73,9 @@ module type S = sig
   (** Any writes in one go, and all there is to know of what came of them.
       {[
         write stock
-          [ Insert shoe; Update { selector = sock; change = one_less; multi = false; upsert = false; filters = [] };
-            Remove { selector = sold_out; multi = true } ]
+          Backend.
+            [ Insert shoe; Update { selector = sock; change = one_less; multi = false; upsert = false; filters = [] };
+              Remove { selector = sold_out; multi = true } ]
       ]}
       The first one that is refused is raised; those before it are done then, and those after it are not. If they are not [ordered]
       the others are done all the same, and [refused] says which were not. *)
@@ -84,7 +85,7 @@ module type S = sig
     Bson.t option
   (** Changes the first document that matches as {!update} does, and gives it back as it was, or as it is [after] that. Of several
       who ask at the same time each gets another one, which makes a queue of a collection:
-      {[ find_and_update jobs (doc [ ("state", str "waiting") ]) taken ~sort:(doc [ ("since", int 1) ]) ~after:true ]} *)
+      {[ find_and_update jobs Bson.(doc [ ("state", str "waiting") ]) taken ~sort:Bson.(doc [ ("since", int 1) ]) ~after:true ]} *)
 
   val find_and_remove : ?sort:Bson.t -> ?fields:Bson.t -> ?collation:Bson.t -> collection -> Bson.t -> Bson.t option
   (** Removes the first document that matches, and gives it back. *)
@@ -150,7 +151,7 @@ module type S = sig
       [weights], [default_language], and in [language_override] the field in which a document says its own one.
 
       With a [collation] a [unique] index refuses what is the same to it, and it finds texts for the queries that have the same one:
-      {[ ensure_index users ~name:"email" ~keys:(doc [ ("email", int 1) ]) ~unique:true ~sparse:false ~collation:but_for_case ]} *)
+      {[ ensure_index users ~name:"email" ~keys:Bson.(doc [ ("email", int 1) ]) ~unique:true ~sparse:false ~collation:but_for_case ]} *)
 
   val drop_index : collection -> name:string -> unit
   val index_names : collection -> string list

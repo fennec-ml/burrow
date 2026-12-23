@@ -1,8 +1,8 @@
 (** What a query is read with, beside its own text: variables, a collation, and what [$meta] can say.
 
     {[
-      let vars = Vars.make [ ("limit", ref (Bson.int 5)) ] ~collation:(Bson.doc [ ("locale", Bson.str "en"); ("strength", Bson.int 2) ]) in
-      Matcher.compile ~vars selector
+      let vars = Query.Vars.make [ ("limit", ref (Bson.int 5)) ] ~collation:(Bson.doc [ ("locale", Bson.str "en"); ("strength", Bson.int 2) ]) in
+      Query.Matcher.compile ~vars selector
     ]} *)
 
 (** What there is to know of a document beside its fields. *)

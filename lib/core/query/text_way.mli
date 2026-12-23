@@ -2,8 +2,8 @@
 
     {[
       (* { boxId: 7, unread: true, $text: { $search: "invoice" } } with an index on { boxId: 1, subject: "text" } *)
-      let way = Text_way.choose Fun.id [ words ] selector (Option.get (Matcher.text selector)) in
-      Matcher.matches way.beside (Bson.doc [ ("unread", Bson.bool true) ])
+      let way = Query.Text_way.choose Fun.id [ words ] selector (Option.get (Query.Matcher.text selector)) in
+      Query.Matcher.matches way.beside (Bson.doc [ ("unread", Bson.bool true) ])
     ]} *)
 
 type 'i t = {

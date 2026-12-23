@@ -1,7 +1,7 @@
 (** What a pipeline writes into a collection with its last stage, [$out] or [$merge], and what is said of it if that cannot be done.
 
     {[
-      Written.by there ~ns:"shop.orders" ("$merge", spec) output (fun engine tx -> Engine.aggregate engine ~tx orders stages)
+      Written.by there ~ns:"shop.orders" ("$merge", spec) target (fun engine tx -> Engine.aggregate engine ~tx orders stages)
     ]} *)
 
 open Burrow

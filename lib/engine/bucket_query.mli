@@ -1,7 +1,7 @@
 (** What is asked of the measurements of a time series, as questions to its buckets, for which the planner and the indexes are there.
 
     {[
-      let selector = Bucket_query.maybe series (Query.Matcher.compile (Bson.doc [ ("sensor", Int 7); ("v", Bson.doc [ ("$gt", Int 30) ]) ])) in
+      Bucket_query.maybe series (Query.Matcher.compile (Bson.doc [ ("sensor", Int 7); ("v", Bson.doc [ ("$gt", Int 30) ]) ]))
       (* {meta: 7, "control.max.v": {$not: {$lte: 30}}} *)
     ]} *)
 

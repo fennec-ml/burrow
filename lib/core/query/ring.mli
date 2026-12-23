@@ -1,8 +1,8 @@
 (** A closed way over the earth and what is inside of it: the smaller of its two sides, whichever way it is drawn.
 
     {[
-      let ring = Ring.make (Array.map (fun (x, y) -> Globe.point x y) [| (0., 0.); (0., 1.); (1., 1.); (1., 0.) |]) in
-      Ring.holds ring (Globe.point 0.5 0.5)
+      let ring = Query.Ring.make (Array.map (fun (x, y) -> Query.Globe.point x y) [| (0., 0.); (0., 1.); (1., 1.); (1., 0.) |]) in
+      Query.Ring.holds ring (Query.Globe.point 0.5 0.5)
     ]} *)
 
 type t = private {

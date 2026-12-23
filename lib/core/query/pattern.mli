@@ -1,6 +1,6 @@
 (** Regular expressions as MongoDB has them: those of PCRE2, over UTF-8, so [K.ln] finds "Köln" and [i] pairs [Ö] with [ö].
 
-    {[ Pattern.(matches (compile ~options:"i" "^k.ln$") "Köln") = true ]}
+    {[ Query.Pattern.(matches (compile ~options:"i" "^k.ln$") "Köln") = true ]}
 
     All of Perl's syntax is there: groups with and without names, lazy and possessive quantifiers, atomic groups, what looks ahead
     and behind, references, and settings like [(?i)] inside the pattern; and with [( *UCP)] at its beginning [\w], [\d], [\s] and [\b]

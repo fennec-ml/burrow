@@ -4,7 +4,7 @@
 
     {[
       let plan = Query.Plan.choose collection selector order ~reading:true ~wanted:20 in
-      if plan.sorted then (* the first 20 that match are the answer *)
+      if plan.sorted then Seq.take 20 (matching plan) (* they come in the order that is wanted *) else sorted (matching plan)
     ]} *)
 
 type range = { lo : string; hi : string option }

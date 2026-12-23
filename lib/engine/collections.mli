@@ -1,9 +1,9 @@
 (** What is done to whole collections, in a transaction that has the catalog to itself, and what the log says of it.
 
     {[
-      let c = Catalog.collection write.catalog "drafts" in
-      Collections.create write w c None ~images:false Kind.ordinary;
-      Collections.rename write w "drafts" ~replace:true (Catalog.collection write.catalog "letters")
+      let drafts = Catalog.collection catalog "drafts" in
+      Collections.create Collections.{ store; catalog; log } w drafts None ~images:false Kind.ordinary;
+      Collections.rename Collections.{ store; catalog; log } w "drafts" ~replace:true (Catalog.collection catalog "letters")
     ]} *)
 
 type t = Write.t = { store : Store.t; catalog : Catalog.t; log : Oplog.t }

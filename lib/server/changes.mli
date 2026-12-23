@@ -3,8 +3,9 @@
     {[
       let asked = Change_options.read ~db:"shop" ~collection:(Some "orders") spec in
       let changes = Changes.open_ databases listeners asked (Change_stages.compile stages) in
-      Changes.next changes ~docs:100;
-      Changes.close changes
+      let events = Changes.next changes ~docs:100 () in
+      Changes.close changes;
+      events
     ]}
 
     It is a place in each log, and the numbers of the entries behind it that are for it, see {!Listeners}: so one that nobody reads costs

@@ -2,8 +2,8 @@
     left alone here, at the price of a glance at what they are.
 
     {[
-      Capped.entered catalog w log 120;
-      Capped.too_much catalog w log (* the oldest, which has to go now *)
+      Capped.entered catalog w messages 120;
+      Capped.too_much catalog w messages (* the oldest, which has to go now *)
     ]} *)
 
 val entered : Catalog.t -> [ `W ] Catalog.work -> Catalog.collection -> int -> unit

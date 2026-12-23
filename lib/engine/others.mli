@@ -3,7 +3,7 @@
 
     {[
       let others = Others.make ~sw store ~heard:(fun () -> tell_all_who_wait ()) in
-      Others.waiting others (fun () -> ...)
+      Others.waiting others (fun () -> Eio.Promise.await there_is_more)
     ]} *)
 
 type t

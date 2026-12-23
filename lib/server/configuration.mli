@@ -1,7 +1,7 @@
 (** What a replica set knows of itself: the document that [rs.initiate()] is given and that [rs.conf()] shows.
 
     {[
-      let c = Configuration.read ~name:"rs0" (Bson.doc [ ("_id", String "rs0"); ("members", ...) ]) in
+      let c = Configuration.read ~name:"rs0" (Bson.doc [ ("_id", String "rs0"); ("members", Array members) ]) in
       Configuration.host c (* Some "db.example.com:27017" *)
     ]}
 

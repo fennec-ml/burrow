@@ -3,7 +3,7 @@
 
     {[
       let is_hers = Bson.equal (Bson.str "ada@example.com") in
-      Path.exists (Path.parse "emails.address") ~open_last:true ~missing:false is_hers user
+      Query.Path.exists (Query.Path.parse "emails.address") ~open_last:true ~missing:false is_hers user
     ]} *)
 
 type t = private { name : string; index : int;  (** -1 unless [name] is a number *) rest : t option }

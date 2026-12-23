@@ -1,7 +1,7 @@
 (** What [$jsonSchema] asks of a document.
 
     {[
-      let has_a_name = Json_schema.compile (Bson.doc [ ("required", Bson.array [ Bson.str "name" ]) ]) in
+      let has_a_name = Query.Json_schema.compile (Bson.doc [ ("required", Bson.array [ Bson.str "name" ]) ]) in
       has_a_name (Bson.doc [ ("name", Bson.str "Ada") ])
     ]} *)
 

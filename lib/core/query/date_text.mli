@@ -1,8 +1,8 @@
 (** Dates as text, in both directions.
 
     {[
-      Date_text.format "%d.%m.%Y %H:%M" (Calendar.zone "+01:00") 1772600767089L = "04.03.2026 06:06";
-      Date_text.read Calendar.utc "March 4, 2026 5:06 am" = Some 1772600760000L
+      Query.Date_text.format "%d.%m.%Y %H:%M" (Query.Calendar.zone "+01:00") 1772600767089L = "04.03.2026 06:06"
+      && Query.Date_text.read Query.Calendar.utc "March 4, 2026 5:06 am" = Some 1772600760000L
     ]} *)
 
 val format : string -> Calendar.zone -> int64 -> string

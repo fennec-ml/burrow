@@ -2,7 +2,7 @@
     outgrows 32 bits is a long, and a long that outgrows 64 a double.
 
     {[
-      Num.plus (Int 2147483647) (Int 1) = Int64 2147483648L && Num.times (Int 2) (Float 1.5) = Float 3.
+      Query.Num.plus (Int 2147483647) (Int 1) = Int64 2147483648L && Query.Num.times (Int 2) (Float 1.5) = Float 3.
     ]} *)
 
 val is_number : Bson.t -> bool

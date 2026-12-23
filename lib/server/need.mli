@@ -1,7 +1,7 @@
 (** What someone has to be allowed for what they ask: an action, and what it is done to.
 
     {[
-      if not (Need.is_met ask (Need.at "shop" "orders" "find")) then …
+      if not (Need.is_met ask (Need.at "shop" "orders" "find")) then refuse ask
     ]} *)
 
 type t =

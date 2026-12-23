@@ -2,8 +2,8 @@
     [getCmdLineOpts], [getLog], [logRotate] and [shutdown].
 
     {[
-      { Program.arguments = Bson.doc [ ("argv", argv); ("parsed", parsed) ]; log = Log.recent log;
-        rotate_log = (fun () -> Log.rotate log); finish = (fun () -> Eio.Promise.resolve ended ()) }
+      { Program.arguments = Bson.doc [ ("argv", argv); ("parsed", parsed) ]; log = lines_of; rotate_log = rotate;
+        finish = (fun () -> Eio.Promise.resolve ended ()) }
     ]}
 
     The databases are its own as well: the files of one that is dropped are deleted. A program that has other things to do than

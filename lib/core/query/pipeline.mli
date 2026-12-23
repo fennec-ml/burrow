@@ -1,7 +1,9 @@
 (** Pipelines that have been read: what is known of each stage, and the order in which they run best.
 
     {[
-      let twice = { name = "$set"; spec; kind = Change None; reads = Some [ "n" ]; keeps = (( <> ) "n"); flow = (fun _ -> Flow.map twice) } in
+      let twice =
+        Pipeline.{ name = "$set"; spec; kind = Change None; reads = Some [ "n" ]; keeps = (( <> ) "n"); flow = (fun _ -> Flow.map twice) }
+      in
       Pipeline.arrange [ twice; Pipeline.matching [ Bson.doc [ ("city", Bson.str "Bonn") ] ] ]
       (* the condition goes first, for [twice] does not touch the city *)
     ]} *)

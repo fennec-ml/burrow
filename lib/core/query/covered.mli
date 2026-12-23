@@ -1,7 +1,7 @@
 (** Where an index of places has what can be in an area: the cells that cover it, as ranges of keys.
 
     {[
-      let c = Covered.make Cell.sphere [ around_berlin ] ~points:true in
+      let c = Query.Covered.make Query.Cell.sphere [ around_berlin ] ~points:true in
       c.inside, c.border (* only places that are in it; and some that are and some that are not *)
     ]} *)
 

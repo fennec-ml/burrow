@@ -1,8 +1,8 @@
 (** What GeoJSON describes, on the sphere: every edge is the shortest way between its corners.
 
     {[
-      let square = Shape.polygon [ Array.map (fun (x, y) -> Globe.point x y) [| (0., 0.); (0., 1.); (1., 1.); (1., 0.) |] ] in
-      Shape.distance (Globe.point 0.5 0.5) square = 0.
+      let square = Query.Shape.polygon [ Array.map (fun (x, y) -> Query.Globe.point x y) [| (0., 0.); (0., 1.); (1., 1.); (1., 0.) |] ] in
+      Query.Shape.distance (Query.Globe.point 0.5 0.5) square = 0.
     ]} *)
 
 type t =

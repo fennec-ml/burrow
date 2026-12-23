@@ -26,4 +26,5 @@ Compare a benchmark only with another run on the same machine, a moment before o
   A pointer there never outlives the switch, and nothing blocks the scheduler. What a query needs of it is said in OCaml too, which decides whatever C
   is not sure about: `test/raw` compares the two.
 - LMDB is vendored as it is: do not edit `mdb.c` and `midl.c`.
-- Every public module has an `.mli` with an example in it. One concept per file.
+- Every public module has an `.mli` with an example in it, written as a program would write it. `test/doc` has the compiler read all of them, and those of
+  the README and the pages in `doc`; what they speak of without saying where it is from is in its `names.ml`. One concept per file.

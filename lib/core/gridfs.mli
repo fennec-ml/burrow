@@ -3,9 +3,9 @@
 
     {!Burrow_db.Files} is this for every kind of database:
     {[
-      let files = Files.bucket (Burrow_db.collection db) in
-      let id = Files.put files ~filename:"fox.jpg" jpeg in
-      Files.read files id (fun part -> Eio.Flow.copy_string part response)
+      let files = Burrow_db.Files.bucket (Burrow_db.collection db) in
+      let id = Burrow_db.Files.put files ~filename:"fox.jpg" jpeg in
+      Burrow_db.Files.read files id (fun part -> Eio.Flow.copy_string part response)
     ]} *)
 
 val default_chunk_size : int

@@ -1,7 +1,7 @@
 (** What selectors and schemas say of a value: its type, and tests of it.
 
     {[
-      Schema.type_name (Bson.str "Ada") = "string" && Schema.type_codes (Bson.str "number") = [ 1; 16; 18; 19 ]
+      Query.Schema.type_name (Bson.str "Ada") = "string" && Query.Schema.type_codes (Bson.str "number") = [ 1; 16; 18; 19 ]
     ]} *)
 
 val types : (string * int) list

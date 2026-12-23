@@ -3,8 +3,7 @@
     {[
       let wire = Wire.over arrivals flow in
       let message = Wire.message wire ~largest:48_000_000 in
-      ...
-      Wire.send wire (fst (Frame.reply message answer))
+      Wire.send wire (fst (Frame.reply (Frame.parse message) answer))
     ]}
 
     A socket is read and written here itself. A flow of Eio asks the system before each reading and writing what else is ready, and

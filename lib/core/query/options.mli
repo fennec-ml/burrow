@@ -4,6 +4,7 @@
     {[
       let o = Options.read "$fill" [ "partitionBy"; "sortBy"; "output" ] spec in
       let output = Options.(need document o "output") and sort = Options.document o "sortBy" in
+      fill output sort
     ]}
     @raise Refused.Refused in all of them *)
 

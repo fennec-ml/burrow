@@ -3,8 +3,8 @@
     A word is a string in UTF-8. A place in it is the number of bytes before it, so it stays the same when the end of the word changes.
     {[
       let vowels = Word.set "aeiou" in
-      Word.regions vowels "beautiful" = (5, 7);                 (* beaut|if|ul *)
-      Word.ending (Word.table [ "ful fully", `Cut ]) "beautiful" = Some (6, `Cut)
+      Word.regions vowels "beautiful" = (5, 7)                 (* beaut|if|ul *)
+      && Word.ending (Word.table [ "ful fully", `Cut ]) "beautiful" = Some (6, `Cut)
     ]} *)
 
 (** {1 Letters} *)

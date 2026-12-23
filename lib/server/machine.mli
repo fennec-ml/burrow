@@ -1,8 +1,7 @@
 (** The machine this runs on, and what this process takes of it.
 
     {[
-      Machine.system.name (* "Linux" *);
-      (Machine.usage ()).resident (* 73400320 *)
+      Printf.printf "%s, %d bytes" Machine.system.name (Machine.usage ()).resident (* Linux, 73400320 bytes *)
     ]} *)
 
 type system = { name : string; release : string; version : string; architecture : string }

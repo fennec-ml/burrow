@@ -4,8 +4,8 @@
     other can have. It is there only if something asks for it, and nobody outside sees it. {!Vars.t} says whether there can be one.
 
     {[
-      let doc = Scored.put (Some 1.5) (Bson.doc [ ("a", Bson.int 1) ]) in
-      Scored.find doc = Float 1.5 && Scored.bare doc = Bson.doc [ ("a", Bson.int 1) ]
+      let doc = Query.Scored.put (Some 1.5) (Bson.doc [ ("a", Bson.int 1) ]) in
+      Query.Scored.find doc = Float 1.5 && Query.Scored.bare doc = Bson.doc [ ("a", Bson.int 1) ]
     ]} *)
 
 val put : float option -> Bson.t -> Bson.t

@@ -2,8 +2,8 @@
     many there are. All of it is plain data, which other interpreters than this one can read.
 
     {[
-      let around_berlin = Area.cap (Globe.point 13.405 52.52) ~least:0. ~most:(Globe.chord_of (5000. /. Globe.earth)) in
-      Area.at around_berlin 13.377 52.516 = Inside
+      let around_berlin = Query.Area.cap (Query.Globe.point 13.405 52.52) ~least:0. ~most:(Query.Globe.chord_of (5000. /. Query.Globe.earth)) in
+      Query.Area.at around_berlin 13.377 52.516 = Inside
     ]} *)
 
 (** The edges of shapes on a square, a face of {!Cube} or the plane, where all of them are straight lines. *)

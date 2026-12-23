@@ -2,8 +2,8 @@
 
     {[
       match Query.Aggregate.grouping pipeline with
-      | Some (grouping, rest) -> (* group by [grouping.by], then run [rest] on what {!document} makes *)
-      | None -> (* {!Aggregate} does all of it *)
+      | Some (grouping, rest) -> group_where_they_lie grouping |> Query.Aggregate.run rest
+      | None -> Query.Aggregate.run pipeline documents
     ]} *)
 
 type fold =

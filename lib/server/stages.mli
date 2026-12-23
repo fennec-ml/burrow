@@ -2,7 +2,7 @@
 
     {[
       let stages = Stages.find asked (Some plan) in
-      Stages.summary stages (* "IXSCAN { age: 1 }" *);
+      assert (Stages.summary stages = "IXSCAN { age: 1 }");
       Stages.planned stages (* { stage: "FETCH", inputStage: { stage: "IXSCAN", indexName: "age_1", … } } *)
     ]}
 

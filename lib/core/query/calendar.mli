@@ -2,8 +2,8 @@
     enough for 5.8 million years, while its own dates end after 275,760.
 
     {[
-      let berlin = Calendar.zone "+01:00" in
-      Calendar.trunc berlin Month ~bin:1L ~week_start:0 1772600767089L (* 2026-02-28T23:00:00Z: it was March there *)
+      let berlin = Query.Calendar.zone "+01:00" in
+      Query.Calendar.trunc berlin Month ~bin:1L ~week_start:0 1772600767089L (* 2026-02-28T23:00:00Z: it was March there *)
     ]} *)
 
 type parts = { year : int; month : int; day : int; hour : int; minute : int; second : int; millisecond : int }

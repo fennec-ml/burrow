@@ -4,7 +4,7 @@
     {[
       let waiting = Text_writer.add Text_writer.none txn table text ~id (Some mail) in
       Text_writer.write waiting;
-      (search.all ~prefix:"" ~scored:false).next (Query.Text_index.lookup search (Text_writer.table txn table) document)
+      Query.Text_index.lookup search (Text_writer.table txn table) document
     ]} *)
 
 val table : _ Store.txn -> Store.db -> Query.Text_index.table

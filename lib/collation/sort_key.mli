@@ -3,7 +3,7 @@
 
 val make : Order.t -> Settings.t -> string -> string
 (** The sort key of a text. Each level of strength is a part of it: letters, then accents, then small and capital ones.
-    {[ make order { settings with strength = 1 } "abc" = "\x29\x2b\x2d" ]} *)
+    {[ Sort_key.make order { Settings.root with strength = 1 } "abc" = "\x29\x2b\x2d" ]} *)
 
 val variable_below : Settings.t -> int
 (** Below this primary weight are spaces and punctuation that do not count, 0 if they do. *)

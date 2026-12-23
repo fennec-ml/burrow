@@ -1,7 +1,7 @@
 (** A collection, or a view of one, and stages over it: what [aggregate] reads, and whatever reads a view.
 
     {[
-      let adults = Staged.make ask (e, adults) ~vars ?hint (Aggregate.of_find ~limit:10 selector) in
+      let adults = Staged.make ask (e, adults) ~vars ?hint (Query.Aggregate.of_find ~limit:10 selector) in
       Batches.first ask ~ns ~docs (Staged.cursor ask e adults)
     ]} *)
 

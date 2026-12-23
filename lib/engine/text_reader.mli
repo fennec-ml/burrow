@@ -2,7 +2,7 @@
 
     {[
       let found = Text_reader.find w records way (Observer.query (Backend.query ~selector ~limit:20 ())) ~others in
-      Seq.iter (fun (found : Text_reader.found) -> print_endline (Bson.to_string (Raw.decode found.raw))) found
+      Seq.iter (fun (found : Text_reader.found) -> print_endline (Bson.to_string (Burrow_raw.Raw.decode found.raw))) found
     ]} *)
 
 type rest

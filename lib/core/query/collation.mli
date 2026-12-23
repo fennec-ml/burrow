@@ -1,6 +1,6 @@
 (** Text in the order of a language, as MongoDB's [collation] asks for it.
     {[
-      let same_but_for_case = Collation.of_bson (Bson.doc [ ("locale", Bson.str "en"); ("strength", Bson.int 2) ])
+      let same_but_for_case = Query.Collation.of_bson (Bson.doc [ ("locale", Bson.str "en"); ("strength", Bson.int 2) ])
     ]}
     There is one idea to it: a text has a sort key, bytes that are in the order of the language as the texts are, and the same for
     those that the collation takes for equal. {!val-value} puts it in the place of every text in a value. The values that a query names go
