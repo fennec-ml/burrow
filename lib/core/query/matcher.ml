@@ -18,9 +18,17 @@ type condition =
   | Place of (Bson.t -> bool)
   | Never
 
-and inner = Itself of condition list | Within of node
+and inner = Itself of condition list | Within of test
 
-and node =
+and test =
+  | At of { path : Path.t; opens : bool; missing : bool; holds : Bson.t -> bool; condition : condition }
+  | All of test list
+  | Any of test list
+  | Not_all of test list
+  | None_of of test list
+  | Whole of (Bson.t -> bool)
+
+type node =
   | Field of string * condition
   | And of node list
   | Or of node list
@@ -254,13 +262,11 @@ and operator ?vars all (name, (v : Bson.t)) =
 and inner ?vars (v : Bson.t) =
   let logical = List.exists (fun k -> Bson.get v k <> None) [ "$and"; "$or"; "$nor"; "$expr" ] in
   if is_operators v && not logical then Itself (condition ?vars v)
-  else match read ?vars v with node when simplify node = Or [] -> Itself [ Never ] | node -> Within node
+  else match read ?vars v with node when simplify node = Or [] -> Itself [ Never ] | node -> Within (prepare node)
 
 and inside = function
   | Itself conditions -> holds conditions
-  | Within node ->
-    let test = run node in
-    fun v -> (match v with Document _ | Array _ -> true | _ -> false) && test v
+  | Within test -> fun v -> (match v with Document _ | Array _ -> true | _ -> false) && passes test v
 
 and read ?vars (selector : Bson.t) =
   match selector with
@@ -288,48 +294,38 @@ and clause ?vars (name, (v : Bson.t)) =
   | _ when Bson.is_operator_key name -> refuse 2 "unknown top level operator: %s" name
   | _ -> ( match condition ?vars v with [ c ] -> Field (name, c) | cs -> And (List.map (fun c -> Field (name, c)) cs))
 
-(* paths are parsed once: a node with its paths *)
+(* everything about a condition and its path is found out once *)
 and prepare = function
-  | Field (name, c) -> (
-    match c with
-    | Not cs -> `Not (List.map (fun c -> prepare (Field (name, c))) cs)
-    | c -> `Field (Path.parse name, opens c, holds_missing c, holds_one c, c))
-  | And l -> `And (List.map prepare l)
-  | Or l -> `Or (List.map prepare l)
-  | Nor l -> `Nor (List.map prepare l)
-  | Doc test -> `Doc test
+  | Field (name, Not conditions) -> Not_all (List.map (fun c -> prepare (Field (name, c))) conditions)
+  | Field (name, condition) ->
+    At { path = Path.parse name; opens = opens condition; missing = holds_missing condition; holds = holds_one condition; condition }
+  | And l -> All (List.map prepare l)
+  | Or l -> Any (List.map prepare l)
+  | Nor l -> None_of (List.map prepare l)
+  | Doc test -> Whole test
 
-and eval node doc =
-  match node with
-  | `Field (path, open_last, missing, test, _) -> Path.exists path ~open_last ~missing test doc
-  | `And l -> eval_all l doc
-  | `Or l -> eval_any l doc
-  | `Not l -> not (eval_all l doc)
-  | `Nor l -> not (eval_any l doc)
-  | `Doc test -> test doc
+and passes test doc =
+  match test with
+  | At { path; opens; missing; holds; _ } -> Path.exists path ~open_last:opens ~missing holds doc
+  | All l -> passes_all l doc
+  | Any l -> passes_any l doc
+  | Not_all l -> not (passes_all l doc)
+  | None_of l -> not (passes_any l doc)
+  | Whole test -> test doc
 
-and eval_all l doc = match l with [] -> true | n :: rest -> eval n doc && eval_all rest doc
-and eval_any l doc = match l with [] -> false | n :: rest -> eval n doc || eval_any rest doc
+and passes_all l doc = match l with [] -> true | t :: rest -> passes t doc && passes_all rest doc
+and passes_any l doc = match l with [] -> false | t :: rest -> passes t doc || passes_any rest doc
 
-and run node = eval (prepare node)
-
-type prepared =
-  [ `Field of Path.t * bool * bool * (Bson.t -> bool) * condition
-  | `And of prepared list
-  | `Or of prepared list
-  | `Not of prepared list
-  | `Nor of prepared list
-  | `Doc of Bson.t -> bool ]
-
-type t = { node : node; prepared : prepared; selector : Bson.t }
+type t = { node : node; test : test; selector : Bson.t }
 
 let compile ?vars selector =
   let node = read ?vars selector in
-  { node; prepared = prepare node; selector }
+  { node; test = prepare node; selector }
 
-let matches t doc = eval t.prepared doc
+let matches t doc = passes t.test doc
 let node t = t.node
 let simplified t = simplify t.node
+let test t = t.test
 let source t = t.selector
 let condition v = condition v
 let element ?vars v = inside (inner ?vars v)

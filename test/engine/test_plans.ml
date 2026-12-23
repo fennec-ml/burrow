@@ -111,6 +111,6 @@ let%test_unit "between two parts others can write" =
       let c' = Engine.cursor db c all in
       ignore (Engine.next c' 1);
       Engine.drop_collection db "t";
-      check_ids "and a dropped collection has no more" [] (List.concat (in_parts c' 1)))
+      refused 175 (fun () -> Engine.next c' 1))
 
 let () = exit (run ())

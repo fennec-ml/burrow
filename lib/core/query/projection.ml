@@ -148,10 +148,10 @@ let read ~stage ?vars fields =
   let reads = if others then None else Option.map (fun names -> also names tree.nodes) (Expr.fields (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
-let compile (spec : Bson.t) =
+let compile ?vars (spec : Bson.t) =
   match spec with
   | Document [] -> none
-  | Document fields -> read ~stage:false fields
+  | Document fields -> read ~stage:false ?vars fields
   | _ -> refuse 14 "BSON field 'projection' is the wrong type '%s', expected type 'object'" (Schema.type_name spec)
 
 let project ?vars (spec : Bson.t) =
@@ -267,3 +267,4 @@ let apply ?position t (doc : Bson.t) =
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 let fields t = t.reads
 let shows t name = match find name t.tree.nodes with None -> t.others | Some Drop -> false | Some _ -> true
+let keeps t name = match find name t.tree.nodes with None -> t.others | Some Keep -> true | Some _ -> false

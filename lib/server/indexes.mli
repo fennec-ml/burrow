@@ -1,0 +1,22 @@
+(** The indexes of a collection: [createIndexes], [listIndexes], [dropIndexes]. *)
+
+open Burrow
+
+val of_id : Bson.t
+(** The one that every collection has. *)
+
+val described : Engine.collection -> Bson.t list
+(** All of them, that one first. *)
+
+val number : ?tx:Engine.session -> Engine.collection -> int
+val create_fields : (string * Fields.kind) list
+val create : Ask.t -> Answer.t
+val list_fields : (string * Fields.kind) list
+val list : Ask.t -> Answer.t
+val drop_fields : (string * Fields.kind) list
+val drop : Ask.t -> Answer.t
+
+val change_fields : Fields.t
+
+val change : Ask.t -> Engine.t -> Engine.collection -> Bson.t -> (string * Bson.t) list
+(** What [collMod] says about one, and what to answer. *)

@@ -13,9 +13,10 @@ type t = {
   kind : kind;
 }
 
-val compile : string -> Bson.t -> t
+val compile : ?now:int64 -> string -> Bson.t -> t
 (** From the name of the operator, which is refused if there is none, and its operand for one path. Without [$rename], which
     has two.
+    @param now what [$currentDate] is to take for the present
     @raise Refused.Refused *)
 
 val rename : from:string -> into:string -> t

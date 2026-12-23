@@ -35,10 +35,10 @@ let known = [ "resumeAfter"; "startAfter"; "startAtOperationTime"; "fullDocument
 let open_ engine ~db ~only spec stages =
   List.iter (fun (k, _) -> if not (List.mem k known) then Refused.refuse 72 "Burrow does not have '%s' for $changeStream" k) (Bson.fields spec);
   let after =
-    match (Args.document_opt spec "resumeAfter", Args.document_opt spec "startAfter", Bson.get spec "startAtOperationTime") with
+    match (Fields.object_opt spec "resumeAfter", Fields.object_opt spec "startAfter", Bson.get spec "startAtOperationTime") with
     | Some token, _, _ | None, Some token, _ -> lsn_of token
     | None, None, Some (Timestamp { t; _ }) -> before engine ~seconds:(float_of_int t)
-    | None, None, Some v -> Args.wrong "startAtOperationTime" v "timestamp"
+    | None, None, Some v -> Fields.wrong "$changeStream.startAtOperationTime" v " 'timestamp'"
     | None, None, None -> Engine.oplog_lsn engine
   in
   if Int64.compare (Int64.succ after) (Engine.oplog_floor engine) < 0 then
@@ -86,7 +86,7 @@ let rec next t ~docs ~wait =
       let events = if concerns t e then event t e else [] in
       if t.over then events else events @ take rest
   in
-  match List.of_seq (Aggregate.run t.stages (List.to_seq (take entries))) with
+  match Aggregate.run t.stages (List.to_seq (take entries)) with
   | [] when t.over -> []
   | [] when entries <> [] -> next t ~docs ~wait
   | [] when wait > 0. ->

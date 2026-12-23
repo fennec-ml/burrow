@@ -1,0 +1,110 @@
+open Query
+
+(* a random UUID, version 4 *)
+let uuid () =
+  let b = Bytes.of_string (Mirage_crypto_rng.generate 16) in
+  let mark at ~keep ~set = Bytes.set_uint8 b at (Bytes.get_uint8 b at land keep lor set) in
+  mark 6 ~keep:0x0f ~set:0x40;
+  mark 8 ~keep:0x3f ~set:0x80;
+  Bytes.to_string b
+
+let start (ask : Ask.t) =
+  let id : Bson.t = Binary { subtype = 4; data = uuid () } in
+  ignore (Session.get ask.server.sessions (Session.key ~owner:ask.peer.owner id));
+  Answer.values [ ("id", Bson.doc [ ("id", id) ]); ("timeoutMinutes", Int (int_of_float Session.lifetime / 60)) ]
+
+let id_fields = Fields.make ~needed:[ "id" ] [ ("id", Any); ("uid", Any) ]
+
+(* the sessions that a command lists, all of which are of who asks *)
+let keys (ask : Ask.t) =
+  let key v = Session.key ~owner:ask.peer.owner (Option.value ~default:Bson.Null (Bson.get v "id")) in
+  List.map key (Fields.list ask.cmd ask.name)
+
+let end_ (ask : Ask.t) = List.iter (Server.end_session ask.server) (keys ask); []
+let refresh (ask : Ask.t) = List.iter (Session.use ask.server.sessions) (keys ask); []
+
+(* what is under way in them ends as well *)
+let kill_all (ask : Ask.t) which =
+  let kill _ (peer : Peer.t) =
+    match peer.doing with
+    | Some { session = Some key; running; _ } when which key && running != ask.running -> Running.end_ running 11601 "operation was interrupted"
+    | _ -> ()
+  in
+  Hashtbl.iter kill ask.server.peers;
+  let known = Hashtbl.fold (fun key _ all -> if which key then key :: all else all) (Session.table ask.server.sessions) [] in
+  List.iter (Server.end_session ask.server) known
+
+let kill (ask : Ask.t) =
+  let own key = Session.owner_of key = ask.peer.owner in
+  let which = match keys ask with [] -> own | keys -> fun key -> List.mem key keys in
+  kill_all ask which;
+  []
+
+(* ---- the end of a transaction --------------------------------------------------------------------------------- *)
+
+let ends (ask : Ask.t) f =
+  match (ask.session, Fields.long ask.cmd "txnNumber") with
+  | Some key, Some number when Fields.there ask.cmd "autocommit" ->
+    if Fields.there ask.cmd "startTransaction" then Refused.refuse 263 "Cannot start a transaction with a %s" ask.name;
+    let s = Session.get ask.server.sessions key in
+    Eio.Mutex.use_ro s.lock (fun () -> f key s number);
+    Cursors.end_transaction ask.server.cursors key;
+    []
+  | _ -> Refused.refuse 125 "%s must be run within a transaction" ask.name
+
+(* The answer to a commit can be lost, and then it comes again; also after this process was started anew. *)
+let was_committed (ask : Ask.t) key (s : Session.t) number =
+  match s.last with
+  | Committed -> s.number = number
+  | Unknown ->
+    let committed = ref false in
+    Server.each_database ask.server (fun e ->
+        match Retries.look e ~session:key () with Some (n, Transaction) when n = number -> committed := true | _ -> ());
+    !committed
+  | Written | Open _ | Aborted -> false
+
+let commit (ask : Ask.t) =
+  ends ask (fun key s number ->
+      if not (was_committed ask key s number) then begin
+        let note e tx = Retries.remember e tx ~session:key number Transaction in
+        Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number) ask.running ~note
+      end;
+      Session.ended s number Committed)
+
+let abort (ask : Ask.t) =
+  ends ask (fun _ s number ->
+      Transaction.abort (Session.open_transaction s number) "the transaction has been aborted";
+      Session.ended s number Aborted)
+
+(* ---- those of others -------------------------------------------------------------------------------------- *)
+
+let user_fields = Fields.make ~needed:[ "user"; "db" ] [ ("user", Text); ("db", Text) ]
+
+let kill_users (ask : Ask.t) =
+  let owners = List.map (fun d -> Session.owner (Fields.text d "user")) (Fields.list ask.cmd ask.name) in
+  kill_all ask (fun key -> owners = [] || List.mem (Session.owner_of key) owners);
+  []
+
+let pattern_fields = Fields.make [ ("lsid", Part (Fields.make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", List); ("roles", List) ]
+
+let kill_patterns (ask : Ask.t) =
+  let matches key p =
+    match (Fields.object_opt p "lsid", Bson.get p "uid") with
+    | Some lsid, _ -> Bson.get lsid "id" = Some (Session.id key)
+    | None, Some (Binary { data; _ }) -> data = Session.owner_of key
+    | None, _ -> true
+  in
+  let patterns = Fields.list ask.cmd ask.name in
+  kill_all ask (fun key -> patterns = [] || List.exists (matches key) patterns);
+  []
+
+let listed (ask : Ask.t) =
+  let one key (s : Session.t) all =
+    if Session.owner_of key = ask.peer.owner || Peer.may ask.peer ~write:true ~db:"admin" then
+      Bson.doc
+        [ ("_id", Bson.doc [ ("id", Session.id key); ("uid", Binary { subtype = 0; data = Session.owner_of key }) ]);
+          ("lastUse", Date (Int64.of_float (s.used *. 1000.))) ]
+      :: all
+    else all
+  in
+  Hashtbl.fold one (Session.table ask.server.sessions) []

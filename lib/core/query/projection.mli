@@ -8,7 +8,7 @@ type t
 val none : t
 (** Gives documents back as they are. *)
 
-val compile : Bson.t -> t
+val compile : ?vars:Expr.vars -> Bson.t -> t
 (** Of a find.
     @raise Refused.Refused where MongoDB does: keeping one field and leaving out another *)
 
@@ -28,3 +28,6 @@ val fields : t -> string list option
 
 val shows : t -> string -> bool
 (** Whether a top-level field can appear in the result. *)
+
+val keeps : t -> string -> bool
+(** Whether a top-level field comes out as it went in, there or not. *)

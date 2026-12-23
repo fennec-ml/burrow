@@ -6,3 +6,6 @@ val allows : write:bool -> db:string -> t -> bool
 
 val bson : t -> Bson.t
 (** As MongoDB names it: [{role: "readWrite", db: "shop"}]. *)
+
+val privileges : t -> Bson.t list
+(** What it allows, one by one. *)

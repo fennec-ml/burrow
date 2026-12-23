@@ -53,10 +53,11 @@ let bit (operand : Bson.t) =
   in
   fun old -> put (List.fold_left apply (if old == missing then Bson.Int 0 else old) operations) old
 
-let current_date (operand : Bson.t) =
+let current_date now (operand : Bson.t) =
   match operand with
-  | Bool _ | Document [ ("$type", String "date") ] -> fun _ -> Some (Bson.Date (!Calendar.now ()))
-  | Document [ ("$type", String "timestamp") ] -> fun _ -> Some (Calendar.timestamp ())
+  | Bool _ | Document [ ("$type", String "date") ] -> fun _ -> Some (Bson.Date (match now with Some ms -> ms | None -> !Calendar.now ()))
+  | Document [ ("$type", String "timestamp") ] ->
+    fun _ -> Some (match now with Some ms -> Timestamp { t = Int64.to_int (Int64.div ms 1000L); i = 1 } | None -> Calendar.timestamp ())
   | _ -> refuse 2 "$currentDate takes true, {$type: 'date'} or {$type: 'timestamp'}, but was given %s" (Bson.to_string operand)
 
 (* ---- arrays ---------------------------------------------------------------------------- *)
@@ -193,7 +194,7 @@ let pop (operand : Bson.t) =
 
 (* ---- all of them --------------------------------------------------------------------------- *)
 
-let compile name : Bson.t -> t =
+let compile ?now name : Bson.t -> t =
   match name with
   | "$set" -> fun v -> puts (put v)
   | "$setOnInsert" -> fun v -> { change = (fun c old -> if c.insert then put v old else None); kind = Puts }
@@ -203,7 +204,7 @@ let compile name : Bson.t -> t =
   | "$min" -> fun v -> puts (keep_if (fun c -> c < 0) v)
   | "$max" -> fun v -> puts (keep_if (fun c -> c > 0) v)
   | "$bit" -> fun v -> puts (bit v)
-  | "$currentDate" -> fun v -> puts (current_date v)
+  | "$currentDate" -> fun v -> puts (current_date now v)
   | "$push" -> push
   | "$addToSet" -> add_to_set
   | "$pull" -> pull

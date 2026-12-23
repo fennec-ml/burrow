@@ -73,15 +73,26 @@ let%test_unit "a queue for many fibers: each takes a job of its own" =
       check_eq "all of them, once" ~show:string_of_int ~expected:200 ~got:(List.length (List.sort_uniq compare !taken));
       check_eq "none twice" ~show:string_of_int ~expected:200 ~got:(List.length !taken))
 
-let%test_unit "a validator" =
+let%test_unit "a validation" =
   with_docs [ doc 1 []; doc 2 [ ("age", i 3) ] ] (fun db c ->
       let rule = d [ ("age", d [ ("$gte", i 1) ]) ] in
-      Engine.set_validator db c (Some rule);
+      let change ?tx id fields = ignore (Engine.update db ?tx c ~multi:false ~upsert:false (d [ ("_id", i id) ]) (set fields)) in
+      Engine.set_validation db c (Validation.make rule);
       refused 121 (fun () -> Engine.insert db c (doc 3 []));
-      refused 121 (fun () -> Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 2) ]) (set [ ("age", i 0) ]));
-      ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 1) ]) (set [ ("x", i 0) ]));
-      Engine.set_validator db c None;
-      ignore (Engine.insert db c (doc 3 [])))
+      refused 121 (fun () -> change 2 [ ("age", i 0) ]);
+      refused 121 (fun () -> change 1 [ ("x", i 0) ]);
+      Engine.set_validation db c (Validation.make ~level:Moderate rule);
+      refused 121 (fun () -> Engine.insert db c (doc 3 []));
+      refused 121 (fun () -> change 2 [ ("age", i 0) ]);
+      change 1 [ ("x", i 0) ];
+      Engine.together db (fun tx ->
+          Engine.unchecked tx (fun tx -> change ~tx 2 [ ("age", i 0) ]);
+          refused 121 (fun () -> Engine.insert db ~tx c (doc 3 []));
+          check "what was not taken" (Option.bind (Engine.invalid tx) (fun doc -> Bson.get doc "_id") = Some (i 3)));
+      Engine.set_validation db c (Validation.of_options (d [ ("validator", rule); ("validationAction", s "warn") ]));
+      ignore (Engine.insert db c (doc 3 []));
+      Engine.set_validation db c None;
+      ignore (Engine.insert db c (doc 4 [])))
 
 let%test_unit "what is too large is refused" =
   with_db (fun db ->

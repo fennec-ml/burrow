@@ -40,6 +40,8 @@ let%test "non-finite floats survive via canonical tokens" =
 let%test "emits canonical wrapped forms exactly" =
   BJ.to_string (B.int 42) = {|{"$numberInt":"42"}|}
   && BJ.to_string (B.Int64 7L) = {|{"$numberLong":"7"}|}
+  && List.map (fun f -> BJ.to_string (B.Float f)) [ 5.; -0.; 0.1; 1.5e300 ]
+     = [ {|{"$numberDouble":"5.0"}|}; {|{"$numberDouble":"-0.0"}|}; {|{"$numberDouble":"0.1"}|}; {|{"$numberDouble":"1.5e+300"}|} ]
   && BJ.to_string (B.Decimal128 "1.5") = {|{"$numberDecimal":"1.5"}|}
   && BJ.to_string (B.Object_id "abc") = {|{"$oid":"abc"}|}
   && BJ.to_string (B.str "hi") = {|"hi"|}
@@ -74,6 +76,19 @@ let%test "relaxed: precision stays honest — a beyond-2^53 int keeps the wrappe
   let big = 9007199254740993L (* 2^53 + 1: not float-exact *) in
   BJ.to_relaxed_string (B.Int64 big) = {|{"$numberLong":"9007199254740993"}|}
   && BJ.to_relaxed_string (B.Float infinity) = {|{"$numberDouble":"Infinity"}|}
+
+let%test "relaxed: a date is text in the years 1970 to 9999, with milliseconds only where there are some" =
+  let date ms = BJ.to_relaxed_string (B.Date ms) in
+  date 0L = {|{"$date":"1970-01-01T00:00:00Z"}|}
+  && date 1500L = {|{"$date":"1970-01-01T00:00:01.500Z"}|}
+  && date 253402300799999L = {|{"$date":"9999-12-31T23:59:59.999Z"}|}
+  && date (-1L) = {|{"$date":{"$numberLong":"-1"}}|}
+  && date 253402300800000L = {|{"$date":{"$numberLong":"253402300800000"}}|}
+  && BJ.of_string (date 1500L) = B.Date 1500L
+  && BJ.to_relaxed_string (B.Code_with_scope ("f", [ ("at", B.Date 0L); ("n", B.int 1) ]))
+     = {|{"$code":"f","$scope":{"at":{"$date":"1970-01-01T00:00:00Z"},"n":1}}|}
+
+let%test "relaxed: a double has as few digits as say which it is" = BJ.to_relaxed_string (B.Array [ B.Float 0.1; B.Float (1. /. 3.) ]) = "[0.1,0.3333333333333333]"
 
 let%test "relaxed: non-scalar $-types stay canonical (still valid extended-JSON input)" =
   BJ.to_relaxed_string (B.Object_id "abc") = {|{"$oid":"abc"}|}

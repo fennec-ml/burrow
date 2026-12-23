@@ -342,11 +342,11 @@ let rename filters tree path (operand : Bson.t) =
   if not (List.for_all is_field source && List.for_all is_field target) then refuse 2 "The source and target field for $rename may not be dynamic: %s: %s" path into;
   add filters tree into target (Operator.rename ~from:path ~into)
 
-let operators filters tree (name, (operands : Bson.t)) =
+let operators ?now filters tree (name, (operands : Bson.t)) =
   let one =
     if name = "$rename" then rename filters
     else
-      let compile = Operator.compile name in
+      let compile = Operator.compile ?now name in
       fun tree path operand -> let steps = steps path in add filters tree path steps (compile operand)
   in
   match operands with
@@ -366,12 +366,13 @@ let compile ?vars ?filters:(specs = []) (update : Bson.t) =
   match update with
   | Array stages ->
     if specs <> [] then refuse 9 "arrayFilters may not be specified for pipeline-style updates";
-    Pipeline (Aggregate.update ?vars stages)
+    Pipeline (Stage.update ?vars stages)
   | Document fields -> (
     let filters = filters specs in
     match fields with
     | (name, _) :: _ when Bson.is_operator_key name ->
-      let tree = List.fold_left (operators filters) None fields in
+      let now = match Option.bind vars (List.assoc_opt "NOW") with Some { contents = Bson.Date ms } -> Some ms | _ -> None in
+      let tree = List.fold_left (operators ?now filters) None fields in
       List.iter (fun f -> if not f.used then refuse 9 "The array filter for identifier '%s' was not used in the update" f.identifier) filters;
       let children = match tree with Some (Fields f) -> f.named | _ -> [] in
       Operators { children; guarded = List.exists is_guarded children }

@@ -2,15 +2,15 @@ exception Impostor = Scram.Failed
 
 type t = { send : string -> unit; from : Eio.Buf_read.t; lock : Eio.Mutex.t; mutable last : int }
 
-let ask t command =
+let ask t ~db command =
   Eio.Mutex.use_rw ~protect:false t.lock (fun () ->
       t.last <- t.last + 1;
-      t.send (Frame.request ~id:t.last command);
+      t.send (Frame.request ~id:t.last (Document (command @ [ ("$db", Bson.String db) ])));
       let head = Eio.Buf_read.take 4 t.from in
       (Frame.parse (head ^ Eio.Buf_read.take (Frame.length head - 4) t.from)).command)
 
 let run t ~db command =
-  let answer = ask t (Document (command @ [ ("$db", Bson.String db) ])) in
+  let answer = ask t ~db command in
   if Bson.get_float answer "ok" = Some 1. then answer
   else
     Query.Refused.refuse (Option.value ~default:8 (Bson.get_int answer "code")) "%s"

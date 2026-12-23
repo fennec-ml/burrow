@@ -5,6 +5,7 @@ type what =
   | Login_failed
   | Denied of { command : string; db : string }
   | Slow of { command : string; db : string; seconds : float }
+  | Failed of { command : string; db : string; error : exn }  (** not refused but gone wrong, which is a mistake in here *)
   | Broken of exn  (** a connection that did not end as it should *)
 
 type t = {

@@ -12,9 +12,10 @@ type collection = {
   name : string;
   mutable records : Store.db option;  (** the encoded [_id] to the document, once there has been one *)
   mutable listed : bool;
+  mutable life : int;  (** goes up when it is dropped, for who still holds on to what it was *)
   mutable long_ids : bool;  (** as [cut], for the ids *)
   mutable indexes : index list;
-  mutable validator : (Bson.t * Query.Matcher.t) option;
+  mutable validation : Validation.t option;
   fan : (int * change) Fanout.t;  (** what was written, with the number of the transaction *)
 }
 
@@ -31,15 +32,22 @@ val open_ : Store.t -> t
 
 type +'m work = {
   txn : 'm Store.txn;
-  mutable created : (collection * Store.db) list;  (** tables that only this transaction can use so far *)
+  mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
   mutable built : index list;  (** as well *)
   mutable changes : (collection * change) list;  (** the latest first *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
+  mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
+  mutable clash : (Query.Key.spec * Bson.t list) option;  (** what the last duplicate was one of: the index and its key *)
+  mutable invalid : Bson.t option;  (** the last document that the validation did not take *)
+  mutable unchecked : bool;  (** documents are written without validation *)
 }
   constraint 'm = [< `R | `W ]
 
 val work : 'm Store.txn -> 'm work
+val keep_pace : _ work -> unit
+(** For each document that is written, and each batch that is read. *)
+
 val table : _ work -> collection -> Store.db option
 val usable : _ work -> index -> bool
 
@@ -54,12 +62,14 @@ val reload : t -> [ `W ] Store.txn -> unit
 val collection : t -> string -> collection
 (** Nothing is written for a new one before its first document. *)
 
-val existing : t -> string -> collection option
+val existing : ?within:_ work -> t -> string -> collection option
+(** A listed one, or one that this transaction has made. *)
+
 val all : t -> collection list
 (** The listed ones, by name. *)
 
 val create : t -> [ `W ] work -> collection -> Store.db
-(** Its table, made and listed now if it is not. *)
+(** Its table, made now if it is not listed. It is once the transaction is committed. *)
 
 val drop : t -> [ `W ] work -> collection -> unit
 (** The [collection] stays usable, and comes back with the next document. *)
@@ -67,7 +77,7 @@ val drop : t -> [ `W ] work -> collection -> unit
 val rename : t -> [ `W ] work -> collection -> collection -> unit
 (** Copies it all into the other, which is not there or was just dropped, and drops it. *)
 
-val set_validator : t -> [ `W ] work -> collection -> Bson.t option -> unit
+val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> unit
 val note_long_ids : t -> [ `W ] work -> collection -> unit
 
 (** {2 Indexes} *)

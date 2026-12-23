@@ -9,8 +9,8 @@ val to_string : Bson.t -> string
 (** The canonical form, which says the type of every number: [{"n":{"$numberInt":"42"}}]. *)
 
 val to_relaxed_string : Bson.t -> string
-(** The relaxed form, for an API that people and other programs read: [{"n":42}]. What JSON's numbers cannot hold exactly stays
-    canonical. *)
+(** The relaxed form, for an API that people and other programs read: [{"n":42,"at":{"$date":"2023-11-14T22:13:20Z"}}]. What JSON's
+    numbers cannot hold exactly stays canonical. *)
 
 val of_string : string -> Bson.t
 (** Reads both.

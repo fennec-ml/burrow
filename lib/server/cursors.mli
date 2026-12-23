@@ -1,31 +1,59 @@
-(** The results that clients have not read to their end. They belong to the server and not to a connection, for a driver goes
-    on reading through any of its connections. *)
+(** Results that a client fetches in parts. *)
+
+open Burrow
 
 type source =
-  | Query of Burrow.Engine.cursor
-  | Results of { mutable rest : Bson.t list }
+  | Found of Engine.cursor  (** documents, read when they are asked for *)
+  | Piped of { from : Engine.cursor; through : Query.Aggregate.t; mutable over : string list }
+      (** the same through stages that take one document after the other, and what they gave beyond the last batch *)
+  | Ready of { mutable rest : string list }  (** what had to be computed as a whole, encoded *)
   | Changes of Changes.t
 
 type cursor = private {
   id : int64;
-  ns : string;
-  user : string option;
+  ns : string;  (** what the client calls it *)
+  owner : string;  (** see {!Session.owner} *)
+  session : string option;
+  transaction : int64 option;
   source : source;
+  bytes : int;
+  no_timeout : bool;
+  mutable left : float;  (** the seconds that it may still take *)
   mutable used : float;
-  mutable busy : bool;
+  mutable busy : Running.t option;
 }
 
 type t
 
 val create : unit -> t
+val new_id : t -> int64
 
-val add : t -> ns:string -> user:string option -> source -> int64
-(** Also forgets those that nobody asked for in ten minutes. *)
+val add :
+  t -> id:int64 -> ns:string -> owner:string -> ?session:string -> ?transaction:int64 -> ?no_timeout:bool -> ?left:float -> source -> unit
+(** @raise Query.Refused.Refused (146) if there are too many, or they hold too much *)
 
-val find : t -> user:string option -> int64 -> cursor option
-(** Of this user. *)
+val find : t -> owner:string -> int64 -> cursor option
 
-val using : t -> user:string option -> int64 -> (cursor -> 'a) -> 'a
-(** @raise Query.Refused.Refused if there is none, or it is in use *)
+val using : t -> owner:string -> running:Running.t -> int64 -> (cursor -> 'a) -> 'a
+(** By one command at a time.
+    @raise Query.Refused.Refused if there is none (43), or it is in use (143) *)
+
+val spend : cursor -> float -> unit
+(** So many seconds were taken of what it may take. *)
 
 val remove : t -> cursor -> unit
+
+val kill : t -> cursor -> unit
+(** Also while it is in use. *)
+
+val count : t -> int
+val to_list : t -> cursor list
+
+(** {1 When they end by themselves} *)
+
+val end_session : t -> string -> unit
+val end_transaction : t -> string -> unit
+
+val expire : t -> known:(string -> bool) -> unit
+(** Those that nobody has used for ten minutes, unless they were asked for without that; and those of sessions that are not
+    [known] any more. *)
