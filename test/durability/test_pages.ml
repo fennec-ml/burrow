@@ -34,7 +34,16 @@ let levels f = List.iter f [ Store.No_sync; Relaxed; Full ]
 
 (* ---- whatever happens ------------------------------------------------------------------------------------------------------ *)
 
-let key () = Printf.sprintf "%04d" (Random.int 600)
+(* anywhere, or behind all others and not far from there, as the ids of new documents are *)
+let newest = ref 0
+
+let key () =
+  if Random.int 3 > 0 then Printf.sprintf "%04d" (Random.int 600)
+  else begin
+    newest := !newest + Random.int 2;
+    Printf.sprintf "9%06d" (max 0 (!newest - if Random.bool () then 0 else Random.int 300))
+  end
+
 let value () = String.make (match Random.int 20 with 0 -> 4000 + Random.int 20_000 | 1 | 2 -> 1000 + Random.int 2000 | _ -> Random.int 200) (Char.chr (97 + Random.int 26))
 
 let change txn table entries =
@@ -74,6 +83,22 @@ let%test_unit "whoever reads sees what was there" [@budget "20s"] =
   levels (fun level -> with_store level (live ~steps:(if level = Store.Full then 200 else 3000)))
 
 (* ---- how large the file gets ------------------------------------------------------------------------------------------------ *)
+
+let%test_unit "pages are full if what is written comes in order" =
+  let full store size =
+    let entries = 10_000 and value = String.make size 'a' in
+    let bytes =
+      write store (fun txn table ->
+          Store.clear txn table;
+          for k = 1 to entries do Store.put txn table (Printf.sprintf "%06d" k) value done;
+          Store.bytes txn table)
+    in
+    100 * entries * (6 + size) / bytes
+  in
+  with_store Store.No_sync (fun store _ ->
+      List.iter
+        (fun (size, least) -> let full = full store size in if full < least then fail (Printf.sprintf "of %d bytes: %d %% of the pages, not %d" size full least))
+        [ (1040, 76); (400, 88); (20, 70) ])
 
 let small k = Printf.sprintf "%06d" (k * 7919 mod 20_000)
 let fill store = write store (fun txn table -> for k = 0 to 19_999 do Store.put txn table (small k) (String.make 200 'a') done)

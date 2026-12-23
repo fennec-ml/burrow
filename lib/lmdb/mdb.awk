@@ -12,6 +12,10 @@ function put(from, to,    at) {
   # there, and an ordinary put failed with MDB_PAGE_FULL. page_full.c shows it, for LMDB's authors.
   put("psize += NODESIZE + NODEKSZ(node)", "psize += NODESIZE + EVEN(NODEKSZ(node))")
 
+  # What comes behind all others gets a page of its own, and the full one stays as it is. LMDB takes an entry along with it unless it was told that this
+  # is so, by MDB_APPEND, and then two pages of three have room for another one.
+  put("/* Create a right sibling. */", "if (IS_LEAF(mp) && newindx >= nkeys && !(nflags & MDB_SPLIT_REPLACE)) { for (i = mc->mc_top; i > 0 && mc->mc_ki[i-1] + 1u == NUMKEYS(mc->mc_pg[i-1]); i--); if (i == 0) nflags |= MDB_APPEND; }")
+
   # Its pages are looked at before they are used, see sound.c.
   put("static int  MDB_PAGE_GET(MDB_cursor *mc, pgno_t pgno, int numpgs, MDB_page **mp);", "#include \"sound.h\"\n#include \"tables.h\"")
   put("mdb_page_get(mc, pg, numpgs, mp)", "page_of_tree(mc, pg, mp)")
@@ -51,4 +55,4 @@ function put(from, to,    at) {
   print
 }
 
-END { exit changes != 32 }
+END { exit changes != 33 }
