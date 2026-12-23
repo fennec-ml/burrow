@@ -21,6 +21,12 @@ val run : ?most:int -> stage -> Bson.t Seq.t -> Bson.t list
 val feed : Bson.t Seq.t -> sink -> unit
 (** The documents, or as many of them as are wanted, and the end. *)
 
+val all : (sink -> unit) -> Bson.t list
+(** What something gives to who takes everything. *)
+
+val up_to : int -> (sink -> unit) -> Bson.t list option
+(** The same, or [None] if it is more than that. *)
+
 val compose : stage list -> stage
 val map : (Bson.t -> Bson.t) -> stage
 val filter : (Bson.t -> bool) -> stage
@@ -38,5 +44,5 @@ type gathering = { add : Bson.t -> unit; result : unit -> Bson.t Seq.t }
 val gather : (unit -> gathering) -> stage
 (** What has nothing to give before it has seen everything. *)
 
-val batches : most:int -> (Bson.t list -> Bson.t Seq.t) -> stage
+val batches : most:int -> (Bson.t list -> Bson.t list) -> stage
 (** For what is cheaper for many at once: the batches grow, from a hundred documents to so many. *)

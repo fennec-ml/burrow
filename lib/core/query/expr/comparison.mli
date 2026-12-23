@@ -13,4 +13,4 @@ val read : (Bson.t -> 'a option) -> Bson.t -> 'a t
 (** The function says what an expression is if that is the same for all documents. *)
 
 val expression : string -> sign -> Bson.t -> Bson.t
-(** Such a comparison with a value, written as an expression. *)
+(** Such a comparison with a value, or with {!Fold.missing}, written as an expression. *)

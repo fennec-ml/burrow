@@ -22,6 +22,10 @@ val asked : Bson.t -> asked
 val is_asked_in : Bson.t -> bool
 (** Whether a selector has a [$text] where it may have one. *)
 
+val not_first : unit -> 'a
+(** That one stands where only the documents of a collection could be found by it.
+    @raise Refused.Refused (17313) *)
+
 (** {2 Where an index lies} *)
 
 (** A table of strings in the order of their bytes. One on disk has it from the transaction that it is asked in, one in memory from a map. *)

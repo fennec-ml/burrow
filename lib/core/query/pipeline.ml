@@ -1,11 +1,11 @@
 type host = {
-  read : ?only:string list -> string -> Bson.t -> Bson.t Seq.t;
+  run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> t -> Flow.sink -> unit;
   indexes : string -> Key.spec list;
-  at_once : string -> field:string -> int;
+  view : string -> Bson.t list;
   pace : (unit -> unit) option;
 }
 
-type kind =
+and kind =
   | Near of (host -> asked:Bson.t list -> Bson.t)
   | Match of Bson.t list
   | Sort of (int option -> Flow.stage)
@@ -14,10 +14,11 @@ type kind =
   | Limit of int
   | Change
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
+  | Union of (asked:string list option -> host -> Flow.stage)
   | Unwind
   | Other
 
-type stage = {
+and stage = {
   name : string;
   spec : Bson.t;
   kind : kind;
@@ -26,9 +27,8 @@ type stage = {
   flow : host -> Flow.stage;
 }
 
-type t = stage list
+and t = stage list
 
-let nobody = { read = (fun ?only:_ _ _ -> Seq.empty); indexes = Fun.const []; at_once = (fun _ ~field:_ -> 4096); pace = None }
 let everything = Bson.Document []
 
 (* ---- conditions ---------------------------------------------------------------------------- *)
@@ -52,6 +52,21 @@ let matching ?vars conditions =
       Option.bind (Expr.paths (Array exprs)) (fun paths -> Option.map (List.append paths) (Matcher.paths (Options.selector ?vars (together others))))
   in
   { name = "$match"; spec; kind = Match conditions; reads; keeps = Fun.const true; flow = (fun _ -> Flow.filter (Matcher.matches matcher)) }
+
+(* ---- what they read ------------------------------------------------------------------------- *)
+
+let rec others stages = List.concat_map read_by stages
+
+and read_by : Bson.t -> string list = function
+  | Document [ (("$lookup" | "$graphLookup"), spec) ] -> Option.to_list (Bson.get_string spec "from") @ within spec
+  | Document [ ("$unionWith", String name) ] -> [ name ]
+  | Document [ ("$unionWith", spec) ] -> Option.to_list (Bson.get_string spec "coll") @ within spec
+  | Document [ ("$facet", Document facets) ] -> List.concat_map (function _, Bson.Array stages -> others stages | _ -> []) facets
+  | _ -> []
+
+and within spec = others (Option.value ~default:[] (Bson.get_list spec "pipeline"))
+
+let rec are_steady host stages = List.for_all Options.is_steady stages && List.for_all (fun name -> are_steady host (host.view name)) (others stages)
 
 (* ---- the order ---------------------------------------------------------------------------------- *)
 
@@ -142,25 +157,39 @@ let rec flows t host =
   | [] -> []
   | stage :: rest ->
     let flow =
-      match stage.kind with Sort first -> first (wanted rest) | Join { at; flow } -> flow ~asked:(asked_at at rest) host | _ -> stage.flow host
+      match stage.kind with
+      | Sort first -> first (wanted rest)
+      | Join { at; flow } -> flow ~asked:(asked_at at rest) host
+      | Union flow -> flow ~asked:(fields rest) host
+      | _ -> stage.flow host
     in
     Option.fold ~none:flow ~some:(fun pace -> paced pace flow) host.pace :: flows rest host
 
 let flow t host = Flow.compose (flows t host)
 
+let meeting ~vars conditions stages = if conditions = [] then stages else matching ~vars conditions :: stages
+let over host docs ~vars ?asked:_ conditions stages out = Flow.feed (docs ()) (flow (meeting ~vars conditions stages) host out)
+
+let among documents =
+  let rec host = { run = (fun ~vars name -> let docs = documents name in over host (fun () -> docs) ~vars); indexes = Fun.const []; view = Fun.const []; pace = None } in
+  host
+
+let rec nobody = { run = (fun ~vars _ -> over nobody (fun () -> Seq.empty) ~vars); indexes = (fun _ -> []); view = (fun _ -> []); pace = None }
+
 (* ---- for who has the documents --------------------------------------------------------------------------- *)
 
 type find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 
-let first t =
+(* what a first stage [Near] looks for, or nothing, and the others *)
+let first host t =
   let rec asked = function
     | { kind = Match _; _ } :: rest -> asked rest
     | { kind = Change; _ } :: { kind = Match conditions; _ } :: _ -> conditions
     | _ -> []
   in
-  match t with { kind = Near find; _ } :: rest -> ((fun host -> [ find host ~asked:(asked rest) ]), rest) | _ -> (Fun.const [], t)
+  match t with { kind = Near find; _ } :: rest -> ([ find host ~asked:(asked rest) ], rest) | _ -> ([], t)
 
-let split t =
+let split host ?(conditions = []) t =
   let rec window find = function
     | { kind = Skip n; _ } :: rest when find.limit = None -> window { find with skip = Num.sum find.skip n } rest
     | { kind = Limit n; _ } :: rest ->
@@ -169,8 +198,8 @@ let split t =
       window { find with limit = Some (Int.min n most) } rest
     | rest -> (find, rest)
   in
-  let near, t = first t in
-  let conditions, rest = match t with { kind = Match conditions; _ } :: rest -> (conditions, rest) | rest -> ([], rest) in
-  let selector = together (near nobody @ conditions) in
+  let near, t = first host t in
+  let own, rest = match t with { kind = Match own; _ } :: rest -> (own, rest) | rest -> ([], rest) in
+  let selector = together (near @ conditions @ own) in
   let sort, rest = match rest with { name = "$sort"; spec; _ } :: rest -> (spec, rest) | rest -> (everything, rest) in
   window { selector; sort; skip = 0; limit = None } rest

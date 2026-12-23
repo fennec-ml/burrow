@@ -17,8 +17,9 @@ val vars : Kind.t -> Catalog.collection -> Query.Vars.t -> Query.Vars.t
     all that is asked of it.
     @raise Query.Refused.Refused (167) for another one there *)
 
-val others : Bson.t list -> string list
-(** The collections that stages read besides the one they begin with. *)
+val check_others : Catalog.t -> _ Catalog.work -> Query.Vars.t -> Bson.t list -> unit
+(** Whether the views among all that these stages read can be read with this collation.
+    @raise Query.Refused.Refused (167) *)
 
 val all_read : Catalog.t -> _ Catalog.work -> string list -> string list
 (** These collections and, for the views among them, all that those are made of. *)

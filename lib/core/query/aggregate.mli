@@ -18,24 +18,32 @@ val compile : ?vars:Vars.t -> ?indexes:Key.spec list -> Bson.t list -> t
     @param indexes those of the collection, one of which tells [$geoNear] the field
     @raise Refused.Refused *)
 
-val run :
-  ?most:int ->
-  ?pace:(unit -> unit) ->
-  ?read:(?only:string list -> string -> Bson.t -> Bson.t Seq.t) ->
-  ?indexes:(string -> Key.spec list) ->
-  ?at_once:(string -> field:string -> int) ->
-  ?into:Output.writing ->
-  t -> Bson.t Seq.t -> Bson.t list
+(** What a pipeline needs of who runs it. *)
+type host = Pipeline.host = {
+  run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> Pipeline.t -> Flow.sink -> unit;
+      (** What [$lookup] and its like do with another collection: all documents of it that meet these conditions go through these stages, which are
+          a {!part} of the pipeline, and into the sink. The variables have the values of now. If only some fields of what comes out are [asked]
+          for, others need not be there. *)
+  indexes : string -> Key.spec list;  (** those of another collection *)
+  view : string -> Bson.t list;  (** the stages by which another one is a view, down to a collection that is none *)
+  pace : (unit -> unit) option;  (** called for each document that a stage gives, by who wants to end what takes too long, or let others go on *)
+}
+
+val nobody : host
+(** Who has no other collections. *)
+
+val among : (string -> Bson.t Seq.t) -> host
+(** Who has these documents in the collection of a name, and no indexes. *)
+
+val run : ?most:int -> ?host:host -> ?into:Output.writing -> t -> Bson.t Seq.t -> Bson.t list
 (** All that comes out, but for what {!output} says of it.
     @param most see {!Flow.run}
-    @param pace called for each document that a stage gives, by who wants to end what takes too long, or let others go on
-    @param read the documents of another collection that match a selector, for [$lookup] and its like; without it there are none.
-      If it has a [$near] they come from near to far. Fields that are not among [only] may be missing
-    @param indexes those of another collection, for a [$geoNear] in a [$lookup]
-    @param at_once with how many values of a field another collection is best asked for its documents, 4096 unless given: with some
-      hundred if an index leads to them, so that these stay young, and with thousands if it looks at all of its own each time
+    @param host {!nobody} unless given
     @param into takes what comes out, one document after the other, so that nothing is in the list
     @raise Refused.Refused where MongoDB fails on a document *)
+
+val others : Bson.t list -> string list
+(** The collections that stages read besides the one they begin with. *)
 
 val documents : ?vars:Vars.t -> Bson.t -> Bson.t Seq.t
 (** What [$documents] gives, which stands in the place of a collection: the stages after it are {!run} over them.
@@ -48,8 +56,13 @@ val output : t -> Output.t option
 
 type find = Pipeline.find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 
-val split : t -> find * t
-(** The first stages as a find that an index can answer, and the others. *)
+val split : ?host:host -> ?conditions:Bson.t list -> t -> find * t
+(** The first stages as a find that an index can answer, and the others.
+    @param conditions what the documents have to meet before anything else *)
+
+val part : ?asked:string list -> ?after:t * Bson.t list -> vars:Vars.t -> Pipeline.t -> t
+(** The stages that a {!host} is given to run.
+    @param after the pipeline of a view, and the conditions for what comes out of it *)
 
 val counting : t -> ((int -> Bson.t list) * t) option
 (** If the first stage asks for no more than how many documents there are: what it makes of their number, and the stages behind it. *)

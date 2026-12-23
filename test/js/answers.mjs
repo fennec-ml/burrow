@@ -70,7 +70,7 @@ const ask = (what, topic, answer, part = (v) => v, suits = () => true) => {
 
 const documents = Object.fromEntries(Object.entries(JSON.parse(read("documents.json"))).map(([name, docs]) => [name, typed(docs)]));
 const db = new Database({ useBigInt64: true });
-for (const name of ["docs", "others", "values", "places", "lists"]) db.collection(name).insertMany(documents[name]);
+for (const [name, docs] of Object.entries(documents)) db.collection(name).insertMany(docs);
 
 // ---- finding
 
@@ -154,6 +154,8 @@ if (!lite) {
   const over = (from, stages) => aggregate(documents[from], stages, { collections: documents, useBigInt64: true });
   ask("pipelines, plain objects", "aggregate", (stages) => over("docs", stages));
   ask("pipelines over documents of their own", "stages", ({ from, ask }) => over(from, ask));
+  ask("joins", "joins", ({ from, ask }) => db.collection(from).aggregate(ask).fetch());
+  ask("joins, plain objects", "joins", ({ from, ask }) => over(from, ask));
 
   const places = db.collection("places");
   places.createIndex({ at: "2dsphere" });
@@ -175,7 +177,7 @@ topics.delete("changes");
 topics.delete("events");
 // whole commands of a server, and there are neither texts nor collations here
 for (const topic of ["texts", "collations", "languages"]) topics.delete(topic);
-if (lite) for (const topic of ["indexes", "expr", "numbers", "arrays", "strings", "dates", "aggregate", "stages", "nearby", "output"]) topics.delete(topic);
+if (lite) for (const topic of ["indexes", "expr", "numbers", "arrays", "strings", "dates", "aggregate", "stages", "joins", "nearby", "output"]) topics.delete(topic);
 if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 
 if (wrong.length) {

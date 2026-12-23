@@ -21,4 +21,6 @@ let rec read fixed (e : Bson.t) =
     Option.value ~default:(Other e) found
   | _ -> Other e
 
-let expression path sign v : Bson.t = Document [ (List.assoc sign operators, Array [ String ("$" ^ path); Document [ ("$literal", v) ] ]) ]
+let expression path sign v : Bson.t =
+  let v = if v == Fold.missing then Bson.String "$$REMOVE" else Document [ ("$literal", v) ] in
+  Document [ (List.assoc sign operators, Array [ String ("$" ^ path); v ]) ]

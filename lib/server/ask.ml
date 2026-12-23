@@ -19,6 +19,7 @@ type t = {
 }
 
 let pace ask () = Running.step ask.running
+let host ask = { Query.Aggregate.nobody with pace = Some (pace ask) }
 let effort ask = Seen.effort ask.seen
 let tx ask = match ask.place with Some p -> Some p.tx | None -> Option.bind ask.snapshot Snapshots.tx
 

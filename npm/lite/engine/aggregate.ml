@@ -1,14 +1,25 @@
 (* The lite edition has no pipelines. *)
 
 type t = unit
+type host = Pipeline.host = {
+  run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> Pipeline.t -> Flow.sink -> unit;
+  indexes : string -> Key.spec list;
+  view : string -> Bson.t list;
+  pace : (unit -> unit) option;
+}
+
 type find = Pipeline.find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 
 let none () = Lite.without "pipelines"
 let compile ?vars:_ ?indexes:_ _ = none ()
-let run ?most:_ ?pace:_ ?read:_ ?indexes:_ ?at_once:_ ?into:_ () _ = none ()
+let nobody = { run = (fun ~vars:_ _ ?asked:_ _ _ _ -> none ()); indexes = (fun _ -> []); view = (fun _ -> []); pace = None }
+let among _ = nobody
+let run ?most:_ ?host:_ ?into:_ () _ = none ()
+let others _ = none ()
 let documents ?vars:_ _ = none ()
 let output () = none ()
-let split () = none ()
+let split ?host:_ ?conditions:_ () = none ()
+let part ?asked:_ ?after:_ ~vars:_ _ = none ()
 let of_find ?sort:_ ?skip:_ ?limit:_ ?fields:_ _ = none ()
 let scored () = none ()
 let is_empty () = none ()
