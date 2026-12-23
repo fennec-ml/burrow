@@ -1,5 +1,7 @@
 (** [aggregate]. *)
 
+open Burrow
+
 val fields : (string * Fields.kind) list
 
 val databases : Ask.t -> string list
@@ -8,4 +10,9 @@ val databases : Ask.t -> string list
 val writes : Ask.t -> bool
 (** Whether it ends with [$out] or [$merge]. *)
 
-val aggregate : Ask.t -> Answer.t
+val stages : Ask.t -> Bson.t list
+(** The pipeline of the command.
+    @raise Query.Refused.Refused if it is none *)
+
+val aggregate : explain:(Ask.t -> Answer.t) -> Ask.t -> Answer.t
+(** @param explain for one that says [explain: true] *)

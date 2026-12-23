@@ -173,4 +173,14 @@ let of_find ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.
   @ stage "$limit" (Bson.int limit) ~wanted:(limit > 0)
   @ stage "$project" fields ~wanted:(not (is_empty fields))
 
+let counted t =
+  let counting stage =
+    let n = ref 0 in
+    let count flow (out : Flow.sink) = let into : Flow.sink = flow out in { into with push = (fun doc -> incr n; into.push doc) } in
+    let kind = match stage.kind with Sort sorted -> Sort (fun wanted -> count (sorted wanted)) | kind -> kind in
+    ((Bson.Document [ (stage.name, stage.spec) ], n), { stage with kind; flow = (fun host -> count (stage.flow host)) })
+  in
+  let counts, stages = List.split (List.map counting t.stages) in
+  (counts, { t with stages })
+
 let goes_one_by_one t = List.for_all (fun stage -> match stage.kind with Match _ | Change | Unwind -> true | _ -> stage.name = "$redact") t.stages

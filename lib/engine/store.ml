@@ -192,9 +192,9 @@ let hold txn release =
 
 let estimate txn db range = Scan.estimate txn.raw db range
 
-let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) ?(at_once = 256) parts =
+let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) ?(at_once = 256) ?(ending = ignore) parts =
   let scan = Scan.open_ txn.raw ~records how ~at_once parts in
-  (scan, hold txn (fun () -> Scan.close scan))
+  (scan, hold txn (fun () -> ending scan; Scan.close scan))
 
 let walk txn db ?at_once ?(rev = false) range =
   scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ] } ]

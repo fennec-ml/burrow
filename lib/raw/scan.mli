@@ -29,10 +29,11 @@ val open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> how -> at_once:int -> 
 val close : t -> unit
 val at_end : t -> bool
 
-val keys : t -> int
-(** How many entries of indexes it has looked at. *)
-
 val documents : t -> int
+(** How many it has looked at. *)
+
+val passed : t -> int array
+(** For each run of all parts, how many of its entries or records were read so far. *)
 
 (** Each of these goes on for a while, but not for long, since other domains may have to wait for this one meanwhile. So less
     can come than was asked for, even nothing, before the end. *)
