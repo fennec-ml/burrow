@@ -45,6 +45,7 @@ let make keys ~options : Text_index.t =
     number = Index.number;
     write = Index.write fields;
     tidy = Index.tidy;
+    inspect = Inspection.inspect fields;
     search = search fields;
     everything = everything fields;
     memory = Table.in_memory }

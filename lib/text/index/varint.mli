@@ -7,4 +7,9 @@ val add_string : Buffer.t -> string -> unit
 type reader = { text : string; mutable at : int }
 
 val read : reader -> int
+(** @raise Codec.Malformed at the end, as {!read_string} *)
+
 val read_string : reader -> string
+
+val malformed : unit -> 'a
+(** @raise Codec.Malformed in any case: something is not there, or not what it can be *)
