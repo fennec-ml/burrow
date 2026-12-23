@@ -136,15 +136,17 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
     | _ -> wrong "an array"
   in
   let schema_or_bool () = match arg with Bool b -> fun _ -> b | Document _ -> compile arg | _ -> wrong "an object or a boolean" in
-  let strings (v : Bson.t) =
+  let strings ?(none = "cannot be an empty array") (v : Bson.t) =
     let add seen (v : Bson.t) =
       match v with
       | String s -> if List.mem s seen then invalid ("has a duplicate: " ^ s) else s :: seen
       | _ -> wrong "an array of strings"
     in
-    match v with Array [] -> invalid "cannot be an empty array" | Array l -> List.fold_left add [] l | _ -> wrong "an array of strings"
+    match v with Array [] -> invalid none | Array l -> List.fold_left add [] l | _ -> wrong "an array of strings"
   in
-  let names (v : Bson.t) = match v with String s -> [ s ] | Array _ -> strings v | _ -> wrong "either a string or an array of strings" in
+  let names (v : Bson.t) =
+    match v with String s -> [ s ] | Array _ -> strings ~none:"must name at least one type" v | _ -> wrong "either a string or an array of strings"
+  in
   let aliases v = List.concat_map (fun s -> type_codes (String s)) (names v) in
   let one_of codes = Some (at ~open_last:false (fun v -> List.memq (type_code v) codes)) in
   let has name = let path = Path.parse name in fun v -> Path.exists path ~open_last:false ~missing:false anything v in

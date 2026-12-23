@@ -45,6 +45,7 @@ type +'m work = {
   mutable hint : hint option;
   mutable clash : (Query.Key.spec * Bson.t list) option;
   mutable invalid : Bson.t option;
+  mutable misfit : (Bson.t -> unit) option;
   mutable unchecked : bool;
   mutable verbatim : bool;
 }
@@ -52,7 +53,7 @@ type +'m work = {
 
 let work ?(log = Oplog.nothing) txn =
   { txn; created = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None; clash = None;
-    invalid = None; unchecked = false; verbatim = false }
+    invalid = None; misfit = None; unchecked = false; verbatim = false }
 
 (* ---- what has changed -------------------------------------------------------------------------------- *)
 
@@ -108,16 +109,10 @@ let announce t w =
   w.after <- (fun () -> t.generation <- next) :: w.after
 
 (* [c] as it is in this transaction, or under another name *)
-let images = "changeStreamPreAndPostImages"
-
-let options c kind =
-  (if c.images then [ (images, Bson.doc [ ("enabled", Bool true) ]) ] else [])
-  @ Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation
-  @ Kind.options kind
-
 let save_collection t w ?name c =
   let own = [ ("longIds", Bson.Bool c.long_ids); ("uuid", Bson.Binary { subtype = 4; data = c.uuid }) ] in
-  Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options c (kind w c))));
+  let options = Bson.fields (Create_options.all (kind w c) ~images:c.images c.validation) in
+  Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options)));
   announce t w
 
 let save_index t w c spec ~arrays ~cut ~ready =
@@ -166,7 +161,6 @@ let forget c =
   c.uuid <- new_uuid ();
   c.long_ids <- false
 
-let has_images options = Option.bind (Bson.get options images) (fun d -> Bson.get_bool d "enabled") = Some true
 let filling ~ready = if ready then None else Some (Filling.create ())
 
 let load t txn =
@@ -182,7 +176,7 @@ let load t txn =
         c.long_ids <- flag doc "longIds";
         c.validation <- Validation.of_options doc;
         c.kind <- Kind.of_options doc;
-        c.images <- has_images doc;
+        c.images <- Create_options.has_images doc;
         c.uuid <- (match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid);
         (c, ref []))
       (entries "c")
@@ -343,17 +337,25 @@ let usable_here w index =
   w.built <- index :: w.built;
   w.after <- (fun () -> index.ready <- true) :: w.after
 
-let add_index t w c (spec : Query.Key.spec) ~ready =
-  ignore (create t w c);
-  let table = Store.db w.txn (index_table c.name spec.name) in
-  (* what a dropped one of this name may have left *)
+let begin_index t w c (spec : Query.Key.spec) table ~ready =
   Store.clear w.txn table;
   let arrays = List.map (fun _ -> 0) spec.fields in
   save_index t w c spec ~arrays ~cut:false ~ready;
   let index = { spec; table; arrays; cut = false; ready = false; building = filling ~ready } in
-  set_indexes w c (c.indexes @ [ index ]);
   if ready then usable_here w index;
   index
+
+let add_index t w c (spec : Query.Key.spec) ~ready =
+  ignore (create t w c);
+  (* one of this name that was dropped may have left something in it *)
+  let index = begin_index t w c spec (Store.db w.txn (index_table c.name spec.name)) ~ready in
+  set_indexes w c (c.indexes @ [ index ]);
+  index
+
+let empty_index t w c index =
+  let empty = begin_index t w c index.spec index.table ~ready:true in
+  set_indexes w c (List.map (fun i -> if i == index then empty else i) c.indexes);
+  empty
 
 let drop_index t w c index =
   Store.clear w.txn index.table;

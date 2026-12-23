@@ -61,6 +61,7 @@ type +'m work = {
   mutable hint : hint option;
   mutable clash : (Query.Key.spec * Bson.t list) option;  (** what the last duplicate was one of: the index and its key *)
   mutable invalid : Bson.t option;  (** the last document that the validation did not take *)
+  mutable misfit : (Bson.t -> unit) option;  (** who wants to know of those that it took all the same *)
   mutable unchecked : bool;  (** documents are written without validation *)
   mutable verbatim : bool;  (** empty timestamps in them stay empty *)
 }
@@ -122,15 +123,6 @@ val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> un
 val set_images : t -> [ `W ] work -> collection -> bool -> unit
 val set_kind : t -> [ `W ] work -> collection -> Kind.t -> unit
 
-val options : collection -> Kind.t -> (string * Bson.t) list
-(** Its validation and its images, and those of a kind, as [create] has them. *)
-
-val images : string
-(** The name of the option. *)
-
-val has_images : Bson.t -> bool
-(** Whether such options ask for that. *)
-
 val set_uuid : [ `W ] work -> collection -> string -> unit
 (** Before it is made. *)
 
@@ -146,6 +138,9 @@ val set_tally : t -> [ `W ] work -> collection -> tally -> unit
 
 val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -> index
 (** Empty. What is written from now on goes into it. If it is to be [ready], it is so for others once the transaction is on disk. *)
+
+val empty_index : t -> [ `W ] work -> collection -> index -> index
+(** The same one with nothing in it, to be filled again before the transaction ends. *)
 
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit

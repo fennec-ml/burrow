@@ -31,3 +31,19 @@ val statement : t -> int -> (unit -> (Retries.result, Answer.error) result) -> (
 
 val statements : t -> statement list
 (** In their order. *)
+
+type misfit = {
+  index : int;  (** of the statement *)
+  ns : string;
+  document : Bson.t;
+  rule : Bson.t;  (** that it does not fit *)
+  taken : bool;  (** nevertheless *)
+}
+
+val misfit : t -> misfit -> unit
+(** Of a collection that wants to have this told, see {!Burrow.Validation.is_told}. *)
+
+val misfits : t -> misfit list
+
+val no_misfits : t -> int -> unit
+(** This statement begins, perhaps for the second time. *)
