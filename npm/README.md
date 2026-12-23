@@ -22,8 +22,8 @@ people.updateOne({ name: "Tim" }, { $inc: { age: 1 } });
 npm install @fennec-ml/burrow
 ```
 
-- **The answers of MongoDB.** All query and update operators, all aggregation stages for documents and about 150 expressions, with
-  MongoDB's rules for arrays, missing fields and numbers of different kinds. 1300 answers of a real server are recorded, and every
+- **The answers of MongoDB.** All query and update operators, all aggregation stages for documents and about 170 expressions, with
+  MongoDB's rules for arrays, missing fields and numbers of different kinds. 2700 answers of a real server are recorded, and every
   version of this package has to give the same.
 - **A better minimongo.** The collection of Meteor, with the names of MongoDB's driver next to those of Meteor, and with pipelines, indexes,
   transactions and validators.
@@ -144,8 +144,8 @@ What you put in is copied and what you get is yours: changing it does not change
 import { Collection } from "@fennec-ml/burrow/lite";
 ```
 
-This is the same without pipelines and expressions (`aggregate`, `$expr`, computed fields in projections), which it refuses. It has 53 KB
-instead of 81 KB when compressed with Brotli, or 61 KB instead of 95 KB with gzip.
+This is the same without pipelines and expressions (`aggregate`, `$expr`, computed fields in projections), which it refuses. It has 74 KB
+instead of 159 KB when compressed with Brotli, or 86 KB instead of 189 KB with gzip.
 
 ## TypeScript
 
