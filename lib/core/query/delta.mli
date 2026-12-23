@@ -4,8 +4,8 @@
       let change = Query.Modifier.compile (Bson.doc [ ("$inc", Bson.doc [ ("stock.shoes", Bson.int 1) ]) ]) in
       let after = Query.Modifier.apply change before in
       Option.map Query.Delta.describe (Query.Modifier.delta change ~before ~after)
-      (* {updatedFields: {"stock.shoes": 5}, removedFields: [], truncatedArrays: []} *)
-    ]} *)
+    ]}
+    is [{updatedFields: {"stock.shoes": 5}, removedFields: [], truncatedArrays: []}], if there were four before. *)
 
 type t = Bson.t
 (** As MongoDB has it in its log: [{d: {gone: false}, u: {changed: 1}, i: {added: 1}, sinside: {...}}] for the fields of a

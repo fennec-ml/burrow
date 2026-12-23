@@ -28,7 +28,7 @@ val configure : t -> Bson.t -> Answer.t
 val more : t -> limited:bool -> unit
 (** For a [getMore] that has its cursor.
     @param limited whether that may take only so long
-    @raise Query.Refused.Refused if it is to fail *)
+    @raise Burrow_core.Query.Refused.Refused if it is to fail *)
 
 val command : t -> Peer.t -> Running.t -> names:string list -> db:string -> Bson.t -> (unit -> Answer.t) -> Answer.t
 (** The answer that the function gives to this command, unless it is to fail.

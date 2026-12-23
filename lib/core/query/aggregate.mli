@@ -14,7 +14,7 @@
 type t
 
 val compile : ?vars:Vars.t -> ?indexes:Key.spec list -> Bson.t list -> t
-(** Reads all the stages, checks that each stands where it may, and arranges them as {!Pipeline.arrange} says.
+(** Reads all the stages, checks that each stands where it may, and arranges them as [Pipeline.arrange] says.
     @param indexes those of the collection, one of which tells [$geoNear] the field
     @raise Refused.Refused *)
 
@@ -37,7 +37,7 @@ val among : (string -> Bson.t Seq.t) -> host
 
 val run : ?most:int -> ?host:host -> ?into:Output.writing -> t -> Bson.t Seq.t -> Bson.t list
 (** All that comes out, but for what {!output} says of it.
-    @param most see {!Flow.run}
+    @param most see [Flow.run]
     @param host {!nobody} unless given
     @param into takes what comes out, one document after the other, so that nothing is in the list
     @raise Refused.Refused where MongoDB fails on a document *)
@@ -46,7 +46,7 @@ val others : Bson.t list -> string list
 (** The collections that stages read besides the one they begin with. *)
 
 val documents : ?vars:Vars.t -> Bson.t -> Bson.t Seq.t
-(** What [$documents] gives, which stands in the place of a collection: the stages after it are {!run} over them.
+(** What [$documents] gives, which stands in the place of a collection: the stages after it are {!val-run} over them.
     @raise Refused.Refused if that is not an array of documents *)
 
 val output : t -> Output.t option
@@ -71,7 +71,7 @@ val of_find : ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> Bson.
 (** The stages that do the same as a find with this selector. An order as [{$natural: 1}] is none that a stage could make. *)
 
 val scored : t -> bool
-(** Whether it begins with a [$text], and something in it asks for the score: then the documents are to come to {!run} with it, see {!Scored}. *)
+(** Whether it begins with a [$text], and something in it asks for the score: then the documents are to come to {!val-run} with it, see {!Scored}. *)
 
 val is_empty : t -> bool
 (** Whether documents come out as they go in. *)
@@ -86,7 +86,7 @@ val grouping : t -> (Grouping.t * t) option
 (** If it begins with a [$group] that can be done where the documents lie: that, and the stages after it. *)
 
 val single : t -> Sorter.t -> (Grouping.single * [ `First | `Last ]) option
-(** If it begins with a [$group] for which one document of each group does, given the order in which all come to it: see {!Grouping.single}. *)
+(** If it begins with a [$group] for which one document of each group does, given the order in which all come to it: see {!Grouping.val-single}. *)
 
 val counted : t -> (Bson.t * int ref) list * t
 (** The same, and its stages as they were arranged, each with how many documents came to it. *)

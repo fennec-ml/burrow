@@ -29,7 +29,7 @@ type target = {
 }
 
 type writing = Flow.sink
-(** Takes the documents while they come, see {!Aggregate.run}. It is to be part of a transaction: one can be refused after others were
+(** Takes the documents while they come, see {!Aggregate.val-run}. It is to be part of a transaction: one can be refused after others were
     written. *)
 
 val merge_into : target -> merging -> writing

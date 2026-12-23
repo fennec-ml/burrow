@@ -3,7 +3,7 @@
 
 type source = Find of Backend.query | Pipeline of { stages : Bson.t list; collation : Bson.t option }
 
-(** What {!Backend.S} says of them holds here too. *)
+(** What {!Burrow_core.Backend.S} says of them holds here too. *)
 type ops = {
   write : ordered:bool -> ?collation:Bson.t -> Backend.write list -> Backend.written;
       (** what is inserted has its [_id]. It returns what was refused and does not raise it *)

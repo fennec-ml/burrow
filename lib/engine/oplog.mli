@@ -11,7 +11,7 @@ type what =
   | Inserted of string  (** the document, encoded *)
   | Replaced of string  (** what has taken its place *)
   | Changed of Query.Delta.t
-  | Measured of string  (** in a time series, what has come into one of its buckets, as {!Bucket.rows} has it *)
+  | Measured of string  (** in a time series, what has come into one of its buckets, as [Bucket.rows] has it *)
   | Deleted
   | Command of Bson.t  (** a change of the catalog: what was done, with its options or names *)
 

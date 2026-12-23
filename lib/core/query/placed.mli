@@ -15,5 +15,5 @@ val encode : Bson.t -> string
 (** The number of a cell as its key. *)
 
 val arrays : Cell.frame -> (Path.t * bool) list -> Bson.t list list -> Bson.t -> int list
-(** Of a document and its tuples, as {!Key.entries} says it. The last bit of a path to places says that there are several, or one
+(** Of a document and its tuples, as {!Key.val-entries} says it. The last bit of a path to places says that there are several, or one
     that is no point or none for a selector: without it, a document has one entry, which is the place itself. *)

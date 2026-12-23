@@ -1,7 +1,7 @@
 (** [$geoNear]: the documents from near to far, each with how far it is, and with the place that is meant.
 
     It is made of three stages, so that everything that holds for others holds for it: one that finds what is near, which who has the
-    documents can do through an index ({!Pipeline.kind}), one for its [query], to which come the conditions of a [$match] behind it, and one
+    documents can do through an index ([Pipeline.kind]), one for its [query], to which come the conditions of a [$match] behind it, and one
     that tells the distance, which a [$limit] goes before.
 
     {[

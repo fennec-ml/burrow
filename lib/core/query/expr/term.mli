@@ -85,7 +85,8 @@ val value : env -> t -> Bson.t
 val is_constant : t -> bool
 
 val joined : int -> string -> env -> t list -> Bson.t list
-(** The {!elements} of several arrays, one after the other. @raise Exit if one of them is {!nothing} *)
+(** The {!elements} of several arrays, one after the other.
+    @raise Exit if one of them is {!nothing} *)
 
 val nowhere : env
 (** No document at all, for what is constant. *)

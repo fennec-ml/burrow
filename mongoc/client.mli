@@ -18,14 +18,14 @@ val connect : sw:Eio.Switch.t -> string -> t
 
 val run : t -> db:string -> (string * Bson.t) list -> Bson.t
 (** The answer to one command. The first field is its name.
-    @raise Query.Refused.Refused with the number that the server gives, also for the first write of several that it refused *)
+    @raise Burrow_core.Query.Refused.Refused with the number that the server gives, also for the first write of several that it refused *)
 
 (** {2 For the driver} *)
 
 type kind = Raw.kind =
   | Plain  (** to the primary, as it is *)
   | Read  (** to where the address says that reads go. Sent again, if the connection broke *)
-  | Primary  (** the same, but to the primary: for what a collection is, and not what is in it. So the answer does not count for {!time} *)
+  | Primary  (** the same, but to the primary: for what a collection is, and not what is in it. So the answer does not count for {!val-time} *)
   | Write  (** with the write concern of the address *)
   | Once
       (** the same, for what the server does once however often it comes: a write to one document each. Sent again, if the

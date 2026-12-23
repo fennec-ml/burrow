@@ -13,7 +13,7 @@ val create : ?collation:Query.Collation.t -> ?passing:bool -> by -> t
 val close : t -> unit
 
 val add : ?times:int -> t -> Raw.t list -> bool
-(** @param times for how many documents each of these stands, whose number is all that a {!Query.Grouping.Count} wants of them
+(** @param times for how many documents each of these stands, whose number is all that a [Query.Grouping.Count] wants of them
     @return [false] if one of them has what only OCaml knows, like a decimal, or with a collation a letter that is not an English one. Then all has
     to begin again there. *)
 

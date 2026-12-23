@@ -23,7 +23,7 @@ type t = private {
 }
 
 val of_group : Bson.t -> t option
-(** From what a [$group] is given that {!Group} can read; [None] if it asks for more. *)
+(** From what a [$group] is given that [Group] can read; [None] if it asks for more. *)
 
 val document : t -> by:Bson.t option list -> Bson.t list -> Bson.t
 (** What a group becomes, from the values of [by] and of [folds]. *)

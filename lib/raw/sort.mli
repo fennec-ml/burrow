@@ -10,7 +10,7 @@ val take : t -> Scan.t -> Query.Selector.test option -> Query.Sorter.t -> Raw.t 
     key. *)
 
 val add : t -> Raw.t -> key:string -> unit
-(** One of those, with {!Query.Sorter.t}'s fields as {!Key_codec.encode} has them, turned around where it goes down. *)
+(** One of those, with [Query.Sorter.t]'s fields as [Key_codec.encode] has them, turned around where it goes down. *)
 
 val taken : t -> int
 (** How many it has taken in. *)

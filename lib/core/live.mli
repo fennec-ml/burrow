@@ -15,7 +15,7 @@ type t
 
 type written = {
   id : Bson.t;
-  place : int;  (** as for {!Observer.row} *)
+  place : int;  (** as for [Observer.row] *)
   is_new : bool;  (** no document had this [id] *)
   before : Bson.t option;  (** as it was. [None] also if that is not known *)
   after : Bson.t option;  (** [None] if it is gone *)

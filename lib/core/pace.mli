@@ -8,7 +8,7 @@
     That does nothing unless somebody who answers many at once wants to know, as a server does. *)
 
 val now : unit -> unit
-(** @raise e whatever ends the work that this is a part of *)
+(** Raises whatever is to end the work that this is a part of. *)
 
 val at : int -> unit
 (** {!now}, once in so many {!turns} of a loop. *)

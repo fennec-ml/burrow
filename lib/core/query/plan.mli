@@ -1,6 +1,6 @@
 (** How a query finds its documents: by [_id], through an index, through one for each branch of an [$or], or by looking at all
     of them. This serves the collections in memory and those on disk, which keep their indexes ['i] in their own ways, but both
-    as entries in the order of {!Key.entries}.
+    as entries in the order of {!Key.val-entries}.
 
     {[
       let plan = Query.Plan.choose collection selector order ~reading:true ~wanted:20 in
@@ -112,7 +112,7 @@ val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:in
     @raise Refused.Refused for a [$text], as {!Text_way.choose}, and with 291 if another branch of its [$or] has no index *)
 
 val choose_near : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
-(** The same for a collection that can go through an index from near to far, see {!nearest}.
+(** The same for a collection that can go through an index from near to far, see {!type-nearest}.
     @raise Refused.Refused with 291 for a [$near] that no index is for, as MongoDB does *)
 
 val nothing_near : unit -> 'a

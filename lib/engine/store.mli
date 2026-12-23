@@ -58,7 +58,7 @@ val saving : t -> bool
 
 (** {2 Several processes}
 
-    {!Others} hears of what other processes write, and {!Oplog} gives it a time. *)
+    [Others] hears of what other processes write, and {!Oplog} gives it a time. *)
 
 val newest : t -> int
 (** The number of the last transaction that wrote something, in whatever process. *)
@@ -162,16 +162,16 @@ val numbered : int -> string
 val number : ?at:int -> string -> int
 (** The other way, from byte [at] on. It is {!Damaged} if there are no eight. *)
 
-(** Many entries at a time. What {!Filling} does with files goes on in another thread, next to the database. *)
+(** Many entries at a time. What [Filling] does with files goes on in another thread, next to the database. *)
 
 val put_aside : t -> Filling.t -> unit
 val arrange : t -> Filling.t -> unit
 
 val fill : [ `W ] txn -> db -> Filling.t -> unique:bool -> Filling.next
-(** {!Filling.put}. *)
+(** [Filling.put]. *)
 
 val put_down : _ txn -> db -> Filling.t -> unit
-(** {!Filling.put_down}. Only what writes can have anything to put down. *)
+(** [Filling.put_down]. Only what writes can have anything to put down. *)
 
 type range = Scan.range = { lo : string; hi : string option }
 (** The keys from [lo] up to and without [hi]. *)
@@ -192,14 +192,14 @@ val first : ?rev:bool -> _ txn -> db -> Raw.t option
 (** By its key, or with [rev] the last. *)
 
 val estimate : _ txn -> db -> range -> int
-(** See {!Scan.estimate}. *)
+(** See [Scan.estimate]. *)
 
 val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> ?ending:(Scan.t -> unit) -> Scan.part list -> Scan.t * (unit -> unit)
-(** See {!Scan.open_}. It is closed with the transaction, or before that with the function; [ending] may look at it once more then. *)
+(** See [Scan.open_]. It is closed with the transaction, or before that with the function; [ending] may look at it once more then. *)
 
 val nearest :
   _ txn -> records:db -> at_once:int -> ?ending:(Near.t -> unit) -> Near.way -> Query.Geo.centre -> Near.t * (unit -> unit)
-(** See {!Near.open_}, and [scan] for the end of it. *)
+(** See [Near.open_], and [scan] for the end of it. *)
 
 val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> ?certain:bool -> range -> Scan.t * (unit -> unit)
 (** One range of one table. Only if it is not [certain] does a selector have a say. *)

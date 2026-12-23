@@ -326,7 +326,7 @@ val ensure_index :
     If the process ends meanwhile, it is built when the database is opened again. One that is made in a transaction is built in it.
     @param partial only documents that match are in it
     @param expire_after documents are removed so many seconds after the date in the field
-    @param options see {!Query.Key.spec}
+    @param options see {!Query.Key.val-spec}
     @param collation the one of the collection if there is none *)
 
 val create_indexes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec list -> unit
