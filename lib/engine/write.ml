@@ -1,6 +1,6 @@
 open Query
 
-type t = { catalog : Catalog.t; log : Oplog.t }
+type t = { store : Store.t; catalog : Catalog.t; log : Oplog.t }
 type work = [ `W ] Catalog.work
 type updated = { matched : int; modified : int; upserted : Bson.t option }
 
@@ -155,28 +155,15 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
     | None when wanted -> let doc, updated = upsert t w c ?make_id q.selector change in (None, Some doc, updated)
     | None -> (None, None, { matched = 0; modified = 0; upserted = None }))
 
-let output t w (o : Output.t) docs =
-  if o.db <> None then Refused.refuse 40601 "a pipeline can only write into its own database here";
-  let c = Catalog.collection t.catalog o.into in
+let merge t w c merging docs =
   let update selector change =
-    match targets w c (query ~multi:false (Matcher.compile selector)) with
-    | before :: _ -> let after = change before.doc in if after != before.doc then replace t w c ~before after; true
+    let matcher = Matcher.compile selector in
+    match targets w c (query ~multi:false matcher) with
+    | before :: _ -> Option.iter (fun change -> ignore (modify t w c matcher (Lazy.force change) before)) change; true
     | [] -> false
   in
-  let clear () =
-    (match Catalog.kind w c with
-     | Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" c.name
-     | Ordinary | View _ | Clustered _ | Series _ -> ());
-    ignore (records t w c);
-    ignore (remove t w c ~multi:true nothing)
-  in
-  let into : Output.target =
-    { indexes = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) c.indexes;
-      insert = (fun d -> ignore (insert t w c d));
-      update;
-      clear }
-  in
-  Output.write o into docs
+  let into : Output.target = { indexes = Reader.indexes w c; insert = (fun d -> ignore (insert t w c d)); update } in
+  Output.merge_into into merging docs
 
 (* ---- replay --------------------------------------------------------------------------------------- *)
 

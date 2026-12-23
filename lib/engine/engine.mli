@@ -124,6 +124,9 @@ val create_collection : t -> ?tx:session -> collection -> ?validation:Validation
 val kind : collection -> Kind.t
 val is_view : collection -> bool
 
+val has_images : collection -> bool
+(** See {!create_collection}. *)
+
 val options : collection -> Bson.t
 (** As [listCollections] shows them. *)
 
@@ -143,21 +146,21 @@ val modify : t -> ?tx:session -> collection -> Bson.t -> unit
     @raise Query.Refused.Refused (359) for one that cannot be unique, because some documents are {!alike} *)
 
 val cap : t -> ?tx:session -> collection -> size:int -> unit
-(** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
+(** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go, and it has
+    another UUID. *)
 
 val uuid : collection -> string
 (** 16 bytes. Another one if it is dropped and comes back. *)
 
 val drop_collection : t -> ?tx:session -> string -> unit
-(** With its indexes and validation. The {!type-collection} can still be used, and is then new: in a transaction once that is
-    committed, and what is written into it before is gone as well. *)
+(** With its indexes and validation. The {!type-collection} can still be used, and is then new. A transaction that has dropped it, or
+    put another one in its place, cannot use it any more (263). *)
 
 val drop_all : t -> unit
 (** Every collection. Change streams hear of the end of the database. *)
 
 val rename_collection : t -> ?tx:session -> ?replace:bool -> string -> into:string -> unit
-(** With its indexes and validation, which takes a copy of it all. An observer sees the documents go from one and come to the
-    other.
+(** With its indexes and validation, and nothing is copied. An observer sees the documents go from one and come to the other.
     @param replace drops the collection that has the name. Without, that is refused (48) *)
 
 (** {2 Documents} *)

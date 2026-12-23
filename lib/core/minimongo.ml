@@ -367,15 +367,19 @@ let aggregate ?others t stages =
       | Some other when o.db = None -> other o.into
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
-    let ops target =
-      { Output.indexes = indexes target;
-        insert = (fun d -> ignore (insert target d));
-        update = (fun selector change -> rewrite target (Observer.query (one_or_all ~multi:false selector)) change <> []);
-        clear = (fun () -> ignore (remove target (Document []))) }
+    let insert_all target = List.iter (fun d -> ignore (insert target d)) in
+    let update target selector change =
+      let change = Option.fold ~none:Fun.id ~some:(fun change before -> Modifier.apply (Lazy.force change) before) change in
+      rewrite target (Observer.query (one_or_all ~multi:false selector)) change <> []
+    in
+    let write_into target =
+      match o.how with
+      | Anew -> ignore (remove target (Document [])); insert_all target docs
+      | Merged merging -> Output.merge_into { indexes = indexes target; insert = (fun d -> insert_all target [ d ]); update = update target } merging docs
     in
     let rec write () =
       let d = draft target in
-      Output.write o (ops d.view) docs;
+      write_into d.view;
       if not (publish [ d ]) then write ()
     in
     write ();

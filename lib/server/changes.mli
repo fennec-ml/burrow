@@ -17,7 +17,8 @@ val open_ : Burrow.Databases.t -> Change_options.t -> Change_stages.t -> t
 val next : t -> ?pace:(unit -> unit) -> docs:int -> unit -> string list
 (** Up to so many events that are there, encoded, and no more than a reply can hold.
     @raise Query.Refused.Refused
-      (280, 286) if the place where it should go on is not there or not any more, and (136) if it has been slower than its log *)
+      (286) if its log no longer goes back to where it should go on, (280) if something came after an event which is not there, and (136)
+      if it has been slower than its log *)
 
 val await : t -> seconds:float -> (unit -> 'a option) -> 'a option
 (** Looks, and again whenever there may be more, until there is something or so much time has passed. *)
