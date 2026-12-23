@@ -231,6 +231,10 @@ let rec minus a b =
 
 let values spec doc ~of_key = List.find (fun values -> of_key (encode spec values)) (tuples spec doc)
 
+let reads (spec : spec) =
+  let own = List.map (fun (f : field) -> f.path.name) spec.fields in
+  match spec.partial with None -> Some own | Some (_, filter) -> Option.map (List.append own) (Matcher.fields filter)
+
 let untouched (spec : spec) before after =
   let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in
   spec.partial = None && List.for_all (fun (f : field) -> same f.path.name) spec.fields
