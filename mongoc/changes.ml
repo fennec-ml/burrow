@@ -44,8 +44,9 @@ let stages names : Bson.t list =
 
 let open_stream t names ~after =
   let options = ("fullDocument", str "updateLookup") :: (match after with Some token -> [ ("startAfter", token) ] | None -> []) in
-  Client.ask_there (Client.any t.client) Read ~db:t.db
-    [ ("aggregate", Int 1); ("pipeline", Array (Document [ ("$changeStream", Document options) ] :: stages names)); ("cursor", Document []) ]
+  Client.ask_there (Client.any t.client) News ~db:t.db
+    [ ("aggregate", Int 1); ("pipeline", Array (Document [ ("$changeStream", Document options) ] :: stages names)); ("cursor", Document []);
+      ("readConcern", Document [ ("level", str "majority") ]) ]
 
 (* What it means for the collection, if anything: when a document is gone by the time it is looked up, that is what comes next. *)
 let news event ~at =
@@ -142,7 +143,7 @@ let follow t ~sw place first =
     let command = [ ("getMore", Bson.Int64 id); ("collection", str coll); ("maxTimeMS", Int patience) ] in
     if forget_unused t then Client.leave rest
     else
-      match Eio.Fiber.first (fun () -> Some (Client.ask_there rest Plain ~db:t.db command)) (fun () -> Eio.Stream.take t.bell; None) with
+      match Eio.Fiber.first (fun () -> Some (Client.ask_there rest News ~db:t.db command)) (fun () -> Eio.Stream.take t.bell; None) with
       | Some next -> go "nextBatch" next
       | None -> ()
   in
