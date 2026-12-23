@@ -7,6 +7,8 @@ let undone = [ 24; 112; 150; 246; 251; 267 ]
 (* What a change stream has to say then is not there any more. *)
 let lost = [ 280; 286 ]
 
+let overloaded = 462
+
 let again = "RetryableWriteError"
 
 let of_stream code =
@@ -15,14 +17,16 @@ let of_stream code =
   else []
 
 let begins_stream cmd = match Fields.list cmd "pipeline" with Document (("$changeStream", _) :: _) :: _ -> true | _ -> false
+let ends = function Bson.Document ((("commitTransaction" | "abortTransaction"), _) :: _) -> true | _ -> false
 
-let of_error cmd code =
-  let numbered = Fields.there cmd "txnNumber" and in_transaction = Fields.there cmd "autocommit" in
-  let ends = match cmd with Bson.Document ((("commitTransaction" | "abortTransaction"), _) :: _) -> true | _ -> false in
+(* A statement of a transaction is not sent again alone, but its end can be. *)
+let can_come_again cmd code = Fields.there cmd "txnNumber" && List.mem code passing && (ends cmd || not (Fields.there cmd "autocommit"))
+
+let of_command cmd code =
   if begins_stream cmd then of_stream code
-  else if not numbered then []
-  else if List.mem code passing then [ (if in_transaction && not ends then "TransientTransactionError" else again) ]
-  else if in_transaction && List.mem code undone then [ "TransientTransactionError" ]
+  else if can_come_again cmd code then [ again ]
+  else if Fields.there cmd "autocommit" && List.mem code (undone @ passing) then [ "TransientTransactionError" ]
   else []
 
-let of_write_concern cmd code = if Fields.there cmd "txnNumber" && List.mem code passing then [ again ] else []
+let of_error cmd code = of_command cmd code @ if code = overloaded then [ "SystemOverloadedError" ] else []
+let of_write_concern cmd code = if can_come_again cmd code then [ again ] else []

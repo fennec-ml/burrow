@@ -65,10 +65,15 @@ let%test_unit "a command waits, or is done with a write concern error" =
       let a = answer (insert 1) in
       is "done" "n" (i 1) a;
       is "not surely" "writeConcernError" error a;
+      let passing = ("writeConcernError", d [ ("code", i 91); ("errmsg", s "going down") ]) in
+      ignore (point (d [ ("times", i 2) ]) ~data:[ commands [ "insert" ]; passing ]);
+      is "a numbered one can be sent again" "errorLabels" (label "RetryableWriteError") (answer (insert 2 @ numbered 1));
+      is "but not alone out of a transaction" "errorLabels" Null
+        (answer (insert 3 @ numbered 2 @ [ ("startTransaction", yes); ("autocommit", Bson.bool false) ]));
       let wait = [ ("blockConnection", yes); ("blockTimeMS", i 30) ] in
       ignore (point once ~data:(commands [ "count" ] :: wait));
       let began = Unix.gettimeofday () in
-      is "answered" "n" (i 1) (answer count);
+      is "answered" "n" (i 2) (answer count);
       check "later" (Unix.gettimeofday () -. began >= 0.03);
       ignore (point once ~data:(commands [ "count" ] :: wait));
       is "out of time meanwhile" "code" (i 50) (answer (count @ [ ("maxTimeMS", i 5) ])))
