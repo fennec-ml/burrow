@@ -3,6 +3,12 @@
 export { deepStrictEqual as same, equal, ok } from "node:assert/strict";
 import { equal, fail } from "node:assert/strict";
 
+// Debian 12 has a Node that is older than those that the package is for.
+if (parseInt(process.versions.node) < 20) {
+  console.log(`skipped: needs Node 20, and this is ${process.versions.node}`);
+  process.exit();
+}
+
 export const test = async (name, f) => {
   try {
     await f();

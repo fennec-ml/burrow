@@ -1,6 +1,7 @@
 // The questions of ../conformance, asked of the npm package: of its collections, and of its functions for plain objects. With the
 // word "lite" they are asked of the lite edition.
 
+import "./check.mjs";
 import { readdirSync, readFileSync } from "node:fs";
 
 const lite = process.argv[2] === "lite";
