@@ -19,6 +19,10 @@ val none : unit -> t
 
 type state
 
+val check_time : string -> Clock.time -> now:Clock.time -> unit
+(** Of the field with this name in a read concern.
+    @raise Query.Refused.Refused (72) for none, and for one that is yet to come *)
+
 val take : t -> Engine.t option -> Clock.time option -> state
 (** What is in the database now, or was at that time; there is nothing in one that does not exist.
     @raise Query.Refused.Refused (239) if it is not known any more, and (72) for a time that is yet to come *)

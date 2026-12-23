@@ -31,7 +31,12 @@ let%test_unit "the time of a set, as somebody else says it is" =
   all_refused
     [ (14, time (i 5)); (40414, time (d [])); (14, time (d [ ("clusterTime", d []) ])); (0, time (d [ ("clusterTime", at 5); ("more", i 1) ]));
       (0, time (d [ ("clusterTime", at (now + (300 * a_day))); signature [ hash; ("keyId", long 0L) ] ])); (205, time (d [ ("clusterTime", at (now + (400 * a_day))) ]));
-      (40414, time (d [ ("clusterTime", at 5); signature [ hash ] ])); (14, time (d [ ("clusterTime", at 5); signature [ ("hash", s "x"); ("keyId", long 0L) ] ])) ]
+      (40414, time (d [ ("clusterTime", at 5); signature [ hash ] ])); (14, time (d [ ("clusterTime", at 5); signature [ ("hash", s "x"); ("keyId", long 0L) ] ])) ];
+  let after t more = ("readConcern", d (("afterClusterTime", at t) :: more)) and level name = ("level", s name) in
+  all_refused
+    [ (0, find [ after 5 [] ]); (0, find [ after now [ level "majority" ] ]); (72, find [ after 5 [ level "available" ] ]); (72, find [ after 5 [ level "linearizable" ] ]);
+      (72, find [ ("readConcern", d [ ("afterClusterTime", Timestamp { t = 0; i = 0 }) ]) ]); (72, find [ after (now + 60) [] ]);
+      (0, find [ after (now + 60) []; ("$clusterTime", d [ ("clusterTime", at (now + 60)) ]) ]) ]
 
 let%test_unit "numbers out of their range" =
   all_refused
