@@ -82,7 +82,7 @@ static int is_before(const MDB_val *s, bytes value, size_t n) { return compare_t
 /* The key of what is no point is about a part of it, of which it says for sure only that it is elsewhere. */
 static answer is_there(const located *l, bytes p, bytes end) {
   if (end - p != CELL) return NO;
-  uint64_t cell = load_cell(p);
+  uint64_t cell = load_big(p);
   square s = square_of_key(&l->frame, cell);
   answer all = is_area(cell) ? MAYBE : YES;
   for_each(area, l->areas) {
