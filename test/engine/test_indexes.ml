@@ -240,12 +240,12 @@ let%test_unit "what a damaged file has wrong is found" =
       index ~sparse:true db c [ ("b", up) ];
       List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("a", l [ i n; i 7 ]) ]))) [ 1; 2; 3 ]);
   check "nothing" [];
-  let entries table = table "idx:1:t:a_1" in
+  let entries table = table "entries:1" in
   damage (fun table txn -> let first, _ = Option.get (Seq.uncons (Store.entries_of txn (entries table) Store.everything)) in ignore (Store.del txn (entries table) (fst first)));
   check "an entry less" [ "missing entries: 1" ];
   damage (fun table txn -> Store.put txn (entries table) "x" "y");
   check "one that nobody wrote" [ "missing entries: 1"; "entries of no document: 1" ];
-  damage (fun table txn -> Store.put txn (table "rec:t") "z" (Codec.encode (doc 9 [])); Store.put txn (table "rec:t") "zz" "nonsense");
+  damage (fun table txn -> Store.put txn (table "documents:1") "z" (Codec.encode (doc 9 [])); Store.put txn (table "documents:1") "zz" "nonsense");
   check "documents" 
     [ "documents that cannot be read: 1"; "documents that do not lie where their _id says: 1"; "missing entries: 2"; "entries of no document: 1" ]
 

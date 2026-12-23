@@ -3,6 +3,7 @@
 type index = {
   spec : Query.Key.spec;
   table : Store.db;  (** the encoded key and the document's id, to that id *)
+  number : int;  (** of the table *)
   mutable arrays : int list;
       (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
           several entries. *)
@@ -13,7 +14,8 @@ type index = {
 
 type collection = {
   name : string;
-  mutable records : Store.db option;  (** the encoded [_id] to the document, once there has been one *)
+  mutable records : Store.db option;  (** the encoded [_id] to the document, as long as it is listed *)
+  mutable number : int;  (** of this table *)
   mutable listed : bool;
   mutable life : int;  (** goes up when it is dropped, for who still holds on to what it was *)
   mutable long_ids : bool;  (** as [cut], for the ids *)
@@ -100,6 +102,9 @@ val announce : t -> [ `W ] work -> unit
 val collection : t -> string -> collection
 (** Nothing is written for a new one before its first document. *)
 
+val passing : t -> string -> collection
+(** One that nobody else will ever ask for: when the transaction that makes it is over, it is dropped or has another name. *)
+
 val existing : ?within:_ work -> t -> string -> collection option
 (** A listed one, or one that this transaction has made. *)
 
@@ -116,7 +121,10 @@ val drop : t -> [ `W ] work -> collection -> unit
 (** The [collection] stays usable, and comes back with the next document. *)
 
 val rename : t -> [ `W ] work -> collection -> collection -> unit
-(** Copies it all into the other, which is not there or was just dropped, and drops it. *)
+(** The other, which is not there or was just dropped, takes its tables, and this one is not there any more. Nothing is copied. *)
+
+val lies : t -> _ Store.txn -> collection -> Store.db option
+(** Where its documents were in a state that this catalog has gone through. *)
 
 val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> unit
 val set_images : t -> [ `W ] work -> collection -> bool -> unit
