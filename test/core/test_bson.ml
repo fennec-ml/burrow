@@ -20,6 +20,13 @@ let%test "object_id_of_string validates 24 hex" =
   Bson.object_id_of_string (String.make 24 'a') = Some (Bson.Object_id (String.make 24 'a'))
   && Bson.object_id_of_string "too-short" = None
   && Bson.object_id_of_string (String.make 24 'z') = None
+
+let%test "an ObjectId in capital letters is the same" =
+  let small = "507f1f77bcf86cd7994390ab" in
+  let large = String.uppercase_ascii small in
+  Bson.oid large = Object_id small
+  && Bson.object_id_of_string large = Some (Object_id small)
+  && Ejson.of_string (Printf.sprintf {|{"$oid":"%s"}|} large) = Object_id small
 let%test "to_string renders a document" = Bson.to_string (d [ ("a", i 1) ]) = "{a: 1}"
 
 (* ── Bson: equality & ordering ── *)

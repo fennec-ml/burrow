@@ -33,14 +33,13 @@ let bool b = Bool b
 let array xs = Array xs
 let null = Null
 let date ms = Date ms
-let oid s = Object_id s
+let oid s = Object_id (String.lowercase_ascii s)
 
 let is_hex_char c =
   (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 let object_id_of_string s =
-  if String.length s = 24 && String.for_all is_hex_char s then Some (Object_id s)
-  else None
+  if String.length s = 24 && String.for_all is_hex_char s then Some (oid s) else None
 
 (* a top-level field key that names a Mongo operator ($-prefixed) *)
 let is_operator_key k = String.length k > 0 && k.[0] = '$'
