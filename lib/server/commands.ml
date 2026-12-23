@@ -86,6 +86,7 @@ let collections =
     command "dbStats" ~also:[ "dbstats" ] Reads Sizes.database_fields Sizes.database;
     command "dataSize" ~also:[ "datasize" ] Reads Weight.fields Weight.run;
     command "dbHash" ~also:[ "dbhash" ] Reads ~others:true [] Fingerprint.run;
+    command "filemd5" Reads ~others:true [] File_hash.run;
     command "validate" (Perhaps_writes Care.repairs) ~others:true [] Care.validate;
     command "reIndex" Writes ~others:true [] Care.reindex;
     command "compact" Writes Care.compact_fields Care.compact;

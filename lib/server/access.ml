@@ -189,7 +189,7 @@ let rules : (string * rule) list =
         "listSearchIndexes" ]
   @ several (fun name -> (name, on_database name)) [ "dropDatabase"; "dbStats"; "dbHash" ]
   @ [ ("find", on_collection "find"); ("count", on_collection "find"); ("distinct", on_collection "find"); ("aggregate", Needs pipeline);
-      ("dataSize", Needs (of_named "find"));
+      ("dataSize", Needs (of_named "find")); ("filemd5", Needs (fun ask -> [ at ask.db (File_hash.chunks ask) "find" ]));
       ("insert", Needs (fun ask -> own ask "insert" :: without_checking ask)); ("update", Needs updates); ("delete", on_collection "remove");
       ("findAndModify", Needs changes_one); ("bulkWrite", Needs bulk);
       ("create", Needs creates); ("cloneCollectionAsCapped", Needs copies); ("drop", on_collection "dropCollection"); ("renameCollection", Needs renames);
