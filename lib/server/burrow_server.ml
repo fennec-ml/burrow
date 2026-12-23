@@ -4,6 +4,9 @@ module Program = Program
 module Client = Client
 module Replication = Replication
 
+let version = Status.version
+let error_name = Codes.name
+
 type user = { name : string; password : string; roles : Role.t list }
 
 let user ?(roles = [ Role.root ]) name ~password =
@@ -30,14 +33,13 @@ let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica
   let accounts = Accounts.make databases ~given:(List.map (account tuning) users) ~required:login_needed in
   let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ?replica_set ?program databases in
   Server.look_after server;
-  { server; endpoint = Connection.endpoint server; hear = on_event }
+  let hear (e : Event.t) = match e.what with (Came | Went | Says _) when tuning.quiet -> () | _ -> on_event e in
+  { server; endpoint = Connection.endpoint server; hear }
 
 let set_parameter t name text = Parameters.start t.server name text
 let finish t = Server.finish t.server
 
 (* ---- connections ------------------------------------------------------------------------------------- *)
-
-let shown address = Format.asprintf "%a" Eio.Net.Sockaddr.pp address
 
 (* [host:port], as an address of MongoDB has it *)
 let host_and_port = function
@@ -45,6 +47,8 @@ let host_and_port = function
     let ip = Unix.string_of_inet_addr ip in
     Printf.sprintf "%s:%d" (if String.contains ip ':' then "[" ^ ip ^ "]" else ip) port
   | ADDR_UNIX path -> path
+
+let shown address = host_and_port (Eio_unix.Net.sockaddr_to_unix address)
 
 (* Answers are small, and not to wait for more; and who has vanished without a word is to be noticed. *)
 let prepare flow =
@@ -104,11 +108,13 @@ let listen t ~net ?tls ?(plain_too = false) addr =
       Eio.Switch.run ~name:"clients" (fun sw ->
           Eio.Fiber.first (fun () -> accept ~sw) (fun () -> Eio.Promise.await t.server.ending);
           Eio.Resource.close socket);
-      `Stop_daemon)
+      `Stop_daemon);
+  Eio.Net.listening_addr socket
 
 let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?users ?read_only ?replica_set ?tls ?max_message_bytes ?max_connections ?on_event
     ?slow_ms databases =
-  listen (make ~sw ?users ?read_only ?replica_set ?max_message_bytes ?max_connections ?on_event ?slow_ms databases) ~net ?tls addr
+  let t = make ~sw ?users ?read_only ?replica_set ?max_message_bytes ?max_connections ?on_event ?slow_ms databases in
+  ignore (listen t ~net ?tls addr : Eio.Net.Sockaddr.stream)
 
 (* ---- by an address -------------------------------------------------------------------------------------- *)
 

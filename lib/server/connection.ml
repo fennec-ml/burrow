@@ -80,10 +80,11 @@ let do_ t running ~size ~name (cmd : Bson.t) =
   | "hello" | "isMaster" | "ismaster" -> Dispatch.run t.endpoint.server t.peer running ~size cmd @ Login.with_hello t.login cmd
   | _ -> Dispatch.run t.endpoint.server t.peer running ~size cmd
 
-(* A command as it is told to who may not give it: without a password, and not all of a large one. *)
+let without_password cmd = Bson.Document (List.map (fun (name, v) -> (name, if name = "pwd" then Bson.String "xxx" else v)) (Bson.fields cmd))
+
+(* A command as it is told to who may not give it: not all of a large one. *)
 let shown (cmd : Bson.t) =
-  let hidden (name, v) = (name, if name = "pwd" then Bson.String "xxx" else v) in
-  let text = Shown.value (Bson.Document (List.map hidden (Bson.fields cmd))) and most = 10_000 in
+  let text = Shown.value (without_password cmd) and most = 10_000 in
   if String.length text <= most then text else String.sub text 0 most ^ "..."
 
 (* Who reads, and then watches for changes from the time of the answer on, is to miss none. *)
@@ -109,10 +110,8 @@ let answer t ~size cmd =
       | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refused 1 (Printexc.to_string e))
   in
   let seconds = Unix.gettimeofday () -. Running.since running in
-  (match t.endpoint.server.tuning.slow_ms with
-   (* one that waits for changes is meant to *)
-   | Some ms when name <> "getMore" && seconds *. 1000. >= float_of_int ms -> Peer.tell t.peer (Slow { command = name; db; seconds })
-   | _ -> ());
+  (* one that waits for changes is meant to *)
+  if name <> "getMore" && Tuning.is_slow t.endpoint.server.tuning seconds then Peer.tell t.peer (Slow { command = name; db; seconds; asked = without_password cmd });
   answer @ Hello.times t.endpoint.server (time name ~before)
 
 let serve endpoint flow ~local ~reached ~hear address =

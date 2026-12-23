@@ -3,6 +3,9 @@
 val install : unit -> unit
 (** [burrow] and [burrow.db] do this when they are linked. *)
 
+val look_in : string -> unit
+(** A folder with time zones that is asked before those where a system usually has them. To be named before the first query. *)
+
 val now : unit -> int64
 (** Milliseconds since 1970. *)
 
