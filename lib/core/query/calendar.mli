@@ -17,6 +17,10 @@ val now : (unit -> int64) ref
 val timestamp : unit -> Bson.t
 (** Of now, and another one each time. *)
 
+val stamp : Bson.t -> Bson.t
+(** A document that is inserted, or takes the place of another: its empty timestamps, which are there to be filled in, are of
+    now. Those of [_id] and of the documents inside it stay. *)
+
 val parts : zone -> int64 -> parts
 
 val of_parts : zone -> parts -> int64

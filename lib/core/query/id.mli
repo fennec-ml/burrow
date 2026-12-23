@@ -15,3 +15,6 @@ val check : Bson.t -> unit
 (** An [_id] can be anything but an array or a pattern, and no name in it begins with a dollar, but for those of a reference:
     [{$ref: "users", $id: 1}].
     @raise Refused.Refused *)
+
+val first : Bson.t -> Bson.t
+(** The document with its [_id], if it has one, in front of the other fields, as all documents are stored. *)

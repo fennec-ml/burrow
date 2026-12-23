@@ -38,6 +38,12 @@ let rec timestamp () =
   let i = if fst was = t then snd was + 1 else 1 in
   if Atomic.compare_and_set last was (t, i) then Bson.Timestamp { t; i } else timestamp ()
 
+let stamp doc =
+  let empty (name, (v : Bson.t)) = match v with Timestamp { t = 0; i = 0 } -> name <> "_id" | _ -> false in
+  match (doc : Bson.t) with
+  | Document fields when List.exists empty fields -> Bson.Document (List.map (fun ((name, _) as f) -> if empty f then (name, timestamp ()) else f) fields)
+  | _ -> doc
+
 let zone name =
   let digits s = String.for_all (fun c -> c >= '0' && c <= '9') s in
   let offset sign h m =

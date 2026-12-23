@@ -34,3 +34,11 @@ let check : Bson.t -> unit = function
   | Array _ -> Refused.refuse 53 "The '_id' value cannot be of type array"
   | Regex _ -> Refused.refuse 53 "The '_id' value cannot be of type regex"
   | id -> plain id
+
+let first (doc : Bson.t) : Bson.t =
+  match doc with
+  | Document ((name, _) :: rest) when name <> "_id" -> (
+    match List.assoc_opt "_id" rest with
+    | Some id -> Document (("_id", id) :: List.filter (fun (name, _) -> name <> "_id") (Bson.fields doc))
+    | None -> doc)
+  | _ -> doc

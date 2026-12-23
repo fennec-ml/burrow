@@ -10,8 +10,8 @@
 
 type t
 
-val compile : ?filters:Bson.t list -> Bson.t -> t
-(** [filters] are the [arrayFilters].
+val compile : ?vars:Expr.vars -> ?filters:Bson.t list -> Bson.t -> t
+(** [filters] are the [arrayFilters], [vars] are for a pipeline.
     @raise Refused.Refused *)
 
 val positional : t -> bool

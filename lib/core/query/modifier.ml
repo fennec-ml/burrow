@@ -170,17 +170,12 @@ let at_top (c : Operator.context) fields ((name, tree) as child) =
   end;
   after
 
-let id_first (doc : Bson.t) : Bson.t =
-  match doc with
-  | Document ((name, _) :: rest) when name <> "_id" && List.mem_assoc "_id" rest -> Document (("_id", List.assoc "_id" rest) :: without_field "_id" (Bson.fields doc))
-  | _ -> doc
-
 (* A document that takes the place of another keeps its _id. *)
 let instead (c : Operator.context) (given : Bson.t) =
   if Bson.same given c.doc then c.doc
   else begin
     let old = Bson.get c.doc "_id" in
-    let doc = match (old, Bson.get given "_id") with Some id, None -> Bson.Document (("_id", id) :: Bson.fields given) | _ -> id_first given in
+    let doc = match (old, Bson.get given "_id") with Some id, None -> Bson.Document (("_id", id) :: Bson.fields given) | _ -> Id.first given in
     let check id =
       (match id with Bson.Array _ when c.insert -> becomes_array () | _ -> if not c.insert then check_id id);
       match old with Some old when not (Bson.equal old id) -> immutable () | _ -> ()
@@ -296,18 +291,16 @@ let operators filters tree (name, (operands : Bson.t)) =
 
 let replacement (given : Bson.t) =
   let fields = Bson.fields given in
-  (* an empty timestamp is filled in, which is what it is there for *)
-  let empty (_, (v : Bson.t)) = match v with Timestamp { t = 0; i = 0 } -> true | _ -> false in
-  let stamps = List.exists empty fields and dollars = List.exists (fun (name, _) -> Bson.is_operator_key name) fields in
+  let dollars = List.exists (fun (name, _) -> Bson.is_operator_key name) fields in
   fun ~insert ->
     if dollars && not insert then scan (fun before name v rest -> if name = "_id" then check_id v else check_name before name v rest) fields;
-    if stamps then Bson.Document (List.map (fun ((name, _) as f) -> if empty f then (name, Calendar.timestamp ()) else f) fields) else given
+    Calendar.stamp given
 
-let compile ?filters:(specs = []) (update : Bson.t) =
+let compile ?vars ?filters:(specs = []) (update : Bson.t) =
   match update with
   | Array stages ->
     if specs <> [] then refuse 9 "arrayFilters may not be specified for pipeline-style updates";
-    Pipeline (Aggregate.update stages)
+    Pipeline (Aggregate.update ?vars stages)
   | Document fields -> (
     let filters = filters specs in
     match fields with
@@ -337,7 +330,7 @@ let seed c equalities =
     let conflict place = Refused (54, Printf.sprintf "cannot infer query fields to set, both '%s' and '%s' are matched" path place) in
     Some (plant ~step:(fun _ -> Field) ~filter:(fun _ -> every) ~conflict (Operator.compile "$set" v) [] (String.split_on_char '.' path) tree)
   in
-  match List.fold_left set None equalities with None -> Bson.Document [] | Some tree -> id_first (create c tree)
+  match List.fold_left set None equalities with None -> Bson.Document [] | Some tree -> Id.first (create c tree)
 
 let check_upsert selector = if has_expr (Matcher.source selector) then refuse 224 "$expr is not allowed in the query predicate for an upsert"
 
@@ -348,6 +341,6 @@ let insert t selector =
   in
   let equalities = match t with Replacement _ -> List.filter of_id (equalities selector) | _ -> equalities selector in
   let c : Operator.context = { doc = Null; insert = true; matched = None } in
-  let doc = id_first (run { c with doc = seed c equalities } t) in
+  let doc = Id.first (run { c with doc = seed c equalities } t) in
   Option.iter check_id (Bson.get doc "_id");
   doc
