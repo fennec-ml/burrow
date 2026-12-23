@@ -7,7 +7,8 @@ let ask t ~db command =
       t.last <- t.last + 1;
       t.send (Frame.request ~id:t.last (Document (command @ [ ("$db", Bson.String db) ])));
       let head = Eio.Buf_read.take 4 t.from in
-      (Frame.parse (head ^ Eio.Buf_read.take (Frame.length (Bytes.unsafe_of_string head) 0 - 4) t.from)).command)
+      let answer = Frame.parse (head ^ Eio.Buf_read.take (Frame.length (Bytes.unsafe_of_string head) 0 - 4) t.from) in
+      match answer.command with Ok answer -> answer | Error (_, why) -> raise (Frame.Malformed why))
 
 let run t ~db command =
   let answer = ask t ~db command in

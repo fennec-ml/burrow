@@ -103,14 +103,13 @@ let next (cmd : Bson.t) (answer : Answer.t) =
   | _ -> None
 
 let forget_cursor t (cmd : Bson.t) =
-  let cursors = t.server.cursors in
   match cmd with
-  | Document (("getMore", Int64 id) :: _) -> Option.iter (Cursors.kill cursors) (Cursors.find cursors ~owner:t.peer.owner id)
+  | Document (("getMore", Int64 id) :: _) -> Option.iter (Cursors.kill t.server.cursors) (Cursors.find t.server.cursors ~owner:t.peer.owner id)
   | _ -> ()
 
 let is_ending t = Eio.Promise.is_resolved t.server.ending
 
-let exchange t (message : Frame.message) =
+let exchange t (message : Frame.message) cmd =
   let rec go nth cmd =
     let answer = answer t ~size:message.size cmd in
     let next = if message.goes_on then next cmd answer else None in
@@ -124,7 +123,7 @@ let exchange t (message : Frame.message) =
     | _ -> ()
   in
   (* a client that does not want the rest ends its connection *)
-  try go 0 message.command with e when message.goes_on -> forget_cursor t message.command; raise e
+  try go 0 cmd with e when message.goes_on -> forget_cursor t cmd; raise e
 
 let serve (server : Server.t) flow ~local ~reached ~hear address =
   Eio.Switch.run ~name:"connection" (fun sw ->
@@ -134,7 +133,10 @@ let serve (server : Server.t) flow ~local ~reached ~hear address =
       Peer.tell peer Came;
       Eio.Switch.on_release sw (fun () -> Hashtbl.remove server.peers peer.number; Peer.tell peer Went);
       let rec go () =
-        exchange t (receive t);
+        let message = receive t in
+        (match message.command with
+         | Ok cmd -> exchange t message cmd
+         | Error (code, why) -> if not message.no_reply then send t (Frame.reply message (Answer.refused { code; why; more = [] })));
         if not (is_ending t) then go ()
       in
       try go () with
