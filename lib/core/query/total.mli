@@ -19,8 +19,14 @@ val remove : t -> Bson.t -> unit
 
 val count : t -> int
 
+val is_whole : t -> bool
+(** Whether all the numbers are ints and longs. *)
+
 val sum : t -> Bson.t
 (** Of the widest kind among the numbers: int, long, double, decimal. An int that outgrows it is a long, a long a double. *)
+
+val double : t -> float
+(** The same, less exact for large longs. *)
 
 val average : t -> Bson.t
 (** A double or a decimal; null without any number. *)

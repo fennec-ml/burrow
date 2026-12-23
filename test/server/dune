@@ -9,10 +9,12 @@
   test_mongosh
   test_replication
   test_refusals
+  test_replica_set
   test_snapshots
   test_strange
   test_streams
   test_transactions
+  test_users
   test_wire)
  (package burrow)
  (flags

@@ -11,11 +11,11 @@ type counted = { index : Catalog.index; mutable right : int; mutable missing : i
 let look (w : _ Catalog.work) ~place doc counted =
   let table = counted.index.table in
   match Index.entries counted.index.spec doc with
-  | { keys; opened; cut } ->
+  | { keys; arrays; cut } ->
     let there, missing = List.partition (fun key -> Store.get w.txn table (key ^ place) = Some place) keys in
     counted.right <- counted.right + List.length there;
     counted.missing <- counted.missing + List.length missing;
-    if (opened && not counted.index.multikey) || (cut && not counted.index.cut) then counted.unnoted <- counted.unnoted + 1
+    if not (Catalog.knows counted.index ~arrays ~cut) then counted.unnoted <- counted.unnoted + 1
   | exception Refused.Refused _ -> counted.missing <- counted.missing + 1
 
 (* what no document has asked for is of none *)
@@ -23,7 +23,7 @@ let result (w : _ Catalog.work) { index; right; missing; unnoted } =
   let entries = Store.entries w.txn index.table in
   { spec = index.spec;
     entries;
-    multikey = index.multikey;
+    multikey = List.exists (( <> ) 0) index.arrays;
     wrong = say "missing entries" missing @ say "entries of no document" (entries - right) @ say "documents with an array or a long value that is not noted" unnoted }
 
 let collection (w : _ Catalog.work) (c : Catalog.collection) =

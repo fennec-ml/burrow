@@ -1,0 +1,24 @@
+; the program is a library with one line around it, so that its parts can be tested
+
+(library
+ (name burrow_program)
+ (modules :standard \ main)
+ (flags
+  (:standard -open Burrow_core))
+ (foreign_stubs
+  (language c)
+  (names open_files))
+ (libraries burrow burrow.server burrow.system eio eio.unix eio_main ptime re tls unix x509))
+
+(rule
+ (with-stdout-to
+  version.ml
+  (echo
+   "let text = match \"%{version:burrow}\" with \"\" -> \"dev\" | version -> version\nlet architecture = \"%{architecture}\"\n")))
+
+(executable
+ (name main)
+ (modules main)
+ (public_name burrow)
+ (package burrow)
+ (libraries burrow_program))

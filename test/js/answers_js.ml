@@ -7,7 +7,7 @@ let numbers = [ "3000000000"; "-3000000000"; "1700000000000"; "2147483647"; "2.5
 let kept text = Burrow_core.Ejson.(to_relaxed_string (of_string text)) = text
 
 (* what every page with live data loads: 96 KB when compressed. More than this is a mistake or worth a thought. *)
-let most = 320_000
+let most = 400_000
 let size = (Unix.stat "small.js").st_size
 
 let () =

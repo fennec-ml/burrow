@@ -180,6 +180,18 @@ let large c =
   for _ = 1 to 4 do ignore (insert c (doc [ ("half", str half) ])) done;
   equal "all of it comes" 24_000_000 (List.fold_left (fun n d -> n + String.length (Option.get (Bson.get_string d "half"))) 0 (all c))
 
+let limits c =
+  let megabytes n = str (String.make (n * 1024 * 1024) 'x') in
+  let rec levels n = if n = 1 then doc [ ("a", int 1) ] else doc [ ("a", levels (n - 1)) ] in
+  let id = doc [ ("_id", str "a") ] in
+  let change fields () = update c ~multi:false ~upsert:false id (set fields) in
+  ignore (insert c (doc [ ("_id", str "a"); ("deep", levels 179); ("half", megabytes 8) ]));
+  refused "181 levels" 15 (fun () -> insert c (levels 181));
+  refused "181 levels after an update" 15 (change [ ("a", levels 180) ]);
+  refused "17 MB" 10334 (fun () -> insert c (doc [ ("a", megabytes 17) ]));
+  refused "more than 16 MB after an update" 10334 (change [ ("a", megabytes 8) ]);
+  equal "nothing has changed" [ Some (levels 179) ] (List.map (fun d -> Bson.get d "deep") (all c))
+
 let pipelines db =
   let orders = collection db "orders" and people = collection db "people" and totals = collection db "totals" in
   List.iter (fun n -> ignore (insert people (doc [ ("_id", str n); ("name", str (String.uppercase_ascii n)) ]))) [ "ada"; "bob" ];
@@ -199,8 +211,11 @@ let indexes c =
   ensure_index c ~name:"email" ~keys:(doc [ ("email", int 1) ]) ~unique:true ~sparse:true;
   ensure_index c ~name:"email" ~keys:(doc [ ("email", int 1) ]) ~unique:true ~sparse:true;
   equal "declared once" 1 (List.length (List.filter (( = ) "email") (index_names c)));
-  ignore (insert c (doc [ ("email", str "a@b") ]));
-  equal "a second one is refused" true (Option.is_some (Hunt_unit.raised (fun () -> insert c (doc [ ("email", str "a@b") ]))));
+  let ada = doc [ ("_id", str "ada"); ("email", str "a@b") ] in
+  ignore (insert c ada);
+  let taken index = function Query.Refused.Refused (11000, why) -> List.mem index (String.split_on_char ' ' why) | _ -> false in
+  Hunt_unit.check_raises "a second one is refused" (taken "email") (fun () -> insert c (doc [ ("email", str "a@b") ]));
+  Hunt_unit.check_raises "the same once more is refused for its id" (taken "_id_") (fun () -> insert c ada);
   ignore (insert c (doc []));
   ignore (insert c (doc []));
   equal "sparse: documents without it are not in the way" 3 (count c (doc []));
@@ -213,11 +228,12 @@ let validator c =
   let title = doc [ ("bsonType", str "string"); ("minLength", int 3) ] in
   let schema = doc [ ("bsonType", str "object"); ("required", Bson.array [ str "title" ]); ("properties", doc [ ("title", title) ]) ] in
   ensure_validator c (Some (doc [ ("$jsonSchema", schema) ]));
-  ignore (insert c (doc [ ("title", str "hello") ]));
-  let refused d = Option.is_some (Hunt_unit.raised (fun () -> insert c (doc d))) in
-  equal "wrong type" true (refused [ ("title", int 7) ]);
-  equal "too short" true (refused [ ("title", str "x") ]);
-  equal "missing" true (refused []);
+  ignore (insert c (doc [ ("_id", str "a"); ("title", str "hello") ]));
+  let refused what fields = refused what 121 (fun () -> insert c (doc fields)) in
+  refused "wrong type" [ ("title", int 7) ];
+  refused "too short" [ ("title", str "x") ];
+  refused "missing" [];
+  refused "missing, and the id is taken" [ ("_id", str "a") ];
   equal "only the valid one is there" 1 (count c (doc []))
 
 let more_indexes c =
@@ -545,6 +561,7 @@ let without_transactions db ~settle =
   on "counting" counting;
   on "parts" parts;
   on "large" large;
+  on "limits" limits;
   pipelines db;
   on "indexes" indexes;
   on "more_indexes" more_indexes;

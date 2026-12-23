@@ -14,7 +14,9 @@ let largest t = if Login.missing t.login then 65_536 else t.server.max_message_b
 
 let receive t =
   Option.iter (fun listening -> t.listening <- None; Eio.Promise.await_exn listening) t.listening;
-  Frame.parse (Wire.message t.wire ~largest:(largest t))
+  let message = Wire.message t.wire ~largest:(largest t) in
+  Counts.received t.server.counts (String.length message);
+  Frame.parse message
 
 (* A client sends nothing more until it is answered. So when something comes, or nothing can come any more, while a command
    takes long, that is mostly the end of the client, and then nobody wants the answer. *)
@@ -34,6 +36,7 @@ let is_gone t = match Option.bind t.listening Eio.Promise.peek with Some (Error 
 (* ---- out ---------------------------------------------------------------------------------------------- *)
 
 let send t (bytes, length) =
+  Counts.sent t.server.counts length;
   Peer.is_sent t.peer (Some length);
   Wire.send t.wire bytes ~length;
   Peer.is_sent t.peer None
@@ -59,10 +62,11 @@ let do_ t running ~size ~name ~db cmd =
     let names = match Commands.find name with Some c -> c.name :: c.also | None -> [ name ] in
     Failing.command failing t.peer running ~names ~db cmd (fun () -> do_ t running ~size ~name cmd)
 
-(* A command as it is told to who may not give it: without a password, and not all of a large one. *)
+let without_password cmd = Bson.Document (List.map (fun (name, v) -> (name, if name = "pwd" then Bson.String "xxx" else v)) (Bson.fields cmd))
+
+(* A command as it is told to who may not give it: not all of a large one. *)
 let shown (cmd : Bson.t) =
-  let hidden (name, v) = (name, if name = "pwd" then Bson.String "xxx" else v) in
-  let text = Shown.value (Bson.Document (List.map hidden (Bson.fields cmd))) and most = 10_000 in
+  let text = Shown.value (without_password cmd) and most = 10_000 in
   if String.length text <= most then text else String.sub text 0 most ^ "..."
 
 let answer t ~size cmd =
@@ -70,24 +74,26 @@ let answer t ~size cmd =
   let db = Option.value ~default:"" (Fields.text cmd "$db") in
   let running = Running.start ~takes_long:(fun _ -> if t.listening = None then listen t) () and before = Burrow.Clock.now () in
   Peer.does t.peer (Some { running; db; command = cmd; session = None });
-  let refused code why = Answer.refused { code; why; more = [] } in
+  let server = t.server in
+  let refused e = Counts.refused server.counts; Answer.refused e in
+  let refuse code why = refused { code; why; more = [] } in
   let answer =
     match do_ t running ~size ~name ~db cmd with
     | answer -> answer
-    | exception Scram.Failed -> refused 18 "Authentication failed."
+    | exception Scram.Failed -> refuse 18 "Authentication failed."
     | exception Access.Denied ->
       Peer.tell t.peer (Denied { command = name; db });
-      refused 13 (Printf.sprintf "not authorized on %s to execute command %s" db (shown cmd))
+      refuse 13 (Printf.sprintf "not authorized on %s to execute command %s" db (shown cmd))
     | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Failing.Closed) as e) -> raise e
     | exception e -> (
       match Answer.error e with
-      | Some e -> Answer.refused e
-      | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refused 1 (Printexc.to_string e))
+      | Some e -> refused e
+      | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refuse 1 (Printexc.to_string e))
   in
   let seconds = Running.worked running in
-  (match t.server.tuning.slow_ms with
-   | Some ms when seconds *. 1000. >= float_of_int ms -> Peer.tell t.peer (Slow { command = name; db; seconds })
-   | _ -> ());
+  let is_a_write = match Commands.find name with Some { kind = Writes; _ } -> true | _ -> false in
+  Option.iter (fun top -> Top.note top ~db cmd ~writes:is_a_write ~seconds) t.server.top;
+  if Tuning.is_slow t.server.tuning seconds then Peer.tell t.peer (Slow { command = name; db; seconds; asked = without_password cmd });
   answer @ Hello.times t.server (time name ~before)
 
 (* ---- several answers to one message ------------------------------------------------------------------------ *)

@@ -610,3 +610,10 @@
 => {"error":{"$numberInt":"16410"}}
 {"$lt":[{"$rand":{}},1]}
 => {"v":true,"t":"bool"}
+# a group in a loop keeps what it matched last, also from a turn before
+{"$regexFind":{"input":"abcab","regex":"(?:(a)|(b)|(c))+"}}
+=> {"v":{"match":"abcab","idx":{"$numberInt":"0"},"captures":["a","b","c"]},"t":"object"}
+{"$regexFindAll":{"input":"aXbéX","regex":"(?<=(a|é))X|b*"}}
+=> {"v":[{"match":"","idx":{"$numberInt":"0"},"captures":[null]},{"match":"X","idx":{"$numberInt":"1"},"captures":["a"]},{"match":"b","idx":{"$numberInt":"2"},"captures":[null]},{"match":"","idx":{"$numberInt":"3"},"captures":[null]},{"match":"X","idx":{"$numberInt":"4"},"captures":["é"]}],"t":"array"}
+{"$regexFindAll":{"input":"foobar foo","regex":"foo\\Kb?|(o)$"}}
+=> {"v":[{"match":"b","idx":{"$numberInt":"3"},"captures":[null]},{"match":"","idx":{"$numberInt":"10"},"captures":[null]}],"t":"array"}

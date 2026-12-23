@@ -71,5 +71,3 @@ external add : txn -> dbi -> string -> string -> bool = "burrow_add"
 external get : txn -> dbi -> string -> string option = "burrow_get"
 external del : txn -> dbi -> string -> bool = "burrow_del"
 
-external count : txn -> dbi -> lo:string -> hi:string option -> most:int -> int = "burrow_count"
-(** The keys from [lo] up to and without [hi], but no more than [most]. *)

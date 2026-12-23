@@ -122,10 +122,6 @@ let refuse_another ask there ~wanted =
     let uuid = ("uuid", Bson.Binary { subtype = 4; data = Engine.uuid there }) in
     refuse ("with different options: " ^ Shown.value (Bson.Document (uuid :: Bson.fields (Engine.options there))))
 
-let not_of_the_system ask name =
-  if String.starts_with ~prefix:"system." name && not (List.mem name [ "system.profile"; "system.js" ]) then
-    Refused.refuse 73 "Invalid system namespace: %s" (Ask.namespace ask name)
-
 let not_in_a_transaction (ask : Ask.t) (kind : Kind.t) =
   if ask.place <> None then
     match kind with
@@ -135,7 +131,7 @@ let not_in_a_transaction (ask : Ask.t) (kind : Kind.t) =
 
 let create (ask : Ask.t) =
   let cmd = ask.cmd and name = Ask.collection ask in
-  not_of_the_system ask name;
+  if name <> "system.profile" then ignore (Ask.to_write ask name);
   let kind = kind ask name cmd in
   Ask.collation cmd;
   if Fields.there cmd "encryptedFields" then Ask.refuse_option "encryptedFields";

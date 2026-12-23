@@ -80,7 +80,8 @@ let start () =
         ("settings", d [ ("electionTimeoutMillis", i 1000); ("heartbeatIntervalMillis", i 200) ]) ]
   in
   List.iter (fun m -> ignore (await (fun () -> Some (ask m [ ("ping", i 1) ])))) t.members;
-  ignore (ask (List.hd t.members) [ ("replSetInitiate", configuration) ]);
+  (* on a busy computer the answer takes longer than anyone waits for it *)
+  (try ignore (ask (List.hd t.members) [ ("replSetInitiate", configuration) ]) with Client.Unreachable _ -> ());
   ignore (primary t);
   t
 

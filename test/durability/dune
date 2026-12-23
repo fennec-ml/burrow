@@ -5,7 +5,7 @@
   (:standard -open Burrow_core -open Burrow__))
  (libraries burrow))
 
-; disk.c here takes the place of lib/lmdb/disk.c: the linker finds its functions first, and leaves the other in its archive.
+; disk.c here takes the place of lib/lmdb/disk.c, whose functions are weak symbols.
 
 (test
  (name test_power)

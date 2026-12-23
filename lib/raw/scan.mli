@@ -3,21 +3,36 @@
 type t
 
 type range = Query.Plan.range = { lo : string; hi : string option }
-type run = Query.Plan.run = { prefix : int; ranges : range list }
+type value = Query.Plan.value = { turned : bool; within : range list }
 
-type part = {
+type run = {
   table : Burrow_lmdb.dbi;
-  entries : bool;  (** it is an index, whose values are the keys of the documents *)
-  backwards : bool;
-  runs : run list;
+  index : bool;  (** whose entries are the keys of documents; or else it has documents *)
+  prefix : int;  (** how many bytes all its keys share *)
+  ranges : range list;  (** one after the other, in the order of the scan *)
+  values : value list;  (** what else is asked of the values in the keys, from the first one on: nothing, if there are no more *)
 }
 
-val open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> once:bool -> at_once:int -> part list -> t
-(** The parts, one after the other; [once] leaves out a document that was there already. No more than [at_once] are given
-    in one go. To be closed before the transaction ends. *)
+type part = { backwards : bool; runs : run list }
+(** Several runs are merged, by what follows their prefixes. *)
+
+type how = {
+  once : bool;  (** leaves out a document that was there already *)
+  each : int;  (** only one document that passes, for all keys that begin with the same values, so many; 0 for all of them. Not for merged runs *)
+  whole : int;  (** a key with so many bytes before the id may have lost its end *)
+}
+
+val open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> how -> at_once:int -> part list -> t
+(** The parts, one after the other. No more than [at_once] documents are given in one go. To be closed before the transaction
+    ends. *)
 
 val close : t -> unit
 val at_end : t -> bool
+
+val keys : t -> int
+(** How many entries of indexes it has looked at. *)
+
+val documents : t -> int
 
 (** Each of these goes on for a while, but not for long, since other domains may have to wait for this one meanwhile. So less
     can come than was asked for, even nothing, before the end. *)
@@ -35,3 +50,6 @@ val count : t -> Query.Matcher.test option -> int * Raw.t list
 
 val skip : t -> most:int -> int
 (** Passes over so many. *)
+
+val estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> range -> int
+(** About how many keys there are. It takes a few steps, however many they are, and is exact if they lie close together. *)

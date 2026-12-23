@@ -1,6 +1,6 @@
 module L = Burrow_lmdb
 
-type durability = Full | Relaxed | No_sync
+type durability = Url.durability = Full | Relaxed | No_sync
 
 type t = {
   env : L.env;
@@ -71,6 +71,7 @@ let rec save t id =
 
 let sync t = save t (L.newest t.env)
 let confirm t id = if t.durability = Full then save t id
+let durability t = t.durability
 let saving t = Atomic.get t.saving <> None
 
 let backup t ~dir ~compact =
@@ -154,7 +155,6 @@ type range = Scan.range = { lo : string; hi : string option }
 let everything = { lo = ""; hi = None }
 
 (* LMDB has no empty key *)
-let count txn db ?(most = max_int) { lo; hi } = L.count txn.raw db ~lo:(if lo = "" then "\000" else lo) ~hi ~most
 
 let hold txn release =
   let held = { release } in
@@ -165,14 +165,17 @@ let hold txn release =
       release ()
     end
 
-let scan txn ~records ?(once = false) ?(at_once = 256) parts =
-  let scan = Scan.open_ txn.raw ~records ~once ~at_once parts in
+let estimate txn db range = Scan.estimate txn.raw db range
+
+let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) ?(at_once = 256) parts =
+  let scan = Scan.open_ txn.raw ~records how ~at_once parts in
   (scan, hold txn (fun () -> Scan.close scan))
 
-let whole db ~backwards range : Scan.part = { table = db; entries = false; backwards; runs = [ { prefix = 0; ranges = [ range ] } ] }
+let walk txn db ?at_once ?(rev = false) range =
+  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ] } ]
 
 let first ?(rev = false) txn db =
-  let scan, close = scan txn ~records:db ~at_once:1 [ whole db ~backwards:rev everything ] in
+  let scan, close = walk txn db ~at_once:1 ~rev everything in
   let rec go () = if Scan.at_end scan then None else match Scan.next scan None ~most:1 with raw :: _ -> Some raw | [] -> go () in
   let found = go () in
   close ();
@@ -187,4 +190,4 @@ let entries_of txn db ?(rev = false) ?(most = max_int) range =
       let found = List.map (fun raw -> (Raw.key raw, Raw.document raw)) (Scan.next scan None ~most:(min left next)) in
       Seq.append (List.to_seq found) (go (scan, close) (left - List.length found) (min at_once (2 * next))) ()
   in
-  fun () -> go (scan txn ~records:db ~at_once [ whole db ~backwards:rev range ]) most 1 ()
+  fun () -> go (walk txn db ~at_once ~rev range) most 1 ()

@@ -64,10 +64,11 @@ let commit t (w : Write.work) =
     List.iter (fun after -> after ()) (List.rev w.after);
     Atomic.incr t.turn
   end;
-  if id > 0 then begin t.seen <- id; Eio.Condition.broadcast t.logged end;
+  (* one that wrote nothing leaves its number to the next one, whose catalog may be another *)
+  if Store.writes w.txn > 0 then begin t.seen <- id; Eio.Condition.broadcast t.logged end;
   let tell fans ((c : collection), written) =
     let fan = Live.fan c.live in
-    if Fanout.count fan = 0 then fans
+    if not (Live.is_observed c.live) then fans
     else begin
       Fanout.enqueue fan (Written { written with at = id });
       if List.memq fan fans then fans else fan :: fans
@@ -78,7 +79,8 @@ let commit t (w : Write.work) =
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
   let child =
-    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; unchecked = w.unchecked }
+    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; unchecked = w.unchecked;
+      verbatim = w.verbatim }
   in
   match body child with
   | exception e -> w.clash <- child.clash; give_up child; raise e
@@ -223,6 +225,12 @@ let unchecked tx f =
   let before = w.unchecked in
   w.unchecked <- true;
   Fun.protect (fun () -> f tx) ~finally:(fun () -> w.unchecked <- before)
+
+let verbatim tx f =
+  let w = to_write tx in
+  let before = w.verbatim in
+  w.verbatim <- true;
+  Fun.protect (fun () -> f tx) ~finally:(fun () -> w.verbatim <- before)
 
 let begin_writing t =
   lock t;
@@ -462,7 +470,7 @@ let observe t (c : collection) q tell =
 
 let watch (c : collection) f = Live.watch c.live f
 let fence (c : collection) k = Fanout.on_drained (Live.fan c.live) k
-let observed (c : collection) = Fanout.count (Live.fan c.live) > 0
+let observed (c : collection) = Live.is_observed c.live
 
 (* Another process says nothing when it writes, and one of those who wait here looks for all of them. *)
 let look_for_others t =
@@ -584,8 +592,8 @@ let build t ?tx ?pace c spec ~logged =
 
 let create_index t ?tx ?pace c spec = build t ?tx ?pace c spec ~logged:true
 
-let ensure_index ?partial ?expire_after t ?tx c ~name ~keys ~unique ~sparse =
-  create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after keys)
+let ensure_index ?partial ?expire_after ?options t ?tx c ~name ~keys ~unique ~sparse =
+  create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options keys)
 
 let drop_index t ?tx c ~name =
   Option.iter
@@ -596,7 +604,7 @@ let drop_in t (w : Write.work) name =
   match Catalog.existing ~within:w t.catalog name with
   | None -> false
   | Some c ->
-    if observed c then List.iter (fun doc -> Catalog.changed w c ~id:(Write.id_of doc) ~before:doc ()) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
+    if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
     Catalog.drop t.catalog w c;
     true
 
@@ -619,8 +627,8 @@ let rename_in t (w : Write.work) name into =
     let target = Catalog.collection t.catalog into in
     let docs = if observed c || observed target then Reader.find w c (query (Bson.doc [])) ~give:Raw.decode else [] in
     Catalog.rename t.catalog w c target;
-    if observed c then List.iter (fun doc -> Catalog.changed w c ~id:(Write.id_of doc) ~before:doc ()) docs;
-    if observed target then List.iter (fun doc -> Catalog.changed w target ~id:(Write.id_of doc) ~after:doc ()) docs
+    if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) docs;
+    if observed target then List.iter (fun doc -> Catalog.changed w target ~after:doc ()) docs
 
 let rename_collection t ?(replace = false) name ~into =
   let c = collection t into in
@@ -846,3 +854,4 @@ let close t =
 let backup t ?(compact = true) dir = Store.backup t.store ~dir ~compact
 let usage t = Store.usage t.store
 let sync t = Store.sync t.store
+let durability t = Store.durability t.store

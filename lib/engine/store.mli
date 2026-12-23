@@ -7,7 +7,7 @@ type +'m txn constraint 'm = [< `R | `W ]
 type db = Burrow_lmdb.dbi
 (** One of the named tables in the file. *)
 
-type durability = Full | Relaxed | No_sync
+type durability = Url.durability = Full | Relaxed | No_sync
 
 exception Full_disk
 (** Neither the disk nor the map has room. Nothing of the write remains, and reading and deleting go on. *)
@@ -33,6 +33,8 @@ val sync : t -> unit
 val confirm : t -> int -> unit
 (** What the transaction with this number has to wait for once it is committed: for the disk if this is [Full], and else for
     nothing. All who wait at a time wait for the same. *)
+
+val durability : t -> durability
 
 val saving : t -> bool
 (** Whether somebody waits for the disk. *)
@@ -96,8 +98,6 @@ type range = Scan.range = { lo : string; hi : string option }
 
 val everything : range
 
-val count : _ txn -> db -> ?most:int -> range -> int
-
 val entries_of : _ txn -> db -> ?rev:bool -> ?most:int -> range -> (string * string) Seq.t
 (** In the order of the keys, or backwards. To be consumed once, while the transaction lasts, and to its end if many are begun: only
     there it closes its cursor. *)
@@ -111,8 +111,14 @@ val find : _ txn -> db -> string -> Raw.t option
 val first : ?rev:bool -> _ txn -> db -> Raw.t option
 (** By its key, or with [rev] the last. *)
 
-val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
+val estimate : _ txn -> db -> range -> int
+(** See {!Scan.estimate}. *)
+
+val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
 (** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
+
+val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> range -> Scan.t * (unit -> unit)
+(** One range of one table. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)

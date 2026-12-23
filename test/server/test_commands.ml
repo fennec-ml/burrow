@@ -185,6 +185,49 @@ let%test_unit "a client that wants only what is stable" =
       refused 498870 (fun () -> run [ ("ping", i 1) ]);
       ignore (run (("ping", i 1) :: strict)))
 
+(* bypassEmptyTsReplacement is what mongorestore says *)
+let%test_unit "an empty timestamp is the time of now" =
+  with_client (fun _ run ->
+      let empty = Bson.Timestamp { t = 0; i = 0 } in
+      let found what expected =
+        is what "cursor.firstBatch.0.at" expected (run [ ("find", s "a"); ("projection", d [ ("at", d [ ("$cond", l [ d [ ("$eq", l [ s "$at"; empty ]) ]; empty; Null ]) ]) ]) ])
+      in
+      let insert more = ignore (run ([ ("insert", s "a"); ("documents", l [ d [ ("_id", i 1); ("at", empty) ] ]) ] @ more)) in
+      let replace more = ignore (run ([ ("update", s "a"); ("updates", l [ d [ ("q", d []); ("u", d [ ("at", empty) ]) ] ]) ] @ more)) in
+      let as_it_is = [ ("bypassEmptyTsReplacement", yes) ] in
+      insert [];
+      found "in a new document" Null;
+      replace as_it_is;
+      found "not if the command says so" empty;
+      replace [];
+      found "in one that takes the place of another" Null;
+      ignore (run [ ("drop", s "a") ]);
+      insert as_it_is;
+      found "nor in a new one" empty)
+
+let%test_unit "what tools ask of a server" =
+  with_client (fun server run ->
+      let admin = Client.run (server.connect ()) ~db:"admin" in
+      let top () = admin [ ("top", i 1) ] in
+      is "nothing is counted before" "totals.t.a" Null (top ());
+      ignore (run [ ("insert", s "a"); ("documents", l [ d [] ]) ]);
+      ignore (run [ ("find", s "a") ]);
+      ignore (run [ ("ping", i 1) ]);
+      let of_a = match top () with Document [ ("totals", Document totals); _ ] -> List.assoc "t.a" totals | other -> other in
+      is "all of a collection" "total.count" (i 2) of_a;
+      is "what it did" "insert.count" (i 1) of_a;
+      is "and took from it" "readLock.count" (i 1) of_a;
+      refused 26 (fun () -> run [ ("listIndexes", s "none") ]);
+      let status = admin [ ("serverStatus", i 1) ] in
+      is "was refused" "asserts.user" (i 1) status;
+      check "messages are counted" (match get "network.numRequests" status with Int64 n -> n >= 6L | _ -> false);
+      check "memory" (match get "mem.resident" status with Int n -> n > 0 | _ -> false);
+      let commands = admin [ ("listCommands", i 1) ] in
+      is "who may write" "commands.setFeatureCompatibilityVersion.adminOnly" yes commands;
+      is "without a login" "commands.ping.requiresAuth" (Bool false) commands;
+      refused 7369100 (fun () -> admin [ ("setFeatureCompatibilityVersion", s Status.compatibility) ]);
+      refused 4926900 (fun () -> admin [ ("setFeatureCompatibilityVersion", s "9.0"); ("confirm", yes) ]))
+
 let%test_unit "read only" =
   with_server ~read_only:true (fun server ->
       let run = Client.run (server.connect ()) ~db:"t" in
