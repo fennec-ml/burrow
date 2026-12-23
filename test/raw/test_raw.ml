@@ -84,12 +84,16 @@ let texts =
   @ List.concat_map rows [ 2; 33; 34; 66; 67; 97; 98; 194; 195; 500; 501 ]
   @ [ ""; "ab"; "c\u{30c}"; "c\u{30c}b"; "ch"; "Ch"; "hc"; "a\u{301}"; "\u{e1}"; "a\000b"; "a b"; "ab-"; "\xff"; "a\xff" ]
 
-let%test_unit "every text against every other one" =
-  let ask of_ collation =
-    let selectors () = List.concat_map (fun text -> List.map (fun op -> d [ ("t", d [ (op, Bson.str text) ]) ]) [ "$eq"; "$lt"; "$gte" ]) texts in
-    agree ?collation ~rounds:1 ~documents:(fun () -> List.map (fun text -> d [ ("t", Bson.str text) ]) texts) ~selectors ~of_ ()
-  in
-  List.iter2 ask [ 10; 10; 10; 10; 0 ] collations
+let each_against_each values of_ collation =
+  let selectors () = List.concat_map (fun v -> List.map (fun op -> d [ ("t", d [ (op, v) ]) ]) [ "$eq"; "$lt"; "$gte" ]) values in
+  agree ?collation ~rounds:1 ~documents:(fun () -> List.map (fun v -> d [ ("t", v) ]) values) ~selectors ~of_ ()
+
+let%test_unit "every text against every other one" = List.iter2 (each_against_each (List.map Bson.str texts)) [ 10; 10; 10; 10; 0 ] collations
+
+let%test_unit "and those that are deep in a value" =
+  let with_ text = [ text; d [ ("x", text) ]; Bson.array [ text ]; Bson.array [ d [ ("x", text) ] ] ] in
+  let values = List.concat_map with_ (List.map Bson.str [ ""; "a"; "A"; "b"; "aB"; "ab"; "c\u{30c}" ]) in
+  List.iter (each_against_each values 0) collations
 
 (* The short way to a sort key takes nothing but ASCII. A character behind the text that means nothing sends it the long way. *)
 let%test_unit "a text has one sort key, whichever way it is made" =
