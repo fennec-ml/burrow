@@ -13,7 +13,7 @@ let start (ask : Ask.t) =
   ignore (Session.get ask.server.sessions (Session.key ~owner:ask.peer.owner id));
   Answer.values [ ("id", Bson.doc [ ("id", id) ]); ("timeoutMinutes", Int (int_of_float Session.lifetime / 60)) ]
 
-let id_fields = Fields.make ~needed:[ "id" ] [ ("id", Bytes); ("uid", Any) ]
+let id_fields = Fields.make ~needed:[ "id" ] [ ("id", Uuid); ("uid", Any) ]
 
 (* the sessions that a command lists, all of which are of who asks *)
 let keys (ask : Ask.t) =
@@ -67,13 +67,18 @@ let commit (ask : Ask.t) =
   ends ask ~verb:"a commit" (fun key s number ->
       if not (was_committed ask key s number) then begin
         let by = Bson.doc [ ("txnNumber", Int64 number); ("lsid", shown key) ] and note e tx = Retries.remember e tx ~session:key number Transaction in
-        Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number ask.cmd) ask.running ~by ~note
+        let t = Session.open_transaction s number ask.cmd and metrics = ask.server.metrics in
+        match Transaction.commit ~sw:ask.server.sw t ask.running ~by ~note with
+        | () -> Metrics.committed metrics ~since:(Transaction.began t)
+        | exception e -> Metrics.aborted metrics ~since:(Transaction.began t); raise e
       end;
       Session.ended s number Committed)
 
 let abort (ask : Ask.t) =
   ends ask ~verb:"an abort" (fun _ s number ->
-      Transaction.abort (Session.open_transaction s number ask.cmd) "the transaction has been aborted";
+      let t = Session.open_transaction s number ask.cmd in
+      Transaction.abort t "the transaction has been aborted";
+      Metrics.aborted ask.server.metrics ~since:(Transaction.began t);
       Session.ended s number Aborted)
 
 (* ---- those of others -------------------------------------------------------------------------------------- *)

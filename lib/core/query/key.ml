@@ -99,7 +99,46 @@ let about_texts given =
   if List.mem_assoc "weights" given then no_index "the field 'weights' can only be specified with text indexes";
   List.filter (fun (name, _) -> name = "default_language" || name = "language_override") given
 
-let option_names = [ "2dsphereIndexVersion"; "bits"; "min"; "max" ] @ Text_index.option_names
+(* ---- which fields a wildcard stands for ------------------------------------------------------------------------- *)
+
+let projection = "wildcardProjection"
+
+(* the paths that are named, and whether they stay *)
+let rec named above (v : Bson.t) =
+  match v with Document fields -> List.concat_map (fun (name, v) -> named (above @ Path.names name) v) fields | v -> [ (above, Expr.truthy v) ]
+
+(* The same for all that mean the same. The [_id] does not stay unless it is asked for. *)
+let chosen v = List.sort compare (List.filter (( <> ) ([ "_id" ], false)) (named [] v))
+
+let rec is_in above path = match (above, path) with [], _ -> true | a :: above, b :: path -> a = b && is_in above path | _, [] -> false
+
+(* An ordinary field has a place of its own in the index, and is not among those of the wildcard. *)
+let check_apart ordinary paths =
+  let keeps = List.exists snd (match List.filter (fun (path, _) -> path <> [ "_id" ]) paths with [] -> paths | others -> others) in
+  let one name =
+    match List.find_opt (fun (path, keep) -> keep = keeps && is_in path (String.split_on_char '.' name)) paths with
+    | Some (path, _) when keeps ->
+      Refused.refuse 7246208 "Index Key and Wildcard Projection cannot contain overlapping fields, however '%s' index field is overlapping with '%s' wildcardProjection path" name
+        (String.concat "." path)
+    | None when not keeps -> Refused.refuse 7246210 "wildcardProjection paths must exclude all regular index fields, however '%s' is not excluded" name
+    | _ -> ()
+  in
+  List.iter one ordinary
+
+let about_wildcard fields given =
+  let ordinary, wildcards = List.partition (fun (name, _) -> not (snd (split name))) fields in
+  match (List.assoc_opt projection given : Bson.t option) with
+  | None -> []
+  | Some (Document (_ :: _) as v) ->
+    if wildcards = [] then Refused.refuse 2 "The field '%s' is only allowed in 'wildcard' indexes" projection;
+    if not (List.mem_assoc "$**" wildcards) then Refused.refuse 9 "The field '%s' is only allowed when 'key' is {\"$**\": 1}" projection;
+    (try ignore (Projection.choose v) with Refused.Refused (code, why) -> Refused.refuse code "Failed to parse projection: %s :: caused by :: %s" projection why);
+    check_apart (List.map fst ordinary) (named [] v);
+    [ (projection, v) ]
+  | Some (Document []) -> Refused.refuse 9 "The '%s' field can't be an empty object" projection
+  | Some v -> Refused.refuse 14 "The field '%s' must be a non-empty object, but got %s" projection (Schema.type_name v)
+
+let option_names = [ projection; "2dsphereIndexVersion"; "bits"; "min"; "max" ] @ Text_index.option_names
 
 let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?background ?stored ~name keys =
   let given = match (keys : Bson.t) with Document l -> l | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v) in
@@ -130,13 +169,13 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
       (not (Option.fold ~none:true ~some:(fun (_, m) -> is_filter (Matcher.node m)) partial), 67, "Expression not supported in partial index");
       (number Hashed > 0 && unique, 16764, "Currently hashed indexes cannot guarantee uniqueness. Use a regular index.");
       (compound && expire_after <> None, 67, "TTL indexes are single-field indexes, compound indexes do not support TTL");
-      (compound && List.mem_assoc "$**" fields, 67, "Compound wildcard indexes on all fields must also specify 'wildcardProjection' option");
+      (compound && List.mem_assoc "$**" fields && not (List.mem_assoc projection options), 67, "Compound wildcard indexes on all fields must also specify 'wildcardProjection' option");
       (number Hashed > 1, 31303, "A maximum of one index field is allowed to be hashed");
       (number Plane > 1, 16800, "can't have 2 geo fields");
       (number Plane = 1 && List.hd kinds <> Plane, 16801, "2d has to be first in index");
       (List.compare_length_with fields 32 > 0, 13103, "too many compound keys") ];
   let kind = match plugins with [] -> Ordered | kind :: _ -> kind in
-  let frame, about_places = about_places kind options in
+  let frame, about_places = about_places kind options and about_wildcard = about_wildcard fields options in
   let field (name, v) kind = { name; path = Path.parse name; down = Option.fold ~none:false ~some:(fun d -> d < 0.) (Bson.as_float v); is_place = kind = Sphere || kind = Plane } in
   { name;
     keys = (match text with Some text -> text.keys | None -> keys);
@@ -149,7 +188,7 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
     expire_after = Option.map Float.trunc expire_after;
     frame;
     text;
-    options = (match text with Some text -> text.options | None -> about_places @ about_texts options);
+    options = (match text with Some text -> text.options | None -> about_wildcard @ about_places @ about_texts options);
     hidden;
     background }
 
@@ -159,12 +198,11 @@ let description t : (string * Bson.t) list =
   let given name = function None -> [] | Some v -> [ (name, v) ] in
   let flag name on = given name (if on then Some (Bson.Bool true) else None) in
   [ ("v", Bson.Int 2); ("key", t.keys); ("name", String t.name) ]
-  @ flag "unique" t.unique @ flag "prepareUnique" t.prepare_unique @ flag "sparse" t.sparse
+  @ given "background" (Option.map Bson.bool t.background)
+  @ flag "unique" t.unique @ flag "hidden" t.hidden @ flag "sparse" t.sparse
   @ given "partialFilterExpression" (Option.map fst t.partial)
   @ given "expireAfterSeconds" (Option.map (fun s -> Bson.Int (int_of_float s)) t.expire_after)
-  @ t.options
-  @ flag "hidden" t.hidden
-  @ given "background" (Option.map Bson.bool t.background)
+  @ t.options @ flag "prepareUnique" t.prepare_unique
 
 let truth d name = match Bson.get d name with Some (Bool b) -> b | Some v -> Bson.as_float v |> Option.fold ~none:false ~some:(fun f -> f <> 0.) | None -> false
 
@@ -188,12 +226,14 @@ let is_unique t = t.unique || t.name = id.name
 let guards t = is_unique t || t.prepare_unique
 
 let known t all =
-  (* the version of an index says how MongoDB has its keys *)
-  let written t = Bson.Document (List.remove_assoc "2dsphereIndexVersion" (description { t with background = None })) in
-  let same a b = Bson.equal (written a) (written b) in
-  (* two may have the same fields if they hold other documents or refuse others *)
+  let written t = Bson.Document (description { t with background = None }) in
+  let paths (t : spec) = Option.map chosen (List.assoc_opt projection t.options) in
+  (* the version of an index says how MongoDB has its keys, and the same paths can be written in many ways *)
+  let others t = Bson.Document (List.filter (fun (name, _) -> name <> "2dsphereIndexVersion" && name <> projection) (Bson.fields (written t))) in
+  let same a b = paths a = paths b && Bson.equal (others a) (others b) in
+  (* two may have the same fields if they hold other documents or refuse others, or stand for others *)
   let alike (a : spec) (b : spec) =
-    Bson.equal a.keys b.keys && a.unique = b.unique && a.sparse = b.sparse
+    Bson.equal a.keys b.keys && a.unique = b.unique && a.sparse = b.sparse && paths a = paths b
     && Option.equal Bson.equal (Option.map fst a.partial) (Option.map fst b.partial)
   in
   let refuse code why o = Refused.refuse code "%s. Requested index: %s, existing index: %s" why (Bson.to_string (written t)) (Bson.to_string (written o)) in

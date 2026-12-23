@@ -8,9 +8,12 @@
 
 #define Between_val(v) ((between *)Nativeint_val(v))
 
-value burrow_between_open(value was, value now, value table) {
+static MDB_txn *txn_of(value side) { return (MDB_txn *)Nativeint_val(Field(side, 0)); }
+static MDB_dbi table_of(value side) { return Is_some(Field(side, 1)) ? (MDB_dbi)Int_val(Some_val(Field(side, 1))) : 0; }
+
+value burrow_between_open(value was, value now) {
   between *b;
-  check(between_open((MDB_txn *)Nativeint_val(was), (MDB_txn *)Nativeint_val(now), (MDB_dbi)Int_val(table), &b));
+  check(between_open(txn_of(was), table_of(was), txn_of(now), table_of(now), &b));
   return b ? caml_alloc_some(caml_copy_nativeint((intnat)b)) : Val_none;
 }
 

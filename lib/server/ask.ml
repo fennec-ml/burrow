@@ -45,14 +45,12 @@ let namespace ask name = ask.db ^ "." ^ name
 let collection_name ask (v : Bson.t option) =
   match v with
   | Some (String name | Symbol name) ->
-    if name = "" || name.[0] = '.' then Refused.refuse 73 "Invalid namespace specified: %s" (namespace ask name);
+    if name = "" || name.[0] = '.' then Refused.refuse 73 "Invalid namespace specified: %s" (if name = "" then ask.db else namespace ask name);
     if String.contains name '\000' then Refused.refuse 73 "namespaces cannot have embedded null characters";
     name
-  | Some (Binary _) -> Refused.refuse 207 "uuid must be a 16-byte binary field with UUID (4) subtype"
+  | Some (Binary _) -> Refused.refuse 73 "Collection name must be provided. UUID is not valid in this context"
   | Some v -> Refused.refuse 73 "Collection name has invalid type %s" (Schema.type_name v)
   | None -> Fields.missing ask.name "collection"
-
-let collection ask = match ask.cmd with Document ((_, v) :: _) -> collection_name ask (Some v) | _ -> collection_name ask None
 
 (* Some of the system's own collections can be written as any other, for whom has the right to: a dump of users is restored so. *)
 let to_write ask name =
@@ -80,6 +78,21 @@ let engine_opt ask =
   | Some _, _ -> Some (engine ask)
   | None, Some state -> Snapshots.engine state
   | None, None -> Server.find ask.server ask.db
+
+let with_uuid ask uuid =
+  let has e name = Engine.uuid (Engine.collection e name) = uuid in
+  Option.bind (engine_opt ask) (fun e -> List.find_opt (has e) (Engine.collection_names e))
+
+(* These, which only read, take the UUID instead of the name. *)
+let by_uuid = [ "find"; "count"; "distinct"; "listIndexes" ]
+
+let collection ask =
+  match ask.cmd with
+  | Document ((_, Binary { subtype; data }) :: _) when List.mem ask.name by_uuid -> (
+    if subtype <> 4 || String.length data <> 16 then Refused.refuse 207 "uuid must be a 16-byte binary field with UUID (4) subtype";
+    match with_uuid ask data with Some name -> name | None -> Refused.refuse 26 "Unable to resolve %s" (Shown.uuid data))
+  | Document ((_, v) :: _) -> collection_name ask (Some v)
+  | _ -> collection_name ask None
 
 let existing ask name = Option.bind (engine_opt ask) (fun e -> Option.map (fun c -> (e, c)) (Engine.collection_opt e ?tx:(tx ask) name))
 

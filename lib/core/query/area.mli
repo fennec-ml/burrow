@@ -3,7 +3,7 @@
 
     {[
       let around_berlin = Area.cap (Globe.point 13.405 52.52) ~least:0. ~most:(Globe.chord_of (5000. /. Globe.earth)) in
-      Area.holds around_berlin 13.377 52.516
+      Area.at around_berlin 13.377 52.516 = Inside
     ]} *)
 
 (** The edges of shapes on a square, a face of {!Cube} or the plane, where all of them are straight lines. *)
@@ -12,7 +12,7 @@ type piece = {
   around : int;  (** how often the border goes around the lower left corner of the face, counterclockwise *)
   counts : int;  (** the bits of that number that say of a point that it is inside: all for polygons, the last one where a
                      border that crosses itself has an outside in its middle, and none for lines *)
-  near : float;  (** what is not farther than this from an edge is on it, and that is in the area *)
+  near : float;  (** what is not farther than this from an edge may be on it; on the plane 0, for there the edge itself is in the area *)
   from : float;  (** the left end, where the first band begins *)
   width : float;  (** of a band *)
   low : float;  (** the least and the greatest [v] of all edges *)
@@ -29,54 +29,48 @@ type t =
   | Cap of float array  (** a point on the sphere, x, y and z, and the least and greatest {!Globe.chord} from it *)
   | Round of piece list
 
-type figure = { shape : Shape.t; pieces : piece list Lazy.t  (** on the faces that it reaches *) }
-(** A shape on the sphere with its edges. *)
+type figure = { shape : Shape.t; pieces : piece list Lazy.t  (** those of its edges, on the faces that it reaches *) }
+(** A shape on the sphere, prepared. The edges of a polygon have numbers through all rings, each that of its first corner. Of a
+    shape that is all but a ring, the pieces are those of the ring. *)
 
 val figure : Shape.t -> figure
 
 val round : figure list -> t
-(** All that is in any of them, and what is nearer than half a centimetre to a border. *)
+(** All that is in any of them. *)
 
 val flat : (float * float) array -> t
 (** A polygon on the plane by its corners. Where its border crosses itself, what it goes around twice is outside. *)
 
 val cap : Globe.t -> least:float -> most:float -> t
 
-val holds : t -> float -> float -> bool
-(** Whether a point is in it: longitude and latitude, or x and y on the plane. *)
+type where =
+  | Outside
+  | Border  (** of something on the sphere, or so near that only {!Geo} can say on which side *)
+  | Inside
 
-val has : t -> Globe.t -> bool
+val at : t -> float -> float -> where
+(** Where a point is: longitude and latitude, or x and y on the plane. *)
+
+val at_point : t -> Globe.t -> where
 (** The same for a point on the sphere, which no flat area has. *)
 
-val near : float
-(** The half centimetre, in radians. *)
+val in_figure : figure -> Globe.t -> where
 
 val far : float -> float -> float -> float -> float
 (** The distance on the plane between [x], [y] and another point. *)
 
 (** {2 Pieces and their edges} *)
 
-type where = Outside | Against | Along | Inside
+val near : float
+(** As far as that from a border on the sphere it is uncertain where a point is: a centimetre and a half. *)
 
-val where : piece -> float -> float -> du:float -> dv:float -> where
-(** Of a point that one passes in the direction [du], [dv]. On the border one goes along with it, the inside to the left, or
-    against it. *)
+val in_piece : piece -> float -> float -> where
 
 val comes_near : piece -> float -> float -> float -> bool
 (** Whether some of the border is in the square around a point, so wide to each side. If not, all of that is on one side of it. *)
 
-type edge = { u1 : float; v1 : float; u2 : float; v2 : float }
+val pairs : figure -> figure -> (int -> int -> unit) -> unit
+(** The edges of two shapes that may touch each other, by their numbers: all that do, and some of them more than once. *)
 
-val edge : piece -> int -> edge
-
-val each : piece -> (int -> edge -> unit) -> unit
-(** Once, and without those that stand for others. *)
-
-val beside : piece -> edge -> (edge -> unit) -> unit
-(** The edges that may touch this one, some of them more than once. *)
-
-val pairs : piece -> (int -> int -> unit) -> unit
-(** Two edges that may touch each other, some of them more than once. *)
-
-val around_left : piece -> int -> int
-(** How often the border goes around what is to the left of the middle of an edge. *)
+val own_pairs : figure -> (int -> int -> unit) -> unit
+(** The same for the edges of one shape. *)

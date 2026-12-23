@@ -1,28 +1,38 @@
 open Query
 
 type level = Off | Moderate | Strict
-type t = { options : Bson.t; rule : (Bson.t * Matcher.t) option; level : level; warns : bool }
+type action = Error | Warn | Error_and_log
+type t = { options : Bson.t; rule : (Bson.t * Matcher.t) option; level : level; action : action }
 
-let names = [ (Off, "off"); (Moderate, "moderate"); (Strict, "strict") ]
+let levels = [ (Off, "off"); (Moderate, "moderate"); (Strict, "strict") ]
+let actions = [ (Error, "error"); (Warn, "warn"); (Error_and_log, "errorAndLog") ]
 let empty = Bson.Document []
+
+let rec of_expression : Bson.t -> string list = function
+  | Document l -> List.concat_map (fun (name, v) -> if name = "$literal" then [] else name :: of_expression v) l
+  | Array l -> List.concat_map of_expression l
+  | _ -> []
 
 let rec operators (rule : Bson.t) =
   let one (name, v) =
     match (name, v) with
     | ("$and" | "$or" | "$nor"), Bson.Array l -> List.concat_map operators l
     | ("$not" | "$elemMatch"), v -> operators v
+    | "$expr", v -> of_expression v
     | name, _ when String.starts_with ~prefix:"$" name -> [ name ]
     | _, v -> operators v
   in
   match rule with Document l -> List.concat_map one l | _ -> []
 
-(* Those that put documents in an order, need an index or run a program say nothing about one document by itself. *)
+(* Those that put documents in an order, need an index, run a program or throw dice say nothing about one document by itself. *)
 let compile rule =
   let refuse = function
     | "$near" | "$nearSphere" | "$geoNear" ->
       Refused.refuse 5626500
         "$geoNear, $near, and $nearSphere are not allowed in this context, as these operators require sorting geospatial data. If you do not need sort, consider using $geoWithin instead."
     | ("$where" | "$text") as name -> Refused.refuse 2 "%s is not allowed in this context" name
+    | "$function" -> Refused.refuse 4660800 "$function cannot be used inside a validator."
+    | "$rand" | "$sampleRate" -> Refused.refuse 3040500 "$rand not allowed inside collection validators"
     | _ -> ()
   in
   List.iter refuse (operators rule);
@@ -36,17 +46,20 @@ let of_options d =
   | [] -> None
   | fields ->
     let options = Bson.Document fields in
-    let level = List.find_opt (fun (_, name) -> Bson.get_string options "validationLevel" = Some name) names in
+    let named names field ~usual = Option.fold ~none:usual ~some:fst (List.find_opt (fun (_, name) -> Bson.get_string options field = Some name) names) in
     Some
-      { options; rule = Option.map (fun rule -> (rule, compile rule)) rule; level = Option.fold ~none:Strict ~some:fst level;
-        warns = Bson.get_string options "validationAction" = Some "warn" }
+      { options; rule = Option.map (fun rule -> (rule, compile rule)) rule; level = named levels "validationLevel" ~usual:Strict;
+        action = named actions "validationAction" ~usual:Error }
 
-let make ?(level = Strict) rule =
-  let level = if level = Strict then [] else [ ("validationLevel", Bson.str (List.assoc level names)) ] in
-  of_options (Bson.Document ((("validator", rule) :: level)))
+let make ?(level = Strict) ?(action = Error) rule =
+  let level = if level = Strict then [] else [ ("validationLevel", Bson.str (List.assoc level levels)) ] in
+  let action = if action = Error then [] else [ ("validationAction", Bson.str (List.assoc action actions)) ] in
+  of_options (Bson.Document (("validator", rule) :: (level @ action)))
 
 let options t = t.options
 let rule t = Option.map fst t.rule
+let is_told t = t.action <> Error
+let takes_all t = t.action = Warn || t.level = Off
 
 (* ---- changing them ------------------------------------------------------------------------------------ *)
 
@@ -63,8 +76,14 @@ let changed t d =
 
 (* ---- what it lets through ----------------------------------------------------------------------------- *)
 
-let takes t ?before doc =
+(* An expression that cannot be computed is not met. If the whole work was ended meanwhile, [Pace.now] says so again. *)
+let meets rule doc = try Matcher.matches rule doc with Refused.Refused _ -> Pace.now (); false
+
+type verdict = Fits | Taken | Not_taken
+
+let judge t ?before doc =
   match t.rule with
-  | None -> true
-  | Some _ when t.warns || t.level = Off -> true
-  | Some (_, m) -> Matcher.matches m doc || (t.level = Moderate && match before with Some d -> not (Matcher.matches m d) | None -> false)
+  | Some (_, rule) when t.level <> Off && not (meets rule doc) ->
+    let was_unfit () = match before with Some d -> not (meets rule d) | None -> false in
+    if t.action = Warn || (t.level = Moderate && was_unfit ()) then Taken else Not_taken
+  | _ -> Fits

@@ -12,7 +12,7 @@ let series_fields =
 let fields =
   validation_fields
   @ Fields.[ ("capped", Truth); ("size", Number); ("max", Number); ("viewOn", Text); ("pipeline", Each Object); ("collation", Object); ("timeseries", Part series_fields);
-             ("clusteredIndex", Any); ("expireAfterSeconds", Number); ("storageEngine", Object); ("indexOptionDefaults", Object); ("idIndex", Object);
+             ("clusteredIndex", Any); ("expireAfterSeconds", Number); ("storageEngine", Object); ("indexOptionDefaults", Part (make [ ("storageEngine", Object) ])); ("idIndex", Object);
              ("changeStreamPreAndPostImages", Part images_fields); ("encryptedFields", Object); ("flags", Number); ("temp", Truth) ]
 
 (* ---- what documents have to be ------------------------------------------------------------------------ *)
@@ -140,14 +140,13 @@ let create (ask : Ask.t) =
   let kind = kind ask name cmd in
   Ask.collation cmd;
   if Fields.there cmd "encryptedFields" then Ask.refuse_option "encryptedFields";
+  List.iter (fun d -> Indexes.check_storage (Fields.object_ d "storageEngine")) [ cmd; Fields.object_ cmd "indexOptionDefaults" ];
+  Option.iter (Indexes.check_on_id cmd) (Fields.object_opt cmd "idIndex");
   let images = images ask in
   check_levels ask;
   let validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
   let has_these_options there =
-    let kept = if images then [ ("changeStreamPreAndPostImages", Bson.doc [ ("enabled", Bool true) ]) ] else [] in
-    match validation () with
-    | rule -> Bson.same (Engine.options there) (Document (kept @ Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) rule @ Kind.options kind))
-    | exception Refused.Refused _ -> false
+    match validation () with rule -> Engine.is_made_with there ~images rule kind | exception Refused.Refused _ -> false
   in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;

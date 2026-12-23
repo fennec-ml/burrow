@@ -12,22 +12,29 @@ type t = {
 }
 
 let key : t Eio.Fiber.key = Eio.Fiber.create_key ()
-
-(* without fibers there are none to tell apart *)
-let plain : t option ref = ref None
 let scheduled () = match Eio.Fiber.get key with _ -> true | exception Stdlib.Effect.Unhandled _ -> false
+
+(* outside a scheduler, as in a plain unit test, a thread has the place of a fiber *)
+let threads : (int, t) Hashtbl.t = Hashtbl.create 8
+let lock = Mutex.create ()
+let of_this_thread f = Mutex.protect lock (fun () -> f threads (Thread.id (Thread.self ())))
+
+(* how many run in this process: every read and write asks for its transaction, and mostly there is none to ask for *)
+let running = Atomic.make 0
 
 (* a fiber forked inside a transaction inherits it, and may outlive it *)
 let current () =
-  match if scheduled () then Eio.Fiber.get key else !plain with
-  | Some tx when not tx.over -> Some tx
-  | _ -> None
+  if Atomic.get running = 0 then None
+  else
+    match try Eio.Fiber.get key with Stdlib.Effect.Unhandled _ -> of_this_thread Hashtbl.find_opt with
+    | Some tx when not tx.over -> Some tx
+    | _ -> None
 
 let bound tx f =
   if scheduled () then Eio.Fiber.with_binding key tx f
   else begin
-    plain := Some tx;
-    Fun.protect f ~finally:(fun () -> plain := None)
+    of_this_thread (fun threads me -> Hashtbl.replace threads me tx);
+    Fun.protect f ~finally:(fun () -> of_this_thread Hashtbl.remove)
   end
 
 let one_database () = failwith "a transaction works on one database, and this one already has another open"
@@ -101,7 +108,7 @@ let after f = try f () with (Stack_overflow | Out_of_memory | Eio.Cancel.Cancell
 
 (* for a transaction that others keep getting in the way of; what the drivers of MongoDB do is similar *)
 let patience = 60.
-let pause () = if scheduled () then Eio_unix.sleep (Random.float 0.01)
+let pause () = (if scheduled () then Eio_unix.sleep else Unix.sleepf) (Random.float 0.01)
 
 let run f =
   match current () with
@@ -121,4 +128,5 @@ let run f =
           attempt tx.outside
         | Driver.Try_again e | e -> Printexc.raise_with_backtrace e trace)
     in
-    attempt []
+    Atomic.incr running;
+    Fun.protect (fun () -> attempt []) ~finally:(fun () -> Atomic.decr running)

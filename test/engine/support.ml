@@ -45,12 +45,12 @@ let index ?(unique = false) ?(sparse = false) ?partial ?expire_after db c keys =
 let logged = Oplog.usual
 let tail ?(after = 0) ?(most = max_int) db = match Engine.oplog_read db ~after most with Some (entries, _) -> entries | None -> fail "the log does not go back so far"
 (* All that a cursor gives, so many at a time. One that goes in a circle would never end, and gives more than [most]. *)
-let to_its_end ?(most = 10_000) ?(between = ignore) cursor size =
+let to_its_end ?tx ?(most = 10_000) ?(between = ignore) cursor size =
   let rec go n parts turn =
     if n > most then fail (Printf.sprintf "the cursor gave %d documents, and there are no more than %d" n most)
     else if Engine.at_end cursor then List.concat (List.rev parts)
     else begin
-      let part = Engine.next cursor size in
+      let part = Engine.next ?tx cursor size in
       between turn;
       go (n + List.length part) (part :: parts) (turn + 1)
     end

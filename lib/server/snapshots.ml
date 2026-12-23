@@ -100,15 +100,19 @@ let at t engine time =
     let h = latest t engine in
     if h.since > time then too_old time else of_ h time
 
-let take t engine wanted =
-  let now = Clock.now () in
-  match (engine, wanted) with
-  | _, Some time when time = Clock.none -> Refused.refuse 72 "atClusterTime cannot be a null timestamp"
-  | _, Some time when time > now ->
+let check_time name time ~now =
+  if time = Clock.none then Refused.refuse 72 "%s cannot be a null timestamp" name;
+  if time > now then begin
     let s, n = Clock.parts time and seconds, number = Clock.parts now in
     Refused.refuse 72
-      "readConcern atClusterTime value must not be greater than the current clusterTime. Requested clusterTime: { ts: Timestamp(%d, %d) }; current clusterTime: { ts: Timestamp(%d, %d) }"
-      s n seconds number
+      "readConcern %s value must not be greater than the current clusterTime. Requested clusterTime: { ts: Timestamp(%d, %d) }; current clusterTime: { ts: Timestamp(%d, %d) }"
+      name s n seconds number
+  end
+
+let take t engine wanted =
+  let now = Clock.now () in
+  Option.iter (check_time "atClusterTime" ~now) wanted;
+  match (engine, wanted) with
   | None, _ -> { time = Option.value ~default:now wanted; held = None }
   | Some e, _ when Engine.log e = None -> Refused.refuse 123 "node needs to be a replica set member to use read concern"
   | Some e, None -> let h = latest t e in of_ h (Engine.time e h.tx)

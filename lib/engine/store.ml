@@ -23,6 +23,12 @@ type db = L.dbi
 exception Full_disk
 exception Disk_failed of string
 
+let () =
+  Printexc.register_printer (function
+    | Full_disk -> Some "the disk is full"
+    | Disk_failed why -> Some (Printf.sprintf "the disk did not take what was written (%s), and nothing more is written until the database is opened anew" why)
+    | _ -> None)
+
 let guarded f x =
   try f x with
   | L.Error (n, _) when n = L.map_full -> raise Full_disk
@@ -112,11 +118,10 @@ let settle t (time : Clock.time) = within t (fun () -> L.settle t.env time)
 
 let backup t ~dir ~compact =
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
-  within t (fun () -> Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ()))
-
-type usage = { used_bytes : int64; map_bytes : int64 }
-
-let usage t = within t (fun () -> let used_bytes, map_bytes = L.env_usage t.env in { used_bytes; map_bytes })
+  within t (fun () ->
+      Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ());
+      (* who goes on from the copy with the log must not have what a power failure takes away here *)
+      if t.durability <> No_sync then save t (L.newest t.env))
 
 (* ---- transactions ---------------------------------------------------------------- *)
 
@@ -143,6 +148,13 @@ let recycle t txn = end_ txn; L.reset txn.raw; push t.idle txn.raw
 let read t f =
   let txn = fresh (reading t) in
   match f txn with x -> recycle t txn; x | exception e -> recycle t txn; raise e
+
+type usage = { used_bytes : int64; free_bytes : int64; map_bytes : int64; disk_bytes : int64; disk_free_bytes : int64 }
+
+let usage t =
+  read t (fun txn ->
+      let used_bytes, map_bytes, disk_bytes, disk_free_bytes = L.env_usage t.env in
+      { used_bytes; free_bytes = Int64.of_int (L.free_bytes txn.raw); map_bytes; disk_bytes; disk_free_bytes })
 
 let begin_read t = let txn = fresh (reading t) in push t.kept txn.raw; txn
 let go_on t txn f = within t (fun () -> f txn)
@@ -191,9 +203,10 @@ let del txn db key = writing txn (L.del txn.raw db) key || (txn.writes <- txn.wr
 let fill txn db filling ~unique = writing txn (fun unique -> Filling.put filling txn.raw db ~unique) unique
 let put_aside t filling = Waiting.aside (fun () -> guarded (fun dir -> Filling.put_aside filling ~dir) t.dir)
 
-let arrange t filling =
-  let work () = guarded (fun dir -> Filling.arrange filling ~dir) t.dir in
-  if Filling.bytes filling < 1 lsl 20 (* sooner done than another thread is there *) then work () else Waiting.aside work
+(* a little is sooner done than another thread is there *)
+let aside_if_large filling work = if Filling.bytes filling < 1 lsl 20 then work () else Waiting.aside work
+let arrange t filling = aside_if_large filling (fun () -> guarded (fun dir -> Filling.arrange filling ~dir) t.dir)
+let put_down txn db filling = aside_if_large filling (fun () -> guarded (Filling.put_down filling txn.raw) db)
 
 let clear txn db = writing txn (L.clear txn.raw) db
 
@@ -225,7 +238,9 @@ let nearest txn ~records ~at_once ?(ending = ignore) way centre =
 let walk txn db ?at_once ?(rev = false) ?(certain = true) range =
   scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain } ]
 
-let between txn ~now db = Option.map (fun changes -> (changes, hold txn (fun () -> Between.close changes))) (guarded (Between.open_ ~was:txn.raw ~now:now.raw) db)
+let between ~was ~now =
+  let open_ () = Between.open_ ~was:((fst was).raw, snd was) ~now:((fst now).raw, snd now) in
+  Option.map (fun changes -> (changes, hold (fst was) (fun () -> Between.close changes))) (guarded open_ ())
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in

@@ -38,29 +38,29 @@ let write ((e, c) as place) ?tx ~ordered writes =
 
 let find_and_modify (e, c) ?tx ~sort ~fields ?filters ?upsert ~after selector what =
   (* a projection that is none is refused before anything is changed *)
-  let shown = Observer.query (Backend.query ~selector ~fields ()) in
+  let show = Observer.(project_changed ~after (query (Backend.query ~selector ~fields ()))) in
   let was, is, _ = Engine.find_and_modify e ?tx ?pace:(pace tx) ~sort ?upsert ?filters ~make_id:Ids.make c selector what in
-  Option.map (Observer.project shown) (if after then is else was)
+  Option.map show (if after then is else was)
 
 let find_and_update place ?tx ~sort ~fields ~filters ~upsert ~after selector change =
   find_and_modify place ?tx ~sort ~fields ~filters ~upsert ~after selector (`Update change)
 
 let find_and_remove place ?tx ~sort ~fields selector = find_and_modify place ?tx ~sort ~fields ~after:false selector `Remove
 
-let parts cursor size f =
-  let pace = pace None in
+let parts ?tx cursor size f =
+  let pace = pace tx in
   let rec go () =
-    f (Engine.next ?pace cursor size);
+    f (Engine.next ?tx ?pace cursor size);
     if not (Engine.at_end cursor) then go ()
   in
   go ()
 
-let iter (e, c) ~size (q : Backend.query) f =
-  parts (Engine.cursor e ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
+let iter (e, c) ?tx ~size (q : Backend.query) f =
+  parts ?tx (Engine.cursor e ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
 
-let iter_aggregate (e, c) ~size stages f =
+let iter_aggregate (e, c) ?tx ~size stages f =
   let first, rest = Aggregate.split (Aggregate.compile ~indexes:(Engine.indexes c) stages) in
   if Aggregate.goes_one_by_one rest then
-    parts (Engine.cursor e ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
+    parts ?tx (Engine.cursor e ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
         List.iter f (Aggregate.run rest (List.to_seq docs)))
-  else List.iter f (Engine.aggregate e ?pace:(pace None) c stages)
+  else List.iter f (Engine.aggregate e ?tx ?pace:(pace tx) c stages)

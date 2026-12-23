@@ -17,6 +17,7 @@ type what =
       returned : int option;
       error : (int * string) option;
     }
+  | Unfit of { ns : string; document : Bson.t; why : Bson.t; taken : bool }
   | Failed of { command : string; db : string; error : exn }
   | Broken of exn
   | Configured of { first : bool; configuration : Bson.t }
@@ -36,6 +37,8 @@ let pp ppf t =
   | Slow { command; db; seconds; plan; documents; _ } ->
     Format.fprintf ppf "%s in %s took %.0f ms" command db (seconds *. 1000.);
     Option.iter (fun plan -> Format.fprintf ppf " for %d documents (%s)" documents plan) plan
+  | Unfit { ns; document; taken; _ } ->
+    Format.fprintf ppf "%s into %s what does not fit there: %s" (if taken then "wrote" else "may not write") ns (Bson.to_string document)
   | Failed { command; db; error } -> Format.fprintf ppf "%s in %s failed: %s" command db (Printexc.to_string error)
   | Broken e -> Format.fprintf ppf "did not end as it should: %s" (Printexc.to_string e)
   | Configured { first; configuration } ->

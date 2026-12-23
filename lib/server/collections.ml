@@ -10,7 +10,10 @@ let drop ask =
   if name = Kind.profile && (Profiles.of_ ask.server.profiles ask.db).level > 0 then
     Refused.refuse 20 "turn off profiling before dropping system.profile collection";
   match Ask.existing ask name with
-  | None -> Derived.drop ask name; []
+  | None when List.mem name (Derived.names ask) ->
+    Derived.drop ask name;
+    Answer.values [ ("nIndexesWas", Bson.Int 1); ("ns", String (Ask.namespace ask name)) ]
+  | None -> []
   | Some (e, c) ->
     let was = if Engine.is_view c then [] else [ ("nIndexesWas", Bson.Int (Indexes.number c)) ] in
     Index_uses.gone ask.server.uses ~collection:(Engine.uuid c);
@@ -31,7 +34,7 @@ let drop_database (ask : Ask.t) =
   Profiles.over ask.server.profiles ask.db;
   []
 
-let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag) ]
+let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag); Meant.field ]
 
 let split what ns =
   match String.index_opt ns '.' with
@@ -46,6 +49,7 @@ let rename (ask : Ask.t) =
   let db, name = renamed ask and into_db, into = renamed_to ask in
   let here = { ask with db } and there = { ask with db = into_db } in
   if db = into_db && name = into then Refused.refuse 20 "Can't rename a collection to itself";
+  if db <> into_db && Fields.there ask.cmd Meant.name then Refused.refuse 72 "Cannot provide an expected collection UUID when renaming across databases";
   if not (Databases.valid_name into_db) then Refused.refuse 73 "Invalid target namespace: %s.%s" into_db into;
   let check what (ask : Ask.t) name =
     try ignore (Ask.to_write ask (Ask.collection_name ask (Some (String name)))) with
@@ -53,6 +57,7 @@ let rename (ask : Ask.t) =
   in
   check "source" here name;
   check "target" there into;
+  Meant.check here name ask.cmd;
   let is_view (_, c) = Engine.is_view c and replace = Fields.flag ask.cmd "dropTarget" in
   match Ask.existing here name with
   | None when db = into_db -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
