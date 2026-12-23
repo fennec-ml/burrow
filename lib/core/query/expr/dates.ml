@@ -112,8 +112,9 @@ let from_parts c =
       let day = day env in
       if y < 1L || y > 9999L then needs (if is_iso then 31095 else 40523) year "a number from 1 to 9999" (Int64 y);
       let days = (if is_iso then Calendar.days_of_iso else Calendar.days_of) (Int64.to_int y) month day in
-      let minutes = (((days * 24) + hour) * 60) + minute in
-      let seconds = limited (Int64.add (Int64.mul (Int64.of_int minutes) 60L) second) in
+      (* the minutes of a year after 6053 do not fit into the 32 bits of an int in JavaScript *)
+      let minutes = Int64.add (Int64.mul (Int64.of_int ((days * 24) + hour)) 60L) (Int64.of_int minute) in
+      let seconds = limited (Int64.add (Int64.mul minutes 60L) second) in
       Date (Calendar.global ~from:0L zone (Int64.add (Int64.mul seconds 1000L) (limited millisecond))))
 
 (* ---- dates and text -------------------------------------------------------------------------- *)
