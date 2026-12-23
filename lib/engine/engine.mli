@@ -208,7 +208,7 @@ val aggregate_over :
 (** The same over documents that are in no collection, as those of [$documents]. *)
 
 val plan :
-  t -> ?tx:session -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> collection -> Bson.t ->
+  t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> collection -> Bson.t ->
   Query.Plan.about Query.Plan.t option
 (** How a query would be answered: which indexes it reads, from where to where. [None] if the collection is not there.
     @raise Query.Refused.Refused (166) for a view: ask with its pipeline, see {!below} *)
@@ -224,9 +224,11 @@ val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 type cursor
 
 val cursor :
-  t -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool -> collection ->
-  Bson.t -> cursor
-(** @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}. *)
+  t -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool ->
+  collection -> Bson.t -> cursor
+(** @param min only what lies in the index of the [hint] from this key on: [{a: 1, b: 5}], with a value for each of its fields
+    @param max up to and without this one
+    @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}. *)
 
 val next : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> int -> Bson.t list
 
