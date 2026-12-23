@@ -169,6 +169,15 @@ let%test_unit "what is refused leaves the others there" =
       check_raises "one that raises" (( = ) Exit) (fun () -> Engine.together db (fun tx -> ignore (Engine.insert db ~tx c (measured (at day) [])); raise Exit));
       number "all but the parts that failed" 5 (Engine.count db c all))
 
+let%test_unit "a field that is there twice is refused, and all that came with it" =
+  with_series (fun db c ->
+      let twice fields = refused 12602102 (fun () -> insert_all db c [ measured (at day) []; measured (at day) fields ]) in
+      List.iter twice
+        [ [ ("a", i 1); ("a", i 2) ]; [ ("_id", i 1); ("a", i 1); ("_id", i 1) ]; [ ("t", at (day + 1)) ]; [ ("a", i 1); ("b", i 1); ("c", i 1); ("a", i 1) ] ];
+      insert_all db c (List.init 3 (fun _ -> measured (at day) [ ("a", d [ ("x", i 1); ("x", i 2) ]); ("m", i 1) ]));
+      insert_all db c [ measured (at day) [ ("b", i 1); ("a", i 1) ] ];
+      number "of others none is missing" 4 (Engine.count db c all))
+
 let%test_unit "changes are of the meta, for all that have it, and what is about more is refused" =
   with_series (fun db c ->
       insert_all db c (List.init 10 (fun n -> measured ~m:(Some (d [ ("s", i (n mod 2)) ])) (at (day + n)) [ ("v", i n) ]));

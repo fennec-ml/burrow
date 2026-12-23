@@ -18,7 +18,7 @@ let refuse way = function
 let check_asked v = ignore (Codec.length ~deepest:Codec.deepest v)
 
 let check way doc =
-  match Codec.length ~deepest doc with
+  match Codec.length ~deepest ~strict:true doc with
   | n -> if n > largest then too_large way n
   | exception Refused.Refused (((15 | 10334) as code), _) -> refuse way code
 

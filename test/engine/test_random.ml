@@ -206,7 +206,7 @@ let run_one name indexes seed ~arrays ~long ~together =
             fail (Printf.sprintf "%s, seed %d: values of %s where %s\nengine: %s\nmemory: %s\n" name seed name (Bson.to_string among) (show values) (show looked))
           end;
           let sort = sort () and skip = if Random.int 40 = 0 then max_int else Random.int 4 in
-          let limit = match Random.int 40 with 0 -> max_int | 1 -> min_int | n -> n mod 6 in
+          let limit = match Random.int 40 with 0 -> max_int | n -> n mod 6 in
           let q =
             match Random.int 6 with
             | 0 | 1 -> all

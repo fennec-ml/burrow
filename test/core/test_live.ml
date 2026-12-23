@@ -53,8 +53,7 @@ let queries =
     q ~selector:(d [ ("room", i 2) ]) ~sort:(d [ ("n", i 1); ("m", i (-1)) ]) ~limit:15 ~fields:(d [ ("m", i 1) ]) ();
     q ~selector:(d [ ("$or", l [ d [ ("room", i 1) ]; d [ ("m", i 2) ] ]) ]) ~sort:(by 1) ~limit:2 ();
     (* as many as there can be, and what is more than an integer when it is added to that *)
-    q ~sort:(by 1) ~skip:3 ~limit:max_int (); q ~sort:(by (-1)) ~skip:max_int ~limit:(max_int - 1) (); q ~sort:(by 1) ~limit:min_int ();
-    q ~sort:(by 1) ~skip:min_int ~limit:(-3) () ]
+    q ~sort:(by 1) ~skip:3 ~limit:max_int (); q ~sort:(by (-1)) ~skip:max_int ~limit:(max_int - 1) (); q ~sort:(by 1) ~limit:max_int () ]
 
 (* how many messages lead from one to the other *)
 let least was now =

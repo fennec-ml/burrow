@@ -1,7 +1,7 @@
 open Query
 
 type measurement = { time : int64; fields : (string * Bson.t) list; encoded : string }
-type range = { mutable least : Bson.t; mutable greatest : Bson.t }
+type range = { mutable least : Bson.t; mutable greatest : Bson.t; mutable row : int }
 type t = { id : Bson.t; meta : Bson.t option; count : int; ranges : (string * range) list; columns : string }
 
 let most = 1000
@@ -49,7 +49,8 @@ let meta_of (series : Kind.series) doc = Option.map by_name (Option.bind series.
 let measurement (series : Kind.series) doc =
   match Bson.get doc series.time with
   | Some (Date time as date) ->
-    let is_own (name, _) = name <> series.time && Some name <> series.meta in
+    (* a second time is not left out: it is refused with all that is there twice *)
+    let is_own (name, v) = (name <> series.time || v != date) && Some name <> series.meta in
     let fields = (series.time, date) :: List.filter is_own (Bson.fields doc) in
     { time; fields; encoded = Limits.encode Insert (Document fields) }
   | _ -> Refused.refuse 2 "'%s' must be present and contain a valid BSON UTC datetime value" series.time
@@ -70,7 +71,9 @@ let is_full t = t.count >= most
 let has_room t m = t.count = 0 || ((not (is_full t)) && String.length t.columns + String.length m.encoded <= most_bytes)
 let takes series t m = has_time_for series t m.time && has_room t m
 
-let widen range v =
+let widen ~row range v =
+  if range.row = row then Refused.refuse 12602102 "Measurements with duplicate field names cannot be stored in timeseries collections";
+  range.row <- row;
   let kind = kind_of v in
   if kind = Other || kind <> kind_of range.least then begin range.least <- Null; range.greatest <- Null end
   else begin
@@ -79,18 +82,18 @@ let widen range v =
   end
 
 (* The fields come in the same order in nearly all of them. *)
-let widen_all known ranges measurement =
+let widen_all known ~row ranges measurement =
   let added = ref [] in
   let rec go likely fields =
     match (fields, likely) with
     | [], _ -> ()
-    | (name, v) :: fields, (expected, range) :: likely when String.equal expected name -> widen range v; go likely fields
+    | (name, v) :: fields, (expected, range) :: likely when String.equal expected name -> widen ~row range v; go likely fields
     | (name, v) :: fields, _ ->
       (match Hashtbl.find_opt known name with
-       | Some range -> widen range v
+       | Some range -> widen ~row range v
        | None ->
          let v = if can_be_compared v then v else Bson.Null in
-         let range = { least = v; greatest = v } in
+         let range = { least = v; greatest = v; row } in
          Hashtbl.add known name range;
          added := (name, range) :: !added);
       go likely fields
@@ -101,9 +104,9 @@ let widen_all known ranges measurement =
 let begun ~id meta = { id; meta; count = 0; ranges = []; columns = "" }
 
 let add t measurements =
-  let ranges = List.map (fun (name, { least; greatest }) -> (name, { least; greatest })) t.ranges in
+  let ranges = List.map (fun (name, range) -> (name, { range with row = -1 })) t.ranges in
   let known = Hashtbl.of_seq (List.to_seq ranges) in
-  let ranges = List.fold_left (fun ranges m -> widen_all known ranges m.fields) ranges measurements in
+  let _, ranges = List.fold_left (fun (row, ranges) m -> (row + 1, widen_all known ~row ranges m.fields)) (0, ranges) measurements in
   let columns = Burrow_raw.Columns.append t.columns ~rows:t.count (List.map (fun m -> m.encoded) measurements) in
   { t with count = t.count + List.length measurements; ranges; columns }
 
@@ -142,7 +145,7 @@ let of_document doc =
   { id = part doc "_id";
     meta = Bson.get doc "meta";
     count = count_in doc;
-    ranges = List.map2 (fun (name, least) (_, greatest) -> (name, { least; greatest })) least greatest;
+    ranges = List.map2 (fun (name, least) (_, greatest) -> (name, { least; greatest; row = -1 })) least greatest;
     columns = (match part doc "data" with Binary { data; _ } -> data | _ -> "") }
 
 let with_rows series id before rows =

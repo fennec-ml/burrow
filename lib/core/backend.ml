@@ -11,9 +11,12 @@ type query = {
   collation : Bson.t option;  (** as [{locale: "en", strength: 2}]; the default one of the collection if there is none *)
 }
 
-(** A negative [limit] counts as its opposite, as in MongoDB's drivers, and a negative [skip] as none. *)
+(** @raise Query.Refused.Refused if [skip] or [limit] is negative (2) *)
 let query ?(selector = Bson.Document []) ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) ?collation () =
-  { selector; sort; skip = Int.max 0 skip; limit = abs (Int.max limit (-max_int)); fields; collation }
+  let not_negative name n = if n < 0 then Query.Refused.refuse 2 "BSON field '%s' value must be >= 0, actual value '%d'" name n in
+  not_negative "skip" skip;
+  not_negative "limit" limit;
+  { selector; sort; skip; limit; fields; collation }
 
 (** One of several writes, see {!S.write}. *)
 type write =
