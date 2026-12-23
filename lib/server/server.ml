@@ -11,12 +11,14 @@ type t = {
   tuning : Tuning.t;
   secret : string;
   replica_set : Replica_set.t option;
+  topology : Bson.t;
   mutable defaults : Defaults.t;
   failing : Failing.t option;
   program : Program.t option;
   peers : (int, Peer.t) Hashtbl.t;
   cursors : Cursors.t;
   sessions : Session.all;
+  snapshots : Snapshots.t;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
   mutable top : Top.t option;
@@ -26,10 +28,11 @@ type t = {
 
 let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ?replica_set ?program ~test_commands databases =
   let ending, end_ = Eio.Promise.create () in
-  { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; program;
-    defaults = (if replica_set = None then Defaults.none else Defaults.usual);
-    failing = (if test_commands then Some (Failing.make ()) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
-    ways = Hashtbl.create 8; counts = Counts.create (); top = None; ending; end_ }
+  let topology = Bson.doc [ ("processId", Object_id (Id.object_id ())); ("counter", Int64 0L) ] in
+  { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; topology; program;
+    defaults = (if replica_set = None then Defaults.none else Defaults.usual); failing = (if test_commands then Some (Failing.make ~topology) else None);
+    peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none (); snapshots = Snapshots.none (); ways = Hashtbl.create 8;
+    counts = Counts.create (); top = None; ending; end_ }
 
 (* asking for a database that does not exist does not make it *)
 let find t db =
@@ -59,9 +62,10 @@ let end_session t key =
 let tidy t =
   Session.expire t.sessions ~transactions_after:t.tuning.transaction_seconds;
   Cursors.expire t.cursors ~known:(fun key -> Session.find t.sessions key <> None) ~unused_ms:t.tuning.cursor_ms;
+  Snapshots.expire t.snapshots ~in_use:(List.filter_map (fun (c : Cursors.cursor) -> c.snapshot) (Cursors.to_list t.cursors));
   List.iter Peer.must_go_on (List.of_seq (Hashtbl.to_seq_values t.peers))
 
-let in_each t f = each_database t (fun e -> try f e with Engine.Closed | Store.Full_disk -> ())
+let in_each t f = each_database t (fun e -> try f e with Engine.Closed | Store.(Full_disk | Disk_failed _) -> ())
 let forget_retries = 600.
 
 (* what is to be done in so many seconds, which someone can change meanwhile *)
@@ -77,7 +81,7 @@ let look_after t =
   every t (fun () -> Float.min 10. (float_of_int t.tuning.transaction_seconds)) (fun () -> tidy t);
   every t (fun () -> forget_retries) (fun () -> in_each t Retries.forget_old);
   every t (fun () -> float_of_int t.tuning.expire_seconds) (fun () -> if t.tuning.expire_seconds <> Tuning.usual_expire_seconds then in_each t Engine.expire);
-  Eio.Switch.on_release t.sw (fun () -> Session.end_all t.sessions)
+  Eio.Switch.on_release t.sw (fun () -> Session.end_all t.sessions; Snapshots.end_all t.snapshots)
 
 (* ---- the end -------------------------------------------------------------------------------------------- *)
 

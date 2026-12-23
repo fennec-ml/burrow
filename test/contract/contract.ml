@@ -180,6 +180,18 @@ let large c =
   for _ = 1 to 4 do ignore (insert c (doc [ ("half", str half) ])) done;
   equal "all of it comes" 24_000_000 (List.fold_left (fun n d -> n + String.length (Option.get (Bson.get_string d "half"))) 0 (all c))
 
+let limits c =
+  let megabytes n = str (String.make (n * 1024 * 1024) 'x') in
+  let rec levels n = if n = 1 then doc [ ("a", int 1) ] else doc [ ("a", levels (n - 1)) ] in
+  let id = doc [ ("_id", str "a") ] in
+  let change fields () = update c ~multi:false ~upsert:false id (set fields) in
+  ignore (insert c (doc [ ("_id", str "a"); ("deep", levels 179); ("half", megabytes 8) ]));
+  refused "181 levels" 15 (fun () -> insert c (levels 181));
+  refused "181 levels after an update" 15 (change [ ("a", levels 180) ]);
+  refused "17 MB" 10334 (fun () -> insert c (doc [ ("a", megabytes 17) ]));
+  refused "more than 16 MB after an update" 10334 (change [ ("a", megabytes 8) ]);
+  equal "nothing has changed" [ Some (levels 179) ] (List.map (fun d -> Bson.get d "deep") (all c))
+
 let pipelines db =
   let orders = collection db "orders" and people = collection db "people" and totals = collection db "totals" in
   List.iter (fun n -> ignore (insert people (doc [ ("_id", str n); ("name", str (String.uppercase_ascii n)) ]))) [ "ada"; "bob" ];
@@ -199,8 +211,11 @@ let indexes c =
   ensure_index c ~name:"email" ~keys:(doc [ ("email", int 1) ]) ~unique:true ~sparse:true;
   ensure_index c ~name:"email" ~keys:(doc [ ("email", int 1) ]) ~unique:true ~sparse:true;
   equal "declared once" 1 (List.length (List.filter (( = ) "email") (index_names c)));
-  ignore (insert c (doc [ ("email", str "a@b") ]));
-  equal "a second one is refused" true (Option.is_some (Hunt_unit.raised (fun () -> insert c (doc [ ("email", str "a@b") ]))));
+  let ada = doc [ ("_id", str "ada"); ("email", str "a@b") ] in
+  ignore (insert c ada);
+  let taken index = function Query.Refused.Refused (11000, why) -> List.mem index (String.split_on_char ' ' why) | _ -> false in
+  Hunt_unit.check_raises "a second one is refused" (taken "email") (fun () -> insert c (doc [ ("email", str "a@b") ]));
+  Hunt_unit.check_raises "the same once more is refused for its id" (taken "_id_") (fun () -> insert c ada);
   ignore (insert c (doc []));
   ignore (insert c (doc []));
   equal "sparse: documents without it are not in the way" 3 (count c (doc []));
@@ -213,11 +228,12 @@ let validator c =
   let title = doc [ ("bsonType", str "string"); ("minLength", int 3) ] in
   let schema = doc [ ("bsonType", str "object"); ("required", Bson.array [ str "title" ]); ("properties", doc [ ("title", title) ]) ] in
   ensure_validator c (Some (doc [ ("$jsonSchema", schema) ]));
-  ignore (insert c (doc [ ("title", str "hello") ]));
-  let refused d = Option.is_some (Hunt_unit.raised (fun () -> insert c (doc d))) in
-  equal "wrong type" true (refused [ ("title", int 7) ]);
-  equal "too short" true (refused [ ("title", str "x") ]);
-  equal "missing" true (refused []);
+  ignore (insert c (doc [ ("_id", str "a"); ("title", str "hello") ]));
+  let refused what fields = refused what 121 (fun () -> insert c (doc fields)) in
+  refused "wrong type" [ ("title", int 7) ];
+  refused "too short" [ ("title", str "x") ];
+  refused "missing" [];
+  refused "missing, and the id is taken" [ ("_id", str "a") ];
   equal "only the valid one is there" 1 (count c (doc []))
 
 let more_indexes c =
@@ -439,6 +455,78 @@ let each_change c ~settle =
   ignore (insert c (id "d"));
   equal "nothing after stop" [] !told
 
+let whole_documents c ~settle =
+  let told = ref [] in
+  let hear what d = told := (what, Bson.to_string d) :: !told in
+  let sees what expected =
+    settle (fun () -> List.length !told >= List.length expected);
+    equal what expected (List.rev !told);
+    told := []
+  in
+  let person name age = doc [ ("_id", str name); ("age", int age); ("secret", int 7) ] in
+  let age name n = ignore (update c ~multi:false ~upsert:false (id name) (set [ ("age", int n) ])) in
+  ignore (insert c (person "ada" 36));
+  let grown_up = doc [ ("age", doc [ ("$gte", int 18) ]) ] in
+  let h =
+    observe c
+      (query ~selector:grown_up ~fields:(doc [ ("secret", int 0) ]) ())
+      ~added:(hear "added")
+      ~changed:(fun now before -> hear "changed" before; hear "to" now)
+      ~removed:(hear "removed")
+  in
+  equal "what is there comes first, before it returns" [ ("added", "{_id: \"ada\", age: 36}") ] !told;
+  told := [];
+  age "ada" 37;
+  sees "a change" [ ("changed", "{_id: \"ada\", age: 36}"); ("to", "{_id: \"ada\", age: 37}") ];
+  ignore (update c ~multi:false ~upsert:false (id "ada") (set [ ("secret", int 8) ]));
+  age "ada" 3;
+  sees "nothing of what is not shown" [ ("removed", "{_id: \"ada\", age: 37}") ];
+  h.stop ()
+
+(* Many queries, some of them the same, some that begin and end meanwhile: each shows what it finds. *)
+let any_queries c ~settle =
+  let random = Random.State.make [| 7 |] in
+  let any n = Random.State.int random n in
+  let n order = doc [ ("n", int order); ("_id", int 1) ] in
+  let queries =
+    [| query (); query ~selector:(doc [ ("room", int 1) ]) (); query ~selector:(doc [ ("room", int 2); ("n", doc [ ("$gt", int 4) ]) ]) ();
+       query ~selector:(doc [ ("room", doc [ ("$in", Bson.array [ int 0; int 2 ]) ]) ]) ~sort:(n 1) ~limit:3 ();
+       query ~sort:(n (-1)) ~skip:2 ~limit:2 ~fields:(doc [ ("room", int 0) ]) ();
+       query ~selector:(doc [ ("$or", Bson.array [ doc [ ("room", int 1) ]; doc [ ("n", int 3) ] ]) ]) ~sort:(n 1) ~skip:1 () |]
+  in
+  let names = Array.init 15 (fun n -> str (Printf.sprintf "%02d" n)) in
+  let one () = doc [ ("_id", names.(any 15)) ] in
+  let write () =
+    match any 5 with
+    | 0 -> ignore (remove c (one ()))
+    | 1 -> ignore (update c ~multi:true ~upsert:false (doc [ ("room", int (any 3)) ]) (doc [ ("$inc", doc [ ("n", int (any 3 - 1)) ]) ]))
+    | _ -> ignore (update c ~multi:false ~upsert:true (one ()) (set [ ("room", int (any 3)); ("n", int (any 8)) ]))
+  in
+  let view q =
+    let seen = Hashtbl.create 16 in
+    let put d = Hashtbl.replace seen (Query.Diff.doc_id d) (Bson.to_string d) in
+    let h = observe c q ~added:put ~changed:(fun now _ -> put now) ~removed:(fun d -> Hashtbl.remove seen (Query.Diff.doc_id d)) in
+    (q, seen, h)
+  in
+  let shown seen = List.sort compare (List.of_seq (Hashtbl.to_seq_values seen)) in
+  let found q = List.sort compare (List.map Bson.to_string (find c q)) in
+  let views = Array.init 8 (fun _ -> view queries.(any 6)) in
+  for round = 1 to 60 do
+    for _ = 0 to any 4 do write () done;
+    if any 3 = 0 then begin
+      let at = any 8 in
+      let _, _, (h : Backend.handle) = views.(at) in
+      h.stop ();
+      views.(at) <- view queries.(any 6)
+    end;
+    Array.iter
+      (fun (q, seen, _) ->
+        settle (fun () -> shown seen = found q);
+        equal (Printf.sprintf "round %d" round) (found q) (shown seen))
+      views
+  done;
+  Array.iter (fun (_, _, (h : Backend.handle)) -> h.stop ()) views
+
 let window c ~settle =
   let seen = Hashtbl.create 8 in
   let ranks () = List.sort compare (Hashtbl.fold (fun _ d acc -> Option.get (Bson.get_int d "n") :: acc) seen []) in
@@ -473,6 +561,7 @@ let without_transactions db ~settle =
   on "counting" counting;
   on "parts" parts;
   on "large" large;
+  on "limits" limits;
   pipelines db;
   on "indexes" indexes;
   on "more_indexes" more_indexes;
@@ -489,4 +578,6 @@ let run ?(settle = fun _ -> ()) db =
   on "transactions" transactions;
   on "refused_inside" refused_inside;
   on "live" (live ~settle);
+  on "whole_documents" (whole_documents ~settle);
+  on "any_queries" (any_queries ~settle);
   on "each_change" (each_change ~settle)

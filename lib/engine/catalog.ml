@@ -1,7 +1,7 @@
 type index = {
   spec : Query.Key.spec;
   table : Store.db;
-  mutable multikey : bool;
+  mutable arrays : int list;
   mutable cut : bool;
   mutable ready : bool;
 }
@@ -16,10 +16,8 @@ type collection = {
   mutable validation : Validation.t option;
   mutable kind : Kind.t;
   mutable uuid : string;
-  fan : (int * change) Fanout.t;
+  live : Live.t;
 }
-
-and change = { before : Bson.t option; after : Bson.t option }
 
 module Names = Map.Make (String)
 
@@ -31,7 +29,7 @@ type +'m work = {
   mutable created : (collection * Store.db) list;
   mutable kinds : (collection * Kind.t) list;
   mutable built : index list;
-  mutable changes : (collection * change) list;
+  mutable changes : (collection * Live.written) list;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
@@ -45,6 +43,8 @@ type +'m work = {
 let work txn =
   { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false; verbatim = false }
 
+let changed w c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
+
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
 let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
@@ -57,7 +57,7 @@ exception Other_format of string
    One table says what there is: "c" 0 collection, "i" 0 collection 0 index, and "n" 0 collection for one that is counted. The
    names of tables cannot hold a zero byte, so there the length of the collection's name keeps the two apart. *)
 
-let format = "2"
+let format = "3"
 let collection_key name = "c\000" ^ name
 let index_key coll name = "i\000" ^ coll ^ "\000" ^ name
 let tally_key name = "n\000" ^ name
@@ -81,8 +81,8 @@ let save_collection t w ?name c =
   Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options)));
   touch t w
 
-let save_index t w c spec ~multikey ~cut ~ready =
-  let flags = [ ("multikey", Bson.Bool multikey); ("cut", Bson.Bool cut); ("ready", Bson.Bool ready) ] in
+let save_index t w c spec ~arrays ~cut ~ready =
+  let flags = [ ("arrays", Bson.Array (List.map Bson.int arrays)); ("cut", Bson.Bool cut); ("ready", Bson.Bool ready) ] in
   let doc = Bson.doc [ ("spec", Bson.doc (Query.Key.description spec)); ("flags", Bson.doc flags) ] in
   Store.put w.txn t.meta (index_key c.name spec.name) (Codec.encode doc);
   touch t w
@@ -99,7 +99,7 @@ let new_uuid () =
 
 let nothing name =
   { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; kind = Kind.ordinary; uuid = new_uuid ();
-    fan = Fanout.create () }
+    live = Live.create () }
 
 let made w c = match w with Some w -> List.mem_assq c w.created | None -> false
 
@@ -154,7 +154,8 @@ let load t txn =
       | Some (_, indexes) ->
         let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
         let table = Option.get (Store.existing txn (index_table coll spec.name)) in
-        indexes := { spec; table; multikey = flag flags "multikey"; cut = flag flags "cut"; ready = flag flags "ready" } :: !indexes)
+        let arrays = List.map (function Bson.Int n -> n | _ -> 0) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
+        indexes := { spec; table; arrays; cut = flag flags "cut"; ready = flag flags "ready" } :: !indexes)
     (entries "i");
   List.iter (fun (c, indexes) -> c.indexes <- List.rev !indexes) listed;
   Names.iter (fun _ c -> if List.exists (fun (l, _) -> l == c) listed then c.listed <- true else forget c) (Atomic.get t.collections)
@@ -218,7 +219,7 @@ let rename t w c into =
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
-    save_index t w into i.spec ~multikey:i.multikey ~cut:i.cut ~ready:i.ready;
+    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:i.ready;
     { i with table }
   in
   let indexes = List.map index c.indexes in
@@ -283,8 +284,9 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   let table = Store.db w.txn (index_table c.name spec.name) in
   (* what a dropped one of this name may have left *)
   Store.clear w.txn table;
-  save_index t w c spec ~multikey:false ~cut:false ~ready;
-  let index = { spec; table; multikey = false; cut = false; ready = false } in
+  let arrays = List.map (fun _ -> 0) spec.fields in
+  save_index t w c spec ~arrays ~cut:false ~ready;
+  let index = { spec; table; arrays; cut = false; ready = false } in
   set_indexes w c (c.indexes @ [ index ]);
   (* others may not ask it before it is on disk *)
   if ready then begin
@@ -301,19 +303,21 @@ let drop_index t w c index =
 
 (* Its entries stay: this is for what they do not depend on. *)
 let set_spec t w c index spec =
-  save_index t w c spec ~multikey:index.multikey ~cut:index.cut ~ready:(usable w index);
+  save_index t w c spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index);
   let changed = { index with spec } in
   set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)
 
 let set_ready t w c index =
-  save_index t w c index.spec ~multikey:index.multikey ~cut:index.cut ~ready:true;
+  save_index t w c index.spec ~arrays:index.arrays ~cut:index.cut ~ready:true;
   w.after <- (fun () -> index.ready <- true) :: w.after
 
-let note w t c index ~multikey ~cut =
-  if (multikey && not index.multikey) || (cut && not index.cut) then begin
-    let was = (index.multikey, index.cut) in
-    index.multikey <- index.multikey || multikey;
+let knows index ~arrays ~cut = (index.cut || not cut) && (arrays = [] || List.for_all2 (fun now known -> now land lnot known = 0) arrays index.arrays)
+
+let note w t c index ~arrays ~cut =
+  if not (knows index ~arrays ~cut) then begin
+    let was = (index.arrays, index.cut) in
+    if arrays <> [] then index.arrays <- List.map2 ( lor ) index.arrays arrays;
     index.cut <- index.cut || cut;
-    w.undo <- (fun () -> index.multikey <- fst was; index.cut <- snd was) :: w.undo;
-    save_index t w c index.spec ~multikey:index.multikey ~cut:index.cut ~ready:(usable w index)
+    w.undo <- (fun () -> index.arrays <- fst was; index.cut <- snd was) :: w.undo;
+    save_index t w c index.spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index)
   end

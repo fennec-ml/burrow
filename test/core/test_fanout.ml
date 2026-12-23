@@ -4,8 +4,8 @@ module F = Fanout
 let%test "events deliver in publish order; a dead sub is skipped" =
   let f = F.create () in
   let got = ref [] in
-  let s1 = F.subscribe f ~ready:true (fun e -> got := e :: !got) in
-  let s2 = F.subscribe f ~ready:true (fun _ -> ()) in
+  let s1 = F.subscribe f (fun e -> got := e :: !got) in
+  let s2 = F.subscribe f (fun _ -> ()) in
   F.publish f 1;
   F.publish f 2;
   F.unsubscribe f s2;
@@ -15,21 +15,10 @@ let%test "events deliver in publish order; a dead sub is skipped" =
   (* delivered only while alive, in order *)
   List.rev !got = [ 1; 2; 3 ] && F.count f = 0
 
-let%test "a buffering sub holds events (in order) until ready flushes them" =
-  let f = F.create () in
-  let got = ref [] in
-  let s = F.subscribe f ~ready:false (fun e -> got := e :: !got) in
-  F.publish f 1;
-  F.publish f 2;
-  let before_ready = !got = [] in
-  F.ready f s;
-  F.publish f 3;
-  before_ready && List.rev !got = [ 1; 2; 3 ]
-
 let%test "on_drained fires immediately when idle, and only AFTER the drain when busy" =
   let f = F.create () in
   let order = ref [] in
-  let _ = F.subscribe f ~ready:true (fun e -> order := ("ev" ^ string_of_int e) :: !order) in
+  let _ = F.subscribe f (fun e -> order := ("ev" ^ string_of_int e) :: !order) in
   (* idle → immediate *)
   F.on_drained f (fun () -> order := "idle" :: !order);
   let idle_now = !order = [ "idle" ] in
@@ -46,7 +35,7 @@ let%test "a re-entrant publish from inside a delivery is delivered after, not lo
   let got = ref [] in
   let fired = ref false in
   let _ =
-    F.subscribe f ~ready:true (fun e ->
+    F.subscribe f (fun e ->
         got := e :: !got;
         if not !fired then begin
           fired := true;
@@ -60,7 +49,7 @@ let%test "a fence waits for what came before it, and not for what comes after" =
   let f = F.create () in
   let order = ref [] in
   let _ =
-    F.subscribe f ~ready:true (fun e ->
+    F.subscribe f (fun e ->
         order := e :: !order;
         (* there is always more *)
         if e < 5 then F.enqueue f (e + 1);
@@ -69,14 +58,31 @@ let%test "a fence waits for what came before it, and not for what comes after" =
   F.publish f 1;
   List.rev !order = [ 1; 2; 3; 100; 4; 5 ]
 
-let%test "whoever hears nothing any more is not told, even of what was kept" =
+let%test "who comes later hears nothing of what happened before" =
   let f = F.create () in
-  let got = ref 0 in
-  let s = F.subscribe f ~ready:false (fun _ -> incr got) in
-  F.publish f 1;
-  F.unsubscribe f s;
-  F.ready f s;
-  F.publish f 2;
-  !got = 0
+  let got = ref [] in
+  F.enqueue f 1;
+  let _ = F.subscribe f (fun e -> got := e :: !got) in
+  F.enqueue f 2;
+  F.pump f;
+  !got = [ 2 ]
+
+let%test "what a slow one holds up is forgotten if it becomes too much" =
+  let f = F.create () in
+  let got = ref [] in
+  let add = F.enqueue_or f ~most:3 ~instead:100 in
+  let _ =
+    F.subscribe f (fun e ->
+        got := e :: !got;
+        if e = 1 then begin
+          List.iter add [ 2; 3 ];
+          F.on_drained f (fun () -> got := 1000 :: !got);
+          List.iter add [ 4; 5; 6 ]
+        end)
+  in
+  (* nobody holds up anybody yet *)
+  List.iter add [ -4; -3; -2; -1; 1 ];
+  F.pump f;
+  List.rev !got = [ -4; -3; -2; -1; 1; 100; 1000; 6 ]
 
 let () = exit (Hunt_unit.run ())

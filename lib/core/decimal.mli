@@ -1,4 +1,10 @@
-(** Decimal128 arithmetic: 34 significant digits, half to even, as MongoDB computes. *)
+(** Decimal128 as IEEE 754 defines it and MongoDB computes with it: 34 significant digits, half to even, and exponents that
+    remember the zeros: 1.10 + 2 is 3.10.
+
+    {[
+      let price = Option.get (Decimal.of_string "19.90") in
+      Decimal.(to_string (mul price (of_int64 3L))) = "59.70"
+    ]} *)
 
 type t = private
   | Finite of { neg : bool; digits : string; exp : int }  (** [digits] × 10^[exp]; no leading zeros *)
@@ -8,7 +14,8 @@ type t = private
 val zero : t
 
 val of_string : string -> t option
-(** Reads ["1.10"], ["-3E+5"], ["Infinity"], ["NaN"]. *)
+(** Reads ["1.10"], ["-3E+5"], ["Infinity"], ["NaN"]. [None] also for a number too large or too small to be one, but digits
+    past the 34th are rounded. *)
 
 val to_string : t -> string
 (** The canonical form: ["1.10"] keeps its zero, and far exponents print as ["1E+40"]. *)
@@ -16,20 +23,38 @@ val to_string : t -> string
 val of_int64 : int64 -> t
 
 val of_float : ?digits:int -> float -> t
-(** To 15 significant digits, which is how MongoDB mixes a double into decimal arithmetic; [~digits:34] when comparing. *)
+(** To 15 significant digits, zeros included, which is how MongoDB mixes a double into decimal arithmetic. *)
 
 val to_float : t -> float
 
-val make : neg:bool -> digits:string -> exp:int -> t
-(** Rounds to 34 digits. *)
+val to_int64 : t -> int64 option
+(** Without what is after the point. [None] if it does not fit. *)
+
+val make : ?precision:int -> neg:bool -> digits:string -> exp:int -> unit -> t
 
 val compare : t -> t -> int
 (** By value, so [1.10] equals [1.1]; NaN comes first. *)
 
-val add : t -> t -> t
-val neg : t -> t
-val mul : t -> t -> t
-val div : t -> t -> t
+val compare_float : t -> float -> int
+(** The same with all the digits of the double, so [0.1] is less than the double [0.1]. *)
 
-val round : [ `Even | `Down | `Floor | `Ceil ] -> places:int -> t -> t
-(** To [places] after the point; negative [places] round to tens and hundreds. *)
+(** {2 Arithmetic}
+
+    Rounded to 34 digits, or to those of [precision], half to even. *)
+
+val add : ?precision:int -> t -> t -> t
+val neg : t -> t
+val mul : ?precision:int -> t -> t -> t
+val div : ?precision:int -> t -> t -> t
+val sqrt : ?precision:int -> t -> t
+
+val rem : t -> t -> t
+(** What is left of the first, with its sign: always exact. *)
+
+type mode := [ `Even | `Down | `Floor | `Ceil ]
+
+val rescale : mode -> places:int -> t -> t
+(** With [places] after the point, or as many as 34 digits leave room for; negative [places] round to tens and hundreds. *)
+
+val whole : mode -> t -> t
+(** Without a fraction, and NaN if that takes more than 34 digits. *)

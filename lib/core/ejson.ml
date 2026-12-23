@@ -85,7 +85,7 @@ and of_assoc kvs =
   | [ ("$oid", J.String s) ] -> Object_id s
   | [ ("$date", J.Obj [ ("$numberLong", n) ]) ] -> Date (int64_of_json n)
   | [ ("$date", J.Number ms) ] -> Date (Int64.of_float ms)
-  | [ ("$date", J.String s) ] when Option.is_some (Calendar.read Calendar.utc s) -> Date (Option.get (Calendar.read Calendar.utc s))
+  | [ ("$date", J.String s) ] when Option.is_some (Date_text.read Calendar.utc s) -> Date (Option.get (Date_text.read Calendar.utc s))
   | [ ("$numberLong", n) ] -> Int64 (int64_of_json n)
   | [ ("$numberInt", n) ] -> Int (int_of_json n)
   | [ ("$numberDouble", n) ] -> Float (float_of_json n)
@@ -118,7 +118,7 @@ let float_exact n = Int64.of_float (Int64.to_float n) = n
 (* the years that ISO 8601 writes with four digits, and fractions of a second only where there are some *)
 let readable_date ms =
   if ms < 0L || ms >= 253_402_300_800_000L then None
-  else Some (if Int64.rem ms 1000L = 0L then Calendar.(format utc "%Y-%m-%dT%H:%M:%SZ") ms else Calendar.iso ms)
+  else Some (if Int64.rem ms 1000L = 0L then Date_text.format "%Y-%m-%dT%H:%M:%SZ" Calendar.utc ms else Date_text.iso ms)
 
 let rec to_relaxed_json : t -> J.t = function
   | Int n -> if float_exact (Int64.of_int n) then J.Number (float_of_int n) else to_json (Int n)

@@ -44,7 +44,7 @@ let ranked ?vars o n ~last =
   let order =
     match need ~missing:5788005 (document ~wrong:10065) o "sortBy" with
     | Document [] -> refuse 9657900 "Value for 'sortBy' must be a non-empty object"
-    | v -> Sorter.compile v
+    | v -> Sorter.of_top v
   in
   let compare (a : Bson.t) (b : Bson.t) = match (a, b) with Array (_ :: a), Array (_ :: b) -> Sorter.compare_keys order a b | _ -> 0 in
   let output_of = function Bson.Array (v :: _) -> v | v -> v in

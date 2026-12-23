@@ -3,7 +3,9 @@
 type index = {
   spec : Query.Key.spec;
   table : Store.db;  (** the encoded key and the document's id, to that id *)
-  mutable multikey : bool;  (** some document has an array here, and so several entries *)
+  mutable arrays : int list;
+      (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
+          several entries. *)
   mutable cut : bool;  (** some key was too long for LMDB and is kept as its beginning and a hash *)
   mutable ready : bool;  (** not while it is being built: it is written to but not asked *)
 }
@@ -18,10 +20,8 @@ type collection = {
   mutable validation : Validation.t option;
   mutable kind : Kind.t;  (** see {!val:kind} *)
   mutable uuid : string;  (** 16 bytes, others each time it is made *)
-  fan : (int * change) Fanout.t;  (** what was written, with the number of the transaction *)
+  live : Live.t;  (** who observes it *)
 }
-
-and change = { before : Bson.t option; after : Bson.t option }
 
 type t
 
@@ -37,7 +37,7 @@ type +'m work = {
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
   mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
   mutable built : index list;  (** as [created] *)
-  mutable changes : (collection * change) list;  (** the latest first *)
+  mutable changes : (collection * Live.written) list;  (** the latest first. [at] is known when they are committed *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
@@ -51,6 +51,9 @@ type +'m work = {
 val work : 'm Store.txn -> 'm work
 val keep_pace : _ work -> unit
 (** For each document that is written, and each batch that is read. *)
+
+val changed : [ `W ] work -> collection -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
+(** For those who observe it, who hear of it when it is committed. *)
 
 val table : _ work -> collection -> Store.db option
 val kind : _ work -> collection -> Kind.t
@@ -103,5 +106,8 @@ val set_ready : t -> [ `W ] work -> collection -> index -> unit
 val set_spec : t -> [ `W ] work -> collection -> index -> Query.Key.spec -> unit
 (** For an index that is ready, and a description that wants the same entries. *)
 
-val note : [ `W ] work -> t -> collection -> index -> multikey:bool -> cut:bool -> unit
+val knows : index -> arrays:int list -> cut:bool -> bool
+(** Whether it was noted that documents have arrays there, and values that were cut. *)
+
+val note : [ `W ] work -> t -> collection -> index -> arrays:int list -> cut:bool -> unit
 (** Remembers those that hold and were not known. *)

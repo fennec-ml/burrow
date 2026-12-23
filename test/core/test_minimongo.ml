@@ -46,6 +46,29 @@ let%test "update $set mutates the stored document" =
   (match C.find_one c ~selector:(d [ ("_id", Bson.str id) ]) () with
    | Some doc -> Bson.get doc "v" = Some (Bson.Int 2)
    | None -> false)
+let%test "new fields come in the order of their names, and numbers in that of their size" =
+  let c = C.create () in
+  let one = i 1 in
+  let _ = C.insert c (d [ ("_id", one); ("z", one) ]) in
+  (* which a program in JavaScript cannot ask, for its objects have an order of their own for these names *)
+  let _ = C.update c (d []) (d [ ("$set", d [ ("b", one); ("10", one); ("9", one); ("B", one) ]) ]) in
+  List.map fst (Bson.fields (List.hd (C.fetch (C.find c ())))) = [ "_id"; "z"; "9"; "10"; "B"; "b" ]
+let%test "an empty timestamp in a document that is written whole becomes the time, if it is at the top" =
+  Calendar.now := (fun () -> 7_000L);
+  let empty = Bson.Timestamp { t = 0; i = 0 } in
+  let doc = d [ ("t", empty); ("in", d [ ("t", empty) ]) ] in
+  let c = C.create () in
+  let filled () =
+    let kept = List.hd (C.fetch (C.find c ())) in
+    match (Bson.get kept "t", Bson.get kept "in") with
+    | Some (Timestamp { t; _ }), Some inner -> if inner = d [ ("t", empty) ] then t = 7 else false
+    | _ -> false
+  in
+  let after change = ignore (C.update c (d []) change); filled () in
+  let inserted = ignore (C.insert c doc); filled () in
+  let set = after (d [ ("$set", doc) ]) in
+  let replaced = after doc in
+  inserted && (not set) && replaced
 let%test "modify changes what a query finds, sort and limit included, and tells before and after" =
   let c = C.create () in
   List.iter (fun n -> ignore (C.insert c (d [ ("v", i n) ]))) [ 2; 3; 1 ];

@@ -1,7 +1,6 @@
 (** What the only member of a replica set answers about the set: the [replSet…] commands. Without a set they are refused, as by
     a mongod that was not begun with [--replSet]. *)
 
-val timestamp : Burrow.Clock.time -> Bson.t
 val me : Ask.t -> Replica_set.t -> Bson.t
 
 val status : Ask.t -> Answer.t
