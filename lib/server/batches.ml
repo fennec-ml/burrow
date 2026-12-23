@@ -25,7 +25,7 @@ let through ask from stages ~docs over =
     if n >= docs || used > most_bytes || Engine.at_end from then over @ List.rev made
     else
       let some = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) from (min at_a_time (docs - n)) in
-      let some = encode (List.of_seq (Aggregate.run stages (List.to_seq some))) in
+      let some = encode (Aggregate.run stages (List.to_seq some)) in
       go (n + List.length some) (used + size some) (List.rev_append some made)
   in
   cut ~docs (go (List.length over) (size over) [])

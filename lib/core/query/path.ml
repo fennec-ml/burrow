@@ -84,14 +84,14 @@ let rec position path ~missing ~at_end (v : Bson.t) =
     go 0 elements
   | _ -> missing
 
-let rec get_from path (v : Bson.t) =
+let rec find path (v : Bson.t) =
   match v with
   | Document fields -> (
-    match (Bson.field path.name fields, path.rest) with Some v, Some rest -> get_from rest v | found, _ -> found)
+    match (Bson.field path.name fields, path.rest) with Some v, Some rest -> find rest v | found, _ -> found)
   | _ -> None
 
 let top path = match String.index_opt path '.' with Some i -> String.sub path 0 i | None -> path
-let get doc path = if String.contains path '.' then get_from (parse path) doc else Bson.get doc path
+let get doc path = if String.contains path '.' then find (parse path) doc else Bson.get doc path
 
 (* made at run time: a constant could be shared with others *)
 let empty = Bson.Array (Sys.opaque_identity [])
@@ -168,3 +168,14 @@ let tuples ?(sparse = false) ~parallel paths doc =
     | _ -> [ List.map (function Value v -> v | Nothing | Opens _ -> Bson.Null) places ]
   in
   expand (List.map (fun path -> place path doc) paths)
+
+let rec put names v (doc : Bson.t) : Bson.t =
+  match names with
+  | [] -> v
+  | name :: rest ->
+    let[@tail_mod_cons] rec go = function
+      | [] -> [ (name, (put [@tailcall false]) rest v Null) ]
+      | (k, old) :: more when String.equal k name -> (k, (put [@tailcall false]) rest v old) :: more
+      | field :: more -> field :: go more
+    in
+    Document (go (Bson.fields doc))

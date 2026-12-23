@@ -310,15 +310,15 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 (* ---- pipelines ----------------------------------------------------------------------------- *)
 
 let aggregate ?others t stages =
-  let stages, output = Output.split stages in
-  let head = Aggregate.split stages in
+  let indexes = List.map (fun (_, i) -> i.spec) (Atomic.get t.state).indexes in
+  let pipeline = Aggregate.compile ~indexes stages in
+  let first, rest = Aggregate.split pipeline in
   let read =
     Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others
   in
-  let rest = Aggregate.compile ?read head.rest in
-  let cur = find t ~selector:head.selector ~sort:head.sort ~skip:head.skip ?limit:head.limit () in
-  let docs = List.of_seq (Aggregate.run rest (window (state cur) cur)) in
-  match output with
+  let cur = find t ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
+  let docs = Aggregate.run ?read rest (window (state cur) cur) in
+  match Aggregate.output pipeline with
   | None -> docs
   | Some o ->
     let target =

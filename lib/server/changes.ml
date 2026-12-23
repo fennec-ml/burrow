@@ -134,7 +134,7 @@ let piped stages token (fields : Answer.t) =
         (Shown.value (match Bson.get event' "_id" with Some id -> Bson.doc [ ("_id", id) ] | None -> Bson.doc []));
     Codec.encode event'
   in
-  List.map kept (List.of_seq (Aggregate.run stages (Seq.return event)))
+  List.map kept (Aggregate.run stages (Seq.return event))
 
 let add_entry t source (e : Oplog.entry) =
   let time = e.time in

@@ -203,6 +203,7 @@ let centre ~all (name, (v : Bson.t)) =
     | None -> Refused.refuse 2 "%s requires a point, given %s" name (Bson.to_string v)
   in
   let on_sphere unit_ =
+    if Float.abs (fst point) > 180. || Float.abs (snd point) > 90. then Refused.refuse 2 "%s: the point is out of bounds: %s" name (Bson.to_string v);
     let c = vector point in
     fun v -> unit_ *. List.fold_left (fun d s -> Float.min d (to_shape c s)) Float.infinity (stored v)
   in
@@ -219,5 +220,10 @@ let centre ~all (name, (v : Bson.t)) =
   in
   { measure; min = bound "$minDistance" 0.; max = bound "$maxDistance" Float.max_float }
 
-let distance c v = List.fold_left (fun d v -> Float.min d (c.measure v)) Float.infinity (places v)
-let near c v = List.exists (fun v -> let d = c.measure v in d >= c.min && d <= c.max) (places v)
+let nearest c v =
+  let nearer ((least, _) as best) place = let d = c.measure place in if d < least then (d, place) else best in
+  List.fold_left nearer (Float.infinity, Bson.Null) (places v)
+
+let distance c v = fst (nearest c v)
+let is_in_range c d = d >= c.min && d <= c.max
+let near c v = is_in_range c (distance c v)

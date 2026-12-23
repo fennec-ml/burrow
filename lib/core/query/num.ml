@@ -7,11 +7,12 @@ let small = function Int n -> is_int32 n | _ -> false
 let long = function Int n -> Int64.of_int n | Int64 n -> n | _ -> 0L
 let number v = Option.value ~default:Float.nan (as_float v)
 
-let decimal_operand = function Float f -> Decimal.of_float f | v -> decimal v
+let to_decimal = function Float f -> Decimal.of_float f | v -> decimal v
+let of_decimal d = Decimal128 (Decimal.to_string d)
 
 let arithmetic ints floats decimals a b =
   match (a, b) with
-  | (Decimal128 _, _ | _, Decimal128 _) -> Some (Decimal128 (Decimal.to_string (decimals (decimal_operand a) (decimal_operand b))))
+  | (Decimal128 _, _ | _, Decimal128 _) -> Some (of_decimal (decimals (to_decimal a) (to_decimal b)))
   | (Float _, _ | _, Float _) -> Some (Float (floats (number a) (number b)))
   | _ -> Option.map (fun n -> if small a && small b then of_int64 n else Int64 n) (ints (long a) (long b))
 
@@ -52,6 +53,17 @@ let float_to_string f =
     in
     go 15
 
+(* where a long overflows, a double *)
+let always op floats a b = match op a b with Some v -> v | None -> Float (floats (number a) (number b))
+let plus = always add ( +. )
+let minus = always sub ( -. )
+let times = always mul ( *. )
+
+let over a b =
+  match (a, b) with
+  | Decimal128 _, _ | _, Decimal128 _ -> of_decimal (Decimal.div (to_decimal a) (to_decimal b))
+  | _ -> Float (number a /. number b)
+
 let to_long v =
   let even f = let r = Float.round f in if Float.abs (r -. f) = 0.5 then 2. *. Float.round (f /. 2.) else r in
   match (v, as_float v) with
@@ -59,3 +71,5 @@ let to_long v =
   | Decimal128 _, Some f -> to_int64 (Float (even f))
   | _, Some f -> to_int64 (Float (Float.trunc f))
   | _, None -> None
+
+let clamp n = Int64.to_int (Int64.max (Int64.of_int min_int) (Int64.min (Int64.of_int max_int) n))

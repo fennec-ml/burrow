@@ -54,7 +54,11 @@ let check_cursor (ask : Ask.t) =
 
 (* ---- sources that are no documents of a collection ------------------------------------------------------- *)
 
-let over docs stages = List.of_seq (Aggregate.run (Aggregate.compile stages) (List.to_seq docs))
+let over (ask : Ask.t) ?vars docs stages =
+  let read name selector =
+    match Ask.existing ask name with Some (e, c) -> List.to_seq (Engine.find e ?tx:(Ask.tx ask) c selector) | None -> Seq.empty
+  in
+  Aggregate.run ~pace:(Ask.pace ask) ~read (Aggregate.compile ?vars stages) docs
 
 let collection_stats ask name spec =
   let e, c = Ask.there ask name in
@@ -76,16 +80,13 @@ let index_stats ask name =
   List.map one (Indexes.described c)
 
 (* What such a pipeline begins with, if it does. *)
-let source ask only : Bson.t list -> (Bson.t list * Bson.t list) option = function
-  | Document [ ("$documents", docs) ] :: rest when only = None -> (
-    match Expr.run (Expr.compile docs) (Document []) with
-    | Array docs -> Some (docs, rest)
-    | _ -> Refused.refuse 5858203 "an array is expected for $documents")
-  | Document [ ("$currentOp", _) ] :: rest when only = None -> Some (Operations.in_progress ask, rest)
-  | Document [ (("$listLocalSessions" | "$listSessions"), _) ] :: rest -> Some (Sessions.listed ask, rest)
-  | Document [ ("$collStats", spec) ] :: rest -> Option.map (fun name -> ([ collection_stats ask name spec ], rest)) only
-  | Document [ ("$indexStats", _) ] :: rest -> Option.map (fun name -> (index_stats ask name, rest)) only
-  | Document [ ("$planCacheStats", _) ] :: rest -> Option.map (fun _ -> ([], rest)) only
+let source ask ?vars only : Bson.t list -> (Bson.t Seq.t * Bson.t list) option = function
+  | Document [ ("$documents", docs) ] :: rest when only = None -> Some (Aggregate.documents ?vars docs, rest)
+  | Document [ ("$currentOp", _) ] :: rest when only = None -> Some (List.to_seq (Operations.in_progress ask), rest)
+  | Document [ (("$listLocalSessions" | "$listSessions"), _) ] :: rest -> Some (List.to_seq (Sessions.listed ask), rest)
+  | Document [ ("$collStats", spec) ] :: rest -> Option.map (fun name -> (Seq.return (collection_stats ask name spec), rest)) only
+  | Document [ ("$indexStats", _) ] :: rest -> Option.map (fun name -> (List.to_seq (index_stats ask name), rest)) only
+  | Document [ ("$planCacheStats", _) ] :: rest -> Option.map (fun _ -> (Seq.empty, rest)) only
   | Document [ ("$listSearchIndexes", _) ] :: _ -> Refused.refuse 31082 "Burrow has no search indexes"
   | _ -> None
 
@@ -103,24 +104,17 @@ let refuse_in_transaction stages =
 
 (* ---- over a collection ---------------------------------------------------------------------------------------- *)
 
-(* each takes one document after the other, so that a part of them can go through at a time *)
-let one_by_one = function
-  | Bson.Document [ (("$project" | "$set" | "$addFields" | "$unset" | "$replaceRoot" | "$replaceWith" | "$match" | "$unwind" | "$redact"), _) ] -> true
-  | _ -> false
-
 let only_needed rest : Bson.t =
   let shown name shown = (name, Bson.Int (if shown then 1 else 0)) in
   match Aggregate.fields rest with
   | None -> Document []
   | Some names -> Document (shown "_id" (List.mem "_id" names) :: List.map (fun name -> shown name true) (List.filter (( <> ) "_id") names))
 
-let of_collection ask (e, c) ?vars stages : Cursors.source =
-  let head = Aggregate.split stages in
-  if List.for_all one_by_one head.rest then begin
-    let from = Engine.cursor e ?vars ~sort:head.sort ~skip:head.skip ?limit:head.limit ~fields:(only_needed head.rest) c head.selector in
-    match head.rest with
-    | [] -> Found from
-    | rest -> Piped { from; through = Aggregate.compile ?vars rest; over = [] }
+let of_collection ask (e, c) ?vars pipeline stages : Cursors.source =
+  let first, rest = Aggregate.split pipeline in
+  if Aggregate.goes_one_by_one rest then begin
+    let from = Engine.cursor e ?vars ~sort:first.sort ~skip:first.skip ?limit:first.limit ~fields:(only_needed rest) c first.selector in
+    if Aggregate.is_empty rest then Found from else Piped { from; through = rest; over = [] }
   end
   else Ready { rest = List.map Codec.encode (Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ?vars c stages) }
 
@@ -155,18 +149,22 @@ let run (ask : Ask.t) only stages =
   match (stages, only) with
   | Bson.Document [ ("$changeStream", spec) ] :: rest, _ -> Batches.first ask ~ns ~docs (Changes (watch ask only ?vars spec rest))
   | _ -> (
-    match (source ask only stages, only) with
-    | Some (docs, rest), _ -> Batches.all ask ~ns (over docs rest)
+    match (source ask ?vars only stages, only) with
+    | Some (docs, rest), _ -> Batches.all ask ~ns (over ask ?vars docs rest)
     | None, None -> need_collection stages
     | None, Some name -> (
-      match (Output.split stages, Ask.existing ask name) with
-      | (_, Some output), _ ->
+      let found = Ask.existing ask name in
+      let indexes = Option.map (fun (_, c) -> Engine.indexes ?tx:(Ask.tx ask) c) found in
+      let stages = match found with Some (_, c) -> hinted ask c stages | None -> stages in
+      let pipeline = Aggregate.compile ?vars ?indexes stages in
+      match (Aggregate.output pipeline, found) with
+      | Some output, _ ->
         let e = Ask.engine ask in
         Writing.as_one ask (Writing.into ask output.into) (fun tx ->
             ignore (Engine.aggregate e ~tx ~pace:(Ask.pace ask) ?vars (Engine.collection e name) stages));
         Batches.none ns
-      | (_, None), Some (e, c) -> Batches.first ask ~ns ~docs (of_collection ask (e, c) ?vars (hinted ask c stages))
-      | (stages, None), None -> Batches.all ask ~ns (List.of_seq (Aggregate.run (Aggregate.compile ?vars stages) Seq.empty))))
+      | None, Some (e, c) -> Batches.first ask ~ns ~docs (of_collection ask (e, c) ?vars pipeline stages)
+      | None, None -> Batches.all ask ~ns (over ask ?vars Seq.empty stages)))
 
 let aggregate (ask : Ask.t) =
   let only =
