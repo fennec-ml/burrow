@@ -40,7 +40,7 @@ Everything happens at once and returns what it found, without a promise. An `awa
 | read | `find` `findOne` `countDocuments` `distinct` `aggregate` |
 | write, as in MongoDB's driver | `insertOne` `insertMany` `updateOne` `updateMany` `replaceOne` `deleteOne` `deleteMany` `findOneAndUpdate` `findOneAndReplace` `findOneAndDelete` |
 | write, as in Meteor | `insert` returns the `_id`. `update`, with `{ multi, upsert }`, and `remove` return how many. `upsert` returns both. |
-| indexes | `createIndex` `createIndexes` `dropIndex` `indexes`. An index makes equality and `$in` on its first field quick, and a `unique` one refuses a second document with the same key. |
+| indexes | `createIndex` `createIndexes` `dropIndex` `indexes`. An index makes equality, ranges, sorting and counting quick, also on several fields and into arrays, and `cursor.explain()` says how. A `unique` one refuses a second document with the same key. |
 
 `find` returns a cursor, with `sort`, `skip`, `limit` and `project` as methods or as options. It can be iterated, and has `fetch` or `toArray`,
 `forEach`, `map` and `count`. Each time that you read it, it says what is there now.
@@ -166,7 +166,6 @@ From MongoDB:
 - `find()` finds everything, but `find(undefined)` and `find({ _id: undefined })` find nothing, as in Meteor. A misspelt variable must not
   delete a collection.
 - An update of many documents happens for all of them or for none.
-- An index answers equality only, so sorting and ranges look at all documents. In memory this takes about a millisecond for 10 000.
 - `$where`, `$function`, text search, vector search and collations are not there, and are refused.
 
 ## Where it runs
