@@ -13,5 +13,8 @@ val within : ?tx:Engine.session -> Engine.collection -> Bson.t option -> Bson.t 
     @raise Query.Refused.Refused (2) if there is no such index *)
 
 val order : ?tx:Engine.session -> Engine.collection option -> Bson.t option -> Bson.t -> Bson.t
-(** The sort, where [$natural] stands for the order in which the documents lie. Without one it is that of the index.
+(** The sort. Without one it is that of the index, or [{$natural: 1}] if that is the hint.
     @raise Query.Refused.Refused *)
+
+val is_natural : Bson.t -> bool
+(** Whether a hint or a sort names no fields but the order in which the documents lie. *)

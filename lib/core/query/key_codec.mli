@@ -12,3 +12,6 @@ val nan : string
 
 val complement : string -> string
 (** For a descending field: the order turned around. *)
+
+val successor : string -> string option
+(** The first string after all that begin with this one: what lies between the two is one value, or whatever has it in front. *)

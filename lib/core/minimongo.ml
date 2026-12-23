@@ -1,29 +1,24 @@
 open Query
 module Docs = Map.Make (Int)
-module By_value = Map.Make (Bson)
-module Places = Set.Make (Int)
 
 type doc = Bson.t
 type change_op = Insert | Update | Remove
 type change = { op : change_op; id : string; place : int; new_doc : doc option; old_doc : doc option }
 
-(* the key is an array of one value per field, which sorts right behind its beginnings *)
-type index = { spec : Key.spec; entries : Places.t By_value.t }
-
 (* Everything a collection holds, as one value that never changes: a reader takes it and needs no lock, and a transaction
    keeps the old one. A document's number is its place in the order of insertion. *)
 type snapshot = {
   docs : doc Docs.t;
-  ids : int By_value.t;
+  ids : Entries.t;
   next : int;
   version : int;
-  indexes : (string * index) list;
+  indexes : Indexes.t option;
   validator : (Bson.t * Matcher.t) option;
 }
 
 type t = { number : int; writing : Mutex.t; state : snapshot Atomic.t; live : Live.t; gen_id : unit -> string }
 
-let empty = { docs = Docs.empty; ids = By_value.empty; next = 0; version = 0; indexes = []; validator = None }
+let empty = { docs = Docs.empty; ids = Entries.empty; next = 0; version = 0; indexes = None; validator = None }
 let made = Atomic.make 0
 let holding state gen_id = { number = Atomic.fetch_and_add made 1; writing = Mutex.create (); state = Atomic.make state; live = Live.create (); gen_id }
 let create ?(gen_id = fun () -> Id.random_id ()) () = holding empty gen_id
@@ -56,74 +51,47 @@ let listen t f =
 
 (* ---- indexes ------------------------------------------------------------------ *)
 
-let forget at doc (name, index) =
-  let without entries key =
-    By_value.update (Bson.Array key)
-      (function Some set -> ( match Places.remove at set with s when Places.is_empty s -> None | s -> Some s) | None -> None)
-      entries
-  in
-  (name, { index with entries = List.fold_left without index.entries (Key.of_document index.spec doc) })
-
-let remember ~check at doc (name, index) =
-  let with_ entries key =
-    let add = function
-      | None -> Some (Places.singleton at)
-      | Some set ->
-        if check && index.spec.unique && not (Places.is_empty (Places.remove at set)) then Refused.duplicate ~index:name key;
-        Some (Places.add at set)
-    in
-    By_value.update (Bson.Array key) add entries
-  in
-  (name, { index with entries = List.fold_left with_ index.entries (Key.of_document index.spec doc) })
+let specs s = Option.fold ~none:[] ~some:Indexes.specs s.indexes
 
 let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
   let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after keys in
-  changing t (fun s ->
-      if Key.known spec (List.map (fun (_, i) -> i.spec) s.indexes) then s
-      else { s with indexes = Docs.fold (remember ~check:true) s.docs (name, { spec; entries = By_value.empty }) :: s.indexes })
+  changing t (fun s -> if Key.known spec (specs s) then s else { s with indexes = Some (Indexes.add s.indexes spec (Docs.to_seq s.docs)) })
 
-let drop_index t ~name = changing t (fun s -> { s with indexes = List.remove_assoc name s.indexes })
-let index_names t = List.map fst (Atomic.get t.state).indexes
-let indexes t = List.map (fun (_, i) -> i.spec) (Atomic.get t.state).indexes
+let drop_index t ~name = changing t (fun s -> { s with indexes = Option.bind s.indexes (fun i -> Indexes.drop i name) })
+let indexes t = specs (Atomic.get t.state)
+let index_names t = List.map (fun (i : Key.spec) -> i.name) (indexes t)
 
 (* ---- reading --------------------------------------------------------------------- *)
 
-let of_value index v =
-  By_value.to_seq_from (Bson.Array [ v ]) index.entries
-  |> Seq.take_while (function Bson.Array (w :: _), _ -> Bson.equal v w | _ -> false)
-  |> Seq.fold_left (fun all (_, set) -> Places.union all set) Places.empty
+let place_of s id = Entries.find (Key_codec.encode id) s.ids
 
-(* the places where a selector can match, if an index or the _id says so *)
-let candidates s selector =
-  let rec look = function
-    | Matcher.Field ("_id", Eq v) -> Some (match By_value.find_opt v s.ids with Some at -> Places.singleton at | None -> Places.empty)
-    | Field ("_id", In (vs, [])) -> Some (Array.fold_left (fun all v -> match By_value.find_opt v s.ids with Some at -> Places.add at all | None -> all) Places.empty vs)
-    | Field (name, Eq v) -> by_index name [| v |]
-    | Field (name, In (vs, [])) -> by_index name vs
-    | And l -> List.find_map look l
-    | _ -> None
-  and by_index name vs =
-    (* an index knows the elements of an array and not the array, and a sparse one does not know what is missing *)
-    let usable (_, i) =
-      match i.spec.fields with
-      | field :: _ when (i.spec.kind = Ordered || i.spec.kind = Hashed) && i.spec.partial = None ->
-        field.name = name && Array.for_all (function Bson.Array _ -> false | Null -> not i.spec.sparse | _ -> true) vs
-      | _ -> false
-    in
-    Option.map
-      (fun (_, i) -> Array.fold_left (fun all v -> Places.union all (of_value i v)) Places.empty vs)
-      (List.find_opt usable s.indexes)
-  in
-  look (Matcher.node selector)
+(* where the documents of these ids are, if a selector says so *)
+let rec by_id s (node : Matcher.node) =
+  match node with
+  | Field ("_id", Eq v) -> Some (Option.to_list (place_of s v))
+  | Field ("_id", In (vs, [])) -> Some (List.sort_uniq Int.compare (List.filter_map (place_of s) (Array.to_list vs)))
+  | And l -> List.find_map (by_id s) l
+  | _ -> None
 
-let matching ?(backwards = false) s selector =
+let look s selector order ~wanted : Indexes.found =
+  let stage name () = Bson.doc [ ("stage", Bson.str name) ] in
+  match (by_id s (Matcher.node selector), s.indexes) with
+  | Some places, _ when not (Sorter.backwards order) ->
+    { places = Some (List.to_seq places); sorted = false; exact = false; count = (fun () -> 0); stages = stage "IDHACK" }
+  | _, Some indexes -> indexes.find ~ids:s.ids ~doc:(fun at -> Docs.find at s.docs) selector order ~wanted
+  | _, None ->
+    { places = None; sorted = false; exact = Matcher.is_all selector; count = (fun () -> Entries.size s.ids); stages = stage "COLLSCAN" }
+
+let documents s selector order (found : Indexes.found) =
   let docs =
-    match candidates s selector with
-    | Some places ->
-      Seq.filter_map (fun at -> Option.map (fun d -> (at, d)) (Docs.find_opt at s.docs)) (if backwards then Places.to_rev_seq places else Places.to_seq places)
-    | None -> if backwards then Docs.to_rev_seq s.docs else Docs.to_seq s.docs
+    match found.places with
+    | Some places -> Seq.map (fun at -> (at, Docs.find at s.docs)) places
+    | None -> if Sorter.backwards order then Docs.to_rev_seq s.docs else Docs.to_seq s.docs
   in
-  if Matcher.is_all selector then docs else Seq.filter (fun (_, d) -> Matcher.matches selector d) docs
+  if found.exact || Matcher.is_all selector then docs else Seq.filter (fun (_, d) -> Matcher.matches selector d) docs
+
+(* all that match, each document with its place *)
+let matching s selector = documents s selector Sorter.none (look s selector Sorter.none ~wanted:max_int)
 
 type cursor = { coll : t; asked : Backend.query; query : Observer.query }
 
@@ -132,14 +100,16 @@ let find t ?selector ?sort ?skip ?limit ?fields () = of_query t (Backend.query ?
 
 (* what a query finds, each document with its place *)
 let placed s (q : Observer.query) =
-  let found = matching ~backwards:(Sorter.backwards q.order) s q.selector in
+  let wanted = Observer.wanted q in
+  let way = look s q.selector q.order ~wanted in
+  let found = documents s q.selector q.order way in
   let found =
     match Matcher.nearest q.selector with
     | Some distance when Sorter.fields q.order = [] ->
       List.of_seq found |> List.map (fun (at, d) -> (distance d, (at, d))) |> List.stable_sort (fun (a, _) (b, _) -> Float.compare a b)
       |> List.to_seq |> Seq.map snd
-    | _ when Sorter.fields q.order = [] -> found
-    | _ -> List.to_seq (Sorter.sort_by ?limit:(if q.limit = 0 then None else Some (q.skip + q.limit)) q.order snd found)
+    | _ when way.sorted || Sorter.fields q.order = [] -> found
+    | _ -> List.to_seq (Sorter.sort_by ~limit:wanted q.order snd found)
   in
   let found = if q.skip = 0 then found else Seq.drop q.skip found in
   if q.limit = 0 then found else Seq.take q.limit found
@@ -151,10 +121,16 @@ let state cur = Atomic.get cur.coll.state
 let rows cur = List.of_seq (placed (state cur) cur.query)
 let fetch cur = List.of_seq (Seq.map (project cur) (window (state cur) cur))
 let selected cur = matching (state cur) cur.query.selector
-let count cur = if Matcher.is_all cur.query.selector then Docs.cardinal (state cur).docs else Seq.length (selected cur)
-let is_empty cur = Seq.is_empty (selected cur)
+
+let count cur =
+  let s = state cur and selector = cur.query.selector in
+  let found = look s selector Sorter.none ~wanted:max_int in
+  if found.exact then found.count () else Seq.length (documents s selector Sorter.none found)
+
+let is_empty cur = Seq.is_empty (placed (state cur) { cur.query with order = Sorter.none; skip = 0; limit = 1 })
 let for_each cur f = List.iter f (fetch cur)
 let map cur f = List.map f (fetch cur)
+let explain cur = (look (state cur) cur.query.selector cur.query.order ~wanted:(Observer.wanted cur.query)).stages ()
 let first cur = Option.map (fun (d, _) -> project cur d) (Seq.uncons (window (state cur) { cur with query = { cur.query with limit = 1 } }))
 let find_one t ?selector ?sort ?skip ?fields () = first (find t ?selector ?sort ?skip ?fields ())
 
@@ -185,16 +161,18 @@ let with_id t doc =
   | Some id -> Id.check id; Id.first doc
   | None -> Bson.Document (("_id", String (t.gen_id ())) :: Bson.fields doc)
 
-let store s at doc = { s with docs = Docs.add at doc s.docs; indexes = List.map (remember ~check:true at doc) s.indexes }
+let move s at ?before ?after () = Option.map (fun (i : Indexes.t) -> i.move ~at ~before ~after) s.indexes
+let replacing s at before after = { s with docs = Docs.add at after s.docs; indexes = move s at ~before ~after () }
 
-let replacing s at old doc = store { s with indexes = List.map (forget at old) s.indexes } at doc
-let placing s at doc = store { s with ids = By_value.add (id_of doc) at s.ids; next = max s.next (at + 1) } at doc
+let placing s key at doc =
+  { s with docs = Docs.add at doc s.docs; ids = Entries.add key at s.ids; next = at + 1; indexes = move s at ~after:doc () }
 
 let adding s doc =
   let id = id_of doc in
-  if By_value.mem id s.ids then Refused.duplicate ~index:"_id_" [ id ];
+  let key = Key_codec.encode id in
+  if Entries.find key s.ids <> None then Refused.duplicate ~index:"_id_" [ id ];
   if not (valid s doc) then Refused.invalid doc;
-  placing s s.next doc
+  placing s key s.next doc
 
 let insert t doc =
   commit t (fun s ->
@@ -204,7 +182,7 @@ let insert t doc =
 let put t doc =
   commit t (fun s ->
       let doc = with_id t doc in
-      match By_value.find_opt (id_of doc) s.ids with
+      match place_of s (id_of doc) with
       | None -> (adding s doc, [ inserted s.next doc ], ())
       | Some at ->
         let old = Docs.find at s.docs in
@@ -244,7 +222,7 @@ let one_or_all ~multi selector = Backend.query ~selector ~limit:(if multi then 0
 let update t ?(multi = false) ?upsert ?filters selector change = List.length (modify t ?upsert ?filters (one_or_all ~multi selector) change)
 
 let removing (s, events) (at, old) =
-  ( { s with docs = Docs.remove at s.docs; ids = By_value.remove (id_of old) s.ids; indexes = List.map (forget at old) s.indexes },
+  ( { s with docs = Docs.remove at s.docs; ids = Entries.remove (Key_codec.encode (id_of old)) at s.ids; indexes = move s at ~before:old () },
     removed at old :: events )
 
 let take t query =
@@ -257,9 +235,9 @@ let take t query =
 let remove t selector = List.length (take t (Backend.query ~selector ()))
 
 let remove_id t id =
+  let object_id = match Codec.object_id_bytes id with _ -> [ Bson.Object_id id ] | exception Invalid_argument _ -> [] in
   commit t (fun s ->
-      let known = List.find_map (fun id -> By_value.find_opt id s.ids) [ Bson.String id; Object_id id ] in
-      match known with
+      match List.find_map (place_of s) (Bson.String id :: object_id) with
       | None -> (s, [], false)
       | Some at ->
         let s, events = removing (s, []) (at, Docs.find at s.docs) in
@@ -295,15 +273,15 @@ let view d = d.view
 
 exception Conflict
 
-let same_rules a b = a.validator == b.validator && List.equal (fun (_, i) (_, j) -> i.spec == j.spec) a.indexes b.indexes
+let same_rules a b = a.validator == b.validator && List.equal ( == ) (specs a) (specs b)
 
 (* One change once more, where others may have written meanwhile. [places] has the new ones of documents that are new. *)
 let again (s, places, events) (w : Live.written) =
   let at = Option.value ~default:w.place (Docs.find_opt w.place places) in
   let is_there old = match Docs.find_opt at s.docs with Some doc -> doc == old | None -> false in
   match (w.before, w.after) with
-  | None, Some doc when not (By_value.mem w.id s.ids) ->
-    (placing s s.next doc, Docs.add w.place s.next places, { w with place = s.next } :: events)
+  | None, Some doc when place_of s w.id = None ->
+    (placing s (Key_codec.encode w.id) s.next doc, Docs.add w.place s.next places, { w with place = s.next } :: events)
   | Some old, Some doc when is_there old -> (replacing s at old doc, places, { w with place = at } :: events)
   | Some old, None when is_there old -> (fst (removing (s, []) (at, old)), places, { w with place = at } :: events)
   | _ -> raise Conflict
@@ -365,8 +343,7 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 (* ---- pipelines ----------------------------------------------------------------------------- *)
 
 let aggregate ?others t stages =
-  let indexes = List.map (fun (_, i) -> i.spec) (Atomic.get t.state).indexes in
-  let pipeline = Aggregate.compile ~indexes stages in
+  let pipeline = Aggregate.compile ~indexes:(indexes t) stages in
   let first, rest = Aggregate.split pipeline in
   let read =
     Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others
@@ -382,7 +359,7 @@ let aggregate ?others t stages =
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
     let ops target =
-      { Output.indexes = List.map (fun (_, i) -> i.spec) (Atomic.get target.state).indexes;
+      { Output.indexes = indexes target;
         insert = (fun d -> ignore (insert target d));
         update = (fun selector change -> rewrite target (Observer.query (one_or_all ~multi:false selector)) change <> []);
         clear = (fun () -> ignore (remove target (Document []))) }

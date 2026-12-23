@@ -14,6 +14,8 @@ type collection = {
   mutable long_ids : bool;
   mutable indexes : index list;
   mutable validation : Validation.t option;
+  mutable kind : Kind.t;
+  mutable uuid : string;
   live : Live.t;
 }
 
@@ -25,6 +27,7 @@ type t = { meta : Store.db; collections : collection Names.t Atomic.t; mutable g
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;
+  mutable kinds : (collection * Kind.t) list;
   mutable built : index list;
   mutable changes : (collection * Live.written) list;
   mutable undo : (unit -> unit) list;
@@ -36,21 +39,28 @@ type +'m work = {
 }
   constraint 'm = [< `R | `W ]
 
-let work txn = { txn; created = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false }
+let work txn =
+  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false }
+
+let changed w c ~id ?before ?after () =
+  w.changes <- (c, { Live.at = 0; id; place = Observer.nowhere; is_new = before = None; before; after }) :: w.changes
+
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
 let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
+let kind w c = match w.kinds with [] -> c.kind | changed -> Option.value ~default:c.kind (List.assq_opt c changed)
 
 exception Other_format of string
 
 (* ---- on disk ------------------------------------------------------------------------------------
 
-   One table says what there is: "c" 0 collection, and "i" 0 collection 0 index. The names of tables cannot hold a zero
-   byte, so there the length of the collection's name keeps the two apart. *)
+   One table says what there is: "c" 0 collection, "i" 0 collection 0 index, and "n" 0 collection for one that is counted. The
+   names of tables cannot hold a zero byte, so there the length of the collection's name keeps the two apart. *)
 
 let format = "2"
 let collection_key name = "c\000" ^ name
 let index_key coll name = "i\000" ^ coll ^ "\000" ^ name
+let tally_key name = "n\000" ^ name
 let records_table name = "rec:" ^ name
 let index_table coll name = Printf.sprintf "idx:%d:%s:%s" (String.length coll) coll name
 
@@ -64,9 +74,11 @@ let touch t w =
   Store.put w.txn t.meta "generation" next;
   w.after <- (fun () -> t.generation <- next) :: w.after
 
-let save_collection t w c ~long_ids ~validation =
-  let options = match validation with Some v -> Bson.fields (Validation.options v) | None -> [] in
-  Store.put w.txn t.meta (collection_key c.name) (Codec.encode (Bson.doc (("longIds", Bson.Bool long_ids) :: options)));
+(* [c] as it is in this transaction, or under another name *)
+let save_collection t w ?name c =
+  let options = Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation @ Kind.options (kind w c) in
+  let own = [ ("longIds", Bson.Bool c.long_ids); ("uuid", Bson.Binary { subtype = 4; data = c.uuid }) ] in
+  Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options)));
   touch t w
 
 let save_index t w c spec ~multikey ~cut ~ready =
@@ -77,8 +89,17 @@ let save_index t w c spec ~multikey ~cut ~ready =
 
 (* ---- collections ----------------------------------------------------------------------------------- *)
 
+(* random, of version 4 *)
+let new_uuid () =
+  let bytes = Bytes.init 16 (fun _ -> Char.chr (int_of_float (Query.Id.random () *. 256.))) in
+  let mark i ~keep bits = Bytes.set_uint8 bytes i (Bytes.get_uint8 bytes i land keep lor bits) in
+  mark 6 ~keep:0x0f 0x40;
+  mark 8 ~keep:0x3f 0x80;
+  Bytes.unsafe_to_string bytes
+
 let nothing name =
-  { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; live = Live.create () }
+  { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; kind = Kind.ordinary; uuid = new_uuid ();
+    live = Live.create () }
 
 let made w c = match w with Some w -> List.mem_assq c w.created | None -> false
 
@@ -100,6 +121,8 @@ let forget c =
   c.listed <- false;
   c.indexes <- [];
   c.validation <- None;
+  c.kind <- Kind.ordinary;
+  c.uuid <- new_uuid ();
   c.long_ids <- false
 
 let load t txn =
@@ -114,6 +137,8 @@ let load t txn =
         c.records <- Store.existing txn (records_table c.name);
         c.long_ids <- flag doc "longIds";
         c.validation <- Validation.of_options doc;
+        c.kind <- Kind.of_options doc;
+        c.uuid <- (match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid);
         (c, ref []))
       (entries "c")
     |> List.of_seq
@@ -149,7 +174,7 @@ let open_ store =
     load t txn;
     t
   with
-  | t -> Store.commit store txn; t
+  | t -> ignore (Store.commit txn); t
   | exception e -> Store.abort txn; raise e
 
 let create t w c =
@@ -159,7 +184,7 @@ let create t w c =
   | None, records ->
     let db = match records with Some db -> db | None -> Store.db w.txn (records_table c.name) in
     w.created <- (c, db) :: w.created;
-    save_collection t w c ~long_ids:c.long_ids ~validation:c.validation;
+    save_collection t w c;
     let after () =
       c.records <- Some db;
       c.listed <- true
@@ -175,6 +200,7 @@ let drop t w c =
       ignore (Store.del w.txn t.meta (index_key c.name i.spec.name)))
     c.indexes;
   ignore (Store.del w.txn t.meta (collection_key c.name));
+  ignore (Store.del w.txn t.meta (tally_key c.name));
   touch t w;
   w.after <- (fun () -> forget c) :: w.after
 
@@ -186,8 +212,9 @@ let copy (w : [ `W ] work) from into =
 let rename t w c into =
   let records = Store.db w.txn (records_table into.name) in
   Option.iter (fun from -> copy w from records) (table w c);
-  let long_ids = c.long_ids and validation = c.validation in
-  save_collection t w into ~long_ids ~validation;
+  Option.iter (Store.put w.txn t.meta (tally_key into.name)) (Store.get w.txn t.meta (tally_key c.name));
+  save_collection t w ~name:into.name c;
+  let { long_ids; validation; uuid; _ } = c and kind = kind w c in
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
@@ -200,6 +227,8 @@ let rename t w c into =
     into.records <- Some records;
     into.long_ids <- long_ids;
     into.validation <- validation;
+    into.kind <- kind;
+    into.uuid <- uuid;
     into.indexes <- indexes;
     into.listed <- true
   in
@@ -207,17 +236,39 @@ let rename t w c into =
 
 let set_validation t w c v =
   ignore (create t w c);
-  save_collection t w c ~long_ids:c.long_ids ~validation:v;
   let was = c.validation in
   c.validation <- v;
-  w.undo <- (fun () -> c.validation <- was) :: w.undo
+  w.undo <- (fun () -> c.validation <- was) :: w.undo;
+  save_collection t w c
+
+(* Readers go by it, so it is known to this transaction alone until that is committed. *)
+let set_kind t w c kind =
+  ignore (create t w c);
+  w.kinds <- (c, kind) :: w.kinds;
+  save_collection t w c;
+  w.after <- (fun () -> c.kind <- kind) :: w.after
 
 let note_long_ids t w c =
   if not c.long_ids then begin
     c.long_ids <- true;
     w.undo <- (fun () -> c.long_ids <- false) :: w.undo;
-    save_collection t w c ~long_ids:true ~validation:c.validation
+    save_collection t w c
   end
+
+(* ---- counting --------------------------------------------------------------------------------------------- *)
+
+type tally = { next : int; bytes : int }
+
+let tally t w c =
+  match Store.get w.txn t.meta (tally_key c.name) with
+  | Some s -> { next = Int64.to_int (String.get_int64_be s 0); bytes = Int64.to_int (String.get_int64_be s 8) }
+  | None -> { next = 1; bytes = 0 }
+
+let set_tally t w c { next; bytes } =
+  let s = Bytes.create 16 in
+  Bytes.set_int64_be s 0 (Int64.of_int next);
+  Bytes.set_int64_be s 8 (Int64.of_int bytes);
+  Store.put w.txn t.meta (tally_key c.name) (Bytes.unsafe_to_string s)
 
 (* ---- indexes ------------------------------------------------------------------------------------------ *)
 

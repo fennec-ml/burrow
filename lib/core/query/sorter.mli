@@ -16,11 +16,17 @@ val compile : Bson.t -> t
 val of_find : Bson.t -> t
 (** The [sort] of a query, which may also be [{$natural: 1}], as the documents lie in the collection, or [{$natural: -1}]. *)
 
+val none : t
+(** No order: everything stays as it comes. *)
+
 val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)
 
+val natural : t -> bool
+(** For [{$natural: 1}] and [{$natural: -1}]. There are no fields then, and the functions below leave everything as it comes. *)
+
 val backwards : t -> bool
-(** For [{$natural: -1}]. There are no fields then, and the functions below leave everything as it comes. *)
+(** For [{$natural: -1}]. *)
 
 val compare : t -> Bson.t -> Bson.t -> int
 (** @raise Refused.Refused for a document that has two arrays among the fields, as {!Path.tuples} *)

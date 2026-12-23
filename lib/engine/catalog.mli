@@ -16,6 +16,8 @@ type collection = {
   mutable long_ids : bool;  (** as [cut], for the ids *)
   mutable indexes : index list;
   mutable validation : Validation.t option;
+  mutable kind : Kind.t;  (** see {!val:kind} *)
+  mutable uuid : string;  (** 16 bytes, others each time it is made *)
   live : Live.t;  (** who observes it *)
 }
 
@@ -31,7 +33,8 @@ val open_ : Store.t -> t
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
-  mutable built : index list;  (** as well *)
+  mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
+  mutable built : index list;  (** as [created] *)
   mutable changes : (collection * Live.written) list;  (** the latest first. [at] is known when they are committed *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
@@ -46,7 +49,11 @@ val work : 'm Store.txn -> 'm work
 val keep_pace : _ work -> unit
 (** For each document that is written, and each batch that is read. *)
 
+val changed : [ `W ] work -> collection -> id:Bson.t -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
+(** For those who observe it, who hear of it when it is committed. *)
+
 val table : _ work -> collection -> Store.db option
+val kind : _ work -> collection -> Kind.t
 val usable : _ work -> index -> bool
 
 val fresh : t -> _ Store.txn -> bool
@@ -76,7 +83,14 @@ val rename : t -> [ `W ] work -> collection -> collection -> unit
 (** Copies it all into the other, which is not there or was just dropped, and drops it. *)
 
 val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> unit
+val set_kind : t -> [ `W ] work -> collection -> Kind.t -> unit
 val note_long_ids : t -> [ `W ] work -> collection -> unit
+
+type tally = { next : int;  (** the number for the next document *) bytes : int  (** of all documents *) }
+(** What is counted of a collection if its kind needs that. *)
+
+val tally : t -> _ work -> collection -> tally
+val set_tally : t -> [ `W ] work -> collection -> tally -> unit
 
 (** {2 Indexes} *)
 

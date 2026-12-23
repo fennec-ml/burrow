@@ -60,6 +60,9 @@ let existing ask name = Option.bind (engine_opt ask) (fun e -> Option.map (fun c
 let there ask name =
   match existing ask name with Some found -> found | None -> Refused.refuse 26 "ns does not exist: %s" (namespace ask name)
 
+let no_view ask c =
+  if Engine.is_view c then Refused.refuse 166 "Namespace %s is a view, not a collection" (namespace ask (Engine.name c))
+
 (* ---- options that several commands have ---------------------------------------------------------------- *)
 
 let refuse_option name = Refused.refuse 72 "Burrow does not have the option '%s'" name

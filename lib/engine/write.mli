@@ -29,11 +29,11 @@ val find_and_modify :
 val output : t -> work -> Query.Output.t -> Bson.t list -> unit
 (** What comes out of a pipeline into the collection that its last stage names. *)
 
+val make_room : t -> work -> Catalog.collection -> unit
+(** The oldest documents go from a capped collection that has more than it may. *)
+
 val replay : t -> work -> Oplog.entry -> unit
 (** Of a document, not a command; without the checks, which it has passed where it was written. *)
-
-val changed : work -> Catalog.collection -> id:Bson.t -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
-(** For its observers, who hear of it when it is committed. All of the above do it themselves. *)
 
 val id_of : Bson.t -> Bson.t
 

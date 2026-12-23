@@ -35,7 +35,7 @@ let%test_unit "names that could be taken for one another" =
 
 let%test_unit "a file of another version is refused, and stays as it is" =
   let dir = directory () in
-  let write f = eio (fun _ -> let store = Store.open_ ~durability:No_sync dir in let txn = Store.begin_write store in f txn (Store.db txn "meta"); Store.commit store txn; Store.close store) in
+  let write f = eio (fun _ -> let store = Store.open_ ~durability:No_sync dir in let txn = Store.begin_write store in f txn (Store.db txn "meta"); ignore (Store.commit txn); Store.close store) in
   write (fun txn meta -> Store.put txn meta "format" "99");
   let refused () = check_raises "other format" (function Catalog.Other_format _ -> true | _ -> false) (fun () -> with_db ~dir ignore) in
   refused ();

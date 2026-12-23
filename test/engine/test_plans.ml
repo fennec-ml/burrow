@@ -60,6 +60,17 @@ let%test_unit "a page of a feed reads a page" =
       check "of one" (words (fun () -> page [ ("a", i 3) ]) < whole /. 20.);
       check "of three, merged" (words (fun () -> page [ ("a", d [ ("$in", l [ i 1; i 2; i 3 ]) ]) ]) < whole /. 10.))
 
+let%test_unit "what is looked for can be longer than any key" =
+  let long n rest = s (String.make n 'm' ^ rest) in
+  let docs = List.init 20 (fun n -> d [ ("_id", i n); ("a", long (1363 + n) ""); ("b", i (n * 7 mod 20)) ]) in
+  with_docs docs (fun db c ->
+      index db c [ ("a", up); ("b", up) ];
+      let find values = Engine.find db c ~sort:(d [ ("b", up) ]) ~limit:5 (d [ ("a", d [ ("$in", l values) ]) ]) in
+      check_ids "nothing begins alike and matches" [] (find [ long 2000 "x"; long 2000 "y"; long 1390 "z" ]);
+      check_ids "what does" [ "3"; "19" ] (find [ long 2000 "x"; long 1382 ""; long 1366 "" ]);
+      ignore (Engine.insert db c (d [ ("_id", i 100); ("a", long 2000 "x") ]));
+      check_ids "each once" [ "100"; "3" ] (find [ long 2000 "x"; long 2000 "y"; long 1366 "" ]))
+
 let in_parts cursor size =
   let rec go parts = if Engine.at_end cursor then List.rev parts else go (Engine.next cursor size :: parts) in
   go []
