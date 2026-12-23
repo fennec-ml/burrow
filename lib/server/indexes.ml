@@ -93,15 +93,16 @@ let is_on_id d =
   | Document [ ("_id", _) ] as keys -> Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value keys)
   | _ -> false
 
-(* What does not say one has that of the collection, and that on [_id] can have no other. *)
+(* What does not say one has that of the collection. *)
+let collation ~usual d =
+  match Bson.get d "collation" with
+  | None -> usual
+  | Some (Document []) -> Refused.refuse 2 "The field 'collation' cannot be an empty object."
+  | v -> must_be_object "collation" v; Collation.of_bson (Option.get v)
+
+(* The one on [_id] can have no other. *)
 let collated ~usual d =
-  let shown c = Shown.value (Option.fold ~none:(Bson.doc [ ("locale", String "simple") ]) ~some:Collation.to_bson c) in
-  let own =
-    match Bson.get d "collation" with
-    | None -> usual
-    | Some (Document []) -> Refused.refuse 2 "The field 'collation' cannot be an empty object."
-    | v -> must_be_object "collation" v; Collation.of_bson (Option.get v)
-  in
+  let shown c = Shown.value (Option.fold ~none:(Bson.doc [ ("locale", String "simple") ]) ~some:Collation.to_bson c) and own = collation ~usual d in
   if is_on_id d && not (Collation.same own usual) then
     Refused.refuse 2 "The _id index must have the same collation as the collection. Index collation: %s, collection collation: %s" (shown own) (shown usual);
   let others = List.remove_assoc "collation" (Bson.fields d) in

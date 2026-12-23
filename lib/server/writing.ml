@@ -51,9 +51,10 @@ let doing what ~read f =
   let understood () = match read () with () -> true | exception Refused.Refused _ -> false in
   try f () with Refused.Refused (code, _) as e when (not (List.mem code before_it)) && understood () -> raise (While (what, e))
 
+let rule into = Option.value ~default:(Bson.Document []) (Option.bind (Engine.validation into.collection) Validation.rule)
+
 let misfit (ask : Ask.t) into index ~taken document =
-  let rule = Option.bind (Engine.validation into.collection) Validation.rule in
-  Seen.misfit ask.seen { index; ns = into.ns; document; rule = Option.value ~default:(Bson.Document []) rule; taken }
+  Seen.misfit ask.seen { index; ns = into.ns; document; rule = rule into; collation = Engine.collation into.collection; taken }
 
 let is_told into = match Engine.validation into.collection with Some rule -> Validation.is_told rule | None -> false
 
@@ -65,9 +66,9 @@ let warned (ask : Ask.t) into index f tx =
   else f tx
 
 let invalid ask into index doc : Answer.error =
-  let rule = Option.bind (Engine.validation into.collection) Validation.rule in
   if is_told into then misfit ask into index ~taken:false doc;
-  { code = Refused.failed_validation; why = "Document failed validation"; more = [ ("errInfo", Misfit.info ~rule:(Option.value ~default:(Bson.Document []) rule) doc) ] }
+  { code = Refused.failed_validation; why = "Document failed validation";
+    more = [ ("errInfo", Misfit.info ?collation:(Engine.collation into.collection) ~rule:(rule into) doc) ] }
 
 let rec refusal ask into index tx e =
   match (e, Engine.clash tx, Engine.invalid tx) with
@@ -226,7 +227,7 @@ let is_pipeline = function Bson.Array _ -> true | _ -> false
 let not_again (ask : Ask.t) what = if ask.retry <> None then Refused.refuse 72 "Cannot use (or request) retryable writes with %s" what
 
 (* what [said] is read with, a statement of the command: if something is wrong with that, it alone is refused *)
-let vars ask into said tx = Ask.vars ask ~tx ~of_:(into.engine, into.collection) said
+let vars ask into said tx = Ask.no_view ask into.collection; Ask.vars ask ~tx ~of_:(into.engine, into.collection) said
 
 (* what a pipeline can name: constants of the statement before those of the command *)
 let with_constants u vars =

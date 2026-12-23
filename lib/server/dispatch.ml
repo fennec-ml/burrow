@@ -156,7 +156,7 @@ let note_what_it_read (ask : Ask.t) =
   end
 
 let tell_what_does_not_fit (ask : Ask.t) =
-  let tell (m : Seen.misfit) = Peer.tell ask.peer (Unfit { ns = m.ns; document = m.document; why = Misfit.info ~rule:m.rule m.document; taken = m.taken }) in
+  let tell (m : Seen.misfit) = Peer.tell ask.peer (Unfit { ns = m.ns; document = m.document; why = Misfit.info ?collation:m.collation ~rule:m.rule m.document; taken = m.taken }) in
   List.iter tell (Seen.misfits ask.seen)
 
 let run server peer running ~size cmd =

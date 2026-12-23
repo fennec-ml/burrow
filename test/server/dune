@@ -2,6 +2,7 @@
  (names
   test_care
   test_changes
+  test_collations
   test_commands
   test_databases
   test_events

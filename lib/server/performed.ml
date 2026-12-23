@@ -140,8 +140,8 @@ let of_bulk op =
   let selector = Fields.object_ op "filter" and field name = Option.fold ~none:[] ~some:(fun v -> [ (name, v) ]) (Bson.get op name) in
   match op with
   | Document (("update", _) :: _) ->
-    Bson.Document ([ ("q", selector); ("u", Option.value ~default:Bson.Null (Bson.get op "updateMods")) ] @ List.concat_map field [ "multi"; "upsert"; "sort"; "hint" ])
-  | _ -> Bson.Document ([ ("q", selector); ("limit", Bson.Int (if Fields.flag op "multi" then 0 else 1)) ] @ field "hint")
+    Bson.Document ([ ("q", selector); ("u", Option.value ~default:Bson.Null (Bson.get op "updateMods")) ] @ List.concat_map field [ "multi"; "upsert"; "sort"; "hint"; "collation" ])
+  | _ -> Bson.Document ([ ("q", selector); ("limit", Bson.Int (if Fields.flag op "multi" then 0 else 1)) ] @ field "hint" @ field "collation")
 
 let changed effort (s : Bson.t) (did : Retries.result) =
   let is_new = did.upserted <> None in
