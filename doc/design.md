@@ -112,9 +112,11 @@ the transaction's number shows it, and the catalog is read again.
 
 `Facts` takes from the selector what it says of single fields, `Bounds` makes ranges of keys of that, and `Plan` puts them together for each index and
 takes the way that costs least: so much for a step from one entry to the next, for a document that is fetched, and for one that has to be sorted. Where
-several would do, the entries in their ranges are counted, or on disk estimated from the pages. An order can also come from several ranges that are merged,
-and an `$or` from an index for each of its branches. If the documents come in the order that was asked for but it cannot be known how soon enough of them
-match, the plan has a second one, for when that takes too long.
+several would do, the entries in their ranges are counted, or on disk estimated from the pages. Where much depends on the choice, a few entries of each way
+are read first, to see how many of them have what is asked of the later fields. An index can help although it begins with a field of which nothing is said:
+if that has few values, the scan jumps from one of them to the next. An order can also come from several ranges that are merged, and an `$or` from an index
+for each of its branches. If the documents come in the order that was asked for but it cannot be known how soon enough of them match, the plan has a second
+one, for when that takes too long.
 
 `Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only the
 fields they name. Those that are equal in an order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
