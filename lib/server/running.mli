@@ -15,6 +15,9 @@ val start : ?takes_long:(t -> unit) -> ?memory:int -> unit -> t
 (** @param takes_long is called once if it does not end within its first turn
     @param memory the bytes that the heap of this process may grow by in its turns, before it is ended (146) *)
 
+val work : t -> (unit -> 'a) -> 'a
+(** Does what the command is about. When that is done or has failed it can only be told and answered, and nothing ends it any more. *)
+
 val limit : t -> float -> unit
 (** So many seconds it may take, from its start on. *)
 

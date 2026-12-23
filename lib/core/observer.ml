@@ -11,9 +11,6 @@ type query = {
   score : (Bson.t -> float option) option;
 }
 
-(* one that is negative is for a single batch; the least number there is has no positive one *)
-let limit_of (q : Backend.query) = Int.max 0 (abs q.limit)
-
 (* MongoDB looks at the projection before the sort, which shows in what it refuses, and does not sort what it looks up by its
    [_id] alone, even if that could not be sorted. *)
 let query ?vars ?text (q : Backend.query) =
@@ -37,7 +34,7 @@ let query ?vars ?text (q : Backend.query) =
     | _ -> (selector, None)
   in
   let far = if Sorter.fields order = [] then Option.map Matcher.distance near else None in
-  { selector; projection; order; far; skip = Int.max 0 q.skip; limit = limit_of q; scored; score = (if scored then score else None) }
+  { selector; projection; order; far; skip = q.skip; limit = q.limit; scored; score = (if scored then score else None) }
 
 let wanted q = if q.limit = 0 then max_int else Num.sum q.skip q.limit
 
@@ -115,8 +112,7 @@ let reserve limit = max 10 limit
 let most q = Num.sum (wanted q) (reserve q.limit)
 
 let wide (q : Backend.query) =
-  let limit = match limit_of q with 0 -> 0 | limit -> Num.sum (Int.max 0 q.skip) (Num.sum limit (reserve limit)) in
-  { q with skip = 0; limit; fields = Document [] }
+  { q with skip = 0; limit = (if q.limit = 0 then 0 else Num.sum (Num.sum q.skip q.limit) (reserve q.limit)); fields = Document [] }
 
 let show q ~remember rows =
   if is_window q then

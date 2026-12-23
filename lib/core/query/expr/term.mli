@@ -87,6 +87,9 @@ type call = { op : string; arg : Bson.t; scope : scope }
 val value : env -> t -> Bson.t
 val is_constant : t -> bool
 
+val joined : int -> string -> env -> t list -> Bson.t list
+(** The {!elements} of several arrays, one after the other. @raise Exit if one of them is {!nothing} *)
+
 val nowhere : env
 (** No document at all, for what is constant. *)
 
@@ -165,13 +168,16 @@ val nary : order -> (string -> env -> t list -> Bson.t) -> call -> t
 val named : ?needed:(int * string) list -> call -> not_object:int -> unknown:int -> string list -> (string * t) list
 (** The parts of [{$op: {input: …, as: …}}], which are refused with [unknown] if they have another name than these. Those that are
     [needed] are looked for before any is read, and refused with their number if they are not there; then all are read in the order of
-    the names. *)
+    the names. Of a part that is written twice the last one counts. *)
 
 val unread : ?needed:(int * string) list -> call -> not_object:int -> unknown:int -> string list -> (string * Bson.t) list
 (** The same as they were written. *)
 
 val named_by :
   ?needed:(int * string) list -> (string -> Bson.t -> 'a) -> call -> not_object:int -> unknown:int -> string list -> (string * 'a) list
+
+val last_ones : (string * 'a) list -> (string * 'a) list
+(** Without those that come again later. *)
 
 val part : string -> (string * 'a) list -> 'a option
 

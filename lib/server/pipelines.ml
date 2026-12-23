@@ -167,7 +167,9 @@ let run (ask : Ask.t) only stages =
     | None, Some name -> (
       match Ask.existing ask name with
       | Some there -> of_collection ask there ?vars ~ns ~docs stages
-      | None -> over ask ~ns ?vars (Derived.documents ask name stages) stages))
+      | None ->
+        if Aggregate.is_near (Aggregate.compile ?vars stages) then Nearby.no_collection ns;
+        over ask ~ns ?vars (Derived.documents ask name stages) stages))
 
 let check_meant (ask : Ask.t) only stages =
   let refuse_with code what = if Fields.there ask.cmd Meant.name then Refused.refuse code "collectionUUID is not supported for a %s" what in

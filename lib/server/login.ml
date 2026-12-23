@@ -72,7 +72,8 @@ let split name =
 
 let mechanisms_of t name =
   let db, user = split name in
-  let known = match Accounts.find t.server.accounts ~db user with Some a -> List.map (fun (c : Scram.credential) -> c.mechanism) a.credentials | None -> Scram.mechanisms in
+  let of_account (a : Account.t) = List.map (fun (c : Scram.credential) -> c.mechanism) a.credentials in
+  let known = Option.fold ~none:Scram.mechanisms ~some:of_account (Accounts.find t.server.accounts ~db user) in
   Bson.Array (List.map (fun m -> Bson.String (Scram.name m)) known)
 
 (* A driver can begin its login with its first message, which saves one. *)

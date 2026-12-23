@@ -49,7 +49,7 @@ let queries =
   [ q (); q ~selector:(d [ ("room", i 1) ]) (); q ~selector:(d [ ("room", i 2) ]) ~fields:(d [ ("n", i 1) ]) ();
     q ~selector:(d [ ("n", d [ ("$gt", i 5) ]) ]) (); q ~selector:(d [ ("room", d [ ("$in", l [ i 1; i 3 ]) ]) ]) ~fields:(d [ ("room", i 0) ]) ();
     q ~sort:(by 1) ~limit:3 (); q ~sort:(by (-1)) ~limit:1 (); q ~selector:(d [ ("room", i 1) ]) ~sort:(by (-1)) ~skip:2 ~limit:4 ();
-    q ~sort:(by 1) ~skip:3 (); q ~limit:5 (); q ~skip:4 (); q ~sort:(d [ ("$natural", i (-1)) ]) ~limit:4 ();
+    q ~sort:(by 1) ~skip:3 (); q ~limit:5 (); q ~skip:4 (); q ~sort:(d [ ("$natural", i (-1)) ]) ~limit:4 (); q ~sort:(by 1) ~skip:2 ~limit:max_int ();
     q ~selector:(d [ ("room", i 2) ]) ~sort:(d [ ("n", i 1); ("m", i (-1)) ]) ~limit:15 ~fields:(d [ ("m", i 1) ]) ();
     q ~selector:(d [ ("$or", l [ d [ ("room", i 1) ]; d [ ("m", i 2) ] ]) ]) ~sort:(by 1) ~limit:2 ();
     (* as many as there can be, and what is more than an integer when it is added to that *)

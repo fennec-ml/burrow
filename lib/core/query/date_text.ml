@@ -107,8 +107,10 @@ type reader = { text : string; mutable at : int; told : int array }
 
 let peek r = if r.at < String.length r.text then r.text.[r.at] else '\000'
 let accept r chars = r.at < String.length r.text && Text.has chars r.text.[r.at] && (r.at <- r.at + 1; true)
+let accept_one r c = r.at < String.length r.text && r.text.[r.at] = c && (r.at <- r.at + 1; true)
 let rec skip r chars = if accept r chars then skip r chars
 let expect r chars = if not (accept r chars) then raise_notrace Unlike
+let expect_one r c = if not (accept_one r c) then raise_notrace Unlike
 
 (* also the two that break no line, which JavaScript writes before AM and PM *)
 let rec blanks r =
@@ -116,12 +118,15 @@ let rec blanks r =
   let size = if is_here " " || is_here "\t" then 1 else if is_here "\u{a0}" then 2 else if is_here "\u{202f}" then 3 else 0 in
   if size > 0 then begin r.at <- r.at + size; blanks r end
 
-(* so many digits, as long as they make no more than [top] *)
+(* So many digits, as long as they make no more than [top]. The numbers with more than eight are all one, for whatever they count is out
+   of range. *)
 let number ?(least = 1) ?(top = max_int) most r =
   let from = r.at in
   let rec go n =
     match peek r with
-    | '0' .. '9' as c when r.at - from < most && (10 * n) + Char.code c - 48 <= top -> r.at <- r.at + 1; go ((10 * n) + Char.code c - 48)
+    | '0' .. '9' as c when r.at - from < most ->
+      let next = Int.min 99_999_999 ((10 * n) + Char.code c - 48) in
+      if next > top then n else begin r.at <- r.at + 1; go next end
     | _ -> n
   in
   let n = go 0 in
@@ -225,15 +230,15 @@ let seconds s =
 
 (* Among other things it has to look like a time, for it ends where that does. *)
 let signed_offset ~alone r =
-  let sign = if accept r "+" then 1 else begin expect r "-"; -1 end in
+  let sign = if accept_one r '+' then 1 else begin expect_one r '-'; -1 end in
   let from = r.at in
   if alone then skip r "0123456789:"
   else begin
     ignore (number ~top:24 2 r);
-    let colon = accept r ":" in
+    let colon = accept_one r ':' in
     ignore (number ~least:(if colon then 1 else 0) ~top:59 2 r);
     let until = r.at in
-    if until - from = (if colon then 5 else 4) && (accept r ":" || not colon) then
+    if until - from = (if colon then 5 else 4) && (accept_one r ':' || not colon) then
       match number ~least:2 ~top:60 2 r with (_ : int) -> () | exception Unlike -> r.at <- until
   end;
   sign * seconds (String.sub r.text from (r.at - from))
@@ -274,6 +279,10 @@ let reading f zone text =
 
 let read_format spec =
   check "YmdHMSLjuVGbBzZ%" spec;
+  (* the parts of a week date begin at the next digit, wherever that is *)
+  let rec next_number most r =
+    match peek r with '0' .. '9' | '\000' -> number most r | _ -> r.at <- r.at + 1; next_number most r
+  in
   let field r c =
     let tell part n = r.told.(part) <- n in
     match c with
@@ -286,9 +295,9 @@ let read_format spec =
       if r.told.(year) = untold then raise_notrace Unlike;
       let y, m, d = Calendar.civil (Calendar.days_of r.told.(year) 1 1 + number 3 r) in
       tell year y; tell month m; tell day d
-    | 'G' -> tell iso_year (number 4 r)
-    | 'V' -> tell iso_week (within 1 53 (number 2 r))
-    | 'u' -> tell iso_day (within 1 7 (number 1 r))
+    | 'G' -> tell iso_year (next_number 4 r)
+    | 'V' -> tell iso_week (within 1 53 (next_number 2 r))
+    | 'u' -> tell iso_day (within 1 7 (next_number 1 r))
     | 'H' -> tell hour (number 2 r)
     | 'M' -> tell minute (number ~least:2 2 r)
     | 'S' -> tell second (number ~least:2 2 r)
@@ -303,12 +312,13 @@ let read_format spec =
          | _, c when Text.has "0123456789/_+-" c -> raise_notrace Unlike
          | _ -> named_offset name);
       skip r ")"
+    (* minutes, of which the seconds have 32 bits *)
     | 'Z' ->
-      let sign = if accept r "+" then 60 else begin expect r "-"; -60 end in
-      tell offset (sign * number ~least:0 15 r)
-    | c -> expect r (String.make 1 c)
+      let sign = if accept_one r '+' then 60 else begin expect_one r '-'; -60 end in
+      tell offset (sign * number ~least:0 ~top:35_791_394 15 r)
+    | c -> expect_one r c
   in
-  reading (fun r -> each spec ~text:(fun c -> expect r (String.make 1 c)) ~field:(field r))
+  reading (fun r -> each spec ~text:(expect_one r) ~field:(field r))
 
 (* ---- without a format ------------------------------------------------------------------------------- *)
 
@@ -317,12 +327,12 @@ let shapes =
   [ (* times *)
     "?h:i"; "?h:i:s"; "?h:i:s.f"; "?HIS"; "th"; "g a"; "g:I a"; "g:i:S a"; "g;I;S:fa"; "?4";
     (* dates *)
-    "Y-m-d"; "Y-m1"; "y-m-d"; "Y/m/d"; "Y/M/D/"; "YMD"; "e-M-D"; "m/d/y"; "m/d"; "d=m_Y"; "d.m.2"; "Yj"; "Y-j"; "Y.j";
+    "Y-m-dn"; "Y-m1"; "y-m-dn"; "Y/m/dn"; "Y/M/D/"; "YMD"; "e-M-D"; "m/d/y"; "m/dn"; "dn=m_Y"; "dn.m.2"; "dn\tm.2"; "Yj"; "Y-j"; "Y.j";
     "dn~b~y"; "dn~b"; "b~d,y"; "b~d,!"; "b~Y1"; "Y~b1"; "y-B-D"; "B-D-y";
     "G-WV"; "G-WV-u"; "G-WVu"; "GWV"; "GWVu"; "GWV-u";
     "w"; "#"; "Y"; "z*"; "(Z)*";
     (* both, some of which end where the date and the time alone would go on *)
-    "Y-m-dTh:i:s"; "Y-M-DTH:I:S.f"; "Y-M-DTH:I:S.fz"; "YMDTh:I:S"; "YMDtHIS"; "YMDt5"; "Y;M;D H;I;S"; "d/B/Y;H;I;S z";
+    "Y-m-dnTh:i:s"; "Y-M-DTH:I:S.f"; "Y-M-DTH:I:S.fz"; "YMDTh:I:S"; "YMDtHIS"; "YMDt5"; "Y;M;D H;I;S"; "d/B/Y;H;I;S z";
     "b~d,?h:i"; "b~d,?h:i:s"; "b~d,g:I a"; "b~d,g:i:S a"; "b~d,?h:i:S z"; "b~d,?h:i:S (Z)" ]
 
 let weekday_name r =
@@ -357,8 +367,8 @@ let part tell r = function
     tell year (if r.at - from = 4 || n > 99 then n else if n < 70 then 2000 + n else 1900 + n)
   | '2' -> let n = number ~least:2 2 r in tell year (if n < 70 then 2000 + n else 1900 + n)
   | 'e' ->
-    let sign = if accept r "+" then 1 else begin expect r "-"; -1 end in
-    tell year (sign * number ~least:4 6 r)
+    let sign = if accept_one r '+' then 1 else begin expect_one r '-'; -1 end in
+    tell year (sign * Int.min 999_999 (number ~least:4 19 r))
   | 'b' -> tell month (1 + named all_months r)
   | 'B' -> tell month (1 + named short_months r)
   | '1' -> tell day 1
@@ -374,7 +384,7 @@ let part tell r = function
   | 'f' -> tell microsecond (fraction 6 r); skip r "0123456789"
   | 'a' ->
     let noon = if accept r "pP" then 12 else begin expect r "aA"; 0 end in
-    ignore (accept r "."); expect r "mM"; ignore (accept r ".");
+    ignore (accept_one r '.'); expect r "mM"; ignore (accept_one r '.');
     if r.at < String.length r.text then expect r " \t\000";
     let shown = r.told.(hour) in
     tell hour untold; tell hour ((shown mod 12) + noon)
@@ -396,15 +406,12 @@ let part tell r = function
     tell hour (number 2 r); tell minute (number 2 r); tell second (number 1 r)
   (* what was said about the time before is forgotten *)
   | 'w' -> tell day_of_week (weekday_name r); List.iter (fun part -> tell part untold) [ hour; minute; second; second_time ]; tell microsecond 0
-  (* [2 Sun] is the second Sunday from the date on. A number can have 13 digits; with more than eight it is refused here. *)
+  (* [2 Sun] is the second Sunday from the date on *)
   | '#' ->
-    let rec signed n = if accept r "+" then signed n else if accept r "-" then signed (-n) else begin skip r " \t"; n * number 8 r end in
+    let rec signed n = if accept_one r '+' then signed n else if accept_one r '-' then signed (-n) else begin skip r " \t"; n * number 13 r end in
     let n = signed 1 in
-    let from = r.at in
-    ignore (number ~least:0 5 r);
-    let is_too_large = r.at > from in
     blanks r;
-    tell later (if is_too_large then nowhere else get r.told later 0 + (7 * if n > 0 then n - 1 else n));
+    tell later (get r.told later 0 + (7 * if n > 0 then n - 1 else n));
     tell day_of_week (weekday_name r)
   | 'z' ->
     if Text.is_at r.text "GMT" r.at then r.at <- r.at + 3;
@@ -431,9 +438,9 @@ let part tell r = function
   | ':' -> expect r ":."
   | '=' -> expect r ".-\t"
   | '_' -> expect r ".-"
-  | ';' -> expect r ":"
-  | ('(' | ')') as c -> ignore (accept r (String.make 1 c))
-  | c -> expect r (String.make 1 c)
+  | ';' -> expect_one r ':'
+  | ('(' | ')') as c -> ignore (accept_one r c)
+  | c -> expect_one r c
 
 (* What programs write is read without looking at all the shapes. *)
 let as_programs_write =
@@ -444,7 +451,7 @@ let as_programs_write =
         expect r "T ";
         shape "H:I:S";
         if peek r = '.' then shape ".f";
-        if peek r = 'Z' then shape "Z" else if r.at < String.length r.text then shape "z"
+        if accept_one r 'Z' then r.told.(offset) <- 0 else if r.at < String.length r.text then shape "z"
       end)
 
 let in_any_shape zone text =

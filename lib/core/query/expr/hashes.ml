@@ -20,6 +20,7 @@ let index_key v =
   let int32 n = Buffer.add_int32_le b (Int32.of_int n) in
   let text s = Buffer.add_string b s; Buffer.add_char b '\000' in
   let rec add ?name v =
+    Pace.step ();
     int32 number_of_type.(Bson.type_rank v);
     Option.iter text name;
     match (v : Bson.t) with
@@ -139,10 +140,10 @@ let hash answer c =
   Computed
     (fun env ->
       match value env input with
-      | String s -> hashed s env
+      | String s when Text.is_valid s -> hashed s env
       | Binary { subtype; data } -> hashed (Notation.stored subtype data) env
       | v when nothing v -> Null
-      | v -> needs 10754000 c.op "a string or binary data" v)
+      | v -> needs 10754000 c.op "a string in UTF-8 or binary data" v)
 
 let find : string -> (call -> t) option = function
   | "$toHashedIndexKey" -> Some (fun c -> let e = build (late c) c.arg in Computed (fun env -> Int64 (index_key (value env e))))

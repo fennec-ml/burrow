@@ -1,7 +1,7 @@
 let sign x = if x > 0. then 1 else if x < 0. then -1 else 0
 
 (* in which direction one goes around the middle of a plane, from [a] by [b] and [c] back to [a] *)
-let around a b c =
+let winding a b c =
   let products = Globe.products in
   let go (x, y) (x', y') =
     let k = if products x x' y y' > 0. then -1. else 1. in
@@ -30,7 +30,7 @@ let close (a : Globe.t) (b : Globe.t) (c : Globe.t) =
   in
   if volume <> 0. then sign volume
   else
-    let on_plane f = around (f a) (f b) (f c) in
+    let on_plane f = winding (f a) (f b) (f c) in
     match on_plane (fun p -> (p.y, p.z)) with
     | 0 -> ( match on_plane (fun p -> (p.z, p.x)) with 0 -> on_plane (fun p -> (p.x, p.y)) | side -> side)
     | side -> side
@@ -38,8 +38,11 @@ let close (a : Globe.t) (b : Globe.t) (c : Globe.t) =
 (* more than all that rounding can do *)
 let clear = 1.6e-15
 
-let of_way a b c =
-  let volume = Globe.(dot (cross a b) c) in
+let of_way (a : Globe.t) (b : Globe.t) (c : Globe.t) =
+  let products = Globe.products in
+  let x = products a.y b.z (-.a.z) b.y and y = products a.z b.x (-.a.x) b.z and z = products a.x b.y (-.a.y) b.x in
+  let along = z *. c.z in
+  let volume = products x c.x y c.y +. along in
   if volume > clear then 1 else if volume < -.clear then -1 else if Globe.(same a b || same b c || same c a) then 0 else close a b c
 
 let in_order a b c ~around:o =

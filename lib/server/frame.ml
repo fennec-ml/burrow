@@ -62,8 +62,13 @@ let msg s flags =
   | Some body, beside -> Bson.Document (List.fold_left add (Bson.fields body) (List.rev beside))
   | None, _ -> refuse 40587 "OP_MSG messages must have a body"
 
+(* what drivers sent until 2017 *)
+let no_more = 5739101
+
 let query s =
   let collection, at = text s (header + 4) in
+  if not (String.ends_with ~suffix:".$cmd" collection) then
+    refuse no_more "OP_QUERY is no longer supported. The client driver may require an upgrade. For more details see https://dochub.mongodb.org/core/legacy-opcode-removal";
   let command = Bson.fields (fst (Codec.decode_at s (at + 8))) in
   let db = match String.index_opt collection '.' with Some i -> String.sub collection 0 i | None -> collection in
   Bson.Document (if List.mem_assoc "$db" command then command else command @ [ ("$db", Bson.String db) ])
@@ -86,7 +91,7 @@ let parse s =
     if flags land unknown <> 0 then malformed (Printf.sprintf "the flags %#x" flags);
     { message with command = told (fun () -> msg s flags); no_reply = flags land more_to_come <> 0; goes_on = flags land exhaust_allowed <> 0 }
   | op when op = op_query ->
-    let wrong (_, why) = (invalid, "Client Error: bad object in message: " ^ why) in
+    let wrong (code, why) = if code = no_more then (code, why) else (invalid, "Client Error: bad object in message: " ^ why) in
     { message with command = Result.map_error wrong (told (fun () -> query s)); old = true }
   | op -> malformed (Printf.sprintf "operation %d" op)
 
@@ -95,8 +100,11 @@ let parse s =
 (* after the header: no flags, and a section of the first kind *)
 let before_document = 5
 
-(* no flags, no cursor, from the first on, one document *)
+(* flags, no cursor, from the first on, one document *)
 let before_old = 20
+
+let failed = 2l
+let may_wait = 8l
 
 let message ~op ~id ~to_ ~before parts =
   let bytes, length = Codec.assemble_after (header + before) parts in
@@ -109,6 +117,7 @@ let reply m ?(nth = 0) ?(more = false) parts =
   let id = nth + 1 and to_ = if nth = 0 then m.id else nth in
   if m.old then begin
     let bytes, length = message ~op:op_reply ~id ~to_ ~before:before_old parts in
+    Bytes.set_int32_le bytes header (match m.command with Error (code, _) when code = no_more -> failed | _ -> may_wait);
     Bytes.set_int32_le bytes (header + before_old - 4) 1l;
     (bytes, length)
   end

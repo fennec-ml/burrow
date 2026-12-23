@@ -3,6 +3,3 @@
 
 val find : string -> (Term.call -> Term.t) option
 (** The operator of this name, as ["$getField"]. *)
-
-val last_of_each : (string * 'a) list -> (string * 'a) list
-(** Where a name comes more than once, its last value in the place of the first. *)

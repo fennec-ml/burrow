@@ -1,4 +1,9 @@
-(** What selectors ask about places, which are {!Geojson} or plain [[longitude, latitude]] pairs. An array may hold several. *)
+(** What selectors ask about places, which are {!Geojson} or plain [[longitude, latitude]] pairs. An array may hold several.
+
+    {[
+      let around = Bson.(doc [ ("$centerSphere", array [ array [ float 13.4; float 52.5 ]; float (1000. /. Globe.earth) ]) ]) in
+      (Geo.within "$geoWithin" around).holds (Bson.array [ Float 13.405; Float 52.502 ])
+    ]} *)
 
 type t = {
   area : Area.t;  (** where the points are that pass *)
@@ -8,7 +13,7 @@ type t = {
 }
 
 val places : Bson.t -> (Bson.t * Geojson.t) list
-(** Those that a value has: itself, and the elements of an array. What is none is left out. *)
+(** Those that a value has: itself, and the elements of an array. What is none is left out, but one can have a {!Geojson.flaw}. *)
 
 val within : string -> Bson.t -> t
 (** From [$geoWithin], or its older name [$within], and the operand: [$geometry], [$centerSphere], or on the plane [$box], [$center] and

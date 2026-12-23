@@ -3,6 +3,12 @@ type t = Point of Globe.t | Line of Globe.t array | Polygon of Ring.t list | Dra
 let polygon rings = Polygon (List.map Ring.make rings)
 let drawn points = let border = Ring.make points in Drawn { border; is_inside = border.points == points }
 
+let circle = function
+  | Point p -> Globe.around [| p |]
+  | Line l -> Globe.around l
+  | Polygon ({ circle; _ } :: _) -> circle
+  | Polygon [] | Drawn _ -> Globe.everywhere
+
 let holds t p =
   match t with
   | Point _ | Line _ -> false

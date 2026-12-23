@@ -6,8 +6,9 @@
     - [mongodb://…] and [mongodb+srv://…] are a MongoDB server.
 
     Options of a [burrow://] address: [sync=full], [sync=relaxed] or [sync=none] says what a write waits for, see
-    {!durability}; [readonly] refuses writes from the endpoint, and [tls&cert=…&key=…] encrypts it. [nosync] is short for
-    [sync=none].
+    {!durability}, and [nosync] is short for [sync=none]. For the endpoint, [readonly] refuses writes from there,
+    [tls&cert=…&key=…] encrypts it, and with [replicaset=main] clients see a replica set of this name: many libraries use
+    transactions and change streams only with one.
 
     A [mongodb://] address has the options of MongoDB's drivers. One that they do not have is a mistake, such as [tsl=true]: what is
     meant would silently not be so.
@@ -39,6 +40,7 @@ type endpoint = {
   login : (string * string) option;  (** user and password *)
   tls : (string * string) option;  (** files with the certificate and its key *)
   read_only : bool;
+  replica_set : string option;  (** the name of the one that clients are to see *)
 }
 
 type t =

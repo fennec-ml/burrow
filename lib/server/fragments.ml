@@ -5,7 +5,12 @@ let most = (16 * 1024 * 1024) + 8192
 let largest = (16 * 1024 * 1024) + 16384
 
 let size_of (name, part) =
-  let size = match part with Codec.Value v -> Codec.length v | Raw doc -> String.length doc | (Raws _ | Parts _) as part -> String.length (Codec.assemble [ ("", part) ]) in
+  let size =
+    match part with
+    | Codec.Value v -> Codec.length v
+    | Raw doc -> String.length doc
+    | (Raws _ | Parts _) as part -> String.length (Codec.assemble [ ("", part) ])
+  in
   2 + String.length name + size
 
 let size fields = List.fold_left (fun n field -> n + size_of field) 5 fields

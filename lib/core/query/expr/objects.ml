@@ -5,16 +5,6 @@ let a_name = "a string as the name of the field"
 
 let without name = List.filter (fun (k, _) -> not (String.equal k name))
 
-(* where a name comes more than once, its last value in the place of the first *)
-let last_of_each fields =
-  let rec again = function [] -> false | (name, _) :: rest -> List.exists (fun (k, _) -> String.equal k name) rest || again rest in
-  if List.compare_length_with fields 16 <= 0 && not (again fields) then fields
-  else
-    let values = Hashtbl.create 64 in
-    List.iter (fun (name, v) -> Hashtbl.replace values name v) fields;
-    let value (name, _) = let v = Hashtbl.find_opt values name in Hashtbl.remove values name; Option.map (fun v -> (name, v)) v in
-    List.filter_map value fields
-
 let get c =
   let c = late c in
   let name, input =
@@ -44,7 +34,7 @@ let set c =
     | v -> needs 4161107 c.op a_name v
   in
   let name =
-    match List.assoc "field" (Bson.fields c.arg) with
+    match List.assoc "field" (last_ones (Bson.fields c.arg)) with
     | String s when Bson.is_operator_key s ->
       refuse 4161108 "%s takes a name and no path: write {$literal: '%s'} if this is one" c.op s
     | Document [ (("$literal" | "$const"), v) ] -> written v
@@ -81,7 +71,7 @@ let of_array op v =
   | Array [] -> Bson.Document []
   | Array (first :: _ as l) ->
     let read = match first with Array _ -> pair | Document _ -> field | v -> needs 40398 op pairs v in
-    Document (last_of_each (List.map read l))
+    Document (Latest.of_list (List.map read l))
   | v -> needs 40386 op "an array" v
 
 let find : string -> (call -> t) option = function

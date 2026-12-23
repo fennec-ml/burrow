@@ -5,6 +5,9 @@
       Wide.find fields "b" = At (1, Bson.int 2) && Wide.find fields "c" = Nowhere
     ]} *)
 
+val narrow : int
+(** So many are found sooner one by one than in a table. *)
+
 val few : 'a list -> bool
 (** Whether going through all of them for each of them is the fastest. *)
 

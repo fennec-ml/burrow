@@ -41,6 +41,22 @@ val chord : t -> t -> float
 val chord_of : float -> float
 (** That of an angle. *)
 
+(** {2 Circles that have all of something} *)
+
+type circle = { middle : t; cosine : float  (** of the angle from the middle to the border *) }
+
+val everywhere : circle
+
+val around : t array -> circle
+(** Some points, and the ways between them. It is {!everywhere} if they are not well within one half of the earth. *)
+
+val is_in : circle -> t -> bool
+
+val are_apart : circle -> circle -> bool
+(** Nothing is in both, nor nearer to something in the other than about a centimetre. *)
+
+(** {2 Arcs} *)
+
 val across : t -> t -> t
 (** To the left of the arc from one to the other; not of length one. *)
 
