@@ -54,7 +54,8 @@ commits them together with one wait for the disk. A single writer pays for one w
 If nobody else is writing and nothing would wait, the caller does this itself and saves the way through the queue. Then the observers hear of it, and
 then the write returns.
 
-A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context.
+A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context,
+or by its thread where there is no scheduler.
 
 ## A read
 
