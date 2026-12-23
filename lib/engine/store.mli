@@ -21,7 +21,7 @@ val directory : ?sync:bool -> string -> string
     @param sync waits until it is on the disk *)
 
 val open_ : ?map_size:int -> ?max_dbs:int -> ?durability:durability -> string -> t
-(** [map_size], in bytes, is the most the file can grow to: address space, not memory or disk. A terabyte unless given. *)
+(** [map_size], in bytes, is the most the file can grow to, 64 terabytes unless given. It costs nothing before the file does. *)
 
 exception Closed
 

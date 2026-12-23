@@ -7,6 +7,8 @@
 #include <caml/mlvalues.h>
 #include <stddef.h>
 
+#include "names.h"
+
 enum {
   Bool, Int, Int64, Float, String, Document, Array, Object_id, Date, Timestamp, Binary, Regex, Decimal128, Code, Code_with_scope, Symbol
 };

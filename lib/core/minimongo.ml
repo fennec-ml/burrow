@@ -21,18 +21,17 @@ let made = Atomic.make 0
 let holding state gen_id = { number = Atomic.fetch_and_add made 1; writing = Mutex.create (); state = Atomic.make state; live = Live.create (); gen_id }
 let create ?(gen_id = fun () -> Id.random_id ()) () = holding empty gen_id
 
-(* The events go into the queue together with the new state, and out to the observers after the lock. *)
-let become t state events =
+(* What is written goes into the queue together with the new state, and out to the observers after the lock. *)
+let become t state writes =
   let version = state.version + 1 in
   Atomic.set t.state { state with version };
-  let fan = Live.fan t.live in
-  if Fanout.count fan > 0 then List.iter (fun written -> Fanout.enqueue fan (Live.Written { written with at = version })) events
+  if writes <> [] && Live.is_observed t.live then Fanout.enqueue (Live.fan t.live) (Written (version, writes))
 
 let commit t f =
   let result =
     Mutex.protect t.writing (fun () ->
-        let state, events, result = f (Atomic.get t.state) in
-        become t state events;
+        let state, writes, result = f (Atomic.get t.state) in
+        become t state writes;
         result)
   in
   Fanout.pump (Live.fan t.live);
@@ -44,7 +43,7 @@ type handle = { stop : unit -> unit }
 
 let listen t f =
   let fan = Live.fan t.live in
-  let sub = Fanout.subscribe fan (function Live.Written w -> f w | Many _ | Again _ -> ()) in
+  let sub = Fanout.subscribe fan (function Live.Written (_, writes) -> List.iter f writes | Again _ -> ()) in
   { stop = (fun () -> Fanout.unsubscribe fan sub) }
 
 (* ---- indexes ------------------------------------------------------------------ *)
@@ -265,7 +264,9 @@ let tx_restore t before =
       let undo (at, (is, was)) =
         if was == Bson.Null then removed at is else if is == Bson.Null then inserted at was else updated at is was
       in
-      ({ before with version = now.version }, List.map undo (Docs.changes now.docs before.docs), ()))
+      (* one that was removed and put again has two places, and is gone from one before it is back at the other *)
+      let new_ones, others = List.partition (fun (_, (_, was)) -> was == Bson.Null) (Docs.changes now.docs before.docs) in
+      ({ before with version = now.version }, List.map undo (new_ones @ others), ()))
 
 (* ---- drafts --------------------------------------------------------------------------- *)
 
@@ -357,11 +358,10 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 let aggregate ?others t stages =
   let pipeline = Aggregate.compile ~indexes:(indexes t) stages in
   let first, rest = Aggregate.split pipeline in
-  let read =
-    Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others
-  in
+  let read = Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others in
+  let of_other = Option.map (fun other name -> indexes (other name)) others in
   let cur = find t ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
-  let docs = Aggregate.run ?read rest (window (state cur) cur) in
+  let docs = Aggregate.run ?read ?indexes:of_other rest (window (state cur) cur) in
   match Aggregate.output pipeline with
   | None -> docs
   | Some o ->

@@ -89,7 +89,6 @@ val combine : call -> t list -> (env -> Bson.t) -> t
 (** What is computed from these terms; a constant if they are. *)
 
 val map : call -> (Bson.t -> Bson.t) -> t -> t
-val map2 : call -> (Bson.t -> Bson.t -> Bson.t) -> t -> t -> t
 
 val prepared : t list -> (env -> 'a) -> env -> 'a
 (** Something other than a value, worked out once if it needs no more than constants. *)

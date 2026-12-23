@@ -90,6 +90,22 @@ let%test_unit "reading, in batches" =
       refused 73 (fun () -> Client.run (server.connect ()) ~db:"../up" (find []));
       refused 59 (fun () -> run [ ("nonsense", i 1) ]))
 
+let%test_unit "a cursor that stays open at the end of a capped collection" =
+  with_client (fun _ run ->
+      ignore (run [ ("create", s "c"); ("capped", yes); ("size", i 100_000) ]);
+      ignore (run (insert (numbered 3)));
+      let open_ more = run ([ ("find", s "c"); ("tailable", yes) ] @ more) in
+      let first = open_ [ ("filter", d [ ("_id", d [ ("$gt", i 0) ]) ]); ("awaitData", yes) ] in
+      let more ms = run [ ("getMore", cursor first); ("collection", s "c"); ("maxTimeMS", i ms) ] in
+      is "what is there" "cursor.firstBatch.1._id" (i 2) first;
+      is "nothing new" "cursor.nextBatch" (l []) (more 1);
+      ignore (run (insert [ d [ ("_id", i 9) ] ]));
+      let news = more 10_000 in
+      is "what came" "cursor.nextBatch.0._id" (i 9) news;
+      is "and it goes on" "cursor.id" (cursor first) news;
+      is "as they lie, whatever index it is given" "cursor.firstBatch.0._id" (i 0) (open_ [ ("hint", s "_id_"); ("min", d [ ("_id", i 2) ]) ]);
+      refused 2 (fun () -> open_ [ ("sort", d [ ("_id", i 1) ]) ]))
+
 let%test_unit "large documents come in several replies" =
   with_client (fun _ run ->
       let large n = d [ ("_id", i n); ("x", s (String.make 7_000_000 'x')) ] in

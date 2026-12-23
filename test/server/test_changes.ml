@@ -85,16 +85,18 @@ let%test_unit "in all databases" =
 
 let%test_unit "it waits for something to happen" =
   with_server (fun server ->
-      let one = Client.run (server.connect ()) ~db:"t" and other = Client.run (server.connect ()) ~db:"t" in
+      let one = Client.run (server.connect ()) ~db:"t" and other = Client.run (server.connect ()) in
       ignore (one (insert (i 0)));
       let id = cursor (watch one) in
+      let waits () = get "inprog.0.op" (other ~db:"admin" [ ("currentOp", i 1); ("op", s "getmore") ]) = s "getmore" in
+      let other = other ~db:"t" in
       let start = Unix.gettimeofday () in
       same "for so long" [] (kinds (next one id ~wait:100));
       check "at least" (Unix.gettimeofday () -. start >= 0.1);
       Eio.Fiber.both
         (fun () -> same "and no longer" [ "insert 1" ] (kinds (next one id ~wait:10_000)))
         (fun () ->
-          Eio_unix.sleep 0.05;
+          while not (waits ()) do Eio_unix.sleep 0.005 done;
           refused 143 (fun () -> next other id);
           ignore (other (insert (i 1)))))
 

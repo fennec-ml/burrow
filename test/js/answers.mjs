@@ -81,11 +81,14 @@ const indexed = (docs, fields) => {
   return c;
 };
 
+// a collection does not sort what it looks up by its _id alone, and may not refuse the sort then; an array knows nothing of that
+const inArray = (q) => (Object.keys(q.q ?? {}).join() === "_id" && typeof q.q._id === "number" ? { ...q, sort: {} } : q);
+
 const finding = (topic, name, indexes) => {
   const bare = db.collection(name), quick = indexed(documents[name], indexes);
   ask(`${topic}, bare`, topic, (q) => found(q, bare.find(...query(q)).fetch()));
   ask(`${topic}, with indexes`, topic, (q) => found(q, quick.find(...query(q)).fetch()));
-  ask(`${topic}, plain objects`, topic, (q) => found(q, find(documents[name], q.q ?? {}, { ...query(q)[1], useBigInt64: true })));
+  ask(`${topic}, plain objects`, topic, (q) => found(q, find(documents[name], q.q ?? {}, { ...query(inArray(q))[1], useBigInt64: true })));
 };
 
 finding("values", "values", ["a"]);
@@ -138,7 +141,9 @@ ask("update of plain objects", "update", ({ d, q = {}, u, filters, upsert }) => 
 if (!lite) {
   ask("expressions", "expr", (e) => project(documents.one[0], { _id: 0, v: e, t: { $type: e } }, { useBigInt64: true }));
   ask("pipelines", "aggregate", (stages) => db.collection("docs").aggregate(stages).fetch());
-  ask("pipelines, plain objects", "aggregate", (stages) => aggregate(documents.docs, stages, { collections: documents, useBigInt64: true }));
+  const over = (from, stages) => aggregate(documents[from], stages, { collections: documents, useBigInt64: true });
+  ask("pipelines, plain objects", "aggregate", (stages) => over("docs", stages));
+  ask("pipelines over documents of their own", "stages", ({ from, ask }) => over(from, ask));
 
   const target = db.collection("target");
   target.createIndex({ k: 1 }, { unique: true, sparse: true });
@@ -152,7 +157,7 @@ if (!lite) {
 
 // a selector and an update alone say nothing of what a change stream would tell
 topics.delete("changes");
-if (lite) for (const topic of ["indexes", "expr", "aggregate", "output"]) topics.delete(topic);
+if (lite) for (const topic of ["indexes", "expr", "aggregate", "stages", "output"]) topics.delete(topic);
 if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 
 if (wrong.length) {

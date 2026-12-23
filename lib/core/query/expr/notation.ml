@@ -34,6 +34,17 @@ let text_of_whole base n =
   in
   (if n < 0L then "-" else "") ^ go n ""
 
+(* a double that is as good as the decimal: not infinite, and not smaller than [least] *)
+let nearest ~least d f =
+  match (d : Decimal.t) with
+  | Finite _ when Float.is_finite f && (Float.abs f >= least || Decimal.(compare d zero) = 0) -> f
+  | Finite _ -> unfit ()
+  | Infinity _ | Nan -> f
+
+let float_of_text s =
+  let d = or_unfit (Decimal.of_string s) in
+  nearest ~least:(Float.succ 0.) d (float_of_string s)
+
 (* ---- bytes as text ------------------------------------------------------------------------ *)
 
 let hex s = String.init (2 * String.length s) (fun i -> "0123456789ABCDEF".[(Char.code s.[i / 2] lsr if i land 1 = 0 then 4 else 0) land 15])

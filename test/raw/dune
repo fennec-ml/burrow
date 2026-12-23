@@ -8,3 +8,9 @@
  (libraries burrow burrow.core burrow_raw burrow_lmdb hunt.unit unix)
  (preprocess
   (pps hunt.ppx)))
+
+(rule
+ (alias runtest)
+ (package burrow)
+ (action
+  (run sh %{dep:names.sh} %{dep:../../lib/raw/libburrow_raw_stubs.a} %{dep:../../lib/lmdb/libburrow_lmdb_stubs.a})))

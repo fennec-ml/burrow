@@ -79,11 +79,6 @@ let combine c terms f =
 
 let map c f a = match a with Constant v -> combine c [] (fun _ -> f v) | Computed a -> Computed (fun env -> f (a env))
 
-let map2 c f a b =
-  match (a, b) with
-  | Computed a, Constant b -> Computed (fun env -> f (a env) b)
-  | _ -> combine c [ a; b ] (fun env -> let a = value env a in f a (value env b))
-
 (* ---- parts that may be dropped ------------------------------------------------- *)
 
 type part = { term : t; failed : exn option; used : t list }
@@ -135,7 +130,13 @@ let as_long (v : Bson.t) =
 
 let unary f c = map c (f c.op) (one c)
 let unary_or_null f = unary (fun op v -> if nothing v then Bson.Null else f op v)
-let binary f c = let a, b = two c in map2 c (f c.op) a b
+
+let binary f c =
+  let f = f c.op in
+  match two c with
+  | Computed a, Constant b -> Computed (fun env -> f (a env) b)
+  | a, b -> combine c [ a; b ] (fun env -> let a = value env a in f a (value env b))
+
 let binary_or_null f = binary (fun op a b -> if nothing a || nothing b then Bson.Null else f op a b)
 
 type order = As_written | From_the_left | In_order | In_any_order

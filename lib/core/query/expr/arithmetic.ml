@@ -230,9 +230,10 @@ let ratio text = Decimal.mul (Option.get (Decimal.of_string text))
 let to_radians = ratio "0.01745329251994329576923690768488613"
 let to_degrees = ratio "57.29577951308232087679815481410517"
 
-(* its argument is no list *)
+(* alone among the operators of one argument it takes no list *)
 let sigmoid c =
   let of_number = real ~code:14 (fun x -> 1. /. (1. +. Stdlib.exp (-.x))) Decimal_math.sigmoid c.op in
+  (match c.arg with Array _ -> needs 14 c.op "a number" c.arg | _ -> ());
   map c (fun v -> if nothing v then Bson.Null else of_number v) (build c c.arg)
 
 (* ---- bits ---------------------------------------------------------------------------------------- *)
