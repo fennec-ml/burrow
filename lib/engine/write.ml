@@ -36,36 +36,29 @@ let duplicate (w : work) (spec : Key.spec) key =
   Refused.duplicate ~index:spec.name key
 
 let check_unique (w : work) (index : Catalog.index) ~id doc keys =
-  if Place.unique index.spec then
+  if Key.is_unique index.spec then
     List.iter
       (fun key ->
-        let same = Store.entries_of w.txn index.table { lo = key; hi = Index.successor key } in
+        let same = Store.entries_of w.txn index.table (Plan.point key) in
         if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
-          duplicate w index.spec (List.find (fun values -> String.equal (Index.key index.spec values) key) (Key.of_document index.spec doc)))
+          duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
       keys
 
 let enter (w : work) (index : Catalog.index) ~id key = Store.put w.txn index.table (key ^ id) id
 let leave (w : work) (index : Catalog.index) ~id key = ignore (Store.del w.txn index.table (key ^ id))
 
-(* both sorted *)
-let rec minus a b =
-  match (a, b) with
-  | [], _ -> []
-  | l, [] -> l
-  | x :: a', y :: b' -> ( match String.compare x y with 0 -> minus a' b' | c when c < 0 -> x :: minus a' b | _ -> minus a b')
-
 (* what each index loses and gains, checked before anything is written *)
 let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
-  let keys index = function Some doc -> (Index.entries index doc : Index.entries) | None -> { keys = []; opened = false; cut = false } in
+  let keys (index : Catalog.index) = function Some doc -> Index.entries index.spec doc | None -> { keys = []; opened = false; cut = false } in
   List.filter_map
     (fun (index : Catalog.index) ->
       match (before, after) with
-      | Some a, Some b when Index.untouched index a b -> None
+      | Some a, Some b when Key.untouched index.spec a b -> None
       | _ ->
         let old = keys index before and now = keys index after in
-        let gained = minus now.keys old.keys in
+        let gained = Key.minus now.keys old.keys in
         if check then Option.iter (fun doc -> check_unique w index ~id doc gained) after;
-        Some (index, now, minus old.keys now.keys, gained))
+        Some (index, now, Key.minus old.keys now.keys, gained))
     c.indexes
 
 let move t w c ~id moves =
@@ -118,7 +111,7 @@ let add t (w : work) c ?(make_id = new_id) doc =
   let encoded = encode doc in
   let moves = moves w c ~check:true ~id:key ~after:doc () in
   let records = records t w c in
-  if not (Store.add w.txn records key encoded) then duplicate w Place.ids [ id ];
+  if not (Store.add w.txn records key encoded) then duplicate w Key.id [ id ];
   if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
   move t w c ~id:key moves;
   Capped.entered t.catalog w c (String.length encoded);
@@ -242,7 +235,7 @@ let fill t (w : work) c (index : Catalog.index) ~from ~most =
       (fun (id, data) ->
         Catalog.keep_pace w;
         let doc = Codec.decode data in
-        let e = Index.entries index doc in
+        let e = Index.entries index.spec doc in
         check_unique w index ~id doc e.keys;
         note t w c index e;
         List.iter (enter w index ~id) e.keys;
