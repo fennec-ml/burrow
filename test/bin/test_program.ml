@@ -1,0 +1,152 @@
+(* From the first line of its log to its exit code, as those see it who start a mongod. *)
+
+let some_docs = [ d [ ("_id", i 1) ]; d [ ("_id", i 2) ] ]
+
+let%test_unit "it says what it is" =
+  let code, said = outcome [ "--version" ] in
+  check_eq "the version" ~expected:0 ~got:code;
+  check "as mongod does" (String.starts_with ~prefix:"db version v" said);
+  let code, said = outcome [ "--help" ] in
+  check_eq "help" ~expected:0 ~got:code;
+  says "it names the options" "--dbpath TEXT" said
+
+let%test_unit "it starts, answers, ends, and has kept everything" =
+  let dir = directory () and pid_file = Filename.concat (directory ()) "pid" in
+  serving [ "--dbpath"; dir; "--pidfilepath"; pid_file ] (fun t port ->
+      check_eq "its number" ~expected:(string_of_int t.pid ^ "\n") ~got:(read pid_file);
+      with_client port (fun ask ->
+          is "written" (i 2) (get "n" (insert ask "shop" some_docs));
+          is "it has its options" (s dir) (get "parsed.storage.dbPath" (ask "admin" [ ("getCmdLineOpts", i 1) ]));
+          (* which is a library that not every program has *)
+          let by_text = d [ ("key", d [ ("a", s "text") ]); ("name", s "text") ] in
+          is "it can search texts" (i 2) (get "numIndexesAfter" (ask "shop" [ ("createIndexes", s "c"); ("indexes", Array [ by_text ]) ])));
+      ends_well t;
+      List.iter (fun (id, what) -> check what (logged (said t) id <> None)) [ (23377, "the signal"); (20565, "the end"); (23138, "the exit code") ]);
+  check_eq "nobody has the directory" ~expected:"" ~got:(read (Filename.concat dir "mongod.lock"));
+  serving [ "--dbpath"; dir ] (fun t port ->
+      check "nothing was wrong" (logged (said t) 22271 = None);
+      with_client port (fun ask -> is "it is all there" (i 2) (count ask "shop")))
+
+let%test_unit "killed, it loses nothing that it said is on the disk" =
+  let dir = directory () in
+  serving [ "--dbpath"; dir ] (fun t port ->
+      with_client port (fun ask -> ignore (insert ask "shop" some_docs ~concern:[ ("j", Bson.bool true) ]));
+      signal t Sys.sigkill;
+      ignore (code t));
+  serving [ "--dbpath"; dir ] (fun t port ->
+      check "it says that it was" (logged (said t) 22271 <> None);
+      with_client port (fun ask -> is "all there" (i 2) (count ask "shop")))
+
+let%test_unit "in memory" =
+  let temporary = directory () in
+  let there () = Array.length (Sys.readdir temporary) in
+  let memory f = serving ~env:[ ("TMPDIR", temporary) ] [ "--memory" ] f in
+  memory (fun t port ->
+      with_client port (fun ask -> ignore (insert ask "shop" some_docs));
+      check_eq "it has a directory" ~expected:1 ~got:(there ());
+      ends_well t);
+  check_eq "that goes with it" ~expected:0 ~got:(there ());
+  memory (fun t port ->
+      with_client port (fun ask -> is "nothing is left" (i 0) (count ask "shop"));
+      signal t Sys.sigint;
+      signal t Sys.sigint;
+      ignore (code t));
+  check_eq "also if it is told twice" ~expected:0 ~got:(there ())
+
+let%test_unit "the command shutdown" =
+  serving [ "--memory" ] (fun t port ->
+      with_client port (fun ask -> try ignore (ask "admin" [ ("shutdown", i 1) ]) with End_of_file | Eio.Io _ -> ());
+      check_eq "ends it well" ~expected:0 ~got:(code t))
+
+let%test_unit "what cannot be" =
+  let fails what expected ~because args =
+    let code, said = outcome args in
+    check_eq what ~expected ~got:code;
+    says what because said
+  in
+  fails "an unknown option" 2 ~because:"unrecognised option '--prot'" [ "--prot" ];
+  fails "an option for another server" 1 ~because:"sharded cluster" [ "--shardsvr"; "--memory" ];
+  fails "no directory" 100 ~because:"NonExistentPath" [ "--dbpath"; "/there/is/none" ];
+  let mongodb = directory () in
+  write (Filename.concat mongodb "WiredTiger.wt") "";
+  fails "the files of a MongoDB" 100 ~because:"mongorestore" [ "--dbpath"; mongodb ];
+  let dir = directory () in
+  serving [ "--dbpath"; dir ] (fun _ port ->
+      fails "a directory that another has" 100 ~because:"DBPathInUse" [ "--dbpath"; dir; "--port"; "0"; "--nounixsocket" ];
+      fails "a port that another has" 48 ~because:"ddress already in use" [ "--memory"; "--port"; string_of_int port; "--nounixsocket" ])
+
+let%test_unit "in the background" =
+  need_ports ();
+  let dir = directory () and there = directory () in
+  let log = Filename.concat there "log" in
+  let code, said = outcome [ "--dbpath"; dir; "--port"; "0"; "--unixSocketPrefix"; there; "--logpath"; log; "--fork" ] in
+  let shutdown () = outcome [ "--dbpath"; dir; "--shutdown" ] in
+  Fun.protect ~finally:(fun () -> ignore (shutdown ())) (fun () ->
+      check_eq said ~expected:0 ~got:code;
+      says "who has started it" "child process started successfully, parent exiting" said;
+      check "it can be reached at once" (logged (read log) 23016 <> None);
+      let code, said = shutdown () in
+      check_eq "it is ended by its directory" ~expected:0 ~got:code;
+      says "that says which" "killing process with pid: " said;
+      check "it has come to its end" (logged (read log) 23138 <> None));
+  let code, said = shutdown () in
+  check_eq "there is none any more" ~expected:1 ~got:code;
+  says "and that is said" "There doesn't seem to be a server running" said
+
+let%test_unit "whether it answers" =
+  need_ports ();
+  let there = directory () in
+  let t = start [ "--memory"; "--port"; "0"; "--unixSocketPrefix"; there ] in
+  Fun.protect ~finally:(fun () -> signal t Sys.sigkill; ignore (code t)) (fun () ->
+      let port = string_of_int (port t) in
+      let ping () = outcome [ "ping"; "--port"; port; "--unixSocketPrefix"; there ] in
+      let socket = Filename.concat there ("mongodb-" ^ port ^ ".sock") in
+      check "its socket is for nobody else" ((Unix.stat socket).st_perm = 0o700);
+      check_eq "it does" ~expected:(0, "it answers\n") ~got:(ping ());
+      ends_well t;
+      check "its socket is gone" (not (Sys.file_exists socket));
+      let code, said = ping () in
+      check_eq "it does not" ~expected:1 ~got:code;
+      says "and why" "Connection refused" said)
+
+let%test_unit "its log in a file" =
+  need_ports ();
+  let there = directory () in
+  let log = Filename.concat there "log" in
+  let files () = List.sort compare (Array.to_list (Sys.readdir there)) in
+  write log "of another one\n";
+  let t = start [ "--memory"; "--port"; "0"; "--nounixsocket"; "--logpath"; log ] in
+  Fun.protect ~finally:(fun () -> signal t Sys.sigkill; ignore (code t)) (fun () ->
+      ignore (port ~log t);
+      check_eq "the older one has another name" ~expected:2 ~got:(List.length (files ()));
+      signal t Sys.sigusr1;
+      until t "a third one" (fun () -> if List.length (files ()) = 3 && Sys.file_exists log then Some () else None);
+      signal t Sys.sigusr1;
+      until t "a fourth one, though it is still the same second" (fun () -> if List.length (files ()) = 4 then Some () else None);
+      signal t Sys.sigterm;
+      let said = await_line ~log t 23138 in
+      check "each line is a document" (List.for_all (fun line -> line = "" || Ejson.of_string_opt line <> None) (String.split_on_char '\n' said)))
+
+let%test_unit "a replica set of one" =
+  serving [ "--memory"; "--replSet"; "rs0" ] (fun t port ->
+      with_client port (fun ask ->
+          refused 94 (fun () -> ask "admin" [ ("replSetGetStatus", i 1) ]);
+          ignore (ask "admin" [ ("replSetInitiate", d []) ]);
+          says "programs wait for this" "Transition to primary complete; database writes are now permitted" (await_line t 21331);
+          let hello = ask "admin" [ ("hello", i 1) ] in
+          is "its name" (s "rs0") (get "setName" hello);
+          is "it can be written to" (Bson.bool true) (get "isWritablePrimary" hello)))
+
+let%test_unit "a database that is dropped gives its room back" =
+  let dir = directory () in
+  let there () = Sys.file_exists (Filename.concat dir "shop") in
+  serving [ "--dbpath"; dir ] (fun _ port ->
+      with_client port (fun ask ->
+          ignore (insert ask "shop" some_docs);
+          check "it has a directory" (there ());
+          ignore (ask "shop" [ ("dropDatabase", i 1) ]);
+          check "it is gone" (not (there ()));
+          ignore (insert ask "shop" some_docs);
+          is "it can come again" (i 2) (count ask "shop")))
+
+let () = exit (run ())

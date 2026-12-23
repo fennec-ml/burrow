@@ -54,7 +54,8 @@ let%test_unit "what findAndModify shows" =
 
 let%test_unit "a mistake says whether a statement was being carried out, and where" =
   with_client (fun _ run ->
-      ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
+      let list = l [ d [ ("a", l []) ]; d [ ("a", i 1) ] ] in
+      ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]); ("l", list) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
       ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("k", i 1) ]); ("name", s "k_1"); ("unique", yes) ] ]) ]);
       let says what why answer = is what "writeErrors.0.errmsg" (s why) answer in
       let update change = run [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i 1) ]); ("u", d [ change ]) ] ]) ] in
@@ -63,6 +64,10 @@ let%test_unit "a mistake says whether a statement was being carried out, and whe
       says "in an update" (during "update" ^ there) (update ("$set", d [ ("k", i 2) ]));
       says "at this field" (during "update" ^ "Cannot apply $inc to a value of non-numeric type. {_id: 1} has the field 'x' of non-numeric type string")
         (update ("$inc", d [ ("t.x", i 1) ]));
+      says "in this element" (during "update" ^ "The field 'l.1.a' must be an array but is of type int in document {_id: 1}")
+        (update ("$push", d [ ("l.$[].a", i 1) ]));
+      says "where there is no way on" (during "update" ^ "Cannot use the part (b) of (t.x.b) to traverse the element ({x: \"a\"})")
+        (update ("$pull", d [ ("t.x.b", i 1) ]));
       says "nothing was begun" "Cannot increment with non-numeric argument: {t.x: \"b\"}" (update ("$inc", d [ ("t.x", s "b") ]));
       match run [ ("findAndModify", s "c"); ("query", d [ ("_id", i 1) ]); ("update", d [ ("k", i 2) ]) ] with
       | exception Query.Refused.Refused (11000, why) -> check_eq "in the only one" ~expected:(during "findAndModify" ^ there) ~got:why
@@ -108,7 +113,6 @@ let%test_unit "reading, in batches" =
       is "distinct" "values" (l (List.init 10 i)) (run [ ("distinct", s "c"); ("key", s "n") ]);
       check "nowhere" (batch (run (find ~from:"none" [])) = [] && batch (Client.run (server.connect ()) ~db:"none" (find [])) = []);
       check_eq "and asking made nothing" ~show:(String.concat " ") ~expected:[ "t" ] ~got:(Burrow.Databases.names server.databases);
-      refused 72 (fun () -> run (find [ ("collation", d [ ("locale", s "de") ]) ]));
       refused 14 (fun () -> run (find [ ("filter", i 5) ]));
       refused 73 (fun () -> Client.run (server.connect ()) ~db:"../up" (find []));
       refused 59 (fun () -> run [ ("nonsense", i 1) ]))
@@ -154,6 +158,11 @@ let%test_unit "pipelines" =
       is "which has them" "n" (i 3) (run [ ("count", s "made") ]);
       check "in the place of others" (batch (aggregate ~from:(i 1) [ made 2; [ ("$out", s "made") ] ]) = []);
       is "which are gone" "n" (i 2) (run [ ("count", s "made") ]);
+      let with_variable = [ ("$merge", d [ ("into", s "made"); ("whenMatched", l [ d [ ("$set", d [ ("x", s "$$v") ]) ] ]) ]) ] in
+      ignore (run [ ("aggregate", s "c"); ("pipeline", l [ d with_variable ]); ("cursor", d []); ("let", d [ ("v", i 7) ]) ]);
+      is "with a variable of the command" "cursor.firstBatch.0.x" (i 7) (run [ ("find", s "made"); ("filter", d [ ("_id", i 1) ]) ]);
+      check "nothing" (batch (aggregate [ [ ("$match", d [ ("_id", s "none") ]) ]; [ ("$out", s "empty") ] ]) = []);
+      is "leaves an empty collection" "cursor.firstBatch.0.name" (s "empty") (run [ ("listCollections", i 1); ("filter", d [ ("name", s "empty") ]) ]);
       is "of a collection that is not there" "cursor.firstBatch" (l []) (aggregate ~from:(s "none") [ [ ("$match", d []) ] ]);
       is "counted there" "cursor.firstBatch" (l []) (aggregate ~from:(s "none") [ [ ("$count", s "n") ] ]);
       is "its size" "cursor.firstBatch.0.storageStats.count" (i 30) (aggregate [ [ ("$collStats", d [ ("storageStats", d []) ]) ] ]);
@@ -171,9 +180,33 @@ let%test_unit "a pipeline that writes into another database" =
       is "with what its own database has" "cursor.firstBatch.2.own.0._id" (i 2) (there [ ("find", s "a") ]);
       aggregate (i 1) [ [ ("$documents", l [ d [ ("_id", i 1) ] ]) ]; own; [ ("$merge", d [ ("into", into "b") ]) ] ];
       is "from no collection" "cursor.firstBatch.0.own.0._id" (i 1) (there [ ("find", s "b") ]);
+      ignore (run (insert ~into:"many" (numbered 2500)));
+      aggregate (s "many") [ [ ("$match", d [ ("_id", d [ ("$gte", i 100) ]) ]) ]; [ ("$out", into "many") ] ];
+      is "in several parts" "n" (i 2400) (there [ ("count", s "many") ]);
       refused 31321 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "admin"); ("coll", s "a") ]) ] ]);
       refused 31320 (fun () -> aggregate (s "c") [ [ ("$merge", d [ ("into", d [ ("db", s "local"); ("coll", s "a") ]) ]) ] ]);
       refused 73 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "a.b"); ("coll", s "a") ]) ] ]))
+
+let%test_unit "a pipeline that makes a time series" =
+  with_client (fun _ run ->
+      let measured n = d [ ("_id", i n); ("at", Bson.Date (Int64.of_int (n * 1000))); ("of", s "door") ] in
+      ignore (run (insert (List.init 3 measured)));
+      let aggregate stages = ignore (run [ ("aggregate", s "c"); ("pipeline", l (List.map d stages)); ("cursor", d []) ]) in
+      let into ?(name = "series") how = [ ("$out", d [ ("db", s "t"); ("coll", s name); ("timeseries", d how) ]) ] in
+      let of_doors = [ ("timeField", s "at"); ("metaField", s "of") ] in
+      aggregate [ into of_doors ];
+      let made = run [ ("listCollections", i 1); ("filter", d [ ("name", s "series") ]) ] in
+      is "is made" "cursor.firstBatch.0.type" (s "timeseries") made;
+      is "as it is said" "cursor.firstBatch.0.options.timeseries.metaField" (s "of") made;
+      aggregate [ [ ("$limit", i 2) ]; into (of_doors @ [ ("granularity", s "seconds") ]) ];
+      is "or is one already" "n" (i 2) (run [ ("count", s "series") ]);
+      let refused code stages = refused code (fun () -> aggregate stages) in
+      refused 7406103 [ into [ ("timeField", s "at") ] ];
+      refused 7268700 [ into ~name:"c" of_doors ];
+      refused 2 [ into ~name:"timeless" [ ("timeField", s "of") ] ];
+      refused 40414 [ into ~name:"timeless" [] ];
+      refused 1074330 [ [ ("$merge", s "series") ] ];
+      is "and nothing is left of what was refused" "cursor.firstBatch" (l []) (run [ ("listCollections", i 1); ("filter", d [ ("name", s "timeless") ]) ]))
 
 let%test_unit "collections and indexes" =
   with_client (fun server run ->
@@ -285,6 +318,28 @@ let%test_unit "what tools ask of a server" =
       is "without a login" "commands.ping.requiresAuth" (Bool false) commands;
       refused 7369100 (fun () -> admin [ ("setFeatureCompatibilityVersion", s Status.compatibility) ]);
       refused 4926900 (fun () -> admin [ ("setFeatureCompatibilityVersion", s "9.0"); ("confirm", yes) ]))
+(* what mongod 8.3.3 says of the same chunks *)
+let%test_unit "the hash of a file in GridFS" =
+  with_client (fun _ run ->
+      let id = Bson.Object_id "6754ed8e584bc9ceaae3c072" in
+      let binary data = Bson.Binary { subtype = 0; data } in
+      let chunk ?(data = binary "hello") n = [ ("n", n); ("data", data) ] in
+      let store file chunks = ignore (run (insert ~into:"fs.chunks" (List.map (fun chunk -> d (("files_id", file) :: chunk)) chunks))) in
+      let hash ?(more = []) file = run (("filemd5", file) :: more) in
+      is "a file that is not there" "numChunks" (i 0) (hash id);
+      is "has the hash of nothing" "md5" (s "d41d8cd98f00b204e9800998ecf8427e") (hash id);
+      store id [ chunk (Bson.Int64 1L) ~data:(binary " world"); chunk (i 0) ];
+      refused 291 (fun () -> hash id);
+      ignore (run [ ("createIndexes", s "fs.chunks"); ("indexes", l [ d [ ("key", d [ ("files_id", i 1); ("n", i 1) ]); ("name", s "chunks") ] ]) ]);
+      is "in the order of its chunks" "md5" (s "5eb63bbbe01eeed093cb22bb8f5acdc3") (hash id);
+      is "of two" "numChunks" (i 2) (hash id ~more:[ ("root", s "") ]);
+      is "of another bucket" "numChunks" (i 0) (hash id ~more:[ ("root", s "photos") ]);
+      let broken = [ (10040, chunk (i 1)); (10040, chunk (Float 0.5)); (50849, chunk (i 0) ~data:(s "hello")); (50848, [ ("n", i 0) ]) ] in
+      List.iteri (fun file (code, chunk) -> store (i file) [ chunk ]; refused code (fun () -> hash (i file))) broken;
+      refused 73 (fun () -> hash id ~more:[ ("root", i 1) ]);
+      ignore (run [ ("create", s "view.chunks"); ("viewOn", s "fs.chunks"); ("pipeline", l []) ]);
+      refused 166 (fun () -> hash id ~more:[ ("root", s "view") ]))
+
 let%test_unit "a client that wants only what is stable" =
   with_client (fun server run ->
       let strict = [ ("apiVersion", s "1"); ("apiStrict", yes) ] in
@@ -295,7 +350,17 @@ let%test_unit "a client that wants only what is stable" =
         [ [ ("distinct", s "c"); ("key", s "n") ]; [ ("isMaster", i 1) ]; [ ("findandmodify", s "c"); ("remove", yes) ]; find [ ("tailable", Bool false) ];
           [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
       List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
-        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
+        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ];
+          [ ("$changeStream", d [ ("showExpandedEvents", yes) ]) ] ];
+      let fresh = d [ ("$createObjectId", d []) ] and score = d [ ("$meta", s "textScore") ] in
+      List.iter (fun command -> refused 323 (fun () -> run (command @ strict)))
+        [ find [ ("filter", d [ ("$expr", fresh) ]) ]; find [ ("projection", d [ ("a", fresh) ]) ]; find [ ("sort", d [ ("a", score) ]) ];
+          [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", l [ d [ ("$set", d [ ("a", fresh) ]) ] ]) ] ]) ];
+          [ ("explain", d (find [ ("projection", d [ ("a", fresh) ]) ])) ]; [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("a", s "text") ]); ("name", s "a") ] ]) ] ];
+      let foremost = d [ ("$top", d [ ("output", s "$n"); ("sortBy", d [ ("n", i 1) ]) ]) ] in
+      is "one of many is, one of a list is not" "cursor.firstBatch.0.n" (i 0) (aggregate [ [ ("$group", d [ ("_id", Null); ("n", foremost) ]) ] ]);
+      check "what is only written down" (List.length (batch (aggregate [ [ ("$project", d [ ("a", d [ ("$literal", fresh) ]) ]) ] ])) = 3);
+      ignore (run ([ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("n", i 9) ]); ("u", d [ ("$currentDate", d [ ("a", yes) ]) ]) ] ]) ] @ strict));
       let more = [ ("getMore", cursor (run (find (("batchSize", i 1) :: strict)))); ("collection", s "c") ] in
       refused 347 (fun () -> run more);
       check "a cursor goes on for who says the same" (List.length (batch (run (more @ strict))) = 2);

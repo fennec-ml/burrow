@@ -1,7 +1,8 @@
 open Refused
+module Names = Edit.Names
 
 type t =
-  | Operators of { edit : Edit.t; guarded : bool  (** one is at a name that is not free: [_id], [$ref] *) }
+  | Operators of { edit : Edit.t; guarded : (string * Edit.tree) list  (** the same one by one, if a name is not free: [_id], [$ref] *) }
   | Replacement of (insert:bool -> Bson.t)
   | Pipeline of (Bson.t -> Bson.t)
 
@@ -44,10 +45,10 @@ let rec check_deep above : Bson.t -> unit = function
 let check_id (id : Bson.t) = match id with Array _ | Regex _ -> Id.check id | _ -> check_deep [ "_id" ] id
 let becomes_array () = refuse 54 "After applying the update to the document, the (immutable) field '_id' was found to be an array or array descendant."
 
-let is_guarded (name, _) = name = "_id" || Bson.is_operator_key name
+let is_guarded name _ = name = "_id" || Bson.is_operator_key name
 
-let at_top (c : Operator.context) fields ((name, tree) as child) =
-  let after = Edit.apply c [ child ] fields in
+let at_top (c : Operator.context) fields (name, tree) =
+  let after = Edit.apply c (Names.singleton name tree) fields in
   if after != fields then begin
     let there = List.mem_assoc name fields in
     (match (tree : Edit.tree) with
@@ -82,7 +83,7 @@ let run (c : Operator.context) t =
   | Pipeline f -> instead c (f c.doc)
   | Operators { edit; guarded } ->
     let fields = Bson.fields c.doc in
-    let after = if guarded then List.fold_left (at_top c) fields edit else Edit.apply c edit fields in
+    let after = if List.is_empty guarded then Edit.apply c edit fields else List.fold_left (at_top c) fields guarded in
     if after == fields then c.doc else Document after
 
 let apply ?position t doc = run { doc; insert = false; matched = position } t
@@ -99,10 +100,10 @@ let delta ?position t ~before ~after =
 
 let every : Edit.filter = { identifier = ""; test = (fun _ -> true); used = true }
 
-let filters specs =
+let filters ?collation specs =
   let wrong code fmt = Printf.ksprintf (refuse code "Error parsing array filter :: caused by :: %s") fmt in
   let filter spec : Edit.filter =
-    let selector = match Operator.selector spec with selector -> selector | exception Refused (code, why) -> wrong code "%s" why in
+    let selector = match Operator.selector ?collation spec with selector -> selector | exception Refused (code, why) -> wrong code "%s" why in
     match Option.map List.rev (Matcher.fields selector) with
     | Some [ name ] ->
       let letter c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') in
@@ -164,15 +165,15 @@ let rename filters edit path (operand : Bson.t) =
   fixed "destination" into target;
   add filters edit into target (Operator.rename ~from:path ~into)
 
-let operators ?now filters edit (name, (operands : Bson.t)) =
+let operators ?now ?collation filters edit (name, (operands : Bson.t)) =
   let one =
     if name = "$rename" then rename filters
     else
-      let compile = Operator.compile ?now name in
+      let compile = Operator.compile ?now ?collation name in
       fun edit path operand -> let steps = steps path in add filters edit path steps (compile ~path operand)
   in
   match operands with
-  | Document l -> List.fold_left (fun edit (path, operand) -> one edit path operand) edit (if Wide.few l then l else Edit.in_reverse l)
+  | Document l -> List.fold_left (fun edit (path, operand) -> one edit path operand) edit l
   | v ->
     refuse 9 "Modifiers operate on fields but we found type %s instead. For example: {$mod: {<field>: ...}} not {%s: %s}" (Schema.type_name v)
       name (Bson.to_string v)
@@ -186,24 +187,25 @@ let replace ?(verbatim = false) (doc : Bson.t) =
       if dollars && not insert then scan check fields;
       if verbatim then doc else Calendar.stamp doc)
 
-let compile ?vars ?filters:(specs = []) ?verbatim (update : Bson.t) =
+let compile ?(vars = Vars.none) ?filters:(specs = []) ?verbatim (update : Bson.t) =
   match update with
   | Array stages ->
     if specs <> [] then refuse 9 "arrayFilters may not be specified for pipeline-style updates";
-    Pipeline (Stage.update ?vars stages)
+    Pipeline (Stage.update ~vars stages)
   | Document fields -> (
-    let filters = filters specs in
+    let collation = vars.collation in
+    let filters = filters ?collation specs in
     match fields with
     | (name, _) :: _ when Bson.is_operator_key name ->
-      let now = match Option.bind vars (List.assoc_opt "NOW") with Some { contents = Bson.Date ms } -> Some ms | _ -> None in
-      let edit = List.fold_left (operators ?now filters) [] fields in
+      let now = match List.assoc_opt "NOW" vars.named with Some { contents = Bson.Date ms } -> Some ms | _ -> None in
+      let edit = List.fold_left (operators ?now ?collation filters) Names.empty fields in
       let unused (f : Edit.filter) =
         if not f.used then refuse 9 "The array filter for identifier '%s' was not used in the update %s" f.identifier (Bson.to_string update)
       in
       List.iter unused filters;
       (* an _id can be made and not changed, and the second operator in it does that *)
       let one_by_one = function "_id", tree -> List.map (fun tree -> ("_id", tree)) (Edit.apart tree) | child -> [ child ] in
-      Operators { edit = List.concat_map one_by_one edit; guarded = List.exists is_guarded edit }
+      Operators { edit; guarded = (if Names.exists is_guarded edit then List.concat_map one_by_one (Names.bindings edit) else []) }
     | _ -> replace ?verbatim update)
   | _ -> refuse 9 "Update argument must be either an object or an array"
 
@@ -211,7 +213,10 @@ let compile ?vars ?filters:(specs = []) ?verbatim (update : Bson.t) =
 
 (* What a selector says that a document has. *)
 let equalities selector =
-  let said = function Matcher.Field (path, Eq v) -> Some (path, v) | _ -> None in
+  let said = function
+    | Matcher.Field (path, c) -> ( match Matcher.written c with Eq v, _ -> Some (path, v) | _ -> None)
+    | _ -> None
+  in
   List.filter_map said (match Matcher.simplified selector with And l -> l | node -> [ node ])
 
 let seed c equalities =
@@ -231,7 +236,7 @@ let seed c equalities =
     Edit.add ~filter:(fun _ -> every) ~conflict (Operator.compile "$set" ~path v) (List.hd names) (List.map (fun name -> Edit.Field name) (List.tl names))
       edit
   in
-  Id.first (Document (Edit.apply c (List.fold_left set [] equalities) []))
+  Id.first (Document (Edit.apply c (List.fold_left set Names.empty equalities) []))
 
 let check_upsert selector =
   if Operator.uses "$expr" (Matcher.source selector) then refuse 224 "$expr is not allowed in the query predicate for an upsert"

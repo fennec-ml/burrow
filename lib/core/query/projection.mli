@@ -8,18 +8,21 @@ type t
 val none : t
 (** Gives documents back as they are. *)
 
-val compile : ?vars:Expr.vars -> Bson.t -> t
+val compile : ?vars:Vars.t -> Bson.t -> t
 (** Of a find.
     @raise Refused.Refused where MongoDB does: keeping one field and leaving out another *)
 
-val project : ?vars:Expr.vars -> ?late:bool -> Bson.t -> t
+val project : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 (** [$project], which has neither [$elemMatch] nor [emails.$], and the [$slice] of expressions. For [late] see {!Expr.compile}. *)
 
-val add_fields : ?vars:Expr.vars -> ?late:bool -> Bson.t -> t
+val choose : Bson.t -> t
+(** That of a wildcard index, which computes nothing. *)
+
+val add_fields : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 val remove : string list -> t
 
 val apply : ?position:int -> t -> Bson.t -> Bson.t
-(** For [position] see below. *)
+(** [position] is the array element that [emails.$] stands for; see {!Matcher.position}. *)
 
 val in_turn : t list -> Bson.t -> Bson.t
 (** Several {!add_fields}, one after the other. What a later one finds for a field comes to where an earlier one had it, even if
@@ -27,12 +30,11 @@ val in_turn : t list -> Bson.t -> Bson.t
 
 val positional : t -> bool
 
-val position : t -> Matcher.t Lazy.t -> Bson.t -> int option
-(** The element that [emails.$] stands for in a document that this selector lets through. It is compiled only if somebody asks.
-    @raise Refused.Refused if the selector is about more than single fields *)
+val paths : t -> string list option
+(** What it reads, see {!Expr.paths}; [None] for the whole document. *)
 
 val fields : t -> string list option
-(** The top-level fields it reads; [None] for the whole document. *)
+(** The top-level fields among them. *)
 
 val picks : t -> bool
 (** Whether the result is these fields, as they are. *)

@@ -75,6 +75,7 @@ export type Filter<T> = { [K in keyof T]?: Condition<T[K]> } & { _id?: Condition
     $nor?: readonly Filter<T>[];
     /** An expression over the document. Not in the lite edition. */
     $expr?: any;
+    /** Not in the lite edition. */
     $jsonSchema?: Document;
     $comment?: string;
   };
@@ -198,6 +199,12 @@ export interface IndexOptions {
   partialFilterExpression?: Document;
   /** Remembered, and that is all: nothing expires here. */
   expireAfterSeconds?: number;
+  /** Of a `"2d"` index: from where to where its plane goes, -180 and 180 if nothing is said. */
+  min?: number;
+  max?: number;
+  /** Remembered as well, for such an index and for a `"2dsphere"`: a place is always kept as exactly as an index can. */
+  bits?: number;
+  "2dsphereIndexVersion"?: number;
 }
 
 // ---- Results ----------------------------------------------------------------------------------------------
@@ -255,7 +262,7 @@ export interface Cursor<T, D = WithId<T>> extends Iterable<D> {
   /** How many there are, within `skip` and `limit`. */
   count(): number;
   /** How they are found: by an index the `stage` is `IXSCAN`, by the `_id` it is `IDHACK`, and `COLLSCAN` is a look at every document. */
-  explain(): { queryPlanner: { winningPlan: Document } };
+  explain(): { queryPlanner: { winningPlan: { stage: string } & Document } };
 
   /**
    * Calls the listener with the documents, now and after every write that changes them. Each time it is a new array, in which a
@@ -316,7 +323,7 @@ export class Collection<T extends Document = Document> {
   /** Runs `work`, which cannot be async. If it throws, nothing of it has happened. Live queries hear of all its writes at once. */
   transaction<R>(work: () => R): R;
 
-  /** Returns the name of the index. It answers equality and `$in` on its first field, and a `unique` one refuses a second document with the same key. */
+  /** Returns the name of the index. It serves equality, ranges, `$in`, `$or` and sorting, as in MongoDB, and a `unique` one refuses a second document with the same key. */
   createIndex(keys: Sort<T> | { [field: string]: Direction | string }, options?: IndexOptions): string;
   createIndexes(indexes: readonly (IndexOptions & { key: { [field: string]: Direction | string } })[]): string[];
   dropIndex(name: string): void;

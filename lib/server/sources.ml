@@ -6,7 +6,10 @@ let refuse_place fmt = Refused.refuse 73 fmt
 (* ---- a collection --------------------------------------------------------------------------------------- *)
 
 let stats_fields =
-  Fields.(make [ ("latencyStats", Part (make [ ("histograms", Flag) ])); ("storageStats", Part (make ~others:true [ ("scale", Number) ])); ("count", Object); ("queryExecStats", Object) ])
+  Fields.(
+    make
+      [ ("latencyStats", Part (make [ ("histograms", Flag) ])); ("storageStats", Part (make ~others:true [ ("scale", Number) ])); ("count", Object);
+        ("queryExecStats", Object) ])
 
 let is_object name code = function
   | Bson.Document _ -> ()
@@ -15,7 +18,8 @@ let is_object name code = function
 let collection_stats (ask : Ask.t) name spec =
   is_object "$collStats" 5447000 spec;
   Fields.check_all stats_fields "$collStats" spec;
-  let ns = Ask.namespace ask name and size = lazy (Sizes.of_ ask name) in
+  let ns = Ask.namespace ask name in
+  let size = lazy (Batches.during (Batches.command "aggregate" ns) (fun () -> Sizes.of_ ask name)) in
   let part what of_ = match Fields.object_opt spec what with None -> [] | Some options -> [ (what, of_ options) ] in
   let of_size what of_ options =
     match Lazy.force size with
@@ -88,11 +92,11 @@ let of_the_collection ask stage name =
   | Some (_, c) when Engine.is_view c -> Refused.refuse 40602 "%s is only valid as the first stage in a pipeline" stage
   | _ -> ()
 
-let of_ (ask : Ask.t) ?vars collection stages =
+let of_ (ask : Ask.t) ~vars collection stages =
   match (stages, collection) with
   | Bson.Document [ ("$documents", _) ] :: _, Some _ ->
     refuse_place "'$documents' can only be run with database or cluster-level aggregation {aggregate: 1}"
-  | Document [ ("$documents", docs) ] :: rest, None -> Some (Aggregate.documents ?vars docs, rest)
+  | Document [ ("$documents", docs) ] :: rest, None -> Some (Aggregate.documents ~vars docs, rest)
   | Document [ ("$currentOp", _) ] :: _, Some _ -> refuse_place "$currentOp must be run against the 'admin' database with {aggregate: 1}"
   | Document [ ("$currentOp", spec) ] :: rest, None -> Some (List.to_seq (operations ask spec), rest)
   | Document [ ("$listLocalSessions", _) ] :: _, Some _ -> refuse_place "$listLocalSessions must be run against the database with {aggregate: 1}, not a collection"
@@ -103,4 +107,6 @@ let of_ (ask : Ask.t) ?vars collection stages =
   | Document [ (("$indexStats" as stage), spec) ] :: rest, Some name -> of_the_collection ask stage name; Some (List.to_seq (index_stats ask name spec), rest)
   | Document [ (("$planCacheStats" as stage), spec) ] :: rest, Some name -> of_the_collection ask stage name; plan_stats ask name spec; Some (Seq.empty, rest)
   | Document [ ("$listSearchIndexes", _) ] :: _, _ -> Indexes.search ask
+  | Document [ ("$geoNear", _) ] :: _, Some name when Ask.existing ask name = None ->
+    Refused.refuse 26 "$geoNear needs a collection to run, but %s does not exist" (Ask.namespace ask name)
   | _ -> None

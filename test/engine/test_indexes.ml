@@ -103,15 +103,28 @@ let%test_unit "gathered and sorted, or one after the other" =
     | 8 | 9 -> l (List.init (Random.int 4) (fun _ -> value (depth - 1)))
     | _ -> fields (depth - 1)
   and fields depth = d (List.filter_map (fun name -> if Random.bool () then Some (name, value depth) else None) [ "a"; "b" ]) in
+  let towns = Random_places.towns 5 in
+  let place () =
+    let at = Random_places.somewhere towns in
+    match Random.int 40 with
+    | 0 -> Bson.Null
+    | 1 -> d []
+    | 2 -> l []
+    (* on the border of a cell *)
+    | 3 -> Random_places.pair (float (45 * Random.int 5), float (45 * Random.int 3))
+    | 4 -> Random_places.place at
+    | n -> if n land 1 = 0 then Random_places.point at else Random_places.pair at
+  in
+  let places n = if n = 700 && Random.int 5 = 0 then [ ("p", s "nowhere") ] else if Random.int 9 = 0 then [] else [ ("p", place ()); ("q", place ()) ] in
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync (directory ()) in
       let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
-      let write = { Write.catalog; log = Oplog.open_ store } in
+      let write = { Write.store; catalog; log = Oplog.open_ store } in
       for round = 1 to 30 do
         let w = Catalog.work (Store.begin_write store) in
         let c = Catalog.collection catalog (string_of_int round) in
         let alone n = if n = 700 && round mod 2 = 0 then 1 else n in
-        for n = 1 to 700 do ignore (Write.insert write w c (doc n (("u", i (alone n)) :: Bson.fields (fields 3)))) done;
+        for n = 1 to 700 do ignore (Write.insert write w c (doc n ((("u", i (alone n)) :: Bson.fields (fields 4)) @ places n))) done;
         let build name (keys, sparse, partial) fill =
           let unique = List.mem_assoc "u" keys in
           let index = Catalog.add_index catalog w c (Query.Key.spec ~name ~unique ~sparse ?partial (d keys)) ~ready:false in
@@ -120,7 +133,7 @@ let%test_unit "gathered and sorted, or one after the other" =
           | exception Refused.Refused (n, _) -> Error n
         in
         let one_by_one index = let rec go from = Option.iter go (Entries.fill catalog w c index ~from ~most:100) in go "" in
-        let sorted index = Burrow__Build.(fill ~share:(pick [ 0; 1 lsl 40 ]) write (within store w)) c index in
+        let sorted index = Burrow__Build.(fill ~share:(pick [ 0; 1 lsl 40 ]) write (within w)) c index in
         List.iter
           (fun (what, spec) -> check what (build (what ^ " so") spec sorted = build (what ^ " and so") spec one_by_one))
           [ ("one field", ([ ("a", up) ], false, None));
@@ -129,8 +142,13 @@ let%test_unit "gathered and sorted, or one after the other" =
             ("two, sparse", ([ ("a.a", down); ("b.b", up) ], true, None));
             ("three", ([ ("a", up); ("b.a", down); ("b.b.a", up) ], false, None));
             ("a number in the path", ([ ("a.1", up) ], false, None));
+            ("a number behind an array", ([ ("a.b.0", up) ], false, None));
             ("unique", ([ ("u", down) ], false, None));
-            ("some documents", ([ ("a", up) ], false, Some (d [ ("b", d [ ("$gt", i 1) ]) ]))) ];
+            ("some documents", ([ ("a", up) ], false, Some (d [ ("b", d [ ("$gt", i 1) ]) ])));
+            ("places", ([ ("p", s "2dsphere") ], false, None));
+            ("places between others", ([ ("a", up); ("p", s "2dsphere"); ("b.b", down) ], true, None));
+            ("places in two fields", ([ ("p", s "2dsphere"); ("q", s "2dsphere") ], false, None));
+            ("places on a plane", ([ ("p", s "2d"); ("b", down) ], false, Some (d [ ("p", d [ ("$type", s "array") ]) ]))) ];
         List.iter (Catalog.drop_index catalog w c) c.indexes;
         ignore (Store.commit w.txn);
         List.iter (fun after -> after ()) (List.rev w.after)
@@ -319,12 +337,11 @@ let%test_unit "what a damaged file has wrong is found" =
       index ~sparse:true db c [ ("b", up) ];
       List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("a", l [ i n; i 7 ]) ]))) [ 1; 2; 3 ]);
   check "nothing" [];
-  let entries table = table "idx:1:t:a_1" in
-  damage dir (without_first_entry "idx:1:t:a_1");
+  damage dir (without_first_entry "entries:1");
   check "an entry less" [ "missing entries: 1" ];
-  damage dir (fun table txn -> Store.put txn (entries table) "x" "y");
+  damage dir (fun table txn -> Store.put txn (table "entries:1") "x" "y");
   check "one that nobody wrote" [ "missing entries: 1"; "entries of no document: 1" ];
-  damage dir (fun table txn -> Store.put txn (table "rec:t") "z" (Codec.encode (doc 9 [])); Store.put txn (table "rec:t") "zz" "nonsense");
+  damage dir (fun table txn -> Store.put txn (table "documents:1") "z" (Codec.encode (doc 9 [])); Store.put txn (table "documents:1") "zz" "nonsense");
   check "documents"
     [ "documents that cannot be read: 1"; "documents that do not lie where their _id says: 1"; "missing entries: 2"; "entries of no document: 1" ]
 
@@ -337,8 +354,8 @@ let%test_unit "indexes are made anew from the documents" =
       List.iter (fun name -> index db c [ (name, up) ]) [ "a"; "b" ];
       index ~unique:true db c [ ("u", up) ];
       List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("a", i n); ("b", l [ i n; i 7 ]); ("u", i n) ]))) [ 1; 2; 3 ]);
-  damage dir (without_first_entry "idx:1:t:a_1");
-  damage dir (without_first_entry "idx:1:t:b_1");
+  damage dir (without_first_entry "entries:1");
+  damage dir (without_first_entry "entries:2");
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
       are_wrong "damaged" [ "a_1"; "b_1" ] db;
@@ -351,7 +368,7 @@ let%test_unit "indexes are made anew from the documents" =
       check_docs "found by it again" [ doc 1 [ ("a", i 1); ("b", l [ i 1; i 7 ]); ("u", i 1) ] ] (Engine.find db c (d [ ("a", i 1) ]));
       check "a copy has nothing to do for it" (Engine.oplog_last db = last));
   let twin = doc 4 [ ("a", i 4); ("b", i 4); ("u", i 1) ] in
-  damage dir (fun table txn -> Store.put txn (table "rec:t") (Query.Key_codec.encode (i 4)) (Codec.encode twin));
+  damage dir (fun table txn -> Store.put txn (table "documents:1") (Query.Key_codec.encode (i 4)) (Codec.encode twin));
   with_db ~dir (fun db ->
       refused 11000 (fun () -> Engine.rebuild_indexes db (Engine.collection db "t") (fun _ -> true));
       are_wrong "all as they were" [ "a_1"; "b_1"; "u_1" ] db)

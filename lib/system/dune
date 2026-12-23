@@ -1,6 +1,6 @@
-; the clock and the time zones of the machine; a browser has its own
+; the clock and the time zones of the machine; a browser has its own. The orders of the languages are too much to download
 
 (library
  (name burrow_system)
  (public_name burrow.system)
- (libraries burrow.core unix))
+ (libraries burrow.core burrow.collation unix))

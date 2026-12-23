@@ -22,8 +22,8 @@ people.updateOne({ name: "Tim" }, { $inc: { age: 1 } });
 npm install @fennec-ml/burrow
 ```
 
-- **The answers of MongoDB.** All query and update operators, all aggregation stages for documents and about 150 expressions, with
-  MongoDB's rules for arrays, missing fields and numbers of different kinds. 1300 answers of a real server are recorded, and every
+- **The answers of MongoDB.** All query and update operators, all aggregation stages for documents and about 170 expressions, with
+  MongoDB's rules for arrays, missing fields and numbers of different kinds. 2800 answers of a real server are recorded, and every
   version of this package has to give the same.
 - **A better minimongo.** The collection of Meteor, with the names of MongoDB's driver next to those of Meteor, and with pipelines, indexes,
   transactions and validators.
@@ -33,17 +33,22 @@ npm install @fennec-ml/burrow
 
 ## A collection
 
-Everything happens at once and returns what it found, without a promise. An `await` does no harm, so code for MongoDB's driver works.
+Everything happens at once and returns what it found, without a promise. An `await` does no harm, so a program for MongoDB's driver works
+with these collections, unless it calls `then` or `catch` instead.
 
 | | |
 |---|---|
 | read | `find` `findOne` `countDocuments` `distinct` `aggregate` |
 | write, as in MongoDB's driver | `insertOne` `insertMany` `updateOne` `updateMany` `replaceOne` `deleteOne` `deleteMany` `findOneAndUpdate` `findOneAndReplace` `findOneAndDelete` |
 | write, as in Meteor | `insert` returns the `_id`. `update`, with `{ multi, upsert }`, and `remove` return how many. `upsert` returns both. |
-| indexes | `createIndex` `createIndexes` `dropIndex` `indexes`. An index makes equality and `$in` on its first field quick, and a `unique` one refuses a second document with the same key. |
+| indexes | `createIndex` `createIndexes` `dropIndex` `indexes` |
 
 `find` returns a cursor, with `sort`, `skip`, `limit` and `project` as methods or as options. It can be iterated, and has `fetch` or `toArray`,
 `forEach`, `map` and `count`. Each time that you read it, it says what is there now.
+
+An index serves what it serves in MongoDB: equality, ranges, `$in`, `$or`, the beginning of a string, and sorting. It can be `unique`,
+`sparse`, partial, `2dsphere`, `2d` or `hashed`. Up to some thousand documents you will hardly notice that there is none, and
+`explain()` of a cursor says which one was used.
 
 A document without an `_id` gets a string of 17 characters, as in Meteor. With `new Collection("people", { generateId: () => new ObjectId() })`
 it gets an ObjectId, as from the driver.
@@ -129,14 +134,16 @@ aggregate(products, [{ $unwind: "$tags" }, { $sortByCount: "$tags" }]);
 | `undefined`, a function | the field is left out, and in an array it is `null` | |
 | `Map`, `Set`, instances of your own classes | an object, an array, an object with the own fields. `toBSON()` is called where there is one. | |
 
-This is what MongoDB's driver does. Only `$type` and dividing can tell an int from a double: everywhere else `5` is `5`.
+This is what MongoDB's driver does, except for `undefined`, which it stores as `null` unless it is told to ignore it. In a selector it is
+`null` here too. Hardly anything but `$type` can tell an int from a double: everywhere else `5` is `5`.
 
-The classes of the `bson` package and of Meteor work as they are, from any version. After the first one was given, or after
+The classes of the `bson` package, from version 4 on, and those of Meteor work as they are. After the first one was given, or after
 `setClasses(bson)`, that is also what comes back. Without that package there are small ones here with the same names.
 
 What you put in is copied and what you get is yours: changing it does not change the collection.
 
-`EJSON.stringify` and `EJSON.parse` are for text that loses none of this, `EJSON.clone` and `EJSON.equals` are Meteor's.
+`EJSON.stringify` and `EJSON.parse` are for text that loses none of this, in MongoDB's format, and `EJSON.clone` and `EJSON.equals` are
+Meteor's. Text that is not in that format, as `{"$numberInt": "five"}`, is refused.
 
 ## Smaller
 
@@ -144,8 +151,32 @@ What you put in is copied and what you get is yours: changing it does not change
 import { Collection } from "@fennec-ml/burrow/lite";
 ```
 
-This is the same without pipelines and expressions (`aggregate`, `$expr`, computed fields in projections), which it refuses. It has 53 KB
-instead of 81 KB when compressed with Brotli, or 61 KB instead of 95 KB with gzip.
+This is the same without pipelines, expressions (`$expr`, computed fields in projections), indexes, `$jsonSchema` and places, and it
+says so when it is asked for one of them. It has 67 KB instead of 161 KB when compressed with Brotli, or 77 KB instead of 191 KB with
+gzip.
+
+## How fast
+
+In Node on an Apple M5, with 10 000 documents of nine fields, in milliseconds. Next to it is [mingo](https://github.com/kofrasa/mingo) 7,
+whose results are your own objects, while these here are copies:
+
+| | burrow | mingo |
+|---|--:|--:|
+| look at every document for two fields | 3.9 | 4.6 |
+| the same as a filter of plain objects | 3.7 | 4.3 |
+| `$or` with a nested field and an array | 6.4 | 9.0 |
+| the first 20 of all, sorted by two fields | 5.0 | 8.7 |
+| all of them, sorted by a date | 55 | 36 |
+| `$match`, `$group` and `$sort` | 6.4 | 4.3 |
+| insert all of them | 38 | |
+| find 1000 by their `_id` | 7 | |
+| update 1000 by their `_id` | 7 | |
+| the same with a live query of the first 20 | 10 | |
+
+`dune build @test/js/speed` in the repository measures it on your machine.
+
+A collection needs more room than your objects do. One of these documents takes 1.8 KB in Chrome, and 0.3 KB as an object: ten thousand of
+them are 18 MB.
 
 ## TypeScript
 
@@ -159,6 +190,7 @@ From Meteor's minimongo:
 
 - `update` with a whole document replaces it, but not together with `multi`, which MongoDB refuses too.
 - Selectors do not take functions, and `$where` does not exist. There are no `transform` and no names that end in `Async`.
+- A whole number in 32 bits is an int, as MongoDB's driver has it, and any other a double. In minimongo all are doubles.
 - `EJSON.equals` compares as MongoDB does, for which the order of the fields matters.
 
 From MongoDB:
@@ -166,12 +198,14 @@ From MongoDB:
 - `find()` finds everything, but `find(undefined)` and `find({ _id: undefined })` find nothing, as in Meteor. A misspelt variable must not
   delete a collection.
 - An update of many documents happens for all of them or for none.
-- An index answers equality only, so sorting and ranges look at all documents. In memory this takes about a millisecond for 10 000.
-- `$where`, `$function`, text search, vector search and collations are not there, and are refused.
+- Nothing expires: `expireAfterSeconds` is only remembered.
+- Which letters are the same without regard to case is what JavaScript says, whose Unicode can be newer than that of MongoDB.
+- `$where`, `$function`, text indexes, vector search and collations are not there, and are refused.
 
 ## Where it runs
 
-In browsers from 2023 on (Chrome 94, Firefox 93, Safari 16.4), Node 18, Deno, Bun and workers, as an ES module, with or without a bundler:
+In browsers from March 2022 on (Chrome and Edge 95, Firefox 92, Safari 15.4), in Node from version 20 on, Deno, Bun and workers, as an ES
+module, which Node also takes with `require`. A bundler is not needed:
 
 ```html
 <script type="module">
@@ -181,5 +215,5 @@ In browsers from 2023 on (Chrome 94, Firefox 93, Safari 16.4), Node 18, Deno, Bu
 
 ## License
 
-MIT. `engine.js` contains parts of OCaml's standard library and of js_of_ocaml's runtime, which are under the LGPL 2.1 with an exception
-that allows this without conditions for the whole.
+MIT. `engine.js` contains parts of OCaml's standard library and of js_of_ocaml's runtime. They are under the LGPL 2.1 with OCaml's
+linking exception, by which a program that contains them can have any license.

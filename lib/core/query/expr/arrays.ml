@@ -34,7 +34,7 @@ let slice c =
           cut l n size)
 
 let index_of c =
-  let terms = between 2 4 c in
+  let terms = List.map (seen c) (between 2 4 c) in
   let within, others = (List.hd terms, List.tl terms) in
   let code = if is_constant within && not (List.for_all is_constant others) then 50809 else 40090 in
   let array = once c [ within ] (fun env -> match value env within with v when nothing v -> None | v -> Some (elements code c.op v)) in
@@ -49,12 +49,7 @@ let index_of c =
 
 (* ---- all of them -------------------------------------------------------------------------- *)
 
-let concat op env terms =
-  let[@tail_mod_cons] rec all = function
-    | [] -> []
-    | t :: rest -> ( match value env t with v when nothing v -> raise_notrace Exit | v -> let l = elements 28664 op v in l :: all rest)
-  in
-  match all terms with [ l ] -> Bson.Array l | l -> let l = List.concat_map Fun.id l in Pace.after (List.length l); Array l | exception Exit -> Null
+let concat op env terms = match joined 28664 op env terms with l -> Pace.after (List.length l); Bson.Array l | exception Exit -> Null
 
 let is_in op v l = bool (List.exists (fun x -> compare v x = 0) (elements 40081 op l))
 
@@ -94,35 +89,32 @@ let zip c =
   if inputs = [] then refuse 34465 "%s has no arrays" c.op;
   if defaults <> [] && not longest then refuse 34466 "%s has 'defaults' only with 'useLongestLength'" c.op;
   if defaults <> [] && List.compare_lengths defaults inputs <> 0 then refuse 34467 "%s needs as many 'defaults' as 'inputs'" c.op;
-  let is_empty l = l = [] in
   let others = if defaults = [] then List.map (fun _ -> Constant Bson.Null) inputs else defaults in
-  let[@tail_mod_cons] rec go env lists =
-    if if longest then List.for_all is_empty lists else List.exists is_empty lists then []
+  let[@tail_mod_cons] rec row env lists others =
+    match (lists, others) with
+    | l :: lists, other :: others ->
+      let v = match l with v :: _ -> v | [] -> value env other in
+      if v == missing then row env lists others else v :: row env lists others
+    | _ -> []
+  in
+  let is_over = if longest then List.for_all List.is_empty else List.exists List.is_empty in
+  let[@tail_mod_cons] rec rows env lists =
+    if is_over lists then []
     else
       let () = turn env in
-      let row = List.map2 (fun l other -> match l with v :: _ -> v | [] -> value env other) lists others in
-      Bson.Array (List.filter (fun v -> v != missing) row) :: go env (List.map (drop 1) lists)
+      let first = row env lists others in
+      Bson.Array first :: rows env (List.map (function _ :: l -> l | [] -> []) lists)
   in
-  let[@tail_mod_cons] rec read env = function
-    | [] -> []
-    | t :: rest -> (
-      match value env t with
-      | Bson.Array l -> l :: read env rest
-      | v when nothing v -> raise_notrace Exit
-      | v -> (needs [@tailcall false]) 34468 c.op "arrays" v)
-  in
-  Computed
-    (fun env ->
-      match read env inputs with
-      | lists -> Array (go env lists)
-      | exception Exit -> Null)
+  let list env t = match value env t with v when nothing v -> raise_notrace Exit | v -> elements 34468 c.op v in
+  Computed (fun env -> match List.map (list env) inputs with lists -> Array (rows env lists) | exception Exit -> Null)
 
 (* ---- in order ------------------------------------------------------------------------------ *)
 
 (* the parts of an operator that sorts, and in which order it does *)
 let ordered c ~not_object ~unknown names =
-  let order = ref (Element_order.compile (Bson.Int 1)) in
-  let read name e = if name = "sortBy" then (order := Element_order.compile e; Constant e) else build c e in
+  let compile = Element_order.compile ?collation:(collation c) in
+  let order = ref (compile (Bson.Int 1)) in
+  let read name e = if name = "sortBy" then (order := compile e; Constant e) else build c e in
   let parts = named_by read c ~not_object ~unknown ("sortBy" :: names) in
   (parts, !order)
 
@@ -169,7 +161,7 @@ let find : string -> (call -> t) option = function
   | "$indexOfArray" -> Some index_of
   | "$concatArrays" -> Some (nary In_order concat)
   | "$reverseArray" -> Some (unary_or_null (fun op v -> Array (List.rev (elements 34435 op v))))
-  | "$in" -> Some (binary is_in)
+  | "$in" -> Some (compared is_in)
   | "$range" -> Some range
   | "$zip" -> Some zip
   | "$sortArray" -> Some sort

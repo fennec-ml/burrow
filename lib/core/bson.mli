@@ -113,4 +113,7 @@ val type_rank : t -> int
 val to_string : t -> string
 (** For people: [{a: 1, b: "x"}]. {!Ejson} is the form that can be read again. *)
 
+val brief : t -> string
+(** The same, without what comes after ten thousand bytes: for a message about a value of any size. *)
+
 val pp : Format.formatter -> t -> unit [@@ocaml.toplevel_printer]

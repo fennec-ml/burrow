@@ -1,7 +1,7 @@
 open Refused
 open Term
 
-let comparison test = binary (fun _ a b -> bool (test (compare a b)))
+let comparison test = compared (fun _ a b -> bool (test (compare a b)))
 
 (* A constant can decide the answer when the expression is read, whatever the others are; one that does not is dropped. *)
 let junction ~decides c =
@@ -131,7 +131,7 @@ let meta c =
   | String
       ( "searchScoreDetails" | "searchHighlights" | "searchSequenceToken" | "indexKey" | "randVal" | "timeseriesBucketMinTime" | "timeseriesBucketMaxTime" ) ->
     Constant missing
-  | String "textScore" when Scored.is_known c.scope.vars -> Computed (fun env -> Scored.find env.root)
+  | String "textScore" when c.scope.vars.scored -> Computed (fun env -> Scored.find env.root)
   | String
       (("textScore" | "searchScore" | "vectorSearchScore" | "score" | "scoreDetails" | "geoNearDistance" | "geoNearPoint" | "recordId") as name) ->
     refuse 40218 "%s: there is no '%s' here" c.op name
@@ -150,7 +150,7 @@ let find : string -> (call -> t) option = function
   | "$gte" -> Some (comparison (fun n -> n >= 0))
   | "$lt" -> Some (comparison (fun n -> n < 0))
   | "$lte" -> Some (comparison (fun n -> n <= 0))
-  | "$cmp" -> Some (binary (fun _ a b -> sign (compare a b)))
+  | "$cmp" -> Some (compared (fun _ a b -> sign (compare a b)))
   | "$and" -> Some (junction ~decides:false)
   | "$or" -> Some (junction ~decides:true)
   | "$not" -> Some (unary (fun _ v -> bool (not (truthy v))))

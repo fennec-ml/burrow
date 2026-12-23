@@ -19,6 +19,8 @@
 
 typedef struct { MDB_val key, data; int sure; /* for whoever reads them, nothing here looks at it */ } entry;
 
+enum { LONGEST_KEY = 4096 /* longer than any that LMDB takes */, TOGETHER = 32 /* as many as [find_all] looks up in one go */ };
+
 /* A way through a table. LMDB does not know of it, so there is nothing to close. One with only zeros in it is at its end. */
 typedef struct {
   uint64_t cursor[52];

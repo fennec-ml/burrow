@@ -23,14 +23,14 @@ let about (i : Catalog.index) : Plan.about = { spec = i.spec; arrays = i.arrays;
 
 let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collection =
   let by_id = Place.by_id w c in
-  { indexes = List.filter (Catalog.usable w) c.indexes;
+  { collation = c.collation;
+    indexes = List.filter (Catalog.usable w) c.indexes;
     insisted = false;
     about;
     by_id;
     long_ids = c.long_ids;
     ties_by_id = by_id;
     as_inserted = false;
-    by_distance = true;
     documents = Store.entries w.txn records;
     estimate = estimate w records;
     costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
@@ -53,10 +53,11 @@ let insisting (index : Catalog.index option) selector (all : _ Plan.collection) 
     { all with indexes = []; by_id = false }
   | Some i -> { all with indexes = [ i ]; by_id = false; insisted = true }
 
-let from_key_to_key (index : Catalog.index option) ~min ~max : Plan.range =
-  let spec, longest = match index with Some i -> (i.spec, Index.whole (Entries i)) | None -> (Key.id, Index.whole Records) in
+let from_key_to_key (c : Catalog.collection) (index : Catalog.index option) { Catalog.min; max; collation; _ } : Plan.range =
+  let spec, longest = match index with Some i -> (i.spec, Index.whole (Entries i)) | None -> (Key.id_in c.collation, Index.whole Records) in
+  let is_alike v = Collation.same spec.collation collation || not (Collation.has_text v) in
   let key v =
-    if spec.kind <> Ordered || List.map fst (Bson.fields v) <> List.map (fun (f : Key.field) -> f.name) spec.fields then
+    if spec.kind <> Ordered || List.map fst (Bson.fields v) <> List.map (fun (f : Key.field) -> f.name) spec.fields || not (is_alike v) then
       Refused.refuse 51174 "The index chosen is not compatible with min/max";
     let key = Key.key spec (List.map snd (Bson.fields v)) in
     if String.length key > longest then Refused.refuse 72 "min and max can have no more than %d bytes in Burrow" longest;
@@ -79,16 +80,21 @@ let instead (w : _ Catalog.work) way plan =
 
 let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~reading ~wanted =
   let all = collection w c records in
-  let choose all = Index.fitting (Plan.choose all selector order ~reading ~wanted) in
+  let choose all = Index.fitting (Plan.choose_near all selector order ~reading ~wanted) in
   match w.hint with
-  | Some { on; index; min; max } when String.equal on c.name ->
+  | Some ({ on; index; min; max; _ } as hint) when String.equal on c.name ->
     if Sorter.natural order then Refused.refuse 2 "index hint not allowed with $natural sort order";
     let index = named w c all index in
     if min = None && max = None then choose (insisting index selector all)
     else
-      let range = from_key_to_key index ~min ~max in
+      let range = from_key_to_key c index hint in
       { (Plan.within (fun _ -> range) (choose (insisting index selector all))) with whole = false }
   | _ -> choose all
+
+let one_of_each (w : _ Catalog.work) (c : Catalog.collection) records ?collation selector name =
+  let all = collection w c records in
+  let all = match w.hint with Some { on; index; _ } when String.equal on c.name -> insisting (named w c all index) selector all | _ -> all in
+  Option.map Index.fitting (Plan.one_of_each all ?collation selector name)
 
 let choose w (c : Catalog.collection) records selector order ~reading ~wanted =
   let plan = plan w c records selector order ~reading ~wanted in
@@ -136,7 +142,7 @@ let scan (w : _ Catalog.work) records ?at_once { plan; look } =
   let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
   let whole = if plan.exact then max_int else Index.whole (Entries ()) in
   let tell look scan = Effort.read look (passed plan (Scan.passed scan)) ~documents:(Scan.documents scan) in
-  Store.scan w.txn ~records ~how:{ once; each = 0; whole } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
+  Store.scan w.txn ~records ~how:{ once; each = plan.each; whole } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
 
 let nearest (w : _ Catalog.work) records ~at_once ?behind { look; _ } (n : Catalog.index Plan.nearest) centre =
   let way : Near.way =
@@ -145,6 +151,18 @@ let nearest (w : _ Catalog.work) records ~at_once ?behind { look; _ } (n : Catal
   in
   let tell look near = Effort.read look [| Near.keys near |] ~documents:(Near.documents near) in
   Store.nearest w.txn ~records ~at_once ?ending:(Option.map tell look) way centre
+
+(* A 2dsphere index has read every shape in its fields. *)
+let read_by (s : Catalog.index Plan.scan) =
+  match s.source with
+  | Entries { spec = { kind = Sphere; fields; _ }; _ } -> List.filter_map (fun (f : Key.field) -> if f.is_place then Some f.name else None) fields
+  | _ -> []
+
+let test { plan; _ } selector =
+  if plan.exact then None
+  else
+    let names = match List.map read_by plan.scans with [] -> [] | first :: others -> List.filter (fun name -> List.for_all (List.mem name) others) first in
+    Some (Raw.test (Matcher.vouched names selector))
 
 let by_key { look; _ } ~found = if found then Option.iter (fun look -> Effort.read look [| 1 |] ~documents:1) look
 let matched { look; _ } n = Option.iter (fun look -> Effort.matched look n) look

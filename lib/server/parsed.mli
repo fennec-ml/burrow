@@ -8,7 +8,7 @@
 
 open Burrow
 
-val conditions : Bson.t -> Bson.t list
+val conditions : ?collation:Query.Collation.t -> Bson.t -> Bson.t list
 (** All of which have to hold: none for a selector that every document meets. *)
 
 val is_never : Bson.t list -> bool
@@ -18,4 +18,4 @@ val is_near : Bson.t -> bool
 (** Whether this condition is a [$near] or [$nearSphere], which gives an order as well. *)
 
 val together : Bson.t list -> Bson.t
-val selector : Bson.t -> Bson.t
+val selector : ?collation:Query.Collation.t -> Bson.t -> Bson.t

@@ -34,10 +34,10 @@ val at_paths : string list -> Bson.t
 (** The expression for what a document has at these paths, by which others are told to be of the same partition: [{a: {b: "$a.b"}}]
     for [["a.b"]]. *)
 
-val selector : ?vars:Expr.vars -> Bson.t -> Matcher.t
+val selector : ?vars:Vars.t -> Bson.t -> Matcher.t
 (** All but [$near], which gives an order. *)
 
-val constant : ?vars:Expr.vars -> int -> Bson.t -> Bson.t
+val constant : ?vars:Vars.t -> int -> Bson.t -> Bson.t
 (** The value of an expression that must not depend on a document, or else is refused with this number. *)
 
 val check_collection : string -> string -> unit
@@ -47,9 +47,9 @@ val mentions : string list -> Bson.t -> bool
 (** Whether an expression, or all that holds some, speaks of one of these variables. *)
 
 type lets = {
-  vars : Expr.vars;  (** the variables alone that it gives *)
+  named : (string * Bson.t ref) list;  (** the variables alone that it gives *)
   bind : Bson.t -> unit;  (** gives them their values for a document *)
 }
 
-val lets : ?vars:Expr.vars -> Bson.t -> lets
+val lets : ?vars:Vars.t -> Bson.t -> lets
 (** Of an option [let], with the variables around it. *)

@@ -5,4 +5,8 @@ val images : string
 
 val has_images : Bson.t -> bool
 
-val all : Kind.t -> images:bool -> Validation.t option -> Bson.t
+val collation : Bson.t -> Query.Collation.t option
+(** The one that all operations and new indexes have that name none. *)
+
+val all : ?temporary:bool -> ?collation:Query.Collation.t -> Kind.t -> images:bool -> Validation.t option -> Bson.t
+(** @param temporary says that, too *)

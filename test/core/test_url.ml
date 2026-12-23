@@ -3,7 +3,8 @@ open Burrow_core.Url
 let is expected address = Hunt_unit.check_eq address ~expected ~got:(parse address)
 let refused address = Result.is_error (parse address)
 let on_disk ?endpoint ?(durability = Full) dir db = Ok (Burrow { dir; db; endpoint; durability })
-let endpoint ?(host = "127.0.0.1") ?(port = 27017) ?login ?tls ?(read_only = false) () = { host; port; login; tls; read_only }
+
+let endpoint ?(host = "127.0.0.1") ?(port = 27017) ?login ?tls ?(read_only = false) ?replica_set () = { host; port; login; tls; read_only; replica_set }
 
 let%test_unit "memory" = is (Ok Memory) " :memory: "
 let%test_unit "a path alone is a database on disk, with no endpoint" = is (on_disk "/var/lib" "app") "burrow:///var/lib/app"
@@ -28,6 +29,11 @@ let%test_unit "a login may hold any character" =
     (on_disk "/srv" "main" ~endpoint:(endpoint ~login:("ad@min", "p:/?") ~read_only:true ()))
     "burrow://ad%40min:p%3a%2F%3f@127.0.0.1/srv/main?readonly"
 
+let%test_unit "a replica set has a name, and options have capitals or not, as in a server's address" =
+  let main = on_disk "/srv" "main" ~endpoint:(endpoint ~replica_set:"main" ()) in
+  is main "burrow://127.0.0.1/srv/main?replicaset=main";
+  is main "burrow://127.0.0.1/srv/main?replicaSet=main"
+
 let%test_unit "tls names its files" =
   is
     (on_disk "/srv" "main" ~endpoint:(endpoint ~tls:("/a.pem", "/b.pem") ()))
@@ -38,7 +44,7 @@ let%test_unit "a mistake is refused, not guessed at" =
     (fun a -> if not (refused a) then failwith a)
     [ ""; "/var/lib/app"; "burow:///x"; "burrow://"; "burrow:///"; "burrow://host"; "burrow://h:port/x"; "burrow://h:99999/x";
       "burrow://user@h/x"; "burrow:///x?readnoly"; "burrow:///x?nosync=maybe"; "burrow:///x?sync"; "burrow:///x?sync=often"; "burrow:///x?sync=full&nosync";
-      "burrow://h/x?tls"; "burrow:///x?readonly" ]
+      "burrow://h/x?tls"; "burrow:///x?readonly"; "burrow://h/x?replicaset"; "burrow://h/x?replicaset="; "burrow:///x?replicaset=main" ]
 
 let%test_unit "a server's database is in its address, or it is test" =
   is (Ok (Mongo { uri = "mongodb://a:b@h1,h2/shop?w=1"; db = "shop" })) "mongodb://a:b@h1,h2/shop?w=1";

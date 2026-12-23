@@ -104,7 +104,7 @@ let rec save t id =
             Atomic.set t.saved newest);
       save t id
 
-let sync t = within t (fun () -> save t (L.newest t.env))
+let sync ?upto t = within t (fun () -> save t (match upto with Some id -> id | None -> L.newest t.env))
 let confirm t id = if t.durability = Full then within t (fun () -> save t id)
 let durability t = t.durability
 let saving t = Atomic.get t.saving <> None
@@ -225,6 +225,11 @@ let hold txn release =
       release ()
     end
 
+let briefly txn f =
+  let before = txn.held in
+  txn.held <- [];
+  Fun.protect f ~finally:(fun () -> let_go txn; txn.held <- before)
+
 let estimate txn db range = Scan.estimate txn.raw db range
 
 let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) ?(at_once = 256) ?(ending = ignore) parts =
@@ -238,7 +243,9 @@ let nearest txn ~records ~at_once ?(ending = ignore) way centre =
 let walk txn db ?at_once ?(rev = false) ?(certain = true) range =
   scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain } ]
 
-let between txn ~now db = Option.map (fun changes -> (changes, hold txn (fun () -> Between.close changes))) (guarded (Between.open_ ~was:txn.raw ~now:now.raw) db)
+let between ~was ~now =
+  let open_ () = Between.open_ ~was:((fst was).raw, snd was) ~now:((fst now).raw, snd now) in
+  Option.map (fun changes -> (changes, hold (fst was) (fun () -> Between.close changes))) (guarded open_ ())
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in

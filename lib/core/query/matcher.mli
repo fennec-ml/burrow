@@ -1,7 +1,7 @@
 (** Selectors: which documents a query is about.
 
-    A selector is read once, by {!compile}, and what MongoDB would refuse is refused there. {!matches} then allocates
-    nothing.
+    A selector is read once, by {!compile}, and what MongoDB would refuse is refused there. {!matches} then does little for each
+    document, and for most conditions it allocates nothing.
 
     {[
       let adults = Query.Matcher.compile (Bson.doc [ ("age", Bson.doc [ ("$gte", Bson.int 18) ]) ]) in
@@ -12,8 +12,8 @@
 
 type t
 
-val compile : ?vars:Expr.vars -> Bson.t -> t
-(** [vars] are for [$expr].
+val compile : ?vars:Vars.t -> Bson.t -> t
+(** Variables are for [$expr], and the collation is for everything.
     @raise Refused.Refused for an operator that does not exist or an operand it cannot take. *)
 
 val matches : t -> Bson.t -> bool
@@ -23,17 +23,24 @@ val all : t
 
 val is_all : t -> bool
 
+val both : t -> t -> t
+(** What the first one asks, from near to far if it has a [$near], and the other one as well. *)
+
 val source : t -> Bson.t
 (** What it was compiled from. *)
 
-val fields : t -> string list option
-(** The top-level fields the answer depends on; [None] when that is the whole document. *)
+val paths : t -> string list option
+(** The paths the answer depends on, see {!Expr.paths}; [None] when that is the whole document. *)
 
-val is_of_fields : t -> bool
-(** Whether each part is about one field, and none about several, as [$expr] and [$jsonSchema] are. *)
+val fields : t -> string list option
+(** The top-level fields among them. *)
 
 val position : t -> Bson.t -> int option
 (** The element that made a matching document match: what [$] stands for in an update or a projection. *)
+
+val check_positional : t -> unit
+(** For a projection with [$], beside which no condition may be about more than one field.
+    @raise Refused.Refused for [$expr], [$jsonSchema] and [$text] *)
 
 type near = { field : string; centre : Geo.centre; others : t  (** what else is asked *) }
 
@@ -66,6 +73,9 @@ type condition =
   | Place of Geo.t  (** where on earth *)
   | Near of Geo.centre  (** asked of a document, for the nearest of its places counts *)
   | Never
+  | Collated of { by : Collation.t; condition : condition; keys : condition }
+      (** One of the first six, with a text in it, as it was written and with sort keys. Those are for what the collation sees of a value,
+          and the patterns of an [In] for the value itself. *)
 
 and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)
 
@@ -95,8 +105,19 @@ type node =
 val node : t -> node
 val test : t -> test
 
-val id : t -> Bson.t option
-(** The [_id] that it asks for, if it asks for nothing else. *)
+val vouched : string list -> t -> t
+(** For documents that come from an index of the shapes in these fields, which has refused what is none: then {!test} says so, and lib/raw
+    need not doubt them. *)
+
+val values : ?collation:Collation.t -> condition -> Bson.t list option
+(** Those that it lets through and no others, if it names them: as an index with this collation has them. [None] too for a text that is
+    compared by another one, for then others are equal to it. *)
+
+val id : ?collation:Collation.t -> t -> Bson.t option
+(** The [_id] that it asks for, if it asks for nothing else, as {!values} has it. [collation] is the one of the collection. *)
+
+val written : condition -> condition * Collation.t option
+(** As it was written, and the collation that it compares by, if that matters. *)
 
 val simplified : t -> node
 (** As MongoDB simplifies it: without the parts that do not matter, and [{$or: [{a: 1}, {a: 2}]}] is an [$in]. Every document
@@ -118,17 +139,11 @@ val with_text : t -> node -> t
 val is_condition : Bson.t -> bool
 (** Whether it asks something of a value, as a pattern and [{$gt: 1}] do, and is no selector and no value to equal. *)
 
-val condition : Bson.t -> condition list
-(** What the operand of a field asks: [{$gt: 1}], a pattern, or a value to equal.  *)
-
 val holds : condition list -> Bson.t -> bool
 (** Whether a value itself meets them all, arrays not opened. *)
 
 val missing : condition -> bool
 (** Whether a document without the field meets it. *)
 
-val element : Bson.t -> Bson.t -> bool
+val element : ?collation:Collation.t -> Bson.t -> Bson.t -> bool
 (** The test that [{$elemMatch: _}] puts to each element. *)
-
-val schema : Bson.t -> Bson.t -> bool
-(** [schema s] is the test that [{$jsonSchema: s}] makes. *)

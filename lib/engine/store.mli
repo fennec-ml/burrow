@@ -34,8 +34,9 @@ val destroy : t -> next:int -> bool
 (** {!close}, and its files are deleted. [false], and they stay, if another process has them open, or somebody has written since
     the next transaction was to have the number [next]. *)
 
-val sync : t -> unit
-(** Waits until all that was written, by whomever, is on the disk. *)
+val sync : ?upto:int -> t -> unit
+(** Waits until all that was written, by whomever, is on the disk, or what the transaction with this number and those before it
+    have written. *)
 
 val confirm : t -> int -> unit
 (** What the transaction with this number has to wait for once it is committed: for the disk if this is [Full], and else for
@@ -179,8 +180,11 @@ val nearest :
 val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> ?certain:bool -> range -> Scan.t * (unit -> unit)
 (** One range of one table. Only if it is not [certain] does a selector have a say. *)
 
-val between : [ `R ] txn -> now:[ `R ] txn -> db -> (Between.t * (unit -> unit)) option
-(** What is not the same in both. It is closed with the first of them, or before that with the function. *)
+val between : was:[ `R ] txn * db option -> now:[ `R ] txn * db option -> (Between.t * (unit -> unit)) option
+(** What is not the same in both. It is closed with the first of the two transactions, or before that with the function. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)
+
+val briefly : _ txn -> (unit -> 'a) -> 'a
+(** Closes at its end what was opened in it, whether that was read to its own end or not. *)

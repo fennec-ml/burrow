@@ -5,11 +5,11 @@
       Flow.run by_city (List.to_seq people)
     ]} *)
 
-val group : ?vars:Expr.vars -> Bson.t -> Flow.stage
+val group : ?vars:Vars.t -> Bson.t -> Flow.stage
 (** The groups come out in the order in which their first documents came. MongoDB promises none. *)
 
-val bucket : ?vars:Expr.vars -> Bson.t -> Flow.stage
-val bucket_auto : ?vars:Expr.vars -> Bson.t -> Flow.stage
+val bucket : ?vars:Vars.t -> Bson.t -> Flow.stage
+val bucket_auto : ?vars:Vars.t -> Bson.t -> Flow.stage
 
 val by_count : Bson.t -> Bson.t
 (** The [$group] that [$sortByCount] is, before it sorts by [count]. *)

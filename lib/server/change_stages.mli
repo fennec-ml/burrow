@@ -7,11 +7,14 @@
 
 type t
 
-val compile : ?vars:Query.Expr.vars -> Bson.t list -> t
+val compile : ?vars:Query.Vars.t -> Bson.t list -> t
 (** @raise Query.Refused.Refused also for a stage that may not stand there *)
 
 val split : t -> bool
 (** Whether the last one is [$changeStreamSplitLargeEvent]. *)
+
+val of_each_event : t -> Bson.t list
+(** The others, as they were given. *)
 
 val run : t -> token:Bson.t -> Answer.t -> Answer.t option
 (** What they make of an event, if they let it through.

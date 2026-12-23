@@ -4,14 +4,16 @@
     for each document. *)
 
 type context = {
-  vars : Expr.vars;  (** the variables of the pipelines around this one *)
-  compile : vars:Expr.vars -> inside:string -> ?from:string -> Bson.t list -> Pipeline.t;
+  vars : Vars.t;  (** the variables of the pipelines around this one *)
+  compile : vars:Vars.t -> inside:string -> ?from:string -> Bson.t list -> Pipeline.t;
       (** a pipeline inside of the stage of this name, that reads this collection *)
 }
 
-val documents : ?vars:Expr.vars -> Bson.t -> unit -> Bson.t Seq.t
+val documents : ?vars:Vars.t -> Bson.t -> unit -> Bson.t Seq.t
 (** The value of [$documents], which can be another one for each value of the variables. *)
 
-val lookup : context -> Bson.t -> Pipeline.host -> Flow.stage
-val graph : context -> Bson.t -> Pipeline.host -> Flow.stage
+val lookup : context -> Bson.t -> asked:string list option -> Pipeline.host -> Flow.stage
+val graph : context -> Bson.t -> asked:string list option -> Pipeline.host -> Flow.stage
+(** [asked]: the only fields of the documents they find that anybody asks for. *)
+
 val union : context -> Bson.t -> Pipeline.host -> Flow.stage

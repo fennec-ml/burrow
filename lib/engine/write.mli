@@ -1,7 +1,7 @@
 (** Changes to documents, with their indexes and the log. What is refused is refused before anything is written, except by an
     update of several documents: there the ones before it have changed, and the transaction has to be given up. *)
 
-type t = { catalog : Catalog.t; log : Oplog.t }
+type t = { store : Store.t; catalog : Catalog.t; log : Oplog.t }
 type work = [ `W ] Catalog.work
 
 type updated = { matched : int; modified : int; upserted : Bson.t option  (** the id of a new document *) }
@@ -22,18 +22,18 @@ val insert : t -> work -> Catalog.collection -> ?make_id:(unit -> Bson.t) -> Bso
 (** Its id, made here if it has none. *)
 
 val update :
-  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list -> ?vars:Query.Vars.t ->
   ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated
 
-val remove : t -> work -> Catalog.collection -> multi:bool -> ?vars:Query.Expr.vars -> Bson.t -> int
+val remove : t -> work -> Catalog.collection -> multi:bool -> ?vars:Query.Vars.t -> Bson.t -> int
 
 val find_and_modify :
-  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Vars.t ->
   ?make_id:(unit -> Bson.t) -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
 (** The first document of the query, before and after. *)
 
-val output : t -> work -> Query.Output.t -> Bson.t list -> unit
-(** What comes out of a pipeline into the collection that its last stage names. *)
+val merge : t -> work -> Catalog.collection -> Query.Output.merging -> Query.Output.writing
+(** What comes out of a pipeline goes into the collection that its last stage names. *)
 
 val make_room : t -> work -> Catalog.collection -> unit
 (** The oldest documents go from a capped collection that has more than it may. *)

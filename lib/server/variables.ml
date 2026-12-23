@@ -21,12 +21,12 @@ let rec reads_document : Bson.t -> bool = function
   | Array l -> List.exists reads_document l
   | _ -> false
 
-let of_let (t : Bson.t) =
-  List.fold_left
-    (fun vars (name, v) ->
-      check name;
-      if reads_document v then
-        Refused.refuse 4890500
-          "Command let Expression tried to access a field, but this is not allowed because command let expressions run before the query examines any documents.";
-      vars @ [ (name, ref (Expr.run (Expr.compile ~vars v) (Document []))) ])
-    [] (Bson.fields t)
+let of_let (vars : Vars.t) (t : Bson.t) =
+  let add (vars : Vars.t) (name, v) =
+    check name;
+    if reads_document v then
+      Refused.refuse 4890500
+        "Command let Expression tried to access a field, but this is not allowed because command let expressions run before the query examines any documents.";
+    { vars with named = vars.named @ [ (name, ref (Expr.run (Expr.compile ~vars v) (Document []))) ] }
+  in
+  List.fold_left add vars (Bson.fields t)

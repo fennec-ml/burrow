@@ -8,18 +8,20 @@
 type t =
   | Point of Globe.t
   | Line of Globe.t array
-  | Polygon of Globe.t array list  (** the border and the holes. The first corner is not repeated; the inside is to the left *)
+  | Polygon of Ring.t list  (** the border and the holes *)
+  | Drawn of { border : Ring.t; is_inside : bool }  (** what is inside of a border, or else all but that *)
 
-val polygon : ?as_drawn:bool -> Globe.t array list -> t
-(** Of the two sides of a border the smaller one is inside, whichever way it is drawn, unless [as_drawn] says that it is the
-    left one. *)
+val polygon : Globe.t array list -> t
+(** Of the two sides of a border the smaller one is inside, whichever way it is drawn. *)
 
-val next : 'a array -> int -> 'a
-(** The corner after this one, and after the last the first. *)
+val drawn : Globe.t array -> t
+(** What is to the left of a border, even if that is most of the earth. *)
 
-val holds : Globe.t array list -> Globe.t -> bool
-(** Whether a point is in a polygon. Of one that is not far away it looks at every edge; {!Area} does not. Who asks for several
-    points gives it the polygon once. *)
+val circle : t -> Globe.circle
+(** One that has all of it. *)
+
+val holds : t -> Globe.t -> bool
+(** Whether a point is in a polygon. It looks at every edge; {!Area} does not. *)
 
 val distance : Globe.t -> t -> float
 (** The angle to the nearest point of a shape. *)

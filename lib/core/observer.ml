@@ -3,26 +3,30 @@ open Query
 type query = {
   selector : Matcher.t;
   order : Sorter.t;
+  far : (Bson.t -> float) option;
   skip : int;
   limit : int;
   projection : Projection.t;
-  position : Bson.t -> int option;
+  collation : Collation.t option;
   scored : bool;
   score : (Bson.t -> float option) option;
 }
 
 (* MongoDB looks at the projection before the sort, which shows in what it refuses, and does not sort what it looks up by its
    [_id] alone, even if that could not be sorted. *)
-let query ?vars ?text (q : Backend.query) =
-  let selector = Matcher.compile ?vars q.selector in
+let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
+  let vars = Vars.within collation (Vars.collated q.collation vars) in
+  let selector = Matcher.compile ~vars q.selector in
   let asked = Matcher.text selector in
   let can_be_scored = Option.is_some asked in
-  let vars = if can_be_scored then Some (Scored.known (Option.value ~default:[] vars)) else vars in
-  let projection = Projection.compile ?vars q.fields in
-  let position = Projection.position projection (lazy selector) in
-  let order = Sorter.of_find ~scored:can_be_scored q.sort in
-  if can_be_scored && Sorter.natural order then Refused.refuse 2 "text expression not allowed with $natural sort order";
-  let order = if Matcher.id selector = None || Sorter.natural order then order else Sorter.none in
+  let vars = { vars with scored = can_be_scored } in
+  let projection = Projection.compile ~vars q.fields in
+  if Projection.positional projection then Matcher.check_positional selector;
+  let order = Sorter.of_find ~vars q.sort in
+  let near = Matcher.near selector in
+  if Sorter.natural order && (can_be_scored || Option.is_some near) then
+    Refused.refuse 2 "%s expression not allowed with $natural sort order" (if can_be_scored then "text" else "geoNear");
+  let order = if Matcher.id ?collation selector = None || Sorter.natural order then order else Sorter.none in
   let scored = can_be_scored && (Scored.is_asked q.fields || Scored.is_asked q.sort) in
   let selector, score =
     match (asked, text) with
@@ -31,16 +35,24 @@ let query ?vars ?text (q : Backend.query) =
       (Matcher.with_text selector (Doc { reads = None; holds = (fun doc -> Option.is_some (score doc)) }), Some score)
     | _ -> (selector, None)
   in
-  { selector; projection; position; order; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
+  let far = if Sorter.fields order = [] then Option.map Matcher.distance near else None in
+  { selector; projection; order; far; skip = q.skip; limit = q.limit; collation = vars.collation; scored; score = (if scored then score else None) }
 
-let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
+let said collation (q : Backend.query) =
+  match q.collation with None | Some (Document []) -> { q with collation = Option.map Collation.to_bson collation } | Some _ -> q
+
+let wanted q = if q.limit = 0 then max_int else Num.sum q.skip q.limit
 
 let with_score q doc = match Option.bind q.score (fun score -> score doc) with Some score -> Scored.put score doc | None -> doc
 
-let project q doc =
-  let doc = with_score q doc in
-  let shown = Projection.apply ?position:(q.position doc) q.projection doc in
-  if q.scored then Scored.bare shown else shown
+let project q =
+  let position = if Projection.positional q.projection then Matcher.position q.selector else Fun.const None in
+  let show doc = Projection.apply ?position:(position doc) q.projection doc in
+  if q.scored then fun doc -> Scored.bare (show (with_score q doc)) else if q.projection == Projection.none then Fun.id else show
+
+let project_changed ~after q =
+  if after && Projection.positional q.projection then Refused.refuse 2 "cannot use a positional projection and return the new document";
+  project q
 
 (* ---- moves -------------------------------------------------------------------------------------------- *)
 
@@ -83,12 +95,17 @@ type shown =
   | First of { first : row array; more : bool } (* of a window, in order. There are [more] behind them *)
 
 let nowhere = -1
-let row q (place, doc) = { id = Diff.doc_id doc; doc = project q doc; key = Sorter.key q.order (with_score q doc); place }
+let key q doc = match q.far with Some far -> [ Bson.Float (far doc) ] | None -> Sorter.key q.order (with_score q doc)
+
+let row q =
+  let project = project q in
+  fun (place, doc) -> { id = Diff.doc_id doc; doc = project doc; key = key q doc; place }
+
 let added r = come r.id r.doc
 
 (* none for documents of which only the collection knows which comes first *)
 let compare_rows q a b =
-  match Sorter.compare_keys q.order a.key b.key with
+  match if Option.is_some q.far then List.compare Bson.compare a.key b.key else Sorter.compare_keys q.order a.key b.key with
   | 0 when a.place = nowhere || b.place = nowhere -> 0
   | 0 -> if Sorter.backwards q.order then Int.compare b.place a.place else Int.compare a.place b.place
   | c -> c
@@ -97,13 +114,10 @@ let is_window q = q.skip > 0 || q.limit > 0
 
 (* A window keeps as many behind it as it shows: that many can leave it before anything is read again. *)
 let reserve limit = max 10 limit
-let most q = if q.limit = 0 then max_int else q.skip + q.limit + reserve q.limit
-let last q = if q.limit = 0 then max_int else q.skip + q.limit
+let most q = Num.sum (wanted q) (reserve q.limit)
 
 let wide (q : Backend.query) =
-  let skip = max 0 q.skip and limit = abs q.limit in
-  let limit = if limit = 0 then 0 else skip + limit + reserve limit in
-  { q with skip = 0; limit; fields = Document [] }
+  { q with skip = 0; limit = (if q.limit = 0 then 0 else Num.sum (Num.sum q.skip q.limit) (reserve q.limit)); fields = Document [] }
 
 let show q ~remember rows =
   if is_window q then
@@ -114,7 +128,7 @@ let show q ~remember rows =
 
 let window q first =
   let from = min q.skip (Array.length first) in
-  Array.to_list (Array.sub first from (min (last q) (Array.length first) - from))
+  Array.to_list (Array.sub first from (min (wanted q) (Array.length first) - from))
 
 let rows q = function
   | Not_kept -> []
@@ -153,7 +167,7 @@ let find_place q row rows =
   in
   go 0 (Array.length rows)
 
-let in_window q i = i >= q.skip && i < last q
+let in_window q i = i >= q.skip && i < wanted q
 
 (* A document has left the place [out] and come to the place [into], where -1 is none. Besides itself only those at the edges of
    the window can have crossed them, and by one place. *)
@@ -166,7 +180,7 @@ let crossed q first ~out ~into =
     if i < 0 || i >= Array.length first || i = out || in_window q i = in_window q (now i) then None
     else Some (if in_window q i then Either.Left (Removed { id = first.(i).id; was = first.(i).doc }) else Right (added first.(i)))
   in
-  List.partition_map Fun.id (List.filter_map at (List.sort_uniq Int.compare [ q.skip - 1; q.skip; last q - 1; last q ]))
+  List.partition_map Fun.id (List.filter_map at (List.sort_uniq Int.compare [ q.skip - 1; q.skip; wanted q - 1; wanted q ]))
 
 let shown_at q i rows = if in_window q i then Some rows.(i).doc else None
 
@@ -181,7 +195,7 @@ let move_in_window q ~first ~more id now =
     | _ -> -1
   in
   let next = match now with Some row when into >= 0 -> with_ row into rest | _ -> rest in
-  if more && Array.length next < last q then raise Read_again;
+  if more && Array.length next < wanted q then raise Read_again;
   let gone, come = crossed q first ~out ~into in
   let moves = gone @ move id (shown_at q out first) (shown_at q into next) @ come in
   let let_go = if out >= 0 && into < 0 then [ id ] else [] in

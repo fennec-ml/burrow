@@ -16,7 +16,9 @@ type t = {
   mutable waited : float;
   memory : int;
   mutable heap : int; (* when its turn began, or -1 in its first one *)
+  mutable allocated : int; (* the same, by this domain so far *)
   mutable grown : int; (* in all of its turns *)
+  mutable over : bool;
 }
 
 let numbers = Atomic.make 1
@@ -24,7 +26,7 @@ let numbers = Atomic.make 1
 let start ?(takes_long = ignore) ?(memory = max_int) () =
   let now = Unix.gettimeofday () and ended, end_it = Eio.Promise.create () in
   { id = Atomic.fetch_and_add numbers 1; since = now; deadline = infinity; takes_long; long = false; ended; end_it; also = ignore; steps = 16; stride = 16;
-    looked = now; rested = now; waited = 0.; memory; heap = -1; grown = 0 }
+    looked = now; rested = now; waited = 0.; memory; heap = -1; allocated = 0; grown = 0; over = false }
 
 let limit t seconds = t.deadline <- Float.min t.deadline (t.since +. seconds)
 
@@ -37,29 +39,37 @@ let end_ t code why = ignore (Eio.Promise.try_resolve t.end_it (code, why))
 let end_with (code, why) = Refused.refuse code "%s" why
 
 let check_at t now =
-  if now > t.deadline then late ();
-  Option.iter end_with (Eio.Promise.peek t.ended)
+  if not t.over then begin
+    if now > t.deadline then late ();
+    Option.iter end_with (Eio.Promise.peek t.ended)
+  end
+
+let work t f = Fun.protect f ~finally:(fun () -> t.over <- true)
 
 let also t f = t.also <- f
 let check t = check_at t (if t.deadline = infinity then 0. else Unix.gettimeofday ())
 
-(* Others go on after two milliseconds. *)
+(* After two milliseconds others go on, or this does so elsewhere. *)
 let turn = 0.002
 
 let announce t = if not t.long then begin t.long <- true; t.takes_long t end
 
-let heap () = (Gc.quick_stat ()).heap_words * (Sys.word_size / 8)
+let word = Sys.word_size / 8
+let heap () = (Gc.quick_stat ()).heap_words * word
+let allocated () = let _, _, words = Gc.counters () in int_of_float words * word
 
-(* What its turns add to the heap and nobody takes away again is what it holds, more or less: others allocate in turns of their own. *)
+(* What its turns add to the heap and nobody takes away again is what it holds, more or less: others allocate in turns of their own. Those in other domains
+   do so at the same time, but it cannot be more than was allocated here. *)
 let weigh t =
-  if t.heap >= 0 then t.grown <- max 0 (t.grown + heap () - t.heap);
+  if t.heap >= 0 then t.grown <- max 0 (t.grown + min (heap () - t.heap) (allocated () - t.allocated));
   if t.grown > t.memory then end_ t 146 (Printf.sprintf "the command would use more than %d MB of memory" (t.memory / 1024 / 1024))
 
 let make_room t =
   announce t;
   weigh t;
-  Eio.Fiber.yield ();
+  if not (Burrow.Elsewhere.go ()) then Eio.Fiber.yield ();
   t.heap <- heap ();
+  t.allocated <- allocated ();
   t.rested <- Unix.gettimeofday ();
   t.looked <- t.rested;
   check_at t t.rested
@@ -68,7 +78,7 @@ let look t =
   let now = Unix.gettimeofday () in
   t.looked <- now;
   check_at t now;
-  t.also ();
+  if not t.over then t.also ();
   if now -. t.rested > turn then make_room t
 
 (* the clock is looked at every tenth of a millisecond or two, however long a step is *)
@@ -84,6 +94,8 @@ let step t =
   t.steps <- t.steps - 1;
   if t.steps <= 0 then look_and_adapt t
 
+(* What is waited for and the reason to wait no longer can come in the same moment. If both raised there would be two errors at once. *)
+
 let in_turn t f =
   if t.deadline = infinity then f (fun () -> check t)
   else begin
@@ -93,14 +105,14 @@ let in_turn t f =
       Eio_unix.sleep (Float.max 0. (t.deadline -. Unix.gettimeofday ()));
       if !turn = `Come then Eio.Fiber.await_cancel ();
       turn := `Missed;
-      late ()
+      None
     in
-    Eio.Fiber.first (fun () -> f come) watch
+    match Eio.Fiber.first (fun () -> Some (f come)) watch with Some v -> v | None -> late ()
   end
 
 let waiting t f =
   announce t;
   let began = Unix.gettimeofday () in
   Fun.protect
-    (fun () -> Eio.Fiber.first f (fun () -> end_with (Eio.Promise.await t.ended)))
+    (fun () -> match Eio.Fiber.first (fun () -> Ok (f ())) (fun () -> Error (Eio.Promise.await t.ended)) with Ok v -> v | Error why -> end_with why)
     ~finally:(fun () -> t.waited <- t.waited +. Unix.gettimeofday () -. began)

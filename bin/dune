@@ -8,7 +8,7 @@
  (foreign_stubs
   (language c)
   (names open_files))
- (libraries burrow burrow.server burrow.system eio eio.unix eio_main ptime re tls unix x509))
+ (libraries burrow burrow.server burrow.system burrow.text eio eio.unix eio_main ptime tls unix x509))
 
 (rule
  (with-stdout-to

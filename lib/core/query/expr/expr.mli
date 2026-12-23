@@ -10,13 +10,10 @@
 
 type t
 
-type vars = (string * Bson.t ref) list
-(** Variables from outside, as [$lookup] gives its pipeline. *)
-
-val at_one_time : vars -> vars
+val at_one_time : Vars.t -> Vars.t
 (** For what is read with several expressions: [$$NOW] is the same time in all of them. *)
 
-val compile : ?vars:vars -> ?late:bool -> Bson.t -> t
+val compile : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 (** What is constant is computed at once, and what fails there is refused before there is a document.
     @param late everything is left until there is one, as in an update
     @raise Refused.Refused for an operator that does not exist or arguments it does not take *)
@@ -25,8 +22,11 @@ val run : t -> Bson.t -> Bson.t
 (** The value for a document, or {!missing}.
     @raise Refused.Refused where MongoDB fails too: a string in [$add], a division by zero. *)
 
+val paths : Bson.t -> string list option
+(** What an expression, or a document of several, reads: all that is at these paths, or {!Path.length_of} one. [None] for the whole document. *)
+
 val fields : Bson.t -> string list option
-(** The top-level fields that an expression, or a document of several, reads; [None] for the whole document. *)
+(** The top-level fields among them. *)
 
 val missing : Bson.t
 (** Stands for the absence of a value. Compare with [==]. *)

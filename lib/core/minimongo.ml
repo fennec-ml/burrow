@@ -7,6 +7,7 @@ type change = { op : change_op; id : string; place : int; new_doc : doc option; 
 (* Everything a collection holds, as one value that never changes: a reader takes it and needs no lock, and a transaction
    keeps the old one. *)
 type snapshot = {
+  collation : Collation.t option;
   docs : Docs.t;
   ids : Entries.t;
   version : int;
@@ -16,7 +17,7 @@ type snapshot = {
 
 type t = { number : int; writing : Mutex.t; state : snapshot Atomic.t; live : Live.t; gen_id : unit -> string }
 
-let empty = { docs = Docs.empty; ids = Entries.empty; version = 0; indexes = None; validator = None }
+let empty = { collation = None; docs = Docs.empty; ids = Entries.empty; version = 0; indexes = None; validator = None }
 let made = Atomic.make 0
 let holding state gen_id = { number = Atomic.fetch_and_add made 1; writing = Mutex.create (); state = Atomic.make state; live = Live.create (); gen_id }
 let create ?(gen_id = fun () -> Id.random_id ()) () = holding empty gen_id
@@ -50,9 +51,12 @@ let listen t f =
 
 let specs s = Option.fold ~none:[] ~some:Indexes.specs s.indexes
 
-let ensure_index ?partial ?expire_after ?options t ~name ~keys ~unique ~sparse =
-  let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options keys in
-  changing t (fun s -> if Key.known spec (specs s) then s else { s with indexes = Some (Indexes.add s.indexes spec (Docs.to_seq (Fun.const true) s.docs)) })
+let ensure_index ?partial ?expire_after ?options ?collation t ~name ~keys ~unique ~sparse =
+  let said = Vars.collated collation Vars.none in
+  changing t (fun s ->
+      let { Vars.collation; _ } = Vars.within s.collation said in
+      let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options ?collation keys in
+      if Key.known spec (specs s) then s else { s with indexes = Some (Indexes.add s.indexes spec (Docs.to_seq (Fun.const true) s.docs)) })
 
 let drop_index t ~name = changing t (fun s -> { s with indexes = Option.bind s.indexes (fun i -> Indexes.drop i name) })
 let indexes t = specs (Atomic.get t.state)
@@ -60,13 +64,17 @@ let index_names t = List.map (fun (i : Key.spec) -> i.name) (indexes t)
 
 (* ---- reading --------------------------------------------------------------------- *)
 
-let place_of s id = Entries.find (Key_codec.encode id) s.ids
+let key_of s id = Key_codec.encode (Collation.entry s.collation id)
+let place_of s id = Entries.find (key_of s id) s.ids
 
 (* where the documents of these ids are, if a selector says so *)
 let rec by_id s (node : Matcher.node) =
+  let place id = Entries.find (Key_codec.encode id) s.ids in
   match node with
-  | Field ("_id", Eq v) -> Some (Option.to_list (place_of s v))
-  | Field ("_id", In (vs, [])) -> Some (List.sort_uniq Int.compare (List.filter_map (place_of s) (Array.to_list vs)))
+  | Field ("_id", c) -> (
+    match Matcher.values ?collation:s.collation c with
+    | Some [ id ] -> Some (Option.to_list (place id))
+    | ids -> Option.map (fun ids -> List.sort_uniq Int.compare (List.filter_map place ids)) ids)
   | And l -> List.find_map (by_id s) l
   | _ -> None
 
@@ -79,7 +87,7 @@ let look ?(reading = true) s selector order ~wanted : Indexes.found =
       count = (fun () -> List.length places);
       stages = (fun () -> Bson.doc [ ("stage", Bson.str "IDHACK") ]) }
   in
-  let of_index () = Option.bind s.indexes (fun (i : Indexes.t) -> i.find ~ids:s.ids ~docs:s.docs selector order ~reading ~wanted) in
+  let of_index () = Option.bind s.indexes (fun (i : Indexes.t) -> i.find ~collation:s.collation ~ids:s.ids ~docs:s.docs selector order ~reading ~wanted) in
   match if backwards then None else match by_id s node with Some places -> Some (of_places places) | None -> of_index () with
   | Some found -> found
   | None ->
@@ -107,8 +115,9 @@ let matching selector (found : Indexes.found) ~skip ~limit =
 
 type cursor = { coll : t; asked : Backend.query; query : Observer.query }
 
-let of_query coll asked = { coll; asked; query = Observer.query asked }
-let find t ?selector ?sort ?skip ?limit ?fields () = of_query t (Backend.query ?selector ?sort ?skip ?limit ?fields ())
+let prepared s asked = Observer.query ?collation:s.collation asked
+let of_query coll asked = { coll; asked; query = prepared (Atomic.get coll.state) asked }
+let find t ?selector ?sort ?skip ?limit ?fields ?collation () = of_query t (Backend.query ?selector ?sort ?skip ?limit ?fields ?collation ())
 
 let from_near_to_far s ~limit (near : Matcher.near) =
   let nearest = Best.make limit (fun (a, _) (b, _) -> Float.compare a b) and distance = Matcher.distance near in
@@ -148,17 +157,23 @@ let for_each cur f = List.iter f (fetch cur)
 let map cur f = List.map f (fetch cur)
 let explain cur = (look (state cur) cur.query.selector cur.query.order ~wanted:(Observer.wanted cur.query)).stages ()
 let first cur = Option.map (fun (d, _) -> project cur d) (Seq.uncons (window (state cur) { cur with query = { cur.query with limit = 1 } }))
-let find_one t ?selector ?sort ?skip ?fields () = first (find t ?selector ?sort ?skip ?fields ())
+let find_one t ?selector ?sort ?skip ?fields ?collation () = first (find t ?selector ?sort ?skip ?fields ?collation ())
 
-let distinct t ~key ?selector () =
-  let cur = find t ?selector () in
-  Distinct.values (Distinct.path key) (Seq.map snd (selected cur))
+let distinct t ~key ?selector ?collation () =
+  let cur = find t ?selector ?collation () in
+  Distinct.values ?collation:cur.query.collation (Distinct.path key) (Seq.map snd (selected cur))
 
 (* ---- writing ------------------------------------------------------------------------ *)
 
+let ensure_collation t spec =
+  let collation = Collation.of_bson spec in
+  let is_new s = s.version = 0 in
+  changing t (fun s ->
+      if is_new s || Collation.same s.collation collation then { s with collation }
+      else Refused.refuse 48 "the collection is there already, but with another collation than %s" (Bson.to_string spec))
+
 let set_validator t v =
-  let compiled = Option.map (fun v -> (v, Matcher.compile v)) v in
-  changing t (fun s -> { s with validator = compiled })
+  changing t (fun s -> { s with validator = Option.map (fun v -> (v, Matcher.compile ~vars:{ Vars.none with collation = s.collation } v)) v })
 
 let valid s doc = match s.validator with None -> true | Some (_, m) -> Matcher.matches m doc
 let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
@@ -175,15 +190,16 @@ let with_id t doc =
 let move s at ?before ?after () = Option.map (fun (i : Indexes.t) -> i.move ~at ~before ~after) s.indexes
 let replacing s at before after = { s with docs = Docs.replace at after s.docs; indexes = move s at ~before ~after () }
 
-let placing s key doc = { s with docs = Docs.add doc s.docs; ids = Entries.add key (Docs.next s.docs) s.ids; indexes = move s (Docs.next s.docs) ~after:doc () }
+let placing s doc =
+  let id = id_of doc and at = Docs.next s.docs in
+  match Entries.add ~alone:true (key_of s id) at s.ids with
+  | ids -> { s with docs = Docs.add doc s.docs; ids; indexes = move s at ~after:doc () }
+  | exception Entries.Taken -> Refused.duplicate ~index:"_id_" [ ("_id", id) ]
 
 let adding way s doc =
   Limits.check way doc;
   if not (valid s doc) then Refused.invalid doc;
-  let id = id_of doc in
-  let key = Key_codec.encode id in
-  if Entries.find key s.ids <> None then Refused.duplicate ~index:"_id_" [ id ];
-  placing s key doc
+  placing s doc
 
 let insert t doc =
   commit t (fun s ->
@@ -223,28 +239,28 @@ let rewrite t ?insert (q : Observer.query) change =
         (s, List.rev events, List.rev changed))
 
 let modify t ?(upsert = false) ?filters query change =
-  let change = Modifier.compile ?filters change in
-  let q = Observer.query query in
+  let q = prepared (Atomic.get t.state) query in
+  let change = Modifier.compile ~vars:{ Vars.none with collation = q.collation } ?filters change in
   if upsert then Modifier.check_upsert q.selector;
   let position = if Modifier.positional change then Matcher.position q.selector else fun _ -> None in
   let insert = if upsert then Some (fun () -> Modifier.insert change q.selector) else None in
   rewrite t ?insert q (fun old -> Modifier.apply ?position:(position old) change old)
 
-let one_or_all ~multi selector = Backend.query ~selector ~limit:(if multi then 0 else 1) ()
-let update t ?(multi = false) ?upsert ?filters selector change = List.length (modify t ?upsert ?filters (one_or_all ~multi selector) change)
+let update t ?(multi = false) ?upsert ?filters ?collation selector change =
+  List.length (modify t ?upsert ?filters (Backend.query ~selector ~limit:(if multi then 0 else 1) ?collation ()) change)
 
 let removing (s, events) (at, old) =
-  ( { s with docs = Docs.remove at s.docs; ids = Entries.remove (Key_codec.encode (id_of old)) at s.ids; indexes = move s at ~before:old () },
+  ( { s with docs = Docs.remove at s.docs; ids = Entries.remove (key_of s (id_of old)) at s.ids; indexes = move s at ~before:old () },
     removed at old :: events )
 
 let take t query =
-  let q = Observer.query query in
+  let q = prepared (Atomic.get t.state) query in
   commit t (fun s ->
       let found = List.of_seq (placed s q) in
       let s, events = List.fold_left removing (s, []) found in
       (s, List.rev events, List.map snd found))
 
-let remove t selector = List.length (take t (Backend.query ~selector ()))
+let remove ?collation t selector = List.length (take t (Backend.query ~selector ?collation ()))
 
 let remove_id t id =
   let object_id = match Codec.object_id_bytes id with _ -> [ Bson.Object_id id ] | exception Invalid_argument _ -> [] in
@@ -285,16 +301,16 @@ exception Conflict
 
 module Places = Map.Make (Int)
 
-let same_rules a b = a.validator == b.validator && List.equal ( == ) (specs a) (specs b)
+let same_rules a b = a.collation == b.collation && a.validator == b.validator && List.equal ( == ) (specs a) (specs b)
 
 (* One change once more, where others may have written meanwhile. [places] has the new ones of documents that are new. *)
 let again (s, places, events) (w : Live.written) =
   let at = Option.value ~default:w.place (Places.find_opt w.place places) in
   let is_there old = Docs.find s.docs at == old in
   match (w.before, w.after) with
-  | None, Some doc when place_of s w.id = None ->
+  | None, Some doc ->
     let place = Docs.next s.docs in
-    (placing s (Key_codec.encode w.id) doc, Places.add w.place place places, { w with place } :: events)
+    (placing s doc, Places.add w.place place places, { w with place } :: events)
   | Some old, Some doc when is_there old -> (replacing s at old doc, places, { w with place = at } :: events)
   | Some old, None when is_there old -> (fst (removing (s, []) (at, old)), places, { w with place = at } :: events)
   | _ -> raise Conflict
@@ -338,14 +354,10 @@ let on_drained t k = Fanout.on_drained (Live.fan t.live) k
 
 let follow cur tell =
   let read asked =
-    let q = Observer.query asked in
-    (* the places say nothing of an order by distance *)
-    let by_place = Matcher.near q.selector = None in
-    fun () ->
-      let s = state cur in
-      (s.version, List.of_seq (Seq.map (fun (at, d) -> ((if by_place then at else Observer.nowhere), d)) (placed s q)))
+    let q = prepared (state cur) asked in
+    fun () -> let s = state cur in (s.version, List.of_seq (placed s q))
   in
-  { stop = Live.observe cur.coll.live ~read cur.asked tell }
+  { stop = Live.observe cur.coll.live ~read (Observer.said (state cur).collation cur.asked) tell }
 
 let observe_changes cur ?(added = fun _ _ -> ()) ?(changed = fun _ _ _ -> ()) ?(removed = fun _ -> ()) () =
   follow cur (Observer.by_fields ~added ~changed ~removed)
@@ -355,30 +367,41 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 
 (* ---- pipelines ----------------------------------------------------------------------------- *)
 
-let aggregate ?others t stages =
-  let pipeline = Aggregate.compile ~indexes:(indexes t) stages in
+(* The collation is one for all that a pipeline reads, whatever the default of another collection is. *)
+let aggregate ?others ?collation t stages =
+  let vars = Vars.within (Atomic.get t.state).collation (Vars.make ?collation []) in
+  let vars = { vars with said = true } in
+  let of_find coll asked = { coll; asked; query = Observer.query ~vars ?collation:(Atomic.get coll.state).collation asked } in
+  let pipeline = Aggregate.compile ~vars ~indexes:(indexes t) stages in
   let first, rest = Aggregate.split pipeline in
-  let read = Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others in
+  let read = Option.map (fun other ?only:_ name selector () -> (let c = other name in window (Atomic.get c.state) (of_find c (Backend.query ~selector ()))) ()) others in
   let of_other = Option.map (fun other name -> indexes (other name)) others in
-  let cur = find t ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
-  let docs = Aggregate.run ?read ?indexes:of_other rest (window (state cur) cur) in
+  let cur = of_find t (Backend.query ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit ()) in
+  let docs = lazy (Aggregate.run ?read ?indexes:of_other rest (window (state cur) cur)) in
   match Aggregate.output pipeline with
-  | None -> docs
+  | None -> Lazy.force docs
   | Some o ->
     let target =
       match others with
       | Some other when o.db = None -> other o.into
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
-    let ops target =
-      { Output.indexes = indexes target;
-        insert = (fun d -> ignore (insert target d));
-        update = (fun selector change -> rewrite target (Observer.query (one_or_all ~multi:false selector)) change <> []);
-        clear = (fun () -> ignore (remove target (Document []))) }
+    let insert_all target = List.iter (fun d -> ignore (insert target d)) in
+    let update target selector change =
+      let change = Option.fold ~none:Fun.id ~some:(fun change before -> Modifier.apply (Lazy.force change) before) change in
+      rewrite target { (Observer.query (Backend.query ~limit:1 ())) with selector } change <> []
+    in
+    let write_into target =
+      match o.how with
+      | Anew -> let docs = Lazy.force docs in ignore (remove target (Document [])); insert_all target docs
+      | Merged merging ->
+        let collation = (Atomic.get target.state).collation in
+        let into = Output.merge_into { collation; indexes = indexes target; insert = (fun d -> insert_all target [ d ]); update = update target } merging in
+        Output.write into (Lazy.force docs)
     in
     let rec write () =
       let d = draft target in
-      Output.write o (ops d.view) docs;
+      write_into d.view;
       if not (publish [ d ]) then write ()
     in
     write ();

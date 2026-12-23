@@ -50,8 +50,10 @@ type change = {
   constants : Bson.t;
 }
 
-val update : Ask.t -> into -> vars:Query.Expr.vars option -> int -> change -> statement
-val delete : Ask.t -> into -> vars:Query.Expr.vars option -> int -> selector:Bson.t -> multi:bool -> hint:Bson.t option -> statement
+val update : Ask.t -> into -> said:Bson.t -> int -> change -> statement
+(** @param said the statement as it came, for its [collation] *)
+
+val delete : Ask.t -> into -> said:Bson.t -> int -> selector:Bson.t -> multi:bool -> hint:Bson.t option -> statement
 
 val changes_of : string -> Bson.t option -> Bson.t
 (** @raise Query.Refused.Refused for what is no change at all *)
@@ -59,6 +61,9 @@ val changes_of : string -> Bson.t option -> Bson.t
 val check_change : change -> unit
 val before_that : (unit -> unit) -> statement -> statement
 (** Something to check first, that this statement alone is refused for. *)
+
+val if_meant : Ask.t -> string -> Bson.t -> statement -> statement
+(** [if_meant ask collection said] has it refused by {!Meant.check}. *)
 
 (** {1 Commands} *)
 

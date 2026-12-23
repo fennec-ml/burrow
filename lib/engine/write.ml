@@ -1,6 +1,6 @@
 open Query
 
-type t = { catalog : Catalog.t; log : Oplog.t }
+type t = { store : Store.t; catalog : Catalog.t; log : Oplog.t }
 type work = [ `W ] Catalog.work
 type updated = { matched : int; modified : int; upserted : Bson.t option }
 
@@ -78,13 +78,13 @@ let delete t (w : work) c { key; doc; size } =
 
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
 
-let add t (w : work) c way ?(make_id = new_id) doc =
+let add t (w : work) (c : Catalog.collection) way ?(make_id = new_id) doc =
   let id, doc = if Place.has_ids c then with_id make_id doc else (Bson.Null, doc) in
   let key = Place.next t.catalog w c id in
   let encoded = Limits.encode way doc in
   validate w c doc;
   let there () = Option.is_some (Reader.get w c id ~give:ignore) in
-  let twice () = Entries.duplicate w Key.id [ id ] in
+  let twice () = Entries.duplicate w (Key.id_in c.collation) [ id ] in
   let entries = try Entries.of_new w c ~id:key doc ~encoded with Refused.Refused (11000, _) when there () -> twice () in
   let records = records t w c in
   if not (Store.add w.txn records key encoded) then begin Entries.forget entries; twice () end;
@@ -102,15 +102,30 @@ let insert t w c ?make_id doc = add t w c Insert ?make_id (if w.Catalog.verbatim
 
 let nothing = Bson.Document []
 
-let query ?(sort = nothing) ~multi selector : Observer.query =
-  let scored = Option.is_some (Matcher.text selector) in
-  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none; position = Fun.const None;
-    scored = scored && Scored.is_asked sort; score = None }
+let within (c : Catalog.collection) vars = Vars.within c.collation (Option.value ~default:Vars.none vars)
 
-(* Read to the end before the first of them is written. One that is asked for by its id is found without an index. *)
-let targets w c (q : Observer.query) =
-  if w.Catalog.gathered <> [] && not (Place.by_id w c && Matcher.id q.selector <> None) then Catalog.settle w;
-  Reader.find w c q ~give:found
+let query ?(sort = nothing) ~(vars : Vars.t) ~multi selector : Observer.query =
+  let scored = Option.is_some (Matcher.text selector) in
+  { selector; order = Sorter.compile ~vars:{ vars with scored } sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none;
+    collation = vars.collation; scored = scored && Scored.is_asked sort; score = None; far = None }
+
+(* One that is asked for by its id is found without an index. *)
+let settle (w : work) c (q : Observer.query) =
+  if w.gathered <> [] && not (Place.by_id w c && Matcher.id ?collation:c.collation q.selector <> None) then Catalog.settle w
+
+let target w c q =
+  settle w c q;
+  match Reader.find w c { q with limit = 1 } ~give:found with [] -> None | it :: _ -> Some it
+
+(* No more than a batch of them is in memory at the same time, however many there are. *)
+let each_target (w : work) c (q : Observer.query) f =
+  let rec go from =
+    let batch () = Reader.next w c q ~writing:true ~from ~docs:256 ~bytes:Limits.largest ~give:found ~size:(fun it -> it.size) in
+    let found, rest = Store.briefly w.txn batch in
+    List.iter (fun it -> Catalog.keep_pace w; f it) found;
+    if rest <> None then go rest
+  in
+  if q.limit = 1 then Option.iter f (target w c q) else (settle w c q; go None)
 
 let modify t w c selector change (before : found) =
   let position = if Modifier.positional change then Matcher.position selector before.doc else None in
@@ -120,33 +135,35 @@ let modify t w c selector change (before : found) =
   after
 
 let upsert t w c ?make_id selector change =
+  (* where there is no collection nobody has looked for an index *)
+  if Matcher.near selector <> None && Catalog.table w c = None then Plan.nothing_near ();
   let doc = Modifier.insert change selector in
   let id = add t w c Upsert ?make_id doc in
   (Bson.Document (("_id", id) :: List.remove_assoc "_id" (Bson.fields doc)), { matched = 0; modified = 0; upserted = Some id })
 
 let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector change =
-  let change = Modifier.compile ?vars ?filters ~verbatim:w.Catalog.verbatim change in
-  let selector = Matcher.compile ?vars selector in
+  let vars = within c vars in
+  let change = Modifier.compile ~vars ?filters ~verbatim:w.Catalog.verbatim change in
+  let selector = Matcher.compile ~vars selector in
   if wanted then Modifier.check_upsert selector;
-  match targets w c (query ?sort ~multi selector) with
-  | [] when wanted -> snd (upsert t w c ?make_id selector change)
-  | found ->
-    let one n (before : found) = Catalog.keep_pace w; if modify t w c selector change before == before.doc then n else n + 1 in
-    let modified = List.fold_left one 0 found in
-    { matched = List.length found; modified; upserted = None }
+  let matched = ref 0 and modified = ref 0 in
+  each_target w c (query ?sort ~vars ~multi selector) (fun before ->
+      incr matched;
+      if modify t w c selector change before != before.doc then incr modified);
+  if !matched = 0 && wanted then snd (upsert t w c ?make_id selector change) else { matched = !matched; modified = !modified; upserted = None }
 
 let remove t w c ~multi ?vars selector =
-  let found = targets w c (query ~multi (Matcher.compile ?vars selector)) in
-  List.iter (fun it -> Catalog.keep_pace w; delete t w c it) found;
-  List.length found
+  let vars = within c vars and removed = ref 0 in
+  each_target w c (query ~vars ~multi (Matcher.compile ~vars selector)) (fun it -> delete t w c it; incr removed);
+  !removed
 
 let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?make_id what =
-  let found = match targets w c { q with limit = 1 } with [] -> None | d :: _ -> Some d in
+  let found = target w c q in
   match (what, found) with
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
   | `Remove, Some it -> delete t w c it; (Some it.doc, None, { matched = 1; modified = 1; upserted = None })
   | `Update change, _ -> (
-    let change = Modifier.compile ?vars ?filters ~verbatim:w.Catalog.verbatim change in
+    let change = Modifier.compile ~vars:(within c vars) ?filters ~verbatim:w.Catalog.verbatim change in
     if wanted then Modifier.check_upsert q.selector;
     match found with
     | Some before ->
@@ -155,27 +172,13 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
     | None when wanted -> let doc, updated = upsert t w c ?make_id q.selector change in (None, Some doc, updated)
     | None -> (None, None, { matched = 0; modified = 0; upserted = None }))
 
-let output t w (o : Output.t) docs =
-  if o.db <> None then Refused.refuse 40601 "a pipeline can only write into its own database here";
-  let c = Catalog.collection t.catalog o.into in
+let merge t w c merging =
   let update selector change =
-    match targets w c (query ~multi:false (Matcher.compile selector)) with
-    | before :: _ -> let after = change before.doc in if after != before.doc then replace t w c ~before after; true
-    | [] -> false
+    match target w c (query ~vars:Vars.none ~multi:false selector) with
+    | Some before -> Option.iter (fun change -> ignore (modify t w c selector (Lazy.force change) before)) change; true
+    | None -> false
   in
-  let clear () =
-    (match Catalog.kind w c with
-     | Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" c.name
-     | Ordinary | View _ | Clustered _ | Series _ -> ());
-    ignore (remove t w c ~multi:true nothing)
-  in
-  let into : Output.target =
-    { indexes = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) c.indexes;
-      insert = (fun d -> ignore (insert t w c d));
-      update;
-      clear }
-  in
-  Output.write o into docs
+  Output.merge_into { collation = c.collation; indexes = Reader.indexes w c; insert = (fun d -> ignore (insert t w c d)); update } merging
 
 (* ---- replay --------------------------------------------------------------------------------------- *)
 

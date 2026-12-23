@@ -1,5 +1,6 @@
 type feed = {
   live : Live.t;
+  mutable collation : Query.Collation.t option option; (* the default one of the collection, once it was asked for *)
   mutable watched : bool; (* the open stream has it *)
   mutable unused : float; (* since when nobody observes it *)
   mutable written : Client.time; (* when this program last wrote to it *)
@@ -63,7 +64,10 @@ let feeds_of t event =
   let name field = Option.bind (Bson.get event field) (fun ns -> Bson.get_string ns "coll") in
   List.filter_map (Hashtbl.find_opt t.feeds) (List.filter_map name [ "ns"; "to" ])
 
-let enqueue feed ~at news = Fanout.enqueue_or (Live.fan feed.live) ~most ~instead:(Live.Again at) news
+(* What was dropped can come again with another collation. *)
+let enqueue feed ~at (news : Live.news) =
+  (match news with Again _ -> feed.collation <- None | Written _ -> ());
+  Fanout.enqueue_or (Live.fan feed.live) ~most ~instead:(Live.Again at) news
 
 (* One collection with a slow query does not hold up the others. *)
 let pump ~sw feeds = List.iter (fun feed -> Eio.Fiber.fork ~sw (fun () -> Fanout.pump (Live.fan feed.live))) feeds
@@ -215,7 +219,7 @@ let failed = function Client.Unreachable _ | Query.Refused.Refused _ -> Eio_unix
 
 let new_feed () =
   let live = Live.create ~remember:true ~each:(Eio.Fiber.List.iter ~max_fibers:at_once (fun f -> f ())) ~failed () in
-  { live; watched = false; unused = 0.; written = Client.never; fences = [] }
+  { live; collation = None; watched = false; unused = 0.; written = Client.never; fences = [] }
 
 (* From any domain. *)
 let feed t name =
@@ -258,12 +262,17 @@ let rec read t command =
 
 let until_stopped t feed stop () = stop (); locked t (fun () -> feed.unused <- Unix.gettimeofday ())
 
-let observe t name ~command q tell =
+let said feed ~collation (q : Backend.query) =
+  match (q.collation, feed.collation) with
+  | (None | Some (Document [])), None -> let its = collation () in feed.collation <- Some its; Observer.said its q
+  | _, its -> Observer.said (Option.join its) q
+
+let observe t name ~collation ~command q tell =
   let feed = feed t name in
   let read asked = let command = command asked in fun () -> read t command in
   (* others who observe the same can tell a newcomer what is there, if they have heard of what this program wrote *)
   let known at = Fanout.is_quiet (Live.fan feed.live) && feed.written <= max at t.heard in
-  until_stopped t feed (Live.observe feed.live ~known ~read q tell)
+  until_stopped t feed (Live.observe feed.live ~known ~read (said feed ~collation q) tell)
 
 let watch t name tell =
   let feed = feed t name in

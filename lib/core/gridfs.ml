@@ -75,15 +75,16 @@ module Make (S : Backend.S) = struct
     S.find_one t.files (Backend.query ~selector:(Document [ ("filename", String name) ]) ~sort:(Document [ ("uploadDate", Int (-1)); ("_id", Int (-1)) ]) ())
 
   let all t = S.find t.files (Backend.query ())
-  let number d name = Option.bind (Bson.get d name) (fun v -> Option.map int_of_float (Bson.as_float v))
+  let number d name = Option.bind (Bson.get d name) Query.Num.whole
 
   let read t ?(from = 0) ?length id f =
     match stat t id with
     | None -> false
     | Some d ->
       let total = Option.value ~default:0 (number d "length") and size = Option.value ~default:t.chunk_size (number d "chunkSize") in
+      if size < 1 then failwith (Printf.sprintf "GridFS: the pieces of the file %s have the size %d" id size);
       let from = max 0 from in
-      let until = match length with Some l -> min total (from + max 0 l) | None -> total in
+      let until = match length with Some l -> min total (Query.Num.sum from (max 0 l)) | None -> total in
       let some first last : Bson.t = Document [ of_file id; ("n", Document [ ("$gte", Int first); ("$lte", Int last) ]) ] in
       let give at chunk =
         let n = at / size in

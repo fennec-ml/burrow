@@ -1,5 +1,10 @@
 (** Dotted paths, walked as MongoDB walks them: [emails.address] looks into every element of an array of documents, and
-    [emails.0.address] into the first as well. *)
+    [emails.0.address] into the first as well.
+
+    {[
+      let is_hers = Bson.equal (Bson.str "ada@example.com") in
+      Path.exists (Path.parse "emails.address") ~open_last:true ~missing:false is_hers user
+    ]} *)
 
 type t = private { name : string; index : int;  (** -1 unless [name] is a number *) rest : t option }
 
@@ -14,6 +19,9 @@ val to_string : t -> string
 
 val unnumbered : t -> t
 (** The same path, where a number is nothing but the name of a field, as in an expression. *)
+
+val has_number : t -> bool
+(** Whether one of the names can be the number of an element. *)
 
 val is_longer : string -> than:int -> bool
 (** Whether it has more names. *)
@@ -38,6 +46,12 @@ val is_reference : string -> bool
 
 val top : string -> string
 (** What comes before the first dot. *)
+
+val tops : string list -> string list
+(** The same of several, each once. *)
+
+val length_of : string -> string
+(** Stands for the number of elements that an array at this path has, where it is said what is read: nothing that is in them. *)
 
 val exists : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -> bool
 (** [exists path ~open_last ~missing test doc]: whether [test] holds for some value at the path. [open_last] also offers the

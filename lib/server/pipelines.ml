@@ -5,7 +5,7 @@ let fields =
   Reading.shared
   @ Fields.[ ("pipeline", Any); ("cursor", Any); ("explain", Any); ("allowDiskUse", Not_null Flag); ("bypassDocumentValidation", Truth); ("let", Object);
              ("needsMerge", Flag); ("fromRouter", Flag); ("fromMongos", Flag); ("isMapReduceCommand", Flag); ("exchange", Object);
-             ("requestReshardingResumeToken", Flag); ("collectionUUID", Any) ]
+             ("requestReshardingResumeToken", Flag); Meant.field ]
 
 (* ---- the stages --------------------------------------------------------------------------------------- *)
 
@@ -22,14 +22,20 @@ let given (ask : Ask.t) =
 
 let name_of = function Bson.Document [ (name, _) ] -> name | _ -> Refused.refuse 40323 "A pipeline stage specification object must contain exactly one field."
 
-(* [$out] and [$merge] can name a database, but an engine knows only itself: so which one that is, and the stage without it *)
+let out_fields = Fields.(make ~others:true [ ("timeseries", Part Creating.series_fields) ])
+
+(* [$out] and [$merge] can name a database, but an engine knows only itself: so which one that is, and the stage without it. What [$out]
+   says of a time series is about the collection, and nothing that is written. *)
 let apart (stage : Bson.t) =
   let place : Bson.t -> string option * Bson.t = function
     | Document ([ ("db", String db); ("coll", into) ] | [ ("coll", into); ("db", String db) ]) -> (Some db, into)
     | into -> (None, into)
   in
   match stage with
-  | Document [ ("$out", into) ] -> let db, into = place into in (db, Bson.Document [ ("$out", into) ])
+  | Document [ ("$out", (Document fields as spec)) ] ->
+    Fields.check_all out_fields "$out" spec;
+    let db, into = place (Document (List.remove_assoc "timeseries" fields)) in
+    (db, Bson.Document [ ("$out", into) ])
   | Document [ ("$merge", Document fields) ] ->
     let db, into = place (Option.value ~default:Bson.Null (List.assoc_opt "into" fields)) in
     (db, if db = None then stage else Document [ ("$merge", Document (List.map (fun (name, v) -> (name, if name = "into" then into else v)) fields)) ])
@@ -46,7 +52,8 @@ let databases (ask : Ask.t) =
   | Document [ ("$changeStream", spec) ] :: _ when Bson.get spec "allChangesForCluster" = Some (Bool true) -> [ "*" ]
   | _ -> List.sort_uniq String.compare [ ask.db; (target ask).db ]
 
-let output_of stages = match List.rev stages with Bson.Document [ ((("$out" | "$merge") as name), _) ] :: _ -> Some name | _ -> None
+let output stages = match List.rev stages with Bson.Document [ ((("$out" | "$merge"), _) as last) ] :: _ -> Some last | _ -> None
+let output_of stages = Option.map fst (output stages)
 let writes ask = output_of (stages ask) <> None
 
 (* the levels that stages go with *)
@@ -77,18 +84,8 @@ let check_cursor (ask : Ask.t) =
 
 (* ---- writing what comes out ------------------------------------------------------------------------------- *)
 
-let refuse_capped ask c =
-  match Engine.kind c with Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" (Ask.namespace ask (Engine.name c)) | _ -> ()
-
-let written ask ~ns (output : Output.t) f =
-  let there = target ask and stage = output_of (stages ask) in
-  let is_there = Option.map snd (Ask.existing there output.into) in
-  if stage = Some "$merge" then Option.iter (Ask.no_view there) is_there;
-  let write () =
-    if stage = Some "$out" then Option.iter (refuse_capped there) is_there;
-    Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx))
-  in
-  Batches.during ("aggregate command on namespace: " ^ ns) write;
+let written ask ~ns into f =
+  Option.iter (fun stage -> Written.by (target ask) ~ns stage into f) (output (given ask));
   Batches.made ask ~ns []
 
 let internal (ask : Ask.t) name =
@@ -96,24 +93,26 @@ let internal (ask : Ask.t) name =
   if List.mem db [ "admin"; "config"; "local" ] then
     if name = "$out" then Refused.refuse 31321 "Can't $out to internal database: %s" db else Refused.refuse 31320 "Cannot $merge to internal database: %s" db
 
-(* The last stage writes what [read] gives for the others. *)
-let read_first ask ~ns ?vars stages read =
-  let last, before = match List.rev stages with [] -> ([], []) | last :: before -> ([ last ], List.rev before) in
-  match Aggregate.output (Aggregate.compile ?vars last) with
-  | None ->
-    let understood () = ignore (Aggregate.compile ?vars stages) in
-    Batches.made ask ~ns (Batches.during ("aggregate command on namespace: " ^ ns) ~understood (fun () -> read stages))
-  | Some output ->
-    let docs = List.to_seq (read before) in
-    written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)
+let last_apart stages = match List.rev stages with [] -> ([], []) | last :: before -> (List.rev before, [ last ])
+
+(* what the stages before the last one gave *)
+let written_over ask ~ns ~vars output docs last =
+  written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~vars docs last)
 
 (* over documents that are of no collection *)
-let over (ask : Ask.t) ~ns ?vars docs stages =
-  let pace = Ask.pace ask in
-  read_first ask ~ns ?vars stages (fun stages ->
-      match Ask.engine_opt ask with
-      | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ~effort:(Ask.effort ask) ?vars docs stages
-      | None -> Aggregate.run ~pace (Aggregate.compile ?vars stages) docs)
+let over (ask : Ask.t) ~ns ~vars docs stages =
+  let read stages =
+    let pace = Ask.pace ask in
+    match Ask.engine_opt ask with
+    | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ~effort:(Ask.effort ask) ~vars docs stages
+    | None -> Aggregate.run ~pace (Aggregate.compile ~vars stages) docs
+  in
+  let before, last = last_apart stages in
+  match Aggregate.output (Aggregate.compile ~vars last) with
+  | None ->
+    let understood () = ignore (Aggregate.compile ~vars stages) in
+    Batches.made ask ~ns (Batches.during (Batches.command "aggregate" ns) ~understood (fun () -> read stages))
+  | Some output -> written_over ask ~ns ~vars output (List.to_seq (read before)) last
 
 (* ---- in a transaction --------------------------------------------------------------------------------------- *)
 
@@ -133,42 +132,53 @@ let need_collection : Bson.t list -> 'a = function
   | [] -> Refused.refuse 73 "{aggregate: 1} is not valid for an empty pipeline."
   | stage :: _ -> Refused.refuse 73 "{aggregate: 1} is not valid for '%s'; a collection is required." (name_of stage)
 
-let watch (ask : Ask.t) only ?vars spec rest =
+(* What a stream is asked for, and what is to be done with its events. The collation of the collection is none for what happens in it. *)
+let stream (ask : Ask.t) only spec rest =
   let asked = Change_options.read ~db:ask.db ~collection:only spec in
-  let is_told (e, c) = match Engine.kind c with View _ | Series _ -> Refused.refuse 166 "Namespace %s is a view, not a collection" (Ask.namespace ask (Engine.name c)) | _ -> ignore e in
-  Option.iter is_told (Option.bind only (Ask.existing ask));
-  Changes.open_ ask.server.databases asked (Change_stages.compile ?vars rest)
+  let check_kind (_, c) =
+    match Engine.kind c with
+    | View _ | Series _ -> Refused.refuse 166 "Namespace %s is a view, not a collection" (Ask.namespace ask (Engine.name c))
+    | Ordinary | Capped _ | Clustered _ -> ()
+  in
+  Option.iter check_kind (Option.bind only (Ask.existing ask));
+  (asked, Change_stages.compile ~vars:(Ask.vars ask ask.cmd) rest)
 
-let of_collection ask (e, c) ?vars ~ns ~docs stages =
+let of_collection ask (e, c) ~vars ~ns ~docs stages =
   let hint = Bson.get ask.Ask.cmd "hint" in
   Hint.check hint;
-  let source = Staged.make ask (e, c) ?hint stages in
-  match Aggregate.output (Staged.compile ask ?vars source) with
-  | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e ?vars source)
-  | Some output ->
-    let read tx = Engine.aggregate e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:source.hint ?vars ?sort:source.sort source.base in
-    if ask.snapshot = None && (target ask).db = ask.db then written ask ~ns output (fun _ tx -> read (Some tx) source.stages)
-    else read_first ask ~ns ?vars source.stages (read (Ask.tx ask))
-
-let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
+  let source stages = Staged.make ask (e, c) ~vars ?hint stages in
+  let whole = source stages in
+  match Aggregate.output (Staged.compile ask whole) with
+  | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e whole)
+  | Some output when ask.snapshot = None && (target ask).db = ask.db ->
+    written ask ~ns output (fun _ tx ->
+        Engine.aggregate e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:whole.hint ~vars ?sort:whole.sort whole.base whole.stages)
+  | Some output -> let before, last = last_apart stages in written_over ask ~ns ~vars output (Staged.read ask e (source before)) last
 
 let run (ask : Ask.t) only stages =
-  (match stages with
-   | _ :: later when List.exists is_stream later -> Refused.refuse 40602 "$changeStream is only valid as the first stage in a pipeline"
-   | _ -> ());
   let ns = Ask.namespace ask (Option.value ~default:"$cmd.aggregate" only) in
-  let vars = Ask.vars ask ask.cmd in
   let docs = Batches.of_cursor_option ask in
   match (stages, only) with
-  | Bson.Document [ ("$changeStream", spec) ] :: rest, _ -> Batches.first ask ~ns ~docs (Changes (watch ask only ?vars spec rest))
+  | Bson.Document [ ("$changeStream", spec) ] :: rest, _ ->
+    let asked, stages = stream ask only spec rest in
+    Batches.first ask ~ns ~docs (Changes (Changes.open_ ask.server.databases asked stages))
   | _ -> (
-    match (Sources.of_ ask ?vars only stages, only) with
-    | Some (docs, rest), _ -> over ask ~ns ?vars docs rest
-    | None, None -> need_collection stages
-    | None, Some name -> (
-      match Ask.existing ask name with
-      | Some there -> of_collection ask there ?vars ~ns ~docs stages
-      | None -> over ask ~ns ?vars (List.to_seq (Option.value ~default:[] (Derived.documents ask name))) stages))
+    let found = Option.bind only (Ask.existing ask) in
+    let vars = Ask.vars ask ?of_:found ask.cmd in
+    match (Sources.of_ ask ~vars only stages, only, found) with
+    | Some (docs, rest), _, _ -> over ask ~ns ~vars docs rest
+    | None, None, _ -> need_collection stages
+    | None, _, Some there -> of_collection ask there ~vars ~ns ~docs stages
+    | None, Some name, None ->
+      if Aggregate.is_near (Aggregate.compile ~vars stages) then Nearby.no_collection ns;
+      over ask ~ns ~vars (Derived.documents ask name stages) stages)
+
+let check_meant (ask : Ask.t) only stages =
+  let refuse_with code what = if Fields.there ask.cmd Meant.name then Refused.refuse code "collectionUUID is not supported for a %s" what in
+  match (stages, only) with
+  | Bson.Document [ ("$changeStream", _) ] :: _, _ -> refuse_with 4928900 "change stream"
+  | _, None -> refuse_with 4928901 "collectionless aggregation"
+  | _, Some name -> Meant.check ask name ask.cmd
 
 let aggregate ~explain (ask : Ask.t) =
   let only =
@@ -181,6 +191,6 @@ let aggregate ~explain (ask : Ask.t) =
   Option.iter (internal ask) (output_of stages);
   check_cursor ask;
   check_concern ask stages;
-  Ask.collation ask.cmd;
   if ask.place <> None then refuse_in_transaction stages;
+  check_meant ask only stages;
   if explains ask then explain ask else run ask only stages

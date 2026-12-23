@@ -162,4 +162,5 @@ let tls_of_files (cert, key) =
 
 let serve_endpoint ~sw ~net ?on_event ?slow_ms (e : Url.endpoint) databases =
   let users = match e.login with Some (name, password) -> [ user name ~password ] | None -> [] in
-  serve ~sw ~net ~addr:(address_of net e) ~users ~read_only:e.read_only ?tls:(Option.map tls_of_files e.tls) ?on_event ?slow_ms databases
+  serve ~sw ~net ~addr:(address_of net e) ~users ~read_only:e.read_only ?replica_set:(Option.map replica_set e.replica_set) ?tls:(Option.map tls_of_files e.tls)
+    ?on_event ?slow_ms databases

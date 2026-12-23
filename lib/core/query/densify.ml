@@ -22,12 +22,15 @@ let range_of spec =
     | String "partition" -> Partition
     | String _ -> refuse 5946802 "Bounds string must either be 'full' or 'partition'"
     | Array [ low; high ] ->
-      let dates = is_date low && is_date high in
       if Bson.compare low high > 0 then refuse 5733402 "A bounding array must be an ascending array of either two dates or two numbers";
-      if not (dates || (Num.is_number low && Num.is_number high)) then refuse 5733406 "A bounding array must contain either both dates or both numeric types";
-      if dates && unit = None then refuse 5733410 "A bounding array of dates must specify a unit";
-      if (not dates) && unit <> None then refuse 5733409 "Numeric bounds may not have unit parameter";
-      if not (dates || (same_kind low high && same_kind low step)) then refuse 5876900 "Upper bound, lower bound, and step must all have the same type";
+      (match (low, high, unit) with
+       | Date _, Date _, Some _ -> ()
+       | Date _, Date _, None -> refuse 5733410 "A bounding array of dates must specify a unit"
+       | Date _, _, _ -> refuse 5733405 "A bounding array that begins with a date must end with one"
+       | _ when not (Num.is_number low) -> refuse 5946800 "Explicit bounds must be numeric or dates"
+       | _, _, Some _ -> refuse 5733409 "Numeric bounds may not have unit parameter"
+       | _ when not (Num.is_number high) -> refuse 5733406 "A bounding array that begins with a number must end with one"
+       | _ -> if not (same_kind low high && same_kind low step) then refuse 5876900 "Upper bound, lower bound, and step must all have the same type");
       Between (low, high)
     | Array _ -> refuse 5733403 "A bounding array in a range statement must have exactly two elements"
     | _ -> refuse 5733404 "The bounds in a range statement must be the string 'full', 'partition', or an ascending array of two numbers or two dates"
@@ -52,7 +55,7 @@ type partition = { mutable next : Bson.t; key : Bson.t }
 
 let most = 500_000
 
-let densify spec : Flow.stage =
+let densify ?(vars = Vars.none) spec : Flow.stage =
   let o = read "$densify" [ "field"; "partitionByFields"; "range" ] spec ~wrong:9 in
   let field = need path o "field" in
   let range = range_of (need document o "range") in
@@ -66,14 +69,15 @@ let densify spec : Flow.stage =
   in
   List.iter check_path by;
   let name = String.concat "." field in
-  let sorter = Sorter.compile (Document (List.map (fun path -> (path, Bson.Int 1)) ((if range.bounds = Full then [] else by) @ [ name ]))) in
+  let sorter = Sorter.compile ~vars (Document (List.map (fun path -> (path, Bson.Int 1)) ((if range.bounds = Full then [] else by) @ [ name ]))) in
   let value doc = Option.value ~default:Bson.Null (Path.get doc name) in
   let between docs =
     let docs = Sorter.sort sorter docs in
     let partitions = Table.create 16 and in_order = ref [] and made = ref 0 in
+    let seen = Collation.value vars.collation in
     let start key next =
       let p = { key; next } in
-      Table.add partitions key p;
+      Table.add partitions (seen key) p;
       in_order := p :: !in_order;
       p
     in
@@ -104,8 +108,9 @@ let densify spec : Flow.stage =
       | v ->
         check range v;
         let key = Expr.run key doc in
-        let is_first = not (Table.mem partitions key) in
-        let p = if is_first then start key (if range.bounds = Partition then v else Lazy.force first) else Table.find partitions key in
+        let known = Table.find_opt partitions (seen key) in
+        let is_first = Option.is_none known in
+        let p = match known with Some p -> p | None -> start key (if range.bounds = Partition then v else Lazy.force first) in
         (* what is missing before a document that is no more than a step behind the first value comes after it *)
         let is_near = is_first && range.bounds = Full && Bson.compare v (after range p.next) <= 0 in
         if p.next == Lazy.force first && Bson.compare p.next v < 0 && not is_near then p.next <- made_first p.next;

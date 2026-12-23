@@ -22,15 +22,17 @@ type spec = private {
   expire_after : float option;  (** a document goes so many whole seconds after the date in its field *)
   frame : Cell.frame;  (** what its places are on *)
   text : Text_index.t option;  (** if it is a [Text] *)
-  options : (string * Bson.t) list;  (** what was said of its places or texts *)
+  options : (string * Bson.t) list;  (** what was said of its places or texts, or of the fields that a wildcard stands for *)
   hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
   background : bool option;  (** means nothing any more, and is listed as it was given *)
+  collation : Collation.t option;  (** its keys have the sort keys of texts, and its [partial] compares by it *)
 }
 
 val spec :
   ?unique:bool -> ?prepare_unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool ->
-  ?background:bool -> ?stored:bool -> name:string -> Bson.t -> spec
-(** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; and those of texts: [weights], [default_language], [language_override].
+  ?background:bool -> ?collation:Collation.t -> ?stored:bool -> name:string -> Bson.t -> spec
+(** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; those of texts: [weights], [default_language], [language_override]; and the
+    [wildcardProjection].
     @param stored see {!Text_index.make}
     @raise Refused.Refused for all that MongoDB does not take *)
 
@@ -47,6 +49,9 @@ val known : spec -> spec list -> bool
 
 val id : spec
 (** The one of the [_id], which says nothing of being unique, as in MongoDB. *)
+
+val id_in : ?name:string -> Collation.t option -> spec
+(** That of a collection with this collation. Only that of a clustered one can have another name. *)
 
 val is_unique : spec -> bool
 (** Whether no two documents can have the same key, as with [unique] and for the [_id]. *)
@@ -76,6 +81,10 @@ val minus : string list -> string list -> string list
 
 val values : spec -> Bson.t -> of_key:(string -> bool) -> Bson.t list
 (** What the first of a document's keys that passes was made of: a value for each field. *)
+
+val duplicate : spec -> Bson.t list -> 'a
+(** Another document has this key already, which was made of these values.
+    @raise Refused.Refused with 11000 *)
 
 val reads : spec -> string list option
 (** The top-level fields of a document that its entries depend on; [None] if that is all of it. *)

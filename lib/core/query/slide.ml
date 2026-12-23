@@ -109,8 +109,8 @@ let sorted ~each compare result () =
 
 let known f v = if not (Fold.nothing v) then f v
 let some n all at : Bson.t = Array (List.init (Int.min n (Sorted.size all)) at)
-let min_n n = sorted ~each:known Bson.compare (fun all -> some n all (Sorted.get all))
-let max_n n = sorted ~each:known Bson.compare (fun all -> some n all (fun i -> Sorted.(get all (size all - 1 - i))))
+let min_n ?collation n = sorted ~each:known (Collation.compare collation) (fun all -> some n all (Sorted.get all))
+let max_n ?collation n = sorted ~each:known (Collation.compare collation) (fun all -> some n all (fun i -> Sorted.(get all (size all - 1 - i))))
 
 (* Two stacks: the older ones wait as the best of each and of all that came after it, the newer ones as they came. When no older one
    is left, the newer ones are turned around. *)
@@ -138,8 +138,8 @@ let best better () =
   in
   { add = known add; remove = known remove; result = (fun () -> better (match !older with [] -> Bson.Null | best :: _ -> best) !best_of_newer) }
 
-let min = best (fun older newer -> if Bson.compare older newer <= 0 then older else newer)
-let max = best (fun older newer -> if Bson.compare older newer > 0 then older else newer)
+let min ?collation = let compare = Collation.compare collation in best (fun older newer -> if compare older newer <= 0 then older else newer)
+let max ?collation = let compare = Collation.compare collation in best (fun older newer -> if compare older newer > 0 then older else newer)
 
 let in_turn _ _ = 0
 let itself f v = f v
@@ -160,12 +160,13 @@ let present f v = if v != Fold.missing then f v
 let items all = List.init (Sorted.size all) (Sorted.get all)
 let push = sorted ~each:present in_turn (fun all -> Array (items all))
 
-let distinct all : Bson.t =
-  let rec go = function a :: b :: rest when Bson.equal a b -> go (a :: rest) | a :: rest -> a :: go rest | [] -> [] in
-  Array (go (items all))
+let distinct ~each collation =
+  let compare = Collation.compare collation in
+  let rec once = function a :: b :: rest when compare a b = 0 -> once (a :: rest) | a :: rest -> a :: once rest | [] -> [] in
+  sorted ~each compare (fun all -> Array (once (items all)))
 
-let add_to_set = sorted ~each:present Bson.compare distinct
-let union = sorted ~each:(Fold.elements "$setUnion") Bson.compare distinct
+let add_to_set ?collation = distinct ~each:present collation
+let union ?collation = distinct ~each:(Fold.elements "$setUnion") collation
 let concat = sorted ~each:(Fold.elements "$concatArrays") in_turn (fun all -> Array (items all))
 
 (* ---- curves ------------------------------------------------------------------------------------------------ *)

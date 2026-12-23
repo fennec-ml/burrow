@@ -66,12 +66,12 @@ let covering_has_all ~frame ~area ~cell ~is_on ~is_in =
 let%test_unit "all points of an area are in its cells, on the sphere" =
   Random.init 1;
   let at face u v = Cube.from face (Globe.unit { x = u; y = v; z = 1. }) in
-  covering_has_all ~frame:Cell.sphere ~area:on_sphere ~cell:(fun face u v -> Cell.of_point (at face u v)) ~is_on:(fun _ -> true) ~is_in:(fun area face u v -> Area.has area (at face u v))
+  covering_has_all ~frame:Cell.sphere ~area:on_sphere ~cell:(fun face u v -> Cell.of_point (at face u v)) ~is_on:(fun _ -> true) ~is_in:(fun area face u v -> Area.at_point area (at face u v) <> Outside)
 
 let%test_unit "and on the plane" =
   Random.init 2;
   let frame = Cell.plane ~from:(-200.) ~until:200. in
-  covering_has_all ~frame ~area:on_plane ~cell:(fun _ x y -> Cell.on_plane frame x y) ~is_on:(fun x -> Float.abs x < 200.) ~is_in:(fun area _ x y -> Area.holds area x y)
+  covering_has_all ~frame ~area:on_plane ~cell:(fun _ x y -> Cell.on_plane frame x y) ~is_on:(fun x -> Float.abs x < 200.) ~is_in:(fun area _ x y -> Area.at area x y <> Outside)
 
 let%test_unit "a circle on the sphere is found in degrees, too" =
   Random.init 3;
@@ -83,7 +83,7 @@ let%test_unit "a circle on the sphere is found in degrees, too" =
     for _ = 1 to 100 do
       let x, y = if Random.bool () then place () else near (x, y) (2. *. far) in
       let key = Cell.point (Cell.on_plane frame x y) in
-      if Area.holds area x y && not (List.exists (fun (first, behind) -> first <= key && key < behind) bounds) then fail (Printf.sprintf "%g %g is not found" x y)
+      if Area.at area x y <> Outside && not (List.exists (fun (first, behind) -> first <= key && key < behind) bounds) then fail (Printf.sprintf "%g %g is not found" x y)
     done
   done
 
@@ -103,10 +103,10 @@ let%test_unit "a point is inside or not, whichever corner is the first" =
       else (one_of [ x; x + w; between; x - 3; x + w + 3; x + 179; between - 180 ], one_of [ y; y + h; 0; y - 2; y + h + 2; -y ])
     in
     let p = point (on_map at) and n = Array.length ring in
-    let on_border = Array.exists Fun.id (Array.mapi (fun i a -> Globe.to_arc p a (Shape.next ring i) < 1e-8) ring) in
-    let from i = match Shape.polygon [ Array.init n (fun j -> ring.((i + j) mod n)) ] with Polygon rings -> rings | _ -> [] in
-    let answers = Area.has (Area.round [ Area.figure (Polygon (from 0)) ]) p :: List.init n (fun i -> Shape.holds (from i) p) in
-    if (not on_border) && List.length (List.sort_uniq Bool.compare answers) > 1 then
+    let from i = Shape.polygon [ Array.init n (fun j -> ring.((i + j) mod n)) ] in
+    let holds = List.init n (fun i -> Shape.holds (from i) p) in
+    let answers = match Area.at_point (Area.round [ Area.figure (from 0) ]) p with Border -> holds | where -> (where = Inside) :: holds in
+    if List.length (List.sort_uniq Bool.compare answers) > 1 then
       fail (String.concat " " (List.map (fun (x, y) -> Printf.sprintf "[%d,%d]" x y) (at :: corners)))
   done
 

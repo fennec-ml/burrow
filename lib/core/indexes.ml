@@ -6,7 +6,7 @@ type found = { docs : (int * Bson.t) Seq.t; sorted : bool; exact : bool; count :
 type t = {
   all : index list;
   move : at:int -> before:Bson.t option -> after:Bson.t option -> t;
-  find : ids:Entries.t -> docs:Docs.t -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> found option;
+  find : collation:Collation.t option -> ids:Entries.t -> docs:Docs.t -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> found option;
 }
 
 let specs t = List.map (fun i -> i.spec) t.all
@@ -20,10 +20,12 @@ let moved ~at ~before ~after ({ spec; entries; arrays } as index) =
     let of_doc = Option.fold ~none:Key.none ~some:(Key.entries spec) in
     let was = of_doc before and is = of_doc after in
     let gained = Key.minus is.keys was.keys in
-    let check doc key = if Entries.find key entries <> None then Refused.duplicate ~index:spec.name (Key.values spec doc ~of_key:(String.equal key)) in
-    if spec.unique then Option.iter (fun doc -> List.iter (check doc) gained) after;
     let rest = List.fold_left (fun all key -> Entries.remove key at all) entries (Key.minus was.keys is.keys) in
-    { spec; entries = List.fold_left (fun all key -> Entries.add key at all) rest gained; arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays) }
+    let add all key =
+      try Entries.add ~alone:spec.unique key at all with
+      | Entries.Taken -> Key.duplicate spec (Option.fold ~none:[] ~some:(Key.values spec ~of_key:(String.equal key)) after)
+    in
+    { spec; entries = List.fold_left add rest gained; arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays) }
 
 (* ---- reading ---------------------------------------------------------------------------------- *)
 
@@ -71,18 +73,18 @@ exception Too_many
 let rec no_more_than most docs () =
   match docs () with Seq.Cons _ when most = 0 -> raise Too_many | Cons (one, rest) -> Seq.Cons (one, no_more_than (most - 1) rest) | Nil -> Nil
 
-let find all ~ids ~docs selector order ~reading ~wanted =
+let find all ~collation ~ids ~docs selector order ~reading ~wanted =
   let table (scan : _ Plan.scan) = match scan.source with Records -> ids | Entries i -> i.entries in
   let count scan = Entries.count (table scan) scan in
   let choice : _ Plan.collection =
-    { indexes = all;
+    { collation;
+      indexes = all;
       insisted = false;
       about = (fun i -> { spec = i.spec; arrays = i.arrays; cut = false });
       by_id = true;
       long_ids = false;
       ties_by_id = false;
       as_inserted = true;
-      by_distance = false;
       documents = Entries.size ids;
       estimate = count;
       costs = { lying = 10; fetched = 25; placed = 8; sorted = 60 } }
@@ -126,6 +128,7 @@ let rec make all = { all; move = (fun ~at ~before ~after -> make (List.map (move
 
 let add t spec docs =
   let enter index (at, doc) = moved ~at ~before:None ~after:(Some doc) index in
-  make (Seq.fold_left enter { spec; entries = Entries.empty; arrays = List.map (fun _ -> 0) spec.fields } docs :: Option.fold ~none:[] ~some:(fun t -> t.all) t)
+  let filled = Seq.fold_left enter { spec; entries = Entries.empty; arrays = List.map (fun _ -> 0) spec.fields } docs in
+  make (Option.fold ~none:[] ~some:(fun t -> t.all) t @ [ filled ])
 
 let drop t name = match List.filter (fun i -> i.spec.name <> name) t.all with [] -> None | all -> Some (make all)

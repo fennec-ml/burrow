@@ -42,11 +42,9 @@ let next ask (source : Cursors.source) ~docs ~wait =
     f.most <- f.most - List.length some;
     (some, f.most <= 0 || is_last some (Engine.at_end f.from), [])
   | Tail t ->
-    let look () =
-      match Engine.next_encoded ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) t.from ~docs ~bytes:most_bytes with [] when not (Engine.at_end t.from) -> None | some -> Some some
-    in
-    let some = match look () with None when wait > 0. -> Running.waiting ask.running (fun () -> t.look_again ~seconds:wait look) | some -> some in
-    (Option.value ~default:[] some, Engine.at_end t.from, [])
+    let look () = match t.next ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~docs with [] when not (t.at_end ()) -> None | some -> Some some in
+    let some = match (look (), t.again) with None, Some again when wait > 0. -> Running.waiting ask.running (fun () -> again ~seconds:wait look) | some, _ -> some in
+    (Option.value ~default:[] some, t.at_end (), [])
   | Piped p ->
     let some, over = through ask p.from p.through ~docs p.over in
     p.over <- over;
@@ -71,7 +69,7 @@ let usual = 101
 
 (* the time that a client gives is for all its batches, but not for one that waits *)
 let left (ask : Ask.t) (source : Cursors.source) =
-  match source with Tail { waits = true; _ } -> infinity | _ -> Running.deadline ask.running -. Unix.gettimeofday ()
+  match source with Tail { again = Some _; _ } -> infinity | _ -> Running.deadline ask.running -. Unix.gettimeofday ()
 
 let keep (ask : Ask.t) ~ns ~no_timeout source =
   let cursors = ask.server.cursors in
@@ -85,17 +83,18 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
   | _ -> invalid_arg "Batches: a cursor without a number"
 
 (* the collection of a cursor is gone, or there is no index for what was asked *)
-let before_it = [ 175; 291; 51174; 51175; 51183 ]
+let before_it = [ 27; 175; 291; 51174; 51175; 51183 ]
 
 let during ?(understood = ignore) what f =
   let told why = Printf.sprintf "Executor error during %s :: caused by :: %s" what why in
   try f () with
   | Refused.Refused (code, why) when not (List.mem code before_it) -> understood (); Refused.refuse code "%s" (told why)
-  | Answer.Failed e -> raise (Answer.Failed { e with why = told e.why })
+  | Answer.Failed e when not (List.mem e.code before_it) -> raise (Answer.Failed { e with why = told e.why })
+
+let command name ns = name ^ (if name = "find" then " command: " else " command on namespace: ") ^ ns
 
 let first (ask : Ask.t) ~ns ?(by = ask.name) ?(only = false) ?(no_timeout = false) ~docs source =
-  let what = if by = "find" then "find command: " else by ^ " command on namespace: " in
-  let some, ended, more = during (what ^ ns) (fun () -> next ask source ~docs ~wait:0.) in
+  let some, ended, more = during (command by ns) (fun () -> next ask source ~docs ~wait:0.) in
   let id = if ended || only then 0L else keep ask ~ns ~no_timeout source in
   reply ~id ~ns ~first:true ~more ~as_of:(Ask.as_of ask) some
 
@@ -106,7 +105,7 @@ let none ns = reply ~id:0L ~ns ~first:true []
 
 (* ---- those after it ------------------------------------------------------------------------------------- *)
 
-let more = Fields.[ ("getMore", Long); ("collection", Text); ("batchSize", Count); ("term", Any); ("lastKnownCommittedOpTime", Any); ("includeQueryStatsMetrics", Flag) ]
+let more = Fields.[ ("getMore", Long); ("collection", Text); ("batchSize", Count); ("term", Long); ("lastKnownCommittedOpTime", Any); ("includeQueryStatsMetrics", Flag) ]
 
 (* what is still to come is waited for so long, if the client does not say *)
 let patience = 1.
@@ -145,7 +144,7 @@ let get_more (ask : Ask.t) =
       Stable.check_same ask.cmd ~by:"the cursor-creating command" (Stable.asked c.asked);
       Seen.goes_on ask.seen c.asked;
       Running.limit ask.running c.left;
-      let waits = match c.source with Changes _ | Tail { waits = true; _ } -> true | Found _ | Piped _ | Tail _ | Ready _ | Listed _ -> false in
+      let waits = match c.source with Changes _ | Tail { again = Some _; _ } -> true | Found _ | Piped _ | Tail _ | Ready _ | Listed _ -> false in
       let wait =
         match asked with
         | Some _ when not waits -> Refused.refuse 2 "cannot set maxTimeMS on getMore command for a non-awaitData cursor"
