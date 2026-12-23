@@ -7,6 +7,21 @@ let refused what code f = check_raises what (function Refused.Refused (c, _) -> 
 let one = Bson.int 1
 let path n = String.concat "." (List.init n (fun _ -> "a"))
 
+let%test_unit "any number becomes the nearest int" =
+  let is v expected = check_eq (Bson.to_string v) ~expected ~got:(Num.whole v) in
+  is (Int64 Int64.max_int) (Some max_int);
+  is (Int64 Int64.min_int) (Some min_int);
+  is (Float 1e300) (Some max_int);
+  is (Float (float_of_int max_int)) (Some max_int);
+  is (Float neg_infinity) (Some min_int);
+  is (Float nan) (Some 0);
+  is (Float (-2.9)) (Some (-2));
+  is (Decimal128 "1E+6000") (Some max_int);
+  is (Decimal128 "NaN") (Some 0);
+  is (String "1") None;
+  check_eq "a sum" ~expected:7 ~got:(Num.sum 3 4);
+  check_eq "one that is too large" ~expected:max_int ~got:(Num.sum max_int 1)
+
 (* a document of so many levels, itself included *)
 let levels n = List.fold_left (fun d _ -> Bson.doc [ ("a", d) ]) (Bson.doc [ ("x", one) ]) (List.init (n - 1) Fun.id)
 

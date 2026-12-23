@@ -234,6 +234,7 @@ let graph context spec =
     | None -> max_int
     | Some v when Option.fold ~none:false ~some:(fun depth -> depth <= -1.) (Bson.as_float v) ->
       refuse 40101 "maxDepth requires a nonnegative argument, found: %s" (Bson.to_string v)
+    | Some (Float 0x1p63) -> max_int
     | Some v -> ( match Num.to_int64 v with Some n -> Num.clamp n | None -> refuse 40102 "maxDepth could not be represented as a long long: %s" (Bson.to_string v))
   in
   let restriction = Option.value ~default:everything (document ~wrong:40185 o "restrictSearchWithMatch") in

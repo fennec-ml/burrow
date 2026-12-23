@@ -32,6 +32,16 @@ let () =
       let id = Files.put files (bytes 200) in
       ignore (Memory.remove (open_ "fs.chunks") (Bson.doc [ ("n", Int 1) ]));
       check_raises "hole" (function Failure _ -> true | _ -> false) (fun () -> Files.get files id));
+  test_unit "numbers that no file has" (fun () ->
+      let files, open_ = bucket () in
+      let id = Files.put files (bytes 200) in
+      let part from length = let all = Buffer.create 200 in ignore (Files.read files id ~from ~length (Buffer.add_string all)); Buffer.contents all in
+      check_eq "all from there on" ~show:Fun.id ~expected:(String.sub (bytes 200) 150 50) ~got:(part 150 max_int);
+      let with_ name v = ignore (Minimongo.update (open_ "fs.files") (Bson.doc []) (Bson.doc [ ("$set", Bson.doc [ (name, v) ]) ])) in
+      let is_no_file what = check_raises what (function Failure _ -> true | _ -> false) (fun () -> Files.get files id) in
+      with_ "length" (Float 1e300);
+      is_no_file "longer than its pieces";
+      List.iter (fun size -> with_ "chunkSize" size; is_no_file (Bson.to_string size)) [ Int 0; Int (-64); Float nan; Float neg_infinity ]);
   test_unit "one whose source fails leaves nothing" (fun () ->
       let files, open_ = bucket () in
       let parts = ref 0 in

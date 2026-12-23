@@ -119,7 +119,7 @@ let all_of (ask : Ask.t) =
   | Some (e, c) ->
     let tx = Ask.tx ask in
     let selector = Hint.within ?tx c hint query and hint = Hint.name ?tx c hint in
-    let most = if limit > 0 && limit < max_int - skip then Some (skip + limit) else None in
+    let most = if limit > 0 then Some (Num.sum skip limit) else None in
     max 0 (over_documents ask selector (fun () -> Engine.count e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ?most c selector) - skip)
 
 let count ask = Answer.values [ ("n", Int (all_of ask)) ]

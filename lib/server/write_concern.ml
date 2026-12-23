@@ -9,7 +9,7 @@ let check_w ~alone (w : Bson.t) =
   | _, Some n when Float.is_nan n -> Refused.refuse 9 "w cannot be NaN"
   | Document [], _ -> Refused.refuse 9 "tagged write concern requires tags"
   | String s, _ when String.contains s '\000' -> Refused.refuse 9 "w has illegal embedded NUL byte, w: %s" s
-  | _, Some n when n < 0. || n > 50. -> Refused.refuse 9 "w has to be a non-negative number and not greater than 50; found: %s" (Shown.value w)
+  | _, Some n when n <= -1. || n >= 51. -> Refused.refuse 9 "w has to be a non-negative number and not greater than 50; found: %s" (Shown.value w)
   | _, Some n when n > 1. && alone -> Refused.refuse 2 "cannot use 'w' > 1 when a host is not replicated"
   | _, Some _ | String "majority", _ -> ()
   | Document tags, _ when List.exists (fun (_, v) -> not (Fields.is_number v)) tags ->
@@ -24,7 +24,9 @@ let read ~alone d =
   let j = Fields.flag d "j" and w = match Bson.get d "w" with Some Null -> None | w -> w in
   if j && Fields.flag d "fsync" then Refused.refuse 9 "fsync and j options cannot be used together";
   Option.iter (check_w ~alone) w;
-  { w; wtimeout = Option.value ~default:0 (Option.bind (Bson.get d "wtimeout") Fields.whole); durable = j || Fields.flag d "fsync" || w = Some (String "majority") }
+  let wtimeout = Option.value ~default:0 (Option.bind (Bson.get d "wtimeout") Fields.whole) in
+  if wtimeout > 0x7fffffff then Refused.refuse 9 "wtimeout must be a 32-bit integer";
+  { w; wtimeout; durable = j || Fields.flag d "fsync" || w = Some (String "majority") }
 
 let unsatisfied t =
   match t.w with

@@ -58,7 +58,6 @@ let source w records selector ~wanted ?behind (way : Way.t) =
       pass = Option.map (fun pass most -> counted (pass most)) source.pass }
 
 let rec drop skip = function _ :: rest when skip > 0 -> drop (skip - 1) rest | batch -> (batch, skip)
-let up_to skip limit = if limit > max_int - skip then max_int else skip + limit
 
 (* The documents that match, [limit] of them but for the first [skip], in batches of no more than [at_once]. *)
 let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int) ?(at_once = at_once) (way : Way.t) : Raw.t list Seq.t =
@@ -83,7 +82,7 @@ let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int
           | [], skip -> go s skip limit ()
           | batch, _ -> Seq.Cons (batch, go s 0 (limit - List.length batch)))
     in
-    fun () -> go (source w records selector ~wanted:(up_to skip limit) way) skip limit ()
+    fun () -> go (source w records selector ~wanted:(Num.sum skip limit) way) skip limit ()
 
 (* The first of them, if they are among so many documents. The source stays open. *)
 let soon (w : _ Catalog.work) s ~skip ~limit ~most =
@@ -93,11 +92,11 @@ let soon (w : _ Catalog.work) s ~skip ~limit ~most =
     else if s.documents () > most then None
     else let batch = s.next left in go (left - List.length batch) (batch :: found)
   in
-  go (up_to skip limit) []
+  go (Num.sum skip limit) []
 
 (* the same, for who wants no more of it *)
 let only_soon w records selector way ~skip ~limit ~most =
-  let source = source w records selector ~wanted:(up_to skip limit) way in
+  let source = source w records selector ~wanted:(Num.sum skip limit) way in
   let found = soon w source ~skip ~limit ~most in
   source.close ();
   found
@@ -248,7 +247,7 @@ let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~docs ~take 
 (* What is near, and where that ends: so many documents, if they are found among so many. *)
 let approaching (w : _ Catalog.work) records (q : Observer.query) ?behind (way : Way.t) ~skip ~left ~docs ~most ~take =
   let now = Int.min docs left in
-  let source = source w records q.selector ~wanted:(up_to skip now) ?behind way in
+  let source = source w records q.selector ~wanted:(Num.sum skip now) ?behind way in
   let part found =
     let taken, more = take (Seq.return found) in
     let left = if left = max_int then left else left - List.length taken in
@@ -287,7 +286,7 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
     | None, _ -> ([], None)
     | Some records, None -> (
       let left = if q.limit = 0 then max_int else q.limit in
-      let way = way w c records q ~now:(if Matcher.near q.selector = None then max_int else up_to q.skip docs) in
+      let way = way w c records q ~now:(if Matcher.near q.selector = None then max_int else Num.sum q.skip docs) in
       (* of the others only the keys are kept *)
       let all way =
         let taken, more = take (follow ?most w records q way) in

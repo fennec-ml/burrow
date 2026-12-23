@@ -36,9 +36,7 @@ let query ?vars ?text (q : Backend.query) =
   let far = if Sorter.fields order = [] then Option.map Matcher.distance near else None in
   { selector; projection; order; far; skip = q.skip; limit = q.limit; scored; score = (if scored then score else None) }
 
-(* [max_int] stands for all *)
-let ( ++ ) a b = if a > max_int - b then max_int else a + b
-let wanted q = if q.limit = 0 then max_int else q.skip ++ q.limit
+let wanted q = if q.limit = 0 then max_int else Num.sum q.skip q.limit
 
 let with_score q doc = match Option.bind q.score (fun score -> score doc) with Some score -> Scored.put score doc | None -> doc
 
@@ -111,9 +109,10 @@ let is_window q = q.skip > 0 || q.limit > 0
 
 (* A window keeps as many behind it as it shows: that many can leave it before anything is read again. *)
 let reserve limit = max 10 limit
-let most q = wanted q ++ reserve q.limit
+let most q = Num.sum (wanted q) (reserve q.limit)
 
-let wide (q : Backend.query) = { q with skip = 0; limit = (if q.limit = 0 then 0 else q.skip ++ q.limit ++ reserve q.limit); fields = Document [] }
+let wide (q : Backend.query) =
+  { q with skip = 0; limit = (if q.limit = 0 then 0 else Num.sum (Num.sum q.skip q.limit) (reserve q.limit)); fields = Document [] }
 
 let show q ~remember rows =
   if is_window q then

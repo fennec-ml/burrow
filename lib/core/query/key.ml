@@ -85,7 +85,7 @@ let about_places kind given =
     | Some (_, f) when List.mem f [ 1.; 2.; 3.; 4. ] -> (Cell.sphere, [ (version, Bson.Int (int_of_float f)) ])
     | Some (v, _) -> no_index "unsupported geo index version { 2dsphereIndexVersion : %s }, only versions: [1,2,3,4] are supported" (Bson.to_string v))
   | Plane ->
-    let bits = Option.map (fun (_, f) -> int_of_float f) (number "bits") in
+    let bits = Option.bind (number "bits") (fun (v, _) -> Num.whole v) in
     let bound name default = Option.fold ~none:default ~some:snd (number name) in
     let from = bound "min" (-180.) and until = bound "max" 180. in
     Option.iter (fun n -> if n < 1 || n > 32 then Refused.refuse 72 "bits for hash must be > 0 and <= 32, but %d bits were specified" n) bits;

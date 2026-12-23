@@ -25,7 +25,6 @@ type t = stage list
 
 let nobody = { read = (fun _ _ -> Seq.empty); indexes = Fun.const []; pace = None }
 let everything = Bson.Document []
-let plus a b = if a > max_int - b then max_int else a + b
 
 (* ---- conditions ---------------------------------------------------------------------------- *)
 
@@ -94,7 +93,7 @@ let arrange ?vars stages = List.rev (List.fold_left (fun before stage -> add ?va
 
 (* how many documents the stages behind an order can want *)
 let rec wanted = function
-  | { kind = Skip n; _ } :: rest -> Option.map (plus n) (wanted rest)
+  | { kind = Skip n; _ } :: rest -> Option.map (Num.sum n) (wanted rest)
   | { kind = Limit n; _ } :: rest -> Some (Option.fold ~none:n ~some:(Int.min n) (wanted rest))
   | _ -> None
 
@@ -123,7 +122,7 @@ let first t =
 
 let split t =
   let rec window find = function
-    | { kind = Skip n; _ } :: rest when find.limit = None -> window { find with skip = plus find.skip n } rest
+    | { kind = Skip n; _ } :: rest when find.limit = None -> window { find with skip = Num.sum find.skip n } rest
     | { kind = Limit n; _ } :: rest ->
       (* no more than can be counted together with what is skipped *)
       let most = Option.value ~default:(max_int - find.skip) find.limit in
