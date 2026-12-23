@@ -1,8 +1,10 @@
 open Refused
 module Names = Edit.Names
 
+type part = Free of Edit.t | Guarded of string * Edit.tree
+
 type t =
-  | Operators of { edit : Edit.t; guarded : (string * Edit.tree) list  (** the same one by one, if a name is not free: [_id], [$ref] *) }
+  | Operators of { edit : Edit.t; parts : part list  (** the same, but for names that are not free by themselves: [_id], [$ref] *) }
   | Replacement of (insert:bool -> Bson.t)
   | Pipeline of (Bson.t -> Bson.t)
 
@@ -47,7 +49,7 @@ let becomes_array () = refuse 54 "After applying the update to the document, the
 
 let is_guarded name _ = name = "_id" || Bson.is_operator_key name
 
-let at_top (c : Operator.context) fields (name, tree) =
+let guarded (c : Operator.context) fields name tree =
   let after = Edit.apply c (Names.singleton name tree) fields in
   if after != fields then begin
     let there = List.mem_assoc name fields in
@@ -81,9 +83,10 @@ let run (c : Operator.context) t =
   match t with
   | Replacement given -> instead c (given ~insert:c.insert)
   | Pipeline f -> instead c (f c.doc)
-  | Operators { edit; guarded } ->
+  | Operators { parts; _ } ->
+    let part fields = function Free edit -> Edit.apply c edit fields | Guarded (name, tree) -> guarded c fields name tree in
     let fields = Bson.fields c.doc in
-    let after = if List.is_empty guarded then Edit.apply c edit fields else List.fold_left (at_top c) fields guarded in
+    let after = List.fold_left part fields parts in
     if after == fields then c.doc else Document after
 
 let apply ?position t doc = run (Operator.context ?matched:position ~insert:false doc) t
@@ -187,6 +190,16 @@ let replace ?(verbatim = false) (doc : Bson.t) =
       if dollars && not insert then scan check fields;
       if verbatim then doc else Calendar.stamp doc)
 
+(* in their order, the last first *)
+let apart name tree parts =
+  let alone parts tree = Guarded (name, tree) :: parts in
+  match parts with
+  (* an _id can be made and not changed, and the second operator in it does that *)
+  | _ when name = "_id" -> List.fold_left alone parts (Edit.apart tree)
+  | _ when is_guarded name tree -> alone parts tree
+  | Free edit :: parts -> Free (Names.add name tree edit) :: parts
+  | _ -> Free (Names.singleton name tree) :: parts
+
 let compile ?(vars = Vars.none) ?filters:(specs = []) ?verbatim (update : Bson.t) =
   match update with
   | Array stages ->
@@ -203,9 +216,7 @@ let compile ?(vars = Vars.none) ?filters:(specs = []) ?verbatim (update : Bson.t
         if not f.used then refuse 9 "The array filter for identifier '%s' was not used in the update %s" f.identifier (Bson.to_string update)
       in
       List.iter unused filters;
-      (* an _id can be made and not changed, and the second operator in it does that *)
-      let one_by_one = function "_id", tree -> List.map (fun tree -> ("_id", tree)) (Edit.apart tree) | child -> [ child ] in
-      Operators { edit; guarded = (if Names.exists is_guarded edit then List.concat_map one_by_one (Names.bindings edit) else []) }
+      Operators { edit; parts = (if Names.exists is_guarded edit then List.rev (Names.fold apart edit []) else [ Free edit ]) }
     | _ -> replace ?verbatim update)
   | _ -> refuse 9 "Update argument must be either an object or an array"
 

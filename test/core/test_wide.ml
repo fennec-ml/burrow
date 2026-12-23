@@ -43,6 +43,8 @@ let%test_unit "names that are changed" =
   let n = 20_000 and before = Sys.time () in
   same "very many" n (numbers n i);
   ignore (rename (within "o." (renamed n)) (d [ ("o", d (numbers n i)) ]));
+  let whole = d (("_id", i 1) :: numbers n i) in
+  check_doc "and so is a whole document, with its _id" whole (Modifier.apply (Modifier.compile (d [ ("$set", whole) ])) (d (("_id", i 1) :: numbers n (fun _ -> Bson.Null))));
   check "are done in a moment" (Sys.time () -. before < 2.)
 
 let%test_unit "paths that meet are refused, among many as among two" =
