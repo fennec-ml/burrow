@@ -28,7 +28,7 @@ let collection_stats ask name spec =
     | None -> Refused.refuse 26 "Unable to retrieve %s in $collStats stage :: caused by :: Collection [%s] not found." what ns
   in
   let storage = of_size "storageStats" (fun options t -> Bson.Document (Sizes.of_collection ~scale:(Sizes.scale options) (Some t))) in
-  let count = of_size "count" (fun _ (t : Engine.sizes) -> Bson.Int t.documents) in
+  let count = of_size "count" (fun _ (t : Sizes.t) -> Bson.Int t.sizes.documents) in
   let scans = Bson.doc [ ("collectionScans", Bson.doc [ ("total", Int64 0L); ("nonTailable", Int64 0L) ]) ] in
   Bson.Document
     ([ ("ns", Bson.str ns); ("host", String (Status.host ask)); ("localTime", Answer.now ()) ]

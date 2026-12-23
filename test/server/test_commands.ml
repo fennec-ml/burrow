@@ -165,6 +165,12 @@ let%test_unit "collections, indexes and how a query is run" =
       is "renamed" "n" (i 30) (run [ ("count", s "d") ]);
       ignore (run [ ("drop", s "d") ]);
       check "dropped" (names [] = [ s "strict" ]);
+      ignore (run [ ("create", s "log"); ("capped", yes); ("size", i 4096); ("max", i 5) ]);
+      let stats = run [ ("collStats", s "log"); ("scale", i 1024) ] in
+      is "is capped" "capped" yes stats;
+      is "at so many bytes" "maxSize" (i 4) stats;
+      is "at so many documents" "max" (i 5) stats;
+      ignore (run [ ("drop", s "log") ]);
       is "databases" "databases.0.name" (s "t") (admin [ ("listDatabases", i 1) ]);
       ignore (run [ ("dropDatabase", i 1) ]);
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
