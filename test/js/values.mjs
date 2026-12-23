@@ -56,6 +56,13 @@ await test("long numbers", () => {
   refused(2, () => kept(2n ** 63n));
 });
 
+await test("letters that a pattern names by number, which bun and some minifiers do with all that are not ASCII", () => {
+  ok(matches({ a: /^\u00f6\uD83D\uDE00$/ }, { a: "ö😀" }) && matches({ a: /^\u{1F600}$/u }, { a: "😀" }));
+  ok(matches({ a: /^a\u002eb$/ }, { a: "a.b" }) && !matches({ a: /^a\u002eb$/ }, { a: "axb" }) && matches({ a: /^[\u005d]$/ }, { a: "]" }));
+  ok(matches({ a: /^\\u0041$/ }, { a: "\\u0041" }));
+  refused(51091, () => matches({ a: { $regex: "\\u0041" } }, {})); // MongoDB does not know them
+});
+
 await test("what is no value of MongoDB's", () => {
   same(kept({ a: undefined, f() {}, [Symbol("s")]: 1, b: 1 }), { b: 1 });
   same(kept([undefined, () => 1]), [null, null]);

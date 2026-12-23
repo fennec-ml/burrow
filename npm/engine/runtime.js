@@ -23,6 +23,17 @@ function burrow_hash(v) {
   return caml_int64_hash(v);
 }
 
+// MongoDB's patterns have no \u. Some minifiers write every letter so that is not ASCII, and bun always does.
+
+//Provides: burrow_pattern
+function burrow_pattern(regex) {
+  return regex.source.replace(/\\(?:u([\da-f]{4})|u\{([\da-f]+)\}|[^])/gi, function (all, unit, point) {
+    if (!unit && !(point && (regex.unicode || regex.unicodeSets))) return all;
+    var c = String.fromCodePoint(parseInt(unit || point, 16));
+    return c < "\x80" && /\W/.test(c) ? "\\" + c : c;
+  });
+}
+
 // An OCaml string is UTF-8 with a byte to each unit. The encoders of the platform are good at long texts, and take most of their
 // time only to begin, which a name or a word is not worth.
 

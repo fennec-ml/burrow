@@ -26,9 +26,11 @@ let number v : Bson.t =
   (* -0 is a double *)
   if same (int n) v && (n <> 0 || 1. /. to_float v > 0.) then Int n else Float (to_float v)
 
+external pattern : Js.t -> Js.t = "burrow_pattern"
+
 let regex v : Bson.t =
   let known c = String.contains "ims" c in
-  Regex { pattern = to_text (get v (text "source")); options = String.of_seq (Seq.filter known (String.to_seq (to_text (get v (text "flags"))))) }
+  Regex { pattern = to_text (pattern v); options = String.of_seq (Seq.filter known (String.to_seq (to_text (get v (text "flags"))))) }
 
 let binary v subtype : Bson.t = Binary { subtype; data = to_bytes v }
 
