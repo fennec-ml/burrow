@@ -108,10 +108,11 @@ let read_until log (last : Oplog.place) =
     Fun.protect (fun () -> Turns.alone (fun () -> read_on log last)) ~finally:(fun () -> Eio.Mutex.unlock log.turn)
   end
 
+(* Nobody goes on into the middle of a part before he is told of it. *)
 let rec tell_until log (saved : Oplog.place) =
   match Queue.peek_opt log.news with
   | Some (_, { last; _ }) when last.lsn <= saved.lsn -> tell (Queue.pop log.news); tell_until log saved
-  | Some _ -> if log.at.lsn < saved.lsn then log.at <- saved
+  | Some (_, { first; _ }) -> if log.at.lsn < saved.lsn && saved.lsn < first then log.at <- saved
   | None -> log.at <- log.reached
 
 (* what the disk has by now *)
