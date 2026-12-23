@@ -6,6 +6,7 @@
     ]} *)
 
 val is_number : Bson.t -> bool
+val is_nan : Bson.t -> bool
 
 val is_whole : Bson.t -> bool
 (** Whether it is an int or a long; a double without a fraction is not. *)

@@ -21,7 +21,7 @@ val directory : ?sync:bool -> string -> string
     @param sync waits until it is on the disk *)
 
 val open_ : ?map_size:int -> ?max_dbs:int -> ?durability:durability -> string -> t
-(** [map_size], in bytes, is the most the file can grow to: address space, not memory or disk. A terabyte unless given. *)
+(** [map_size], in bytes, is the most the file can grow to, 64 terabytes unless given. It costs nothing before the file does. *)
 
 exception Closed
 
@@ -29,6 +29,10 @@ val close : t -> unit
 (** Waits for those who are reading, in whatever domain. What {!begin_read} began ends. After it all raise {!Closed}.
     Unless it is [No_sync], what was written comes to the disk first.
     @raise Disk_failed if it did not; it is closed all the same *)
+
+val destroy : t -> next:int -> bool
+(** {!close}, and its files are deleted. [false], and they stay, if another process has them open, or somebody has written since
+    the next transaction was to have the number [next]. *)
 
 val sync : t -> unit
 (** Waits until all that was written, by whomever, is on the disk. *)

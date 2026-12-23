@@ -156,10 +156,13 @@ static int reuse(burrow_env *b, MDB_txn *txn) {
 /* ---- transactions -------------------------------------------------------------------------------------------------- */
 
 int burrow_begin_write(burrow_env *b, int wait, MDB_txn **txn) {
+  int rc;
   in_a_hurry = !wait;
-  int rc = mdb_txn_begin(b->lmdb, NULL, 0, txn);
+  do rc = mdb_txn_begin(b->lmdb, NULL, 0, txn); while (rc == MDB_MAP_RESIZED && !(rc = follow(b)));
   in_a_hurry = 0;
-  if (!rc && (rc = burrow_syncer_begin(b, (*txn)->mt_txnid - 1, wait))) mdb_txn_abort(*txn);
+  if (rc) return rc;
+  if ((rc = burrow_syncer_begin(b, (*txn)->mt_txnid - 1, wait))) mdb_txn_abort(*txn);
+  else burrow_make_room(*txn);
   return rc;
 }
 
@@ -194,12 +197,12 @@ static int late(const MDB_txn *reader) {
 }
 
 int burrow_begin_read(burrow_env *b, MDB_txn **txn) {
-  int rc = *txn ? mdb_txn_renew(*txn) : mdb_txn_begin(b->lmdb, NULL, MDB_RDONLY, txn);
-  while (!rc && late(*txn)) {
+  for (;;) {
+    int rc = *txn ? mdb_txn_renew(*txn) : mdb_txn_begin(b->lmdb, NULL, MDB_RDONLY, txn);
+    if (rc == MDB_MAP_RESIZED && !(rc = follow(b))) continue;
+    if (rc || !late(*txn)) return rc;
     mdb_txn_reset(*txn);
-    rc = mdb_txn_renew(*txn);
   }
-  return rc;
 }
 
 uint64_t burrow_newest(burrow_env *b) { return b->lmdb->me_txns->mti_txnid; }
@@ -345,11 +348,11 @@ static burrow_lock *lock_named(MDB_env *env, const char *name, int first) {
   return rc ? (void *)SEM_FAILED : &b->readers;
 }
 
-static int open_with(burrow_env *b, size_t map_size, unsigned max_dbs, unsigned max_readers) {
+static int open_with(burrow_env *b, size_t map, unsigned max_dbs, unsigned max_readers) {
   int rc = mdb_env_create(&b->lmdb);
   if (rc) return rc;
   MDB_env *env = b->lmdb;
-  if ((rc = mdb_env_set_userctx(env, b)) || (rc = mdb_env_set_mapsize(env, map_size)) || (rc = mdb_env_set_maxdbs(env, max_dbs))
+  if ((rc = mdb_env_set_userctx(env, b)) || (rc = mdb_env_set_mapsize(env, map)) || (rc = mdb_env_set_maxdbs(env, max_dbs))
       || (rc = mdb_env_set_maxreaders(env, max_readers)) || (rc = mdb_env_open(env, b->dir, MDB_NOSYNC | MDB_NOTLS | MDB_NOMEMINIT, 0600)))
     return rc;
   burrow_lock_disown(&b->readers);
@@ -363,39 +366,79 @@ static int open_with(burrow_env *b, size_t map_size, unsigned max_dbs, unsigned 
 static void undo_open(burrow_env *b) {
   if (b->disk) burrow_disk_close(b->disk);
   if (b->lmdb) mdb_env_close(b->lmdb);
+  unmap_outgrown(b);
   burrow_syncer_close(b);
   b->disk = NULL;
   b->lmdb = NULL;
 }
 
-int burrow_open(const char *dir, size_t map_size, unsigned max_dbs, unsigned max_readers, int syncs, burrow_env **out) {
+int burrow_open(const char *dir, size_t most, unsigned max_dbs, unsigned max_readers, int syncs, burrow_env **out) {
   burrow_env *b = calloc(1, sizeof *b);
   if (!b || !(b->dir = strdup(dir))) { free(b); return ENOMEM; }
   b->syncs = syncs;
+  b->most = most;
+  pthread_mutex_init(&b->enlarging, NULL);
   int rc = burrow_syncer_enter(b);
-  if (!rc) rc = open_with(b, map_size, max_dbs, max_readers);
-  /* not every system gives so much address space */
-  for (; rc == ENOMEM && map_size > (size_t)1 << 30; map_size /= 2, rc = open_with(b, map_size, max_dbs, max_readers)) undo_open(b);
+  size_t map = first_map(dir, most);
+  if (!rc) rc = open_with(b, map, max_dbs, max_readers);
+  /* not every system gives so many addresses */
+  for (; rc == ENOMEM && map > SMALLEST; map /= 2, rc = open_with(b, map, max_dbs, max_readers)) undo_open(b);
   burrow_syncer_leave(b);
   *out = b;
   if (rc) burrow_close(b);
   return rc;
 }
 
-int burrow_close(burrow_env *b) {
-  const int rc = burrow_syncer_stop(b);
-  burrow_syncer_enter(b);
+static void close_all(burrow_env *b) {
   undo_open(b);
   if (b->file) close(b->file); /* others can enter then */
+  pthread_mutex_destroy(&b->enlarging);
   free(b->births);
   free(b->dir);
   free(b);
+}
+
+int burrow_close(burrow_env *b) {
+  const int rc = burrow_syncer_stop(b, 1);
+  burrow_syncer_enter(b);
+  close_all(b);
+  return rc;
+}
+
+/* Without the first one there is no database any more, whatever happens next. The directory stays if there is anything else. */
+static int delete_files(const char *dir) {
+  static const char *const files[] = { "data.mdb", "lock.mdb", "sync.mdb" };
+  for (int k = 0; k < 3; k++) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", dir, files[k]);
+    if (unlink(path) && errno != ENOENT) return errno;
+  }
+  rmdir(dir);
+  return 0;
+}
+
+int burrow_destroy(burrow_env *b, uint64_t next) {
+  burrow_syncer_enter(b);
+  /* every process that has the file open shares this lock of LMDB, and who gets it alone is the only one */
+  struct flock l;
+  memset(&l, 0, sizeof l);
+  l.l_type = F_WRLCK;
+  l.l_whence = SEEK_SET;
+  l.l_len = 1;
+  const int stays = burrow_newest(b) >= next || fcntl(b->lmdb->me_lfd, F_SETLK, &l);
+  int rc = burrow_syncer_stop(b, stays);
+  if (!rc) rc = stays ? EBUSY : delete_files(b->dir);
+  close_all(b);
   return rc;
 }
 
 int burrow_copy(burrow_env *b, const char *dir, int compact) {
   char path[PATH_MAX];
-  int rc = mdb_env_copy2(b->lmdb, dir, compact ? MDB_CP_COMPACT : 0);
+  MDB_txn *reader = NULL;
+  int rc = burrow_begin_read(b, &reader); /* then there is room for the one that LMDB begins now */
+  if (rc) return rc;
+  rc = mdb_env_copy2(b->lmdb, dir, compact ? MDB_CP_COMPACT : 0);
+  mdb_txn_abort(reader);
   if (rc) return rc;
   snprintf(path, sizeof path, "%s/data.mdb", dir);
   const int copy = open(path, O_RDWR | O_CLOEXEC);

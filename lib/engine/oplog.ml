@@ -82,7 +82,7 @@ let open_ ~keep store =
 let kept t = t.keep > 0
 
 let append t txn op ~ns ~id what =
-  if kept t then begin
+  if kept t && ns <> Kind.profile then begin
     let lsn = t.next in
     t.next <- Int64.succ lsn;
     t.last <- Clock.next ~after:t.last;

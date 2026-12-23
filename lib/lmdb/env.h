@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
+#include <sys/uio.h>
 
 #include "disk.h"
 #include "lmdb.h"
@@ -37,6 +38,12 @@ typedef struct {
   char *dir;
   int syncs;
 
+  /* map.c */
+  size_t most; /* bytes that the file can grow to */
+  pthread_mutex_t enlarging;
+  struct iovec outgrown[24]; /* each at least twice as large as the one before it */
+  int outgrowns;
+
   /* lmdb.c and pages.c */
   burrow_shared *shared;
   burrow_lock readers, writer;
@@ -51,7 +58,8 @@ typedef struct {
   pthread_mutex_t mutex; /* over all that follows */
   pthread_cond_t wake, done;
   pthread_t thread;
-  int running, asleep, stop;
+  enum { NONE, RUNNING, OVER /* it ended by itself, and is to be joined */ } life;
+  int asleep, stop;
   int writing, pinned;
   MDB_txn *pin, *next;
   uint64_t written; /* the last transaction of this process */
@@ -60,12 +68,22 @@ typedef struct {
 
 /* An int that comes back is 0, an errno or a number of LMDB. */
 
+/* ---- map.c ---- */
+
+/* To be called before something is written: from then on there are addresses for as much again as the file has. */
+void burrow_make_room(MDB_txn *);
+
 /* ---- pages.c ---- */
 
-int burrow_open(const char *dir, size_t map_size, unsigned max_dbs, unsigned max_readers, int syncs, burrow_env **);
+/* The file can grow to [most] bytes. */
+int burrow_open(const char *dir, size_t most, unsigned max_dbs, unsigned max_readers, int syncs, burrow_env **);
 
 /* It is closed also if something comes back: then what was written last is not saved. */
 int burrow_close(burrow_env *);
+
+/* Closes it and deletes its files. EBUSY, and they stay, if another process has them open, or somebody has written since the
+   next transaction was to have the number [next]. */
+int burrow_destroy(burrow_env *, uint64_t next);
 
 /* Into an existing directory. The copy is on the disk when it is done. */
 int burrow_copy(burrow_env *, const char *dir, int compact);
@@ -117,7 +135,7 @@ void burrow_syncer_end(burrow_env *, uint64_t id);
 /* until this state is on the disk */
 int burrow_syncer_wait(burrow_env *, uint64_t id);
 
-/* Saves what this process has written, and ends its thread. */
-int burrow_syncer_stop(burrow_env *);
+/* Ends the thread, after it has saved what this process has written if that is still wanted. */
+int burrow_syncer_stop(burrow_env *, int wanted);
 
 #endif

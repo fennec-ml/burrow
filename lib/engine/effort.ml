@@ -2,6 +2,7 @@ open Query
 
 type look = {
   collection : string;
+  uuid : string;
   plan : Plan.about Plan.t;
   mutable times : int;
   passed : int array;
@@ -15,11 +16,12 @@ type t = {
   mutable in_vain : look list;
   mutable fetched : int;
   mutable stages : (Bson.t * int ref) list;
+  mutable written : int;
   mutable entered : int;
   mutable left : int;
 }
 
-let make ?(stages = false) () = { counts_stages = stages; looks = []; in_vain = []; fetched = 0; stages = []; entered = 0; left = 0 }
+let make ?(stages = false) () = { counts_stages = stages; looks = []; in_vain = []; fetched = 0; stages = []; written = 0; entered = 0; left = 0 }
 let looks t = List.rev t.looks
 let sum of_ t = List.fold_left (fun n look -> n + of_ look) 0 (t.looks @ t.in_vain)
 
@@ -34,6 +36,7 @@ let keys_of look =
 let keys t = sum keys_of t
 let documents t = t.fetched + sum (fun look -> look.documents) t
 let stages t = List.map (fun (stage, n) -> (stage, !n)) t.stages
+let written t = t.written
 let entered t = t.entered
 let left t = t.left
 
@@ -51,19 +54,20 @@ let alike (a : Plan.about Plan.t) (b : Plan.about Plan.t) =
   let near (a : Plan.about Plan.nearest) (b : Plan.about Plan.nearest) = a.index.spec == b.index.spec in
   List.equal same a.scans b.scans && Option.equal near a.nearest b.nearest
 
-let look t collection plan =
-  match List.find_opt (fun look -> String.equal look.collection collection && alike look.plan plan) t.looks with
+let places (plan : _ Plan.t) = List.fold_left (fun n (s : _ Plan.scan) -> n + List.length s.runs) (if Option.is_some plan.nearest then 1 else 0) plan.scans
+
+let look t ~uuid collection plan =
+  match List.find_opt (fun look -> String.equal look.uuid uuid && alike look.plan plan) t.looks with
   | Some look -> look.times <- look.times + 1; look
   | None ->
-    let runs = List.fold_left (fun n (s : _ Plan.scan) -> n + List.length s.runs) (if Option.is_some plan.nearest then 1 else 0) plan.scans in
-    let look = { collection; plan; times = 1; passed = Array.make runs 0; documents = 0; matched = 0 } in
+    let look = { collection; uuid; plan; times = 1; passed = Array.make (places plan) 0; documents = 0; matched = 0 } in
     t.looks <- look :: t.looks;
     look
 
 let instead t given_up plan =
   t.looks <- List.filter (( != ) given_up) t.looks;
   t.in_vain <- given_up :: t.in_vain;
-  look t given_up.collection plan
+  look t ~uuid:given_up.uuid given_up.collection plan
 
 let read look passed ~documents =
   Array.iteri (fun i n -> look.passed.(i) <- look.passed.(i) + n) passed;
@@ -83,6 +87,7 @@ let through t pipeline =
 
 let together t n = match t.stages with (_, arrived) :: _ -> arrived := n | [] -> ()
 
-let move t ~entered ~left =
+let write t ~entered ~left =
+  t.written <- t.written + 1;
   t.entered <- t.entered + entered;
   t.left <- t.left + left

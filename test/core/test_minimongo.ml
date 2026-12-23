@@ -106,7 +106,7 @@ let%test "a document keeps its place, also when it is changed or comes back" =
   let _ = C.insert c (d [ ("v", i 8) ]) in
   C.tx_restore c before;
   let places = List.map (fun (at, x) -> (at, vals [ x ])) (C.rows (C.find c ~sort:(d [ ("v", i (-1)) ]) ())) in
-  List.rev !told = [ 1; 2; 3; 1; 2; 3 ] && places = [ (2, [ 7 ]); (1, [ 6 ]); (0, [ 5 ]) ]
+  List.rev !told = [ 1; 2; 3; 3; 1; 2 ] && places = [ (2, [ 7 ]); (1, [ 6 ]); (0, [ 5 ]) ]
 
 let set_v n = d [ ("$set", d [ ("v", i n) ]) ]
 let all c = vals (C.fetch (C.find c ~sort:(d [ ("v", i 1) ]) ()))

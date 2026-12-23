@@ -1,13 +1,15 @@
-type written = { at : int; id : Bson.t; place : int; is_new : bool; before : Bson.t option; after : Bson.t option }
-type news = Written of written | Many of written Seq.t | Again of int
+type written = { id : Bson.t; place : int; is_new : bool; before : Bson.t option; after : Bson.t option }
+type news = Written of int * written list | Again of int
 
 let written ?(place = Observer.nowhere) ?before ?after () =
   let id = match after with Some _ -> after | None -> before in
-  { at = 0; id = Option.value ~default:Bson.Null (Option.bind id (fun doc -> Bson.get doc "_id")); place; is_new = before = None; before; after }
+  { id = Option.value ~default:Bson.Null (Option.bind id (fun doc -> Bson.get doc "_id")); place; is_new = before = None; before; after }
 
 type found = int * (int * Bson.t) list
 
 module Numbers = Map.Make (Int)
+
+module Ids = Hashtbl.Make (struct type t = Bson.t let equal = Bson.equal let hash = Bson.hash end)
 
 module Queries = Hashtbl.Make (struct
   type t = Backend.query
@@ -38,7 +40,7 @@ type group = {
   mutable late : (listener * Observer.shown) list; (* see [line_up] *)
   mutable news : news Hearer.t;
   mutable route : group Routes.route option;
-  mutable visited : int;
+  mutable due : written list; (* what [concerned] has found for it so far, the latest first *)
 }
 
 type t = {
@@ -52,14 +54,13 @@ type t = {
   holders : (string, group list) Hashtbl.t; (* for [remember]: nothing else leads from a document that is gone to who shows it *)
   mutable tardy : group Numbers.t; (* who hear of everything: those not read yet or [behind], and those with someone [late] *)
   mutable next : int;
-  mutable visits : int;
   mutable heard : int; (* the latest that was told of *)
   mutable sub : news Fanout.sub option;
 }
 
 let create ?(remember = false) ?(each = List.iter (fun f -> f ())) ?(failed = fun _ -> false) () =
   { fan = Fanout.create (); remember; each; failed; lock = Mutex.create (); groups = Queries.create 16; routes = Routes.create (); holders = Hashtbl.create 16;
-    tardy = Numbers.empty; next = 0; visits = 0; heard = min_int; sub = None }
+    tardy = Numbers.empty; next = 0; heard = min_int; sub = None }
 
 let fan t = t.fan
 let is_observed t = Fanout.count t.fan > 0
@@ -115,55 +116,75 @@ let line_up t g at =
     List.iter (fun (l, was) -> Hearer.tell l.hearer { at; moves = Observer.moves g.query ~was ~now }) due
   end
 
+let step g shown { id; place; before; after; _ } = Observer.change g.query shown ~id ~place ~before ~after
+
+(* What a commit does to a window is told when all of it is done, and not what moves in and out again meanwhile. *)
+let changed g writes : Observer.change =
+  let was = Option.get g.shown in
+  match writes with
+  | [ one ] -> step g was one
+  | _ ->
+    let next (shown, moves, gone) w = let c = step g shown w in (c.shown, List.rev_append c.moves moves, c.let_go @ gone) in
+    let shown, moves, gone = List.fold_left next (was, [], []) writes in
+    { shown;
+      moves = (if Observer.is_window g.query then Observer.moves g.query ~was ~now:shown else List.rev moves);
+      let_go = List.filter (fun id -> not (Observer.holds shown id)) gone }
+
 let evaluate t g news =
   if g.behind then read_again t g;
   match news with
-  | Written { at; id; place; before; after; _ } ->
+  | Again at -> if at > g.at then read_again t g; line_up t g at
+  | Written (at, writes) ->
     line_up t g at;
     if at > g.at then begin
-      match Observer.change g.query (Option.get g.shown) ~id ~place ~before ~after with
+      match changed g writes with
       | exception Observer.Read_again -> read_again t g
       | { shown; moves; let_go = gone } ->
-        let change () =
-          if t.remember then begin
-            let id = Query.Diff.id_to_string id in
-            if Observer.holds shown id then hold t g id;
-            List.iter (let_go t g) gone
-          end
-        in
+        let held { id; _ } = let id = Query.Diff.id_to_string id in if Observer.holds shown id then hold t g id in
+        let change () = if t.remember then begin List.iter held writes; List.iter (let_go t g) gone end in
         becomes t g shown change { at; moves }
     end
-  | Again at -> if at > g.at then read_again t g; line_up t g at
-  | Many _ -> ()
 
-let concerned t { at; id; before; after; _ } =
-  t.heard <- max t.heard at;
-  t.visits <- t.visits + 1;
+(* Of a document that was written several times it counts how it was before, and what became of it. *)
+let net = function
+  | ([] | [ _ ]) as writes -> writes
+  | writes ->
+    let known = Ids.create 16 in
+    let add all w =
+      match Ids.find_opt known w.id with
+      | Some same -> same := { w with before = !same.before }; all
+      | None -> let same = ref w in Ids.replace known w.id same; same :: all
+    in
+    List.rev_map ( ! ) (List.fold_left add [] writes)
+
+(* with the lock held: each group with what concerns it *)
+let concerned t writes =
   let found = ref [] in
-  let visit g =
-    if g.visited <> t.visits then begin
-      g.visited <- t.visits;
-      found := g :: !found
-    end
+  let visit w g =
+    match g.due with
+    | latest :: _ when latest == w -> ()
+    | due -> if List.is_empty due then found := g :: !found; g.due <- w :: due
   in
-  Numbers.iter (fun _ g -> visit g) t.tardy;
-  if t.remember then List.iter visit (holders t (Query.Diff.id_to_string id));
-  Routes.find t.routes (Option.to_list before @ Option.to_list after) visit;
-  !found
+  let find ({ id; before; after; _ } as w) =
+    Numbers.iter (fun _ g -> visit w g) t.tardy;
+    if t.remember then List.iter (visit w) (holders t (Query.Diff.id_to_string id));
+    Routes.find t.routes (Option.to_list before @ Option.to_list after) (visit w)
+  in
+  List.iter find writes;
+  let take g = let due = List.rev g.due in g.due <- []; (g, due) in
+  List.map take !found
 
-let everyone t at =
-  t.heard <- max t.heard at;
-  Queries.fold (fun _ g all -> g :: all) t.groups []
-
-let rec hear t news =
-  let tell g = Hearer.tell g.news news in
-  match news with
-  | Many all -> Seq.iter (fun written -> hear t (Written written)) all
-  | Written _ | Again _ -> (
-    match locked t (fun () -> match news with Written w -> concerned t w | Again at -> everyone t at | Many _ -> []) with
-    | [] -> ()
-    | [ g ] -> tell g
-    | groups -> t.each (List.map (fun g () -> tell g) groups))
+let hear t news =
+  let who () =
+    match news with
+    | Written (at, writes) -> t.heard <- max t.heard at; List.map (fun (g, due) -> (g, Written (at, due))) (concerned t (net writes))
+    | Again at -> t.heard <- max t.heard at; Queries.fold (fun _ g all -> (g, news) :: all) t.groups []
+  in
+  let tell (g, news) = Hearer.tell g.news news in
+  match locked t who with
+  | [] -> ()
+  | [ one ] -> tell one
+  | all -> t.each (List.map (fun one () -> tell one) all)
 
 (* ---- observing -------------------------------------------------------------------------------------------- *)
 
@@ -179,7 +200,7 @@ let join t name ~read =
     let kept = t.remember || Observer.is_window query in
     let g =
       { number = count t; name; query; read = read (Observer.wide name); shown = (if kept then None else Some (Observer.show query ~remember:false []));
-        at = min_int; behind = false; members = 1; listeners = Numbers.empty; late = []; news = Hearer.create ignore; route = None; visited = 0 }
+        at = min_int; behind = false; members = 1; listeners = Numbers.empty; late = []; news = Hearer.create ignore; route = None; due = [] }
     in
     g.news <- Hearer.create (evaluate t g);
     if kept then t.tardy <- Numbers.add g.number g t.tardy else Hearer.ready g.news;
@@ -265,9 +286,7 @@ let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ~read name tell =
   | exception e -> stop (); raise e
 
 let watch t ?(after = min_int) tell =
-  let one (w : written) =
-    if w.at > after then tell (match w.after with Some doc when w.is_new -> Backend.Inserted doc | Some doc -> Updated doc | None -> Removed w.id)
-  in
-  let hear = function Written w -> one w | Many all -> Seq.iter one all | Again at -> if at > after then tell Unknown in
+  let one w = tell (match w.after with Some doc when w.is_new -> Backend.Inserted doc | Some doc -> Updated doc | None -> Removed w.id) in
+  let hear = function Written (at, writes) -> if at > after then List.iter one writes | Again at -> if at > after then tell Unknown in
   let sub = Fanout.subscribe t.fan hear in
   fun () -> Fanout.unsubscribe t.fan sub

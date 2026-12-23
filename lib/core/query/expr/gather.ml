@@ -48,7 +48,7 @@ let percentiles c =
     | _ -> refuse 40414 "%s needs %s" c.op (String.concat ", " names)
   in
   let input = build (late c) input in
-  let p = apart c (build c) p in
+  let p = apart c (build (at_once c)) p in
   Option.iter raise p.failed;
   let ps =
     match p.term with

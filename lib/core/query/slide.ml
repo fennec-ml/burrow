@@ -31,16 +31,17 @@ let count () =
   let n = ref 0 in
   { add = (fun _ -> incr n); remove = (fun _ -> decr n); result = (fun () -> Int !n) }
 
+(* An infinity or NaN makes it null. When no other number is left all begins anew: a mongod forgets then what is still in the window. *)
 let deviation ~sample () =
-  let sum = ref (Total.floats ()) and squares = ref (Total.floats ()) and n = ref 0. and wild = ref 0 in
+  let sum = Total.floats () and squares = Total.floats () and n = ref 0. and wild = ref 0 in
   let change by v =
     match Bson.as_float v with
     | Some x when Float.is_finite x ->
-      if !n +. by = 0. then (sum := Total.floats (); squares := Total.floats (); n := 0.)
+      if !n +. by = 0. then (n := 0.; wild := 0; List.iter Total.clear [ sum; squares ])
       else begin
-        let off = (!n *. x) -. Total.float !sum in
-        if !n > 0. then Total.add_float !squares (off *. off *. by /. (!n *. (!n +. by)));
-        Total.add_float !sum (x *. by);
+        let off = (!n *. x) -. Total.float sum in
+        if !n > 0. then Total.add_float squares (off *. off *. by /. (!n *. (!n +. by)));
+        Total.add_float sum (x *. by);
         n := !n +. by
       end
     | Some _ -> wild := !wild + int_of_float by
@@ -49,44 +50,53 @@ let deviation ~sample () =
   let result () : Bson.t =
     let by = if sample then !n -. 1. else !n in
     if !wild > 0 || by <= 0. then Null
-    else if !n = 1. || Total.float !squares < 0. then begin
+    else if !n = 1. || Total.float squares < 0. then begin
       (* what is left there came from rounding *)
-      squares := Total.floats ();
+      Total.clear squares;
       Int 0
     end
-    else Float (sqrt (Total.float !squares /. by))
+    else Float (sqrt (Total.float squares /. by))
   in
   { add = change 1.; remove = change (-1.); result }
 
-(* An infinity or NaN is no part of the means, and counts only for as long as it is there: {!Total} takes it away again. *)
+type pairs = { mutable n : int; xs : Total.t; ys : Total.t; products : Total.t; wild : Total.t }
+
+let no_pairs () = { n = 0; xs = Total.make (); ys = Total.make (); products = Total.make (); wild = Total.make () }
+
+(* Pairs with an infinity or NaN have a sum of their own, which counts while it is not finite. This too begins anew when no other pair
+   is left. *)
 let covariance ~sample () =
-  let xs = Total.make () and ys = Total.make () and products = Total.make () and n = ref 0 in
+  let pairs = ref (no_pairs ()) in
   let share t by = Num.over (Total.sum t) (Float (float_of_int by)) in
-  let mean t : Bson.t = if !n = 0 then Int 0 else share t !n in
-  let is_finite v = match Bson.as_float v with Some f -> Float.is_finite f | None -> false in
-  let plain v = match Bson.as_float v with Some f when Float.is_nan f -> Bson.Float f | _ -> v in
-  let pair change wild = function
+  let mean p t : Bson.t = if p.n = 0 then Int 0 else share t p.n in
+  let is_finite v = Float.is_finite (Num.to_float v) in
+  let plain v : Bson.t = if Float.is_nan (Num.to_float v) then Float Float.nan else v in
+  let pair change change_wild = function
     | Bson.Array [ x; y ] when Num.is_number x && Num.is_number y ->
-      if is_finite x && is_finite y then change x y else wild products (Num.plus (plain x) (plain y))
+      if is_finite x && is_finite y then change !pairs x y else change_wild !pairs.wild (Num.plus (plain x) (plain y))
     | _ -> ()
   in
-  let add x y =
-    let off = Num.minus x (mean xs) in
-    incr n;
-    Total.add xs x;
-    Total.add ys y;
-    Total.add products (Num.times off (Num.minus y (mean ys)))
+  let add p x y =
+    let off = Num.minus x (mean p p.xs) in
+    p.n <- p.n + 1;
+    Total.add p.xs x;
+    Total.add p.ys y;
+    if p.n > 1 then Total.add p.products (Num.times off (Num.minus y (mean p p.ys)))
   in
-  let remove x y =
-    let off = Num.minus y (mean ys) in
-    decr n;
-    Total.remove xs x;
-    Total.remove ys y;
-    Total.remove products (Num.times (Num.minus x (mean xs)) off)
+  let remove p x y =
+    let off = Num.minus y (mean p p.ys) in
+    p.n <- p.n - 1;
+    Total.remove p.xs x;
+    Total.remove p.ys y;
+    if p.n = 0 then pairs := no_pairs () else Total.remove p.products (Num.times (Num.minus x (mean p p.xs)) off)
   in
   let result () : Bson.t =
-    let by = if sample then !n - 1 else !n in
-    if by <= 0 then Null else if !n = 1 then Float 0. else share products by
+    let p = !pairs in
+    let by = if sample then p.n - 1 else p.n and wild = Total.sum p.wild in
+    if by <= 0 then Null
+    else if p.n = 1 then Float 0.
+    else if is_finite wild then share p.products by
+    else Num.plus (share p.products by) wild
   in
   { add = pair add Total.add; remove = pair remove Total.remove; result }
 
@@ -171,9 +181,9 @@ let integral ~unit () =
   let area (x1, y1) (x2, y2) = Num.(over (times (minus x2 x1) (plus y1 y2)) (Float 2.)) in
   let read v =
     let x, y = point v in
-    let x = x_of "$integral" ~unit ~codes:(5423901, 5423902, 5423902) x in
-    if not (Num.is_number y) then refuse 5423900 "The input value of $integral window function must be a number";
-    (x, y)
+    let is_place = match x with Date _ -> true | _ -> Num.is_number x in
+    if not (is_place && Num.is_number y) then refuse 5423900 "$integral takes numbers, in the order of numbers or dates";
+    (x_of "$integral" ~unit ~codes:(5423901, 5423902, 5423902) x, y)
   in
   let add v =
     let p = read v in

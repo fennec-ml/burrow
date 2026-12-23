@@ -34,8 +34,8 @@ val ascii : string -> set option
 val unicode : string -> set option
 (** The same, of all characters. *)
 
-val categories : (string -> (int * int) list option) ref
-(** See {!Pattern.categories}. *)
+val properties : (string -> (int * int) list option) ref
+(** See {!Pattern.properties}. *)
 
 val property : string -> set option
-(** What [\p{Lu}] stands for: a general category, or one that PCRE2 has besides: [L&], [Any], [Xan], [Xwd], [Xsp] and [Xps]. *)
+(** What [\p{Lu}] stands for: a property of Unicode, or one that PCRE2 has besides: [L&], [Any], [Xan], [Xwd], [Xsp] and [Xps]. *)

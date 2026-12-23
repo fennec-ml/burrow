@@ -98,6 +98,9 @@ val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:in
 val map : ('i -> 'j) -> 'i t -> 'j t
 (** The same with something else for each index. *)
 
+val within : ('i scan -> range) -> 'i t -> 'i t
+(** What of its scans lies in a range as well, which can be another for each. *)
+
 val parts : 'i scan -> 'i scan list
 (** One for what is inside of an area, where nobody has to ask, and one for the rest, each with all runs. Mostly there is only the
     latter. *)

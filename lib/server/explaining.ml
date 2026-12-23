@@ -9,8 +9,8 @@ type verbosity = Planner | Stats | All_plans
 
 (* how many documents come out *)
 let found (ask : Ask.t) (asked : Asked.t) e c =
-  let { Stages.sort; skip; limit; hint; _ } = asked.looks_for in
-  let cursor = Engine.cursor e ?hint ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit ~fields:(Bson.doc [ ("_id", Int 1) ]) c asked.selector in
+  let { Stages.sort; skip; limit; hint; min; max; _ } = asked.looks_for in
+  let cursor = Engine.cursor e ?hint ?min ?max ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit ~fields:(Bson.doc [ ("_id", Int 1) ]) c asked.selector in
   let next () = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) cursor ~docs:1000 ~bytes:max_int in
   let rec go n = if Engine.at_end cursor then n else go (n + List.length (next ())) in
   go 0
@@ -34,6 +34,9 @@ let ran ask asked =
 
 (* ---- what is told ------------------------------------------------------------------------------------------------- *)
 
+(* whether nothing is done with what is found *)
+let is_a_find (asked : Asked.t) = asked.rest = [] && asked.output = None && not asked.near
+
 (* MongoDB says nothing of a query for which it needs no plan *)
 let needs_a_plan (ask : Ask.t) (asked : Asked.t) stages =
   (asked.base <> None || List.mem ask.name [ "find"; "aggregate"; "distinct" ])
@@ -45,24 +48,17 @@ let planner (ask : Ask.t) (asked : Asked.t) stages =
     (("namespace", Bson.String asked.looks_for.ns)
      :: (if needs_a_plan ask asked stages then [ ("parsedQuery", Parsed.selector asked.looks_for.selector) ] else [])
     @ [ no "indexFilterSet" ]
-    @ (if ask.name = "aggregate" && asked.rest = [] && asked.output = None then [ ("optimizedPipeline", Bson.Bool true) ] else [])
+    @ (if ask.name = "aggregate" && is_a_find asked then [ ("optimizedPipeline", Bson.Bool true) ] else [])
     @ [ no "maxIndexedOrSolutionsReached"; no "maxIndexedAndSolutionsReached"; no "maxScansToExplodeReached"; no "prunedSimilarIndexes";
         ("winningPlan", Stages.planned stages); ("rejectedPlans", Array []) ])
 
-(* A $lookup reads other collections as well: its work belongs to the whole. *)
-let others effort =
-  match Effort.looks effort with
-  | first :: _ -> (Effort.keys effort - Effort.keys_of first, Effort.documents effort - first.documents)
-  | [] -> (0, Effort.documents effort)
-
 let stats (ask : Ask.t) ran stages ~verbosity =
-  let keys, documents = others (Ask.effort ask) in
+  let keys, documents = Stages.examined stages (Ask.effort ask) in
   let failure (e : Answer.error) = [ ("errorMessage", Bson.String e.why); ("errorCode", Bson.Int e.code) ] in
   Bson.Document
     ([ ("executionSuccess", Bson.Bool (ran.failed = None)) ]
     @ Option.fold ~none:[] ~some:failure ran.failed
-    @ [ ("nReturned", Bson.Int (Stages.given stages)); ("executionTimeMillis", Int ran.ms); ("totalKeysExamined", Int (Stages.keys stages + keys));
-        ("totalDocsExamined", Int (Stages.documents stages + documents)) ]
+    @ [ ("nReturned", Bson.Int (Stages.given stages)); ("executionTimeMillis", Int ran.ms); ("totalKeysExamined", Int keys); ("totalDocsExamined", Int documents) ]
     @ (if ran.failed = None then [] else [ ("failed", Bson.Bool true) ])
     @ [ ("executionStages", Stages.executed stages) ]
     @ if verbosity = All_plans then [ ("allPlansExecution", Bson.Array []) ] else [])
@@ -87,22 +83,24 @@ let whole (ask : Ask.t) parts =
   let command = Bson.Document (List.filter (fun (name, _) -> name <> "$db") (Bson.fields ask.cmd) @ [ ("$db", String ask.db) ]) in
   Answer.values ((("explainVersion", Bson.str "1") :: parts) @ [ ("command", command); ("serverInfo", Status.about ask) ])
 
-let tell (ask : Ask.t) (asked : Asked.t) ~verbosity shown =
-  let plan = Asked.plan ask asked in
+let tell (ask : Ask.t) (asked : Asked.t) ~verbosity =
   let ran = if verbosity = Planner then None else Some (ran ask asked) in
   let look = List.nth_opt (Effort.looks (Ask.effort ask)) 0 in
-  let stages = shown ?work:(Option.map (fun ran : Stages.work -> { look; given = ran.given }) ran) plan in
+  (* if it was done, then in the way in which it was *)
+  let plan = match look with Some look -> Some look.plan | None -> Asked.plan ask asked in
+  let stages = Asked.stages asked ?work:(Option.map (fun ran : Stages.work -> { look; given = ran.given }) ran) plan in
   let found =
     ("queryPlanner", planner ask asked stages)
     :: match ran with Some ran -> [ ("executionStats", stats ask ran stages ~verbosity) ] | None -> []
   in
-  if asked.rest = [] && asked.output = None then whole ask found
+  if is_a_find asked then whole ask found
   else
     (* a projection that is shown as a part of the find was run as the first stage behind it *)
     let arrived = List.map snd (Effort.stages (Ask.effort ask)) in
     let arrived = List.drop (List.length arrived - List.length asked.rest) arrived in
     let work = Option.map (fun ran -> (arrived, ran.given)) ran in
-    whole ask [ ("stages", in_stages ask ("$cursor", Bson.Document found) asked.rest ?output:asked.output work) ]
+    let cursor = if asked.near then "$geoNearCursor" else "$cursor" in
+    whole ask [ ("stages", in_stages ask (cursor, Bson.Document found) asked.rest ?output:asked.output work) ]
 
 (* ---- each command ----------------------------------------------------------------------------------------------------- *)
 
@@ -125,9 +123,7 @@ let aggregate (ask : Ask.t) ~verbosity =
   (match stages with Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 20 "Cannot explain a change stream" | _ -> ());
   match Sources.of_ ask ?vars only stages with
   | Some source -> of_source ask ?vars source ~verbosity
-  | None ->
-    let asked = Asked.of_command ask in
-    tell ask asked ~verbosity (fun ?work plan -> Stages.find ?work asked.looks_for plan)
+  | None -> tell ask (Asked.of_command ask) ~verbosity
 
 let one_statement ask field =
   match Fields.list ask.Ask.cmd field with
@@ -138,20 +134,14 @@ let one_statement ask field =
       Refused.refuse 16 "Write batch sizes must be between 1 and %d. Got %d operations." Status.largest_batch n;
     Refused.refuse 16 "explained write batches must be of size 1"
 
-let change (ask : Ask.t) ~verbosity =
-  let changes asked ?returns change = tell ask asked ~verbosity (fun ?work plan -> Stages.change ?work ?returns asked.looks_for change plan) in
+let change (ask : Ask.t) =
   match ask.name with
   | "update" ->
     let s = one_statement ask "updates" in
     ignore (Modifier.compile ?vars:(Ask.vars ask ask.cmd) ~filters:(Fields.list s "arrayFilters") (Option.value ~default:Bson.Null (Bson.get s "u")));
-    changes (Asked.of_statement ask s) (Update { upsert = Fields.flag s "upsert" })
-  | "delete" ->
-    let s = one_statement ask "deletes" in
-    changes (Asked.of_statement ask s) (Delete { multi = Asked.is_multi s })
-  | _ ->
-    Writing.check_find_and_modify ask.cmd;
-    let change : Stages.change = if Fields.flag ask.cmd "remove" then Delete { multi = false } else Update { upsert = Fields.flag ask.cmd "upsert" } in
-    changes (Asked.of_command ask) ~returns:true change
+    Asked.of_statement ask s
+  | "delete" -> Asked.of_statement ask (one_statement ask "deletes")
+  | _ -> Writing.check_find_and_modify ask.cmd; Asked.of_command ask
 
 let explained = [ "find"; "count"; "distinct"; "aggregate"; "update"; "delete"; "findAndModify"; "findandmodify" ]
 
@@ -159,12 +149,8 @@ let explain (ask : Ask.t) ~verbosity =
   let ask = { ask with seen = Seen.start ~stages:true ~each:false () } in
   match ask.name with
   | "aggregate" -> aggregate ask ~verbosity
-  | "update" | "delete" | "findAndModify" | "findandmodify" -> change ask ~verbosity
-  | name ->
-    Ask.collation ask.cmd;
-    let asked = Asked.of_command ask in
-    let stages = if name = "count" && asked.staged = None then Stages.count else Stages.find in
-    tell ask asked ~verbosity (fun ?work plan -> stages ?work asked.looks_for plan)
+  | "update" | "delete" | "findAndModify" | "findandmodify" -> tell ask (change ask) ~verbosity
+  | _ -> Ask.collation ask.cmd; tell ask (Asked.of_command ask) ~verbosity
 
 let pipeline ask = explain ask ~verbosity:Planner
 

@@ -4,8 +4,8 @@
 
     All of Perl's syntax is there: groups with and without names, lazy and possessive quantifiers, atomic groups, what looks ahead
     and behind, references, and settings like [(?i)] inside the pattern; and with [( *UCP)] at its beginning [\w], [\d], [\s] and [\b]
-    know all letters instead of ASCII only. Refused with 51091 are scripts as in [\p{Greek}], [\X], a call of a group as in [(?1)], a
-    condition as in [(?(1)a|b)], [(?|...)], and other verbs as in [( *COMMIT)].
+    know all letters instead of ASCII only. Refused with 51091 are [\X], a call of a group as in [(?1)], a condition as in
+    [(?(1)a|b)], [(?|...)], and other verbs as in [( *COMMIT)].
 
     One way after the other is tried until one matches, as Perl does it, because the captures depend on that. A match that takes long
     begins to remember where a loop has failed, so the likes of [(a+)+$] come to an end; what still takes too long is refused with
@@ -29,6 +29,7 @@ val exec : t -> from:int -> string -> (int * int) array option
 val prefix : t -> (string * bool) option
 (** What every matching text begins with, for a pattern like [^abc], and whether all that begin so match. *)
 
-val categories : (string -> (int * int) list option) ref
-(** From which character to which a general category of Unicode goes, by its name: ["Lu"], or ["L"] for all letters. [\p{Lu}] and
-    [( *UCP)] ask for them. Burrow's engine knows them; a browser knows none unless you set this. *)
+val properties : (string -> (int * int) list option) ref
+(** The characters that have a property of Unicode, from which to which, by its name as it stands in [\p{...}]: ["Lu"], ["L"] for all
+    letters, ["Greek"], ["Script=Greek"], ["Emoji"]. [\p{...}] and [( *UCP)] ask for them. Burrow's engine knows them; a browser knows
+    none unless you set this. *)

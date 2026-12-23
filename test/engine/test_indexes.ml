@@ -133,6 +133,18 @@ let%test_unit "when they expire can change" =
       refused 27 (fun () -> expires "none" 1.));
   with_db ~dir (fun db -> check "and it stays so" (times (Engine.collection db "t") = [ ("at_1", Some 250.); ("made_1", Some 150.) ]))
 
+let%test_unit "a time series: each measurement has its time, and is found by what was measured, until it expires" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      let ago seconds : Bson.t = Date (Int64.of_float ((Unix.gettimeofday () -. seconds) *. 1000.)) in
+      Engine.create_collection db c ~kind:(Kind.series ~meta:"of" ~expire_after:60 "at") ();
+      List.iter (fun (n, seconds) -> ignore (Engine.insert db c (doc n [ ("at", ago seconds); ("of", s "door") ]))) [ (1, 100.); (2, 50.); (3, 5.) ];
+      explained db c (d [ ("of", s "door"); ("at", d [ ("$gt", ago 60.) ]) ]) "of_1_at_1";
+      List.iter (fun fields -> refused 2 (fun () -> Engine.insert db c (doc 4 fields))) [ []; [ ("at", i 5) ] ];
+      refused 2 (fun () -> Engine.update db c ~multi:true ~upsert:false all (d [ ("$unset", d [ ("at", i 1) ]) ]));
+      Engine.expire db;
+      check_ids "the old one is gone" [ "2"; "3" ] (Engine.find db c all))
+
 let%test_unit "all of it is there when the database is opened again" =
   let dir = directory () in
   let long = String.make 2000 'x' in

@@ -6,7 +6,8 @@
         rotate_log = (fun () -> Log.rotate log); finish = (fun () -> Eio.Promise.resolve ended ()) }
     ]}
 
-    A program that has other things to do than to be a server does not give this, and is not ended by a client. *)
+    The databases are its own as well: the files of one that is dropped are deleted. A program that has other things to do than
+    to be a server does not give this, and is not ended by a client. *)
 
 type t = {
   arguments : Bson.t;  (** [{argv, parsed}] *)

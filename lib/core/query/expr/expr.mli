@@ -16,8 +16,10 @@ type vars = (string * Bson.t ref) list
 val at_one_time : vars -> vars
 (** For what is read with several expressions: [$$NOW] is the same time in all of them. *)
 
-val compile : ?vars:vars -> Bson.t -> t
-(** @raise Refused.Refused for an operator that does not exist or arguments it does not take. *)
+val compile : ?vars:vars -> ?late:bool -> Bson.t -> t
+(** What is constant is computed at once, and what fails there is refused before there is a document.
+    @param late everything is left until there is one, as in an update
+    @raise Refused.Refused for an operator that does not exist or arguments it does not take *)
 
 val run : t -> Bson.t -> Bson.t
 (** The value for a document, or {!missing}.

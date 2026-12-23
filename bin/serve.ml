@@ -27,7 +27,7 @@ let is_of_this_machine host = host = "::1" || host.[0] = '/' || String.starts_wi
 let warn log (settings : Settings.t) data =
   let warn id message = control log ~severity:Warning ~startup:true id message [] in
   if Data.was_in_use data then
-    control log ~severity:Warning 22271 "Detected unclean shutdown - Lock file is not empty" [ ("why", String "the server before this one was killed; nothing that it had answered is lost") ];
+    control log ~severity:Warning 22271 "Detected unclean shutdown - Lock file is not empty" [ ("why", String "the server before this one was killed. Nothing that it had answered is lost, but for the last tenth of a second if the whole machine went down") ];
   if not settings.login_needed then warn 22120 "Access control is not enabled for the database. Read and write access to data and configuration is unrestricted";
   if Unix.geteuid () = 0 then warn 22138 "You are running this process as the root user, which is not recommended";
   if List.for_all is_of_this_machine settings.hosts then
@@ -56,7 +56,7 @@ let set log server (name, value) =
   match Burrow_server.set_parameter server name value with
   | true -> ()
   | false -> control log 3 "A parameter that Burrow does not have" [ ("parameter", String name); ("value", String value) ]
-  | exception Query.Refused.Refused (code, why) -> raise (Settings.Refused (code, Printf.sprintf "Bad value for parameter \"%s\": %s" name why))
+  | exception Query.Refused.Refused (code, why) -> raise (Settings.Refused (code, why))
 
 (* ---- from the beginning to the end ------------------------------------------------------------------------------- *)
 
@@ -74,7 +74,8 @@ let serve log (settings : Settings.t) data databases told ~arguments ~ready ~sw 
   in
   let server =
     Burrow_server.make ~sw ~login_needed:settings.login_needed ?replica_set:(Option.map (Burrow_server.replica_set ~begun:false) settings.replica_set)
-      ~max_connections:settings.most_connections ~on_event:(Events.log log) ~slow_ms:settings.slow_ms ~program databases
+      ~max_connections:settings.most_connections ~test_commands:settings.test_commands ~on_event:(Events.log log) ~slow_ms:settings.slow_ms
+      ~profiling:settings.profiling ~program databases
   in
   List.iter (set log server) settings.parameters;
   (match Burrow_server.configuration server with

@@ -4,7 +4,7 @@ type t = unit
 type vars = (string * Bson.t ref) list
 
 let at_one_time vars = vars
-let compile ?vars:_ _ = Lite.without "expressions"
+let compile ?vars:_ ?late:_ _ = Lite.without "expressions"
 let run () _ = Lite.without "expressions"
 let fields _ = None
 let missing = Fold.missing

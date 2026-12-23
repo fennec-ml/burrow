@@ -107,6 +107,7 @@ let build c e = c.scope.build c.scope e
 
 (* Some operators leave what they are given as it is, and what is constant in it is computed when they ask for it. *)
 let late c = { c with scope = { c.scope with late = true } }
+let at_once c = { c with scope = { c.scope with late = false } }
 
 let arguments c = match c.arg with Array l -> l | e -> [ e ]
 let all c = List.map (build c) (arguments c)
