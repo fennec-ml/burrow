@@ -6,6 +6,7 @@
 #define CAML_NAME_SPACE
 #include <caml/mlvalues.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #include "names.h"
 
@@ -18,6 +19,13 @@ enum {
 
 /* the only argument, or the first */
 #define Argument(v) Field(v, 0)
+
+/* of a list */
+static inline uint32_t length(value l) {
+  uint32_t n = 0;
+  for (; l != Val_emptylist; l = Field(l, 1)) n++;
+  return n;
+}
 
 /* caml_string_length, which is a call */
 static inline size_t string_size(value s) {

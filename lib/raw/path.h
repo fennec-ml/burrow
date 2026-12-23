@@ -21,10 +21,10 @@ static inline int has_number(value path) {
 enum { ABSENT = 0x00, EMPTY = 0x80 };
 
 /* Along a path through documents. That becomes 0 at its end, and where there is nothing; if there is an array on the way, it is what goes
-   on in there. False if only OCaml knows: in a broken document or a DBPointer. */
-static inline int follow(value *path, raw *v) {
+   on in there. False if only OCaml knows: in a broken document or a DBPointer. The fields that it passes are counted, as in raw.h. */
+static inline int follow_counting(value *path, raw *v, size_t *others) {
   while (*path && v->type != ARRAY) {
-    int found = v->type == DOCUMENT ? lookup(inside(*v), name_in(*path), v) : v->type == POINTER ? BROKEN : END;
+    int found = v->type == DOCUMENT ? lookup_counting(inside(*v), name_in(*path), v, others) : v->type == POINTER ? BROKEN : END;
     if (found == BROKEN) return 0;
     if (found == END) *v = (raw){ v->at, 0, ABSENT };
     *path = found == END ? 0 : rest_of(*path);
@@ -32,8 +32,14 @@ static inline int follow(value *path, raw *v) {
   return 1;
 }
 
+static inline int follow(value *path, raw *v) { size_t others = 0; return follow_counting(path, v, &others); }
+
 /* All values at a path, as Path.keys has them: ABSENT is among them, and EMPTY for what is in an empty array. False if only OCaml knows,
    or if [visit] says so. */
 int values_at(value path, raw v, int (*visit)(void *, raw), void *context);
+
+/* The same, but no more than those in the next PART of the outermost array, behind the [*done] bytes of it. That is 0 again at the end. */
+enum { PART = 1 << 17 };
+int values_in_part(value path, raw v, size_t *done, int (*visit)(void *, raw), void *context);
 
 #endif

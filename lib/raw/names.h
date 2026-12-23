@@ -5,6 +5,7 @@
 
 /* area.h */
 #define area_at burrow_area_at
+#define edges_around burrow_edges_around
 #define area_has burrow_area_has
 #define place_in burrow_place_in
 /* apart.h */
@@ -58,6 +59,7 @@
 #define sort_lines burrow_sort_lines
 /* path.h */
 #define values_at burrow_values_at
+#define values_in_part burrow_values_in_part
 /* scan.h */
 #define batch_of burrow_batch_of
 

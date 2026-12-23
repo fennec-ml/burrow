@@ -7,8 +7,10 @@
 #include "hash.h"
 #include "heap.h"
 
-/* [most]: the words of all fields that are wanted, about. [end]: of what is read. Nothing behind it is touched. */
-typedef struct { heap h; const value *names; size_t most; bytes end; } task;
+/* [most]: the words of all fields that are wanted, about. [end]: of what is read. Nothing behind it is touched. If [many] names are wanted of
+   a large document, each has one of the [bits], which most of the others have not. */
+enum { LARGE = 1 << 16, BITS = 1024 };
+typedef struct { heap h; const value *names; size_t most; bytes end; int many; uint64_t bits[BITS / 64]; } task;
 
 /* the words of a field without its name and its value, the most of a value that is not a text, and the most of a name */
 enum { FIELD = 6, VALUE = 7, NAME = 48 };
@@ -46,10 +48,24 @@ static inline value name(task *t, const field *f, uint64_t last) {
   return s;
 }
 
-static int is_one_of(value names, const field *f, uint64_t last) {
+static inline int is_wanted(const task *t, value names, const field *f, uint64_t last) {
+  if (t->many) {
+    const uint64_t bit = hash_until(f->name, f->name_size, last) % BITS;
+    if (!(t->bits[bit / 64] >> bit % 64 & 1)) return 0;
+  }
   for (; names != Val_emptylist; names = Field(names, 1))
     if (is_string(Field(names, 0), f->name, f->name_size, last)) return 1;
   return 0;
+}
+
+static void mark(task *t, value names) {
+  t->many = 1;
+  memset(t->bits, 0, sizeof t->bits);
+  for (; names != Val_emptylist; names = Field(names, 1)) {
+    const value name = Field(names, 0);
+    const uint64_t bit = hash_until((bytes)String_val(name), string_size(name), ((const uint64_t *)name)[Wosize_val(name) - 1]) % BITS;
+    t->bits[bit / 64] |= 1ull << bit % 64;
+  }
 }
 
 /* ---- values, with room for [more] words behind them; 0 if Codec has to make one, or to say what is wrong with it ---- */
@@ -104,7 +120,7 @@ static value fields(task *t, raw v, int levels, const value *wanted, int left, s
   list = tail = Val_emptylist;
   while (found == FOUND && left != 0 && (found = next(&r, &f)) == FOUND) {
     uint64_t last = last_word(f.name, f.name_size, t->end);
-    if (wanted && !is_one_of(*wanted, &f, last)) continue;
+    if (wanted && !is_wanted(t, *wanted, &f, last)) continue;
     size_t words = FIELD + (named ? string_words(f.name_size) + 1 : 0);
     if (words > FIELD + NAME) CAMLreturn(0);
     value x = f.value.type == DOCUMENT || f.value.type == ARRAY ? fields(t, f.value, levels - 1, NULL, -1, words) : plain(t, &f.value, words);
@@ -126,12 +142,14 @@ static value fields(task *t, raw v, int levels, const value *wanted, int left, s
 value burrow_raw_decode(value names, value at, value size, value type, value wanted) {
   CAMLparam2(names, wanted);
   raw v = { (bytes)Long_val(at), (uint32_t)Long_val(size), (uint8_t)Long_val(type) };
-  task t = { { NULL, NULL, NULL }, &names, PIECE, v.at + v.size };
+  task t;
+  t.h = (heap){ NULL, NULL, NULL }, t.names = &names, t.most = PIECE, t.end = v.at + v.size, t.many = 0;
   int all = Is_none(wanted), left = -1;
   if (!all) {
-    left = 0;
-    for (value l = wanted = Some_val(wanted); l != Val_emptylist; l = Field(l, 1)) left++;
+    wanted = Some_val(wanted);
+    left = (int)length(wanted);
     t.most = left * (FIELD + VALUE) + VALUE;
+    if (left * (size_t)v.size > LARGE) mark(&t, wanted);
   }
   value made = v.type == DOCUMENT || v.type == ARRAY ? fields(&t, v, LEVELS, all ? NULL : &wanted, left, 0) : plain(&t, &v, 0);
   CAMLreturn(made ? made : Null);

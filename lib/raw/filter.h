@@ -10,7 +10,10 @@
    asks often. */
 enum answer { NO, YES, MAYBE };
 
-/* [test] is a Selector.test */
-enum answer passes(value test, raw doc);
+/* [test] is a Selector.test. To [work] is added how much there was to do: fields, elements and conditions that were looked at, a hundred of
+   which take about a microsecond. A document with very many values can meet very many conditions, and nothing here lets other domains go on.
+   So everything is MAYBE once that is TOO_MUCH, and OCaml, which does, begins anew with these documents. */
+enum { TOO_MUCH = 1 << 18 };
+enum answer passes(value test, raw doc, size_t *work);
 
 #endif

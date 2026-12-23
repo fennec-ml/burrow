@@ -188,13 +188,14 @@ static int put_document(area *a) {
 
 /* All that pass the test, one behind the other. Their places are offsets until no more come. */
 static int put_documents(area *a, uint32_t rows, value test, uint32_t *found) {
+  size_t work = 0;
   *found = 0;
   a->documents.size = 0;
   for (uint32_t row = 0; row < rows; row++) {
     const size_t start = a->documents.size;
     if (!put_document(a)) return 0;
     const raw doc = { a->documents.at + start, (uint32_t)(a->documents.size - start), DOCUMENT };
-    const enum answer passed = Is_none(test) ? YES : passes(Some_val(test), doc);
+    const enum answer passed = Is_none(test) ? YES : passes(Some_val(test), doc, &work);
     if (passed == NO) { a->documents.size = start; continue; }
     item *items = one_more(a->items, &a->room, *found, sizeof(item));
     if (!items) return 0;

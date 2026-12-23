@@ -25,6 +25,7 @@ typedef struct {
   uint32_t by, folds;
   int passing; /* the documents do not stay where they are */
   size_t size; /* of a group without its key */
+  size_t done; /* of the document that a call has begun, see values_in_part */
   group *first, *last; /* of those that were not asked for yet */
   set keys; /* each is behind its group */
   arena *kept;
@@ -143,12 +144,15 @@ static group *its_group(table *t) {
   return t->last = g;
 }
 
+/* No document has so much for its _id, and [by] can name the same large value many times. */
+enum { LARGE = 1 << 24 };
+
 static enum outcome add(table *t, value by, value folds, raw doc) {
   enum outcome o;
   t->key.size = 0;
   for (raw *v = t->found; by != Val_emptylist; by = Field(by, 1), v++) {
     *v = doc;
-    if (!at_path(Field(by, 0), v)) return GIVEN_UP;
+    if (!at_path(Field(by, 0), v) || v->size + t->key.size > LARGE) return GIVEN_UP;
     raw key = *v;
     if (t->by > 1 && key.type == ABSENT) key.type = EMPTY; /* not the same as null: a key that no other value has */
     if (!encode(&t->key, key, t->plain)) return GIVEN_UP;
@@ -161,12 +165,6 @@ static enum outcome add(table *t, value by, value folds, raw doc) {
 }
 
 /* ---- for OCaml ------------------------------------------------------------------------------------------- */
-
-static uint32_t length(value l) {
-  uint32_t n = 0;
-  for (; l != Val_emptylist; l = Field(l, 1)) n++;
-  return n;
-}
 
 value burrow_group_create(value by, value folds, value passing) {
   uint32_t values = length(by), states = length(folds);
@@ -190,22 +188,30 @@ value burrow_group_close(value v) {
   return Val_unit;
 }
 
-static raw document_of(value r) { item found = item_of(r); return document(&found); }
+/* how many fields there are where a path of a group can lead */
+static size_t fields_in(raw doc, int levels) {
+  size_t n = 0;
+  rest r = inside(doc);
+  field f;
+  for (; levels > 0 && next(&r, &f) == FOUND; n++)
+    if (f.value.type == DOCUMENT) n += fields_in(f.value, levels - 1);
+  return n;
+}
 
-/* Other domains may have to wait for this one, so a call goes through no more than about so many bytes. */
-enum { WORK = 1 << 22 };
+/* If one document is left to OCaml, all are: so this is more exact than [is_too_large] alone. */
+static int has_too_many(const item *i, uint32_t paths) { return is_too_large(i, paths) && fields_in(document(i), LEVELS) * paths > 3000000; }
 
 /* Those of a list of Raw.t that are not done yet; nothing if it gives up. */
 value burrow_group_add(value v, value by, value folds, value collation, value raws) {
   table *t = Table_val(v);
   t->plain = plain_of(collation);
-  const size_t paths = (size_t)t->by + t->folds;
-  for (size_t work = 0; raws != Val_emptylist && work < WORK; raws = Field(raws, 1)) {
-    const raw doc = document_of(Field(raws, 0));
-    const enum outcome o = add(t, by, folds, doc);
+  const uint32_t paths = t->by + t->folds;
+  for (size_t work = 0; raws != Val_emptylist && work < 4 * BYTES; raws = Field(raws, 1)) {
+    const item found = item_of(Field(raws, 0));
+    const enum outcome o = has_too_many(&found, paths) ? GIVEN_UP : add(t, by, folds, document(&found));
     if (o == NO_MEMORY) caml_raise_out_of_memory();
     if (o != DONE) return Val_none;
-    work += doc.size * paths;
+    work += found.document.mv_size * paths;
   }
   return caml_alloc_some(raws);
 }
@@ -218,13 +224,16 @@ static int add_value(void *context, raw v) {
   return encode(&t->key, v, t->plain) && its_group(t);
 }
 
-/* each value at the path is a group: a distinct */
+/* Each value at the path is a group: a distinct. A document can have a million of them, and is still in the list until all are done. */
 value burrow_group_add_values(value v, value path, value collation, value raws) {
-  Table_val(v)->plain = plain_of(collation);
-  for (size_t work = 0; raws != Val_emptylist && work < WORK; raws = Field(raws, 1)) {
-    const raw doc = document_of(Field(raws, 0));
-    if (!values_at(path, doc, add_value, Table_val(v))) return Val_none;
-    work += doc.size;
+  table *t = Table_val(v);
+  t->plain = plain_of(collation);
+  for (size_t work = 0; raws != Val_emptylist && work < PART;) {
+    const item found = item_of(Field(raws, 0));
+    if (!values_in_part(path, document(&found), &t->done, add_value, t)) return Val_none;
+    if (t->done) break;
+    work += found.document.mv_size;
+    raws = Field(raws, 1);
   }
   return caml_alloc_some(raws);
 }

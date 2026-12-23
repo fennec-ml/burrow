@@ -36,26 +36,27 @@ static inline bytes zero(bytes p, bytes end) {
   return p;
 }
 
-/* How long a value is: FIXED bytes, or so many and as many more as the first four of them say. */
-enum { FIXED = 0x40, MEASURED = 0x80 };
+/* How long a value is, and one more: so many bytes, or with MEASURED so many and as many more as the first four of them say. */
+enum { LONGEST_FIXED = 16, MEASURED = 0x40 };
 static const uint8_t lengths[256] = {
-  [DOUBLE] = FIXED | 8, [STRING] = MEASURED | 4, [DOCUMENT] = MEASURED, [ARRAY] = MEASURED, [BINARY] = MEASURED | 5, [UNDEFINED] = FIXED,
-  [OBJECT_ID] = FIXED | 12, [BOOL] = FIXED | 1, [DATE] = FIXED | 8, [NOTHING] = FIXED, [POINTER] = MEASURED | 16, [CODE] = MEASURED | 4,
-  [SYMBOL] = MEASURED | 4, [CODE_WITH_SCOPE] = MEASURED, [INT32] = FIXED | 4, [TIMESTAMP] = FIXED | 8, [INT64] = FIXED | 8, [DECIMAL] = FIXED | 16,
-  [MAX_KEY] = FIXED, [MIN_KEY] = FIXED
+  [DOUBLE] = 9, [STRING] = MEASURED + 5, [DOCUMENT] = MEASURED + 1, [ARRAY] = MEASURED + 1, [BINARY] = MEASURED + 6, [UNDEFINED] = 1,
+  [OBJECT_ID] = 13, [BOOL] = 2, [DATE] = 9, [NOTHING] = 1, [POINTER] = MEASURED + 17, [CODE] = MEASURED + 5, [SYMBOL] = MEASURED + 5,
+  [CODE_WITH_SCOPE] = MEASURED + 1, [INT32] = 5, [TIMESTAMP] = 9, [INT64] = 9, [DECIMAL] = 17, [MAX_KEY] = 1, [MIN_KEY] = 1
 };
 
 /* whether there is such a value at p, and its size */
 static inline int measure(int type, bytes p, bytes end, uint32_t *size) {
-  uint64_t left = end - p, n = lengths[type] & 0x3f;
-  if (lengths[type] & MEASURED) {
-    if (left < 4) return 0;
-    n += load32(p);
-  } else if (!(lengths[type] & FIXED)) {
-    if (type != REGEX) return 0;
-    bytes q = zero(p, end);
-    if (q < end) q = zero(q + 1, end);
-    n = q - p + 1;
+  uint64_t left = end - p, n = (uint64_t)lengths[type] - 1;
+  if (n > LONGEST_FIXED) {
+    if (n <= UINT8_MAX) {
+      if (left < 4) return 0;
+      n = n - MEASURED + load32(p);
+    } else {
+      if (type != REGEX) return 0;
+      bytes q = zero(p, end);
+      if (q < end) q = zero(q + 1, end);
+      n = q - p + 1;
+    }
   }
   *size = (uint32_t)n;
   return n <= left;
@@ -80,39 +81,44 @@ static inline int next(rest *r, field *f) {
   return FOUND;
 }
 
-/* The field with this name, a string of OCaml. The first eight bytes are compared at once, with the zero behind the name if
-   that is one of them: in OCaml's strings there is one as well. */
-static inline int lookup(rest r, value of, raw *v) {
+static inline int value_at(raw *v, int type, bytes at, bytes end) {
+  *v = (raw){ at, 0, type };
+  return measure(type, at, end, &v->size) ? FOUND : BROKEN;
+}
+
+/* The field with this name, a string of OCaml; to [others] is added how many come before it. The first eight bytes are compared at once, with
+   the zero behind the name if that is one of them: in OCaml's strings there is one as well. */
+static inline int lookup_counting(rest r, value of, raw *v, size_t *others) {
   const char *name = String_val(of);
-  size_t size = string_size(of);
+  size_t size = string_size(of), passed = 0;
   uint64_t start = load64((bytes)name), mask = size < 7 ? (1ull << (8 * (size + 1))) - 1 : ~0ull;
-  while (r.at < r.end) {
+  for (; r.at < r.end; passed++) {
     int type = *r.at++;
     bytes e;
+    uint32_t n;
     if (r.end - r.at >= 8) {
-      uint64_t w = load64(r.at);
+      uint64_t w = load64(r.at), z = zeros(w);
       if (((w ^ start) & mask) == 0
           && (size < 8 || ((uint64_t)(r.end - r.at) > size && r.at[size] == 0 && memcmp(r.at + 8, name + 8, size - 8) == 0))) {
-        v->type = type;
-        v->at = r.at + size + 1;
-        return measure(type, v->at, r.end, &v->size) ? FOUND : BROKEN;
+        *others += passed;
+        return value_at(v, type, r.at + size + 1, r.end);
       }
-      uint64_t z = zeros(w);
       e = z ? r.at + (__builtin_ctzll(z) >> 3) : zero(r.at + 8, r.end);
     } else {
       e = zero(r.at, r.end);
       if ((size_t)(e - r.at) == size && memcmp(r.at, name, size) == 0 && e < r.end) {
-        v->type = type;
-        v->at = e + 1;
-        return measure(type, v->at, r.end, &v->size) ? FOUND : BROKEN;
+        *others += passed;
+        return value_at(v, type, e + 1, r.end);
       }
     }
-    uint32_t n;
     if (e >= r.end || !measure(type, e + 1, r.end, &n)) return BROKEN;
     r.at = e + 1 + n;
   }
+  *others += passed;
   return r.at == r.end ? END : BROKEN;
 }
+
+static inline int lookup(rest r, value of, raw *v) { size_t others = 0; return lookup_counting(r, of, v, &others); }
 
 /* the text of a string, code or symbol, whose zero at the end does not count */
 static inline bytes text(raw v) { return v.at + 4; }

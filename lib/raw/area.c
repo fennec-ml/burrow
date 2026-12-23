@@ -99,6 +99,8 @@ static answer pieces_have(value pieces, const square *s) {
   return any;
 }
 
+static size_t edges_in_a_band(value piece) { return Wosize_val(Field(piece, EDGES)) / (4 * (Wosize_val(Field(piece, STARTS)) - 1)); }
+
 /* ---- any of them -------------------------------------------------------------------------------------------- */
 
 answer area_has(value area, square s) {
@@ -119,6 +121,14 @@ answer area_at(value area, double x, double y) {
   if (!is_on_earth(x, y)) return NO;
   point p = on_earth(x, y);
   return Tag_val(area) == Cap ? cap_has(Argument(area), p, 0) : area_has(area, on_face(p));
+}
+
+size_t edges_around(value area) {
+  value x = Argument(area);
+  size_t n = 0;
+  if (Tag_val(area) == Flat) return edges_in_a_band(x);
+  if (Tag_val(area) == Round) for (; x != Val_emptylist; x = Field(x, 1)) n += edges_in_a_band(Field(x, 0));
+  return n;
 }
 
 /* Geo.t */

@@ -152,7 +152,8 @@ not sure, and OCaml decides about that document, or does the whole of it. So a n
 - A pointer into the map is good until the transaction ends, but into what that has written itself only until its next write. `Store.hold` ties the
   memory of C to it.
 - A pointer into a value of OCaml does not outlive the call, for the collector moves values.
-- No call works on more than some thousand documents, since the other domains wait for it when they collect garbage.
+- No call works on more than some thousand documents, or on more of a large one than a few milliseconds take, since the other domains wait for it when
+  they collect garbage. What multiplies is counted: a document that has very much for very many conditions is left to OCaml, which lets others go on.
 - No length that is read from a document is trusted, and no page is gone to but through `page_of_tree`, which has looked at it.
 
 ## For MongoDB's clients

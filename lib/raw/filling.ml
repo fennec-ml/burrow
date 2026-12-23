@@ -16,9 +16,12 @@ external clear : t -> unit = "burrow_filling_clear" [@@noalloc]
 external count : t -> int = "burrow_filling_count" [@@noalloc]
 external keep : t -> int -> unit = "burrow_filling_keep" [@@noalloc]
 external bytes : t -> int = "burrow_filling_bytes" [@@noalloc]
-external take : t -> Scan.t -> kind -> unit = "burrow_filling_take"
+external take : t -> Scan.t -> kind -> int -> int = "burrow_filling_take"
 external add : t -> key:string -> id:string -> unit = "burrow_filling_add"
-external take_new : t -> kind -> id:string -> string -> bool = "burrow_filling_take_new" [@@noalloc]
+(* which only C makes *)
+type some_taken = Nothing | Part | All [@@warning "-unused-constructor"]
+
+external take_new : t -> kind -> id:string -> string -> some_taken = "burrow_filling_take_new" [@@noalloc]
 external taken : t -> int = "burrow_filling_taken" [@@noalloc]
 external back : t -> unit = "burrow_filling_back" [@@noalloc]
 external lose : t -> key:string -> id:string -> unit = "burrow_filling_lose"
@@ -35,9 +38,13 @@ external put : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unique:bool -> next = 
 external now : t -> string * string = "burrow_filling_now"
 external put_down : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unit = "burrow_filling_put_down"
 
-let take_new t (spec : Query.Key.spec) ~id encoded = spec.partial = None && take_new t (kind spec) ~id encoded
+let take_new t (spec : Query.Key.spec) ~id encoded =
+  let kind = kind spec in
+  let rec go () = match take_new t kind ~id encoded with Nothing -> false | Part -> go () | All -> true in
+  spec.partial = None && go ()
 
 let take t scan (spec : Query.Key.spec) =
   Scan.fill scan (Option.map (fun (_, selector) -> Raw.test selector) spec.partial);
-  take t scan (kind spec);
-  Scan.items scan
+  let kind = kind spec in
+  let rec go from = match take t scan kind from with -1 -> Scan.items scan | from -> go from in
+  go 0

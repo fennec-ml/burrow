@@ -46,6 +46,7 @@ typedef struct {
   uint32_t arrays[MOST_FIELDS]; /* of each field, as Path.arrays */
   size_t count_before; /* and these two before the last document */
   uint32_t arrays_before[MOST_FIELDS];
+  size_t done; /* of that, if it has more values than one call takes: see values_in_part */
   set left; /* the ids of documents that are left out */
   arena *left_ids;
 } filling;
@@ -61,7 +62,7 @@ static void clear(filling *f) {
   free(f->all);
   f->keys = (buffer){ NULL, 0, 0 }, f->now = (pair){ NULL, 0, 0 };
   f->all = NULL, f->ends = NULL, f->piles = NULL, f->mapped = NULL, f->file = -1;
-  f->count = f->room = f->at = f->piles_count = f->piles_room = f->piles_left = 0;
+  f->count = f->room = f->at = f->piles_count = f->piles_room = f->piles_left = f->done = 0;
 }
 
 static void finalize(value v) {
@@ -93,6 +94,7 @@ value burrow_filling_bytes(value v) { return Val_long(Filling_val(v)->keys.size 
 static void go_back(filling *f, size_t count) {
   f->count = count;
   f->keys.size = count ? f->all[count - 1].at + f->all[count - 1].size + sizeof(uint16_t) : 0;
+  f->done = 0;
 }
 
 value burrow_filling_keep(value v, value count) { go_back(Filling_val(v), Long_val(count)); return Val_unit; }
@@ -151,19 +153,22 @@ static int entry_with(void *context, raw v) {
 }
 
 /* what the entries of an index are made of, as in filling.ml */
-typedef struct { value fields; int sparse; frame frame; value plain; } kind;
-static kind kind_of(value v) { return (kind){ Field(v, 0), Bool_val(Field(v, 1)), frame_of(Field(v, 2)), plain_of(Field(v, 3)) }; }
+typedef struct { value fields; uint32_t paths; int sparse; frame frame; value plain; } kind;
+static kind kind_of(value v) {
+  return (kind){ Field(v, 0), length(Field(v, 0)), Bool_val(Field(v, 1)), frame_of(Field(v, 2)), plain_of(Field(v, 3)) };
+}
 
 static int is_nothing(const raw *v) { return v->type == ABSENT || v->type == NOTHING; }
 
-/* whether this can be done here: two arrays, long keys, what [encode] does not know, and places that are more than a point are for
-   Index.entries */
+/* Whether this can be done here: two arrays, long keys, what [encode] does not know, and places that are more than a point are for
+   Index.entries. It is not at its end if something is [done] of the document afterwards. */
 static int take_one(filling *f, const kind *kind, const item *found) {
   raw values[MOST_FIELDS], doc = document(found);
   int down[MOST_FIELDS], there = 0;
   uint32_t n = 0, open = MOST_FIELDS, place = MOST_FIELDS;
   uint64_t cell = 0;
   value open_path = Val_unit;
+  if (kind->paths == 0 || is_too_large(found, kind->paths)) return 0;
   for (value l = kind->fields; l != Val_emptylist; l = Field(l, 1), n++) {
     value field = Field(l, 0), path = Field(field, 1);
     if (n == MOST_FIELDS) return 0;
@@ -181,34 +186,38 @@ static int take_one(filling *f, const kind *kind, const item *found) {
   }
   if (place < MOST_FIELDS && !cell) return 1;
   product p = { f, values, down, n, open, place, big64(cell), !kind->sparse || there || cell, kind->plain, found };
-  size_t before = f->count;
   if (open == MOST_FIELDS) return !p.may_be_empty || entry_with(&p, values[0]);
-  if (!values_at(open_path, doc, entry_with, &p)) return 0;
-  if (f->count > before) f->arrays[open] |= arrays_at(open_path, doc, 1);
+  if (!values_in_part(open_path, doc, &f->done, entry_with, &p)) return 0;
+  if (!f->done && f->count > f->count_before) f->arrays[open] |= arrays_at(open_path, doc, 1);
   return 1;
 }
 
-/* the batch of a scan; what is not decided stays in it */
-value burrow_filling_take(value v, value from, value of) {
+/* a call makes no more entries than about so many, for other domains wait for it */
+enum { TAKEN_AT_ONCE = 10000 };
+
+/* The batch of a scan, from this document on. Answers with the one to go on with, or with -1 at the end: then what is not decided is left
+   in the batch. */
+value burrow_filling_take(value v, value scan, value of, value from) {
   filling *f = Filling_val(v);
   const kind kind = kind_of(of);
-  batch *all = batch_of(from);
-  for (uint32_t i = 0; i < all->count; i++) if (all->items[i].key.mv_size > LONGEST_ID) check(MDB_CORRUPTED);
-  if (all->count > 0) {
-    const MDB_val *key = &all->items[all->count - 1].key;
-    f->last_size = key->mv_size;
-    memcpy(f->last, key->mv_data, key->mv_size);
+  const size_t until = f->count + TAKEN_AT_ONCE;
+  batch *all = batch_of(scan);
+  uint32_t i = (uint32_t)Long_val(from), left = 0;
+  MDB_val last = { 0, NULL };
+  for (; i < all->count && f->count < until; i++) {
+    item *found = &all->items[i];
+    if (found->key.mv_size > LONGEST_ID) check(MDB_CORRUPTED);
+    if (!f->done) f->count_before = f->count;
+    const int taken = found->sure && take_one(f, &kind, found);
+    if (taken && f->done) break;
+    last = found->key;
+    if (taken) found->key.mv_data = NULL; else go_back(f, f->count_before);
   }
-  uint32_t left = 0;
-  for (uint32_t i = 0; i < all->count; i++) {
-    const item *found = &all->items[i];
-    size_t before = f->count;
-    if (kind.fields != Val_emptylist && found->sure && take_one(f, &kind, found)) continue;
-    go_back(f, before);
-    all->items[left++] = *found;
-  }
+  if (last.mv_data) memcpy(f->last, last.mv_data, f->last_size = last.mv_size);
+  if (i < all->count) return Val_long(i);
+  for (i = 0; i < all->count; i++) if (all->items[i].key.mv_data) all->items[left++] = all->items[i];
   all->count = left;
-  return Val_unit;
+  return Val_long(-1);
 }
 
 value burrow_filling_taken(value v) { return Val_long(Filling_val(v)->count - Filling_val(v)->count_before); }
@@ -220,15 +229,19 @@ value burrow_filling_back(value v) {
   return Val_unit;
 }
 
+enum { NOTHING_TAKEN, PART_TAKEN, ALL_TAKEN };
+
 value burrow_filling_take_new(value v, value of, value id, value encoded) {
   filling *f = Filling_val(v);
   const kind kind = kind_of(of);
   const item found = { { string_size(id), (void *)String_val(id) }, { string_size(encoded), (void *)String_val(encoded) }, 1 };
-  f->count_before = f->count;
-  memcpy(f->arrays_before, f->arrays, sizeof f->arrays);
-  if (kind.fields != Val_emptylist && take_one(f, &kind, &found)) return Val_true;
+  if (!f->done) {
+    f->count_before = f->count;
+    memcpy(f->arrays_before, f->arrays, sizeof f->arrays);
+  }
+  if (take_one(f, &kind, &found)) return Val_int(f->done ? PART_TAKEN : ALL_TAKEN);
   burrow_filling_back(v);
-  return Val_false;
+  return Val_int(NOTHING_TAKEN);
 }
 
 value burrow_filling_last(value v) {

@@ -47,6 +47,7 @@ typedef struct {
   uint32_t n, room;
   set seen;
   size_t steps, keys, documents; /* what was looked at */
+  uint32_t together; /* so many documents are looked up at once */
   batch *found, *doubts;
   waiting behind; /* the last document that was given before this search began, if it has a key */
   uint8_t lo[LONGEST_KEY], hi[LONGEST_KEY];
@@ -209,10 +210,11 @@ static void fetch(near *s, value path, value test, uint32_t most) {
   check(find_all(&s->finder, s->txn, s->records, next, n));
   s->steps += n;
   s->documents += n;
+  size_t work = 0;
   for (uint32_t i = 0; i < n; i++) {
     if (!next[i].data.mv_data) continue;
     item found = { next[i].key, next[i].data, next[i].sure };
-    answer a = found.sure ? YES : passes(test, document(&found));
+    answer a = found.sure ? YES : passes(test, document(&found), &work);
     if (a == NO) continue;
     double far = 0;
     answer known = a == YES ? measured(s, path, document(&found), &far) : MAYBE;
@@ -220,6 +222,8 @@ static void fetch(near *s, value path, value test, uint32_t most) {
     if (known == MAYBE) s->doubts->items[s->doubts->count++] = found;
     else if (known == YES && is_in_range(s, far)) push_document(s, &found, far);
   }
+  s->steps += work / A_STEP;
+  s->together = so_many_after(s->together, work, 0);
 }
 
 /* Goes on until so many are found, or some that only OCaml knows more of, or it has taken long enough. [test] is a Selector.test, or
@@ -227,17 +231,21 @@ static void fetch(near *s, value path, value test, uint32_t most) {
 value burrow_near_go(value v, value path, value test, value certain, value wanted) {
   near *s = Near_val(v);
   uint32_t most = Long_val(wanted) < s->found->room ? (uint32_t)Long_val(wanted) : s->found->room;
+  size_t size = 0;
   s->found->count = s->doubts->count = 0;
-  for (size_t until = s->steps + STEPS; s->n > 0 && s->steps < until && s->found->count < most && s->doubts->count == 0;) {
+  for (size_t until = s->steps + STEPS; s->n > 0 && s->steps < until && s->found->count < most && size < BYTES && s->doubts->count == 0;) {
     int kind = s->next[0].kind;
     if (kind == ENTRY) {
       uint32_t left = most - s->found->count;
-      fetch(s, path, test, left < TOGETHER ? left : TOGETHER);
+      fetch(s, path, test, left < s->together ? left : s->together);
       continue;
     }
     waiting w = pop(s);
     s->steps++;
-    if (kind == DOCUMENT_AT) s->found->items[s->found->count++] = (item){ { w.key_size, (void *)w.key }, { w.size, (void *)w.document }, 1 };
+    if (kind == DOCUMENT_AT) {
+      s->found->items[s->found->count++] = (item){ { w.key_size, (void *)w.key }, { w.size, (void *)w.document }, 1 };
+      size += w.size;
+    }
     else if (kind == AROUND) go_around(s, &w);
     else open_cell(s, &w, Bool_val(certain));
   }
@@ -318,6 +326,7 @@ value burrow_near_open(value txn, value records, value way, value from, value at
   s->frame = frame_of(Field(way, 3));
   s->points = Bool_val(Field(way, 4));
   s->once = Bool_val(Field(way, 5));
+  s->together = 1;
   s->asked.whole = Long_val(Field(way, 6));
   centre_of(&s->centre, &s->opposite, from, &s->frame);
   s->least = Double_val(Field(from, 3));

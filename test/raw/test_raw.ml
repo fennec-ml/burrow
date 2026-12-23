@@ -15,10 +15,10 @@ let%test_unit "documents are decoded alike" =
           check "key" (Raw.key raw = key n);
           check "bytes" (Raw.document raw = bytes);
           same "whole" ~expected ~got:(Raw.decode raw);
-          let wanted = [ "a"; "k"; "eighty88" ] in
+          let wanted = [ "a"; "k"; "eighty88"; "a name that is longer than eight" ] in
           same "in part" ~expected:(Codec.decode_fields wanted bytes) ~got:(Raw.decode ~only:wanted raw);
-          let very_many = List.init 100 (Printf.sprintf "none %d") @ wanted in
-          same "in part, by very many names" ~expected:(Codec.decode_fields very_many bytes) ~got:(Raw.decode ~only:very_many raw))
+          let by_names many = let names = List.init many (Printf.sprintf "none %d") @ wanted in same "by many names" ~expected:(Codec.decode_fields names bytes) ~got:(Raw.decode ~only:names raw) in
+          List.iter by_names [ 2; 40; 100 ])
         (List.combine docs found))
 
 let%test_unit "names and texts of every length are decoded alike" =
@@ -107,6 +107,43 @@ let%test_unit "a text in a long one" =
   is "no" ("ab" ^ a 200) (a 201);
   is "left to OCaml" ("ab" ^ a 200) (a 100_000);
   is "left to OCaml" ("ab" ^ a 3000) (a 100_000)
+
+(* OCaml lets others go on while it looks at such a document, and C does not. *)
+let%test_unit "very many conditions for very many values" =
+  let n = 5000 and long = Bson.str (String.make 100_000 'a') in
+  let numbered f = List.init n (fun k -> f (string_of_int k) (Bson.int k)) in
+  let doc =
+    d ([ ("l", Bson.array (numbered (fun _ k -> k))); ("deep", Bson.array (numbered (fun _ k -> d [ ("a", k) ]))); ("t", long) ]
+       @ numbered (fun name k -> ("f" ^ name, k)) @ [ ("last", Bson.int 1) ])
+  in
+  let is_not op v = d [ (op, v) ] in
+  let pattern k = Bson.Regex { pattern = Printf.sprintf "b%d" k; options = "" } in
+  let conditions : (string * (int -> string * Bson.t)) list =
+    [ ("elements", fun k -> ("l", Bson.int (-1 - k))); ("documents", fun k -> ("deep.a", Bson.int (-1 - k)));
+      ("elements that match", fun k -> ("deep", is_not "$elemMatch" (d [ ("a", Bson.int (-1 - k)) ]))); ("how many", fun k -> ("l", is_not "$size" (Bson.int (n + 1 + k))));
+      ("behind others", fun k -> ("last", Bson.int (-1 - k))); ("patterns", fun k -> ("t", pattern k));
+      ("a list of patterns", fun k -> ("t", is_not "$in" (Bson.array [ pattern k; pattern (-k) ]))) ]
+  in
+  with_table (fun txn table ->
+      List.iter (fun k -> L.put txn table (key k) (Codec.encode doc)) (List.init 40 Fun.id);
+      let count selector =
+        let test = Some Query.Matcher.(test (compile selector)) in
+        let scan = Scan.open_ txn ~records:table (how false) ~at_once:64 [ records table [ everything ] ] in
+        let rec go calls sure doubts =
+          if Scan.at_end scan then (calls, sure, doubts)
+          else let s, l = Scan.count scan test in go (calls + 1) (sure + s) (doubts + List.length l)
+        in
+        Fun.protect (fun () -> go 0 0 0) ~finally:(fun () -> Scan.close scan)
+      in
+      let none_of some condition = d [ ("$nor", Bson.array (List.init some (fun k -> d [ condition k ]))) ] in
+      let ask (what, condition) =
+        let calls, sure, doubts = count (none_of 5 condition) in
+        check_eq what ~show:string_of_int ~expected:40 ~got:(sure + doubts);
+        check (what ^ ": one call after the other") (doubts < 4 && calls > 1);
+        let _, sure, doubts = count (none_of 1000 condition) in
+        check (what ^ ": left to OCaml") (sure = 0 && doubts = 40)
+      in
+      List.iter ask conditions)
 
 let%test_unit "so do places" =
   Random.init 5;
@@ -396,7 +433,7 @@ let compare_entries txn table spec docs =
   Filling.put_down entries txn table;
   let one (id, bytes) =
     let { Query.Key.keys; _ } = Query.Key.entries spec (Codec.decode bytes) in
-    List.iter (fun entry -> check (Printf.sprintf "of %s" (show (Codec.decode bytes))) (L.get txn table (entry ^ id) = Some id)) keys;
+    List.iter (fun entry -> if L.get txn table (entry ^ id) <> Some id then fail ("of " ^ show (Codec.decode bytes))) keys;
     List.length keys
   in
   check_eq "how many entries" ~show:string_of_int ~expected:(List.fold_left (fun n doc -> n + one doc) 0 taken) ~got:(L.entries txn table);
@@ -421,5 +458,31 @@ let%test_unit "entries of an index" =
           in_c := !in_c + compare_entries txn table spec (List.init 8 (fun _ -> Random_bson.document 2))
       done);
   check (Printf.sprintf "C did %d of %d" !in_c !asked) (2 * !in_c > !asked)
+
+(* One call does not take all of them. *)
+let%test_unit "very many values in a document" =
+  let n = 15_000 in
+  let numbers f = Bson.array (List.init n (fun k -> f (k * 7919 mod 11_003))) in
+  let doc =
+    d [ ("one", Bson.int 1); ("l", numbers Bson.int); ("docs", numbers (fun k -> d [ ("a", Bson.int k); ("b", Bson.array [ Bson.int (-k); Bson.str "same" ]) ]));
+        ("texts", numbers (fun k -> Bson.str (string_of_int k))); ("few", Bson.array [ Bson.int 1; Bson.array [] ]) ]
+  in
+  let paths = [ "l"; "docs.a"; "docs.b"; "texts"; "few"; "docs.no"; "one" ] in
+  let small = d (List.map (fun name -> (name, Bson.int 7)) [ "l"; "texts"; "one" ]) in
+  with_table (fun txn table ->
+      List.iteri (fun k doc -> L.put txn table (key k) (Codec.encode doc)) [ small; doc; small; doc ];
+      let raws = all txn table () in
+      let distinct path =
+        let path = Query.Path.parse path in
+        let by_order = List.sort Bson.compare in
+        let expected = by_order (Query.Distinct.values path (List.to_seq [ small; doc ])) and got = by_order (Option.get (grouped raws (Values path))) in
+        same "distinct" ~expected:(Array expected) ~got:(Array got)
+      in
+      List.iter distinct paths;
+      let entries path =
+        let taken = compare_entries txn table (Query.Key.spec ~name:"i" (d [ (path, Bson.int 1); ("one", Bson.int (-1)) ])) [ small; doc; small; doc ] in
+        check_eq "all taken" ~show:string_of_int ~expected:4 ~got:taken
+      in
+      List.iter entries paths)
 
 let () = exit (run ())

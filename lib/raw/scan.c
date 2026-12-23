@@ -38,6 +38,7 @@ typedef struct {
   run **next; /* of a part, those that are not at their end: a queue */
   uint32_t live;
   uint32_t each; /* only one document for all keys that begin with the same values, so many */
+  uint32_t together; /* so many documents are looked up at once */
   int once, ended;
   size_t steps, documents; /* what was looked at */
   set seen;
@@ -283,29 +284,33 @@ static int pass_over(scan *s, size_t most, size_t *n) {
    allocates, so what the selector is made of does not move. */
 static long go_on(scan *s, value test, uint32_t wanted, int counting) {
   entry next[TOGETHER];
-  size_t sure = 0;
+  size_t sure = 0, size = 0;
   uint32_t n;
   batch *b = s->found;
   b->count = 0;
-  for (size_t until = s->steps + STEPS; s->steps < until && b->count < wanted && !s->ended;) {
+  for (size_t until = s->steps + STEPS; s->steps < until && b->count < wanted && size < BYTES && !s->ended;) {
     if (counting && s->part->certain && by_the_leaf(s)) {
       size_t passed;
       check(pass_over(s, PASSED * STEPS, &passed));
       sure += passed;
       continue;
     }
-    uint32_t left = wanted - b->count, most = s->each ? 1 : left < TOGETHER ? left : TOGETHER;
+    uint32_t left = wanted - b->count, most = s->each ? 1 : left < s->together ? left : s->together;
+    size_t work = 0;
     check(advance(s, next, most, &n, 1, counting ? &sure : NULL));
     for (uint32_t i = 0; i < n; i++) {
       if (!next[i].data.mv_data) continue;
       item found = { next[i].key, next[i].data, 1 };
-      enum answer a = next[i].sure || Is_long(test) ? YES : passes(Field(test, 0), document(&found));
+      enum answer a = next[i].sure || Is_long(test) ? YES : passes(Field(test, 0), document(&found), &work);
       if (a == NO) continue;
       found.sure = a == YES;
       if (found.sure && s->each) check(leave_group(s));
-      if (counting && found.sure) sure++;
-      else b->items[b->count++] = found;
+      if (counting && found.sure) { sure++; continue; }
+      b->items[b->count++] = found;
+      size += found.document.mv_size;
     }
+    s->steps += work / A_STEP;
+    s->together = so_many_after(s->together, work, size);
   }
   return (long)sure;
 }
@@ -413,6 +418,7 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
   s->records = Int_val(records);
   s->once = Bool_val(Field(how, 0));
   s->each = (uint32_t)Long_val(Field(how, 1));
+  s->together = 1;
   s->asked.whole = Long_val(Field(how, 2));
   s->room = room;
   s->found = (batch *)(s + 1);
