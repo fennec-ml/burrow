@@ -158,6 +158,8 @@ let%test_unit "another server can do all of it again, also what it has already" 
         ignore (run [ ("insert", s "old"); ("documents", documents [ i 1 ]) ]);
         ignore (run ~db:"admin" [ ("renameCollection", s "t.old"); ("to", s "t.new") ]);
         ignore (run [ ("collMod", s "new"); ("validator", d [ ("a", i 1) ]) ]);
+        let empty = d [ ("_id", i 2); ("at", Timestamp { t = 0; i = 0 }) ] in
+        ignore (run [ ("insert", s "new"); ("documents", l [ empty ]); ("bypassDocumentValidation", yes); ("bypassEmptyTsReplacement", yes) ]);
         batch (run ~db:"local" (query [])))
   in
   with_server (fun server ->
@@ -178,7 +180,7 @@ let%test_unit "another server can do all of it again, also what it has already" 
       let named name validator = d [ ("name", s name); ("validator", validator) ] and one id more = d (("_id", i id) :: more) in
       check_eq "it is all there" ~show:Bson.to_string ~equal:Bson.same
         ~expected:(l [ named "c" Null; named "new" (d [ ("a", i 1) ]); named "system.views" Null; named "v" Null;
-                       one 0 []; one 1 [ ("a", i 5) ]; one 2 [ ("whole", yes) ]; one 4 []; one 1 [] ])
+                       one 0 []; one 1 [ ("a", i 5) ]; one 2 [ ("whole", yes) ]; one 4 []; one 1 []; one 2 [ ("at", Timestamp { t = 0; i = 0 }) ] ])
         ~got:once;
       (* a document that is newer than an entry: its array is a number by now *)
       let changes_an_array e = get "o.diff.sa" e <> Null in
