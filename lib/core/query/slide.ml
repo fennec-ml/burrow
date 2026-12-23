@@ -32,15 +32,15 @@ let count () =
   { add = (fun _ -> incr n); remove = (fun _ -> decr n); result = (fun () -> Int !n) }
 
 let deviation ~sample () =
-  let sum = ref (Total.floats ()) and squares = ref (Total.floats ()) and n = ref 0. and wild = ref 0 in
+  let sum = Total.floats () and squares = Total.floats () and n = ref 0. and wild = ref 0 in
   let change by v =
     match Bson.as_float v with
     | Some x when Float.is_finite x ->
-      if !n +. by = 0. then (sum := Total.floats (); squares := Total.floats (); n := 0.)
+      if !n +. by = 0. then (n := 0.; List.iter Total.clear_floats [ sum; squares ])
       else begin
-        let off = (!n *. x) -. Total.float !sum in
-        if !n > 0. then Total.add_float !squares (off *. off *. by /. (!n *. (!n +. by)));
-        Total.add_float !sum (x *. by);
+        let off = (!n *. x) -. Total.float sum in
+        if !n > 0. then Total.add_float squares (off *. off *. by /. (!n *. (!n +. by)));
+        Total.add_float sum (x *. by);
         n := !n +. by
       end
     | Some _ -> wild := !wild + int_of_float by
@@ -49,12 +49,12 @@ let deviation ~sample () =
   let result () : Bson.t =
     let by = if sample then !n -. 1. else !n in
     if !wild > 0 || by <= 0. then Null
-    else if !n = 1. || Total.float !squares < 0. then begin
+    else if !n = 1. || Total.float squares < 0. then begin
       (* what is left there came from rounding *)
-      squares := Total.floats ();
+      Total.clear_floats squares;
       Int 0
     end
-    else Float (sqrt (Total.float !squares /. by))
+    else Float (sqrt (Total.float squares /. by))
   in
   { add = change 1.; remove = change (-1.); result }
 
@@ -82,7 +82,8 @@ let covariance ~sample () =
     decr n;
     Total.remove xs x;
     Total.remove ys y;
-    Total.remove products (Num.times (Num.minus x (mean xs)) off)
+    Total.remove products (Num.times (Num.minus x (mean xs)) off);
+    if !n = 0 then List.iter Total.clear [ xs; ys; products ]
   in
   let result () : Bson.t =
     let by = if sample then !n - 1 else !n in
@@ -171,9 +172,9 @@ let integral ~unit () =
   let area (x1, y1) (x2, y2) = Num.(over (times (minus x2 x1) (plus y1 y2)) (Float 2.)) in
   let read v =
     let x, y = point v in
-    let x = x_of "$integral" ~unit ~codes:(5423901, 5423902, 5423902) x in
-    if not (Num.is_number y) then refuse 5423900 "The input value of $integral window function must be a number";
-    (x, y)
+    let is_place = match x with Date _ -> true | _ -> Num.is_number x in
+    if not (is_place && Num.is_number y) then refuse 5423900 "$integral takes numbers, in the order of numbers or dates";
+    (x_of "$integral" ~unit ~codes:(5423901, 5423902, 5423902) x, y)
   in
   let add v =
     let p = read v in

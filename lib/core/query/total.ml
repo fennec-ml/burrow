@@ -64,6 +64,15 @@ let add t v = change t v 1
 let remove t v = change t v (-1)
 let float { sum; plain; _ } = if Float.is_nan sum then plain else sum
 
+let clear_floats f =
+  f.sum <- 0.;
+  f.lost <- 0.;
+  f.plain <- 0.
+
+let clear t =
+  clear_floats t.floats;
+  t.exact <- Decimal.zero
+
 (* what the numbers that are not finite make of the sum *)
 let wild t =
   if t.nan > 0 || (t.infinite > 0 && t.negative > 0) then Some Float.nan

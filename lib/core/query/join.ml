@@ -69,11 +69,19 @@ let documents ?vars e =
   let check = function Bson.Document _ as doc -> doc | v -> refuse 40228 "$documents must have only objects, not %s" (Bson.to_string v) in
   fun () -> match Expr.run e everything with Array l -> Seq.map check (List.to_seq l) | _ -> refuse 5858203 "$documents: an array is expected"
 
+(* The collection of a stage, which is looked for before all other options are. *)
+let from name spec =
+  match Bson.get spec "from" with
+  | None | Some Null -> None
+  | Some (String from) -> check_collection name from; Some from
+  | Some v -> refuse 9 "%s: 'from' must be a string, not %s" name (Schema.type_name v)
+
+let starts_with_documents = function Bson.Document [ ("$documents", _) ] :: _ -> true | _ -> false
+
 (* Where the documents come from, which takes a selector, and the stages that remain. *)
 let source vars name collection (stages : Bson.t list) =
   match (collection, stages) with
-  | Some "", _ -> refuse 73 "%s: the name of a collection must not be empty" name
-  | Some collection, _ -> ((fun (host : Pipeline.host) -> host.read collection), stages)
+  | Some collection, _ -> check_collection name collection; ((fun (host : Pipeline.host) -> host.read collection), stages)
   | None, Document [ ("$documents", e) ] :: rest ->
     let docs = documents ~vars e in
     ((fun _ selector -> Seq.filter (Matcher.matches (Matcher.compile selector)) (docs ())), rest)
@@ -93,6 +101,8 @@ let selector_of vars : Pipeline.t -> Bson.t * Pipeline.t = function
     (Pipeline.together own, match bound with [] -> rest | _ -> Pipeline.matching ~vars bound :: rest))
   | stages -> (everything, stages)
 
+let pipeline o = match any o "pipeline" with Some Null -> refuse 14 "a 'pipeline' must be an array, not null" | _ -> list o "pipeline"
+
 let union context spec =
   let name = "$unionWith" in
   let collection, stages =
@@ -100,7 +110,7 @@ let union context spec =
     | Bson.String collection -> (Some collection, [])
     | _ ->
       let o = read name [ "coll"; "pipeline" ] spec ~wrong:9 in
-      (string o "coll", Option.value ~default:[] (list o "pipeline"))
+      (string o "coll", Option.value ~default:[] (pipeline o))
   in
   let read, stages = source context.vars name collection stages in
   let selector, stages = selector_of context.vars (context.compile ~vars:context.vars ~inside:name stages) in
@@ -129,15 +139,17 @@ let equality conditions =
 
 let lookup context spec =
   let name = "$lookup" in
+  let from = from name spec in
+  if from = None && not (starts_with_documents (match Bson.get spec "pipeline" with Some (Array l) -> l | _ -> [])) then
+    refuse 9 "%s without 'from' must have a pipeline with $documents as first stage" name;
   let o = read name [ "from"; "as"; "let"; "localField"; "foreignField"; "pipeline" ] spec ~wrong:9 in
-  let from = string ~wrong:9 o "from" and pipeline = list o "pipeline" in
-  if from = None && pipeline = None then refuse 9 "%s must specify 'pipeline' when 'from' is empty" name;
+  let pipeline = pipeline o in
   let as_ = need path o "as" and local = field o "localField" and foreign = field o "foreignField" in
   if Option.is_some local <> Option.is_some foreign || (local = None && pipeline = None) then
     refuse 9 "%s requires both or neither of 'localField' and 'foreignField' to be specified" name;
-  let lets = Option.value ~default:everything (document o "let") in
-  if pipeline = None && any o "let" <> None then refuse 9 "%s with a 'let' argument must also specify 'pipeline'" name;
-  let { vars = own; bind } = Options.lets ~vars:context.vars lets in
+  let lets = document o "let" in
+  if pipeline = None && lets <> None then refuse 9 "%s with a 'let' argument must also specify 'pipeline'" name;
+  let { vars = own; bind } = Options.lets ~vars:context.vars (Option.value ~default:everything lets) in
   let vars = own @ context.vars in
   let varies = mentions (List.map fst own) in
   let pipeline = Option.value ~default:[] pipeline in
@@ -191,9 +203,8 @@ let ways_in path f doc = if Path.exists path ~open_last:false ~missing:false (Fu
 let graph context spec =
   let name = "$graphLookup" in
   let known = [ "from"; "startWith"; "connectFromField"; "connectToField"; "as"; "maxDepth"; "depthField"; "restrictSearchWithMatch" ] in
+  let from = match from name spec with Some from -> from | None -> refuse 9 "%s needs 'from'" name in
   let o = read name known spec ~wrong:9 ~unknown:40104 in
-  let from = need ~missing:9 (string ~wrong:9) o "from" in
-  if from = "" then refuse 73 "%s: the name of a collection must not be empty" name;
   let needed at = need ~missing:40105 (field ~wrong:40103) o at in
   let as_ = Path.names (needed "as") and out = Path.parse (needed "connectFromField") and into = needed "connectToField" in
   let start = Expr.compile ~vars:context.vars (need ~missing:40105 any o "startWith") in
@@ -201,7 +212,8 @@ let graph context spec =
   let max_depth =
     match number ~wrong:40100 o "maxDepth" with
     | None -> max_int
-    | Some v when Bson.compare v (Int 0) < 0 -> refuse 40101 "maxDepth requires a nonnegative argument, found: %s" (Bson.to_string v)
+    | Some v when Option.fold ~none:false ~some:(fun depth -> depth <= -1.) (Bson.as_float v) ->
+      refuse 40101 "maxDepth requires a nonnegative argument, found: %s" (Bson.to_string v)
     | Some v -> ( match Num.to_int64 v with Some n -> Num.clamp n | None -> refuse 40102 "maxDepth could not be represented as a long long: %s" (Bson.to_string v))
   in
   let restriction = Option.value ~default:everything (document ~wrong:40185 o "restrictSearchWithMatch") in

@@ -17,6 +17,9 @@ val add : t -> Bson.t -> unit
 val remove : t -> Bson.t -> unit
 (** Takes away a number that was added. *)
 
+val clear : t -> unit
+(** Forgets what rounding has left of numbers that are all removed again. Those that are not finite are still counted. *)
+
 val count : t -> int
 
 val is_whole : t -> bool
@@ -39,6 +42,7 @@ type floats = { mutable sum : float; mutable lost : float; mutable plain : float
 val floats : unit -> floats
 val add_float : floats -> float -> unit
 val float : floats -> float
+val clear_floats : floats -> unit
 
 val given : floats -> ints:int -> longs:int -> doubles:int -> t
 (** Of so many numbers of each kind that were added elsewhere in the same way. *)

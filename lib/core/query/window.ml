@@ -7,10 +7,11 @@ type row = { doc : Bson.t; key : Bson.t list }
 (* From the documents of a partition, in order, to the value of each. They are asked for from the first to the last. *)
 type output = row array -> int -> Bson.t
 
-(* What the functions are told about the order: the only field, if there is just one, and which way it goes. *)
-type order = { sorter : Sorter.t; fields : (string * int) list }
+(* What the functions are told about the order. One by no field is given as well. *)
+type order = { sorter : Sorter.t; is_given : bool }
 
-let one_field { fields; _ } = match fields with [ (name, direction) ] -> Some (Expr.compile (String ("$" ^ name)), direction) | _ -> None
+(* the only field, if there is just one, and which way it goes *)
+let one_field { sorter; _ } = match Sorter.fields sorter with [ (name, direction) ] -> Some (Expr.compile (String ("$" ^ name)), direction) | _ -> None
 
 (* ---- which documents are in the window ------------------------------------------------------------- *)
 
@@ -20,15 +21,18 @@ type window = Documents of bound * bound | Range of bound * bound * Calendar.uni
 let whole = Documents (Unbounded, Unbounded)
 let left_open = function Documents (low, _) | Range (low, _, _) -> low = Unbounded
 
-let window_of spec =
+let window_of ?vars spec =
   let o = read "'window'" [ "documents"; "range"; "unit" ] spec ~wrong:9 ~unknown:9 in
   let unit = Option.map Calendar.unit_ (string ~wrong:9 o "unit") in
   let bound ~whole : Bson.t -> bound = function
     | String "unbounded" -> Unbounded
     | String "current" -> By (Int 0)
-    | v when not (Num.is_number v) -> refuse 9 "Window bounds must be 'unbounded', 'current', or a number"
-    | v when whole && Num.to_int64 v = None -> refuse 9 "Numeric window bounds must be an integer for documents, and with a 'unit'"
-    | v -> By v
+    | String _ -> refuse 9 "Window bounds must be 'unbounded', 'current', or a number"
+    | e ->
+      let v = constant ?vars 9 e in
+      if not (Num.is_number v) then refuse 9 "Window bounds must be 'unbounded', 'current', or a number";
+      if whole && Num.to_int64 v = None then refuse 9 "Numeric window bounds must be an integer for documents, and with a 'unit'";
+      By v
   in
   let bounds ~whole = function
     | [ low; high ] -> (
@@ -49,7 +53,7 @@ let edges window order : row array -> int -> int * int =
   match window with
   | Documents (Unbounded, Unbounded) -> fun docs _ -> (0, Array.length docs)
   | Documents (low, high) ->
-    if order.fields = [] then refuse 5339901 "Document-based bounds require a sortBy";
+    if not order.is_given then refuse 5339901 "Document-based bounds require a sortBy";
     let by = function Unbounded -> 0 | By v -> Num.clamp (Option.get (Num.to_int64 v)) in
     let low = if low = Unbounded then min_int / 2 else by low and high = if high = Unbounded then max_int / 2 else by high in
     fun docs ->
@@ -160,6 +164,7 @@ let min_max_scaler ?vars arg window order : output =
   in
   if not (Num.is_number low && Num.is_number high) then refuse 9 "'min' and 'max' must be numbers, as arguments to $minMaxScaler";
   if Bson.compare low high >= 0 then refuse 9 "the 'max' must be strictly greater than 'min', as arguments to $minMaxScaler";
+  let edges = edges window order in
   (match window with
    | Documents (By low, _) | Range (By low, _, _) when Bson.compare low (Int 0) > 0 -> refuse 9 "The window of $minMaxScaler must contain the current document"
    | Documents (_, By high) | Range (_, By high, _) when Bson.compare high (Int 0) < 0 -> refuse 9 "The window of $minMaxScaler must contain the current document"
@@ -172,8 +177,9 @@ let min_max_scaler ?vars arg window order : output =
   let end_ fold slide = over window order ~take:(if left_open window then own else moving) (gathering window fold slide) in
   let least = end_ Fold.min Slide.min and greatest = end_ Fold.max Slide.max in
   fun docs ->
-    let least = least docs and greatest = greatest docs in
+    let least = least docs and greatest = greatest docs and edges = edges docs in
     fun i ->
+      ignore (edges i : int * int);
       let v = own docs.(i).doc in
       let least = least i and greatest = greatest i in
       if Bson.compare least greatest = 0 then low else Num.(plus (times (over (minus v least) (minus greatest least)) (minus high low)) low)
@@ -197,7 +203,7 @@ let shift ?vars arg order : output =
   let value = Expr.compile ?vars (need ~missing:9 any o "output") in
   let by = match Num.to_int64 (need ~missing:9 any o "by") with Some n -> Num.clamp n | None -> refuse 9 "'$shift:by' field must be an integer" in
   let default = Option.fold ~none:Bson.Null ~some:(constant ?vars 9) (any o "default") in
-  if order.fields = [] then refuse 9 "'$shift' requires a sortBy";
+  if not order.is_given then refuse 9 "'$shift' requires a sortBy";
   fun docs i ->
     let from = i + by in
     let v = if from >= 0 && from < Array.length docs then Expr.run value docs.(from).doc else Fold.missing in
@@ -220,7 +226,7 @@ let moving_average ?vars arg order : output =
     | _ -> refuse 9 "$expMovingAvg sub object must have exactly two fields: An 'input' field, and either an 'N' field or an 'alpha' field"
   in
   let rest = Decimal.(add one (neg alpha)) in
-  if order.fields = [] then refuse 9 "$expMovingAvg requires an explicit 'sortBy'";
+  if not order.is_given then refuse 9 "$expMovingAvg requires an explicit 'sortBy'";
   fun docs ->
     let mean = ref None and decimals = ref false in
     fun i ->
@@ -287,7 +293,7 @@ let interpolated ?vars arg order : output =
 let function_ ?vars order (name, (spec : Bson.t)) : output =
   let fields = match spec with Document fields -> fields | _ -> refuse 9 "The field '%s' must be an object" name in
   let window, functions = List.partition (fun (key, _) -> key = "window") fields in
-  let window = match window with [] -> None | (_, spec) :: _ -> Some (window_of spec) in
+  let window = match window with [] -> None | (_, spec) :: _ -> Some (window_of ?vars spec) in
   let without op code f = if window = None then f else refuse code "'window' field is not allowed in %s" op in
   match functions with
   | [ (op, arg) ] -> (
@@ -337,8 +343,9 @@ let partition ?vars by =
 let set_fields ?vars spec : Flow.stage =
   let o = read "$setWindowFields" [ "partitionBy"; "sortBy"; "output" ] spec ~wrong:9 in
   let output = Bson.fields (need document o "output") and partition = partition ?vars (any o "partitionBy") in
-  let sorter = Sorter.compile ~alone:(partition = None) (Option.value ~default:(Bson.Document []) (document o "sortBy")) in
-  let functions = List.map (function_ ?vars { sorter; fields = Sorter.fields sorter }) output in
+  let sort_by = document o "sortBy" in
+  let sorter = Sorter.compile ~alone:(partition = None) (Option.value ~default:(Bson.Document []) sort_by) in
+  let functions = List.map (function_ ?vars { sorter; is_given = sort_by <> None }) output in
   let paths = List.map fst output in
   check_paths paths;
   let put = put paths and by_key a b = Sorter.compare_keys sorter a.key b.key in
@@ -365,11 +372,12 @@ let fill ?vars spec =
   let output = Bson.fields (need document o "output") in
   if output = [] then refuse 6050203 "The output field in '$fill' must contain an object with at least one element";
   let by : Bson.t option =
-    match (any o "partitionBy", list o "partitionByFields") with
-    | Some _, Some _ -> refuse 6050204 "Maximum one of 'partitionBy' and 'partitionByFields' can be specified in '$fill'"
-    | Some (String _ | Document _), None -> any o "partitionBy"
-    | Some _, None -> refuse 14 "$fill: 'partitionBy' must be an object or a string"
-    | None, _ -> ( match paths o "partitionByFields" with [] -> None | paths -> Some (at_paths paths))
+    let fields = list o "partitionByFields" in
+    match any o "partitionBy" with
+    | Some (String _ | Document _) when fields <> None -> refuse 6050204 "Maximum one of 'partitionBy' and 'partitionByFields' can be specified in '$fill'"
+    | Some (String _ | Document _) as by -> by
+    | Some _ -> refuse 14 "$fill: 'partitionBy' must be an object or a string"
+    | None -> ( match paths o "partitionByFields" with [] -> None | paths -> Some (at_paths paths))
   in
   let filled (path, how) =
     let old = Bson.String ("$" ^ path) in
@@ -385,6 +393,9 @@ let fill ?vars spec =
   let methods, values = List.partition_map Fun.id (List.filter_map filled output) in
   let given name = Option.fold ~none:[] ~some:(fun v -> [ (name, v) ]) in
   let windows = Bson.doc (given "partitionBy" by @ given "sortBy" (document o "sortBy") @ [ ("output", Bson.doc methods) ]) in
-  (* what it is told of the order has to be right, also if no method needs it *)
-  if methods = [] then ignore (set_fields ?vars windows : Flow.stage);
+  (* what it is told of partitions and the order has to be right, also if no method needs it *)
+  if methods = [] then begin
+    (match by with Some (String path) when not (String.starts_with ~prefix:"$" path) -> refuse 16873 "FieldPath '%s' doesn't start with $" path | _ -> ());
+    ignore (set_fields ?vars windows : Flow.stage)
+  end;
   (if methods = [] then [] else [ ("$setWindowFields", windows) ]) @ if values = [] then [] else [ ("$addFields", Bson.doc values) ]
