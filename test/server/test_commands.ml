@@ -39,6 +39,22 @@ let%test_unit "writing" =
       is "all" "n" (i 6) (delete [] 0);
       is "a collection that is not there" "n" (i 0) (run [ ("delete", s "none"); ("deletes", l [ d [ ("q", d []); ("limit", i 0) ] ]) ]))
 
+let%test_unit "a mistake says whether a statement was being carried out, and where" =
+  with_client (fun _ run ->
+      ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("k", i 1) ]); ("name", s "k_1"); ("unique", yes) ] ]) ]);
+      let says what why answer = is what "writeErrors.0.errmsg" (s why) answer in
+      let update change = run [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i 1) ]); ("u", d [ change ]) ] ]) ] in
+      let there = "E11000 duplicate key error collection: t.c index: k_1 dup key: { k: 2 }" and during what = "Plan executor error during " ^ what ^ " :: caused by :: " in
+      says "nothing but the document was wrong" there (run (insert [ d [ ("_id", i 3); ("k", i 2) ] ]));
+      says "in an update" (during "update" ^ there) (update ("$set", d [ ("k", i 2) ]));
+      says "at this field" (during "update" ^ "Cannot apply $inc to a value of non-numeric type. {_id: 1} has the field 'x' of non-numeric type string")
+        (update ("$inc", d [ ("t.x", i 1) ]));
+      says "nothing was begun" "Cannot increment with non-numeric argument: {t.x: \"b\"}" (update ("$inc", d [ ("t.x", s "b") ]));
+      match run [ ("findAndModify", s "c"); ("query", d [ ("_id", i 1) ]); ("update", d [ ("k", i 2) ]) ] with
+      | exception Query.Refused.Refused (11000, why) -> check_eq "in the only one" ~expected:(during "findAndModify" ^ there) ~got:why
+      | answer -> fail (Bson.to_string answer))
+
 let%test_unit "reading, in batches" =
   with_client (fun server run ->
       ignore (run (insert (numbered 250)));
