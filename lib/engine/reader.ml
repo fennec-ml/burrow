@@ -7,8 +7,6 @@ let matches w selector =
   let only = Matcher.fields selector in
   fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Raw.decode ?only raw) end
 
-let test selector (way : Way.t) = if way.plan.exact then None else Some (Raw.test selector)
-
 (* ---- the documents bit by bit ---------------------------------------------------------------------- *)
 
 (* [next] gives those that match, no more than so many, and can give none before the end. [pass] is there if nobody has to look at them, and
@@ -23,8 +21,8 @@ type source = {
 }
 
 let scanning (w : _ Catalog.work) records selector ~wanted (way : Way.t) =
-  let matches = matches w selector and test = test selector way in
-  let scan, close = Way.scan w.txn records way ~at_once:(min at_once wanted) in
+  let matches = matches w selector and test = Way.test way selector in
+  let scan, close = Way.scan w records way ~at_once:(min at_once wanted) in
   { next = (fun most -> let batch = Scan.next scan test ~most in if way.plan.exact then batch else List.filter matches batch);
     pass = (if way.plan.exact then Some (fun most -> Scan.skip scan ~most) else None);
     far = None;
@@ -37,7 +35,7 @@ let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted ?behind w
   let path = Path.parse near.field and matches = matches w near.others and from = Matcher.distance near in
   let distance raw = from (Raw.decode ~only:[ path.name ] raw) in
   let measure raw = if matches raw then let d = distance raw in if Geo.is_in_range near.centre d then Some d else None else None in
-  let search, close = Way.nearest w.txn records ~at_once:(min at_once wanted) ?behind way n near.centre in
+  let search, close = Way.nearest w records ~at_once:(min at_once wanted) ?behind way n near.centre in
   let most = ref (if wanted <= at_once then wanted else 32) in
   let next wanted =
     let found = Near.next search ~path ~certain:n.certain ~others:(Raw.test near.others) ~most:(min wanted !most) ~measure in
@@ -100,11 +98,11 @@ let soon (w : _ Catalog.work) s ~skip ~limit ~most =
 (* the same, in another order *)
 let sorted (w : _ Catalog.work) records selector order ~skip ~limit way : Raw.t list Seq.t =
  fun () ->
-  let matches = matches w selector and test = test selector way in
+  let matches = matches w selector and test = Way.test way selector in
   let only = List.map (fun (name, _) -> Path.top name) (Sorter.fields order) in
   let encoded (v, down) = let e = Key_codec.encode v in if down then Key_codec.complement e else e in
   let key raw = String.concat "" (List.map encoded (Sorter.keys order (Raw.decode ~only raw))) in
-  let scan, close_scan = Way.scan w.txn records way in
+  let scan, close_scan = Way.scan w records way in
   let sort = Sort.create ~skip ~limit in
   let close = Store.hold w.txn (fun () -> Sort.close sort) in
   while not (Scan.at_end scan) do
@@ -278,7 +276,7 @@ let count (w : _ Catalog.work) c ?(most = max_int) selector =
   | Some records when Matcher.is_all selector && w.hint = None -> min most (Store.entries w.txn records)
   | Some records ->
     let way = Way.choose w c records selector Sorter.none ~reading:false ~wanted:most in
-    let scan, close = Way.scan w.txn records way and test = test selector way and matches = matches w selector in
+    let scan, close = Way.scan w records way and test = Way.test way selector and matches = matches w selector in
     let rec go n =
       Catalog.keep_pace w;
       if n >= most || Scan.at_end scan then (close (); Way.matched way n; min n most)
@@ -309,7 +307,7 @@ let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
       if not (String.equal its key) then (close ids; go its place [] rest)
       else go key first (id place :: (if ids = [] then [ id first ] else ids)) rest
   in
-  let all = go "" "" [] (Store.entries_of w.txn index.table Store.everything) in
+  let all = go "" "" [] (Store.entries_of w.txn (Catalog.to_read w index) Store.everything) in
   (List.rev !groups, all)
 
 let all_matching (w : _ Catalog.work) c ?limit selector =
@@ -381,7 +379,7 @@ and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
   let run stages docs = aggregate_over ?most w catalog docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) w.effort in
   match Aggregate.counting rest with
-  | Some (counted, after) when Matcher.near q.selector = None ->
+  | Some (counted, after) when Matcher.near q.selector = None && Sorter.takes_all q.order ->
     let n = Int.max 0 (count w c ~most:(Observer.wanted q) q.selector - q.skip) in
     came_together n;
     run after (List.to_seq (counted n))

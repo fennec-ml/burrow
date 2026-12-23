@@ -49,9 +49,9 @@ let%test_unit "a cursor ends with the connection that has the rest of it" =
       ignore (run [ ("insert", s "c"); ("documents", l [ d [] ]) ]);
       while batch (fst (receive ())) = [] do () done;
       nothing ();
-      same "it is there" (i 1) (cursors ());
+      same "it is there" (Bson.Int64 1L) (cursors ());
       leave ();
-      while cursors () <> i 0 do Eio.Time.sleep (Eio.Stdenv.clock server.env) 0.001 done)
+      while cursors () <> Bson.Int64 0L do Eio.Time.sleep (Eio.Stdenv.clock server.env) 0.001 done)
 
 let%test_unit "a driver is told that nothing has changed, again and again" =
   with_stream (fun server ~send ~receive ~until_end ~leave:_ ->

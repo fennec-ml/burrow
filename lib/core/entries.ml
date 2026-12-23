@@ -38,17 +38,15 @@ let rec around t left right =
 
 exception Taken
 
-let rec put ~alone key at t =
+let rec add ~alone key at t =
   match t with
   | Empty -> Node { left = Empty; key; first = at; more = Places.empty; right = Empty; height = 1; count = 1 }
   | Node n -> (
     match String.compare key n.key with
     | 0 when alone -> raise_notrace Taken
     | 0 -> Node { n with first = Int.min at n.first; more = Places.add (Int.max at n.first) n.more; count = n.count + 1 }
-    | c when c < 0 -> around t (put ~alone key at n.left) n.right
-    | _ -> around t n.left (put ~alone key at n.right))
-
-let add ?(alone = false) key at t = put ~alone key at t
+    | c when c < 0 -> around t (add ~alone key at n.left) n.right
+    | _ -> around t n.left (add ~alone key at n.right))
 
 let rec first t = match t with Node { left = Node _ as left; _ } -> first left | t -> t
 let rec without_first t = match t with Node { left = Empty; right; _ } -> right | Node n -> around t (without_first n.left) n.right | Empty -> Empty

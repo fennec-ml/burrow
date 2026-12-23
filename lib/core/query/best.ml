@@ -1,3 +1,13 @@
+(* The numbers lie side by side, where the values are all over the memory. *)
+let sort ~prefix compare items =
+  let items = Array.of_list items in
+  let prefixes = Array.map prefix items in
+  let in_order i j =
+    let p : int = prefixes.(i) and q = prefixes.(j) in
+    if p < q then -1 else if p > q then 1 else compare items.(i) items.(j)
+  in
+  List.map (Array.get items) (Pace.sort in_order (List.init (Array.length items) Fun.id))
+
 (* The [best] are in order. The [fresh] ones came after that, the latest first; once there are as many of them as wanted they are
    put in order with the others, and nothing is taken any more that does not go before the last of all these. *)
 type 'a t = {
@@ -19,7 +29,7 @@ let in_order t fresh =
   let as_equals, other = if t.later then (fresh, List.rev fresh) else (List.rev fresh, fresh) in
   if goes ~equal:true as_equals then as_equals
   else if goes ~equal:false other then other
-  else Array.to_list (Merge_sort.by ~prefix:t.prefix t.compare (Array.of_list as_equals))
+  else sort ~prefix:t.prefix t.compare as_equals
 
 (* the first so many of both; of equals those of [a] go first *)
 let[@tail_mod_cons] rec merged t most a b =

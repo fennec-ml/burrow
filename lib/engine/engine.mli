@@ -95,6 +95,9 @@ val clash : session -> (Query.Key.spec * Bson.t list) option
 val invalid : session -> Bson.t option
 (** The last document in it that the validation of its collection did not take (121). *)
 
+val on_misfit : session -> (Bson.t -> unit) -> (session -> 'a) -> 'a
+(** Hears of each document that is written although it does not fit, for that is what {!Validation.Warn} asks for. Others wait meanwhile. *)
+
 val unchecked : session -> (session -> 'a) -> 'a
 (** What the function writes is not validated. *)
 
@@ -121,8 +124,14 @@ val create_collection : t -> ?tx:session -> collection -> ?validation:Validation
 val kind : collection -> Kind.t
 val is_view : collection -> bool
 
+val has_images : collection -> bool
+(** See {!create_collection}. *)
+
 val options : collection -> Bson.t
 (** As [listCollections] shows them. *)
+
+val is_made_with : collection -> images:bool -> Validation.t option -> Kind.t -> bool
+(** Whether [create] with these options would make one like that. *)
 
 val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
 (** Whether the view with this name can be this one, which {!create_collection} and {!modify} look at as well.
@@ -137,21 +146,21 @@ val modify : t -> ?tx:session -> collection -> Bson.t -> unit
     @raise Query.Refused.Refused (359) for one that cannot be unique, because some documents are {!alike} *)
 
 val cap : t -> ?tx:session -> collection -> size:int -> unit
-(** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
+(** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go, and it has
+    another UUID. *)
 
 val uuid : collection -> string
 (** 16 bytes. Another one if it is dropped and comes back. *)
 
 val drop_collection : t -> ?tx:session -> string -> unit
-(** With its indexes and validation. The {!type-collection} can still be used, and is then new: in a transaction once that is
-    committed, and what is written into it before is gone as well. *)
+(** With its indexes and validation. The {!type-collection} can still be used, and is then new. A transaction that has dropped it, or
+    put another one in its place, cannot use it any more (263). *)
 
 val drop_all : t -> unit
 (** Every collection. Change streams hear of the end of the database. *)
 
 val rename_collection : t -> ?tx:session -> ?replace:bool -> string -> into:string -> unit
-(** With its indexes and validation, which takes a copy of it all. An observer sees the documents go from one and come to the
-    other.
+(** With its indexes and validation, and nothing is copied. An observer sees the documents go from one and come to the other.
     @param replace drops the collection that has the name. Without, that is refused (48) *)
 
 (** {2 Documents} *)
@@ -317,6 +326,11 @@ val set_validation : t -> ?tx:session -> collection -> Validation.t option -> un
 val expire : t -> unit
 (** Removes what has expired, as happens every minute by itself. *)
 
+type expired = { passes : int; documents : int }
+
+val expired : t -> expired
+(** How often that was done, and how many documents went, since the database was opened. *)
+
 (** {2 Notes}
 
     What a program keeps beside its documents: in no collection, in no log, and no live query hears of it. In a transaction
@@ -348,6 +362,11 @@ val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 
 val check : t -> ?pace:(unit -> unit) -> collection -> Check.t
 (** Reads all of it, as it is at this moment, while others go on. *)
+
+val rebuild_indexes : t -> ?pace:(unit -> unit) -> collection -> (Query.Key.spec -> bool) -> unit
+(** Makes those that this is true of anew from the documents, at once, while all who want to write wait. It is only for one that
+    {!check} found wrong, or to have its entries in order again; the log says nothing of it.
+    @raise Query.Refused.Refused (11000) if a unique one cannot be, and then nothing is changed *)
 
 val sync : t -> unit
 (** Waits until all that was written is on the disk, by whomever: at any level, this is what [Full] does for each write. All who
@@ -411,10 +430,12 @@ val oplog_at : t -> Clock.time -> Oplog.place option
 val oplog_transaction : t -> Clock.time -> int option
 (** The number of the first entry that has exactly this time. *)
 
-val oplog_read : t -> after:int -> ?of_:collection -> ?bytes:int -> int -> (Oplog.entry list * Oplog.place) option
+val oplog_read : t -> after:int -> ?of_:collection -> ?bytes:int -> ?durable:bool -> int -> (Oplog.entry list * Oplog.place) option
 (** Looks at so many of the entries behind this one, or until those that it gives have so many bytes, and says how far it got; [None]
     if some of what came after it is not kept any more.
-    @param of_ gives only those of this collection, and all that are of the catalog *)
+    @param of_ gives only those of this collection, and all that are of the catalog
+    @param durable waits until they are on the disk, unless this is [No_sync]. It is for whoever takes them to another machine: after a
+    power failure he must not have what is not here any more *)
 
 val oplog_apply : t -> Oplog.entry list -> unit
 (** What was written elsewhere. The entries become part of the log here with their numbers, in the same transaction, so

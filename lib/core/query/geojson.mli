@@ -12,11 +12,12 @@ type t =
 exception No_place of string
 (** Why it is none: MongoDB's words, or most of them. *)
 
-val read : ?big:bool -> Bson.t -> t
-(** [big]: a polygon may say with its coordinate system that it is to the left of its border, even if that is most of the
-    earth. *)
+val read : ?asked:bool -> Bson.t -> t
+(** [asked]: it is in a question, not in a document. There a polygon may say with its coordinate system that it is to the left of its
+    border, even if that is most of the earth, and a pair is on the earth and has nothing behind it. *)
 
-val pair : Bson.t -> float * float
+val pair : ?alone:bool -> Bson.t -> float * float
+(** [alone]: with nothing behind it. *)
 
 val point : Bson.t -> float * float
 (** That of a GeoJSON point. *)

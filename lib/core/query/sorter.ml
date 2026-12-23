@@ -52,6 +52,7 @@ let of_find ?scored (spec : Bson.t) =
   | _ -> refuse 14 "Expected field sort to be of type object"
 
 let fields t = List.map (fun f -> (f.name, f.dir)) t.fields
+let takes_all t = match t.paths with [] -> true | [ path ] -> not (Path.has_number path) | _ -> false
 let backwards t = t.backwards
 let natural t = t.natural
 

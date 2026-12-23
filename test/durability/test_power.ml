@@ -88,8 +88,11 @@ let work run db ~level ~steps =
     Hashtbl.replace run.states n (content db);
     match level with Store.Full when n > before -> promise run (Safe n) | No_sync -> promise run (Written n) | _ -> ()
   in
-  let syncing = ref false in
-  let sync () = syncing := true; let n = number db in Engine.sync db; promise run (Safe n); syncing := false in
+  (* by asking for it, or as a copy on another machine does, which must never be ahead *)
+  let syncing = ref false and copied = ref before in
+  let saved () = let n = number db in Engine.sync db; n in
+  let followed () = copied := (snd (Option.get (Engine.oplog_read db ~after:!copied ~durable:true 20))).lsn; !copied in
+  let sync () = syncing := true; promise run (Safe (if Random.bool () then saved () else followed ())); syncing := false in
   note ();
   List.iter (fun make -> make (); note ()) (indexes db);
   let c = Engine.collection db "t" in

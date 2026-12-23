@@ -288,7 +288,7 @@ and operator all (name, (v : Bson.t)) =
   | "$bitsAllClear" -> [ Bits { set = false; all = true; at = bits name v } ]
   | "$bitsAnyClear" -> [ Bits { set = false; all = false; at = bits name v } ]
   | ("$geoWithin" | "$within" | "$geoIntersects") when List.compare_length_with all 1 > 0 -> refuse 2 "%s stands alone in the conditions of a field" name
-  | "$geoWithin" | "$within" -> [ Place (Geo.within v) ]
+  | "$geoWithin" | "$within" -> [ Place (Geo.within name v) ]
   | "$geoIntersects" -> [ Place (Geo.intersects v) ]
   | "$near" | "$nearSphere" -> refuse 2 "%s must come first in the conditions of a field" name
   | _ -> refuse 2 "unknown operator: %s" name
@@ -421,6 +421,18 @@ let with_text t node =
   let node = put t.node in
   { t with node; test = prepare node; text = None }
 
+(* what an [$elemMatch] asks is not looked for *)
+let vouched names t =
+  let rec go = function
+    | At ({ path; condition = Place p; _ } as at) when List.mem (Path.to_string path) names -> At { at with condition = Place { p with vouched = true } }
+    | All l -> All (List.map go l)
+    | Any l -> Any (List.map go l)
+    | Not_all l -> Not_all (List.map go l)
+    | None_of l -> None_of (List.map go l)
+    | test -> test
+  in
+  if names = [] then t else { t with test = go t.test }
+
 let matches t doc = passes t.test doc
 let node t = t.node
 let simplified t = simplify t.node
@@ -458,9 +470,14 @@ let fields t =
   in
   match go [] t.node with names -> Some (List.sort_uniq String.compare names) | exception Whole -> None
 
-let is_of_fields t =
-  let rec go = function Field _ | Text _ -> true | And l | Or l | Nor l -> List.for_all go l | Doc { reads; _ } -> reads = Some [] in
-  go t.node
+let check_positional t =
+  let rec check = function
+    | Field _ | Doc { reads = Some []; _ } -> ()
+    | And l | Or l | Nor l -> List.iter check l
+    | Text _ -> refuse 2 "$text is not allowed in this context"
+    | Doc _ -> refuse 224 "$expr and $jsonSchema are not allowed in this context"
+  in
+  check t.node
 
 (* MongoDB asks the conditions of a selector in this order, and those of a kind by their path, however they are written. *)
 let turn = function

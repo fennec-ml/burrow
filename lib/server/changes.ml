@@ -12,6 +12,7 @@ type t = {
   beginning : Resume_token.t;
   stages : Change_stages.t;
   mutable sources : source list option; (* none before the time has come at which it begins *)
+  mutable missing : Resume_token.t option; (* no event has this one, behind which it was to begin *)
   mutable rest : event list; (* of an entry that is done with but for these, which had no room *)
   mutable token : Resume_token.t;
   mutable over : bool;
@@ -95,10 +96,10 @@ let behind (last : Resume_token.event) events =
   in
   List.filter is_to_come events
 
-(* Two databases have the same time by the greatest chance only, and then they are in the order of their names. *)
+(* Two databases can have the same time, and then they are in the order of their names. *)
 let begin_behind t (token : Resume_token.t) event sources =
   match List.find_map (entry_of t token.time event) sources with
-  | None -> Refused.refuse 280 "cannot resume stream; the resume token was not found. %s" (Shown.closely (Resume_token.to_bson token))
+  | None -> t.missing <- Some token
   | Some (its, e) ->
     List.iter (fun source -> if source.db < its.db then source.at <- place source.engine token.time) sources;
     its.at <- { lsn = e.lsn; time = e.time };
@@ -112,6 +113,15 @@ let begin_at t (token : Resume_token.t) =
   Option.iter (fun event -> begin_behind t token event sources) token.event;
   t.sources <- Some sources
 
+(* As long as nothing comes that would be behind the missing one, nothing is lost. *)
+let check_found t (e : Oplog.entry) events =
+  match t.missing with
+  | None -> events
+  | Some ({ event; _ } as token) ->
+    if events <> [] && (e.time, e.index) > (token.time, (Option.get event).index) then
+      Refused.refuse 280 "cannot resume stream; the resume token was not found. %s" (Shown.closely (Resume_token.to_bson token));
+    []
+
 let open_ databases (asked : Change_options.t) stages =
   keep_logs databases asked.scope;
   let beginning : Resume_token.t =
@@ -124,7 +134,7 @@ let open_ databases (asked : Change_options.t) stages =
    | Some { fragment = Some _; _ } when not (Change_stages.split stages) ->
      Refused.refuse 280 "To resume from a split event, the $changeStream pipeline must include a $changeStreamSplitLargeEvent stage"
    | _ -> ());
-  { databases; asked; beginning; stages; sources = None; rest = []; token = beginning; over = false }
+  { databases; asked; beginning; stages; sources = None; missing = None; rest = []; token = beginning; over = false }
 
 (* The databases as they are by now. One that was made meanwhile has nothing that is earlier than what was told. *)
 let sources t ~now =
@@ -181,7 +191,7 @@ let rec peek ~pace r =
   | [] -> (
     pace ();
     r.source.at <- r.upto;
-    match Engine.oplog_read r.source.engine ~after:r.upto.lsn ?of_:r.only ~bytes:r.bytes r.at_once with
+    match Engine.oplog_read r.source.engine ~after:r.upto.lsn ?of_:r.only ~bytes:r.bytes ~durable:true r.at_once with
     | None -> left_behind r.upto
     | Some (_, upto) when upto.lsn = r.upto.lsn -> None
     | Some (entries, upto) ->
@@ -215,7 +225,7 @@ let read t batch sources ~now ~pace ~docs =
     | Some (r, e) ->
       r.entries <- List.tl r.entries;
       r.source.at <- { lsn = e.lsn; time = e.time };
-      tell t batch (events t r.source e);
+      tell t batch (check_found t e (events t r.source e));
       if batch.room > 0 && t.rest = [] && not t.over then go ()
     | None ->
       (* what has been looked at since the last event was not for this stream *)

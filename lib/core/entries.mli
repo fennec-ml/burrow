@@ -10,9 +10,9 @@ val size : t -> int
 
 exception Taken
 
-val add : ?alone:bool -> string -> int -> t -> t
+val add : alone:bool -> string -> int -> t -> t
 (** It must not be there.
-    @raise Taken if it wants to be [alone] and the key has another one already *)
+    @raise Taken if this key may have one place only, and has one *)
 
 val remove : string -> int -> t -> t
 (** It has to be there. *)
