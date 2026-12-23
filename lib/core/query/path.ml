@@ -7,15 +7,16 @@ let index_of s =
 
 let is_reference name = name = "$ref" || name = "$id" || name = "$db"
 
+let check_name name =
+  if name = "" then Refused.refuse 15998 "FieldPath field names may not be empty strings";
+  if Bson.is_operator_key name && not (is_reference name) then Refused.refuse 16410 "FieldPath field names may not start with '$': '%s'" name;
+  if String.contains name '\000' then Refused.refuse 16411 "FieldPath field names may not contain null bytes: %S" name
+
 let names path =
   if path = "" then Refused.refuse 40352 "FieldPath cannot be constructed with empty string";
   if String.ends_with ~suffix:"." path then Refused.refuse 40353 "FieldPath must not end with a '.'";
   let names = String.split_on_char '.' path in
-  let check name =
-    if name = "" then Refused.refuse 15998 "FieldPath field names may not be empty strings: '%s'" path;
-    if Bson.is_operator_key name && not (is_reference name) then Refused.refuse 16410 "FieldPath field names may not start with '$': '%s'" path
-  in
-  List.iter check names;
+  List.iter check_name names;
   names
 
 let parse path =
