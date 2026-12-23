@@ -9,12 +9,14 @@ type rest
 (** What of a query has not been read yet. It holds no transaction, and little memory. *)
 
 val next :
-  ?most:int -> ?tail:bool -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int -> bytes:int ->
+  ?most:int -> ?tail:bool -> ?writing:bool -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int -> bytes:int ->
   give:(Raw.t -> 'a) -> size:('a -> int) -> 'a list * rest option
 (** The next [docs], at least one, or fewer if they have more than [bytes]. A document comes as it is now, and one that does
     not match any more is left out.
     @param tail there is always a rest, but for a collection that is empty to begin with: what is written later. The query asks for the
     natural order then
+    @param writing the documents of one part are changed or removed, in the same transaction, before the next one is read. None of them
+    comes twice then, although an index can have it in another place
     @raise Query.Refused.Refused (136) if the last document that was read is gone from a capped collection *)
 
 val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a list Seq.t -> ('a * 'b) list * 'a list Seq.t option

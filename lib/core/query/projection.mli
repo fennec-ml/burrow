@@ -30,8 +30,11 @@ val in_turn : t list -> Bson.t -> Bson.t
 
 val positional : t -> bool
 
+val paths : t -> string list option
+(** What it reads, see {!Expr.paths}; [None] for the whole document. *)
+
 val fields : t -> string list option
-(** The top-level fields it reads; [None] for the whole document. *)
+(** The top-level fields among them. *)
 
 val picks : t -> bool
 (** Whether the result is these fields, as they are. *)

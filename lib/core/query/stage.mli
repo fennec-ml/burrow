@@ -17,7 +17,7 @@ val check_length : Bson.t list -> unit
 type change = {
   apply : Bson.t -> Bson.t;
   keeps : string -> bool;  (** whether a top-level field comes out as it went in *)
-  reads : string list option;  (** the top-level fields that the result depends on, but for those that are kept with all others *)
+  reads : string list option;  (** the paths that the result depends on, but for what is kept with all other fields *)
 }
 
 val change : ?vars:Expr.vars -> ?late:bool -> string -> Bson.t -> change option

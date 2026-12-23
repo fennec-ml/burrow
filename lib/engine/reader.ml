@@ -233,8 +233,8 @@ let check_place (w : _ Catalog.work) c records ~tail key =
       (Place.number key)
 
 (* From there on, and where that ends. One with a [tail] has no end: it goes on with what is written later. *)
-let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~docs ~take ~look place =
-  if index_of place.plan = None then check_place w c records ~tail place.key;
+let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~writing ~docs ~take ~look place =
+  if index_of place.plan = None && not writing then check_place w c records ~tail place.key;
   let at_once = if place.skip > 0 then at_once else Int.min docs at_once in
   let taken, more = take (matching w records q.selector { Way.plan = behind place.key place.plan; look } ~skip:place.skip ~limit:place.left ~at_once) in
   let left = if place.left = max_int then max_int else place.left - List.length taken in
@@ -270,7 +270,7 @@ let remaining w c records (q : Observer.query) { plan; key; left; _ } =
   let found = List.sort (fun (a, _) (b, _) -> if backwards then String.compare b a else String.compare a b) (List.concat_map (List.filter_map placed) (List.of_seq all)) in
   List.map snd (List.filteri (fun i _ -> i < left) found)
 
-let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from ~docs ~bytes ~give ~size =
+let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Observer.query) ~from ~docs ~bytes ~give ~size =
   let take batches = take ~docs ~bytes ~give ~size batches in
   let keys taken = function [] -> (taken, None) | keys -> (taken, Some (Keys keys)) in
   (* without those that are gone, or do not match any more *)
@@ -293,18 +293,18 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
         keys taken (match more with None -> [] | Some more -> List.concat_map (List.map Raw.key) (List.of_seq more))
       in
       match way.plan with
-      | { nearest = Some _; instead; _ } -> (
+      | { nearest = Some _; instead; _ } when not writing -> (
         match approaching w records q way ~skip:q.skip ~left ~docs ~most:(Option.fold ~none:max_int ~some:fst instead) ~take with
         | Some part -> part
         | None -> all (Way.instead w way (snd (Option.get instead))))
-      | plan when tail || as_they_lie q plan ->
+      | plan when tail || (as_they_lie q plan && not (writing && index_of plan <> None)) ->
         let arrays = Option.fold ~none:[] ~some:(fun (index : Catalog.index) -> index.arrays) (index_of plan) in
-        lying w c records q ~tail ~docs ~take ~look:way.look { plan; arrays; key = ""; skip = q.skip; left }
+        lying w c records q ~tail ~writing ~docs ~take ~look:way.look { plan; arrays; key = ""; skip = q.skip; left }
       | _ -> all way)
     | Some records, Some (Farther { index; behind; left }) ->
       Option.get (approaching w records q ~behind (Way.toward w c records ~index q.selector) ~skip:0 ~left ~docs ~most:max_int ~take)
     | Some records, Some (After place) when Option.fold ~none:true ~some:(is_there w c ~arrays:place.arrays) (index_of place.plan) ->
-      lying w c records q ~tail ~docs ~take ~look:(Way.again w c place.plan).look place
+      lying w c records q ~tail ~writing ~docs ~take ~look:(Way.again w c place.plan).look place
     | Some records, Some (After place) -> these records (remaining w c records q place)
     | Some records, Some (Keys all) -> these records all
   in
@@ -412,6 +412,13 @@ let get (w : _ Catalog.work) c id ~give =
 let indexes w (c : Catalog.collection) =
   List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i && i.spec.name <> Key.id.name then Some i.spec else None) c.indexes
 
+(* whether some index has each value of a field *)
+let is_led_to w c field =
+  let leads (spec : Key.spec) =
+    match spec with { kind = Ordered; partial = None; sparse = false; hidden = false; fields = first :: _; _ } -> String.equal first.name field | _ -> false
+  in
+  String.equal field "_id" || List.exists leads (indexes w c)
+
 (* the first stages as a query of the collection *)
 let first ?vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
@@ -419,19 +426,20 @@ let first ?vars ?(sort = Bson.Document []) (find : Aggregate.find) =
 
 let rec aggregate_over ?most ?into (w : _ Catalog.work) catalog docs pipeline =
   let other name = Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) in
-  let read name selector =
+  let read ?only name selector =
     let q = Observer.query (Backend.query ~selector ()) in
     let is_near = Option.is_some (Matcher.near q.selector) in
     match other name with
     | None -> if is_near then Nearby.no_collection name else Seq.empty
-    | Some (c, []) -> decoded (found w c q)
+    | Some (c, []) -> decoded ?only (found w c q)
     | Some _ when is_near -> Nearby.not_first ()
     | Some (c, stages) ->
       let pipeline = Aggregate.compile ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
       List.to_seq (aggregate ?most w catalog c pipeline)
   in
   let indexes name = match other name with None -> Nearby.no_collection name | Some (c, []) -> indexes w c | Some _ -> Nearby.not_first () in
-  Aggregate.run ?most ?pace:w.pace ~read ~indexes ?into pipeline docs
+  let at_once name ~field = match other name with Some (c, []) when is_led_to w c field -> 256 | _ -> 4096 in
+  Aggregate.run ?most ?pace:w.pace ~read ~indexes ~at_once ?into pipeline docs
 
 and aggregate ?most ?vars ?sort ?into (w : _ Catalog.work) catalog c pipeline =
   if Aggregate.is_near pipeline && Catalog.table w c = None then Nearby.no_collection c.name;

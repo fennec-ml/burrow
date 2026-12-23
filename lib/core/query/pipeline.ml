@@ -1,4 +1,9 @@
-type host = { read : string -> Bson.t -> Bson.t Seq.t; indexes : string -> Key.spec list; pace : (unit -> unit) option }
+type host = {
+  read : ?only:string list -> string -> Bson.t -> Bson.t Seq.t;
+  indexes : string -> Key.spec list;
+  at_once : string -> field:string -> int;
+  pace : (unit -> unit) option;
+}
 
 type kind =
   | Near of (host -> asked:Bson.t list -> Bson.t)
@@ -8,7 +13,7 @@ type kind =
   | Skip of int
   | Limit of int
   | Change
-  | Join
+  | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
   | Unwind
   | Other
 
@@ -23,7 +28,7 @@ type stage = {
 
 type t = stage list
 
-let nobody = { read = (fun _ _ -> Seq.empty); indexes = Fun.const []; pace = None }
+let nobody = { read = (fun ?only:_ _ _ -> Seq.empty); indexes = Fun.const []; at_once = (fun _ ~field:_ -> 4096); pace = None }
 let everything = Bson.Document []
 
 (* ---- conditions ---------------------------------------------------------------------------- *)
@@ -42,15 +47,15 @@ let matching ?vars conditions =
   let matcher = Options.selector ?vars spec in
   let reads =
     match List.partition_map (function Bson.Document [ ("$expr", e) ] -> Left e | condition -> Right condition) conditions with
-    | [], _ -> Matcher.fields matcher
+    | [], _ -> Matcher.paths matcher
     | exprs, others ->
-      Option.bind (Expr.fields (Array exprs)) (fun names -> Option.map (List.append names) (Matcher.fields (Options.selector ?vars (together others))))
+      Option.bind (Expr.paths (Array exprs)) (fun paths -> Option.map (List.append paths) (Matcher.paths (Options.selector ?vars (together others))))
   in
   { name = "$match"; spec; kind = Match conditions; reads; keeps = Fun.const true; flow = (fun _ -> Flow.filter (Matcher.matches matcher)) }
 
 (* ---- the order ---------------------------------------------------------------------------------- *)
 
-let all_stay stage = function None -> false | Some names -> List.for_all stage.keeps names
+let all_stay stage = function None -> false | Some paths -> List.for_all (fun path -> stage.keeps (Path.top path)) paths
 
 (* The field with their distance, if they come from near to far. *)
 let rec by_distance = function
@@ -75,12 +80,12 @@ let sorted_already stage before =
 (* [before] has the last stage first. *)
 let rec add ?vars stage before =
   match (stage.kind, before) with
-  | (Skip _ | Limit _), ({ kind = Change | Join; _ } as previous) :: rest -> previous :: add ?vars stage rest
+  | (Skip _ | Limit _), ({ kind = Change | Join _; _ } as previous) :: rest -> previous :: add ?vars stage rest
   | (Sort _ | Ordering), { name = "$sort"; _ } :: rest -> add ?vars stage rest
-  | Sort _, ({ kind = Join | Unwind; _ } as previous) :: rest when all_stay previous stage.reads -> previous :: add ?vars stage rest
+  | Sort _, ({ kind = Join _ | Unwind; _ } as previous) :: rest when all_stay previous stage.reads -> previous :: add ?vars stage rest
   | Sort _, _ -> Option.value (sorted_already stage before) ~default:[ stage ] @ before
   | Match conditions, { kind = Match earlier; _ } :: rest -> add ?vars (matching ?vars (earlier @ conditions)) rest
-  | Match conditions, ({ kind = Change | Join | Unwind | Sort _; _ } as previous) :: rest -> (
+  | Match conditions, ({ kind = Change | Join _ | Unwind | Sort _; _ } as previous) :: rest -> (
     match List.partition (fun condition -> all_stay previous (matching ?vars [ condition ]).reads) conditions with
     | [], _ -> stage :: before
     | free, [] -> previous :: add ?vars (matching ?vars free) rest
@@ -88,6 +93,39 @@ let rec add ?vars stage before =
   | _ -> stage :: before
 
 let arrange ?vars stages = List.rev (List.fold_left (fun before stage -> add ?vars stage before) [] stages)
+
+(* ---- what is asked for ------------------------------------------------------------------------------ *)
+
+let fields ?asked t =
+  let rec go paths = function
+    | { reads = None; _ } :: _ -> None
+    | { reads = Some more; keeps; _ } :: rest ->
+      let paths = more @ paths in
+      (* no stage can speak of a field without a name *)
+      if keeps "" then go paths rest else Some paths
+    | [] -> Option.map (List.append paths) asked
+  in
+  Option.map Path.tops (go [] t)
+
+(* Which fields the stages ask for of the documents that lie at a path. A number behind it is an element or a field, who knows. *)
+let rec asked_at path t =
+  let below = path ^ "." in
+  let field other =
+    let rest = Path.top (String.sub other (String.length below) (String.length other - String.length below)) in
+    if Path.has_number (Path.parse rest) then None else Some rest
+  in
+  let is_below other = String.starts_with ~prefix:below other && other <> Path.length_of path and is_above other = String.starts_with ~prefix:(other ^ ".") below in
+  match t with
+  | [] | { reads = None; _ } :: _ -> None
+  | ({ reads = Some paths; _ } as stage) :: rest -> (
+    (* what it takes apart, it does not look at *)
+    let paths = match stage.kind with Unwind -> List.filter (Fun.negate is_above) paths | _ -> paths in
+    let goes_on = match stage.kind with Unwind -> true | _ -> stage.keeps "" && stage.keeps (Path.top path) in
+    let here = List.map field (List.filter is_below paths) in
+    if List.exists is_above paths || List.mem None here then None
+    else
+      let here = List.filter_map Fun.id here in
+      if goes_on then Option.map (List.append here) (asked_at path rest) else Some here)
 
 (* ---- running it ------------------------------------------------------------------------------------- *)
 
@@ -103,7 +141,9 @@ let rec flows t host =
   match t with
   | [] -> []
   | stage :: rest ->
-    let flow = match stage.kind with Sort first -> first (wanted rest) | _ -> stage.flow host in
+    let flow =
+      match stage.kind with Sort first -> first (wanted rest) | Join { at; flow } -> flow ~asked:(asked_at at rest) host | _ -> stage.flow host
+    in
     Option.fold ~none:flow ~some:(fun pace -> paced pace flow) host.pace :: flows rest host
 
 let flow t host = Flow.compose (flows t host)
@@ -134,13 +174,3 @@ let split t =
   let selector = together (near nobody @ conditions) in
   let sort, rest = match rest with { name = "$sort"; spec; _ } :: rest -> (spec, rest) | rest -> (everything, rest) in
   window { selector; sort; skip = 0; limit = None } rest
-
-let fields t =
-  let rec go names = function
-    | [] | { reads = None; _ } :: _ -> None
-    | { reads = Some more; keeps; _ } :: rest ->
-      let names = List.sort_uniq String.compare (more @ names) in
-      (* no stage can speak of a field without a name *)
-      if keeps "" then go names rest else Some names
-  in
-  go [] t

@@ -225,6 +225,11 @@ let hold txn release =
       release ()
     end
 
+let briefly txn f =
+  let before = txn.held in
+  txn.held <- [];
+  Fun.protect f ~finally:(fun () -> let_go txn; txn.held <- before)
+
 let estimate txn db range = Scan.estimate txn.raw db range
 
 let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) ?(at_once = 256) ?(ending = ignore) parts =

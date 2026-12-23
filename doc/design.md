@@ -84,8 +84,9 @@ ends. Then it goes down in the order of the index: each page is written once, an
 document has to know.
 
 `$out` and `$merge` write while the pipeline still reads, so that a large result is never in memory as a whole. Only a pipeline that reads what its
-`$merge` writes, or what its transaction has written before, comes to its end first. An update or a removal of many knows all of them before it changes
-the first, but holds only where they lie.
+`$merge` writes, or what its transaction has written before, comes to its end first. An update or a removal of many reads some
+of them, writes those, and goes on behind them. Where an index leads to them, in which a change can move them, it knows the keys of all before it changes the
+first.
 
 A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context,
 or by its thread where there is no scheduler.

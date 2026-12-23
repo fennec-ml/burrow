@@ -256,4 +256,13 @@ let%test_unit "from where one can look for what is near" =
         [ "$near"; "$nearSphere" ];
       refused 2 (fun () -> Engine.find db c (d [ ("p", d [ ("$near", pair (1., 0.)) ]) ]) ~sort:(d [ ("$natural", i 1) ])))
 
+let%test_unit "many are moved farther away, each once" =
+  let at n = point (7. +. (0.001 *. float_of_int n), 50.) in
+  with_docs (List.init 600 (fun n -> d [ ("_id", i n); ("p", at n) ])) (fun db c ->
+      index db c [ ("p", sphere) ];
+      let away = d [ ("$inc", d [ ("p.coordinates.0", Bson.Float 1.); ("moved", i 1) ]) ] in
+      let r = Engine.update db c ~multi:true ~upsert:false (d [ ("p", d [ ("$near", at 0) ]) ]) away in
+      check_eq "all of them" ~show:string_of_int ~expected:600 ~got:r.modified;
+      check_eq "once" ~show:string_of_int ~expected:600 ~got:(Engine.count db c (d [ ("moved", i 1) ])))
+
 let () = exit (run ())

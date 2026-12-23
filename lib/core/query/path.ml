@@ -144,6 +144,8 @@ let rec find path (v : Bson.t) =
   | _ -> None
 
 let top path = match String.index_opt path '.' with Some i -> String.sub path 0 i | None -> path
+let tops paths = List.sort_uniq String.compare (List.map top paths)
+let length_of path = path ^ ".$size"
 let get doc path = if String.contains path '.' then find (parse path) doc else Bson.get doc path
 
 (* made at run time: a constant could be shared with others *)
