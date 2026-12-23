@@ -783,10 +783,11 @@ let modify t ?tx c options =
 
 let set_validation t ?tx c v = if not (Bson.same (Validation.all v) (Validation.all c.Catalog.validation)) then modify t ?tx c (Validation.all v)
 
-let create_collection t ?tx (c : collection) ?validation ?(images = false) ?(kind = Kind.ordinary) () =
+let create_collection t ?tx ?uuid (c : collection) ?validation ?(images = false) ?(kind = Kind.ordinary) () =
   let create w =
     match existing t w c.name with
     | None ->
+      Option.iter (Catalog.set_uuid w c) uuid;
       create_in t w c validation ~images kind;
       command t w c (("create", options_of w c) :: if Write.uuid w c = "" then [ ("uuid", uuid_value c.uuid) ] else [])
     | Some _ when Bson.same (Document (Kind.options (Catalog.kind w c))) (Document (Kind.options kind)) ->

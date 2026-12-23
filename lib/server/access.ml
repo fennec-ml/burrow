@@ -174,7 +174,9 @@ let rules : (string * rule) list =
       (* the cursors, sessions and operations of others are not found *)
       [ "getMore"; "killCursors"; "startSession"; "refreshSessions"; "killSessions"; "commitTransaction"; "abortTransaction"; "whatsmyuri"; "listDatabases";
         "features";
-        "configureFailPoint" ]
+        "configureFailPoint";
+        (* and for each entry of a log it is seen what that needs *)
+        "applyOps" ]
   @ several
       (fun name -> (name, on_cluster name))
       [ "serverStatus"; "hostInfo"; "getParameter"; "setParameter"; "getCmdLineOpts"; "getLog"; "logRotate"; "shutdown"; "top"; "connPoolStats"; "fsync";

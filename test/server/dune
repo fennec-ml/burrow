@@ -9,6 +9,7 @@
   test_indexes
   test_login
   test_mongosh
+  test_oplog
   test_profiler
   test_replication
   test_refusals

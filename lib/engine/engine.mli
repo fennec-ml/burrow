@@ -112,9 +112,10 @@ val collection_opt : t -> ?tx:session -> string -> collection option
 val collection_names : t -> string list
 val name : collection -> string
 
-val create_collection : t -> ?tx:session -> collection -> ?validation:Validation.t -> ?images:bool -> ?kind:Kind.t -> unit -> unit
+val create_collection : t -> ?tx:session -> ?uuid:string -> collection -> ?validation:Validation.t -> ?images:bool -> ?kind:Kind.t -> unit -> unit
 (** Without a document: for who wants to see it listed, or another {!Kind} of collection than an ordinary one. Nothing happens if it is
     there already.
+    @param uuid 16 bytes that another server has for it: a new one is made if they are not said
     @param images its documents are in the log as they were before each change, too, for change streams that ask for that
     @raise Query.Refused.Refused (48) if that is of another kind *)
 

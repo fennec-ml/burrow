@@ -83,7 +83,8 @@ let collections =
     command "validate" Writes ~others:true [] Care.validate;
     command "compact" Writes Care.compact_fields Care.compact;
     command "planCacheClear" Writes Care.plan_fields nothing;
-    command "fsync" Writes ~admin:true Care.sync_fields Care.sync ]
+    command "fsync" Writes ~admin:true Care.sync_fields Care.sync;
+    command "applyOps" Writes ~about:Applying.databases [ ("applyOps", List); ("allowAtomic", Flag) ] Applying.run ]
 
 let sessions =
   let ends = Fields.[ ("recoveryToken", Any) ] in

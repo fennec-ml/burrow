@@ -1,13 +1,15 @@
 open Burrow
 open Query
 
-let v2 = ("v", Bson.Int 2)
 let key (e : Oplog.entry) = Bson.doc [ ("_id", e.id) ]
 
 (* ---- the catalog ------------------------------------------------------------------------------------------ *)
 
-let on_id = ("idIndex", Bson.Document (v2 :: Bson.fields (Bson.Document (Key.description Key.id))))
-let created name options = match Kind.of_options options with View _ | Series _ | Clustered _ -> [ ("create", name) ] @ Bson.fields options | Ordinary | Capped _ -> [ ("create", name) ] @ Bson.fields options @ [ on_id ]
+let on_id = ("idIndex", Bson.Document (Key.description Key.id))
+
+let created name options =
+  let on_id = match Kind.of_options options with View _ | Series _ | Clustered _ -> [] | Ordinary | Capped _ -> [ on_id ] in
+  (("create", name) :: Bson.fields options) @ on_id
 
 let command ~db (e : Oplog.entry) what =
   let name = Bson.str e.ns and place name = Bson.str (db ^ "." ^ name) in
