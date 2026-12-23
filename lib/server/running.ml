@@ -13,6 +13,7 @@ type t = {
   mutable stride : int; (* how many there were to be since the last one *)
   mutable looked : float;
   mutable rested : float; (* when others could last go on *)
+  mutable waited : float;
 }
 
 let numbers = Atomic.make 1
@@ -20,12 +21,13 @@ let numbers = Atomic.make 1
 let start ?(takes_long = ignore) () =
   let now = Unix.gettimeofday () and ended, end_it = Eio.Promise.create () in
   { id = Atomic.fetch_and_add numbers 1; since = now; deadline = infinity; takes_long; long = false; ended; end_it; also = ignore; steps = 16; stride = 16;
-    looked = now; rested = now }
+    looked = now; rested = now; waited = 0. }
 
 let limit t seconds = t.deadline <- Float.min t.deadline (t.since +. seconds)
 
 let id t = t.id
 let since t = t.since
+let worked t = Unix.gettimeofday () -. t.since -. t.waited
 let deadline t = t.deadline
 let late () = Refused.refuse 50 "operation exceeded time limit"
 let end_ t code why = ignore (Eio.Promise.try_resolve t.end_it (code, why))
@@ -79,4 +81,7 @@ let in_turn t f =
 
 let waiting t f =
   announce t;
-  Eio.Fiber.first f (fun () -> end_with (Eio.Promise.await t.ended))
+  let began = Unix.gettimeofday () in
+  Fun.protect
+    (fun () -> Eio.Fiber.first f (fun () -> end_with (Eio.Promise.await t.ended)))
+    ~finally:(fun () -> t.waited <- t.waited +. Unix.gettimeofday () -. began)

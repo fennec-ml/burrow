@@ -18,12 +18,13 @@ let floats () = { sum = 0.; lost = 0.; plain = 0. }
 let given floats ~ints ~longs ~doubles = { floats; exact = Decimal.zero; ints; longs; doubles; decimals = 0; infinite = 0; negative = 0; nan = 0 }
 let make () = given (floats ()) ~ints:0 ~longs:0 ~doubles:0
 let count t = t.ints + t.longs + t.doubles + t.decimals
+let is_whole t = t.doubles + t.decimals = 0
 
-(* first into what was lost and then into the sum; each addition also gives, exactly, what its rounding took *)
+(* First what was lost comes to the number, which is taken for the larger of the two, and then both into the sum. Each addition also
+   gives what its rounding took. *)
 let[@inline] add_float t x =
   let part = x +. t.lost in
-  let back = part -. x in
-  let taken = x -. (part -. back) +. (t.lost -. back) in
+  let taken = t.lost -. (part -. x) in
   let whole = t.sum +. part in
   let back = whole -. t.sum in
   t.lost <- taken +. (t.sum -. (whole -. back) +. (part -. back));
@@ -46,7 +47,9 @@ let change t (v : Bson.t) by =
   match v with
   | Int n when Bson.is_int32 n -> add_float t.floats (sign *. float_of_int n); t.ints <- t.ints + by
   | Int n -> add_long t.floats sign (Int64.of_int n); t.longs <- t.longs + by
-  | Int64 n -> add_long t.floats sign n; t.longs <- t.longs + by
+  | Int64 n ->
+    if by < 0 && n = Int64.min_int then (add_long t.floats 1. Int64.max_int; add_long t.floats 1. 1L) else add_long t.floats sign n;
+    t.longs <- t.longs + by
   | Float f ->
     if Float.is_finite f then add_float t.floats (sign *. f) else change_wild t f by;
     t.doubles <- t.doubles + by
@@ -61,6 +64,11 @@ let add t v = change t v 1
 let remove t v = change t v (-1)
 let float { sum; plain; _ } = if Float.is_nan sum then plain else sum
 
+let clear f =
+  f.sum <- 0.;
+  f.lost <- 0.;
+  f.plain <- 0.
+
 (* what the numbers that are not finite make of the sum *)
 let wild t =
   if t.nan > 0 || (t.infinite > 0 && t.negative > 0) then Some Float.nan
@@ -68,12 +76,16 @@ let wild t =
   else if t.negative > 0 then Some Float.neg_infinity
   else None
 
-let double t = match wild t with Some f -> f | None -> float t.floats
-
 let decimal t =
   match wild t with
   | Some f -> Decimal.of_float f
   | None -> Decimal.(add t.exact (add (of_float ~digits:34 (float t.floats)) (of_float ~digits:34 t.floats.lost)))
+
+let double t =
+  match wild t with
+  | Some f -> f
+  (* decimals can leave a rest, although each has been taken away again *)
+  | None -> if t.exact == Decimal.zero then float t.floats else Decimal.to_float (decimal t)
 
 let two_63 = 9223372036854775808.
 
@@ -83,9 +95,10 @@ let long { sum; lost; _ } =
     Some (Int64.add (if sum = two_63 then Int64.min_int else Int64.of_float sum) (Int64.of_float lost))
   else None
 
+(* a kind can leave more often than it came: what a product was as it came can be another kind as it goes *)
 let sum t : Bson.t =
-  if t.decimals > 0 then Decimal128 (Decimal.to_string (decimal t))
-  else if t.doubles > 0 then Float (double t)
+  if t.decimals <> 0 then Decimal128 (Decimal.to_string (decimal t))
+  else if t.doubles <> 0 then Float (double t)
   else match long t.floats with Some n -> if t.longs = 0 then Num.of_int64 n else Int64 n | None -> Float (float t.floats)
 
 let average t : Bson.t =

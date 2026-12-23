@@ -1,5 +1,16 @@
-type host = { read : string -> Bson.t -> Bson.t Seq.t; pace : (unit -> unit) option }
-type kind = Match of Bson.t list | Sort of (int option -> Flow.stage) | Skip of int | Limit of int | Change | Join | Unwind | Other
+type host = { read : string -> Bson.t -> Bson.t Seq.t; indexes : string -> Key.spec list; pace : (unit -> unit) option }
+
+type kind =
+  | Near of (host -> asked:Bson.t list -> Bson.t)
+  | Match of Bson.t list
+  | Sort of (int option -> Flow.stage)
+  | Ordering
+  | Skip of int
+  | Limit of int
+  | Change
+  | Join
+  | Unwind
+  | Other
 
 type stage = {
   name : string;
@@ -12,6 +23,7 @@ type stage = {
 
 type t = stage list
 
+let nobody = { read = (fun _ _ -> Seq.empty); indexes = Fun.const []; pace = None }
 let everything = Bson.Document []
 let plus a b = if a > max_int - b then max_int else a + b
 
@@ -29,17 +41,31 @@ let together conditions : Bson.t =
 let matching ?vars conditions =
   let spec = together conditions in
   let matcher = Options.selector ?vars spec in
-  { name = "$match"; spec; kind = Match conditions; reads = Matcher.fields matcher; keeps = Fun.const true;
-    flow = (fun _ -> Flow.filter (Matcher.matches matcher)) }
+  let reads =
+    match List.partition_map (function Bson.Document [ ("$expr", e) ] -> Left e | condition -> Right condition) conditions with
+    | [], _ -> Matcher.fields matcher
+    | exprs, others ->
+      Option.bind (Expr.fields (Array exprs)) (fun names -> Option.map (List.append names) (Matcher.fields (Options.selector ?vars (together others))))
+  in
+  { name = "$match"; spec; kind = Match conditions; reads; keeps = Fun.const true; flow = (fun _ -> Flow.filter (Matcher.matches matcher)) }
 
 (* ---- the order ---------------------------------------------------------------------------------- *)
 
 let all_stay stage = function None -> false | Some names -> List.for_all stage.keeps names
 
+(* Whether they come from near to far, and it is by the distance that they are to be sorted. *)
+let rec is_order sort = function
+  | { kind = Match _ | Skip _ | Limit _; _ } :: before -> is_order sort before
+  | { name = "$geoNear"; kind = Change; spec; _ } :: _ -> (
+    match (Bson.get spec "distanceField", Sorter.fields (Sorter.compile sort)) with Some (String distance), [ (field, 1) ] -> field = distance | _ -> false)
+  | _ -> false
+
 (* [before] has the last stage first. *)
 let rec add ?vars stage before =
   match (stage.kind, before) with
   | (Skip _ | Limit _), ({ kind = Change | Join; _ } as previous) :: rest -> previous :: add ?vars stage rest
+  | (Sort _ | Ordering), { name = "$sort"; _ } :: rest -> add ?vars stage rest
+  | Sort _, _ when is_order stage.spec before -> before
   | Sort _, ({ kind = Join | Unwind; _ } as previous) :: rest when all_stay previous stage.reads -> previous :: add ?vars stage rest
   | Match conditions, { kind = Match earlier; _ } :: rest -> add ?vars (matching ?vars (earlier @ conditions)) rest
   | Match conditions, ({ kind = Change | Join | Unwind | Sort _; _ } as previous) :: rest -> (
@@ -74,6 +100,14 @@ let flow t host = Flow.compose (flows t host)
 
 type find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 
+let first t =
+  let rec asked = function
+    | { kind = Match _; _ } :: rest -> asked rest
+    | { kind = Change; _ } :: { kind = Match conditions; _ } :: _ -> conditions
+    | _ -> []
+  in
+  match t with { kind = Near find; _ } :: rest -> ((fun host -> [ find host ~asked:(asked rest) ]), rest) | _ -> (Fun.const [], t)
+
 let split t =
   let rec window find = function
     | { kind = Skip n; _ } :: rest when find.limit = None -> window { find with skip = plus find.skip n } rest
@@ -83,7 +117,9 @@ let split t =
       window { find with limit = Some (Int.min n most) } rest
     | rest -> (find, rest)
   in
-  let selector, rest = match t with { kind = Match _; spec; _ } :: rest -> (spec, rest) | rest -> (everything, rest) in
+  let near, t = first t in
+  let conditions, rest = match t with { kind = Match conditions; _ } :: rest -> (conditions, rest) | rest -> ([], rest) in
+  let selector = together (near nobody @ conditions) in
   let sort, rest = match rest with { name = "$sort"; spec; _ } :: rest -> (spec, rest) | rest -> (everything, rest) in
   window { selector; sort; skip = 0; limit = None } rest
 

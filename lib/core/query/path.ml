@@ -7,15 +7,16 @@ let index_of s =
 
 let is_reference name = name = "$ref" || name = "$id" || name = "$db"
 
+let check_name name =
+  if name = "" then Refused.refuse 15998 "FieldPath field names may not be empty strings";
+  if Bson.is_operator_key name && not (is_reference name) then Refused.refuse 16410 "FieldPath field names may not start with '$': '%s'" name;
+  if String.contains name '\000' then Refused.refuse 16411 "FieldPath field names may not contain null bytes: %S" name
+
 let names path =
   if path = "" then Refused.refuse 40352 "FieldPath cannot be constructed with empty string";
   if String.ends_with ~suffix:"." path then Refused.refuse 40353 "FieldPath must not end with a '.'";
   let names = String.split_on_char '.' path in
-  let check name =
-    if name = "" then Refused.refuse 15998 "FieldPath field names may not be empty strings: '%s'" path;
-    if Bson.is_operator_key name && not (is_reference name) then Refused.refuse 16410 "FieldPath field names may not start with '$': '%s'" path
-  in
-  List.iter check names;
+  List.iter check_name names;
   names
 
 let parse path =
@@ -26,28 +27,28 @@ let parse path =
   Option.get (go (String.split_on_char '.' path))
 
 let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
+let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
+
+(* the fields from the one called [name] on *)
+let rec from name = function (k, _) :: more when not (String.equal k name) -> from name more | rest -> rest
 
 let rec exists path ~open_last ~missing test (v : Bson.t) =
   match v with
-  | Document fields -> in_fields path ~open_last ~missing test fields
+  | Document fields -> (
+    match (from path.name fields, path.rest) with
+    | [], _ -> missing
+    | (_, v) :: _, Some rest -> exists rest ~open_last ~missing test v
+    | (_, (Array elements as v)) :: _, None when open_last -> List.exists test elements || test v
+    | (_, v) :: _, None -> test v)
   | Array elements -> in_elements path ~open_last ~missing test 0 elements
   | _ -> missing
-
-and in_fields path ~open_last ~missing test = function
-  | [] -> missing
-  | (k, v) :: more ->
-    if not (String.equal k path.name) then in_fields path ~open_last ~missing test more
-    else (
-      match path.rest with
-      | Some rest -> exists rest ~open_last ~missing test v
-      | None -> ( match v with Array elements when open_last -> List.exists test elements || test v | _ -> test v))
 
 and in_elements path ~open_last ~missing test i = function
   | [] -> false
   | v :: more -> element path ~open_last ~missing test i v || in_elements path ~open_last ~missing test (i + 1) more
 
 and element path ~open_last ~missing test i (v : Bson.t) =
-  (match v with Document fields -> in_fields path ~open_last ~missing test fields | _ -> false)
+  (match v with Document _ -> exists path ~open_last ~missing test v | _ -> false)
   || i = path.index
      &&
      match (path.rest, v) with
@@ -190,7 +191,7 @@ let tuples ?(sparse = false) ~parallel paths doc =
       if elements = [] then expand (List.map empty places)
       else
         let enter = List.map (enter elements) places in
-        List.concat (List.mapi (fun i e -> expand (List.map (fun enter -> enter i e) enter)) elements)
+        List.concat_map Fun.id (List.mapi (fun i e -> expand (List.map (fun enter -> enter i e) enter)) elements)
     | _ when sparse && List.for_all (fun place -> place = Nothing) places -> []
     | _ -> [ List.map (function Value v -> v | Nothing | Opens _ -> Bson.Null) places ]
   in

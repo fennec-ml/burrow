@@ -10,12 +10,19 @@
 type range = { lo : string; hi : string option }
 (** The keys from [lo] up to and without [hi], or to the end. *)
 
-type run = { prefix : int;  (** the bytes that all its keys share *) ranges : range list }
-(** Ranges one after the other. *)
+type run = {
+  prefix : int;  (** the bytes that all its keys share *)
+  ranges : range list;  (** one after the other *)
+  inside : range list;  (** more of them, whose places are inside of what is asked for, see {!parts} *)
+}
+
+type place = { frame : Cell.frame; areas : Area.t list }
+(** In a key the place is a {!Cell}, which has to be in all of these. *)
 
 type value = {
   turned : bool;  (** all bytes of it, as in a key that goes down *)
   within : range list;  (** in their order, and apart; any value if there are none *)
+  place : place option;
 }
 
 type 'i source =
@@ -25,13 +32,28 @@ type 'i source =
 type 'i scan = {
   source : 'i source;
   runs : run list;  (** several are merged, by what follows their prefixes *)
+  points : bool;  (** each range is one key: of an [_id] just this one, not whatever begins like it *)
   values : value list;  (** what else is asked of the values in a key, from the first one on; nothing of those that are not here *)
   backwards : bool;
   once : bool;  (** a document can come up more than once, and counts the first time *)
+  certain : bool;  (** what it leads to matches, but where a cell is on the border of an area *)
+  expected : int option;  (** what was estimated already *)
+}
+
+(** An index of places that gives the documents from near to far. *)
+type 'i nearest = {
+  index : 'i;
+  begins : range list;  (** the values before the place, of which its keys begin with one *)
+  beside : value list;  (** as the values of a scan *)
+  frame : Cell.frame;
+  points : bool;  (** there is nothing else than points in it *)
+  again : bool;  (** a document can come up more than once *)
+  certain : bool;  (** the keys say all that is asked for beside the place *)
 }
 
 type 'i t = {
   scans : 'i scan list;  (** all of them count, and a document may come up in more than one *)
+  nearest : 'i nearest option;  (** this and no scans, for a [$near] without another order *)
   merged : bool;  (** their runs are merged as if they were of one scan; otherwise one comes after the other *)
   sorted : bool;  (** they give the documents in the order that was asked for *)
   loose : bool;  (** those that are equal in it come by other fields of the index, even if they were to come [as_inserted] *)
@@ -46,20 +68,44 @@ type about = {
   cut : bool;  (** some keys are not whole, so that the entries are not quite in order *)
 }
 
+(** What there is to do for one document, where the step from one entry of an index to the next costs 1. *)
+type costs = {
+  lying : int;  (** to look at it where it lies among all of them *)
+  fetched : int;  (** to go to it from an entry *)
+  placed : int;  (** to bring it into the order of insertion, where that is wanted *)
+  sorted : int;  (** and into any other *)
+}
+
 (** What there is to choose from. *)
 type 'i collection = {
   indexes : 'i list;
+  insisted : bool;  (** one of them has to be used, whether it helps or not, and even if it leaves some documents out *)
   about : 'i -> about;
   by_id : bool;  (** {!Records} are in the order of their [_id], and are found by it *)
   long_ids : bool;  (** as [cut], for the records *)
   ties_by_id : bool;  (** and so are those that have the same key in an index; otherwise they come as they were inserted *)
   as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
+  by_distance : bool;  (** it can find the {!nearest}, and then refuses a [$near] for which there is no index, as MongoDB does *)
   documents : int;
   estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
+  costs : costs;
 }
 
 val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
-(** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all. *)
+(** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all.
+    @raise Refused.Refused with 291, see [by_distance] *)
+
+val map : ('i -> 'j) -> 'i t -> 'j t
+(** The same with something else for each index. *)
+
+val within : ('i scan -> range) -> 'i t -> 'i t
+(** What of its scans lies in a range as well, which can be another for each. *)
+
+val parts : 'i scan -> 'i scan list
+(** One for what is inside of an area, where nobody has to ask, and one for the rest, each with all runs. Mostly there is only the
+    latter. *)
+
+val all_ranges : run -> range list
 
 val everything : range
 val is_everything : 'i scan -> bool

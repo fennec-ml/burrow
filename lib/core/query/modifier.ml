@@ -9,24 +9,29 @@ type t =
 
 let immutable () = refuse 66 "Performing an update on the path '_id' would modify the immutable field '_id'"
 
-(* A name with a dollar is for a reference: $ref, $id and perhaps $db, one after the other. *)
-let check_name before name (v : Bson.t) rest =
-  match (name, v) with
-  | "$ref", String _ -> ( match rest with ("$id", _) :: _ -> () | _ -> refuse 55 "The DBRef $ref field must be followed by a $id field")
-  | "$id", _ -> if before <> "$ref" then refuse 55 "Found $id field without a $ref before it, which is invalid."
-  | "$db", String _ -> if before <> "$id" then refuse 55 "Found $db field without a $id before it, which is invalid."
-  | ("$ref" | "$db"), _ -> refuse 55 "The DBRef %s field must be a String, not a %s" name (Schema.type_name v)
+(* A name with a dollar is for a reference: $ref, then $id, and perhaps $db. Each vouches for those before it. *)
+let rec check_name before ((name, (v : Bson.t)) as field) rest =
+  let text () = match v with String _ -> () | _ -> refuse 55 "The DBRef %s field must be a String, not a %s" name (Schema.type_name v) in
+  let behind wanted =
+    match before with
+    | ((there, _) as one) :: before when there = wanted -> check_name before one (field :: rest)
+    | _ -> refuse 55 "Found %s field without a %s before it, which is invalid." name wanted
+  in
+  match name with
+  | "$ref" -> text (); ( match rest with ("$id", _) :: _ -> () | _ -> refuse 55 "The DBRef $ref field must be followed by a $id field")
+  | "$id" -> behind "$ref"
+  | "$db" -> text (); behind "$id"
   | _ ->
     if Bson.is_operator_key name then
       refuse 52 "The dollar ($) prefixed field '%s' in '%s' is not allowed in the context of an update's replacement document." name name
 
-(* each field with the name before it and the fields behind it *)
+(* each field with those before it, the last first, and those behind it *)
 let scan check fields =
-  let rec go before = function [] -> () | (name, v) :: rest -> check before name v rest; go name rest in
-  go "" fields
+  let rec go before = function [] -> () | field :: rest -> check before field rest; go (field :: before) rest in
+  go [] fields
 
 let rec check_deep : Bson.t -> unit = function
-  | Document fields -> scan (fun before name v rest -> check_name before name v rest; check_deep v) fields
+  | Document fields -> scan (fun before field rest -> check_name before field rest; check_deep (snd field)) fields
   | Array l -> List.iter check_deep l
   | _ -> ()
 
@@ -45,13 +50,15 @@ let at_top (c : Operator.context) fields ((name, tree) as child) =
      | _ -> ());
     let writes = match tree with Leaf { kind = Takes; _ } -> false | Leaf _ -> true | _ -> not there in
     if Bson.is_operator_key name && writes && not c.insert then
-      scan (fun before n v rest -> if String.equal n name then check_name before n v rest) after
+      scan (fun before field rest -> if String.equal (fst field) name then check_name before field rest) after
   end;
   after
 
-(* A document that takes the place of another keeps its _id. *)
+(* A document that takes the place of another keeps its _id. One that comes without it is a change even if all else is the same,
+   but for an empty one in the place of an empty one. *)
 let instead (c : Operator.context) (given : Bson.t) =
-  if Bson.same given c.doc then c.doc
+  let is_same = match (given, c.doc) with Document [], Document [ ("_id", _) ] -> not c.insert | _ -> Bson.same given c.doc in
+  if is_same then c.doc
   else begin
     let old = Bson.get c.doc "_id" in
     let doc = match (old, Bson.get given "_id") with Some id, None -> Bson.Document (("_id", id) :: Bson.fields given) | _ -> Id.first given in
@@ -158,15 +165,16 @@ let operators ?now filters edit (name, (operands : Bson.t)) =
     refuse 9 "Modifiers operate on fields but we found type %s instead. For example: {$mod: {<field>: ...}} not {%s: %s}" (Schema.type_name v)
       name (Bson.to_string v)
 
-let replace (doc : Bson.t) =
+let replace ?(verbatim = false) (doc : Bson.t) =
   let fields = Bson.fields doc in
   let dollars = List.exists (fun (name, _) -> Bson.is_operator_key name) fields in
   Replacement
     (fun ~insert ->
-      if dollars && not insert then scan (fun before name v rest -> if name = "_id" then check_id v else check_name before name v rest) fields;
-      Calendar.stamp doc)
+      let check before ((name, v) as field) rest = if name = "_id" then check_id v else check_name before field rest in
+      if dollars && not insert then scan check fields;
+      if verbatim then doc else Calendar.stamp doc)
 
-let compile ?vars ?filters:(specs = []) (update : Bson.t) =
+let compile ?vars ?filters:(specs = []) ?verbatim (update : Bson.t) =
   match update with
   | Array stages ->
     if specs <> [] then refuse 9 "arrayFilters may not be specified for pipeline-style updates";
@@ -179,8 +187,10 @@ let compile ?vars ?filters:(specs = []) (update : Bson.t) =
       let edit = List.fold_left (operators ?now filters) [] fields in
       let unused (f : Edit.filter) = if not f.used then refuse 9 "The array filter for identifier '%s' was not used in the update" f.identifier in
       List.iter unused filters;
-      Operators { edit; guarded = List.exists is_guarded edit }
-    | _ -> replace update)
+      (* an _id can be made and not changed, and the second operator in it does that *)
+      let one_by_one = function "_id", tree -> List.map (fun tree -> ("_id", tree)) (Edit.apart tree) | child -> [ child ] in
+      Operators { edit = List.concat_map one_by_one edit; guarded = List.exists is_guarded edit }
+    | _ -> replace ?verbatim update)
   | _ -> refuse 9 "Update argument must be either an object or an array"
 
 (* ---- a new document ------------------------------------------------------------------------------------------ *)
@@ -189,12 +199,6 @@ let compile ?vars ?filters:(specs = []) (update : Bson.t) =
 let equalities selector =
   let said = function Matcher.Field (path, Eq v) -> Some (path, v) | _ -> None in
   List.filter_map said (match Matcher.simplified selector with And l -> l | node -> [ node ])
-
-let rec has_expr (selector : Bson.t) =
-  match selector with
-  | Document l -> List.exists (fun (name, v) -> name = "$expr" || (List.mem name [ "$and"; "$or"; "$nor" ] && has_expr v)) l
-  | Array l -> List.exists has_expr l
-  | _ -> false
 
 let seed c equalities =
   let set edit (path, v) =
@@ -205,7 +209,8 @@ let seed c equalities =
   in
   Id.first (Document (Edit.apply c (List.fold_left set [] equalities) []))
 
-let check_upsert selector = if has_expr (Matcher.source selector) then refuse 224 "$expr is not allowed in the query predicate for an upsert"
+let check_upsert selector =
+  if Operator.uses "$expr" (Matcher.source selector) then refuse 224 "$expr is not allowed in the query predicate for an upsert"
 
 let insert t selector =
   let of_id (path, _) =

@@ -34,6 +34,45 @@ function burrow_pattern(regex) {
   });
 }
 
+// Which characters have a property of Unicode, from which to which. JavaScript has tables of them for its own patterns, but only
+// answers for one character after the other. Behind the third plane nearly all blocks are the same throughout. For MongoDB the name
+// of a script means all that is written with it, categories have no long names, and any case will do.
+
+//Provides: burrow_properties
+var burrow_properties = Object.create(null);
+
+//Provides: burrow_property
+//Requires: burrow_properties
+function burrow_property(name) {
+  if (name in burrow_properties) return burrow_properties[name];
+  var pattern = function (property) {
+    try {
+      return new RegExp("\\p{" + property + "}", "u");
+    } catch (_) {}
+  };
+  var words = name.replace(/[ -]/g, "_").replace(/[a-z]+/gi, function (word) {
+    return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+  });
+  var script = /^Sc(ript|x|ript_?Extensions)?[=:](.*)/.exec(words);
+  var category = pattern("gc=" + words);
+  if (/^(Gc|General_?Category)[=:]|^Assigned$/.test(words) || (category && name.length > 2)) return 0;
+  var inside = script ? pattern((/^(ript)?$/.test(script[1] || "") ? "sc=" : "scx=") + script[2]) : category || pattern("scx=" + words) || pattern(name) || pattern(words);
+  if (!inside) return 0;
+  var ranges = 0;
+  var end = -1;
+  for (var c = 0x110000; c > 0; ) {
+    var block = (c - 1) >> 12;
+    var size = block < 0x40 || block === 0xe0 || block % 16 === 15 ? 1 : 0x1000;
+    c -= size;
+    if (!inside.test(String.fromCodePoint(c))) {
+      if (end >= 0) ranges = [0, [0, c + size, end], ranges];
+      end = -1;
+    } else if (end < 0) end = c + size - 1;
+  }
+  if (end >= 0) ranges = [0, [0, 0, end], ranges];
+  return (burrow_properties[name] = [0, ranges]);
+}
+
 // An OCaml string is UTF-8 with a byte to each unit. The encoders of the platform are good at long texts, and take most of their
 // time only to begin, which a name or a word is not worth.
 

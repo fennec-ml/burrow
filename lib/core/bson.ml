@@ -166,7 +166,13 @@ and compare_fields a b =
     | 0 -> ( match String.compare k l with 0 -> ( match compare x y with 0 -> compare_fields a b | c -> c) | c -> c)
     | c -> c)
 
-let equal a b = a == b || compare a b = 0
+let equal a b =
+  a == b
+  ||
+  match (a, b) with
+  | Int x, Int y -> Int.equal x y
+  | (String x | Symbol x), (String y | Symbol y) -> String.equal x y
+  | _ -> compare a b = 0
 
 let rec same a b =
   a == b

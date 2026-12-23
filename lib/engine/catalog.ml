@@ -16,33 +16,39 @@ type collection = {
   mutable validation : Validation.t option;
   mutable kind : Kind.t;
   mutable uuid : string;
-  fan : (int * change) Fanout.t;
+  live : Live.t;
 }
-
-and change = { before : Bson.t option; after : Bson.t option }
 
 module Names = Map.Make (String)
 
 (* Looking up a collection takes no lock: the map is replaced, never changed. *)
 type t = { meta : Store.db; collections : collection Names.t Atomic.t; mutable generation : string }
 
+type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option }
+
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;
   mutable kinds : (collection * Kind.t) list;
   mutable built : index list;
-  mutable changes : (collection * change) list;
+  mutable changes : (collection * Live.written) list;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
+  mutable effort : Effort.t option;
+  mutable hint : hint option;
   mutable clash : (Query.Key.spec * Bson.t list) option;
   mutable invalid : Bson.t option;
   mutable unchecked : bool;
+  mutable verbatim : bool;
 }
   constraint 'm = [< `R | `W ]
 
 let work txn =
-  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false }
+  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; effort = None; hint = None; clash = None; invalid = None;
+    unchecked = false; verbatim = false }
+
+let changed w c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
 
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
@@ -98,7 +104,7 @@ let new_uuid () =
 
 let nothing name =
   { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; kind = Kind.ordinary; uuid = new_uuid ();
-    fan = Fanout.create () }
+    live = Live.create () }
 
 let made w c = match w with Some w -> List.mem_assq c w.created | None -> false
 
@@ -300,12 +306,20 @@ let drop_index t w c index =
   touch t w;
   set_indexes w c (List.filter (fun i -> i != index) c.indexes)
 
+(* Its entries stay: this is for what they do not depend on. *)
+let set_spec t w c index spec =
+  save_index t w c spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index);
+  let changed = { index with spec } in
+  set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)
+
 let set_ready t w c index =
   save_index t w c index.spec ~arrays:index.arrays ~cut:index.cut ~ready:true;
   w.after <- (fun () -> index.ready <- true) :: w.after
 
+let knows index ~arrays ~cut = (index.cut || not cut) && (arrays = [] || List.for_all2 (fun now known -> now land lnot known = 0) arrays index.arrays)
+
 let note w t c index ~arrays ~cut =
-  if (cut && not index.cut) || (arrays <> [] && List.exists2 (fun now known -> now land lnot known <> 0) arrays index.arrays) then begin
+  if not (knows index ~arrays ~cut) then begin
     let was = (index.arrays, index.cut) in
     if arrays <> [] then index.arrays <- List.map2 ( lor ) index.arrays arrays;
     index.cut <- index.cut || cut;

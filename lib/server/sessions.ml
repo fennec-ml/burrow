@@ -13,7 +13,7 @@ let start (ask : Ask.t) =
   ignore (Session.get ask.server.sessions (Session.key ~owner:ask.peer.owner id));
   Answer.values [ ("id", Bson.doc [ ("id", id) ]); ("timeoutMinutes", Int (int_of_float Session.lifetime / 60)) ]
 
-let id_fields = Fields.make ~needed:[ "id" ] [ ("id", Any); ("uid", Any) ]
+let id_fields = Fields.make ~needed:[ "id" ] [ ("id", Bytes); ("uid", Any) ]
 
 (* the sessions that a command lists, all of which are of who asks *)
 let keys (ask : Ask.t) =
@@ -67,13 +67,13 @@ let commit (ask : Ask.t) =
   ends ask ~verb:"a commit" (fun key s number ->
       if not (was_committed ask key s number) then begin
         let note e tx = Retries.remember e tx ~session:key number Transaction in
-        Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number) ask.running ~note
+        Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number ask.cmd) ask.running ~note
       end;
       Session.ended s number Committed)
 
 let abort (ask : Ask.t) =
   ends ask ~verb:"an abort" (fun _ s number ->
-      Transaction.abort (Session.open_transaction s number) "the transaction has been aborted";
+      Transaction.abort (Session.open_transaction s number ask.cmd) "the transaction has been aborted";
       Session.ended s number Aborted)
 
 (* ---- those of others -------------------------------------------------------------------------------------- *)
@@ -87,7 +87,7 @@ let kill_users (ask : Ask.t) =
   kill_all ask (fun key -> owners = [] || List.mem (Session.owner_of key) owners);
   []
 
-let pattern_fields = Fields.make [ ("lsid", Part (Fields.make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", Each user_fields); ("roles", List) ]
+let pattern_fields = Fields.make [ ("lsid", Part (Fields.make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", Each (Part user_fields)); ("roles", List) ]
 
 let kill_patterns (ask : Ask.t) =
   let matches key p =

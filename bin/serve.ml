@@ -65,14 +65,9 @@ let rotate log settings data =
   Log.rotate log;
   introduce log settings data
 
-let serve log (settings : Settings.t) data ~arguments ~ready =
-  let told = Told.make () in
-  told.at_once <- (fun () -> Data.abandon data);
-  Told.listen told;
-  Option.iter Burrow_system.look_in settings.time_zones;
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let databases = Burrow.Databases.at ~sw ~durability:(if settings.directory = None then No_sync else Full) (Data.path data) in
+let ended log by = Option.iter (fun (name, number) -> control log 23377 "Received signal" [ ("signal", Int number); ("error", String name) ]) by
+
+let serve log (settings : Settings.t) data databases told ~arguments ~ready ~sw ~net =
   let program =
     { Burrow_server.Program.arguments = Document [ ("argv", Array (List.map (fun a -> String a) arguments)); ("parsed", settings.given) ]; log = Log.recent log;
       rotate_log = (fun () -> rotate log settings data); finish = (fun () -> Told.finish told) }
@@ -85,35 +80,48 @@ let serve log (settings : Settings.t) data ~arguments ~ready =
   (match Burrow_server.configuration server with
    | Some configuration -> Replication.in_use log ~context:"initandlisten" ~first:true configuration
    | None -> if settings.replica_set <> None then Replication.none log);
-  Listening.start log server ~net:(Eio.Stdenv.net env) settings;
+  ignore (Listening.start log server ~net settings : int);
   Option.iter write_pid settings.pid_file;
   control log 8423403 "mongod startup complete" [];
   ready ();
-  let by = Told.wait told ~rotate:program.rotate_log in
-  Option.iter (fun (name, number) -> control log 23377 "Received signal" [ ("signal", Int number); ("error", String name) ]) by;
+  ended log (Told.wait told ~rotate:program.rotate_log);
   control log 8314100 "Shutdown: Closing listener sockets" [];
   Burrow_server.finish server
+
+let live log (settings : Settings.t) data ~arguments ~first ~ready =
+  let told = Told.make () in
+  told.at_once <- (fun () -> Data.abandon data);
+  Told.listen told;
+  Option.iter Burrow_system.look_in settings.time_zones;
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env and directory = Data.path data in
+  let databases = Burrow.Databases.at ~sw ~durability:(if settings.directory = None then No_sync else Relaxed) directory in
+  let begin_ first = First_start.run first log settings databases ~directory ~net in
+  let end_ = Eio.Fiber.first (fun () -> Option.iter begin_ first; None) (fun () -> Some (Told.wait told ~rotate:(fun () -> rotate log settings data))) in
+  match end_ with Some by -> ended log by | None -> serve log settings data databases told ~arguments ~ready ~sw ~net
 
 let ends log ?(severity = Log.Error) code id message fields = control log ~severity id message fields; code
 let error (code, why) = [ ("error", Document [ ("code", Int code); ("codeName", String (Burrow_server.error_name code)); ("errmsg", String why) ]) ]
 let refuse log (code, why) = ends log ~severity:Fatal wrong_setting 20574 "Error during global initialization" (error (code, why))
 
-let run_with log (settings : Settings.t) ~arguments ~ready =
+let run_with log (settings : Settings.t) ~arguments ~first ~ready =
   match
     Option.iter check_key settings.key_file;
     Option.iter check_place settings.socket;
     let data = match settings.directory with Some path -> Data.open_ path | None -> Data.temporary () in
     introduce log settings data;
     warn log settings data;
-    Fun.protect ~finally:(fun () -> Data.close data) (fun () -> serve log settings data ~arguments ~ready)
+    Fun.protect ~finally:(fun () -> Data.close data) (fun () -> live log settings data ~arguments ~first ~ready)
   with
   | () -> control log 20565 "Now exiting" []; control log 8423404 "mongod shutdown complete" []; ends log ~severity:Info well 23138 "Shutting down" [ ("exitCode", Int well) ]
   | exception Settings.Refused (code, why) -> refuse log (code, why)
   | exception Data.Unusable why -> ends log no_data 20557 "DBException in initAndListen, terminating" [ ("error", String why) ]
+  | exception First_start.Failed (code, why) -> ends log ~severity:Fatal code 7 "The first start did not come to its end" [ ("error", String why) ]
   | exception Listening.Impossible why -> ends log no_address 20568 "Error setting up transport layer" (error (9001, why))
   | exception e -> ends log ~severity:Fatal unexpected 4 "Burrow cannot go on" [ ("error", String (Printexc.to_string e)) ]
 
-let run (settings : Settings.t) ~arguments ~ready =
+let run ?first (settings : Settings.t) ~arguments ~ready =
   match Log.make settings.log with
-  | log -> run_with log settings ~arguments ~ready
+  | log -> run_with log settings ~arguments ~first ~ready
   | exception Unix.Unix_error (e, _, file) -> raise (Settings.Refused (38, Printf.sprintf "Can't initialize rotatable log file :: caused by :: Failed to open %s: %s" file (Unix.error_message e)))

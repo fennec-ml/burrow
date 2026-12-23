@@ -5,15 +5,21 @@
       Query.Expr.run total order
     ]}
 
-    Everything MongoDB has is here except [$function], [$accumulator] and [$meta]. *)
+    Every operator of MongoDB 8 is here, each in the file of its kind, but [$function], which runs JavaScript. [$meta] is refused
+    where it asks for what a document does not carry here: the score of a search, the key of a sort, the distance of a place. *)
 
 type t
 
 type vars = (string * Bson.t ref) list
 (** Variables from outside, as [$lookup] gives its pipeline. *)
 
-val compile : ?vars:vars -> Bson.t -> t
-(** @raise Refused.Refused for an operator that does not exist or arguments it does not take. *)
+val at_one_time : vars -> vars
+(** For what is read with several expressions: [$$NOW] is the same time in all of them. *)
+
+val compile : ?vars:vars -> ?late:bool -> Bson.t -> t
+(** What is constant is computed at once, and what fails there is refused before there is a document.
+    @param late everything is left until there is one, as in an update
+    @raise Refused.Refused for an operator that does not exist or arguments it does not take *)
 
 val run : t -> Bson.t -> Bson.t
 (** The value for a document, or {!missing}.
@@ -27,6 +33,3 @@ val missing : Bson.t
 
 val truthy : Bson.t -> bool
 (** Everything but false, zero, null and {!missing}. *)
-
-val convert : string -> Bson.t -> Bson.t
-(** [$convert] to a type by its name. *)

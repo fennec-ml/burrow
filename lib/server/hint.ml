@@ -17,7 +17,7 @@ let on_id =
 
 let index ?tx c (hint : Bson.t option) =
   let find is =
-    match List.find_opt is (on_id c @ Engine.indexes ?tx c) with
+    match List.find_opt (fun (spec : Key.spec) -> is spec && not spec.hidden) (on_id c @ Engine.indexes ?tx c) with
     | Some spec -> Some spec
     | None -> Refused.refuse 2 "hint provided does not correspond to an existing index"
   in
@@ -25,6 +25,15 @@ let index ?tx c (hint : Bson.t option) =
   | None | Some (Document [] | Document (("$natural", _) :: _)) -> None
   | Some (String name) -> find (fun spec -> spec.name = name)
   | Some keys -> find (same keys)
+
+let name ?tx c hint = Option.map (fun (spec : Key.spec) -> spec.name) (index ?tx c hint)
+
+let keys cmd =
+  let given name = match Bson.get cmd name with Some (Bson.Document (_ :: _) as key) -> Some key | _ -> None in
+  let min = given "min" and max = given "max" in
+  let names key = List.map fst (Bson.fields key) in
+  if min <> None && max <> None && Option.map names min <> Option.map names max then Refused.refuse 51176 "min and max must have the same field names";
+  (min, max)
 
 let within ?tx c hint selector =
   match index ?tx c hint with
@@ -40,7 +49,7 @@ let backwards what (v : Bson.t) =
 
 let is_natural = function Bson.Document (("$natural", _) :: _) -> true | _ -> false
 
-let order ?tx c (hint : Bson.t option) sort : Bson.t =
+let order (hint : Bson.t option) sort : Bson.t =
   let natural backwards = Bson.doc [ ("$natural", Int (if backwards then -1 else 1)) ] in
   match (sort, hint) with
   | Bson.Document [ ("$natural", v) ], (None | Some (Document [])) -> natural (backwards "sort" v)
@@ -48,7 +57,6 @@ let order ?tx c (hint : Bson.t option) sort : Bson.t =
   | Document [ ("$natural", _) ], Some _ -> Refused.refuse 2 "index hint not allowed with $natural sort order"
   | Document (("$natural", _) :: _), _ -> Refused.refuse 2 "$natural sort cannot be set to a value other than -1 or 1."
   | Document [], Some (Document (("$natural", v) :: _)) -> natural (backwards "hint" v)
-  | Document [], hint -> ( match Option.bind c (fun c -> index ?tx c hint) with Some { kind = Ordered; keys; _ } -> keys | _ -> sort)
   | sort, _ -> sort
 
 let check (hint : Bson.t option) =

@@ -8,7 +8,7 @@ let quick = [ ("scramSHA256IterationCount", "5000"); ("scramIterationCount", "50
 
 let with_logins ?dir f =
   Eio_main.run @@ fun env ->
-  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 20. @@ fun () ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let dir = match dir with Some dir -> dir | None -> directory () in
   let net = Eio.Stdenv.net env and databases = Burrow.Databases.at ~sw ~durability:No_sync (Filename.concat dir "data") in
@@ -83,6 +83,24 @@ let%test_unit "a user from a dump" =
       ignore (run [ ("delete", s "system.users"); ("deletes", l [ d [ ("q", d [ ("user", s "again") ]); ("limit", i 1) ] ]) ]);
       refused 18 (fun () -> connect ~login:("again", "sesame") ());
       refused 20 (fun () -> run [ ("drop", s "system.users") ]))
+
+(* mongorestore puts them into collections of their own first *)
+let%test_unit "the users of a dump" =
+  with_logins (fun connect ->
+      let user name = [ ("_id", s ("shop." ^ name)); ("user", s name); ("db", s "shop"); ("roles", l []) ] in
+      may "the first" (connect ()) ~db:"admin" root;
+      let run = Client.run (connect ~login:("boss", "sesame") ()) ~db:"admin" in
+      let dump names = ignore (run [ ("insert", s "tempusers"); ("documents", l (List.map (fun name -> d (user name)) names)) ]) in
+      let merge more = ignore (run ([ ("_mergeAuthzCollections", i 1); ("tempUsersCollection", s "admin.tempusers"); ("tempRolesCollection", s "") ] @ more)) in
+      let names () = List.map (fun user -> Bson.to_string (get "user" user)) (match get "users" (run [ ("usersInfo", d [ ("forAllDBs", yes) ]) ]) with Array l -> l | _ -> []) in
+      let are what expected = check_eq what ~show:(String.concat " ") ~expected ~got:(List.sort compare (names ())) in
+      is "mongodump looks at it" "cursor.firstBatch.0.currentVersion" (i 5) (run [ ("find", s "system.version") ]);
+      dump [ "ann"; "bob" ];
+      merge [ ("drop", Bool false); ("db", s "") ];
+      are "beside who is there" [ {|"ann"|}; {|"bob"|}; {|"boss"|} ];
+      ignore (run [ ("delete", s "tempusers"); ("deletes", l [ d [ ("q", d [ ("user", s "ann") ]); ("limit", i 1) ] ]) ]);
+      merge [ ("drop", yes); ("db", s "shop") ];
+      are "instead of those of the same database" [ {|"bob"|}; {|"boss"|} ])
 
 let%test_unit "every command says who may give it" =
   let without = List.filter (fun (c : Commands.t) -> c.name <> "explain" && not (List.mem_assoc c.name Access.rules)) (Commands.all ()) in

@@ -22,7 +22,7 @@ let drop_database (ask : Ask.t) =
   Option.iter Engine.drop_all (Ask.engine_opt ask);
   []
 
-let rename_fields = Fields.[ ("to", Text); ("dropTarget", Any); ("stayTemp", Flag) ]
+let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag) ]
 
 let split what ns =
   match String.index_opt ns '.' with
@@ -38,8 +38,8 @@ let rename (ask : Ask.t) =
   if db <> into_db then Refused.refuse 72 "Burrow renames within a database only";
   if name = into then Refused.refuse 20 "Can't rename a collection to itself";
   let of_db = { ask with db } in
-  ignore (Ask.collection_name of_db (Some (String into)));
-  (try ignore (Ask.not_system of_db into) with Refused.Refused (_, why) -> Refused.refuse 20 "error with target namespace: %s" why);
+  (try ignore (Ask.to_write of_db (Ask.collection_name of_db (Some (String into))))
+   with Refused.Refused (73, why) -> Refused.refuse 20 "error with target namespace: %s" why);
   let is_view = function Some (_, c) -> Engine.is_view c | None -> false in
   match Ask.existing of_db name with
   | None -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
@@ -61,7 +61,7 @@ let type_of (c : Engine.collection) = match Engine.kind c with View _ -> "view" 
 
 let described (ask : Ask.t) c =
   let info = [ ("readOnly", Bson.Bool (ask.server.read_only || Engine.is_view c)) ] in
-  let uuid = if Engine.is_view c then [] else [ ("uuid", Bson.Binary { subtype = 4; data = Engine.uuid c }) ] in
+  let uuid = match Engine.kind c with View _ | Series _ -> [] | _ -> [ ("uuid", Bson.Binary { subtype = 4; data = Engine.uuid c }) ] in
   let on_id = match Engine.kind c with Ordinary | Capped _ -> [ ("idIndex", Indexes.of_id) ] | View _ | Clustered _ | Series _ -> [] in
   [ ("options", Engine.options c); ("info", Bson.Document (info @ uuid)) ] @ on_id
 
@@ -73,7 +73,7 @@ let list (ask : Ask.t) =
   let all = List.sort compare_names (Option.fold ~none:[] ~some:of_engine (Ask.engine_opt ask) @ derived) in
   Batches.all ask ~ns:(Ask.namespace ask "$cmd.listCollections") (selected ask (List.map one (List.filter may_see all)))
 
-let databases_fields = Fields.[ ("filter", Object); ("nameOnly", Flag); ("authorizedDatabases", Flag) ]
+let databases_fields = Fields.[ ("filter", Object); ("nameOnly", Truth); ("authorizedDatabases", Flag) ]
 
 let databases (ask : Ask.t) =
   let only_names = Fields.flag ask.cmd "nameOnly" in

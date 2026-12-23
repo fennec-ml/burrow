@@ -4,6 +4,9 @@
   test_codec
   test_diff
   test_fanout
+  test_hearer
+  test_live
+  test_routes
   test_minimongo
   test_places
   test_ejson

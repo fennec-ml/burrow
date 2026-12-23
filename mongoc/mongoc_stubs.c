@@ -12,8 +12,8 @@
 #include <stdatomic.h>
 #include <string.h>
 #include <unistd.h>
-#ifdef __linux__
-#include <sys/eventfd.h>
+#ifdef MONGOC_ENABLE_SSL_OPENSSL
+#include <openssl/crypto.h>
 #endif
 
 #include <caml/mlvalues.h>
@@ -44,7 +44,7 @@ typedef struct { connection *on; mongoc_client_session_t *session; } transaction
    that reads from it. */
 typedef struct { connection *on; transaction *within; uint32_t server; int64_t id; char ns[]; } cursor;
 
-typedef enum { PLAIN, READ, WRITE, ONCE, COMMIT, ABORT, FORGET } task;
+typedef enum { PLAIN, READ, PRIMARY, WRITE, ONCE, NEWS, COMMIT, ABORT, FORGET } task;
 
 /* [unsure]: it was sent and no answer came, so the server may have done it. */
 typedef struct { bool ok, unsure; bson_error_t error; bson_t reply; cursor *open; } outcome;
@@ -72,6 +72,7 @@ typedef struct job {
 typedef struct queue { job *first, *last; } queue;
 
 static bool is_end(const job *j) { return j->task == COMMIT || j->task == ABORT; }
+static bool only_reads(const job *j) { return j->task == READ || j->task == PRIMARY || j->task == NEWS; }
 
 static void put(queue *q, job *j) {
   j->next = NULL;
@@ -110,8 +111,7 @@ static void hand_in(job *j) {
   job *newest = atomic_load(&j->home->done);
   int bell = j->home->bell;
   do j->next = newest; while (!atomic_compare_exchange_weak(&j->home->done, &newest, j));
-  uint64_t one = 1;
-  if (!newest) (void)!write(bell, &one, sizeof one);
+  if (!newest) (void)!write(bell, "", 1);
 }
 
 /* ---- connections --------------------------------------------------------------------------------------------------- */
@@ -122,14 +122,16 @@ struct connection {
   queue mail;   /* what has to go through this one */
   job *does;    /* at the moment */
   bool rests, lost;
+  bool listens; /* to a change stream, and does nothing else */
   connection *next; /* of those that rest and are not needed by anybody */
   int transactions, cursors; /* that are open. For their sake others stay away while there is room */
   char host[BSON_HOST_NAME_MAX + 8]; /* of the server that it asked last */
   atomic_bool asks; /* and waits for */
   /* only its thread looks at the rest */
   mongoc_client_t *client;
-  mongoc_client_session_t *session;
-  int64_t written, used;
+  mongoc_client_session_t *session, *ended; /* the one of the transaction that just did */
+  int64_t written, used, asked;
+  int64_t due;  /* ms that an answer may take */
   uint32_t server;
   bool sure;    /* it asks again by itself */
   bool sent;    /* what it was to ask */
@@ -142,16 +144,20 @@ struct pool {
   uint64_t turns;
   connection **all, *resting, *reserve; /* which was lost once and is not in use */
   int count, size, most, threads;       /* size is without the lost ones */
+  int listening; /* these are not among the most that there may be */
   bool closed;
   job *last_word; /* for who waits until all is done */
   /* the rest is the address */
   mongoc_client_pool_t *clients;
   mongoc_session_opt_t *session;
   mongoc_transaction_opt_t *transaction;
+  mongoc_read_prefs_t *primary;
   bson_t concern;       /* of writes */
+  bson_t reading;       /* that of reads which do not say another */
   bool acknowledged;
   atomic_bool numbered; /* the server knows a write by its number */
   int64_t patience;     /* ms to look for a server */
+  int32_t queue_time;   /* ms to wait for a connection, or 0. OCaml looks after that */
   int32_t answer;       /* ms to wait for an answer */
   int32_t connect, heartbeat;
 };
@@ -167,6 +173,14 @@ static void leave(pool *p) {
   bson_free(p);
 }
 
+static void forget_address(pool *p) {
+  mongoc_session_opts_destroy(p->session);
+  mongoc_transaction_opts_destroy(p->transaction);
+  mongoc_read_prefs_destroy(p->primary);
+  bson_destroy(&p->concern);
+  bson_destroy(&p->reading);
+}
+
 /* When the last thread is gone. This can wait for the network, but nobody waits for this. Not earlier does a session go back to
    libmongoc, which would give it to a transaction and does not know that our writes have used up its numbers. */
 static void *end(void *own) {
@@ -176,9 +190,7 @@ static void *end(void *own) {
     mongoc_client_pool_push(p->clients, p->all[i]->client);
   }
   mongoc_client_pool_destroy(p->clients);
-  mongoc_session_opts_destroy(p->session);
-  mongoc_transaction_opts_destroy(p->transaction);
-  bson_destroy(&p->concern);
+  forget_address(p);
   leave(p);
   return NULL;
 }
@@ -233,15 +245,31 @@ static void wake(connection *c) {
   pthread_cond_signal(&c->wake);
 }
 
+static bool is_full(const pool *p) { return p->size - p->listening >= p->most; }
+
 /* One more, or NULL if there are as many as there may be, or as the system lets us have. */
 static connection *grow(pool *p) {
-  if (p->size >= p->most) return NULL;
+  if (is_full(p)) return NULL;
   connection *c = from(&p->reserve);
   if (c) wake(c); else c = new_connection(p);
   if (!c) return NULL;
   c->lost = false;
   p->size++;
   return c;
+}
+
+/* One that has nothing else to do, for what waits for its answer most of the time. */
+static connection *listener(pool *p) {
+  connection *c = from(&p->resting);
+  p->listening++;
+  if (!c) c = grow(p);
+  if (c) c->listens = true; else p->listening--;
+  return c;
+}
+
+static void stop_listening(connection *c) {
+  c->pool->listening -= c->listens;
+  c->listens = false;
 }
 
 static job *new_job(pool *p, task task, inbox *home, intnat ticket, const char *db, const void *command, size_t length) {
@@ -276,7 +304,7 @@ static const char silent[] = "the server does not answer any more";
 
 /* What only reads never waits for the end of a transaction, as a write can that meets one. The connection of a transaction must not
    do that, for then its commit waits for the write, and so for itself. */
-static bool suits(const connection *c, const job *j) { return j->task == READ || !c->transactions; }
+static bool suits(const connection *c, const job *j) { return !c->listens && (only_reads(j) || !c->transactions); }
 
 /* To the connection that it needs, or to one that rests. Otherwise it waits for the first that is free, which may be a new one. */
 static void post(pool *p, job *j) {
@@ -286,12 +314,13 @@ static void post(pool *p, job *j) {
     j->came.open = j->reads;
     return refuse(j, silent, false);
   }
+  if (!c && j->task == NEWS) c = listener(p);
   if (!c && !(c = from(&p->resting)) && !grow(p))
     /* there is no room to stay away from any */
     for (int i = 0; i < p->count && !c; i++) if (p->all[i]->rests && !p->all[i]->lost && suits(p->all[i], j)) c = p->all[i];
   if (!c && !p->size) return refuse(j, "the system has no thread for a connection", false);
   j->turn = p->turns++;
-  put(c ? &c->mail : j->task == READ ? &p->reads : &p->others, j);
+  put(c ? &c->mail : only_reads(j) ? &p->reads : &p->others, j);
   if (c) wake(c);
 }
 
@@ -326,6 +355,7 @@ static void note_question(const mongoc_apm_command_started_t *event) {
   connection *c = self;
   const char *host = mongoc_apm_command_started_get_host(event)->host_and_port;
   c->sent = true;
+  c->asked = bson_get_monotonic_time();
   c->server = mongoc_apm_command_started_get_server_id(event);
   if (strcmp(c->host, host)) {
     pthread_mutex_lock(&c->pool->lock);
@@ -359,42 +389,47 @@ static void sort_out_login(bson_error_t *error) {
 static bool ask(connection *c, const job *j, const bson_t *command, const bson_t *options, outcome *o) {
   bson_destroy(&o->reply);
   c->sent = false;
-  o->ok = (j->task == READ ? mongoc_client_read_command_with_opts : mongoc_client_command_with_opts)
-    (c->client, j->db, command, NULL, options, &o->reply, &o->error);
+  o->ok = only_reads(j) && !j->on
+    ? mongoc_client_read_command_with_opts(c->client, j->db, command, j->task == PRIMARY ? c->pool->primary : NULL, options, &o->reply, &o->error)
+    : mongoc_client_command_with_opts(c->client, j->db, command, NULL, options, &o->reply, &o->error);
   if (o->ok) return true;
   if (o->error.domain == MONGOC_ERROR_STREAM) o->unsure |= c->sent;
   sort_out_login(&o->error);
   return false;
 }
 
+/* An answer that is due in so many ms does not come any more when they and the time for a new connection are over. For any other
+   one waits as long as the server answers its monitor, unless that is [sure] to be asked for again. */
+static void expect(connection *c, int64_t due, bool sure) {
+  int64_t most = due + c->pool->connect;
+  c->sure = sure;
+  c->due = most < c->pool->answer ? most : c->pool->answer;
+  mongoc_client_set_sockettimeoutms(c->client, (int32_t)c->due);
+}
+
+static void expect_nothing(connection *c) { expect(c, INT32_MAX, false); }
+
+/* The answer took too long, but the monitor hears from the server: it is at work on it. */
+static bool is_slow(const connection *c) {
+  if (c->due == c->pool->answer || bson_get_monotonic_time() < c->asked + c->due * 900) return false;
+  mongoc_server_description_t *server = mongoc_client_get_server_description(c->client, c->server);
+  bool slow = server && mongoc_server_description_last_update_time(server) > c->asked && strcmp(mongoc_server_description_type(server), "Unknown");
+  mongoc_server_description_destroy(server);
+  return slow;
+}
+
 /* Asks until it has the answer: for reads, and for writes that the server does once however often it hears of them. */
 static void insist(connection *c, const job *j, const bson_t *command, const bson_t *options, outcome *o) {
-  int64_t until = bson_get_monotonic_time() + c->pool->patience * 1000;
+  int64_t since = bson_get_monotonic_time();
   while (!ask(c, j, command, options, o) ? passes(&o->error) : mongoc_error_has_label(&o->reply, "RetryableWriteError")) {
-    if (bson_get_monotonic_time() > until) return;
+    if (is_slow(c)) since = bson_get_monotonic_time();
+    if (bson_get_monotonic_time() > since + c->pool->patience * 1000) return;
     usleep(10000);
   }
 }
 
-/* One that met a broken connection is not used again. The server may still be at work for it, and would keep its cursors for half an
-   hour and its transaction for a minute, with locks that others wait for: so it is told to end all that. */
-static void end_session(pool *p, mongoc_client_session_t *session) {
-  if (session && mongoc_client_session_get_dirty(session)) {
-    bson_t *kill = BCON_NEW("killSessions", "[", BCON_DOCUMENT(mongoc_client_session_get_lsid(session)), "]");
-    pthread_mutex_lock(&p->lock);
-    post(p, new_job(p, PLAIN, NULL, 0, "admin", bson_get_data(kill), kill->len));
-    pthread_mutex_unlock(&p->lock);
-    bson_destroy(kill);
-  }
-  mongoc_client_session_destroy(session);
-}
-
 /* The session of what is in no transaction. */
 static bool has_session(connection *c, bson_error_t *error) {
-  if (c->session && mongoc_client_session_get_dirty(c->session)) {
-    end_session(c->pool, c->session);
-    c->session = NULL;
-  }
   if (c->session) return true;
   c->session = mongoc_client_start_session(c->client, c->pool->session, error);
   /* it may have had transactions, which libmongoc counts from 1 */
@@ -408,24 +443,25 @@ static bool has_transaction(connection *c, transaction *t, bson_error_t *error) 
   return t->session && mongoc_client_session_start_transaction(t->session, c->pool->transaction, error);
 }
 
-/* An answer that is due in so many ms does not come any more when they and the time for a new connection are over. For any other
-   one waits as long as the server answers its monitor, unless that is [sure] to be asked for again. */
-static void expect(connection *c, int64_t due, bool sure) {
-  int64_t most = due + c->pool->connect;
-  c->sure = sure;
-  mongoc_client_set_sockettimeoutms(c->client, most < c->pool->answer ? (int32_t)most : c->pool->answer);
+/* One that met a broken connection is not used again. The server may still be at work for it, and would keep its cursors for half an
+   hour and its transaction for a minute, with locks that others wait for: so it is told to end all that. */
+static void end_session(connection *c, mongoc_client_session_t **own) {
+  if (*own && mongoc_client_session_get_dirty(*own)) {
+    bson_t *kill = BCON_NEW("killSessions", "[", BCON_DOCUMENT(mongoc_client_session_get_lsid(*own)), "]");
+    expect(c, 0, false);
+    mongoc_client_command_with_opts(c->client, "admin", kill, NULL, NULL, NULL, NULL);
+    bson_destroy(kill);
+  }
+  mongoc_client_session_destroy(*own);
+  *own = NULL;
 }
-
-static void expect_nothing(connection *c) { expect(c, INT32_MAX, false); }
 
 /* A connection that rested may be dead without knowing it. What can not be asked twice must not be the first to notice. */
 static void greet(connection *c) {
-  outcome o = {0};
   bson_t *ping = BCON_NEW("ping", BCON_INT32(1));
   expect(c, 0, false);
-  mongoc_client_command_with_opts(c->client, "admin", ping, NULL, NULL, &o.reply, &o.error);
+  mongoc_client_command_with_opts(c->client, "admin", ping, NULL, NULL, NULL, NULL);
   bson_destroy(ping);
-  bson_destroy(&o.reply);
 }
 
 static void run_command(connection *c, const job *j, outcome *o) {
@@ -442,8 +478,9 @@ static void run_command(connection *c, const job *j, outcome *o) {
   if (session) mongoc_client_session_append(session, &options, NULL);
   if (j->server) BSON_APPEND_INT64(&options, "serverId", j->server);
   if (writes) bson_concat(&options, &p->concern);
+  if (j->task == READ && !j->within && !bson_has_field(&command, "readConcern")) bson_concat(&options, &p->reading);
   bool numbered = writes && j->task == ONCE && session && atomic_load(&p->numbered);
-  bool again = numbered || (j->task == READ && !j->on);
+  bool again = numbered || (only_reads(j) && !j->on);
   bson_iter_t limit;
   if (!again && !j->on && c->used + 1000000 < bson_get_monotonic_time()) greet(c);
   if (numbered) {
@@ -462,7 +499,7 @@ static void run_command(connection *c, const job *j, outcome *o) {
 }
 
 static void commit(connection *c, transaction *t, outcome *o) {
-  int64_t until = bson_get_monotonic_time() + 60 * 1000000;
+  int64_t since = bson_get_monotonic_time();
   o->ok = !t->session;
   expect(c, c->pool->heartbeat, true);
   while (!o->ok) {
@@ -470,7 +507,8 @@ static void commit(connection *c, transaction *t, outcome *o) {
     o->ok = mongoc_client_session_commit_transaction(t->session, &o->reply, &o->error);
     /* it is done once, however often it comes */
     o->unsure = mongoc_error_has_label(&o->reply, "UnknownTransactionCommitResult");
-    if (!o->unsure || bson_get_monotonic_time() > until) break;
+    if (is_slow(c)) since = bson_get_monotonic_time();
+    if (!o->unsure || bson_get_monotonic_time() > since + 60 * 1000000) break;
   }
   c->sure = false;
 }
@@ -481,7 +519,7 @@ static void work(connection *c, const job *j, outcome *o) {
   if (!is_end(j)) return run_command(c, j, o);
   expect(c, 0, false);
   if (t->session && mongoc_client_session_in_transaction(t->session)) mongoc_client_session_abort_transaction(t->session, NULL);
-  end_session(c->pool, t->session);
+  c->ended = t->session;
   bson_free(t);
 }
 
@@ -514,7 +552,7 @@ static job *next_job(connection *c) {
   for (;;) {
     bool pledged = c->transactions || c->cursors;
     job *j = take(&c->mail);
-    if (!j && !c->lost && (!pledged || p->size == p->most)) j = c->transactions ? take(&p->reads) : take_either(&p->reads, &p->others);
+    if (!j && !c->lost && !c->listens && (!pledged || is_full(p))) j = c->transactions ? take(&p->reads) : take_either(&p->reads, &p->others);
     if (j || (p->closed && !c->transactions)) return j;
     if (!pledged) {
       connection **list = c->lost ? &p->reserve : &p->resting;
@@ -543,6 +581,7 @@ static void *serve(void *own) {
     c->transactions -= is_end(j);
     o.open = open_after(c, j, &o);
     if (!j->within) c->cursors += !!o.open - !!j->reads;
+    if (!c->cursors) stop_listening(c);
     bool given_up = c->does != j, awaited = !given_up && j->home;
     c->does = NULL;
     if (o.open && !awaited) forget(o.open);
@@ -557,6 +596,10 @@ static void *serve(void *own) {
     }
     pthread_mutex_unlock(&p->lock);
     if (awaited) hand_in(j); else release(j);
+    end_session(c, &c->ended);
+    /* cursors that are still open are read on in it */
+    if (c->session && mongoc_client_session_get_dirty(c->session) && !c->cursors && o.error.domain != MONGOC_ERROR_SERVER_SELECTION)
+      end_session(c, &c->session);
     pthread_mutex_lock(&p->lock);
   }
   if (!c->lost) p->size--;
@@ -579,9 +622,10 @@ static void give_up(connection *c) {
   c->does = NULL;
   c->mail = (queue){0};
   p->size--;
+  stop_listening(c);
   if (j->home) {
     atomic_fetch_add(&j->users, 1);
-    if (j->task == READ && !j->on) post(p, j); else refuse(j, silent, true);
+    if (only_reads(j) && !j->on) post(p, j); else refuse(j, silent, true);
   }
   while ((j = take(&mail))) post(p, j);
   if (p->reads.first || p->others.first) grow(p);
@@ -610,6 +654,10 @@ static struct custom_operations pool_ops = {"burrow.mongoc.pool", forget_pool, c
   custom_serialize_default, custom_deserialize_default, custom_compare_ext_default, custom_fixed_length_default};
 
 value burrow_mongoc_init(value unit) {
+#ifdef OPENSSL_INIT_NO_ATEXIT
+  /* When a program ends it does not wait for our threads, and OpenSSL would take away what they are using. */
+  OPENSSL_init_crypto(OPENSSL_INIT_NO_ATEXIT, NULL);
+#endif
   /* what goes wrong is in the exception, and a library does not write to stderr */
   mongoc_log_set_handler(NULL, NULL);
   mongoc_init();
@@ -617,7 +665,21 @@ value burrow_mongoc_init(value unit) {
   return unit;
 }
 
-static void read_address(pool *p, mongoc_uri_t *address) {
+/* What libmongoc would tell of only after it has looked for a server for 30 seconds, and hardly then. */
+static bool mistaken(const mongoc_uri_t *address, bson_error_t *error) {
+  static const char *const files[] = { MONGOC_URI_TLSCAFILE, MONGOC_URI_TLSCERTIFICATEKEYFILE };
+  const char *login = mongoc_uri_get_auth_mechanism(address);
+  bool wrong = login && !strcmp(login, "GSSAPI");
+  if (wrong) bson_set_error(error, 0, 0, "GSSAPI: this driver cannot log in with Kerberos");
+  for (int i = 0; i < 2 && !wrong; i++) {
+    const char *file = mongoc_uri_get_option_as_utf8(address, files[i], NULL);
+    wrong = file && access(file, R_OK);
+    if (wrong) bson_set_error(error, 0, 0, "%s: %s: %s", files[i], file, strerror(errno));
+  }
+  return wrong;
+}
+
+static void read_address(pool *p, const mongoc_uri_t *address) {
   int32_t most = mongoc_uri_get_option_as_int32(address, MONGOC_URI_MAXPOOLSIZE, 100);
   int32_t answer = mongoc_uri_get_option_as_int32(address, MONGOC_URI_SOCKETTIMEOUTMS, 0);
   const mongoc_write_concern_t *concern = mongoc_uri_get_write_concern(address);
@@ -626,9 +688,25 @@ static void read_address(pool *p, mongoc_uri_t *address) {
   p->patience = mongoc_uri_get_option_as_int32(address, MONGOC_URI_SERVERSELECTIONTIMEOUTMS, 30000);
   p->connect = mongoc_uri_get_option_as_int32(address, MONGOC_URI_CONNECTTIMEOUTMS, 10000);
   p->heartbeat = mongoc_uri_get_option_as_int32(address, MONGOC_URI_HEARTBEATFREQUENCYMS, 10000);
+  p->queue_time = mongoc_uri_get_option_as_int32(address, MONGOC_URI_WAITQUEUETIMEOUTMS, 0);
   p->acknowledged = mongoc_write_concern_is_acknowledged(concern);
   atomic_init(&p->numbered, mongoc_uri_get_option_as_bool(address, MONGOC_URI_RETRYWRITES, true));
   mongoc_write_concern_append((mongoc_write_concern_t *)concern, &p->concern);
+  mongoc_read_concern_append((mongoc_read_concern_t *)mongoc_uri_get_read_concern(address), &p->reading);
+  p->primary = mongoc_read_prefs_new(MONGOC_READ_PRIMARY);
+  /* a transaction reads where it writes, wherever the address sends other reads */
+  p->transaction = mongoc_transaction_opts_new();
+  mongoc_transaction_opts_set_read_prefs(p->transaction, p->primary);
+  mongoc_transaction_opts_set_read_concern(p->transaction, mongoc_uri_get_read_concern(address));
+  p->session = mongoc_session_opts_new();
+  mongoc_session_opts_set_causal_consistency(p->session, false);
+}
+
+/* What libmongoc has to do differently, because it is done here. */
+static void change_address(const pool *p, mongoc_uri_t *address) {
+  mongoc_read_concern_t *none = mongoc_read_concern_new();
+  mongoc_uri_set_read_concern(address, none);
+  mongoc_read_concern_destroy(none);
   mongoc_uri_set_option_as_int32(address, MONGOC_URI_SOCKETTIMEOUTMS, p->answer);
   /* A connection that broke says nothing of the server. libmongoc looks after it at once, unless the monitor waits for news from it:
      then that takes a second. News would tell of another primary half a second earlier, which is rarer. */
@@ -639,18 +717,21 @@ static void read_address(pool *p, mongoc_uri_t *address) {
 value burrow_mongoc_open(value address) {
   bson_error_t error;
   mongoc_uri_t *uri = mongoc_uri_new_with_error(String_val(address), &error);
+  if (uri && mistaken(uri, &error)) mongoc_uri_destroy(uri), uri = NULL;
   if (!uri) caml_invalid_argument(error.message);
   pool *p = bson_malloc0(sizeof *p);
   atomic_init(&p->users, 1);
   pthread_mutex_init(&p->lock, NULL);
   bson_init(&p->concern);
+  bson_init(&p->reading);
   read_address(p, uri);
+  change_address(p, uri);
   caml_enter_blocking_section();
   p->clients = mongoc_client_pool_new_with_error(uri, &error);
   caml_leave_blocking_section();
   mongoc_uri_destroy(uri);
   if (!p->clients) {
-    bson_destroy(&p->concern);
+    forget_address(p);
     leave(p);
     if (error.domain == MONGOC_ERROR_STREAM) caml_failwith(error.message);
     caml_invalid_argument(error.message);
@@ -663,13 +744,6 @@ value burrow_mongoc_open(value address) {
   mongoc_apm_set_server_heartbeat_failed_cb(notes, note_silence);
   mongoc_client_pool_set_apm_callbacks(p->clients, notes, p);
   mongoc_apm_callbacks_destroy(notes);
-  p->session = mongoc_session_opts_new();
-  mongoc_session_opts_set_causal_consistency(p->session, false);
-  /* a transaction reads where it writes, wherever the address sends other reads */
-  mongoc_read_prefs_t *primary = mongoc_read_prefs_new(MONGOC_READ_PRIMARY);
-  p->transaction = mongoc_transaction_opts_new();
-  mongoc_transaction_opts_set_read_prefs(p->transaction, primary);
-  mongoc_read_prefs_destroy(primary);
   value v = caml_alloc_custom(&pool_ops, sizeof p, 0, 1);
   Pool_val(v) = p;
   return v;
@@ -684,7 +758,7 @@ value burrow_mongoc_close(value v, value home, value ticket) {
   p->resting = p->reserve = NULL;
   for (int i = 0; i < p->count; i++) {
     connection *c = p->all[i];
-    if (c->does && !c->does->home && (c->does->reads || c->does->task == READ)) give_up(c); /* and do not wait for it */
+    if (c->does && !c->does->home && (c->does->reads || only_reads(c->does))) give_up(c); /* and do not wait for it */
     wake(c);
   }
   bool done = !p->size, gone = !p->threads;
@@ -746,7 +820,7 @@ value burrow_mongoc_begin(value v) {
     /* the one that has least to do for others */
     for (int i = 0; i < p->count; i++) {
       connection *d = p->all[i];
-      if (!d->lost && (!c || d->transactions + d->cursors < c->transactions + c->cursors)) c = d;
+      if (!d->lost && !d->listens && (!c || d->transactions + d->cursors < c->transactions + c->cursors)) c = d;
     }
   if (c) c->transactions++;
   pthread_mutex_unlock(&p->lock);
@@ -786,6 +860,8 @@ value burrow_mongoc_answer(value v) {
   CAMLreturn(result);
 }
 
+value burrow_mongoc_queue_time(value v) { return Val_int(Pool_val(v)->queue_time); }
+
 /* It has not begun, because there is no connection for it. */
 value burrow_mongoc_waits(value v) {
   job *j = Address_val(job, v);
@@ -819,16 +895,11 @@ value burrow_mongoc_drop(value v) {
 value burrow_mongoc_inbox(value unit) {
   (void)unit;
   int ends[2];
-#ifdef __linux__
-  ends[0] = ends[1] = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-  if (ends[0] < 0) caml_failwith(strerror(errno));
-#else
   if (pipe(ends)) caml_failwith(strerror(errno));
   for (int i = 0; i < 2; i++) {
     fcntl(ends[i], F_SETFL, O_NONBLOCK);
     fcntl(ends[i], F_SETFD, FD_CLOEXEC);
   }
-#endif
   inbox *in = bson_malloc0(sizeof *in);
   in->readable = ends[0];
   in->bell = ends[1];

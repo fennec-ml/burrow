@@ -89,23 +89,23 @@ let ensure_index run coll ?partial ?expire_after ?(options = []) ~name ~keys ~un
 
 let index_names client ~db name =
   unless_missing [] (fun () ->
-      List.filter_map (fun d -> get_string d "name") (Client.all (Client.any client) Plain ~db [ ("listIndexes", String name) ]))
+      List.filter_map (fun d -> get_string d "name") (Client.all (Client.any client) Primary ~db [ ("listIndexes", String name) ]))
 
 (* ------------------------------------------------------------------------------------------------------------ *)
 
 let collection client live ~db ~mixes name : Burrow_db.Driver.collection =
   let any = Client.any client in
   let run = Client.ask any Write ~db in
-  { direct = ops ~db ~name ~mixes any ~reads:Read ~wrote:(fun name answer -> Live.wrote live name ~at:(written answer));
+  { direct = ops ~db ~name ~mixes any ~reads:Read ~wrote:(fun name answer -> Changes.wrote live name ~at:(written answer));
     within =
       (function
        | Transaction t ->
          let wrote name _ = if not (List.mem name t.changed) then t.changed <- name :: t.changed in
          ops ~db ~name ~mixes (Client.within t.tx) ~reads:Plain ~wrote
        | _ -> invalid_arg "Burrow_mongoc: a transaction of another driver");
-    observe_changes = Live.observe live name ~command:(find_command name);
-    watch = Live.watch live name;
-    fence = Live.fence live name;
+    observe = Changes.observe live name ~command:(find_command name);
+    watch = Changes.watch live name;
+    fence = Changes.fence live name;
     ensure_index = ensure_index run name;
     drop_index = (fun ~name:index -> unless_missing () (fun () -> ignore (run [ ("dropIndexes", String name); ("index", String index) ])));
     index_names = (fun () -> index_names client ~db name);
@@ -113,7 +113,7 @@ let collection client live ~db ~mixes name : Burrow_db.Driver.collection =
 
 let connect ~sw ~uri ~db : Burrow_db.Driver.database =
   let client = Client.connect ~sw uri in
-  let live = Live.create ~sw client ~db in
+  let live = Changes.create ~sw client ~db in
   { collection = collection client live ~db ~mixes:(Atomic.make true);
     begin_ =
       (fun () ->
@@ -121,6 +121,6 @@ let connect ~sw ~uri ~db : Burrow_db.Driver.database =
         let raw = Transaction { tx; changed = [] } in
         let commit () =
           let at = written (Client.commit tx) in
-          match raw with Transaction t -> List.iter (Live.wrote live ~at) t.changed | _ -> ()
+          match raw with Transaction t -> List.iter (Changes.wrote live ~at) t.changed | _ -> ()
         in
         { raw; commit; abort = (fun () -> Client.abort tx) }) }

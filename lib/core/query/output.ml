@@ -1,14 +1,14 @@
 open Refused
 open Options
 
-type matched = Replace | Keep | Merge | Fail | Pipeline of lets * Modifier.t
+type matched = Replace | Keep | Merge | Fail | Pipeline of { lets : lets; change : Expr.vars -> Modifier.t; usual : Modifier.t Lazy.t }
 type how = Out | Into of { on : string list; matched : matched; unmatched : [ `Insert | `Discard | `Fail ] }
 type t = { db : string option; into : string; how : how }
 
-let check_name into =
-  if into = "" then refuse 73 "the name of a collection must not be empty";
-  if String.contains into '$' then refuse 20 "cannot write to the collection %s" into;
-  if String.starts_with ~prefix:"system." into then refuse 17385 "Can't $out to special collection: %s" into
+let check_name stage into ~reserved ~special =
+  check_collection stage into;
+  if String.contains into '$' then refuse reserved "%s cannot write to the collection '%s'" stage into;
+  if String.starts_with ~prefix:"system." into then refuse special "%s cannot write to the special collection '%s'" stage into
 
 let out (spec : Bson.t) =
   let name = "$out" in
@@ -48,12 +48,12 @@ let merge ?vars (spec : Bson.t) =
   let name = "$merge" in
   let o =
     match spec with
-    | String into -> check_name into; read name [ "into" ] (Document [ ("into", spec) ])
+    | String into -> check_collection name into; read name [ "into" ] (Document [ ("into", spec) ])
     | _ -> read name [ "into"; "on"; "let"; "whenMatched"; "whenNotMatched" ] spec
   in
   let db, into = place name (need any o "into") in
   let on = Option.fold ~none:[ "_id" ] ~some:fields_of (any o "on") in
-  let given = or_null document o "let" in
+  let given = document o "let" in
   let matched =
     match any o "whenMatched" with
     | None | Some (String "merge") -> Merge
@@ -61,18 +61,21 @@ let merge ?vars (spec : Bson.t) =
     | Some (String "keepExisting") -> Keep
     | Some (String "fail") -> Fail
     | Some (String other) -> refuse 2 "Enumeration value '%s' for field '$merge.whenMatched' is not a valid value." other
-    | Some (Array _ as stages) ->
+    | Some (Array l as stages) ->
       let own = Bson.String "$$ROOT" and given = Option.fold ~none:[] ~some:Bson.fields given in
       if List.exists (fun (variable, e) -> variable = "new" && e <> own) given then refuse 51273 "'let' may not define a value for the reserved 'new' variable other than '$$ROOT'";
       let lets = lets ?vars (Document (("new", own) :: List.remove_assoc "new" given)) in
-      Pipeline (lets, Modifier.compile ~vars:lets.vars stages)
+      List.iter (fun stage -> ignore (Stage.of_spec stage)) l;
+      let change vars = Modifier.compile ~vars stages in
+      (* what else is wrong with it is not found before there is something to write *)
+      Pipeline { lets; change; usual = lazy (change lets.vars) }
     | Some v -> refuse 51191 "$merge 'whenMatched' must be either a string or an array, but found %s" (Schema.type_name v)
   in
   (match matched with
    | Pipeline _ -> ()
    | _ -> if given <> None then refuse 51199 "Cannot use 'let' variables with a 'whenMatched' mode that is no pipeline");
   let unmatched =
-    match or_null string o "whenNotMatched" with
+    match string o "whenNotMatched" with
     | None | Some "insert" -> `Insert
     | Some "discard" -> `Discard
     | Some "fail" -> `Fail
@@ -84,8 +87,9 @@ let merge ?vars (spec : Bson.t) =
   { db; into; how = Into { on; matched; unmatched } }
 
 let read ?vars name spec =
-  let t = if name = "$out" then out spec else merge ?vars spec in
-  check_name t.into;
+  let is_out = name = "$out" in
+  let t = if is_out then out spec else merge ?vars spec in
+  if is_out then check_name name t.into ~reserved:20 ~special:17385 else check_name name t.into ~reserved:73 ~special:31319;
   t
 
 type target = {
@@ -125,16 +129,20 @@ let merge_into target ~on ~matched ~unmatched docs =
     | Fail | Keep -> nothing
     | Replace -> Modifier.replace doc
     | Merge -> Modifier.compile (Document [ ("$set", doc) ])
-    | Pipeline (lets, change) ->
+    | Pipeline { lets; change; usual } -> (
       lets.bind doc;
-      List.iter (fun (name, value) -> if !value == Expr.missing then refuse 17276 "Use of undefined variable: %s" name) lets.vars;
-      change
+      (* a variable without a value is none *)
+      match List.partition (fun (_, value) -> !value == Expr.missing) lets.vars with
+      | [], _ -> Lazy.force usual
+      | _, defined -> change defined)
   in
   (* names that cannot be paths do no harm to a document that is inserted *)
   let change doc = if unmatched = `Insert then fun before -> Modifier.apply (change doc) before else Modifier.apply (change doc) in
+  (* whether there can be one like it: with 'fail' it has to be new, and nothing is like a document without an _id *)
+  let is_sought doc = match matched with Fail -> false | _ -> not (List.mem "_id" on && Bson.get doc "_id" = None) in
   let one (key, doc) =
-    let is_new = matched = Fail || (List.mem "_id" on && Bson.get doc "_id" = None) in
-    let found = (not is_new) && target.update key (change doc) in
+    let change = change doc in
+    let found = is_sought doc && target.update key change in
     if (not found) && unmatched = `Insert then target.insert doc;
     found
   in

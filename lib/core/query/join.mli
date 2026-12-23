@@ -5,7 +5,8 @@
 
 type context = {
   vars : Expr.vars;  (** the variables of the pipelines around this one *)
-  compile : vars:Expr.vars -> inside:string -> Bson.t list -> Pipeline.t;  (** a pipeline inside of the stage of this name *)
+  compile : vars:Expr.vars -> inside:string -> ?from:string -> Bson.t list -> Pipeline.t;
+      (** a pipeline inside of the stage of this name, that reads this collection *)
 }
 
 val documents : ?vars:Expr.vars -> Bson.t -> unit -> Bson.t Seq.t

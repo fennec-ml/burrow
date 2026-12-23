@@ -12,14 +12,18 @@ val compile : ?vars:Expr.vars -> Bson.t -> t
 (** Of a find.
     @raise Refused.Refused where MongoDB does: keeping one field and leaving out another *)
 
-val project : ?vars:Expr.vars -> Bson.t -> t
-(** [$project], which has neither [$elemMatch] nor [emails.$], and the [$slice] of expressions. *)
+val project : ?vars:Expr.vars -> ?late:bool -> Bson.t -> t
+(** [$project], which has neither [$elemMatch] nor [emails.$], and the [$slice] of expressions. For [late] see {!Expr.compile}. *)
 
-val add_fields : ?vars:Expr.vars -> Bson.t -> t
+val add_fields : ?vars:Expr.vars -> ?late:bool -> Bson.t -> t
 val remove : string list -> t
 
 val apply : ?position:int -> t -> Bson.t -> Bson.t
 (** [position] is the array element that [emails.$] stands for; see {!Matcher.position}. *)
+
+val in_turn : t list -> Bson.t -> Bson.t
+(** Several {!add_fields}, one after the other. What a later one finds for a field comes to where an earlier one had it, even if
+    that one found nothing. *)
 
 val positional : t -> bool
 

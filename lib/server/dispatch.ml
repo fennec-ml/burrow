@@ -44,18 +44,19 @@ let statement (ask : Ask.t) (c : Commands.t) ~writes ~key ~number ~first =
     Refused.refuse 72 "Only the first command in a transaction may specify a readConcern";
   if first && c.name = "killCursors" then Refused.refuse 263 "Cannot run killCursors as the first operation in a multi-document transaction.";
   let server = ask.server in
-  let db =
+  let way =
     match c.about ask with
     | [ db ] when db = "local" || db = "config" -> Refused.refuse 263 "Cannot run command against the '%s' database in a transaction." db
-    | [ db ] -> db
+    | [ db ] -> fun _ -> Server.way server db
+    | [] -> fun t -> ( match Transaction.where t with Some way -> way | None -> Server.way server ask.db)
     | _ -> Refused.refuse 263 "a transaction of Burrow stays within one database"
   in
   let s = Session.get server.sessions key in
   Eio.Mutex.use_ro s.lock (fun () ->
-      let t = if first then Session.begin_transaction s number else Session.open_transaction s number in
+      let t = (if first then Session.begin_transaction else Session.open_transaction) s number ask.cmd in
       let again place = c.run { ask with place = Some place } in
       Fun.protect
-        (fun () -> Transaction.run ~sw:server.sw t (Server.way server db) ask.running ~writes ~size:ask.size again)
+        (fun () -> Transaction.run ~sw:server.sw t (way t) ask.running ~writes ~size:ask.size again)
         ~finally:(fun () -> if Transaction.is_over t then Cursors.end_transaction server.cursors key))
 
 let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
@@ -64,29 +65,49 @@ let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
       let perhaps = Session.begin_write s number in
       c.run { ask with retry = Some { number; perhaps } })
 
+(* ---- from a snapshot --------------------------------------------------------------------------------------------- *)
+
+(* A collection or an index may come or go while it is read, and then another one does as well. *)
+let from_snapshot (ask : Ask.t) (c : Commands.t) =
+  let at = Concerns.time_of ask.cmd in
+  let rec go tries =
+    let state = Snapshots.take ask.server.snapshots (Server.find ask.server ask.db) at in
+    match Ask.within ask (Some state) c.run with
+    | answer -> answer
+    | exception Refused.Refused (246, _) when at = None && tries > 0 -> go (tries - 1)
+  in
+  go 10
+
 (* ---- all of it ---------------------------------------------------------------------------------------------------- *)
 
 let find cmd =
   let name = match cmd with Bson.Document ((name, _) :: _) -> name | _ -> "" in
   match Commands.find name with Some c -> c | None -> Refused.refuse 59 "no such command: '%s'" name
 
-let with_concern (ask : Ask.t) (c : Commands.t) ~writes f =
+let with_concern (ask : Ask.t) (c : Commands.t) ~writes ~in_transaction f =
+  let ends = writes || c.transaction = Ends and might = match c.kind with Perhaps_writes _ -> true | Reads | Writes -> false in
+  if Fields.there ask.cmd "writeConcern" && not (ends || might) then Refused.refuse 72 "Command does not support writeConcern";
   match Concerns.of_write ask.server ask.cmd with
-  | None -> f ()
-  | Some _ when not (writes || c.transaction = Ends || match c.kind with Perhaps_writes _ -> true | Reads | Writes -> false) ->
-    Refused.refuse 72 "Command does not support writeConcern"
-  | Some concern ->
-    let answer = f () in
-    answer @ Concerns.satisfy concern ask.server (c.about ask)
+  | Some concern when ends && not in_transaction -> (
+    let satisfied () = Concerns.satisfy concern ask.server (c.about ask) in
+    match f () with
+    | answer -> answer @ Answer.values (satisfied ())
+    (* a part of it may have been done *)
+    | exception e -> ( match Answer.error e with Some e -> raise (Answer.Failed { e with more = e.more @ satisfied () }) | None -> raise e))
+  | _ -> f ()
 
 let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Fields.check c.fields c.name cmd;
   Options.check cmd;
+  if Fields.flag cmd "apiStrict" then Stable.check ~name:c.name cmd;
+  if server.Server.tuning.needs_version && not (Fields.there cmd "apiVersion") then
+    Refused.refuse 498870 "The apiVersion parameter is required, please configure your MongoClient's API version";
   let db = match Fields.text cmd "$db" with Some db -> db | None -> Fields.missing c.name "$db" in
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
-  Option.iter (Session.use server.Server.sessions) session;
-  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; retry = None }
+  Option.iter (Session.use server.sessions) session;
+  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; snapshot = None;
+    retry = None; seen = Seen.start ~each:false () }
 
 let run server peer running ~size cmd =
   match
@@ -96,12 +117,14 @@ let run server peer running ~size cmd =
     let part = part_of c cmd ~session:ask.session in
     let writes = admit ask c in
     if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
-    Concerns.check_read server cmd ~name:c.name ~reads:c.reads ~in_transaction:(match part with Statement _ -> true | Itself | Numbered _ -> false);
+    let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
+    Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction;
     Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
     let answer =
-      with_concern ask c ~writes (fun () ->
+      with_concern ask c ~writes ~in_transaction (fun () ->
           match part with
-          | Itself -> c.run ask
+          (* a cursor goes on in the one that it has *)
+          | Itself -> if Concerns.is_of_snapshot ask.cmd && c.name <> "getMore" then from_snapshot ask c else c.run ask
           | Numbered (key, number) -> numbered ask c ~key ~number
           | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
     in
@@ -110,4 +133,7 @@ let run server peer running ~size cmd =
     answer
   with
   | answer -> answer @ Answer.values [ ("ok", Float 1.) ]
-  | exception e -> ( match Answer.error e with Some e -> Answer.refused ~labels:(Labels.of_error cmd e.code) e | None -> raise e)
+  | exception e -> (
+    match Answer.error e with
+    | Some e -> Counts.refused server.counts; Answer.refused (Answer.labelled (Labels.of_error cmd e.code) e)
+    | None -> raise e)

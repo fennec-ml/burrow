@@ -1,7 +1,6 @@
 open Burrow
 open Query
 
-let timestamp (t, i) = Bson.Timestamp { t; i }
 let set (ask : Ask.t) = match ask.server.replica_set with Some set -> set | None -> Refused.refuse 76 "not running with --replSet"
 let me (ask : Ask.t) s = Bson.str (Replica_set.host s ~reached:(Lazy.force ask.peer.reached))
 
@@ -11,7 +10,7 @@ let begun ask =
 
 let status ask =
   let s, c = begun ask in
-  let time = Bson.doc [ ("ts", timestamp (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
+  let time = Bson.doc [ ("ts", Answer.time (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
   let up = Bson.Int (int_of_float (Unix.gettimeofday () -. s.began)) in
   let member =
     Bson.doc
@@ -33,24 +32,18 @@ let config ask =
 
 (* ---- what it is to be ------------------------------------------------------------------------------------ *)
 
-let home = "local"
-let kept = "system.replset"
+let configurations = ("local", "system.replset")
+let defaults = ("config", "settings")
 
 let resume (server : Server.t) =
-  match server.replica_set with
-  | Some ({ configuration = None; _ } as s) ->
-    let kept = Option.bind (Server.find server home) (fun e -> Option.bind (Engine.collection_opt e kept) (fun c -> Engine.find_one e c (Bson.doc []))) in
-    s.configuration <- Option.bind kept (Configuration.kept ~name:s.name)
-  | _ -> ()
+  let resume_set (s : Replica_set.t) =
+    if s.configuration = None then s.configuration <- Option.bind (Kept.find server configurations (Bson.doc [])) (Configuration.kept ~name:s.name);
+    Option.iter (fun doc -> server.defaults <- Defaults.of_document doc) (Kept.find server defaults Defaults.id)
+  in
+  Option.iter resume_set server.replica_set
 
 let becomes (ask : Ask.t) (s : Replica_set.t) c =
-  if not ask.server.read_only then begin
-    let e = Server.get ask.server home in
-    Engine.together e ~alone:true (fun tx ->
-        let all = Engine.collection e kept in
-        ignore (Engine.remove e ~tx all (Bson.doc []) : int);
-        ignore (Engine.insert e ~tx all (Configuration.document c) : Bson.t))
-  end;
+  Kept.write ask.server configurations ~instead_of:(Bson.doc []) (Configuration.document c);
   let first = s.configuration = None in
   s.configuration <- Some c;
   Peer.tell ask.peer (Configured { first; configuration = Configuration.shown c ~reached:(Lazy.force ask.peer.reached) })
@@ -72,6 +65,28 @@ let configure (ask : Ask.t) =
   match Bson.get ask.cmd ask.name with
   | Some (Document _ as wanted) -> becomes ask s (Configuration.read ~name:s.name ~was ~force:(Fields.flag ask.cmd "force") wanted); []
   | _ -> Refused.refuse 2 "no configuration specified"
+
+(* ---- what counts for who says nothing ------------------------------------------------------------------------- *)
+
+let in_a_set (ask : Ask.t) = if ask.server.replica_set = None then Refused.refuse 51300 "'%s' is not supported on standalone nodes." ask.name
+
+let show_defaults (ask : Ask.t) =
+  in_a_set ask;
+  let in_memory = if Fields.flag ask.cmd "inMemory" then [ ("inMemory", Bson.Bool true) ] else [] in
+  Answer.values (Defaults.shown ask.server.defaults @ in_memory @ [ ("localUpdateWallClockTime", Answer.now ()) ])
+
+let default_fields = Fields.[ ("defaultReadConcern", Object); ("defaultWriteConcern", Object) ]
+
+let set_defaults (ask : Ask.t) =
+  in_a_set ask;
+  let given = Fields.object_opt ask.cmd and server = ask.server in
+  let write = given "defaultWriteConcern" and read = given "defaultReadConcern" in
+  if write = None && read = None then
+    Refused.refuse 2 "At least one of the \"defaultReadConcern\" or \"defaultWriteConcern\" fields must be present";
+  let changed = Defaults.change server.defaults ~write ~read ~at:(Answer.time (Clock.now ())) in
+  Option.iter (Kept.write server defaults ~instead_of:Defaults.id) (Defaults.document changed);
+  server.defaults <- changed;
+  show_defaults ask
 
 (* ---- what only others could do ------------------------------------------------------------------------------- *)
 

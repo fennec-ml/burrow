@@ -1,12 +1,13 @@
 // The questions of ../conformance, asked of the npm package: of its collections, and of its functions for plain objects. With the
 // word "lite" they are asked of the lite edition.
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 const lite = process.argv[2] === "lite";
 const { aggregate, applyUpdate, Collection, Database, Double, EJSON, find, matches, project } = await import(lite ? "../../npm/lite/index.js" : "../../npm/index.js");
 
-const read = (file) => readFileSync(new URL(`../conformance/${file}`, import.meta.url), "utf8");
+const recorded = new URL("../conformance/", import.meta.url);
+const read = (file) => readFileSync(new URL(file, recorded), "utf8");
 
 // EJSON says whether a number is an int, a long or a double, and the questions are about that too
 const typed = (v) => {
@@ -20,7 +21,13 @@ const typed = (v) => {
   return Object.fromEntries(Object.entries(v).map(([name, v]) => [name, typed(v)]));
 };
 
+const topics = new Set(readdirSync(recorded).filter((file) => file.endsWith(".txt")).map((file) => file.slice(0, -4)));
+
+// in memory every collection is there, and what is near needs no index
+const onlyOnDisk = (answer) => /"error":\{"\$numberInt":"(26|291)"\}/.test(answer);
+
 const questions = (topic) => {
+  topics.delete(topic);
   const lines = read(`${topic}.txt`).split("\n").filter((line) => line && !line.startsWith("#"));
   return lines.flatMap((line, i) => (line.startsWith("=> ") ? [] : [[line, lines[i + 1].slice(3)]]));
 };
@@ -41,16 +48,16 @@ const said = (answer) => {
   }
 };
 
-// What the lite edition does not have: expressions, those that make a field of a projection too, and pipelines. Of these it says
-// so, unless something else is wrong with them as well. Beside a.$ a $slice is an expression too.
+// What the lite edition does not have: places, expressions, those that make a field of a projection too, and pipelines. Of these it
+// says so, unless something else is wrong with them as well. Beside a.$ a $slice is an expression too.
 const kept = (field) => /^(-?[\d.]+|true|false|\{"\$(elemMatch":.*|slice":(-?\d+|\[-?\d+,\d+\]))\})$/.test(JSON.stringify(field));
 const beyondLite = ({ q, u, fields = {} }) =>
-  /"\$expr"/.test(JSON.stringify(q)) || Array.isArray(u) || !Object.values(fields).every(kept) || /\.\$":.*"\$slice"/.test(JSON.stringify(fields));
+  /"\$(expr|geoWithin|within|geoIntersects|near|nearSphere)"/.test(JSON.stringify(q)) || Array.isArray(u) || !Object.values(fields).every(kept) || /\.\$":.*"\$slice"/.test(JSON.stringify(fields));
 
 let asked = 0;
 const wrong = [];
 const ask = (what, topic, answer, part = (v) => v) => {
-  for (const [question, answered] of questions(topic)) {
+  for (const [question, answered] of questions(topic).filter(([, answer]) => topic !== "nearby" || !onlyOnDisk(answer))) {
     asked++;
     const parsed = JSON.parse(question), burrow = said(() => answer(typed(parsed))), mongod = expected(answered, part);
     const missing = lite && burrow === "refused with 224" && beyondLite(parsed);
@@ -70,18 +77,21 @@ const query = (q) => {
 };
 const found = (q, docs) => (q.fields ? docs : docs.map((doc) => doc._id));
 
-const indexed = (name, fields) => {
-  const c = new Collection(name, { useBigInt64: true });
-  c.insertMany(documents[name]);
-  for (const field of fields) c.createIndex(field);
+const indexed = (docs, fields) => {
+  const c = new Collection("indexed", { useBigInt64: true });
+  c.insertMany(docs);
+  if (!lite) for (const field of fields) c.createIndex(field);
   return c;
 };
 
+// a collection does not sort what it looks up by its _id alone, and may not refuse the sort then; an array knows nothing of that
+const inArray = (q) => (Object.keys(q.q ?? {}).join() === "_id" && typeof q.q._id === "number" ? { ...q, sort: {} } : q);
+
 const finding = (topic, name, indexes) => {
-  const bare = db.collection(name), quick = indexed(name, indexes);
+  const bare = db.collection(name), quick = indexed(documents[name], indexes);
   ask(`${topic}, bare`, topic, (q) => found(q, bare.find(...query(q)).fetch()));
   ask(`${topic}, with indexes`, topic, (q) => found(q, quick.find(...query(q)).fetch()));
-  ask(`${topic}, plain objects`, topic, (q) => found(q, find(documents[name], q.q ?? {}, { ...query(q)[1], useBigInt64: true })));
+  ask(`${topic}, plain objects`, topic, (q) => found(q, find(documents[name], q.q ?? {}, { ...query(inArray(q))[1], useBigInt64: true })));
 };
 
 finding("values", "values", ["a"]);
@@ -89,7 +99,13 @@ finding("find", "docs", ["age", "name", "tags", "addr.city", "emails.address", "
 finding("projection", "docs", ["n", "tags", "a.b"]);
 finding("sort", "lists", ["a.b", "a.c", "n"]);
 ask("places", "geo", (q) => found(q, db.collection("places").find(...query(q)).fetch()));
-for (const c of [db.collection("docs"), indexed("docs", ["age", "tags", "a.b"])]) ask("distinct", "distinct", ({ key, q = {} }) => c.distinct(key, q));
+
+// the documents come with the question
+const numbered = ({ docs }) => docs.map((doc, _id) => ({ _id, ...doc }));
+for (const fields of [[], ["a"]]) ask(`matching, indexes on [${fields}]`, "matching", (q) => found(q, indexed(numbered(q), fields).find(...query(q)).fetch()));
+ask("matching, plain objects", "matching", (q) => found(q, find(numbered(q), ...query(q))));
+
+for (const c of [db.collection("docs"), indexed(documents.docs, ["age", "tags", "a.b"])]) ask("distinct", "distinct", ({ key, q = {} }) => c.distinct(key, q));
 
 const done = (f) => {
   try {
@@ -99,10 +115,11 @@ const done = (f) => {
     return error.code;
   }
 };
-ask("what an index refuses", "indexes", ({ indexes, docs = [] }) => {
-  const c = new Collection("i");
-  return { indexes: indexes.map(({ key, ...options }) => done(() => c.createIndex(key, options))), docs: docs.map((d, _id) => done(() => c.insert({ _id, ...d }))) };
-});
+if (!lite)
+  ask("what an index refuses", "indexes", ({ indexes, docs = [] }) => {
+    const c = new Collection("i");
+    return { indexes: indexes.map(({ key, ...options }) => done(() => c.createIndex(key, options))), docs: docs.map((d, _id) => done(() => c.insert({ _id, ...d }))) };
+  });
 
 // ---- changing
 
@@ -125,9 +142,16 @@ ask("update of plain objects", "update", ({ d, q = {}, u, filters, upsert }) => 
 // ---- computing
 
 if (!lite) {
-  ask("expressions", "expr", (e) => project(documents.one[0], { _id: 0, v: e, t: { $type: e } }, { useBigInt64: true }));
+  for (const topic of ["expr", "numbers", "arrays", "strings", "dates"]) ask(topic, topic, (e) => project(documents.one[0], { _id: 0, v: e, t: { $type: e } }, { useBigInt64: true }));
   ask("pipelines", "aggregate", (stages) => db.collection("docs").aggregate(stages).fetch());
-  ask("pipelines, plain objects", "aggregate", (stages) => aggregate(documents.docs, stages, { collections: documents, useBigInt64: true }));
+  const over = (from, stages) => aggregate(documents[from], stages, { collections: documents, useBigInt64: true });
+  ask("pipelines, plain objects", "aggregate", (stages) => over("docs", stages));
+  ask("pipelines over documents of their own", "stages", ({ from, ask }) => over(from, ask));
+
+  const places = db.collection("places");
+  places.createIndex({ at: "2dsphere" });
+  places.createIndex({ p: "2d" });
+  ask("from near to far", "nearby", (stages) => places.aggregate(stages).fetch());
 
   const target = db.collection("target");
   target.createIndex({ k: 1 }, { unique: true, sparse: true });
@@ -138,6 +162,11 @@ if (!lite) {
     return target.find({}, { sort: { _id: 1 } }).fetch();
   });
 }
+
+// a selector and an update alone say nothing of what a change stream would tell
+topics.delete("changes");
+if (lite) for (const topic of ["indexes", "expr", "numbers", "arrays", "strings", "dates", "aggregate", "stages", "nearby", "output"]) topics.delete(topic);
+if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 
 if (wrong.length) {
   console.error(`${wrong.length} of ${asked} answers differ from MongoDB's\n  ${wrong.join("\n  ")}`);

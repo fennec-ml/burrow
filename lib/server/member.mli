@@ -1,7 +1,6 @@
 (** What the only member of a replica set answers about the set: the [replSet…] commands. Without a set they are refused, as by
     a mongod that was not begun with [--replSet]. *)
 
-val timestamp : Burrow.Clock.time -> Bson.t
 val me : Ask.t -> Replica_set.t -> Bson.t
 
 val status : Ask.t -> Answer.t
@@ -10,7 +9,12 @@ val initiate : Ask.t -> Answer.t
 val configure : Ask.t -> Answer.t
 
 val resume : Server.t -> unit
-(** Finds the configuration that was written down in an earlier life. *)
+(** Finds what was written down in an earlier life. *)
+
+val show_defaults : Ask.t -> Answer.t
+val default_fields : (string * Fields.kind) list
+val set_defaults : Ask.t -> Answer.t
+(** What counts for who says nothing, see {!Defaults}. *)
 
 val step_down_fields : (string * Fields.kind) list
 val step_down : Ask.t -> Answer.t

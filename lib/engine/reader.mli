@@ -1,7 +1,4 @@
-(** Runs a query on what {!Plan} chose. *)
-
-val on_scan : (string -> selector:Bson.t -> unit) ref
-(** Told of a query that looks at every document to find some of them. *)
+(** Runs a query in the {!Way} that was chosen for it. *)
 
 val find : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> give:(Raw.t -> 'a) -> 'a list
 (** In order and within the limits, without the projection.
@@ -25,7 +22,10 @@ val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a li
     one. *)
 
 val project : Observer.query -> Raw.t -> Bson.t
-val count : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> int
+
+val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t -> int
+(** @param most counts no further than that *)
+
 val distinct : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> string -> Bson.t list
 
 val weight : _ Catalog.work -> Catalog.collection -> int * bool
@@ -46,5 +46,11 @@ val aggregate :
 
 val first : ?vars:Query.Expr.vars -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
 (** What {!aggregate} begins with. *)
+
+val aggregate_over : ?most:int -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
+(** The same over documents that are in no collection. *)
+
+val plan : _ Catalog.work -> Catalog.collection -> Observer.query -> Query.Plan.about Query.Plan.t option
+(** How a query would be followed, and [None] in a collection that has had no documents yet. *)
 
 val explain : _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t
