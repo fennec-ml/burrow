@@ -136,6 +136,13 @@ let check_by_log entries ((c : Catalog.collection), docs) =
   let sorted docs = List.sort compare (List.map Codec.encode docs) in
   if sorted docs <> sorted (by_the_log entries c) then failwith (Printf.sprintf "%s has other documents than the log says" c.name)
 
+(* as a query finds them: of a time series that is not its buckets *)
+let shown txn (c : Catalog.collection) docs =
+  let w = Catalog.work txn in
+  match c.kind with
+  | Series series -> List.concat (Reader.find w c (Unpacked.all Query.Matcher.all) ~give:(fun ?score:_ bucket -> Unpacked.documents w series bucket))
+  | _ -> docs
+
 (* The number of the last change, and the documents of each collection.
    @param logged the log goes back to the first of them *)
 let check ?(logged = false) dir =
@@ -148,7 +155,7 @@ let check ?(logged = false) dir =
             let last, entries = check_log txn log in
             let found = List.map (fun c -> (c, check_collection txn c)) (Catalog.all catalog) in
             if logged then List.iter (check_by_log entries) found;
-            (last, List.map (fun ((c : Catalog.collection), docs) -> (c.name, docs)) found)))
+            (last, List.map (fun ((c : Catalog.collection), docs) -> (c.name, shown txn c docs)) found)))
   in
   check_pages (In_channel.with_open_bin (Filename.concat dir "data.mdb") In_channel.input_all);
   found

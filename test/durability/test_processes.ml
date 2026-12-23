@@ -31,11 +31,12 @@ let kill pid = Unix.kill pid Sys.sigkill; ignore (ended pid)
 
 let index db c = Engine.ensure_index db c ~name:"n" ~keys:(d [ ("n", i 1) ]) ~unique:false ~sparse:false
 
-(* Several fibers write until the process is killed, and say what has returned. Each document is changed and removed later, but
-   for every third one. *)
+(* Several fibers write until the process is killed, and say what has returned: each time a document and a measurement. The documents are
+   changed and removed later, but for every third one. *)
 let writes db told =
-  let c = Engine.collection db "t" in
+  let c = Engine.collection db "t" and series = Engine.collection db "s" in
   index db c;
+  Engine.create_collection db series ~kind:(Kind.series ~meta:"of" "at") ();
   let me = Unix.getpid () in
   let fiber f () =
     let rec go n =
@@ -48,6 +49,7 @@ let writes db told =
         Engine.commit_txn db tx
       end
       else ignore (Engine.insert db c doc);
+      ignore (Engine.insert db series (d [ ("at", Bson.Date (Int64.of_int (1000 * n))); ("of", i f); ("_id", id n) ]));
       if n mod 3 = 0 then begin
         output_string told (Printf.sprintf "%d-%d-%d\n" me f n);
         flush told
@@ -89,12 +91,14 @@ let wait_for what f =
 
 let check_all dir =
   let _, found = Whole.check dir in
-  let docs = Option.value ~default:[] (List.assoc_opt "t" found) in
-  let there = Hashtbl.create 1000 in
-  List.iter (fun doc -> Hashtbl.replace there (Bson.get doc "_id") ()) docs;
+  let there_in name =
+    let there = Hashtbl.create 1000 in
+    List.iter (fun doc -> Hashtbl.replace there (Bson.get doc "_id") ()) (Option.value ~default:[] (List.assoc_opt name found));
+    fun id -> if not (Hashtbl.mem there (Some (Bson.str id))) then fail (id ^ " is not there in " ^ name)
+  in
   (* the last line may be cut off *)
   let whole = match List.rev (told dir) with _ :: rest -> rest | [] -> [] in
-  List.iter (fun id -> if not (Hashtbl.mem there (Some (Bson.str id))) then fail (id ^ " is not there")) whole;
+  List.iter (fun name -> List.iter (there_in name) whole) [ "t"; "s" ];
   List.length whole
 
 (* ---- the tests ------------------------------------------------------------------------------------------------------------- *)

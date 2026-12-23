@@ -3,4 +3,7 @@
 (library
  (name burrow_system)
  (public_name burrow.system)
+ (foreign_stubs
+  (language c)
+  (names forks))
  (libraries burrow.core burrow.collation unix))

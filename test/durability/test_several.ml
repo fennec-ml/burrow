@@ -6,6 +6,8 @@ let d = Bson.doc
 let i = Bson.int
 let pick = Recorder.pick
 
+module Id = Query.Id
+
 let rec remove path =
   if Sys.is_directory path then begin
     Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);
@@ -23,7 +25,16 @@ let one id = d [ ("_id", i id) ]
 let key () = Random.int 60
 let doc id = d [ ("_id", i id); ("a", i (Random.int 10)); ("t", Bson.str (String.make (Random.int (pick [ 40; 40; 1500; 9000 ])) 't')) ]
 
-let write ?tx db c =
+let measurement () =
+  d [ ("at", Bson.Date (Int64.of_int (1000 * Random.int 5000))); ("of", i (Random.int 3)); ("t", Bson.str (String.make (Random.int (pick [ 40; 40; 1500 ])) 't')) ]
+
+let measure ?tx db c =
+  match Random.int 4 with
+  | 0 | 1 -> ignore (Engine.insert db ?tx c (measurement ()))
+  | 2 -> ignore (Engine.insert_many db ?tx c (List.init (Random.int 30) (fun _ -> measurement ())))
+  | _ -> ignore (Engine.remove db ?tx c (d [ ("of", i (Random.int 3)); ("at", d [ ("$lt", Bson.Date (Int64.of_int (1000 * Random.int 5000))) ]) ]))
+
+let write_one ?tx db c =
   match Random.int 7 with
   | 0 | 1 -> ( try ignore (Engine.insert db ?tx c (doc (key ()))) with Query.Refused.Refused _ -> ())
   | 2 | 3 -> let id = key () in ignore (Engine.update db ?tx c ~multi:false ~upsert:true (one id) (doc id))
@@ -31,9 +42,11 @@ let write ?tx db c =
   | 5 -> ignore (Engine.remove db ?tx c (one (key ())))
   | _ -> ignore (Engine.insert_many db ?tx ~ordered:false c (List.init (Random.int 30) (fun _ -> doc (key ()))))
 
-let transaction db c =
+let write ?tx db (c, series) = if Random.int 4 = 0 then measure ?tx db series else write_one ?tx db c
+
+let transaction db both =
   let tx = Engine.begin_txn db in
-  for _ = 0 to Random.int 5 do write ~tx db c done;
+  for _ = 0 to Random.int 5 do write ~tx db both done;
   Engine.commit_txn db tx
 
 let writes dir ?(pause = 0.0005) (level : Store.durability) =
@@ -41,12 +54,13 @@ let writes dir ?(pause = 0.0005) (level : Store.durability) =
   Eio.Switch.run @@ fun sw ->
   let db = Engine.open_ ~sw ~durability:level dir in
   Engine.keep_log db (Some Oplog.usual);
-  let c = Engine.collection db "t" in
+  let c = Engine.collection db "t" and series = Engine.collection db "s" in
+  Engine.create_collection db series ~kind:(Kind.series ~meta:"of" "at") ();
   Engine.ensure_index db c ~name:"a" ~keys:(one 1) ~unique:false ~sparse:false;
   Engine.ensure_index db c ~name:"a_t" ~keys:(d [ ("a", i 1); ("t", i (-1)) ]) ~unique:false ~sparse:false;
   let last () = (Engine.oplog_last db).lsn in
   while true do
-    if Random.int 5 = 0 then transaction db c else write db c;
+    if Random.int 5 = 0 then transaction db (c, series) else write db (c, series);
     (match level with
      | Full -> Recorder.safe (last ())
      | Relaxed when Random.int 20 = 0 -> let n = last () in Engine.sync db; Recorder.safe n
@@ -213,6 +227,43 @@ let%test_unit "whoever wants it safe saves what others have written who do not" 
   let state = session nothing ~number:1 ~times:0 ~images:0 in
   someone_cares nothing ~images:10;
   for _ = 1 to 12 do someone_cares state ~images:10 done
+
+(* ---- ids ------------------------------------------------------------------------------------------------------------------------- *)
+
+let said_by f =
+  let from, into = Unix.pipe () in
+  let pid = fork (fun () -> let out = Unix.out_channel_of_descr into in Marshal.to_channel out (f ()) []; flush out; Unix._exit 0) in
+  Unix.close into;
+  let said = In_channel.input_all (Unix.in_channel_of_descr from) in
+  check "it ended by itself" (snd (Unix.waitpid [] pid) = WEXITED 0);
+  Marshal.from_string said 0
+
+let%test_unit "each that was forked makes ids of its own" =
+  Burrow_system.install ();
+  let some () = List.concat (List.init 3 (fun _ -> [ Id.random_id (); Id.object_id () ])) in
+  let mine = some () in
+  let ids = mine @ List.concat (List.init 4 (fun _ -> said_by some)) in
+  check_eq "different ones" ~show:string_of_int ~expected:(List.length ids) ~got:(List.length (List.sort_uniq String.compare ids))
+
+let%test_unit "a bucket whose id is taken gets another one" =
+  let dir = begin_record nothing ~number:0 and forks = !Id.forks in
+  (* Those who are forked once take these for their own, and so all of them make the same. *)
+  Id.forks := Fun.const 1;
+  ignore (Id.object_id ());
+  let measure place () =
+    Eio_main.run @@ fun _ ->
+    Eio.Switch.run @@ fun sw ->
+    let db = Engine.open_ ~sw dir in
+    let c = Engine.collection db "s" in
+    Engine.create_collection db c ~kind:(Kind.series ~meta:"of" "at") ();
+    for n = 1 to 5 do ignore (Engine.insert db c (d [ ("at", Bson.Date 0L); ("of", i ((10 * place) + n)) ])) done;
+    Engine.close db
+  in
+  List.iter (fun place -> said_by (measure place)) [ 1; 2; 3 ];
+  Id.forks := forks;
+  Recorder.watch "";
+  let _, found = Whole.check dir in
+  check_eq "all are there" ~show:string_of_int ~expected:15 ~got:(List.length (List.assoc "s" found))
 
 (* "test_several.exe soak 1 100" is a long run, with these seeds *)
 let () =

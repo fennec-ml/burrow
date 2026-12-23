@@ -35,6 +35,13 @@ let fill t w c series ?before (bucket : Bucket.t) measurements =
   if taken <> [] then put t w c ?before filled (fun _ -> Measured (Codec.encode (Bucket.rows bucket.meta taken)));
   rest
 
+let there (w : Write.work) c key = Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records key)
+
+(* A bucket that is there would be lost with all that is in it, so nobody has to rely on ids that are made by chance. *)
+let rec begun w c series meta time =
+  let id = Bucket.new_id (Bucket.rounded series time) in
+  if there w c (Index.id id) = None then Bucket.begun ~id meta else begun w c series meta time
+
 (* all with this meta *)
 let rec put_all t w c series meta = function
   | [] -> ()
@@ -42,7 +49,7 @@ let rec put_all t w c series meta = function
     let before, bucket =
       match with_room w c series meta first with
       | Some (doc, bucket) -> (Some doc, bucket)
-      | None -> (None, Bucket.begun ~id:(Bucket.new_id (Bucket.rounded series first.time)) meta)
+      | None -> (None, begun w c series meta first.time)
     in
     put_all t w c series meta (fill t w c series ?before bucket measurements)
 
@@ -112,7 +119,6 @@ let insert t (w : Write.work) c series doc =
 let buckets w c q =
   Catalog.settle w;
   List.concat (List.of_seq (Seq.map (List.map Raw.key) (Reader.found w c q)))
-let there (w : Write.work) c key = Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records key)
 
 (* and how many measurements are gone with it *)
 let delete t w c bucket =

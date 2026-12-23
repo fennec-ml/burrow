@@ -56,7 +56,7 @@ let one id = d [ ("_id", i id) ]
 let some () = let n = Random.int 10 in d [ ("a", d [ ("$gte", i n); ("$lt", i (n + 2)) ]) ]
 let change () = d [ ("$set", d [ ("b", Bson.str (string_of_int (Random.int 50))); ("t", Bson.str (text ())) ]); ("$inc", d [ ("a", i 1) ]) ]
 
-let write ?tx db c =
+let write_one ?tx db c =
   match Random.int 12 with
   | 0 | 1 | 2 | 3 -> ( try ignore (Engine.insert db ?tx c (doc (key ()))) with Query.Refused.Refused _ -> ())
   | 4 | 5 | 6 -> ignore (Engine.update db ?tx c ~multi:false ~upsert:(Random.bool ()) (one (key ())) (change ()))
@@ -65,18 +65,38 @@ let write ?tx db c =
   | 10 -> ignore (Engine.update db ?tx c ~multi:true ~upsert:false (some ()) (change ()))
   | _ -> ignore (Engine.remove db ?tx c (some ()))
 
-let transaction db c =
+(* There is a time series as well, whose buckets are written as a whole or by what has come to them. *)
+let documents db = Engine.collection db "t"
+let series db = Engine.collection db "s"
+let place () = i (Random.int 3)
+
+let measurement () =
+  let more = if Random.int 4 = 0 then [ ("x", Bson.str (text ())) ] else [] in
+  d ([ ("at", Bson.Date (Int64.of_int (1000 * Random.int 10_000))); ("place", place ()); ("v", i (Random.int 1000)) ] @ more)
+
+let measure ?tx db c =
+  match Random.int 8 with
+  | 0 | 1 | 2 | 3 -> ignore (Engine.insert db ?tx c (measurement ()))
+  | 4 | 5 -> ignore (Engine.insert_many db ?tx c (List.init (Random.int 30) (fun _ -> measurement ())))
+  | 6 -> ignore (Engine.remove db ?tx c (d [ ("v", d [ ("$lt", i (Random.int 400)) ]) ]))
+  | _ -> ignore (Engine.update db ?tx c ~multi:true ~upsert:false (d [ ("place", place ()) ]) (d [ ("$set", d [ ("place", place ()) ]) ]))
+
+let write ?tx db = if Random.int 4 = 0 then measure ?tx db (series db) else write_one ?tx db (documents db)
+
+let transaction db =
   let tx = Engine.begin_txn db in
-  for _ = 0 to Random.int 6 do write ~tx db c done;
+  for _ = 0 to Random.int 6 do write ~tx db done;
   if Random.int 4 = 0 then Engine.abort_txn db tx else Engine.commit_txn db tx
 
 let number db = (Engine.oplog_last db).lsn
-let content ?tx db = Engine.find db ?tx (Engine.collection db "t") ~sort:(one 1) all
+let together docs measured = docs @ List.sort Bson.compare measured
+let content ?tx db = together (Engine.find db ?tx (documents db) ~sort:(one 1) all) (Engine.find db ?tx (series db) all)
 let same = List.equal Bson.same
 
 let indexes db =
-  let index name keys = Engine.ensure_index db (Engine.collection db "t") ~name ~keys:(d keys) ~unique:false ~sparse:false in
-  [ (fun () -> Engine.create_collection db (Engine.collection db "t") ()); (fun () -> index "a" [ ("a", i 1) ]); (fun () -> index "b_a" [ ("b", i (-1)); ("a", i 1) ]) ]
+  let index of_ name keys () = Engine.ensure_index db (of_ db) ~name ~keys:(d keys) ~unique:false ~sparse:false in
+  [ (fun () -> Engine.create_collection db (documents db) ()); index documents "a" [ ("a", i 1) ]; index documents "b_a" [ ("b", i (-1)); ("a", i 1) ];
+    (fun () -> Engine.create_collection db (series db) ~kind:(Kind.series ~meta:"place" "at") ()); index series "v" [ ("v", i 1) ] ]
 
 let promise run p = run.promises <- (Recorder.position (), p) :: run.promises
 let promised run place = match List.find_opt (fun (from, _) -> from <= place) run.promises with Some (_, p) -> p | None -> Safe 0
@@ -98,12 +118,11 @@ let work run db ~level ~steps =
   let sync () = syncing := true; if Random.bool () then save () else follow (); syncing := false in
   note ();
   List.iter (fun make -> make (); note ()) (indexes db);
-  let c = Engine.collection db "t" in
   let views = ref [] in
   let look (tx, docs) = if not (same docs (content ~tx db)) then fail "a snapshot has changed"; Engine.abort_txn db tx in
   Eio.Switch.run (fun sw ->
       for _ = 1 to steps do
-        if Random.int 5 = 0 then transaction db c else write db c;
+        if Random.int 5 = 0 then transaction db else write db;
         note ();
         if level <> No_sync && (not !syncing) && Random.int 4 = 0 then Eio.Fiber.fork ~sw sync;
         if Random.int 40 = 0 then views := (Engine.begin_txn ~snapshot:true db, content db) :: !views;
@@ -117,7 +136,8 @@ let work run db ~level ~steps =
 
 let look_at run ~least dir what =
   let n, found = Whole.check dir in
-  let docs = Option.value ~default:[] (List.assoc_opt "t" found) in
+  let of_ name = Option.value ~default:[] (List.assoc_opt name found) in
+  let docs = together (of_ "t") (of_ "s") in
   if n < least then fail (Printf.sprintf "%s: change %d is there, but %d was safe" what n least);
   let expected = match Hashtbl.find_opt run.states n with Some docs -> docs | None when n = 0 -> [] | None -> fail (Printf.sprintf "%s: change %d is not the last of a transaction" what n) in
   if not (same expected docs) then fail (Printf.sprintf "%s: other documents than after change %d" what n);
@@ -165,7 +185,7 @@ let end_by_closing run db =
 
 (* The system still has all that was written. If it can be, the process is just saving something. *)
 let end_by_killing run db =
-  write db (Engine.collection db "t");
+  write db;
   let n = number db in
   Hashtbl.replace run.states n (content db);
   let limit = Unix.gettimeofday () +. Random.float 0.2 in

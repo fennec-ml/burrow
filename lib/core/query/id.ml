@@ -1,23 +1,32 @@
 let unmistakable = "23456789ABCDEFGHJKLMNPQRSTWXYZabcdefghijkmnopqrstuvwxyz"
 
 (* Seeded from the system, one per domain. The generator of Stdlib starts every process, and every browser tab, from the same
-   seed: two of them would hand out the same ids. *)
-let state = Domain.DLS.new_key (fun () -> Random.State.make_self_init ())
-let default_rng n = Random.State.int (Domain.DLS.get state) n
-let random () = Random.State.float (Domain.DLS.get state) 1.
+   seed: two of them would hand out the same ids. So would a process and one that was forked from it, until that begins anew. *)
+type source = { random : Random.State.t; process : string; mutable count : int; since : int }
 
-let random_id ?(n = 17) ?(rng = default_rng) () =
+let forks = ref (Fun.const 0)
+
+let anew () =
+  let random = Random.State.make_self_init () in
+  let process = String.init 10 (fun _ -> "0123456789abcdef".[Random.State.int random 16]) in
+  { random; process; count = Random.State.int random 0x1000000; since = !forks () }
+
+let own = Domain.DLS.new_key (fun () -> ref (anew ()))
+let source () = let it = Domain.DLS.get own in if !it.since <> !forks () then it := anew (); !it
+
+let random () = Random.State.float (source ()).random 1.
+
+let random_id ?(n = 17) ?rng () =
+  let rng = match rng with Some rng -> rng | None -> Random.State.int (source ()).random in
   let len = String.length unmistakable in
   String.init n (fun _ -> unmistakable.[rng len])
 
 (* the seconds, five random bytes of the process and three that count up *)
-let machine = Domain.DLS.new_key (fun () -> (String.init 10 (fun _ -> "0123456789abcdef".[default_rng 16]), ref (default_rng 0x1000000)))
-
 let object_id () =
-  let machine, count = Domain.DLS.get machine in
-  count := (!count + 1) land 0xffffff;
-  let seconds = match !Calendar.now () with ms -> Int64.div ms 1000L | exception Refused.Refused _ -> Int64.of_int (default_rng 0x3fffffff) in
-  Printf.sprintf "%08Lx%s%06x" (Int64.logand seconds 0xffffffffL) machine !count
+  let it = source () in
+  it.count <- (it.count + 1) land 0xffffff;
+  let seconds = match !Calendar.now () with ms -> Int64.div ms 1000L | exception Refused.Refused _ -> Int64.of_int (Random.State.int it.random 0x3fffffff) in
+  Printf.sprintf "%08Lx%s%06x" (Int64.logand seconds 0xffffffffL) it.process it.count
 
 (* a name with a dollar is for a reference *)
 let rec plain : Bson.t -> unit = function

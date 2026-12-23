@@ -1,5 +1,6 @@
 (** What a browser has of its own, and a program does not: the clock, time zones by name, which come from the [zoneinfo] files of the
-    machine, the properties of Unicode for [\p{L}] in a regular expression, and the orders of the languages for collations. *)
+    machine, the properties of Unicode for [\p{L}] in a regular expression, the orders of the languages for collations, and other processes that were
+    forked from it. *)
 
 val install : unit -> unit
 (** [burrow] and [burrow.db] do this when they are linked. *)

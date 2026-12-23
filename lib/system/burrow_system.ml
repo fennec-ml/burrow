@@ -176,7 +176,13 @@ let zone name =
 
 let now () = Int64.of_float (Unix.gettimeofday () *. 1000.)
 
+external watch_forks : unit -> int = "burrow_watch_forks"
+external forks : unit -> int = "burrow_forks" [@@noalloc]
+
+let () = ignore (watch_forks ())
+
 let install () =
+  Id.forks := forks;
   Calendar.zones := zone;
   Calendar.now := now;
   Pattern.properties := Unicode.property;

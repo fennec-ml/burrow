@@ -13,6 +13,10 @@ val object_id : unit -> string
 val random : unit -> float
 (** From 0 to 1. *)
 
+val forks : (unit -> int) ref
+(** How often this process, or one that it comes from, was forked: when that is another number, the ids of the other process are not continued here.
+    [burrow.system] sets it. *)
+
 val check : Bson.t -> unit
 (** An [_id] can be anything but an array or a pattern, and no name in it begins with a dollar, but for those of a reference:
     [{$ref: "users", $id: 1}].
