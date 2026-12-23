@@ -82,22 +82,25 @@ let parts scan =
 
 type column = { field : Key.field; arrays : int }
 
+(* the arrays that Path.arrays tells of at the first [n] names, and those behind them *)
+let at_first n arrays = if n > Path.bits then arrays else arrays land ((1 lsl n) - 1)
+let behind n arrays = arrays land lnot ((1 lsl min n Path.bits) - 1)
+
 (* Whether one entry of the index has to meet both: there is no array on the way to both fields, or they are asked of the same
    element. *)
 let together ((x : Facts.t), a) ((y : Facts.t), b) =
   let rec common n (p : Path.t) (q : Path.t) =
     if not (String.equal p.name q.name) then n else match (p.rest, q.rest) with Some p, Some q -> common (n + 1) p q | _ -> n + 1
   in
-  let arrays = if a.arrays land b.arrays = 0 then 0 else a.arrays land ((1 lsl common 0 a.field.path b.field.path) - 1) in
-  arrays = 0 || arrays < 1 lsl List.fold_left (fun n ((names, _) as e) -> if List.mem e y.elements then max n names else n) 0 x.elements
+  let shared = if a.arrays land b.arrays = 0 then 0 else at_first (common 0 a.field.path b.field.path) a.arrays in
+  behind (List.fold_left (fun n ((names, _) as e) -> if List.mem e y.elements then max n names else n) 0 x.elements) shared = 0
 
 (* A number in a path can lead to an element that is an array, which is one value in an index and several in a selector. And
    where only some elements have the field, the others have no entry, neither then nor in a sparse index. *)
 let doubtful ~sparse column ranges =
   let rec numbered (p : Path.t) = p.index >= 0 || Option.fold ~none:false ~some:numbered p.rest in
-  let rec last (p : Path.t) = match p.rest with None -> 1 | Some rest -> 2 * last rest in
   let numbered = numbered column.field.path in
-  column.arrays <> 0 && ((numbered && column.arrays land last column.field.path <> 0) || ((numbered || sparse) && Bounds.includes ranges Null))
+  column.arrays <> 0 && ((numbered && column.arrays land Path.last column.field.path <> 0) || ((numbered || sparse) && Bounds.includes ranges Null))
 
 (* What is asked of the places in a column, if anything is. *)
 let located (spec : Key.spec) facts column =
@@ -120,7 +123,7 @@ let constrain ~sparse taken facts column =
     if not (String.equal f.name column.field.name) then None
     else
       let inside = List.fold_left (fun n (names, _) -> max n names) 0 f.elements in
-      match Bounds.of_condition ~arrays:(column.arrays lsr inside <> 0) f.condition with
+      match Bounds.of_condition ~arrays:(behind inside column.arrays <> 0) f.condition with
       | Some (ranges, exact) when (not (doubtful ~sparse column ranges)) && List.for_all (together (f, column)) taken -> Some (f, ranges, exact)
       | _ -> None
   in

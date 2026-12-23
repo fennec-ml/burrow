@@ -175,6 +175,11 @@ let rec follow start element path (v : Bson.t) =
 
 let place path doc = let path = Some path in follow path (-1) path doc
 
+(* Each name has a bit, but there are only as many as an int has everywhere. An array behind the last of them is told by all of them. *)
+let bits = 30
+let next bit = if bit land (1 lsl (bits - 1)) <> 0 then -1 else 2 * bit
+let rec last path = match path.rest with None -> 1 | Some rest -> next (last rest)
+
 (* [bit] is the one for the value behind the next name *)
 let rec arrays bit path (v : Bson.t) =
   match v with Document fields -> ( match Bson.field path.name fields with Some v -> arrays_at bit path.rest v | None -> 0) | _ -> 0
@@ -183,9 +188,9 @@ and arrays_at bit rest (v : Bson.t) =
   match (v, rest) with
   | Array _, None -> bit
   | Array elements, Some path ->
-    let numbered = match List.nth_opt elements path.index with Some e -> arrays_at (2 * bit) path.rest e | None | (exception Invalid_argument _) -> 0 in
-    List.fold_left (fun found e -> found lor arrays (2 * bit) path e) (bit lor numbered) elements
-  | v, Some path -> arrays (2 * bit) path v
+    let numbered = match List.nth_opt elements path.index with Some e -> arrays_at (next bit) path.rest e | None | (exception Invalid_argument _) -> 0 in
+    List.fold_left (fun found e -> found lor arrays (next bit) path e) (bit lor numbered) elements
+  | v, Some path -> arrays (next bit) path v
   | _, None -> 0
 
 let arrays = arrays 1

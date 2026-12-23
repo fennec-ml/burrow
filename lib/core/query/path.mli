@@ -75,7 +75,14 @@ val tuples : ?sparse:bool -> parallel:int -> t list -> Bson.t -> Bson.t list lis
       a field of its elements *)
 
 val arrays : t -> Bson.t -> int
-(** Where there are arrays on the way: the first bit is for the value behind the first name, and so on. *)
+(** Where there are arrays on the way: the first bit is for the value behind the first name, and so on. Behind the last one that has a
+    bit, an array is everywhere: -1. *)
+
+val bits : int
+(** So many names have one. *)
+
+val last : t -> int
+(** The bit for the value at the end of the path. *)
 
 val empty : Bson.t
 (** Stands for the inside of an empty array, which sorts before null. Compare with [==]: [[[]]] has an ordinary one inside. *)
