@@ -74,7 +74,8 @@ let%test_unit "a command waits, or is done with a write concern error" =
 let%test_unit "one program is meant, or one collection" =
   with_failing (fun server ~ask:_ ~answer ~point ->
       let other = server.connect () in
-      let hello = [ ("hello", i 1); ("client", d [ ("application", d [ ("name", s "shop") ]) ]) ] in
+      let of_itself = [ ("driver", d [ ("name", s "ours"); ("version", s "1") ]); ("os", d [ ("type", s "any") ]) ] in
+      let hello = [ ("hello", i 1); ("client", d (("application", d [ ("name", s "shop") ]) :: of_itself)) ] in
       ignore (point (s "alwaysOn") ~data:[ commands [ "hello"; "count" ]; ("appName", s "shop"); ("namespace", s "t.c"); ("errorCode", i 91) ]);
       is "not this one" "n" (i 0) (answer count);
       ignore (Client.run other ~db:"admin" hello);

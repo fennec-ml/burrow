@@ -3,7 +3,7 @@ open Query
 
 let named (ask : Ask.t) = Role.make (Users.name_asked ask) ~db:ask.db
 let id (r : Role.t) = Accounts.id ~db:r.db r.role
-let privileges_named (ask : Ask.t) = List.map Privilege.of_bson (Fields.list ask.cmd "privileges")
+let privileges_named (ask : Ask.t) = List.map Privilege.given (Fields.list ask.cmd "privileges")
 let not_built_in r = if Built_in.is r then Refused.refuse 2 "%s is a built-in role and cannot be modified" (Role.shown r)
 let not_found r = Refused.refuse 31 "Role %s not found" (Role.shown r)
 
@@ -11,7 +11,7 @@ let not_found r = Refused.refuse 31 "Role %s not found" (Role.shown r)
 
 (* one of a database reaches no further than that; those of admin reach everywhere *)
 let stays_within (r : Role.t) privileges roles =
-  let within (p : Privilege.t) = match p.resource with Collections { db; _ } -> db = r.db | Cluster | Everything -> false in
+  let within (p : Privilege.t) = match p.resource with Collections { db; _ } | Buckets { db; _ } -> db = r.db | Cluster | Everything -> false in
   if r.db <> Accounts.home then begin
     if not (List.for_all within privileges) then
       Refused.refuse 49 "Roles on the '%s' database cannot be granted privileges that target other databases or the cluster" r.db;
@@ -30,7 +30,7 @@ let can_have (ask : Ask.t) r roles =
 
 (* ---- making and changing ------------------------------------------------------------------------------------- *)
 
-let fields name = Fields.[ (name, Text); ("privileges", Each (make ~needed:[ "resource"; "actions" ] [ ("resource", Object); ("actions", List) ])); ("roles", List); ("authenticationRestrictions", List) ]
+let fields name = Fields.[ (name, Text); ("privileges", Each (Part Privilege.fields)); ("roles", List); ("authenticationRestrictions", List) ]
 let create_fields = fields "createRole"
 let update_fields = fields "updateRole"
 let bson_of_privileges privileges = Bson.Array (List.map Privilege.bson (Privilege.merge privileges))
@@ -83,7 +83,7 @@ let change_privileges f (ask : Ask.t) =
   if privileges = [] then Refused.refuse 2 "%s command requires a non-empty \"privileges\" array" ask.name;
   not_built_in r;
   if ask.name = "grantPrivilegesToRole" then stays_within r privileges [];
-  let changed doc = Users.with_field doc "privileges" (bson_of_privileges (f (List.map Privilege.of_bson (Fields.list doc "privileges")) privileges)) in
+  let changed doc = Users.with_field doc "privileges" (bson_of_privileges (f (List.filter_map Privilege.kept (Fields.list doc "privileges")) privileges)) in
   change ask r changed
 
 let grant_privileges = change_privileges ( @ )

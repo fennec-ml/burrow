@@ -102,8 +102,10 @@ let add_int64 o n = let at = room o 8 in Bytes.set_int64_le o.bytes at n
 let add_raw o s = let n = String.length s in let at = room o n in Bytes.blit_string s 0 o.bytes at n
 let add_string o s = add_int32 o (String.length s + 1); add_raw o s; add_byte o 0
 
+let rec has_zero s at = at < String.length s && (String.unsafe_get s at = '\000' || has_zero s (at + 1))
+
 let add_name o s =
-  if String.contains s '\000' then invalid_arg "Codec: a zero byte in a name";
+  if has_zero s 0 then invalid_arg "Codec: a zero byte in a name";
   add_raw o s;
   add_byte o 0
 
@@ -143,6 +145,13 @@ let tag : Bson.t -> int = function
 
 let start o tag name = add_byte o tag; add_name o name
 
+(* The elements of an array have their numbers for names. *)
+let rec add_digits o n =
+  if n >= 10 then add_digits o (n / 10);
+  add_byte o (48 + (n mod 10))
+
+let start_nth o tag n = add_byte o tag; add_digits o n; add_byte o 0
+
 let rec add_field o name v = start o (tag v) name; add_value o v
 and add_fields o d = List.iter (fun (name, v) -> add_field o name v) d; add_byte o 0
 and add_document o d = measured o (fun () -> add_fields o d)
@@ -152,7 +161,7 @@ and add_value o (v : Bson.t) =
   | Float f -> add_int64 o (Int64.bits_of_float f)
   | String s | Code s | Symbol s -> add_string o s
   | Document d -> add_document o d
-  | Array l -> measured o (fun () -> List.iteri (fun i v -> add_field o (string_of_int i) v) l; add_byte o 0)
+  | Array l -> measured o (fun () -> List.iteri (fun i v -> start_nth o (tag v) i; add_value o v) l; add_byte o 0)
   | Binary { subtype; data } ->
     add_int32 o (String.length data + if subtype = 2 then 4 else 0);
     add_byte o subtype;
@@ -179,7 +188,7 @@ let rec add_part o name = function
   | Parts l -> start o 0x03 name; add_parts o l
   | Raws docs ->
     start o 0x04 name;
-    measured o (fun () -> List.iteri (fun i doc -> add_part o (string_of_int i) (Raw doc)) docs; add_byte o 0)
+    measured o (fun () -> List.iteri (fun i doc -> start_nth o 0x03 i; add_raw o doc) docs; add_byte o 0)
 
 and add_parts o l = measured o (fun () -> List.iter (fun (name, p) -> add_part o name p) l; add_byte o 0)
 

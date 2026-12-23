@@ -124,8 +124,8 @@ let database action db = On_database { db; action }
 let of_roles action ask = List.map (fun (r : Role.t) -> database action r.db) (Users.roles_named ask)
 
 let of_privileges action (ask : Ask.t) =
-  let one (p : Privilege.t) = match p.resource with Collections { db; _ } -> database action db | Cluster | Everything -> database action Accounts.home in
-  List.map one (List.map Privilege.of_bson (Fields.list ask.cmd "privileges"))
+  let one (p : Privilege.t) = match p.resource with Collections { db; _ } | Buckets { db; _ } -> database action db | Cluster | Everything -> database action Accounts.home in
+  List.map one (List.map Privilege.given (Fields.list ask.cmd "privileges"))
 
 let there (ask : Ask.t) name action = if Fields.there ask.cmd name then [ action ] else []
 
@@ -198,12 +198,8 @@ let rules : (string * rule) list =
       ("revokeRolesFromRole", Needs (of_roles "revokeRole")); ("grantPrivilegesToRole", Needs (of_privileges "grantRole"));
       ("revokePrivilegesFromRole", Needs (of_privileges "revokeRole")); ("rolesInfo", Needs sees_roles); ("_mergeAuthzCollections", Needs merges_users) ]
 
-let table =
-  let table = Hashtbl.create 128 in
-  List.iter (fun (name, rule) -> Hashtbl.replace table name rule) rules;
-  table
-
-let find name = Hashtbl.find_opt table name
+let table = Named.of_list rules
+let find name = Named.find_opt table name
 
 (* ---- letting them in ----------------------------------------------------------------------------------------------- *)
 

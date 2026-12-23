@@ -5,6 +5,7 @@ type t = {
   mutable quiet : bool;  (** connections that come and go are not told *)
   mutable slow_ms : int option;  (** commands that take longer are told as {!Event.Slow} *)
   mutable transaction_seconds : int;  (** a transaction that is open longer is aborted *)
+  mutable lock_ms : int;  (** how long a transaction waits for others that write *)
   mutable cursor_ms : int;  (** a cursor that nobody uses for longer is closed *)
   mutable expire_seconds : int;  (** how often documents that have expired are removed; the engine does it every minute by itself *)
   mutable sha1_rounds : int;

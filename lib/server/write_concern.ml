@@ -6,16 +6,22 @@ let fields = Fields.(make [ ("w", Any); ("j", Truth); ("fsync", Truth); ("wtimeo
 
 let check_w ~alone (w : Bson.t) =
   match (w, Bson.as_float w) with
+  | _, Some n when Float.is_nan n -> Refused.refuse 9 "w cannot be NaN"
+  | Document [], _ -> Refused.refuse 9 "tagged write concern requires tags"
+  | String s, _ when String.contains s '\000' -> Refused.refuse 9 "w has illegal embedded NUL byte, w: %s" s
   | _, Some n when n < 0. || n > 50. -> Refused.refuse 9 "w has to be a non-negative number and not greater than 50; found: %s" (Shown.value w)
   | _, Some n when n > 1. && alone -> Refused.refuse 2 "cannot use 'w' > 1 when a host is not replicated"
   | _, Some _ | String "majority", _ -> ()
+  | Document tags, _ when List.exists (fun (_, v) -> not (Fields.is_number v)) tags ->
+    let name, v = List.find (fun (_, v) -> not (Fields.is_number v)) tags in
+    Refused.refuse 9 "tags must be a single level document with only number values; found: %s: %s" name (Shown.value v)
   | (String _ | Document _), _ when not alone -> ()
   | (String _ | Document _), _ -> Refused.refuse 2 "cannot use non-majority 'w' mode %s when a host is not a member of a replica set" (Shown.value w)
   | _ -> Refused.refuse 9 "w has to be a number, string, or object; found: %s" (Schema.type_name w)
 
 let read ~alone d =
   Fields.check_all fields "WriteConcernOptions" d;
-  let j = Fields.flag d "j" and w = Bson.get d "w" in
+  let j = Fields.flag d "j" and w = match Bson.get d "w" with Some Null -> None | w -> w in
   if j && Fields.flag d "fsync" then Refused.refuse 9 "fsync and j options cannot be used together";
   Option.iter (check_w ~alone) w;
   { w; wtimeout = Option.value ~default:0 (Option.bind (Bson.get d "wtimeout") Fields.whole); durable = j || Fields.flag d "fsync" || w = Some (String "majority") }

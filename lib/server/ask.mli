@@ -39,9 +39,9 @@ val collection_name : t -> Bson.t option -> string
 val collection : t -> string
 (** The one that the command names first, as in [{find: "people"}]. *)
 
-val not_system : t -> string -> string
+val to_write : t -> string -> string
 (** For a collection that is written to.
-    @raise Query.Refused.Refused (73) for the names that MongoDB keeps for itself *)
+    @raise Query.Refused.Refused (73) for the names that MongoDB keeps for itself, and those with a [$] *)
 
 val engine : t -> Engine.t
 (** Of the database, which is made if it is not there. *)

@@ -39,7 +39,7 @@ let made_roles t =
 let own_privileges t r =
   match Built_in.privileges r with
   | Some privileges -> privileges
-  | None -> Option.fold ~none:[] ~some:(fun doc -> List.map Privilege.of_bson (Fields.list doc "privileges")) (role t r)
+  | None -> Option.fold ~none:[] ~some:(fun doc -> List.filter_map Privilege.kept (Fields.list doc "privileges")) (role t r)
 
 let given_by t r = if Built_in.is r then [] else Option.fold ~none:[] ~some:roles_of (role t r)
 
