@@ -184,7 +184,7 @@ let rec hash v =
   | Int _ | Int64 _ | Float _ | Decimal128 _ -> (
     match as_float v with Some f -> Hashtbl.hash (if f = 0. then 0. else f) | None -> 2)
   | String s | Symbol s | Object_id s | Code s -> Hashtbl.hash s
-  | Document d -> List.fold_left (fun h (k, v) -> (((h * 31) + Hashtbl.hash k) * 31) + hash v) 4 d
+  | Document d | Code_with_scope (_, d) -> List.fold_left (fun h (k, v) -> (((h * 31) + Hashtbl.hash k) * 31) + hash v) 4 d
   | Array l -> List.fold_left (fun h v -> (h * 31) + hash v) 5 l
   | v -> Hashtbl.hash v
 

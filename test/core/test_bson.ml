@@ -38,6 +38,12 @@ let%test "nan is one value, as an index needs it to be" = (Bson.equal (Bson.floa
 let%test "compare orders by BSON type precedence (number before string)" =
   Bson.compare (i 1) (Bson.str "a") < 0 && Bson.compare (Bson.str "a") (i 1) > 0
 
+let%test "equal values have equal hashes" =
+  let same (a, b) = Bson.equal a b && Bson.hash a = Bson.hash b in
+  let within v = [ v; d [ ("a", v) ]; Bson.array [ v ]; Bson.Code_with_scope ("f", [ ("a", v) ]) ] in
+  List.for_all (fun (a, b) -> List.for_all same (List.combine (within a) (within b)))
+    [ (i 1, Float 1.); (i 1, Decimal128 "1.0"); (Float 0., Float (-0.)); (Int64 5L, i 5); (Decimal128 "NaN", Float nan); (Symbol "a", String "a") ]
+
 (* ── Id ── *)
 let%test "object_id is 24 hex chars" =
   let s = Id.object_id () in
