@@ -3,7 +3,7 @@ type document = Query.Text_index.document = { id : string; prefix : string; valu
 (* the words of the documents with one prefix *)
 type words = { prefix : string; lists : (string * Postings.writer) array }
 
-type t = { count : int; documents : (string * Score.string_ array) list; languages : Language.t list; words : words list }
+type t = { count : int; documents : (string * Score.strings) list; languages : Language.t list; words : words list }
 
 let documents t = List.rev t.documents
 let languages t = t.languages
@@ -23,7 +23,7 @@ let add fields vocabulary ~pause t (prefix, documents) =
     pause size;
     let gather word places = if Vocabulary.add word t.count places then words := word :: !words in
     let { Analysis.strings; odd = is_odd; languages } = Analysis.document vocabulary fields value gather in
-    if strings = [||] then t
+    if strings.each = [||] then t
     else begin
       if is_odd then Postings.add odd t.count Postings.once;
       let others = List.filter (fun language -> not (List.memq language t.languages)) languages in
@@ -31,8 +31,13 @@ let add fields vocabulary ~pause t (prefix, documents) =
     end
   in
   let t = List.fold_left analyse t documents in
-  let sorted = Array.of_list !words in
-  Array.stable_sort Vocabulary.order sorted;
+  let sorted = Array.of_list !words and compared = ref 0 in
+  let order a b =
+    incr compared;
+    Query.Pace.at !compared;
+    Vocabulary.order a b
+  in
+  Array.stable_sort order sorted;
   let lists = Array.map (fun (word : Vocabulary.word) -> (word.key, Vocabulary.take word)) sorted in
   let lists = if Postings.documents odd = 0 then lists else Array.append lists [| (Term.odd, odd) |] in
   { t with words = { prefix; lists } :: t.words }
@@ -54,5 +59,5 @@ let make ?(pause = ignore) fields documents =
   Vocabulary.use (fun vocabulary -> List.fold_left (add fields vocabulary ~pause) nothing (by_prefix documents))
 
 let write t writer =
-  let write { prefix; lists } = Array.iter (fun (key, list) -> Segment.add writer (prefix ^ key) list) lists in
+  let write { prefix; lists } = Array.iteri (fun at (key, list) -> Query.Pace.at at; Segment.add writer (prefix ^ key) list) lists in
   List.iter write (List.rev t.words)

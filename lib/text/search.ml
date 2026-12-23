@@ -1,14 +1,14 @@
-type phrase = { text : string; folded : string; turkish : string; terms : string list }
+type phrase = { text : string; folded : string; turkish : string; terms : Term.Set.t }
 
 type t = {
   language : Language.t;
   case : bool;
   diacritics : bool;
-  terms : string list;
+  terms : Term.Set.t;
   phrases : phrase list;
-  not_terms : string list;
+  not_terms : Term.Set.t;
   not_phrases : phrase list;
-  exact : string list option;
+  exact : Term.Set.t option;
 }
 
 (* ---- what is written there ----------------------------------------------------------------------------- *)
@@ -18,11 +18,11 @@ type written = { words : string list; quoted : string list; not_words : string l
 (* MongoDB does not count a tab among them. *)
 let is_blank = function ' ' | '\n' | '\011' | '\012' | '\r' -> true | _ -> false
 
+(* A zero byte is the end of the words, or of those that are excluded if it is among them. Phrases go on, and one that has it is in no text. *)
 let read (language : Language.t) text =
-  let text = Words.text_of text in
   let found = ref { words = []; quoted = []; not_words = []; not_quoted = [] } in
-  let excluded = ref false in
-  let quote = ref None in
+  let excluded = ref false and quote = ref None in
+  let words_end = ref false and not_words_end = ref false in
   let part first last = String.sub text first (last - first) in
   let after_blank at = if !quote = None && (at = 0 || is_blank text.[at - 1]) then excluded := false in
   let phrase first last =
@@ -35,9 +35,11 @@ let read (language : Language.t) text =
     match (text.[at], !quote) with
     | '"', None -> quote := Some (at + 1)
     | '"', Some first ->
-        phrase first at;
-        quote := None
+      phrase first at;
+      quote := None
     | '-', None when starts -> excluded := true
+    | '\000', _ when not !excluded -> words_end := true
+    | '\000', None -> not_words_end := true
     | _ -> ()
   in
   let seen = ref 0 in
@@ -47,28 +49,46 @@ let read (language : Language.t) text =
     seen := last;
     after_blank first;
     let word = part first last in
-    if not !excluded then found := { !found with words = word :: !found.words }
-    else if !quote = None then found := { !found with not_words = word :: !found.not_words }
+    if not (!excluded || !words_end) then found := { !found with words = word :: !found.words }
+    else if !excluded && !quote = None && not !not_words_end then found := { !found with not_words = word :: !found.not_words }
   in
-  Words.iter ~apostrophe:language.apostrophe text word;
+  let words_of first last = Words.iter ~apostrophe:language.apostrophe (part first last) (fun a b -> word (first + a) (first + b)) in
+  let rec from first =
+    match String.index_from_opt text first '\000' with
+    | Some zero ->
+      words_of first zero;
+      from (zero + 1)
+    | None -> words_of first (String.length text)
+  in
+  from 0;
   signs_until (String.length text);
   !found
 
 (* ---- what it asks for ------------------------------------------------------------------------------------- *)
 
 (* To MongoDB the case of a phrase never counts in a Turkish text. *)
-let folded ~turkish ~case ~diacritics text = Letters.fold ~turkish ~case:(case && not turkish) ~diacritics text
+let folded ~turkish ~case ~diacritics text =
+  Query.Pace.after (String.length text / 8);
+  Letters.fold ~turkish ~case:(case && not turkish) ~diacritics text
 
 let make ?(case = false) ?(diacritics = false) ~language text =
   let { words; quoted; not_words; not_quoted } = read language text in
-  let that_count = List.filter (fun word -> not (Language.leaves_out language word)) in
-  let terms ~case ~diacritics words = List.sort_uniq String.compare (List.map (Language.stem ~case ~diacritics language) (that_count words)) in
+  let terms ~case ~diacritics words =
+    let terms = ref Term.Set.empty in
+    let add at word =
+      Query.Pace.at at;
+      if not (Language.leaves_out language word) then terms := Term.Set.add (Language.stem ~case ~diacritics language word) !terms
+    in
+    List.iteri add words;
+    !terms
+  in
   let words_of text =
     let words = ref [] in
     Words.iter ~apostrophe:language.apostrophe text (fun first last -> words := String.sub text first (last - first) :: !words);
     !words
   in
   let phrase text =
+    Query.Pace.step ();
     { text;
       folded = folded ~turkish:false ~case ~diacritics text;
       turkish = folded ~turkish:true ~case ~diacritics text;
@@ -85,4 +105,6 @@ let make ?(case = false) ?(diacritics = false) ~language text =
 
 let is_in { case; diacritics; _ } (language : Language.t) text phrase =
   let turkish = language.turkish in
+  Query.Pace.step ();
+  Query.Pace.after (String.length text / 8);
   Letters.has ~turkish ~case:(case && not turkish) ~diacritics text (if turkish then phrase.turkish else phrase.folded)

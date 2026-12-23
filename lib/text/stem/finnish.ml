@@ -23,15 +23,15 @@ let possessive r1 word =
   match ending ~from:r1 possessives word with
   | None -> word
   | Some (at, action) -> (
-      let short = upto word at in
-      let after endings = if ending endings short <> None then short else word in
-      match action with
-      | `Si -> if ends word "k" at then word else short
-      | `Ni -> if ends short "kse" at then upto short (at - 1) ^ "i" else short
-      | `Cut -> short
-      | `An -> after before_an
-      | `Aen -> after before_aen
-      | `En -> after before_en)
+    let short = upto word at in
+    let after endings = if ending endings short <> None then short else word in
+    match action with
+    | `Si -> if ends word "k" at then word else short
+    | `Ni -> if ends short "kse" at then upto short (at - 1) ^ "i" else short
+    | `Cut -> short
+    | `An -> after before_an
+    | `Aen -> after before_aen
+    | `En -> after before_en)
 
 let long = table [ ("aa ee ii oo uu ää öö", ()) ]
 let is_long word at = ending long (upto word at) <> None
@@ -47,18 +47,18 @@ let case r1 word =
   match ending ~from:r1 cases word with
   | None -> (false, word)
   | Some (at, action) -> (
-      let cut condition = if condition then (true, upto word at) else (false, word) in
-      let n () =
-        let at = String.length word - 1 in
-        (true, upto word (if is_long word at || ends word "ie" at then previous word at else at))
-      in
-      match action with
-      | `After text -> cut (ends word text at)
-      | `Vi -> if ends word "i" at && before vowels_without_y word (at - 1) then cut true else n ()
-      | `Long -> if is_long word at then cut true else n ()
-      | `N -> n ()
-      | `Consonant_vowel -> cut (before vowels word at && other_before vowels word (previous word at))
-      | `Cut -> cut true)
+    let cut condition = if condition then (true, upto word at) else (false, word) in
+    let n () =
+      let at = String.length word - 1 in
+      (true, upto word (if is_long word at || ends word "ie" at then previous word at else at))
+    in
+    match action with
+    | `After text -> cut (ends word text at)
+    | `Vi -> if ends word "i" at && before vowels_without_y word (at - 1) then cut true else n ()
+    | `Long -> if is_long word at then cut true else n ()
+    | `N -> n ()
+    | `Consonant_vowel -> cut (before vowels word at && other_before vowels word (previous word at))
+    | `Cut -> cut true)
 
 let comparisons = table [ ("mpi mpa mpä mmi mma mmä", `Not_po); ("impi impa impä immi imma immä eja ejä", `Cut) ]
 

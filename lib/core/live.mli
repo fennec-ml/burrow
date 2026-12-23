@@ -32,7 +32,7 @@ type news =
 
 val create : ?remember:bool -> ?each:((unit -> unit) list -> unit) -> ?failed:(exn -> bool) -> unit -> t
 (** With [remember], [before] is not known and always [None]. What the queries show is kept then, which it is otherwise only for those
-    with a [limit] or [skip].
+    with a [limit], a [skip] or a [$text].
 
     [each] does all of these before it returns, one after another unless given. If the reading takes long, they can go on at the
     same time.
@@ -48,7 +48,9 @@ val is_observed : t -> bool
 type found = int * (int * Bson.t) list
 (** As of when, and the documents in the order of the query, each with its place. *)
 
-val observe : t -> ?known:(int -> bool) -> read:(Backend.query -> unit -> found) -> Backend.query -> (Observer.move -> unit) -> unit -> unit
+val observe :
+  t -> ?known:(int -> bool) -> ?text:(unit -> Query.Text_index.t option) -> read:(Backend.query -> unit -> found) -> Backend.query -> (Observer.move -> unit) ->
+  unit -> unit
 (** Tells what the query finds before it returns, and from then on what changes, until the function that it returns is called.
 
     [read query ()] reads. It runs outside of all locks, and its first argument alone may prepare it.
@@ -56,6 +58,9 @@ val observe : t -> ?known:(int -> bool) -> read:(Backend.query -> unit -> found)
     A query that others observe already need not be read, if they know all that this one has to see: what the caller has
     written himself above all. [known at] says so, where they read at [at] and have heard of everything since that was told. Without
     it that is when nothing waits in the {!fan}. The collation of the collection has to be {!Observer.said} in the query.
+
+    [text] is the index of the texts, as the collection has it now: by it a [$text] is asked of each document that changes, and if there is another one
+    the query is read again. Where nobody knows it that happens with every change.
     @raise Query.Refused.Refused and whatever [read] raises *)
 
 val watch : t -> ?after:int -> (Backend.change -> unit) -> unit -> unit

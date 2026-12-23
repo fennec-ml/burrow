@@ -7,10 +7,12 @@ let weight string = string land ((1 lsl bits) - 1)
 let length string = string lsr (bits + 1)
 let is_whole string = (string lsr bits) land 1 = 1
 
-let longest strings =
-  let best = ref 0 in
-  for at = 1 to Array.length strings - 1 do if length strings.(at) > length strings.(!best) then best := at done;
-  !best
+type strings = { each : string_ array; longest : int }
+
+let strings each =
+  let longest = ref 0 in
+  for at = 1 to Array.length each - 1 do if length each.(at) > length each.(!longest) then longest := at done;
+  { each; longest = !longest }
 
 (* 1 + 1/2 + 1/4 ..., which soon is 2 *)
 let sums = Array.init 54 (fun times -> 2. -. ldexp 1. (1 - times))
@@ -25,13 +27,12 @@ let add weights score string times =
 let of_string weights string times = add weights 0. string times
 
 (* The last bit depends on the order: it is that of the strings. *)
-let of_places weights strings { Postings.longest = times; others } =
-  let longest = longest strings in
+let of_places weights { each; longest } { Postings.longest = times; others } =
   let rec go score times others =
     match others with
-    | (string, _) :: _ when string >= Array.length strings -> Varint.malformed ()
-    | (string, n) :: others when times = 0 || string < longest -> go (add weights score strings.(string) n) times others
-    | _ when times > 0 -> go (add weights score strings.(longest) times) 0 others
+    | (string, _) :: _ when string >= Array.length each -> Varint.malformed ()
+    | (string, n) :: others when times = 0 || string < longest -> go (add weights score each.(string) n) times others
+    | _ when times > 0 -> go (add weights score each.(longest) times) 0 others
     | _ -> score
   in
   go 0. times others

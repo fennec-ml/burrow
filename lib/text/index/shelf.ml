@@ -60,31 +60,31 @@ let read (table : Table.t) =
   match table.find key with
   | None -> { next = 0; next_part = 0; parts = []; joins = []; gone = []; languages = [] }
   | Some text ->
-      let reader = { Varint.text; at = 0 } in
-      let number () = Varint.read reader in
-      let list f = List.init (number ()) (fun _ -> f ()) in
-      if number () <> format then Query.Refused.refuse 38 "another version of Burrow wrote this text index: drop it and create it again, or let validate repair it";
+    let reader = { Varint.text; at = 0 } in
+    let number () = Varint.read reader in
+    let list f = List.init (number ()) (fun _ -> f ()) in
+    if number () <> format then Query.Refused.refuse 38 "another version of Burrow wrote this text index: drop it and create it again, or let validate repair it";
+    let next = number () in
+    let next_part = number () in
+    let part () : Segment.t =
+      let id = number () in
+      let first = number () in
       let next = number () in
-      let next_part = number () in
-      let part () : Segment.t =
-        let id = number () in
-        let first = number () in
-        let next = number () in
-        let documents = number () in
-        { id; first; next; documents; removed = number () }
-      in
-      let parts = list part in
-      let join () =
-        let of_ = list number in
-        let into = number () in
-        let at = number () in
-        let removed = number () in
-        { of_; into; at; removed; after = Varint.read_string reader }
-      in
-      let joins = list join in
-      let gone = list number in
-      let t = { next; next_part; parts; joins; gone; languages = list (fun () -> Varint.read_string reader) } in
-      if is_right t then t else Varint.malformed ()
+      let documents = number () in
+      { id; first; next; documents; removed = number () }
+    in
+    let parts = list part in
+    let join () =
+      let of_ = list number in
+      let into = number () in
+      let at = number () in
+      let removed = number () in
+      { of_; into; at; removed; after = Varint.read_string reader }
+    in
+    let joins = list join in
+    let gone = list number in
+    let t = { next; next_part; parts; joins; gone; languages = list (fun () -> Varint.read_string reader) } in
+    if is_right t then t else Varint.malformed ()
 
 let part_of t number =
   match List.find_opt (fun (p : Segment.t) -> number < p.next) t.parts with Some p when number >= p.first -> p | _ -> Varint.malformed ()
@@ -113,16 +113,16 @@ let remove table t id =
   match Documents.number table id with
   | None -> t
   | Some number ->
-      Documents.remove table id number;
-      let part = part_of t number in
-      if part.removed >= part.documents then Varint.malformed ();
-      let without = { part with removed = part.removed + 1 } in
-      if without.removed = without.documents && not (is_joined t part) then
-        { t with parts = List.filter (fun p -> p != part) t.parts; gone = part.id :: t.gone }
-      else
-        { t with
-          parts = List.map (fun p -> if p == part then without else p) t.parts;
-          joins = List.map (fun join -> if List.mem part.id join.of_ then { join with removed = join.removed + 1 } else join) t.joins }
+    Documents.remove table id number;
+    let part = part_of t number in
+    if part.removed >= part.documents then Varint.malformed ();
+    let without = { part with removed = part.removed + 1 } in
+    if without.removed = without.documents && not (is_joined t part) then
+      { t with parts = List.filter (fun p -> p != part) t.parts; gone = part.id :: t.gone }
+    else
+      { t with
+        parts = List.map (fun p -> if p == part then without else p) t.parts;
+        joins = List.map (fun join -> if List.mem part.id join.of_ then { join with removed = join.removed + 1 } else join) t.joins }
 
 (* ---- which parts are joined --------------------------------------------------------------------------------------------- *)
 
@@ -201,19 +201,19 @@ let go_on table t join ~work =
     | None -> (None, work)
     | Some _ when work <= 0 -> (Some after, 0)
     | Some { entry = { word; _ }; _ } ->
-        if String.compare word after <= 0 then Varint.malformed ();
-        Postings.restart list ~base;
-        let rec of_each_part () =
-          match Heap.first heads with
-          | Some ({ lists; entry; rest; _ } as head) when String.equal entry.word word ->
-              copy (lists entry);
-              (match rest () with Seq.Nil -> Heap.drop heads | Cons (entry, rest) -> Heap.replace heads { head with entry; rest });
-              of_each_part ()
-          | _ -> ()
-        in
-        of_each_part ();
-        if Postings.documents list > 0 then Segment.add writer word list;
-        each_word word (work - String.length word - Postings.length list)
+      if String.compare word after <= 0 then Varint.malformed ();
+      Postings.restart list ~base;
+      let rec of_each_part () =
+        match Heap.first heads with
+        | Some ({ lists; entry; rest; _ } as head) when String.equal entry.word word ->
+          copy (lists entry);
+          (match rest () with Seq.Nil -> Heap.drop heads | Cons (entry, rest) -> Heap.replace heads { head with entry; rest });
+          of_each_part ()
+        | _ -> ()
+      in
+      of_each_part ();
+      if Postings.documents list > 0 then Segment.add writer word list;
+      each_word word (work - String.length word - Postings.length list)
   in
   let after, left = each_word join.after work in
   let at = Segment.pause writer in
@@ -228,9 +228,9 @@ let page = 1024
 let rec clear table t ~work =
   match t.gone with
   | id :: others when work > 0 ->
-      let most = (work / page) + 1 in
-      let removed = Segment.remove table id ~most in
-      clear table (if removed < most then { t with gone = others } else t) ~work:(work - (removed * page))
+    let most = (work / page) + 1 in
+    let removed = Segment.remove table id ~most in
+    clear table (if removed < most then { t with gone = others } else t) ~work:(work - (removed * page))
   | _ -> (t, work)
 
 (* the one with the fewest documents first *)
@@ -239,14 +239,14 @@ let rec go_on_with_all table t ~together ~work =
   match if work <= 0 then None else match too_many ~together t with None -> half_empty t | some -> some with
   | Some parts -> go_on_with_all table (begin_join t parts) ~together ~work
   | None ->
-      let documents join =
-        List.fold_left (fun n (p : Segment.t) -> if List.mem p.id join.of_ then n + p.documents else n) 0 t.parts
-      in
-      (match List.sort (fun a b -> Int.compare (documents a) (documents b)) t.joins with
-       | join :: _ when work > 0 ->
-           let t, left = go_on table t join ~work in
-           go_on_with_all table t ~together ~work:left
-       | _ -> t)
+    let documents join =
+      List.fold_left (fun n (p : Segment.t) -> if List.mem p.id join.of_ then n + p.documents else n) 0 t.parts
+    in
+    (match List.sort (fun a b -> Int.compare (documents a) (documents b)) t.joins with
+     | join :: _ when work > 0 ->
+       let t, left = go_on table t join ~work in
+       go_on_with_all table t ~together ~work:left
+     | _ -> t)
 
 let settle = go_on_with_all ~together:few
 

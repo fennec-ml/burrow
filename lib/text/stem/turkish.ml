@@ -13,11 +13,11 @@ let rec either steps word =
   match steps with
   | [] -> false
   | step :: others ->
-      let start = distance word in
-      step word
-      ||
-      (back word start;
-       either others word)
+    let start = distance word in
+    step word
+    ||
+    (back word start;
+     either others word)
 
 let all steps word = List.for_all (fun step -> step word) steps
 let maybe steps word = either [ all steps; Fun.const true ] word
@@ -57,8 +57,8 @@ let one_of endings =
   fun word ->
     match Word.ending table (Word.upto word.text word.at) with
     | Some (at, ()) ->
-        word.at <- at;
-        true
+      word.at <- at;
+      true
     | None -> false
 
 let vowels = Word.set "aeıioöuü"

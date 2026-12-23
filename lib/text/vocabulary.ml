@@ -69,10 +69,10 @@ let table all (language : Language.t) =
     match Hashtbl.find_opt all.tables language.name with
     | Some words -> words
     | None ->
-        let words = { raw = [||]; starts = [||]; known = [||]; filled = 0 } in
-        clear words 4096;
-        Hashtbl.add all.tables language.name words;
-        words
+      let words = { raw = [||]; starts = [||]; known = [||]; filled = 0 } in
+      clear words 4096;
+      Hashtbl.add all.tables language.name words;
+      words
   in
   { language; words; all }
 
@@ -120,13 +120,13 @@ let what_is all (language : Language.t) raw =
   match Language.known_by language raw with
   | None -> left_out
   | Some (stem, form) -> (
-      let key = Term.key ~stem ~form in
-      match Hashtbl.find_opt all.by_key key with
-      | Some word -> word
-      | None ->
-          let word = word key in
-          Hashtbl.add all.by_key key word;
-          word)
+    let key = Term.key ~stem ~form in
+    match Hashtbl.find_opt all.by_key key with
+    | Some word -> word
+    | None ->
+      let word = word key in
+      Hashtbl.add all.by_key key word;
+      word)
 
 let longest_kept = 64
 

@@ -28,6 +28,9 @@ type t = private {
 val specs : t -> Query.Key.spec list
 (** In the order in which they were made. *)
 
+val text : t -> Query.Text_index.t option
+(** Of the one that has texts, if there is one. *)
+
 val add : t option -> Query.Key.spec -> (int * Bson.t) Seq.t -> t
 (** Another one, for the documents of the collection with their places.
     @raise Query.Refused.Refused as [move] *)

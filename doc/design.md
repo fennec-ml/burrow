@@ -156,6 +156,31 @@ through it once, a value of a document only where it meets a text, and what an i
 - `lib/collation/generate` writes both. It needs a MongoDB server and nothing else, for that says the sort key of any text. It asks for each character that there
   is, finds out which ones are one letter when they stand together, and takes only what makes the same keys then.
 
+## Texts
+
+`burrow.core` knows of a text index only what everybody has to know (`Text_index`, `Text_way`): a record of functions, which `Burrow_text.install` brings.
+So the stems of fifteen languages are in no program that searches no texts. Without them no such index can be made (67), and a collection that has one already can be
+read past it, and changed only where the index would not have to know of it. JavaScript has none: `lib/text` counts with 63 bits.
+
+- **The words** are those of version 3 of MongoDB's text indexes. Which letters separate words, what is left of one without its case and its diacritics
+  (`Letters`), and which words a language leaves out was found out by asking a server about each of them. The stems are those of Snowball. Most of a text is
+  made of few words, so what one is known by is found out once (`Vocabulary`).
+- **A document has a number**, in the order in which they come, and gets a new one when its texts change. Under it the index has the `_id`, and how many words
+  each string of the document has. The list of a word has the numbers of its documents, as distances, and how often it is there: one byte or two for most.
+  The score is worked out from that by who asks for it, and is MongoDB's to the last bit.
+- **Parts.** The lists of the documents that come together are a part of the index, written once from the first word to the last and never changed (`Segment`).
+  Eight parts of about the same size become one, a piece of that with each write, so that nobody waits for it (`Shelf`). What a transaction writes waits until it
+  ends or somebody searches in it, for many documents together are less work (`Text_writer`). For documents that are there already, large parts are gathered
+  and sorted outside of any transaction, and only written in one.
+- **A search** goes through the lists of its words in windows of 64 documents, and each word says with some bits what it knows of each of them (`Window`).
+  For the best twenty no more than the best twenty are kept, or 1024 if there are other conditions beside the words, and sixteen times as many for who goes on.
+- **A phrase** is a piece of the text, and not a row of words: "ten a" is in "often a". Beside its stem the index has each word as it was written, without case
+  and diacritics. So it knows which documents have words with such an end and such a beginning, and only these are read (`Evidence`).
+- **A cursor** holds no transaction. It goes on by the numbers (`Text_index.reading`), whichever parts there are by then.
+
+The first record says in which format the index is. One of another version is refused (38): it has to be made again, by whoever drops it or lets `validate`
+repair it.
+
 ## In C
 
 `lib/raw` does the work of a read where the documents lie, in the map of the file: it walks an index or a collection by the leaf, looks the
@@ -229,6 +254,8 @@ gets the documents of a change stream, of which there is one for each database h
 - `Observer` says what the change means for a query: which document came, changed or went. For that it keeps nothing, except on a server, whose change
   stream does not say how a document was, and where there is a `skip` or a `limit`. Of such a window it keeps the documents up to its end and as many
   behind it, and reads again only when more than those have left.
+- A `$text` is asked of the document that has changed, by the index but not in it: that takes some 20 µs for a mail and a search. What was found is kept,
+  for if the index is made anew with other weights or fields, all is read again and compared.
 - A commit is told at once, with what came of it, and not what went in and out again meanwhile.
 
 `fence` answers the question that comes up after a write: have my observers heard of it?

@@ -725,7 +725,7 @@ let rec explain t { scans; nearest; text; merged; each; _ } : Bson.t =
   | _ when Option.is_some text -> (
     let { words; others } = Option.get text in
     let { spec; _ } = t.about words.index in
-    let stage : Bson.t = Document [ ("stage", String "TEXT_MATCH"); ("indexName", String spec.name); ("parsedTextQuery", words.search.explained) ] in
+    let stage : Bson.t = Document [ ("stage", String "TEXT_MATCH"); ("indexName", String spec.name); ("parsedTextQuery", words.search.explained ()) ] in
     match others with None -> stage | Some (_, plan) -> either [ stage; explain t plan ])
   | Some { index; frame; _ }, _ ->
     let { spec; _ } = t.about index in

@@ -57,11 +57,11 @@ let step_1b r1 word =
   match ending past_forms word with
   | Some (at, `Eed) when at >= r1 -> upto word at ^ "ee"
   | Some (at, `Cut) when has_vowel word at -> (
-      let word = upto word at in
-      match ending after_cut word with
-      | Some (_, `E) -> word ^ "e"
-      | Some (_, `Double) -> without_last word
-      | None -> if at = r1 && short word at then word ^ "e" else word)
+    let word = upto word at in
+    match ending after_cut word with
+    | Some (_, `E) -> word ^ "e"
+    | Some (_, `Double) -> without_last word
+    | None -> if at = r1 && short word at then word ^ "e" else word)
   | _ -> word
 
 let step_1c word =
@@ -77,11 +77,11 @@ let nouns =
 let step_2 r1 word =
   match ending nouns word with
   | Some (at, action) when at >= r1 -> (
-      match action with
-      | `By text -> upto word at ^ text
-      | `Og when ends word "l" at -> upto word at ^ "og"
-      | `Li when before before_li word at -> upto word at
-      | `Og | `Li -> word)
+    match action with
+    | `By text -> upto word at ^ text
+    | `Og when ends word "l" at -> upto word at ^ "og"
+    | `Li when before before_li word at -> upto word at
+    | `Og | `Li -> word)
   | _ -> word
 
 let adjectives = table [ ("tional", `By "tion"); ("ational", `By "ate"); ("alize", `By "al"); ("icate iciti ical", `By "ic"); ("ful ness", `By ""); ("ative", `Ative) ]
@@ -113,11 +113,11 @@ let stem word =
   | Some stem -> stem
   | None when letters word < 3 -> word
   | None ->
-      let word = if word.[0] = '\'' then from word 1 else word in
-      let marked = mark word in
-      let r1, r2 = regions marked in
-      let stem = step_1a marked in
-      let stem =
-        if is_done_after_plural stem then stem else step_1b r1 stem |> step_1c |> step_2 r1 |> step_3 r1 r2 |> step_4 r2 |> step_5 r1 r2
-      in
-      if marked == word then stem else unmark stem
+    let word = if word.[0] = '\'' then from word 1 else word in
+    let marked = mark word in
+    let r1, r2 = regions marked in
+    let stem = step_1a marked in
+    let stem =
+      if is_done_after_plural stem then stem else step_1b r1 stem |> step_1c |> step_2 r1 |> step_3 r1 r2 |> step_4 r2 |> step_5 r1 r2
+    in
+    if marked == word then stem else unmark stem

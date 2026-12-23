@@ -267,6 +267,7 @@ let graph context spec =
     | Some v -> ( match Num.to_int64 v with Some n -> Num.clamp n | None -> refuse 40102 "maxDepth could not be represented as a long long: %s" (Bson.to_string v))
   in
   let restriction = Option.value ~default:everything (document ~wrong:40185 o "restrictSearchWithMatch") in
+  if Text_index.is_asked_in restriction then refuse 2 "$text is not allowed in this context";
   ignore (selector ~vars:context.vars restriction);
   let found_at level doc = match depth_field with None -> doc | Some field -> Path.put field (Int64 (Int64.of_int level)) doc in
   let collation = context.vars.collation in

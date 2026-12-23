@@ -36,7 +36,8 @@ let of_keys (w : _ Catalog.work) (index : Catalog.index) =
 let of_texts w (index : Catalog.index) text =
   let there = lazy (text.Text_index.inspect (Texts.table w index)) and entries = ref 0 and several = ref false and wrong = ref 0 in
   let look ~place doc =
-    match Option.map (Lazy.force there).terms (Key.text_document index.spec text ~id:place doc) with
+    let there = Lazy.force there in
+    match Option.map there.terms (Key.text_document index.spec text ~id:place doc) with
     | None -> ()
     | Some (Some terms) -> entries := !entries + terms; if terms > 1 then several := true
     | Some None | (exception Refused.Refused _) -> incr wrong
