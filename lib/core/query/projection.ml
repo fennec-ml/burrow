@@ -311,6 +311,12 @@ let in_turn ts =
     fun doc -> closed (List.fold_left set doc trees)
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
+
+let position t selector =
+  if not (positional t) then Fun.const None
+  else if Matcher.is_of_fields (Lazy.force selector) then Matcher.position (Lazy.force selector)
+  else refuse 224 "$expr and $jsonSchema are not allowed with a positional projection"
+
 let fields t = t.reads
 let shows t name = match find name t.tree.nodes with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree.nodes with None -> t.others | Some Keep -> true | Some _ -> false
