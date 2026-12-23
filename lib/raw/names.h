@@ -48,7 +48,6 @@
 /* polygon.h */
 #define polygon_has burrow_polygon_has
 /* found.h */
-#define check burrow_check
 #define raw_list burrow_raw_list
 /* key.h */
 #define behind burrow_behind

@@ -39,6 +39,37 @@ let%test_unit "the choice" =
       is ~sort:[ ("c", down) ] ~limit:5 [ ("a", d [ ("$in", l [ i 1; i 2; i 3 ]) ]) ] "a_1_c_-1";
       is ~sort:[ ("_id", down) ] ~limit:5 [] "COLLSCAN back")
 
+let%test_unit "what an expression compares with a constant" =
+  with_docs docs (fun db c ->
+      index db c [ ("c", up) ];
+      index db c [ ("t", up) ];
+      index db c [ ("a", up); ("b", up) ];
+      index ~sparse:true db c [ ("s", up) ];
+      index ~partial:(d [ ("c", d [ ("$gte", i 900) ]) ]) db c [ ("b", up) ];
+      let is e expected = check_eq (Bson.to_string (d e)) ~show:Fun.id ~expected ~got:(stage db c [ ("$expr", d e) ]) in
+      let c_is sign v = [ (sign, l [ s "$c"; v ]) ] in
+      is (c_is "$eq" (i 5)) "c_1";
+      is [ ("$eq", l [ i 5; s "$c" ]) ] "c_1";
+      is [ ("$eq", l [ s "$_id"; i 5 ]) ] "IDHACK";
+      is (c_is "$lt" (i 5)) "c_1";
+      is (c_is "$gte" (d [ ("$subtract", l [ i 1000; i 5 ]) ])) "c_1";
+      is (c_is "$gt" (d [ ("$dateSubtract", d [ ("startDate", s "$$NOW"); ("unit", s "day"); ("amount", i 1) ]) ])) "c_1";
+      is (c_is "$in" (l [ i 1; i 2 ])) "c_1";
+      is [ ("$and", l [ d (c_is "$gt" (i 5)); d (c_is "$lt" (i 9)); s "$b" ]) ] "c_1";
+      is [ ("$or", l [ d (c_is "$eq" (i 5)); d [ ("$eq", l [ s "$a"; i 3 ]) ] ]) ] "OR c_1 a_1_b_1";
+      is [ ("$or", l [ d (c_is "$eq" (i 5)); s "$b" ]) ] "COLLSCAN";
+      is (c_is "$ne" (i 5)) "COLLSCAN";
+      is (c_is "$eq" (s "$b")) "COLLSCAN";
+      (* there an array is one value, and the index has those that are in it *)
+      is [ ("$eq", l [ s "$t"; i 5 ]) ] "t_1";
+      is [ ("$gt", l [ s "$t"; i 995 ]) ] "COLLSCAN";
+      (* what is not there comes before everything *)
+      is [ ("$gt", l [ s "$s"; i 5 ]) ] "s_1";
+      is [ ("$lt", l [ s "$s"; i 5 ]) ] "COLLSCAN";
+      (* and so a comparison does not say that a number is there *)
+      is [ ("$and", l [ d [ ("$eq", l [ s "$b"; i 7 ]) ]; d (c_is "$gte" (i 900)) ]) ] "c_1";
+      is [ ("$and", l [ d [ ("$eq", l [ s "$b"; i 7 ]) ]; d (c_is "$in" (l (List.init 100 (fun n -> i (900 + n))))) ]) ] "b_1_partial")
+
 let%test_unit "whole scans are told of" =
   with_docs docs (fun db c ->
       index db c [ ("a", up) ];
@@ -247,6 +278,21 @@ let%test_unit "in the order of an index with arrays, each document comes once" =
               (d [ ("state", up); ("n", up) ], d [ ("tags", s "a") ]); (d [ ("state", down); ("n", down) ], d [ ("tags", s "b0") ]) ])
         [ ("undisturbed", nothing); ("the index goes", the_index_goes); ("another has its name", another_has_its_name); ("another field gets arrays", more_arrays) ])
     [ ([ ("tags", up); ("state", up); ("n", up) ], "tags_1_state_1_n_1"); ([ ("tags", down); ("state", down); ("n", down) ], "tags_-1_state_-1_n_-1") ]
+
+(* The entries of the others are between those that are read: they are passed by, and are no place to go on from. *)
+let%test_unit "in parts by an index that has its array behind another field" =
+  let with_tags n = d [ ("_id", i n); ("state", i (n mod 3)); ("tags", l [ s "a"; s (Printf.sprintf "b%d" (n mod 5)); s "c" ]); ("n", i (n * 7 mod 50)) ] in
+  with_docs (List.init 100 with_tags) (fun db c ->
+      List.iter (index db c) [ [ ("state", up); ("tags", up); ("n", up) ]; [ ("state", down); ("tags", down); ("n", down) ] ];
+      let asks hint sort tag =
+        let sort = d sort and selector = d [ ("tags", s tag) ] in
+        let what = Printf.sprintf "%s: %s by %s" hint tag (Bson.to_string sort) in
+        check_docs what (Engine.find db c ~sort selector) (to_its_end ~most:101 (Engine.cursor db c ~hint ~sort selector) 7)
+      in
+      List.iter
+        (fun hint ->
+          List.iter (fun way -> List.iter (asks hint [ ("state", way); ("n", way); ("_id", way) ]) [ "a"; "b3"; "c" ]; asks hint [ ("state", way); ("n", way) ] "b0") [ up; down ])
+        [ "state_1_tags_1_n_1"; "state_-1_tags_-1_n_-1" ])
 
 let%test_unit "what has come already does not come again when it gets an array" =
   List.iter

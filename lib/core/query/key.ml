@@ -47,7 +47,7 @@ let kind_of name (v : Bson.t) =
   | _, None -> no_index "Values in the index key pattern cannot be of type %s" (Schema.type_name v)
 
 (* what [partialFilterExpression] can say: nothing with a no in it *)
-let rec is_filter (node : Matcher.node) =
+let rec is_filter (node : Selector.node) =
   match node with
   | And l | Or l -> List.for_all is_filter l
   | Field (_, (Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In _ | Collated _ | Exists | Type _ | Place _ | Never)) -> true

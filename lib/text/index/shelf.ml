@@ -64,21 +64,20 @@ let read (table : Table.t) =
 
 (* ---- documents come and go -------------------------------------------------------------------------------------------- *)
 
-let add table t write =
-  let writer = Segment.writer table ~id:t.next_part ~at:0 in
-  let documents, languages = write writer ~first:t.next in
-  ignore (Segment.pause writer);
-  if documents = [] then t
+let add table t draft ~without =
+  let come (id, strings) = if without id then None else Some (id, strings) in
+  let documents = List.map come (Draft.documents draft) in
+  let there = List.length (List.filter Option.is_some documents) and count = List.length documents in
+  if there = 0 then (t, 0)
   else begin
+    let writer = Segment.writer table ~id:t.next_part ~at:0 in
+    Draft.write draft writer;
+    ignore (Segment.pause writer);
     Documents.add table ~first:t.next documents;
-    let count = List.length documents in
-    let part = { Segment.id = t.next_part; first = t.next; next = t.next + count; documents = count; removed = 0 } in
-    let names = List.map (fun (l : Language.t) -> l.name) languages in
-    { t with
-      next = part.next;
-      next_part = t.next_part + 1;
-      parts = t.parts @ [ part ];
-      languages = List.sort_uniq String.compare (names @ t.languages) }
+    let part = { Segment.id = t.next_part; first = t.next; next = t.next + count; documents = count; removed = count - there } in
+    let names = List.map (fun (l : Language.t) -> l.name) (Draft.languages draft) in
+    let languages = List.sort_uniq String.compare (names @ t.languages) in
+    ({ t with next = part.next; next_part = t.next_part + 1; parts = t.parts @ [ part ]; languages }, Segment.written writer)
   end
 
 let is_joined t (part : Segment.t) = List.exists (fun join -> List.mem part.id join.of_) t.joins
@@ -101,21 +100,20 @@ let remove table t id =
 
 (* ---- which parts are joined --------------------------------------------------------------------------------------------- *)
 
-let together = 8
+(* so many of about the same size: few where somebody searches in all of them, and more if they are only on their way into one *)
+let few = 8
+let many = 64
 
-let size (part : Segment.t) =
+let size ~together (part : Segment.t) =
   let rec go n = if n < together then 0 else 1 + go (n / together) in
   go (part.documents - part.removed)
 
-(* the last ones up to this size *)
-let last_up_to most parts =
-  let rec go taken = function part :: rest when size part <= most -> go (part :: taken) rest | _ -> taken in
-  go [] (List.rev parts)
-
-let too_many t =
-  let free = List.rev (List.of_seq (Seq.take_while (fun part -> not (is_joined t part)) (List.to_seq (List.rev t.parts)))) in
+let too_many ~together t =
+  let size = size ~together in
+  let rec last_ones holds taken = function part :: rest when holds part -> last_ones holds (part :: taken) rest | _ -> taken in
+  let free = last_ones (fun part -> not (is_joined t part)) [] (List.rev t.parts) in
   let enough most =
-    let last = last_up_to most free in
+    let last = last_ones (fun part -> size part <= most) [] (List.rev free) in
     let of_this_size = List.length (List.filter (fun part -> size part = most) last) in
     if of_this_size >= together || List.length last >= together * together then Some last else None
   in
@@ -148,47 +146,59 @@ let finish table t join (parts : Segment.t list) =
   let place (p : Segment.t) = if p == List.hd parts then Some joined else if List.memq p parts then None else Some p in
   { t with parts = List.filter_map place t.parts; joins = List.filter (fun j -> j != join) t.joins }
 
+(* What has to be done yet of a part: how its lists are read, its next word and what follows. *)
+type head = { place : int; lists : Segment.entry -> Postings.reader; entry : Segment.entry; rest : Segment.entry Seq.t }
+
+let order a b = match String.compare a.entry.word b.entry.word with 0 -> Int.compare a.place b.place | order -> order
+
 (* does a part of it, and says how much work is left *)
 let go_on table t join ~work =
   let parts = List.filter (fun (p : Segment.t) -> List.mem p.id join.of_) t.parts in
   let base = (List.hd parts).first in
   let writer = Segment.writer table ~id:join.into ~at:join.at in
-  let postings = Postings.writer () in
+  let list = Postings.writer () in
   let all_there = List.for_all (fun (p : Segment.t) -> p.removed = 0) parts in
   let is_there = if all_there then Fun.const true else presence table in
-  let copy word (part, (entry : Segment.entry), rest) =
-    if entry.word <> word then (part, entry, rest) :: []
-    else begin
-      let reader = Segment.postings table part entry in
-      while Postings.document reader < max_int do
-        if is_there (Postings.document reader) then Postings.add postings (Postings.document reader) (Postings.places reader);
-        Postings.next reader
-      done;
-      match rest () with Seq.Nil -> [] | Cons (entry, rest) -> [ (part, entry, rest) ]
-    end
+  let copy reader =
+    while Postings.document reader < max_int do
+      if is_there (Postings.document reader) then Postings.add list (Postings.document reader) (Postings.places reader);
+      Postings.next reader
+    done
   in
-  let rec each_word heads after work =
-    match heads with
-    | [] -> (None, work)
-    | _ when work <= 0 -> (Some after, 0)
-    | (_, (first : Segment.entry), _) :: others ->
-        let word = List.fold_left (fun least (_, (e : Segment.entry), _) -> if String.compare e.word least < 0 then e.word else least) first.word others in
-        Postings.restart postings ~base;
-        let heads = List.concat_map (copy word) heads in
-        if Postings.documents postings > 0 then Segment.add writer word postings;
-        each_word heads word (work - String.length word - Buffer.length (Postings.bytes postings))
+  let start place part =
+    match Segment.entries table part ~from:(join.after ^ "\000") () with
+    | Seq.Nil -> None
+    | Cons (entry, rest) -> Some { place; lists = Segment.postings table part; entry; rest }
   in
-  let head part = match Segment.entries table part ~from:(join.after ^ "\000") () with Seq.Nil -> None | Cons (entry, rest) -> Some (part, entry, rest) in
-  let after, left = each_word (List.filter_map head parts) join.after work in
+  let heads = Ranking.heap order (Array.of_list (List.filter_map Fun.id (List.mapi start parts))) in
+  let rec each_word after work =
+    match Ranking.first heads with
+    | None -> (None, work)
+    | Some _ when work <= 0 -> (Some after, 0)
+    | Some { entry = { word; _ }; _ } ->
+        Postings.restart list ~base;
+        let rec of_each_part () =
+          match Ranking.first heads with
+          | Some ({ lists; entry; rest; _ } as head) when String.equal entry.word word ->
+              copy (lists entry);
+              (match rest () with Seq.Nil -> Ranking.drop heads | Cons (entry, rest) -> Ranking.replace heads { head with entry; rest });
+              of_each_part ()
+          | _ -> ()
+        in
+        of_each_part ();
+        if Postings.documents list > 0 then Segment.add writer word list;
+        each_word word (work - String.length word - Postings.length list)
+  in
+  let after, left = each_word join.after work in
   let at = Segment.pause writer in
   match after with
   | None -> (finish table t join parts, left)
   | Some after -> ({ t with joins = List.map (fun j -> if j == join then { join with after; at } else j) t.joins }, left)
 
 (* the one with the fewest documents first *)
-let rec settle table t ~work =
-  match if work <= 0 then None else match too_many t with None -> half_empty t | some -> some with
-  | Some parts -> settle table (begin_join t parts) ~work
+let rec go_on_with_all table t ~together ~work =
+  match if work <= 0 then None else match too_many ~together t with None -> half_empty t | some -> some with
+  | Some parts -> go_on_with_all table (begin_join t parts) ~together ~work
   | None ->
       let documents join =
         List.fold_left (fun n (p : Segment.t) -> if List.mem p.id join.of_ then n + p.documents else n) 0 t.parts
@@ -196,11 +206,17 @@ let rec settle table t ~work =
       (match List.sort (fun a b -> Int.compare (documents a) (documents b)) t.joins with
        | join :: _ when work > 0 ->
            let t, left = go_on table t join ~work in
-           settle table t ~work:left
+           go_on_with_all table t ~together ~work:left
        | _ -> t)
 
-let one_part table t ~work =
-  match (t.parts, t.joins) with
-  | ([] | [ { removed = 0; _ } ]), [] -> None
-  | parts, [] -> Some (settle table (begin_join t parts) ~work)
-  | _ -> Some (settle table t ~work)
+let settle = go_on_with_all ~together:few
+
+(* Who writes meanwhile leaves small parts all the time, and they are joined as always. *)
+let is_nearly_one t =
+  let all = List.fold_left (fun n (part : Segment.t) -> n + part.documents) 0 t.parts in
+  let most = List.fold_left (fun n (part : Segment.t) -> Int.max n (part.documents - part.removed)) 0 t.parts in
+  8 * (all - most) <= all
+
+let tidy table t ~all ~work =
+  let is_done = if all then is_nearly_one t else t.joins = [] && too_many ~together:many t = None in
+  if is_done then None else Some (go_on_with_all table (if all && t.joins = [] then begin_join t t.parts else t) ~together:many ~work)

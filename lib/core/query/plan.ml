@@ -405,12 +405,12 @@ let rec ways ?(in_or = false) t cost sort nodes =
   let all = if records.certain then [] else List.filter_map of_index t.indexes in
   let plain = List.filter_map (fun ((c : _ candidate), _) -> if c.narrow || t.insisted then Some (way t sort c) else None) all in
   let in_order = if sort.by = [] then [] else List.concat_map (fun (c, cut) -> ordered t ~cut ~in_or sort c) (if t.by_id then (records, t.long_ids) :: all else all) in
-  let either = List.filter_map (function Matcher.Or l as node when not records.certain -> branches t cost sort l (List.filter (( != ) node) nodes) | _ -> None) nodes in
+  let either = List.filter_map (function Selector.Or l as node when not records.certain -> branches t cost sort l (List.filter (( != ) node) nodes) | _ -> None) nodes in
   (plain @ List.map fst either @ (if t.insisted then [] else [ way t sort records ]), in_order @ List.filter_map snd either)
 
 (* an [$or] of which every branch has an index; what stands beside it holds for each of them *)
 and branches t cost sort l others =
-  let beside = List.filter (function Matcher.Or _ -> false | _ -> true) others in
+  let beside = List.filter (function Selector.Or _ -> false | _ -> true) others in
   let alone = List.compare_lengths beside others = 0 in
   let all ways ~sorted ~order =
     let of_branch (s : _ scan) = { s with once = true; certain = s.certain && alone } in

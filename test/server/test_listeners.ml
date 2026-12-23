@@ -4,10 +4,10 @@ open Support
 module Engine = Burrow.Engine
 module Databases = Burrow.Databases
 
-let with_databases f =
+let with_databases ?(durability = Burrow.Store.No_sync) f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. @@ fun () ->
-  Eio.Switch.run @@ fun sw -> f (Databases.at ~sw ~durability:No_sync (directory ())) (Listeners.make ~sw)
+  Eio.Switch.run @@ fun sw -> f (Databases.at ~sw ~durability (directory ())) (Listeners.make ~sw)
 
 type asked = { db : string; collection : string option; options : (string * Bson.t) list; stages : (string * Bson.t) list }
 
@@ -56,8 +56,8 @@ let happen dbs =
 let shown event = Bson.to_string (Codec.decode event)
 
 let%test_unit "each hears what it would have found by itself" =
-  let round seed =
-    with_databases (fun dbs listeners ->
+  let round (seed, durability) =
+    with_databases ~durability (fun dbs listeners ->
         Random.init seed;
         let begun = Bson.Timestamp { t = int_of_float (Unix.gettimeofday ()); i = 0 } in
         List.iter (fun db -> Engine.keep_log (Databases.get dbs db) (Some Burrow.Oplog.usual)) [ "t"; "u" ];
@@ -68,8 +68,10 @@ let%test_unit "each hears what it would have found by itself" =
         for _ = 1 to 1000 do
           happen dbs;
           if Random.int 10 = 0 then Eio.Fiber.yield ();
+          if Random.int 100 = 0 then List.iter (fun (_, engine) -> Engine.sync engine) (Databases.opened dbs);
           List.iter (fun ((_, _, _, often) as stream) -> if often > 0 && Random.int (10 * often) = 0 then take (1 + Random.int 6) stream) streams
         done;
+        List.iter (fun (_, engine) -> Engine.sync engine) (Databases.opened dbs);
         let rec the_rest ((_, _, heard, _) as stream) = let before = !heard in take 1000 stream; if !heard != before then the_rest stream in
         List.iter
           (fun ((asked, stream, heard, _) as all) ->
@@ -86,7 +88,24 @@ let%test_unit "each hears what it would have found by itself" =
             List.iter Changes.close [ stream; alone ])
           streams)
   in
-  List.iter round [ 1; 2; 3; 4; 5 ]
+  List.iter round [ (1, No_sync); (2, No_sync); (3, No_sync); (4, No_sync); (5, Relaxed) ]
+
+let%test_unit "nothing is told before the disk has it, and who only looks does not wait for that" =
+  with_databases ~durability:Relaxed (fun dbs listeners ->
+      let e = Databases.get dbs "t" in
+      let c = Engine.collection e "c" in
+      Engine.create_collection e c ();
+      let stream = open_ dbs listeners (ask ~collection:"c" []) in
+      let look () = List.length (Changes.next stream ~docs:10 ()) and insert id = ignore (Engine.insert e c (d [ ("_id", i id) ])) in
+      let same what expected got = check_eq what ~show:string_of_int ~expected ~got in
+      same "nothing has happened" 0 (look ());
+      insert 1;
+      same "it was written just now" 0 (look ());
+      Engine.sync e;
+      same "the disk has it" 1 (look ());
+      insert 2;
+      let heard = Changes.await stream ~seconds:10. (fun () -> match look () with 0 -> None | n -> Some n) in
+      same "nobody else has to ask the disk for it" 1 (Option.value ~default:0 heard))
 
 let%test_unit "only those wake up that something is for" =
   with_databases (fun dbs listeners ->

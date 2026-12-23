@@ -56,7 +56,12 @@ let () =
 
 let separates code = entry code land separator <> 0
 
-let fold ?(turkish = false) ?(case = false) ?(diacritics = false) text =
+(* most words do, from their first letter to the last *)
+let rec stays ~case text at =
+  at = String.length text
+  || match String.unsafe_get text at with 'A' .. 'Z' when not case -> false | '^' | '`' | '\128' .. '\255' -> false | _ -> stays ~case text (at + 1)
+
+let change ~turkish ~case ~diacritics text =
   let folded code =
     let code =
       if case then code else if turkish && code = Char.code 'I' then 0x131 else if turkish && code = 0x130 then Char.code 'i' else small (entry code) code
@@ -82,3 +87,5 @@ let fold ?(turkish = false) ?(case = false) ?(diacritics = false) text =
       end
   in
   go 0 0
+
+let fold ?(turkish = false) ?(case = false) ?(diacritics = false) text = if stays ~case text 0 then text else change ~turkish ~case ~diacritics text

@@ -6,13 +6,15 @@ let vowels = set "aeiouyâàëéêèïîôûù"
 let keeps_s = set "aiouès"
 
 (* A u or i between vowels, a y beside one and a u after q are consonants. *)
-let mark word =
-  let also at =
+let mark =
+  let also word at =
     if word.[at] = 'y' && here vowels word (at + 1) then Some at
     else if word.[at] = 'q' && at + 1 < String.length word && word.[at + 1] = 'u' then Some (at + 1)
     else None
   in
-  consonants ~between:"ui" ~after:"y" ~also vowels word
+  consonants ~between:"ui" ~after:"y" ~also vowels
+
+let unmark = vowels_again "IUY"
 
 (* RV: behind the third letter if the word begins with two vowels or with one of three exceptions, else behind the first vowel after the first letter. *)
 let verb_region word =
@@ -133,4 +135,4 @@ let stem word =
     | `Done word -> tidy word
     | `Verb word -> ( match verb_suffix rv r2 word with Some word -> tidy word | None -> residual_suffix rv r2 word)
   in
-  un_double word |> un_accent |> vowels_again "IUY"
+  un_double word |> un_accent |> unmark

@@ -1,6 +1,6 @@
-/* LMDB as Burrow uses it. mdb.c is as it was released, but for one line, see dune. It is taken in here as a whole, for it keeps
-   most functions to itself, and leaves.c, between.c and pages.c need some of them. A part of what it asks the system for is
-   answered in another way: its pages are written by disk.c, its two locks among processes are those of lock.c, in the place of
+/* LMDB as Burrow uses it. mdb.c is as it was released, but for what mdb.awk says. It is taken in here as a whole, for it keeps
+   most functions to itself, and leaves.c, between.c, sound.c and pages.c need some of them. A part of what it asks the system for
+   is answered in another way: its pages are written by disk.c, its two locks among processes are those of lock.c, in the place of
    named semaphores, and what every key and every page needs has a quicker way here. */
 
 #define _GNU_SOURCE 1
@@ -76,7 +76,7 @@ static void *clean(size_t size) {
 #define sem_wait(lock) take(lock)
 #define sem_post(lock) burrow_lock_give(lock)
 
-#include "mdb_padded.c"
+#include "mdb_sound.c"
 
 #undef memcmp
 #undef memmove
@@ -91,6 +91,23 @@ static void *clean(size_t size) {
 #undef sem_wait
 #undef sem_post
 
+/* ---- the parts ---- */
+
+static void outgrow(burrow_env *, void *map, size_t size);
+
+/* As LMDB compares them. Few keys are longer than 16 bytes, and those are looked at by eight. */
+static inline int compare(const MDB_val *key, const MDB_node *node) {
+  size_t n = key->mv_size, m = NODEKSZ(node);
+  bytes a = key->mv_data, b = NODEKEY(node);
+  if (n >= 8 && m >= 8) {
+    uint64_t x = load_big(a), y = load_big(b);
+    if (x == y && n == m && n <= 16) x = load_big(a + n - 8), y = load_big(b + n - 8);
+    if (x != y || (n == m && n <= 16)) return (x > y) - (x < y);
+  }
+  return compare_text(a, n, b, m);
+}
+
+#include "sound.c"
 #include "leaves.c"
 #include "between.c"
 #include "map.c"

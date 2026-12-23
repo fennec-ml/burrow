@@ -193,6 +193,7 @@ value burrow_filling_take(value v, value from, value of) {
   filling *f = Filling_val(v);
   const kind kind = kind_of(of);
   batch *all = batch_of(from);
+  for (uint32_t i = 0; i < all->count; i++) if (all->items[i].key.mv_size > LONGEST_ID) check(MDB_CORRUPTED);
   if (all->count > 0) {
     const MDB_val *key = &all->items[all->count - 1].key;
     f->last_size = key->mv_size;
@@ -412,6 +413,21 @@ value burrow_filling_left_out(value v) {
 
 enum { DONE, MORE, TWICE };
 
+static int put_some(filling *f, MDB_cursor *c, int alone, int *what) {
+  for (int n = 0; n < PUT_AT_ONCE; n++) {
+    pair last = f->now, *e = &f->now;
+    if (!step(f)) { *what = DONE; break; }
+    size_t size = e->size - e->id_size;
+    if (last.at && last.size == e->size && memcmp(last.at, e->at, e->size) == 0) continue; /* a value that an array has twice */
+    if (alone && last.at && last.size - last.id_size == size && memcmp(last.at, e->at, size) == 0) { *what = TWICE; break; }
+    if (is_left_out(f, e)) continue;
+    MDB_val key = { e->size, (void *)e->at }, id = { e->id_size, (void *)(e->at + size) };
+    const int rc = mdb_cursor_put(c, &key, &id, 0);
+    if (rc != MDB_SUCCESS) return rc;
+  }
+  return MDB_SUCCESS;
+}
+
 /* The cursor stays where it was, and the next entry is close by. */
 value burrow_filling_put(value v, value txn, value table, value unique) {
   CAMLparam1(v);
@@ -424,16 +440,7 @@ value burrow_filling_put(value v, value txn, value table, value unique) {
   burrow_make_room(t, PUT_AT_ONCE * (LONGEST + LONGEST_ID));
   int rc = mdb_cursor_open(t, dbi, &c);
   if (rc == MDB_SUCCESS) {
-    for (int n = 0; n < PUT_AT_ONCE && rc == MDB_SUCCESS; n++) {
-      pair last = f->now, *e = &f->now;
-      if (!step(f)) { what = DONE; break; }
-      size_t size = e->size - e->id_size;
-      if (last.at && last.size == e->size && memcmp(last.at, e->at, e->size) == 0) continue; /* a value that an array has twice */
-      if (alone && last.at && last.size - last.id_size == size && memcmp(last.at, e->at, size) == 0) { what = TWICE; break; }
-      if (is_left_out(f, e)) continue;
-      MDB_val key = { e->size, (void *)e->at }, id = { e->id_size, (void *)(e->at + size) };
-      rc = mdb_cursor_put(c, &key, &id, 0);
-    }
+    rc = BURROW_WATCHED(t, put_some(f, c, alone, &what));
     mdb_cursor_close(c);
   }
   caml_leave_blocking_section();
@@ -460,6 +467,15 @@ static int settle_one(MDB_cursor *c, pair e, int goes) {
   return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc ? rc : mdb_cursor_del(c, 0);
 }
 
+static int settle(filling *f, MDB_cursor *c) {
+  int rc = MDB_SUCCESS;
+  for (size_t i = 0; i < f->count && rc == MDB_SUCCESS; i++) {
+    const line *l = last_word(f, &i);
+    rc = settle_one(c, entry_of(f, l), end_of(f, l) & GOES);
+  }
+  return rc;
+}
+
 value burrow_filling_put_down(value v, value txn, value table) {
   CAMLparam1(v);
   filling *f = Filling_val(v);
@@ -471,10 +487,7 @@ value burrow_filling_put_down(value v, value txn, value table) {
   int rc = mdb_cursor_open(t, dbi, &c);
   if (rc == MDB_SUCCESS) {
     sort_lines(f->keys.at, f->all, f->count);
-    for (size_t i = 0; i < f->count && rc == MDB_SUCCESS; i++) {
-      const line *l = last_word(f, &i);
-      rc = settle_one(c, entry_of(f, l), end_of(f, l) & GOES);
-    }
+    rc = BURROW_WATCHED(t, settle(f, c));
     mdb_cursor_close(c);
     clear(f);
   }

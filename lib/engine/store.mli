@@ -16,6 +16,10 @@ exception Disk_failed of string
 (** The disk did not take what was written, and nobody knows what it has of it. Reading goes on, but no more is written until the
     database is opened anew, by all who have it open. It goes back to the last state then that is on the disk. *)
 
+exception Damaged
+(** A part of the file that was needed is not as it was written: a disk or another program has changed it. Nothing of a write remains then, and
+    what does not need this part goes on. *)
+
 val directory : ?sync:bool -> string -> string
 (** Makes it if it is not there, and gives its real path.
     @param sync waits until it is on the disk *)
@@ -34,9 +38,8 @@ val destroy : t -> next:int -> bool
 (** {!close}, and its files are deleted. [false], and they stay, if another process has them open, or somebody has written since
     the next transaction was to have the number [next]. *)
 
-val sync : ?upto:int -> t -> unit
-(** Waits until all that was written, by whomever, is on the disk, or what the transaction with this number and those before it
-    have written. *)
+val sync : t -> unit
+(** Waits until all that was written, by whomever, is on the disk. *)
 
 val confirm : t -> int -> unit
 (** What the transaction with this number has to wait for once it is committed: for the disk if this is [Full], and else for
@@ -44,10 +47,6 @@ val confirm : t -> int -> unit
 
 val is_saved : t -> int -> bool
 (** Whether that transaction is on the disk already, as far as somebody has waited for it and this is [Relaxed]. *)
-
-val let_rest : t -> unit
-(** Waits for some milliseconds if the disk was asked for that just now. Whoever only reads does so before he asks again: with many who
-    write it has several times as much to take otherwise. *)
 
 val durability : t -> durability
 
@@ -125,6 +124,9 @@ val commit : [ `W ] txn -> int
 val abort : [ `W ] txn -> unit
 (** As {!end_read}. *)
 
+val write : t -> ([ `W ] txn -> 'a) -> 'a
+(** One that is committed at the end, or aborted if [f] raises. *)
+
 (** {2 Tables} *)
 
 val db : [ `W ] txn -> string -> db
@@ -144,6 +146,12 @@ val add : [ `W ] txn -> db -> string -> string -> bool
 
 val del : [ `W ] txn -> db -> string -> bool
 val clear : [ `W ] txn -> db -> unit
+
+val numbered : int -> string
+(** Eight bytes. As keys they are in the order of the numbers, if none is negative. *)
+
+val number : ?at:int -> string -> int
+(** The other way, from byte [at] on. It is {!Damaged} if there are no eight. *)
 
 (** Many entries at a time. What {!Filling} does with files goes on in another thread, next to the database. *)
 

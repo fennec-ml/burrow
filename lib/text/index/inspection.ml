@@ -46,7 +46,7 @@ let own fields ({ prefix; value; _ } : Query.Text_index.document) =
   let sum = ref 0 and stems = ref [] in
   let gather (word : Vocabulary.word) places =
     sum := !sum + add_places (add_word before word.key) places;
-    stems := word.stem :: !stems
+    stems := Term.stem word.key :: !stems
   in
   let { Analysis.strings; odd; _ } = Vocabulary.use (fun vocabulary -> Analysis.document vocabulary fields value gather) in
   { sum = (if odd then !sum + add_word before Term.odd else !sum); terms = List.length (List.sort_uniq String.compare !stems); strings }

@@ -114,6 +114,13 @@ let client t ?tls ~plain_too flow address =
 (* A process that has as many files open as it may is no reason to end: some of them will be closed. *)
 let moment = 0.1
 
+(* Its file goes by itself with the switch, but not if it is closed before. *)
+let close socket (addr : Eio.Net.Sockaddr.stream) =
+  Eio.Resource.close socket;
+  match addr with
+  | `Unix path when not (String.starts_with ~prefix:"\000" path) -> ( try Unix.unlink path with Unix.Unix_error _ -> ())
+  | `Unix _ | `Tcp _ -> ()
+
 let listen t ~net ?tls ?(plain_too = false) addr =
   let sw = t.server.sw in
   let broken e = t.hear { at = Unix.gettimeofday (); connection = 0; peer = ""; user = None; what = Broken e } in
@@ -128,7 +135,7 @@ let listen t ~net ?tls ?(plain_too = false) addr =
   Eio.Fiber.fork_daemon ~sw (fun () ->
       Eio.Switch.run ~name:"clients" (fun sw ->
           Eio.Fiber.first (fun () -> accept ~sw) (fun () -> Eio.Promise.await t.server.ending);
-          Eio.Resource.close socket);
+          close socket addr);
       `Stop_daemon);
   Eio.Net.listening_addr socket
 

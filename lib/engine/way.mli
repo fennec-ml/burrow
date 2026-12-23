@@ -35,10 +35,13 @@ val explain : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> Bson.t
 val one_id : t -> string option
 (** The key of the one document that it is about. *)
 
+val whole : plan -> int
+(** Keys that are as long as that may have lost their end, see {!Burrow_raw.Scan.how}. *)
+
 val scan : _ Catalog.work -> Store.db -> ?at_once:int -> t -> Burrow_raw.Scan.t * (unit -> unit)
 (** What it leads to, see {!Store.scan}. *)
 
-val test : t -> Query.Matcher.t -> Query.Matcher.test option
+val test : t -> Query.Matcher.t -> Query.Selector.test option
 (** What is to be asked of the documents that a scan leads to, or nothing if they are those that match. *)
 
 val nearest :

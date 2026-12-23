@@ -11,8 +11,8 @@
     is said by the [durability] that the database was opened with, see {!Url.durability}; {!sync} waits for the disk whatever
     that is. Others can read a write a moment before it is on the disk.
 
-    What MongoDB refuses raises {!Query.Refused.Refused}, and a full disk {!Store.Full_disk}; nothing of such a write remains.
-    After {!Store.Disk_failed} the database can only be read.
+    What MongoDB refuses raises {!Query.Refused.Refused}, a full disk {!Store.Full_disk}, and a damaged file {!Store.Damaged}; nothing
+    of such a write remains. After {!Store.Disk_failed} the database can only be read.
 
     Several processes can have one database open, and whoever observes hears of what each of them writes, but only once that is on
     the disk. *)
@@ -423,10 +423,13 @@ val keep_log : t -> Oplog.reach option -> unit
       Engine.keep_log db (Some { Oplog.usual with seconds = 3600. })
     ]} *)
 
-val oplog_last : ?tx:session -> ?durable:bool -> t -> Oplog.place
-(** The newest entry, or the last one in that transaction.
-    @param durable waits until it is on the disk, unless this is [No_sync], and up to 20 milliseconds more if somebody has just done
-    so. It is for whoever takes entries to another machine: after a power failure he must not have what is not here any more *)
+val oplog_last : ?tx:session -> t -> Oplog.place
+(** The newest entry, or the last one in that transaction. *)
+
+val oplog_saved : ?least:Oplog.place -> t -> Oplog.place
+(** The newest of those that are on the disk, as far as somebody has waited for it, or of all if this is [No_sync]. It is for whoever
+    takes entries to another machine: after a power failure he must not have what is not here any more.
+    @param least is waited for, and up to 20 milliseconds more if somebody has done so just now *)
 
 val oplog_settled : t -> now:Clock.time -> Clock.time
 (** All that has this time or an earlier one is on the disk, and nothing like that can come any more: [now], unless something is just

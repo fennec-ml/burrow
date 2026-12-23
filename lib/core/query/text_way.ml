@@ -6,7 +6,7 @@ let refuse () =
 
 (* the condition that says which value a field has, and that *)
 let value nodes (field : Key.field) =
-  let is_said (node : Matcher.node) =
+  let is_said (node : Selector.node) =
     match node with
     | Field (name, (Eq v | In ([| v |], []))) when String.equal name field.name -> Some (node, (name, v))
     | _ -> None

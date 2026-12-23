@@ -32,9 +32,9 @@ val previous : string -> int -> int
 val letters : string -> int
 (** How many letters the word has. *)
 
-val consonants : ?first:string -> ?between:string -> ?after:string -> ?also:(int -> int option) -> set -> string -> string
+val consonants : ?first:string -> ?between:string -> ?after:string -> ?also:(string -> int -> int option) -> set -> string -> string
 (** Vowels that stand for a consonant, written as capitals: those of [first] at the beginning of the word, of [between] between two vowels, of
-    [after] behind one, and the one that [also] names for a place in the word. *)
+    [after] behind one, and the one that [also] names for a word and a place in it. As with {!replace}, the function for all words is made once. *)
 
 (** {1 Regions} *)
 
@@ -83,4 +83,7 @@ val vowels_again : string -> string -> string
 (** [vowels_again "UY" word]: these capitals become small, for they are what {!consonants} has made. *)
 
 val replace : (string * string) list -> string -> string
-(** Replaces every occurrence, from left to right. *)
+(** Replaces every occurrence, from left to right.
+    {[
+      let without_umlauts = Word.replace [ ("ä", "a"); ("ö", "o"); ("ü", "u") ]   (* once *)
+    ]} *)

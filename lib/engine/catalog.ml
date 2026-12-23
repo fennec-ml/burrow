@@ -247,8 +247,10 @@ let lies t txn c =
 
 let filling ~ready = if ready then None else Some (Filling.create ())
 
+(* What has to be there, for it was written together with what leads to it. *)
+let there = function Some v -> v | None -> raise Store.Damaged
+
 let load t txn =
-  t.generation <- generation t.meta txn;
   let flag doc name = Bson.get_bool doc name = Some true in
   let entries prefix = Store.entries_of txn t.meta { lo = prefix ^ "\000"; hi = Some (prefix ^ "\001") } in
   let after n s = String.sub s n (String.length s - n) in
@@ -256,13 +258,14 @@ let load t txn =
     Seq.map
       (fun (key, data) ->
         let c = collection t (after 2 key) and doc = Codec.decode data in
+        let table = there (Store.existing txn (documents_table (number_in doc))) in
         let uuid = match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid in
         (* somebody else can have dropped it and made it again *)
         if c.listed && uuid <> c.uuid then c.life <- c.life + 1;
         c.uuid <- uuid;
         c.number <- number_in doc;
-        c.records <- Store.existing txn (documents_table c.number);
-        Option.iter (know t c.number) c.records;
+        c.records <- Some table;
+        know t c.number table;
         c.long_ids <- flag doc "longIds";
         c.collation <- Create_options.collation doc;
         c.validation <- Option.map (Validation.collated c.collation) (Validation.of_options doc);
@@ -277,37 +280,35 @@ let load t txn =
       let doc = Codec.decode data in
       let part name = Option.value ~default:Bson.Null (Bson.get doc name) in
       let coll = after 2 key in
-      let coll = String.sub coll 0 (String.index coll '\000') in
+      let coll = String.sub coll 0 (there (String.index_opt coll '\000')) in
       match List.find_opt (fun (c, _) -> c.name = coll) listed with
       | None -> ()
       | Some (c, indexes) ->
         let shown = Query.Key.of_description ~stored:true (part "spec") and flags = part "flags" in
         let number = number_in doc in
-        let table = Option.get (Store.existing txn (entries_table number)) in
-        let arrays = List.map (function Bson.Int n -> n | _ -> -1) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
+        let table = there (Store.existing txn (entries_table number)) in
+        let spec = laid_out c.kind shown and arrays = List.map (function Bson.Int n -> n | _ -> -1) (there (Bson.get_list flags "arrays")) in
+        if List.compare_lengths arrays spec.fields <> 0 then raise Store.Damaged;
         let ready = flag flags "ready" in
-        indexes := { spec = laid_out c.kind shown; shown; table; number; arrays; cut = flag flags "cut"; ready; building = filling ~ready } :: !indexes)
+        indexes := { spec; shown; table; number; arrays; cut = flag flags "cut"; ready; building = filling ~ready } :: !indexes)
     (entries "i");
   List.iter (fun (c, indexes) -> c.indexes <- List.rev !indexes) listed;
-  Names.iter (fun _ c -> if List.exists (fun (l, _) -> l == c) listed then c.listed <- true else forget c) (Atomic.get t.collections)
+  Names.iter (fun _ c -> if List.exists (fun (l, _) -> l == c) listed then c.listed <- true else forget c) (Atomic.get t.collections);
+  t.generation <- generation t.meta txn
 
 let reload = load
 
 let open_ ~bell store =
-  let txn = Store.begin_write store in
-  match
-    let meta = Store.db txn "meta" in
-    (match Store.get txn meta "format" with
-     | Some f when f = format -> ()
-     | Some f -> raise (Other_format (Printf.sprintf "the database has format %s, and this Burrow reads format %s" f format))
-     | None when Store.entries txn meta = 0 -> Store.put txn meta "format" format
-     | None -> raise (Other_format "the database is from before Burrow 0.1, which cannot read it"));
-    let t = { meta; bell; collections = Atomic.make Names.empty; tables = Numbers.empty; generation = "" } in
-    load t txn;
-    t
-  with
-  | t -> ignore (Store.commit txn); t
-  | exception e -> Store.abort txn; raise e
+  Store.write store @@ fun txn ->
+  let meta = Store.db txn "meta" in
+  (match Store.get txn meta "format" with
+   | Some f when f = format -> ()
+   | Some f -> raise (Other_format (Printf.sprintf "the database has format %s, and this Burrow reads format %s" f format))
+   | None when Store.entries txn meta = 0 -> Store.put txn meta "format" format
+   | None -> raise (Other_format "the database is from before Burrow 0.1, which cannot read it"));
+  let t = { meta; bell; collections = Atomic.make Names.empty; tables = Numbers.empty; generation = "" } in
+  load t txn;
+  t
 
 (* those of this transaction, and those that it drops: their tables are free when it is over *)
 let taken t w = List.map fst w.created @ all t
@@ -411,14 +412,11 @@ type tally = { next : int; bytes : int }
 
 let tally t w c =
   match Store.get w.txn t.meta (tally_key c.name) with
-  | Some s -> { next = Int64.to_int (String.get_int64_be s 0); bytes = Int64.to_int (String.get_int64_be s 8) }
+  | Some s -> { next = Store.number s; bytes = Store.number ~at:8 s }
   | None -> { next = 1; bytes = 0 }
 
 let set_tally t w c { next; bytes } =
-  let s = Bytes.create 16 in
-  Bytes.set_int64_be s 0 (Int64.of_int next);
-  Bytes.set_int64_be s 8 (Int64.of_int bytes);
-  Store.put w.txn t.meta (tally_key c.name) (Bytes.unsafe_to_string s)
+  Store.put w.txn t.meta (tally_key c.name) (Store.numbered next ^ Store.numbered bytes)
 
 (* ---- indexes ------------------------------------------------------------------------------------------ *)
 

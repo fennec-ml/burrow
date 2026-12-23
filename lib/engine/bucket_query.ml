@@ -1,5 +1,5 @@
 open Query
-open Matcher
+open Selector
 
 let anything = And []
 let nothing = Or []
@@ -78,7 +78,7 @@ and surely series = function
     | Time, _ -> time_surely series c
     | Own _, _ -> nothing)
 
-let of_node of_ series selector = of_nodes (source selector) [ of_ series (simplified selector) ]
+let of_node of_ series selector = Matcher.of_nodes (Matcher.source selector) [ of_ series (Matcher.simplified selector) ]
 let maybe = of_node maybe
 let surely = of_node surely
 
@@ -94,11 +94,11 @@ let around (series : Kind.series) meta time =
     | Some _, None -> [ Field ("meta", Not [ Exists ]) ]
   in
   let earliest = Bucket.earlier time (Int64.pred (Bucket.span series)) in
-  of_nodes no_source (of_meta @ [ Field ("_id", Gte (Bucket.first_id earliest)); Field ("_id", Lt (Bucket.first_id (Bucket.later time 1L))) ])
+  Matcher.of_nodes no_source (of_meta @ [ Field ("_id", Gte (Bucket.first_id earliest)); Field ("_id", Lt (Bucket.first_id (Bucket.later time 1L))) ])
 
 let past (series : Kind.series) time filter =
-  let and_those = Option.to_list (Option.map (fun filter -> simplified (surely series filter)) filter) in
-  of_nodes no_source ([ Field ("_id", Lt (Bucket.first_id time)); Field (greatest series.time, Lt (Date time)) ] @ and_those)
+  let and_those = Option.to_list (Option.map (fun filter -> Matcher.simplified (surely series filter)) filter) in
+  Matcher.of_nodes no_source ([ Field ("_id", Lt (Bucket.first_id time)); Field (greatest series.time, Lt (Date time)) ] @ and_those)
 
 (* ---- order -------------------------------------------------------------------------------------------- *)
 

@@ -222,7 +222,7 @@ static void fetch(near *s, value path, value test, uint32_t most) {
   }
 }
 
-/* Goes on until so many are found, or some that only OCaml knows more of, or it has taken long enough. [test] is a Matcher.test, or
+/* Goes on until so many are found, or some that only OCaml knows more of, or it has taken long enough. [test] is a Selector.test, or
    none if all of them match but for doubtful keys. */
 value burrow_near_go(value v, value path, value test, value certain, value wanted) {
   near *s = Near_val(v);

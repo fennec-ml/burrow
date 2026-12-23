@@ -23,7 +23,4 @@ static inline item item_of(value v) {
 /* a list of Raw.t */
 value raw_list(const item *items, uint32_t n);
 
-/* raises what LMDB says, unless it is MDB_SUCCESS */
-void check(int rc);
-
 #endif

@@ -18,11 +18,15 @@ type t = {
   mutable observers : int;
   mutable base : Snapshot.t option; (* the last state, while there are any *)
   mutable slow : (Catalog.collection * Snapshot.t) list; (* where observers hold up others, and the state that they will have heard of *)
+  mutable saved : Oplog.place; (* the disk has it for certain *)
+  mutable asked : float; (* when somebody waited for that last *)
+  saves : Bell.t; (* after each time *)
 }
 
 let make ~bell store catalog log =
   let none = { id = 0; place = Oplog.start } in
-  { store; catalog; log; bell; lock = Mutex.create (); last = none; sure = Atomic.make none; steps = Queue.create (); since = 0; observers = 0; base = None; slow = [] }
+  { store; catalog; log; bell; lock = Mutex.create (); last = none; sure = Atomic.make none; steps = Queue.create (); since = 0; observers = 0; base = None; slow = [];
+    saved = Oplog.start; asked = 0.; saves = Bell.make () }
 
 let locked t f = Mutex.protect t.lock f
 let sure t = Atomic.get t.sure
@@ -31,6 +35,14 @@ let nothing_since t (c : Catalog.collection) lsn = lsn >= max c.logged t.since
 (* ---- what has changed between two states ------------------------------------------------------------------ *)
 
 let written at changes = Live.Written (at, List.map (fun (before, after) -> Live.written ?before ?after ()) changes)
+
+(* Changes that cannot be read, as in a damaged file, are not passed over in silence: the observers have to look for themselves. *)
+let rec or_again at changes () =
+  match changes () with
+  | Seq.Cons (some, rest) -> Seq.Cons (some, or_again at rest)
+  | Seq.Nil -> Seq.Nil
+  | exception ((Stack_overflow | Out_of_memory) as e) -> raise e
+  | exception _ -> Seq.return (Live.Again at) ()
 
 (* The catalog in memory is that of [now]. If it was another one, the collection may have had another table, or none. A document can
    lie in another place by now, and in its old one is none or another: that it has gone from there is told first. *)
@@ -50,8 +62,11 @@ let difference t ~was ~now (c : Catalog.collection) =
   in
   let what_is_there () = Seq.map (List.filter_map there) (Option.value ~default:Seq.empty (read ())) () in
   let same_catalog = Snapshot.read was (Catalog.fresh t.catalog) in
-  let changes = Option.map (fun all -> if same_catalog then all else Seq.append (Seq.map (List.filter_map gone) all) what_is_there) (read ()) in
-  Option.map (Seq.map (written (Snapshot.id now))) changes
+  let all_of changes = if same_catalog then changes else Seq.append (Seq.map (List.filter_map gone) changes) what_is_there in
+  let at = Snapshot.id now in
+  match read () with
+  | changes -> Option.map (fun changes -> or_again at (Seq.map (written at) (all_of changes))) changes
+  | exception Store.Damaged -> Some (Seq.return (Live.Again at))
 
 (* With so many commits before them they are slow. All that comes after those they hear in one piece, once they are there. *)
 let most_waiting = 1000
@@ -155,6 +170,25 @@ let rec catch_up t ~refresh =
     | Some news -> if needs_base t then news @ catch_up t ~refresh else news
     | None -> refresh (); catch_up t ~refresh
   end
+
+(* ---- the disk --------------------------------------------------------------------------------------------------- *)
+
+let on_disk t = let { id; place } = sure t in if Store.is_saved t.store id then place else t.saved
+
+let sync t =
+  let { place; _ } = sure t in
+  t.asked <- Unix.gettimeofday ();
+  Store.sync t.store;
+  if place.lsn > t.saved.lsn then t.saved <- place;
+  Bell.ring t.saves
+
+(* Each time the disk takes all pages that were changed since, and some of them are always the same. So it gets a moment of rest, in
+   which often somebody else asks for it. *)
+let rest = 0.02
+
+let wait_for_disk t (place : Oplog.place) =
+  let has_it () = if (on_disk t).lsn >= place.lsn then Some () else None in
+  if Bell.wait t.saves ~seconds:(t.asked +. rest -. Unix.gettimeofday ()) has_it = None then sync t
 
 (* ---- observing ------------------------------------------------------------------------------------------------ *)
 

@@ -19,7 +19,7 @@ depends: [
   "dune-configurator" {build}
   "eio" {>= "1.2"}
   "eio_main" {>= "1.2" & with-test}
-  "hunt" {>= "0.1.1" & with-test}
+  "hunt" {>= "0.1.2" & with-test}
   "ptime" {>= "1.2.0" & with-test}
   "x509" {>= "1.2.0" & with-test}
   "odoc" {with-doc}

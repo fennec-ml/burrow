@@ -40,10 +40,16 @@ static ssize_t write_pages(MDB_env *env, const struct iovec *parts, int n, off_t
   for (int k = 0; k < n; k++) size += parts[k].iov_len;
   int rc;
   if (!b->disk) rc = burrow_disk_put(env->me_fd, parts->iov_base, size, at); /* the first two pages of a new file */
-  else if (size < env->me_psize) rc = burrow_disk_publish(b->disk, parts->iov_base, size, at);
+  else if (size < env->me_psize) {
+    b->freed.by = env->me_txn->mt_txnid;
+    b->freed.n = env->me_txn->mt_free_pgs[0];
+    rc = burrow_disk_publish(b->disk, parts->iov_base, size, at);
+  }
   else {
-    if (b->births)
-      for (uint64_t page = at / env->me_psize, end = page + size / env->me_psize; page < end; page++) note_birth(b, page, env->me_txn->mt_txnid);
+    pgno_t page = at / env->me_psize;
+    for (int k = 0; k < n; page += parts[k++].iov_len / env->me_psize)
+      know_anew(b, page, parts[k].iov_len / env->me_psize, parts[k].iov_base);
+    if (b->births) for (page = at / env->me_psize; page < (at + size) / env->me_psize; page++) note_birth(b, page, env->me_txn->mt_txnid);
     char *place = burrow_disk_place(b->disk, size, at);
     if (place) copy_pages(parts, n, place, env->me_psize);
     rc = place ? 0 : burrow_disk_write(b->disk, parts, n, size, at);
@@ -115,6 +121,17 @@ static int look_through(burrow_env *b, uint64_t freed_by, MDB_IDL pages) {
   return rc;
 }
 
+/* The pages that a transaction freed, or a later one, which [by] becomes then. */
+static int freed(MDB_cursor *mc, uint64_t *by, MDB_cursor_op op, MDB_IDL *pages) {
+  MDB_val key = { sizeof *by, by }, data;
+  const int rc = mdb_cursor_get(mc, &key, &data, op);
+  if (rc) return rc;
+  if (*(uint64_t *)key.mv_data < *by || !is_list(mc->mc_txn, data.mv_data, data.mv_size)) return MDB_CORRUPTED;
+  *by = *(uint64_t *)key.mv_data;
+  *pages = data.mv_data;
+  return 0;
+}
+
 static int record_freed(MDB_cursor *mc, uint64_t by, MDB_IDL pages) {
   MDB_val key = { sizeof by, &by }, data = { MDB_IDL_SIZEOF(pages), pages };
   return _mdb_cursor_put(mc, &key, &data, 0);
@@ -139,26 +156,38 @@ static int fence(burrow_env *b, MDB_cursor *mc) {
   return rc == MDB_NOTFOUND ? record_freed(mc, behind_all, &none) : rc;
 }
 
+/* What the last transaction has freed. If that was one of this process, the list is still where this one is going to note what it frees itself. */
+static int just_freed(burrow_env *b, MDB_txn *txn, MDB_IDL *pages) {
+  uint64_t last = txn->mt_txnid - 1;
+  MDB_cursor mc;
+  if (b->freed.by == last) {
+    *pages = txn->mt_free_pgs;
+    (*pages)[0] = b->freed.n;
+    return 0;
+  }
+  mdb_cursor_init(&mc, txn, FREE_DBI, NULL);
+  return freed(&mc, &last, MDB_SET, pages);
+}
+
 /* At the beginning, from the record of the last transaction. What is taken is struck out at the end, if anything is written:
    LMDB itself does not look at that record yet. */
 static int take_freed(burrow_env *b, MDB_txn *txn) {
-  txnid_t last = txn->mt_txnid - 1;
-  MDB_cursor mc;
-  MDB_val key = { sizeof last, &last }, data;
+  const uint64_t last = txn->mt_txnid - 1;
+  MDB_IDL pages;
   b->taken = 0;
-  mdb_cursor_init(&mc, txn, FREE_DBI, NULL);
-  int rc = mdb_cursor_get(&mc, &key, &data, MDB_SET);
+  int rc = just_freed(b, txn, &pages);
   if (rc) return rc == MDB_NOTFOUND ? 0 : rc;
   who_reads(b, last);
   if (b->older.n) {
     if (!b->births && !(b->births = calloc((size_t)WAYS << SETS_LOG2, sizeof *b->births))) return ENOMEM;
     if (++b->held_back % 1024 == 0 && (rc = mdb_reader_check(b->lmdb, NULL))) return rc; /* perhaps by one that was killed */
   }
-  const MDB_ID n = *(MDB_ID *)data.mv_data;
+  const MDB_ID n = pages[0];
   b->kept[0] = n;
-  if (n < A_LOT) rc = look_through(b, last, data.mv_data);
+  if (n < A_LOT) rc = look_through(b, last, pages);
   b->taken = b->kept[0] < n;
   if (b->kept[0] && !b->again) b->again = last;
+  txn->mt_free_pgs[0] = 0;
   return rc;
 }
 
@@ -167,12 +196,12 @@ static int take_oldest(MDB_cursor *mc, uint64_t oldest, size_t enough) {
   MDB_env *env = mc->mc_txn->mt_env;
   int rc = 0;
   while (!rc && length(env->me_pghead) < enough) {
-    txnid_t next = env->me_pglast + 1;
-    MDB_val key = { sizeof next, &next }, data;
-    rc = mdb_cursor_get(mc, &key, &data, MDB_SET_RANGE);
-    if (rc || *(txnid_t *)key.mv_data >= oldest) break;
-    rc = add_free(env, data.mv_data);
-    env->me_pglast = *(txnid_t *)key.mv_data;
+    uint64_t next = env->me_pglast + 1;
+    MDB_IDL pages;
+    rc = freed(mc, &next, MDB_SET_RANGE, &pages);
+    if (rc || next >= oldest) break;
+    rc = add_free(env, pages);
+    env->me_pglast = next;
   }
   return rc == MDB_NOTFOUND ? 0 : rc;
 }
@@ -186,13 +215,11 @@ static int look_again(burrow_env *b, MDB_cursor *mc, uint64_t oldest, uint64_t l
   if (synced && synced < until) until = synced;
   if (b->again && b->again < oldest) b->again = oldest;
   while (!rc && b->again && b->again <= until && length(b->lmdb->me_pghead) < enough) {
-    MDB_val key = { sizeof b->again, &b->again }, data;
-    rc = mdb_cursor_get(mc, &key, &data, MDB_SET_RANGE);
-    if (rc) break;
-    b->again = *(txnid_t *)key.mv_data;
-    if (b->again > until) break;
-    const MDB_ID n = *(MDB_ID *)data.mv_data;
-    rc = look_through(b, b->again, data.mv_data);
+    MDB_IDL pages;
+    rc = freed(mc, &b->again, MDB_SET_RANGE, &pages);
+    if (rc || b->again > until) break;
+    const MDB_ID n = pages[0];
+    rc = look_through(b, b->again, pages);
     if (!rc && b->kept[0] < n) rc = leave_kept(b, mc, b->again);
     b->again++;
   }
@@ -276,7 +303,7 @@ int burrow_begin_write(burrow_env *b, int wait, MDB_txn **txn) {
   if ((rc = burrow_syncer_begin(b, (*txn)->mt_txnid - 1, wait))) mdb_txn_abort(*txn);
   else if ((rc = take_freed(b, *txn))) burrow_abort(*txn);
   else if (b->tables.at == (*txn)->mt_txnid - 1) know_tables(*txn, b->tables.flags, b->tables.n);
-  b->tables.at = 0;
+  b->tables.at = b->freed.by = 0;
   if (!rc) burrow_make_room(*txn, 0);
   return rc;
 }
@@ -286,16 +313,23 @@ static int wrote(const MDB_txn *txn) {
   return txn->mt_u.dirty_list[0].mid || (txn->mt_flags & (MDB_TXN_DIRTY | MDB_TXN_SPILLS));
 }
 
+/* LMDB aborts one that it cannot commit, but not if it gives up. */
+int burrow_commit_child(MDB_txn *txn) {
+  const int rc = BURROW_WATCHED(txn, mdb_txn_commit(txn));
+  if (rc == BURROW_GIVEN_UP) mdb_txn_abort(txn);
+  return rc;
+}
+
 int burrow_commit(MDB_txn *txn, uint64_t *id) {
   burrow_env *b = txn->mt_env->me_userctx;
   *id = wrote(txn) ? txn->mt_txnid : 0;
   const uint64_t state = *id ? *id : txn->mt_txnid - 1;
-  int rc = *id && !(txn->mt_flags & MDB_TXN_ERROR) ? leave_freed(b, txn) : 0;
+  int rc = *id && !(txn->mt_flags & MDB_TXN_ERROR) ? BURROW_WATCHED(txn, leave_freed(b, txn)) : 0;
   b->tables.n = txn->mt_numdbs;
   memcpy(b->tables.flags, txn->mt_dbflags, txn->mt_numdbs);
   if (rc) mdb_txn_abort(txn);
-  else rc = mdb_txn_commit(txn);
-  if (rc) *id = 0;
+  else rc = burrow_commit_child(txn);
+  if (rc) *id = b->freed.by = 0;
   else b->tables.at = state;
   burrow_time_given(b);
   burrow_syncer_end(b, *id);
@@ -403,6 +437,28 @@ int burrow_state_none(int data) {
   return 1;
 }
 
+/* The one that LMDB takes. The pages have always had the same size. */
+static int last_meta(int data, MDB_meta *last) {
+  MDB_metabuf page[NUM_METAS];
+  const MDB_meta *a = &page[0].mb_metabuf.mm_meta, *b = &page[1].mb_metabuf.mm_meta;
+  if (!read_all(data, &page[0], sizeof page[0], 0) || !read_all(data, &page[1], sizeof page[1], a->mm_psize)) return 0;
+  *last = b->mm_txnid > a->mm_txnid ? *b : *a;
+  return a->mm_psize == b->mm_psize;
+}
+
+/* LMDB finds itself whether the file is one of its own, and of which version. */
+int burrow_state_look(int data, size_t most) {
+  MDB_metabuf first;
+  MDB_meta m = { 0 };
+  if (!read_all(data, &first, sizeof first, 0) || first.mb_metabuf.mm_meta.mm_magic != MDB_MAGIC
+      || first.mb_metabuf.mm_meta.mm_version != MDB_DATA_VERSION) return 0;
+  if (!last_meta(data, &m)) return MDB_CORRUPTED;
+  const size_t size = m.mm_psize;
+  if (size < 256 || size > MAX_PAGESIZE || size & (size - 1) || m.mm_txnid > INT64_MAX) return MDB_CORRUPTED;
+  if (m.mm_last_pg < NUM_METAS - 1 || m.mm_last_pg >= most / size) return MDB_CORRUPTED;
+  return is_tree(&m.mm_dbs[FREE_DBI], MDB_INTEGERKEY, m.mm_last_pg + 1) && is_tree(&m.mm_dbs[MAIN_DBI], 0, m.mm_last_pg + 1) ? 0 : MDB_CORRUPTED;
+}
+
 /* It goes where LMDB would have it, and the same with an older number into the other place. */
 static int write_metas(int data, const MDB_meta *m) {
   int rc = 0;
@@ -485,8 +541,9 @@ static int open_with(burrow_env *b, size_t map, unsigned max_dbs, unsigned max_r
   int rc = mdb_env_create(&b->lmdb);
   if (rc) return rc;
   MDB_env *env = b->lmdb;
-  if ((rc = mdb_env_set_userctx(env, b)) || (rc = mdb_env_set_mapsize(env, map)) || (rc = mdb_env_set_maxdbs(env, max_dbs))
-      || (rc = mdb_env_set_maxreaders(env, max_readers)) || (rc = mdb_env_open(env, b->dir, MDB_NOSYNC | MDB_NOTLS | MDB_NOMEMINIT, 0600)))
+  if ((rc = mdb_env_set_userctx(env, b)) || (rc = mdb_env_set_assert(env, give_up)) || (rc = mdb_env_set_mapsize(env, map))
+      || (rc = mdb_env_set_maxdbs(env, max_dbs)) || (rc = mdb_env_set_maxreaders(env, max_readers))
+      || (rc = mdb_env_open(env, b->dir, MDB_NOSYNC | MDB_NOTLS | MDB_NOMEMINIT, 0600)) || (rc = make_sound(b, env->me_maxpg)))
     return rc;
   burrow_lock_disown(&b->readers);
   burrow_lock_disown(&b->writer);
@@ -509,6 +566,7 @@ static void undo_open(burrow_env *b) {
   if (b->disk) burrow_disk_close(b->disk);
   if (b->hold) mdb_txn_abort(b->hold);
   if (b->lmdb) mdb_env_close(b->lmdb);
+  if (b->sound) outgrow(b, (void *)b->sound, b->sound_size);
   unmap_outgrown(b);
   burrow_syncer_close(b);
   b->older.at = NULL;
@@ -517,6 +575,7 @@ static void undo_open(burrow_env *b) {
   b->disk = NULL;
   b->hold = NULL;
   b->lmdb = NULL;
+  b->sound = NULL;
 }
 
 /* What is there can be from somebody who does not care for the disk, and he may just be writing more. An empty transaction comes
@@ -592,13 +651,17 @@ int burrow_destroy(burrow_env *b, uint64_t next) {
   return rc;
 }
 
-/* LMDB counts the states of a compact copy from 1. */
-static int number_anew(int data) {
-  MDB_metabuf page[NUM_METAS];
-  if (!read_all(data, &page[0], sizeof page[0], 0) || !read_all(data, &page[1], sizeof page[1], page[0].mb_metabuf.mm_meta.mm_psize)) return EIO;
-  MDB_meta m = page[page[1].mb_metabuf.mm_meta.mm_txnid > page[0].mb_metabuf.mm_meta.mm_txnid].mb_metabuf.mm_meta;
+/* LMDB counts the states of a compact copy from 1. And it says beforehand how many pages there will be, which are fewer if a damaged table was
+   left behind. The one that all others are reached from is the last one. */
+static int complete(int copy) {
+  MDB_meta m;
+  const off_t size = lseek(copy, 0, SEEK_END);
+  if (size < 0) return errno;
+  if (!last_meta(copy, &m)) return EIO;
   m.mm_txnid = FIRST_STATE;
-  return write_metas(data, &m);
+  m.mm_last_pg = (pgno_t)size / m.mm_psize - 1;
+  if (m.mm_dbs[MAIN_DBI].md_root != P_INVALID) m.mm_dbs[MAIN_DBI].md_root = m.mm_last_pg;
+  return write_metas(copy, &m);
 }
 
 int burrow_copy(burrow_env *b, const char *dir, int compact) {
@@ -612,7 +675,7 @@ int burrow_copy(burrow_env *b, const char *dir, int compact) {
   snprintf(path, sizeof path, "%s/data.mdb", dir);
   const int copy = open(path, O_RDWR | O_CLOEXEC);
   if (copy < 0) return errno;
-  if (compact) rc = number_anew(copy);
+  if (compact) rc = complete(copy);
   if (!rc) rc = burrow_disk_sync_names(dir);
   if (!rc) rc = burrow_disk_sync(copy);
   close(copy);

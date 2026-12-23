@@ -5,38 +5,45 @@ let rec join (a : places) (b : places) =
   | [], places | places, [] -> places
   | ((s, n) as first) :: a', ((s', n') as second) :: b' -> if s < s' then first :: join a' b else if s > s' then second :: join a b' else (s, n + n') :: join a' b'
 
-type t = Nothing | Document of { number : int; places : places; before : t }
-type writer = { bytes : Buffer.t; mutable last : int; mutable documents : int }
+(* Every word has one of these, and most of them stay small. *)
+type writer = { mutable bytes : Bytes.t; mutable length : int; mutable last : int; mutable documents : int }
 
-let writer () = { bytes = Buffer.create 64; last = 0; documents = 0 }
+let writer () = { bytes = Bytes.empty; length = 0; last = 0; documents = 0 }
 
 let restart w ~base =
-  Buffer.clear w.bytes;
+  w.length <- 0;
   w.last <- base;
   w.documents <- 0
 
+let add_byte w byte =
+  if w.length = Bytes.length w.bytes then w.bytes <- Bytes.extend w.bytes 0 (Int.max 7 (w.length + 1));
+  Bytes.unsafe_set w.bytes w.length (Char.unsafe_chr byte);
+  w.length <- w.length + 1
+
+let rec add_number w n =
+  if n < 128 then add_byte w n
+  else begin
+    add_byte w (n land 127 lor 128);
+    add_number w (n lsr 7)
+  end
+
 (* A string and how often, if that is less than eight times, and whether another follows. Otherwise the number is behind it. *)
-let rec add_places bytes = function
+let rec add_places w = function
   | [] -> ()
   | (string, times) :: rest ->
       let few = if times < 8 then times else 0 in
-      Varint.add bytes ((((string lsl 3) lor few) lsl 1) lor if rest = [] then 0 else 1);
-      if few = 0 then Varint.add bytes times;
-      add_places bytes rest
+      add_number w ((((string lsl 3) lor few) lsl 1) lor if rest = [] then 0 else 1);
+      if few = 0 then add_number w times;
+      add_places w rest
 
 let add w document places =
-  Varint.add w.bytes (((document - w.last) lsl 1) lor if places = [] then 0 else 1);
-  add_places w.bytes places;
+  add_number w (((document - w.last) lsl 1) lor if places = [] then 0 else 1);
+  add_places w places;
   w.last <- document;
   w.documents <- w.documents + 1
 
-let rec add_all w = function
-  | Nothing -> ()
-  | Document { number; places; before } ->
-      add_all w before;
-      add w number places
-
 let documents w = w.documents
+let length w = w.length
 let bytes w = w.bytes
 
 type reader = {

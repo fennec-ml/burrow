@@ -77,14 +77,15 @@ let encoded_number n =
   Varint.add bytes n;
   Buffer.contents bytes
 
+(* one that is not there after all is like one that was removed *)
 let rec add (table : Table.t) ~first documents =
   let record = around table first in
   let bytes = Buffer.create 4096 in
   Buffer.add_string bytes record.text;
   let rec fill number = function
-    | (id, strings) :: rest when number < record.first + at_once ->
-        Varint.add_string bytes (encode (id, strings));
-        table.put (id_key id) (encoded_number number);
+    | document :: rest when number < record.first + at_once ->
+        Varint.add_string bytes (Option.fold ~none:"" ~some:encode document);
+        Option.iter (fun (id, _) -> table.put (id_key id) (encoded_number number)) document;
         fill (number + 1) rest
     | rest -> (number, rest)
   in

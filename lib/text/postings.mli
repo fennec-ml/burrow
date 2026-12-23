@@ -10,9 +10,6 @@ type places = (int * int) list
 val join : places -> places -> places
 (** Of two words that count as one. *)
 
-(** Some documents with a word, the last one first. *)
-type t = Nothing | Document of { number : int; places : places; before : t }
-
 (** {2 Writing} *)
 
 type writer
@@ -24,10 +21,11 @@ val restart : writer -> base:int -> unit
 val add : writer -> int -> places -> unit
 (** The next document. *)
 
-val add_all : writer -> t -> unit
-
 val documents : writer -> int
-val bytes : writer -> Buffer.t
+val length : writer -> int
+
+val bytes : writer -> Bytes.t
+(** So many of them count, from the first on. *)
 
 (** {2 Reading} *)
 

@@ -43,16 +43,17 @@ let as_field kind bytes =
 (* ---- what C is asked --------------------------------------------------------------------------- *)
 
 (* How many calls inside of one another a test can take: for each name of a path, for each level of what it is made of. *)
-let rec calls : Query.Matcher.test -> int = function
+let rec calls : Query.Selector.test -> int = function
   | At { path; condition; _ } -> along (Some path) + within condition
   | All l | Any l | Not_all l | None_of l -> 1 + most calls l
+  | Value { condition; _ } -> 1 + within condition
   | Whole _ -> 1
 
 and along = function Some (path : Query.Path.t) -> 1 + along path.rest | None -> 0
 and most : 'a. ('a -> int) -> 'a list -> int = fun calls l -> List.fold_left (fun n x -> max n (calls x)) 0 l
 
-and within : Query.Matcher.condition -> int = function
-  | Eq v | Lt v | Lte v | Gt v | Gte v -> 1 + levels v
+and within : Query.Selector.condition -> int = function
+  | Eq v | Lt v | Lte v | Gt v | Gte v | Beyond { bound = v; _ } -> 1 + levels v
   | In (values, _) -> 1 + Array.fold_left (fun n v -> max n (levels v)) 0 values
   | Not l | Element { inner = Itself l; _ } -> 1 + most within l
   | Element { inner = Within test; _ } -> 1 + calls test
@@ -64,7 +65,7 @@ and levels : Bson.t -> int = function Document fields -> 1 + most (fun (_, v) ->
 (* Each takes up to 350 bytes of the stack, and that of a thread can have 128 KB. *)
 let test matcher =
   let test = Query.Matcher.test matcher in
-  if calls test > 100 then Query.Matcher.Whole (Query.Matcher.matches matcher) else test
+  if calls test > 100 then Query.Selector.Whole (Query.Matcher.matches matcher) else test
 
 let value ~at ~size ~kind =
   match decode_bytes names at size kind None with

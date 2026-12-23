@@ -82,6 +82,18 @@ let compared ~arrays (v : Bson.t) ~below ~with_it =
     in
     Some (intersect [ all ] [ half ], true)
 
+(* What an expression has there if no array is on the way: one value, or nothing. That comes before null, but not in an index. *)
+let beyond (bound : Bson.t) ~below ~equal =
+  let e = Key_codec.encode bound and unsure = bound = Null && below <> equal in
+  let ranges =
+    match (below, equal || unsure) with
+    | true, true -> [ Between ("", successor e) ]
+    | true, false -> [ Between ("", Some e) ]
+    | false, true -> [ Between (e, None) ]
+    | false, false -> Option.fold ~none:[] ~some:(fun next -> [ Between (next, None) ]) (successor e)
+  in
+  Some (ranges, not unsure)
+
 (* by the number of the type, and whether no other has the same place in the order *)
 let of_type code =
   match code with
@@ -100,9 +112,9 @@ let of_type code =
   | 127 -> Some (value Max_key, true)
   | _ -> None
 
-let rec of_condition ?collation ~arrays c = Option.bind (Matcher.of_keys collation c) (of_keys ?collation ~arrays)
+let rec of_condition ?collation ~arrays c = Option.bind (Selector.of_keys collation c) (of_keys ?collation ~arrays)
 
-and of_keys ?collation ~arrays (c : Matcher.condition) =
+and of_keys ?collation ~arrays (c : Selector.condition) =
   let compared = compared ~arrays in
   match c with
   | Eq Null -> Some ([ value Null ], not arrays)
@@ -114,7 +126,7 @@ and of_keys ?collation ~arrays (c : Matcher.condition) =
   | Gt v -> compared v ~below:false ~with_it:false
   | Gte v -> compared v ~below:false ~with_it:true
   | In (values, patterns) ->
-    any (List.map (of_keys ~arrays) (List.map (fun v -> Matcher.Eq v) (Array.to_list values) @ List.map (fun p -> Matcher.Regex p) patterns))
+    any (List.map (of_keys ~arrays) (List.map (fun v -> Selector.Eq v) (Array.to_list values) @ List.map (fun p -> Selector.Regex p) patterns))
   | Regex p ->
     let pattern, options = Pattern.source p in
     let itself = value (Regex { pattern; options }) in
@@ -134,7 +146,8 @@ and of_keys ?collation ~arrays (c : Matcher.condition) =
   | Not l ->
     let opposite c = match of_condition ?collation ~arrays c with Some (ranges, true) -> Some (complement ranges, not arrays) | _ -> None in
     any (List.map opposite l)
-  | Exists | Size _ | Place _ | Near _ | Element _ | Collated _ -> None
+  | Beyond { bound; below; equal } when not arrays -> beyond bound ~below ~equal
+  | Exists | Size _ | Place _ | Near _ | Element _ | Collated _ | Beyond _ -> None
 
 and any l =
   if List.for_all Option.is_some l then

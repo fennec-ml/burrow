@@ -2,18 +2,19 @@
 
 type word = private {
   key : string;  (** {!Term.key} of its stem and its form *)
-  stem : string;
   head : int;  (** how [key] begins, for {!order} *)
   mutable string : int;  (** the last string that has it, by its {!new_string}, *)
   mutable times : int;  (** how often it is there, *)
-  mutable before : Postings.places;  (** and in the strings of the same document before that one: this is where {!Analysis} counts, *)
-  mutable postings : Postings.t;  (** and here an index gathers the documents. *)
+  mutable before : Postings.places;  (** and in the strings of the same document before that one: this is where {!Analysis} counts *)
+  mutable list : Postings.writer;
 }
 
 val order : word -> word -> int
 (** That of the keys. *)
 
 type t
+
+val make : unit -> t
 
 val use : (t -> 'a) -> 'a
 (** One that nobody else uses meanwhile. When it has been idle for some time the garbage collector takes it. *)
@@ -37,4 +38,10 @@ val new_string : t -> int
 val count : word -> string:int -> first:int -> bool
 (** Once more in this string. True if it was in none since [first]. *)
 
-val set_postings : word -> Postings.t -> unit
+(** {2 The documents that have it} *)
+
+val add : word -> int -> Postings.places -> bool
+(** One more, as for {!Postings.add}. True if it is the first. *)
+
+val take : word -> Postings.writer
+(** All that were added, and the word forgets them. *)

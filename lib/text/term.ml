@@ -10,6 +10,8 @@ let key ~stem ~form =
   let own = String.length stem in
   if String.starts_with ~prefix:stem form then of_stem stem ^ "\001" ^ String.sub form own (String.length form - own) else of_stem stem ^ "\002" ^ form
 
+let stem key = String.sub key 0 (String.index key '\000')
+
 let form key =
   let stem = String.index key '\000' in
   let rest = String.sub key (stem + 2) (String.length key - stem - 2) in
