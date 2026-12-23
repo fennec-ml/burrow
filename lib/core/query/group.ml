@@ -181,4 +181,9 @@ let bucket_auto ?vars spec : Flow.stage =
         let share = Int.max 1 (int_of_float (Float.round (float_of_int n /. float_of_int buckets))) in
         Seq.map bucket (List.to_seq (shared round (Array.map (fun i -> fst docs.(i)) order) ~share ~buckets 0))
       in
-      { add = (fun doc -> docs := (Fold.or_null (Expr.run value doc), doc) :: !docs); result })
+      let add doc =
+        let v = Fold.or_null (Expr.run value doc) in
+        if round <> None then Granularity.check v;
+        docs := (v, doc) :: !docs
+      in
+      { add; result })

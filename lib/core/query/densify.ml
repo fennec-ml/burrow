@@ -87,16 +87,7 @@ let densify spec : Flow.stage =
       end
     in
     let least = lazy (List.find (fun doc -> value doc <> Bson.Null) docs |> value) in
-    (* how the first value of a partition compares to the second of all *)
-    let distance v = if range.bounds = Full then Bson.compare v (after range (Lazy.force least)) else 1 in
-    let first v =
-      match range.bounds with
-      | Partition -> v
-      | Between (low, _) -> low
-      | Full ->
-        let least = Lazy.force least in
-        if is_date least || distance v < 0 then least else Num.(plus least (minus range.step range.step))
-    in
+    let first v = match range.bounds with Partition -> v | Between (low, _) -> low | Full -> Lazy.force least in
     let is_below bound v = Bson.compare v bound < 0 in
     let inside = match range.bounds with Between (_, high) -> is_below high | _ -> Fun.const true in
     let one doc =
@@ -107,12 +98,15 @@ let densify spec : Flow.stage =
         let key = Expr.run key doc in
         let is_first = not (Table.mem partitions key) in
         let p = if is_first then start key (first v) else Table.find partitions key in
+        (* what is missing before a document that is no more than a step behind the least comes after it *)
+        let is_near = is_first && range.bounds = Full && Bson.compare v (after range p.next) <= 0 in
+        (* before a document the least is the kind of number that a sum with the step is, and at the end what it was *)
+        if p.next == Lazy.force least && not (is_near || is_date v) then p.next <- Num.(plus p.next (minus range.step range.step));
         let and_itself () =
           if Bson.compare p.next v = 0 then p.next <- after range v;
           Seq.Cons (doc, Seq.empty)
         in
-        (* what is missing before a document that is no more than a step behind the least comes after it *)
-        Seq.append (if is_first && distance v <= 0 then Seq.empty else missing p key (fun next -> is_below v next && inside next)) and_itself
+        Seq.append (if is_near then Seq.empty else missing p key (fun next -> is_below v next && inside next)) and_itself
     in
     let rest () =
       let bound =

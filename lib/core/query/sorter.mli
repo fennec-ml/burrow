@@ -11,14 +11,15 @@
 
 type t
 
-val compile : Bson.t -> t
-(** @raise Refused.Refused for a direction other than 1 and -1, and for a name that is none *)
+val compile : ?alone:bool -> Bson.t -> t
+(** [alone] is false for an order that comes behind another one, as inside of the partitions of a window.
+    @raise Refused.Refused for a direction other than 1 and -1, and for a name that is none *)
 
 val of_find : Bson.t -> t
 (** The [sort] of a query, which may also be [{$natural: 1}], as the documents lie in the collection, or [{$natural: -1}]. *)
 
 val of_top : Bson.t -> t
-(** The order of [$topN] and the like: the [_id] is no exception there, and a number in a path nothing but the name of a field. *)
+(** The order of [$topN] and the like, where the [_id] is no exception and a number in a path nothing but the name of a field. *)
 
 val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)

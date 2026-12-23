@@ -124,7 +124,7 @@ let items all = List.init (Sorted.size all) (Sorted.get all)
 let push = sorted ~each:present in_turn (fun all -> Array (items all))
 
 let distinct all : Bson.t =
-  let rec go = function a :: (b :: _ as rest) when Bson.equal a b -> go rest | a :: rest -> a :: go rest | [] -> [] in
+  let rec go = function a :: b :: rest when Bson.equal a b -> go (a :: rest) | a :: rest -> a :: go rest | [] -> [] in
   Array (go (items all))
 
 let add_to_set = sorted ~each:present Bson.compare distinct
