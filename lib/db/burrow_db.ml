@@ -2,6 +2,8 @@ module Driver = Driver
 module Engine = Burrow.Engine
 module Validation = Burrow.Validation
 
+exception Unreachable = Driver.Unreachable
+
 type tier =
   | Memory of (string, Minimongo.t) Hashtbl.t * Mutex.t
   | Embedded of Engine.t

@@ -45,7 +45,9 @@ typedef struct { connection *on; mongoc_client_session_t *session; } transaction
 typedef struct { connection *on; transaction *within; uint32_t server; int64_t id; char ns[]; } cursor;
 
 typedef enum { PLAIN, READ, WRITE, ONCE, COMMIT, ABORT, FORGET } task;
-typedef struct { bool ok; bson_error_t error; bson_t reply; cursor *open; } outcome;
+
+/* [unsure]: it was sent and no answer came, so the server may have done it. */
+typedef struct { bool ok, unsure; bson_error_t error; bson_t reply; cursor *open; } outcome;
 
 typedef struct job {
   struct job *next;
@@ -130,6 +132,7 @@ struct connection {
   int64_t written, used;
   uint32_t server;
   bool sure;    /* it asks again by itself */
+  bool sent;    /* what it was to ask */
 };
 
 struct pool {
@@ -261,7 +264,8 @@ static job *new_end(task task, transaction *t, inbox *home, intnat ticket) {
 }
 
 /* An answer that is not the server's. A transaction can be begun again. */
-static void refuse(job *j, const char *why) {
+static void refuse(job *j, const char *why, bool unsure) {
+  j->came.unsure = unsure;
   bson_set_error(&j->came.error, MONGOC_ERROR_STREAM, MONGOC_ERROR_STREAM_SOCKET, "%s", why);
   if (j->within) BCON_APPEND(&j->came.reply, "errorLabels", "[", BCON_UTF8("TransientTransactionError"), "]");
   j->done = true;
@@ -280,12 +284,12 @@ static void post(pool *p, job *j) {
   if (c && c->lost && j->home) { /* what nobody waits for is done when it comes back */
     if (j->task == COMMIT) put(&c->mail, new_end(ABORT, j->within, NULL, 0)), wake(c);
     j->came.open = j->reads;
-    return refuse(j, silent);
+    return refuse(j, silent, false);
   }
   if (!c && !(c = from(&p->resting)) && !grow(p))
     /* there is no room to stay away from any */
     for (int i = 0; i < p->count && !c; i++) if (p->all[i]->rests && !p->all[i]->lost && suits(p->all[i], j)) c = p->all[i];
-  if (!c && !p->size) return refuse(j, "the system has no thread for a connection");
+  if (!c && !p->size) return refuse(j, "the system has no thread for a connection", false);
   j->turn = p->turns++;
   put(c ? &c->mail : j->task == READ ? &p->reads : &p->others, j);
   if (c) wake(c);
@@ -321,6 +325,7 @@ static _Thread_local connection *self;
 static void note_question(const mongoc_apm_command_started_t *event) {
   connection *c = self;
   const char *host = mongoc_apm_command_started_get_host(event)->host_and_port;
+  c->sent = true;
   c->server = mongoc_apm_command_started_get_server_id(event);
   if (strcmp(c->host, host)) {
     pthread_mutex_lock(&c->pool->lock);
@@ -343,11 +348,23 @@ static bool passes(const bson_error_t *error) {
   return false;
 }
 
+/* libmongoc says that the login failed, and only its words say whether the server refused it or the connection broke. */
+static void sort_out_login(bson_error_t *error) {
+  if (error->domain != MONGOC_ERROR_CLIENT || error->code != MONGOC_ERROR_CLIENT_AUTHENTICATE) return;
+  bool broke = !strncmp(error->message, "Failed to send", 14);
+  error->domain = broke ? MONGOC_ERROR_STREAM : MONGOC_ERROR_SERVER;
+  error->code = broke ? MONGOC_ERROR_STREAM_SOCKET : 18;
+}
+
 static bool ask(connection *c, const job *j, const bson_t *command, const bson_t *options, outcome *o) {
   bson_destroy(&o->reply);
+  c->sent = false;
   o->ok = (j->task == READ ? mongoc_client_read_command_with_opts : mongoc_client_command_with_opts)
     (c->client, j->db, command, NULL, options, &o->reply, &o->error);
-  return o->ok;
+  if (o->ok) return true;
+  if (o->error.domain == MONGOC_ERROR_STREAM) o->unsure |= c->sent;
+  sort_out_login(&o->error);
+  return false;
 }
 
 /* Asks until it has the answer: for reads, and for writes that the server does once however often it hears of them. */
@@ -428,7 +445,7 @@ static void run_command(connection *c, const job *j, outcome *o) {
   bool numbered = writes && j->task == ONCE && session && atomic_load(&p->numbered);
   bool again = numbered || (j->task == READ && !j->on);
   bson_iter_t limit;
-  if (!again && !j->on && c->used + 5000000 < bson_get_monotonic_time()) greet(c);
+  if (!again && !j->on && c->used + 1000000 < bson_get_monotonic_time()) greet(c);
   if (numbered) {
     BSON_APPEND_INT64(&options, "txnNumber", ++c->written);
     expect(c, p->heartbeat + j->length / 1024, true);
@@ -451,8 +468,9 @@ static void commit(connection *c, transaction *t, outcome *o) {
   while (!o->ok) {
     bson_destroy(&o->reply);
     o->ok = mongoc_client_session_commit_transaction(t->session, &o->reply, &o->error);
-    /* it is not known whether it was done, and it is done once */
-    if (!mongoc_error_has_label(&o->reply, "UnknownTransactionCommitResult") || bson_get_monotonic_time() > until) break;
+    /* it is done once, however often it comes */
+    o->unsure = mongoc_error_has_label(&o->reply, "UnknownTransactionCommitResult");
+    if (!o->unsure || bson_get_monotonic_time() > until) break;
   }
   c->sure = false;
 }
@@ -531,6 +549,7 @@ static void *serve(void *own) {
     if (given_up) bson_destroy(&o.reply);
     else {
       j->came.ok = o.ok;
+      j->came.unsure = o.unsure;
       j->came.error = o.error;
       j->came.open = o.open;
       bson_steal(&j->came.reply, &o.reply);
@@ -562,7 +581,7 @@ static void give_up(connection *c) {
   p->size--;
   if (j->home) {
     atomic_fetch_add(&j->users, 1);
-    if (j->task == READ && !j->on) post(p, j); else refuse(j, silent);
+    if (j->task == READ && !j->on) post(p, j); else refuse(j, silent, true);
   }
   while ((j = take(&mail))) post(p, j);
   if (p->reads.first || p->others.first) grow(p);
@@ -611,6 +630,9 @@ static void read_address(pool *p, mongoc_uri_t *address) {
   atomic_init(&p->numbered, mongoc_uri_get_option_as_bool(address, MONGOC_URI_RETRYWRITES, true));
   mongoc_write_concern_append((mongoc_write_concern_t *)concern, &p->concern);
   mongoc_uri_set_option_as_int32(address, MONGOC_URI_SOCKETTIMEOUTMS, p->answer);
+  /* A connection that broke says nothing of the server. libmongoc looks after it at once, unless the monitor waits for news from it:
+     then that takes a second. News would tell of another primary half a second earlier, which is rarer. */
+  if (!strcmp(mongoc_uri_get_server_monitoring_mode(address), "auto")) mongoc_uri_set_server_monitoring_mode(address, "poll");
 }
 
 /* An address with +srv is looked up, which waits for the network. */
@@ -754,7 +776,8 @@ value burrow_mongoc_answer(value v) {
   open = Val_none;
   if (o->open) open = caml_alloc_some(Val_address(o->open));
   result = caml_alloc_small(5, 0);
-  Field(result, 0) = Val_int(o->ok ? 0 : o->error.domain == MONGOC_ERROR_SERVER || o->error.domain == MONGOC_ERROR_WRITE_CONCERN ? 1 : 2);
+  bool of_server = o->error.domain == MONGOC_ERROR_SERVER || o->error.domain == MONGOC_ERROR_WRITE_CONCERN;
+  Field(result, 0) = Val_int(o->ok ? 0 : of_server ? 1 : o->unsure ? 3 : 2);
   Field(result, 1) = Val_int(o->ok ? 0 : o->error.code);
   Field(result, 2) = why;
   Field(result, 3) = answer;
