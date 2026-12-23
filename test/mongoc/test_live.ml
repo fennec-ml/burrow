@@ -94,6 +94,70 @@ let%test_unit "a stream that breaks is opened again, and nothing is missed [budg
       sees "after" seen 2;
       h.stop ())
 
+let written = ref 0
+
+(* Others write as fast as it goes while [f] runs, without waiting for a majority. *)
+let while_others_write t f =
+  let run = Client.run (Client.connect ~sw:t.sw t.uri) ~db:t.name and over = ref false in
+  let write name more = ignore (run (((name, s "c") :: more) @ [ ("writeConcern", d [ ("w", i 1) ]) ])) in
+  let one () =
+    incr written;
+    let id = i !written and before = i (!written - 7) in
+    write "insert" [ ("documents", Bson.array [ d [ ("_id", id); ("kind", i (!written mod 10)) ] ]) ];
+    write "update" [ ("updates", Bson.array [ d [ ("q", d [ ("_id", before) ]); ("u", set [ ("after", id) ]) ] ]) ]
+  in
+  let writers = List.init 4 (fun _ () -> while not !over do one () done) in
+  Eio.Fiber.all ((fun () -> Fun.protect f ~finally:(fun () -> over := true)) :: writers)
+
+(* What was written counts as written by a majority once it is in the journal, as with every server but those for tests. Then that is
+   up to 100 ms later. *)
+let with_journal t f =
+  let set journal =
+    let config = Option.get (Bson.get (t.admin [ ("replSetGetConfig", i 1) ]) "config") in
+    let version = Option.get (Bson.get_int config "version") in
+    let others = List.filter (fun (name, _) -> not (List.mem name [ "version"; "writeConcernMajorityJournalDefault" ])) (Bson.fields config) in
+    let wanted = d (others @ [ ("version", i (version + 1)); ("writeConcernMajorityJournalDefault", Bson.bool journal) ]) in
+    ignore (t.admin [ ("replSetReconfig", wanted); ("force", Bson.bool true) ]);
+    (* until something is written it knows of no majority *)
+    ignore (t.admin [ ("insert", s "journal"); ("documents", Bson.array [ d [] ]) ])
+  in
+  set true;
+  Fun.protect f ~finally:(fun () -> set false)
+
+(* In the end all that observe come to what there is. *)
+let shows_all what c ?(selector = d []) seen =
+  let there = Burrow_db.find c (Backend.query ~selector ()) in
+  let is_shown doc =
+    let fields = List.filter (fun (name, _) -> name <> "_id") (Bson.fields doc) in
+    match Hashtbl.find_opt seen (Query.Diff.id_to_string (Option.get (Bson.get doc "_id"))) with Some shown -> Bson.same shown (d fields) | None -> false
+  in
+  settle (fun () -> Hashtbl.length seen = List.length there);
+  check_eq what ~expected:(List.length there) ~got:(Hashtbl.length seen);
+  settle (fun () -> List.for_all is_shown there);
+  check (what ^ ", as it is") (List.for_all is_shown there)
+
+let%test_unit "live queries that begin while others write [budget 30s: it starts a mongod]" =
+  on_both (fun t ->
+      with_journal t @@ fun () ->
+      let c = Burrow_db.collection t.db "c" and opened = ref [] in
+      let kind n = d [ ("kind", i n) ] in
+      let observe n = Eio_unix.sleep 0.03; opened := (n, watch ~selector:(kind n) c) :: !opened in
+      while_others_write t (fun () -> List.iter observe (List.init 10 Fun.id));
+      List.iter (fun (n, (_, seen, _)) -> shows_all "of its kind" c ~selector:(kind n) seen) !opened)
+
+let%test_unit "a stream that has to begin anew while others write [budget 30s: it starts a mongod]" =
+  on_both (fun t ->
+      with_journal t @@ fun () ->
+      let c = Burrow_db.collection t.db "c" in
+      let _, seen, _ = watch c in
+      (* of what it had come to the server knows nothing any more *)
+      let failing = d [ ("failCommands", Bson.array [ s "getMore"; s "aggregate" ]); ("errorCode", i 286) ] in
+      let forget () = ignore (t.admin [ ("configureFailPoint", s "failCommand"); ("mode", d [ ("times", i 2) ]); ("data", failing) ]) in
+      for _ = 1 to 4 do
+        while_others_write t (fun () -> Eio_unix.sleep 0.1; forget (); Eio_unix.sleep 0.2);
+        shows_all "all of them" c seen
+      done)
+
 let%test_unit "a collection that is dropped, and a database [budget 30s: it starts a mongod]" =
   on_both (fun t ->
       let c = Burrow_db.collection t.db "c" and other = Burrow_db.collection t.db "other" in

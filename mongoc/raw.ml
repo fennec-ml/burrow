@@ -15,7 +15,7 @@ type place =
 type kind =
   | Plain  (** to the primary, as it is *)
   | Read  (** to where the address says that reads go, and again if the connection broke *)
-  | Primary  (** the same, but to the primary *)
+  | Primary  (** the same, but to the primary: for what a collection is, and not what is in it *)
   | Write  (** with the write concern of the address *)
   | Once  (** the same, and again if the connection broke: the server does it once, however often it comes *)
   | News  (** to open a change stream and to read from it: like a read, through a connection of its own, one more than [maxPoolSize] *)

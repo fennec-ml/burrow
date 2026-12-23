@@ -25,7 +25,7 @@ val run : t -> db:string -> (string * Bson.t) list -> Bson.t
 type kind = Raw.kind =
   | Plain  (** to the primary, as it is *)
   | Read  (** to where the address says that reads go. Sent again, if the connection broke *)
-  | Primary  (** the same, but to the primary *)
+  | Primary  (** the same, but to the primary: for what a collection is, and not what is in it. So the answer does not count for {!time} *)
   | Write  (** with the write concern of the address *)
   | Once
       (** the same, for what the server does once however often it comes: a write to one document each. Sent again, if the
@@ -93,11 +93,17 @@ val never : time
 (** Before all others. A server that is not in a replica set says no other. *)
 
 val time : t -> time
-(** The latest that the server told of. What was written by then is seen by who reads after it, and a write of ours that was
-    answered is not later. *)
+(** The latest that the server told of. What this program has read was written by then, a write of its own that was answered is not later, and
+    nor is the beginning of a change stream. *)
 
 val stamp : Bson.t -> string -> time
 (** From a field with a [Timestamp]. For a write it is [operationTime] in the answer. *)
+
+val told : Bson.t -> time
+(** Up to when somebody with this answer knows of everything: of what he has read, or that he has to read beside the new change stream. *)
+
+val time_of_token : Bson.t option -> time
+(** Of the last event before it. *)
 
 val timestamp : time -> Bson.t
 val moment : int -> int -> time
