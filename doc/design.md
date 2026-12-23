@@ -219,6 +219,6 @@ That makes it a quarter smaller than a page of OCaml with the same.
 | `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. And processes are killed while they write. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |
-| `test/js` | The browser: a page of OCaml, and the npm package with its types. `@test/js/registry` installs it beside TypeScript, a bundler and `bson`, for which it needs the network, and `@test/js/speed` compares it with mingo. |
+| `test/js` | The browser: a page of OCaml, and the npm package with its types. `driver.mjs` is a program for MongoDB's driver, and `driver.txt` what that answered it. `@test/js/registry` installs it beside TypeScript, a bundler and `bson`, for which it needs the network, and `@test/js/speed` compares it with mingo. |
 
 What needs a `mongod`, `mongosh` or Node.js is skipped where there is none.

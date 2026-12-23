@@ -4,8 +4,8 @@ exception Refused of int * string
 
 val refuse : int -> ('a, unit, string, 'b) format4 -> 'a
 
-val duplicate : index:string -> Bson.t list -> 'a
-(** 11000: another document has this key already. *)
+val duplicate : index:string -> (string * Bson.t) list -> 'a
+(** 11000: another document has this key already, which is these fields. *)
 
 val invalid : Bson.t -> 'a
 (** 121: the collection's validator does not take this document. *)

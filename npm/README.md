@@ -23,7 +23,7 @@ npm install @fennec-ml/burrow
 ```
 
 - **The answers of MongoDB.** All query and update operators, all aggregation stages for documents and about 170 expressions, with
-  MongoDB's rules for arrays, missing fields and numbers of different kinds. 2700 answers of a real server are recorded, and every
+  MongoDB's rules for arrays, missing fields and numbers of different kinds. 2800 answers of a real server are recorded, and every
   version of this package has to give the same.
 - **A better minimongo.** The collection of Meteor, with the names of MongoDB's driver next to those of Meteor, and with pipelines, indexes,
   transactions and validators.
@@ -33,7 +33,8 @@ npm install @fennec-ml/burrow
 
 ## A collection
 
-Everything happens at once and returns what it found, without a promise. An `await` does no harm, so code for MongoDB's driver works.
+Everything happens at once and returns what it found, without a promise. An `await` does no harm, so a program for MongoDB's driver works
+with these collections, unless it calls `then` or `catch` instead.
 
 | | |
 |---|---|
@@ -133,7 +134,8 @@ aggregate(products, [{ $unwind: "$tags" }, { $sortByCount: "$tags" }]);
 | `undefined`, a function | the field is left out, and in an array it is `null` | |
 | `Map`, `Set`, instances of your own classes | an object, an array, an object with the own fields. `toBSON()` is called where there is one. | |
 
-This is what MongoDB's driver does. Hardly anything but `$type` can tell an int from a double: everywhere else `5` is `5`.
+This is what MongoDB's driver does, except for `undefined`, which it stores as `null` unless it is told to ignore it. In a selector it is
+`null` here too. Hardly anything but `$type` can tell an int from a double: everywhere else `5` is `5`.
 
 The classes of the `bson` package, from version 4 on, and those of Meteor work as they are. After the first one was given, or after
 `setClasses(bson)`, that is also what comes back. Without that package there are small ones here with the same names.
@@ -172,6 +174,9 @@ whose results are your own objects, while these here are copies:
 | the same with a live query of the first 20 | 10 | |
 
 `dune build @test/js/speed` in the repository measures it on your machine.
+
+A collection needs more room than your objects do. One of these documents takes 1.8 KB in Chrome, and 0.3 KB as an object: ten thousand of
+them are 18 MB.
 
 ## TypeScript
 

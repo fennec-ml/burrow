@@ -50,9 +50,11 @@
   (and %{bin-available:node} %{bin-available:js_of_ocaml}))
  (deps
   check.mjs
+  driver.txt
   (alias ../../npm/package))
  (action
   (progn
+   (run node %{dep:driver.mjs})
    (run node %{dep:collection.mjs})
    (run node %{dep:live.mjs})
    (run node --stack-size=110 %{dep:wide.mjs}))))
