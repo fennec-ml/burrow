@@ -22,14 +22,20 @@ let given (ask : Ask.t) =
 
 let name_of = function Bson.Document [ (name, _) ] -> name | _ -> Refused.refuse 40323 "A pipeline stage specification object must contain exactly one field."
 
-(* [$out] and [$merge] can name a database, but an engine knows only itself: so which one that is, and the stage without it *)
+let out_fields = Fields.(make ~others:true [ ("timeseries", Part Creating.series_fields) ])
+
+(* [$out] and [$merge] can name a database, but an engine knows only itself: so which one that is, and the stage without it. What [$out]
+   says of a time series is about the collection, and nothing that is written. *)
 let apart (stage : Bson.t) =
   let place : Bson.t -> string option * Bson.t = function
     | Document ([ ("db", String db); ("coll", into) ] | [ ("coll", into); ("db", String db) ]) -> (Some db, into)
     | into -> (None, into)
   in
   match stage with
-  | Document [ ("$out", into) ] -> let db, into = place into in (db, Bson.Document [ ("$out", into) ])
+  | Document [ ("$out", (Document fields as spec)) ] ->
+    Fields.check_all out_fields "$out" spec;
+    let db, into = place (Document (List.remove_assoc "timeseries" fields)) in
+    (db, Bson.Document [ ("$out", into) ])
   | Document [ ("$merge", Document fields) ] ->
     let db, into = place (Option.value ~default:Bson.Null (List.assoc_opt "into" fields)) in
     (db, if db = None then stage else Document [ ("$merge", Document (List.map (fun (name, v) -> (name, if name = "into" then into else v)) fields)) ])
@@ -46,6 +52,7 @@ let databases (ask : Ask.t) =
   | Document [ ("$changeStream", spec) ] :: _ when Bson.get spec "allChangesForCluster" = Some (Bool true) -> [ "*" ]
   | _ -> List.sort_uniq String.compare [ ask.db; (target ask).db ]
 
+let series_of stages = match List.rev stages with Bson.Document [ ("$out", spec) ] :: _ -> Fields.object_opt spec "timeseries" | _ -> None
 let output_of stages = match List.rev stages with Bson.Document [ ((("$out" | "$merge") as name), _) ] :: _ -> Some name | _ -> None
 let writes ask = output_of (stages ask) <> None
 
@@ -77,16 +84,37 @@ let check_cursor (ask : Ask.t) =
 
 (* ---- writing what comes out ------------------------------------------------------------------------------- *)
 
-let refuse_capped ask c =
-  match Engine.kind c with Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" (Ask.namespace ask (Engine.name c)) | _ -> ()
+(* That of [$out] with [timeseries] is made as one, or is such a one already. *)
+let need_series (ask : Ask.t) tx name how =
+  let e = Ask.engine ask and wanted = Creating.series ask name (Document []) how in
+  match (Option.map Engine.kind (Engine.collection_opt e ~tx name), wanted) with
+  | None, _ -> Engine.create_collection e ~tx (Engine.collection e name) ~kind:wanted ()
+  | Some (Series was), Series s when s.time = was.time && s.meta = was.meta && s.span = was.span -> ()
+  | Some (Series _ as was), _ ->
+    Refused.refuse 7406103 "Time-series options inputted must match the existing time-series collection. Received: %s Found: %s" (Shown.value how)
+      (Shown.value (Document (Kind.options was)))
+  | Some _, _ -> Refused.refuse 7268700 "Cannot create a time-series collection from a non time-series collection or view."
+
+(* [$merge] needs a unique index *)
+let check_merged ask c =
+  match Engine.kind c with
+  | Series _ -> Refused.refuse 1074330 "Cannot find index to verify that join fields will be unique: Timeseries collections cannot have unique indexes"
+  | Ordinary | View _ | Capped _ | Clustered _ -> Ask.no_view ask c
+
+let check_replaced ask c =
+  match Engine.kind c with
+  | Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" (Ask.namespace ask (Engine.name c))
+  | Ordinary | View _ | Clustered _ | Series _ -> ()
 
 let written ask ~ns (output : Output.t) f =
   let there = target ask and stage = output_of (stages ask) in
   let is_there = Option.map snd (Ask.existing there output.into) in
-  if stage = Some "$merge" then Option.iter (Ask.no_view there) is_there;
+  if stage = Some "$merge" then Option.iter (check_merged there) is_there;
   let write () =
-    if stage = Some "$out" then Option.iter (refuse_capped there) is_there;
-    Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx))
+    if stage = Some "$out" then Option.iter (check_replaced there) is_there;
+    Writing.as_one there (Writing.into there output.into) (fun tx ->
+        Option.iter (need_series there tx output.into) (series_of (given ask));
+        ignore (f (Ask.engine there) tx))
   in
   Batches.during ("aggregate command on namespace: " ^ ns) write;
   Batches.made ask ~ns []
@@ -133,11 +161,16 @@ let need_collection : Bson.t list -> 'a = function
   | [] -> Refused.refuse 73 "{aggregate: 1} is not valid for an empty pipeline."
   | stage :: _ -> Refused.refuse 73 "{aggregate: 1} is not valid for '%s'; a collection is required." (name_of stage)
 
-let watch (ask : Ask.t) only ?vars spec rest =
+(* what a stream is asked for, and what is to be done with its events *)
+let stream (ask : Ask.t) only ?vars spec rest =
   let asked = Change_options.read ~db:ask.db ~collection:only spec in
-  let is_told (e, c) = match Engine.kind c with View _ | Series _ -> Refused.refuse 166 "Namespace %s is a view, not a collection" (Ask.namespace ask (Engine.name c)) | _ -> ignore e in
-  Option.iter is_told (Option.bind only (Ask.existing ask));
-  Changes.open_ ask.server.databases asked (Change_stages.compile ?vars rest)
+  let check_kind (_, c) =
+    match Engine.kind c with
+    | View _ | Series _ -> Refused.refuse 166 "Namespace %s is a view, not a collection" (Ask.namespace ask (Engine.name c))
+    | Ordinary | Capped _ | Clustered _ -> ()
+  in
+  Option.iter check_kind (Option.bind only (Ask.existing ask));
+  (asked, Change_stages.compile ?vars rest)
 
 let of_collection ask (e, c) ?vars ~ns ~docs stages =
   let hint = Bson.get ask.Ask.cmd "hint" in
@@ -150,17 +183,14 @@ let of_collection ask (e, c) ?vars ~ns ~docs stages =
     if ask.snapshot = None && (target ask).db = ask.db then written ask ~ns output (fun _ tx -> read (Some tx) source.stages)
     else read_first ask ~ns ?vars source.stages (read (Ask.tx ask))
 
-let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
-
 let run (ask : Ask.t) only stages =
-  (match stages with
-   | _ :: later when List.exists is_stream later -> Refused.refuse 40602 "$changeStream is only valid as the first stage in a pipeline"
-   | _ -> ());
   let ns = Ask.namespace ask (Option.value ~default:"$cmd.aggregate" only) in
   let vars = Ask.vars ask ask.cmd in
   let docs = Batches.of_cursor_option ask in
   match (stages, only) with
-  | Bson.Document [ ("$changeStream", spec) ] :: rest, _ -> Batches.first ask ~ns ~docs (Changes (watch ask only ?vars spec rest))
+  | Bson.Document [ ("$changeStream", spec) ] :: rest, _ ->
+    let asked, stages = stream ask only ?vars spec rest in
+    Batches.first ask ~ns ~docs (Changes (Changes.open_ ask.server.databases asked stages))
   | _ -> (
     match (Sources.of_ ask ?vars only stages, only) with
     | Some (docs, rest), _ -> over ask ~ns ?vars docs rest
@@ -173,7 +203,7 @@ let run (ask : Ask.t) only stages =
 let check_meant (ask : Ask.t) only stages =
   let refuse_with code what = if Fields.there ask.cmd Meant.name then Refused.refuse code "collectionUUID is not supported for a %s" what in
   match (stages, only) with
-  | stage :: _, _ when is_stream stage -> refuse_with 4928900 "change stream"
+  | Bson.Document [ ("$changeStream", _) ] :: _, _ -> refuse_with 4928900 "change stream"
   | _, None -> refuse_with 4928901 "collectionless aggregation"
   | _, Some name -> Meant.check ask name ask.cmd
 

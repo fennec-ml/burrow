@@ -46,7 +46,16 @@ int walk_around(const walk *w, entry *first, entry *last);
 /* About how many entries there are from lo to before hi. It is exact if they are in one leaf or in two. */
 int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n);
 
+/* Looks up records of one table. It knows where the last one was, for an index often leads from one record to the one beside it.
+   In a new one is nothing but zeros. */
+typedef struct {
+  uint64_t cursor[52];
+  void *leaf;
+  uint32_t at, row; /* row: how many were beside one another */
+  int step;
+} finder;
+
 /* The data for each key, and where the key itself lies; data.mv_data is NULL if there is no such record. */
-int find_all(MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n);
+int find_all(finder *f, MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n);
 
 #endif

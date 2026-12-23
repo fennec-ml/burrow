@@ -28,6 +28,10 @@ val of_top : Bson.t -> t
 val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)
 
+val takes_all : t -> bool
+(** Whether there is no document that it refuses. One with two arrays can only be refused by two fields, and an ambiguous one by a
+    number in a path. *)
+
 val natural : t -> bool
 (** For [{$natural: 1}] and [{$natural: -1}]. There are no fields then, and the functions below leave everything as it comes. *)
 
@@ -54,4 +58,4 @@ val key : t -> Bson.t -> Bson.t list
 val compare_keys : t -> Bson.t list -> Bson.t list -> int
 
 val prefix : t -> Bson.t list -> int
-(** For {!Merge_sort.by}: what comes first by {!compare_keys} has none that is larger. *)
+(** For {!Best.sort}: what comes first by {!compare_keys} has none that is larger. *)

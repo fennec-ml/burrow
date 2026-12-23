@@ -33,9 +33,10 @@ let nothing_since t (c : Catalog.collection) lsn = lsn >= max c.logged t.since
 let written at changes = Live.Written (at, List.map (fun (before, after) -> Live.written ?before ?after ()) changes)
 
 (* The catalog in memory is that of [now]. If it was another one, a document can lie in another place by now, and what is gone from
-   its old one has to be told first. *)
+   its old one has to be told first. The collection may also have had another table, or none. *)
 let difference t ~was ~now (c : Catalog.collection) =
-  let read () = Option.bind c.records (Snapshot.between ~was ~now) in
+  let its_table state = (state, Snapshot.read state (fun txn -> Catalog.lies t.catalog txn c)) in
+  let read () = Snapshot.between ~was:(its_table was) ~now:(its_table now) in
   let only ~gone = Seq.map (List.filter (fun (_, after) -> Option.is_none after = gone)) in
   let what_is_there () = only ~gone:false (Option.value ~default:Seq.empty (read ())) () in
   let same_catalog = Snapshot.read was (Catalog.fresh t.catalog) in

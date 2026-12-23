@@ -13,8 +13,9 @@ val to_relaxed_string : Bson.t -> string
     numbers cannot hold exactly stays canonical. *)
 
 val of_string : string -> Bson.t
-(** Reads both.
-    @raise Json.Parse_error *)
+(** Reads both, and what MongoDB's tools wrote before: [{"$regex":"^a","$options":"i"}], [{"$binary":"AAEC","$type":"00"}] and
+    [{"$date":1700000000000}], which is Meteor's, too.
+    @raise Json.Parse_error also if one of the names stands there and what belongs to it does not, as in [{"$numberInt":"five"}] *)
 
 val of_string_opt : string -> Bson.t option
 

@@ -78,6 +78,8 @@ let slice (v : Bson.t) =
   | Array [ skip; most ] -> ( match (count skip, count most) with Some skip, Some most when most > 0 -> Slice { skip; most } | _ -> refuse 31272 "[skip, limit]")
   | v -> ( match count v with Some n when n < 0 -> Slice { skip = n; most = max_int } | Some most -> Slice { skip = 0; most } | None -> refuse 31273 "numbers")
 
+let names_below before name = before @ Path.names ~most:(Path.most - List.length before) name
+
 let matched r before name (v : Bson.t) =
   if r.stage then refuse 31324 "Cannot use positional projection in aggregation projection";
   (match v with
@@ -87,7 +89,7 @@ let matched r before name (v : Bson.t) =
   if r.element then refuse 31256 "Cannot specify positional operator and $elemMatch";
   if has_matched r then refuse 31276 "Cannot specify more than one positional projection per query";
   if name = "" then refuse 5392900 "Projection on field .$ is invalid";
-  let path = before @ Path.names name in
+  let path = names_below before name in
   put r path Keep;
   includes r (name ^ ".$");
   r.cut <- (path, Matched) :: r.cut
@@ -130,7 +132,7 @@ let rec goes_on_after_place = function "$" :: _ :: _ -> true | _ :: rest -> goes
 
 let rec field r before (name, (v : Bson.t)) =
   if goes_on_after_place (List.tl (String.split_on_char '.' name)) then refuse 31394 "it's illegal to specify positional operator in the middle of a path: %s" name;
-  let path () = before @ Path.names name in
+  let path () = names_below before name in
   match v with
   | _ when String.ends_with ~suffix:".$" name -> matched r before (String.sub name 0 (String.length name - 2)) v
   | Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _ ->
@@ -148,39 +150,51 @@ let rec field r before (name, (v : Bson.t)) =
     put r (path ()) (Compute value);
     tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
-let computed ?(vars = []) ?late () =
-  let vars = Expr.at_one_time vars and made = ref 0 in
-  fun e ->
-    let run = Expr.run (Expr.compile ~vars ?late e) in
-    incr made;
-    (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
-    if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
+(* What is constant is computed when all has been read, so a mistake in it is told only if there is no other. *)
+let computing ?(vars = []) ?(late = false) read =
+  let vars = Expr.at_one_time vars in
+  let read ~late =
+    let made = ref 0 in
+    let compute e =
+      let run = Expr.run (Expr.compile ~vars ~late e) in
+      incr made;
+      (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
+      if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
+    in
+    read compute
+  in
+  if late then read ~late else try read ~late with Refused _ as mistake -> ignore (read ~late:true); raise mistake
 
-let read ~stage ?vars ?late ?(compute = computed ?vars ?late ()) fields =
+let read ~stage compute fields =
   let r = { stage; compute; chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen <> None then r.chosen else add "_id" Keep r.chosen in
-  let reads = if others then None else Option.map (fun names -> List.sort_uniq String.compare (names @ tree.turns)) (Expr.fields (Document fields)) in
+  let stays name = match find name tree with Some Drop -> false | _ -> true in
+  let also names = List.sort_uniq String.compare (names @ List.filter stays tree.turns) in
+  let reads = if others then None else Option.map also (Expr.fields (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
+let read_all ~stage ?vars ?late fields = computing ?vars ?late (fun compute -> read ~stage compute fields)
+
 let compile ?vars (spec : Bson.t) =
+  Limits.check_asked spec;
   match spec with
   | Document [] -> none
-  | Document fields -> read ~stage:false ?vars fields
+  | Document fields -> read_all ~stage:false ?vars fields
   | _ -> refuse 14 "BSON field 'projection' is the wrong type '%s', expected type 'object'" (Schema.type_name spec)
 
 let project ?vars ?late (spec : Bson.t) =
   match spec with
   | Document [] -> refuse 51272 "projection specification must have at least one field"
-  | Document fields -> read ~stage:true ?vars ?late fields
+  | Document fields -> read_all ~stage:true ?vars ?late fields
   | _ -> refuse 15969 "$project specification must be an object"
 
 let choose spec =
   let compute _ = refuse 51271 "Bad projection specification, cannot use computed fields" in
-  read ~stage:true ~compute (Bson.fields spec)
+  read ~stage:true compute (Bson.fields spec)
 
-let remove names = read ~stage:true (List.map (fun name -> (name, Bson.Bool false)) names)
+let remove names = read_all ~stage:true (List.map (fun name -> (name, Bson.Bool false)) names)
 
 (* ---- $addFields ------------------------------------------------------------------------------------------------ *)
 
@@ -213,7 +227,8 @@ let leaves fields =
 let add_fields ?vars ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
-    let leaves = leaves fields and compute = computed ?vars ?late () in
+    let leaves = leaves fields in
+    computing ?vars ?late @@ fun compute ->
     let node path v = if v = Bson.Document [] && List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (compute v) in
     { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
@@ -326,11 +341,7 @@ let in_turn ts =
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 
-let position t selector =
-  if not (positional t) then Fun.const None
-  else if Matcher.is_of_fields (Lazy.force selector) then Matcher.position (Lazy.force selector)
-  else refuse 224 "$expr and $jsonSchema are not allowed with a positional projection"
-
 let fields t = t.reads
+let picks t = (not t.others) && t.cuts = [] && Names.for_all (fun _ -> function Keep | Drop -> true | Compute _ | Tree _ -> false) t.tree.nodes
 let shows t name = match find name t.tree with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree with None -> t.others | Some Keep -> true | Some _ -> false

@@ -29,6 +29,7 @@ let split name =
   | parts -> (List.rev parts, false)
 
 let check_name name =
+  Path.check_length name;
   if name = "_fts" then no_index "Index key contains an illegal field name: '_fts'";
   let wrong i part = part = "" || (Bson.is_operator_key part && not (i > 0 && Path.is_reference part)) in
   if List.exists Fun.id (List.mapi wrong (fst (split name))) then no_index "Index key contains an illegal field name: %S" name
@@ -197,12 +198,11 @@ let description t : (string * Bson.t) list =
   let given name = function None -> [] | Some v -> [ (name, v) ] in
   let flag name on = given name (if on then Some (Bson.Bool true) else None) in
   [ ("v", Bson.Int 2); ("key", t.keys); ("name", String t.name) ]
-  @ flag "unique" t.unique @ flag "prepareUnique" t.prepare_unique @ flag "sparse" t.sparse
+  @ given "background" (Option.map Bson.bool t.background)
+  @ flag "unique" t.unique @ flag "hidden" t.hidden @ flag "sparse" t.sparse
   @ given "partialFilterExpression" (Option.map fst t.partial)
   @ given "expireAfterSeconds" (Option.map (fun s -> Bson.Int (int_of_float s)) t.expire_after)
-  @ t.options
-  @ flag "hidden" t.hidden
-  @ given "background" (Option.map Bson.bool t.background)
+  @ t.options @ flag "prepareUnique" t.prepare_unique
 
 let truth d name = match Bson.get d name with Some (Bool b) -> b | Some v -> Bson.as_float v |> Option.fold ~none:false ~some:(fun f -> f <> 0.) | None -> false
 

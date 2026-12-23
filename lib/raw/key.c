@@ -73,7 +73,7 @@ static int put_long(buffer *b, int64_t n) {
 
 static int tag(int type) { int rank = raw_rank(type); return rank == 0 ? 1 : rank + 2; }
 
-static int put_value(buffer *b, raw v) {
+static int put_value(buffer *b, raw v, int levels) {
   field f;
   int found;
   switch (v.type) {
@@ -92,8 +92,9 @@ static int put_value(buffer *b, raw v) {
       return put_text(b, v.at, pattern) && put_text(b, v.at + pattern + 1, v.size - pattern - 2);
     }
     case DOCUMENT: case ARRAY:
+      if (levels == 0) return 0;
       for (rest r = inside(v); (found = next(&r, &f)) == FOUND;) {
-        if (!put_byte(b, tag(f.value.type)) || (v.type == DOCUMENT && !put(b, f.name, f.name_size + 1)) || !put_value(b, f.value)) return 0;
+        if (!put_byte(b, tag(f.value.type)) || (v.type == DOCUMENT && !put(b, f.name, f.name_size + 1)) || !put_value(b, f.value, levels - 1)) return 0;
       }
       return found == END && put_byte(b, 0);
     default: return 0;
@@ -103,7 +104,7 @@ static int put_value(buffer *b, raw v) {
 int encode(buffer *b, raw v) {
   if (v.type == EMPTY) return put_byte(b, 2);
   if (v.type == ABSENT) v.type = NOTHING;
-  return put_byte(b, tag(v.type)) && put_value(b, v);
+  return put_byte(b, tag(v.type)) && put_value(b, v, LEVELS);
 }
 
 /* ---- passing over one --------------------------------------------------------------------------------- */
@@ -119,8 +120,9 @@ static bytes behind_text(bytes p, bytes end, uint8_t turn) {
   return NULL;
 }
 
-static bytes behind_tag(int tag, bytes p, bytes end, uint8_t turn) {
+static bytes behind_tag(int tag, bytes p, bytes end, uint8_t turn, int levels) {
   size_t size = 0;
+  if (levels == 0) return NULL;
   if (tag >= 0x20) return end - p >= CELL - 1 ? p + CELL - 1 : NULL;
   switch (tag) {
     case 1: case 2: case 3: case 16: break; /* all there is of its type */
@@ -139,14 +141,14 @@ static bytes behind_tag(int tag, bytes p, bytes end, uint8_t turn) {
       while (p && p < end) {
         int inner = *p++ ^ turn;
         if (inner == 0) return p;
-        if ((p = behind_byte(p, end, turn))) p = behind_tag(inner, p, end, turn);
+        if ((p = behind_byte(p, end, turn))) p = behind_tag(inner, p, end, turn, levels - 1);
       }
       return NULL;
     case 7:
       while (p && p < end) {
         int inner = *p++ ^ turn;
         if (inner == 0) return p;
-        p = behind_tag(inner, p, end, turn);
+        p = behind_tag(inner, p, end, turn, levels - 1);
       }
       return NULL;
     case 8:
@@ -162,7 +164,7 @@ static bytes behind_tag(int tag, bytes p, bytes end, uint8_t turn) {
   return (size_t)(end - p) >= size ? p + size : NULL;
 }
 
-bytes behind(bytes p, bytes end, uint8_t turn) { return p < end ? behind_tag(*p ^ turn, p + 1, end, turn) : NULL; }
+bytes behind(bytes p, bytes end, uint8_t turn) { return p < end ? behind_tag(*p ^ turn, p + 1, end, turn, LEVELS) : NULL; }
 
 /* ---- at a path ------------------------------------------------------------------------------------- */
 
@@ -218,7 +220,7 @@ static int better(void *context, raw v) {
   return 1;
 }
 
-static int has_number(value path) {
+int has_number(value path) {
   while (path && Long_val(Field(path, 1)) < 0) path = Is_some(Field(path, 2)) ? Some_val(Field(path, 2)) : 0;
   return path != 0;
 }

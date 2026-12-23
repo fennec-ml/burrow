@@ -7,7 +7,7 @@ let matches w selector =
   let only = Matcher.fields selector in
   fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Raw.decode ?only raw) end
 
-let test selector (way : Way.t) = if way.plan.exact then None else Some (Matcher.test selector)
+let test selector (way : Way.t) = if way.plan.exact then None else Some (Raw.test selector)
 
 (* ---- the documents bit by bit ---------------------------------------------------------------------- *)
 
@@ -40,7 +40,7 @@ let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted ?behind w
   let search, close = Way.nearest w.txn records ~at_once:(min at_once wanted) ?behind way n near.centre in
   let most = ref (if wanted <= at_once then wanted else 32) in
   let next wanted =
-    let found = Near.next search ~path ~certain:n.certain ~others:(Matcher.test near.others) ~most:(min wanted !most) ~measure in
+    let found = Near.next search ~path ~certain:n.certain ~others:(Raw.test near.others) ~most:(min wanted !most) ~measure in
     most := min at_once (2 * !most);
     found
   in
@@ -161,9 +161,11 @@ let rec follow ?most w records (q : Observer.query) (way : Way.t) =
 let found ?most w c q = match Catalog.table w c with None -> Seq.empty | Some records -> follow ?most w records q (way w c records q)
 let find ?most w c q ~give = List.concat (List.of_seq (Seq.map (List.map give) (found ?most w c q)))
 
-let project (q : Observer.query) raw =
-  if Projection.positional q.projection then Observer.project q (Raw.decode raw)
-  else Projection.apply q.projection (Raw.decode ?only:(Projection.fields q.projection) raw)
+let project (q : Observer.query) =
+  let only = Projection.fields q.projection in
+  if Projection.positional q.projection then fun raw -> Observer.project q (Raw.decode raw)
+  else if Projection.picks q.projection then fun raw -> Raw.decode ?only raw
+  else fun raw -> Projection.apply q.projection (Raw.decode ?only raw)
 
 (* ---- in parts --------------------------------------------------------------------------------------------- *)
 
@@ -379,7 +381,7 @@ and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
   let run stages docs = aggregate_over ?most w catalog docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) w.effort in
   match Aggregate.counting rest with
-  | Some (counted, after) when Matcher.near q.selector = None ->
+  | Some (counted, after) when Matcher.near q.selector = None && Sorter.takes_all q.order ->
     let n = Int.max 0 (count w c ~most:(Observer.wanted q) q.selector - q.skip) in
     came_together n;
     run after (List.to_seq (counted n))
