@@ -137,9 +137,10 @@ let%test_unit "a replica set of one" =
           is "its name" (s "rs0") (get "setName" hello);
           is "it can be written to" (Bson.bool true) (get "isWritablePrimary" hello)))
 
-(* Four fifths of them are for connections, and the databases have what is left. *)
+(* Four fifths of them are for connections, and the databases have what is left. In the end that is none, one or two. *)
 let%test_unit "when it may not have more files open it goes on, and says nothing that is not so" =
-  serving ~files:120 [ "--memory"; "--replSet"; "rs0" ] (fun t port ->
+  [ 120; 121; 122 ] |> List.iter @@ fun files ->
+  serving ~files [ "--memory"; "--replSet"; "rs0" ] (fun t port ->
       with_client port (fun ask ->
           ignore (ask "admin" [ ("replSetInitiate", d []) ]);
           ignore (await_line t 21331);
