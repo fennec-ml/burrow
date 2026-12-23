@@ -23,7 +23,9 @@ int put(buffer *b, const void *p, size_t n) {
 }
 
 void turn_around(buffer *b, size_t from) {
-  for (size_t i = from; i < b->size; i++) b->at[i] = ~b->at[i];
+  uint8_t *p = b->at + from, *end = b->at + b->size;
+  for (uint64_t n; end - p >= 8; p += 8) { memcpy(&n, p, 8); n = ~n; memcpy(p, &n, 8); }
+  for (; p < end; p++) *p = ~*p;
 }
 
 static int put_byte(buffer *b, uint8_t byte) { return put(b, &byte, 1); }
@@ -48,7 +50,12 @@ static uint64_t sortable(double f) {
   return bits >> 63 ? ~bits : bits | 1ull << 63;
 }
 
-static int put_double(buffer *b, double f) { return put64(b, sortable(f)) && put_byte(b, 0); }
+static int put_double(buffer *b, double f) {
+  uint8_t all[9] = { 0 };
+  uint64_t n = big64(sortable(f));
+  memcpy(all, &n, 8);
+  return put(b, all, 9);
+}
 
 /* an integer that is no double: the largest one below it, then its digits */
 static int put_long(buffer *b, int64_t n) {
@@ -190,8 +197,7 @@ int encode_for_sort(buffer *b, value fields, raw doc) {
     best s = { b, b->size, Long_val(Field(Field(fields, 0), 2)) < 0 };
     raw v = doc;
     if (!follow(&path, &v)) return 0;
-    if (v.type == ARRAY && (arrays++ || has_number(path))) return 0;
-    if (!values_at(path, v, better, &s)) return 0;
+    if (v.type != ARRAY ? !encode(b, v) : arrays++ || has_number(path) || !values_at(path, v, better, &s)) return 0;
     if (s.down) turn_around(b, s.start);
   }
   return 1;
