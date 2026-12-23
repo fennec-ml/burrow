@@ -12,6 +12,7 @@ let not_fields =
     ("aggregate", "", [ "explain"; "isMapReduceCommand" ]);
     ("getMore", "", [ "term" ]);
     ("update", "updates", [ "sort" ]);
+    ("bulkWrite", "nsInfo", [ "collectionUUID" ]);
     ("create", "", [ "size"; "max"; "storageEngine"; "flags"; "changeStreamPreAndPostImages" ]);
     ("collMod", "", [ "dryRun"; "changeStreamPreAndPostImages" ]);
     ("collMod", "index", [ "unique"; "prepareUnique"; "forceNonUnique" ]);
@@ -115,7 +116,7 @@ let check_strict ~name cmd =
       "Provided apiStrict:true, but the command %s is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api."
       said;
   if said <> name then refuse "Command invocation with name '%s' is not allowed in 'apiStrict' mode, use '%s' instead" said name;
-  List.iter (check_fields ~name cmd) not_fields;
+  List.iter (check_fields ~name cmd) ((name, "", [ "collectionUUID" ]) :: not_fields);
   check_inside ~name cmd
 
 let check ~needed ~name cmd =
