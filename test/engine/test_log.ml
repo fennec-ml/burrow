@@ -138,7 +138,8 @@ let%test_unit "observers of a replica hear of it" =
               ignore (Engine.insert source s (doc 1 []));
               ignore (Engine.update source s ~multi:false ~upsert:false all (set [ ("n", i 1) ]));
               ignore (Engine.remove source s all);
-              ignore (Replica.step (Replica.create copy) ~pull:(fun ~from_lsn -> tail source ~from_lsn));
-              check_eq "all of it" ~show:(String.concat " ") ~expected:[ "+1"; "~1"; "-1" ] ~got:(List.rev !heard))))
+              let r = Replica.create copy in
+              while Replica.step r ~pull:(fun ~from_lsn -> tail source ~from_lsn ~limit:1) > 0 do () done;
+              check_eq "all of it, one by one" ~show:(String.concat " ") ~expected:[ "+1"; "~1"; "-1" ] ~got:(List.rev !heard))))
 
 let () = exit (run ())
