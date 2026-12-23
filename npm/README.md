@@ -97,6 +97,8 @@ function useFind(query, deps) {
 const adults = useFind(() => people.find({ age: { $gte: 18 } }), []);
 ```
 
+In TypeScript that is `function useFind<T, D>(query: () => Cursor<T, D>, deps: DependencyList): D[]`.
+
 With **Svelte**, a cursor is a store: `const adults = people.find({ age: { $gte: 18 } })`, and `{#each $adults as person}`.
 
 With **Meteor**, `new Collection("people", { tracker: Tracker })` makes whatever a computation reads reactive.
