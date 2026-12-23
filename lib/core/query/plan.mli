@@ -25,6 +25,7 @@ type 'i source =
 type 'i scan = {
   source : 'i source;
   runs : run list;  (** several are merged, by what follows their prefixes *)
+  points : bool;  (** each range is one key: of an [_id] just this one, not whatever begins like it *)
   values : value list;  (** what else is asked of the values in a key, from the first one on; nothing of those that are not here *)
   backwards : bool;
   once : bool;  (** a document can come up more than once, and counts the first time *)

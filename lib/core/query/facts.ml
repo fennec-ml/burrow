@@ -29,9 +29,14 @@ let of_nodes nodes =
   let facts = List.concat_map of_node nodes in
   (facts, !all)
 
-let implies (given : Matcher.condition) (wanted : Matcher.condition) =
+(* Where a path ends in an array, before its last name, the field is neither there nor missing, and whatever is said not to be
+   there is not. *)
+let ends_early { name; elements; _ } = List.length (String.split_on_char '.' name) > 1 + List.fold_left (fun n (names, _) -> max n names) 0 elements
+
+let implies ({ condition = given; _ } as fact) (wanted : Matcher.condition) =
   let is_met v = v <> Bson.Null && Matcher.holds [ wanted ] v in
   match (given, wanted) with
+  | Not _, Exists when ends_early fact -> false
   | _, Exists -> not (Matcher.missing given)
   | Eq v, _ -> is_met v
   | In (values, []), _ when Array.for_all is_met values -> true
@@ -45,5 +50,5 @@ let rec implied facts (node : Matcher.node) =
   match node with
   | And l -> List.for_all (implied facts) l
   | Or l -> List.exists (implied facts) l
-  | Field (name, wanted) -> List.exists (fun f -> String.equal f.name name && implies f.condition wanted) facts
+  | Field (name, wanted) -> List.exists (fun f -> String.equal f.name name && implies f wanted) facts
   | Nor _ | Doc _ -> false
