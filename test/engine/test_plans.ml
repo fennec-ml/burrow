@@ -60,6 +60,31 @@ let%test_unit "a page of a feed reads a page" =
       check "of one" (words (fun () -> page [ ("a", i 3) ]) < whole /. 20.);
       check "of three, merged" (words (fun () -> page [ ("a", d [ ("$in", l [ i 1; i 2; i 3 ]) ]) ]) < whole /. 10.))
 
+let%test_unit "the next page of a list begins where the last one ended" =
+  let docs = List.init 6000 (fun n -> d [ ("_id", i n); ("a", i (n mod 3)); ("b", i (n * 13 mod 2003)); ("c", i (n mod 7)) ]) in
+  with_docs docs (fun db c ->
+      index db c [ ("a", up); ("b", down); ("_id", down) ];
+      index db c [ ("b", down); ("_id", down) ];
+      let less name n = (name, d [ ("$lt", i n) ]) and sort = d [ ("b", down); ("_id", down) ] in
+      let is what beside =
+        let q = beside @ [ ("$or", l [ d [ less "b" 1000 ]; d [ ("b", i 1000); less "_id" 4000 ] ]) ] in
+        check_docs what (List.filteri (fun n _ -> n < 20) (Engine.find db ~sort c (d q))) (Engine.find db ~sort ~limit:20 c (d q));
+        check (what ^ ": both parts from an index") (String.starts_with ~prefix:"OR " (stage ~sort ~limit:20 db c q))
+      in
+      is "of all" [];
+      is "of one" [ ("a", i 1) ];
+      is "of two" [ ("a", d [ ("$in", l [ i 0; i 2 ]) ]) ];
+      is "of some" [ ("c", d [ ("$ne", i 3) ]) ])
+
+let%test_unit "an $or inside of an $or is in order, too" =
+  with_docs docs (fun db c ->
+      index db c [ ("a", up); ("c", up) ];
+      let either l' = ("$or", l l') and least = ("b", d [ ("$gte", i 0) ]) and most = ("b", d [ ("$lte", i 99) ]) in
+      let same = d [ least; either [ d [ ("a", i 5); ("c", gt 900) ]; d [ ("a", i 5); ("c", d [ ("$lt", i 100) ]) ] ] ] in
+      let others = d [ most; either [ d [ ("a", gt 8) ]; d [ ("a", d [ ("$lt", i 1) ]) ] ] ] in
+      let found = Engine.find db c ~sort:(d [ ("a", down); ("c", down) ]) ~limit:3 (d [ either [ same; others ] ]) in
+      check_ids "the greatest first" [ "999"; "989"; "979" ] found)
+
 let%test_unit "what is looked for can be longer than any key" =
   let long n rest = s (String.make n 'm' ^ rest) in
   let docs = List.init 20 (fun n -> d [ ("_id", i n); ("a", long (1363 + n) ""); ("b", i (n * 7 mod 20)) ]) in
