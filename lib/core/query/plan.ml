@@ -223,7 +223,8 @@ let in_order t sort c =
 (* ---- choosing ------------------------------------------------------------------------------------------- *)
 
 let usable nodes { spec; _ } =
-  (match spec.kind with Ordered | Hashed -> true | Sphere | Plane | Wildcard -> false)
+  (not spec.hidden)
+  && (match spec.kind with Ordered | Hashed -> true | Sphere | Plane | Wildcard -> false)
   && ((not spec.sparse) || List.exists (fun (f : Key.field) -> List.exists present (on f.name nodes)) spec.fields)
   && match spec.partial with None -> true | Some (_, filter) -> implied nodes filter
 
@@ -309,6 +310,8 @@ let explain t { scans; _ } : Bson.t =
     | Records -> Document [ ("stage", String "IDHACK") ]
     | Entries i ->
       let { spec; multikey; _ } = t.facts i in
-      Document [ ("stage", String "IXSCAN"); ("keyPattern", spec.keys); ("indexName", String spec.name); ("isMultiKey", Bool multikey); ("direction", direction) ]
+      Document
+        [ ("stage", String "IXSCAN"); ("keyPattern", spec.keys); ("indexName", String spec.name); ("isMultiKey", Bool multikey); ("isUnique", Bool (Key.is_unique spec));
+          ("isSparse", Bool spec.sparse); ("isPartial", Bool (spec.partial <> None)); ("direction", direction) ]
   in
   match scans with [ s ] -> stage s | l -> Document [ ("stage", String "OR"); ("inputStages", Array (List.map stage l)) ]

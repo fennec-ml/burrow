@@ -4,6 +4,7 @@
   test_commands
   test_failing
   test_frame
+  test_indexes
   test_login
   test_mongosh
   test_replication

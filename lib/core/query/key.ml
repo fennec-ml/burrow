@@ -10,6 +10,8 @@ type spec = {
   sparse : bool;
   partial : (Bson.t * Matcher.t) option;
   expire_after : float option;
+  hidden : bool;
+  background : bool option;
 }
 
 let no_index format = Refused.refuse 67 format
@@ -59,7 +61,7 @@ let overlaps names =
   let above = List.filter_map (fun name -> match split name with (_ :: _ as above), true -> Some (String.concat "." above) | _ -> None) names in
   List.exists (fun a -> List.exists (fun name -> name = a || (String.starts_with ~prefix:(a ^ ".") name && not (snd (split name)))) names) above
 
-let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ~name keys =
+let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ?(hidden = false) ?background ~name keys =
   let fields = match (keys : Bson.t) with Document l -> l | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v) in
   let kinds = List.map (fun (name, v) -> check_name name; kind_of name v) fields in
   let partial = Option.map filter partial in
@@ -73,8 +75,8 @@ let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ~name keys =
     [ (fields = [], 67, "Index keys cannot be empty");
       (name = "" || String.contains name '\000', 67, "index name cannot be empty, nor contain NUL bytes");
       (name = "*", 2, "The index name '*' is not valid.");
-      (name = "_id_" && on_id <> Some true, 2, "The index name '_id_' is reserved for the _id index");
-      (on_id <> None && (special || partial <> None), 197, "The option is not valid for an _id index specification");
+      (name = "_id_" && on_id <> Some true, 2, "The index name '_id_' is reserved for the _id index, which must have key pattern {_id: 1}");
+      (on_id <> None && (special || hidden || partial <> None), 197, "The option is not valid for an _id index specification");
       (on_id = Some false, 2, "The field 'key' for an _id index must be {_id: 1}");
       (not (Option.fold ~none:true ~some:whole expire_after), 67, "TTL index 'expireAfterSeconds' must be within the range of a 32-bit integer");
       (List.length plugins > 1, 67, "Can't use more than one index plugin for a single index.");
@@ -97,17 +99,21 @@ let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ~name keys =
     unique;
     sparse;
     partial;
-    expire_after = Option.map Float.trunc expire_after }
+    expire_after = Option.map Float.trunc expire_after;
+    hidden;
+    background }
 
 (* ---- as MongoDB writes it ------------------------------------------------------- *)
 
 let description t : (string * Bson.t) list =
   let given name = function None -> [] | Some v -> [ (name, v) ] in
+  let flag name on = given name (if on then Some (Bson.Bool true) else None) in
   [ ("v", Bson.Int 2); ("key", t.keys); ("name", String t.name) ]
-  @ (if t.unique then [ ("unique", Bson.Bool true) ] else [])
-  @ (if t.sparse then [ ("sparse", Bson.Bool true) ] else [])
+  @ flag "unique" t.unique @ flag "sparse" t.sparse
   @ given "partialFilterExpression" (Option.map fst t.partial)
   @ given "expireAfterSeconds" (Option.map (fun s -> Bson.Int (int_of_float s)) t.expire_after)
+  @ flag "hidden" t.hidden
+  @ given "background" (Option.map Bson.bool t.background)
 
 let truth d name = match Bson.get d name with Some (Bool b) -> b | Some v -> Bson.as_float v |> Option.fold ~none:false ~some:(fun f -> f <> 0.) | None -> false
 
@@ -118,26 +124,34 @@ let of_description d =
   spec ~name keys ~unique:(truth d "unique") ~sparse:(truth d "sparse")
     ?partial:(Bson.get d "partialFilterExpression")
     ?expire_after:(Option.bind (Bson.get d "expireAfterSeconds") Bson.as_float)
+    ~hidden:(truth d "hidden")
+    ?background:(Option.map (fun _ -> truth d "background") (Bson.get d "background"))
 
 let id =
   { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false } ];
-    unique = false; sparse = false; partial = None; expire_after = None }
+    unique = false; sparse = false; partial = None; expire_after = None; hidden = false; background = None }
 
 let is_unique t = t.unique || t.name = id.name
 
 let known t all =
-  let same a b = Bson.equal (Document (description a)) (Document (description b)) in
+  let written t = Bson.Document (description { t with background = None }) in
+  let same a b = Bson.equal (written a) (written b) in
   (* two may have the same fields if they hold other documents or refuse others *)
   let alike (a : spec) (b : spec) =
     Bson.equal a.keys b.keys && a.unique = b.unique && a.sparse = b.sparse
     && Option.equal Bson.equal (Option.map fst a.partial) (Option.map fst b.partial)
   in
+  let refuse code why o = Refused.refuse code "%s. Requested index: %s, existing index: %s" why (Bson.to_string (written t)) (Bson.to_string (written o)) in
   match List.find_opt (fun (o : spec) -> o.name = t.name) all with
   | _ when Bson.equal t.keys id.keys -> true
   | Some o when same o t -> true
-  | Some o when alike o t -> Refused.refuse 85 "An equivalent index already exists with the same name but different options: %s" t.name
-  | Some _ -> Refused.refuse 86 "An existing index has the same name as the requested index: %s" t.name
-  | None -> ( match List.find_opt (alike t) all with Some o -> Refused.refuse 85 "Index already exists with a different name: %s" o.name | None -> false)
+  | Some o when alike o t -> refuse 85 "An equivalent index already exists with the same name but different options" o
+  | Some o -> refuse 86 "An existing index has the same name as the requested index" o
+  | None -> (
+    match List.find_opt (alike t) all with
+    | Some o when same o { t with name = o.name } -> Refused.refuse 85 "Index already exists with a different name: %s" o.name
+    | Some o -> refuse 85 "An equivalent index already exists with a different name and options" o
+    | None -> false)
 
 (* ---- what it has for a document --------------------------------------------------- *)
 
