@@ -20,10 +20,12 @@ let moved ~at ~before ~after ({ spec; entries; arrays } as index) =
     let of_doc = Option.fold ~none:Key.none ~some:(Key.entries spec) in
     let was = of_doc before and is = of_doc after in
     let gained = Key.minus is.keys was.keys in
-    let check doc key = if Entries.find key entries <> None then Refused.duplicate ~index:spec.name (Key.values spec doc ~of_key:(String.equal key)) in
-    if spec.unique then Option.iter (fun doc -> List.iter (check doc) gained) after;
+    let add all key =
+      try Entries.add ~alone:spec.unique key at all
+      with Entries.Taken -> Refused.duplicate ~index:spec.name (Key.values spec (Option.get after) ~of_key:(String.equal key))
+    in
     let rest = List.fold_left (fun all key -> Entries.remove key at all) entries (Key.minus was.keys is.keys) in
-    { spec; entries = List.fold_left (fun all key -> Entries.add key at all) rest gained; arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays) }
+    { spec; entries = List.fold_left add rest gained; arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays) }
 
 (* ---- reading ---------------------------------------------------------------------------------- *)
 
