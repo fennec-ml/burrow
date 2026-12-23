@@ -7,6 +7,7 @@
 
 type t = {
   named : (string * Bson.t ref) list;  (** variables, as [$lookup] gives them to its pipeline. The first with a name counts. *)
+  fixed : (string * Bson.t) list;  (** and behind them those that are the same for all documents, as [let] gives them to a command. An index can find those. *)
   collation : Collation.t option;  (** what texts are compared by, and [None] for their bytes *)
   said : bool;  (** the query says which one, so that it does not matter what its collection has *)
   scored : bool;  (** see {!Scored} *)

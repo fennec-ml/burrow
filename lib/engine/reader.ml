@@ -522,7 +522,7 @@ let first ~vars ?(sort = Bson.Document []) (find : Aggregate.find) =
 let rec aggregate_over ?most ~(vars : Vars.t) ?into (w : _ Catalog.work) catalog docs pipeline =
   (* nothing may be written once it reads *)
   Catalog.write_texts w;
-  let vars = { Vars.none with collation = vars.collation; said = true } in
+  let vars = { vars with named = []; said = true; scored = false } in
   let other name = Option.map (fun c -> ignore (Views.vars (Catalog.kind w c) c vars); Views.below catalog w c) (Catalog.existing ~within:w catalog name) in
   let read ?only name selector =
     let q = Observer.query ~vars (Backend.query ~selector ()) in

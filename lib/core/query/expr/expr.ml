@@ -48,11 +48,14 @@ let variable scope name =
     match (name, List.assoc_opt name scope.vars.named) with
     | "NOW", _ -> Constant (Date (now scope))
     | _, Some cell -> Computed (fun _ -> !cell)
+    | _ when List.mem_assoc name scope.vars.fixed -> Constant (List.assoc name scope.vars.fixed)
     | ("ROOT" | "CURRENT"), None -> if scope.vars.scored then Computed (fun env -> Scored.bare env.root) else Computed (fun env -> env.root)
     | "REMOVE", None -> Constant missing
     | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
     | "USER_ROLES", None -> Constant (Array [])
     | _ -> refuse 17276 "there is no variable '%s'" name)
+
+let is_given name { locals; vars; _ } = List.mem_assoc name locals || List.mem_assoc name vars.named || List.mem_assoc name vars.fixed
 
 let path scope s =
   if String.starts_with ~prefix:"$$" s then begin
@@ -65,7 +68,7 @@ let path scope s =
   else if s = "$" then refuse 16872 "'$' is no path"
   else
     (* CURRENT is one of its names *)
-    match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars.named) with
+    match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), is_given "CURRENT" scope) with
     | [ name ], false -> Computed (fun env -> match env.root with Document d -> field name d | _ -> missing)
     | names, _ -> along names (variable scope "CURRENT")
 
