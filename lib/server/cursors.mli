@@ -6,6 +6,8 @@ type source =
   | Found of Engine.cursor  (** documents, read when they are asked for *)
   | Piped of { from : Engine.cursor; through : Query.Aggregate.t; mutable over : string list }
       (** the same through stages that take one document after the other, and what they gave beyond the last batch *)
+  | Tail of { from : Engine.cursor; look_again : seconds:float -> (unit -> string list option) -> string list option; waits : bool }
+      (** the documents of a capped collection, also those that are still to come: {!Engine.await} them if it [waits] *)
   | Ready of { mutable rest : string list }  (** what had to be computed as a whole, encoded *)
   | Changes of Changes.t
 
@@ -54,6 +56,6 @@ val to_list : t -> cursor list
 val end_session : t -> string -> unit
 val end_transaction : t -> string -> unit
 
-val expire : t -> known:(string -> bool) -> unit
-(** Those that nobody has used for ten minutes, unless they were asked for without that; and those of sessions that are not
+val expire : t -> known:(string -> bool) -> unused_ms:int -> unit
+(** Those that nobody has used for so long, unless they were asked for without that; and those of sessions that are not
     [known] any more. *)

@@ -7,6 +7,10 @@ val encode : ?deepest:int -> Bson.t -> string
 (** @param deepest how many levels of documents and arrays there may be, and it is {!Refused.Refused} if there are more
     @raise Invalid_argument for anything but a document, a field name with a zero byte or an ObjectId that is none *)
 
+val length : ?deepest:int -> Bson.t -> int
+(** How many bytes {!encode} makes, without making them. Of another value it is what it takes in a document, beside its name and
+    the byte for its type. *)
+
 type part = Value of Bson.t | Raw of string  (** an encoded document *) | Raws of string list | Parts of (string * part) list
 
 val assemble : (string * part) list -> string
@@ -22,6 +26,9 @@ val decode_at : string -> int -> Bson.t * int
 
 val decode_fields : string list -> string -> Bson.t
 (** Only these top-level fields, in the order of the document. The others are stepped over, which is much faster. *)
+
+val within : string -> string -> string option
+(** The document that an encoded one has in this field, as it is. *)
 
 val length_at : string -> int -> int
 (** How long the document that starts there says it is. *)

@@ -14,5 +14,6 @@ val tuples : Cell.frame -> (Path.t * bool) list -> Bson.t -> Bson.t list list
 val encode : Bson.t -> string
 (** The number of a cell as its key. *)
 
-val opens : (Path.t * bool) list -> Bson.t list list -> Bson.t -> bool
-(** Of a document and its tuples: whether another one like it can have several entries, or one that is not all of a place. *)
+val arrays : (Path.t * bool) list -> Bson.t list list -> Bson.t -> int list
+(** Of a document and its tuples, as {!Key.entries} says it. The last bit of a path to places says that there are several, or one
+    that is no point: without it, a document has one entry, which is the place itself. *)

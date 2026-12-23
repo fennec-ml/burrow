@@ -22,8 +22,11 @@ val none : t
 val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)
 
+val natural : t -> bool
+(** For [{$natural: 1}] and [{$natural: -1}]. There are no fields then, and the functions below leave everything as it comes. *)
+
 val backwards : t -> bool
-(** For [{$natural: -1}]. There are no fields then, and the functions below leave everything as it comes. *)
+(** For [{$natural: -1}]. *)
 
 val compare : t -> Bson.t -> Bson.t -> int
 (** @raise Refused.Refused for a document that has two arrays among the fields, as {!Path.tuples} *)

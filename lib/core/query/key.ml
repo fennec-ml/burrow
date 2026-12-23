@@ -160,6 +160,8 @@ let id =
   { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
     unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; options = [] }
 
+let is_unique t = t.unique || t.name = id.name
+
 let known t all =
   (* the version of an index says how MongoDB has its keys *)
   let written t = Bson.Document (List.remove_assoc "2dsphereIndexVersion" (description t)) in
@@ -178,7 +180,10 @@ let known t all =
 
 (* ---- what it has for a document --------------------------------------------------- *)
 
-let opens (spec : spec) doc = List.exists (fun (f : field) -> Path.opens f.path doc) spec.fields
+let arrays (spec : spec) doc =
+  let of_field (f : field) = Path.arrays f.path doc in
+  if List.for_all (fun f -> of_field f = 0) spec.fields then [] else List.map of_field spec.fields
+
 let placed (spec : spec) = List.map (fun (f : field) -> (f.path, f.is_place)) spec.fields
 
 let tuples (spec : spec) doc =
@@ -186,24 +191,24 @@ let tuples (spec : spec) doc =
   | { kind = Wildcard; _ } -> []
   | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
   | { kind = Sphere | Plane; frame; _ } -> Placed.tuples frame (placed spec) doc
-  | { kind = Hashed; _ } when opens spec doc -> Refused.refuse 16766 "hashed indexes do not currently support array values"
+  | { kind = Hashed; _ } when arrays spec doc <> [] -> Refused.refuse 16766 "hashed indexes do not currently support array values"
   | { sparse; fields; _ } -> Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc
 
 let encode (spec : spec) values =
   let one (f : field) v = if f.is_place then Placed.encode v else let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
   match (spec.fields, values) with [ f ], [ v ] -> one f v | fields, _ -> String.concat "" (List.map2 one fields values)
 
-type entries = { keys : string list; opened : bool }
+type entries = { keys : string list; arrays : int list }
 
-let none = { keys = []; opened = false }
+let none = { keys = []; arrays = [] }
 
 let entries spec doc =
   match tuples spec doc with
   | [] -> none
   | several when spec.kind = Sphere || spec.kind = Plane ->
-    { keys = List.sort_uniq String.compare (List.map (encode spec) several); opened = Placed.opens (placed spec) several doc }
-  | [ values ] -> { keys = [ encode spec values ]; opened = opens spec doc }
-  | several -> { keys = List.sort_uniq String.compare (List.map (encode spec) several); opened = true }
+    { keys = List.sort_uniq String.compare (List.map (encode spec) several); arrays = Placed.arrays (placed spec) several doc }
+  | [ values ] -> { keys = [ encode spec values ]; arrays = arrays spec doc }
+  | several -> { keys = List.sort_uniq String.compare (List.map (encode spec) several); arrays = arrays spec doc }
 
 let rec minus a b =
   match (a, b) with

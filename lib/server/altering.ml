@@ -1,0 +1,71 @@
+open Burrow
+open Query
+
+(* ---- collMod --------------------------------------------------------------------------------------------- *)
+
+let span_fields = Fields.(make [ ("granularity", Text); ("bucketMaxSpanSeconds", Number); ("bucketRoundingSeconds", Number) ])
+
+let fields =
+  Creating.validation_fields
+  @ Fields.[ ("index", Part Indexes.change_fields); ("viewOn", Text); ("pipeline", Each anything); ("expireAfterSeconds", Any); ("cappedSize", Number);
+             ("cappedMax", Number); ("timeseries", Part span_fields); ("changeStreamPreAndPostImages", Object); ("dryRun", Flag) ]
+
+let of_an_index = [ "index"; "dryRun"; "changeStreamPreAndPostImages" ]
+
+let check_rule c options =
+  match Validation.changed (Engine.validation c) options with
+  | _ -> ()
+  | exception Refused.Refused (code, why) -> Refused.refuse code "Parsing of collection validator failed :: caused by :: %s" why
+
+let change (ask : Ask.t) =
+  let cmd = ask.cmd and name = Ask.collection ask in
+  let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns does not exist" in
+  let given = List.filter (fun (name, _) -> List.mem_assoc name fields && Fields.there cmd name) (Bson.fields cmd) in
+  (match Kind.changed (Engine.kind c) (Document given) with View view when given <> [] -> Creating.check_view ask name view | _ -> ());
+  Creating.without_images cmd;
+  Creating.check_levels ask;
+  let of_the_collection = Bson.Document (List.filter (fun (name, _) -> not (List.mem name of_an_index)) given) in
+  check_rule c of_the_collection;
+  let index = Fields.object_opt cmd "index" in
+  if Fields.flag cmd "dryRun" && index = None then Refused.refuse 72 "dry run mode requires an valid index modification.";
+  if of_the_collection <> Document [] then Engine.modify e c of_the_collection;
+  match index with None -> [] | Some d -> Answer.values (Indexes.change ask e c d)
+
+(* ---- into capped ones -------------------------------------------------------------------------------------- *)
+
+let source (ask : Ask.t) name =
+  match Ask.existing ask name with
+  | Some (e, c) -> Ask.no_view ask c; (e, c)
+  | None -> Refused.refuse 26 "source collection %s does not exist" (Ask.namespace ask name)
+
+let size cmd =
+  match Fields.number cmd "size" with Some n when n > 0 -> n | _ -> Refused.refuse 72 "Capped collection size must be greater than zero"
+
+let cap_fields = Fields.[ ("size", Any); ("max", Any) ]
+
+let cap ask =
+  let e, c = source ask (Ask.not_system ask (Ask.collection ask)) in
+  Engine.cap e c ~size:(size ask.cmd);
+  []
+
+let copy_fields = Fields.[ ("toCollection", Any); ("size", Any) ]
+
+(* The oldest documents leave while the others come, as in every capped one. *)
+let copy ask =
+  let name = Ask.collection ask in
+  let into =
+    match Bson.get ask.cmd "toCollection" with
+    | Some (String _ as into) -> Ask.not_system ask (Ask.collection_name ask (Some into))
+    | _ -> Refused.refuse 14 "'toCollection' must be of type String"
+  in
+  let e, c = source ask name in
+  if Ask.existing ask into <> None then
+    Refused.refuse 48 "cloneCollectionAsCapped failed - destination collection %s already exists. source collection: %s" (Ask.namespace ask into)
+      (Ask.namespace ask name);
+  let most = match Engine.kind c with Capped { most; _ } -> most | _ -> None in
+  let kind = Kind.capped ?most (size ask.cmd) in
+  Writing.as_one ask (Writing.into ask into) (fun tx ->
+      let copied = Engine.collection e into in
+      Engine.create_collection e ~tx copied ~kind ();
+      List.iter (fun doc -> ignore (Engine.insert e ~tx copied doc)) (Engine.find e ~tx c ~sort:(Bson.doc [ ("$natural", Int 1) ]) (Document [])));
+  []

@@ -107,12 +107,14 @@ let add_name o s =
   add_raw o s;
   add_byte o 0
 
+let too_deep deepest = Refused.refuse 15 "object exceeds %d levels of nesting" deepest
+
 let measured o write =
   let from = room o 4 in
   o.level <- o.level + 1;
   write ();
   (* an empty one, of five bytes, does not count *)
-  if o.level > o.deepest && o.at > from + 5 then Refused.refuse 15 "Document exceeds maximum nesting depth of %d" o.deepest;
+  if o.level > o.deepest && o.at > from + 5 then too_deep o.deepest;
   o.level <- o.level - 1;
   Bytes.set_int32_le o.bytes from (Int32.of_int (o.at - from))
 
@@ -190,6 +192,28 @@ let encode ?deepest (doc : Bson.t) =
   match doc with
   | Document d -> written ?deepest (fun o -> add_document o d)
   | _ -> invalid_arg "Codec: only a document can stand alone"
+
+(* The same without the writing. A [level] is how many documents and arrays are around a value. *)
+let length ?(deepest = max_int) doc =
+  let rec digits i = if i < 10 then 1 else 1 + digits (i / 10) in
+  let rec value level n (v : Bson.t) =
+    if level > deepest then too_deep deepest;
+    match v with
+    | Null | Min_key | Max_key -> n
+    | Bool _ -> n + 1
+    | Int i -> if Bson.is_int32 i then n + 4 else n + 8
+    | Int64 _ | Float _ | Date _ | Timestamp _ -> n + 8
+    | Object_id _ -> n + 12
+    | Decimal128 _ -> n + 16
+    | String s | Code s | Symbol s -> n + 5 + String.length s
+    | Binary { subtype; data } -> n + 5 + String.length data + if subtype = 2 then 4 else 0
+    | Regex { pattern; options } -> n + 2 + String.length pattern + String.length options
+    | Document fields -> named (level + 1) (n + 5) fields
+    | Array elements -> numbered (level + 1) (n + 5) 0 elements
+    | Code_with_scope (code, scope) -> named (level + 2) (n + 14 + String.length code) scope
+  and named level n = function [] -> n | (name, v) :: rest -> named level (value level (n + 2 + String.length name) v) rest
+  and numbered level n i = function [] -> n | v :: rest -> numbered level (value level (n + 2 + digits i) v) (i + 1) rest in
+  value 0 0 doc
 
 let assemble parts = written (fun o -> add_parts o parts)
 
@@ -343,3 +367,15 @@ let decode_fields names s : Bson.t =
       | None -> go (e + 1 + n) left all
   in
   Document (go 4 (List.length names) [])
+
+let within name s =
+  let stop = inner s 0 (String.length s) - 1 in
+  let rec go at =
+    if at >= stop then None
+    else
+      let tag = Char.code s.[at] in
+      let e = name_end s (at + 1) stop in
+      let n = size s tag (e + 1) stop in
+      if tag = 0x03 && is_name s (at + 1) e name then Some (String.sub s (e + 1) n) else go (e + 1 + n)
+  in
+  go 4

@@ -8,7 +8,15 @@ let largest_document = 16 * 1024 * 1024
 let largest_batch = 100_000
 let started = Unix.gettimeofday ()
 let hostname = lazy (Unix.gethostname ())
-let host (_ : Ask.t) = Lazy.force hostname
+
+(* the port is said if it is not the usual one *)
+let host (ask : Ask.t) =
+  let name = Lazy.force hostname and reached = Lazy.force ask.peer.reached in
+  match String.rindex_opt reached ':' with
+  | None -> name
+  | Some i ->
+    let port = String.sub reached i (String.length reached - i) in
+    if port = Printf.sprintf ":%d" Url.default_port then name else name ^ port
 
 let version_array =
   Bson.Array (List.map (fun n -> Bson.Int (int_of_string n)) (String.split_on_char '.' version) @ [ Bson.Int 0 ])
@@ -53,54 +61,34 @@ let host_info ask =
       ("os", Bson.doc [ ("type", String Sys.os_type) ]); ("extra", Bson.doc []) ]
 
 let connection_status (ask : Ask.t) =
-  let peer = ask.peer in
-  let users = match peer.user with Some user -> [ Bson.doc [ ("user", String user); ("db", String "admin") ] ] | None -> [] in
+  let users, roles, privileges =
+    match ask.peer.account with Some a when a.there -> ([ Account.bson a ], List.map Role.bson a.inherited, List.map Privilege.bson a.privileges) | _ -> ([], [], [])
+  in
   let info =
-    [ ("authenticatedUsers", Bson.Array users); ("authenticatedUserRoles", Array (List.map Role.bson peer.roles)) ]
-    @ if Fields.flag ask.cmd "showPrivileges" then [ ("authenticatedUserPrivileges", Bson.Array (List.concat_map Role.privileges peer.roles)) ] else []
+    [ ("authenticatedUsers", Bson.Array users); ("authenticatedUserRoles", Array roles) ]
+    @ if Fields.flag ask.cmd "showPrivileges" then [ ("authenticatedUserPrivileges", Bson.Array privileges) ] else []
   in
   Answer.values [ ("authInfo", Document info) ]
 
-(* ---- what it is told to be -------------------------------------------------------------------------------------- *)
+let fail_point (ask : Ask.t) =
+  match ask.server.failing with
+  | Some failing -> Failing.configure failing ask.cmd
+  | None -> Refused.refuse 59 "no such command: '%s'" ask.name
 
-let parameters (ask : Ask.t) =
-  [ ("featureCompatibilityVersion", Bson.doc [ ("version", String compatibility) ]); ("authenticationMechanisms", Array [ String "SCRAM-SHA-256" ]);
-    ("maxBSONDepth", Int 200); ("cursorTimeoutMillis", Int64 600_000L); ("transactionLifetimeLimitSeconds", Int 60);
-    ("logicalSessionRefreshMillis", Int 300_000); ("localLogicalSessionTimeoutMinutes", Int 30); ("enableTestCommands", Bool false);
-    ("readOnly", Bool ask.server.read_only) ]
+(* ---- commands that are slow ------------------------------------------------------------------------------------- *)
 
-let get_parameter (ask : Ask.t) =
-  let all = parameters ask in
-  let wanted (name, _) = Bson.get ask.cmd name <> None in
-  let everything = Bson.get ask.cmd "getParameter" = Some (String "*") || Fields.flag ask.cmd "allParameters" in
-  match if everything then all else List.filter wanted all with
-  | [] -> Refused.refuse 72 "no option found to get"
-  | found -> Answer.values found
+let profile_fields = Fields.[ ("slowms", Number); ("sampleRate", Number); ("filter", Any) ]
+let usual_slow_ms = 100
 
-let set_parameter (ask : Ask.t) =
-  let first = List.find_opt (fun (name, _) -> not (List.mem name [ "setParameter"; "comment"; "$db"; "lsid"; "$clusterTime"; "$readPreference" ])) (Bson.fields ask.cmd) in
-  match first with
-  | None -> Refused.refuse 72 "no option found to set, use help:true to see options "
-  | Some (name, _) when List.mem_assoc name (parameters ask) -> Refused.refuse 20 "not allowed to change [%s] at runtime" name
-  | Some (name, _) -> Refused.refuse 72 "attempted to set unrecognized parameter [%s], use help:true to see options " name
-
-let command_line _ = Answer.values [ ("argv", Array []); ("parsed", Document []) ]
-
-let log (ask : Ask.t) =
-  match Bson.get ask.cmd "getLog" with
-  | Some (String "*") -> Answer.values [ ("names", Array [ String "global"; String "startupWarnings" ]) ]
-  | Some (String ("global" | "startupWarnings")) -> Answer.values [ ("totalLinesWritten", Int 0); ("log", Array []) ]
-  | Some (String name) -> Refused.refuse 96 "No log named '%s'" name
-  | _ -> Refused.refuse 14 "Argument to getLog must be of type String"
-
-let profile_fields = Fields.[ ("slowms", Any); ("sampleRate", Any); ("filter", Any) ]
-
-(* Commands that are slow go to who made the endpoint, not into a collection. *)
+(* They go to who made the endpoint, not into a collection. *)
 let profile (ask : Ask.t) =
+  let tuning = ask.server.tuning in
   (match Fields.number ask.cmd "profile" with
    | Some (0 | -1) -> ()
-   | _ -> Refused.refuse 72 "Burrow has no profiler");
-  Answer.values [ ("was", Int 0); ("slowms", Int 100); ("sampleRate", Float 1.) ]
+   | _ -> Refused.refuse 72 "Burrow has no profiler: what is slower than slowms goes to the log");
+  let was = Option.value ~default:usual_slow_ms tuning.slow_ms in
+  Option.iter (fun ms -> tuning.slow_ms <- Some ms) (Fields.number ask.cmd "slowms");
+  Answer.values [ ("was", Int 0); ("slowms", Int was); ("sampleRate", Float 1.) ]
 
 let default_concerns (ask : Ask.t) =
   if ask.server.replica_set = None then Refused.refuse 51300 "'getDefaultRWConcern' is not supported on standalone nodes.";

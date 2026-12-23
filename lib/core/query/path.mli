@@ -4,6 +4,7 @@
 type t = private { name : string; index : int;  (** -1 unless [name] is a number *) rest : t option }
 
 val parse : string -> t
+val to_string : t -> string
 
 val names : string -> string list
 (** The parts of a path that a projection, a sort or a stage names.
@@ -50,8 +51,8 @@ val tuples : ?sparse:bool -> parallel:int -> t list -> Bson.t -> Bson.t list lis
       with the number [parallel] if two paths lead to two arrays, and with 16746 where a number is an element of an array and
       a field of its elements *)
 
-val opens : t -> Bson.t -> bool
-(** Whether there is an array at the path or on the way. *)
+val arrays : t -> Bson.t -> int
+(** Where there are arrays on the way: the first bit is for the value behind the first name, and so on. *)
 
 val empty : Bson.t
 (** Stands for the inside of an empty array, which sorts before null. Compare with [==]: [[[]]] has an ordinary one inside. *)

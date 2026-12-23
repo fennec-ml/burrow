@@ -117,6 +117,59 @@ int walk_skip(walk *w, size_t most, size_t *passed) {
   return rc;
 }
 
+/* If it is not in this leaf, the way begins anew at the root, which is as short as any. */
+int walk_to(walk *w, MDB_val key, int *far) {
+  MDB_cursor *c = Cursor(w);
+  MDB_page *leaf = c->mc_pg[c->mc_top];
+  uint32_t left = w->end - w->at;
+  *far = 1;
+  if (w->at < w->end) {
+    int here = w->backwards ? compare(&key, NODEPTR(leaf, w->at)) > 0 : compare(&key, NODEPTR(leaf, w->end - 1)) <= 0;
+    if (here) {
+      uint32_t to = place(c, &key);
+      if (w->backwards && to < w->end) w->end = to;
+      if (!w->backwards && to > w->at) w->at = to;
+      *far = left - (w->end - w->at) >= 8;
+      return MDB_SUCCESS;
+    }
+  }
+  w->at = w->end;
+  if (!w->more) return MDB_SUCCESS;
+  return w->backwards ? walk_start(w, c->mc_txn, c->mc_dbi, w->lo, key, 1) : walk_start(w, c->mc_txn, c->mc_dbi, key, w->hi, 0);
+}
+
+/* What part of the table is before the key, as if all pages of a level had the same number of entries. Without a key it is one of
+   the ends of the table. */
+static int share(MDB_cursor *c, MDB_val *key, int end, double *before) {
+  int rc = mdb_page_search(c, key, end);
+  double width = 1;
+  *before = 0;
+  if (rc != MDB_SUCCESS) return rc;
+  if (end == 0) place(c, key);
+  else c->mc_ki[c->mc_top] = end == MDB_PS_LAST ? NUMKEYS(c->mc_pg[c->mc_top]) : 0;
+  for (unsigned int i = 0; i <= c->mc_top; i++) {
+    width /= NUMKEYS(c->mc_pg[i]) ? NUMKEYS(c->mc_pg[i]) : 1;
+    *before += width * c->mc_ki[i];
+  }
+  return MDB_SUCCESS;
+}
+
+int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n) {
+  MDB_cursor from, to;
+  double first, last;
+  int rc = usable(txn, table);
+  *n = 0;
+  if (rc != MDB_SUCCESS) return rc;
+  mdb_cursor_init(&from, txn, table, NULL);
+  mdb_cursor_init(&to, txn, table, NULL);
+  if ((rc = share(&from, &lo, lo.mv_size ? 0 : MDB_PS_FIRST, &first)) == MDB_SUCCESS) rc = share(&to, &hi, hi.mv_data ? 0 : MDB_PS_LAST, &last);
+  if (rc != MDB_SUCCESS) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
+  if (from.mc_pg[from.mc_top] == to.mc_pg[to.mc_top])
+    *n = to.mc_ki[to.mc_top] > from.mc_ki[from.mc_top] ? to.mc_ki[to.mc_top] - from.mc_ki[from.mc_top] : 0;
+  else if (last > first) *n = (size_t)((last - first) * txn->mt_dbs[table].md_entries) | 1; /* some */
+  return MDB_SUCCESS;
+}
+
 /* ---- many at once --------------------------------------------------------------------------- */
 
 /* Looking up one key is waiting for memory, a few times over, and nothing else can go on meanwhile. So as many keys as this

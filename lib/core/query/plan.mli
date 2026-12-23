@@ -3,15 +3,20 @@
     as entries in the order of {!Key.entries}.
 
     {[
-      let plan = Query.Plan.choose collection selector order ~wanted:20 in
+      let plan = Query.Plan.choose collection selector order ~reading:true ~wanted:20 in
       if plan.sorted then (* the first 20 that match are the answer *)
     ]} *)
 
 type range = { lo : string; hi : string option }
-(** The keys from [lo] up to and without [hi]. *)
+(** The keys from [lo] up to and without [hi], or to the end. *)
 
 type run = { prefix : int;  (** the bytes that all its keys share *) ranges : range list }
 (** Ranges one after the other. *)
+
+type value = {
+  turned : bool;  (** all bytes of it, as in a key that goes down *)
+  within : range list;  (** in their order, and apart; any value if there are none *)
+}
 
 type 'i source =
   | Records  (** the documents themselves, by the encoded [_id] *)
@@ -20,51 +25,49 @@ type 'i source =
 type 'i scan = {
   source : 'i source;
   runs : run list;  (** several are merged, by what follows their prefixes *)
+  values : value list;  (** what else is asked of the values in a key, from the first one on; nothing of those that are not here *)
   backwards : bool;
+  once : bool;  (** a document can come up more than once, and counts the first time *)
 }
 
 type 'i t = {
   scans : 'i scan list;  (** all of them count, and a document may come up in more than one *)
+  merged : bool;  (** their runs are merged as if they were of one scan; otherwise one comes after the other *)
   sorted : bool;  (** they give the documents in the order that was asked for *)
-  loose : bool;  (** those that are equal in it come by other fields of the index, even [by_insertion] *)
-  exact : bool;  (** and only documents that match, each once *)
-  whole : bool;  (** every document of the collection is looked at, to find some of them *)
+  loose : bool;  (** those that are equal in it come by other fields of the index, even if they were to come [as_inserted] *)
+  exact : bool;  (** and only documents that match *)
+  whole : bool;  (** all there is is looked at, to find some of it *)
+  instead : (int * 'i t) option;  (** what to do if the first documents, so many, were not enough *)
 }
 
-type facts = {
+type about = {
   spec : Key.spec;
-  multikey : bool;  (** some document has an array here, and so several entries *)
+  arrays : int list;  (** of each field, {!Path.arrays} of all documents together *)
   cut : bool;  (** some keys are not whole, so that the entries are not quite in order *)
 }
 
 (** What there is to choose from. *)
 type 'i collection = {
   indexes : 'i list;
-  facts : 'i -> facts;
+  about : 'i -> about;
+  by_id : bool;  (** {!Records} are in the order of their [_id], and are found by it *)
   long_ids : bool;  (** as [cut], for the records *)
-  by_insertion : bool;
-      (** Entries with the same key lie in the order in which the documents came, and a query without a sort wants that order too.
-          Otherwise they lie in the order of the ids, and such a query takes any. *)
-  count : 'i scan -> most:int -> int;
-      (** how many entries a scan has, or [most] if there are more; this is asked where several ways would do *)
+  ties_by_id : bool;  (** and so are those that have the same key in an index; otherwise they come as they were inserted *)
+  as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
+  documents : int;
+  estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
 }
 
-val choose : 'i collection -> Matcher.t -> Sorter.t -> wanted:int -> 'i t
-(** [wanted] is how many documents are read at most, [max_int] for all. *)
-
-val is_everything : 'i scan -> bool
-
-val explain : 'i collection -> 'i t -> Bson.t
-(** The stages as [explain] names them. *)
-
-(** {2 Ranges} *)
+val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
+(** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all. *)
 
 val everything : range
+val is_everything : 'i scan -> bool
+
+val range : Bounds.range -> range
 
 val point : string -> range
 (** All that begins with this: of encoded values, that is one. *)
 
-val is_point : range -> bool
-
-val union : range list -> range list
-(** In order and apart. *)
+val explain : 'i collection -> 'i t -> Bson.t
+(** The stages as [explain] names them. *)

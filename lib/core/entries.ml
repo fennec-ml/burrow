@@ -86,14 +86,15 @@ let walk t ~backwards (r : Plan.range) =
   in
   fun () -> go (down begins t []) ()
 
-let read t ({ runs; backwards; _ } : _ Plan.scan) =
-  let entries (r : Plan.run) = Seq.concat_map (walk t ~backwards) (List.to_seq r.ranges) in
-  match runs with
+let read scans =
+  let backwards = List.exists (fun (_, (s : _ Plan.scan)) -> s.backwards) scans in
+  let entries (t, (r : Plan.run)) = Seq.concat_map (walk t ~backwards) (List.to_seq r.ranges) in
+  match List.concat_map (fun (t, (s : _ Plan.scan)) -> List.map (fun run -> (t, run)) s.runs) scans with
   | [ run ] -> Seq.concat_map (fun (_, places) -> Places.to_seq places) (entries run)
-  | _ ->
-    let behind_prefix (r : Plan.run) =
+  | runs ->
+    let behind_prefix ((_, (r : Plan.run)) as run) =
       let one (key, places) = let rest = String.sub key r.prefix (String.length key - r.prefix) in Seq.map (fun at -> (rest, at)) (Places.to_seq places) in
-      Seq.concat_map one (entries r)
+      Seq.concat_map one (entries run)
     in
     let compare (k, at) (l, other) = match String.compare k l with 0 -> Int.compare at other | c -> if backwards then -c else c in
     let rec pairs = function a :: b :: more -> Seq.sorted_merge compare a b :: pairs more | l -> l in

@@ -2,6 +2,8 @@ module Driver = Driver
 module Engine = Burrow.Engine
 module Validation = Burrow.Validation
 
+exception Unreachable = Driver.Unreachable
+
 type tier =
   | Memory of (string, Minimongo.t) Hashtbl.t * Mutex.t
   | Embedded of Engine.t
@@ -60,79 +62,123 @@ let collection t name =
 let transaction = Tx.run
 let on_commit = Tx.on_commit
 let in_transaction () = Option.is_some (Tx.current ())
-let rem db (c : Driver.collection) = match Tx.current () with Some tx -> c.within (Tx.in_remote tx db) | None -> c.direct
 
-(* the open transaction, if there is one, which this makes part of it *)
-let session e = Option.map (fun tx -> Tx.in_engine tx e) (Tx.current ())
-let writing m = Option.iter (fun tx -> Tx.touch tx m) (Tx.current ())
+(* What a call works on is what the transaction, if there is one, sees of it. *)
+let within f = match Tx.current () with None -> f None | Some tx -> Tx.step tx (fun () -> f (Some tx))
+let mem tx m = match tx with Some tx -> Tx.in_memory tx m | None -> m
+let session tx e = Option.map (fun tx -> Tx.in_engine tx e) tx
+let rem tx db (c : Driver.collection) = match tx with Some tx -> c.within (Tx.in_remote tx db) | None -> c.direct
 
-(* the id is made here, so that it is the same kind everywhere, and finds the document again as a string *)
+(* ---- writing ------------------------------------------------------------------------------------------ *)
+
+let written t ~ordered (writes : Backend.write list) =
+  within @@ fun tx ->
+  (* in a transaction nothing is left of the others *)
+  Writes.settle ~ordered:(ordered || Option.is_some tx)
+    (match t with
+     | Mem m -> Memory.write ~ordered (mem tx m.it) writes
+     | Rem (db, c, _) -> (rem tx db c).write ~ordered (List.map Ids.for_server writes)
+     | Emb (e, c) -> On_disk.write (e, c) ?tx:(session tx e) ~ordered writes)
+
 let insert t d =
-  let id, d =
-    match Bson.get d "_id" with
-    | Some id -> (Query.Diff.id_to_string id, d)
-    | None ->
-      let id = Query.Id.random_id () in
-      (id, Bson.Document (("_id", Bson.String id) :: Bson.fields d))
-  in
+  let id, d = Ids.given d in
   (match t with
-   | Mem m -> writing m.it; ignore (Minimongo.insert m.it d)
-   | Rem (db, c, _) -> (rem db c).insert d
-   | Emb (e, c) -> ignore (Engine.insert e ?tx:(session e) c d));
+   | Mem m -> within (fun tx -> ignore (Minimongo.insert (mem tx m.it) d))
+   | Rem _ -> ignore (written t ~ordered:true [ Insert d ])
+   | Emb (e, c) -> within (fun tx -> ignore (Engine.insert e ?tx:(session tx e) c d)));
   id
+
+let insert_many t docs =
+  let ids, docs = List.split (List.map Ids.given docs) in
+  if docs <> [] then ignore (written t ~ordered:true (List.map (fun d -> Backend.Insert d) docs));
+  ids
+
+let write ?(ordered = true) t writes =
+  let with_id : Backend.write -> Backend.write = function Insert d -> Insert (snd (Ids.given d)) | w -> Writes.check w; w in
+  match List.map with_id writes with [] -> Writes.nothing | writes -> written t ~ordered writes
 
 let update t ~multi ~upsert ?filters selector change =
   match t with
-  | Mem m -> writing m.it; Minimongo.update m.it ~multi ~upsert ?filters selector change
-  | Rem (db, c, _) -> (rem db c).update ~multi ~upsert ?filters selector change
+  | Mem m -> within (fun tx -> Minimongo.update (mem tx m.it) ~multi ~upsert ?filters selector change)
   | Emb (e, c) ->
-    let r = Engine.update e ?tx:(session e) c ~multi ~upsert ?filters selector change in
+    let r = within (fun tx -> Engine.update e ?tx:(session tx e) c ~multi ~upsert ?filters ~make_id:Ids.make selector change) in
     if r.upserted = None then r.matched else 1
+  | Rem _ ->
+    let r = written t ~ordered:true [ Update { selector; change; multi; upsert; filters = Option.value ~default:[] filters } ] in
+    if r.upserted = [] then r.matched else 1
 
 let remove t selector =
   match t with
-  | Mem m -> writing m.it; Minimongo.remove m.it selector
-  | Rem (db, c, _) -> (rem db c).remove selector
-  | Emb (e, c) -> Engine.remove e ?tx:(session e) c selector
+  | Mem m -> within (fun tx -> Minimongo.remove (mem tx m.it) selector)
+  | Emb (e, c) -> within (fun tx -> Engine.remove e ?tx:(session tx e) c selector)
+  | Rem _ -> (written t ~ordered:true [ Remove { selector; multi = true } ]).removed
+
+let none = Bson.Document []
+
+let find_and_update ?(sort = none) ?(fields = none) ?(filters = []) ?(upsert = false) ?(after = false) t selector change =
+  within @@ fun tx ->
+  match t with
+  | Mem m -> Memory.find_and_update ~sort ~fields ~filters ~upsert ~after (mem tx m.it) selector change
+  | Emb (e, c) -> On_disk.find_and_update (e, c) ?tx:(session tx e) ~sort ~fields ~filters ~upsert ~after selector change
+  | Rem (db, c, _) ->
+    let change = if upsert then Ids.upserted ~filters selector change else change in
+    (rem tx db c).find_and_update ~sort ~fields ~filters ~upsert ~after selector change
+
+let find_and_remove ?(sort = none) ?(fields = none) t selector =
+  within @@ fun tx ->
+  match t with
+  | Mem m -> Memory.find_and_remove ~sort ~fields (mem tx m.it) selector
+  | Emb (e, c) -> On_disk.find_and_remove (e, c) ?tx:(session tx e) ~sort ~fields selector
+  | Rem (db, c, _) -> (rem tx db c).find_and_remove ~sort ~fields selector
+
+(* ---- reading ------------------------------------------------------------------------------------------- *)
 
 let find t (q : Backend.query) =
+  within @@ fun tx ->
   match t with
-  | Mem m -> Memory.find m.it q
-  | Rem (db, c, _) -> (rem db c).find q
-  | Emb (e, c) -> Engine.find e ?tx:(session e) c ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields q.selector
+  | Mem m -> Memory.find (mem tx m.it) q
+  | Rem (db, c, _) -> (rem tx db c).all (Find q)
+  | Emb (e, c) -> Engine.find e ?tx:(session tx e) c ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields q.selector
 
 let find_one t (q : Backend.query) = match find t { q with limit = 1 } with [] -> None | d :: _ -> Some d
 
 let iter ?(size = 1000) t (q : Backend.query) f =
-  match t with
-  | Mem _ -> List.iter f (find t q)
-  | Rem (db, c, _) -> (rem db c).iter q ~size f
-  | Emb _ when Tx.current () <> None -> List.iter f (find t q)
-  | Emb (e, c) ->
-    let cursor = Engine.cursor e ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector in
-    let rec go () =
-      List.iter f (Engine.next cursor size);
-      if not (Engine.at_end cursor) then go ()
-    in
-    go ()
+  match (t, Tx.current ()) with
+  | Rem (db, c, _), _ -> within (fun tx -> (rem tx db c).iter (Find q) ~size f)
+  | Emb (e, c), None -> On_disk.iter (e, c) ~size q f
+  | _ -> List.iter f (find t q)
 
 let count t selector =
+  within @@ fun tx ->
   match t with
-  | Mem m -> Memory.count m.it selector
-  | Rem (db, c, _) -> (rem db c).count selector
-  | Emb (e, c) -> Engine.count e ?tx:(session e) c selector
+  | Mem m -> Memory.count (mem tx m.it) selector
+  | Rem (db, c, _) -> (rem tx db c).count selector
+  | Emb (e, c) -> Engine.count e ?tx:(session tx e) c selector
+
+let estimated_count t =
+  match t with Rem (db, c, _) -> within (fun tx -> (rem tx db c).estimated_count ()) | Mem _ | Emb _ -> count t none
 
 let aggregate t stages =
+  within @@ fun tx ->
   match t with
-  | Mem m -> Minimongo.aggregate ~others:(fun name -> let c = m.others name in writing c; c) m.it stages
-  | Rem (db, c, _) -> (rem db c).aggregate stages
-  | Emb (e, c) -> Engine.aggregate e ?tx:(session e) c stages
+  | Mem m -> Minimongo.aggregate ~others:(fun name -> mem tx (m.others name)) (mem tx m.it) stages
+  | Rem (db, c, _) -> (rem tx db c).all (Pipeline stages)
+  | Emb (e, c) -> Engine.aggregate e ?tx:(session tx e) c stages
+
+let iter_aggregate ?(size = 1000) t stages f =
+  match (t, Tx.current ()) with
+  | Rem (db, c, _), _ -> within (fun tx -> (rem tx db c).iter (Pipeline stages) ~size f)
+  | Emb (e, c), None -> On_disk.iter_aggregate (e, c) ~size stages f
+  | _ -> List.iter f (aggregate t stages)
 
 let distinct t key selector =
+  within @@ fun tx ->
   match t with
-  | Mem m -> Memory.distinct m.it key selector
-  | Rem (db, c, _) -> (rem db c).distinct key selector
-  | Emb (e, c) -> Engine.distinct e ?tx:(session e) c key selector
+  | Mem m -> Memory.distinct (mem tx m.it) key selector
+  | Rem (db, c, _) -> (rem tx db c).distinct key selector
+  | Emb (e, c) -> Engine.distinct e ?tx:(session tx e) c key selector
+
+(* ---- live queries ---------------------------------------------------------------------------------------- *)
 
 let observe_changes t q ~added ~changed ~removed =
   match t with
@@ -140,45 +186,62 @@ let observe_changes t q ~added ~changed ~removed =
   | Rem (_, c, _) -> c.observe_changes q ~added ~changed ~removed
   | Emb (e, c) -> { Backend.stop = Engine.observe_changes e c q ~added ~changed ~removed }
 
+let watch t f =
+  match t with Mem m -> Memory.watch m.it f | Rem (_, c, _) -> c.watch f | Emb (_, c) -> { Backend.stop = Engine.watch c f }
+
 let fence t k = match t with Mem m -> Memory.fence m.it k | Rem (_, c, _) -> c.fence k | Emb (_, c) -> Engine.fence c k
+
+(* ---- indexes and rules ------------------------------------------------------------------------------------- *)
 
 let on_server what f = match Tx.current () with Some tx -> Tx.outside tx what f | None -> f ()
 
-let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
+let ensure_index ?partial ?expire_after ?options t ~name ~keys ~unique ~sparse =
+  within @@ fun tx ->
   match t with
-  | Mem m -> writing m.it; Memory.ensure_index ?partial ?expire_after m.it ~name ~keys ~unique ~sparse
+  | Mem m -> Memory.ensure_index ?partial ?expire_after ?options (mem tx m.it) ~name ~keys ~unique ~sparse
   | Rem (_, c, coll) ->
-    let ensure = c.ensure_index ?partial ?expire_after ~name ~keys ~unique ~sparse in
-    if in_transaction () && List.mem name (c.index_names ()) then ensure () else on_server (Printf.sprintf "index %s of %s" name coll) ensure
-  | Emb (e, c) -> Engine.ensure_index ?partial ?expire_after e ?tx:(session e) c ~name ~keys ~unique ~sparse
+    let ensure = c.ensure_index ?partial ?expire_after ?options ~name ~keys ~unique ~sparse in
+    if Option.is_some tx && List.mem name (c.index_names ()) then ensure () else on_server (Printf.sprintf "index %s of %s" name coll) ensure
+  | Emb (e, c) -> Engine.ensure_index ?partial ?expire_after ?options e ?tx:(session tx e) c ~name ~keys ~unique ~sparse
 
 let drop_index t ~name =
+  within @@ fun tx ->
   match t with
-  | Mem m -> writing m.it; Memory.drop_index m.it ~name
+  | Mem m -> Memory.drop_index (mem tx m.it) ~name
   | Rem (_, c, coll) -> on_server (Printf.sprintf "the end of index %s of %s" name coll) (fun () -> c.drop_index ~name)
-  | Emb (e, c) -> Engine.drop_index e ?tx:(session e) c ~name
+  | Emb (e, c) -> Engine.drop_index e ?tx:(session tx e) c ~name
 
-let index_names = function Mem m -> Memory.index_names m.it | Rem (_, c, _) -> c.index_names () | Emb (_, c) -> Engine.index_names c
+let index_names t =
+  within @@ fun tx ->
+  match t with Mem m -> Memory.index_names (mem tx m.it) | Rem (_, c, _) -> c.index_names () | Emb (_, c) -> Engine.index_names c
 
 let ensure_validator t validator =
+  within @@ fun tx ->
   match t with
-  | Mem m -> writing m.it; Memory.ensure_validator m.it validator
+  | Mem m -> Memory.ensure_validator (mem tx m.it) validator
   | Rem (_, c, coll) -> on_server ("the validator of " ^ coll) (fun () -> c.ensure_validator validator)
-  | Emb (e, c) -> Engine.set_validation e ?tx:(session e) c (Option.bind validator (Validation.make ~level:Moderate))
+  | Emb (e, c) -> Engine.set_validation e ?tx:(session tx e) c (Option.bind validator (Validation.make ~level:Moderate))
 
 module Files = Gridfs.Make (struct
   type nonrec collection = collection
 
   let insert = insert
+  let insert_many = insert_many
   let update = update
   let remove = remove
+  let write = write
+  let find_and_update = find_and_update
+  let find_and_remove = find_and_remove
   let find = find
   let find_one = find_one
   let iter = iter
   let count = count
+  let estimated_count = estimated_count
   let aggregate = aggregate
+  let iter_aggregate = iter_aggregate
   let distinct = distinct
   let observe_changes = observe_changes
+  let watch = watch
   let fence = fence
   let ensure_index = ensure_index
   let drop_index = drop_index

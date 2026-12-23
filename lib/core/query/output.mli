@@ -18,7 +18,7 @@ val read : ?vars:Expr.vars -> string -> Bson.t -> t
 type target = {
   indexes : Key.spec list;  (** the one of [_id] need not be among them *)
   insert : Bson.t -> unit;
-  update : Bson.t -> Modifier.t -> bool;  (** changes the document that matches a selector; whether there is one *)
+  update : Bson.t -> (Bson.t -> Bson.t) -> bool;  (** changes the document that matches a selector; whether there is one *)
   clear : unit -> unit;
 }
 

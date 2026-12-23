@@ -1,14 +1,19 @@
 (** What a package provides so that [mongodb://] addresses work. [burrow-mongoc] does; a program that never connects to a MongoDB
     server need not build it. *)
 
+type source = Find of Backend.query | Pipeline of Bson.t list
+
+(** What {!Backend.S} says of them holds here too. *)
 type ops = {
-  insert : Bson.t -> unit;  (** it has its [_id] *)
-  update : multi:bool -> upsert:bool -> ?filters:Bson.t list -> Bson.t -> Bson.t -> int;
-  remove : Bson.t -> int;
-  find : Backend.query -> Bson.t list;
-  iter : Backend.query -> size:int -> (Bson.t -> unit) -> unit;
+  write : ordered:bool -> Backend.write list -> Backend.written;
+      (** what is inserted has its [_id]. It returns what was refused and does not raise it *)
+  find_and_update :
+    sort:Bson.t -> fields:Bson.t -> filters:Bson.t list -> upsert:bool -> after:bool -> Bson.t -> Bson.t -> Bson.t option;
+  find_and_remove : sort:Bson.t -> fields:Bson.t -> Bson.t -> Bson.t option;
+  all : source -> Bson.t list;
+  iter : source -> size:int -> (Bson.t -> unit) -> unit;
   count : Bson.t -> int;
-  aggregate : Bson.t list -> Bson.t list;
+  estimated_count : unit -> int;
   distinct : string -> Bson.t -> Bson.t list;
 }
 
@@ -27,12 +32,18 @@ type collection = {
     changed:(string -> Bson.t -> string list -> unit) ->
     removed:(string -> unit) ->
     Backend.handle;
+  watch : (Backend.change -> unit) -> Backend.handle;
   fence : (unit -> unit) -> unit;
-  ensure_index : ?partial:Bson.t -> ?expire_after:float -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit -> unit;
+  ensure_index :
+    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit ->
+    unit;
   drop_index : name:string -> unit;
   index_names : unit -> string list;
   ensure_validator : Bson.t option -> unit;
 }
+
+exception Unreachable of { why : string; maybe_done : bool }
+(** See {!Burrow_db.Unreachable}. *)
 
 exception Try_again of exn
 (** From an operation in a transaction, or its commit: the server gave up on the transaction because another one was in the way,
