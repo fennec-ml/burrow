@@ -151,8 +151,8 @@ let computed ?(vars = []) ?late () =
     (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
     if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
 
-let read ~stage ?vars ?late fields =
-  let r = { stage; compute = computed ?vars ?late (); chosen = empty; stay = None; cut = []; id = false; element = false } in
+let read ~stage ?vars ?late ?(compute = computed ?vars ?late ()) fields =
+  let r = { stage; compute; chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen <> None then r.chosen else add "_id" Keep r.chosen in
@@ -170,6 +170,10 @@ let project ?vars ?late (spec : Bson.t) =
   | Document [] -> refuse 51272 "projection specification must have at least one field"
   | Document fields -> read ~stage:true ?vars ?late fields
   | _ -> refuse 15969 "$project specification must be an object"
+
+let choose spec =
+  let compute _ = refuse 51271 "Bad projection specification, cannot use computed fields" in
+  read ~stage:true ~compute (Bson.fields spec)
 
 let remove names = read ~stage:true (List.map (fun name -> (name, Bson.Bool false)) names)
 

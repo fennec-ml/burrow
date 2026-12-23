@@ -11,7 +11,7 @@ let series_fields =
 let fields =
   validation_fields
   @ Fields.[ ("capped", Truth); ("size", Number); ("max", Number); ("viewOn", Text); ("pipeline", Each Object); ("collation", Object); ("timeseries", Part series_fields);
-             ("clusteredIndex", Any); ("expireAfterSeconds", Number); ("storageEngine", Object); ("indexOptionDefaults", Object); ("idIndex", Object);
+             ("clusteredIndex", Any); ("expireAfterSeconds", Number); ("storageEngine", Object); ("indexOptionDefaults", Part (make [ ("storageEngine", Object) ])); ("idIndex", Object);
              ("changeStreamPreAndPostImages", Object); ("encryptedFields", Object); ("flags", Number); ("temp", Truth) ]
 
 (* ---- what documents have to be ------------------------------------------------------------------------ *)
@@ -135,6 +135,8 @@ let create (ask : Ask.t) =
   let kind = kind ask name cmd in
   Ask.collation cmd;
   if Fields.there cmd "encryptedFields" then Ask.refuse_option "encryptedFields";
+  List.iter (fun d -> Indexes.check_storage (Fields.object_ d "storageEngine")) [ cmd; Fields.object_ cmd "indexOptionDefaults" ];
+  Option.iter (Indexes.check_on_id cmd) (Fields.object_opt cmd "idIndex");
   without_images cmd;
   check_levels ask;
   let validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
