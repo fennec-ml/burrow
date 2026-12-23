@@ -102,6 +102,7 @@ and term scope (e : Bson.t) =
   | Document fields ->
     let seen = Hashtbl.create 8 in
     let add read (name, e) =
+      Pace.step ();
       Path.check_name name;
       if String.contains name '.' then refuse 16412 "'%s' is a path, and no name for a field" name;
       if Hashtbl.mem seen name then refuse 16406 "there are two fields '%s'" name;

@@ -145,6 +145,7 @@ let operator r path op operand =
 let rec goes_on_after_place = function "$" :: _ :: _ -> true | _ :: rest -> goes_on_after_place rest | [] -> false
 
 let rec field r before (name, (v : Bson.t)) =
+  Pace.step ();
   if goes_on_after_place (List.tl (String.split_on_char '.' name)) then refuse 31394 "it's illegal to specify positional operator in the middle of a path: %s" name;
   let path () = names_below before name in
   match v with
@@ -172,6 +173,7 @@ let computing ?(vars = []) ?(late = false) read =
     let compute e =
       let run = Expr.run (Expr.compile ~vars ~late e) in
       incr made;
+      Pace.at !made;
       (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
       if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
     in
@@ -216,6 +218,7 @@ let leaves fields =
   let seen = ref seed and found = ref [] in
   let meets _ = refuse 40176 "specification contains two conflicting paths" in
   let leaf path v =
+    Pace.step ();
     if v <> Bson.Document [] then seen := insert ~meets !seen path (Leaf Keep);
     found := (path, v) :: !found
   in

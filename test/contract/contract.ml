@@ -149,6 +149,25 @@ let one_found c =
   refused "it is not known of what comes after" 2 (fun () -> change 1 ~after:true);
   equal "as it was before" (Some (Some [ int 1 ])) (seen (change 1 ~after:false))
 
+(* where there are many names, they are looked for in another way *)
+let wide c =
+  let name k = "f" ^ string_of_int k in
+  let fields ks value = doc (List.map (fun k -> (name k, value k)) ks) in
+  let all = List.init 300 Fun.id in
+  let even, odd = List.partition (fun k -> k mod 2 = 0) all in
+  let names ks = Some ("_id" :: List.map name ks) and seen = Option.map (fun d -> List.map fst (Bson.fields d)) in
+  let found fields = seen (find_one c (query ~selector:(id "w") ~fields ())) in
+  let computed stages = seen (match aggregate c stages with [ d ] -> Some d | _ -> None) in
+  ignore (insert c (doc (("_id", str "w") :: Bson.fields (fields all int))));
+  equal "these fields" (names even) (found (fields even (fun _ -> int 1)));
+  equal "all others" (names odd) (found (fields even (fun _ -> int 0)));
+  equal "these, in a pipeline" (names even) (computed [ doc [ ("$project", fields even (fun _ -> int 1)) ] ]);
+  equal "values of as many" (names even) (computed [ doc [ ("$project", fields even (fun k -> str ("$" ^ name (k + 1)))) ] ]);
+  equal "a group by as many" [ Some (Bson.Document (List.map (fun k -> (name k, int k)) even)) ]
+    (List.map (fun d -> Bson.get d "_id") (aggregate c [ doc [ ("$group", doc [ ("_id", fields even (fun k -> str ("$" ^ name k))) ]) ] ]));
+  equal "changed" 1 (update c ~multi:false ~upsert:false (id "w") (doc [ ("$inc", fields even (fun _ -> int 1)); ("$unset", fields odd (fun _ -> int 1)) ]));
+  equal "each of them" [ doc (("_id", str "w") :: List.map (fun k -> (name k, int (k + 1))) even) ] (find c (query ()))
+
 let counting c =
   equal "nothing" 0 (estimated_count c);
   ignore (insert_many c (List.init 30 (fun i -> doc [ ("n", int i) ])));
@@ -589,6 +608,7 @@ let without_transactions db ~settle =
   on "several" several;
   on "upserts" upserts;
   on "one_found" one_found;
+  on "wide" wide;
   on "counting" counting;
   on "parts" parts;
   on "large" large;

@@ -16,7 +16,9 @@ let%test_unit "documents are decoded alike" =
           check "bytes" (Raw.document raw = bytes);
           same "whole" ~expected ~got:(Raw.decode raw);
           let wanted = [ "a"; "k"; "eighty88" ] in
-          same "in part" ~expected:(Codec.decode_fields wanted bytes) ~got:(Raw.decode ~only:wanted raw))
+          same "in part" ~expected:(Codec.decode_fields wanted bytes) ~got:(Raw.decode ~only:wanted raw);
+          let very_many = List.init 100 (Printf.sprintf "none %d") @ wanted in
+          same "in part, by very many names" ~expected:(Codec.decode_fields very_many bytes) ~got:(Raw.decode ~only:very_many raw))
         (List.combine docs found))
 
 let%test_unit "names and texts of every length are decoded alike" =
