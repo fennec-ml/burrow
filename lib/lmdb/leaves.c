@@ -138,6 +138,13 @@ int walk_to(walk *w, MDB_val key, int *far) {
   return w->backwards ? walk_start(w, c->mc_txn, c->mc_dbi, w->lo, key, 1) : walk_start(w, c->mc_txn, c->mc_dbi, key, w->hi, 0);
 }
 
+int walk_around(const walk *w, entry *first, entry *last) {
+  MDB_cursor *c = Cursor(w);
+  if (!(c->mc_flags & C_INITIALIZED) || NUMKEYS(c->mc_pg[c->mc_top]) == 0) return 0;
+  MDB_page *leaf = c->mc_pg[c->mc_top];
+  return read_node(c, NODEPTR(leaf, 0), first) == MDB_SUCCESS && read_node(c, NODEPTR(leaf, NUMKEYS(leaf) - 1), last) == MDB_SUCCESS;
+}
+
 /* What part of the table is before the key, as if all pages of a level had the same number of entries. Without a key it is one of
    the ends of the table. */
 static int share(MDB_cursor *c, MDB_val *key, int end, double *before) {

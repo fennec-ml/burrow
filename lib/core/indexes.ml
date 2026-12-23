@@ -63,6 +63,7 @@ let find all ~ids ~doc selector order ~wanted =
       long_ids = false;
       ties_by_id = false;
       as_inserted = true;
+      by_distance = false;
       documents = Entries.size ids;
       estimate = count }
   in

@@ -34,16 +34,15 @@ let filled ?(indexes = []) db name =
 let compare rows = Option.iter fail (Answers.differences rows)
 
 (* the same documents in databases that differ in their indexes *)
-let in_each kinds name topic ask =
+let everywhere ?(only = fun _ -> true) name fields topic ask =
   List.iter
     (fun (what, indexes) ->
-      with_db (fun db ->
-          ignore (filled db "others");
-          let c = filled db name ~indexes in
-          match Answers.differences (Answers.ask topic (ask (kind db) c)) with None -> () | Some why -> fail (what ^ ": " ^ why)))
-    kinds
-
-let everywhere ?(only = fun _ -> true) name fields topic ask = in_each (List.filter (fun (what, _) -> only what) (kinds fields)) name topic ask
+      if only what then
+        with_db (fun db ->
+            ignore (filled db "others");
+            let c = filled db name ~indexes in
+            match Answers.differences (Answers.ask topic (ask (kind db) c)) with None -> () | Some why -> fail (what ^ ": " ^ why)))
+    (kinds fields)
 
 let%test_unit "every operator between every pair of types" = everywhere "values" [ "a" ] "values" Answers.find
 let%test_unit "find" = everywhere "docs" [ "age"; "name"; "tags"; "addr.city"; "emails.address"; "n" ] "find" Answers.find
@@ -59,12 +58,18 @@ let%test_unit "what an index refuses" =
 
 let%test_unit "places" =
   let sphere = s "2dsphere" and plane = s "2d" in
-  in_each
-    [ ("without an index", []);
-      ("with an index of each kind", [ (false, [ ("at", sphere) ]); (false, [ ("p", plane) ]) ]);
-      ("with other fields behind", [ (false, [ ("at", sphere); ("_id", down); ("p", sphere) ]); (false, [ ("p", plane); ("_id", up) ]) ]);
-      ("with other fields before", [ (false, [ ("_id", up); ("at", sphere) ]) ]) ]
-    "places" "geo" Answers.find
+  let ask what ?(all = false) indexes =
+    with_db (fun db ->
+        let c = filled db "places" ~indexes:(List.map (fun keys -> (false, keys)) indexes) in
+        (* mongod had an index of each kind when it was asked, and what is near needs one *)
+        let counts (r : Answers.row) = all || r.burrow <> "refused with 291" in
+        Option.iter (fun why -> fail (what ^ ": " ^ why)) (Answers.differences (List.filter counts (Answers.ask "geo" (Answers.find (kind db) c)))))
+  in
+  ask "without an index" [];
+  ask "with an index of each kind" [ [ ("at", sphere) ]; [ ("p", plane) ] ] ~all:true;
+  ask "with other fields behind" [ [ ("at", sphere); ("_id", down); ("p", sphere) ]; [ ("p", plane); ("_id", up) ] ] ~all:true;
+  ask "with other fields before" [ [ ("_id", up); ("at", sphere) ] ]
+
 let%test_unit "matching" = everywhere "values" [ "a" ] "matching" Answers.matching
 let%test_unit "update" = with_db (fun db -> compare (Answers.ask "update" (Answers.update (kind db) (Engine.collection db "u"))))
 

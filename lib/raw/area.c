@@ -4,8 +4,7 @@
 
 #include "place.h"
 
-/* Area.t, and Area.piece */
-enum { Box, Disc, Flat, Cap, Round };
+/* Area.piece */
 enum { FACE, AROUND, COUNTS, NEAR, FROM, WIDTH, LOW, HIGH, STARTS, EDGES };
 
 typedef enum answer answer;

@@ -39,8 +39,20 @@ type 'i scan = {
   expected : int option;  (** what was estimated already *)
 }
 
+(** An index of places that gives the documents from near to far. *)
+type 'i nearest = {
+  index : 'i;
+  begins : range list;  (** the values before the place, of which its keys begin with one *)
+  beside : value list;  (** as the values of a scan *)
+  frame : Cell.frame;
+  points : bool;  (** there is nothing else than points in it *)
+  again : bool;  (** a document can come up more than once *)
+  certain : bool;  (** the keys say all that is asked for beside the place *)
+}
+
 type 'i t = {
   scans : 'i scan list;  (** all of them count, and a document may come up in more than one *)
+  nearest : 'i nearest option;  (** this and no scans, for a [$near] without another order *)
   merged : bool;  (** their runs are merged as if they were of one scan; otherwise one comes after the other *)
   sorted : bool;  (** they give the documents in the order that was asked for *)
   loose : bool;  (** those that are equal in it come by other fields of the index, even if they were to come [as_inserted] *)
@@ -63,12 +75,14 @@ type 'i collection = {
   long_ids : bool;  (** as [cut], for the records *)
   ties_by_id : bool;  (** and so are those that have the same key in an index; otherwise they come as they were inserted *)
   as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
+  by_distance : bool;  (** it can find the {!nearest}, and then refuses a [$near] for which there is no index, as MongoDB does *)
   documents : int;
   estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
 }
 
 val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
-(** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all. *)
+(** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all.
+    @raise Refused.Refused with 291, see [by_distance] *)
 
 val parts : 'i scan -> 'i scan list
 (** One for what is inside of an area, where nobody has to ask, and one for the rest. *)

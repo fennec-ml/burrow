@@ -41,7 +41,20 @@ let fit (scan : _ Plan.scan) =
     { scan with backwards = false; once = true; certain = false; runs = [ { prefix = 0; ranges = List.map Plan.range ranges; inside = [] } ] }
   else scan
 
+(* In a key that was cut the place can be missing, and then all that begin alike have to be looked at. *)
+let without_places (n : _ Plan.nearest) =
+  let is_long (r : Plan.range) = String.length r.lo + Cell.size > whole (Entries n.index) in
+  if List.exists is_long n.begins then
+    let runs = [ { Plan.prefix = 0; ranges = n.begins; inside = [] } ] in
+    Some { Plan.source = Entries n.index; runs; values = []; backwards = false; once = true; certain = false; expected = None }
+  else None
+
 let rec fitting (plan : _ Plan.t) =
+  match Option.bind plan.nearest without_places with
+  | Some scan -> fitting { plan with nearest = None; scans = [ scan ]; sorted = false; exact = false }
+  | None -> fitting_scans plan
+
+and fitting_scans plan =
   let scans = List.map fit plan.scans in
   let fits = List.for_all2 ( == ) scans plan.scans in
   { plan with scans; merged = plan.merged && fits; sorted = plan.sorted && fits; exact = plan.exact && fits; instead = Option.map (fun (most, p) -> (most, fitting p)) plan.instead }

@@ -9,6 +9,8 @@
 #include "cell.h"
 #include "filter.h"
 
+enum { Box, Disc, Flat, Cap, Round };
+
 /* Whether all of a square is in the area, or nothing of it. */
 enum answer area_has(value area, square s);
 

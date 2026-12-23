@@ -14,8 +14,11 @@ type 'i scan = {
   expected : int option;
 }
 
+type 'i nearest = { index : 'i; begins : range list; beside : value list; frame : Cell.frame; points : bool; again : bool; certain : bool }
+
 type 'i t = {
   scans : 'i scan list;
+  nearest : 'i nearest option;
   merged : bool;
   sorted : bool;
   loose : bool;
@@ -33,6 +36,7 @@ type 'i collection = {
   long_ids : bool;
   ties_by_id : bool;
   as_inserted : bool;
+  by_distance : bool;
   documents : int;
   estimate : 'i scan -> int;
 }
@@ -140,8 +144,8 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
       in
       match found with
       | None -> (column, None) :: bounds taken rest
-      (* beside a place there is an entry for each two values *)
-      | Some (_, by) -> (column, found) :: bounds (if places <> [] then [] else List.map (fun (f, _) -> (f, column)) by @ taken) rest)
+      (* an index on the earth has an entry for each two values *)
+      | Some (_, by) -> (column, found) :: bounds (if spec.kind = Sphere then [] else List.map (fun (f, _) -> (f, column)) by @ taken) rest)
   in
   let bounds = bounds [] columns in
   let oriented (column, _) ranges = if column.field.down then Bounds.turned ranges else ranges in
@@ -353,7 +357,7 @@ let few = 1000
 let search t nodes sort ~reading ~wanted =
   let plan ?instead (w : _ way) =
     let in_doubt = List.exists (fun s -> List.exists (fun v -> v.place <> None) s.values) w.through in
-    { scans = w.through; merged = w.merged; sorted = w.sorted; loose = w.loose; exact = w.exact && not in_doubt; whole = nodes <> [] && not w.narrow; instead }
+    { scans = w.through; nearest = None; merged = w.merged; sorted = w.sorted; loose = w.loose; exact = w.exact && not in_doubt; whole = nodes <> [] && not w.narrow; instead }
   in
   let cost = cost t sort ~reading ~wanted in
   let plain, in_order = ways t cost sort nodes in
@@ -377,20 +381,68 @@ let search t nodes sort ~reading ~wanted =
       else if wanted < most / fetched then plan w ~instead:(most / fetched, plan best)
       else plan best)
 
+(* ---- from near to far --------------------------------------------------------------------------------------------- *)
+
+let is_of_places t i = List.exists (fun (f : Key.field) -> f.is_place) (t.about i).spec.fields
+
+(* What an index can do for a [$near], and on how many values it begins there, if one is known of each field before the place. As with
+   MongoDB it is none for it if nothing is said of one of them. *)
+let toward t nodes (near : Matcher.near) i =
+  let { spec; _ } as about = t.about i and facts, all = Facts.of_nodes nodes in
+  let is_near (f : Key.field) = f.is_place && String.equal f.name near.field in
+  match List.find_index is_near spec.fields with
+  | Some at when Geo.is_measured_on ~plane:spec.frame.on_plane near.centre && has_all facts spec ->
+    let same, beside = List.partition (fun (f : Facts.t) -> String.equal f.name near.field) facts in
+    let c = candidate t (beside, all && List.compare_length_with same 1 = 0) (Entries i) about ~partly:true ~given:(given spec) in
+    let before = List.filteri (fun i _ -> i < at) (List.map snd c.columns) in
+    if List.mem Anything before then None
+    else
+      let begins = List.for_all (function One _ | Points { leads = true } -> true | _ -> false) before in
+      let points = spec.frame.on_plane || List.nth about.arrays at = 0 in
+      let ranges = List.concat_map (fun r -> r.ranges) c.scan.runs in
+      let known = List.length (List.filter (( <> ) Anything) (List.map snd c.columns)) in
+      Some ((c.exact, begins, at, known), { index = i; begins = ranges; beside = c.scan.values; frame = spec.frame; points; again = c.scan.once; certain = c.exact })
+  | _ -> None
+
+(* The nearest documents first, and if there are not enough among the first of them another index can know better which ones match. *)
+let from_near_to_far t nodes (near : Matcher.near) ~wanted =
+  let ways = List.filter_map (toward t nodes near) t.indexes in
+  if ways = [] then Refused.refuse 291 "unable to find index for $geoNear query";
+  match List.sort (fun (a, _) (b, _) -> compare b a) (List.filter (fun ((_, begins, _, _), _) -> begins) ways) with
+  | [] -> search t nodes [] ~reading:true ~wanted:max_int
+  | (_, way) :: _ ->
+    let nearest instead = { scans = []; nearest = Some way; merged = false; sorted = true; loose = false; exact = true; whole = false; instead } in
+    if way.certain then nearest None
+    else
+      let others = { t with indexes = List.filter (fun i -> not (is_of_places t i)) t.indexes } in
+      let other = search others nodes [] ~reading:true ~wanted:max_int in
+      let read scan = t.estimate scan * match scan.source with Records -> lying | Entries _ -> fetched in
+      let most = List.fold_left (fun n scan -> n + read scan) 0 other.scans in
+      if wanted < most / fetched then nearest (Some (most / fetched, other))
+      else if wanted < max_int then other
+      else
+        let there = candidate t (Facts.of_nodes nodes) (Entries way.index) (t.about way.index) ~partly:true ~given:(fun _ -> false) in
+        if Option.value there.scan.expected ~default:0 * fetched <= most then nearest None else other
+
 let choose t selector order ~reading ~wanted =
   let nodes = Facts.conjuncts (Matcher.node selector) and sort = Sorter.fields order in
   let of_records range ~backwards ~exact ~whole =
     { scans = [ { source = Records; runs = [ { prefix = 0; ranges = [ range ]; inside = [] } ]; values = []; backwards; once = false; certain = exact; expected = None } ];
-      merged = false; sorted = true; loose = false; exact; whole; instead = None }
+      nearest = None; merged = false; sorted = true; loose = false; exact; whole; instead = None }
   in
   match nodes with
   (* the most frequent query of all, which needs no thought *)
   | [ Field ("_id", Eq v) ] when t.by_id && (match v with Array _ -> false | _ -> true) && not (Sorter.natural order) -> of_records (point (Key_codec.encode v)) ~backwards:false ~exact:true ~whole:false
   | _ when Sorter.natural order || (nodes = [] && sort = []) ->
     of_records everything ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
-  | _ -> search t nodes sort ~reading ~wanted
+  | _ -> (
+    match Matcher.near selector with
+    | Some near when t.by_distance && sort = [] && reading -> from_near_to_far t nodes near ~wanted
+    | Some near when t.by_distance && List.for_all (fun i -> Option.is_none (toward t nodes near i)) t.indexes ->
+      Refused.refuse 291 "unable to find index for $geoNear query"
+    | _ -> search t nodes sort ~reading ~wanted)
 
-let explain t { scans; merged; _ } : Bson.t =
+let explain t { scans; nearest; merged; _ } : Bson.t =
   let stage scan : Bson.t =
     let direction : Bson.t = String (if scan.backwards then "backward" else "forward") in
     match scan.source with
@@ -402,6 +454,9 @@ let explain t { scans; merged; _ } : Bson.t =
         [ ("stage", String "IXSCAN"); ("keyPattern", spec.keys); ("indexName", String spec.name); ("isMultiKey", Bool (List.exists (( <> ) 0) arrays));
           ("direction", direction) ]
   in
-  match scans with
-  | [ s ] -> stage s
-  | l -> Document [ ("stage", String (if merged then "SORT_MERGE" else "OR")); ("inputStages", Array (List.map stage l)) ]
+  match (nearest, scans) with
+  | Some { index; frame; _ }, _ ->
+    let { spec; _ } = t.about index in
+    Document [ ("stage", String (if frame.on_plane then "GEO_NEAR_2D" else "GEO_NEAR_2DSPHERE")); ("keyPattern", spec.keys); ("indexName", String spec.name) ]
+  | None, [ s ] -> stage s
+  | None, l -> Document [ ("stage", String (if merged then "SORT_MERGE" else "OR")); ("inputStages", Array (List.map stage l)) ]

@@ -103,6 +103,9 @@ val estimate : _ txn -> db -> range -> int
 val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
 (** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
 
+val nearest : _ txn -> records:db -> at_once:int -> Near.way -> Query.Geo.centre -> Near.t * (unit -> unit)
+(** See {!Near.open_}, and [scan] for the end of it. *)
+
 val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> range -> Scan.t * (unit -> unit)
 (** One range of one table. *)
 

@@ -11,6 +11,9 @@ typedef struct { uint32_t count, room; item items[]; } batch;
 
 batch *batch_of(value scan);
 
+/* raises what LMDB says, unless it is MDB_SUCCESS */
+void check(int rc);
+
 /* a list of Raw.t */
 value raw_list(const item *items, uint32_t n);
 
