@@ -262,7 +262,7 @@ value burrow_group_next(value v) {
   size_t words = OF_GROUP + (size_t)t->by * OF_VALUE + (size_t)t->folds * OF_STATE;
   uint32_t n = t->count - t->given < GIVEN ? t->count - t->given : GIVEN;
   size_t left = n * words;
-  heap h = { NULL, NULL };
+  heap h = { NULL, NULL, NULL };
   list = Val_emptylist;
   for (uint32_t i = t->given + n; i-- > t->given; left -= OF_GROUP) {
     group *g = group_at(t, i);
