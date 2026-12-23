@@ -99,7 +99,7 @@ let client t ?tls ~plain_too flow address =
   let peer = host_and_port (Eio_unix.Net.sockaddr_to_unix address) and reached = prepare flow and local = is_local address in
   let tell what = t.hear { at = Unix.gettimeofday (); connection = 0; peer; user = None; what } in
   let serve flow = Connection.serve t.server flow ~local ~reached ~hear:t.hear peer in
-  let encrypted config () = if not plain_too || speaks_tls flow ~tries:100 then Some (Tls_eio.server_of_flow config flow) else None in
+  let encrypted config () = if not plain_too || speaks_tls flow ~tries:100 then Some (Tls_eio.server_of_flow config (Wire.beneath_tls t.server.arrivals flow)) else None in
   if t.clients >= t.server.most_connections then begin Counts.turn_away t.server.counts; tell Turned_away end
   else begin
     t.clients <- t.clients + 1;
