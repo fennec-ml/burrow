@@ -113,15 +113,16 @@ let check_clustered ask name c d =
 
 let create_fields = Fields.[ ("indexes", Each Object); ("ignoreUnknownIndexOptions", Flag); ("commitQuorum", Any) ]
 
-let build (ask : Ask.t) e c (spec : Key.spec) =
+let build (ask : Ask.t) e c (wanted : Key.spec list) =
   let name = Engine.name c and tx = Ask.tx ask and pace = Ask.pace ask in
-  let known = Key.known spec (Engine.indexes ?tx c) in
-  if tx <> None && (not known) && Engine.collection_opt e name <> None then
+  let missing = List.filter (fun spec -> not (Key.known spec (Engine.indexes ?tx c))) wanted in
+  if tx <> None && missing <> [] && Engine.collection_opt e name <> None then
     Refused.refuse 263 "Cannot create new indexes on existing collection %s in a multi-document transaction." (Ask.namespace ask name);
-  (* of these all documents are looked at before others write again *)
-  if spec.unique && not known then Writing.as_one ask (Writing.into ask name) (fun tx -> Engine.create_index e ~tx ~pace c spec)
-  else Engine.create_index e ?tx ~pace c spec;
-  if not known then Index_uses.made ask.server.uses ~collection:(Engine.uuid c) spec.name
+  (* of a unique one all documents are looked at before others write again *)
+  if List.exists (fun (spec : Key.spec) -> spec.unique) missing then
+    Writing.as_one ask (Writing.into ask name) (fun tx -> Engine.create_indexes e ~tx ~pace c wanted)
+  else Engine.create_indexes e ?tx ~pace c wanted;
+  List.iter (fun (spec : Key.spec) -> Index_uses.made ask.server.uses ~collection:(Engine.uuid c) spec.name) missing
 
 let create (ask : Ask.t) =
   let name = Ask.to_write ask (Ask.collection ask) in
@@ -138,7 +139,7 @@ let create (ask : Ask.t) =
   check_alike wanted ~there:(Engine.indexes ?tx c);
   let made = Engine.collection_opt e name = None and before = number ?tx c in
   if made && wanted = [] then Engine.create_collection e ?tx c ();
-  List.iter (build ask e c) wanted;
+  build ask e c wanted;
   let after = number ?tx c in
   let quorum =
     if ask.server.replica_set = None then [] else [ ("commitQuorum", Option.value ~default:(Bson.str "votingMembers") (Bson.get ask.cmd "commitQuorum")) ]

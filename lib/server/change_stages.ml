@@ -1,0 +1,60 @@
+open Query
+
+type t = { stages : Aggregate.t; none : bool; split : bool }
+
+(* ---- which there can be --------------------------------------------------------------------------------- *)
+
+let splitting = "$changeStreamSplitLargeEvent"
+let sources = [ "$collStats"; "$documents"; "$indexStats"; "$planCacheStats"; "$querySettings" ]
+let one_by_one = [ "$match"; "$project"; "$addFields"; "$set"; "$unset"; "$replaceRoot"; "$replaceWith"; "$redact"; "$fill" ]
+
+(* These are short for others, and MongoDB names the first of those that may not be there. *)
+let made_of = [ ("$count", "$group"); ("$sortByCount", "$group"); ("$bucket", "$group"); ("$setWindowFields", "$sort"); ("$densify", "$sort") ]
+
+let name_of = function Bson.Document [ (name, _) ] -> name | _ -> Refused.refuse 40323 "A pipeline stage specification object must contain exactly one field."
+
+let check_splitting stage =
+  match stage with
+  | Bson.Document [ (_, Document []) ] -> ()
+  | _ -> Refused.refuse 7182800 "%s spec should be an empty object" splitting
+
+let check_place name =
+  if not (List.mem name one_by_one) then
+    Refused.refuse 20 "%s is not permitted in a $changeStream pipeline" (Option.value ~default:name (List.assoc_opt name made_of))
+
+let compile ?vars stages =
+  let is_splitting stage = name_of stage = splitting in
+  let parts, others = List.partition is_splitting stages in
+  List.iter check_splitting parts;
+  List.iter (fun stage -> if List.mem (name_of stage) sources then check_place (name_of stage)) others;
+  (* what is wrong within a stage is said before that it cannot be here *)
+  let compiled = Aggregate.compile ?vars others in
+  List.iter (fun stage -> check_place (name_of stage)) others;
+  (match List.rev stages with
+   | last :: before when List.exists is_splitting before || (parts <> [] && not (is_splitting last)) ->
+     Refused.refuse 7182802 "%s must be the last stage in the pipeline" splitting
+   | _ -> ());
+  { stages = compiled; none = others = []; split = parts <> [] }
+
+let split t = t.split
+
+(* ---- what they do ------------------------------------------------------------------------------------------- *)
+
+let check_token ~token event =
+  let shown v = Shown.value (Bson.doc (match v with Some id -> [ ("_id", id) ] | None -> [])) in
+  match Bson.get event "_id" with
+  | Some id when Bson.equal id token -> ()
+  | other ->
+    Refused.refuse 280
+      "Encountered an event whose _id field, which contains the resume token, was modified by the pipeline. Modifying the _id field of an event makes it impossible to resume the stream from that point. Only transformations that retain the unmodified _id field are allowed. Expected: %s but found: %s"
+      (shown (Some token)) (shown other)
+
+let run t ~token (fields : Answer.t) =
+  if t.none then Some fields
+  else
+    let event = Codec.decode (Codec.assemble fields) in
+    match Aggregate.run t.stages (Seq.return event) with
+    | [] -> None
+    (* one that was only looked at is still in its parts, most of which are encoded *)
+    | made :: _ when made == event -> Some fields
+    | made :: _ -> check_token ~token made; Some (Answer.values (Bson.fields made))

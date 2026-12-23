@@ -6,7 +6,7 @@ let at_a_time = 1000
 let copy ask (from, tx, c) (there, tx') name =
   let target = Engine.collection there name in
   Engine.create_collection there ~tx:tx' target ?validation:(Engine.validation c) ~kind:(Engine.kind c) ();
-  List.iter (Engine.create_index there ~tx:tx' target) (Engine.indexes ~tx c);
+  Engine.create_indexes there ~tx:tx' target (Engine.indexes ~tx c);
   let documents = Engine.cursor from c (Bson.doc []) in
   while not (Engine.at_end documents) do
     let some = Engine.next ~tx ~pace:(Ask.pace ask) documents at_a_time in
