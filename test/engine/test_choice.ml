@@ -112,4 +112,20 @@ let%test_unit "in a transaction that has written" =
         check ("before: " ^ shown asked) (is_right docs asked (find asked))
       done)
 
+(* Nobody asks for the first field of the index, but it has few values, and behind each of them the rest is in order. *)
+let%test_unit "an index is good for its second field too" =
+  with_db (fun db ->
+      let c = Engine.collection db "orders" in
+      ignore (Engine.insert_many db c (List.init n (fun k -> d [ ("_id", i k); ("shop", i (k mod 4)); ("number", i (k / 4)) ])));
+      index db c [ ("shop", up); ("number", up) ];
+      let looked_at q =
+        let effort = Effort.make () in
+        let found = Engine.find db ~effort c q in
+        (List.length found, work effort)
+      in
+      let found, one = looked_at (d [ ("number", i 777) ]) in
+      check (Printf.sprintf "%d found, for the work of %.0f documents" found one) (found = 4 && one < 50.);
+      let found, some = looked_at (d [ ("number", d [ ("$gte", i 100); ("$lt", i 110) ]) ]) in
+      check (Printf.sprintf "%d found, for the work of %.0f documents" found some) (found = 40 && some < 150.))
+
 let () = exit (run ())
