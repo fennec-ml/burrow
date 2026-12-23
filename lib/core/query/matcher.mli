@@ -8,7 +8,7 @@
       List.filter (Query.Matcher.matches adults) people
     ]}
 
-    Everything MongoDB has is here except [$where]. [$near] keeps what is in range; {!near} has the order. A [$text] needs an index, see {!text}. *)
+    Everything MongoDB has is here except [$where]. [$near] keeps what is in range; {!val-near} has the order. A [$text] needs an index, see {!val-text}. *)
 
 type t
 
