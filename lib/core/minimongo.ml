@@ -76,6 +76,7 @@ let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
 
 let drop_index t ~name = changing t (fun s -> { s with indexes = List.remove_assoc name s.indexes })
 let index_names t = List.map fst (Atomic.get t.state).indexes
+let indexes t = List.map (fun (_, i) -> i.spec) (Atomic.get t.state).indexes
 
 (* ---- reading --------------------------------------------------------------------- *)
 
@@ -97,7 +98,7 @@ let candidates s selector =
     (* an index knows the elements of an array and not the array, and a sparse one does not know what is missing *)
     let usable (_, i) =
       match i.spec.fields with
-      | field :: _ when i.spec.kind = Ordered && i.spec.partial = None ->
+      | field :: _ when (i.spec.kind = Ordered || i.spec.kind = Hashed) && i.spec.partial = None ->
         field.name = name && Array.for_all (function Bson.Array _ -> false | Null -> not i.spec.sparse | _ -> true) vs
       | _ -> false
     in
@@ -107,11 +108,12 @@ let candidates s selector =
   in
   look (Matcher.node selector)
 
-let matching s selector =
+let matching ?(backwards = false) s selector =
   let docs =
     match candidates s selector with
-    | Some places -> Seq.filter_map (fun at -> Option.map (fun d -> (at, d)) (Docs.find_opt at s.docs)) (Places.to_seq places)
-    | None -> Docs.to_seq s.docs
+    | Some places ->
+      Seq.filter_map (fun at -> Option.map (fun d -> (at, d)) (Docs.find_opt at s.docs)) (if backwards then Places.to_rev_seq places else Places.to_seq places)
+    | None -> if backwards then Docs.to_rev_seq s.docs else Docs.to_seq s.docs
   in
   if Matcher.is_all selector then docs else Seq.filter (fun (_, d) -> Matcher.matches selector d) docs
 
@@ -122,7 +124,7 @@ let find t ?selector ?sort ?skip ?limit ?fields () = of_query t (Backend.query ?
 
 (* what a query finds, each document with its place *)
 let placed s (q : Observer.query) =
-  let found = matching s q.selector in
+  let found = matching ~backwards:(Sorter.backwards q.order) s q.selector in
   let found =
     match Matcher.nearest q.selector with
     | Some distance when Sorter.fields q.order = [] ->
@@ -135,6 +137,7 @@ let placed s (q : Observer.query) =
   if q.limit = 0 then found else Seq.take q.limit found
 
 let window s cur = Seq.map snd (placed s cur.query)
+let query cur = cur.query
 let project cur doc = Observer.project cur.query doc
 let state cur = Atomic.get cur.coll.state
 let rows cur = List.of_seq (placed (state cur) cur.query)
@@ -146,13 +149,10 @@ let for_each cur f = List.iter f (fetch cur)
 let map cur f = List.map f (fetch cur)
 let first cur = Option.map (fun (d, _) -> project cur d) (Seq.uncons (window (state cur) { cur with query = { cur.query with limit = 1 } }))
 let find_one t ?selector ?sort ?skip ?fields () = first (find t ?selector ?sort ?skip ?fields ())
+
 let distinct t ~key ?selector () =
-  let path = Path.parse key and values = Fold.add_to_set () in
   let cur = find t ?selector () in
-  Seq.iter
-    (fun d -> Path.keys path d (function Some v when v != Path.empty -> values.add v | _ -> ()))
-    (window (state cur) cur);
-  match values.result () with Array l -> l | _ -> []
+  Distinct.values (Path.parse key) (Seq.map snd (selected cur))
 
 (* ---- writing ------------------------------------------------------------------------ *)
 
@@ -195,8 +195,8 @@ let put t doc =
         if Bson.same old doc then (s, [], ())
         else (replacing s at old doc, [ event Update at ~new_doc:doc ~old_doc:old doc ], ()))
 
-let changing t ~upsert (q : Observer.query) change =
-  if upsert then Modifier.check_upsert q.selector;
+(* the documents a query finds, changed: each as it was, if it was there, and as it is *)
+let rewrite t ~upsert (q : Observer.query) change =
   let positional = Modifier.positional change in
   commit t (fun s ->
       match List.of_seq (placed s q) with
@@ -217,10 +217,14 @@ let changing t ~upsert (q : Observer.query) change =
         let s, events, changed = List.fold_left one (s, [], []) found in
         (s, List.rev events, List.rev changed))
 
-let modify t ?(upsert = false) ?filters query change = changing t ~upsert (Observer.query query) (Modifier.compile ?filters change)
+let modify t ?(upsert = false) ?filters query change =
+  let change = Modifier.compile ?filters change in
+  let q = Observer.query query in
+  if upsert then Modifier.check_upsert q.selector;
+  rewrite t ~upsert q change
 
-let update t ?(multi = false) ?upsert ?filters selector change =
-  List.length (modify t ?upsert ?filters (Backend.query ~selector ~limit:(if multi then 0 else 1) ()) change)
+let one_or_all ~multi selector = Backend.query ~selector ~limit:(if multi then 0 else 1) ()
+let update t ?(multi = false) ?upsert ?filters selector change = List.length (modify t ?upsert ?filters (one_or_all ~multi selector) change)
 
 let removing (s, events) (at, old) =
   ( { s with docs = Docs.remove at s.docs; ids = By_value.remove (id_of old) s.ids; indexes = List.map (forget at old) s.indexes },
@@ -377,15 +381,15 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 (* ---- pipelines ----------------------------------------------------------------------------- *)
 
 let aggregate ?others t stages =
-  let stages, output = Output.split stages in
-  let head = Aggregate.split stages in
+  let indexes = List.map (fun (_, i) -> i.spec) (Atomic.get t.state).indexes in
+  let pipeline = Aggregate.compile ~indexes stages in
+  let first, rest = Aggregate.split pipeline in
   let read =
     Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others
   in
-  let rest = Aggregate.compile ?read head.rest in
-  let cur = find t ~selector:head.selector ~sort:head.sort ~skip:head.skip ?limit:head.limit () in
-  let docs = List.of_seq (Aggregate.run rest (window (state cur) cur)) in
-  match output with
+  let cur = find t ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
+  let docs = Aggregate.run ?read rest (window (state cur) cur) in
+  match Aggregate.output pipeline with
   | None -> docs
   | Some o ->
     let target =
@@ -396,7 +400,7 @@ let aggregate ?others t stages =
     let ops target =
       { Output.indexes = List.map (fun (_, i) -> i.spec) (Atomic.get target.state).indexes;
         insert = (fun d -> ignore (insert target d));
-        update = (fun selector change -> changing target ~upsert:false (Observer.query (Backend.query ~selector ~limit:1 ())) change <> []);
+        update = (fun selector change -> rewrite target ~upsert:false (Observer.query (one_or_all ~multi:false selector)) change <> []);
         clear = (fun () -> ignore (remove target (Document []))) }
     in
     let rec write () =

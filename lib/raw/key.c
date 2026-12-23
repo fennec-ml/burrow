@@ -112,48 +112,39 @@ int encode(buffer *b, raw v) {
 
 /* ---- at a path ------------------------------------------------------------------------------------- */
 
-static int elements(raw array, int (*visit)(void *, raw), void *context) {
-  rest r = inside(array);
-  field f;
-  int found, any = 0;
-  while ((found = next(&r, &f)) == FOUND) {
-    any = 1;
-    if (!visit(context, f.value)) return 0;
+/* Along a path through documents: to its end, to nothing, or to an array in which the rest of the path goes on. That is 0 at
+   the end. */
+static int follow(value *path, raw *v) {
+  while (*path && v->type == DOCUMENT) {
+    value more = Field(*path, 2);
+    int found = lookup(inside(*v), Field(*path, 0), v);
+    if (found == BROKEN) return 0;
+    if (found == END) v->type = ABSENT;
+    *path = found == FOUND && Is_some(more) ? Some_val(more) : 0;
   }
-  return found == END && (any || visit(context, (raw){ array.at, 0, EMPTY }));
+  if (v->type == POINTER && *path) return 0;
+  if (v->type != ARRAY && *path) v->type = ABSENT;
+  return 1;
 }
 
 int values_at(value path, raw v, int (*visit)(void *, raw), void *context) {
-  value name = Field(path, 0), more = Field(path, 2);
-  raw absent = { v.at, 0, ABSENT }, x;
-  if (v.type == DOCUMENT) {
-    switch (lookup(inside(v), name, &x)) {
-      case BROKEN: return 0;
-      case END: return visit(context, absent);
-    }
-    if (Is_some(more)) return values_at(Some_val(more), x, visit, context);
-    return x.type == ARRAY ? elements(x, visit, context) : visit(context, x);
-  }
-  if (v.type != ARRAY) return v.type != POINTER && visit(context, absent);
-  /* a number means the element, unless there are documents that have such a field */
-  intnat index = Long_val(Field(path, 1)), i = 0;
-  raw chosen = absent;
-  int found, any = 0;
+  if (!follow(&path, &v)) return 0;
+  if (v.type != ARRAY) return visit(context, v);
+  const raw nothing = { v.at, 0, path ? ABSENT : EMPTY };
+  rest r = inside(v);
   field f;
-  for (rest r = inside(v); (found = next(&r, &f)) == FOUND; i++) {
-    any = 1;
-    if (i == index) chosen = f.value;
-    if (index >= 0 && f.value.type == DOCUMENT && lookup(inside(f.value), name, &x) == FOUND) index = -1;
+  int found, any = 0;
+  if (path && Long_val(Field(path, 1)) >= 0) {
+    value more = Field(path, 2);
+    for (intnat left = Long_val(Field(path, 1)); (found = next(&r, &f)) == FOUND && left > 0; left--);
+    if (found == FOUND) return values_at(Is_some(more) ? Some_val(more) : 0, f.value, visit, context);
+    return found == END && visit(context, nothing);
   }
-  if (found == BROKEN) return 0;
-  if (index >= 0 && chosen.type != ABSENT) {
-    if (Is_some(more)) return values_at(Some_val(more), chosen, visit, context);
-    return chosen.type == ARRAY ? elements(chosen, visit, context) : visit(context, chosen);
+  for (; (found = next(&r, &f)) == FOUND; any = 1) {
+    if (path && f.value.type == ARRAY) f.value = nothing; /* only documents are looked into */
+    if (!(path ? values_at(path, f.value, visit, context) : visit(context, f.value))) return 0;
   }
-  if (!any) return visit(context, absent);
-  for (rest r = inside(v); next(&r, &f) == FOUND;)
-    if (!(f.value.type == DOCUMENT ? values_at(path, f.value, visit, context) : visit(context, absent))) return 0;
-  return 1;
+  return found == END && (any || visit(context, nothing));
 }
 
 /* the best so far is at the end of the buffer, from [start] on */
@@ -173,9 +164,20 @@ static int better(void *context, raw v) {
   return 1;
 }
 
-int encode_for_sort(buffer *b, value path, int down, raw doc) {
-  best s = { b, b->size, down };
-  if (!values_at(path, doc, better, &s)) return 0;
-  if (down) for (size_t i = s.start; i < b->size; i++) b->at[i] = ~b->at[i];
+static int has_number(value path) {
+  while (path && Long_val(Field(path, 1)) < 0) path = Is_some(Field(path, 2)) ? Some_val(Field(path, 2)) : 0;
+  return path != 0;
+}
+
+int encode_for_sort(buffer *b, value fields, raw doc) {
+  for (int arrays = 0; fields != Val_emptylist; fields = Field(fields, 1)) {
+    value path = Field(Field(fields, 0), 1);
+    best s = { b, b->size, Long_val(Field(Field(fields, 0), 2)) < 0 };
+    raw v = doc;
+    if (!follow(&path, &v)) return 0;
+    if (v.type == ARRAY && (arrays++ || has_number(path))) return 0;
+    if (!values_at(path, v, better, &s)) return 0;
+    if (s.down) for (size_t i = s.start; i < b->size; i++) b->at[i] = ~b->at[i];
+  }
   return 1;
 }

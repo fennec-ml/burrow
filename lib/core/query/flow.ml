@@ -1,0 +1,54 @@
+type sink = { push : Bson.t -> bool; finish : unit -> unit }
+type stage = sink -> sink
+
+let feed docs out =
+  ignore (Seq.for_all out.push docs);
+  out.finish ()
+
+let run ?(most = max_int) stage docs =
+  let l = ref [] and n = ref 0 in
+  let push doc =
+    incr n;
+    if !n > most then Refused.refuse 292 "more than %d documents for one query" most;
+    l := doc :: !l;
+    true
+  in
+  feed docs (stage { push; finish = ignore });
+  List.rev !l
+
+let compose stages out = List.fold_right (fun stage out -> stage out) stages out
+let map f out = { out with push = (fun doc -> out.push (f doc)) }
+let filter test out = { out with push = (fun doc -> (not (test doc)) || out.push doc) }
+let filter_map f out = { out with push = (fun doc -> match f doc with Some doc -> out.push doc | None -> true) }
+
+let skip n out =
+  let left = ref n in
+  { out with push = (fun doc -> if !left > 0 then (decr left; true) else out.push doc) }
+
+let limit n out =
+  let left = ref n in
+  { out with push = (fun doc -> decr left; out.push doc && !left > 0) }
+
+type gathering = { add : Bson.t -> unit; result : unit -> Bson.t Seq.t }
+
+let gather make out =
+  let g = make () in
+  { push = (fun doc -> g.add doc; true); finish = (fun () -> feed (g.result ()) out) }
+
+let batches f out =
+  let size = ref 128 and docs = ref [] and n = ref 0 in
+  let flush () =
+    let batch = List.rev !docs in
+    docs := [];
+    n := 0;
+    size := min 4096 (2 * !size);
+    batch = [] || Seq.for_all out.push (f batch)
+  in
+  let wants = ref true in
+  let push doc =
+    docs := doc :: !docs;
+    incr n;
+    if !n = !size then wants := flush ();
+    !wants
+  in
+  { push; finish = (fun () -> if !wants then ignore (flush ()); out.finish ()) }

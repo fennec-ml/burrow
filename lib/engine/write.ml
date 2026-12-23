@@ -81,7 +81,7 @@ let with_id make_id doc =
     let id = make_id () in
     (id, Bson.Document (("_id", id) :: Bson.fields doc))
 
-let ids = Key.spec ~unique:true ~name:"_id_" (Bson.doc [ ("_id", Bson.Int 1) ])
+let ids = Key.spec ~name:"_id_" (Bson.doc [ ("_id", Bson.Int 1) ])
 
 let add t (w : work) c ?(make_id = new_id) doc =
   let id, doc = with_id make_id doc in
