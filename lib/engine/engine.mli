@@ -52,7 +52,10 @@ val begin_txn : ?snapshot:bool -> t -> session
     meanwhile by all that is written. *)
 
 val commit_txn : t -> session -> unit
+
 val abort_txn : t -> session -> unit
+(** One that is open when the switch of its database ends is given up then. This is still to be called, and nothing else with it can
+    be done: it raises {!Closed}. *)
 
 val moment : session -> int
 (** The number of the last commit before it, which grows by one with each: if that of another one is the same, both began from
@@ -237,17 +240,9 @@ val on_scan : (string -> selector:Bson.t -> unit) ref
 
 (** {2 Observing} *)
 
-val observe_changes :
-  t ->
-  collection ->
-  Backend.query ->
-  added:(string -> Bson.t -> unit) ->
-  changed:(string -> Bson.t -> string list -> unit) ->
-  removed:(string -> unit) ->
-  unit ->
-  unit
-(** The documents of the query as [added], then what happens to them, until the result is called. A write returns after its
-    observers were called, unless one of them waits for something. They may write. *)
+val observe : t -> collection -> Backend.query -> (Observer.move -> unit) -> unit -> unit
+(** The documents of the query as [Added], then what happens to them, until the result is called. {!Observer.by_fields} and
+    {!Observer.by_document} make the function out of three. It may write. *)
 
 val watch : collection -> (Backend.change -> unit) -> unit -> unit
 (** Tells of each change from now on, until the result is called. *)

@@ -35,7 +35,9 @@ let take_over t (w : _ Catalog.work) (c : Catalog.collection) ~size =
       Store.put w.txn records (Place.numbered !tally.next) data;
       tally := { next = !tally.next + 1; bytes = !tally.bytes + String.length data }
     end
-    else if Fanout.count c.fan > 0 then w.changes <- (c, { before = Some (Codec.decode data); after = None }) :: w.changes
+    else if Fanout.count (Live.fan c.live) > 0 then
+      let doc = Codec.decode data in
+      Catalog.changed w c ~id:(Option.value ~default:Bson.Null (Bson.get doc "_id")) ~before:doc ()
   in
   let rec go from =
     match List.of_seq (Store.entries_of w.txn records ~most:at_a_time { lo = from; hi = None }) with

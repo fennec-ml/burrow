@@ -35,5 +35,7 @@ val make_room : t -> work -> Catalog.collection -> unit
 val replay : t -> work -> Oplog.entry -> unit
 (** Of a document, not a command; without the checks, which it has passed where it was written. *)
 
+val id_of : Bson.t -> Bson.t
+
 val fill : t -> work -> Catalog.collection -> Catalog.index -> from:string -> most:int -> string option
 (** Gives an index entries for documents that are there already, and says where to go on. *)

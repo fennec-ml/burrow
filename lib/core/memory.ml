@@ -44,9 +44,9 @@ let aggregate c stages = Minimongo.aggregate c stages
 let iter_aggregate ?size:_ c stages f = List.iter f (aggregate c stages)
 let distinct c key selector = Minimongo.distinct c ~key ~selector ()
 
-let observe_changes c q ~added ~changed ~removed =
-  let h = Minimongo.(observe_changes (of_query c q)) ~added ~changed ~removed () in
-  { Backend.stop = h.stop }
+let handle (h : Minimongo.handle) = { Backend.stop = h.stop }
+let observe_changes c q ~added ~changed ~removed = handle Minimongo.(observe_changes (of_query c q) ~added ~changed ~removed ())
+let observe c q ~added ~changed ~removed = handle Minimongo.(observe (of_query c q) ~added ~changed ~removed ())
 
 let watch c f =
   let tell (change : Minimongo.change) =

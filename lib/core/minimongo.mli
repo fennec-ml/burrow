@@ -99,7 +99,10 @@ val observe_changes :
 
 val observe :
   cursor -> ?added:(doc -> unit) -> ?changed:(doc -> doc -> unit) -> ?removed:(doc -> unit) -> unit -> handle
-(** The same with whole documents, [changed now before]. It looks at the collection on every change. *)
+(** The same with whole documents, [changed now before]. *)
+
+val follow : cursor -> (Observer.move -> unit) -> handle
+(** What both of these are made of. *)
 
 type change_op = Insert | Update | Remove
 type change = { op : change_op; id : string; place : int  (** see {!rows} *); new_doc : doc option; old_doc : doc option }

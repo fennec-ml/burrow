@@ -15,7 +15,7 @@ type t
 
 val connect : sw:Eio.Switch.t -> ?net:_ Eio.Net.t -> string -> t
 (** Opens it for as long as [sw] lives. An address with a host and port, [burrow://ops:secret@127.0.0.1:27017/var/lib/app/main],
-    also lets mongosh in there, and that takes [net].
+    also lets mongosh in there, and that takes [net]. A server need not be there yet.
     @raise Invalid_argument if the address has a mistake *)
 
 val connect_to : sw:Eio.Switch.t -> ?net:_ Eio.Net.t -> Burrow_core.Url.t -> t
@@ -37,6 +37,27 @@ val collection : t -> string -> collection
 
 include Burrow_core.Backend.S with type collection := collection
 (** A document without an [_id] gets a string, whatever the database, that of an upsert too. *)
+
+(** {1 What can go wrong}
+
+    What a database refuses is {!Burrow_core.Query.Refused.Refused} with MongoDB's number, the same everywhere: 11000 for a key that
+    is there already, 121 for a document that the validator does not let in, 18 and 13 for who may not enter or do this. A server can
+    be away as well. *)
+
+exception Unreachable of { why : string; maybe_done : bool }
+(** No server is there, or the connection to it broke. By then it has been looked for, and what can be sent twice has been sent again,
+    for the 30 seconds of [serverSelectionTimeoutMS]: a cluster whose primary fails has a new one after about ten. So it is for the
+    operator, or to be told to who waits.
+
+    With [maybe_done] it was sent and the answer did not come, so it is done or it is not. An insert with an [_id] made before can
+    then simply be repeated: 11000 says that it was done.
+    {[
+      let order = Bson.doc [ ("_id", Bson.str (Query.Id.random_id ())); ("item", Bson.str "shovel") ] in
+      let rec save () =
+        match Burrow_db.insert orders order with
+        | _ | (exception Query.Refused.Refused (11000, _)) -> ()
+        | exception Burrow_db.Unreachable _ -> Eio.Time.sleep clock 1.; save ()
+    ]} *)
 
 (** {1 Transactions} *)
 

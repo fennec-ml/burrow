@@ -39,6 +39,29 @@ let%test_unit "an aborted one leaves nothing, in memory neither" =
       ignore (Engine.insert db c (doc 1 []));
       count "the new one again" 1 (Engine.count db c all))
 
+let%test_unit "one that is open when its database is closed" =
+  Eio_main.run @@ fun _ ->
+  let dir = directory () in
+  let db, c, tx, snapshot =
+    Eio.Switch.run (fun sw ->
+        let db = Engine.open_ ~sw ~durability:No_sync dir in
+        let c = Engine.collection db "t" in
+        ignore (Engine.insert db c (doc 1 []));
+        let snapshot = Engine.begin_txn ~snapshot:true db and tx = Engine.begin_txn db in
+        ignore (Engine.insert db ~tx c (doc 2 []));
+        (db, c, tx, snapshot))
+  in
+  let closed f = check_raises "it is closed" (( = ) Engine.Closed) f in
+  closed (fun () -> Engine.insert db ~tx c (doc 3 []));
+  closed (fun () -> Engine.part tx (fun _ -> ()));
+  closed (fun () -> Engine.find db ~tx c all);
+  closed (fun () -> Engine.find db ~tx:snapshot c all);
+  Engine.abort_txn db tx;
+  Engine.abort_txn db snapshot;
+  Eio.Switch.run (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync dir in
+      check_ids "and nothing of it is there" [ "1" ] (Engine.find db (Engine.collection db "t") all))
+
 let%test_unit "a refused write does not end the session" =
   with_docs [ doc 1 [] ] (fun db c ->
       let tx = Engine.begin_txn db in

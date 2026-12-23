@@ -62,7 +62,7 @@ let tidy t =
   Snapshots.expire t.snapshots ~in_use:(List.filter_map (fun (c : Cursors.cursor) -> c.snapshot) (Cursors.to_list t.cursors));
   List.iter Peer.must_go_on (List.of_seq (Hashtbl.to_seq_values t.peers))
 
-let in_each t f = each_database t (fun e -> try f e with Engine.Closed | Store.Full_disk -> ())
+let in_each t f = each_database t (fun e -> try f e with Engine.Closed | Store.(Full_disk | Disk_failed _) -> ())
 let forget_retries = 600.
 
 (* what is to be done in so many seconds, which someone can change meanwhile *)
