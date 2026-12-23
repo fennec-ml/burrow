@@ -184,7 +184,7 @@ let submit t ~alone body =
   match result with Ok v -> v | Error e -> raise e
 
 (* [turn] says whether the catalog is still the one of that moment. *)
-type session = Writing of Write.work | Reading of { at : [ `R ] Catalog.work; turn : int }
+type session = Writing of Write.work | Reading of { at : [ `R ] Store.txn; turn : int }
 
 let to_write = function Writing w -> w | Reading _ -> Query.Refused.refuse 20 "nothing can be written into a snapshot"
 
@@ -223,7 +223,7 @@ let rec begin_reading t =
   let turn = Atomic.get t.turn in
   let txn = Store.begin_read t.store in
   let fresh = turn land 1 = 0 && (Store.id txn = t.seen || Catalog.fresh t.catalog txn) in
-  if fresh && Atomic.get t.turn = turn then Reading { at = Catalog.work txn; turn }
+  if fresh && Atomic.get t.turn = turn then Reading { at = txn; turn }
   else begin
     Store.end_read t.store txn;
     if Atomic.get t.turn = turn then submit t ~alone:true ignore else Domain.cpu_relax ();
@@ -237,10 +237,10 @@ let end_txn t f =
 
 let commit_txn t = function
   | Writing w -> List.iter Fanout.pump (end_txn t (fun () -> Eio.Cancel.protect (fun () -> commit t w)))
-  | Reading { at; _ } -> Store.end_read t.store at.txn
+  | Reading { at; _ } -> Store.end_read t.store at
 
-let abort_txn t = function Writing w -> end_txn t (fun () -> give_up w) | Reading { at; _ } -> Store.end_read t.store at.txn
-let moment = function Writing w -> Store.id w.txn - 1 | Reading { at; _ } -> Store.id at.txn
+let abort_txn t = function Writing w -> end_txn t (fun () -> give_up w) | Reading { at; _ } -> Store.end_read t.store at
+let moment = function Writing w -> Store.id w.txn - 1 | Reading { at; _ } -> Store.id at
 let transaction_held_for t = Option.map (fun since -> Unix.gettimeofday () -. since) t.held_since
 let others_wait t = Atomic.get t.waiting > 0 || Eio.Stream.length t.queue > 0
 
@@ -253,7 +253,7 @@ let rec reading t ?tx ?pace (f : [ `R | `W ] Catalog.work -> 'a) : 'a =
   | Some (Writing w) -> f (w :> [ `R | `W ] Catalog.work)
   | Some (Reading { at; turn }) -> (
     let as_it_was () = Atomic.get t.turn = turn in
-    match if as_it_was () then Some (f (at :> [ `R | `W ] Catalog.work)) else None with
+    match if as_it_was () then Some (f (Catalog.work (at :> [ `R | `W ] Store.txn))) else None with
     | Some x when as_it_was () -> x
     | exception e when as_it_was () -> raise e
     | _ -> Query.Refused.refuse 246 "a collection or an index has changed since the snapshot was made")
@@ -573,8 +573,16 @@ let notes t f = reading t (fun w -> List.of_seq (Seq.filter_map (fun (key, v) ->
 
 (* ---- the log ------------------------------------------------------------------------------------------------------ *)
 
-let oplog_last t = reading t (fun w -> Oplog.last t.log w.txn)
+let oplog_last ?tx t = reading t ?tx (fun w -> Oplog.last t.log w.txn)
 let oplog_lsn t = (oplog_last t).lsn
+
+(* What is just being written has got its time already. *)
+let time t tx =
+  let last = (oplog_last ~tx t).time in
+  if not (Eio.Mutex.try_lock t.lock) then last
+  else
+    Fun.protect ~finally:(fun () -> Eio.Mutex.unlock t.lock) (fun () -> if Store.read t.store Store.id = moment tx then Clock.now () else last)
+
 let oplog_floor t = reading t (fun w -> Oplog.first t.log w.txn)
 let oplog_at t time = reading t (fun w -> Oplog.at t.log w.txn time)
 let oplog_read t ~after ?ns ?bytes most =

@@ -41,14 +41,19 @@ let databases (ask : Ask.t) =
 let output_of stages = match List.rev stages with Bson.Document [ ((("$out" | "$merge") as name), _) ] :: _ -> Some name | _ -> None
 let writes ask = output_of (stages ask) <> None
 
-(* what is read last of all writes is not read from what is written *)
+(* the levels that stages go with *)
 let check_concern (ask : Ask.t) stages =
-  match (Fields.text (Fields.object_ ask.cmd "readConcern") "level", output_of stages) with
-  | Some "linearizable", Some name ->
-    Refused.refuse 72
-      "Command aggregate does not support { readConcern: { level: \"linearizable\", provenance: \"clientSupplied\" } } :: caused by :: %s cannot be used with a 'linearizable' read concern level"
-      name
-  | _ -> ()
+  let refuse level fmt = Printf.ksprintf (Concerns.unsupported "aggregate" level) fmt in
+  let only wanted name level =
+    if level <> wanted then refuse level "Aggregation stage %s cannot run with a readConcern other than '%s'. Current readConcern: %s" name wanted level
+  in
+  let check level = function
+    | "$changeStream" as name -> only "majority" name level
+    | ("$currentOp" | "$listLocalSessions" | "$planCacheStats") as name -> only "local" name level
+    | ("$out" | "$merge") as name when level = "linearizable" -> refuse level "%s cannot be used with a 'linearizable' read concern level" name
+    | _ -> ()
+  in
+  Option.iter (fun level -> List.iter (fun stage -> check level (name_of stage)) stages) (Fields.text (Fields.object_ ask.cmd "readConcern") "level")
 
 let explains (ask : Ask.t) =
   match Bson.get ask.cmd "explain" with
@@ -67,7 +72,7 @@ let check_cursor (ask : Ask.t) =
 let written ask ~ns (output : Output.t) f =
   let e = Ask.engine ask in
   Writing.as_one ask (Writing.into ask output.into) (fun tx -> ignore (f e tx));
-  Batches.none ns
+  Batches.all ask ~ns []
 
 let over (ask : Ask.t) ~ns ?vars docs stages =
   let pipeline = Aggregate.compile ?vars stages and pace = Ask.pace ask in
@@ -150,10 +155,6 @@ let watch (ask : Ask.t) only ?vars spec rest =
   (match spec with
    | Bson.Document _ -> ()
    | v -> Refused.refuse 6188500 "$changeStream must take a nested object but found: $changeStream: %s" (Shown.value v));
-  (match Fields.text (Fields.object_ ask.cmd "readConcern") "level" with
-   | None | Some "majority" -> ()
-   | Some level ->
-     Refused.refuse 72 "Aggregation stage $changeStream cannot run with a readConcern other than 'majority'. Current readConcern: %s" level);
   Changes.open_ ask.server.databases (Changes.scope ~db:ask.db ~collection:only spec) ?vars spec rest
 
 let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
@@ -175,6 +176,10 @@ let run (ask : Ask.t) only stages =
       let stages = match found with Some (_, c) -> hinted ask c stages | None -> stages in
       let pipeline = Aggregate.compile ?vars ?indexes stages in
       match (Aggregate.output pipeline, found) with
+      | Some _, Some (e, c) when ask.snapshot <> None ->
+        let before = List.length stages - 1 in
+        let read = Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ?vars c (List.take before stages) in
+        over ask ~ns ?vars (List.to_seq read) (List.drop before stages)
       | Some output, _ -> written ask ~ns output (fun e tx -> Engine.aggregate e ~tx ~pace:(Ask.pace ask) ?vars (Engine.collection e name) stages)
       | None, Some (e, c) -> Batches.first ask ~ns ~docs (of_collection ask (e, c) ?vars pipeline stages)
       | None, None -> over ask ~ns ?vars Seq.empty stages))

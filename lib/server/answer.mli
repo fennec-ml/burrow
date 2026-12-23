@@ -35,3 +35,4 @@ val conflict : string -> 'a
 (** 112: others were faster. *)
 
 val now : unit -> Bson.t
+val time : Burrow.Clock.time -> Bson.t

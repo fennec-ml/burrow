@@ -81,7 +81,7 @@ let do_ t running ~size ~name (cmd : Bson.t) =
   | _ -> Dispatch.run t.endpoint.server t.peer running ~size cmd
 
 (* Who reads, and then watches for changes from the time of the answer on, is to miss none. *)
-let time name ~before = match Commands.find name with Some { reads = true; _ } -> before | _ -> Burrow.Clock.now ()
+let time name ~before = match Commands.find name with Some { levels = All | All_but_snapshot; _ } -> before | _ -> Burrow.Clock.now ()
 
 let do_ t running ~size ~name ~db cmd =
   match t.endpoint.server.failing with

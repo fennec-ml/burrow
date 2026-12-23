@@ -17,6 +17,7 @@ type t = {
   peers : (int, Peer.t) Hashtbl.t;  (** by their numbers *)
   cursors : Cursors.t;
   sessions : Session.all;
+  snapshots : Snapshots.t;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
   ending : unit Eio.Promise.t;  (** once it is resolved nobody comes in any more, and connections end after their next answer *)
@@ -43,7 +44,7 @@ val end_session : t -> string -> unit
 (** With its transaction and its cursors. *)
 
 val look_after : t -> unit
-(** Ends sessions, transactions and cursors that nobody uses, and connections that do not take what they are sent, as long as
+(** Ends sessions, transactions, cursors and snapshots that nobody uses, and connections that do not take what they are sent, as long as
     the switch lives. *)
 
 val finish : t -> unit

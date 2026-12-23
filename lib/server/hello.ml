@@ -2,20 +2,18 @@ open Burrow
 
 (* ---- the time of a replica set ------------------------------------------------------------------------- *)
 
-let timestamp (t, i) = Bson.Timestamp { t; i }
-
 (* Drivers send it back with their next command, so that all members of a set agree on it. Here there is one. *)
 let unsigned = Bson.doc [ ("hash", Binary { subtype = 0; data = String.make 20 '\000' }); ("keyId", Int64 0L) ]
 
 let times (server : Server.t) operation =
   if server.replica_set = None then []
-  else Answer.values [ ("$clusterTime", Bson.doc [ ("clusterTime", timestamp (Clock.now ())); ("signature", unsigned) ]); ("operationTime", timestamp operation) ]
+  else Answer.values [ ("$clusterTime", Bson.doc [ ("clusterTime", Answer.time (Clock.now ())); ("signature", unsigned) ]); ("operationTime", Answer.time operation) ]
 
 (* ---- hello ------------------------------------------------------------------------------------------------ *)
 
 let member (ask : Ask.t) (set : Replica_set.t) =
   let me = Bson.str (Replica_set.host set ~reached:(Lazy.force ask.peer.reached)) in
-  let last = Bson.doc [ ("ts", timestamp (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] in
+  let last = Bson.doc [ ("ts", Answer.time (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] in
   let at = Bson.Date (Int64.of_float (set.began *. 1000.)) in
   ( [ ("hosts", Bson.Array [ me ]); ("setName", String set.name); ("setVersion", Int 1) ],
     [ ("secondary", Bson.Bool false); ("primary", me); ("me", me); ("electionId", set.election);
@@ -45,7 +43,7 @@ let set (ask : Ask.t) = match ask.server.replica_set with Some set -> set | None
 
 let status ask =
   let s = set ask in
-  let time = Bson.doc [ ("ts", timestamp (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
+  let time = Bson.doc [ ("ts", Answer.time (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
   let up = Bson.Int (int_of_float (Unix.gettimeofday () -. s.began)) in
   let me = Bson.str (Replica_set.host s ~reached:(Lazy.force ask.peer.reached)) in
   Answer.values

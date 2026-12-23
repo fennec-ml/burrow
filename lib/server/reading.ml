@@ -90,4 +90,4 @@ let distinct (ask : Ask.t) =
   in
   let answer = [ ("values", Bson.Array values) ] in
   if String.length (Codec.encode (Bson.doc answer)) > Batches.most_bytes then Refused.refuse 17217 "distinct too big, 16mb cap";
-  Answer.values answer
+  Answer.values (answer @ Ask.seen ask)

@@ -4,8 +4,9 @@ open Query
 (* a reply holds 16 MB and a little more *)
 let most_bytes = 16 * 1024 * 1024
 
-let reply ~id ~ns ~first ?(more = []) docs : Answer.t =
-  [ ("cursor", Parts ((((if first then "firstBatch" else "nextBatch"), Codec.Raws docs) :: more) @ [ Answer.value "id" (Int64 id); Answer.value "ns" (String ns) ])) ]
+let reply ~id ~ns ~first ?(more = []) ?(seen = []) docs : Answer.t =
+  let batch = ((if first then "firstBatch" else "nextBatch"), Codec.Raws docs) in
+  [ ("cursor", Parts ((batch :: more) @ Answer.values ([ ("id", Bson.Int64 id); ("ns", String ns) ] @ seen))) ]
 
 (* as many as fit, but one at least *)
 let cut ~docs rest =
@@ -61,14 +62,14 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
   | Int64 id ->
     Option.iter (fun key -> ignore (Session.get ask.server.sessions key)) ask.session;
     let transaction = Option.bind ask.place (fun _ -> Fields.long ask.cmd "txnNumber") in
-    Cursors.add cursors ~id ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ~no_timeout ~left:(left ask) source;
+    Cursors.add cursors ~id ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~no_timeout ~left:(left ask) source;
     id
   | _ -> invalid_arg "Batches: a cursor without a number"
 
 let first ask ~ns ?(only = false) ?(no_timeout = false) ~docs source =
   let some, ended, more = next ask source ~docs ~wait:0. in
   let id = if ended || only then 0L else keep ask ~ns ~no_timeout source in
-  reply ~id ~ns ~first:true ~more some
+  reply ~id ~ns ~first:true ~more ~seen:(Ask.seen ask) some
 
 let of_cursor_option (ask : Ask.t) = Option.value ~default:usual (Fields.number (Fields.object_ ask.cmd "cursor") "batchSize")
 let all ask ~ns docs = first ask ~ns ~docs:(of_cursor_option ask) (Ready { rest = encode docs })
@@ -110,10 +111,11 @@ let get_more (ask : Ask.t) =
         | _, None -> patience
       in
       let docs = match c.source with Changes _ -> min docs 1000 | _ -> docs in
-      let some, ended, more = next ask c.source ~docs ~wait in
-      Cursors.spend c (Unix.gettimeofday () -. Running.since ask.running);
-      if ended then Cursors.remove ask.server.cursors c;
-      reply ~id:(if ended then 0L else id) ~ns:c.ns ~first:false ~more some)
+      Ask.within ask c.snapshot (fun ask ->
+          let some, ended, more = next ask c.source ~docs ~wait in
+          Cursors.spend c (Unix.gettimeofday () -. Running.since ask.running);
+          if ended then Cursors.remove ask.server.cursors c;
+          reply ~id:(if ended then 0L else id) ~ns:c.ns ~first:false ~more ~seen:(Ask.seen ask) some))
 
 let kill = Fields.[ ("cursors", List) ]
 

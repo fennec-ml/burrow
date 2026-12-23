@@ -64,6 +64,19 @@ let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
       let perhaps = Session.begin_write s number in
       c.run { ask with retry = Some { number; perhaps } })
 
+(* ---- from a snapshot --------------------------------------------------------------------------------------------- *)
+
+(* A collection or an index may come or go while it is read, and then another one does as well. *)
+let from_snapshot (ask : Ask.t) (c : Commands.t) =
+  let at = Concerns.time_of ask.cmd in
+  let rec go tries =
+    let state = Snapshots.take ask.server.snapshots (Server.find ask.server ask.db) at in
+    match Ask.within ask (Some state) c.run with
+    | answer -> answer
+    | exception Refused.Refused (246, _) when at = None && tries > 0 -> go (tries - 1)
+  in
+  go 10
+
 (* ---- all of it ---------------------------------------------------------------------------------------------------- *)
 
 let find cmd =
@@ -86,7 +99,7 @@ let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.Server.sessions) session;
-  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; retry = None }
+  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; snapshot = None; retry = None }
 
 let run server peer running ~size cmd =
   match
@@ -96,11 +109,11 @@ let run server peer running ~size cmd =
     let part = part_of c cmd ~session:ask.session in
     let writes = admit ask c in
     if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
-    Concerns.check_read server cmd ~name:c.name ~reads:c.reads ~in_transaction:(match part with Statement _ -> true | Itself | Numbered _ -> false);
+    Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction:(match part with Statement _ -> true | Itself | Numbered _ -> false);
     Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
     with_concern ask c ~writes (fun () ->
         match part with
-        | Itself -> c.run ask
+        | Itself -> if Concerns.is_of_snapshot ask.cmd then from_snapshot ask c else c.run ask
         | Numbered (key, number) -> numbered ask c ~key ~number
         | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
   with
