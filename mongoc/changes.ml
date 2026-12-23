@@ -120,10 +120,10 @@ let move place token =
 (* A token begins with a time, and says then whether it is that of an event. *)
 let time_of_token token =
   match Option.bind token (fun token -> Bson.get_string token "_data") with
-  | Some data when String.length data >= 24 && String.starts_with ~prefix:"82" data -> (
+  | Some data when String.length data >= 18 && String.starts_with ~prefix:"82" data -> (
     let number from = int_of_string_opt ("0x" ^ String.sub data from 8) in
     match (number 2, number 10) with
-    | Some seconds, Some i -> (Client.moment seconds i, String.sub data 18 6 = "2B042C")
+    | Some seconds, Some i -> (Client.moment seconds i, String.length data >= 24 && String.sub data 18 6 = "2B042C")
     | _ -> (Client.never, false))
   | _ -> (Client.never, false)
 
