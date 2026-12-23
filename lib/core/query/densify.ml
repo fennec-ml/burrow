@@ -123,7 +123,7 @@ let densify spec : Flow.stage =
         | Full -> (match List.rev docs with [] -> Fun.const false | last :: _ -> let greatest = value last in fun v -> Bson.compare v greatest <= 0)
       in
       (match range.bounds with Between (low, _) when by = [] && !in_order = [] -> ignore (start (Bson.Document []) low) | _ -> ());
-      Seq.concat_map (fun p -> missing p p.key bound) (List.to_seq (List.rev !in_order)) ()
+      Seq.concat_map (fun p -> missing p p.key bound) (Seq.filter (fun p -> bound p.next) (List.to_seq (List.rev !in_order))) ()
     in
     Seq.append (Seq.concat_map one (List.to_seq docs)) rest
   in

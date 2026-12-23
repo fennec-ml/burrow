@@ -235,7 +235,7 @@ and inside others tree root (v : Bson.t) =
   | _ when tree.computes -> Document (fields others tree root [])
   | v -> if others then v else missing
 
-let rec take n = function x :: l when n > 0 -> x :: take (n - 1) l | _ -> []
+let[@tail_mod_cons] rec take n = function x :: l when n > 0 -> x :: take (n - 1) l | _ -> []
 let rec drop n = function _ :: l when n > 0 -> drop (n - 1) l | l -> l
 
 (* [f] gets the first array on the path, and what is left of the path there *)

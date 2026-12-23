@@ -16,11 +16,11 @@ let table l =
   t
 
 let union op env terms =
-  let rec all = function
+  let[@tail_mod_cons] rec all = function
     | [] -> []
     | t :: rest -> ( match value env t with v when nothing v -> raise_notrace Exit | v -> let l = elements 17043 op v in l :: all rest)
   in
-  match all terms with l -> Bson.Array (unique (List.concat l)) | exception Exit -> Null
+  match all terms with l -> Bson.Array (unique (List.concat_map Fun.id l)) | exception Exit -> Null
 
 (* equal numbers can have different types: the ones of the smaller set stay *)
 let intersection op env terms =
