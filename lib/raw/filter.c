@@ -92,7 +92,7 @@ static answer integer(raw v, int cut, int64_t *n) {
     case DECIMAL: return MAYBE;
     case DOUBLE: {
       double f = load_double(v.at);
-      if (!(fabs(f) < 9e18) || (!cut && f != trunc(f))) return NO;
+      if (!(f >= -0x1p63 && f < 0x1p63) || (!cut && f != trunc(f))) return NO;
       *n = (int64_t)f;
       return YES;
     }
@@ -112,7 +112,6 @@ static answer has_bits(raw v, int set, int all, value at) {
   int64_t n = 0;
   if (v.type == BINARY) {
     data = v.at + 5, size = v.size - 5;
-    if (v.at[4] == 2 && size >= 4) data += 4, size -= 4;
   } else {
     answer a = integer(v, 0, &n);
     if (a != YES) return a;

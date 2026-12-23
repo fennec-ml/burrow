@@ -156,10 +156,11 @@ let placing s key at doc =
   { s with docs = Docs.add at doc s.docs; ids = Entries.add key at s.ids; next = at + 1; indexes = move s at ~after:doc () }
 
 let adding s doc =
+  Limits.check doc;
+  if not (valid s doc) then Refused.invalid doc;
   let id = id_of doc in
   let key = Key_codec.encode id in
   if Entries.find key s.ids <> None then Refused.duplicate ~index:"_id_" [ id ];
-  if not (valid s doc) then Refused.invalid doc;
   placing s key s.next doc
 
 let insert t doc =
@@ -190,6 +191,7 @@ let rewrite t ?insert (q : Observer.query) change =
           let changed = (Some old, doc) :: changed in
           if doc == old then (s, events, changed)
           else begin
+            Limits.check doc;
             (* what was not valid before may stay so *)
             if valid s old && not (valid s doc) then Refused.invalid doc;
             (replacing s at old doc, event Update at ~new_doc:doc ~old_doc:old doc :: events, changed)
