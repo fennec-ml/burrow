@@ -42,6 +42,16 @@ let%test_unit "so many and no more" =
       is "in a clustered one the documents are not counted" "numIndexesAfter" (i 64) (some ~on:"clustered" 1 64);
       refused 67 (fun () -> some ~on:"clustered" 65 65))
 
+let%test_unit "the documents of a clustered collection are an index where they are listed, and nowhere else" =
+  with_client (fun _ run ->
+      ignore (run [ ("create", s "c"); ("clusteredIndex", d [ ("key", d [ ("_id", i 1) ]); ("unique", yes) ]) ]);
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("a", i 1) ]); ("name", s "a_1") ] ]) ]);
+      let names what command = check_eq what ~show:(String.concat " ") ~got:(List.map (fun index -> Option.get (Bson.get_string index "name")) (batch (run command))) in
+      names "listed" [ ("listIndexes", s "c") ] ~expected:[ "_id_"; "a_1" ];
+      names "how often used" [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$indexStats", d []) ] ]); ("cursor", d []) ] ~expected:[ "a_1" ];
+      is "of the collection" "nindexes" (i 2) (run [ ("collStats", s "c") ]);
+      is "of the database" "indexes" (Bson.Int64 1L) (run [ ("dbStats", i 1) ]))
+
 let%test_unit "which fields a wildcard stands for" =
   with_client (fun _ run ->
       let make ?(name = "w") key fields = run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d key); ("name", s name); ("wildcardProjection", fields) ] ]) ] in
