@@ -181,6 +181,10 @@
 => {"v":null,"t":"null"}
 {"$dateTrunc":{"date":"$one","unit":"day"}}
 => {"error":{"$numberInt":"5166307"}}
+{"$dateTrunc":{"date":"$epoch","unit":"week","binSize":{"$numberLong":"100000000001"}}}
+=> {"error":{"$numberInt":"5439006"}}
+{"$dateTrunc":{"date":null,"unit":"week","binSize":{"$numberLong":"100000000001"}}}
+=> {"v":null,"t":"null"}
 # dates in text: the forms in which they are usually written
 {"$toDate":"2026-03-04"}
 => {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
@@ -255,6 +259,12 @@
 => {"error":{"$numberInt":"241"}}
 {"$toDate":"20260304T156307"}
 => {"error":{"$numberInt":"241"}}
+{"$toDate":"2026-03-04T05:06:07Zulu"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"2026-03-04th"}
+=> {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
+{"$toDate":"+1234567-01-01"}
+=> {"error":{"$numberInt":"159"}}
 # and in a form of one's own
 {"$dateFromString":{"dateString":"04.03.2026 5h6","format":"%d.%m.%Y %Hh%M"}}
 => {"error":{"$numberInt":"241"}}
@@ -290,6 +300,8 @@
 => {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
 {"$dateFromString":{"dateString":"EST-2026-3-4","format":"%z-%Y-%m-%d"}}
 => {"error":{"$numberInt":"241"}}
+{"$dateFromString":{"dateString":"2026-WW10-1","format":"%G-W%V-%u"}}
+=> {"v":{"$date":{"$numberLong":"1772409600000"}},"t":"date"}
 # what MongoDB takes for the time in an ObjectId and a timestamp
 {"$tsSecond":"$when"}
 => {"error":{"$numberInt":"5687301"}}

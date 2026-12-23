@@ -41,6 +41,8 @@ let count () =
   let n = ref 0 in
   { add = (fun _ -> incr n); result = (fun () -> Num.of_int64 (Int64.of_int !n)) }
 
+let is_share p = not (p < 0. || p > 1.)
+
 let at_percentiles ps make size get =
   let at p = if size = 0 then Bson.Null else Bson.Float (get (Int.max 0 (Int.min (size - 1) (int_of_float (ceil (p *. float_of_int size)) - 1)))) in
   make (List.map at ps)
@@ -123,24 +125,18 @@ let concat () = let all = push () in { all with add = elements "$concatArrays" a
 let union () = let all = add_to_set () in { all with add = elements "$setUnion" all.add }
 
 let merge () =
-  (* the first document as it is, then the names and values in the order in which they came *)
-  let first = ref [] and fields = ref [] and cells = Hashtbl.create 8 in
-  let set (name, v) =
-    match Hashtbl.find_opt cells name with
-    | Some cell -> cell := v
-    | None ->
-      let cell = ref v in
-      Hashtbl.add cells name cell;
-      fields := (name, cell) :: !fields
-  in
+  (* a document stays as it is until another one comes *)
+  let first = ref [] and all = ref None in
   let add (v : Bson.t) =
-    match v with
-    | Document d when List.is_empty !first && List.is_empty !fields -> first := d
-    | Document d ->
-      List.iter set !first;
-      first := [];
-      List.iter set d
-    | v when nothing v -> ()
-    | v -> refuse 40400 "$mergeObjects requires object inputs, but input %s is of type %s" (Bson.to_string v) (Schema.type_name v)
+    match (v, !all) with
+    | Document d, Some all -> List.iter (Latest.set all) d
+    | Document d, None when List.is_empty !first -> first := d
+    | Document d, None ->
+      let both = Latest.make () in
+      List.iter (Latest.set both) !first;
+      List.iter (Latest.set both) d;
+      all := Some both
+    | v, _ when nothing v -> ()
+    | v, _ -> refuse 40400 "$mergeObjects requires object inputs, but input %s is of type %s" (Bson.to_string v) (Schema.type_name v)
   in
-  { add; result = (fun () -> Document (if List.is_empty !fields then !first else List.rev_map (fun (name, cell) -> (name, !cell)) !fields)) }
+  { add; result = (fun () -> Document (match !all with Some all -> Latest.fields all | None -> !first)) }

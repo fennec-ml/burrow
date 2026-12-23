@@ -4,7 +4,7 @@ module Table = Fold.Table
 (* of equal numbers of different types the first, as in MongoDB. Which one [List.sort_uniq] keeps depends on OCaml's version *)
 let unique l =
   let[@tail_mod_cons] rec once = function
-    | a :: b :: rest when Bson.compare a b = 0 -> once (a :: rest)
+    | a :: b :: rest when Bson.equal a b -> once (a :: rest)
     | a :: rest -> a :: once rest
     | [] -> []
   in
@@ -15,12 +15,7 @@ let table l =
   List.iteri (fun i v -> Pace.at i; Table.replace t v ()) l;
   t
 
-let union op env terms =
-  let[@tail_mod_cons] rec all = function
-    | [] -> []
-    | t :: rest -> ( match value env t with v when nothing v -> raise_notrace Exit | v -> let l = elements 17043 op v in l :: all rest)
-  in
-  match all terms with l -> Bson.Array (unique (List.concat_map Fun.id l)) | exception Exit -> Null
+let union op env terms = match joined 17043 op env terms with l -> Bson.Array (unique l) | exception Exit -> Null
 
 (* equal numbers can have different types: the ones of the smaller set stay *)
 let intersection op env terms =

@@ -24,7 +24,11 @@ and[@tail_mod_cons] within names = function
 
 let along names = function
   | Constant v -> Constant (at names v)
-  | Computed f -> ( match names with [] -> Computed f | _ -> Computed (fun env -> at names (f env)))
+  | Computed f -> (
+    match names with
+    | [] -> Computed f
+    | [ name ] -> Computed (fun env -> match f env with Document d -> field name d | v -> at names v)
+    | _ -> Computed (fun env -> at names (f env)))
 
 (* The clock is asked once, when the time is first wanted. *)
 let at_one_time vars = if List.mem_assoc "NOW" vars then vars else ("NOW", ref missing) :: vars
@@ -113,7 +117,9 @@ let compile ?(vars = []) ?(late = false) e =
   Option.iter raise frame.failed;
   { term; size = frame.size }
 
-let run { term; size } root = value { root; slots = (if size = 0 then [||] else Array.make size missing); turns = 0 } term
+(* a few without a call of C *)
+let slots = function 0 -> [||] | 1 -> [| missing |] | 2 -> [| missing; missing |] | 3 -> [| missing; missing; missing |] | n -> Array.make n missing
+let run { term; size } root = value { root; slots = slots size; turns = 0 } term
 let missing = missing
 let truthy = truthy
 

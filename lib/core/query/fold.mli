@@ -44,5 +44,8 @@ val nothing : Bson.t -> bool
 val elements : string -> (Bson.t -> unit) -> Bson.t -> unit
 (** The elements of an array for the operator of this name, which takes nothing else. *)
 
+val is_share : float -> bool
+(** From 0 to 1. NaN is let through as in MongoDB, and finds the smallest. *)
+
 val at_percentiles : float list -> (Bson.t list -> Bson.t) -> int -> (int -> float) -> Bson.t
 (** From so many numbers in order. *)

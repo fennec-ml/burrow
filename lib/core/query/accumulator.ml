@@ -62,7 +62,7 @@ let percentiles ?vars op arg =
   let input = Expr.compile ?vars (need any o "input") in
   let share p =
     match Bson.as_float p with
-    | Some f when f >= 0. && f <= 1. -> f
+    | Some f when Fold.is_share f -> f
     | Some _ -> refuse 7750303 "'p' must be numbers from 0 to 1, not %s" (Bson.to_string p)
     | None -> refuse 7750302 "'p' must be numbers from 0 to 1, not %s" (Bson.to_string p)
   in
