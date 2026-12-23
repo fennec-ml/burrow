@@ -85,8 +85,10 @@ let piece ~face ~around ~counts ~near { n; ends; owners } =
 
 (* ---- shapes on the faces ----------------------------------------------------------------------------------- *)
 
-(* a face goes on for some metres behind its border, so that what is near that is seen from both sides *)
+(* A face goes on for some metres behind its border, so that what is near that is seen from both sides. Below it is a little more: the
+   corner that everything is counted from is not on a line then on which people draw borders, as the 45th meridian is one. *)
 let reach = 1.000001
+let depth = 1.0000017
 
 (* below everything that is on a face *)
 let below = -2.
@@ -106,7 +108,7 @@ let clip lines face name a b =
   keep ((reach *. a.z) -. a.y) ((reach *. b.z) -. b.y);
   if !from < !until then begin
     let at t = if t = 0. then a else if t = 1. then b else plus a (times t (minus b a)) in
-    let height p = (reach *. p.z) +. p.y in
+    let height p = (depth *. p.z) +. p.y in
     let low = height (at !from) < 0. and low' = height (at !until) < 0. in
     if low <> low' then begin
       let f = height a and g = height b in
@@ -135,18 +137,11 @@ let edges lines name points ~closed =
   name + n
 
 (* the corner of a face from which one goes right and up *)
-let corners = Array.init Cube.faces (fun face -> Globe.unit (Cube.from face { x = -.reach; y = -.reach; z = 1. }))
+let corners = Array.init Cube.faces (fun face -> Globe.unit (Cube.from face { x = -.reach; y = -.depth; z = 1. }))
 
-(* How many of the polygons have each corner inside. All that is outside of a cap around a polygon is on one side of it, and
-   that is most of the corners as a rule. *)
+(* how many of the polygons have each corner inside *)
 let around polygons =
-  let corners_in rings =
-    let middle = Globe.unit (List.fold_left (Array.fold_left Globe.plus) Globe.{ x = 0.; y = 0.; z = 0. } rings) in
-    let least = List.fold_left (Array.fold_left (fun d p -> lesser d (Globe.dot middle p))) 1. rings in
-    let far = lazy (Shape.holds rings (Globe.times (-1.) middle)) in
-    let holds corner = if least > 0.01 && Globe.dot middle corner < least -. 0.001 then Lazy.force far else Shape.holds rings corner in
-    Array.map (fun corner -> if holds corner then 1 else 0) corners
-  in
+  let corners_in rings = let holds = Shape.holds rings in Array.map (fun corner -> if holds corner then 1 else 0) corners in
   List.fold_left (fun sum rings -> Array.map2 ( + ) sum (corners_in rings)) (Array.make Cube.faces 0) polygons
 
 let pieces shapes =
