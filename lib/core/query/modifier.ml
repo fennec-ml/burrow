@@ -117,14 +117,13 @@ let bit (v : Bson.t) : leaf =
   in
   fun _ v -> List.fold_left apply (if v == missing then Bson.Int 0 else v) ops
 
-let current_date (v : Bson.t) : leaf =
-  let now () = !Calendar.now () in
+let current_date now (v : Bson.t) : leaf =
   match v with
   | Bool _ | Document [ ("$type", String "date") ] -> fun _ _ -> Date (now ())
   | Document [ ("$type", String "timestamp") ] -> fun _ _ -> Timestamp { t = Int64.to_int (Int64.div (now ()) 1000L); i = 1 }
   | _ -> refuse 2 "$currentDate takes true or {$type: 'date'|'timestamp'}"
 
-let operator name (v : Bson.t) : leaf =
+let operator ~now name (v : Bson.t) : leaf =
   match name with
   | "$set" -> fun _ _ -> v
   | "$setOnInsert" -> fun c old -> if c.insert then v else old
@@ -147,7 +146,7 @@ let operator name (v : Bson.t) : leaf =
         array name ~code:14 (function [] -> v | l -> Array (if end_ < 0. then List.tl l else take (List.length l - 1) l)) c v
     | _ -> refuse 9 "$pop expects 1 or -1, found: %s" (Bson.to_string v))
   | "$bit" -> bit v
-  | "$currentDate" -> current_date v
+  | "$currentDate" -> current_date now v
   | _ -> refuse 9 "Unknown modifier: %s. Expected a valid update modifier or pipeline-style update specified as an array" name
 
 (* ---- the tree -------------------------------------------------------------------- *)
@@ -291,9 +290,10 @@ let filters specs =
       | _ -> refuse 9 "Error parsing array filter :: caused by :: Expected a single top-level field name")
     specs
 
-let compile ?filters:(specs = []) (update : Bson.t) =
+let compile ?filters:(specs = []) ?vars (update : Bson.t) =
+  let now = match Option.bind vars (List.assoc_opt "NOW") with Some { contents = Bson.Date ms } -> fun () -> ms | _ -> fun () -> !Calendar.now () in
   match update with
-  | Array stages -> Pipeline (Aggregate.update stages)
+  | Array stages -> Pipeline (Aggregate.update ?vars stages)
   | Document (((first, _) :: _) as operators) when Bson.is_operator_key first ->
     let add nodes (name, (v : Bson.t)) =
       if not (Bson.is_operator_key name) then
@@ -303,7 +303,7 @@ let compile ?filters:(specs = []) (update : Bson.t) =
         List.fold_left
           (fun nodes (path, v) ->
             if name = "$rename" then rename path v nodes
-            else insert path (List.map (step path) (String.split_on_char '.' path)) (operator name v) nodes)
+            else insert path (List.map (step path) (String.split_on_char '.' path)) (operator ~now name v) nodes)
           nodes fields
       | v -> refuse 9 "Modifiers operate on fields but we found type %s instead. For example: {$mod: {<field>: ...}} not {%s: %s}" (kind v) name (Bson.to_string v)
     in

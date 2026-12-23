@@ -57,7 +57,7 @@ let%test_unit "a child fails alone" =
           let c = Store.child w in
           check "added" (Store.add c t "y" "2");
           check "not twice" (not (Store.add c t "y" "3"));
-          Store.commit_child c);
+          Store.commit_child c ~into:w);
       Store.read store (fun txn -> check "only the second" (Store.get txn t "x" = None && Store.get txn t "y" = Some "2")))
 
 let%test_unit "a scan that is left early, or by an exception, leaves nothing open" =

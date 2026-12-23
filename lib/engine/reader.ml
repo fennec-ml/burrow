@@ -57,19 +57,23 @@ let once ids =
   let seen = Hashtbl.create 64 in
   Seq.filter (fun id -> (not (Hashtbl.mem seen id)) && (Hashtbl.add seen id (); true)) ids
 
-let documents txn records (plan : Plan.t) =
+let documents (w : _ Catalog.work) records (plan : Plan.t) =
+  let txn = w.txn in
   let fetch ids = Seq.filter_map (fun id -> Option.map (found id) (Store.get txn records id)) ids in
-  match plan.scans with
-  | [ ({ source = Records; _ } as s) ] -> (
-    match Plan.one_id s with
-    | Some key -> fetch (Seq.return key)
-    | None -> Seq.map (fun (id, doc) -> found id doc) (entries txn records s))
-  | [ ({ source = Entries i; _ } as s) ] ->
-    let ids = Seq.map snd (entries txn records s) in
-    fetch (if i.multikey then once ids else ids)
-  | scans ->
-    let ids (s : Plan.scan) = Seq.map (match s.source with Records -> fst | Entries _ -> snd) (entries txn records s) in
-    fetch (once (Seq.concat_map ids (List.to_seq scans)))
+  let docs =
+    match plan.scans with
+    | [ ({ source = Records; _ } as s) ] -> (
+      match Plan.one_id s with
+      | Some key -> fetch (Seq.return key)
+      | None -> Seq.map (fun (id, doc) -> found id doc) (entries txn records s))
+    | [ ({ source = Entries i; _ } as s) ] ->
+      let ids = Seq.map snd (entries txn records s) in
+      fetch (if i.multikey then once ids else ids)
+    | scans ->
+      let ids (s : Plan.scan) = Seq.map (match s.source with Records -> fst | Entries _ -> snd) (entries txn records s) in
+      fetch (once (Seq.concat_map ids (List.to_seq scans)))
+  in
+  match w.pace with None -> docs | Some pace -> Seq.map (fun doc -> pace (); doc) docs
 
 let counted txn records (scan : Plan.scan) ~most =
   let range n r = if n >= most then n else n + Store.count txn (table scan records) ~most:(most - n) r in
@@ -99,7 +103,7 @@ let limited_to most docs =
 let planned w c records (q : Observer.query) = told c q.selector (plan w c records q.selector q.order ~limited:(q.limit > 0))
 
 let follow ?most (w : _ Catalog.work) records (q : Observer.query) (plan : Plan.t) =
-  let docs = matching q.selector plan (documents w.txn records plan) in
+  let docs = matching q.selector plan (documents w records plan) in
   let docs =
     match Matcher.nearest q.selector with
     | Some distance when Sorter.fields q.order = [] ->
@@ -175,7 +179,7 @@ let next ?most (w : _ Catalog.work) c (q : Observer.query) ~from ~docs ~bytes ~g
         keys taken (match more with None -> [] | Some more -> List.of_seq (Seq.map (fun f -> f.key) more))
     | Some records, Some (After (plan, key)) ->
       let plan = behind key plan in
-      lying plan (take (matching q.selector plan (documents w.txn records plan)))
+      lying plan (take (matching q.selector plan (documents w records plan)))
     | Some records, Some (Keys all) ->
       let there key = Option.map (found key) (Store.get w.txn records key) in
       let found = Seq.filter (fun f -> Matcher.matches q.selector (document f)) (Seq.filter_map there (List.to_seq all)) in
@@ -195,14 +199,14 @@ let count (w : _ Catalog.work) c selector =
       let plan = told c selector (plan w c records selector no_order ~limited:false) in
       match plan.scans with
       | [ scan ] when plan.exact -> counted w.txn records scan ~most:max_int
-      | _ -> Seq.length (matching selector plan (documents w.txn records plan))
+      | _ -> Seq.length (matching selector plan (documents w records plan))
 
 let all_matching (w : _ Catalog.work) c selector =
   match Catalog.table w c with
   | None -> Seq.empty
   | Some records ->
     let plan = told c selector (plan w c records selector no_order ~limited:false) in
-    matching selector plan (documents w.txn records plan)
+    matching selector plan (documents w records plan)
 
 let distinct w c selector key =
   let path = Path.parse key and values = Fold.add_to_set () in
@@ -214,15 +218,15 @@ let distinct w c selector key =
 let get (w : _ Catalog.work) c id =
   Option.bind (Catalog.table w c) (fun records -> Option.map Codec.decode (Store.get w.txn records (Index.id id)))
 
-let aggregate ?most w catalog c stages =
+let aggregate ?most ?vars (w : _ Catalog.work) catalog c stages =
   let read name selector =
     match Catalog.existing catalog name with
     | Some c -> Seq.map document (all_matching w c (Matcher.compile selector))
     | None -> Seq.empty
   in
   let head = Aggregate.split stages in
-  let rest = Aggregate.compile ~read head.rest in
-  let q = Observer.query (Backend.query ~selector:head.selector ~sort:head.sort ~skip:head.skip ?limit:head.limit ()) in
+  let rest = Aggregate.compile ?vars ~read ?pace:w.pace head.rest in
+  let q = Observer.query ?vars (Backend.query ~selector:head.selector ~sort:head.sort ~skip:head.skip ?limit:head.limit ()) in
   let reads = Aggregate.fields head.rest in
   List.of_seq (limited_to most (Aggregate.run rest (Seq.map (part reads) (find w c q))))
 

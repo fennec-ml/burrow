@@ -303,7 +303,7 @@ let index read from field keys =
     |> List.sort_uniq (fun (i, _) (j, _) -> Int.compare i j)
     |> List.map snd
 
-let rec compile ?(vars = []) ?(read = fun _ _ -> Seq.empty) stages : t =
+let rec compile ?(vars = []) ?(read = fun _ _ -> Seq.empty) ?pace stages : t =
   let rec go = function
     | [] -> []
     | (("$sort" as name), spec) :: rest ->
@@ -319,13 +319,14 @@ let rec compile ?(vars = []) ?(read = fun _ _ -> Seq.empty) stages : t =
       let limit = match limit with Some n when n < 0 -> None | l -> l in
       all (Sorter.sort ?limit order) :: go rest
     | (name, spec) :: rest ->
-      let s = stage ~vars ~read name spec in
+      let s = stage ~vars ~read ?pace name spec in
       s :: go rest
   in
   let compiled = go (List.map stage_of stages) in
-  fun docs -> List.fold_left (fun docs stage -> stage docs) docs compiled
+  let paced docs = match pace with None -> docs | Some pace -> Seq.map (fun doc -> pace (); doc) docs in
+  fun docs -> List.fold_left (fun docs stage -> paced (stage docs)) docs compiled
 
-and stage ~vars ~read name (spec : Bson.t) : stage =
+and stage ~vars ~read ?pace name (spec : Bson.t) : stage =
   match single ~vars name spec with
   | Some f -> Seq.map f
   | None -> (
@@ -365,7 +366,7 @@ and stage ~vars ~read name (spec : Bson.t) : stage =
     | "$facet" ->
       let parts =
         List.map
-          (function name, Bson.Array stages -> (name, compile ~vars ~read stages) | name, _ -> refuse 40169 "arguments to $facet must be arrays, %s is not" name)
+          (function name, Bson.Array stages -> (name, compile ~vars ~read ?pace stages) | name, _ -> refuse 40169 "arguments to $facet must be arrays, %s is not" name)
           (match spec with Document (_ :: _ as d) -> d | _ -> refuse 40169 "the $facet specification must be a non-empty object")
       in
       fun docs () ->
@@ -379,9 +380,9 @@ and stage ~vars ~read name (spec : Bson.t) : stage =
           let part = options name [ "coll"; "pipeline" ] spec in
           (string name "coll" (need name part "coll"), pipeline name part)
       in
-      let other = nested ~vars ~read from stages in
+      let other = nested ~vars ~read ?pace from stages in
       fun docs -> Seq.append docs (fun () -> other () ())
-    | "$lookup" -> lookup ~vars ~read spec
+    | "$lookup" -> lookup ~vars ~read ?pace spec
     | "$graphLookup" -> graph ~vars ~read spec
     | "$out" | "$merge" -> refuse 40601 "%s can only be the final stage in the pipeline" name
     | _ -> refuse 40324 "Unrecognized pipeline stage name: '%s'" name)
@@ -390,16 +391,16 @@ and pipeline name part =
   match part "pipeline" with None -> [] | Some (Bson.Array l) -> l | Some _ -> refuse 14 "%s 'pipeline' must be an array" name
 
 (* a pipeline over another collection, to be run again and again *)
-and nested ~vars ~read from stages =
+and nested ~vars ~read ?pace from stages =
   let selector, rest =
     match stages with
     | Bson.Document [ ("$match", s) ] :: rest when (match Matcher.compile s with _ -> true | exception Refused _ -> false) -> (s, rest)
     | _ -> (everything, stages)
   in
-  let t = compile ~vars ~read rest in
+  let t = compile ~vars ~read ?pace rest in
   fun () -> t (read from selector)
 
-and lookup ~vars ~read spec : stage =
+and lookup ~vars ~read ?pace spec : stage =
   let part = options "$lookup" [ "from"; "localField"; "foreignField"; "as"; "let"; "pipeline" ] spec in
   let into = String.split_on_char '.' (string "$lookup" "as" (need "$lookup" part "as")) in
   let from = match part "from" with Some v -> string "$lookup" "from" v | None -> "" in
@@ -411,7 +412,7 @@ and lookup ~vars ~read spec : stage =
   match (part "localField", part "foreignField") with
   | Some local, Some foreign ->
     let local = Path.parse (string "$lookup" "localField" local) and foreign = string "$lookup" "foreignField" foreign in
-    let rest = if stages = [] then None else Some (compile ~vars ~read stages) in
+    let rest = if stages = [] then None else Some (compile ~vars ~read ?pace stages) in
     batches (fun docs ->
         let keyed = List.map (fun d -> (d, values local d)) docs in
         let find = index read from foreign (List.sort_uniq Bson.compare (List.concat_map snd keyed)) in
@@ -431,7 +432,7 @@ and lookup ~vars ~read spec : stage =
       | Document [ ("$match", s) ] :: rest when (match Matcher.compile s with _ -> true | exception Refused _ -> false) -> (s, rest)
       | _ -> (everything, stages)
     in
-    let t = compile ~vars ~read rest in
+    let t = compile ~vars ~read ?pace rest in
     fun docs ->
       (* read once, for every document *)
       let foreign = lazy (List.of_seq (read from selector)) in
