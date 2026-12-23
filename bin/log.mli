@@ -1,6 +1,8 @@
 (** The log, whose lines are as [mongod] writes them: programs that start one wait for some of these, by their text or number.
 
-    {v {"t":{"$date":"2026-12-23T02:49:41.588+01:00"},"s":"I",  "c":"NETWORK",  "id":23016,   "ctx":"listener","msg":"Waiting for connections","attr":{"port":27017,"ssl":"off"}} v} *)
+    {v
+    {"t":{"$date":"2026-12-23T02:49:41.588+01:00"},"s":"I",  "c":"NETWORK",  "id":23016,   "ctx":"listener","msg":"Waiting for connections","attr":{"port":27017}}
+    v} *)
 
 type t
 type severity = Info | Warning | Error | Fatal | Debug

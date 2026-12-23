@@ -5,7 +5,7 @@
       let was = Snapshot.take store in
       write ();
       let now = Snapshot.take store in
-      List.concat (List.of_seq (Option.get (Snapshot.between ~was ~now table)))
+      List.concat (List.of_seq (Option.get (Snapshot.between ~was:(was, Some table) ~now:(now, Some table))))
     ]} *)
 
 type t
@@ -22,7 +22,7 @@ val id : t -> int
 val read : t -> ([ `R ] Store.txn -> 'a) -> 'a
 (** One at a time, so it must not wait for anything. *)
 
-val between : was:t -> now:t -> Store.db -> (Bson.t option * Bson.t option) list Seq.t option
+val between : was:t * Store.db option -> now:t * Store.db option -> (Bson.t option * Bson.t option) list Seq.t option
 (** The documents of a table that are not the same in both, as they were and as they are, in the order of their keys and some at a
     time. It is read while it goes on, once, in about the time that the changes took. [None] if there are none. Both have to be
-    kept until the end. *)
+    kept until the end. It can also be two tables that are compared, or one with none. *)

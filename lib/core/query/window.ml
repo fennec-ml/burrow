@@ -361,10 +361,10 @@ let set_fields ?vars spec : Flow.stage =
   let paths = List.map fst output in
   check_paths paths;
   let put = put paths in
-  let in_order = Merge_sort.by ~prefix:(fun row -> Sorter.prefix sorter row.key) (fun a b -> Sorter.compare_keys sorter a.key b.key) in
+  let in_order = Best.sort ~prefix:(fun row -> Sorter.prefix sorter row.key) (fun a b -> Sorter.compare_keys sorter a.key b.key) in
   let computed (_, rows) =
-    let rows = Array.of_list (List.rev !rows) in
-    let rows = if Sorter.fields sorter = [] then rows else in_order rows in
+    let rows = List.rev !rows in
+    let rows = Array.of_list (if Sorter.fields sorter = [] then rows else in_order rows) in
     let values = List.map (fun f -> f rows) functions in
     Seq.init (Array.length rows) (fun i -> put rows.(i).doc (List.map (fun value -> value i) values))
   in

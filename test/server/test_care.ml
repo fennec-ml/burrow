@@ -11,7 +11,7 @@ let damage dir =
   let open Burrow in
   let store = Store.open_ ~durability:No_sync (Filename.concat dir "data/t") in
   let txn = Store.begin_write store in
-  let table = Store.db txn "idx:1:a:x" in
+  let table = Store.db txn "entries:1" in
   let (key, _), _ = Option.get (Seq.uncons (Store.entries_of txn table Store.everything)) in
   ignore (Store.del txn table key);
   ignore (Store.commit txn);

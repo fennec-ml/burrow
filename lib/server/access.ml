@@ -127,7 +127,9 @@ let database action db = On_database { db; action }
 let of_roles action ask = List.map (fun (r : Role.t) -> database action r.db) (Users.roles_named ask)
 
 let of_privileges action (ask : Ask.t) =
-  let one (p : Privilege.t) = match p.resource with Collections { db; _ } | Buckets { db; _ } -> database action db | Cluster | Everything -> database action Accounts.home in
+  let one (p : Privilege.t) =
+    match p.resource with Collections { db; _ } | Buckets { db; _ } -> database action db | Cluster | Everything -> database action Accounts.home
+  in
   List.map one (List.map Privilege.given (Fields.list ask.cmd "privileges"))
 
 let there (ask : Ask.t) name action = if Fields.there ask.cmd name then [ action ] else []
@@ -173,7 +175,8 @@ let rules : (string * rule) list =
   @ several
       (fun name -> (name, Logged_in))
       (* the cursors, sessions and operations of others are not found *)
-      [ "getMore"; "killCursors"; "startSession"; "refreshSessions"; "killSessions"; "commitTransaction"; "abortTransaction"; "whatsmyuri"; "listDatabases"; "features";
+      [ "getMore"; "killCursors"; "startSession"; "refreshSessions"; "killSessions"; "commitTransaction"; "abortTransaction"; "whatsmyuri"; "listDatabases";
+        "features";
         "configureFailPoint" ]
   @ several
       (fun name -> (name, on_cluster name))
@@ -185,10 +188,12 @@ let rules : (string * rule) list =
       [ "collMod"; "collStats"; "validate"; "compact"; "listIndexes"; "convertToCapped"; "reIndex"; "createSearchIndexes"; "updateSearchIndex"; "dropSearchIndex";
         "listSearchIndexes" ]
   @ several (fun name -> (name, on_database name)) [ "dropDatabase"; "dbStats"; "dbHash" ]
-  @ [ ("find", on_collection "find"); ("count", on_collection "find"); ("distinct", on_collection "find"); ("aggregate", Needs pipeline); ("dataSize", Needs (of_named "find"));
+  @ [ ("find", on_collection "find"); ("count", on_collection "find"); ("distinct", on_collection "find"); ("aggregate", Needs pipeline);
+      ("dataSize", Needs (of_named "find"));
       ("insert", Needs (fun ask -> own ask "insert" :: without_checking ask)); ("update", Needs updates); ("delete", on_collection "remove");
       ("findAndModify", Needs changes_one); ("bulkWrite", Needs bulk);
-      ("create", Needs creates); ("cloneCollectionAsCapped", Needs copies); ("drop", on_collection "dropCollection"); ("renameCollection", Needs renames); ("listCollections", Needs lists);
+      ("create", Needs creates); ("cloneCollectionAsCapped", Needs copies); ("drop", on_collection "dropCollection"); ("renameCollection", Needs renames);
+      ("listCollections", Needs lists);
       ("createIndexes", on_collection "createIndex"); ("dropIndexes", on_collection "dropIndex"); ("planCacheClear", on_collection "planCacheWrite");
       ("profile", Needs profiles); ("burrowOplog", Needs written);
       ("fsyncUnlock", on_cluster "unlock"); ("lockInfo", on_cluster "serverStatus"); ("planCacheListFilters", on_collection "planCacheIndexFilter");
@@ -196,10 +201,12 @@ let rules : (string * rule) list =
       ("killAllSessions", on_cluster "killAnySession"); ("killAllSessionsByPattern", on_cluster "killAnySession");
       ("currentOp", Needs (fun ask -> if Fields.flag ask.cmd "$ownOps" && ask.peer.account <> None then [] else [ On_cluster "inprog" ]));
       ("killOp", Needs (fun ask -> if Operations.is_own ask then [] else [ On_cluster "killop" ]));
-      ("replSetInitiate", on_cluster "replSetConfigure"); ("replSetReconfig", on_cluster "replSetConfigure"); ("replSetStepDown", on_cluster "replSetStateChange");
+      ("replSetInitiate", on_cluster "replSetConfigure"); ("replSetReconfig", on_cluster "replSetConfigure");
+      ("replSetStepDown", on_cluster "replSetStateChange");
       ("replSetFreeze", on_cluster "replSetStateChange"); ("replSetMaintenance", on_cluster "replSetStateChange");
       ("replSetSyncFrom", on_cluster "replSetStateChange"); ("replSetGetRBID", on_cluster "internal");
-      ("createUser", Needs creates_user); ("updateUser", Needs changes_user); ("dropUser", on_database "dropUser"); ("dropAllUsersFromDatabase", on_database "dropUser");
+      ("createUser", Needs creates_user); ("updateUser", Needs changes_user); ("dropUser", on_database "dropUser");
+      ("dropAllUsersFromDatabase", on_database "dropUser");
       ("grantRolesToUser", Needs (of_roles "grantRole")); ("revokeRolesFromUser", Needs (of_roles "revokeRole")); ("usersInfo", Needs sees_users);
       ("createRole", Needs (fun ask -> (database "createRole" ask.db :: of_roles "grantRole" ask) @ of_privileges "grantRole" ask));
       ("updateRole", Needs (fun ask -> (database "revokeRole" "" :: of_roles "grantRole" ask) @ of_privileges "grantRole" ask));
