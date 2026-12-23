@@ -168,11 +168,6 @@ let documents_table number = "documents:" ^ string_of_int number
 let entries_table number = "entries:" ^ string_of_int number
 let number_in doc = Option.value ~default:0 (Bson.get_int doc "table")
 
-(* the first that is not among them *)
-let another numbers =
-  let rec go n = function next :: rest when next <= n -> go (Int.max n (next + 1)) rest | _ -> n in
-  go 1 (List.sort Int.compare numbers)
-
 let generation meta txn = Option.value ~default:"" (Store.get txn meta "generation")
 let fresh t txn = String.equal (generation t.meta txn) t.generation
 
@@ -310,14 +305,21 @@ let open_ ~bell store =
   load t txn;
   t
 
-(* those of this transaction, and those that it drops: their tables are free when it is over *)
-let taken t w = List.map fst w.created @ all t
+(* The first number that none has, given those of one collection. What this transaction drops has its own still: the tables are free when it is over. *)
+let another t w numbers =
+  let add taken c = List.rev_append (numbers c) taken in
+  let created = List.fold_left (fun taken (c, _) -> add taken c) [] w.created in
+  let taken = Names.fold (fun _ c taken -> if c.listed then add taken c else taken) (Atomic.get t.collections) created in
+  (* of n, it is n + 1 at most *)
+  let there = Bytes.make (List.length taken + 2) '\000' in
+  List.iter (fun n -> if n > 0 && n < Bytes.length there then Bytes.set there n '\001') taken;
+  Bytes.index_from there 1 '\000'
 
 let create t w c =
   match table w c with
   | Some table -> table
   | None ->
-    c.number <- another (List.map (fun c -> c.number) (taken t w));
+    c.number <- another t w (fun c -> [ c.number ]);
     let table = Store.db w.txn (documents_table c.number) in
     w.created <- (c, table) :: w.created;
     save_collection t w c;
@@ -433,7 +435,7 @@ let usable_here w index =
 
 let add_index t w c shown ~ready =
   ignore (create t w c);
-  let number = another (List.concat_map (fun c -> List.map (fun (i : index) -> i.number) c.indexes) (c :: taken t w)) in
+  let number = another t w (fun c -> List.map (fun (i : index) -> i.number) c.indexes) in
   let table = Store.db w.txn (entries_table number) and spec = laid_out (kind w c) shown in
   let index = { spec; shown; table; number; arrays = List.map (fun _ -> 0) spec.fields; cut = false; ready = false; building = filling ~ready } in
   save_index t w c index ~ready;

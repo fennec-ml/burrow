@@ -13,7 +13,7 @@ function put(from, to,    at) {
   put("psize += NODESIZE + NODEKSZ(node)", "psize += NODESIZE + EVEN(NODEKSZ(node))")
 
   # Its pages are looked at before they are used, see sound.c.
-  put("static int  MDB_PAGE_GET(MDB_cursor *mc, pgno_t pgno, int numpgs, MDB_page **mp);", "#include \"sound.h\"")
+  put("static int  MDB_PAGE_GET(MDB_cursor *mc, pgno_t pgno, int numpgs, MDB_page **mp);", "#include \"sound.h\"\n#include \"tables.h\"")
   put("mdb_page_get(mc, pg, numpgs, mp)", "page_of_tree(mc, pg, mp)")
   put("MDB_PAGE_GET(mc, ovp.op_pgno, ovp.op_pages, &omp)", "page_of_value(mc, &ovp, &omp)")
   put("MDB_PAGE_GET(&mc, ovp.op_pgno, ovp.op_pages, &omp)", "page_of_value(&mc, &ovp, &omp)")
@@ -33,9 +33,22 @@ function put(from, to,    at) {
   put("ret->mp_flags = 0;", "if (ret) ret->mp_flags = 0;")
   put("/* mt_rpages belongs to parent */", "txn->mt_u.dirty_list = NULL; /* by mdb_txn_end */")
 
+  # It has a list of the tables that a transaction uses, and goes through that instead of through all that are open, see tables.h.
+  put("MDB_dbi\t\tmt_numdbs;", "MDB_dbi\t\tmt_numdbs, mt_known, mt_used, mt_uses[128]; txnid_t mt_records;")
+  put("txn->mt_numdbs = env->me_numdbs;", "txn->mt_numdbs = env->me_numdbs; set_up_tables(txn); if (0)")
+  put("memcpy(txn->mt_dbiseqs, env->me_dbiseqs, env->me_maxdbs * sizeof(unsigned int));", "")
+  put("if (*mc->mc_dbflag & DB_STALE) {", "if (*mc->mc_dbflag & DB_STALE) { use_table(mc->mc_txn, mc->mc_dbi);")
+  put("txn->mt_dbflags[slot] = dbflag;", "txn->mt_dbflags[slot] = dbflag; use_table(txn, slot);")
+  put("txn->mt_numdbs = parent->mt_numdbs;", "txn->mt_numdbs = parent->mt_numdbs; use_the_same(txn, parent);")
+  put("parent->mt_numdbs = txn->mt_numdbs;", "parent->mt_numdbs = txn->mt_numdbs; use_the_same(parent, txn);")
+  put("for (i = src->mt_numdbs; --i >= 0; ) {", "for (int k = used_tables(src); --k >= 0; ) { i = used_table(src, k);")
+  put("for (i = txn->mt_numdbs; --i >= 0; ) {", "for (int k = used_tables(txn); --k >= 0; ) { i = used_table(txn, k);")
+  put("for (i = CORE_DBS; i < txn->mt_numdbs; i++) {", "for (int k = used_tables(txn); --k >= CORE_DBS; ) { i = used_table(txn, k);")
+  put("for (i = n; --i >= CORE_DBS;) {", "for (i = n; --i >= (int)env->me_numdbs;) {") # the new ones are behind the others
+
   # There can be pages that nobody uses, and burrow_copy says how many the copy has.
   put("rc = MDB_INCOMPATIBLE;	/* page leak or corrupt DB */", "rc = MDB_SUCCESS;")
   print
 }
 
-END { exit changes != 20 }
+END { exit changes != 32 }
