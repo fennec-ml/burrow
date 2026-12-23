@@ -30,7 +30,8 @@ val more : t -> limited:bool -> unit
     @param limited whether that may take only so long
     @raise Burrow_core.Query.Refused.Refused if it is to fail *)
 
-val command : t -> Peer.t -> Running.t -> names:string list -> db:string -> Bson.t -> (unit -> Answer.t) -> Answer.t
+val command : t -> Peer.t -> Running.t -> names:string list -> db:string -> beside:int -> Bson.t -> (unit -> Answer.t) -> Answer.t
 (** The answer that the function gives to this command, unless it is to fail.
     @param names all that it is called
+    @param beside how many documents came beside it
     @raise Closed *)

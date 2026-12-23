@@ -12,6 +12,7 @@ type t = {
   db : string;
   name : string;  (** as the client wrote it, which is the name of its first field *)
   cmd : Bson.t;
+  documents : string list;  (** those of an [insert] that came beside it, encoded; see {!Frame.message} *)
   size : int;  (** the bytes that the message had *)
   session : string option;  (** see {!Session.key} *)
   place : Transaction.place option;  (** in the transaction of a client *)

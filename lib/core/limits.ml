@@ -22,9 +22,11 @@ let check way doc =
   | n -> if n > largest then too_large way n
   | exception Refused.Refused (((15 | 10334) as code), _) -> refuse way code
 
+let check_size way s = if String.length s > largest then too_large way (String.length s)
+
 let encode way doc =
   match Codec.encode ~deepest doc with
-  | s -> if String.length s > largest then too_large way (String.length s) else s
+  | s -> check_size way s; s
   | exception Refused.Refused (((15 | 10334) as code), _) -> refuse way code
 
 let encode_made doc =

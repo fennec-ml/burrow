@@ -90,8 +90,8 @@ val work : ?log:Oplog.added -> 'm Store.txn -> 'm work
 val keep_pace : _ work -> unit
 (** For each document that is written, and each batch that is read. *)
 
-val changed : [ `W ] work -> collection -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
-(** For those who observe the collection or wait for something in it. They hear of it when it is committed. *)
+val changed : [ `W ] work -> collection -> (unit -> Live.written) -> unit
+(** For those who observe the collection or wait for something in it. They hear of it when it is committed. If there are none, nobody asks what it is. *)
 
 val is_about : [ `W ] work -> collection -> unit
 (** Something else than its documents: whoever reads the log has to look. *)

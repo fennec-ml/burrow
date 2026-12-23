@@ -90,7 +90,7 @@ let kind w c = match w.kinds with [] -> c.kind | changed -> Option.value ~defaul
 let series w c = match kind w c with Series series -> Some series | Ordinary | View _ | Capped _ | Clustered _ -> None
 
 (* Of a time series these are its buckets, which are nothing to those who observe it. *)
-let changed w c ?before ?after () =
+let changed w c what =
   match w.touched with
   | (last, None) :: _ when last == c -> ()
   | _ when series w c <> None -> changed_much w c
@@ -98,7 +98,7 @@ let changed w c ?before ?after () =
     match Option.value ~default:(nothing_yet c) (List.assq_opt c all) with
     | Some changes when w.kept < most_kept ->
       w.kept <- w.kept + 1;
-      touch w c (Some (Live.written ?before ?after () :: changes))
+      touch w c (Some (what () :: changes))
     | _ -> touch w c None)
 
 

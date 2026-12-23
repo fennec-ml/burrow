@@ -6,8 +6,8 @@ type work = [ `W ] Catalog.work
 type t
 (** What one document gains there and loses. *)
 
-val of_new : work -> Catalog.collection -> id:string -> Bson.t -> encoded:string -> t
-(** [id] is the key under which it is going to lie.
+val of_new : work -> Catalog.collection -> id:string -> Bson.t Lazy.t -> encoded:string -> t
+(** [id] is the key under which it is going to lie. Often its bytes are enough.
     @raise Query.Refused.Refused if an index cannot have it, or has its key already and may have that only once *)
 
 val of_change : work -> Catalog.collection -> check:bool -> id:string -> ?before:Bson.t -> ?after:Bson.t -> unit -> t

@@ -12,6 +12,7 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
   | Some _ when w.unchecked -> ()
   | Some v when w.misfit = None && Validation.takes_all v -> ()
   | Some v -> (
+    let doc = Lazy.force doc in
     match Validation.judge v ?before doc with
     | Fits -> ()
     | Taken -> if Validation.is_told v then Option.iter (fun tell -> tell doc) w.misfit
@@ -57,27 +58,25 @@ let found ?score (raw : Raw.t) = { key = Raw.key raw; doc = Raw.decode raw; size
 
 let replace t (w : work) c ~before:({ key; doc = before; size; _ } : found) ?delta doc =
   let encoded = Limits.encode Update doc in
-  validate w c ~before doc;
+  validate w c ~before (Lazy.from_val doc);
   let entries = Entries.of_change w c ~check:true ~id:key ~before ~after:doc () in
   Store.put w.txn (records t w c) key encoded;
   Entries.write t.catalog w c ~id:key entries;
   Capped.grown t.catalog w c (String.length encoded - size);
   log t w c ~id:(id_of before) ~was:before (match delta with Some delta -> Changed delta | None -> Replaced encoded);
-  Catalog.changed w c ~before ~after:doc ()
+  Catalog.changed w c (Live.written ~before ~after:doc)
 
 let delete t (w : work) c { key; doc; size; _ } =
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   Entries.write t.catalog w c ~id:key (Entries.of_change w c ~check:false ~id:key ~before:doc ());
   Capped.grown t.catalog w c (-size);
   log t w c ~id:(id_of doc) ~was:doc Deleted;
-  Catalog.changed w c ~before:doc ()
+  Catalog.changed w c (Live.written ~before:doc)
 
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
 
-let add t (w : work) (c : Catalog.collection) way ?(make_id = new_id) doc =
-  let id, doc = if Place.has_ids c then with_id make_id doc else (Bson.Null, doc) in
-  let key = Place.next t.catalog w c id in
-  let encoded = Limits.encode way doc in
+(* [doc] is what [encoded] says, for who has to read it. *)
+let enter t (w : work) (c : Catalog.collection) ~id ~key ~encoded doc =
   validate w c doc;
   let there () = Option.is_some (Reader.get w c id ~give:ignore) in
   let twice () = Entries.duplicate w (Key.id_in c.collation) [ id ] in
@@ -88,11 +87,22 @@ let add t (w : work) (c : Catalog.collection) way ?(make_id = new_id) doc =
   Entries.write t.catalog w c ~id:key entries;
   Capped.entered t.catalog w c (String.length encoded);
   log t w c ~id (Inserted encoded);
-  Catalog.changed w c ~after:doc ();
-  make_room t w c;
+  Catalog.changed w c (fun () -> Live.written ~after:(Lazy.force doc) ());
+  make_room t w c
+
+let add t (w : work) (c : Catalog.collection) way ?(make_id = new_id) doc =
+  let id, doc = if Place.has_ids c then with_id make_id doc else (Bson.Null, doc) in
+  let key = Place.next t.catalog w c id in
+  enter t w c ~id ~key ~encoded:(Limits.encode way doc) (Lazy.from_val doc);
   id
 
 let insert t w c ?make_id doc = add t w c Insert ?make_id (if w.Catalog.verbatim then doc else Calendar.stamp doc)
+
+let insert_arranged t w c encoded =
+  let id = id_of (Codec.decode_fields [ "_id" ] encoded) in
+  let key = Place.next t.catalog w c id in
+  Limits.check_size Insert encoded;
+  enter t w c ~id ~key ~encoded (lazy (Codec.decode encoded))
 
 (* ---- by selector ------------------------------------------------------------------------------------------ *)
 
@@ -212,5 +222,5 @@ let replay t (w : work) (e : Oplog.entry) =
      Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
      Capped.grown t.catalog w c (-size));
   Entries.write t.catalog w c ~id:key entries;
-  if before <> None || after <> None then Catalog.changed w c ?before:old ?after ();
+  if before <> None || after <> None then Catalog.changed w c (Live.written ?before:old ?after);
   w.log <- Oplog.copy t.log w.txn e

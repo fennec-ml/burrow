@@ -30,9 +30,21 @@ let%test_unit "a command" =
   check "one that wants no answer" (parsed (message 2013 (int32 2 ^ body))).no_reply
 
 let%test_unit "documents beside the command become part of it" =
-  let whole = Bson.Document (Bson.fields command @ [ ("documents", l docs) ]) in
+  let other = d [ ("find", s "c"); ("$db", s "t") ] in
+  let whole = Bson.Document (Bson.fields other @ [ ("documents", l docs) ]) and body = "\000" ^ Codec.encode other in
   same "after it" whole (parsed (message 2013 (int32 0 ^ body ^ beside)));
   same "before it" whole (parsed (message 2013 (int32 0 ^ beside ^ body)))
+
+let%test_unit "but those of an insert stay beside it, as they were sent" =
+  let is what sections ~cmd ~documents =
+    let m = parsed (message 2013 (int32 0 ^ sections)) in
+    same what cmd m;
+    check_eq what ~show:(fun l -> String.concat " " (List.map (fun doc -> Bson.to_string (Codec.decode doc)) l)) ~expected:(List.map Codec.encode documents) ~got:m.documents
+  in
+  is "after it" (body ^ beside) ~cmd:command ~documents:docs;
+  is "before it" (beside ^ body) ~cmd:command ~documents:docs;
+  same "from us" command (parsed (Frame.request ~id:1 (Document (Bson.fields command @ [ ("documents", l docs) ]))));
+  is "none" (body ^ "\001" ^ int32 14 ^ "documents\000") ~cmd:(Bson.Document (Bson.fields command @ [ ("documents", l []) ])) ~documents:[]
 
 let%test_unit "the old kind of query, which some drivers begin with" =
   let old = message 2004 (int32 0 ^ "admin.$cmd\000" ^ int32 0 ^ int32 (-1) ^ Codec.encode (d [ ("isMaster", i 1) ])) in
@@ -143,6 +155,6 @@ let%test_unit "what is wrong with a message" =
   is "of one more" 10334 (msg [ of_size 33_619_969 ]);
   is "one that only says so" 22 (msg [ "\000" ^ int32 33_619_969 ^ "\000" ]);
   let many = String.concat "" (List.init 150_000 (fun _ -> nested 0)) in
-  match (parsed (msg [ body; sequence many ])).command with
-  | Ok command -> check "as many as show that there are too many" (List.length (Fields.list command "documents") = 100_001)
-  | Error (_, why) -> fail why
+  match parsed (msg [ body; sequence many ]) with
+  | { command = Ok _; documents; _ } -> check "as many as show that there are too many" (List.length documents = 100_001)
+  | { command = Error (_, why); _ } -> fail why

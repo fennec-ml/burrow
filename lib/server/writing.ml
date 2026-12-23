@@ -198,18 +198,23 @@ let is_bucket (ask : Ask.t) into doc =
 let inserted = { n = 1; modified = 0; upserted = None }
 let made_id (ask : Ask.t) () = Ask.made ask (fun () -> Bson.Object_id (Id.object_id ()))
 
-let insert (ask : Ask.t) into index doc =
+let put_in (ask : Ask.t) into index ~several put =
   Counts.add ask.server.counts Insert 1;
-  let make_id = made_id ask in
   let run tx =
     Running.step ask.running;
     only_outside ask into not_in_a_transaction;
-    let effort = if Profiles.any ask.server.profiles then Some (Ask.effort ask) else None in
-    if is_bucket ask into doc then Engine.insert_raw into.engine ~tx ?effort into.collection doc
-    else ignore (Engine.insert into.engine ~tx ?effort ~make_id into.collection doc);
+    put tx (if Profiles.any ask.server.profiles then Some (Ask.effort ask) else None);
     inserted
   in
-  { index; into; several = is_bucket ask into doc; run }
+  { index; into; several; run }
+
+let insert ask into index doc =
+  if is_bucket ask into doc then put_in ask into index ~several:true (fun tx effort -> Engine.insert_raw into.engine ~tx ?effort into.collection doc)
+  else put_in ask into index ~several:false (fun tx effort -> ignore (Engine.insert into.engine ~tx ?effort ~make_id:(made_id ask) into.collection doc))
+
+let insert_encoded ask into index doc =
+  if Ask.is_raw ask into.collection then insert ask into index (Codec.decode doc)
+  else put_in ask into index ~several:false (fun tx effort -> Engine.insert_encoded into.engine ~tx ?effort ~make_id:(made_id ask) into.collection doc)
 
 type change = {
   selector : Bson.t;
@@ -302,12 +307,13 @@ let delete (ask : Ask.t) into ~said index ~selector ~multi ~hint =
 let shared = Fields.[ ("ordered", Flag); ("bypassDocumentValidation", Truth); ("bypassEmptyTsReplacement", Flag) ]
 let is_ordered (ask : Ask.t) = Fields.flag ~default:true ask.cmd "ordered"
 
-let batch (ask : Ask.t) name =
-  let l = Fields.list ask.cmd name in
-  let n = List.length l in
+let not_too_many statements =
+  let n = List.length statements in
   if n = 0 || n > Status.largest_batch then
     Refused.refuse 16 "Write batch sizes must be between 1 and %d. Got %d operations." Status.largest_batch n;
-  l
+  statements
+
+let batch (ask : Ask.t) name = not_too_many (Fields.list ask.cmd name)
 
 (* An answer has to fit into a message: of very many errors the later ones have their number only. *)
 let most_told = 1024 * 1024
@@ -332,7 +338,9 @@ let insert_fields = shared @ Fields.[ Meant.field; ("documents", Each Object) ]
 
 let insert_all (ask : Ask.t) =
   let into = into ask (Ask.collection ask) in
-  let outcome = run_all ask (insert ask into) (batch ask "documents") in
+  let outcome =
+    if ask.documents = [] then run_all ask (insert ask into) (batch ask "documents") else run_all ask (insert_encoded ask into) (not_too_many ask.documents)
+  in
   Answer.values ([ ("n", total outcome (fun did -> did.n)) ] @ errors outcome @ again outcome)
 
 let update_statement =

@@ -7,6 +7,7 @@ type message = {
   id : int;
   command : (Bson.t, int * string) result;
       (** whole, with the documents that came beside it, and with ["$db"]; or what is wrong with it, with MongoDB's number, for its sender *)
+  documents : string list;  (** but for those that came beside an [insert], which are as they were sent, and not in [command] *)
   size : int;  (** the bytes that it had *)
   old : bool;  (** an OP_QUERY, as some drivers begin with; it is answered in kind, if it is a command *)
   no_reply : bool;  (** the sender does not wait for an answer *)

@@ -199,6 +199,10 @@ type updated = Write.updated = { matched : int; modified : int; upserted : Bson.
 val insert : t -> ?tx:session -> ?effort:Effort.t -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
 (** Gives back the [_id], an ObjectId made here if there was none. *)
 
+val insert_encoded : t -> ?tx:session -> ?effort:Effort.t -> ?make_id:(unit -> Bson.t) -> collection -> string -> unit
+(** The same for one that is encoded already, which is faster: mostly it can be kept as it is, and nobody has to read it.
+    @raise Codec.Malformed if it is none *)
+
 val insert_raw : t -> ?tx:session -> ?effort:Effort.t -> collection -> Bson.t -> unit
 (** All measurements of a bucket as a [mongod] has it, see {!Raw_bucket}, into a time series.
     @raise Query.Refused.Refused (121) if it is none, and (11000) if it is there already *)

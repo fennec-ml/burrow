@@ -11,6 +11,7 @@ module Gathered = Gathered
 module Kind = Kind
 module Oplog = Oplog
 module Replica = Replica
+module Sent = Sent
 module Store = Store
 module Turns = Turns
 module Validation = Validation

@@ -390,6 +390,12 @@ let insert_in t w ?make_id c doc =
 
 let insert t ?tx ?effort ?make_id c doc = writing t ?tx ?effort c (fun w -> insert_in t w c ?make_id doc)
 
+let insert_encoded t ?tx ?effort ?make_id c encoded =
+  writing t ?tx ?effort c (fun w ->
+      match if Catalog.series w c = None && Place.has_ids c then Sent.arranged encoded else "" with
+      | "" -> ignore (insert_in t w c ?make_id (Codec.decode encoded))
+      | encoded -> Write.insert_arranged t.write w c encoded)
+
 let insert_raw t ?tx ?effort c doc =
   writing t ?tx ?effort c (fun w ->
       match Catalog.series w c with

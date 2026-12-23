@@ -108,8 +108,11 @@ let with_concern (ask : Ask.t) (c : Commands.t) ~writes ~in_transaction f =
 (* only who profiles wants to know of each statement *)
 let begin_to_see server name = Seen.start ~each:(Profiler.is_on server && List.mem name [ "update"; "delete"; "bulkWrite" ]) ()
 
-let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
-  Fields.check c.fields c.name cmd;
+(* what came beside a command is there, and has been looked at *)
+let with_documents documents cmd = if documents = [] then cmd else Bson.Document (Bson.fields cmd @ [ ("documents", Array []) ])
+
+let ask_of server (peer : Peer.t) running ~size ~documents cmd (c : Commands.t) : Ask.t =
+  Fields.check c.fields c.name (with_documents documents cmd);
   Options.check cmd;
   Stable.check ~needed:server.Server.tuning.needs_version ~name:c.name cmd;
   let db = match Fields.text cmd "$db" with Some db -> db | None -> Fields.missing c.name "$db" in
@@ -118,7 +121,7 @@ let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.sessions) session;
-  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; snapshot = None;
+  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; documents; size; session; place = None; snapshot = None;
     retry = None; seen = begin_to_see server c.name }
 
 let perform (ask : Ask.t) (c : Commands.t) =
@@ -159,7 +162,7 @@ let tell_what_does_not_fit (ask : Ask.t) =
   let tell (m : Seen.misfit) = Peer.tell ask.peer (Unfit { ns = m.ns; document = m.document; why = Misfit.info ?collation:m.collation ~rule:m.rule m.document; taken = m.taken }) in
   List.iter tell (Seen.misfits ask.seen)
 
-let run server peer running ~size cmd =
+let run server peer running ~size ~documents cmd =
   let refused : exn -> Answer.error = function
     | Engine.Closed -> { code = 91; why = "the database is closed"; more = [] }
     | e -> (
@@ -168,7 +171,7 @@ let run server peer running ~size cmd =
       | None -> raise e)
   in
   let done_ ask c result = note_what_it_read ask; tell_what_does_not_fit ask; Profiler.note ask ~about:c.Commands.about result in
-  match let c = find cmd in Access.check_login server peer ~name:c.name; (ask_of server peer running ~size cmd c, c) with
+  match let c = find cmd in Access.check_login server peer ~name:c.name; (ask_of server peer running ~size ~documents cmd c, c) with
   | exception e -> Answer.refused (refused e)
   | ask, c -> (
     match Running.work running (fun () -> perform ask c) with

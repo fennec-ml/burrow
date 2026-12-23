@@ -52,21 +52,23 @@ let send t (pieces, length) =
 
 (* ---- commands ------------------------------------------------------------------------------------------- *)
 
-let do_ t running ~size ~name (cmd : Bson.t) =
+let run t running ({ size; documents; _ } : Frame.message) cmd = Dispatch.run t.server t.peer running ~size ~documents cmd
+
+let do_ t running message ~name (cmd : Bson.t) =
   let ok answer = answer @ Answer.values [ ("ok", Float 1.) ] in
   match name with
   | "saslStart" -> ok (Login.begin_ t.login cmd)
   | "saslContinue" -> ok (Login.go_on t.login cmd)
   | "logout" -> Login.out t.login; ok []
-  | "hello" | "isMaster" | "ismaster" -> Dispatch.run t.server t.peer running ~size cmd @ Login.with_hello t.login cmd
-  | _ -> Dispatch.run t.server t.peer running ~size cmd
+  | "hello" | "isMaster" | "ismaster" -> run t running message cmd @ Login.with_hello t.login cmd
+  | _ -> run t running message cmd
 
-let do_ t running ~size ~name ~db cmd =
+let do_ t running (message : Frame.message) ~name ~db cmd =
   match t.server.failing with
-  | None -> do_ t running ~size ~name cmd
+  | None -> do_ t running message ~name cmd
   | Some failing ->
     let names = match Commands.find name with Some c -> c.name :: c.also | None -> [ name ] in
-    Failing.command failing t.peer running ~names ~db cmd (fun () -> do_ t running ~size ~name cmd)
+    Failing.command failing t.peer running ~names ~db ~beside:(List.length message.documents) cmd (fun () -> do_ t running message ~name cmd)
 
 (* A command as it is told to who may not give it: not all of a large one. *)
 let shown (cmd : Bson.t) =
@@ -89,7 +91,7 @@ let tell_of_login t ~name ~db cmd ~seconds =
     Peer.tell t.peer
       (Slow { command = name; db; seconds; asked = Shown.for_others cmd; origin = None; plan = None; keys = 0; documents = 0; returned = None; error = None })
 
-let answer t ~size cmd =
+let answer t message cmd =
   let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in
   let db = Option.value ~default:"" (Fields.text cmd "$db") in
   let server = t.server in
@@ -100,7 +102,7 @@ let answer t ~size cmd =
   let refuse code why = Answer.refused { code; why; more = [] } in
   let answer =
     with_times t ~db @@ fun () ->
-    match Running.work running (fun () -> do_ t running ~size ~name ~db cmd) with
+    match Running.work running (fun () -> do_ t running message ~name ~db cmd) with
     | answer -> answer
     | exception Scram.Failed -> refuse 18 "Authentication failed."
     | exception Access.Denied ->
@@ -144,7 +146,7 @@ let is_ending t = Eio.Promise.is_resolved t.server.ending
 
 let exchange t (message : Frame.message) cmd =
   let rec go nth cmd =
-    let answer = answer t ~size:message.size cmd in
+    let answer = answer t message cmd in
     let next = if message.goes_on then next cmd answer else None in
     Fun.protect ~finally:(fun () -> Answer.give_back answer) (fun () ->
         if not message.no_reply then send t (Frame.reply message ~nth ~more:(next <> None) answer));

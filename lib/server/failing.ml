@@ -123,14 +123,15 @@ let written (answer : Answer.t) =
   let before = match (value "retriedStmtIds", value "retriedStmtId") with Array l, _ -> List.length l | _, Int _ -> 1 | _ -> 0 in
   sum + found - before
 
-let statements cmd = List.fold_left (fun n name -> max n (List.length (Fields.list cmd name))) 1 [ "documents"; "updates"; "deletes"; "ops" ]
+let statements cmd ~beside =
+  List.fold_left (fun n name -> max n (List.length (Fields.list cmd name))) (max 1 beside) [ "documents"; "updates"; "deletes"; "ops" ]
 
-let write t ~commits cmd f =
+let write t ~commits ~beside cmd f =
   let p = t.write in
   let data = p.data in
   let closes = Fields.flag ~default:true data "closeConnection" in
   match Fields.number data "failBeforeCommitExceptionCode" with
-  | Some code when comes_in p (statements cmd) -> if closes then raise Closed else refused t data cmd code "Failing write due to failpoint. The write must not be reflected."
+  | Some code when comes_in p (statements cmd ~beside) -> if closes then raise Closed else refused t data cmd code "Failing write due to failpoint. The write must not be reflected."
   | Some _ -> f ()
   | None ->
     let answer = f () in
@@ -142,11 +143,11 @@ let more t ~limited =
   if comes t.more then
     Refused.refuse (Option.value ~default:1 (Fields.number t.more.data "errorCode")) "Hit the 'failGetMoreAfterCursorCheckout' failpoint"
 
-let command t peer running ~names ~db cmd f =
+let command t peer running ~names ~db ~beside cmd f =
   let is name = List.mem name names in
   let commits = is "commitTransaction" in
   if is "configureFailPoint" then f ()
   else if Fields.there cmd "maxTimeMS" && comes t.time then Answer.refused { code = 50; why = "operation exceeded time limit"; more = [] }
   else if is_meant t.command.data peer ~names ~db cmd && comes t.command then fail t running cmd f
-  else if t.write.mode <> Off && Fields.there cmd "txnNumber" && (commits || not (Fields.there cmd "autocommit")) then write t ~commits cmd f
+  else if t.write.mode <> Off && Fields.there cmd "txnNumber" && (commits || not (Fields.there cmd "autocommit")) then write t ~commits ~beside cmd f
   else f ()

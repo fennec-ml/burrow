@@ -21,6 +21,9 @@ val records : t -> work -> Catalog.collection -> Store.db
 val insert : t -> work -> Catalog.collection -> ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t
 (** Its id, made here if it has none. *)
 
+val insert_arranged : t -> work -> Catalog.collection -> string -> unit
+(** One that {!Sent.arranged} has given back. *)
+
 val update :
   t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list -> ?vars:Query.Vars.t ->
   ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated

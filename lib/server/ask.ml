@@ -10,6 +10,7 @@ type t = {
   db : string;
   name : string;
   cmd : Bson.t;
+  documents : string list;
   size : int;
   session : string option;
   place : Transaction.place option;

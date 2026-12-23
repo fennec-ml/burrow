@@ -38,6 +38,7 @@ let of_new (w : work) (c : Catalog.collection) ~id doc ~encoded =
     | Some entries when Filling.take_new entries index.spec ~id encoded -> Waiting (index, entries) :: moves
     | _ -> (
       match
+        let doc = Lazy.force doc in
         let now = Index.entries index.spec doc and texts = Texts.of_change index ~id ~after:doc () in
         if Key.guards index.spec then check_alone w index ~id doc now.keys;
         (now, texts)

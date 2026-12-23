@@ -8,7 +8,7 @@ let put (t : Write.t) (w : Write.work) c ?before (bucket : Bucket.t) what =
   Store.put w.txn (Write.records t w c) key encoded;
   Entries.write t.catalog w c ~id:key entries;
   if Write.is_logged t c then Write.log t w c ~id:bucket.id (what encoded);
-  Catalog.changed w c ~after:doc ()
+  Catalog.changed w c (Live.written ~after:doc)
 
 (* ---- new measurements ------------------------------------------------------------------------------------- *)
 

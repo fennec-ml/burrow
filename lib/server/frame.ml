@@ -4,7 +4,15 @@ exception Malformed of string
 
 external checksum : string -> int -> int = "burrow_checksum" [@@noalloc]
 
-type message = { id : int; command : (Bson.t, int * string) result; size : int; old : bool; no_reply : bool; goes_on : bool }
+type message = {
+  id : int;
+  command : (Bson.t, int * string) result;
+  documents : string list;
+  size : int;
+  old : bool;
+  no_reply : bool;
+  goes_on : bool;
+}
 
 let malformed why = raise (Malformed why)
 let refuse = Query.Refused.refuse
@@ -23,20 +31,38 @@ let text s at =
 (* No command takes more, and to see that there are too many one more is enough. *)
 let most_beside = 100_001
 
-let docs s first last =
+let sequence s first last read =
   let rec go n docs at =
     if at = last || n = most_beside then List.rev docs
     else
       let () = Query.Pace.at n in
-      let doc, next = Codec.decode_at s at in
+      let doc, next = read s at in
       if next > last then refuse invalid "a document that leads out of its sequence";
       go (n + 1) (doc :: docs) next
   in
   go 0 [] first
 
-let add fields (name, docs) =
-  if List.mem_assoc name fields then refuse 40433 "Duplicate field between body and document sequence %s" name;
-  fields @ [ (name, docs) ]
+(* as it is, once it is sure that it is one *)
+let encoded_at s at =
+  let next = match Sent.end_of s at with 0 -> snd (Codec.decode_at s at) | next -> next in
+  (String.sub s at (next - at), next)
+
+(* Those that are to be inserted are mostly kept as they are, and nobody has to read them. *)
+type beside = Read of Bson.t list | Encoded of string list
+
+let documents_beside name s first last = if name = "documents" then Encoded (sequence s first last encoded_at) else Read (sequence s first last Codec.decode_at)
+
+let whole_command body beside =
+  let is_insert = match body with ("insert", _) :: _ -> true | _ -> false in
+  let add (fields, documents) (name, docs) =
+    if List.mem_assoc name fields then refuse 40433 "Duplicate field between body and document sequence %s" name;
+    match docs with
+    | Encoded docs when is_insert && docs <> [] -> (fields, docs)
+    | Encoded docs -> (fields @ [ (name, Bson.Array (List.map Codec.decode docs)) ], documents)
+    | Read docs -> (fields @ [ (name, Bson.Array docs) ], documents)
+  in
+  let fields, documents = List.fold_left add (body, []) beside in
+  (Bson.Document fields, documents)
 
 (* The bytes of a command, without what stands beside it, and how much can stand there: twice at the most, or a mongod closes the connection. *)
 let largest = 33_619_968
@@ -69,15 +95,15 @@ let msg s flags =
         if last <= at + 5 || last > end_ then refuse 15 "a sequence of documents that leads out of the message";
         let name, first = text s (at + 5) in
         if List.mem_assoc name beside then refuse 40431 "Duplicate document sequence: %s" name;
-        sections last body ((name, Bson.Array (docs s first last)) :: beside)
+        sections last body ((name, documents_beside name s first last) :: beside)
       | kind -> refuse 40432 "Unknown section kind %d" (Char.code kind)
   in
   match sections (header + 4) None [] with
   | Some body, beside ->
-    let fields = List.fold_left add (Bson.fields body) (List.rev beside) in
+    let command = whole_command (Bson.fields body) (List.rev beside) in
     (* a mongod says what else is wrong with a message, and closes the connection if it is only this *)
     if has_checksum && checksum s end_ <> int32 s end_ then malformed "a checksum that is not of these bytes";
-    Bson.Document fields
+    command
   | None, _ -> refuse 40587 "OP_MSG messages must have a body"
 
 (* what drivers sent until 2017 *)
@@ -103,11 +129,15 @@ let told command =
 let parse s =
   let size = String.length s in
   if size < header + 4 || int32 s 0 <> size then malformed "a message of another length than it says";
-  let flags = int32 s header and message = { id = int32 s 4; command = Error (0, ""); size; old = false; no_reply = false; goes_on = false } in
+  let flags = int32 s header in
+  let message = { id = int32 s 4; command = Error (0, ""); documents = []; size; old = false; no_reply = false; goes_on = false } in
   match int32 s 12 with
   | op when op = op_msg ->
     if flags land unknown <> 0 then malformed (Printf.sprintf "the flags %#x" flags);
-    { message with command = told (fun () -> msg s flags); no_reply = flags land more_to_come <> 0; goes_on = flags land exhaust_allowed <> 0 }
+    let message = { message with no_reply = flags land more_to_come <> 0; goes_on = flags land exhaust_allowed <> 0 } in
+    (match told (fun () -> msg s flags) with
+     | Ok (command, documents) -> { message with command = Ok command; documents }
+     | Error _ as wrong -> { message with command = wrong })
   | op when op = op_query ->
     let wrong (code, why) = if code = no_more then (code, why) else (invalid, "Client Error: bad object in message: " ^ why) in
     { message with command = Result.map_error wrong (told (fun () -> query s)); old = true }
@@ -174,6 +204,21 @@ let reply m ?(nth = 0) ?(more = false) parts =
 
 let size parts = let _, until, apart = Codec.assemble_after (header + before_document) parts in length_with apart until
 
+(* the documents of an insert come beside it, as from every driver *)
 let request ~id command =
-  let pieces, length = message ~op:op_msg ~id ~to_:0 ~before:before_document (List.map (fun (name, v) -> (name, Codec.Value v)) (Bson.fields command)) in
-  Bytes.unsafe_to_string (in_one pieces length)
+  let is_beside (name, (v : Bson.t)) =
+    name = "documents" && match v with Array docs -> docs <> [] && List.for_all (function Bson.Document _ -> true | _ -> false) docs | _ -> false
+  in
+  let beside, fields = match Bson.fields command with ("insert", _) :: _ as fields -> List.partition is_beside fields | fields -> ([], fields) in
+  let sequence =
+    match beside with
+    | [ (name, Array docs) ] ->
+      let docs = String.concat "" ((name ^ "\000") :: List.map Codec.encode docs) and head = Bytes.make 5 '\001' in
+      Bytes.set_int32_le head 1 (Int32.of_int (4 + String.length docs));
+      Bytes.to_string head ^ docs
+    | _ -> ""
+  in
+  let pieces, length = message ~op:op_msg ~id ~to_:0 ~before:before_document (List.map (fun (name, v) -> (name, Codec.Value v)) fields) in
+  let whole = in_one pieces length in
+  Bytes.set_int32_le whole 0 (Int32.of_int (length + String.length sequence));
+  Bytes.unsafe_to_string whole ^ sequence

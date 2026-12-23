@@ -28,6 +28,60 @@ let%test_unit "several at once, until one is refused or past it" =
       check "not ordered" (ok (Engine.insert_many db c ~ordered:false (doc 4 [] :: docs)) = [ true; false; false; true ]);
       check_ids "in the end" [ "1"; "2"; "3"; "4" ] (Engine.find db c all))
 
+(* Some have their _id elsewhere, or none, or one that is taken, and some are not what their collection wants. *)
+let%test_unit "a document that is encoded goes in as any other does" =
+  let documents =
+    let one n =
+      let id = ("_id", i (if n mod 9 = 8 then n - 5 else n)) and at = Bson.doc [ ("type", s "Point"); ("coordinates", l [ i n; i n ]) ] in
+      let fields = [ ("n", i (n mod 50)); ("tags", l [ i n; s "x" ]); ("at", at); ("t", Bson.Date (Int64.of_int (1000 * n))); ("words", s (if n mod 2 = 0 then "sand" else "fox")) ] in
+      let fields = if n mod 11 = 0 then List.tl fields else fields in
+      d (match n mod 4 with 0 -> id :: fields | 1 -> fields @ [ id ] | 2 -> List.concat [ take 2 fields; [ id ]; drop 2 fields ] | _ -> fields)
+    in
+    List.init 60 one
+  in
+  let into db name ~prepare ~observed insert =
+    let c = Engine.collection db name and made = ref 1000 and heard = ref [] in
+    prepare c;
+    let tell what fields = heard := (what ^ Bson.to_string fields) :: !heard in
+    let hear = Observer.by_fields ~added:(fun id f -> tell ("+" ^ id) f) ~changed:(fun id f _ -> tell ("~" ^ id) f) ~removed:(fun id -> tell ("-" ^ id) all) in
+    let stop = if observed then Engine.observe db c (Backend.query ()) hear else ignore in
+    let put doc = match insert db c (fun () -> incr made; i !made) doc with () -> "in" | exception Refused.Refused (code, _) -> string_of_int code in
+    let results = List.map put documents in
+    stop ();
+    let found = Engine.find db c all in
+    check "nothing is wrong with it" ((Engine.check db c).wrong = []);
+    (results, found, List.rev !heard)
+  in
+  let alike ?(observed = true) what prepare =
+    with_db (fun db ->
+        let usual db c make_id doc = ignore (Engine.insert db ~make_id c doc) and encoded db c make_id doc = Engine.insert_encoded db ~make_id c (Codec.encode doc) in
+        let results, found, heard = into db "usual" ~prepare:(prepare db) ~observed usual and also, found_also, heard_also = into db "encoded" ~prepare:(prepare db) ~observed encoded in
+        check_eq (what ^ ": taken or refused") ~show:(String.concat " ") ~expected:results ~got:also;
+        check (what ^ ": some are taken") (List.mem "in" results);
+        check_docs (what ^ ": what is there") found found_also;
+        check_eq (what ^ ": what is heard") ~show:(String.concat "\n") ~expected:heard ~got:heard_also)
+  in
+  alike "no index" (fun _ _ -> ());
+  alike "with indexes" (fun db c ->
+      index ~unique:true ~partial:(d [ ("n", d [ ("$exists", Bson.Bool true) ]) ]) db c [ ("n", up) ];
+      index db c [ ("tags", up); ("t", down) ];
+      index db c [ ("at", s "2dsphere") ];
+      index ~sparse:true db c [ ("words", s "hashed") ]);
+  alike "with a rule" (fun db c -> Engine.set_validation db c (Validation.make (d [ ("n", d [ ("$lt", i 40) ]) ])));
+  let of_kind kind db c = Engine.create_collection db c ~kind () in
+  alike "capped" (of_kind (Kind.capped ~most:20 100_000));
+  alike "clustered" (of_kind (Kind.clustered ()));
+  alike "measured" ~observed:false (of_kind (Kind.series ~meta:"words" "t"))
+
+let%test_unit "what is not whole does not go in" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" and whole = Codec.encode (doc 1 [ ("a", s "text") ]) in
+      for n = 0 to String.length whole - 1 do
+        check_raises "a part" (function Codec.Malformed _ | Invalid_argument _ -> true | _ -> false) (fun () -> Engine.insert_encoded db c (String.sub whole 0 n))
+      done;
+      refused 10334 (fun () -> Engine.insert_encoded db c (Codec.encode (doc 1 [ ("a", s (String.make Limits.largest 'x')) ])));
+      check_docs "nothing is there" [] (Engine.find db c all))
+
 let%test_unit "an update changes all it matches or none" =
   with_docs (List.init 5 (fun n -> doc n [ ("n", i n) ])) (fun db c ->
       index ~unique:true db c [ ("n", up) ];
