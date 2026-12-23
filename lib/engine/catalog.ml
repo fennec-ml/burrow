@@ -214,7 +214,7 @@ let copy (w : [ `W ] work) from into =
   Store.clear w.txn into;
   Seq.iter (fun (key, data) -> Store.put w.txn into key data) (Store.entries_of w.txn from Store.everything)
 
-(* [into] is not listed, or dropped in the same transaction *)
+(* The indexes are usable, and [into] is not listed, or dropped in the same transaction. *)
 let rename t w c into =
   let records = Store.db w.txn (records_table into.name) in
   Option.iter (fun from -> copy w from records) (table w c);
@@ -224,8 +224,8 @@ let rename t w c into =
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
-    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:i.ready;
-    { i with table }
+    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:true;
+    { i with table; ready = true }
   in
   let indexes = List.map index c.indexes in
   drop t w c;

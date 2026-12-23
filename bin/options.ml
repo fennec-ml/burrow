@@ -51,7 +51,7 @@ let logging =
 (* ---- what makes no difference here ------------------------------------------------------------------------- *)
 
 let stores_with_lmdb = "Burrow keeps its data with LMDB, and the system decides how much of it stays in memory"
-let waits_for_the_disk = "a write that is answered is on the disk"
+let saves_often = "Burrow saves what was written ten times a second, and at once if a client asks for it with j: true or w: majority"
 let one_server = "Burrow is one server, and there are no other members that this could be about"
 let uncompressed = "Burrow answers without compression, which clients take"
 let no_javascript = "there is no JavaScript in Burrow"
@@ -75,9 +75,9 @@ let without_effect =
     idle stores_with_lmdb "storage.mmapv1.smallFiles" [ "smallfiles" ] Flag;
     idle stores_with_lmdb "storage.mmapv1.preallocDataFiles" [ "noprealloc" ] Flag;
     idle "each database has a directory of its own" "storage.directoryPerDB" [ "directoryperdb" ] Flag;
-    idle waits_for_the_disk "storage.syncPeriodSecs" [ "syncdelay" ] Number;
-    idle waits_for_the_disk "storage.journal.commitIntervalMs" [ "journalCommitInterval" ] Whole;
-    idle waits_for_the_disk "storage.journal.enabled" [] Flag;
+    idle saves_often "storage.syncPeriodSecs" [ "syncdelay" ] Number;
+    idle saves_often "storage.journal.commitIntervalMs" [ "journalCommitInterval" ] Whole;
+    idle saves_often "storage.journal.enabled" [] Flag;
     idle "Burrow's log keeps as many entries as it needs to" "replication.oplogSizeMB" [ "oplogSize" ] Whole;
     idle "Burrow's log keeps as many entries as it needs to" "storage.oplogMinRetentionHours" [ "oplogMinRetentionHours" ] Number;
     idle "what is read was committed" "replication.enableMajorityReadConcern" [ "enableMajorityReadConcern" ] Flag;

@@ -636,7 +636,7 @@ let drop_in t (w : Write.work) name =
     true
 
 let drop_logged t w name = if drop_in t w name then command t w name "drop" Null
-let drop_collection t name = submit t ~alone:true (fun w -> drop_logged t w name)
+let drop_collection t ?tx name = change t ?tx (fun w -> drop_logged t w name)
 
 let drop_all t =
   submit t ~alone:true (fun w ->
@@ -647,7 +647,7 @@ let drop_all t =
 let rename_in t (w : Write.work) name into =
   match Catalog.existing ~within:w t.catalog name with
   | None -> Query.Refused.refuse 26 "Source collection %s does not exist" name
-  | Some c when List.exists (fun (i : Catalog.index) -> not i.ready) c.indexes ->
+  | Some c when not (List.for_all (Catalog.usable w) c.indexes) ->
     Query.Refused.refuse 117 "an index of %s is being built" name
   | Some c ->
     Views.refuse w c;
@@ -657,10 +657,10 @@ let rename_in t (w : Write.work) name into =
     if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) docs;
     if observed target then List.iter (fun doc -> Catalog.changed w target ~after:doc ()) docs
 
-let rename_collection t ?(replace = false) name ~into =
+let rename_collection t ?tx ?(replace = false) name ~into =
   let c = collection t into in
   if name <> into then
-    submit t ~alone:true (fun w ->
+    change t ?tx (fun w ->
         if c.listed && not replace then Query.Refused.refuse 48 "target namespace exists";
         let over = drop_in t w into in
         rename_in t w name into;
@@ -863,13 +863,22 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?(oplog_keep = 1_000_0
 
 let is_closed t = Atomic.get t.closed
 
-let close t =
-  if not (Atomic.exchange t.closed true) then begin
+let ended t ~already close_store =
+  if Atomic.exchange t.closed true then already
+  else begin
     Eio.Stream.add t.queue None;
     Eio.Promise.await t.ended;
     refuse_rest t;
-    Eio.Mutex.use_rw ~protect:true t.lock (fun () -> Store.close t.store)
+    Eio.Mutex.use_rw ~protect:true t.lock (fun () -> close_store t.store)
   end
+
+let close t = ended t ~already:() Store.close
+
+(* What is written after that has a number from [next] on, and then the files stay. *)
+let destroy t =
+  match submit t ~alone:true (fun w -> if Catalog.all t.catalog = [] then Some (Store.id w.txn) else None) with
+  | Some next -> ended t ~already:false (Store.destroy ~next)
+  | None -> false
 
 let backup t ?(compact = true) dir = Store.backup t.store ~dir ~compact
 let usage t = Store.usage t.store

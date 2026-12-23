@@ -39,6 +39,9 @@ val find : t -> string -> Engine.t option
 
 val get : t -> string -> Engine.t
 val way : t -> string -> Transaction.way
+val dropped : t -> string -> Engine.t -> unit
+(** To be called once there are no collections in it any more. *)
+
 val each_database : t -> (Engine.t -> unit) -> unit
 
 (** {1 What ends} *)

@@ -23,6 +23,7 @@ type t = {
   replica_set : string option;
   slow_ms : int;
   parameters : (string * string) list;
+  test_commands : bool;  (** clients may make commands fail *)
   log : log;
   fork : bool;
   pid_file : string option;
