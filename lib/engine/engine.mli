@@ -191,8 +191,8 @@ val find_and_modify :
 (** Changes the first document that matches, and gives it back as it was and as it is. *)
 
 val find :
-  t -> ?tx:session -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t ->
-  Bson.t list
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t ->
+  collection -> Bson.t -> Bson.t list
 
 val find_one : t -> ?tx:session -> ?sort:Bson.t -> ?skip:int -> ?fields:Bson.t -> collection -> Bson.t -> Bson.t option
 
@@ -222,9 +222,11 @@ val aggregate_over :
 (** The same over documents that are in no collection, as those of [$documents]. *)
 
 val plan :
-  t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> collection -> Bson.t ->
+  t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int ->
+  ?distinct:string -> collection -> Bson.t ->
   Query.Plan.about Query.Plan.t option
-(** How a query would be answered: which indexes it reads, from where to where. [None] if the collection is not there.
+(** How a query would be answered, or {!distinct} for this field: which indexes it reads, from where to where. [None] if the collection is not
+    there.
     @raise Query.Refused.Refused (166) for a view: ask with its pipeline, see {!below} *)
 
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
@@ -233,7 +235,8 @@ val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** {3 In parts}
 
     For a result that should not be in memory all at once. In between nothing is held, others write, and what comes next is
-    as it is then: without what is gone meanwhile. If the whole collection is, that is refused (175). *)
+    as it is then: without what is gone meanwhile. If the whole collection is, that is refused (175). Through an index only the place in it is
+    kept, so that a document that is moved there meanwhile can come twice, or not at all, as with MongoDB. *)
 
 type cursor
 
@@ -287,8 +290,8 @@ val fence : collection -> (unit -> unit) -> unit
 (** {2 Indexes and validation} *)
 
 val ensure_index :
-  ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> t -> ?tx:session -> collection -> name:string -> keys:Bson.t ->
-  unique:bool -> sparse:bool -> unit
+  ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> t -> ?tx:session -> ?pace:(unit -> unit) -> collection ->
+  name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
 (** Does nothing if there is this index already. Others write while it is built, except for a [unique] one. If the process ends
     meanwhile, it is built when the database is opened again. One that is made in a transaction is built in it.
     @param partial only documents that match are in it

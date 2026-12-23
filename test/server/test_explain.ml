@@ -69,6 +69,10 @@ let%test_unit "other commands" =
       shows "counted in an index" "COUNT 4 counted (COUNT_SCAN n_1 4 keys)" [ ("count", s "c"); ("query", three) ];
       shows "no further than asked" "COUNT 2 counted (COUNT_SCAN n_1 2 keys)" [ ("count", s "c"); ("query", three); ("limit", i 2) ];
       shows "different values" {|FETCH 4 docs (IXSCAN n_1 "[3, 3]" 4 keys)|} [ ("distinct", s "c"); ("key", s "s"); ("query", three) ];
+      ignore (run [ ("insert", s "many"); ("documents", l (List.init 1000 (fun n -> d [ ("_id", i n); ("n", i (n mod 5)) ]))) ]);
+      ignore (run [ ("createIndexes", s "many"); ("indexes", l [ index "n_1" [ ("n", i 1) ] ]) ]);
+      shows "one entry for each value" {|DISTINCT_SCAN n_1 "[MinKey, MaxKey]" 5 keys 5 docs|} [ ("distinct", s "many"); ("key", s "n") ];
+      shows "of some values" {|DISTINCT_SCAN n_1 "(2, inf]" 2 keys 2 docs|} [ ("distinct", s "many"); ("key", s "n"); ("query", d [ ("n", d [ ("$gt", i 2) ]) ]) ];
       let change q more = l [ d (("q", q) :: ("u", d [ ("$set", d [ ("z", i 1) ]) ]) :: more) ] in
       shows "all of them updated" {|UPDATE 4 modified (FETCH 4 docs (IXSCAN n_1 "[3, 3]" 4 keys))|} [ ("update", s "c"); ("updates", change three [ ("multi", yes) ]) ];
       shows "one by its id" "EXPRESS_UPDATE _id_ 1 keys 1 docs 1 modified 0 deleted" [ ("update", s "c"); ("updates", change (d [ ("_id", i 3) ]) []) ];

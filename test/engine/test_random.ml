@@ -111,20 +111,25 @@ let index_sets : (string * (Engine.t -> Engine.collection -> unit)) list =
 let same_docs = List.equal Bson.same
 let by_id = List.sort (fun a b -> Bson.compare (Option.get (Bson.get a "_id")) (Option.get (Bson.get b "_id")))
 
+let rec without_arrays : Bson.t -> Bson.t = function
+  | Array (x :: _) -> without_arrays x
+  | Array [] -> Null
+  | Document f -> Document (List.map (fun (k, v) -> (k, without_arrays v)) f)
+  | v -> v
+
+let rec without_long_ones : Bson.t -> Bson.t = function
+  | String s when String.length s > 100 -> String (String.sub s 0 3)
+  | Array l -> Array (List.map without_long_ones l)
+  | Document f -> Document (List.map (fun (k, v) -> (k, without_long_ones v)) f)
+  | v -> v
+
 (* An index with keys that are too long is in no order, so there have to be collections without any. *)
 let run_one name indexes seed ~arrays ~long =
   with_db ~log:logged (fun db ->
       Random.init seed;
       let c = Engine.collection db "t" and m = Minimongo.create () in
       indexes db c;
-      let rec fit : Bson.t -> Bson.t = function
-        | Array l when arrays -> Array (List.map fit l)
-        | Array (x :: _) -> fit x
-        | Array [] -> Null
-        | Document f -> Document (List.map (fun (k, v) -> (k, fit v)) f)
-        | String s when String.length s > 100 && not long -> String (String.sub s 0 8)
-        | v -> v
-      in
+      let fit v = let v = if arrays then v else without_arrays v in if long then v else without_long_ones v in
       let compare_both what q ours theirs =
         match (ours, theirs) with
         | Ok a, Ok b when same_docs a b -> ()
@@ -140,7 +145,8 @@ let run_one name indexes seed ~arrays ~long =
            let doc = fit (document ()) in
            let a = try_ (fun () -> Engine.insert db c doc) and b = try_ (fun () -> Minimongo.insert m doc) in
            (* two arrays in one index are refused by the one that has it *)
-           if a = Error 171 then ignore (Minimongo.remove m (d [ ("_id", Option.get (Bson.get doc "_id")) ])) else if Result.is_error a <> Result.is_error b then fail "one refuses the insert"
+           if a = Error 171 then (if Result.is_ok b then ignore (Minimongo.remove m (d [ ("_id", Option.get (Bson.get doc "_id")) ])))
+           else if Result.is_error a <> Result.is_error b then fail "one refuses the insert"
          | 5 | 6 -> (
            let q = selector 1 and u = fit (change ()) and multi = Random.bool () in
            let one = Engine.find db c ~sort:(d [ ("_id", up) ]) q in
@@ -167,6 +173,14 @@ let run_one name indexes seed ~arrays ~long =
           compare_both "find" text (try_ (fun () -> by_id (Engine.find db c q))) (try_ (fun () -> by_id (Minimongo.fetch (Minimongo.find m ~selector:q ()))));
           let count = try_ (fun () -> [ d [ ("n", i (Engine.count db c q)) ] ]) in
           compare_both "count" text count (try_ (fun () -> [ d [ ("n", i (Minimongo.count (Minimongo.find m ~selector:q ()))) ] ]));
+          let name = field () and among = if Random.int 3 = 0 then all else q in
+          let values = try_ (fun () -> Engine.distinct db c name among) in
+          let looked = try_ (fun () -> Query.Distinct.(values (path name)) (List.to_seq (Minimongo.fetch (Minimongo.find m ~selector:among ())))) in
+          (* which of equal numbers it is depends on the index *)
+          if not (Result.equal ~ok:(List.equal (fun a b -> Bson.compare a b = 0)) ~error:Int.equal values looked) then begin
+            let show = function Ok l -> String.concat ", " (List.map Bson.to_string l) | Error n -> Printf.sprintf "refused %d" n in
+            fail (Printf.sprintf "%s, seed %d: values of %s where %s\nengine: %s\nmemory: %s\n" name seed name (Bson.to_string among) (show values) (show looked))
+          end;
           let sort = sort () and skip = Random.int 4 and limit = Random.int 6 in
           let q =
             match Random.int 6 with
@@ -175,6 +189,12 @@ let run_one name indexes seed ~arrays ~long =
             | 3 -> d [ ("$and", l [ next_page sort; selector 1 ]) ]
             | _ -> q
           in
+          let in_parts () =
+            let cursor = Engine.cursor db c ~sort ~skip ~limit q and size = 1 + Random.int 9 in
+            let rec go parts = if Engine.at_end cursor then List.concat (List.rev parts) else go (Engine.next cursor size :: parts) in
+            go []
+          in
+          compare_both "in parts" text (try_ in_parts) (try_ (fun () -> Engine.find db c ~sort ~skip ~limit q));
           compare_both "sorted"
             (Printf.sprintf "%s sort %s skip %d limit %d: %s" (Bson.to_string q) (Bson.to_string sort) skip limit (Bson.to_string (Engine.explain db ~sort ~limit c q)))
             (try_ (fun () -> Engine.find db c ~sort ~skip ~limit q))
@@ -212,9 +232,36 @@ let different_values name indexes seed =
 (* more of them with BURROW_ROUNDS=1000 *)
 let rounds = Option.value ~default:12 (Option.bind (Sys.getenv_opt "BURROW_ROUNDS") int_of_string_opt)
 
+(* The values of a field are found by jumps where the keys are whole. Of a few documents all are read, so there are more than in the other test.
+   How often that was so is the result. *)
+let values_of_fields indexes ~arrays =
+  with_db (fun db ->
+      Random.init 1;
+      let c = Engine.collection db "t" in
+      indexes db c;
+      let add _ =
+        let doc = without_long_ones (document ()) in
+        let doc = if arrays then doc else without_arrays doc in
+        match try_ (fun () -> Engine.insert db c doc) with Ok _ -> Some doc | Error _ -> None
+      in
+      let docs = List.filter_map add (List.init 1500 Fun.id) in
+      let asked () =
+        let key = field () and q = if Random.bool () then all else selector 1 in
+        let matching = List.filter (Query.Matcher.matches (Query.Matcher.compile q)) docs in
+        let expected = Query.Distinct.(values (path key)) (List.to_seq matching) and got = Engine.distinct db c key q in
+        (* which of equal numbers it is depends on the index *)
+        if not (List.equal (fun a b -> Bson.compare a b = 0) expected got) then
+          fail (Printf.sprintf "%s of %s\nengine: %s\nmemory: %s\n" key (Bson.to_string q) (Bson.to_string (l got)) (Bson.to_string (l expected)));
+        match Engine.plan db ~distinct:key c q with Some plan when plan.each > 0 -> 1 | _ -> 0
+      in
+      List.fold_left (fun n () -> n + asked ()) 0 (List.init 100 ignore))
+
 let () =
   List.iter
     (fun (name, indexes) ->
+      test_unit ("values of fields, " ^ name) (fun () ->
+          let jumps = values_of_fields indexes ~arrays:false + values_of_fields indexes ~arrays:true in
+          check (Printf.sprintf "%d by jumps" jumps) (jumps >= 10));
       test_unit (name ^ " indexes") (fun () ->
           for seed = 1 to rounds do run_one name indexes seed ~arrays:(seed mod 2 = 0) ~long:(seed mod 4 < 2) done;
           for seed = 1 to rounds / 4 do different_values name indexes seed done))

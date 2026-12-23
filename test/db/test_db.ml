@@ -90,6 +90,32 @@ let%test_unit "and so does one that writes while it is committed" =
       ignore (insert c some);
       equal "all of them are there" 3 (count c every))
 
+(* how often another fiber could go on meanwhile *)
+let turns_beside f =
+  let over = ref false and turns = ref 0 in
+  Eio.Fiber.both (fun () -> f (); over := true) (fun () -> while not !over do incr turns; Eio.Fiber.yield () done);
+  !turns
+
+let%test_unit "what takes long lets others go on" =
+  on_disk (fun ~dir:_ db ->
+      let c = collection db "a" and many = 4000 in
+      let numbers = doc [ ("$range", Bson.array [ Int 0; Int 100 ]) ] in
+      let costly = doc [ ("$expr", doc [ ("$gt", Bson.array [ doc [ ("$size", doc [ ("$filter", doc [ ("input", numbers); ("cond", Bson.str "$$this") ]) ]) ]; Int 0 ]) ]) ] in
+      let long what f =
+        let turns = turns_beside f in
+        Hunt_unit.check (Printf.sprintf "%s: others had %d turns" what turns) (turns > 1)
+      in
+      let all what f = long what (fun () -> equal what many (f ())) in
+      all "insert_many" (fun () -> List.length (insert_many c (List.init many (fun n -> doc [ ("n", Bson.int n) ]))));
+      all "count" (fun () -> count c costly);
+      all "find" (fun () -> List.length (find c (Backend.query ~selector:costly ())));
+      all "iter" (fun () -> let n = ref 0 in iter ~size:10 c (Backend.query ~selector:costly ()) (fun _ -> incr n); !n);
+      all "distinct" (fun () -> List.length (distinct c "n" costly));
+      all "aggregate" (fun () -> List.length (aggregate c [ doc [ ("$match", costly) ] ]));
+      all "update" (fun () -> update c ~multi:true ~upsert:false costly (doc [ ("$inc", doc [ ("n", Int 1) ]) ]));
+      equal "but nobody in a transaction" true (turns_beside (fun () -> transaction (fun () -> equal "count" many (count c costly))) <= 2);
+      all "remove" (fun () -> remove c costly))
+
 let%test_unit "an address with a mistake, or a server without its driver, is refused with the reason" =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
