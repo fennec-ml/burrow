@@ -1,0 +1,130 @@
+/* Many rows at once, and of each field that is asked for a vector with their values. This is how those who find something, in documents, in the
+   columns of a time series or in an index, give it to those who calculate with it, and neither knows the other. */
+
+#ifndef BURROW_BATCH_H
+#define BURROW_BATCH_H
+
+#include "found.h"
+#include "path.h"
+
+/* at most so many rows in one, and so many words for a bit of each */
+enum { ROWS = 1024, WORDS = ROWS / 64 };
+
+/* ---- one value ------------------------------------------------------------------------------------------ */
+
+/* Types of what is no value, beside ABSENT. INSIDE: there is an array on the way, and more of the path to go in it. ODD: only OCaml can say, from the
+   document, for that is broken or has a DBPointer on the way. */
+enum { INSIDE = 0x81, ODD };
+
+/* What it is of numbers, dates and bools, and of all others where it lies, as in a raw. */
+typedef struct {
+  uint8_t type;
+  uint8_t names; /* INSIDE: so many of the path lead to the array */
+  uint32_t size; /* as in a raw, also of a number */
+  union { double real; int64_t whole; bytes at; };
+} slot;
+
+/* whether it is all in the slot: a double, or a whole number, date or bool */
+static inline int is_whole(int type) { return type == INT32 || type == INT64 || type == DATE || type == BOOL; }
+static inline int is_here(int type) { return type == DOUBLE || is_whole(type); }
+
+static inline slot as_slot(raw v) {
+  slot s = { .type = v.type, .size = v.size };
+  switch (v.type) {
+    case DOUBLE: s.real = load_double(v.at); break;
+    case INT32: s.whole = (int32_t)load32(v.at); break;
+    case INT64: case DATE: s.whole = (int64_t)load64(v.at); break;
+    case BOOL: s.whole = *v.at; break;
+    default: s.at = v.at;
+  }
+  return s;
+}
+
+/* the same as a raw, which lies in the [room] if it lay nowhere */
+static inline raw as_raw(const slot *s, uint8_t room[8]) {
+  if (!is_here(s->type)) return (raw){ s->at, s->size, s->type };
+  const uint64_t n = little64((uint64_t)s->whole);
+  memcpy(room, &n, 8);
+  return (raw){ room, s->size, s->type };
+}
+
+/* ---- a bit for each row, and none behind the last one --------------------------------------------------- */
+
+static inline uint32_t words(uint32_t rows) { return (rows + 63) / 64; }
+static inline int has_bit(const uint64_t *bits, uint32_t row) { return bits[row / 64] >> row % 64 & 1; }
+static inline void set_bit(uint64_t *bits, uint32_t row) { bits[row / 64] |= 1ull << row % 64; }
+
+/* those of all rows */
+static inline void set_all(uint64_t *bits, uint32_t rows) {
+  memset(bits, 255, rows / 64 * 8);
+  if (rows % 64) bits[rows / 64] = (1ull << rows % 64) - 1;
+}
+
+/* ---- the values of one field ------------------------------------------------------------------------------- */
+
+/* In the form in which its source has them. Everybody takes every form, if need be by [slots_of], and is faster with some. */
+typedef struct {
+  enum form {
+    SAME,    /* all rows have the only one of the slots */
+    SLOTS,   /* each row has its own */
+    CODES,   /* each row has the one that its code says */
+    DOUBLES, /* doubles, and int32 among them */
+    LONGS    /* whole numbers or dates, all of one type */
+  } form;
+  uint8_t type;       /* LONGS: that one */
+  uint32_t count;     /* CODES: so many slots, 256 at most, which can be equal */
+  const slot *slots;
+  const uint8_t *codes;
+  const double *doubles;
+  const int64_t *longs;
+  const uint64_t *ints;   /* DOUBLES: whose number is an int32; or NULL, if none is */
+  const uint64_t *others; /* DOUBLES, LONGS: who has no such number, but what is in the slot of the row; or NULL */
+} vector;
+
+/* that of one row */
+static inline slot slot_at(const vector *v, uint32_t row) {
+  switch (v->form) {
+    case SAME: return v->slots[0];
+    case SLOTS: return v->slots[row];
+    case CODES: return v->slots[v->codes[row]];
+    default:
+      if (v->others && has_bit(v->others, row)) return v->slots[row];
+      if (v->form == LONGS) return (slot){ .type = v->type, .size = v->type == INT32 ? 4 : 8, .whole = v->longs[row] };
+      if (v->ints && has_bit(v->ints, row)) return (slot){ .type = INT32, .size = 4, .whole = (int64_t)v->doubles[row] };
+      return (slot){ .type = DOUBLE, .size = 8, .real = v->doubles[row] };
+  }
+}
+
+/* Any of them as slots, one for each row: its own, or made in this room for as many. */
+static inline const slot *slots_of(const vector *v, uint32_t rows, slot *room) {
+  if (v->form == SLOTS) return v->slots;
+  for (uint32_t i = 0; i < rows; i++) room[i] = slot_at(v, i);
+  return room;
+}
+
+/* ---- all of it ------------------------------------------------------------------------------------------------ */
+
+/* The vectors are good until the next one comes. What their slots point to, and the documents, stay until the transaction ends, unless they are
+   [passing]: then they go with it. */
+typedef struct {
+  uint32_t rows;
+  int passing;
+  uint64_t first;         /* The place of the first row among all, and the others follow it. So they come in one order, in which numbers are added. */
+  const uint64_t *chosen; /* a bit for each row that counts, or NULL for all */
+  const vector *fields;   /* in the order in which they are asked for */
+  const item *documents;  /* of each row; or NULL, and then its source finds one that is wanted */
+} batch;
+
+/* Who gives them, one after the other. No call takes long, for other domains wait: so there can be no rows in one before the end. What these answer is
+   0, MDB_NOTFOUND at the end, or what went wrong. They raise nothing and touch no value of OCaml, so that a thread of C can call them. */
+typedef struct source source;
+struct source {
+  /* The next rows, with the fields that decide which of them count. Those are asked for before the others. */
+  int (*next)(source *, batch *);
+  /* the other fields as well, for the rows that are still chosen; or NULL, if they always come at once */
+  int (*fill)(source *, batch *);
+  /* the document of a row of the last batch */
+  int (*document)(source *, uint32_t row, item *);
+};
+
+#endif
