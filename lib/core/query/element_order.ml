@@ -38,5 +38,5 @@ let rec compare_keys t a b =
 
 let sort t l =
   match t with
-  | [ ([], sign) ] -> List.stable_sort (fun a b -> sign * Bson.compare a b) l
-  | _ -> List.map (fun v -> (key t v, v)) l |> List.stable_sort (fun (a, _) (b, _) -> compare_keys t a b) |> List.map snd
+  | [ ([], sign) ] -> Pace.sort (fun a b -> sign * Bson.compare a b) l
+  | _ -> List.map (fun v -> (key t v, v)) l |> Pace.sort (fun (a, _) (b, _) -> compare_keys t a b) |> List.map snd

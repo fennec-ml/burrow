@@ -170,7 +170,7 @@ let insert (ask : Ask.t) into index doc =
   let run tx =
     Running.step ask.running;
     only_outside ask into not_in_a_transaction;
-    ignore (Engine.insert into.engine ~tx ~make_id into.collection doc);
+    ignore (Engine.insert into.engine ~tx ?effort:(if Profiles.any ask.server.profiles then Some (Ask.effort ask) else None) ~make_id into.collection doc);
     inserted
   in
   { index; into; several = false; run }

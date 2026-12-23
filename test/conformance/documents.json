@@ -149,7 +149,10 @@
   {"_id":10,"v":[{"$numberDouble":"Infinity"},{"$numberDouble":"-Infinity"}]},
   {"_id":11,"v":[{"$numberLong":"1"},2]},
   {"_id":12,"v":[{"$numberDouble":"-0.0"}]},
-  {"_id":13,"v":[{"$numberDouble":"1e+17"},{"$numberDouble":"3.0"},{"$numberDouble":"-1e+17"},0.1,0.2]}
+  {"_id":13,"v":[{"$numberDouble":"1e+17"},{"$numberDouble":"3.0"},{"$numberDouble":"-1e+17"},0.1,0.2]},
+  {"_id":14,"v":[{"$numberDecimal":"1"},{"$numberDouble":"1.7976931348623157e+308"},{"$numberDouble":"1.7976931348623157e+308"}]},
+  {"_id":15,"v":[{"$numberDecimal":"0.1"},{"$numberDouble":"-Infinity"}]},
+  {"_id":16,"v":[{"$numberLong":"-1234567890123456789"},{"$numberLong":"8999999999999999999"},{"$numberLong":"-9223372036854775808"}]}
 ],
 "gaps": [
   {"_id":1,"a":null},

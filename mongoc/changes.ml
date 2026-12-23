@@ -11,8 +11,8 @@ type t = {
   db : string;
   lock : Mutex.t;
   feeds : (string, feed) Hashtbl.t;
-  mutable waiting : (unit, exn) result Eio.Promise.u list; (* for a stream with their collection *)
-  bell : unit Eio.Stream.t; (* rings when somebody waits *)
+  mutable waiting : (feed * (unit, exn) result Eio.Promise.u) list; (* for a stream with it *)
+  bell : Eio.Condition.t; (* rings when somebody does *)
   mutable heard : Client.time; (* all until then has been told *)
   mutable exact : bool; (* the server reads as of a given time *)
 }
@@ -101,14 +101,15 @@ let come_to t at =
   in
   List.iter (fun (feed, run) -> Fanout.on_drained (Live.fan feed.live) run) due
 
-let is_awaited t = locked t (fun () -> not (List.is_empty t.waiting))
-
 let forget_unused t =
   let now = Unix.gettimeofday () in
   locked t (fun () ->
       let old = Hashtbl.fold (fun name f old -> if Fanout.count (Live.fan f.live) = 0 && f.unused +. keep < now then name :: old else old) t.feeds [] in
       List.iter (Hashtbl.remove t.feeds) old;
       old <> [])
+
+let is_wanted t = locked t (fun () -> not (List.is_empty t.waiting))
+let until_wanted t = Eio.Condition.loop_no_mutex t.bell (fun () -> if is_wanted t then Some () else None)
 
 (* Where the stream has come to. A place from where it did not get on is not a good one to begin at. *)
 type place = { mutable token : Bson.t option; mutable moved : bool }
@@ -144,33 +145,39 @@ let follow t ~sw place first =
     Option.iter (more id coll ~patience:(if is_all then patience else 1)) rest
   and more id coll ~patience rest =
     let command = [ ("getMore", Bson.Int64 id); ("collection", str coll); ("maxTimeMS", Int patience) ] in
-    (* a ring is lost when the answer comes in the same moment *)
-    if is_awaited t || forget_unused t then Client.leave rest
+    if is_wanted t || forget_unused t then Client.leave rest
     else
-      match Eio.Fiber.first (fun () -> Some (Client.ask_there rest News ~db:t.db command)) (fun () -> Eio.Stream.take t.bell; None) with
-      | Some next -> go "nextBatch" next
-      | None -> ()
+      (* an answer that comes at the same moment counts: its cursor is ours *)
+      let combine one other = if Option.is_some one then one else other in
+      Option.iter (go "nextBatch")
+        (Eio.Fiber.first ~combine (fun () -> Some (Client.ask_there rest News ~db:t.db command)) (fun () -> until_wanted t; None))
   in
   go "firstBatch" first
 
+(* With the lock: who waited for these need not any more. *)
+let take_waiting t feeds =
+  let theirs, others = List.partition (fun (feed, _) -> List.memq feed feeds) t.waiting in
+  t.waiting <- others;
+  List.map snd theirs
+
 let tell waiting result = List.iter (fun u -> Eio.Promise.resolve u result) waiting
 
+let opened t feeds =
+  tell (locked t (fun () -> List.iter (fun feed -> feed.watched <- true) feeds; take_waiting t feeds)) (Ok ())
+
+(* A stream that was open will be again. *)
+let failed_to_open t feeds e =
+  let give_up () =
+    Hashtbl.filter_map_inplace (fun _ feed -> if feed.watched || not (List.memq feed feeds) then Some feed else None) t.feeds;
+    take_waiting t feeds
+  in
+  tell (locked t give_up) (Error e)
+
 let rec run t ~sw place =
-  let names, waiting =
-    locked t (fun () ->
-        let waiting = t.waiting in
-        t.waiting <- [];
-        while Eio.Stream.take_nonblocking t.bell <> None do () done;
-        (Hashtbl.fold (fun name _ all -> name :: all) t.feeds [], waiting))
-  in
-  let opened () =
-    locked t (fun () -> List.iter (fun n -> Option.iter (fun f -> f.watched <- true) (Hashtbl.find_opt t.feeds n)) names);
-    tell waiting (Ok ())
-  in
+  let names, feeds = List.split (locked t (fun () -> List.of_seq (Hashtbl.to_seq t.feeds))) in
   if names = [] then begin
-    opened ();
     place.token <- None;
-    Eio.Stream.take t.bell
+    until_wanted t
   end
   else begin
     let resumed = place.token <> None in
@@ -181,23 +188,20 @@ let rec run t ~sw place =
         all_again t ~sw ~at;
         come_to t at
       end;
-      opened ();
+      opened t feeds;
       try follow t ~sw place first with
       | Client.Unreachable _ -> ()
       | Query.Refused.Refused _ -> if place.moved then place.moved <- false else place.token <- None)
-    | exception Query.Refused.Refused _ when resumed ->
-      (* the server does not remember that far back *)
-      place.token <- None;
-      locked t (fun () -> t.waiting <- waiting @ t.waiting)
+    | exception Query.Refused.Refused _ when resumed -> place.token <- None (* the server does not remember that far back *)
     | exception ((Client.Unreachable _ | Query.Refused.Refused _) as e) ->
-      tell waiting (Error e);
+      failed_to_open t feeds e;
       Eio_unix.sleep pause
   end;
   run t ~sw place
 
 let create ~sw client ~db =
   let t =
-    { client; db; lock = Mutex.create (); feeds = Hashtbl.create 16; waiting = []; bell = Eio.Stream.create max_int; heard = Client.never; exact = true }
+    { client; db; lock = Mutex.create (); feeds = Hashtbl.create 16; waiting = []; bell = Eio.Condition.create (); heard = Client.never; exact = true }
   in
   Eio.Fiber.fork_daemon ~sw (fun () -> Eio.Switch.run ~name:"live" (fun sw -> run t ~sw { token = None; moved = false }));
   t
@@ -226,16 +230,12 @@ let feed t name =
         if feed.watched then (feed, None)
         else begin
           let opened, u = Eio.Promise.create () in
-          t.waiting <- u :: t.waiting;
-          Eio.Stream.add t.bell ();
+          t.waiting <- (feed, u) :: t.waiting;
           (feed, Some opened)
         end)
   in
-  match Option.map Eio.Promise.await opened with
-  | None | Some (Ok ()) -> feed
-  | Some (Error e) ->
-    locked t (fun () -> if not feed.watched then Hashtbl.remove t.feeds name);
-    raise e
+  if Option.is_some opened then Eio.Condition.broadcast t.bell;
+  match Option.map Eio.Promise.await opened with None | Some (Ok ()) -> feed | Some (Error e) -> raise e
 
 (* What was committed until that time and nothing later: so what a change stream tells of is in it, or not, by its time. Nor can it
    be rolled back when another server takes over. One that does not read like this, such as ours, reads what there is by now. *)

@@ -46,10 +46,11 @@ static void unmap_outgrown(burrow_env *b) {
   }
 }
 
-void burrow_make_room(MDB_txn *txn) {
+void burrow_make_room(MDB_txn *txn, size_t bytes) {
   MDB_env *env = txn->mt_env;
   burrow_env *b = env->me_userctx;
-  if (txn->mt_next_pgno > env->me_maxpg / 2 && env->me_mapsize < b->most) enlarge(b, env->me_mapsize + 1);
+  const size_t wanted = 2 * txn->mt_next_pgno * env->me_psize + bytes;
+  if (env->me_mapsize < wanted && env->me_mapsize < b->most) enlarge(b, wanted < b->most ? wanted : b->most);
 }
 
 /* Another process has written more than there is room for here. */

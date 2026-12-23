@@ -54,7 +54,8 @@
  (action
   (progn
    (run node %{dep:collection.mjs})
-   (run node %{dep:live.mjs}))))
+   (run node %{dep:live.mjs})
+   (run node --stack-size=80 %{dep:wide.mjs}))))
 
 (rule
  (alias runtest)
@@ -92,3 +93,15 @@
   (alias ../../npm/package))
  (action
   (run node %{dep:package.mjs} registry)))
+
+; How fast it is, against mingo.
+
+(rule
+ (alias speed)
+ (enabled_if
+  (and %{bin-available:npm} %{bin-available:js_of_ocaml}))
+ (deps
+  (universe)
+  (alias ../../npm/package))
+ (action
+  (run node --single-threaded %{dep:speed.mjs})))
