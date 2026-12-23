@@ -426,7 +426,8 @@ let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
       if not (String.equal its key) then (close ids; go its place [] rest)
       else go key first (id place :: (if ids = [] then [ id first ] else ids)) rest
   in
-  let all = go "" "" [] (Store.entries_of w.txn (Catalog.to_read w index) Store.everything) in
+  let its : Store.range = if index.spec.kind = Text then { lo = Key.key_of_term; hi = Some (Key.key_of_term ^ "\255") } else Store.everything in
+  let all = go "" "" [] (Store.entries_of w.txn (Catalog.to_read w index) its) in
   (List.rev !groups, all)
 
 let all_matching w c ?limit selector = found w c (Observer.matching ?limit selector)

@@ -880,3 +880,37 @@
 => {"values":[{"$numberInt":"1"},{"$numberInt":"2"}]}
 {"explain": {"distinct": "trays", "key": "n", "query": {"box": 1, "$text": {"$search": "tea"}}}, "verbosity": "queryPlanner"}
 => {"queryPlanner":{"namespace":"texts.trays","parsedQuery":{"$and":[{"box":{"$eq":{"$numberInt":"1"}}},{"$text":{"$search":"tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"TEXT_MATCH","indexPrefix":{"box":{"$numberInt":"1"}},"indexName":"words","parsedTextQuery":{"terms":["tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"box":{"$numberInt":"1"},"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}},"rejectedPlans":[]}}
+
+# ---- one that is unique from later on, and one that is not any more
+{"insert": "later", "documents": [{"_id": 1, "a": "tea"}, {"_id": 2, "a": "coffee"}, {"_id": 3, "a": "tea"}, {"_id": 4, "a": "green tea"}]}
+=> {"n":{"$numberInt":"4"}}
+{"createIndexes": "later", "indexes": [{"key": {"a": "text"}, "name": "words"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"collMod": "later", "index": {"name": "words", "unique": true}}
+=> {"error":{"$numberInt":"72"}}
+{"collMod": "later", "index": {"name": "words", "prepareUnique": true}}
+=> {"prepareUnique_old":false,"prepareUnique_new":true}
+{"insert": "later", "documents": [{"_id": 5, "a": "coffee"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"keyValue":{"_fts":"coffe","_ftsx":{"$numberDouble":"1.0"}}}]}
+{"insert": "later", "documents": [{"_id": 6, "a": "coffee coffee"}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "later", "updates": [{"q": {"_id": 3}, "u": {"$set": {"b": 1}}}, {"q": {"_id": 4}, "u": {"$set": {"a": "tea"}}}]}
+=> {"n":{"$numberInt":"1"},"writeErrors":[{"index":{"$numberInt":"1"},"code":{"$numberInt":"11000"},"keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"keyValue":{"_fts":"tea","_ftsx":{"$numberDouble":"1.1"}}}],"nModified":{"$numberInt":"1"}}
+{"find": "later", "filter": {"$text": {"$search": "tea coffee"}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"tea"},{"_id":{"$numberInt":"2"},"a":"coffee"},{"_id":{"$numberInt":"3"},"a":"tea","b":{"$numberInt":"1"}},{"_id":{"$numberInt":"4"},"a":"green tea"},{"_id":{"$numberInt":"6"},"a":"coffee coffee"}]}}
+{"collMod": "later", "index": {"name": "words", "unique": true}}
+=> {"error":{"$numberInt":"359"}}
+{"delete": "later", "deletes": [{"q": {"_id": 3}, "limit": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"collMod": "later", "index": {"name": "words", "unique": true}}
+=> {"unique_new":true}
+{"listIndexes": "later"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"name":"words","unique":true,"weights":{"a":{"$numberInt":"1"}},"default_language":"english","language_override":"language","textIndexVersion":{"$numberInt":"3"}}]}}
+{"insert": "later", "documents": [{"_id": 7, "a": "tea"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"keyValue":{"_fts":"tea","_ftsx":{"$numberDouble":"1.1"}}}]}
+{"collMod": "later", "index": {"name": "words", "forceNonUnique": true}}
+=> {"forceNonUnique_new":true}
+{"insert": "later", "documents": [{"_id": 7, "a": "tea"}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "later", "filter": {"$text": {"$search": "tea coffee"}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"tea"},{"_id":{"$numberInt":"2"},"a":"coffee"},{"_id":{"$numberInt":"4"},"a":"green tea"},{"_id":{"$numberInt":"6"},"a":"coffee coffee"},{"_id":{"$numberInt":"7"},"a":"tea"}]}}

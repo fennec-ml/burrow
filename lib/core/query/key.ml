@@ -305,7 +305,8 @@ let of_terms spec (text : Text_index.t) doc =
 
 let tuples (spec : spec) doc =
   match spec with
-  | { kind = Wildcard; _ } | { kind = Text; unique = false; _ } -> []
+  | { kind = Wildcard; _ } -> []
+  | { kind = Text; _ } when not (guards spec) -> []
   | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
   | { text = Some text; _ } -> of_terms spec text doc
   | { kind = Sphere | Plane; frame; _ } -> Placed.tuples frame (placed spec) doc
