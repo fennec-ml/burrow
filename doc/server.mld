@@ -61,6 +61,8 @@ follow it.
 {- A database lets one write happen at a time. They are short, and a read never waits for them.}
 {- A database has at most 4096 collections and indexes.}
 {- [serverStatus] and its like tell what there is to tell, and that is nothing of WiredTiger.}
+{- A [collation] can name all languages that MongoDB has. Four rare orders are refused: Chinese by [big5han], [gb2312han] and [zhuyin], and Korean by [searchjl].}
+{- An [$in] in an [$expr] keeps to the collation. A [mongod] 8.3 forgets it there, unless it finds an index that has it.}
 {- With TLS, a client that uses MongoDB's C driver has to name the server and not its address.}}
 
 What is not there is refused with MongoDB's number for it. An option that only tunes a [mongod] is taken, and the log says that it makes no difference.

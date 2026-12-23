@@ -12,6 +12,7 @@ type t = {
   near : bool;
   rest : Bson.t list;
   output : Bson.t option;
+  single : Grouping.single option;
 }
 
 let nothing = Bson.Document []
@@ -26,10 +27,11 @@ let in_collection (ask : Ask.t) name found ~vars ?(purpose = Find) ?hint ?min ?m
   match found with
   | None ->
     if purpose = Find then Reading.no_texts ask name selector;
-    { purpose; base = None; looks_for = looks_for Kind.ordinary Key.id None; selector; staged = None; near = false; rest = []; output = None }
+    { purpose; base = None; looks_for = looks_for Kind.ordinary Key.id None; selector; staged = None; near = false; rest = []; output = None; single = None }
   | Some (_, c) ->
     let selector_there = Hint.within ?tx c hint selector and looks_for = looks_for (Engine.kind c) (on_id c) (Hint.name ?tx c hint) in
-    { purpose; base = found; looks_for; selector = selector_there; staged = None; near = false; rest = []; output = None }
+    let single = match purpose with Distinct key -> Some (Grouping.of_values key) | Find | Count | Change _ -> None in
+    { purpose; base = found; looks_for; selector = selector_there; staged = None; near = false; rest = []; output = None; single }
 
 (* MongoDB shows what is in the documents, and not how that was said *)
 let shown_fields (fields : Bson.t) : Bson.t =
@@ -41,23 +43,25 @@ let in_pipeline (ask : Ask.t) (e, c) ~vars ?hint ?sort stages =
   let output = List.find_opt writes stages in
   let staged = Staged.make ask (e, c) ~vars ?hint ?sort (List.filter (fun stage -> not (writes stage)) stages) in
   let pipeline = Staged.compile ask staged in
-  let first, rest = Aggregate.split pipeline in
+  let first, behind = Aggregate.split pipeline in
   let by_score = Scored.is_asked first.sort in
   let scored = by_score || Aggregate.scored pipeline in
   let fields, rest =
-    match List.map fst (fst (Aggregate.counted rest)) with
+    match List.map fst (fst (Aggregate.counted behind)) with
     | [] -> (nothing, [])
     (* it tells how far away each of them is, which is a part of the search *)
     | Document [ ("$geoNear", _) ] :: others -> (nothing, others)
     | Document [ ("$project", fields) ] :: others when not (by_score && Scored.is_asked fields) -> (shown_fields fields, others)
-    | stages -> ((if scored then nothing else Staged.needed rest), stages)
+    | stages -> ((if scored then nothing else Staged.needed behind), stages)
   in
   let sort = match staged.sort with Some natural when first.sort = nothing -> natural | _ -> first.sort in
   let looks_for : Stages.asked =
     { ns = Ask.namespace ask (Engine.name staged.base); kind = Engine.kind staged.base; on_id = on_id staged.base; vars; selector = first.selector; sort;
       skip = first.skip; limit = first.limit; fields; hint = staged.hint; min = None; max = None; scored }
   in
-  { purpose = Find; base = Some (e, staged.base); looks_for; selector = first.selector; staged = Some staged; near = Aggregate.is_near pipeline; rest; output }
+  let is_all = first.skip = 0 && first.limit = None in
+  let single = if is_all then Option.map fst (Aggregate.single behind (Sorter.of_find ~vars sort)) else None in
+  { purpose = Find; base = Some (e, staged.base); looks_for; selector = first.selector; staged = Some staged; near = Aggregate.is_near pipeline; rest; output; single }
 
 let some_limit = function Some 0 | None -> None | limit -> limit
 
@@ -109,8 +113,7 @@ let of_statement (ask : Ask.t) s =
 
 let plan (ask : Ask.t) t =
   let { Stages.vars; sort; skip; limit; hint; min; max; _ } = t.looks_for in
-  let distinct = match t.purpose with Distinct key -> Some key | Find | Count | Change _ -> None in
-  Option.bind t.base (fun (e, c) -> Engine.plan e ?tx:(Ask.tx ask) ?hint ?min ?max ~vars ~sort ~skip ?limit ?distinct c t.selector)
+  Option.bind t.base (fun (e, c) -> Engine.plan e ?tx:(Ask.tx ask) ?hint ?min ?max ~vars ~sort ~skip ?limit ?single:t.single c t.selector)
 
 let in_full t (plan : Stages.plan option) =
   match plan with

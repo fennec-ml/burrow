@@ -18,6 +18,7 @@ let in_parts documents =
 
 let write fields table ~gone ~come =
   let shelf = List.fold_left (Shelf.remove table) (Shelf.read table) gone in
+  let shelf = if gone = [] then shelf else Shelf.settle table shelf ~work:(work 0) in
   Shelf.save table (List.fold_left (fun shelf documents -> add table shelf (Draft.make fields documents)) shelf (in_parts come))
 
 let gather fields ~pause documents =

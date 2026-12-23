@@ -22,6 +22,7 @@ type t = {
   near : bool;  (** a pipeline that begins with [$geoNear], which is a search in an order of its own *)
   rest : Bson.t list;  (** the stages behind *)
   output : Bson.t option;  (** the last one, if it writes what comes out *)
+  single : Query.Grouping.single option;  (** if one document of each group is enough for what is done with them *)
 }
 
 val of_command : Ask.t -> t

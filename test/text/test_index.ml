@@ -135,4 +135,52 @@ let%test_unit "it is right until something of it is lost" =
     check (Printf.sprintf "seed %d: not without %S" seed key) (inspected s <> right)
   done
 
+(* what a disk can make of an entry *)
+let damaged text =
+  let n = String.length text in
+  let at = Random.int (n + 1) in
+  match Random.int 5 with
+  | 0 -> String.sub text 0 at
+  | 1 -> String.sub text at (n - at)
+  | 2 -> String.sub text 0 at ^ String.init (Random.int 9) (fun _ -> Char.chr (Random.int 256)) ^ String.sub text at (n - at)
+  | _ ->
+    let bytes = Bytes.of_string text in
+    for _ = 0 to Random.int 4 do if n > 0 then Bytes.set bytes (Random.int n) (pick [ '\000'; '\001'; '\127'; '\128'; '\255'; Char.chr (Random.int 256) ]) done;
+    Bytes.to_string bytes
+
+let%test_unit "whatever becomes of it, there is an answer or an error, and an end" =
+  let damages = ref 0 in
+  let attempt f = match f () with _ -> () | exception (Codec.Malformed _ | Query.Refused.Refused _) -> incr damages in
+  for seed = 1 to 100 do
+    Random.init seed;
+    let s = state () in
+    for _ = 1 to 1 + Random.int 12 do change s [ "x"; "y" ] done;
+    for _ = 0 to Random.int 2 do
+      let key, text = pick (("", "") :: List.of_seq (s.memory.table.from "")) in
+      if key <> "" then edit s (fun table -> if Random.int 4 = 0 then table.put (damaged key) text else table.put key (damaged text))
+    done;
+    attempt (fun () -> inspected s);
+    let ask (search : Text_index.search) prefix =
+      let all reading = attempt (fun () -> found reading (fun () -> lookup s search)) in
+      all (search.all ~prefix ~scored:true);
+      all (search.best ~prefix);
+      attempt (fun () -> search.count ~prefix (lookup s search))
+    in
+    ask (s.index.everything ()) "";
+    for _ = 1 to 6 do ask (s.index.search (Text_index.asked (asked ()))) (pick [ "x"; "y" ]) done;
+    for _ = 1 to 4 do attempt (fun () -> change s [ "x"; "y" ]) done;
+    let rec tidied n = if not (tidy s) then if n = 0 then fail "it is never tidy" else tidied (n - 1) in
+    attempt (fun () -> tidied 1000)
+  done;
+  check "some of it was noticed" (!damages > 100)
+
+let%test_unit "one that another version wrote is not asked, and seen as wrong" =
+  let s = state () in
+  write s ~gone:[] ~come:[ ("one", ("x", Bson.doc [ ("a", Bson.str "house") ])) ];
+  let head = Option.get (s.memory.table.find "a") in
+  edit s (fun table -> table.put "a" ("\127" ^ String.sub head 1 (String.length head - 1)));
+  let search = s.index.search (Text_index.asked (Bson.doc [ ("$search", Bson.str "house") ])) in
+  check "refused" (match search.count ~prefix:"x" (lookup s search) with _ -> false | exception Query.Refused.Refused (38, _) -> true);
+  check "wrong" (inspected s = ([ None ], 0))
+
 let () = exit (run ())

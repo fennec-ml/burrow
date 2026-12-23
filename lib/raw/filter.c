@@ -311,12 +311,10 @@ static answer on_path(raw v, value path, value at, int forks, size_t *work) {
   }
 }
 
-/* What an expression has there. An array on the way makes one of all that is in it, which is for OCaml. Not inlined, for [passes] would keep
-   room for this with every test. */
+/* Not inline, for [passes] would keep room for this with every test. */
 static __attribute__((noinline)) answer of_value(raw v, value test, size_t *work) {
-  value path = Field(test, PATH);
   size_t others = 0;
-  if (!follow_counting(&path, &v, &others) || path || v.type == POINTER || is_too_much(work, others / PASSED)) return MAYBE;
+  if (!value_at(Field(test, PATH), &v, &others) || v.type == POINTER || is_too_much(work, others / PASSED)) return MAYBE;
   return v.type == ABSENT ? yes(Bool_val(Field(test, WITHOUT))) : holds(v, Field(test, OF_VALUE), work);
 }
 

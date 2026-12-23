@@ -7,9 +7,14 @@
 type t
 
 val read : Table.t -> t
+(** @raise Query.Refused.Refused for an index that another version wrote *)
+
 val save : Table.t -> t -> unit
 val parts : t -> Segment.t list
 (** From the first documents to the last. *)
+
+val part_of : t -> int -> Segment.t
+(** The one with the document that has this number. *)
 
 val next : t -> int
 (** The number that the next document gets. *)
@@ -24,7 +29,7 @@ val remove : Table.t -> t -> string -> t
 (** A document, by its id, if it is there. *)
 
 val settle : Table.t -> t -> work:int -> t
-(** Joins parts where there are too many, by so many bytes. *)
+(** Joins parts where there are too many, and clears away those that were joined, by so many bytes. *)
 
 val tidy : Table.t -> t -> all:bool -> work:int -> t option
 (** Where nobody searches yet, more of them can wait for being joined, until [all] shall be one, or nearly. [None] if there is nothing to do. *)

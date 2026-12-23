@@ -6,8 +6,9 @@
 
 type phrase = private {
   text : string;  (** as it was written *)
-  folded : string;  (** as it is looked for in a text that is folded likewise *)
+  folded : string;  (** as it is found in a text that is folded, see {!Letters.fold} *)
   turkish : string;  (** and in a Turkish one *)
+  terms : string list;  (** those of its words that count *)
 }
 
 type t = private {
@@ -24,8 +25,5 @@ type t = private {
 val make : ?case:bool -> ?diacritics:bool -> language:Language.t -> string -> t
 (** Words are cut as the language cuts them. A minus behind a blank, or at the beginning, excludes everything up to the next blank. *)
 
-val fold : t -> Language.t -> string -> string
-(** A text of this language as phrases are looked for in it. *)
-
-val in_language : Language.t -> phrase -> string
-(** What is looked for there. *)
+val is_in : t -> Language.t -> string -> phrase -> bool
+(** Whether a text of this language has the phrase. *)

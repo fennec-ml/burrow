@@ -7,6 +7,7 @@
 
 type t = {
   named : Bson.t ref Map.Make(String).t;  (** variables, as [$lookup] gives them to its pipeline *)
+  fixed : bool;  (** they keep the values that they have as long as anybody uses what is compiled with them, so that they are constants *)
   collation : Collation.t option;  (** what texts are compared by, and [None] for their bytes *)
   said : bool;  (** the query says which one, so that it does not matter what its collection has *)
   scored : bool;  (** see {!Scored} *)

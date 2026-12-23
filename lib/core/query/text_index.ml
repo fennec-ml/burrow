@@ -18,6 +18,8 @@ let rec is_asked_in (selector : Bson.t) =
   let one = function "$text", _ -> true | ("$and" | "$or"), Bson.Array l -> List.exists is_asked_in l | _ -> false in
   match selector with Document fields -> List.exists one fields | _ -> false
 
+let not_first () = refuse 17313 "$match with $text is only allowed as the first pipeline stage"
+
 type table = { find : string -> string option; from : string -> (string * string) Seq.t; put : string -> string -> unit; remove : string -> unit }
 type memory = { table : table; edited : (table -> unit) -> memory }
 type lookup = { table : table; document : string -> Bson.t option; passed : int array }

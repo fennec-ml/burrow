@@ -81,7 +81,7 @@ static inline int next(rest *r, field *f) {
   return FOUND;
 }
 
-static inline int value_at(raw *v, int type, bytes at, bytes end) {
+static inline int found_at(raw *v, int type, bytes at, bytes end) {
   *v = (raw){ at, 0, type };
   return measure(type, at, end, &v->size) ? FOUND : BROKEN;
 }
@@ -101,14 +101,14 @@ static inline int lookup_counting(rest r, value of, raw *v, size_t *others) {
       if (((w ^ start) & mask) == 0
           && (size < 8 || ((uint64_t)(r.end - r.at) > size && r.at[size] == 0 && memcmp(r.at + 8, name + 8, size - 8) == 0))) {
         *others += passed;
-        return value_at(v, type, r.at + size + 1, r.end);
+        return found_at(v, type, r.at + size + 1, r.end);
       }
       e = z ? r.at + (__builtin_ctzll(z) >> 3) : zero(r.at + 8, r.end);
     } else {
       e = zero(r.at, r.end);
       if ((size_t)(e - r.at) == size && memcmp(r.at, name, size) == 0 && e < r.end) {
         *others += passed;
-        return value_at(v, type, e + 1, r.end);
+        return found_at(v, type, e + 1, r.end);
       }
     }
     if (e >= r.end || !measure(type, e + 1, r.end, &n)) return BROKEN;

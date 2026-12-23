@@ -1,5 +1,7 @@
 #include "path.h"
 
+int value_at(value path, raw *v, size_t *others) { return follow_counting(&path, v, others) && !path; }
+
 int values_in_part(value path, raw v, size_t *done, int (*visit)(void *, raw), void *context) {
   if (!follow(&path, &v)) return 0;
   if (v.type != ARRAY) return visit(context, v);

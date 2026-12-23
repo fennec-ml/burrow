@@ -46,6 +46,9 @@ val check_collection : string -> string -> unit
 val mentions : Vars.t -> Bson.t -> bool
 (** Whether an expression, or all that holds some, speaks of one of these variables. *)
 
+val is_steady : Bson.t -> bool
+(** Whether a stage does the same each time, unlike a [$sample] and one with a [$rand]. *)
+
 type lets = {
   named : (string * Bson.t ref) list;  (** the variables alone that it gives *)
   bind : Bson.t -> unit;  (** gives them their values for a document *)

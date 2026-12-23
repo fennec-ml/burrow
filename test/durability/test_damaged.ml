@@ -5,6 +5,7 @@ include Hunt_unit
 open Whole
 
 let check = Hunt_unit.check
+let () = Burrow_text.install ()
 
 let d = Bson.doc
 let i = Bson.int
@@ -32,7 +33,8 @@ let id n = s (Printf.sprintf "%04d%s" n (String.make 150 'n'))
 
 let document n =
   d [ ("_id", id n); ("a", i (n * 7 mod 100)); ("tags", Bson.Array [ s (string_of_int (n mod 5)); i n ]); ("in", d [ ("b", i n); ("c", Bson.Float 1.5) ]);
-      ("text", s (String.make (if n mod 37 = 0 then 9000 + n else n mod 90) 'x')) ]
+      ("text", s (String.make (if n mod 37 = 0 then 9000 + n else n mod 90) 'x'));
+      ("words", s (Printf.sprintf "The house number %d has %d windows, and a cat called cat%d" n (n mod 7) (n mod 30))) ]
 
 let make dir =
   Eio_main.run @@ fun _ ->
@@ -43,6 +45,7 @@ let make dir =
   let index name keys = Engine.ensure_index db c ~name ~keys:(d keys) ~unique:false ~sparse:false in
   index "a" [ ("a", i 1) ];
   index "tags" [ ("tags", i 1); ("a", i (-1)) ];
+  index "words" [ ("words", s "text") ];
   for k = 0 to 7 do ignore (Engine.insert_many db c (List.init 60 (fun n -> document ((60 * k) + n)))) done;
   for n = 0 to 40 do ignore (Engine.remove db c (d [ ("_id", id (n * 11)) ])) done;
   Engine.close db
@@ -79,6 +82,10 @@ let use ~may_raise dir =
   attempt "an index" (fun () -> List.init 50 (fun n -> find [ ("a", i (2 * n)) ] ()));
   attempt "an index, backwards" (find ~sort:(d [ ("a", i (-1)) ]) ~limit:50 [ ("a", between (i 10) (i 70)) ]);
   attempt "an index of arrays" (find [ ("tags", s "3") ]);
+  let search ?sort words = find ?sort ~limit:100 [ ("$text", d [ ("$search", s words) ]) ] in
+  attempt "words" (search "windows cat7 -\"number 7\"");
+  attempt "a phrase" (search "\"house number 12\" \"cats\"");
+  attempt "the best of them" (search "cat3 cat4 house" ~sort:(d [ ("score", d [ ("$meta", s "textScore") ]) ]));
   attempt "some of it" (find ~skip:300 ~limit:3 []);
   attempt "a sort" (find ~sort:(d [ ("text", i 1); ("in", i (-1)) ]) []);
   attempt "a number" (fun () -> Engine.count db c (d [ ("a", between (i 5) (i 90)) ]));
@@ -163,7 +170,7 @@ let branch t n = List.nth t.branches (Int.min n (List.length t.branches - 1))
 let each_child change t b = List.iter (fun p -> List.iter (fun at -> change b at p) (nodes t.file p)) t.branches
 let each_leaf change t b = List.iter (fun p -> change b (p * page)) t.leaves
 let one_leaf change t b = change b (middle t.leaves * page)
-let each_second change t b = List.iter (fun p -> change b (List.nth (nodes t.file p) 1)) t.leaves
+let each_second change t b = List.iter (fun p -> Option.iter (change b) (List.nth_opt (nodes t.file p) 1)) t.leaves
 let each_table change t b = List.iter (fun at -> change b (data t.file at)) (nodes t.file t.tables)
 let each_list change t b = List.iter (fun at -> let at = data t.file at in change b at (u64 t.file at)) (nodes t.file t.free)
 let newest change t b = change b t.newest
@@ -304,7 +311,7 @@ let%test_unit "a file with something wrong in it [budget 30s: many programs are 
   let file = Lazy.force whole in
   let damaged t (name, damage) = (name, fun () -> let b = Bytes.of_string file in damage t b; Bytes.unsafe_to_string b) in
   let in_tree table = let t = parts file table in List.map (fun (name, damage) -> damaged t (Printf.sprintf "in %s, %s" table name, damage)) of_trees in
-  check_all (List.map (damaged (parts file "documents")) of_files @ List.concat_map in_tree [ "documents"; "entries:2"; "_oplog" ])
+  check_all (List.map (damaged (parts file "documents")) of_files @ List.concat_map in_tree [ "documents"; "entries:2"; "entries:3"; "_oplog" ])
 
 let%test_unit "a file that ends too early [budget 30s: many programs are started]" =
   let file = Lazy.force whole in
@@ -343,7 +350,7 @@ let%test_unit "something wrong beside the file [budget 30s: many programs are st
 (* the first two pages, those that lead to all others, and those that say what they are *)
 let first_pages file =
   let t = parts file "meta" in
-  0 :: 1 :: t.tables :: t.free :: List.concat_map (fun table -> let t = parts file table in t.root :: t.branches) [ "meta"; "_oplog"; "documents"; "entries:2" ]
+  0 :: 1 :: t.tables :: t.free :: List.concat_map (fun table -> let t = parts file table in t.root :: t.branches) [ "meta"; "_oplog"; "documents"; "entries:2"; "entries:3" ]
 
 (* What a disk does: a bit is another one, a sector was lost or never written, a page went to the place of another one. *)
 let at_random seed file () =
@@ -381,18 +388,19 @@ let copied db =
 
 let is_sound db name = Check.is_sound (Engine.check db (Engine.collection db name))
 let with_a db = Engine.count db (Engine.collection db "t") (d [ ("a", i 7) ])
+let with_words db = Engine.count db (Engine.collection db "t") (d [ ("$text", d [ ("$search", s "houses") ]) ])
 
-let%test_unit "a damaged index is told, and made anew [budget 5s: it writes files]" =
-  opened_without [ "entries:1" ] @@ fun db ->
+let%test_unit "damaged indexes are told, and made anew [budget 5s: it writes files]" =
+  opened_without [ "entries:1"; "entries:3" ] @@ fun db ->
   let c = Engine.collection db "t" in
   let found = Engine.check db c in
   let is_wrong (spec : Query.Key.spec) = List.exists (fun (i : Check.index) -> i.spec.name = spec.name && i.wrong <> []) found.indexes in
   check "all documents are read" (found.documents = Engine.count db c all && found.unreadable = 0);
-  check "one index is wrong" (List.map (fun (i : Check.index) -> (i.spec.name, i.wrong <> [])) found.indexes = [ ("a", true); ("tags", false) ]);
+  check "two are wrong" (List.map (fun (i : Check.index) -> (i.spec.name, i.wrong <> [])) found.indexes = [ ("a", true); ("tags", false); ("words", true) ]);
   check_raises "and cannot be used" (( = ) Store.Damaged) (fun () -> List.init 100 (fun n -> Engine.find db c (d [ ("a", i n) ])));
   Engine.rebuild_indexes db c is_wrong;
   let expected = List.length (List.filter (fun n -> n * 7 mod 100 = 7 && not (n mod 11 = 0 && n <= 440)) (List.init 480 Fun.id)) in
-  check "all is well" (is_sound db "t" && with_a db = expected);
+  check "all is well" (is_sound db "t" && with_a db = expected && with_words db = Engine.count db c all);
   check "and in a compact copy" (copied db = [ ("t", Engine.count db c all) ])
 
 let%test_unit "a damaged collection is told, and dropped [budget 5s: it writes files]" =

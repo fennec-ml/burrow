@@ -92,15 +92,16 @@ let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~r
       { (Plan.within (fun _ -> range) (choose (insisting index selector all))) with whole = false }
   | _ -> choose all
 
-let one_of_each (w : _ Catalog.work) (c : Catalog.collection) records ?collation selector name =
+let one_of_each (w : _ Catalog.work) (c : Catalog.collection) records ?collation selector one ~other =
   let all = collection w c records in
   let all = match w.hint with Some { on; index; _ } when String.equal on c.name -> insisting (named w c all index) selector all | _ -> all in
-  Option.map Index.fitting (Plan.one_of_each all ?collation selector name)
+  Option.map Index.fitting (Plan.one_of_each all ?collation selector one ~other)
 
-let choose w (c : Catalog.collection) records selector order ~reading ~wanted =
-  let plan = plan w c records selector order ~reading ~wanted in
+let followed w (c : Catalog.collection) selector (plan : plan) =
   if plan.whole then !on_scan c.name ~selector:(Matcher.source selector);
   again w c plan
+
+let choose w c records selector order ~reading ~wanted = followed w c selector (plan w c records selector order ~reading ~wanted)
 
 let toward w (c : Catalog.collection) records ~index selector =
   let there = List.find_opt (fun (i : Catalog.index) -> String.equal i.spec.name index && Catalog.usable w i) c.indexes in
@@ -109,6 +110,7 @@ let toward w (c : Catalog.collection) records ~index selector =
   | None -> Refused.refuse 175 "query plan killed :: index '%s' dropped" index
 
 let explain w c records plan = Plan.explain (collection w c records) plan
+let expected w records (plan : plan) = List.fold_left (fun n scan -> n + estimate w records scan) 0 plan.scans
 
 (* ---- following ---------------------------------------------------------------------------------------- *)
 
@@ -145,7 +147,7 @@ let scan (w : _ Catalog.work) records ?at_once ({ plan; look } : t) =
   let parts = if plan.merged then [ plan.scans ] else List.map (fun s -> [ s ]) (List.concat_map Plan.parts plan.scans) in
   let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
   let tell look scan = Effort.read look (passed plan (Scan.passed scan)) ~documents:(Scan.documents scan) in
-  Store.scan w.txn ~records ~how:{ once; each = plan.each; whole = whole plan } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
+  Store.scan w.txn ~records ~how:{ once; each = plan.each; nulls = plan.nulls; whole = whole plan } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
 
 let nearest (w : _ Catalog.work) records ~at_once ?behind { look; _ } (n : Catalog.index Plan.nearest) centre =
   let way : Near.way =

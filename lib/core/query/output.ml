@@ -161,7 +161,7 @@ let merge_into target { on; matched; unmatched; collation } : writing =
       match unmatched with `Insert -> target.insert doc | `Fail -> all_found := false | `Discard -> ()
   in
   (* what is wrong with a key is found before the documents in front of it are written *)
-  let some docs = List.iter one (List.map (fun doc -> (key on ~sparse doc, doc)) docs); Seq.empty in
+  let some docs = List.iter one (List.map (fun doc -> (key on ~sparse doc, doc)) docs); [] in
   let finish () =
     if not !all_found then refuse 13113 "$merge could not find a matching document in the target collection for at least one document in the source collection"
   in

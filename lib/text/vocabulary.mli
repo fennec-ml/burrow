@@ -5,7 +5,7 @@ type word = private {
   head : int;  (** how [key] begins, for {!order} *)
   mutable string : int;  (** the last string that has it, by its {!new_string}, *)
   mutable times : int;  (** how often it is there, *)
-  mutable before : Postings.places;  (** and in the strings of the same document before that one: this is where {!Analysis} counts *)
+  mutable before : (int * int) list;  (** and in the strings of the same document before that one: this is where {!Analysis} counts *)
   mutable list : Postings.writer;
 }
 

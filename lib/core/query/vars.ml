@@ -1,8 +1,8 @@
 module Names = Map.Make (String)
 
-type t = { named : Bson.t ref Names.t; collation : Collation.t option; said : bool; scored : bool }
+type t = { named : Bson.t ref Names.t; fixed : bool; collation : Collation.t option; said : bool; scored : bool }
 
-let none = { named = Names.empty; collation = None; said = false; scored = false }
+let none = { named = Names.empty; fixed = false; collation = None; said = false; scored = false }
 
 let collated spec t =
   match spec with None | Some (Bson.Document []) -> t | Some spec -> { t with collation = Collation.of_bson spec; said = true }

@@ -1,20 +1,10 @@
-let contains text part =
-  let last = String.length text - String.length part in
-  let rec is_at at i = i = String.length part || (String.unsafe_get text (at + i) = String.unsafe_get part i && is_at at (i + 1)) in
-  let rec from at =
-    at <= last
-    && match String.index_from_opt text at part.[0] with Some at -> at <= last && (is_at at 1 || from (at + 1)) | None -> false
-  in
-  part = "" || from 0
-
 let texts fields doc =
   let all = ref [] in
-  Fields.iter fields doc (fun text ~weight:_ language -> let text = Words.text_of text in if text <> "" then all := (language, text) :: !all);
+  Fields.iter fields doc (fun text ~weight:_ language -> if text <> "" && text.[0] <> '\000' then all := (language, text) :: !all);
   !all
 
 let has_phrases (search : Search.t) texts =
-  let texts = List.map (fun (language, text) -> (language, Search.fold search language text)) texts in
-  let is_there phrase = List.exists (fun (language, text) -> contains text (Search.in_language language phrase)) texts in
+  let is_there phrase = List.exists (fun (language, text) -> Search.is_in search language text phrase) texts in
   List.for_all is_there search.phrases && not (List.exists is_there search.not_phrases)
 
 (* the words that a language leaves out are there for another *)
@@ -43,8 +33,7 @@ let terms (fields : Fields.t) ?(only = Fun.const true) doc =
     | (term, places) :: rest -> (term, Score.of_places fields.counts strings places) :: scores rest
     | [] -> []
   in
-  let found = List.map (fun (term, places) -> (term, Score.places strings places)) !found in
-  scores (List.sort (fun (a, _) (b, _) -> String.compare a b) found)
+  scores (List.sort (fun (a, _) (b, _) -> String.compare a b) !found)
 
 let score fields (search : Search.t) =
   let stems = List.map Term.of_stem search.terms in

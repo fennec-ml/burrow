@@ -58,6 +58,7 @@
 /* lines.h */
 #define sort_lines burrow_sort_lines
 /* path.h */
+#define value_at burrow_value_at
 #define values_at burrow_values_at
 #define values_in_part burrow_values_in_part
 /* scan.h */

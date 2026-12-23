@@ -55,6 +55,13 @@ let rec mentions vars (v : Bson.t) =
   | Document fields -> List.exists (fun (_, v) -> mentions vars v) fields
   | _ -> false
 
+let rec is_steady : Bson.t -> bool = function
+  | Array l -> List.for_all is_steady l
+  | Document fields ->
+    let is_fresh name = List.mem name [ "$rand"; "$sample"; "$sampleRate"; "$createObjectId"; "$createUUID" ] in
+    List.for_all (fun (name, v) -> (not (is_fresh name)) && is_steady v) fields
+  | _ -> true
+
 type lets = { named : (string * Bson.t ref) list; bind : Bson.t -> unit }
 
 let lets ?(vars = Vars.none) given =

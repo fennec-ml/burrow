@@ -493,23 +493,25 @@ let aggregate t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
   let vars = vars_of t ?tx c vars in
   let pipeline = Query.Aggregate.compile ~vars ~indexes:(indexes ?tx c) stages and hint = index_of c hint in
   let run ?into w =
+    Views.check_others t.catalog w vars stages;
     if Views.is_one w c then from_view t w ~vars ?sort ?into c stages else Reader.aggregate ?most:t.most ~vars ?sort ?into w t.catalog c pipeline
   in
   match Query.Aggregate.output pipeline with
   | None -> reading t ?tx ?pace ?effort ?hint (fun w -> run w)
-  | Some o -> write_out t ?tx ?pace ?effort ?hint o ~reads:(c.name :: Views.others stages) run
+  | Some o -> write_out t ?tx ?pace ?effort ?hint o ~reads:(c.name :: Query.Aggregate.others stages) run
 
 let aggregate_over t ?tx ?pace ?effort ?(vars = Query.Vars.none) docs stages =
+  let vars = { vars with said = true } in
   let pipeline = Query.Aggregate.compile ~vars stages in
-  let run ?into w = Reader.aggregate_over ?most:t.most ~vars ?into w t.catalog docs pipeline in
+  let run ?into w = Views.check_others t.catalog w vars stages; Reader.aggregate_over ?most:t.most ?into w t.catalog docs pipeline in
   match Query.Aggregate.output pipeline with
   | None -> reading t ?tx ?pace ?effort (fun w -> run w)
-  | Some o -> write_out t ?tx ?pace ?effort o ~reads:(Views.others stages) run
+  | Some o -> write_out t ?tx ?pace ?effort o ~reads:(Query.Aggregate.others stages) run
 
-let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?distinct c selector =
+let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?single c selector =
   let vars = vars_of t ?tx c vars in
   let q = query ~vars ?sort ?skip ?limit selector in
-  reading t ?tx ?hint:(index_of ?min ?max ?collation:vars.collation c hint) (fun w -> Views.refuse w c; Reader.plan w c ?distinct q)
+  reading t ?tx ?hint:(index_of ?min ?max ?collation:vars.collation c hint) (fun w -> Views.refuse w c; Reader.plan w c ?single q)
 
 let explain t ?vars ?sort ?limit c selector =
   reading t (fun w ->

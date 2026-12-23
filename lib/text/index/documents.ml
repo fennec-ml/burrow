@@ -1,36 +1,49 @@
-let at_once = 256
+let at_once = 64
 let record_key number = "d" ^ Table.number (number / at_once)
 let id_key id = "i" ^ id
 
-(* ---- a record: for each document its length in bytes, zero if it was removed, its id and a number for each string ------------ *)
+(* ---- one document ------------------------------------------------------------------------------------------------------------ *)
 
+(* Most is asked of the longest string, so it comes first, with its place among all of them. Then come the id and the other strings. *)
 let encode (id, strings) =
-  let bytes = Buffer.create 32 in
-  Varint.add_string bytes id;
-  let string { Score.weight; length; whole } =
-    Varint.add bytes ((length lsl 1) lor Bool.to_int whole);
-    Varint.add bytes weight
+  let bytes = Buffer.create 32 and longest = Score.longest strings in
+  let string s =
+    Varint.add bytes ((Score.length s lsl 1) lor Bool.to_int (Score.is_whole s));
+    Varint.add bytes (Score.weight s)
   in
-  Array.iter string strings;
+  string strings.(longest);
+  Varint.add bytes longest;
+  Varint.add_string bytes id;
+  Array.iteri (fun at s -> if at <> longest then string s) strings;
   Buffer.contents bytes
 
-type t = { first : int; text : string; places : int array  (* where each begins, and at the end where the next would *) }
+let read_string reader =
+  let n = Varint.read reader in
+  Score.string_ ~weight:(Varint.read reader) ~length:(n lsr 1) ~whole:(n land 1 = 1)
 
-let of_text first text =
-  let reader = { Varint.text; at = 0 } in
-  let rec go places =
-    let places = reader.at :: places in
-    if reader.at = String.length text then Array.of_list (List.rev places)
-    else begin
-      let length = Varint.read reader in
-      reader.at <- reader.at + length;
-      go places
-    end
-  in
-  { first; text; places = go [] }
+(* ---- a record of them: where each ends, in four bytes, and then all of them, with nothing for one that is not there ------------ *)
 
-let around (table : Table.t) number = of_text (number / at_once * at_once) (Option.value ~default:"" (table.find (record_key number)))
-let first t = t.first
+type t = { first : int; text : string }
+
+let table = 4 * at_once
+let nothing = String.make table '\000'
+let ends_in text slot = table + Int32.to_int (String.get_int32_le text (4 * slot))
+let ends t slot = ends_in t.text slot
+let begins t slot = if slot = 0 then table else ends t (slot - 1)
+
+let is_right text =
+  let rec from slot last = if slot = at_once then last = String.length text else ends_in text slot >= last && from (slot + 1) (ends_in text slot) in
+  String.length text >= table && from 0 table
+
+let of_record first text = if is_right text then { first; text } else Varint.malformed ()
+
+let around (table : Table.t) number =
+  let first = number / at_once * at_once in
+  Option.fold ~none:{ first; text = nothing } ~some:(of_record first) (table.find (record_key number))
+
+let all (table : Table.t) ~from =
+  let of_entry (key, text) = of_record (at_once * Table.to_number key ~at:1) text in
+  Seq.map of_entry (Seq.take_while (fun (key, _) -> String.starts_with ~prefix:"d" key) (table.from (record_key from)))
 
 let near table =
   let last = ref (around table 0) in
@@ -38,36 +51,56 @@ let near table =
     if number / at_once <> !last.first / at_once then last := around table number;
     !last
 
-(* at what follows the length *)
-let reader t number =
+let first t = t.first
+
+let is_there t number =
   let slot = number - t.first in
-  if slot + 1 >= Array.length t.places || t.places.(slot + 1) = t.places.(slot) + 1 then None
+  ends t slot > begins t slot
+
+let reader t number = { Varint.text = t.text; at = begins t (number - t.first) }
+let longest t number = read_string (reader t number)
+
+let id t number =
+  if not (is_there t number) then None
   else begin
-    let reader = { Varint.text = t.text; at = t.places.(slot) } in
-    ignore (Varint.read reader);
-    Some reader
+    let reader = reader t number in
+    let _ : Score.string_ = read_string reader in
+    let _ : int = Varint.read reader in
+    Some (Varint.read_string reader)
   end
 
-let is_there t number = reader t number <> None
-let id t number = Option.map Varint.read_string (reader t number)
-
 let strings t number =
-  match reader t number with
-  | None -> [||]
-  | Some reader ->
-      let length = Varint.read reader in
-      reader.at <- reader.at + length;
-      let stop = t.places.(number - t.first + 1) in
-      let rec go strings =
-        if reader.at = stop then Array.of_list (List.rev strings)
-        else
-          let n = Varint.read reader in
-          let weight = Varint.read reader in
-          go ({ Score.weight; length = n lsr 1; whole = n land 1 = 1 } :: strings)
-      in
-      go []
+  let reader = reader t number and stop = ends t (number - t.first) in
+  let longest = read_string reader in
+  let place = Varint.read reader in
+  let _ : string = Varint.read_string reader in
+  let rec from at =
+    if at = place then longest :: from (at + 1)
+    else if reader.at >= stop then if at < place then Varint.malformed () else []
+    else
+      let string = read_string reader in
+      string :: from (at + 1)
+  in
+  Array.of_list (from 0)
 
 (* ---- changing them ------------------------------------------------------------------------------------------------------------- *)
+
+let change (table : Table.t) number edit =
+  let t = around table number in
+  let documents = Array.init at_once (fun slot -> String.sub t.text (begins t slot) (ends t slot - begins t slot)) in
+  edit t.first documents;
+  if Array.for_all (String.equal "") documents then table.remove (record_key number)
+  else begin
+    let bytes = Buffer.create 4096 in
+    let write_end sum document =
+      let sum = sum + String.length document in
+      Buffer.add_int32_le bytes (Int32.of_int sum);
+      sum
+    in
+    let _ : int = Array.fold_left write_end 0 documents in
+    Array.iter (Buffer.add_string bytes) documents;
+    table.put (record_key number) (Buffer.contents bytes)
+  end
 
 let number (table : Table.t) id = Option.map (fun text -> Varint.read { text; at = 0 }) (table.find (id_key id))
 let count table = Seq.length (Table.starting table (id_key ""))
@@ -77,26 +110,24 @@ let encoded_number n =
   Varint.add bytes n;
   Buffer.contents bytes
 
-(* one that is not there after all is like one that was removed *)
 let rec add (table : Table.t) ~first documents =
-  let record = around table first in
-  let bytes = Buffer.create 4096 in
-  Buffer.add_string bytes record.text;
-  let rec fill number = function
-    | document :: rest when number < record.first + at_once ->
-        Varint.add_string bytes (Option.fold ~none:"" ~some:encode document);
-        Option.iter (fun (id, _) -> table.put (id_key id) (encoded_number number)) document;
-        fill (number + 1) rest
-    | rest -> (number, rest)
+  let next = ((first / at_once) + 1) * at_once and rest = ref [] in
+  let fill start record =
+    let rec go number = function
+      | document :: others when number < next ->
+          let put ((id, _) as document) =
+            record.(number - start) <- encode document;
+            table.put (id_key id) (encoded_number number)
+          in
+          Option.iter put document;
+          go (number + 1) others
+      | others -> rest := others
+    in
+    go first documents
   in
-  let next, rest = fill first documents in
-  table.put (record_key first) (Buffer.contents bytes);
-  if rest <> [] then add table ~first:next rest
+  change table first fill;
+  if !rest <> [] then add table ~first:next !rest
 
-(* a full record of nothing but removed ones is worth nothing *)
 let remove (table : Table.t) id number =
-  let { first; text; places } = around table number in
-  let from = places.(number - first) and next = places.(number - first + 1) in
-  let left = String.sub text 0 from ^ "\000" ^ String.sub text next (String.length text - next) in
-  table.remove (id_key id);
-  if left = String.make at_once '\000' then table.remove (record_key number) else table.put (record_key number) left
+  change table number (fun start record -> record.(number - start) <- "");
+  table.remove (id_key id)

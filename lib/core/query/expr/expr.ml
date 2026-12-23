@@ -47,7 +47,7 @@ let variable scope name =
   | None -> (
     match (name, Vars.find scope.vars name) with
     | "NOW", _ -> Constant (Date (now scope))
-    | _, Some cell -> Computed (fun _ -> !cell)
+    | _, Some cell -> if scope.vars.fixed then Constant !cell else Computed (fun _ -> !cell)
     | ("ROOT" | "CURRENT"), None -> if scope.vars.scored then Computed (fun env -> Scored.bare env.root) else Computed (fun env -> env.root)
     | "REMOVE", None -> Constant missing
     | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
@@ -129,7 +129,7 @@ let compile ?(vars = Vars.none) ?(late = false) e =
 (* a few without a call of C *)
 let slots = function 0 -> [||] | 1 -> [| missing |] | 2 -> [| missing; missing |] | 3 -> [| missing; missing; missing |] | n -> Array.make n missing
 let run { term; size } root = value { root; slots = slots size; turns = 0 } term
-let constant { term; _ } = match term with Constant v when v != missing -> Some v | _ -> None
+let constant { term; _ } = match term with Constant v -> Some v | Computed _ -> None
 let missing = missing
 let truthy = truthy
 

@@ -13,8 +13,11 @@ val in_memory : Query.Text_index.memory
 val starting : t -> string -> (string * string) Seq.t
 (** The entries whose keys begin with this. *)
 
-val clear : t -> string -> unit
-(** Removes these. *)
+val remove_some : t -> string -> most:int -> int
+(** Removes so many of these, and says how many there were. *)
 
 val number : int -> string
-(** Four bytes that sort as the numbers do. *)
+(** Six bytes that sort as the numbers do. *)
+
+val to_number : string -> at:int -> int
+(** The other way: the last six of a key. *)

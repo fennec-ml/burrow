@@ -34,6 +34,10 @@ static inline int follow_counting(value *path, raw *v, size_t *others) {
 
 static inline int follow(value *path, raw *v) { size_t others = 0; return follow_counting(path, v, &others); }
 
+/* What an expression has there, or ABSENT. False also if there is an array on the way, which makes one of all that is in it. Not inline,
+   so that [lookup] stays in one place of filter.c: in two it would be a call, which every document that is looked at would pay for. */
+int value_at(value path, raw *v, size_t *others);
+
 /* All values at a path, as Path.keys has them: ABSENT is among them, and EMPTY for what is in an empty array. False if only OCaml knows,
    or if [visit] says so. */
 int values_at(value path, raw v, int (*visit)(void *, raw), void *context);

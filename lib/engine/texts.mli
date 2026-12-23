@@ -1,5 +1,8 @@
 (** What a document has in the text index of its collection. All of this is nothing for other indexes, whose {!Entries} are known by their keys. *)
 
+val table : _ Catalog.work -> Catalog.index -> Query.Text_index.table
+(** What is in it, to be read at the pace of this work. *)
+
 type change
 (** What it has there from now on. *)
 
@@ -22,7 +25,3 @@ val gather :
 
 val tidy : [ `W ] Catalog.work -> Catalog.index -> all:bool -> bool
 (** A piece of what makes a new one faster, and whether nothing is left of that: see {!Query.Text_index.t}. *)
-
-(** {2 Whether it is right} *)
-
-val inspect : _ Catalog.work -> Catalog.index -> Query.Text_index.t -> Query.Text_index.inspection

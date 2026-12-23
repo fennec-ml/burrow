@@ -60,11 +60,13 @@ val indexes : _ Catalog.work -> Catalog.collection -> Query.Key.spec list
 (** Those that can be asked, without the one of [_id]. *)
 
 val aggregate :
-  ?most:int -> vars:Query.Vars.t -> ?sort:Bson.t -> ?into:Query.Output.writing -> _ Catalog.work -> Catalog.t -> Catalog.collection ->
-  Query.Aggregate.t ->
+  ?most:int -> ?is_part:bool -> vars:Query.Vars.t -> ?conditions:Bson.t list -> ?sort:Bson.t -> ?into:Query.Output.writing -> _ Catalog.work ->
+  Catalog.t -> Catalog.collection -> Query.Aggregate.t ->
   Bson.t list
 (** [$lookup] and its like read the other collections, and views, in the same transaction, and with their indexes.
+    @param is_part it belongs to a stage of another one, whose own stages are those that an {!Effort} counts
     @param vars those that the pipeline was compiled with, see {!Views.vars}
+    @param conditions what the documents have to meet before anything else
     @param sort the order in which the documents come if the pipeline begins with none, [{$natural: -1}]
     @param into takes what comes out while there is still more to be read, so that nothing is in the list. In this transaction it must not
     write into what is read, nor may that have been written before: the documents are read where they lie *)
@@ -72,11 +74,10 @@ val aggregate :
 val first : vars:Query.Vars.t -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
 (** What {!aggregate} begins with. *)
 
-val aggregate_over :
-  ?most:int -> vars:Query.Vars.t -> ?into:Query.Output.writing -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
+val aggregate_over : ?most:int -> ?into:Query.Output.writing -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
 (** The same over documents that are in no collection. *)
 
-val plan : _ Catalog.work -> Catalog.collection -> ?distinct:string -> Observer.query -> Query.Plan.about Query.Plan.t option
+val plan : _ Catalog.work -> Catalog.collection -> ?single:Query.Grouping.single -> Observer.query -> Query.Plan.about Query.Plan.t option
 (** How a query would be followed, or how the {!distinct} values of this field would be found, and [None] in a collection that has had no
     documents yet. That of a time series asks its buckets. *)
 

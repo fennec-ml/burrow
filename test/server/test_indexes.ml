@@ -7,9 +7,9 @@ let expiring = ("expireAfterSeconds", i 60)
 let%test_unit "what can be said of one" =
   with_client (fun _ run ->
       let make = make run in
-      ignore (make [ ("n", "n_1", [ ("background", i 1); ("dropDups", yes); ("ns", s "t.x") ]) ]);
+      ignore (make [ ("n", "n_1", [ ("sparse", i 0); ("background", i 1); ("dropDups", yes); ("ns", s "t.x") ]) ]);
       check_eq "listed" ~show:Bson.to_string
-        ~expected:(l [ d [ ("v", i 2); ("key", d [ ("_id", i 1) ]); ("name", s "_id_") ]; d [ ("v", i 2); ("key", d [ ("n", i 1) ]); ("name", s "n_1"); ("background", yes) ] ])
+        ~expected:(l [ d [ ("v", i 2); ("key", d [ ("_id", i 1) ]); ("name", s "_id_") ]; d [ ("v", i 2); ("key", d [ ("n", i 1) ]); ("name", s "n_1"); ("background", yes); ("sparse", Bool false) ] ])
         ~got:(l (batch (run [ ("listIndexes", s "c") ])));
       refused 197 (fun () -> make [ ("m", "m_1", [ ("uniq", yes) ]) ]);
       is "passes over it when told to" "numIndexesAfter" (i 3) (make ~more:[ ("ignoreUnknownIndexOptions", yes) ] [ ("m", "m_1", [ ("uniq", yes) ]) ]);

@@ -1,4 +1,4 @@
-type phrase = { text : string; folded : string; turkish : string }
+type phrase = { text : string; folded : string; turkish : string; terms : string list }
 
 type t = {
   language : Language.t;
@@ -63,7 +63,17 @@ let make ?(case = false) ?(diacritics = false) ~language text =
   let { words; quoted; not_words; not_quoted } = read language text in
   let that_count = List.filter (fun word -> not (Language.leaves_out language word)) in
   let terms ~case ~diacritics words = List.sort_uniq String.compare (List.map (Language.stem ~case ~diacritics language) (that_count words)) in
-  let phrase text = { text; folded = folded ~turkish:false ~case ~diacritics text; turkish = folded ~turkish:true ~case ~diacritics text } in
+  let words_of text =
+    let words = ref [] in
+    Words.iter ~apostrophe:language.apostrophe text (fun first last -> words := String.sub text first (last - first) :: !words);
+    !words
+  in
+  let phrase text =
+    { text;
+      folded = folded ~turkish:false ~case ~diacritics text;
+      turkish = folded ~turkish:true ~case ~diacritics text;
+      terms = terms ~case:false ~diacritics:false (words_of text) }
+  in
   { language;
     case;
     diacritics;
@@ -73,5 +83,6 @@ let make ?(case = false) ?(diacritics = false) ~language text =
     not_phrases = List.rev_map phrase not_quoted;
     exact = (if case || diacritics then Some (terms ~case ~diacritics words) else None) }
 
-let fold { case; diacritics; _ } (language : Language.t) text = folded ~turkish:language.turkish ~case ~diacritics text
-let in_language (language : Language.t) phrase = if language.turkish then phrase.turkish else phrase.folded
+let is_in { case; diacritics; _ } (language : Language.t) text phrase =
+  let turkish = language.turkish in
+  Letters.has ~turkish ~case:(case && not turkish) ~diacritics text (if turkish then phrase.turkish else phrase.folded)
