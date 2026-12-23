@@ -57,6 +57,7 @@ let%test_unit "an error ends it" =
       ignore (a (plus 1 @ first x 2));
       is "what cannot be read" "code" (i 40415) (a (("find", s "c") :: ("nonsense", yes) :: next x 2));
       is "or cannot be done there" "code" (i 263) (a (("count", s "c") :: next x 2));
+      is "or is asked of another version" "code" (i 347) (a (find [] @ (("apiVersion", s "1") :: next x 2)));
       is "changes nothing" "ok" (i 1) (a ~db:"admin" (commit @ next x 2));
       check "and it is all there" (n_of here 1 = Some 1))
 

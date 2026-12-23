@@ -53,7 +53,7 @@ let statement (ask : Ask.t) (c : Commands.t) ~writes ~key ~number ~first =
   in
   let s = Session.get server.sessions key in
   Eio.Mutex.use_ro s.lock (fun () ->
-      let t = if first then Session.begin_transaction s number else Session.open_transaction s number in
+      let t = (if first then Session.begin_transaction else Session.open_transaction) s number ask.cmd in
       let again place = c.run { ask with place = Some place } in
       Fun.protect
         (fun () -> Transaction.run ~sw:server.sw t (way t) ask.running ~writes ~size:ask.size again)
