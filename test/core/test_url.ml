@@ -66,3 +66,5 @@ let%test_unit "what is wrong is told without the login" =
       | Error why when Hunt_unit.contains why "secret" -> failwith why
       | _ -> ())
     [ "burrow://ops:secret/x"; "mongodb://ops:p@h?secret=1@h/x"; "burow://ops:secret@h/x" ]
+
+let () = exit (Hunt_unit.run ())
