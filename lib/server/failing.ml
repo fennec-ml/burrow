@@ -137,7 +137,8 @@ let write t ~commits cmd f =
     if comes_in p (if commits then 1 else written answer) && closes then raise Closed;
     answer
 
-let more t =
+let more t ~limited =
+  if limited && comes t.time then Refused.refuse 50 "operation exceeded time limit";
   if comes t.more then
     Refused.refuse (Option.value ~default:1 (Fields.number t.more.data "errorCode")) "Hit the 'failGetMoreAfterCursorCheckout' failpoint"
 

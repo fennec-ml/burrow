@@ -119,7 +119,8 @@ let run server peer running ~size cmd =
     Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
     with_concern ask c ~writes (fun () ->
         match part with
-        | Itself -> if Concerns.is_of_snapshot ask.cmd then from_snapshot ask c else c.run ask
+        (* a cursor goes on in the one that it has *)
+        | Itself -> if Concerns.is_of_snapshot ask.cmd && c.name <> "getMore" then from_snapshot ask c else c.run ask
         | Numbered (key, number) -> numbered ask c ~key ~number
         | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
   with

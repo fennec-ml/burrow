@@ -76,7 +76,11 @@ let%test_unit "a command waits, or is done with a write concern error" =
       is "answered" "n" (i 2) (answer count);
       check "later" (Unix.gettimeofday () -. began >= 0.03);
       ignore (point once ~data:(commands [ "count" ] :: wait));
-      is "out of time meanwhile" "code" (i 50) (answer (count @ [ ("maxTimeMS", i 5) ])))
+      is "out of time meanwhile" "code" (i 50) (answer (count @ [ ("maxTimeMS", i 5) ]));
+      let limited = answer [ ("find", s "c"); ("batchSize", i 0); ("maxTimeMS", i 60_000) ] in
+      ignore (point (s "alwaysOn") ~name:"maxTimeAlwaysTimeOut");
+      is "and so is the rest of a query" "code" (i 50) (answer [ ("getMore", cursor limited); ("collection", s "c") ]);
+      is "but not what has no limit" "n" (i 2) (answer count))
 
 let%test_unit "a change stream is told whether it can go on" =
   with_failing (fun _ ~ask:_ ~answer ~point ->

@@ -140,7 +140,7 @@ let get_more (ask : Ask.t) =
       in
       let docs = match c.source with Changes _ -> min docs 1000 | _ -> docs in
       or_end ask c (fun ask ->
-          Option.iter Failing.more ask.server.failing;
+          Option.iter (Failing.more ~limited:(c.left < infinity)) ask.server.failing;
           let some, ended, more = during "getMore" (fun () -> next ask c.source ~docs ~wait) in
           Cursors.spend c (Running.worked ask.running);
           if ended then Cursors.remove ask.server.cursors c;

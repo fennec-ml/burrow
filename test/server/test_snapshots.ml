@@ -34,7 +34,7 @@ let%test_unit "a cursor goes on in what it began with" =
       List.iter (fun n -> ignore (run (insert n))) [ 1; 2; 3 ];
       let first = run (find ~more:[ ("batchSize", i 1) ] ()) in
       ignore (run [ ("delete", s "c"); ("deletes", l [ d [ ("q", d []); ("limit", i 0) ] ]) ]);
-      let next = run [ ("getMore", cursor first); ("collection", s "c") ] in
+      let next = run [ ("getMore", cursor first); ("collection", s "c"); level ~at:(time first) () ] in
       check_eq "the others" ~show:Bson.to_string ~expected:(l [ i 2; i 3 ]) ~got:(ids next);
       is "at the same time" "cursor.atClusterTime" (time first) next)
 
