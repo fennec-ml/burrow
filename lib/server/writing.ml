@@ -191,6 +191,13 @@ let only_outside (ask : Ask.t) into refuse = match Engine.kind into.collection w
 let not_in_a_transaction ns =
   Refused.refuse 263 "Collection '%s' is a capped collection. Writes in transactions are not allowed on capped collections." ns
 
+(* MongoDB's tools copy a time series as it lies in a mongod, packed in buckets. With this number they go on with the other collections. *)
+let not_as_buckets (ask : Ask.t) into doc =
+  match Engine.kind into.collection with
+  | Series series when Fields.flag ask.cmd "rawData" && Bson.get doc series.time = None ->
+    Refused.refuse 121 "%s takes its measurements as documents, as mongoexport and mongoimport bring them, and not in the buckets of a mongod" into.ns
+  | _ -> ()
+
 let inserted = { n = 1; modified = 0; upserted = None }
 let made_id (ask : Ask.t) () = Ask.made ask (fun () -> Bson.Object_id (Id.object_id ()))
 
@@ -200,6 +207,7 @@ let insert (ask : Ask.t) into index doc =
   let run tx =
     Running.step ask.running;
     only_outside ask into not_in_a_transaction;
+    not_as_buckets ask into doc;
     ignore (Engine.insert into.engine ~tx ?effort:(if Profiles.any ask.server.profiles then Some (Ask.effort ask) else None) ~make_id into.collection doc);
     inserted
   in
