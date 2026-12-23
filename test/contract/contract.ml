@@ -378,6 +378,7 @@ let refused_inside c =
   within "a write that is refused is the end of it, even if that is caught" 11000 (fun () -> ignore (insert c (id "a")));
   within "one of several" 11000 (fun () -> ignore (write c ~ordered:false [ Insert (id "a"); Insert (id "d") ]));
   within "or a query" 2 (fun () -> ignore (count c (doc [ ("a", doc [ ("$no", int 1) ]) ])));
+  within "or a pipeline that writes" 263 (fun () -> ignore (aggregate c [ doc [ ("$out", str "copy") ] ]));
   transaction (fun () ->
       ignore (insert_many c [ id "b"; id "c" ]);
       ignore (write c [ one (id "b") (set [ ("n", int 1) ]); Remove { selector = id "c"; multi = false } ]);

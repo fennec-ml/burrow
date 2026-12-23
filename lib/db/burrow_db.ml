@@ -158,8 +158,15 @@ let count t selector =
 let estimated_count t =
   match t with Rem (db, c, _) -> within (fun tx -> (rem tx db c).estimated_count ()) | Mem _ | Emb _ -> count t none
 
+(* as a server does it *)
+let refuse_output stages =
+  match List.rev stages with
+  | Bson.Document [ ((("$out" | "$merge") as name), _) ] :: _ -> Query.Refused.refuse 263 "%s cannot be used in a transaction" name
+  | _ -> ()
+
 let aggregate t stages =
   within @@ fun tx ->
+  if Option.is_some tx then refuse_output stages;
   match t with
   | Mem m -> Minimongo.aggregate ~others:(fun name -> mem tx (m.others name)) (mem tx m.it) stages
   | Rem (db, c, _) -> (rem tx db c).all (Pipeline stages)

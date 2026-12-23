@@ -161,6 +161,28 @@ let%test_unit "a collection under another name" =
           check_eq "a replica follows" ~show:(String.concat " ") ~expected:[ "b"; "c" ] ~got:(Engine.collection_names copy);
           check_docs "with all" (Engine.find db b all) (Engine.find copy (Engine.collection copy "b") all)))
 
+let%test_unit "a transaction is done with what it has dropped" =
+  with_db (fun db ->
+      let a = Engine.collection db "a" and b = Engine.collection db "b" in
+      let fill () = List.iter (fun (c, n) -> ignore (Engine.insert db c (d [ ("_id", i n) ])); index db c [ ("n", up) ]) [ (a, 1); (b, 2) ] in
+      let refused_in tx c =
+        refused 263 (fun () -> Engine.insert db ~tx c all);
+        refused 263 (fun () -> Engine.find db ~tx c all);
+        refused 263 (fun () -> Engine.create_indexes db ~tx c [ Query.Key.of_description (d [ ("key", d [ ("x", up) ]) ]) ])
+      in
+      fill ();
+      Engine.together db ~alone:true (fun tx ->
+          Engine.drop_collection db ~tx "b";
+          refused_in tx b;
+          check_ids "the others are as before" [ "1" ] (Engine.find db ~tx a all));
+      ignore (Engine.insert db b (d [ ("_id", i 3) ]));
+      check_ids "the next one can use the name" [ "3" ] (Engine.find db b all);
+      Engine.together db ~alone:true (fun tx ->
+          Engine.rename_collection db ~tx ~replace:true "a" ~into:"b";
+          refused_in tx b);
+      check_ids "all of the new one" [ "1" ] (Engine.find db b all);
+      check "and with its index" (Engine.index_names b = [ "n_1" ] && Engine.collection_names db = [ "b" ]))
+
 (* LMDB opens a table for good, and so many at most *)
 let%test_unit "collections come and go for ever" =
   eio (fun sw ->

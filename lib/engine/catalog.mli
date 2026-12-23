@@ -49,6 +49,8 @@ type hint = {
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
+  mutable gone : (collection * [ `Dropped | `Replaced ]) list;
+      (** those that it has dropped, or put another one in the place of: it cannot use them any more *)
   mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
   mutable built : index list;  (** as [created] *)
   mutable log : Oplog.added;
@@ -85,6 +87,8 @@ val changed_much : [ `W ] work -> collection -> unit
 (** In a way that would take long to say here. {!Commits} finds it out if somebody wants to know. *)
 
 val table : _ work -> collection -> Store.db option
+(** @raise Query.Refused.Refused (263) if it is [gone] *)
+
 val kind : _ work -> collection -> Kind.t
 val usable : _ work -> index -> bool
 
@@ -106,7 +110,7 @@ val passing : t -> string -> collection
 (** One that nobody else will ever ask for: when the transaction that makes it is over, it is dropped or has another name. *)
 
 val existing : ?within:_ work -> t -> string -> collection option
-(** A listed one, or one that this transaction has made. *)
+(** A listed one, and in a transaction one that it has made and none that it has dropped. *)
 
 val all : t -> collection list
 (** The listed ones, by name. *)
@@ -118,7 +122,7 @@ val create : t -> [ `W ] work -> collection -> Store.db
 (** Its table, made now if it is not listed. It is once the transaction is committed. *)
 
 val drop : t -> [ `W ] work -> collection -> unit
-(** The [collection] stays usable, and comes back with the next document. *)
+(** The [collection] stays usable for later transactions, and comes back with the next document. *)
 
 val rename : t -> [ `W ] work -> collection -> collection -> unit
 (** The other, which is not there or was just dropped, takes its tables, and this one is not there any more. Nothing is copied. *)
@@ -130,8 +134,9 @@ val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> un
 val set_images : t -> [ `W ] work -> collection -> bool -> unit
 val set_kind : t -> [ `W ] work -> collection -> Kind.t -> unit
 
-val options : collection -> Kind.t -> (string * Bson.t) list
-(** Its validation and its images, and those of a kind, as [create] has them. *)
+val options : ?temporary:bool -> collection -> Kind.t -> (string * Bson.t) list
+(** Its validation and its images, and those of a kind, as [create] has them.
+    @param temporary says that, too *)
 
 val images : string
 (** The name of the option. *)

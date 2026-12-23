@@ -106,7 +106,7 @@ let%test_unit "gathered and sorted, or one after the other" =
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync (directory ()) in
       let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
-      let write = { Write.catalog; log = Oplog.open_ store } in
+      let write = { Write.store; catalog; log = Oplog.open_ store } in
       for round = 1 to 30 do
         let w = Catalog.work (Store.begin_write store) in
         let c = Catalog.collection catalog (string_of_int round) in
@@ -120,7 +120,7 @@ let%test_unit "gathered and sorted, or one after the other" =
           | exception Refused.Refused (n, _) -> Error n
         in
         let one_by_one index = let rec go from = Option.iter go (Write.fill write w c index ~from ~most:100) in go "" in
-        let sorted index = Burrow__Build.(fill ~share:(pick [ 0; 1 lsl 40 ]) write (within store w)) c index in
+        let sorted index = Burrow__Build.(fill ~share:(pick [ 0; 1 lsl 40 ]) write (within w)) c index in
         List.iter
           (fun (what, spec) -> check what (build (what ^ " so") spec sorted = build (what ^ " and so") spec one_by_one))
           [ ("one field", ([ ("a", up) ], false, None));
