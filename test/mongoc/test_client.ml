@@ -1,5 +1,5 @@
 let%test_unit "answers and refusals [budget 30s: it starts a mongod]" =
-  on_server (fun t ->
+  on_both (fun t ->
       let run = Client.run (Client.connect ~sw:t.sw t.uri) ~db:t.name in
       check_eq "ping" ~expected:(Some 1.) ~got:(Option.bind (Bson.get (run [ ("ping", i 1) ]) "ok") Bson.as_float);
       refused 59 (fun () -> run [ ("noSuchThing", i 1) ]);
@@ -14,13 +14,13 @@ let%test_unit "an address with a mistake, and a server that is not there" =
       check_raises "nobody" (function Client.Unreachable _ -> true | _ -> false) (fun () -> Client.run c ~db:"admin" [ ("ping", i 1) ]))
 
 let%test_unit "after its switch it is closed, not dangling [budget 30s: it starts a mongod]" =
-  on_server (fun t ->
+  on_both (fun t ->
       let c = Eio.Switch.run (fun sw -> Client.connect ~sw t.uri) in
       check_raises "closed" (function Client.Unreachable _ -> true | _ -> false) (fun () -> Client.run c ~db:"admin" [ ("ping", i 1) ]))
 
 (* another program, that is another connection, changes what a transaction works on *)
 let%test_unit "a transaction that lost against another program runs again [budget 30s: it starts a mongod]" =
-  on_server (fun t ->
+  on_both (fun t ->
       let c = Burrow_db.collection t.db "c" and one = d [ ("_id", s "a") ] in
       ignore (Burrow_db.insert c (d [ ("_id", s "a"); ("n", i 0) ]));
       let other = Client.run (Client.connect ~sw:t.sw t.uri) ~db:t.name in
@@ -37,7 +37,7 @@ let%test_unit "a transaction that lost against another program runs again [budge
       check_eq "both changes" ~expected:[ Some 2 ] ~got:(List.map (fun d -> Bson.get_int d "n") (Burrow_db.find c (Backend.query ()))))
 
 let%test_unit "many at once [budget 30s: it starts a mongod]" =
-  on_server (fun t ->
+  on_both (fun t ->
       let c = Burrow_db.collection t.db "c" in
       Eio.Fiber.List.iter (fun n -> ignore (Burrow_db.insert c (d [ ("n", i n) ]))) (List.init 500 Fun.id);
       check_eq "all there" ~expected:500 ~got:(Burrow_db.count c (d [])))
