@@ -19,6 +19,10 @@ val point : float -> float -> t
 val same : t -> t -> bool
 val dot : t -> t -> float
 val cross : t -> t -> t
+
+val products : float -> float -> float -> float -> float
+(** [products a b c d]: a * b + c * d, rounded alike on every machine. *)
+
 val plus : t -> t -> t
 val minus : t -> t -> t
 val times : float -> t -> t

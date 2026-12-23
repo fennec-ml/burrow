@@ -12,64 +12,84 @@ let places (v : Bson.t) =
   | Array l -> List.filter_map read (v :: List.filter (function Bson.Document _ | Array _ -> true | _ -> false) l)
   | _ -> []
 
-let any area ~figures = { area; holds = (fun v -> List.exists (function _, Geojson.At (x, y) -> Area.holds area x y | _, Figures l -> figures l) (places v)) }
+let figure_of x y = Area.figure (Point (Globe.point x y))
 
-(* ---- $geoWithin and $geoIntersects --------------------------------------------------------------------------- *)
+(* [figures] says it exactly of several shapes, and of a point that is on a border. *)
+let any area ~figures =
+  let has : Geojson.t -> bool = function
+    | Figures l -> figures l
+    | At (x, y) -> ( match Area.at area x y with Inside -> true | Outside -> false | Border -> figures [ figure_of x y ])
+  in
+  { area; holds = (fun v -> List.exists (fun (_, place) -> has place) (places v)) }
 
-let only name (operand : Bson.t) =
-  match operand with
-  | Document [ field ] -> field
-  | Document [] -> refuse "geo query doesn't have any geometry"
-  | Document _ -> refuse "%s doesn't accept multiple shapes %s" name (Bson.to_string operand)
-  | _ -> refuse "geometry must be an object"
+(* ---- the shape that is asked for ------------------------------------------------------------------------------ *)
+
+type asked = On_plane of Area.t | Circle of Globe.t * float | Shapes of Area.figure list
 
 let members : Bson.t -> Bson.t list = function Array l -> l | Document d -> List.map snd d | v -> refuse "unknown geo specifier: %s" (Bson.to_string v)
-let point = or_refuse Geojson.pair
+let point = or_refuse (Geojson.pair ~alone:true)
 
-let circle shape =
-  match members shape with
+let circle v =
+  match members v with
   | centre :: (([] | [ _ ]) as rest) -> (
     let x, y = point centre and radius = match rest with [ r ] -> r | _ -> Null in
     match Bson.as_float radius with Some r when r >= 0. -> (x, y, r) | _ -> refuse "Radius must be a non-negative number: %s" (Bson.to_string radius))
   | _ -> refuse "Only 2 fields allowed for circular region, but more were provided"
 
-let figures_of : Geojson.t -> Area.figure list = function At (x, y) -> [ Area.figure (Point (Globe.point x y)) ] | Figures l -> l
-
-let within operand =
-  let none _ = false in
-  match only "$geoWithin" operand with
-  | "$box", shape -> (
-    match List.map point (List.filteri (fun i _ -> i < 2) (members shape)) with
-    | [ (x, y); (x', y') ] -> any (Box [| Float.min x x'; Float.min y y'; Float.max x x'; Float.max y y' |]) ~figures:none
+let read : string * Bson.t -> asked = function
+  | "$box", v -> (
+    match List.map point (List.filteri (fun i _ -> i < 2) (members v)) with
+    | [ (x, y); (x', y') ] -> On_plane (Box [| Float.min x x'; Float.min y y'; Float.max x x'; Float.max y y' |])
     | _ -> refuse "a $box needs two corners")
-  | "$center", shape -> let x, y, r = circle shape in any (Disc [| x; y; 0.; r |]) ~figures:none
-  | "$polygon", shape ->
-    let corners = Array.of_list (List.map point (members shape)) in
+  | "$center", v -> let x, y, r = circle v in On_plane (Disc [| x; y; 0.; r |])
+  | "$polygon", v ->
+    let corners = Array.of_list (List.map point (members v)) in
     if Array.length corners < 3 then refuse "Polygon must have at least 3 points, instead got %d vertices" (Array.length corners);
-    any (Area.flat corners) ~figures:none
-  | "$centerSphere", shape ->
-    let x, y, r = circle shape in
+    On_plane (Area.flat corners)
+  | "$centerSphere", v ->
+    let x, y, r = circle v in
     if not (Globe.is_on x y) then refuse "Longitude/latitude is out of bounds, lng: %g lat: %g" x y;
-    let centre = Globe.point x y and r = r +. Area.near in
-    (* A shape is in the circle if it has nothing in the one around the other end of the earth. *)
-    let is_in (f : Area.figure) = r >= Float.pi || Shape.distance (Globe.times (-1.) centre) f.shape >= Float.pi -. r in
-    any (Area.cap centre ~least:0. ~most:(Globe.chord_of r)) ~figures:(List.for_all is_in)
-  | "$geometry", shape ->
+    Circle (Globe.point x y, r)
+  | "$geometry", v -> Shapes (match or_refuse (Geojson.read ~asked:true) v with At (x, y) -> [ figure_of x y ] | Figures l -> l)
+  | name, v -> refuse "unknown geo specifier: %s: %s" name (Bson.to_string v)
+
+(* [$geoWithin] takes one shape. The older ones read all that they are given, and the last one counts. *)
+let shape name (operand : Bson.t) =
+  let means_nothing (field, _) = field = "$uniqueDocs" in
+  let rec first = function field :: rest when means_nothing field -> first rest | fields -> fields in
+  match operand with
+  | Document fields -> (
+    if name = "$geoWithin" && List.compare_length_with (first fields) 1 > 0 then refuse "%s doesn't accept multiple shapes %s" name (Bson.to_string operand);
+    match List.rev_map read (List.filter (fun f -> not (means_nothing f)) fields) with [] -> refuse "geo query doesn't have any geometry" | last :: _ -> last)
+  | _ -> refuse "geometry must be an object"
+
+let no_figures _ = false
+
+let within name operand =
+  match shape name operand with
+  | On_plane area -> any area ~figures:no_figures
+  | Circle (centre, r) ->
+    (* A point is in it if some of its square is. Another shape is if it has nothing in the circle around the other end of the earth
+       that is all the rest: how large that is, as MongoDB rounds it. *)
+    let other_end = Globe.times (-1.) centre and rest = 2. *. asin (sqrt (1. -. (0.25 *. Globe.chord_of r))) in
+    let is_in (f : Area.figure) =
+      match f.shape with
+      | Point p -> let leaf = Leaf.of_point p in Leaf.has leaf centre || (r > 0. && Shape.distance centre (Line (Leaf.border leaf)) <= r)
+      | shape -> r >= Float.pi || Shape.distance other_end shape > rest
+    in
+    any (Area.cap centre ~least:0. ~most:(Globe.chord_of (r +. Area.near))) ~figures:(List.for_all is_in)
+  | Shapes l ->
     (* the lines and points of a collection do not count *)
-    let is_polygon (f : Area.figure) = match f.shape with Polygon _ -> true | Line _ | Point _ -> false in
-    let parts = List.filter is_polygon (figures_of (or_refuse (Geojson.read ~big:true) shape)) in
+    let is_polygon (f : Area.figure) = match f.shape with Polygon _ | Drawn _ -> true | Line _ | Point _ -> false in
+    let parts = List.filter is_polygon l in
     if parts = [] then refuse "$within not supported with provided geometry: %s" (Bson.to_string operand);
     any (Area.round parts) ~figures:(List.for_all (fun f -> List.exists (fun part -> Overlap.within part f) parts))
-  | name, v -> refuse "unknown geo specifier: %s: %s" name (Bson.to_string v)
 
 let intersects operand =
-  match only "$geoIntersects" operand with
-  | "$geometry", shape ->
-    let parts = figures_of (or_refuse (Geojson.read ~big:true) shape) in
-    any (Area.round parts) ~figures:(List.exists (fun f -> List.exists (fun part -> Overlap.meet part f) parts))
-  | "$centerSphere", _ -> any (Round []) ~figures:(fun _ -> false)
-  | ("$box" | "$center" | "$polygon"), _ -> refuse "$geoIntersect not supported with provided geometry: %s" (Bson.to_string operand)
-  | name, v -> refuse "unknown geo specifier: %s: %s" name (Bson.to_string v)
+  match shape "$geoIntersects" operand with
+  | Shapes parts -> any (Area.round parts) ~figures:(List.exists (fun f -> List.exists (fun part -> Overlap.meet part f) parts))
+  | Circle _ -> any (Round []) ~figures:no_figures
+  | On_plane _ -> refuse "$geoIntersect not supported with provided geometry: %s" (Bson.to_string operand)
 
 (* ---- $near and $nearSphere --------------------------------------------------------------------------------------- *)
 
@@ -98,7 +118,7 @@ let centre ~all (name, (operand : Bson.t)) =
     on_earth (or_refuse Geojson.point shape) ~radian:Globe.earth ~is_geojson:true (limits ~within:true options)
   | Document ((_, first) :: _) when Bson.get operand "coordinates" <> None && not (Num.is_number first) -> on_earth (or_refuse Geojson.point operand) ~radian:Globe.earth ~is_geojson:true (limits all)
   | _ ->
-    let x, y = point operand in
+    let x, y = or_refuse Geojson.pair operand in
     let third =
       match members operand with
       | [ _; _ ] -> []

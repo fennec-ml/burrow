@@ -8,29 +8,26 @@ let shown = Bson.to_string
 
 (* ---- a pair of numbers: the first two of an array or of a document's fields ------------------------------- *)
 
-let first_two : Bson.t -> Bson.t option * Bson.t option = function
-  | Array (a :: b :: _) | Document ((_, a) :: (_, b) :: _) -> (Some a, Some b)
-  | Array [ a ] | Document [ (_, a) ] -> (Some a, None)
-  | _ -> (None, None)
+let members : Bson.t -> Bson.t list = function Array l -> l | Document d -> List.map snd d | v -> wrong "Point must be an array or object, instead got type %s" (Schema.type_name v)
 
-let pair (v : Bson.t) =
-  match first_two v with
-  | Some a, Some b when Num.is_number a && Num.is_number b -> (
-    match (Bson.as_float a, Bson.as_float b) with
+let pair ?(alone = false) v =
+  let number v = if Num.is_number v then Bson.as_float v else wrong "Point must only contain numeric elements, instead got type %s" (Schema.type_name v) in
+  match members v with
+  | a :: b :: rest -> (
+    if alone && rest <> [] then wrong "Point must only contain two numeric elements";
+    match (number a, number b) with
     | Some x, Some y when Float.is_finite x && Float.is_finite y -> (x, y)
     | _ -> wrong "Point coordinates must be finite numbers")
-  | a, b -> (
-    match v with
-    | Array _ | Document _ -> wrong "Point must only contain numeric elements, instead got type %s" (kind (if Option.fold ~none:false ~some:Num.is_number a then b else a))
-    | v -> wrong "Point must be an array or object, instead got type %s" (Schema.type_name v))
+  | _ -> wrong "Point must only contain numeric elements, instead got type missing"
 
 (* ---- the parts of GeoJSON ------------------------------------------------------------------------------------ *)
 
-let position v =
-  let lng, lat = pair v in
+let on_earth (lng, lat) =
   if Globe.is_on lng lat then (lng, lat) else wrong "Longitude/latitude is out of bounds, lng: %s lat: %s" (Num.float_to_string lng) (Num.float_to_string lat)
 
-let corner v = let lng, lat = position v in Globe.point lng lat
+let corner : Bson.t -> Globe.t = function
+  | Array _ as v -> let lng, lat = on_earth (pair v) in Globe.point lng lat
+  | v -> wrong "GeoJSON coordinates must be an array, instead got type %s" (Schema.type_name v)
 
 let elements name : Bson.t option -> Bson.t list = function
   | Some (Array l) -> l
@@ -46,6 +43,7 @@ let corners name v =
 let line v =
   let l = corners "LineString coordinates" v in
   if Array.length l < 2 then wrong "GeoJSON LineString must have at least 2 vertices, instead got %d vertices: %s" (Array.length l) (shown v);
+  Array.iteri (fun i p -> if i > 0 && Globe.(same p (times (-1.) l.(i - 1))) then wrong "GeoJSON LineString is not valid: Vertices %d and %d are identical or antipodal: %s" (i - 1) i (shown v)) l;
   Area.figure (Line l)
 
 let ring v =
@@ -56,14 +54,16 @@ let ring v =
   if last < 3 then wrong "Loop must have at least 3 different vertices, %d unique vertices were provided: %s" (max 1 last) (shown v);
   Array.sub l 0 last
 
-let polygon ?as_drawn (v : Bson.t) =
+let polygon ?(as_drawn = false) (v : Bson.t) =
   let rings = match v with Array [] -> wrong "Polygon has no loops." | v -> List.map ring (elements "Polygon coordinates" (Some v)) in
-  if as_drawn <> None && List.compare_length_with rings 1 > 0 then
-    wrong "Only one simple loop is allowed in a big polygon, instead provided %d loops: %s" (List.length rings) (shown v);
-  let figure = Area.figure (Shape.polygon ?as_drawn rings) in
-  (match figure.shape with
-  | Polygon rings -> Option.iter (fun why -> wrong "%s: %s" why (shown v)) (Flaw.find rings (Lazy.force figure.pieces))
-  | Point _ | Line _ -> ());
+  let shape =
+    match rings with
+    | [ ring ] when as_drawn -> Shape.drawn ring
+    | _ when as_drawn -> wrong "Only one simple loop is allowed in a big polygon, instead provided %d loops: %s" (List.length rings) (shown v)
+    | _ -> Shape.polygon rings
+  in
+  let figure = Area.figure shape in
+  Option.iter (fun why -> wrong "%s: %s" why (shown v)) (Flaw.find figure);
   figure
 
 (* whether the direction in which a polygon is drawn says what is inside of it *)
@@ -84,27 +84,27 @@ let is_strict v =
 let point v =
   if is_strict v then wrong "Strict winding order CRS is only supported by polygon";
   match (Bson.get v "type", Bson.get v "coordinates") with
-  | (None | Some (String "Point")), Some c -> position c
+  | (None | Some (String "Point")), Some c -> on_earth (pair c)
   | (None | Some (String "Point")), None -> wrong "Point must be an array or object, instead got type missing"
   | _ -> wrong "Expected geojson geometry with type Point: %s" (shown v)
 
-let rec figures ~big v =
+let rec figures ~asked v =
   let coordinates = Bson.get v "coordinates" and is_strict = is_strict v in
   let one f = [ f (Option.value ~default:Bson.Null coordinates) ] in
   let several name f = parts (name ^ " coordinates") f coordinates in
   match Option.value ~default:"" (Bson.get_string v "type") with
-  | "Polygon" when is_strict -> if big then one (polygon ~as_drawn:true) else wrong "can't index geometry with strict winding order: %s" (shown v)
+  | "Polygon" when is_strict -> if asked then one (polygon ~as_drawn:true) else wrong "can't index geometry with strict winding order: %s" (shown v)
   | _ when is_strict -> wrong "Strict winding order CRS is only supported by polygon"
   | "Point" -> let x, y = point v in [ Area.figure (Point (Globe.point x y)) ]
   | "LineString" -> one line
-  | "Polygon" -> one polygon
+  | "Polygon" -> one (polygon ~as_drawn:false)
   | "MultiPoint" -> several "MultiPoint" (fun p -> Area.figure (Point (corner p)))
   | "MultiLineString" -> several "MultiLineString" line
-  | "MultiPolygon" -> several "MultiPolygon" polygon
+  | "MultiPolygon" -> several "MultiPolygon" (polygon ~as_drawn:false)
   | "GeometryCollection" ->
     let part = function
       | Bson.Document _ as v when Bson.get_string v "type" = Some "GeometryCollection" -> wrong "GeometryCollections cannot be nested: %s" (shown v)
-      | Document _ as v -> figures ~big v
+      | Document _ as v -> figures ~asked:false v
       | v -> wrong "Element of \"geometries\" must be an object, instead got type %s: %s" (Schema.type_name v) (shown v)
     in
     List.concat (parts "GeometryCollection geometries" part (Bson.get v "geometries"))
@@ -112,11 +112,11 @@ let rec figures ~big v =
 
 let kinds = [ "Point"; "LineString"; "Polygon"; "MultiPoint"; "MultiLineString"; "MultiPolygon"; "GeometryCollection" ]
 
-let read ?(big = false) (v : Bson.t) =
-  let is_number = Option.fold ~none:false ~some:Num.is_number and a, b = first_two v in
+let read ?(asked = false) (v : Bson.t) =
+  let is_pair = match v with Document ((_, a) :: (_, b) :: _) -> Num.is_number a && Num.is_number b | Array _ -> true | _ -> false in
   match (v, Bson.get_string v "type") with
   | Document _, Some "Point" -> let x, y = point v in At (x, y)
-  | Document _, Some kind when List.mem kind kinds -> Figures (figures ~big v)
-  | Document _, _ when not (is_number a && is_number b) -> wrong "unknown GeoJSON type: %s" (shown v)
-  | (Document _ | Array _), _ -> let x, y = pair v in At (x, y)
+  | Document _, Some kind when List.mem kind kinds -> Figures (figures ~asked v)
+  | Document _, _ when not is_pair -> wrong "unknown GeoJSON type: %s" (shown v)
+  | (Document _ | Array _), _ -> let x, y = if asked then on_earth (pair ~alone:true v) else pair v in At (x, y)
   | v, _ -> wrong "geo element must be an array or object: %s" (shown v)

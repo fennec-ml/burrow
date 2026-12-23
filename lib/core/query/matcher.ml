@@ -277,7 +277,7 @@ and operator all (name, (v : Bson.t)) =
   | "$bitsAllClear" -> [ Bits { set = false; all = true; at = bits name v } ]
   | "$bitsAnyClear" -> [ Bits { set = false; all = false; at = bits name v } ]
   | ("$geoWithin" | "$within" | "$geoIntersects") when List.compare_length_with all 1 > 0 -> refuse 2 "%s stands alone in the conditions of a field" name
-  | "$geoWithin" | "$within" -> [ Place (Geo.within v) ]
+  | "$geoWithin" | "$within" -> [ Place (Geo.within name v) ]
   | "$geoIntersects" -> [ Place (Geo.intersects v) ]
   | "$near" | "$nearSphere" -> refuse 2 "%s must come first in the conditions of a field" name
   | _ -> refuse 2 "unknown operator: %s" name

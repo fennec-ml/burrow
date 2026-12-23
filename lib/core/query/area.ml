@@ -15,9 +15,9 @@ type piece = {
 type t = Box of float array | Disc of float array | Flat of piece | Cap of float array | Round of piece list
 type figure = { shape : Shape.t; pieces : piece list Lazy.t }
 
-(* About half a centimetre: what is as near as that to a border is on it. MongoDB decides there by the squares of a
-   centimetre that it divides the earth into. *)
-let near = 1e-9
+(* The width of the largest {!Leaf} on a face of the cube, and a little more: a border that is farther away does not touch the square
+   that a point is in. *)
+let near = 2.5e-9
 
 let lesser (a : float) b = if a < b then a else b
 let greater (a : float) b = if a > b then a else b
@@ -85,8 +85,11 @@ let piece ~face ~around ~counts ~near { n; ends; owners } =
 
 (* ---- shapes on the faces ----------------------------------------------------------------------------------- *)
 
-(* a face goes on for some metres behind its border, so that what is near that is seen from both sides *)
+(* A face goes on for some metres behind its border, so that what is near that is seen from both sides. It is not as much to the
+   sides as up and down: many an edge leads exactly to a corner of the cube, and one that is near the corner of what is seen here
+   would have it on one side or the other as rounding will. *)
 let reach = 1.000001
+let reach_up = 1.000002
 
 (* below everything that is on a face *)
 let below = -2.
@@ -103,10 +106,10 @@ let clip lines face name a b =
   let open Globe in
   keep ((reach *. a.z) -. a.x) ((reach *. b.z) -. b.x);
   keep ((reach *. a.z) +. a.x) ((reach *. b.z) +. b.x);
-  keep ((reach *. a.z) -. a.y) ((reach *. b.z) -. b.y);
+  keep ((reach_up *. a.z) -. a.y) ((reach_up *. b.z) -. b.y);
   if !from < !until then begin
     let at t = if t = 0. then a else if t = 1. then b else plus a (times t (minus b a)) in
-    let height p = (reach *. p.z) +. p.y in
+    let height p = (reach_up *. p.z) +. p.y in
     let low = height (at !from) < 0. and low' = height (at !until) < 0. in
     if low <> low' then begin
       let f = height a and g = height b in
@@ -123,50 +126,62 @@ let clip lines face name a b =
 (* well inside, where an edge between two of one face is on no other *)
 let is_within (p : Globe.t) = Float.abs p.x < 0.99999 *. p.z && Float.abs p.y < 0.99999 *. p.z
 
-let edges lines name points ~closed =
+(* [turned]: from the end of each edge to its start *)
+let edges ?(turned = false) lines name points ~closed =
   let n = Array.length points in
   let seen = Array.map (fun p -> let face = Cube.face p in (face, Cube.toward face p)) points in
   for i = 0 to if closed then n - 1 else n - 2 do
     let j = if i + 1 = n then 0 else i + 1 in
-    let f, a = seen.(i) and g, b = seen.(j) in
+    let i', j' = if turned then (j, i) else (i, j) in
+    let f, a = seen.(i') and g, b = seen.(j') in
     if f = g && is_within a && is_within b then add lines.(f) (name + i) (a.x /. a.z) (a.y /. a.z) (b.x /. b.z) (b.y /. b.z)
-    else Array.iteri (fun face lines -> clip lines face (name + i) points.(i) points.(j)) lines
+    else
+      let a = points.(i') and b = points.(j') in
+      let between a b = Array.iteri (fun face lines -> clip lines face (name + i) a b) lines in
+      (* The way between two points is seen as the straight line between them, but not well if that leads through the middle of the
+         earth. Between opposite points it goes where {!Side} moves them to. *)
+      if Globe.dot a b >= 0. then between a b
+      else
+        let middle = Globe.(if same a (times (-1.) b) then { x = 1.; y = 0.; z = 0. } else unit (plus a b)) in
+        between a middle;
+        between middle b
   done;
   name + n
 
 (* the corner of a face from which one goes right and up *)
-let corners = Array.init Cube.faces (fun face -> Globe.unit (Cube.from face { x = -.reach; y = -.reach; z = 1. }))
+let corners = Array.init Cube.faces (fun face -> Globe.unit (Cube.from face { x = -.reach; y = -.reach_up; z = 1. }))
 
-(* How many of the polygons have each corner inside. All that is outside of a cap around a polygon is on one side of it, and
-   that is most of the corners as a rule. *)
-let around polygons =
-  let corners_in rings =
-    let middle = Globe.unit (List.fold_left (Array.fold_left Globe.plus) Globe.{ x = 0.; y = 0.; z = 0. } rings) in
-    let least = List.fold_left (Array.fold_left (fun d p -> lesser d (Globe.dot middle p))) 1. rings in
-    let far = lazy (Shape.holds rings (Globe.times (-1.) middle)) in
-    let holds corner = if least > 0.01 && Globe.dot middle corner < least -. 0.001 then Lazy.force far else Shape.holds rings corner in
-    Array.map (fun corner -> if holds corner then 1 else 0) corners
-  in
-  List.fold_left (fun sum rings -> Array.map2 ( + ) sum (corners_in rings)) (Array.make Cube.faces 0) polygons
+(* What is inside is to the left of every border here, also of that of a hole. *)
+let borders lines name (shape : Shape.t) =
+  let border name (ring : Ring.t) ~turned = edges lines name ring.points ~closed:true ~turned in
+  match shape with
+  | Polygon rings -> fst (List.fold_left (fun (name, turned) ring -> (border name ring ~turned, true)) (name, false) rings)
+  | Drawn { border = ring; is_inside } -> border name ring ~turned:(not is_inside)
+  | Point _ | Line _ -> name
 
 let pieces shapes =
-  let polygons = List.filter_map (function Shape.Polygon rings -> Some rings | _ -> None) shapes in
   let filled = Array.init Cube.faces (fun _ -> no_lines ()) and others = Array.init Cube.faces (fun _ -> no_lines ()) in
-  let _ : int = List.fold_left (List.fold_left (fun name ring -> edges filled name ring ~closed:true)) 0 polygons in
-  let other name = function
-    | Shape.Point p -> edges others name [| p; p |] ~closed:false
+  let _ : int = List.fold_left (borders filled) 0 shapes in
+  let other name : Shape.t -> int = function
+    | Point p -> edges others name [| p; p |] ~closed:false
     | Line l -> edges others name l ~closed:false
-    | Polygon _ -> name
+    | Polygon _ | Drawn _ -> name
   in
   let _ : int = List.fold_left other 0 shapes in
   let on_faces lines around counts =
     let each face = if lines.(face).n = 0 && around.(face) = 0 then None else Some (piece ~face ~around:around.(face) ~counts ~near lines.(face)) in
     List.filter_map each (List.init Cube.faces Fun.id)
   in
-  on_faces filled (around polygons) (-1) @ on_faces others (Array.make Cube.faces 0) 0
+  (* how many polygons have each corner inside *)
+  let around = Array.map (fun corner -> List.length (List.filter (fun shape -> Shape.holds shape corner) shapes)) corners in
+  on_faces filled around (-1) @ on_faces others (Array.make Cube.faces 0) 0
 
-let figure shape = { shape; pieces = lazy (pieces [ shape ]) }
-let round = function [ f ] -> Round (Lazy.force f.pieces) | l -> Round (pieces (List.map (fun f -> f.shape) l))
+let figure (shape : Shape.t) =
+  { shape; pieces = lazy (pieces [ (match shape with Drawn { border; _ } -> Polygon [ border ] | Point _ | Line _ | Polygon _ -> shape) ]) }
+
+let round = function
+  | [ { shape = Point _ | Line _ | Polygon _; pieces } ] -> Round (Lazy.force pieces)
+  | figures -> Round (pieces (List.map (fun f -> f.shape) figures))
 
 let flat corners =
   let lines = no_lines () and n = Array.length corners in
@@ -177,7 +192,7 @@ let cap (c : Globe.t) ~least ~most = Cap [| c.x; c.y; c.z; least; most |]
 
 (* ---- points in them ------------------------------------------------------------------------------------------ *)
 
-type where = Outside | Against | Along | Inside
+type where = Outside | Border | Inside
 
 let bands p = Array.length p.starts - 1
 let[@inline] band p u = band ~from:p.from ~width:p.width ~bands:(bands p) u
@@ -188,25 +203,31 @@ let[@inline] is_near ~near ~above ~right ~up u v u1 v1 u2 v2 =
   Float.abs above <= near *. (Float.abs right +. Float.abs up)
   && u >= lesser u1 u2 -. near && u <= greater u1 u2 +. near && v >= lesser v1 v2 -. near && v <= greater v1 v2 +. near
 
-(* How often the border goes around a point: every edge below it counts, in one direction or the other. An edge that the point
-   is on does not. Two more bits say that there is one, and whether [du] and [dv] lead along it or against it. *)
-let look p u v ~du ~dv =
-  let on = ref 0 and around = ref p.around in
+(* On the plane a border that leads straight up or to the side is in the area, with its corners. A slanting one belongs to what is to
+   the left of it. *)
+let on_straight u v u1 v1 u2 v2 =
+  (u = u1 && v = v1) || (u = u2 && v = v2) || (u1 = u2 && u = u1 && v >= lesser v1 v2 && v <= greater v1 v2) || (v1 = v2 && v = v1 && u >= lesser u1 u2 && u <= greater u1 u2)
+
+(* Between the heights of its ends it is asked as MongoDB does, for on a slanting border rounding decides. *)
+let is_above u v u1 v1 u2 v2 =
+  v > greater v1 v2 || (v >= lesser v1 v2 && u <= ((v -. v1) *. (u2 -. u1) /. (v2 -. v1)) +. u1 = (u2 > u1 = (v2 > v1)))
+
+(* How often the border goes around a point: every edge below it counts, in one direction or the other. *)
+let in_piece p u v =
+  let on_border = ref false and around = ref p.around in
   if u >= p.from && u <= p.from +. (p.width *. float_of_int (bands p)) then begin
     let k = band p u in
     for i = p.starts.(k) to p.starts.(k + 1) - 1 do
       let u1 = p.edges.(4 * i) and v1 = p.edges.((4 * i) + 1) and u2 = p.edges.((4 * i) + 2) and v2 = p.edges.((4 * i) + 3) in
       let right = u2 -. u1 and up = v2 -. v1 in
-      let above = (right *. (v -. v1)) -. (up *. (u -. u1)) in
-      if is_near ~near:p.near ~above ~right ~up u v u1 v1 u2 v2 then
-        if p.near > 0. || right = 0. || up = 0. || (u = u1 && v = v1) || (u = u2 && v = v2) then on := !on lor if (du *. right) +. (dv *. up) >= 0. then 2 else 1
-        (* on the plane MongoDB gives a slanting border to what is to the left of it *)
-        else ( if right > 0. = (up > 0.) then around := !around + if right > 0. then 1 else -1)
-      else if u1 <= u then ( if u < u2 && above > 0. then incr around)
-      else if u2 <= u && above < 0. then decr around
+      let above = Globe.products right (v -. v1) (-.up) (u -. u1) in
+      let on_plane = p.near = 0. in
+      if if on_plane then on_straight u v u1 v1 u2 v2 else is_near ~near:p.near ~above ~right ~up u v u1 v1 u2 v2 then on_border := true
+      else if ((u1 <= u && u < u2) || (u2 <= u && u < u1)) && if on_plane then is_above u v u1 v1 u2 v2 else above > 0. = (right > 0.) then
+        around := !around + if right > 0. then 1 else -1
     done
   end;
-  (!around * 4) + !on
+  if !on_border then Border else if !around land p.counts <> 0 then Inside else Outside
 
 let comes_near p u v near =
   let left = u -. near and right = u +. near in
@@ -222,74 +243,78 @@ let comes_near p u v near =
   in
   go p.starts.(band p left)
 
-let where p u v ~du ~dv =
-  let seen = look p u v ~du ~dv in
-  if seen land 2 <> 0 then Along else if seen land 1 <> 0 then Against else if (seen asr 2) land p.counts <> 0 then Inside else Outside
+let in_pieces pieces p =
+  let face = Cube.face p in
+  let q = Cube.toward face p in
+  let see found piece = if found = Inside || piece.face <> face then found else match in_piece piece (q.x /. q.z) (q.y /. q.z) with Outside -> found | where -> where in
+  List.fold_left see Outside pieces
 
-let is_in p u v = match where p u v ~du:0. ~dv:0. with Along | Inside -> true | Against | Outside -> false
+let in_figure f p = in_pieces (Lazy.force f.pieces) p
+let certain is_in = if is_in then Inside else Outside
 
-let has t (p : Globe.t) =
+let at_point t (p : Globe.t) =
   match t with
-  | Cap a -> let c = Globe.chord p { x = a.(0); y = a.(1); z = a.(2) } in c >= a.(3) && c <= a.(4)
-  | Round pieces ->
-    let face = Cube.face p in
-    let q = Cube.toward face p in
-    List.exists (fun piece -> piece.face = face && is_in piece (q.x /. q.z) (q.y /. q.z)) pieces
-  | Box _ | Disc _ | Flat _ -> false
+  | Cap a ->
+    (* 4 is the other end of the earth, if rounding does not put it farther away *)
+    let c = lesser 4. (Globe.chord p { x = a.(0); y = a.(1); z = a.(2) }) in
+    if c < a.(3) || c > a.(4) then Outside else if sqrt c +. (2. *. near) < sqrt a.(4) then Inside else Border
+  | Round pieces -> in_pieces pieces p
+  | Box _ | Disc _ | Flat _ -> Outside
 
-let far x y x' y' = let dx = x -. x' and dy = y -. y' in sqrt ((dx *. dx) +. (dy *. dy))
+let far x y x' y' = let dx = x -. x' and dy = y -. y' in sqrt (Globe.products dx dx dy dy)
 
-let holds t x y =
+(* To the side of the middle, and above and below it, MongoDB adds the radius instead of subtracting the numbers of the points: that
+   rounds in another way, so that all of [0, 0.1], [1, 1.1] and [2, 2.1] are as far apart as 0.1. *)
+let is_in_disc x y x' y' radius =
+  if x = x' then lesser y y' +. radius >= greater y y' else if y = y' then lesser x x' +. radius >= greater x x' else far x y x' y' <= radius
+
+let at t x y =
   match t with
-  | Box a -> x >= a.(0) && y >= a.(1) && x <= a.(2) && y <= a.(3)
-  | Disc a -> let d = far x y a.(0) a.(1) in d >= a.(2) && d <= a.(3)
-  | Flat piece -> is_in piece x y
-  | Cap _ | Round _ -> Globe.is_on x y && has t (Globe.point x y)
+  | Box a -> certain (x >= a.(0) && y >= a.(1) && x <= a.(2) && y <= a.(3))
+  | Disc a -> certain (is_in_disc x y a.(0) a.(1) a.(3) && far x y a.(0) a.(1) >= a.(2))
+  | Flat piece -> certain (in_piece piece x y <> Outside)
+  | Cap _ | Round _ -> if Globe.is_on x y then at_point t (Globe.point x y) else Outside
 
-(* ---- their edges ------------------------------------------------------------------------------------------------ *)
+(* ---- edges that may touch ----------------------------------------------------------------------------------------- *)
 
-type edge = { u1 : float; v1 : float; u2 : float; v2 : float }
+type edge = { name : int; left : float; right : float; low : float; high : float }
 
-let edge p i = { u1 = p.edges.(4 * i); v1 = p.edges.((4 * i) + 1); u2 = p.edges.((4 * i) + 2); v2 = p.edges.((4 * i) + 3) }
-
-let each p f =
-  for k = 0 to bands p - 1 do
-    for i = p.starts.(k) to p.starts.(k + 1) - 1 do
-      let e = edge p i in
-      if p.names.(i) >= 0 && band p (lesser e.u1 e.u2 -. p.near) = k then f i e
-    done
-  done
+(* with some room on each side *)
+let edge p i =
+  let u1 = p.edges.(4 * i) and v1 = p.edges.((4 * i) + 1) and u2 = p.edges.((4 * i) + 2) and v2 = p.edges.((4 * i) + 3) in
+  { name = p.names.(i); left = lesser u1 u2 -. p.near; right = greater u1 u2 +. p.near; low = lesser v1 v2 -. p.near; high = greater v1 v2 +. p.near }
 
 let beside p e f =
-  let left = lesser e.u1 e.u2 -. p.near and right = greater e.u1 e.u2 +. p.near in
-  if right >= p.from && left <= p.from +. (p.width *. float_of_int (bands p)) then
-    for i = p.starts.(band p left) to p.starts.(band p right + 1) - 1 do if p.names.(i) >= 0 then f (edge p i) done
+  if e.right >= p.from && e.left <= p.from +. (p.width *. float_of_int (bands p)) then
+    for i = p.starts.(band p e.left) to p.starts.(band p e.right + 1) - 1 do
+      let v1 = p.edges.((4 * i) + 1) and v2 = p.edges.((4 * i) + 3) in
+      if p.names.(i) >= 0 && lesser v1 v2 <= e.high && greater v1 v2 >= e.low then f p.names.(i)
+    done
 
-let pairs p f =
-  let all = Array.length p.names in
-  let lows = Array.make all 0. and highs = Array.make all 0. in
-  for i = 0 to all - 1 do
-    let v1 = p.edges.((4 * i) + 1) and v2 = p.edges.((4 * i) + 3) in
-    lows.(i) <- lesser v1 v2;
-    highs.(i) <- greater v1 v2 +. (2. *. p.near)
-  done;
-  for k = 0 to bands p - 1 do
-    let n = p.starts.(k + 1) - p.starts.(k) in
-    let order = Array.make n 0 in
-    for i = 0 to n - 1 do order.(i) <- p.starts.(k) + i done;
+let pairs a b f =
+  let on_face p q =
+    for k = 0 to bands q - 1 do
+      for i = q.starts.(k) to q.starts.(k + 1) - 1 do
+        let e = edge q i in
+        (* once, though it is in several bands *)
+        if e.name >= 0 && band q e.left = k then beside p e (fun name -> f name e.name)
+      done
+    done
+  in
+  List.iter (fun q -> List.iter (fun p -> if p.face = q.face then on_face p q) (Lazy.force a.pieces)) (Lazy.force b.pieces)
+
+let own_pairs a f =
+  let in_band edges =
     (* from below to above, where there are many: then nothing touches an edge that begins higher than it ends *)
-    if n > few then Array.sort (fun i j -> Float.compare lows.(i) lows.(j)) order;
-    for at = 0 to n - 1 do
-      let i = order.(at) and next = ref (at + 1) in
+    let n = Array.length edges in
+    if n > few then Array.sort (fun e e' -> Float.compare e.low e'.low) edges;
+    for i = 0 to n - 1 do
+      let e = edges.(i) and next = ref (i + 1) in
       while !next < n do
-        let j = order.(!next) in
-        if lows.(j) <= highs.(i) then (if highs.(j) >= lows.(i) then f i j) else if n > few then next := n;
+        let e' = edges.(!next) in
+        if e'.low <= e.high then (if e'.high >= e.low && e.name >= 0 && e'.name >= 0 then f e.name e'.name) else if n > few then next := n;
         incr next
       done
     done
-  done
-
-let around_left p i =
-  let e = edge p i in
-  let du = e.u2 -. e.u1 and dv = e.v2 -. e.v1 in
-  (look p (e.u1 +. (0.5 *. du)) (e.v1 +. (0.5 *. dv)) ~du ~dv asr 2) + if du > 0. || (du = 0. && dv > 0.) then 1 else 0
+  in
+  List.iter (fun p -> for k = 0 to bands p - 1 do in_band (Array.init (p.starts.(k + 1) - p.starts.(k)) (fun i -> edge p (p.starts.(k) + i))) done) (Lazy.force a.pieces)
