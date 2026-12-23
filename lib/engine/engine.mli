@@ -6,10 +6,13 @@
       Engine.find db people ~sort:(Bson.doc [ ("name", Bson.int 1) ]) (Bson.doc [])
     ]}
 
-    Reading takes no lock and sees the state of one moment, from any domain. Writes go through one fiber, which gives all that
-    wait to the disk together: a write that has returned survives a power failure, and hundreds at a time cost little more
-    than one. What MongoDB refuses raises {!Query.Refused.Refused}, and a full disk {!Store.Full_disk}; nothing of such a
-    write remains.
+    Reading takes no lock and sees the state of one moment, from any domain. Writes are done one after the other, and those that
+    come at a time are one transaction of the file, and wait for the disk together. What a write that has returned is safe from
+    is said by the [durability] that the database was opened with, see {!Url.durability}; {!sync} waits for the disk whatever
+    that is. Others can read a write a moment before it is on the disk.
+
+    What MongoDB refuses raises {!Query.Refused.Refused}, and a full disk {!Store.Full_disk}; nothing of such a write remains.
+    After {!Store.Disk_failed} the database can only be read.
 
     Several processes can have one database open. An observer hears only of what its own process writes. *)
 
@@ -26,6 +29,7 @@ val open_ :
   string ->
   t
 (** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}.
+    @param durability [Full] unless given
     @param map_size the most bytes the file can grow to, a terabyte; it takes address space only
     @param max_dbs how many collections and indexes there can be, 4096
     @param query_limit the documents that one query may give or sort; beyond it is refused (292)
@@ -35,7 +39,8 @@ val open_ :
 exception Other_format of string
 
 val close : t -> unit
-(** After what is waiting has been written. The end of [sw] does it as well. Using it afterwards raises {!Closed}. *)
+(** After what is waiting has been written and, unless it is [No_sync], is on the disk. The end of [sw] does it as well. Using it
+    afterwards raises {!Closed}. *)
 
 exception Closed
 
@@ -48,8 +53,8 @@ type session
 
 val begin_txn : ?snapshot:bool -> t -> session
 (** A [snapshot] is the state of this moment, to be read from for a while. It stops no one from writing, and a write in it is
-    refused; so is any use of it (246, SnapshotUnavailable) once a collection or an index has come or gone. The file grows
-    meanwhile by all that is written. *)
+    refused; so is any use of it (246, SnapshotUnavailable) once a collection or an index has come or gone. What it sees is
+    kept meanwhile, in the file, also if it was changed or removed since. *)
 
 val commit_txn : t -> session -> unit
 val abort_txn : t -> session -> unit
@@ -282,7 +287,16 @@ type sizes = {
 val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 
 val sync : t -> unit
-(** Writes out what [No_sync] has not. *)
+(** Waits until all that was written is on the disk, by whomever: at any level, this is what [Full] does for each write. All who
+    wait at a time wait for the same.
+
+    {[
+      let id = Engine.insert db orders order in
+      Engine.sync db;
+      confirm id
+    ]}
+
+    @raise Store.Disk_failed *)
 
 val has_log : t -> bool
 (** Unless it was opened with [oplog_keep] zero. *)

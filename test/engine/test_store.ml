@@ -10,7 +10,7 @@ let with_store f =
 
 let write store f =
   let txn = Store.begin_write store in
-  match f txn with v -> Store.commit store txn; v | exception e -> Store.abort txn; raise e
+  match f txn with v -> ignore (Store.commit txn); v | exception e -> Store.abort txn; raise e
 
 let letters = [ "a"; "b"; "ba"; "c"; "d" ]
 

@@ -1,0 +1,7 @@
+let in_fiber () = match Eio.Fiber.check () with () -> true | exception Effect.Unhandled _ -> false
+let aside f = if in_fiber () then Eio_unix.run_in_systhread f else f ()
+
+let rec await promise =
+  match Eio.Promise.await promise with
+  | result -> result
+  | exception Effect.Unhandled _ -> if not (Eio.Promise.is_resolved promise) then Unix.sleepf 0.0002; await promise
