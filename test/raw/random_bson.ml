@@ -1,7 +1,11 @@
 (* Values that are close to one another, of every type, and selectors about them. *)
 
 let pick l = List.nth l (Random.int (List.length l))
-let text () = pick [ ""; "a"; "b"; "ab"; "abc"; "abcdefg"; "abcdefgh"; "abcdefghi"; "\000"; "a\000"; "Köln"; "z"; String.make 40 'y'; String.make 2000 'y' ]
+let text () =
+  pick
+    [ ""; "a"; "b"; "ab"; "abc"; "abcdefg"; "abcdefgh"; "abcdefghi"; "\000"; "a\000"; "Köln"; "z"; String.make 40 'y'; String.make 2000 'y';
+      "A"; "aB"; "a-b"; "ch"; "cH"; "c\u{30c}"; "h"; "KÖLN"; "a10"; "a9"; String.make 40 'Y' ]
+
 let long () = Int64.add (pick [ 9007199254740992L; Int64.max_int; Int64.min_int; -9007199254740993L; 0L; 5L ]) (Int64.of_int (Random.int 5 - 2))
 
 let number () : Bson.t =

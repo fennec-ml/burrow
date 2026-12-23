@@ -12,12 +12,18 @@ let below catalog w c =
   in
   go 1 c []
 
-let vars w (c : Catalog.collection) vars =
+let vars (kind : Kind.t) (c : Catalog.collection) vars =
   let vars = Vars.within c.collation vars in
-  if is_one w c && not (Collation.same vars.collation c.collation) then Refused.refuse 167 "Cannot override a view's default collation";
+  (match kind with
+   | View _ when not (Collation.same vars.collation c.collation) -> Refused.refuse 167 "Cannot override a view's default collation"
+   | _ -> ());
   { vars with said = true }
 
 let refuse w (c : Catalog.collection) = if is_one w c then Refused.refuse 166 "%s is a view, not a collection" c.name
+
+let refuse_to_observe w (c : Catalog.collection) =
+  refuse w c;
+  if Catalog.series w c <> None then Refused.refuse 166 "%s is a time series, whose measurements have nothing by which one could be told from another" c.name
 
 (* ---- what there can be ----------------------------------------------------------------------------- *)
 

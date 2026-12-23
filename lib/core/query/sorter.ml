@@ -6,6 +6,7 @@ type t = { fields : field list; paths : Path.t list; backwards : bool; natural :
 
 let direction name (v : Bson.t) =
   match v with
+  | Document [ ("$meta", String (("searchScore" | "vectorSearchScore" | "geoNearDistance") as name)) ] -> Scored.refuse name
   | Document [ ("$meta", String name) ] when Scored.is_name name -> Scored.refuse name
   | Document [ ("$meta", kind) ] -> refuse 31138 "Illegal $meta sort: %s" (Bson.to_string kind)
   | Document (_ :: _ :: _ as l) when List.mem_assoc "$meta" l -> refuse 9 "Cannot have additional keys in a $meta sort specification"
@@ -80,7 +81,7 @@ let prefix t key =
   | _ -> 0
 
 let key t doc =
-  let entries key = if Option.is_none t.collation then key else List.map (Collation.entry t.collation) key in
+  let entries key = if Option.is_none t.collation then key else List.map (Collation.sorted t.collation) key in
   if t.whole then entries [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
   else
     match Path.tuples ~parallel:2 t.paths doc with

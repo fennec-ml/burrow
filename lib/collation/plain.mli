@@ -7,9 +7,10 @@
     lib/raw/collate.c goes the same way with the same table. *)
 
 val table : Order.t -> Settings.t -> string
-(** Empty if these settings ask for more. Otherwise three bytes that say how many levels there are, whether two characters can be one
-    letter, and nothing; then for each character of ASCII how many bytes its primary weight has, these two, and its third weight; and
-    if the second byte says so a bit for each two characters that can be one letter. *)
+(** Empty if these settings ask for more. Otherwise four bytes, of which the first says how many levels there are and the second whether two
+    characters can be one letter; then for each byte that a text can have how many bytes its primary weight has, or 255 if it is no
+    character of ASCII or not that simple, these two, and its third weight; and if the second byte says so a bit for each two characters
+    that can be one letter. *)
 
 val key : string -> string -> string option
 (** [None] if the text has something else in it. *)

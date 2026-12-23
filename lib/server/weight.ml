@@ -32,7 +32,8 @@ let part (ask : Ask.t) c =
   | Some min, Some max -> (
     let upwards = Bson.Document (List.map (fun (name, _) -> (name, Bson.Int 1)) (Bson.fields min)) in
     let pattern = Bson.fields (Option.value ~default:upwards (given "keyPattern")) in
-    match List.find_opt (fun (spec : Key.spec) -> begins_with pattern (Bson.fields spec.keys)) (Option.value ~default:Key.id (Engine.on_id c) :: Engine.indexes c) with
+    let fits (spec : Key.spec) = Option.is_none spec.collation && begins_with pattern (Bson.fields spec.keys) in
+    match List.find_opt fits (Option.value ~default:Key.id (Engine.on_id c) :: Engine.indexes c) with
     | Some spec -> Some { index = spec.name; min = whole spec min; max = whole spec max }
     | None -> Refused.refuse 96 "Couldn't find valid index containing key pattern")
 

@@ -10,5 +10,5 @@ external next : t -> most:int -> Raw.t list = "burrow_sort_next"
 
 let take t scan test order =
   Scan.fill scan test;
-  if Query.Sorter.collation order = None then take t scan order;
+  take t scan order;
   Scan.items scan

@@ -145,6 +145,7 @@ let of_entry options ~about ~db engine (e : Oplog.entry) =
   | _ when is_of_the_system e.ns -> []
   | Command what -> of_command options ~about ~db e what
   | _ when not is_told -> []
+  | Measured _ -> []
   | Inserted doc -> one "insert" [ ("fullDocument", Raw doc); ns; key ]
   | Replaced doc -> one "replace" (("fullDocument", Codec.Raw doc) :: ns :: key :: before options ~db e "replace")
   | Changed delta -> one "update" ((ns :: key :: described options delta :: before options ~db e "update") @ after options ~db engine e delta)

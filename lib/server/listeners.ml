@@ -76,6 +76,7 @@ let find_out log (e : Oplog.entry) =
   let add ear = Queue.add (ear, { first = e.lsn; last = { lsn = e.lsn; time = e.time } }) log.news in
   match e.what with
   | Command _ -> everybody log add
+  | Measured _ -> () (* a stream cannot be about a time series *)
   | Inserted _ | Replaced _ | Changed _ | Deleted -> List.iter (fun audience -> find log e audience add) (audiences log (Some e.ns) @ audiences log None)
 
 (* ---- reading for all of them ----------------------------------------------------------------------------------- *)

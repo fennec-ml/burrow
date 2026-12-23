@@ -11,7 +11,7 @@ let fields =
 
 let cursor_fields = Fields.make [ ("batchSize", Count) ]
 
-let given (ask : Ask.t) =
+let stages (ask : Ask.t) =
   match Bson.get ask.cmd "pipeline" with
   | Some (Array stages) ->
     let is_stage = function Bson.Document _ -> () | _ -> Refused.refuse 14 "Each element of the 'pipeline' array must be an object" in
@@ -24,31 +24,18 @@ let name_of = function Bson.Document [ (name, _) ] -> name | _ -> Refused.refuse
 
 let out_fields = Fields.(make ~others:true [ ("timeseries", Part Creating.series_fields) ])
 
-(* [$out] and [$merge] can name a database, but an engine knows only itself: so which one that is, and the stage without it. What [$out]
-   says of a time series is about the collection, and nothing that is written. *)
-let apart (stage : Bson.t) =
-  let place : Bson.t -> string option * Bson.t = function
-    | Document ([ ("db", String db); ("coll", into) ] | [ ("coll", into); ("db", String db) ]) -> (Some db, into)
-    | into -> (None, into)
-  in
-  match stage with
-  | Document [ ("$out", (Document fields as spec)) ] ->
-    Fields.check_all out_fields "$out" spec;
-    let db, into = place (Document (List.remove_assoc "timeseries" fields)) in
-    (db, Bson.Document [ ("$out", into) ])
-  | Document [ ("$merge", Document fields) ] ->
-    let db, into = place (Option.value ~default:Bson.Null (List.assoc_opt "into" fields)) in
-    (db, if db = None then stage else Document [ ("$merge", Document (List.map (fun (name, v) -> (name, if name = "into" then into else v)) fields)) ])
-  | stage -> (None, stage)
-
-let stages ask = List.map (fun stage -> snd (apart stage)) (given ask)
+(* the database that this stage writes to, if it names one *)
+let named : Bson.t -> string option = function
+  | Document [ ("$out", (Document _ as into)) ] -> Fields.check_all out_fields "$out" into; Bson.get_string into "db"
+  | Document [ ("$merge", spec) ] -> Option.bind (Bson.get spec "into") (fun into -> Bson.get_string into "db")
+  | _ -> None
 
 (* where the last stage writes to *)
-let target (ask : Ask.t) = { ask with db = Option.value ~default:ask.db (List.find_map (fun stage -> fst (apart stage)) (given ask)) }
+let target (ask : Ask.t) = { ask with db = Option.value ~default:ask.db (List.find_map named (stages ask)) }
 
 (* a stream of what happens in all databases is about all of them *)
 let databases (ask : Ask.t) =
-  match given ask with
+  match stages ask with
   | Document [ ("$changeStream", spec) ] :: _ when Bson.get spec "allChangesForCluster" = Some (Bool true) -> [ "*" ]
   | _ -> List.sort_uniq String.compare [ ask.db; (target ask).db ]
 
@@ -85,7 +72,7 @@ let check_cursor (ask : Ask.t) =
 (* ---- writing what comes out ------------------------------------------------------------------------------- *)
 
 let written ask ~ns into f =
-  Option.iter (fun stage -> Written.by (target ask) ~ns stage into f) (output (given ask));
+  Option.iter (fun stage -> Written.by (target ask) ~ns stage into f) (output (stages ask));
   Batches.made ask ~ns []
 
 let internal (ask : Ask.t) name =

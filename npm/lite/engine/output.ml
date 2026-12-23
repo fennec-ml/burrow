@@ -2,7 +2,7 @@
 
 type merging = unit
 type t = { db : string option; into : string; how : how }
-and how = Anew | Merged of merging
+and how = Anew of Bson.t option | Merged of merging
 
 type target = {
   collation : Collation.t option;

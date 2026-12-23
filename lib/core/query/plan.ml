@@ -260,7 +260,6 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
 
 let id_column = { field = List.hd Key.id.fields; arrays = 0 }
 
-
 (* Whether to go backwards, whether more fields come behind the order, and what it is made of: the fields in the keys, with an
    empty name for one between them that does not count, and those that have one value. Where that is the same without a gap the
    keys of two indexes can be compared. With [compared] a field that has one value is followed like any other. And how many
@@ -464,6 +463,14 @@ let search t nodes sort ~reading ~wanted =
         let enough = most / t.costs.fetched and passed = sum (fun scan -> entries t scan lsr asked scan) w in
         if wanted < enough && wanted * (passed / Int.max 1 (sum (entries t) best)) < enough then plan w ~instead:(enough, plan best) else plan best)
 
+(* an index of texts that somebody insists on without a [$text] *)
+let insisted_texts t =
+  match t.indexes with [ index ] when t.insisted -> Option.map (fun (texts : Text_index.t) -> (index, texts)) (t.about index).spec.text | _ -> None
+
+let searched words others sort =
+  { scans = []; nearest = None; text = Some { words; others }; merged = false; sorted = List.for_all (fun (name, _) -> name == Scored.field) sort.by; loose = false;
+    each = 0; exact = Option.is_none others && Matcher.is_all words.Text_way.beside; whole = false; instead = None }
+
 let rec choose t selector order ~reading ~wanted =
   let of_records ranges ~points ~backwards ~exact ~whole =
     { scans = [ { source = Records; runs = [ { prefix = 0; ranges; inside = [] } ]; points; values = []; backwards; once = false; certain = exact; expected = None } ];
@@ -479,7 +486,11 @@ let rec choose t selector order ~reading ~wanted =
     | [ Or [] ] -> of_records [] ~points:true ~backwards:false ~exact:true ~whole:false
     | _ when Sorter.natural order || (nodes = [] && sort.by = [] && not t.insisted) ->
       of_records [ everything ] ~points:false ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
-    | _ -> ( match Matcher.text selector with Some text -> by_text t selector text sort ~reading | None -> search t nodes sort ~reading ~wanted))
+    | _ -> (
+      match (Matcher.text selector, insisted_texts t) with
+      | Some text, _ -> by_text t selector text sort ~reading
+      | None, Some (index, texts) -> searched { index; search = texts.everything (); met = []; prefix = ""; beside = selector } None sort
+      | None, None -> search t nodes sort ~reading ~wanted))
 
 (* There is one index for it, and one way. *)
 and by_text t selector text sort ~reading =
@@ -492,9 +503,7 @@ and by_text t selector text sort ~reading =
       Refused.refuse 291 "Failed to produce a solution for TEXT under OR - other non-TEXT clauses under OR have to be indexed as well.";
     (selector, find t)
   in
-  let others = Option.map (fun _ -> others ()) text.around in
-  { scans = []; nearest = None; text = Some { words; others }; merged = false; sorted = List.for_all (fun (name, _) -> name == Scored.field) sort.by; loose = false;
-    each = 0; exact = Option.is_none others && Matcher.is_all words.beside; whole = false; instead = None }
+  searched words (Option.map (fun _ -> others ()) text.around) sort
 
 (* What it costs to read all that a plan leads to. *)
 let to_read t plan =
@@ -518,7 +527,8 @@ let one_of_each t ?collation selector name =
       Option.map (fun before -> (scan, before + 1)) (List.find_index up_to fields)
     | _ -> None
   in
-  let cost = cost t unsorted ~reading:true ~wanted:max_int and in_an_order = Matcher.near selector = None && Matcher.text selector = None in
+  let cost = cost t unsorted ~reading:true ~wanted:max_int in
+  let in_an_order = Matcher.near selector = None && Matcher.text selector = None && Option.is_none (insisted_texts t) in
   let in_order = if in_an_order then snd (ways t cost { by = [ (name, 1) ]; collation } (Field (name, Exists) :: nodes)) else [] in
   match least (cost ~sorting:false) (List.filter (fun w -> of_index w <> None) in_order) with
   | None -> None

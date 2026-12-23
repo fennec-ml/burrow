@@ -1,7 +1,7 @@
 open Burrow
 
 type statement = { index : int; effort : Effort.t; seconds : float; result : (Retries.result, Answer.error) result }
-type misfit = { index : int; ns : string; document : Bson.t; rule : Bson.t; taken : bool }
+type misfit = { index : int; ns : string; document : Bson.t; rule : Bson.t; collation : Query.Collation.t option; taken : bool }
 
 type t = {
   mutable effort : Effort.t;

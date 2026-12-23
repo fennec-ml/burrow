@@ -1,6 +1,6 @@
 open Query.Text_index
 
-type query = { fields : Fields.t; search : Search.t; prefix : string }
+type query = { fields : Fields.t; search : Search.t; prefix : string; every : bool }
 
 (* ---- what is asked of the index --------------------------------------------------------------------------------- *)
 
@@ -161,8 +161,8 @@ let next_window t part w =
     Some (List.filter_map candidate (List.init at_once Fun.id))
   end
 
-(* those after a number *)
-let candidates ~after t =
+(* those after a number that have one of the terms *)
+let with_terms ~after t =
   let w = window () in
   let of_part (segment : Segment.t) =
     let part = open_part t segment in
@@ -173,6 +173,19 @@ let candidates ~after t =
   in
   let parts = List.filter (fun (segment : Segment.t) -> segment.next > after + 1) (Shelf.parts t.shelf) in
   Seq.drop_while (fun { number; _ } -> number <= after) (Seq.concat_map of_part (List.to_seq parts))
+
+(* or all that are there *)
+let every ~after t =
+  let one number =
+    if not (Documents.is_there (around t number) number) then None
+    else begin
+      t.lookup.passed.(0) <- t.lookup.passed.(0) + 1;
+      Some { number; score = 0.; shown = 0 }
+    end
+  in
+  Seq.filter_map one (Seq.take (Shelf.next t.shelf - after - 1) (Seq.ints (after + 1)))
+
+let candidates ~after t = if t.query.every then every ~after t else with_terms ~after t
 
 (* ---- which of them it is about ---------------------------------------------------------------------------------------------- *)
 

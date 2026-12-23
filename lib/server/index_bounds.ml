@@ -168,6 +168,11 @@ let of_scan (spec : Key.spec) selector (scan : _ Plan.scan) =
   let fields = List.mapi (fun i (f : Key.field) -> (f.name, distinct (List.filter not_empty (List.map turn (read i f))))) spec.fields in
   { fields; collated = Option.is_some spec.collation }
 
+(* the keys may have more than the fields, which are those of texts *)
+let whole (spec : Key.spec) =
+  let is_down v = Option.fold ~none:false ~some:(fun n -> n < 0.) (Bson.as_float v) in
+  { none with fields = List.map (fun (name, v) -> (name, [ everything (is_down v) ])) (Bson.fields spec.keys) }
+
 let is_everything i = match (i.from, i.upto) with ((Bson.Min_key, _), (Max_key, _)) | ((Max_key, _), (Min_key, _)) -> true | _ -> false
 let narrows t field = match List.assoc_opt field t.fields with Some [ i ] -> not (is_everything i) | Some _ -> true | None -> false
 

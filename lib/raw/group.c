@@ -9,6 +9,7 @@
 #include <stdlib.h>
 
 #include "arena.h"
+#include "collate.h"
 #include "compare.h"
 #include "found.h"
 #include "hash.h"
@@ -16,17 +17,19 @@
 #include "key.h"
 
 typedef struct { double sum, lost, plain; int64_t ints, longs, doubles; } total; /* Query.Total */
-typedef union { total total; raw value; } state; /* a value with no type is none yet */
+typedef union { total total; struct { raw value; uint32_t room; }; } state; /* a value with no type is none yet */
 typedef struct { const uint8_t *key; size_t key_size; uint32_t hash; } group; /* its values follow, and the states */
 enum { COUNT, SUM, AVERAGE, MIN, MAX, FIRST, LAST };
 
 typedef struct {
   uint32_t by, folds, count, room, given; /* given: so many were asked for already */
+  int passing; /* the documents do not stay where they are */
   size_t size; /* of a group with all that follows */
   char *groups;
   uint32_t *slots, slots_room; /* by their hash, from 1 on */
   arena *keys;
   buffer key;
+  value plain; /* of the collation, or 0: good for the call that has set it */
   uint8_t *kinds; /* of the folds */
   raw found[]; /* the values of the document at hand */
 } table;
@@ -75,14 +78,33 @@ static int compare_raws(table *t, raw a, raw b, int *c) {
     case INT32: *c = compare_long((int32_t)load32(a.at), (int32_t)load32(b.at)); return 1;
     case INT64: case DATE: *c = compare_long(load64(a.at), load64(b.at)); return 1;
     case DOUBLE: *c = compare_double(load_double(a.at), load_double(b.at)); return 1;
-    case STRING: *c = compare_text(text(a), text_size(a), text(b), text_size(b)); return 1;
+    case STRING:
+      if (t->plain) break;
+      *c = compare_text(text(a), text_size(a), text(b), text_size(b));
+      return 1;
   }
   t->key.size = 0;
-  if (!encode(&t->key, a)) return 0;
+  if (!encode(&t->key, a, t->plain)) return 0;
   size_t middle = t->key.size;
-  if (!encode(&t->key, b)) return 0;
+  if (!encode(&t->key, b, t->plain)) return 0;
   *c = compare_text(t->key.at, middle, t->key.at + middle, t->key.size - middle);
   return 1;
+}
+
+/* Of a document that passes by only a copy can be kept, and the next one takes its place. */
+static enum outcome remember(table *t, state *s, raw v) {
+  if (t->passing) {
+    uint8_t *to = (uint8_t *)s->value.at;
+    if (v.size > s->room) {
+      uint32_t room = v.size < 16 ? 16 : 2 * v.size;
+      if (!(to = allot(&t->keys, room))) return NO_MEMORY;
+      s->room = room;
+    }
+    if (v.size) memcpy(to, v.at, v.size);
+    v.at = to;
+  }
+  s->value = v;
+  return DONE;
 }
 
 static enum outcome step(table *t, state *s, value fold, raw doc) {
@@ -99,10 +121,9 @@ static enum outcome step(table *t, state *s, value fold, raw doc) {
         if (!compare_raws(t, v, s->value, &c)) return GIVEN_UP;
         if (kind == MIN ? c >= 0 : c <= 0) return DONE;
       }
-      s->value = v;
-      return DONE;
-    case FIRST: if (!s->value.type) s->value = v; return DONE;
-    default: s->value = v; return DONE;
+      return remember(t, s, v);
+    case FIRST: return s->value.type ? DONE : remember(t, s, v);
+    default: return remember(t, s, v);
   }
 }
 
@@ -139,7 +160,10 @@ static group *its_group(table *t) {
   memset(g, 0, t->size);
   *g = (group){ keep(&t->keys, t->key.at, t->key.size), t->key.size, h };
   if (!g->key) return NULL;
-  memcpy(values_of(g), t->found, t->by * sizeof(raw));
+  raw *values = values_of(g);
+  memcpy(values, t->found, t->by * sizeof(raw));
+  for (uint32_t i = 0; t->passing && i < t->by; i++)
+    if (!(values[i].at = keep(&t->keys, values[i].at, values[i].size))) return NULL;
   t->slots[at] = ++t->count;
   return g;
 }
@@ -152,7 +176,7 @@ static enum outcome add(table *t, value by, value folds, raw doc) {
     if (!at_path(Field(by, 0), v)) return GIVEN_UP;
     raw key = *v;
     if (t->by > 1 && key.type == ABSENT) key.type = EMPTY; /* not the same as null: a key that no other value has */
-    if (!encode(&t->key, key)) return GIVEN_UP;
+    if (!encode(&t->key, key, t->plain)) return GIVEN_UP;
   }
   group *g = its_group(t);
   if (!g) return NO_MEMORY;
@@ -169,12 +193,13 @@ static uint32_t length(value l) {
   return n;
 }
 
-value burrow_group_create(value by, value folds) {
+value burrow_group_create(value by, value folds, value passing) {
   uint32_t values = length(by), states = length(folds);
   table *t = calloc(1, sizeof(table) + values * sizeof(raw) + states);
   if (!t) caml_raise_out_of_memory();
   t->by = values;
   t->folds = states;
+  t->passing = Bool_val(passing);
   t->size = sizeof(group) + values * sizeof(raw) + states * sizeof(state);
   t->kinds = (uint8_t *)(t->found + values);
   for (uint32_t i = 0; i < states; i++, folds = Field(folds, 1)) t->kinds[i] = Tag_val(Field(folds, 0));
@@ -197,8 +222,9 @@ static raw document_of(value r) { item found = item_of(r); return document(&foun
 enum { WORK = 1 << 22 };
 
 /* Those of a list of Raw.t that are not done yet; nothing if it gives up. */
-value burrow_group_add(value v, value by, value folds, value raws) {
+value burrow_group_add(value v, value by, value folds, value collation, value raws) {
   table *t = Table_val(v);
+  t->plain = plain_of(collation);
   const size_t paths = (size_t)t->by + t->folds;
   for (size_t work = 0; raws != Val_emptylist && work < WORK; raws = Field(raws, 1)) {
     const raw doc = document_of(Field(raws, 0));
@@ -215,11 +241,12 @@ static int add_value(void *context, raw v) {
   if (v.type == ABSENT || v.type == EMPTY) return 1;
   t->key.size = 0;
   t->found[0] = v;
-  return encode(&t->key, v) && its_group(t);
+  return encode(&t->key, v, t->plain) && its_group(t);
 }
 
 /* each value at the path is a group: a distinct */
-value burrow_group_add_values(value v, value path, value raws) {
+value burrow_group_add_values(value v, value path, value collation, value raws) {
+  Table_val(v)->plain = plain_of(collation);
   for (size_t work = 0; raws != Val_emptylist && work < WORK; raws = Field(raws, 1)) {
     const raw doc = document_of(Field(raws, 0));
     if (!values_at(path, doc, add_value, Table_val(v))) return Val_none;

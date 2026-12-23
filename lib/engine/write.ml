@@ -5,12 +5,8 @@ type work = [ `W ] Catalog.work
 type updated = { matched : int; modified : int; upserted : Bson.t option }
 
 let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
-let is_date = function Some (Bson.Date _) -> true | _ -> false
 
 let validate (w : work) (c : Catalog.collection) ?before doc =
-  (match Catalog.kind w c with
-   | Series { time; _ } when not (is_date (Bson.get doc time)) -> Refused.refuse 2 "'%s' must be present and contain a valid BSON UTC datetime value" time
-   | _ -> ());
   match c.validation with
   | None -> ()
   | Some _ when w.unchecked -> ()
@@ -174,6 +170,8 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
     | None -> (None, None, { matched = 0; modified = 0; upserted = None }))
 
 let merge t w c merging =
+  if Option.is_some (Catalog.series w c) then
+    Refused.refuse 1074330 "Cannot find index to verify that join fields will be unique: Timeseries collections cannot have unique indexes";
   let update selector change =
     match target w c (query ~vars:Vars.none ~multi:false selector) with
     | Some before -> Option.iter (fun change -> ignore (modify t w c selector (Lazy.force change) before)) change; true
@@ -183,6 +181,11 @@ let merge t w c merging =
 
 (* ---- replay --------------------------------------------------------------------------------------- *)
 
+let measured w (c : Catalog.collection) id before rows =
+  match Catalog.series w c with
+  | Some series -> Bucket.with_rows series id before (Codec.decode rows)
+  | None -> Refused.refuse 47 "the log has measurements for what is no time series: %s" c.name
+
 (* As it was written elsewhere. A document has the same place there and here only where they lie by their ids. *)
 let replay t (w : work) (e : Oplog.entry) =
   let c = Catalog.collection t.catalog e.ns in
@@ -191,6 +194,7 @@ let replay t (w : work) (e : Oplog.entry) =
     match (e.what, before) with
     | (Deleted | Command _), _ -> None
     | (Inserted doc | Replaced doc), _ -> Some (Codec.decode doc)
+    | Measured rows, _ -> Some (measured w c e.id (Option.map (fun it -> it.doc) before) rows)
     | Changed delta, Some it -> Some (Delta.apply delta it.doc)
     | Changed _, None -> Refused.refuse 47 "the log changes a document that is not here: %s in %s" (Bson.to_string e.id) e.ns
   in

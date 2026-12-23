@@ -2,6 +2,14 @@ include Hunt_unit
 module L = Burrow_lmdb
 
 let d = Bson.doc
+let () = Burrow_system.install ()
+
+(* What texts can go by. English and German have an order that C knows, Czech one where ch is a letter, and numbers in texts are for OCaml. *)
+let collations =
+  let collation locale strength more = Some (d ([ ("locale", Bson.str locale); ("strength", Bson.int strength) ] @ more)) in
+  [ collation "en" 1 []; collation "en" 2 []; collation "de" 3 []; collation "cs" 2 []; collation "en" 2 [ ("numericOrdering", Bson.bool true) ] ]
+
+let vars collation = Query.Vars.make ?collation []
 
 let with_table f =
   let dir = Filename.temp_dir "burrow-raw" "" in

@@ -14,6 +14,10 @@ let enter (w : [ `W ] Catalog.work) (index : Catalog.index) ~id doc =
   let enter text = Option.iter (fun it -> write w index ~id { text; now = Some it }) (Key.text_document index.spec text ~id doc) in
   Option.iter (fun text -> if is_new text then enter text) index.spec.text
 
+let inspect (w : _ Catalog.work) (index : Catalog.index) (text : Text_index.t) =
+  let table = Text_writer.table w.txn (Catalog.to_read w index) and paced x = Catalog.keep_pace w; x in
+  text.inspect { table with find = (fun key -> table.find (paced key)); from = (fun key -> Seq.map paced (table.from key)) }
+
 let tidy (w : [ `W ] Catalog.work) (index : Catalog.index) =
   let tidy (text : Text_index.t) =
     Catalog.write_texts w;

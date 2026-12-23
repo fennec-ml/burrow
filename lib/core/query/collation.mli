@@ -34,8 +34,12 @@ val value : t option -> Bson.t -> Bson.t
 val values : t option -> Bson.t list -> Bson.t list
 (** {!val-value} of each. *)
 
+val sorted : t option -> Bson.t -> Bson.t
+(** What a sort sees of it. As with MongoDB a [Symbol], which hardly anybody has any more, is no text to it. *)
+
 val entry : t option -> Bson.t -> Bson.t
-(** What a sort and an index see of it. As with MongoDB a [Symbol], which hardly anybody has any more, is no text to them. *)
+(** What an index has of it.
+    @raise Refused.Refused (201) for a [Symbol], as MongoDB does *)
 
 val compare : t option -> Bson.t -> Bson.t -> int
 (** {!Bson.compare} of what is seen of both. Who compares a value more than once takes {!value} of it before. *)

@@ -85,11 +85,11 @@ let change_index t (w : work) (c : collection) given =
   | None -> Refused.refuse 27 "cannot find index %s for ns %s" name c.name
   | Some i when not (Catalog.usable w i) -> Refused.refuse 117 "the index %s is being built" name
   | Some i ->
-    let given = List.remove_assoc "name" (Bson.fields given) and described = Key.description i.spec in
+    let given = List.remove_assoc "name" (Bson.fields given) and described = Key.description i.shown in
     let changes = List.concat_map meant given in
     let same = List.filter (fun (option, _) -> not (List.mem_assoc option changes)) described in
     let spec = Key.of_description (Document (same @ changes)) in
-    if spec.unique && not i.spec.unique then begin
+    if spec.unique && not i.shown.unique then begin
       Catalog.settle w;
       if fst (Reader.alike w c i ~bytes:1) <> [] then
         Refused.refuse 359 "Cannot convert the index to unique. Please resolve conflicting documents before running collMod again."
@@ -170,21 +170,37 @@ let cap t w (c : collection) ~size =
   take_documents t w ~from:c capped;
   take_place t w capped ~of_:c [ ("filled", Bson.int size) ]
 
-let fill t w (into : collection) : Output.writing =
-  Views.refuse w into;
-  let kind = Catalog.kind w into in
-  (match kind with
-   | Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" into.name
-   | Ordinary | View _ | Clustered _ | Series _ -> ());
+(* If it is to be a time series, it is one already with the same options, or it is not there. *)
+let wanted_kind t w (into : collection) series =
+  match (series, Catalog.kind w into) with
+  | None, Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" into.name
+  | None, kind -> Views.refuse w into; kind
+  | Some options, _ when existing t w into.name = None -> Kind.series_of options
+  | Some options, (Series there as kind) ->
+    let has = Kind.measured there in
+    if (match Kind.series_of options with Series wanted -> Bson.same (Kind.measured wanted) has | _ -> false) then kind
+    else
+      Refused.refuse 7406103 "Time-series options inputted must match the existing time-series collection. Received: %s Found: %s" (Bson.to_string options)
+        (Bson.to_string has)
+  | Some _, _ -> Refused.refuse 7268700 "Cannot create a time-series collection from a non time-series collection or view."
+
+let fill t w ?series (into : collection) : Output.writing =
+  let kind = wanted_kind t w into series in
   let c = begin_anew t w ("tmp.agg_out." ^ Id.random_id ()) into kind in
-  let specs = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) into.indexes in
-  let specs = List.filter (fun spec -> not (Key.known spec (List.map (fun (i : Catalog.index) -> i.spec) c.indexes))) specs in
+  let specs = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.shown else None) into.indexes in
+  let specs = List.filter (fun spec -> not (Key.known spec (List.map (fun (i : Catalog.index) -> i.shown) c.indexes))) specs in
   List.iter (fun spec -> tell_of_indexes t w c [ spec ]) specs;
+  let insert, check =
+    match kind with
+    | Series series -> ((fun doc -> Packing.insert t w c series doc), Packing.refuse_arrays w c series)
+    | Ordinary | View _ | Capped _ | Clustered _ -> ((fun doc -> Write.insert t w c doc), ignore)
+  in
   let finish () =
-    List.iter (fun spec -> fill_index t w c (Catalog.add_index t.catalog w c spec ~ready:true)) specs;
+    Catalog.settle w;
+    List.iter (fun spec -> check spec; fill_index t w c (Catalog.add_index t.catalog w c spec ~ready:true)) specs;
     take_place t w c ~of_:into []
   in
-  { push = (fun doc -> Catalog.keep_pace w; ignore (Write.insert t w c doc); true); finish }
+  { push = (fun doc -> Catalog.keep_pace w; ignore (insert doc); true); finish }
 
 (* ---- as the log says --------------------------------------------------------------------------------------------- *)
 

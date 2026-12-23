@@ -3,14 +3,13 @@
 #ifndef BURROW_KEY_H
 #define BURROW_KEY_H
 
+#include "buffer.h"
 #include "path.h"
 
-typedef struct { uint8_t *at; size_t size, room; } buffer;
+/* What these answer is whether they could: not for decimals, in broken documents or too deep in one, for texts that [collate] does not
+   know, and without memory. Texts go by the collation that has this [plain], if it is not 0. */
 
-/* What these answer is whether they could: not for decimals, in broken documents or too deep in one, and without memory. */
-
-int put(buffer *b, const void *p, size_t n);
-int encode(buffer *b, raw v);
+int encode(buffer *b, raw v, value plain);
 
 /* what goes down has all its bytes turned around */
 void turn_around(buffer *b, size_t from);
@@ -21,6 +20,6 @@ bytes behind(bytes p, bytes end, uint8_t turn);
 
 /* What a sort goes by: of each field the least value at its path, or the greatest and all bytes turned around. Which elements
    belong together, if there are arrays in two fields, and what a number in a path means in one, is for Path.tuples to say. */
-int encode_for_sort(buffer *b, value fields, raw doc);
+int encode_for_sort(buffer *b, value fields, raw doc, value plain);
 
 #endif

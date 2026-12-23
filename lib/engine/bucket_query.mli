@@ -1,0 +1,36 @@
+(** What is asked of the measurements of a time series, as questions to its buckets, for which the planner and the indexes are there.
+
+    {[
+      let selector = Bucket_query.maybe series (Query.Matcher.compile (Bson.doc [ ("sensor", Int 7); ("v", Bson.doc [ ("$gt", Int 30) ]) ])) in
+      (* {meta: 7, "control.max.v": {$not: {$lte: 30}}} *)
+    ]} *)
+
+open Query
+
+(** What a field of a measurement is for the bucket. *)
+type field =
+  | Meta of string  (** the same field of its [meta], by this path *)
+  | Time
+  | Own of string  (** one that each measurement has for itself *)
+
+val field : Kind.series -> string -> field
+
+val maybe : Kind.series -> Matcher.t -> Matcher.t
+(** Which buckets may have a measurement that matches: not all of these need to, and no others can. *)
+
+val surely : Kind.series -> Matcher.t -> Matcher.t
+(** Those of which all measurements match, as far as can be known without looking at them. *)
+
+val order : Kind.series -> Sorter.t -> Sorter.t option
+(** In which the buckets have to come, for their measurements to come in this one as soon as those of a few buckets are sorted. [None]
+    if there is no such order. *)
+
+val around : Kind.series -> Bson.t option -> int64 -> Matcher.t
+(** Those with this meta that a measurement of this time could come into. *)
+
+val past : Kind.series -> int64 -> Matcher.t option -> Matcher.t
+(** Those of which all measurements are before this time, and match. *)
+
+val index : Kind.series -> Key.spec -> Key.spec
+(** An index of the buckets for the one that was asked for: on [meta], on their beginning, and on the least and the greatest that they
+    have of a field. *)

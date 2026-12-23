@@ -154,7 +154,7 @@ module type S = sig
   val ensure_collation : collection -> Bson.t -> unit
   (** The one that all its queries and indexes have which say none, and its [_id]s too. It belongs to a collection from its beginning:
       this makes one that is not there yet, and refuses (48) one that is there with another or without any. So it comes before
-      everything else that is said of the collection. *)
+      everything else that is said of the collection. A live query keeps the one that was there when it began. *)
 
   val ensure_validator : collection -> Bson.t option -> unit
   (** A document that does not match this, usually a [{$jsonSchema: …}], is refused. One that did not match before it was there

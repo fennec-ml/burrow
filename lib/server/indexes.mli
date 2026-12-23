@@ -12,6 +12,10 @@ val number : ?tx:Engine.session -> Engine.collection -> int
 val create_fields : (string * Fields.kind) list
 val create : Ask.t -> Answer.t
 
+val collation : usual:Query.Collation.t option -> Bson.t -> Query.Collation.t option
+(** That of an index with this description, which is the usual one if it says none.
+    @raise Query.Refused.Refused *)
+
 val check_storage : Bson.t -> unit
 (** [{wiredTiger: {...}}], which means nothing here.
     @raise Query.Refused.Refused (72) for another engine *)

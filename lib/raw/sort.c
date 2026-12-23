@@ -10,6 +10,7 @@
 #include <caml/memory.h>
 #include <stdlib.h>
 
+#include "collate.h"
 #include "key.h"
 #include "lines.h"
 #include "queue.h"
@@ -111,17 +112,21 @@ value burrow_sort_close(value v) {
   return Val_unit;
 }
 
+/* Sorter.t */
+enum { FIELDS = 0, COLLATION = 5 };
+
 /* the batch of a scan; what is not decided stays in it, and so does what has a key that only OCaml can tell */
 value burrow_sort_take(value v, value from, value order) {
   sort *s = Sort_val(v);
   batch *all = batch_of(from);
   uint32_t left = 0;
+  const value plain = plain_of(Field(order, COLLATION));
   for (uint32_t i = 0; i < all->count; i++) {
     const item *found = &all->items[i];
     pile *p = with_room(s);
     if (!p) caml_raise_out_of_memory();
     size_t start = p->texts.size;
-    if (found->sure && encode_for_sort(&p->texts, Field(order, 0), document(found))) {
+    if (found->sure && encode_for_sort(&p->texts, Field(order, FIELDS), document(found), plain)) {
       if (!add(s, p, start, found)) caml_raise_out_of_memory();
     } else {
       p->texts.size = start;

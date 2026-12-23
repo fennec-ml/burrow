@@ -1,16 +1,15 @@
 type t
 
-(* What the entries of an index are made of: its fields, or none if they cannot be made here, whether it is sparse, and what its cells
-   are parts of. *)
-type kind = Query.Key.field list * bool * Query.Cell.frame
+(* What the entries of an index are made of: its fields, or none if they cannot be made here, whether it is sparse, what its cells
+   are parts of, and by what its texts go. *)
+type kind = Query.Key.field list * bool * Query.Cell.frame * Query.Collation.t option
 
 let kind ({ kind; fields; sparse; frame; collation; _ } : Query.Key.spec) : kind =
   match kind with
-  | (Ordered | Sphere) when collation <> None -> ([], false, frame)
-  | Ordered -> (fields, sparse, frame)
+  | Ordered -> (fields, sparse, frame, collation)
   (* a document without a place has no entry anyway *)
-  | Sphere | Plane -> (fields, false, frame)
-  | _ -> ([], false, frame)
+  | Sphere | Plane -> (fields, false, frame, collation)
+  | _ -> ([], false, frame, None)
 
 external create : unit -> t = "burrow_filling_create"
 external clear : t -> unit = "burrow_filling_clear" [@@noalloc]

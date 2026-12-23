@@ -4,23 +4,33 @@ open Options
 type matched = Replace | Keep | Merge | Fail | Pipeline of { lets : lets; change : (string * Bson.t ref) list -> Modifier.t; usual : Modifier.t Lazy.t }
 type merging = { on : string list; matched : matched; unmatched : [ `Insert | `Discard | `Fail ]; collation : Collation.t option }
 type t = { db : string option; into : string; how : how }
-and how = Anew | Merged of merging
+and how = Anew of Bson.t option | Merged of merging
 
 let check_name stage into ~reserved ~special =
   check_collection stage into;
   if String.contains into '$' then refuse reserved "%s cannot write to the collection '%s'" stage into;
   if String.starts_with ~prefix:"system." into then refuse special "%s cannot write to the special collection '%s'" stage into
 
+let series o =
+  let series = document o "timeseries" in
+  let known = [ "timeField"; "metaField"; "granularity"; "bucketMaxSpanSeconds"; "bucketRoundingSeconds" ] in
+  let check how =
+    let o = read "$out.timeseries" known how in
+    ignore (need string o "timeField", string o "metaField", string o "granularity", number o "bucketMaxSpanSeconds", number o "bucketRoundingSeconds")
+  in
+  Option.iter check series;
+  series
+
 let out (spec : Bson.t) =
   let name = "$out" in
   match spec with
-  | String into -> { db = None; into; how = Anew }
+  | String into -> { db = None; into; how = Anew None }
   | Document _ ->
-    let o = read name [ "coll"; "db" ] spec in
+    let o = read name [ "coll"; "db"; "timeseries" ] spec in
     let into = need string o "coll" in
     let db = need string o "db" in
     if db = "" then refuse 73 "%s: the name of a database must not be empty" name;
-    { db = Some db; into; how = Anew }
+    { db = Some db; into; how = Anew (series o) }
   | _ -> refuse 16990 "%s only supports a string or object argument, but found %s" name (Schema.type_name spec)
 
 let place name (v : Bson.t) =
