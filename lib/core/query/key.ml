@@ -249,6 +249,7 @@ let rec minus a b =
   | x :: a', y :: b' -> ( match String.compare x y with 0 -> minus a' b' | c when c < 0 -> x :: minus a' b | _ -> minus a b')
 
 let values spec doc ~of_key = List.find (fun values -> of_key (key spec values)) (tuples spec doc)
+let duplicate (spec : spec) values = Refused.duplicate ~index:spec.name (List.map2 (fun (f : field) v -> (f.name, v)) spec.fields values)
 
 let reads (spec : spec) =
   let own = List.map (fun (f : field) -> f.path.name) spec.fields in
