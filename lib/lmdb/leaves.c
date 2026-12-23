@@ -192,13 +192,20 @@ static size_t distance(const MDB_cursor *from, const MDB_cursor *to) {
   return (size_t)(far + 0.5);
 }
 
+/* As a rule a range ends in the leaf where it begins, and one way is enough. */
 static int ends(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, MDB_cursor *from, MDB_cursor *to) {
   int rc = usable(txn, table);
   if (rc != MDB_SUCCESS) return rc;
   mdb_cursor_init(from, txn, table, NULL);
+  if ((rc = descend(from, &lo, lo.mv_size ? 0 : MDB_PS_FIRST)) != MDB_SUCCESS) return rc;
+  MDB_page *leaf = from->mc_pg[from->mc_top];
+  if (hi.mv_data && NUMKEYS(leaf) && compare(&hi, NODEPTR(leaf, NUMKEYS(leaf) - 1)) <= 0) {
+    *to = *from;
+    position(to, &hi);
+    return MDB_SUCCESS;
+  }
   mdb_cursor_init(to, txn, table, NULL);
-  rc = descend(from, &lo, lo.mv_size ? 0 : MDB_PS_FIRST);
-  return rc == MDB_SUCCESS ? descend(to, &hi, hi.mv_data ? 0 : MDB_PS_LAST) : rc;
+  return descend(to, &hi, hi.mv_data ? 0 : MDB_PS_LAST);
 }
 
 int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n) {
