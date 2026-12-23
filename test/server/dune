@@ -9,6 +9,7 @@
   test_explain
   test_failing
   test_frame
+  test_fuzz
   test_indexes
   test_listeners
   test_login
