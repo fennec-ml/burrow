@@ -21,7 +21,6 @@ val decode : ?only:string list -> t -> Bson.t
 val value : at:int -> size:int -> kind:int -> Bson.t
 (** Some value inside of one, by its type in BSON; 0 for none is null. *)
 
-val names : string array
 val decode_string : string -> Bson.t
 (** The same for a document in a string. *)
 
