@@ -16,29 +16,45 @@ let id v =
 (* A key that was not cut can have just this length, which costs it nothing but the use of the order. *)
 let id_is_cut s = String.length s = longest_id
 
-let rec successor s =
-  match String.length s with
-  | 0 -> None
-  | n when s.[n - 1] = '\255' -> successor (String.sub s 0 (n - 1))
-  | n -> Some (String.sub s 0 (n - 1) ^ String.make 1 (Char.chr (Char.code s.[n - 1] + 1)))
+type entries = { keys : string list; arrays : int list; cut : bool }
 
-type entries = { keys : string list; opened : bool; cut : bool }
+let entries spec doc =
+  let { Key.keys; arrays } = Key.entries spec doc in
+  let cut = List.exists (fun s -> String.length s > longest) keys in
+  { keys = (if cut then List.sort_uniq String.compare (List.map shorten keys) else keys); arrays; cut }
 
-let encoded (spec : Key.spec) values =
-  let encode (f : Key.field) v = let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
-  match (spec.fields, values) with [ f ], [ v ] -> encode f v | fields, _ -> String.concat "" (List.map2 encode fields values)
+(* of a key as it is here, the bytes that are the values themselves for sure *)
+let whole (type i) (source : i Plan.source) = (match source with Records -> longest_id | Entries _ -> longest) - hash
 
-let key spec values = shorten (encoded spec values)
-
-let entries (index : Catalog.index) doc =
-  let cut = ref false in
-  let key values =
-    let s = encoded index.spec values in
-    if String.length s > longest then (cut := true; shorten s) else s
+(* The beginning of what was cut is all that a bound can speak of, and several bounds can begin alike. *)
+let fit (scan : _ Plan.scan) =
+  let most = whole scan.source in
+  let long s = String.length s > most in
+  let cut (r : Plan.range) =
+    Bounds.Between
+      ( (if long r.lo then String.sub r.lo 0 most else r.lo),
+        match r.hi with Some hi when long hi -> Key_codec.successor (String.sub hi 0 most) | hi -> hi )
   in
-  let keys = List.sort_uniq String.compare (List.map key (Key.of_document index.spec doc)) in
-  { keys; opened = Key.opens index.spec doc; cut = !cut }
+  let is_long (r : Plan.range) = long r.lo || Option.fold ~none:false ~some:long r.hi in
+  if List.exists (fun run -> List.exists is_long (Plan.all_ranges run)) scan.runs then
+    let ranges = Bounds.union (List.concat_map (fun run -> List.map cut (Plan.all_ranges run)) scan.runs) in
+    { scan with points = false; backwards = false; once = true; certain = false; runs = [ { prefix = 0; ranges = List.map Plan.range ranges; inside = [] } ] }
+  else scan
 
-let untouched (index : Catalog.index) before after =
-  let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in
-  index.spec.partial = None && List.for_all (fun (f : Key.field) -> same f.path.name) index.spec.fields
+(* In a key that was cut the place can be missing, and then all that begin alike have to be looked at. *)
+let without_places (n : _ Plan.nearest) =
+  let is_long (r : Plan.range) = String.length r.lo + Cell.size > whole (Entries n.index) in
+  if List.exists is_long n.begins then
+    let runs = [ { Plan.prefix = 0; ranges = n.begins; inside = [] } ] in
+    Some { Plan.source = Entries n.index; runs; points = false; values = []; backwards = false; once = true; certain = false; expected = None }
+  else None
+
+let rec fitting (plan : _ Plan.t) =
+  match Option.bind plan.nearest without_places with
+  | Some scan -> fitting { plan with nearest = None; scans = [ scan ]; sorted = false; exact = false }
+  | None -> fitting_scans plan
+
+and fitting_scans plan =
+  let scans = List.map fit plan.scans in
+  let fits = List.for_all2 ( == ) scans plan.scans in
+  { plan with scans; merged = plan.merged && fits; sorted = plan.sorted && fits; exact = plan.exact && fits; instead = Option.map (fun (most, p) -> (most, fitting p)) plan.instead }

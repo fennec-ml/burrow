@@ -13,8 +13,8 @@ let may_listen () =
 let need_ports () = if Sys.getenv_opt "OPAM_PACKAGE_NAME" <> None && not (may_listen ()) then skip "needs a port"
 let need_mongod () = if Mongod.find () = None then skip "needs mongod" else need_ports ()
 
-(* one server for all tests of a program, each with a database of its own *)
-let server = lazy (Mongod.start ())
+(* one server for all tests of a program, each with a database of its own. It can be told to fail *)
+let server = lazy (Mongod.start ~arguments:[ "--setParameter"; "enableTestCommands=1" ] ())
 let databases = ref 0
 
 type here = { env : Eio_unix.Stdenv.base; sw : Eio.Switch.t; uri : string; name : string; db : Burrow_db.t; admin : (string * Bson.t) list -> Bson.t }
@@ -23,16 +23,40 @@ let within ?(seconds = 30.) f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) seconds @@ fun () -> f env
 
+let connected env uri name f =
+  Eio.Switch.run @@ fun sw ->
+  f { env; sw; uri; name; db = Burrow_db.connect ~sw uri; admin = Client.run (Client.connect ~sw uri) ~db:"admin" }
+
 let on_server ?seconds f =
   need_mongod ();
   let server = Lazy.force server in
   incr databases;
   let name = Printf.sprintf "t%d" !databases in
-  let uri = Mongod.uri ~db:name server in
-  within ?seconds @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let client = Client.connect ~sw uri in
-  f { env; sw; uri; name; db = Burrow_db.connect ~sw uri; admin = Client.run client ~db:"admin" }
+  within ?seconds @@ fun env -> connected env (Mongod.uri ~db:name server) name f
+
+(* a Burrow with an endpoint, on the port that this returns *)
+let serve ~env ~sw ?users ?tls ?replica_set ?test_commands () =
+  let port = ref 0 in
+  let net = Eio.Stdenv.net env in
+  Eio.Switch.run (fun sw ->
+      match Eio.Net.listening_addr (Eio.Net.listen ~sw ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))) with
+      | `Tcp (_, p) -> port := p
+      | `Unix _ -> ());
+  let dir = Filename.temp_dir "burrow" "" in
+  Eio.Switch.on_release sw (fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)));
+  Burrow_server.serve ~sw ~net ~addr:(`Tcp (Eio.Net.Ipaddr.V4.loopback, !port)) ?users ?tls ?replica_set ?test_commands
+    (Burrow.Databases.at ~sw ~durability:No_sync dir);
+  !port
+
+(* what a program goes through is the same with a server of ours and with MongoDB's, where there is one *)
+let on_both ?seconds f =
+  need_ports ();
+  within ?seconds (fun env ->
+      Eio.Switch.run @@ fun sw ->
+      let port = serve ~env ~sw ~replica_set:(Burrow_server.replica_set "one") ~test_commands:true () in
+      (* the clients go first *)
+      connected env (Printf.sprintf "mongodb://127.0.0.1:%d/t?directConnection=true" port) "t" f);
+  if Mongod.find () <> None then on_server ?seconds f
 
 let d = Bson.doc
 let i = Bson.int
@@ -41,11 +65,6 @@ let set fields = d [ ("$set", d fields) ]
 let refused n f = check_raises (Printf.sprintf "refused with %d" n) (function Query.Refused.Refused (m, _) -> m = n | _ -> false) f
 
 (* changes arrive over the network *)
-let settle until =
-  let rec go n =
-    if n > 0 && not (until ()) then begin
-      Eio_unix.sleep 0.005;
-      go (n - 1)
-    end
-  in
-  go 1000
+let settle ?(seconds = 5.) until =
+  let late = Unix.gettimeofday () +. seconds in
+  while not (until ()) && Unix.gettimeofday () < late do Eio_unix.sleep 0.005 done

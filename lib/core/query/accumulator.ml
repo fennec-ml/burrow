@@ -116,7 +116,7 @@ let compile ?vars ?(window = false) op (arg : Bson.t) =
   | "$bottomN" -> ranked ~many:true ~last:true
   | "$median" | "$percentile" -> percentiles ?vars op arg
   | "$accumulator" when not window -> refuse 31264 "$accumulator runs JavaScript, which is not supported"
-  | _ -> refuse (if window then 9 else 15952) "unknown accumulator '%s'" op
+  | _ -> if window then refuse 9 "Unrecognized window function, %s" op else refuse 15952 "unknown group operator '%s'" op
 
 let of_group ?vars (name, (spec : Bson.t)) =
   match spec with

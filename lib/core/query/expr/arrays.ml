@@ -16,21 +16,22 @@ let element op a i =
 
 let slice c =
   let terms = between 2 3 c in
+  let array = List.hd terms and place = List.nth terms 1 and size = List.nth_opt terms 2 in
   combine c terms (fun env ->
       let cut l from n = Bson.Array (take n (drop (if from < 0 then List.length l + from else from) l)) in
-      match List.map (value env) terms with
-      | a :: n :: _ when nothing a || nothing n -> Null
-      | a :: n :: size -> (
+      let a = value env array in
+      let n = value env place in
+      if nothing a || nothing n then Null
+      else
         let l = elements 28724 c.op a in
         let n = small 28725 c.op "a place or a size" n in
-        match size with
-        | [] -> if n < 0 then cut l n (-n) else cut l 0 n
-        | v :: _ when nothing v -> Null
-        | v :: _ ->
+        match Option.map (value env) size with
+        | None -> if n < 0 then cut l n (-n) else cut l 0 n
+        | Some v when nothing v -> Null
+        | Some v ->
           let size = small 28727 c.op "a size" v in
           if size <= 0 then needs 28729 c.op "a positive size" v;
           cut l n size)
-      | _ -> Null)
 
 let index_of c =
   let terms = between 2 4 c in
@@ -41,36 +42,42 @@ let index_of c =
       match array env with
       | None -> Null
       | Some l ->
-        let wanted = value env (List.hd others) in
         let from, until = bounds c ~wrong:9711600 ~negative:9711601 env (List.tl others) in
+        let wanted = value env (List.hd others) in
         let rec go i = function x :: rest when i < until -> if compare x wanted = 0 then i else go (i + 1) rest | _ -> -1 in
         int (go from (drop from l)))
 
 (* ---- all of them -------------------------------------------------------------------------- *)
 
 let concat op env terms =
-  let rec all = function
+  let[@tail_mod_cons] rec all = function
     | [] -> []
     | t :: rest -> ( match value env t with v when nothing v -> raise_notrace Exit | v -> let l = elements 28664 op v in l :: all rest)
   in
-  match all terms with [ l ] -> Bson.Array l | l -> Array (List.concat l) | exception Exit -> Null
+  match all terms with [ l ] -> Bson.Array l | l -> Array (List.concat_map Fun.id l) | exception Exit -> Null
 
 let is_in op v l = bool (List.exists (fun x -> compare v x = 0) (elements 40081 op l))
 
-let most = 100 * 1024 * 1024
+(* the bytes that MongoDB lets one array have, and what each number takes of them *)
+let room = 100. *. 1024. *. 1024.
+let of_numbers n = (16. *. n) +. 40.
 
 let range c =
   let terms = between 2 3 c in
+  let first = List.hd terms and last = List.nth terms 1 and step = Option.value ~default:(Constant (Int 1)) (List.nth_opt terms 2) in
+  let number code v = small code c.op "whole numbers of 32 bits" v in
   combine c terms (fun env ->
-      let number code t = small code c.op "whole numbers of 32 bits" (value env t) in
-      let from = number 34443 (List.hd terms) in
-      let until = number 34445 (List.nth terms 1) in
-      let step = match drop 2 terms with [] -> 1 | t :: _ -> number 34447 t in
+      let from = value env first in
+      let until = value env last in
+      let from = number 34443 from in
+      let until = number 34445 until in
+      let step = number 34447 (value env step) in
       if step = 0 then refuse 34449 "%s in steps of 0" c.op;
       (* floats, since the distance can take more than the 32 bits of an int in JavaScript *)
       let size = Float.ceil ((float_of_int until -. float_of_int from) /. float_of_int step) in
-      if (16. *. size) +. 40. > float_of_int most then refuse 146 "%s would have %.0f numbers" c.op size;
-      Array (List.init (max 0 (int_of_float size)) (fun i -> int (from + (i * step)))))
+      if of_numbers size > room then refuse 146 "%s would have %.0f numbers" c.op size;
+      let rec down i l = if i < 0 then l else down (i - 1) (int (from + (i * step)) :: l) in
+      Array (down (int_of_float size - 1) []))
 
 let zip c =
   let parts = unread c ~not_object:34460 ~unknown:34464 [ "inputs"; "useLongestLength"; "defaults" ] in
@@ -85,19 +92,19 @@ let zip c =
   if defaults <> [] && List.compare_lengths defaults inputs <> 0 then refuse 34467 "%s needs as many 'defaults' as 'inputs'" c.op;
   let is_empty l = l = [] in
   let others = if defaults = [] then List.map (fun _ -> Constant Bson.Null) inputs else defaults in
-  let rec go env lists =
+  let[@tail_mod_cons] rec go env lists =
     if if longest then List.for_all is_empty lists else List.exists is_empty lists then []
     else
       let row = List.map2 (fun l other -> match l with v :: _ -> v | [] -> value env other) lists others in
       Bson.Array (List.filter (fun v -> v != missing) row) :: go env (List.map (drop 1) lists)
   in
-  let rec read env = function
+  let[@tail_mod_cons] rec read env = function
     | [] -> []
     | t :: rest -> (
       match value env t with
       | Bson.Array l -> l :: read env rest
       | v when nothing v -> raise_notrace Exit
-      | v -> needs 34468 c.op "arrays" v)
+      | v -> (needs [@tailcall false]) 34468 c.op "arrays" v)
   in
   Computed
     (fun env ->

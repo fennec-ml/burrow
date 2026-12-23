@@ -18,7 +18,8 @@ open Burrow
 type way
 (** To the writer of one database. There must be one value for all transactions of a database. *)
 
-val way : string -> Engine.t -> way
+val way : patience:(unit -> float) -> string -> Engine.t -> way
+(** @param patience how many seconds a transaction waits for its turn before its client is told to try again *)
 
 type t
 
@@ -43,4 +44,5 @@ val commit : sw:Eio.Switch.t -> t -> Running.t -> note:(Engine.t -> Engine.sessi
 val abort : t -> string -> unit
 (** At any time, by anyone. A statement that is under way ends with this error. *)
 
-val engine : t -> Engine.t option
+val where : t -> way option
+(** The database that it is in, once a statement was about one. *)

@@ -1,0 +1,33 @@
+(** What can be changed while a server runs, with [setParameter] and [profile]; {!Parameters} has the names for it. *)
+
+type t = {
+  mutable log_level : int;  (** from 1 on, every command is told as if it was slow *)
+  mutable quiet : bool;  (** connections that come and go are not told *)
+  mutable slow_ms : int option;  (** commands that take longer are told as {!Event.Slow}, and none if there is no such time *)
+  mutable sample_rate : float;  (** how many of them, from 0 to 1 *)
+  mutable transaction_seconds : int;  (** a transaction that is open longer is aborted *)
+  mutable lock_ms : int;  (** how long a transaction waits for others that write *)
+  mutable cursor_ms : int;  (** a cursor that nobody uses for longer is closed *)
+  mutable expire_seconds : int;  (** how often documents that have expired are removed; the engine does it every minute by itself *)
+  mutable sha1_rounds : int;
+  mutable sha256_rounds : int;  (** of the credentials that are made from now on *)
+  mutable localhost_exception : bool;  (** while there is no user, whoever is at this machine can make the first one *)
+  mutable needs_version : bool;  (** commands without an [apiVersion] are refused *)
+  changed : Eio.Condition.t;  (** what waits for a time that is set here begins to wait anew *)
+}
+
+val usual_expire_seconds : int
+
+val usual_slow_ms : int
+
+val is_slow : t -> float -> bool
+(** Whether so many seconds are many. *)
+
+val is_in_sample : t -> bool
+(** Whether one of the slow ones is among those that count, as chance has it. *)
+
+val is_told : t -> slow:bool -> bool
+(** Whether the one who opened the endpoint hears of such a command. *)
+
+val usual : ?slow_ms:int -> unit -> t
+(** As MongoDB has them. *)

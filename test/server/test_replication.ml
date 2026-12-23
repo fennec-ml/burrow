@@ -3,7 +3,7 @@ module Engine = Burrow.Engine
 module Replica = Burrow.Replica
 
 let%test_unit "a replica of a database elsewhere" =
-  with_server ~users:[ Burrow_server.user "replica" ~password:"x" ~roles:[ Read "shop" ] ] (fun server ->
+  with_server ~users:[ Burrow_server.user "replica" ~password:"x" ~roles:[ Role.read "shop" ] ] (fun server ->
       let source = Burrow.Databases.get server.databases "shop" in
       let c = Engine.collection source "c" in
       let client = server.connect ~login:("replica", "x") () in

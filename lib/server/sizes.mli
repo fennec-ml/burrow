@@ -1,12 +1,15 @@
 (** How much there is: [collStats], [dbStats], [dataSize]. *)
 
-open Burrow
+type t = { kind : Burrow.Kind.t; sizes : Burrow.Engine.sizes }
 
-type t = { documents : int; bytes : int; indexes : (string * int) list }
+val of_ : Ask.t -> string -> t option
+(** Of a collection, if it is there. *)
 
-val nothing : t
-val of_ : Engine.t -> Engine.collection -> t
-val of_collection : ?scale:int -> t -> (string * Bson.t) list
+val scale : Bson.t -> int
+(** The option of this name, by which sizes are divided. *)
+
+val of_collection : ?scale:int -> t option -> (string * Bson.t) list
+(** As [collStats] and [$collStats] tell it. *)
 
 (** {1 Commands} *)
 

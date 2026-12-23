@@ -1,8 +1,6 @@
 open Burrow
 open Query
 
-exception Denied
-
 (* ---- what a command belongs to ------------------------------------------------------------------------- *)
 
 type part = Itself | Numbered of string * int64 | Statement of { session : string; number : int64; first : bool }
@@ -19,7 +17,7 @@ let part_of (c : Commands.t) cmd ~session =
   | None, _ -> Itself
   | Some _, None -> Refused.refuse 72 "Transaction number requires a session ID to also be specified"
   | Some number, _ when number < 0L -> Refused.refuse 72 "Transaction number cannot be negative"
-  | Some _, _ when c.transaction = Ends -> Itself
+  | Some _, _ when c.transaction = Ends && there "autocommit" -> Itself
   | Some number, Some session when there "autocommit" -> Statement { session; number; first = there "startTransaction" }
   | Some number, Some session when c.retryable -> Numbered (session, number)
   | Some _, _ ->
@@ -31,11 +29,18 @@ let part_of (c : Commands.t) cmd ~session =
 
 (* and whether it writes *)
 let admit (ask : Ask.t) (c : Commands.t) =
-  let writes = match c.access with Of_writer -> true | Of_either writes -> writes ask | Anyone | Of_reader -> false in
-  if c.access <> Anyone && not (List.for_all (fun db -> Peer.may ask.peer ~write:writes ~db) (c.about ask)) then raise Denied;
-  if writes && ask.server.read_only then Refused.refuse 13 "this endpoint is read only";
+  let writes = match c.kind with Writes -> true | Perhaps_writes writes -> writes ask | Reads -> false in
   if c.admin && ask.db <> "admin" then Refused.refuse 13 "%s may only be run against the admin database." c.name;
+  Access.check ask ~name:c.name;
+  if writes && ask.server.read_only then Refused.refuse 13 "this endpoint is read only";
   writes
+
+(* ---- when the database is dropped meanwhile -------------------------------------------------------------------- *)
+
+(* Then its engine is closed, and there may be another one by now. *)
+let rec wherever_it_is ?(tries = 10) f = match f () with v -> v | exception Engine.Closed when tries > 0 -> wherever_it_is ~tries:(tries - 1) f
+
+let in_one_state f = match f () with v -> v | exception Engine.Closed -> Refused.refuse 246 "the database was dropped"
 
 (* ---- in a transaction ------------------------------------------------------------------------------------------ *)
 
@@ -46,18 +51,19 @@ let statement (ask : Ask.t) (c : Commands.t) ~writes ~key ~number ~first =
     Refused.refuse 72 "Only the first command in a transaction may specify a readConcern";
   if first && c.name = "killCursors" then Refused.refuse 263 "Cannot run killCursors as the first operation in a multi-document transaction.";
   let server = ask.server in
-  let db =
+  let way =
     match c.about ask with
     | [ db ] when db = "local" || db = "config" -> Refused.refuse 263 "Cannot run command against the '%s' database in a transaction." db
-    | [ db ] -> db
+    | [ db ] -> fun _ -> Server.way server db
+    | [] -> fun t -> ( match Transaction.where t with Some way -> way | None -> Server.way server ask.db)
     | _ -> Refused.refuse 263 "a transaction of Burrow stays within one database"
   in
   let s = Session.get server.sessions key in
   Eio.Mutex.use_ro s.lock (fun () ->
-      let t = if first then Session.begin_transaction s number else Session.open_transaction s number in
+      let t = (if first then Session.begin_transaction else Session.open_transaction) s number ask.cmd in
       let again place = c.run { ask with place = Some place } in
       Fun.protect
-        (fun () -> Transaction.run ~sw:server.sw t (Server.way server db) ask.running ~writes ~size:ask.size again)
+        (fun () -> Transaction.run ~sw:server.sw t (way t) ask.running ~writes ~size:ask.size again)
         ~finally:(fun () -> if Transaction.is_over t then Cursors.end_transaction server.cursors key))
 
 let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
@@ -66,52 +72,90 @@ let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
       let perhaps = Session.begin_write s number in
       c.run { ask with retry = Some { number; perhaps } })
 
+(* ---- from a snapshot --------------------------------------------------------------------------------------------- *)
+
+(* A collection or an index may come or go while it is read, and then another one does as well. *)
+let from_snapshot (ask : Ask.t) (c : Commands.t) =
+  let at = Concerns.time_of ask.cmd in
+  let rec go tries =
+    let state = Snapshots.take ask.server.snapshots (Server.find ask.server ask.db) at in
+    match Ask.within ask (Some state) c.run with
+    | answer -> answer
+    | exception Refused.Refused (246, _) when at = None && tries > 0 -> go (tries - 1)
+  in
+  go 10
+
 (* ---- all of it ---------------------------------------------------------------------------------------------------- *)
 
 let find cmd =
   let name = match cmd with Bson.Document ((name, _) :: _) -> name | _ -> "" in
   match Commands.find name with Some c -> c | None -> Refused.refuse 59 "no such command: '%s'" name
 
-let with_concern (ask : Ask.t) (c : Commands.t) ~writes f =
+let with_concern (ask : Ask.t) (c : Commands.t) ~writes ~in_transaction f =
+  let ends = writes || c.transaction = Ends and might = match c.kind with Perhaps_writes _ -> true | Reads | Writes -> false in
+  if Fields.there ask.cmd "writeConcern" && not (ends || might) then Refused.refuse 72 "Command does not support writeConcern";
   match Concerns.of_write ask.server ask.cmd with
-  | None -> f ()
-  | Some _ when not (writes || c.transaction = Ends || match c.access with Of_either _ -> true | _ -> false) ->
-    Refused.refuse 72 "Command does not support writeConcern"
-  | Some concern ->
-    let answer = f () in
-    answer @ Concerns.satisfy concern ask.server (c.about ask)
+  | Some concern when ends && not in_transaction -> (
+    let satisfied () = Concerns.satisfy concern ask.server (c.about ask) in
+    match f () with
+    | answer -> answer @ Answer.values (satisfied ())
+    (* a part of it may have been done *)
+    | exception e -> ( match Answer.error e with Some e -> raise (Answer.Failed { e with more = e.more @ satisfied () }) | None -> raise e))
+  | _ -> f ()
+
+(* only who profiles wants to know of each statement *)
+let begin_to_see server name = Seen.start ~each:(Profiler.is_on server && List.mem name [ "update"; "delete"; "bulkWrite" ]) ()
 
 let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Fields.check c.fields c.name cmd;
   Options.check cmd;
+  if Fields.flag cmd "apiStrict" then Stable.check ~name:c.name cmd;
+  if server.Server.tuning.needs_version && not (Fields.there cmd "apiVersion") then
+    Refused.refuse 498870 "The apiVersion parameter is required, please configure your MongoClient's API version";
   let db = match Fields.text cmd "$db" with Some db -> db | None -> Fields.missing c.name "$db" in
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
-  Option.iter (Session.use server.Server.sessions) session;
-  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; retry = None }
+  Option.iter (Session.use server.sessions) session;
+  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; snapshot = None;
+    retry = None; seen = begin_to_see server c.name }
 
-(* With these a driver does by itself what is to be done: the transaction again, or the write. *)
-let labels cmd (e : Answer.error) =
-  let ends = match cmd with Bson.Document ((("commitTransaction" | "abortTransaction"), _) :: _) -> true | _ -> false in
-  if not (Fields.there cmd "txnNumber") then []
-  else if e.code = 91 && (ends || not (Fields.there cmd "autocommit")) then [ "RetryableWriteError" ]
-  else if Answer.passes e && Fields.there cmd "autocommit" then [ Answer.transient ]
-  else []
+let perform (ask : Ask.t) (c : Commands.t) =
+  let { Ask.server; cmd; running; _ } = ask in
+  let part = part_of c cmd ~session:ask.session in
+  let writes = admit ask c in
+  if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
+  let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
+  Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction;
+  Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
+  if not in_transaction then Profiler.settle ask;
+  let answer =
+    with_concern ask c ~writes ~in_transaction (fun () ->
+        match part with
+        (* a cursor goes on in the one that it has *)
+        | Itself when Concerns.is_of_snapshot ask.cmd && c.name <> "getMore" -> in_one_state (fun () -> from_snapshot ask c)
+        | Itself -> wherever_it_is (fun () -> c.run ask)
+        | Numbered (key, number) -> wherever_it_is (fun () -> numbered ask c ~key ~number)
+        | Statement { session = key; number; first } -> in_one_state (fun () -> statement ask c ~writes ~key ~number ~first))
+  in
+  (* the documents of users and roles can be written as any other, which is how a dump is restored *)
+  if writes && ask.db = Accounts.home && List.mem Accounts.home (c.about ask) then Accounts.all_changed server.accounts;
+  answer
+
+let note_uses (ask : Ask.t) =
+  if ask.name <> "getMore" then List.iter (fun effort -> List.iter (Index_uses.note ask.server.uses) (Effort.looks effort)) (Seen.efforts ask.seen)
 
 let run server peer running ~size cmd =
-  match
-    let c = find cmd in
-    let ask = ask_of server peer running ~size cmd c in
-    let part = part_of c cmd ~session:ask.session in
-    let writes = admit ask c in
-    if ask.name <> "getMore" then Option.iter (Running.limit running) (Options.time_limit cmd);
-    Concerns.check_read server cmd ~name:c.name ~reads:c.reads ~in_transaction:(match part with Statement _ -> true | Itself | Numbered _ -> false);
-    Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
-    with_concern ask c ~writes (fun () ->
-        match part with
-        | Itself -> c.run ask
-        | Numbered (key, number) -> numbered ask c ~key ~number
-        | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
-  with
-  | answer -> answer @ Answer.values [ ("ok", Float 1.) ]
-  | exception e -> ( match Answer.error e with Some e -> Answer.refused ~labels:(labels cmd e) e | None -> raise e)
+  let refused : exn -> Answer.error = function
+    | Engine.Closed -> { code = 91; why = "the database is closed"; more = [] }
+    | e -> (
+      match Answer.error e with
+      | Some e -> Counts.refused server.Server.counts; Answer.labelled (Labels.of_error cmd e.code) e
+      | None -> raise e)
+  in
+  let done_ ask c result = note_uses ask; Profiler.note ask ~about:c.Commands.about result in
+  match let c = find cmd in Access.check_login server peer ~name:c.name; (ask_of server peer running ~size cmd c, c) with
+  | exception e -> Answer.refused (refused e)
+  | ask, c -> (
+    match perform ask c with
+    | answer -> let answer = answer @ Answer.values [ ("ok", Float 1.) ] in done_ ask c (Ok answer); answer
+    | exception e -> let e = refused e in done_ ask c (Error e); Answer.refused e)

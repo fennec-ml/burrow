@@ -8,7 +8,7 @@
       List.filter (Query.Matcher.matches adults) people
     ]}
 
-    Everything MongoDB has is here except [$where] and [$text]. [$near] keeps what is in range; {!nearest} has the order. *)
+    Everything MongoDB has is here except [$where] and [$text]. [$near] keeps what is in range; {!near} has the order. *)
 
 type t
 
@@ -32,8 +32,13 @@ val fields : t -> string list option
 val position : t -> Bson.t -> int option
 (** The element that made a matching document match: what [$] stands for in an update or a projection. *)
 
-val nearest : t -> (Bson.t -> float) option
-(** For a [$near] selector, how far a document is from the point. *)
+type near = { field : string; centre : Geo.centre; others : t  (** what else is asked *) }
+
+val near : t -> near option
+(** From where the documents are to come, from near to far, if the selector has a [$near]. *)
+
+val distance : near -> Bson.t -> float
+(** How far the nearest place of a document is, and infinity if it has none. *)
 
 (** {2 What a selector says}
 
@@ -55,7 +60,8 @@ type condition =
   | Bits of { set : bool; all : bool; at : int list }  (** all of these bits, or any, are set, or clear *)
   | Not of condition list  (** not all of them *)
   | Element of { inner : inner; test : Bson.t -> bool }  (** an array with an element that passes [test], which is [inner] compiled *)
-  | Place of (Bson.t -> bool)  (** where on earth *)
+  | Place of Geo.t  (** where on earth *)
+  | Near of Geo.centre  (** asked of a document, for the nearest of its places counts *)
   | Never
 
 and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)
@@ -80,14 +86,20 @@ type node =
   | And of node list
   | Or of node list
   | Nor of node list
-  | Doc of (Bson.t -> bool)
+  | Doc of { reads : string list option; holds : Bson.t -> bool }
 
 val node : t -> node
 val test : t -> test
 
+val id : t -> Bson.t option
+(** The [_id] that it asks for, if it asks for nothing else. *)
+
 val simplified : t -> node
 (** As MongoDB simplifies it: without the parts that do not matter, and [{$or: [{a: 1}, {a: 2}]}] is an [$in]. Every document
     meets [And []] and none [Or []]. *)
+
+val is_condition : Bson.t -> bool
+(** Whether it asks something of a value, as a pattern and [{$gt: 1}] do, and is no selector and no value to equal. *)
 
 val condition : Bson.t -> condition list
 (** What the operand of a field asks: [{$gt: 1}], a pattern, or a value to equal.  *)
@@ -95,7 +107,10 @@ val condition : Bson.t -> condition list
 val holds : condition list -> Bson.t -> bool
 (** Whether a value itself meets them all, arrays not opened. *)
 
-val element : ?vars:Expr.vars -> Bson.t -> Bson.t -> bool
+val missing : condition -> bool
+(** Whether a document without the field meets it. *)
+
+val element : Bson.t -> Bson.t -> bool
 (** The test that [{$elemMatch: _}] puts to each element. *)
 
 val schema : Bson.t -> Bson.t -> bool

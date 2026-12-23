@@ -41,7 +41,12 @@ let last_words log =
   | [] -> String.concat "\n" (List.filteri (fun i _ -> i >= List.length lines - 5) lines)
   | errors -> String.concat "\n" errors
 
-let command pool fields = Raw.command pool Plain "admin" (Codec.encode (Bson.Document fields))
+(* In memory, where there is a place for that with room enough. Containers have one of 64 MB, which would soon be full. *)
+let temp_dir () =
+  let shm = "/dev/shm" and room = {|[ -w /dev/shm ] && [ "$(df -Pk /dev/shm | awk 'NR == 2 { print $4 }')" -gt 1000000 ]|} in
+  Filename.temp_dir "mongod-" "" ~temp_dir:(if Sys.file_exists shm && Sys.command room = 0 then shm else Filename.get_temp_dir_name ())
+
+let command pool fields = Inbox.block (Raw.command pool Anywhere Plain "admin" (Codec.encode (Bson.Document fields)))
 
 (* Its own connection, for this is before there is a scheduler. *)
 let make_primary ~temporary ~port ~running ~listening =
@@ -76,7 +81,7 @@ let make_primary ~temporary ~port ~running ~listening =
            (answer [ ("replSetReconfig", Bson.Document (Bson.fields set @ [ ("version", Bson.Int (version + 1)) ])); ("force", Bool true) ])
   in
   Fun.protect
-    ~finally:(fun () -> Raw.close pool)
+    ~finally:(fun () -> ignore (Inbox.block (Raw.close pool)))
     (fun () ->
       (* not by asking the port, which may be that of another server *)
       until listening;
@@ -91,7 +96,7 @@ let stop t =
     wait t.pid
   end
 
-let rec start ?dir ?port () =
+let rec start ?dir ?port ?(arguments = []) () =
   let mongod =
     match find () with
     | Some path -> path
@@ -101,11 +106,7 @@ let rec start ?dir ?port () =
   let place =
     match dir with
     | Some dir -> if not (Sys.file_exists dir) then Unix.mkdir dir 0o700; dir
-    | None ->
-      (* in memory, where there is such a place *)
-      let shm = "/dev/shm" in
-      let temp_dir = if Sys.file_exists shm && (try Unix.access shm [ W_OK ]; true with Unix.Unix_error _ -> false) then shm else Filename.get_temp_dir_name () in
-      Filename.temp_dir ~temp_dir "mongod-" ""
+    | None -> temp_dir ()
   in
   let chosen = match port with Some p -> p | None -> free_port () in
   let log = Unix.openfile (Filename.concat place "mongod.log") [ O_RDWR; O_APPEND; O_CREAT; O_TRUNC; O_CLOEXEC ] 0o600 in
@@ -113,7 +114,8 @@ let rec start ?dir ?port () =
   let args =
     [ "/bin/sh"; "-c"; keeper ~temporary; "mongod"; place; mongod; "--dbpath"; place; "--port"; string_of_int chosen; "--bind_ip"; "127.0.0.1";
       "--nounixsocket"; "--replSet"; "burrow"; "--setParameter"; "diagnosticDataCollectionEnabled=false" ]
-    @ if temporary then [ "--wiredTigerCacheSizeGB"; "0.25" ] else []
+    @ (if temporary then [ "--wiredTigerCacheSizeGB"; "0.25" ] else [])
+    @ arguments
   in
   Fun.protect ~finally:(fun () -> Unix.close log) @@ fun () ->
   let pid = Fun.protect ~finally:(fun () -> Unix.close ours) (fun () -> Unix.create_process "/bin/sh" (Array.of_list args) ours log log) in
@@ -126,7 +128,7 @@ let rec start ?dir ?port () =
   let listening () = List.exists (fun l -> contains l "Waiting for connections") (lines log) in
   match make_primary ~temporary ~port:chosen ~running ~listening with
   | () -> t
-  | exception Failure why when port = None && contains why "in use" -> start ?dir ()
+  | exception Failure why when port = None && contains why "in use" -> start ?dir ~arguments ()
   | exception e -> stop t; raise e
 
 let uri ?(db = "") t = Printf.sprintf "mongodb://127.0.0.1:%d/%s?directConnection=true" t.port db

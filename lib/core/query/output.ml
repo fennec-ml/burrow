@@ -95,7 +95,7 @@ let read ?vars name spec =
 type target = {
   indexes : Key.spec list;
   insert : Bson.t -> unit;
-  update : Bson.t -> Modifier.t -> bool;
+  update : Bson.t -> (Bson.t -> Bson.t) -> bool;
   clear : unit -> unit;
 }
 
@@ -127,7 +127,7 @@ let merge_into target ~on ~matched ~unmatched docs =
   let change doc =
     match matched with
     | Fail | Keep -> nothing
-    | Replace -> Modifier.compile doc
+    | Replace -> Modifier.replace doc
     | Merge -> Modifier.compile (Document [ ("$set", doc) ])
     | Pipeline { lets; change; usual } -> (
       lets.bind doc;
@@ -136,6 +136,8 @@ let merge_into target ~on ~matched ~unmatched docs =
       | [], _ -> Lazy.force usual
       | _, defined -> change defined)
   in
+  (* names that cannot be paths do no harm to a document that is inserted *)
+  let change doc = if unmatched = `Insert then fun before -> Modifier.apply (change doc) before else Modifier.apply (change doc) in
   (* whether there can be one like it: with 'fail' it has to be new, and nothing is like a document without an _id *)
   let is_sought doc = match matched with Fail -> false | _ -> not (List.mem "_id" on && Bson.get doc "_id" = None) in
   let one (key, doc) =

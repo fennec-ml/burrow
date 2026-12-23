@@ -13,6 +13,33 @@ type query = {
 let query ?(selector = Bson.Document []) ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) () =
   { selector; sort; skip; limit; fields }
 
+(** One of several writes, see {!S.write}. *)
+type write =
+  | Insert of Bson.t
+  | Update of { selector : Bson.t; change : Bson.t; multi : bool; upsert : bool; filters : Bson.t list }
+      (** [change] is [{$set: …}] and its like or an [Array] with a pipeline, but no whole document *)
+  | Replace of { selector : Bson.t; document : Bson.t; upsert : bool }  (** the first that matches keeps its [_id] and nothing else *)
+  | Remove of { selector : Bson.t; multi : bool }  (** all that match, or the first *)
+
+(** What came of them. *)
+type written = {
+  inserted : int;
+  matched : int;  (** by updates and replacements *)
+  modified : int;  (** of these, the ones that are not as they were *)
+  removed : int;
+  upserted : (int * Bson.t) list;  (** which of the writes, counted from 0, made a document, and its [_id] *)
+  refused : (int * exn) list;  (** which were refused, and what each of them would have raised *)
+}
+
+(** What happened to a document, see {!S.watch}. *)
+type change =
+  | Inserted of Bson.t
+  | Updated of Bson.t  (** as it is now *)
+  | Removed of Bson.t  (** its [_id] *)
+  | Unknown
+      (** anything can have changed. Only a server says that, when a collection was dropped or renamed there, or was out of reach for
+          longer than the server remembers *)
+
 (** Whatever MongoDB refuses raises {!Query.Refused.Refused} with its number. *)
 module type S = sig
   type collection
@@ -22,12 +49,35 @@ module type S = sig
   val insert : collection -> Bson.t -> string
   (** Returns the [_id] as a string. A document without one gets one. *)
 
+  val insert_many : collection -> Bson.t list -> string list
+  (** In one go, which is much faster than one by one. If one of them is refused, that is raised; those before it are there then, and
+      those after it are not. *)
+
   val update : collection -> multi:bool -> upsert:bool -> ?filters:Bson.t list -> Bson.t -> Bson.t -> int
   (** [update c ~multi ~upsert selector change], and how many matched. The change is [{$set: …}] and its like, a whole document,
       or an [Array] with a pipeline. [filters] are the [arrayFilters]. *)
 
   val remove : collection -> Bson.t -> int
   (** All that match, and how many they were. *)
+
+  val write : ?ordered:bool -> collection -> write list -> written
+  (** Any writes in one go, and all there is to know of what came of them.
+      {[
+        write stock
+          [ Insert shoe; Update { selector = sock; change = one_less; multi = false; upsert = false; filters = [] };
+            Remove { selector = sold_out; multi = true } ]
+      ]}
+      The first one that is refused is raised; those before it are done then, and those after it are not. If they are not [ordered]
+      the others are done all the same, and [refused] says which were not. *)
+
+  val find_and_update :
+    ?sort:Bson.t -> ?fields:Bson.t -> ?filters:Bson.t list -> ?upsert:bool -> ?after:bool -> collection -> Bson.t -> Bson.t -> Bson.t option
+  (** Changes the first document that matches as {!update} does, and gives it back as it was, or as it is [after] that. Of several
+      who ask at the same time each gets another one, which makes a queue of a collection:
+      {[ find_and_update jobs (doc [ ("state", str "waiting") ]) taken ~sort:(doc [ ("since", int 1) ]) ~after:true ]} *)
+
+  val find_and_remove : ?sort:Bson.t -> ?fields:Bson.t -> collection -> Bson.t -> Bson.t option
+  (** Removes the first document that matches, and gives it back. *)
 
   (** {2 Reading} *)
 
@@ -40,8 +90,14 @@ module type S = sig
 
   val count : collection -> Bson.t -> int
 
+  val estimated_count : collection -> int
+  (** Of all documents, at once however many there are. A server that was not shut down as it should be can be a little wrong. *)
+
   val aggregate : collection -> Bson.t list -> Bson.t list
   (** Can read the other collections of the database, and write to them with [$out] and [$merge]. *)
+
+  val iter_aggregate : ?size:int -> collection -> Bson.t list -> (Bson.t -> unit) -> unit
+  (** For a result that should not be in memory all at once, as {!iter}. *)
 
   val distinct : collection -> string -> Bson.t -> Bson.t list
 
@@ -58,15 +114,29 @@ module type S = sig
       has the fields with new values and the names of those that are gone. With a [limit], a document that is pushed out is
       [removed]. *)
 
+  val observe :
+    collection ->
+    query ->
+    added:(Bson.t -> unit) ->
+    changed:(Bson.t -> Bson.t -> unit) ->
+    removed:(Bson.t -> unit) ->
+    handle
+  (** The same with whole documents, as the projection leaves them: [changed now before]. *)
+
+  val watch : collection -> (change -> unit) -> handle
+  (** Tells of each change from now on, in their order, and of those in a transaction once it is committed. *)
+
   val fence : collection -> (unit -> unit) -> unit
   (** Runs this once the observers know of all that this program has written to the collection up to now. *)
 
   (** {2 Indexes and rules} *)
 
   val ensure_index :
-    ?partial:Bson.t -> ?expire_after:float -> collection -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
+    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> collection -> name:string -> keys:Bson.t -> unique:bool ->
+    sparse:bool -> unit
   (** Nothing happens if there is the same one already. A [partial] index has only the documents that match, and
-      [expire_after] removes a document that many seconds after the date in its field; in memory they stay. *)
+      [expire_after] removes a document that many seconds after the date in its field; in memory they stay. [options] are for places on
+      a plane, a key with ["2d"]: [min] and [max] of both coordinates, unless they are degrees. *)
 
   val drop_index : collection -> name:string -> unit
   val index_names : collection -> string list

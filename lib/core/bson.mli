@@ -14,12 +14,12 @@ type t =
   | String of string
   | Document of (string * t) list  (** ordered fields, [name → value] *)
   | Array of t list
-  | Object_id of string  (** a 24-character hex string *)
+  | Object_id of string  (** 24 hexadecimal digits, whose letters are small: see {!oid} *)
   | Date of int64  (** milliseconds since the Unix epoch *)
   | Timestamp of { t : int; i : int }  (** BSON timestamp: seconds [t] + ordinal [i] *)
   | Binary of { subtype : int; data : string }  (** [data] is the bytes themselves *)
   | Regex of { pattern : string; options : string }
-  | Decimal128 of string  (** in its decimal form, which {!Decimal} computes with *)
+  | Decimal128 of string  (** as {!Decimal.to_string} writes it, and MongoDB *)
   | Code of string  (** JavaScript code without scope *)
   | Code_with_scope of string * (string * t) list
   | Symbol of string
@@ -39,7 +39,7 @@ val null : t
 val date : int64 -> t
 
 val oid : string -> t
-(** Not checked, unlike {!object_id_of_string}. *)
+(** An ObjectId from its digits. They are not checked, unlike by {!object_id_of_string}. *)
 
 val object_id_of_string : string -> t option
 (** [None] unless it is 24 hexadecimal digits. *)
@@ -75,6 +75,10 @@ val decimal : t -> Decimal.t
 
 val is_int32 : int -> bool
 (** Whether MongoDB would store this [Int] in 32 bits. A larger one is an int64 there. *)
+
+val payload : subtype:int -> string -> string
+(** The bytes of a [Binary] as MongoDB stores and compares them. In subtype 2, which is old, the length of the data comes
+    first once more. *)
 
 (** {2 Order} *)
 

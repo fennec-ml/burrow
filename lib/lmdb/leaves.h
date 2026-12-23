@@ -8,7 +8,16 @@
 
 #include "lmdb.h"
 
-typedef struct { MDB_val key, data; } entry;
+/* so they are called in the program, which can have functions with such names of its own */
+#define find_all burrow_find_all
+#define walk_around burrow_walk_around
+#define walk_estimate burrow_walk_estimate
+#define walk_next burrow_walk_next
+#define walk_skip burrow_walk_skip
+#define walk_start burrow_walk_start
+#define walk_to burrow_walk_to
+
+typedef struct { MDB_val key, data; int sure; /* for whoever reads them, nothing here looks at it */ } entry;
 
 /* A way through a table. LMDB does not know of it, so there is nothing to close. One with only zeros in it is at its end. */
 typedef struct {
@@ -26,6 +35,16 @@ int walk_next(walk *w, entry *into, uint32_t room, uint32_t *n);
 
 /* passes over so many without a look at them; fewer at the end */
 int walk_skip(walk *w, size_t most, size_t *passed);
+
+/* On to the first key that is not before this one; backwards, to the last one that is. The key may be gone afterwards.
+   [far] says whether that has saved more than it took. */
+int walk_to(walk *w, MDB_val key, int *far);
+
+/* The ends of the leaf in which the way is, be they in the range or not; 0 if there is nothing. */
+int walk_around(const walk *w, entry *first, entry *last);
+
+/* About how many entries there are from lo to before hi. It is exact if they are in one leaf or in two. */
+int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n);
 
 /* The data for each key, and where the key itself lies; data.mv_data is NULL if there is no such record. */
 int find_all(MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n);

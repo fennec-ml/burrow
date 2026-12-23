@@ -43,6 +43,9 @@ val constant : ?vars:Expr.vars -> int -> Bson.t -> Bson.t
 val check_collection : string -> string -> unit
 (** Of a stage, the name of a collection that it reads or writes. *)
 
+val mentions : string list -> Bson.t -> bool
+(** Whether an expression, or all that holds some, speaks of one of these variables. *)
+
 type lets = {
   vars : Expr.vars;  (** the variables alone that it gives *)
   bind : Bson.t -> unit;  (** gives them their values for a document *)

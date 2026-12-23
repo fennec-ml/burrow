@@ -1,4 +1,5 @@
-; The pure part of Burrow in a browser: that it gets there at all, says there what MongoDB says, and stays small.
+; The pure part of Burrow in JavaScript: that it gets there at all, says there what MongoDB says, and stays small. First as an OCaml
+; program that js_of_ocaml compiles as it is.
 
 (executables
  (names answers_js small)
@@ -23,3 +24,72 @@
   small.js)
  (action
   (run node %{dep:answers.js})))
+
+; Then the npm package.
+
+(rule
+ (alias runtest)
+ (package burrow)
+ (enabled_if
+  (and %{bin-available:node} %{bin-available:js_of_ocaml}))
+ (deps
+  check.mjs
+  ../conformance/documents.json
+  (glob_files ../conformance/*.txt)
+  (alias ../../npm/package))
+ (action
+  (progn
+   (run node %{dep:answers.mjs})
+   (run node %{dep:answers.mjs} lite)
+   (run node %{dep:values.mjs}))))
+
+(rule
+ (alias runtest)
+ (package burrow)
+ (enabled_if
+  (and %{bin-available:node} %{bin-available:js_of_ocaml}))
+ (deps
+  check.mjs
+  (alias ../../npm/package))
+ (action
+  (progn
+   (run node %{dep:collection.mjs})
+   (run node %{dep:live.mjs})
+   (run node --stack-size=80 %{dep:wide.mjs}))))
+
+(rule
+ (alias runtest)
+ (package burrow)
+ (enabled_if
+  (and %{bin-available:npm} %{bin-available:js_of_ocaml}))
+ (deps
+  check.mjs
+  (alias ../../npm/package))
+ (action
+  (run node %{dep:package.mjs})))
+
+; What it has instead of OCaml's printf.
+
+(copy_files#
+ (files ../../npm/engine/stdlib/printf.ml))
+
+(test
+ (name test_printf)
+ (modules test_printf printf)
+ (flags
+  (:standard \ -open Burrow_core))
+ (package burrow))
+
+; With TypeScript, a bundler and the `bson` package, which come over the network.
+
+(rule
+ (alias registry)
+ (enabled_if
+  (and %{bin-available:npm} %{bin-available:js_of_ocaml}))
+ (deps
+  check.mjs
+  types.ts
+  bson.mjs
+  (alias ../../npm/package))
+ (action
+  (run node %{dep:package.mjs} registry)))

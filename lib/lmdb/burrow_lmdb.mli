@@ -1,10 +1,10 @@
-(** The binding to LMDB. It is unsafe: a handle that is used after its end crashes the program. [Store] of
-    the engine is what makes that impossible; nothing else uses this.
+(** The binding to LMDB, and to what is added to it here. It is unsafe: a handle that is used after its end crashes the program.
+    [Store] of the engine is what makes that impossible; nothing else uses this.
 
-    Keys and values are copied on their way in and out. *)
+    Keys and values are copied on their way in and out. What can take long lets the other threads run meanwhile. *)
 
 exception Error of int * string
-(** LMDB's number and its text for it. *)
+(** LMDB's number, or the system's, and the text for it. *)
 
 val map_full : int
 
@@ -12,16 +12,22 @@ type env
 type txn
 type dbi
 
-val no_meta_sync : int
-val no_sync : int
-val no_tls : int
-(** A read transaction belongs to no thread. *)
-
-external env_open : string -> flags:int -> map_size:int64 -> max_dbs:int -> max_readers:int -> env = "burrow_env_open"
-(** Takes half of [map_size] again and again where the system does not give so much address space. *)
+external env_open : string -> map_size:int -> max_dbs:int -> max_readers:int -> syncs:bool -> env = "burrow_env_open"
+(** The file can grow to [map_size] bytes, and takes the addresses for them as it does. If it [syncs], what is written comes to
+    the disk within a tenth of a second, and a power failure leads back to a state that was there. *)
 
 external env_close : env -> unit = "burrow_env_close"
-external env_sync : env -> unit = "burrow_env_sync"
+(** Also when it raises: then what was written last did not come to the disk. *)
+
+external env_destroy : env -> next:int -> bool = "burrow_env_destroy"
+(** Closes it, and deletes its files unless another process has them open, or somebody has written since the next transaction
+    was to have the number [next]. *)
+
+external newest : env -> int = "burrow_env_newest"
+(** The number of the last transaction that wrote something. *)
+
+external wait : env -> int -> unit = "burrow_env_wait"
+(** Until this transaction is on the disk, and all before it. *)
 
 external env_copy : env -> string -> compact:bool -> unit = "burrow_env_copy"
 (** Into an existing directory, without holding up a writer. *)
@@ -29,21 +35,30 @@ external env_copy : env -> string -> compact:bool -> unit = "burrow_env_copy"
 external env_usage : env -> int64 * int64 = "burrow_env_usage"
 (** The bytes in use and the most there can be. *)
 
-external txn_begin : env -> read_only:bool -> txn = "burrow_txn_begin"
-external txn_begin_child : txn -> txn = "burrow_txn_begin_child"
-external txn_commit : txn -> unit = "burrow_txn_commit"
+external sync_names : string -> unit = "burrow_sync_names"
+(** Until the names of the files in a directory are on the disk. *)
 
-external txn_commit_blocking : txn -> unit = "burrow_txn_commit_blocking"
-(** Lets the other threads run meanwhile. *)
+external read : env -> txn = "burrow_txn_read"
 
-external txn_abort : txn -> unit = "burrow_txn_abort"
+external reset : txn -> unit = "burrow_txn_reset"
+(** Ends a transaction that reads, and keeps it for {!renew}, which is several times cheaper than a new one. *)
 
-external txn_reset : txn -> unit = "burrow_txn_reset"
-(** Ends a read transaction and keeps it for {!txn_renew}, which is several times cheaper than a new one. *)
+external renew : env -> txn -> unit = "burrow_txn_renew"
 
-external txn_renew : txn -> unit = "burrow_txn_renew"
+external write : env -> txn option = "burrow_txn_write"
+(** [None] if it would have to wait: for another process that writes, or for the disk. *)
 
-external txn_id : txn -> int = "burrow_txn_id"
+external write_waiting : env -> txn = "burrow_txn_write_waiting"
+external child : txn -> txn = "burrow_txn_child"
+
+external commit : txn -> int = "burrow_txn_commit"
+(** Its number, or 0 if it wrote nothing: then the next one has that number. The disk is not waited for. *)
+
+external commit_child : txn -> unit = "burrow_txn_commit_child"
+
+external abort : txn -> unit = "burrow_txn_abort"
+
+external id : txn -> int = "burrow_txn_id"
 (** Of a write transaction its own number, one more than the last; of a read transaction that of the last it sees. *)
 
 external dbi_open : txn -> string -> create:bool -> dbi option = "burrow_dbi_open"
@@ -60,5 +75,3 @@ external add : txn -> dbi -> string -> string -> bool = "burrow_add"
 external get : txn -> dbi -> string -> string option = "burrow_get"
 external del : txn -> dbi -> string -> bool = "burrow_del"
 
-external count : txn -> dbi -> lo:string -> hi:string option -> most:int -> int = "burrow_count"
-(** The keys from [lo] up to and without [hi], but no more than [most]. *)

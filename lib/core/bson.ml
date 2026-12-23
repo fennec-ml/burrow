@@ -33,14 +33,13 @@ let bool b = Bool b
 let array xs = Array xs
 let null = Null
 let date ms = Date ms
-let oid s = Object_id s
+let oid s = Object_id (String.lowercase_ascii s)
 
 let is_hex_char c =
   (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 let object_id_of_string s =
-  if String.length s = 24 && String.for_all is_hex_char s then Some (Object_id s)
-  else None
+  if String.length s = 24 && String.for_all is_hex_char s then Some (oid s) else None
 
 (* a top-level field key that names a Mongo operator ($-prefixed) *)
 let is_operator_key k = String.length k > 0 && k.[0] = '$'
@@ -118,6 +117,17 @@ let compare_int64_float n f =
 
 let compare_float (x : float) y = if x = y then 0 else Float.compare x y
 
+let payload ~subtype data =
+  if subtype <> 2 then data
+  else begin
+    let length = Bytes.create 4 in
+    Bytes.set_int32_le length 0 (Int32.of_int (String.length data));
+    Bytes.to_string length ^ data
+  end
+
+(* of 32 bits, which JavaScript has turned negative *)
+let compare_unsigned a b = Int.compare (a + min_int) (b + min_int)
+
 let rec compare a b =
   match (a, b) with
   | Int x, Int y -> Int.compare x y
@@ -131,15 +141,17 @@ let rec compare a b =
   | Int64 x, Float y -> compare_int64_float x y
   | Float x, Int y -> -compare_int64_float (Int64.of_int y) x
   | Float x, Int64 y -> -compare_int64_float y x
-  | Decimal128 _, (Int _ | Int64 _ | Float _ | Decimal128 _) | (Int _ | Int64 _ | Float _), Decimal128 _ ->
-    Decimal.compare (decimal a) (decimal b)
+  | Decimal128 _, Float y -> Decimal.compare_float (decimal a) y
+  | Float x, Decimal128 _ -> -Decimal.compare_float (decimal b) x
+  | Decimal128 _, (Int _ | Int64 _ | Decimal128 _) | (Int _ | Int64 _), Decimal128 _ -> Decimal.compare (decimal a) (decimal b)
   | Bool x, Bool y -> Bool.compare x y
   | Document x, Document y -> compare_fields x y
   | Array x, Array y -> List.compare compare x y
-  | Timestamp x, Timestamp y -> ( match Int.compare x.t y.t with 0 -> Int.compare x.i y.i | c -> c)
-  | Binary x, Binary y -> (
-    match Int.compare (String.length x.data) (String.length y.data) with
-    | 0 -> ( match Int.compare x.subtype y.subtype with 0 -> String.compare x.data y.data | c -> c)
+  | Timestamp x, Timestamp y -> ( match compare_unsigned x.t y.t with 0 -> compare_unsigned x.i y.i | c -> c)
+  | Binary { subtype; data }, Binary y -> (
+    let data = payload ~subtype data and data' = payload ~subtype:y.subtype y.data in
+    match Int.compare (String.length data) (String.length data') with
+    | 0 -> ( match Int.compare subtype y.subtype with 0 -> String.compare data data' | c -> c)
     | c -> c)
   | Regex x, Regex y -> ( match String.compare x.pattern y.pattern with 0 -> String.compare x.options y.options | c -> c)
   | Code x, Code y -> String.compare x y
@@ -183,12 +195,20 @@ let prefix v =
   in
   (type_rank v lsl room) lor part
 
-let equal a b = a == b || match (a, b) with String x, String y | Object_id x, Object_id y -> String.equal x y | _ -> compare a b = 0
+let equal a b =
+  a == b
+  ||
+  match (a, b) with
+  | Int x, Int y -> Int.equal x y
+  | (String x | Symbol x), (String y | Symbol y) | Object_id x, Object_id y -> String.equal x y
+  | _ -> compare a b = 0
 
 let rec same a b =
   a == b
   ||
   match (a, b) with
+  | String x, String y -> String.equal x y
+  | Int x, Int y -> Int.equal x y
   | Document x, Document y -> List.equal (fun (k, v) (l, w) -> String.equal k l && same v w) x y
   | Array x, Array y -> List.equal same x y
   | Float x, Float y -> Int64.equal (Int64.bits_of_float x) (Int64.bits_of_float y) || (Float.is_nan x && Float.is_nan y)
@@ -209,7 +229,7 @@ let rec hash v =
   | Int _ | Int64 _ | Float _ | Decimal128 _ -> (
     match as_float v with Some f -> Hashtbl.hash (if f = 0. then 0. else f) | None -> 2)
   | String s | Symbol s | Object_id s | Code s -> hash_string s
-  | Document d -> List.fold_left (fun h (k, v) -> (((h * 31) + String.length k) * 31) + hash v) 4 d
+  | Document d | Code_with_scope (_, d) -> List.fold_left (fun h (k, v) -> (((h * 31) + String.length k) * 31) + hash v) 4 d
   | Array l -> List.fold_left (fun h v -> (h * 31) + hash v) 5 l
   | v -> Hashtbl.hash v
 
@@ -222,7 +242,7 @@ let rec to_string = function
   | Int64 n -> Int64.to_string n ^ "L"
   | Float f -> Printf.sprintf "%g" f
   | String s -> "\"" ^ s ^ "\""
-  | Object_id s -> "ObjectId(" ^ s ^ ")"
+  | Object_id s -> "ObjectId('" ^ s ^ "')"
   | Date d -> "Date(" ^ Int64.to_string d ^ ")"
   | Timestamp { t; i } -> Printf.sprintf "Timestamp(%d,%d)" t i
   | Binary { subtype; data } -> Printf.sprintf "Binary(%d,%S)" subtype data

@@ -1,0 +1,208 @@
+type kind = Flag | Whole | Octal | Number | Text | Mode
+type use = Used | Idle of string | Refused of string
+type t = { key : string; names : string list; kind : kind; use : use; help : string }
+
+let used key names kind help = { key; names; kind; use = Used; help }
+let idle why key names kind = { key; names; kind; use = Idle why; help = "" }
+let refused why key names kind = { key; names; kind; use = Refused why; help = "" }
+
+(* ---- what Burrow does ----------------------------------------------------------------------------------- *)
+
+let general =
+  [ used "storage.dbPath" [ "dbpath" ] Text "the directory of the databases, /data/db if not given";
+    used "storage.engine" [ "storageEngine" ] Text "inMemory keeps everything in memory, as --memory does; wiredTiger is taken for Burrow's own";
+    used "replication.replSetName" [ "replSetName" ] Text "clients see a replica set of one with this name, and can use transactions";
+    used "replication.replSet" [ "replSet" ] Text "the same";
+    used "security.authorization" [] Text "enabled: everybody has to log in, as --auth says";
+    used "security.keyFile" [ "keyFile" ] Text "implies --auth; there are no other members that it could be for";
+    used "operationProfiling.slowOpThresholdMs" [ "slowms" ] Whole "commands that take so many milliseconds go to the log, 100 if not given";
+    used "operationProfiling.slowOpSampleRate" [ "slowOpSampleRate" ] Number "how many of them, from 0 to 1";
+    used "operationProfiling.filter" [ "profileFilter" ] Text "these instead, as a query about the documents of system.profile in JSON";
+    used "operationProfiling.mode" [ "profile" ] Mode "0 off, 1 slowOp or 2 all: what is recorded in system.profile of each database";
+    used "processManagement.fork" [ "fork" ] Flag "goes to the background once it can be reached; needs --logpath";
+    used "processManagement.pidFilePath" [ "pidfilepath" ] Text "writes its process id into this file";
+    used "processManagement.timeZoneInfo" [ "timeZoneInfo" ] Text "the directory of the time zones, if the system has it elsewhere" ]
+
+let network =
+  [ used "net.port" [ "port" ] Whole "27017 if not given";
+    used "net.bindIp" [ "bind_ip" ] Text "names and addresses to listen on, with commas between: localhost if not given, * for all";
+    used "net.bindIpAll" [ "bind_ip_all" ] Flag "listens on all addresses";
+    used "net.ipv6" [ "ipv6" ] Flag "on those of IPv6 too";
+    used "net.maxIncomingConnections" [ "maxConns" ] Whole "more connections at a time are turned away";
+    used "net.unixDomainSocket.enabled" [] Flag "false: no socket in the file system, as --nounixsocket says";
+    used "net.unixDomainSocket.pathPrefix" [ "unixSocketPrefix" ] Text "the directory of the socket mongodb-27017.sock, /tmp if not given";
+    used "net.unixDomainSocket.filePermissions" [ "filePermissions" ] Octal "of that socket, 0700 if not given" ]
+
+let encryption =
+  [ used "net.tls.mode" [ "tlsMode"; "sslMode" ] Text "disabled, allowTLS, preferTLS or requireTLS";
+    used "net.tls.certificateKeyFile" [ "tlsCertificateKeyFile"; "sslPEMKeyFile" ] Text "a certificate and its key in one file, in PEM";
+    used "net.tls.CAFile" [ "tlsCAFile"; "sslCAFile" ] Text "clients have to show a certificate that one of these has signed";
+    used "net.tls.clusterCAFile" [ "tlsClusterCAFile"; "sslClusterCAFile" ] Text "these instead, if given";
+    used "net.tls.allowConnectionsWithoutCertificates" [ "tlsAllowConnectionsWithoutCertificates"; "sslAllowConnectionsWithoutCertificates" ] Flag "clients without a certificate are let in too";
+    used "net.tls.allowInvalidCertificates" [ "tlsAllowInvalidCertificates"; "sslAllowInvalidCertificates" ] Flag "so are those with any";
+    used "net.tls.disabledProtocols" [ "tlsDisabledProtocols"; "sslDisabledProtocols" ] Text "of TLS1_2 and TLS1_3 those that are not to be spoken" ]
+
+let logging =
+  [ used "systemLog.destination" [] Text "file: into the file that path names";
+    used "systemLog.path" [ "logpath" ] Text "a file for the log instead of the standard output";
+    used "systemLog.logAppend" [ "logappend" ] Flag "goes on in the file that is there, instead of renaming it";
+    used "systemLog.logRotate" [ "logRotate" ] Text "what SIGUSR1 does to the file: rename it, or reopen it because someone else has";
+    used "systemLog.timeStampFormat" [ "timeStampFormat" ] Text "iso8601-local or iso8601-utc";
+    used "systemLog.quiet" [ "quiet" ] Flag "without the connections that come and go";
+    used "systemLog.verbosity" [] Whole "0 to 5, as -v to -vvvvv say: from 1 on with every command, however long it took" ]
+
+(* ---- what makes no difference here ------------------------------------------------------------------------- *)
+
+let stores_with_lmdb = "Burrow keeps its data with LMDB, and the system decides how much of it stays in memory"
+let saves_often = "Burrow saves what was written ten times a second, and at once if a client asks for it with j: true or w: majority"
+let one_server = "Burrow is one server, and there are no other members that this could be about"
+let uncompressed = "Burrow answers without compression, which clients take"
+let no_javascript = "there is no JavaScript in Burrow"
+let about_mongod = "it is about the inside of mongod"
+
+let without_effect =
+  [ idle stores_with_lmdb "storage.wiredTiger.engineConfig.cacheSizeGB" [ "wiredTigerCacheSizeGB" ] Number;
+    idle stores_with_lmdb "storage.wiredTiger.engineConfig.cacheSizePct" [ "wiredTigerCacheSizePct" ] Number;
+    idle stores_with_lmdb "storage.wiredTiger.engineConfig.journalCompressor" [ "wiredTigerJournalCompressor" ] Text;
+    idle stores_with_lmdb "storage.wiredTiger.engineConfig.directoryForIndexes" [ "wiredTigerDirectoryForIndexes" ] Flag;
+    idle stores_with_lmdb "storage.wiredTiger.engineConfig.zstdCompressionLevel" [ "zstdDefaultCompressionLevel" ] Whole;
+    idle stores_with_lmdb "storage.wiredTiger.engineConfig.maxCacheOverflowFileSizeGB" [ "wiredTigerMaxCacheOverflowFileSizeGB" ] Number;
+    idle stores_with_lmdb "storage.wiredTiger.engineConfig.configString" [ "wiredTigerEngineConfigString" ] Text;
+    idle stores_with_lmdb "storage.wiredTiger.engineConfig.statisticsLogDelaySecs" [ "wiredTigerStatisticsLogDelaySecs" ] Whole;
+    idle stores_with_lmdb "storage.wiredTiger.collectionConfig.blockCompressor" [ "wiredTigerCollectionBlockCompressor" ] Text;
+    idle stores_with_lmdb "storage.wiredTiger.collectionConfig.configString" [ "wiredTigerCollectionConfigString" ] Text;
+    idle stores_with_lmdb "storage.wiredTiger.indexConfig.prefixCompression" [ "wiredTigerIndexPrefixCompression" ] Flag;
+    idle stores_with_lmdb "storage.wiredTiger.indexConfig.configString" [ "wiredTigerIndexConfigString" ] Text;
+    idle stores_with_lmdb "storage.inMemory.engineConfig.inMemorySizeGB" [ "inMemorySizeGB" ] Number;
+    idle stores_with_lmdb "storage.mmapv1.smallFiles" [ "smallfiles" ] Flag;
+    idle stores_with_lmdb "storage.mmapv1.preallocDataFiles" [ "noprealloc" ] Flag;
+    idle "each database has a directory of its own" "storage.directoryPerDB" [ "directoryperdb" ] Flag;
+    idle saves_often "storage.syncPeriodSecs" [ "syncdelay" ] Number;
+    idle saves_often "storage.journal.commitIntervalMs" [ "journalCommitInterval" ] Whole;
+    idle saves_often "storage.journal.enabled" [] Flag;
+    idle "Burrow's log keeps as many entries as it needs to" "replication.oplogSizeMB" [ "oplogSize" ] Whole;
+    idle "Burrow's log keeps as many entries as it needs to" "storage.oplogMinRetentionHours" [ "oplogMinRetentionHours" ] Number;
+    idle "what is read was committed" "replication.enableMajorityReadConcern" [ "enableMajorityReadConcern" ] Flag;
+    idle "files of an older Burrow are read as they are" "storage.upgrade" [ "upgrade" ] Flag;
+    idle one_server "security.clusterAuthMode" [ "clusterAuthMode" ] Text;
+    idle one_server "security.clusterIpSourceAllowlist" [ "clusterIpSourceAllowlist" ] Text;
+    idle one_server "net.tls.clusterFile" [ "tlsClusterFile"; "sslClusterFile" ] Text;
+    idle one_server "net.tls.clusterPassword" [ "tlsClusterPassword"; "sslClusterPassword" ] Text;
+    idle one_server "net.tls.allowInvalidHostnames" [ "tlsAllowInvalidHostnames"; "sslAllowInvalidHostnames" ] Flag;
+    idle no_javascript "security.javascriptEnabled" [] Flag;
+    idle uncompressed "net.compression.compressors" [ "networkMessageCompressors" ] Text;
+    idle "connections are taken as they come" "net.listenBacklog" [ "listenBacklog" ] Whole;
+    idle about_mongod "operationProfiling.defaultSlowInProgMS" [ "defaultSlowInProgMS" ] Whole;
+    idle about_mongod "operationProfiling.slowTaskWaitTimeProfilingMs" [ "slowTaskWaitTimeProfilingMs" ] Whole;
+    idle about_mongod "systemLog.traceAllExceptions" [] Flag;
+    idle about_mongod "net.tls.logVersions" [ "tlsLogVersions"; "sslLogVersions" ] Text;
+    idle about_mongod "cpu" [ "cpu" ] Flag ]
+
+(* ---- what would not be what was asked for ---------------------------------------------------------------------- *)
+
+let not_sharded = "Burrow is one server, and cannot be part of a sharded cluster"
+let one_port = "Burrow has one port for all"
+
+let not_here =
+  [ refused not_sharded "sharding.clusterRole" [] Text;
+    refused not_sharded "sharding.maintenanceMode" [ "maintenanceMode" ] Text;
+    refused not_sharded "replicaSetConfigShardMaintenanceMode" [ "replicaSetConfigShardMaintenanceMode" ] Flag;
+    refused "Burrow does not refuse queries for which there is no index" "notablescan" [ "notablescan" ] Flag;
+    refused "Burrow writes its log to a file or to the standard output" "systemLog.syslogFacility" [ "syslogFacility" ] Text;
+    refused "Burrow cannot let clients in who failed to log in" "security.transitionToAuth" [ "transitionToAuth" ] Flag;
+    refused "Burrow does not read a key that is locked with a password" "net.tls.certificateKeyFilePassword" [ "tlsCertificateKeyFilePassword"; "sslPEMKeyPassword" ] Text;
+    refused "Burrow does not know which certificates were revoked" "net.tls.CRLFile" [ "tlsCRLFile"; "sslCRLFile" ] Text;
+    refused "Burrow reads its certificate from a file" "net.tls.certificateSelector" [ "tlsCertificateSelector"; "sslCertificateSelector" ] Text;
+    refused "Burrow's TLS is not certified" "net.tls.FIPSMode" [ "tlsFIPSMode"; "sslFIPSMode" ] Flag;
+    refused one_port "net.priorityPort" [ "priorityPort" ] Whole; refused one_port "net.secondaryPort" [ "secondaryPort" ] Whole;
+    refused one_port "net.proxyPort" [ "proxyPort" ] Whole;
+    refused one_port "net.unixDomainSocket.proxyPathPrefix" [ "proxyUnixSocketPrefix" ] Text;
+    refused "Burrow has no extensions" "extensions.load" [ "loadExtensions" ] Text;
+    refused "there is nothing to repair: a file that was not closed is as good as one that was" "storage.repair" [ "repair" ] Flag;
+    refused "run the command validate instead" "validate" [ "validate" ] Flag;
+    refused "Burrow does not start from the files of a MongoDB: use mongorestore" "storage.restore" [ "restore" ] Flag;
+    refused "Burrow does not read what a program prints or a server sends" "configExpand" [ "configExpand" ] Text ]
+
+let all = general @ network @ encryption @ logging @ without_effect @ not_here
+
+(* ---- what is given for one ------------------------------------------------------------------------------- *)
+
+exception Wrong of string
+
+let wrong fmt = Printf.ksprintf (fun why -> raise (Wrong why)) fmt
+
+let value t ~shown text : Bson.t =
+  let number kind = function
+    | Some v -> v
+    | None -> wrong "Error parsing option \"%s\" as %s: %s" shown kind (if text = "" then "No digits" else "Did not consume whole string.")
+  in
+  let digits = if text <> "" && (text.[0] = '-' || text.[0] = '+') then String.sub text 1 (String.length text - 1) else text in
+  let decimal = digits <> "" && String.for_all (fun c -> c >= '0' && c <= '9') digits in
+  match t.kind with
+  | Text -> String text
+  | Flag -> (
+    match text with "true" -> Bool true | "false" -> Bool false | _ -> wrong "Expected boolean switch but found string: %s for option: %s" text shown)
+  | Whole -> number "int" (if decimal then Option.map (fun n -> Bson.Int n) (int_of_string_opt text) else None)
+  | Octal -> number "int" (if decimal then Option.map (fun n -> Bson.Int n) (int_of_string_opt ("0o" ^ text)) else None)
+  | Number -> number "double" (Option.map (fun f -> Bson.Float f) (float_of_string_opt text))
+  | Mode -> (
+    match text with
+    | "0" | "off" -> String "off"
+    | "1" | "slowOp" -> String "slowOp"
+    | "2" | "all" -> String "all"
+    | _ -> wrong "Bad value for profile: %s. Supported modes are: (0=off|1=slowOp|2=all)" text)
+
+(* ---- finding them ------------------------------------------------------------------------------------------------ *)
+
+let by_name name = List.find_opt (fun t -> List.mem name t.names) all
+
+(* the names that these had until TLS was called that *)
+let older = [ ("net.ssl.", "net.tls."); ("PEMKeyFile", "certificateKeyFile"); ("PEMKeyPassword", "certificateKeyFilePassword") ]
+
+let by_key key =
+  let replace key (old, name) =
+    match String.length key - String.length old with
+    | n when n >= 0 && String.starts_with ~prefix:old key -> name ^ String.sub key (String.length old) n
+    | n when n >= 0 && String.ends_with ~suffix:old key && String.starts_with ~prefix:"net.tls." key -> String.sub key 0 n ^ name
+    | _ -> key
+  in
+  let key = List.fold_left replace key older in
+  List.find_opt (fun t -> t.key = key) all
+
+(* ---- short for something else -------------------------------------------------------------------------------------- *)
+
+let short_for = function
+  | "auth" -> Some ("security.authorization", Bson.String "enabled")
+  | "noauth" -> Some ("security.authorization", String "disabled")
+  | "nounixsocket" -> Some ("net.unixDomainSocket.enabled", Bool false)
+  | "noscripting" -> Some ("security.javascriptEnabled", Bool false)
+  | "memory" -> Some ("storage.engine", String "inMemory")
+  | "journal" -> Some ("storage.journal.enabled", Bool true)
+  | "nojournal" -> Some ("storage.journal.enabled", Bool false)
+  | "syslog" -> Some ("systemLog.destination", String "syslog")
+  | "configsvr" -> Some ("sharding.clusterRole", String "configsvr")
+  | "shardsvr" -> Some ("sharding.clusterRole", String "shardsvr")
+  | "tlsOnNormalPorts" | "sslOnNormalPorts" -> Some ("net.tls.mode", String "requireTLS")
+  | _ -> None
+
+let help =
+  let option t =
+    let argument = match t.kind with Flag -> "" | Whole | Octal | Number -> " N" | Text | Mode -> " TEXT" in
+    match t.names with [] -> None | name :: _ -> Some (Printf.sprintf "  --%s\n        %s" (name ^ argument) t.help)
+  in
+  let section title options = title :: List.filter_map option options in
+  let short text help = Printf.sprintf "  %s\n        %s" text help in
+  String.concat "\n"
+    (section "Options:" general
+    @ [ short "--memory" "keeps everything in memory, and nothing after its end";
+        short "--auth, --noauth" "whether everybody has to log in";
+        short "-f, --config FILE" "a configuration file as mongod has it, in YAML";
+        short "--setParameter NAME=VALUE" "as mongod does, for the parameters that Burrow has";
+        short "--shutdown" "ends the server that has the directory of --dbpath";
+        short "--version, -h, --help" "say so, and end" ]
+    @ section "\nNetwork:" network
+    @ [ short "--nounixsocket" "without a socket in the file system" ]
+    @ section "\nEncryption:" encryption
+    @ section "\nLog:" logging
+    @ [ short "-v to -vvvvv" "with every command, however long it took" ]
+    @ [ "\nOther options of mongod are taken where they make no difference, which the log says, and refused where they would." ])

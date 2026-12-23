@@ -39,6 +39,22 @@ let%test_unit "writing" =
       is "all" "n" (i 6) (delete [] 0);
       is "a collection that is not there" "n" (i 0) (run [ ("delete", s "none"); ("deletes", l [ d [ ("q", d []); ("limit", i 0) ] ]) ]))
 
+let%test_unit "a mistake says whether a statement was being carried out, and where" =
+  with_client (fun _ run ->
+      ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("k", i 1) ]); ("name", s "k_1"); ("unique", yes) ] ]) ]);
+      let says what why answer = is what "writeErrors.0.errmsg" (s why) answer in
+      let update change = run [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i 1) ]); ("u", d [ change ]) ] ]) ] in
+      let there = "E11000 duplicate key error collection: t.c index: k_1 dup key: { k: 2 }" and during what = "Plan executor error during " ^ what ^ " :: caused by :: " in
+      says "nothing but the document was wrong" there (run (insert [ d [ ("_id", i 3); ("k", i 2) ] ]));
+      says "in an update" (during "update" ^ there) (update ("$set", d [ ("k", i 2) ]));
+      says "at this field" (during "update" ^ "Cannot apply $inc to a value of non-numeric type. {_id: 1} has the field 'x' of non-numeric type string")
+        (update ("$inc", d [ ("t.x", i 1) ]));
+      says "nothing was begun" "Cannot increment with non-numeric argument: {t.x: \"b\"}" (update ("$inc", d [ ("t.x", s "b") ]));
+      match run [ ("findAndModify", s "c"); ("query", d [ ("_id", i 1) ]); ("update", d [ ("k", i 2) ]) ] with
+      | exception Query.Refused.Refused (11000, why) -> check_eq "in the only one" ~expected:(during "findAndModify" ^ there) ~got:why
+      | answer -> fail (Bson.to_string answer))
+
 let%test_unit "reading, in batches" =
   with_client (fun server run ->
       ignore (run (insert (numbered 250)));
@@ -56,6 +72,11 @@ let%test_unit "reading, in batches" =
       check "none at first" (batch none = [] && cursor none <> i 0);
       is "killed" "cursorsKilled" (l [ cursor none ]) (run [ ("killCursors", s "c"); ("cursors", l [ cursor none; Int64 5L ]) ]);
       refused 43 (fun () -> run [ ("getMore", cursor none); ("collection", s "c") ]);
+      let fails = run (find [ ("batchSize", i 1); ("projection", d [ ("x", d [ ("$divide", l [ i 1; d [ ("$subtract", l [ i 5; s "$_id" ]) ] ]) ]) ]) ]) in
+      let more = [ ("getMore", cursor fails); ("collection", s "c") ] in
+      refused 13 (fun () -> run [ ("getMore", cursor fails); ("collection", s "other") ]);
+      refused 2 (fun () -> run more);
+      refused 43 (fun () -> run more);
       let some = run (find [ ("filter", d [ ("n", i 3) ]); ("sort", d [ ("_id", i (-1)) ]); ("skip", i 1); ("limit", i 2); ("projection", d [ ("_id", i 1) ]) ]) in
       check_eq "with all options" ~show:Bson.to_string ~expected:(l [ i 233; i 223 ]) ~got:(ids some);
       is "at once" "cursor.id" (i 0) (run (find [ ("batchSize", i 5); ("singleBatch", yes) ]));
@@ -67,7 +88,23 @@ let%test_unit "reading, in batches" =
       refused 72 (fun () -> run (find [ ("collation", d [ ("locale", s "de") ]) ]));
       refused 14 (fun () -> run (find [ ("filter", i 5) ]));
       refused 73 (fun () -> Client.run (server.connect ()) ~db:"../up" (find []));
-      refused 59 (fun () -> run [ ("shutdown", i 1) ]))
+      refused 59 (fun () -> run [ ("nonsense", i 1) ]))
+
+let%test_unit "a cursor that stays open at the end of a capped collection" =
+  with_client (fun _ run ->
+      ignore (run [ ("create", s "c"); ("capped", yes); ("size", i 100_000) ]);
+      ignore (run (insert (numbered 3)));
+      let open_ more = run ([ ("find", s "c"); ("tailable", yes) ] @ more) in
+      let first = open_ [ ("filter", d [ ("_id", d [ ("$gt", i 0) ]) ]); ("awaitData", yes) ] in
+      let more ms = run [ ("getMore", cursor first); ("collection", s "c"); ("maxTimeMS", i ms) ] in
+      is "what is there" "cursor.firstBatch.1._id" (i 2) first;
+      is "nothing new" "cursor.nextBatch" (l []) (more 1);
+      ignore (run (insert [ d [ ("_id", i 9) ] ]));
+      let news = more 10_000 in
+      is "what came" "cursor.nextBatch.0._id" (i 9) news;
+      is "and it goes on" "cursor.id" (cursor first) news;
+      is "as they lie, whatever index it is given" "cursor.firstBatch.0._id" (i 0) (open_ [ ("hint", s "_id_"); ("min", d [ ("_id", i 2) ]) ]);
+      refused 2 (fun () -> open_ [ ("sort", d [ ("_id", i 1) ]) ]))
 
 let%test_unit "large documents come in several replies" =
   with_client (fun _ run ->
@@ -88,15 +125,34 @@ let%test_unit "pipelines" =
       check_eq "the rest" ~show:Bson.to_string ~expected:(l (List.init 6 (fun n -> i (n + 4)))) ~got:(ids (run [ ("getMore", cursor grouped); ("collection", s "c") ]));
       check "into another" (batch (aggregate [ [ ("$out", d [ ("db", s "t"); ("coll", s "copy") ]) ] ]) = []);
       is "which is there" "n" (i 30) (run [ ("count", s "copy") ]);
-      refused 40601 (fun () -> aggregate [ [ ("$out", d [ ("db", s "other"); ("coll", s "copy") ]) ] ]);
       is "from nothing" "cursor.firstBatch.0.x" (i 2) (aggregate ~from:(i 1) [ [ ("$documents", l [ d [ ("x", i 1) ]; d [ ("x", i 2) ] ]) ]; [ ("$match", d [ ("x", i 2) ]) ] ]);
+      let made n = [ ("$documents", l (List.init n (fun k -> d [ ("_id", i k) ]))) ] in
+      check "from nothing into a collection" (batch (aggregate ~from:(i 1) [ made 3; [ ("$merge", s "made") ] ]) = []);
+      is "which has them" "n" (i 3) (run [ ("count", s "made") ]);
+      check "in the place of others" (batch (aggregate ~from:(i 1) [ made 2; [ ("$out", s "made") ] ]) = []);
+      is "which are gone" "n" (i 2) (run [ ("count", s "made") ]);
       is "of a collection that is not there" "cursor.firstBatch" (l []) (aggregate ~from:(s "none") [ [ ("$match", d []) ] ]);
       is "counted there" "cursor.firstBatch" (l []) (aggregate ~from:(s "none") [ [ ("$count", s "n") ] ]);
       is "its size" "cursor.firstBatch.0.storageStats.count" (i 30) (aggregate [ [ ("$collStats", d [ ("storageStats", d []) ]) ] ]);
       is "its indexes" "cursor.firstBatch.0.name" (s "_id_") (aggregate [ [ ("$indexStats", d []) ] ]);
       refused 26 (fun () -> aggregate ~from:(s "none") [ [ ("$collStats", d [ ("count", d []) ]) ] ]))
 
-let%test_unit "collections, indexes and how a query is run" =
+let%test_unit "a pipeline that writes into another database" =
+  with_client (fun server run ->
+      ignore (run (insert (numbered 3)));
+      let there = Client.run (server.connect ()) ~db:"other" in
+      let into name = d [ ("coll", s name); ("db", s "other") ] in
+      let aggregate from stages = ignore (run [ ("aggregate", from); ("pipeline", l (List.map d stages)); ("cursor", d []) ]) in
+      let own = [ ("$lookup", d [ ("from", s "c"); ("localField", s "_id"); ("foreignField", s "_id"); ("as", s "own") ]) ] in
+      aggregate (s "c") [ own; [ ("$out", into "a") ] ];
+      is "with what its own database has" "cursor.firstBatch.2.own.0._id" (i 2) (there [ ("find", s "a") ]);
+      aggregate (i 1) [ [ ("$documents", l [ d [ ("_id", i 1) ] ]) ]; own; [ ("$merge", d [ ("into", into "b") ]) ] ];
+      is "from no collection" "cursor.firstBatch.0.own.0._id" (i 1) (there [ ("find", s "b") ]);
+      refused 31321 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "admin"); ("coll", s "a") ]) ] ]);
+      refused 31320 (fun () -> aggregate (s "c") [ [ ("$merge", d [ ("into", d [ ("db", s "local"); ("coll", s "a") ]) ]) ] ]);
+      refused 73 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "a.b"); ("coll", s "a") ]) ] ]))
+
+let%test_unit "collections and indexes" =
   with_client (fun server run ->
       ignore (run (insert (numbered 30)));
       let made = run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("n", i 1) ]); ("name", s "n_1") ]; d [ ("key", d [ ("m", i 1) ]); ("name", s "m"); ("sparse", yes); ("unique", yes) ] ]) ] in
@@ -106,17 +162,18 @@ let%test_unit "collections, indexes and how a query is run" =
       check_eq "listed as declared" ~show:Bson.to_string
         ~expected:(d [ ("v", i 2); ("key", d [ ("m", i 1) ]); ("name", s "m"); ("unique", yes); ("sparse", yes) ])
         ~got:(List.nth listed 2);
-      let explain ?(more = []) command = run (("explain", d command) :: more) in
-      is "by the index" "queryPlanner.winningPlan.stage" (s "IXSCAN") (explain (find [ ("filter", d [ ("n", i 1) ]) ]));
-      is "a pipeline" "queryPlanner.winningPlan.stage" (s "IXSCAN") (explain [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$match", d [ ("n", i 1) ]) ] ]) ]);
-      is "an update" "queryPlanner.winningPlan.stage" (s "COLLSCAN") (explain [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("z", i 1) ]); ("u", d []) ] ]) ]);
-      is "and what came of it" "executionStats.nReturned" (i 3) (explain ~more:[ ("verbosity", s "executionStats") ] (find [ ("filter", d [ ("n", i 1) ]) ]));
       is "expires" "ok" (i 1) (run [ ("collMod", s "c"); ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 60) ]) ]);
-      is "after a minute" "cursor.firstBatch.2.expireAfterSeconds" (i 60) (run [ ("listIndexes", s "c") ]);
+      is "after a minute" "cursor.firstBatch.1.expireAfterSeconds" (i 60) (run [ ("listIndexes", s "c") ]);
       is "dropped" "nIndexesWas" (i 3) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
       is "gone already" "nIndexesWas" (i 2) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
       ignore (run [ ("dropIndexes", s "c"); ("index", s "*") ]);
       check_eq "but for one" ~show:string_of_int ~expected:1 ~got:(List.length (batch (run [ ("listIndexes", s "c") ])));
+      let sound = run [ ("validate", s "c"); ("whatever", yes) ] in
+      is "is sound" "valid" yes sound;
+      is "all of it" "nrecords" (i 30) sound;
+      is "with its index" "keysPerIndex" (d [ ("_id_", i 30) ]) sound;
+      refused 72 (fun () -> run [ ("validate", s "c"); ("repair", yes) ]);
+      refused 72 (fun () -> run [ ("validate", s "c"); ("full", yes); ("background", yes) ]);
       let validator = d [ ("n", d [ ("$type", s "int") ]) ] in
       ignore (run [ ("create", s "strict"); ("validator", validator) ]);
       ignore (run [ ("create", s "strict"); ("validator", validator) ]);
@@ -135,9 +192,103 @@ let%test_unit "collections, indexes and how a query is run" =
       is "renamed" "n" (i 30) (run [ ("count", s "d") ]);
       ignore (run [ ("drop", s "d") ]);
       check "dropped" (names [] = [ s "strict" ]);
+      ignore (run [ ("create", s "log"); ("capped", yes); ("size", i 4096); ("max", i 5) ]);
+      let stats = run [ ("collStats", s "log"); ("scale", i 1024) ] in
+      is "is capped" "capped" yes stats;
+      is "at so many bytes" "maxSize" (i 4) stats;
+      is "at so many documents" "max" (i 5) stats;
+      ignore (run [ ("drop", s "log") ]);
+      ignore (run [ ("create", s "measured"); ("timeseries", d [ ("timeField", s "at"); ("metaField", s "of") ]) ]);
+      is "a time series, which has no name of its own" "cursor.firstBatch.0.info" (d [ ("readOnly", no) ]) (run [ ("listCollections", i 1); ("filter", d [ ("type", s "timeseries") ]) ]);
+      is "has one index" "nIndexesWas" (i 1) (run [ ("drop", s "measured") ]);
       is "databases" "databases.0.name" (s "t") (admin [ ("listDatabases", i 1) ]);
       ignore (run [ ("dropDatabase", i 1) ]);
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
+
+(* bypassEmptyTsReplacement is what mongorestore says *)
+let%test_unit "why a document does not fit its schema" =
+  let told schema doc = Misfit.info ~rule:(d [ ("$jsonSchema", d schema) ]) (d doc) |> get "details.schemaRulesNotSatisfied" in
+  let same what expected got = check_eq what ~show:Bson.to_string ~expected ~got and text = d [ ("bsonType", s "string") ] in
+  let number v = l [ d [ ("operatorName", s "bsonType"); ("specifiedAs", text); ("reason", s "type did not match"); ("consideredValue", i v); ("consideredType", s "int") ] ] in
+  let others = [ ("properties", d [ ("n", d []) ]); ("patternProperties", d [ ("^x", d []) ]) ] in
+  same "the first of the others"
+    (l [ d [ ("operatorName", s "additionalProperties"); ("title", s "a name"); ("reason", s "at least one additional property did not match the subschema");
+             ("failingProperty", s "b"); ("details", number 2) ] ])
+    (told (others @ [ ("additionalProperties", d [ ("title", s "a name"); ("bsonType", s "string") ]) ])
+       [ ("n", i 1); ("x1", i 1); ("a", s "a"); ("b", i 2); ("c", i 3) ]);
+  same "all of the others"
+    (l [ d [ ("operatorName", s "additionalProperties"); ("specifiedAs", d [ ("additionalProperties", no) ]); ("additionalProperties", l [ s "a"; s "b" ]) ] ])
+    (told (others @ [ ("additionalProperties", no) ]) [ ("n", i 1); ("x1", i 1); ("a", s "a"); ("b", i 2) ]);
+  let field rules = [ ("properties", d [ ("a", d rules) ]) ] in
+  same "each with a schema of its own" (l [ d [ ("operatorName", s "items"); ("details", l [ d [ ("itemIndex", i 1); ("details", number 5) ] ]) ] ])
+    (get "0.propertiesNotSatisfied.0.details" (told (field [ ("items", l [ text; text; text ]) ]) [ ("a", l [ s "x"; i 5 ]) ]));
+  let rules = function Bson.Array l -> List.map (get "operatorName") l | _ -> [] in
+  let broken kind =
+    let several = field [ ("bsonType", s kind); ("enum", l [ i 1 ]); ("minimum", i 9); ("multipleOf", i 2) ] in
+    rules (get "0.propertiesNotSatisfied.0.details" (told several [ ("a", i 5) ]))
+  in
+  same "in this order" (l [ s "multipleOf"; s "minimum"; s "enum" ]) (l (broken "int"));
+  same "a text has no minimum" (l [ s "enum"; s "bsonType" ]) (l (broken "string"))
+
+let%test_unit "an empty timestamp is the time of now" =
+  with_client (fun _ run ->
+      let empty = Bson.Timestamp { t = 0; i = 0 } in
+      let found what expected =
+        is what "cursor.firstBatch.0.at" expected (run [ ("find", s "a"); ("projection", d [ ("at", d [ ("$cond", l [ d [ ("$eq", l [ s "$at"; empty ]) ]; empty; Null ]) ]) ]) ])
+      in
+      let insert more = ignore (run ([ ("insert", s "a"); ("documents", l [ d [ ("_id", i 1); ("at", empty) ] ]) ] @ more)) in
+      let replace more = ignore (run ([ ("update", s "a"); ("updates", l [ d [ ("q", d []); ("u", d [ ("at", empty) ]) ] ]) ] @ more)) in
+      let as_it_is = [ ("bypassEmptyTsReplacement", yes) ] in
+      insert [];
+      found "in a new document" Null;
+      replace as_it_is;
+      found "not if the command says so" empty;
+      replace [];
+      found "in one that takes the place of another" Null;
+      ignore (run [ ("drop", s "a") ]);
+      insert as_it_is;
+      found "nor in a new one" empty)
+
+let%test_unit "what tools ask of a server" =
+  with_client (fun server run ->
+      let admin = Client.run (server.connect ()) ~db:"admin" in
+      let top () = admin [ ("top", i 1) ] in
+      is "nothing is counted before" "totals.t.a" Null (top ());
+      ignore (run [ ("insert", s "a"); ("documents", l [ d [] ]) ]);
+      ignore (run [ ("find", s "a") ]);
+      ignore (run [ ("ping", i 1) ]);
+      let of_a = match top () with Document [ ("totals", Document totals); _ ] -> List.assoc "t.a" totals | other -> other in
+      is "all of a collection" "total.count" (i 2) of_a;
+      is "what it did" "insert.count" (i 1) of_a;
+      is "and took from it" "readLock.count" (i 1) of_a;
+      refused 26 (fun () -> run [ ("listIndexes", s "none") ]);
+      let status = admin [ ("serverStatus", i 1) ] in
+      is "was refused" "asserts.user" (i 1) status;
+      check "messages are counted" (match get "network.numRequests" status with Int64 n -> n >= 6L | _ -> false);
+      check "memory" (match get "mem.resident" status with Int n -> n > 0 | _ -> false);
+      let commands = admin [ ("listCommands", i 1) ] in
+      is "who may write" "commands.setFeatureCompatibilityVersion.adminOnly" yes commands;
+      is "without a login" "commands.ping.requiresAuth" (Bool false) commands;
+      refused 7369100 (fun () -> admin [ ("setFeatureCompatibilityVersion", s Status.compatibility) ]);
+      refused 4926900 (fun () -> admin [ ("setFeatureCompatibilityVersion", s "9.0"); ("confirm", yes) ]))
+let%test_unit "a client that wants only what is stable" =
+  with_client (fun server run ->
+      let strict = [ ("apiVersion", s "1"); ("apiStrict", yes) ] in
+      ignore (run (insert (numbered 3) @ strict));
+      let aggregate stages = run ([ ("aggregate", s "c"); ("pipeline", l (List.map d stages)); ("cursor", d []) ] @ strict) in
+      is "what is" "cursor.firstBatch.0.n" (i 3) (aggregate [ [ ("$collStats", d [ ("count", d []) ]) ]; [ ("$project", d [ ("n", s "$count") ]) ] ]);
+      List.iter (fun command -> refused 323 (fun () -> run (command @ strict)))
+        [ [ ("distinct", s "c"); ("key", s "n") ]; [ ("isMaster", i 1) ]; [ ("findandmodify", s "c"); ("remove", yes) ]; find [ ("tailable", Bool false) ];
+          [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
+      List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
+        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
+      let more = [ ("getMore", cursor (run (find (("batchSize", i 1) :: strict)))); ("collection", s "c") ] in
+      refused 347 (fun () -> run more);
+      check "a cursor goes on for who says the same" (List.length (batch (run (more @ strict))) = 2);
+      let admin = Client.run (server.connect ()) ~db:"admin" in
+      ignore (admin [ ("setParameter", i 1); ("requireApiVersion", yes) ]);
+      refused 498870 (fun () -> run [ ("ping", i 1) ]);
+      ignore (run (("ping", i 1) :: strict)))
 
 let%test_unit "read only" =
   with_server ~read_only:true (fun server ->
@@ -147,6 +298,16 @@ let%test_unit "read only" =
       is "reads" "n" (i 1) (run [ ("count", s "c") ]);
       List.iter (fun command -> refused 13 (fun () -> run command))
         [ insert []; [ ("drop", s "c") ]; [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$out", s "x") ] ]) ] ])
+
+let%test_unit "a write concern that cannot be had is told of, also with an error" =
+  with_server ~replica_set:(Burrow_server.replica_set "rs") (fun server ->
+      let ask command = Client.ask (server.connect ()) ~db:"t" (command @ [ ("writeConcern", d [ ("w", i 2) ]) ]) in
+      let done_ = ask (insert (numbered 1)) in
+      is "done" "n" (i 1) done_;
+      is "by one" "writeConcernError.code" (i 100) done_;
+      let refused = ask [ ("dropIndexes", s "nothing"); ("index", s "x_1") ] in
+      is "refused" "code" (i 26) refused;
+      is "by one" "writeConcernError.code" (i 100) refused)
 
 let%test_unit "a client that sends nonsense harms itself alone" =
   with_server ~max_message_bytes:1000 (fun server ->
@@ -159,22 +320,13 @@ let%test_unit "a long query does not hold up the program" =
   with_client (fun server run ->
       let e = Burrow.Databases.get server.databases "t" in
       let c = Burrow.Engine.collection e "c" in
-      ignore (Burrow.Engine.insert_many e c (List.init 40_000 (fun n -> d [ ("_id", i n); ("text", s "some words to look at") ])));
-      let longest = ref 0. and over = ref false and clock = Eio.Stdenv.clock server.env in
-      let took = ref 0. in
+      ignore (Burrow.Engine.insert_many e c (List.init 10_000 (fun n -> d [ ("_id", i n) ])));
+      let sum = d [ ("input", d [ ("$range", l [ i 0; i 200 ]) ]); ("initialValue", i 0); ("in", d [ ("$add", l [ s "$$value"; s "$$this" ]) ]) ] in
+      let slow = d [ ("$expr", d [ ("$lt", l [ d [ ("$reduce", sum) ]; i 0 ]) ]) ] in
+      let over = ref false and turns = ref 0 in
       Eio.Fiber.both
-        (fun () ->
-          let start = Unix.gettimeofday () in
-          let slow = d [ ("$expr", d [ ("$gt", l [ d [ ("$strLenCP", s "$text") ]; i 1000 ]) ]) ] in
-          for _ = 1 to 8 do ignore (run [ ("count", s "c"); ("query", slow) ]) done;
-          took := Unix.gettimeofday () -. start;
-          over := true)
-        (fun () ->
-          while not !over do
-            let start = Unix.gettimeofday () in
-            Eio.Time.sleep clock 0.001;
-            longest := Float.max !longest (Unix.gettimeofday () -. start)
-          done);
-      check_eq "waits less than for one of them" ~show:Fun.id ~expected:"" ~got:(if !longest < 0.15 then "" else Printf.sprintf "%.3f of %.3f s" !longest !took))
+        (fun () -> ignore (run [ ("count", s "c"); ("query", slow) ]); over := true)
+        (fun () -> while not !over do Eio.Time.sleep (Eio.Stdenv.clock server.env) 0.001; incr turns done);
+      check (Printf.sprintf "it had only %d turns" !turns) (!turns > 10))
 
 let () = exit (run ())

@@ -6,7 +6,7 @@
 type last =
   | Unknown  (** nothing with a number has come yet, since this process began *)
   | Written  (** the number is that of a write which can come again *)
-  | Open of Transaction.t
+  | Open of Transaction.t * Bson.t  (** with what its first statement {!Stable.asked} *)
   | Committed
   | Aborted
 
@@ -57,19 +57,19 @@ val end_all : all -> unit
 val lifetime : float
 (** The seconds that a session lasts without being used, as drivers know it from [hello]. *)
 
-val expire : all -> unit
-(** Ends sessions that were not used for half an hour, and aborts transactions older than a minute. *)
+val expire : all -> transactions_after:int -> unit
+(** Ends sessions that were not used for half an hour, and aborts transactions that are older than so many seconds. *)
 
 (** {1 What a number says}
 
     Each write or transaction of a session has a higher number than the one before. All of these raise {!Query.Refused.Refused}
     for a number that has been passed (225), and one that does not fit. *)
 
-val begin_transaction : t -> int64 -> Transaction.t
-(** One that was open before is aborted. *)
+val begin_transaction : t -> int64 -> Bson.t -> Transaction.t
+(** With this statement. One that was open before is aborted. *)
 
-val open_transaction : t -> int64 -> Transaction.t
-(** To go on with it. *)
+val open_transaction : t -> int64 -> Bson.t -> Transaction.t
+(** To go on with it by this command. *)
 
 val begin_write : t -> int64 -> bool
 (** Whether it may have been done before, wholly or in part. *)

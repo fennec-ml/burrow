@@ -37,7 +37,7 @@ let at_paths paths =
 
 let selector ?vars spec =
   let t = Matcher.compile ?vars spec in
-  if Option.is_some (Matcher.nearest t) then refuse 5626500 "$geoNear, $near and $nearSphere are not allowed in this context";
+  if Option.is_some (Matcher.near t) then refuse 5626500 "$geoNear, $near and $nearSphere are not allowed in this context";
   t
 
 let constant ?vars code e =
@@ -47,6 +47,13 @@ let constant ?vars code e =
 
 let check_collection stage name =
   if name = "" || name.[0] = '.' then refuse 73 "%s: '%s' is no name for a collection" stage name
+
+let rec mentions names (v : Bson.t) =
+  match v with
+  | String s -> String.starts_with ~prefix:"$$" s && List.mem (Path.top (String.sub s 2 (String.length s - 2))) names
+  | Array l -> List.exists (mentions names) l
+  | Document fields -> List.exists (fun (_, v) -> mentions names v) fields
+  | _ -> false
 
 type lets = { vars : Expr.vars; bind : Bson.t -> unit }
 

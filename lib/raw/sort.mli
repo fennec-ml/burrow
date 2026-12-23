@@ -12,6 +12,9 @@ val take : t -> Scan.t -> Query.Matcher.test option -> Query.Sorter.t -> Raw.t l
 val add : t -> Raw.t -> key:string -> unit
 (** One of those, with {!Query.Sorter.t}'s fields as {!Key_codec.encode} has them, turned around where it goes down. *)
 
+val taken : t -> int
+(** How many it has taken in. *)
+
 val at_end : t -> bool
 
 val next : t -> most:int -> Raw.t list

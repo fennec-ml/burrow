@@ -24,6 +24,12 @@ let value () : Bson.t =
   | _ -> scalar ()
 
 let fields = [ "a"; "b"; "c" ]
+let uniq l = List.sort_uniq (fun (a, _) (b, _) -> compare a b) l
+
+(* what an index of two fields inside one array is for *)
+let nested () : Bson.t =
+  let inside () = d (uniq (List.init (1 + Random.int 2) (fun _ -> (pick [ "k"; "m" ], scalar ())))) in
+  match Random.int 4 with 0 -> inside () | 1 -> Array (List.init (Random.int 3) (fun _ -> Bson.Array [ inside () ])) | _ -> Array (List.init (Random.int 4) (fun _ -> inside ()))
 let some_fields f = List.filter_map (fun name -> if Random.int 4 = 0 then None else Some (name, f ())) fields
 let next = ref 0
 
@@ -35,11 +41,11 @@ let new_id () : Bson.t =
   | 2 -> Float (float_of_int !next +. 0.5)
   | _ -> Int !next
 
-let document () = d (("_id", new_id ()) :: some_fields value)
+let document () = d (("_id", new_id ()) :: some_fields (fun () -> if Random.int 4 = 0 then nested () else value ()))
 let field () = pick [ "a"; "b"; "c"; "a"; "a.k"; "b.k"; "b.m"; "a.0" ]
 
-let condition () : Bson.t =
-  match Random.int 14 with
+let rec condition () : Bson.t =
+  match Random.int 18 with
   | 0 | 1 | 2 | 3 -> value ()
   | 4 -> d [ ("$gt", scalar ()) ]
   | 5 -> d [ ("$gte", scalar ()); ("$lt", scalar ()) ]
@@ -48,26 +54,45 @@ let condition () : Bson.t =
   | 9 -> d [ ("$ne", scalar ()) ]
   | 10 -> d [ ("$exists", Bool (Random.bool ())) ]
   | 11 -> d [ ("$regex", s (pick [ "^x"; "y"; "^" ])) ]
-  | 12 -> d [ ("$elemMatch", pick [ d [ ("$gte", scalar ()) ]; d [ ("k", scalar ()) ] ]) ]
+  | 12 -> d [ ("$elemMatch", pick [ d [ ("$gte", scalar ()) ]; d [ ("$gt", scalar ()); ("$lt", scalar ()) ]; d [ ("k", scalar ()) ] ]) ]
+  | 13 | 14 -> d [ ("$elemMatch", d (uniq (List.init (1 + Random.int 2) (fun _ -> (pick [ "k"; "m" ], if Random.int 4 = 0 then condition () else pick [ scalar (); d [ ("$gt", scalar ()) ] ]))))) ]
+  | 15 -> d [ ("$type", pick [ s "number"; s "string"; s "array"; i 10; l [ i 2; i 8 ] ]) ]
+  | 16 -> d [ ("$nin", l (List.init (Random.int 3) (fun _ -> scalar ()))) ]
   | _ -> d [ ("$not", d [ ("$gt", scalar ()) ]) ]
 
 let rec selector depth : Bson.t =
   match if depth = 0 then 0 else Random.int 9 with
   | 7 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> selector (depth - 1)))) ]
   | 8 -> d [ ("$and", l [ selector (depth - 1); selector (depth - 1) ]) ]
-  | _ -> d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (1 + Random.int 2) (fun _ -> (field (), condition ()))))
+  | _ -> d (uniq (List.init (1 + Random.int 3) (fun _ -> (field (), condition ()))))
 
 let change () =
   match Random.int 6 with
-  | 0 | 1 | 2 -> set (List.sort_uniq (fun (a, _) (b, _) -> compare a b) [ (pick fields, value ()) ])
+  | 0 | 1 | 2 -> set [ (pick fields, value ()) ]
   | 3 -> d [ ("$unset", d [ (pick fields, i 1) ]) ]
   | 4 -> d (some_fields value)
   | _ -> d [ ("$push", d [ (pick fields, scalar ()) ]) ]
 
 (* with the id last, so that there is only one right order *)
 let sort () =
-  let names = List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> pick [ "a"; "b"; "c"; "a.k" ])) in
+  let names = List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> pick [ "a"; "b"; "c"; "a.k"; "b.k"; "b.m" ])) in
   d (List.map (fun n -> (n, pick [ up; down ])) (if Random.bool () then names else List.rev names) @ [ ("_id", pick [ up; down ]) ])
+
+(* The next page of a sorted list, as programs ask for it: what comes behind in the first field, or is the same there and comes
+   behind in the second, and so on. Some write that as one [$or], and some as one inside the other. And there are lists that go on
+   at two places. *)
+let rec next_page sort : Bson.t =
+  let behind dir v = d [ ((if dir = up then "$gt" else "$lt"), v) ] in
+  let last = List.map (fun (name, dir) -> (name, dir, if name = "_id" then i (Random.int (!next + 1)) else scalar ())) (Bson.fields sort) in
+  let rec flat same = function (name, dir, v) :: rest -> d (same @ [ (name, behind dir v) ]) :: flat (same @ [ (name, v) ]) rest | [] -> [] in
+  let rec inside = function
+    | (name, dir, v) :: rest when rest <> [] -> d [ ("$or", l [ d [ (name, behind dir v) ]; the_same name v rest ]) ]
+    | last -> d (List.map (fun (name, dir, v) -> (name, behind dir v)) last)
+  and the_same name v rest = d ((name, v) :: Bson.fields (inside rest)) in
+  match (Random.int 3, last) with
+  | 0, _ -> d [ ("$or", l (flat [] last)) ]
+  | 1, (name, _, v) :: rest when rest <> [] -> d [ ("$or", l [ the_same name v rest; next_page sort ]) ]
+  | _ -> inside last
 
 let try_ f = match f () with v -> Ok v | exception Refused.Refused (n, _) -> Error n
 
@@ -76,6 +101,8 @@ let index_sets : (string * (Engine.t -> Engine.collection -> unit)) list =
   let on ?sparse ?partial keys db c = index ?sparse ?partial db c keys in
   [ set "single" [ on [ ("a", up) ]; on [ ("b", down) ]; on [ ("c", up) ] ];
     set "compound" [ on [ ("a", up); ("b", down) ]; on [ ("b", up); ("c", up); ("a", down) ] ];
+    set "long compound" [ on [ ("a", down); ("b.k", up); ("c", down); ("_id", up) ]; on [ ("c", up); ("b.m", down); ("b.k", up); ("a.k", up) ] ];
+    set "nested" [ on [ ("a.k", up); ("a.m", up) ]; on [ ("b.k", down); ("b.m", up); ("c", up) ]; on [ ("b.m", up); ("a", up) ] ];
     set "sparse" [ on ~sparse:true [ ("a", up) ]; on ~sparse:true [ ("b", up); ("c", up) ] ];
     set "dotted" [ on [ ("a.k", up) ]; on [ ("b.k", up); ("b.m", down) ]; on [ ("a.0", up) ] ];
     set "partial"
@@ -138,14 +165,26 @@ let run_one name indexes seed ~arrays =
           compare_both "find" text (try_ (fun () -> by_id (Engine.find db c q))) (try_ (fun () -> by_id (Minimongo.fetch (Minimongo.find m ~selector:q ()))));
           let count = try_ (fun () -> [ d [ ("n", i (Engine.count db c q)) ] ]) in
           compare_both "count" text count (try_ (fun () -> [ d [ ("n", i (Minimongo.count (Minimongo.find m ~selector:q ()))) ] ]));
-          let q = if Random.int 3 = 0 then all else q in
           let sort = sort () and skip = Random.int 4 and limit = Random.int 6 in
+          let q =
+            match Random.int 6 with
+            | 0 | 1 -> all
+            | 2 -> next_page sort
+            | 3 -> d [ ("$and", l [ next_page sort; selector 1 ]) ]
+            | _ -> q
+          in
           compare_both "sorted"
             (Printf.sprintf "%s sort %s skip %d limit %d: %s" (Bson.to_string q) (Bson.to_string sort) skip limit (Bson.to_string (Engine.explain db ~sort ~limit c q)))
             (try_ (fun () -> Engine.find db c ~sort ~skip ~limit q))
             (try_ (fun () -> Minimongo.fetch (Minimongo.find m ~selector:q ~sort ~skip ~limit ())))
         end
-      done)
+      done;
+      List.iter (fun (i : Check.index) -> if i.wrong <> [] then fail (Printf.sprintf "%s, seed %d: %s: %s" name seed i.spec.name (String.concat ", " i.wrong))) (Engine.check db c).indexes;
+      Eio.Switch.run (fun sw ->
+          using ~sw (fun copy ->
+              Engine.oplog_apply copy (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int);
+              let contents db = Ok (by_id (Engine.find db (Engine.collection db "t") all)) in
+              compare_both "the log, done again elsewhere," "" (contents copy) (contents db))))
 
 (* more of them with BURROW_ROUNDS=1000 *)
 let rounds = Option.value ~default:12 (Option.bind (Sys.getenv_opt "BURROW_ROUNDS") int_of_string_opt)

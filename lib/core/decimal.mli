@@ -15,7 +15,7 @@ val zero : t
 
 val of_string : string -> t option
 (** Reads ["1.10"], ["-3E+5"], ["Infinity"], ["NaN"]. [None] also for a number too large or too small to be one, but digits
-    past the 34th are rounded. *)
+    past the 34th are dropped, as MongoDB does. *)
 
 val to_string : t -> string
 (** The canonical form: ["1.10"] keeps its zero, and far exponents print as ["1E+40"]. *)
@@ -23,18 +23,23 @@ val to_string : t -> string
 val of_int64 : int64 -> t
 
 val of_float : ?digits:int -> float -> t
-(** To 15 significant digits, zeros included, which is how MongoDB mixes a double into decimal arithmetic; [~digits:34] when
-    comparing. *)
+(** To 15 significant digits, zeros included, which is how MongoDB mixes a double into decimal arithmetic. *)
 
 val to_float : t -> float
 
 val to_int64 : t -> int64 option
 (** Without what is after the point. [None] if it does not fit. *)
 
-val make : ?precision:int -> neg:bool -> digits:string -> exp:int -> unit -> t
+type mode := [ `Even | `Down | `Floor | `Ceil ]
+
+val make : ?precision:int -> ?mode:mode -> neg:bool -> digits:string -> exp:int -> unit -> t
+(** Rounded to as many digits as there is room for. *)
 
 val compare : t -> t -> int
 (** By value, so [1.10] equals [1.1]; NaN comes first. *)
+
+val compare_float : t -> float -> int
+(** The same with all the digits of the double, so [0.1] is less than the double [0.1]. *)
 
 (** {2 Arithmetic}
 
@@ -48,8 +53,6 @@ val sqrt : ?precision:int -> t -> t
 
 val rem : t -> t -> t
 (** What is left of the first, with its sign: always exact. *)
-
-type mode := [ `Even | `Down | `Floor | `Ceil ]
 
 val rescale : mode -> places:int -> t -> t
 (** With [places] after the point, or as many as 34 digits leave room for; negative [places] round to tens and hundreds. *)

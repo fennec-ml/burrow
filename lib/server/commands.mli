@@ -1,10 +1,6 @@
-(** All commands, and what each of them needs. *)
+(** All commands. Who may give them is in {!Access}. *)
 
-type access =
-  | Anyone  (** who has logged in, if one has to *)
-  | Of_reader
-  | Of_writer
-  | Of_either of (Ask.t -> bool)  (** of a writer, if this says so *)
+type kind = Reads | Writes | Perhaps_writes of (Ask.t -> bool)  (** what it says decides *)
 
 type transaction =
   | Inside  (** can be a statement of one *)
@@ -14,10 +10,10 @@ type transaction =
 type t = private {
   name : string;
   also : string list;  (** other names that it has *)
-  access : access;
-  about : Ask.t -> string list;  (** the databases that one has to have access to *)
+  kind : kind;
+  about : Ask.t -> string list;  (** the databases that it is about; none if it goes on with a cursor or a transaction, which know theirs *)
   admin : bool;  (** is only asked of the database [admin] *)
-  reads : bool;  (** can have every [readConcern] *)
+  levels : Concerns.levels;
   transaction : transaction;
   retryable : bool;  (** is done once, however often it comes with the same number *)
   counts : Counts.kind option;  (** for {!Counts}; none if it counts by itself *)
@@ -27,3 +23,6 @@ type t = private {
 
 val find : string -> t option
 (** By any of its names. *)
+
+val all : unit -> t list
+(** By their names. *)

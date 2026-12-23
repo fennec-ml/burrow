@@ -9,22 +9,37 @@ let in_sparse (spec : Key.spec) : Bson.t =
 
 let both a b : Bson.t = if a = Bson.Document [] then b else Bson.doc [ ("$and", Array [ a; b ]) ]
 let same keys (spec : Key.spec) = Bson.equal spec.keys keys
-let ids = Key.spec ~name:"_id_" (Bson.doc [ ("_id", Int 1) ])
 
-let within ?tx c (hint : Bson.t option) selector =
-  let of_index is =
-    if is ids then selector
-    else
-      match List.find_opt is (Engine.indexes ?tx c) with
-      | None -> Refused.refuse 2 "hint provided does not correspond to an existing index"
-      | Some { partial = Some (only, _); _ } -> both selector only
-      | Some ({ sparse = true; _ } as spec) -> both selector (in_sparse spec)
-      | Some _ -> selector
+let on_id =
+  let named name = Key.spec ~name (Bson.doc [ ("_id", Int 1) ]) in
+  let usual = named "_id_" in
+  fun c -> match Engine.kind c with Clustered { name; _ } -> [ named name ] | Series _ -> [] | Ordinary | Capped _ | View _ -> [ usual ]
+
+let index ?tx c (hint : Bson.t option) =
+  let find is =
+    match List.find_opt (fun (spec : Key.spec) -> is spec && not spec.hidden) (on_id c @ Engine.indexes ?tx c) with
+    | Some spec -> Some spec
+    | None -> Refused.refuse 2 "hint provided does not correspond to an existing index"
   in
   match hint with
-  | None | Some (Document [] | Document (("$natural", _) :: _)) -> selector
-  | Some (String name) -> of_index (fun spec -> spec.name = name)
-  | Some keys -> of_index (same keys)
+  | None | Some (Document [] | Document (("$natural", _) :: _)) -> None
+  | Some (String name) -> find (fun spec -> spec.name = name)
+  | Some keys -> find (same keys)
+
+let name ?tx c hint = Option.map (fun (spec : Key.spec) -> spec.name) (index ?tx c hint)
+
+let keys cmd =
+  let given name = match Bson.get cmd name with Some (Bson.Document (_ :: _) as key) -> Some key | _ -> None in
+  let min = given "min" and max = given "max" in
+  let names key = List.map fst (Bson.fields key) in
+  if min <> None && max <> None && Option.map names min <> Option.map names max then Refused.refuse 51176 "min and max must have the same field names";
+  (min, max)
+
+let within ?tx c hint selector =
+  match index ?tx c hint with
+  | Some { partial = Some (only, _); _ } -> both selector only
+  | Some ({ sparse = true; _ } as spec) -> both selector (in_sparse spec)
+  | Some _ | None -> selector
 
 let backwards what (v : Bson.t) =
   match Option.map Float.to_int (Bson.as_float v) with
@@ -32,11 +47,13 @@ let backwards what (v : Bson.t) =
   | Some -1 -> true
   | _ -> Refused.refuse 2 "$natural %s cannot be set to a value other than -1 or 1." what
 
-(* Documents lie in the order of their ids. *)
+let is_natural = function Bson.Document (("$natural", _) :: _) -> true | _ -> false
+
 let order (hint : Bson.t option) sort : Bson.t =
-  let natural = function true -> Bson.doc [ ("_id", Int (-1)) ] | false -> Bson.Document [] in
+  let natural backwards = Bson.doc [ ("$natural", Int (if backwards then -1 else 1)) ] in
   match (sort, hint) with
-  | Bson.Document [ ("$natural", v) ], (None | Some (Document [] | Document (("$natural", _) :: _))) -> natural (backwards "sort" v)
+  | Bson.Document [ ("$natural", v) ], (None | Some (Document [])) -> natural (backwards "sort" v)
+  | Document [ ("$natural", v) ], Some hint when is_natural hint -> natural (backwards "sort" v)
   | Document [ ("$natural", _) ], Some _ -> Refused.refuse 2 "index hint not allowed with $natural sort order"
   | Document (("$natural", _) :: _), _ -> Refused.refuse 2 "$natural sort cannot be set to a value other than -1 or 1."
   | Document [], Some (Document (("$natural", v) :: _)) -> natural (backwards "hint" v)

@@ -1,22 +1,34 @@
 (** MongoDB's messages: a header, then documents. *)
 
 exception Malformed of string
+(** What comes after it could be anything. *)
 
 type message = {
   id : int;
-  command : Bson.t;  (** whole, with the documents that came beside it, and with ["$db"] *)
+  command : (Bson.t, int * string) result;
+      (** whole, with the documents that came beside it, and with ["$db"]; or what is wrong with it, with MongoDB's number, for its sender *)
   size : int;  (** the bytes that it had *)
   old : bool;  (** an OP_QUERY, as some drivers begin with; it is answered in kind *)
   no_reply : bool;  (** the sender does not wait for an answer *)
+  goes_on : bool;  (** the sender takes several answers, without asking for the next one *)
 }
 
 val parse : string -> message
-(** @raise Malformed whatever the bytes are, and reads none beyond them *)
+(** Whatever the bytes are, none beyond them is read. A checksum is not looked at.
+    @raise Malformed for another operation, unknown flags or a length that is not true *)
 
-val length : string -> int
-(** What the first four bytes of a message say, themselves included. *)
+val header : int
+(** So many bytes every message has. *)
 
-val reply : message -> (string * Codec.part) list -> bytes * int
-(** The answer to it, and how many of the bytes that is. *)
+val length : bytes -> int -> int
+(** What the first four bytes of the message that begins there say, themselves included. *)
+
+val reply : message -> ?nth:int -> ?more:bool -> (string * Codec.part) list -> bytes * int
+(** The answer to it, and how many of the bytes that is.
+    @param nth its number if there are several, from 0 on
+    @param more whether another one follows *)
+
+val size : (string * Codec.part) list -> int
+(** How long the message is that answers so. *)
 
 val request : id:int -> Bson.t -> string
