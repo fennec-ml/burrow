@@ -79,6 +79,9 @@ val no_view : t -> Engine.collection -> unit
 
 (** {1 Options that several commands have} *)
 
+val is_raw : t -> Engine.collection -> bool
+(** Whether this is a time series, and the client asks with [rawData] for its buckets instead of the measurements. *)
+
 val refuse_option : string -> 'a
 (** 72: one that would change the answer, and that Burrow does not have. *)
 

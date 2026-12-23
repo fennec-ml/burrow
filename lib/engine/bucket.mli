@@ -20,8 +20,11 @@ type measurement = private {
 val measurement : Kind.series -> Bson.t -> measurement
 (** @raise Query.Refused.Refused (2) if it has no time *)
 
+val by_name : Bson.t -> Bson.t
+(** With the fields of all its objects by their names: what says the same is the same, in whatever order it says it. *)
+
 val meta_of : Kind.series -> Bson.t -> Bson.t option
-(** What the document says of where it was measured, with its fields by their names: in whatever order they are, it is the same. *)
+(** What the document says of where it was measured, {!by_name}. *)
 
 type range = private { mutable least : Bson.t; mutable greatest : Bson.t }
 
@@ -62,8 +65,14 @@ val new_id : int64 -> Bson.t
 val first_id : int64 -> Bson.t
 (** No bucket that begins then has a smaller one. *)
 
+val id_with : int64 -> int64 -> Bson.t
+(** Of one that begins then, and by this it differs from others that do. *)
+
 val time_of : Bson.t -> int64
 (** When the bucket with this id begins. *)
+
+val own_of : Bson.t -> int64
+(** By what it differs from others. *)
 
 val earlier : int64 -> int64 -> int64
 val later : int64 -> int64 -> int64

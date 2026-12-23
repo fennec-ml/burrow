@@ -39,6 +39,10 @@ let documents w series bucket =
   close ();
   found
 
+let raw w series ?collation bucket =
+  let head = head bucket in
+  Raw_bucket.made series ?collation ~id:(Option.get (Bson.get head "_id")) (Bson.get head "meta") (documents w series bucket)
+
 (* ---- all of them ---------------------------------------------------------------------------------------- *)
 
 let batches w t ?only buckets () =

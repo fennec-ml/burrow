@@ -57,7 +57,7 @@ let check_find (ask : Ask.t) found =
   if Fields.flag cmd "awaitData" && not tailable then Refused.refuse 9 "Cannot set 'awaitData' without also setting 'tailable'";
   Hint.check (Bson.get cmd "hint");
   match found with
-  | Some (_, c) when Engine.is_view c -> not_on_a_view cmd; no_texts ask (Engine.name c) (Fields.object_ cmd "filter")
+  | Some (_, c) when Staged.is_made ask c -> not_on_a_view cmd; no_texts ask (Engine.name c) (Fields.object_ cmd "filter")
   | Some (_, c) -> not_there cmd; if tailable then begin no_tail_of_texts ask c; check_tail ask; check_capped ask c end
   | None -> not_there cmd; if tailable then check_tail ask
 
@@ -81,7 +81,7 @@ let find (ask : Ask.t) =
     ignore (Observer.query ~vars (Backend.query ~selector:filter ~sort ~fields ()));
     no_texts ask name filter;
     first (Derived.find ask ~vars name ~sort ?skip ?limit ~fields filter)
-  | Some (e, c) when Engine.is_view c ->
+  | Some (e, c) when Staged.is_made ask c ->
     let natural = if Hint.is_natural sort then Some sort else None in
     let source = Staged.make ask (e, c) ~vars ?hint ?sort:natural (Aggregate.of_find ~sort ?skip ?limit ~fields filter) in
     first (Staged.cursor ask e source)
@@ -125,7 +125,7 @@ let all_of (ask : Ask.t) =
   let vars = Ask.vars ask ?of_:found cmd in
   match found with
   | None -> ignore (Matcher.compile ~vars query); counted (Derived.all ask ~vars name (counting query ~skip ~limit))
-  | Some (e, c) when Engine.is_view c -> counted (Staged.results ask e (Staged.make ask (e, c) ~vars ?hint (counting query ~skip ~limit)))
+  | Some (e, c) when Staged.is_made ask c -> counted (Staged.results ask e (Staged.make ask (e, c) ~vars ?hint (counting query ~skip ~limit)))
   | Some (e, c) ->
     let tx = Ask.tx ask in
     let selector = Hint.within ?tx c hint query and hint = Hint.name ?tx c hint in
@@ -150,7 +150,7 @@ let different_values (ask : Ask.t) =
     ignore (Matcher.compile ~vars query);
     no_texts ask name query;
     Distinct.values ?collation:vars.collation (Distinct.path key) (List.to_seq (Derived.all ask ~vars name (Aggregate.of_find query)))
-  | Some (e, c) when Engine.is_view c ->
+  | Some (e, c) when Staged.is_made ask c ->
     no_texts ask name query;
     let there = List.to_seq (Staged.results ask e (Staged.make ask (e, c) ~vars ?hint (Aggregate.of_find query))) in
     Distinct.values ?collation:vars.collation (Distinct.path key) there

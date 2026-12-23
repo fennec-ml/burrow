@@ -21,6 +21,9 @@ val is_sure : t -> Raw.t -> bool
 val documents : _ Catalog.work -> Kind.series -> Raw.t -> Bson.t list
 (** All that are in this bucket. *)
 
+val raw : _ Catalog.work -> Kind.series -> ?collation:Query.Collation.t -> Raw.t -> Bson.t list
+(** The same as a [mongod] has them, see {!Raw_bucket}. *)
+
 val batches : _ Catalog.work -> t -> ?only:string list -> Raw.t list Seq.t -> Raw.t list Seq.t
 (** Of these buckets all that match, with these of their fields, in no order. Each batch is gone when the next one comes. *)
 

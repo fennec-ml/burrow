@@ -115,6 +115,7 @@ let no_view ask c =
 
 (* ---- options that several commands have ---------------------------------------------------------------- *)
 
+let is_raw ask c = Fields.flag ask.cmd "rawData" && match Engine.kind c with Series _ -> true | _ -> false
 let refuse_option name = Refused.refuse 72 "Burrow does not have the option '%s'" name
 
 let vars ask ?tx:within ?of_ t =

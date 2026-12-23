@@ -9,6 +9,10 @@ val insert : Write.t -> Write.work -> Catalog.collection -> Kind.series -> Bson.
 (** Its id, or null if it has none. It is written together with others that come in the same transaction, and before anybody reads the
     collection there. *)
 
+val insert_raw : Write.t -> Write.work -> Catalog.collection -> Kind.series -> Bson.t -> unit
+(** All measurements of a {!Raw_bucket}.
+    @raise Query.Refused.Refused (11000) if it is there already *)
+
 val remove : Write.t -> Write.work -> Catalog.collection -> Kind.series -> multi:bool -> Query.Matcher.t -> int
 (** How many it were. *)
 

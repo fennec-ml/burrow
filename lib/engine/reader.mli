@@ -31,6 +31,11 @@ val next_measured :
 (** The next measurements of a time series, encoded and as the projection wants them.
     @param only without all but these of their fields, if there is no projection *)
 
+val next_raw :
+  _ Catalog.work -> Catalog.collection -> Kind.series -> Observer.query -> from:rest option -> docs:int -> bytes:int -> Bson.t list * rest option
+(** The next buckets of a time series as a [mongod] has them, see {!Raw_bucket}. It can be a few more than [docs]. The query asks for all, in
+    the natural order. *)
+
 val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a list Seq.t -> ('a * 'b) list * 'a list Seq.t option
 (** The first of what comes in batches: so many, or fewer if they have more than [bytes], but one at least; and the rest, if there may be
     one. *)

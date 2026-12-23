@@ -18,7 +18,9 @@ let id_with time own : Bson.t =
 
 let first_id time = id_with time 0L
 let new_id time = id_with time (Int64.of_string ("0x" ^ String.sub (Id.object_id ()) 8 16))
-let time_of = function Bson.Binary { data; _ } when String.length data = 16 -> Int64.logxor (String.get_int64_be data 0) Int64.min_int | _ -> 0L
+let part_of at = function Bson.Binary { data; _ } when String.length data = 16 -> String.get_int64_be data at | _ -> 0L
+let time_of id = Int64.logxor (part_of 0 id) Int64.min_int
+let own_of = part_of 8
 
 let earlier time n = let t = Int64.sub time n in if t > time then Int64.min_int else t
 let later time n = let t = Int64.add time n in if t < time then Int64.max_int else t
@@ -38,7 +40,6 @@ let has_time_for series t time =
 
 (* ---- measurements ------------------------------------------------------------------------------------ *)
 
-(* What says the same is the same, in whatever order it says it. *)
 let rec by_name : Bson.t -> Bson.t = function
   | Document fields -> Document (List.stable_sort (fun (a, _) (b, _) -> String.compare a b) (List.map (fun (name, v) -> (name, by_name v)) fields))
   | Array l -> Array (List.map by_name l)

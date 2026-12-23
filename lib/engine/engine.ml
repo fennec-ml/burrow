@@ -390,6 +390,12 @@ let insert_in t w ?make_id c doc =
 
 let insert t ?tx ?effort ?make_id c doc = writing t ?tx ?effort c (fun w -> insert_in t w c ?make_id doc)
 
+let insert_raw t ?tx ?effort c doc =
+  writing t ?tx ?effort c (fun w ->
+      match Catalog.series w c with
+      | Some series -> Packing.insert_raw t.write w c series doc
+      | None -> Query.Refused.refuse 72 "only a time series has buckets, and not %s" c.name)
+
 (* a document is refused before anything of it is written, so the others need no transactions of their own *)
 let insert_many t ?tx ?(ordered = true) c docs =
   writing t ?tx c (fun w ->
@@ -542,6 +548,7 @@ type cursor = {
   q : Observer.query;
   scored : bool;
   tail : bool;
+  raw : bool;
   hint : Catalog.hint option;
   from_view : [ `R | `W ] Catalog.work -> Bson.t list;
   mutable rest : rest;
@@ -552,13 +559,16 @@ let cursor engine ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?(tail = fals
   let q = query ~vars ?sort ?skip ?limit ?fields selector in
   let from_view w = from_view engine w ~vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector) in
   let hint = index_of ?min ?max ?collation:vars.collation c hint in
-  { engine; of_ = c; life = c.life; q = { q with scored = q.scored || scored }; scored; tail; hint; from_view; rest = All }
+  { engine; of_ = c; life = c.life; q = { q with scored = q.scored || scored }; scored; tail; raw = false; hint; from_view; rest = All }
+
+let raw_buckets engine ?sort c = { (cursor engine ?sort c (Document [])) with raw = true }
+let most_raw_bytes = 1024 * 1024
 
 let at_end cursor = cursor.rest = Nothing
 
 (* [give] is for the documents of a collection, [make] for those that a view has made, and [unpack] for those of a time series *)
 let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~unpack ~size =
-  let { engine; of_; life; q; tail; hint; from_view; rest; _ } = cursor in
+  let { engine; of_; life; q; tail; raw; hint; from_view; rest; _ } = cursor in
   let some_of made =
     let taken, rest = Reader.take ~docs ~bytes ~give:make ~size (Seq.return made) in
     (List.map snd taken, match List.concat (List.of_seq (Option.value ~default:Seq.empty rest)) with [] -> Nothing | rest -> Made rest)
@@ -569,6 +579,9 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~unpack ~size =
       let taken, rest =
         match Catalog.series w of_ with
         | None -> Reader.next ?most:engine.most ~tail w of_ q ~from ~docs ~bytes ~give ~size
+        | Some series when raw ->
+          let taken, rest = Reader.next_raw w of_ series q ~from ~docs ~bytes:(Int.min bytes most_raw_bytes) in
+          (List.map make taken, rest)
         | Some _ when tail -> Query.Refused.refuse 168 "Tailable cursors are not supported in aggregation."
         | Some series -> let taken, rest = Reader.next_measured ?most:engine.most w of_ series q ~from ~docs ~bytes in (List.map unpack taken, rest)
       in

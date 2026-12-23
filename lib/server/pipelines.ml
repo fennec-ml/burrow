@@ -80,6 +80,13 @@ let internal (ask : Ask.t) name =
   if List.mem db [ "admin"; "config"; "local" ] then
     if name = "$out" then Refused.refuse 31321 "Can't $out to internal database: %s" db else Refused.refuse 31320 "Cannot $merge to internal database: %s" db
 
+let not_raw (ask : Ask.t) stages =
+  match output stages with
+  | Some ("$out", into) when Fields.flag ask.cmd "rawData" ->
+    let name = match into with String name -> name | into -> Option.value ~default:"" (Bson.get_string into "coll") in
+    Refused.refuse 10203900 "Can't $out to collection: %s with rawData enabled" name
+  | _ -> ()
+
 let last_apart stages = match List.rev stages with [] -> ([], []) | last :: before -> (List.rev before, [ last ])
 
 (* what the stages before the last one gave *)
@@ -136,7 +143,7 @@ let of_collection ask (e, c) ~vars ~ns ~docs stages =
   let whole = source stages in
   match Aggregate.output (Staged.compile ask whole) with
   | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e whole)
-  | Some output when ask.snapshot = None && (target ask).db = ask.db ->
+  | Some output when ask.snapshot = None && (target ask).db = ask.db && not whole.raw ->
     written ask ~ns output (fun _ tx ->
         Engine.aggregate e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:whole.hint ~vars ?sort:whole.sort whole.base whole.stages)
   | Some output -> let before, last = last_apart stages in written_over ask ~ns ~vars output (Staged.read ask e (source before)) last
@@ -177,6 +184,7 @@ let aggregate ~explain (ask : Ask.t) =
   in
   let stages = stages ask in
   Option.iter (internal ask) (output_of stages);
+  not_raw ask stages;
   check_cursor ask;
   check_concern ask stages;
   if ask.place <> None then refuse_in_transaction stages;

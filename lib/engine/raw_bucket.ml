@@ -1,0 +1,135 @@
+open Query
+
+(* ---- the least and the greatest of a field --------------------------------------------------------------- *)
+
+(* That of objects is an object with the least of each of their fields, and that of arrays an array. *)
+type range = Values of { mutable least : Bson.t; mutable greatest : Bson.t } | Parts of { in_array : bool; ranges : ranges }
+and ranges = { by_name : (string, range) Hashtbl.t; mutable names : string list  (* the last one first *) }
+
+let no_ranges () = { by_name = Hashtbl.create 8; names = [] }
+
+let parts : Bson.t -> (bool * (string * Bson.t) list) option = function
+  | Document fields -> Some (false, fields)
+  | Array l -> Some (true, List.mapi (fun i v -> (string_of_int i, v)) l)
+  | _ -> None
+
+(* A mongod wants all values of a field to be of one type, and so on in what they consist of. *)
+let rec fits range v =
+  match (range, parts v) with
+  | Values { least; _ }, None -> Bson.type_rank least = Bson.type_rank v
+  | Parts { in_array; ranges }, Some (is_array, fields) -> in_array = is_array && all_fit ranges fields
+  | Values _, Some _ | Parts _, None -> false
+
+and all_fit ranges fields = List.for_all (fun (name, v) -> match Hashtbl.find_opt ranges.by_name name with Some range -> fits range v | None -> true) fields
+
+let rec widen compare range v =
+  match (range, parts v) with
+  | Values range, _ ->
+    if compare v range.least < 0 then range.least <- v;
+    if compare v range.greatest > 0 then range.greatest <- v
+  | Parts { ranges; _ }, Some (_, fields) -> List.iter (widen_all compare ranges) fields
+  | Parts _, None -> ()
+
+and widen_all compare ranges (name, v) =
+  match Hashtbl.find_opt ranges.by_name name with
+  | Some range -> widen compare range v
+  | None ->
+    let range = match parts v with Some (in_array, _) -> Parts { in_array; ranges = no_ranges () } | None -> Values { least = v; greatest = v } in
+    Hashtbl.add ranges.by_name name range;
+    ranges.names <- name :: ranges.names;
+    widen compare range v
+
+type bound = Least | Greatest
+
+let rec bound which : range -> Bson.t = function
+  | Values { least; greatest } -> ( match which with Least -> least | Greatest -> greatest)
+  | Parts { in_array; ranges } -> let fields = bounds which ranges in if in_array then Array (List.map snd fields) else Document fields
+
+and bounds which ranges = List.rev_map (fun name -> (name, bound which (Hashtbl.find ranges.by_name name))) ranges.names
+
+(* ---- making them ------------------------------------------------------------------------------------------ *)
+
+(* as in a mongod, which has no limit of its own for what comes in as a bucket *)
+let most_bytes = 125 * 1024
+
+type growing = { from : int64; ranges : ranges; columns : (string, (string * Bson.t) list ref) Hashtbl.t; mutable count : int; mutable bytes : int }
+
+let has_room from size fields t = t.from = from && t.bytes + size <= most_bytes && all_fit t.ranges fields
+
+(* of a field that is there twice the first one *)
+let add compare size fields t =
+  let place = string_of_int t.count in
+  let enters (name, v) =
+    match Hashtbl.find_opt t.columns name with
+    | Some { contents = (last, _) :: _ } when last == place -> false
+    | Some column -> column := (place, v) :: !column; true
+    | None -> Hashtbl.add t.columns name (ref [ (place, v) ]); true
+  in
+  List.iter (widen_all compare t.ranges) (List.filter enters fields);
+  t.count <- t.count + 1;
+  t.bytes <- t.bytes + size
+
+(* The first four bytes are the seconds, as far as they go. The others are those of our own bucket, but for the random ones if this is not
+   the first that is made of it. *)
+let id_of id ~nth from =
+  let own = Int64.add (Bucket.own_of id) (Int64.shift_left (Int64.of_int nth) 24) in
+  Bson.Object_id (Printf.sprintf "%08lx%016Lx" (Int64.to_int32 (Int64.div from 1000L)) own)
+
+let document (series : Kind.series) id meta nth t =
+  let least = List.map (fun (name, v) -> if name = series.time then (name, Bson.Date t.from) else (name, v)) (bounds Least t.ranges) in
+  let control = Bson.doc [ ("version", Int 1); ("min", Document least); ("max", Document (bounds Greatest t.ranges)) ] in
+  let column name = (name, Bson.Document (List.rev !(Hashtbl.find t.columns name))) in
+  let given = Option.fold ~none:[] ~some:(fun meta -> [ ("meta", meta) ]) meta in
+  Bson.Document ([ ("_id", id_of id ~nth t.from); ("control", control) ] @ given @ [ ("data", Bson.Document (List.rev_map column t.ranges.names)) ])
+
+let made (series : Kind.series) ?collation ~id meta measurements =
+  let compare = Collation.compare collation and begun = Bucket.time_of id in
+  (* A mongod counts on it that none reaches over two such spans. Ours are from an earlier one if that was changed. *)
+  let from fields =
+    match (series.span, List.assoc_opt series.time fields) with
+    | Every _, Some (Bson.Date time) -> Int64.max begun (Bucket.rounded series time)
+    | _ -> begun
+  in
+  let put all doc =
+    let fields = List.filter (fun (name, _) -> Some name <> series.meta) (Bson.fields doc) in
+    let size = Codec.length (Document fields) and from = from fields in
+    match List.find_opt (has_room from size fields) all with
+    | Some t -> add compare size fields t; all
+    | None ->
+      let t = { from; ranges = no_ranges (); columns = Hashtbl.create 8; count = 0; bytes = 0 } in
+      add compare size fields t;
+      t :: all
+  in
+  List.mapi (document series id meta) (List.rev (List.fold_left put [] measurements))
+
+(* ---- reading them ------------------------------------------------------------------------------------------- *)
+
+type t = { id : Bson.t; meta : Bson.t option; measurements : Bson.t list }
+
+let no fmt = Printf.ksprintf (Refused.refuse 121 "BadValue: %s") fmt
+let part of_ name = Option.value ~default:Bson.Null (Bson.get of_ name)
+
+let read (series : Kind.series) doc =
+  let control = part doc "control" and data = part doc "data" in
+  (match Bson.get_int control "version" with
+   | Some 1 -> ()
+   | Some (2 | 3) -> no "a mongod has compressed this bucket, which cannot be read here"
+   | _ -> no "Invalid value for 'control.version'. Expected 1, 2, or 3");
+  let own = match part doc "_id" with Object_id id -> Int64.of_string ("0x" ^ String.sub id 8 16) | _ -> no "wrong type for field (_id)" in
+  let from = match part (part control "min") series.time with Date from -> from | _ -> no "the field 'control.min.%s' has to be a date" series.time in
+  let is_date = function _, Bson.Date _ -> true | _ -> false in
+  let times =
+    match part data series.time with
+    | Document times when List.for_all is_date times -> times
+    | _ -> no "the field 'data.%s' has to be an object with dates" series.time
+  in
+  let meta = Bson.get doc "meta" in
+  if series.meta = None && meta <> None then no "there is a 'meta', and the time series has no metaField";
+  let places = Hashtbl.create 1000 and rows = Array.make (List.length times) [] in
+  List.iteri (fun i (place, _) -> Hashtbl.replace places place i) times;
+  let enter name (place, v) =
+    match Hashtbl.find_opt places place with Some i -> rows.(i) <- (name, v) :: rows.(i) | None -> no "a value of '%s' has no time" name
+  in
+  List.iter (fun (name, column) -> if name <> series.time then List.iter (enter name) (Bson.fields column)) (List.rev (Bson.fields data));
+  let measurements = List.mapi (fun i (_, time) -> Bson.Document ((series.time, time) :: rows.(i))) times in
+  { id = Bucket.id_with from own; meta = Option.map Bucket.by_name meta; measurements }

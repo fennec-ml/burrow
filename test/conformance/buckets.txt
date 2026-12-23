@@ -1,0 +1,62 @@
+# Time series as MongoDB's tools copy them: with rawData, in buckets of version 1. Whole commands, one after the other in one database. How a mongod
+# packs measurements by itself is not asked, for nobody promises that.
+
+# ---- a bucket goes in, and comes out as it was
+{"create": "s", "timeseries": {"timeField": "t", "metaField": "m"}}
+=> {}
+{"insert": "s", "rawData": true, "documents": [{"_id": {"$oid": "6553f0ec0000000000000001"}, "control": {"version": 1, "min": {"t": {"$date": "2023-11-14T22:13:00Z"}, "v": 1, "w": "a"}, "max": {"t": {"$date": "2023-11-14T22:13:22Z"}, "v": 2.5, "w": "b"}}, "meta": {"room": 1}, "data": {"t": {"0": {"$date": "2023-11-14T22:13:20Z"}, "1": {"$date": "2023-11-14T22:13:21Z"}, "2": {"$date": "2023-11-14T22:13:22Z"}}, "v": {"0": 1, "2": 2.5}, "w": {"0": "b", "1": "a"}}}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "s", "sort": {"t": 1}}
+=> {"cursor":{"firstBatch":[{"t":{"$date":{"$numberLong":"1700000000000"}},"m":{"room":{"$numberInt":"1"}},"v":{"$numberInt":"1"},"w":"b"},{"t":{"$date":{"$numberLong":"1700000001000"}},"m":{"room":{"$numberInt":"1"}},"w":"a"},{"t":{"$date":{"$numberLong":"1700000002000"}},"m":{"room":{"$numberInt":"1"}},"v":{"$numberDouble":"2.5"}}]}}
+{"count": "s"}
+=> {"n":{"$numberInt":"3"}}
+{"find": "s", "rawData": true}
+=> {"cursor":{"firstBatch":[{"_id":{"$oid":"6553f0ec0000000000000001"},"control":{"version":{"$numberInt":"1"},"min":{"t":{"$date":{"$numberLong":"1699999980000"}},"v":{"$numberInt":"1"},"w":"a"},"max":{"t":{"$date":{"$numberLong":"1700000002000"}},"v":{"$numberDouble":"2.5"},"w":"b"}},"meta":{"room":{"$numberInt":"1"}},"data":{"t":{"0":{"$date":{"$numberLong":"1700000000000"}},"1":{"$date":{"$numberLong":"1700000001000"}},"2":{"$date":{"$numberLong":"1700000002000"}}},"v":{"0":{"$numberInt":"1"},"2":{"$numberDouble":"2.5"}},"w":{"0":"b","1":"a"}}}]}}
+{"insert": "s", "rawData": true, "documents": [{"_id": {"$oid": "6553f0ec0000000000000002"}, "control": {"version": 1, "min": {"t": {"$date": "2023-11-14T22:13:00Z"}, "v": 7}, "max": {"t": {"$date": "2023-11-14T22:13:21Z"}, "v": 8}}, "meta": {"room": 2}, "data": {"t": {"0": {"$date": "2023-11-14T22:13:20Z"}, "1": {"$date": "2023-11-14T22:13:21Z"}}, "v": {"0": 7, "1": 8}}}, {"_id": {"$oid": "6553f0ec0000000000000003"}, "control": {"version": 1, "min": {"t": {"$date": "2023-11-14T22:13:00Z"}, "v": null}, "max": {"t": {"$date": "2023-11-14T22:13:20Z"}, "v": null}}, "data": {"t": {"0": {"$date": "2023-11-14T22:13:20Z"}}, "v": {"0": null}}}]}
+=> {"n":{"$numberInt":"2"}}
+
+# ---- questions to the buckets
+{"count": "s", "rawData": true}
+=> {"n":{"$numberInt":"3"}}
+{"count": "s", "rawData": true, "query": {"meta.room": 2}}
+=> {"n":{"$numberInt":"1"}}
+{"count": "s", "rawData": true, "skip": 1, "limit": 1}
+=> {"n":{"$numberInt":"1"}}
+{"find": "s", "rawData": true, "filter": {"control.max.v": {"$gt": 2}}, "sort": {"control.max.v": -1}, "projection": {"control": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$oid":"6553f0ec0000000000000002"},"control":{"version":{"$numberInt":"1"},"min":{"t":{"$date":{"$numberLong":"1699999980000"}},"v":{"$numberInt":"7"}},"max":{"t":{"$date":{"$numberLong":"1700000001000"}},"v":{"$numberInt":"8"}}}},{"_id":{"$oid":"6553f0ec0000000000000001"},"control":{"version":{"$numberInt":"1"},"min":{"t":{"$date":{"$numberLong":"1699999980000"}},"v":{"$numberInt":"1"},"w":"a"},"max":{"t":{"$date":{"$numberLong":"1700000002000"}},"v":{"$numberDouble":"2.5"},"w":"b"}}}]}}
+{"find": "s", "rawData": true, "filter": {}, "sort": {"meta.room": 1}, "skip": 1, "limit": 1, "projection": {"_id": 0, "meta": 1}}
+=> {"cursor":{"firstBatch":[{"meta":{"room":{"$numberInt":"1"}}}]}}
+{"distinct": "s", "key": "meta.room", "rawData": true}
+=> {"values":[{"$numberInt":"1"},{"$numberInt":"2"}]}
+{"aggregate": "s", "rawData": true, "cursor": {}, "pipeline": [{"$match": {"meta.room": {"$gt": 0}}}, {"$project": {"n": {"$size": {"$objectToArray": "$data.v"}}}}, {"$sort": {"_id": 1}}]}
+=> {"cursor":{"firstBatch":[{"_id":{"$oid":"6553f0ec0000000000000001"},"n":{"$numberInt":"2"}},{"_id":{"$oid":"6553f0ec0000000000000002"},"n":{"$numberInt":"2"}}]}}
+{"aggregate": "s", "rawData": true, "cursor": {}, "pipeline": [{"$group": {"_id": null, "n": {"$sum": 1}}}]}
+=> {"cursor":{"firstBatch":[{"_id":null,"n":{"$numberInt":"3"}}]}}
+{"aggregate": "s", "rawData": true, "cursor": {}, "pipeline": [{"$out": "o"}]}
+=> {"error":{"$numberInt":"10203900"}}
+{"aggregate": "s", "rawData": true, "cursor": {}, "pipeline": [{"$project": {"data": 0}}, {"$merge": "o"}]}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "o", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$oid":"6553f0ec0000000000000001"},"control":{"version":{"$numberInt":"1"},"min":{"t":{"$date":{"$numberLong":"1699999980000"}},"v":{"$numberInt":"1"},"w":"a"},"max":{"t":{"$date":{"$numberLong":"1700000002000"}},"v":{"$numberDouble":"2.5"},"w":"b"}},"meta":{"room":{"$numberInt":"1"}}},{"_id":{"$oid":"6553f0ec0000000000000002"},"control":{"version":{"$numberInt":"1"},"min":{"t":{"$date":{"$numberLong":"1699999980000"}},"v":{"$numberInt":"7"}},"max":{"t":{"$date":{"$numberLong":"1700000001000"}},"v":{"$numberInt":"8"}}},"meta":{"room":{"$numberInt":"2"}}},{"_id":{"$oid":"6553f0ec0000000000000003"},"control":{"version":{"$numberInt":"1"},"min":{"t":{"$date":{"$numberLong":"1699999980000"}},"v":null},"max":{"t":{"$date":{"$numberLong":"1700000000000"}},"v":null}}}]}}
+{"find": "o", "sort": {"_id": 1}, "rawData": true, "limit": 1}
+=> {"cursor":{"firstBatch":[{"_id":{"$oid":"6553f0ec0000000000000001"},"control":{"version":{"$numberInt":"1"},"min":{"t":{"$date":{"$numberLong":"1699999980000"}},"v":{"$numberInt":"1"},"w":"a"},"max":{"t":{"$date":{"$numberLong":"1700000002000"}},"v":{"$numberDouble":"2.5"},"w":"b"}},"meta":{"room":{"$numberInt":"1"}}}]}}
+
+# ---- the least and the greatest are those of each field, however deep, and in the order of the collection
+{"create": "deep", "timeseries": {"timeField": "t"}, "collation": {"locale": "en", "strength": 2}}
+=> {}
+{"insert": "deep", "rawData": true, "documents": [{"_id": {"$oid": "6553f0ec0000000000000004"}, "control": {"version": 1, "min": {"t": {"$date": "2023-11-14T22:13:00Z"}, "o": {"a": 1, "b": {"c": 2}}, "l": [0, 5, 9], "s": "A", "n": {"$numberDouble": "NaN"}}, "max": {"t": {"$date": "2023-11-14T22:13:22Z"}, "o": {"a": 3, "b": {"c": 5}}, "l": [2, 7, 9], "s": "C", "n": {"$numberLong": "3"}}}, "data": {"t": {"0": {"$date": "2023-11-14T22:13:20Z"}, "1": {"$date": "2023-11-14T22:13:21Z"}, "2": {"$date": "2023-11-14T22:13:22Z"}}, "o": {"0": {"a": 1, "b": {"c": 5}}, "1": {"b": {"c": 2}, "a": 3}, "2": {}}, "l": {"0": [1, 5], "1": [2], "2": [0, 7, 9]}, "s": {"0": "b", "1": "A", "2": "C"}, "n": {"0": 1, "1": {"$numberDouble": "NaN"}, "2": {"$numberLong": "3"}}}}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "deep", "sort": {"t": 1}}
+=> {"cursor":{"firstBatch":[{"t":{"$date":{"$numberLong":"1700000000000"}},"o":{"a":{"$numberInt":"1"},"b":{"c":{"$numberInt":"5"}}},"l":[{"$numberInt":"1"},{"$numberInt":"5"}],"s":"b","n":{"$numberInt":"1"}},{"t":{"$date":{"$numberLong":"1700000001000"}},"o":{"b":{"c":{"$numberInt":"2"}},"a":{"$numberInt":"3"}},"l":[{"$numberInt":"2"}],"s":"A","n":{"$numberDouble":"NaN"}},{"t":{"$date":{"$numberLong":"1700000002000"}},"o":{},"l":[{"$numberInt":"0"},{"$numberInt":"7"},{"$numberInt":"9"}],"s":"C","n":{"$numberLong":"3"}}]}}
+{"find": "deep", "rawData": true}
+=> {"cursor":{"firstBatch":[{"_id":{"$oid":"6553f0ec0000000000000004"},"control":{"version":{"$numberInt":"1"},"min":{"t":{"$date":{"$numberLong":"1699999980000"}},"o":{"a":{"$numberInt":"1"},"b":{"c":{"$numberInt":"2"}}},"l":[{"$numberInt":"0"},{"$numberInt":"5"},{"$numberInt":"9"}],"s":"A","n":{"$numberDouble":"NaN"}},"max":{"t":{"$date":{"$numberLong":"1700000002000"}},"o":{"a":{"$numberInt":"3"},"b":{"c":{"$numberInt":"5"}}},"l":[{"$numberInt":"2"},{"$numberInt":"7"},{"$numberInt":"9"}],"s":"C","n":{"$numberLong":"3"}}},"data":{"t":{"0":{"$date":{"$numberLong":"1700000000000"}},"1":{"$date":{"$numberLong":"1700000001000"}},"2":{"$date":{"$numberLong":"1700000002000"}}},"o":{"0":{"a":{"$numberInt":"1"},"b":{"c":{"$numberInt":"5"}}},"1":{"b":{"c":{"$numberInt":"2"}},"a":{"$numberInt":"3"}},"2":{}},"l":{"0":[{"$numberInt":"1"},{"$numberInt":"5"}],"1":[{"$numberInt":"2"}],"2":[{"$numberInt":"0"},{"$numberInt":"7"},{"$numberInt":"9"}]},"s":{"0":"b","1":"A","2":"C"},"n":{"0":{"$numberInt":"1"},"1":{"$numberDouble":"NaN"},"2":{"$numberLong":"3"}}}}]}}
+
+# ---- names that mean something elsewhere, and dates that are far away
+{"create": "odd", "timeseries": {"timeField": "t", "granularity": "hours"}}
+=> {}
+{"insert": "odd", "rawData": true, "documents": [{"_id": {"$oid": "ed3008800000000000000005"}, "control": {"version": 1, "min": {"t": {"$date": {"$numberLong": "-315619200000"}}, "a.b": 1, "data": 2, "meta": 3}, "max": {"t": {"$date": {"$numberLong": "-315619200000"}}, "a.b": 1, "data": 2, "meta": 3}}, "data": {"t": {"0": {"$date": {"$numberLong": "-315619200000"}}}, "a.b": {"0": 1}, "data": {"0": 2}, "meta": {"0": 3}}}, {"_id": {"$oid": "529238000000000000000006"}, "control": {"version": 1, "min": {"t": {"$date": {"$numberLong": "5680281600000"}}, "a.b": 1, "data": 2, "meta": 3}, "max": {"t": {"$date": {"$numberLong": "5680281600000"}}, "a.b": 1, "data": 2, "meta": 3}}, "data": {"t": {"0": {"$date": {"$numberLong": "5680281600000"}}}, "a.b": {"0": 1}, "data": {"0": 2}, "meta": {"0": 3}}}]}
+=> {"n":{"$numberInt":"2"}}
+{"find": "odd", "sort": {"t": 1}}
+=> {"cursor":{"firstBatch":[{"t":{"$date":{"$numberLong":"-315619200000"}},"a.b":{"$numberInt":"1"},"data":{"$numberInt":"2"},"meta":{"$numberInt":"3"}},{"t":{"$date":{"$numberLong":"5680281600000"}},"a.b":{"$numberInt":"1"},"data":{"$numberInt":"2"},"meta":{"$numberInt":"3"}}]}}
+{"find": "odd", "rawData": true, "sort": {"control.min.t": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$oid":"ed3008800000000000000005"},"control":{"version":{"$numberInt":"1"},"min":{"t":{"$date":{"$numberLong":"-315619200000"}},"a.b":{"$numberInt":"1"},"data":{"$numberInt":"2"},"meta":{"$numberInt":"3"}},"max":{"t":{"$date":{"$numberLong":"-315619200000"}},"a.b":{"$numberInt":"1"},"data":{"$numberInt":"2"},"meta":{"$numberInt":"3"}}},"data":{"t":{"0":{"$date":{"$numberLong":"-315619200000"}}},"a.b":{"0":{"$numberInt":"1"}},"data":{"0":{"$numberInt":"2"}},"meta":{"0":{"$numberInt":"3"}}}},{"_id":{"$oid":"529238000000000000000006"},"control":{"version":{"$numberInt":"1"},"min":{"t":{"$date":{"$numberLong":"5680281600000"}},"a.b":{"$numberInt":"1"},"data":{"$numberInt":"2"},"meta":{"$numberInt":"3"}},"max":{"t":{"$date":{"$numberLong":"5680281600000"}},"a.b":{"$numberInt":"1"},"data":{"$numberInt":"2"},"meta":{"$numberInt":"3"}}},"data":{"t":{"0":{"$date":{"$numberLong":"5680281600000"}}},"a.b":{"0":{"$numberInt":"1"}},"data":{"0":{"$numberInt":"2"}},"meta":{"0":{"$numberInt":"3"}}}}]}}
