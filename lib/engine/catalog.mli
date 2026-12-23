@@ -63,6 +63,7 @@ type +'m work = {
       (** the collections that it writes to; and what it writes, the latest first, if somebody has observed it from the
           beginning and it is not too much *)
   mutable kept : int;  (** how many changes these are *)
+  mutable texts : Text_writer.t;  (** see {!write_texts} *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
@@ -93,6 +94,9 @@ val is_there : _ work -> collection -> bool
 
 val changed_much : [ `W ] work -> collection -> unit
 (** In a way that would take long to say here. {!Commits} finds it out if somebody wants to know. *)
+
+val write_texts : _ work -> unit
+(** What was written of texts can be searched. To be called before that, and at the end of the transaction. *)
 
 val table : _ work -> collection -> Store.db option
 (** @raise Query.Refused.Refused (263) if it is [gone] *)

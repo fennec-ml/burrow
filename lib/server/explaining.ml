@@ -92,10 +92,11 @@ let whole (ask : Ask.t) parts =
 
 let tell (ask : Ask.t) (asked : Asked.t) ~verbosity =
   let ran = if verbosity = Planner then None else Some (ran ask asked) in
-  let look = List.nth_opt (Effort.looks (Ask.effort ask)) 0 in
+  let looks = Effort.looks (Ask.effort ask) in
   (* if it was done, then in the way in which it was *)
-  let plan = match look with Some look -> Some look.plan | None -> Asked.plan ask asked in
-  let stages = Asked.stages asked ?work:(Option.map (fun ran : Stages.work -> { look; given = ran.given }) ran) plan in
+  let plan = match looks with look :: _ -> Some look.plan | [] -> Asked.plan ask asked in
+  let asked = Asked.in_full asked plan in
+  let stages = Asked.stages asked ?work:(Option.map (fun ran : Stages.work -> { looks; given = ran.given }) ran) plan in
   let found =
     ("queryPlanner", planner ask asked stages)
     :: match ran with Some ran -> [ ("executionStats", stats ask ran stages ~verbosity) ] | None -> []

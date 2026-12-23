@@ -20,6 +20,7 @@
   test_plans
   test_random
   test_store
+  test_elsewhere
   test_transactions
   test_turns
   test_validation

@@ -50,6 +50,7 @@ type +'m work = {
   mutable log : Oplog.added;
   mutable touched : (collection * Live.written list option) list;
   mutable kept : int;
+  mutable texts : Text_writer.t;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
@@ -66,7 +67,7 @@ type +'m work = {
   constraint 'm = [< `R | `W ]
 
 let work ?(log = Oplog.nothing) txn =
-  { txn; created = []; gone = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None;
+  { txn; created = []; gone = []; kinds = []; built = []; log; touched = []; kept = 0; texts = Text_writer.none; undo = []; after = []; pace = None; effort = None; hint = None;
     clash = None; invalid = None; misfit = None; unchecked = false; verbatim = false; written = 0; gathered = [] }
 
 (* ---- what has changed -------------------------------------------------------------------------------- *)
@@ -91,6 +92,12 @@ let changed w c ?before ?after () =
     | _ -> touch w c None)
 
 let changed_much w c = touch w c None
+
+let write_texts w =
+  if w.texts != Text_writer.none then begin
+    Text_writer.write w.texts;
+    w.texts <- Text_writer.none
+  end
 
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
@@ -246,7 +253,7 @@ let load t txn =
       match List.find_opt (fun (c, _) -> c.name = coll) listed with
       | None -> ()
       | Some (_, indexes) ->
-        let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
+        let spec = Query.Key.of_description ~stored:true (part "spec") and flags = part "flags" in
         let number = number_in doc in
         let table = Option.get (Store.existing txn (entries_table number)) in
         let arrays = List.map (function Bson.Int n -> n | _ -> -1) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
@@ -293,6 +300,10 @@ let create t w c =
     w.after <- after :: w.after;
     table
 
+let clear_index w index =
+  w.texts <- Text_writer.without w.texts index.table;
+  Store.clear w.txn index.table
+
 (* its table and those of its indexes are another's then, or empty *)
 let strike t w c =
   List.iter (fun i -> ignore (Store.del w.txn t.meta (index_key c.name i.spec.name))) c.indexes;
@@ -305,7 +316,7 @@ let strike t w c =
 let drop t w c =
   settle w;
   Option.iter (Store.clear w.txn) (table w c);
-  List.iter (fun i -> Store.clear w.txn i.table) c.indexes;
+  List.iter (clear_index w) c.indexes;
   strike t w c
 
 (* The indexes are usable, and [into] is not listed, or dropped in the same transaction. *)
@@ -405,7 +416,7 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
 
 let empty_index t w c index =
   settle w;
-  Store.clear w.txn index.table;
+  clear_index w index;
   let empty = { index with arrays = List.map (fun _ -> 0) index.spec.fields; cut = false; ready = false } in
   save_index t w c empty ~ready:true;
   set_indexes w c (List.map (fun i -> if i == index then empty else i) c.indexes);
@@ -414,10 +425,12 @@ let empty_index t w c index =
 
 let drop_index t w c index =
   settle w;
-  Store.clear w.txn index.table;
+  clear_index w index;
   ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
   announce t w;
-  set_indexes w c (List.filter (fun i -> i != index) c.indexes)
+  set_indexes w c (List.filter (fun i -> i != index) c.indexes);
+  (* for a cursor that goes on with it *)
+  w.after <- (fun () -> index.ready <- false) :: w.after
 
 (* Its entries stay: this is for what they do not depend on. *)
 let set_spec t w c index spec =

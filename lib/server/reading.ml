@@ -20,8 +20,19 @@ let not_there cmd = List.iter (function (("returnKey" | "showRecordId") as name)
 let not_on_a_view cmd =
   let refuse name = Refused.refuse 168 "Option %s not supported in aggregation." name in
   if Fields.flag cmd "tailable" then Refused.refuse 168 "Tailable cursors are not supported in aggregation.";
+  if List.exists (fun name -> Scored.is_asked (Fields.object_ cmd name)) [ "projection"; "sort" ] then Scored.refuse "textScore";
   List.iter (fun name -> if Fields.there cmd name && Fields.object_ cmd name <> Document [] then refuse name) [ "min"; "max" ];
   List.iter (fun name -> if Fields.flag cmd name then refuse name) [ "returnKey"; "showRecordId"; "noCursorTimeout"; "allowPartialResults" ]
+
+(* a [$text] needs an index, and nothing has one there *)
+let no_texts (ask : Ask.t) name selector =
+  if Text_index.is_asked_in selector then Refused.refuse 27 "text index required for $text query (no such collection '%s')" (Ask.namespace ask name)
+
+(* nor is a text waited for *)
+let no_tail_of_texts (ask : Ask.t) c =
+  if Text_index.is_asked_in (Fields.object_ ask.cmd "filter") && Fields.object_ ask.cmd "sort" = Document [] then
+    if List.exists (fun (spec : Key.spec) -> Option.is_some spec.text) (Engine.indexes c) then Refused.refuse 2 "text and tailable cursor not allowed in same query"
+    else Refused.refuse 27 "text index required for $text query"
 
 let check_capped (ask : Ask.t) c =
   match Engine.kind c with
@@ -46,8 +57,8 @@ let check_find (ask : Ask.t) found =
   if Fields.flag cmd "awaitData" && not tailable then Refused.refuse 9 "Cannot set 'awaitData' without also setting 'tailable'";
   Hint.check (Bson.get cmd "hint");
   match found with
-  | Some (_, c) when Engine.is_view c -> not_on_a_view cmd
-  | Some (_, c) -> not_there cmd; if tailable then begin check_tail ask; check_capped ask c end
+  | Some (_, c) when Engine.is_view c -> not_on_a_view cmd; no_texts ask (Engine.name c) (Fields.object_ cmd "filter")
+  | Some (_, c) -> not_there cmd; if tailable then begin no_tail_of_texts ask c; check_tail ask; check_capped ask c end
   | None -> not_there cmd; if tailable then check_tail ask
 
 let find (ask : Ask.t) =
@@ -68,6 +79,7 @@ let find (ask : Ask.t) =
   | None ->
     let sort = Hint.order hint sort in
     ignore (Observer.query ~vars (Backend.query ~selector:filter ~sort ~fields ()));
+    no_texts ask name filter;
     first (Derived.find ask ~vars name ~sort ?skip ?limit ~fields filter)
   | Some (e, c) when Engine.is_view c ->
     let natural = if Hint.is_natural sort then Some sort else None in
@@ -136,8 +148,10 @@ let different_values (ask : Ask.t) =
   match found with
   | None ->
     ignore (Matcher.compile ~vars query);
+    no_texts ask name query;
     Distinct.values ?collation:vars.collation (Distinct.path key) (List.to_seq (Derived.all ask ~vars name (Aggregate.of_find query)))
   | Some (e, c) when Engine.is_view c ->
+    no_texts ask name query;
     let there = List.to_seq (Staged.results ask e (Staged.make ask (e, c) ~vars ?hint (Aggregate.of_find query))) in
     Distinct.values ?collation:vars.collation (Distinct.path key) there
   | Some (e, c) ->

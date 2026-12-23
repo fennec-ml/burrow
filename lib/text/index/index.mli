@@ -4,6 +4,7 @@ type document = Query.Text_index.document = {
   id : string;
   prefix : string;  (** which each of its words begins with here *)
   value : Bson.t;
+  size : int;  (** of its texts in bytes *)
 }
 
 val write : Fields.t -> Table.t -> gone:string list -> come:document list -> unit

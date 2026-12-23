@@ -30,7 +30,8 @@ let in_parts (ask : Ask.t) e t =
   let first, rest = Aggregate.split (compile ask t) in
   let from () =
     let sort = match t.sort with Some natural when first.sort = Document [] -> natural | _ -> first.sort in
-    Engine.cursor e ?hint:t.hint ~vars:t.vars ~sort ~skip:first.skip ?limit:first.limit ~fields:(needed rest) t.base first.selector
+    Engine.cursor e ?hint:t.hint ~vars:t.vars ~sort ~skip:first.skip ?limit:first.limit ~fields:(needed rest) ~scored:(Aggregate.scored rest) t.base
+      first.selector
   in
   if Aggregate.goes_one_by_one rest then Some (first, from (), rest) else None
 

@@ -41,11 +41,12 @@ let write ((e, c) as place) ?tx ~ordered ?collation writes =
 
 let find_and_modify (e, c) ?tx ~sort ~fields ?filters ?upsert ~after ?collation selector what =
   (* a projection that is none is refused before anything is changed *)
+  let vars = collated collation in
   let show =
-    if fields = Bson.Document [] then Fun.id
-    else Observer.(project_changed ~after (query ~vars:(Engine.vars e ?tx c (collated collation)) (Backend.query ~selector ~fields ())))
+    if fields = Bson.Document [] && not (Scored.is_asked sort) then Fun.id
+    else Observer.(project_changed ~after (query ~vars:(Engine.vars e ?tx c vars) (Backend.query ~selector ~sort ~fields ())))
   in
-  let was, is, _ = Engine.find_and_modify e ?tx ?pace:(pace tx) ~sort ?upsert ?filters ~vars:(collated collation) ~make_id:Ids.make c selector what in
+  let was, is, _ = Engine.find_and_modify e ?tx ?pace:(pace tx) ~sort ~fields ?upsert ?filters ~vars ~make_id:Ids.make c selector what in
   Option.map show (if after then is else was)
 
 let find_and_update place ?tx ~sort ~fields ~filters ~upsert ~after ?collation selector change =
@@ -71,6 +72,6 @@ let iter_aggregate (e, c) ?tx ~size ?collation stages f =
   (* what is near is only looked for in a collection that is there *)
   let is_refused = Aggregate.is_near pipeline && Engine.collection_opt e ?tx (Engine.name c) = None in
   if Aggregate.goes_one_by_one rest && not is_refused then
-    parts ?tx (Engine.cursor e ~vars ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
-        List.iter f (Aggregate.run rest (List.to_seq docs)))
+    let from = Engine.cursor e ~vars ~sort:first.sort ~skip:first.skip ?limit:first.limit ~scored:(Aggregate.scored rest) c first.selector in
+    parts ?tx from size (fun docs -> List.iter f (Aggregate.run rest (List.to_seq docs)))
   else List.iter f (Engine.aggregate e ?tx ?pace:(pace tx) ~vars c stages)

@@ -210,9 +210,10 @@ val remove :
   Bson.t -> int
 
 val find_and_modify :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?upsert:bool -> ?filters:Bson.t list ->
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?fields:Bson.t -> ?upsert:bool -> ?filters:Bson.t list ->
   ?vars:Query.Vars.t -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
-(** Changes the first document that matches, and gives it back as it was and as it is. *)
+(** Changes the first document that matches, and gives it back as it was and as it is, for {!Observer.project} to show.
+    @param fields what of it will be shown, which may be how well it answers a [$text] *)
 
 val find :
   t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?limit:int ->
@@ -268,10 +269,11 @@ type cursor
 
 val cursor :
   t -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool ->
-  collection -> Bson.t -> cursor
+  ?scored:bool -> collection -> Bson.t -> cursor
 (** @param min only what lies in the index of the [hint] from this key on: [{a: 1, b: 5}], with a value for each of its fields
     @param max up to and without this one
-    @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}. *)
+    @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}
+    @param scored the documents come from {!next} with how well they answer the [$text], for a pipeline that goes on with them: see {!Query.Scored} *)
 
 val next : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> int -> Bson.t list
 

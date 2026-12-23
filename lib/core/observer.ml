@@ -41,9 +41,15 @@ let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
 let said collation (q : Backend.query) =
   match q.collation with None | Some (Document []) -> { q with collation = Option.map Collation.to_bson collation } | Some _ -> q
 
+let matching ?(limit = 0) selector =
+  { selector; order = Sorter.none; skip = 0; limit; projection = Projection.none; far = None; collation = None; scored = false; score = None }
+
 let wanted q = if q.limit = 0 then max_int else Num.sum q.skip q.limit
 
-let with_score q doc = match Option.bind q.score (fun score -> score doc) with Some score -> Scored.put score doc | None -> doc
+let with_score q doc =
+  match q.score with
+  | Some score when Scored.find doc == Scored.none -> Scored.put (score doc) doc
+  | _ -> doc
 
 let project q =
   let position = if Projection.positional q.projection then Matcher.position q.selector else Fun.const None in

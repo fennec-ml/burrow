@@ -170,7 +170,9 @@ let run (ask : Ask.t) only stages =
     | None, None, _ -> need_collection stages
     | None, _, Some there -> of_collection ask there ~vars ~ns ~docs stages
     | None, Some name, None ->
-      if Aggregate.is_near (Aggregate.compile ~vars stages) then Nearby.no_collection ns;
+      let pipeline = Aggregate.compile ~vars stages in
+      if Aggregate.is_near pipeline then Nearby.no_collection ns;
+      Reading.no_texts ask name (fst (Aggregate.split pipeline)).selector;
       over ask ~ns ~vars (Derived.documents ask name stages) stages)
 
 let check_meant (ask : Ask.t) only stages =

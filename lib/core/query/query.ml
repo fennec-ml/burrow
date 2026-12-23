@@ -47,4 +47,5 @@ module Vars = Vars
 module Pace = Pace
 module Refused = Refused
 module Text_index = Text_index
+module Text_way = Text_way
 module Scored = Scored

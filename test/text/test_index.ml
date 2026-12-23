@@ -40,7 +40,7 @@ let state () =
 
 let edit s f = s.memory <- s.memory.edited f
 let write s ~gone ~come =
-  edit s (fun table -> s.index.write table ~gone ~come:(List.map (fun (id, (prefix, value)) -> { Text_index.id; prefix; value }) come));
+  edit s (fun table -> s.index.write table ~gone ~come:(List.map (fun (id, (prefix, value)) -> { Text_index.id; prefix; value; size = 0 }) come));
   s.living <- List.fold_left (fun living id -> Map.remove id living) s.living gone;
   s.living <- List.fold_left (fun living (id, d) -> Map.add id d living) s.living come
 
@@ -49,7 +49,7 @@ let tidy s =
   edit s (fun table -> over := s.index.tidy table);
   !over
 
-let lookup s = { Text_index.table = s.memory.table; document = (fun id -> Option.map snd (Map.find_opt id s.living)); passed = 0 }
+let lookup s search = Text_index.lookup search s.memory.table (fun id -> Option.map snd (Map.find_opt id s.living))
 
 let change s prefixes =
   let fresh () = s.last <- s.last + 1; string_of_int s.last in
@@ -80,8 +80,8 @@ let rec found (reading : Text_index.reading) lookups =
 let compare_all s prefix =
   let asked = asked () in
   let search = s.index.search (Text_index.asked asked) in
-  let expected = expected s search prefix and one = lookup s in
-  let lookups = pick [ (fun () -> one); (fun () -> lookup s) ] in
+  let expected = expected s search prefix and one = lookup s search in
+  let lookups = pick [ (fun () -> one); (fun () -> lookup s search) ] in
   let is what l = check_eq (Bson.to_string asked ^ ": " ^ what) ~show ~expected ~got:(List.sort compare l) in
   let best = found (search.best ~prefix) lookups in
   is "all" (found (search.all ~prefix ~scored:true) lookups);
@@ -108,7 +108,7 @@ let%test_unit "others write while somebody reads" =
     for _ = 1 to 5 do change s [ "" ] done;
     let search = s.index.search (Text_index.asked (asked ())) in
     let before = expected s search "" and was = s.living in
-    let lookups () = if Random.int 10 = 0 then change s [ "" ]; lookup s in
+    let lookups () = if Random.int 10 = 0 then change s [ "" ]; lookup s search in
     let found = found (pick [ search.best ~prefix:""; search.all ~prefix:"" ~scored:true ]) lookups in
     let stays (id, _) = match (Map.find_opt id was, Map.find_opt id s.living) with Some a, Some b -> a == b | _ -> false in
     let sorted l = List.sort compare l in

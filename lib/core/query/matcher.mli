@@ -131,7 +131,8 @@ val of_nodes : Bson.t -> node list -> t
 
 type text = {
   asked : Text_index.asked;
-  beside : node list option;  (** what else has to hold, unless it is one of the things that an [$or] is about *)
+  beside : node list;  (** what has to hold together with it *)
+  around : node list option;  (** if it stands in an [$or], what has to hold beside that *)
 }
 
 val text : t -> text option
