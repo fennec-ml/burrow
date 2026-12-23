@@ -9,25 +9,27 @@ let matches w selector =
 
 (* ---- the documents bit by bit ---------------------------------------------------------------------- *)
 
-(* [next] gives those that match, no more than so many, and can give none before the end. [pass] is there if nobody has to look at them, and
-   [far], which says how far one of them is, if they come from near to far. *)
+(* [next] gives those that match, no more than so many, and can give none before the end, as after so many [steps]. [pass] is there if nobody has to look at them, and
+   [far], which says how far one of them is, if they come from near to far. [spent] counts the documents with what else has taken as long as one. *)
 type source = {
-  next : int -> Raw.t list;
+  next : ?steps:int -> int -> Raw.t list;
   pass : (int -> int) option;
   far : (Raw.t -> float) option;
   at_end : unit -> bool;
   documents : unit -> int;
+  spent : unit -> int;
   close : unit -> unit;
 }
 
 let scanning (w : _ Catalog.work) records selector ~wanted (way : Way.t) =
   let matches = matches w selector and test = Way.test way selector in
   let scan, close = Way.scan w records way ~at_once:(min at_once wanted) in
-  { next = (fun most -> let batch = Scan.next scan test ~most in if way.plan.exact then batch else List.filter matches batch);
+  { next = (fun ?steps most -> let batch = Scan.next ?steps scan test ~most in if way.plan.exact then batch else List.filter matches batch);
     pass = (if way.plan.exact then Some (fun most -> Scan.skip scan ~most) else None);
     far = None;
     at_end = (fun () -> Scan.at_end scan);
     documents = (fun () -> Scan.documents scan);
+    spent = (fun () -> Scan.spent scan);
     close }
 
 (* If nobody knows how many are wanted, it begins with a few. *)
@@ -37,12 +39,13 @@ let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted ?behind w
   let measure raw = if matches raw then let d = distance raw in if Geo.is_in_range near.centre d then Some d else None else None in
   let search, close = Way.nearest w records ~at_once:(min at_once wanted) ?behind way n near.centre in
   let most = ref (if wanted <= at_once then wanted else 32) in
-  let next wanted =
+  let next ?steps:_ wanted =
     let found = Near.next search ~path ~certain:n.certain ~others:(Raw.test near.others) ~most:(min wanted !most) ~measure in
     most := min at_once (2 * !most);
     found
   in
-  { next; pass = None; far = Some (Near.far search ~path ~distance); at_end = (fun () -> Near.at_end search); documents = (fun () -> Near.documents search); close }
+  let documents () = Near.documents search in
+  { next; pass = None; far = Some (Near.far search ~path ~distance); at_end = (fun () -> Near.at_end search); documents; spent = documents; close }
 
 let source w records selector ~wanted ?behind (way : Way.t) =
   let source =
@@ -54,7 +57,7 @@ let source w records selector ~wanted ?behind (way : Way.t) =
   if way.look = None then source
   else
     { source with
-      next = (fun most -> let batch = source.next most in ignore (counted (List.length batch)); batch);
+      next = (fun ?steps most -> let batch = source.next ?steps most in ignore (counted (List.length batch)); batch);
       pass = Option.map (fun pass most -> counted (pass most)) source.pass }
 
 let rec drop skip = function _ :: rest when skip > 0 -> drop (skip - 1) rest | batch -> (batch, skip)
@@ -89,8 +92,9 @@ let soon (w : _ Catalog.work) s ~skip ~limit ~most =
   let rec go left found =
     Catalog.keep_pace w;
     if left = 0 || s.at_end () then Some (fst (drop skip (List.concat (List.rev found))))
-    else if s.documents () > most then None
-    else let batch = s.next left in go (left - List.length batch) (batch :: found)
+    else
+      let steps = most - s.spent () in
+      if steps < 0 then None else let batch = s.next ~steps:(steps + 1) left in go (left - List.length batch) (batch :: found)
   in
   go (Num.sum skip limit) []
 
@@ -169,7 +173,7 @@ let rec follow ?most w c records (q : Observer.query) (way : Way.t) =
        | Some (enough, other) -> (
          match only_soon w records q.selector way ~skip:q.skip ~limit ~most:enough with
          | Some found -> Seq.return found
-         | None -> follow ?most w c records q (Way.instead w way other)))
+         | None -> follow ?most w c records q (Way.instead w way (Lazy.force other))))
      (* one more than there may be is enough to refuse *)
      | _ -> sorted w records q.selector q.order way ~skip:q.skip ~limit:(match most with Some most when most < limit -> most + 1 | _ -> limit))
 
@@ -331,7 +335,7 @@ let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Ob
       | { nearest = Some _; instead; _ } when not writing -> (
         match approaching w records q way ~skip:q.skip ~left ~docs ~most:(Option.fold ~none:max_int ~some:fst instead) ~take with
         | Some part -> part
-        | None -> all (Way.instead w way (snd (Option.get instead))))
+        | None -> all (Way.instead w way (Lazy.force (snd (Option.get instead)))))
       | plan when tail || (as_they_lie q plan && not (writing && index_of plan <> None)) ->
         let arrays = Option.fold ~none:[] ~some:(fun (index : Catalog.index) -> index.arrays) (index_of plan) in
         lying w c records q ~tail ~writing ~docs ~take ~look:way.look { plan; arrays; key = ""; skip = q.skip; left }

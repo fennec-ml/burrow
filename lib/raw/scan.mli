@@ -42,14 +42,17 @@ val at_end : t -> bool
 val documents : t -> int
 (** How many it has looked at. *)
 
+val spent : t -> int
+(** The same, and one more for each few entries that have taken as long. *)
+
 val passed : t -> int array
 (** For each run of all parts, how many of its entries or records were read so far. *)
 
 (** Each of these goes on for a while, but not for long, since other domains may have to wait for this one meanwhile. So less
     can come than was asked for, even nothing, before the end. *)
 
-val next : t -> Query.Selector.test option -> most:int -> Raw.t list
-(** The test is for all that is not certain. *)
+val next : ?steps:int -> t -> Query.Selector.test option -> most:int -> Raw.t list
+(** The test is for all that is not certain. After so many [steps], entries or documents, the call ends. *)
 
 val fill : t -> Query.Selector.test option -> unit
 (** As [next], for others in C who use the batch where it is. *)
@@ -62,6 +65,12 @@ val count : t -> Query.Selector.test option -> int * Raw.t list
 
 val skip : t -> most:int -> int
 (** Passes over so many, whatever they are. *)
+
+(** About how many of all entries in its ranges a scan reads, where a jump is as much as a few of them, and how many of them it gives. *)
+type trial = { read : int; fit : int; all : int }
+
+val try_ : t -> steps:int -> trial
+(** After so many steps at some places all over the range, for a scan that was just opened with one range of one run. It looks at no document. *)
 
 val admits : value list -> whole:int -> string -> id:string -> bool
 (** Whether a run with these values stops at such a key, which ends with the id, or passes it by. *)

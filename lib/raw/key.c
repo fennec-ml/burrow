@@ -169,7 +169,7 @@ static bytes behind_tag(int tag, bytes p, bytes end, uint8_t turn, int levels) {
   return (size_t)(end - p) >= size ? p + size : NULL;
 }
 
-bytes behind(bytes p, bytes end, uint8_t turn) { return p < end ? behind_tag(*p ^ turn, p + 1, end, turn, LEVELS) : NULL; }
+bytes behind_any(bytes p, bytes end, uint8_t turn) { return p < end ? behind_tag(*p ^ turn, p + 1, end, turn, LEVELS) : NULL; }
 
 /* ---- for a sort ------------------------------------------------------------------------------------ */
 
