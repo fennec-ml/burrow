@@ -306,8 +306,10 @@ let set_ready t w c index =
   save_index t w c index.spec ~arrays:index.arrays ~cut:index.cut ~ready:true;
   w.after <- (fun () -> index.ready <- true) :: w.after
 
+let is_noted index ~arrays ~cut = (index.cut || not cut) && (arrays = [] || List.for_all2 (fun now known -> now land lnot known = 0) arrays index.arrays)
+
 let note w t c index ~arrays ~cut =
-  if (cut && not index.cut) || (arrays <> [] && List.exists2 (fun now known -> now land lnot known <> 0) arrays index.arrays) then begin
+  if not (is_noted index ~arrays ~cut) then begin
     let was = (index.arrays, index.cut) in
     if arrays <> [] then index.arrays <- List.map2 ( lor ) index.arrays arrays;
     index.cut <- index.cut || cut;

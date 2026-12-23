@@ -233,7 +233,8 @@ let least cost = function
 (* ---- choosing --------------------------------------------------------------------------------------------------- *)
 
 let has_all facts (spec : Key.spec) =
-  (match spec.kind with Ordered | Hashed -> true | Sphere | Plane | Wildcard -> false)
+  (not spec.hidden)
+  && (match spec.kind with Ordered | Hashed -> true | Sphere | Plane | Wildcard -> false)
   && ((not spec.sparse) || List.exists (fun (f : Key.field) -> Facts.implied facts (Field (f.name, Exists))) spec.fields)
   && match spec.partial with None -> true | Some (_, filter) -> Facts.implied facts (Matcher.node filter)
 

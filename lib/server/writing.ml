@@ -54,7 +54,7 @@ let one (ask : Ask.t) tx state s =
       | did -> Ok did
       | exception e -> ( match refusal s.into tx e with Some e -> Error e | None -> raise e)
     in
-    match Seen.statement ask.seen s.index run with
+    match Efforts.statement ask.efforts s.index run with
     | Ok did ->
       let runs = if ask.retry = None then [] else Retries.add state.runs s.index did in
       { state with runs; outcome = { outcome with did = (s.index, did) :: outcome.did } }
@@ -94,7 +94,7 @@ let as_one (ask : Ask.t) into f =
 
 let alone (ask : Ask.t) s outcome =
   let run () = match together ask s.into (explained s.into s.run) with did -> Ok did | exception Answer.Failed e -> Error e in
-  match Seen.statement ask.seen s.index run with
+  match Efforts.statement ask.efforts s.index run with
   | Ok did -> { outcome with did = (s.index, did) :: outcome.did }
   | Error e -> { outcome with errors = (s.index, e) :: outcome.errors }
 

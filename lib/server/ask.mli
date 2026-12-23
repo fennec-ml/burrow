@@ -15,8 +15,9 @@ type t = {
   size : int;  (** the bytes that the message had *)
   session : string option;  (** see {!Session.key} *)
   place : Transaction.place option;  (** in the transaction of a client *)
+  snapshot : Snapshots.state option;  (** what to read from outside of one *)
   retry : retry option;
-  seen : Seen.t;
+  efforts : Efforts.t;
 }
 
 val pace : t -> unit -> unit
@@ -26,6 +27,13 @@ val effort : t -> Effort.t
 (** Likewise, to be told what was read. *)
 
 val tx : t -> Engine.session option
+(** Where to read. *)
+
+val within : t -> Snapshots.state option -> (t -> 'a) -> 'a
+(** Reads from this snapshot, if it is one. *)
+
+val seen : t -> (string * Bson.t) list
+(** What tells the client the time of the snapshot, if it reads from one. *)
 
 val made : t -> (unit -> Bson.t) -> Bson.t
 (** Something new, or in a transaction that is done again what was new then. *)

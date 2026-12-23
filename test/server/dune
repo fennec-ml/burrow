@@ -5,9 +5,12 @@
   test_explain
   test_failing
   test_frame
+  test_indexes
   test_login
   test_mongosh
   test_replication
+  test_snapshots
+  test_streams
   test_transactions)
  (package burrow)
  (flags

@@ -1,5 +1,5 @@
-(** What is seen of a command while it is done, for those who are told about it afterwards: the profiler, the log of what was slow, and
-    the counts of how often each index is used. *)
+(** What a command took, for those who are told about it afterwards: the profiler, the log of what was slow, and the counts of how often
+    each index is used. *)
 
 open Burrow
 
@@ -16,10 +16,10 @@ val start : ?stages:bool -> each:bool -> unit -> t
 (** @param stages see {!Effort.make}
     @param each every statement of an [update] or a [delete] is to be told of by itself *)
 
-val effort : t -> Effort.t
+val current : t -> Effort.t
 (** Of the whole command, or of the statement that is being done. *)
 
-val efforts : t -> Effort.t list
+val all : t -> Effort.t list
 
 val statement : t -> int -> (unit -> (Retries.result, Answer.error) result) -> (Retries.result, Answer.error) result
 (** Does one that has this place in the command. One that is done again, for others were faster, counts once. *)

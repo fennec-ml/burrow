@@ -188,6 +188,9 @@ val below : t -> ?tx:session -> collection -> collection * Bson.t list
     no view is its own bottom.
     @raise Query.Refused.Refused (165) if there are too many above each other *)
 
+val aggregate_over : t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?vars:Query.Expr.vars -> Bson.t Seq.t -> Bson.t list -> Bson.t list
+(** The same over documents that are in no collection, as those of [$documents]. *)
+
 val plan :
   t -> ?tx:session -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> collection -> Bson.t ->
   Query.Plan.about Query.Plan.t
@@ -300,6 +303,9 @@ type sizes = {
 
 val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 
+val check : t -> ?pace:(unit -> unit) -> collection -> Check.t
+(** Reads all of it, as it is at this moment, while others go on. *)
+
 val sync : t -> unit
 (** Writes out what [No_sync] has not. *)
 
@@ -310,7 +316,11 @@ val oplog_lsn : t -> int64
 val oplog_floor : t -> int64
 (** The newest and the oldest entry; 0 without any. *)
 
-val oplog_last : t -> Oplog.place
+val oplog_last : ?tx:session -> t -> Oplog.place
+
+val time : t -> session -> Clock.time
+(** Of a snapshot that was just begun: all that was written up to then is in it, and nothing later. It is the time of the last write
+    in it if somebody is writing, and otherwise the present. *)
 
 val oplog_at : t -> Clock.time -> Oplog.place option
 (** Behind all that is not later than this time; [None] if the log does not go back so far. *)

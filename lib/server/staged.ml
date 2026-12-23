@@ -13,9 +13,9 @@ let make (ask : Ask.t) (e, c) ?hint ?(sort = Bson.Document []) stages =
 
 let compile (ask : Ask.t) ?vars t = Aggregate.compile ?vars ~indexes:(Engine.indexes ?tx:(Ask.tx ask) t.base) t.stages
 
-let all (ask : Ask.t) e ?tx ?vars t =
-  let tx = if tx = None then Ask.tx ask else tx in
-  Engine.aggregate e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ?vars ?sort:t.sort t.base t.stages
+let all (ask : Ask.t) e ?tx ?vars ?stages t =
+  let tx = if tx = None then Ask.tx ask else tx and stages = Option.value ~default:t.stages stages in
+  Engine.aggregate e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ?vars ?sort:t.sort t.base stages
 
 let needed rest : Bson.t =
   let shown name shown = (name, Bson.Int (if shown then 1 else 0)) in
