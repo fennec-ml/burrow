@@ -44,4 +44,42 @@ let of_group : Bson.t -> t option = function
     | _ -> None)
   | _ -> None
 
+(* ---- one document of each group ---------------------------------------------------------------------- *)
+
+type single = { by : string list; order : (string * int) list; apart : string list; elements : bool }
+
+let of_values field = { by = [ field ]; order = []; apart = []; elements = true }
+let turned = List.map (fun (name, dir) -> (name, -dir))
+
+(* the order in which the first document is what this asks for, and whether it has to be the last one that comes *)
+let counts ~sort (spec : Bson.t) =
+  let by v = match v with Bson.Document [ ("sortBy", Bson.Document keys); ("output", _) ] | Document [ ("output", _); ("sortBy", Document keys) ] -> Some keys | _ -> None in
+  let direction (name, dir) = match Num.to_int64 dir with Some 1L -> Some (name, 1) | Some -1L -> Some (name, -1) | _ -> None in
+  let sorted v = Option.bind (by v) (all direction) in
+  match spec with
+  | Document [ ("$first", _) ] -> Some (sort, `First)
+  | Document [ ("$last", _) ] -> Some (turned sort, `Last)
+  | Document [ ("$top", v) ] -> Option.map (fun order -> (order, `Any)) (sorted v)
+  | Document [ ("$bottom", v) ] -> Option.map (fun order -> (turned order, `Any)) (sorted v)
+  | Document [ ("$max", String s) ] -> Option.map (fun _ -> ([ (String.sub s 1 (String.length s - 1), -1) ], `Any)) (field (String s))
+  | Document [ ("$min", String s) ] -> Option.map (fun _ -> ([ (String.sub s 1 (String.length s - 1), 1) ], `Nulls)) (field (String s))
+  | _ -> None
+
+let single ~sort : Bson.t -> (single * [ `First | `Last ]) option = function
+  | Document (("_id", id) :: outputs) when few outputs && few (Bson.fields id) -> (
+    let names = List.map (fun (path : Path.t) -> Path.to_string path) in
+    let nulls = function [ (name, _) ], `Nulls -> [ name ] | _ -> [] in
+    match (by id, all (fun (_, spec) -> counts ~sort spec) outputs) with
+    | Some ((_ :: _ as by), _), Some asked when List.for_all (fun p -> not (Path.has_number p)) by -> (
+      let by = List.sort_uniq String.compare (names by) in
+      let apart = match id with String _ -> [] | _ -> by in
+      match asked with
+      | [] -> Some ({ by; order = []; apart; elements = false }, `First)
+      | ((order, _) as first) :: more ->
+        let last = List.exists (fun (_, how) -> how = `Last) asked and first_of = List.exists (fun (_, how) -> how = `First) asked in
+        if List.exists (fun (other, _) -> other <> order) more || (last && first_of) then None
+        else Some ({ by; order; apart = apart @ List.concat_map nulls (first :: more); elements = false }, if last then `Last else `First))
+    | _ -> None)
+  | _ -> None
+
 let document t ~by results : Bson.t = Document (("_id", t.id by) :: List.combine t.names results)

@@ -243,7 +243,7 @@ let briefly txn f =
 
 let estimate txn db range = Scan.estimate txn.raw db range
 
-let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) ?(at_once = 256) ?(ending = ignore) parts =
+let scan txn ~records ?(how = { Scan.once = false; each = 0; nulls = 0; whole = max_int }) ?(at_once = 256) ?(ending = ignore) parts =
   let scan = Scan.open_ txn.raw ~records how ~at_once parts in
   (scan, hold txn (fun () -> ending scan; Scan.close scan))
 

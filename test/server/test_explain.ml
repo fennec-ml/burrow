@@ -73,6 +73,10 @@ let%test_unit "other commands" =
       ignore (run [ ("createIndexes", s "many"); ("indexes", l [ index "n_1" [ ("n", i 1) ] ]) ]);
       shows "one entry for each value" {|DISTINCT_SCAN n_1 "[MinKey, MaxKey]" 5 keys 5 docs|} [ ("distinct", s "many"); ("key", s "n") ];
       shows "of some values" {|DISTINCT_SCAN n_1 "(2, inf]" 2 keys 2 docs|} [ ("distinct", s "many"); ("key", s "n"); ("query", d [ ("n", d [ ("$gt", i 2) ]) ]) ];
+      let newest = d [ ("_id", s "$n"); ("last", d [ ("$first", s "$_id") ]) ] in
+      let answer = explained run [ ("aggregate", s "many"); ("pipeline", l [ d [ ("$sort", d [ ("n", i 1) ]) ]; d [ ("$group", newest) ] ]); ("cursor", d []) ] in
+      is "one document of each group" "stages.0.$cursor.queryPlanner.winningPlan.inputStage.stage" (s "DISTINCT_SCAN") answer;
+      is "and no more of them" "stages.0.$cursor.executionStats.totalDocsExamined" (i 5) answer;
       let change q more = l [ d (("q", q) :: ("u", d [ ("$set", d [ ("z", i 1) ]) ]) :: more) ] in
       shows "all of them updated" {|UPDATE 4 modified (FETCH 4 docs (IXSCAN n_1 "[3, 3]" 4 keys))|} [ ("update", s "c"); ("updates", change three [ ("multi", yes) ]) ];
       shows "one by its id" "EXPRESS_UPDATE _id_ 1 keys 1 docs 1 modified 0 deleted" [ ("update", s "c"); ("updates", change (d [ ("_id", i 3) ]) []) ];

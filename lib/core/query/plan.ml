@@ -25,6 +25,7 @@ type 'i t = {
   sorted : bool;
   loose : bool;
   each : int;
+  nulls : int;
   exact : bool;
   whole : bool;
   instead : (int * 'i t) option;
@@ -434,9 +435,9 @@ and branches t cost sort l others =
 (* Few documents are found through any index: that is what is expected of one, and no loss. *)
 let few = 1000
 
-let followed ?(each = 0) ?(whole = false) ?instead (w : _ way) =
+let followed ?(each = 0) ?(nulls = 0) ?(whole = false) ?instead (w : _ way) =
   let in_doubt = List.exists (fun s -> List.exists (fun v -> v.place <> None) s.values) w.through in
-  { scans = w.through; nearest = None; text = None; merged = w.merged; sorted = w.sorted; loose = w.loose; each; exact = w.exact && not in_doubt; whole; instead }
+  { scans = w.through; nearest = None; text = None; merged = w.merged; sorted = w.sorted; loose = w.loose; each; nulls; exact = w.exact && not in_doubt; whole; instead }
 
 let search t nodes sort ~reading ~wanted =
   let plan ?instead (w : _ way) = followed ?instead w ~whole:(nodes <> [] && not w.narrow) in
@@ -469,12 +470,12 @@ let insisted_texts t =
 
 let searched words others sort =
   { scans = []; nearest = None; text = Some { words; others }; merged = false; sorted = List.for_all (fun (name, _) -> name == Scored.field) sort.by; loose = false;
-    each = 0; exact = Option.is_none others && Matcher.is_all words.Text_way.beside; whole = false; instead = None }
+    each = 0; nulls = 0; exact = Option.is_none others && Matcher.is_all words.Text_way.beside; whole = false; instead = None }
 
 let rec choose t selector order ~reading ~wanted =
   let of_records ranges ~points ~backwards ~exact ~whole =
     { scans = [ { source = Records; runs = [ { prefix = 0; ranges; inside = [] } ]; points; values = []; backwards; once = false; certain = exact; expected = None } ];
-      nearest = None; text = None; merged = false; sorted = true; loose = false; each = 0; exact; whole; instead = None }
+      nearest = None; text = None; merged = false; sorted = true; loose = false; each = 0; nulls = 0; exact; whole; instead = None }
   in
   match Matcher.id ?collation:t.collation selector with
   (* the most frequent query of all, which needs no thought *)
@@ -506,37 +507,60 @@ and by_text t selector text sort ~reading =
   searched words (Option.map (fun _ -> others ()) text.around) sort
 
 (* What it costs to read all that a plan leads to. *)
-let to_read t plan =
-  let read scan = t.estimate scan * match scan.source with Records -> t.costs.lying | Entries _ -> t.costs.fetched in
+let to_read t (plan : _ t) =
+  let each = function Records -> t.costs.lying | Entries _ -> t.costs.fetched in
+  let read scan = t.estimate scan * (each scan.source + if plan.sorted then 0 else t.costs.sorted) in
   List.fold_left (fun n scan -> n + read scan) 0 plan.scans
 
-(* ---- one document for each value ---------------------------------------------------------------------------------- *)
+(* ---- one document of each group ------------------------------------------------------------------------------------ *)
 
-(* What it costs to go from one value to the next, with the document. How many there are nobody knows: the search for them is given up
-   when it has cost a tenth of what it costs to read all. *)
+(* what it costs to go from one group to the next, with the document *)
 let jump = 40
 
-let one_of_each t ?collation selector name =
-  let nodes = Facts.conjuncts (Matcher.simplified selector) and up_to (f : Key.field) = String.equal f.name name in
-  let of_index (w : _ way) =
+(* The groups lie in the index one after the other, up or down as the order wants it that they have in themselves. As they lie is by the
+   [_id], or as the entries of one key come, if no other field is in between. *)
+let group_by_group t ?collation nodes (one : Grouping.single) i =
+  let { spec; arrays; _ } = t.about i in
+  let natural = match one.order with [ ("$natural", dir) ] -> Some dir | _ -> None in
+  let order =
+    match natural with
+    | Some dir -> if t.ties_by_id then [ ("_id", dir) ] else []
+    | None -> List.filter (fun (name, _) -> not (List.mem name one.by)) one.order
+  in
+  let backwards =
+    match (natural, order) with
+    | Some dir, _ -> dir < 0
+    | None, (name, dir) :: _ -> List.exists (fun (f : Key.field) -> String.equal f.name name && f.down <> (dir < 0)) spec.fields
+    | None, [] -> false
+  in
+  let by = List.filter (fun (f : Key.field) -> List.mem f.name one.by) spec.fields in
+  let is_plain (f : Key.field) arrays = arrays = 0 || one.elements || not (List.mem f.name one.by || List.mem_assoc f.name order) in
+  let mask n (f : Key.field) = if List.mem f.name one.apart then 1 lsl n else 0 in
+  let through (w : _ way) =
     match w.through with
-    | [ ({ source = Entries i; runs = [ _ ]; _ } as scan) ] when not w.merged ->
-      let fields = (t.about i).spec.fields in
+    | [ ({ source = Entries _; runs = [ _ ]; _ } as scan) ] when (not w.merged) && not (natural <> None && w.loose) ->
       let anything (f : Key.field) = { turned = f.down; within = []; place = None } in
-      let scan = { scan with once = false; values = (if scan.values = [] then List.map anything fields else scan.values) } in
-      Option.map (fun before -> (scan, before + 1)) (List.find_index up_to fields)
+      let values = if scan.values = [] then List.map anything spec.fields else scan.values in
+      let last = List.fold_left (fun (n, last) f -> (n + 1, if List.memq f by then n else last)) (0, 0) spec.fields |> snd in
+      Some ({ w with through = [ { scan with once = false; values } ] }, last + 1, List.fold_left ( lor ) 0 (List.mapi mask spec.fields))
     | _ -> None
   in
-  let cost = cost t unsorted ~reading:true ~wanted:max_int in
+  if List.compare_lengths by one.by <> 0 || not (List.for_all2 is_plain spec.fields arrays) then []
+  else
+    let there = if one.elements then List.map (fun name -> Selector.Field (name, Exists)) one.by else [] in
+    let sort = { by = List.map (fun (f : Key.field) -> (f.name, if f.down <> backwards then -1 else 1)) by @ order; collation } in
+    let cost = cost t unsorted ~reading:true ~wanted:max_int in
+    List.filter_map through (snd (ways { t with indexes = [ i ] } cost sort (there @ nodes)))
+
+let one_of_each t ?collation selector one ~other =
   let in_an_order = Matcher.near selector = None && Matcher.text selector = None && Option.is_none (insisted_texts t) in
-  let in_order = if in_an_order then snd (ways t cost { by = [ (name, 1) ]; collation } (Field (name, Exists) :: nodes)) else [] in
-  match least (cost ~sorting:false) (List.filter (fun w -> of_index w <> None) in_order) with
-  | None -> None
-  | Some w ->
-    let other = search t nodes unsorted ~reading:true ~wanted:max_int in
-    let enough = to_read t other / jump / 10 in
-    let plan (scan, each) = followed { w with through = [ scan ] } ~each ~instead:(enough, other) in
-    if enough = 0 then None else Option.map plan (of_index w)
+  let nodes = Facts.conjuncts (Matcher.simplified selector) and enough = to_read t other / jump in
+  if enough = 0 || not in_an_order then None
+  else
+    let found = List.concat_map (group_by_group t ?collation nodes one) t.indexes in
+    let least = least (cost t unsorted ~reading:true ~wanted:max_int ~sorting:false) (List.map (fun (w, _, _) -> w) found) in
+    let plan w = let _, each, nulls = List.find (fun (other, _, _) -> other == w) found in followed w ~each ~nulls ~instead:(enough, other) in
+    Option.map plan least
 
 (* ---- from near to far --------------------------------------------------------------------------------------------- *)
 
@@ -562,7 +586,7 @@ let toward t nodes (near : Matcher.near) i =
   | _ -> None
 
 let by_nearest ?instead way =
-  { scans = []; nearest = Some way; text = None; merged = false; sorted = true; loose = false; each = 0; exact = true; whole = false; instead }
+  { scans = []; nearest = Some way; text = None; merged = false; sorted = true; loose = false; each = 0; nulls = 0; exact = true; whole = false; instead }
 
 let towards t selector i =
   let nodes = Facts.conjuncts (Matcher.simplified selector) in
