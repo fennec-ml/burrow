@@ -40,6 +40,7 @@ const topics = {
     };
   },
   geo: find("places"),
+  matching: (c) => { fill("m", c.docs.map((d, i) => ({ _id: i, ...d }))); return find("m")(c); },
   update: (c) => {
     fill("u", c.d ? [Object.assign({ _id: 1 }, c.d)] : []);
     const r = update(c);

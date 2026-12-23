@@ -1,17 +1,22 @@
 type t = nativeint
 type range = Query.Plan.range = { lo : string; hi : string option }
-type run = Query.Plan.run = { prefix : int; ranges : range list }
-type part = { table : Burrow_lmdb.dbi; entries : bool; backwards : bool; runs : run list }
+type value = Query.Plan.value = { turned : bool; within : range list }
+type run = { table : Burrow_lmdb.dbi; index : bool; prefix : int; ranges : range list; values : value list }
+type part = { backwards : bool; runs : run list }
+type how = { once : bool; each : int; whole : int }
 
-external open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> once:bool -> at_once:int -> part list -> t = "burrow_scan_open"
+external open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> how -> at_once:int -> part list -> t = "burrow_scan_open"
 external close : t -> unit = "burrow_scan_close" [@@noalloc]
 external at_end : t -> bool = "burrow_scan_ended" [@@noalloc]
+external documents : t -> int = "burrow_scan_documents" [@@noalloc]
+external passed : t -> int array = "burrow_scan_passed"
 external next : t -> Query.Matcher.test option -> int -> int = "burrow_scan_next"
 external count : t -> Query.Matcher.test option -> int = "burrow_scan_count"
 external skip : t -> most:int -> int = "burrow_scan_skip"
 external items : t -> Raw.t list = "burrow_scan_items"
-external passed : t -> int array = "burrow_scan_passed"
+external estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> string option -> int = "burrow_scan_estimate"
 
 let fill t test = ignore (next t test max_int)
 let next t test ~most = if next t test most = 0 then [] else items t
 let count t test = let sure = count t test in (sure, items t)
+let estimate txn table { lo; hi } = estimate txn table lo hi

@@ -16,12 +16,15 @@ val id_is_cut : string -> bool
 val shorten : string -> string
 (** Itself, if it is no longer than {!longest}. *)
 
-type entries = { keys : string list;  (** sorted; to be followed by the id *) opened : bool; cut : bool }
+type entries = { keys : string list;  (** sorted; to be followed by the id *) arrays : int list; cut : bool }
 
 val entries : Query.Key.spec -> Bson.t -> entries
+
+val whole : 'i Query.Plan.source -> int
+(** Of a key as it is here, the bytes that are the values themselves for sure. *)
 
 val fit : 'i Query.Plan.scan -> 'i Query.Plan.scan
 (** Itself, unless it looks for something longer. Then it finds what begins alike too, and in no order. *)
 
-val is_id : Query.Plan.range -> bool
-(** Of the records: whether this is one id, of which the key says all. *)
+val fitting : 'i Query.Plan.t -> 'i Query.Plan.t
+(** The same with these scans. *)

@@ -1,0 +1,23 @@
+(
+ --Werror
+ --opt=3
+ --disable=inline
+ --wrap-with-fun=burrow
+ --no-runtime
+ -w
+ no-overriding-primitive
+ -w
+ no-overriding-primitive-purity
+ +stdlib.js
+ +ints.js
+ +mlBytes.js
+ +compare.js
+ +domain.js
+ +fail.js
+ +int64.js
+ +obj.js
+ +array.js
+ +format.js
+ +hash.js
+ +ieee_754.js
+ +jslib.js)

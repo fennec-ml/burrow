@@ -24,6 +24,15 @@ let%test_unit "every type comes back as it was" =
   check_eq "all together" ~show:Bson.to_string ~equal:Bson.same ~expected:d ~got:(round d);
   List.iter (fun (name, v) -> check_eq name ~show:Bson.to_string ~equal:Bson.same ~expected:(Bson.doc [ (name, v) ]) ~got:(Codec.decode_fields [ name ] (Codec.encode d))) every
 
+let%test_unit "the length without the bytes" =
+  let is what doc = check_eq what ~show:string_of_int ~expected:(String.length (Codec.encode doc)) ~got:(Codec.length doc) in
+  is "every type" (Bson.doc every);
+  is "each in an array of 101" (Bson.doc (List.map (fun (name, v) -> (name, Bson.Array (List.init 101 (fun _ -> v)))) every));
+  let levels n = List.fold_left (fun d _ -> Bson.doc [ ("a", d) ]) (Bson.int 1) (List.init n Fun.id) in
+  let deeper d = match Codec.length ~deepest:3 d with _ -> false | exception Refused.Refused (15, _) -> true in
+  check "3 levels, and an empty one" ((not (deeper (levels 3))) && not (deeper (Bson.doc [ ("a", Bson.doc [ ("a", Bson.doc [ ("a", Bson.doc []) ]) ]) ])));
+  check "4 levels" (deeper (levels 4))
+
 let%test_unit "the bytes are those of the specification" =
   let is what bytes doc = check_eq what ~show:to_hex ~expected:(hex bytes) ~got:(Codec.encode (Bson.doc doc)) in
   is "empty" "05000000 00" [];

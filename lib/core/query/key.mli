@@ -44,7 +44,8 @@ type entries = {
   keys : string list;
       (** the values of the fields one behind the other, as {!Key_codec.encode} has them, turned around where a field goes down.
           Distinct, in order; none for a document that the index says nothing of *)
-  opened : bool;  (** there is an array at one of the fields or on the way, of which the index knows the elements and not the whole *)
+  arrays : int list;
+      (** {!Path.arrays} of each field, or nothing if there are none. Of an array the index knows the elements and not the whole. *)
 }
 
 val entries : spec -> Bson.t -> entries

@@ -1,7 +1,7 @@
 (** Which values of an index a query reads, as MongoDB writes it.
 
     {[
-      Bounds.shown (Bounds.of_scan spec selector scan)
+      Index_bounds.shown (Index_bounds.of_scan spec selector scan)
       (* { city: [ "[\"Bonn\", \"Bonn\"]" ], age: [ "(18, inf]" ] } *)
     ]}
 

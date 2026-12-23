@@ -50,7 +50,7 @@ val aggregate :
 val first : ?vars:Query.Expr.vars -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
 (** What {!aggregate} begins with. *)
 
-val planned_as : _ Catalog.work -> Catalog.collection -> Observer.query -> Query.Plan.facts Query.Plan.t
+val planned_as : _ Catalog.work -> Catalog.collection -> Observer.query -> Query.Plan.about Query.Plan.t
 (** How a query would be followed, with no scans at all in a collection that has no documents yet. *)
 
 val explain : _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t

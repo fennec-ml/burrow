@@ -37,7 +37,7 @@ let%test_unit "the contract, through the driver, logged in" =
       check_eq "a reader reads" ~expected:1 ~got:(Burrow_db.count read_only (d []));
       refused 13 (fun () -> Burrow_db.insert read_only (d []));
       let stranger = Burrow_db.collection (connect "ada:wrong") "c" in
-      check_raises "a wrong password" (function Client.Unreachable _ -> true | _ -> false) (fun () -> Burrow_db.insert stranger (d [])))
+      refused 18 (fun () -> Burrow_db.insert stranger (d [])))
 
 let%test_unit "encrypted" =
   need_ports ();

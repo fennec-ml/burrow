@@ -42,6 +42,10 @@ let%test_unit "a find" =
       shows "with some fields" {|PROJECTION_SIMPLE {s: 1} (FETCH 4 docs (IXSCAN n_1 "[3, 3]" 4 keys))|} [ filter [ ("n", i 3) ]; ("projection", d [ ("s", i 1) ]) ];
       shows "this or that" {|SUBPLAN (FETCH 6 docs (OR (IXSCAN n_1 "[3, 3]" 4 keys, IXSCAN t_1 "[5, 5]" 2 keys)))|}
         [ filter [ ("$or", l [ d [ ("n", i 3) ]; d [ ("t", i 5) ] ]) ] ];
+      shows "or this, in one order" {|SUBPLAN (FETCH 8 docs (SORT_MERGE (IXSCAN n_1_m_-1 "[3, 3]" "[MaxKey, MinKey]" 4 keys, IXSCAN n_1_m_-1 "[5, 5]" "[inf, 3)" 4 keys)))|}
+        [ filter [ ("$or", l [ d [ ("n", i 3) ]; d [ ("n", i 5); ("m", d [ ("$gt", i 3) ]) ] ]) ]; ("sort", d [ ("m", i (-1)) ]) ];
+      shows "two values of one field" {|FETCH {s: {$eq: "x3"}} 8 docs (IXSCAN n_1 "[3, 3]" "[5, 5]" 8 keys)|}
+        [ filter [ ("$or", l [ d [ ("n", i 3) ]; d [ ("n", i 5) ] ]); ("s", s "x3") ] ];
       shows "by an index that has all of them" {|FETCH {n: {$eq: 3}} 40 docs (IXSCAN t_1 "[MinKey, MaxKey]" 80 keys)|} [ filter [ ("n", i 3) ]; ("hint", s "t_1") ];
       shows "without an index" {|COLLSCAN {n: {$eq: 3}} 40 docs|} [ filter [ ("n", i 3) ]; ("hint", d [ ("$natural", i 1) ]) ];
       shows "what nothing can match" "EOF predicateEvalsToFalse" [ filter [ ("n", d [ ("$in", l []) ]) ] ];
@@ -52,7 +56,7 @@ let%test_unit "a find" =
         (d [ ("$and", l [ d [ ("n", d [ ("$gte", i 2) ]) ]; d [ ("s", d [ ("$exists", yes) ]) ]; d [ ("n", d [ ("$not", d [ ("$eq", i 5) ]) ]) ] ]) ]) answer;
       is "which collection" "queryPlanner.namespace" (s "t.c") answer;
       is "how many" "executionStats.nReturned" (i 28) answer;
-      is "of how many" "executionStats.totalDocsExamined" (i 32) answer)
+      is "of how many" "executionStats.totalDocsExamined" (i 28) answer)
 
 let%test_unit "other commands" =
   with_client (fun _ run ->

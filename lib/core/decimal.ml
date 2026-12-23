@@ -50,7 +50,8 @@ let make ~neg ~digits ~exp =
     if String.length digits > precision then Finite { neg; digits = String.sub digits 0 precision; exp = exp + extra + 1 }
     else Finite { neg; digits; exp = exp + extra }
 
-let of_string s =
+(* [finish] makes a number of the digits that were read *)
+let read finish s =
   let n = String.length s in
   let neg = n > 0 && s.[0] = '-' in
   let from = if n > 0 && (s.[0] = '-' || s.[0] = '+') then 1 else 0 in
@@ -74,8 +75,10 @@ let of_string s =
     let digits = whole ^ part in
     match exp with
     | Some exp when digits <> "" && String.for_all (fun c -> c >= '0' && c <= '9') digits ->
-      Some (make ~neg ~digits ~exp:(exp - String.length part))
+      Some (finish ~neg ~digits ~exp:(exp - String.length part))
     | _ -> None)
+
+let of_string s = read make s
 
 let to_string = function
   | Nan -> "NaN"
@@ -123,6 +126,11 @@ let to_float = function
   | Infinity { neg } -> if neg then Float.neg_infinity else Float.infinity
   | Finite _ as d -> float_of_string (to_string d)
 
+(* 0.1 is a little more than a tenth. Sixty digits of a double tell it from any number of 34. *)
+let in_full f =
+  if not (Float.is_finite f) then of_float f
+  else Option.get (read (fun ~neg ~digits ~exp -> Finite { neg; digits = strip digits; exp }) (Printf.sprintf "%.59e" f))
+
 let compare_digits a b =
   match Int.compare (String.length a) (String.length b) with 0 -> String.compare a b | c -> c
 
@@ -147,6 +155,9 @@ let compare a b =
         in
         if a.neg then -c else c)
   | _ -> Int.compare (class_of a) (class_of b)
+
+(* rounding keeps the order, so the double has to be seen in full only where the decimal rounds to it *)
+let compare_float d f = match Float.compare (to_float d) f with 0 -> compare d (in_full f) | c -> c
 
 let add_digits a b =
   let len = max (String.length a) (String.length b) in
@@ -218,6 +229,21 @@ let mul a b =
   | Infinity { neg }, Finite f | Finite f, Infinity { neg } -> if is_zero f.digits then Nan else Infinity { neg = neg <> f.neg }
   | Infinity a, Infinity b -> Infinity { neg = a.neg <> b.neg }
 
+(* as at school: the quotient and what is left *)
+let divide n by =
+  let quotient = Buffer.create (String.length n) and rest = ref "0" in
+  String.iter
+    (fun c ->
+      let r = ref (strip (!rest ^ String.make 1 c)) and q = ref 0 in
+      while compare_digits !r by >= 0 do
+        r := sub_digits !r by;
+        incr q
+      done;
+      rest := !r;
+      Buffer.add_char quotient (Char.chr (48 + !q)))
+    n;
+  (strip (Buffer.contents quotient), !rest)
+
 let div a b =
   match (a, b) with
   | Nan, _ | _, Nan | Infinity _, Infinity _ -> Nan
@@ -229,27 +255,35 @@ let div a b =
     else if is_zero x.digits then Finite { neg; digits = "0"; exp = x.exp - y.exp }
     else
       let shift = precision + 1 + String.length y.digits in
-      let n = x.digits ^ zeros shift in
-      let quotient = Buffer.create (String.length n) and rest = ref "0" in
-      String.iter
-        (fun c ->
-          let r = ref (strip (!rest ^ String.make 1 c)) and q = ref 0 in
-          while compare_digits !r y.digits >= 0 do
-            r := sub_digits !r y.digits;
-            incr q
-          done;
-          rest := !r;
-          Buffer.add_char quotient (Char.chr (48 + !q)))
-        n;
+      let digits, rest = divide (x.digits ^ zeros shift) y.digits in
       let ideal = x.exp - y.exp in
-      let digits = strip (Buffer.contents quotient) and exp = ideal - shift in
-      if is_zero !rest then
+      let exp = ideal - shift in
+      if is_zero rest then
         let digits, exp = trim_zeros ~until:ideal digits exp in
         make ~neg ~digits ~exp
       else make ~neg ~digits:(digits ^ "1") ~exp:(exp - 1)
+
+let rem a b =
+  match (a, b) with
+  | Nan, _ | _, Nan | Infinity _, _ -> Nan
+  | Finite _, Infinity _ -> a
+  | Finite x, Finite y ->
+    if is_zero y.digits then Nan
+    else
+      let exp = min x.exp y.exp in
+      let whole digits e = strip (digits ^ zeros (e - exp)) in
+      Finite { neg = x.neg; digits = snd (divide (whole x.digits x.exp) (whole y.digits y.exp)); exp }
 
 let round mode ~places = function
   | Finite { neg; digits; exp } when exp < -places ->
     Finite { neg; digits = shorten mode ~neg digits (-places - exp); exp = -places }
   | Finite { neg; digits; exp } when places < 0 && exp < 0 -> Finite { neg; digits; exp }
   | d -> d
+
+let to_int64 d =
+  match round `Down ~places:0 d with
+  | Finite { neg; digits; exp } as whole when compare whole d = 0 ->
+    if is_zero digits then Some 0L
+    else if String.length digits + exp > 19 then None
+    else Int64.of_string_opt ((if neg then "-" else "") ^ digits ^ zeros exp)
+  | _ -> None

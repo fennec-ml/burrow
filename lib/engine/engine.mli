@@ -190,7 +190,7 @@ val below : t -> ?tx:session -> collection -> collection * Bson.t list
 
 val plan :
   t -> ?tx:session -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> collection -> Bson.t ->
-  Query.Plan.facts Query.Plan.t
+  Query.Plan.about Query.Plan.t
 (** How a query would be answered: which indexes it reads, from where to where. There is nothing in it if the collection is not there.
     @raise Query.Refused.Refused (166) for a view: ask with its pipeline, see {!below} *)
 

@@ -32,6 +32,13 @@ type collection = {
   ensure_validator : Bson.t option -> unit;
 }
 
+exception Unreachable of { why : string; maybe_done : bool }
+
+let () =
+  Printexc.register_printer (function
+    | Unreachable { why; maybe_done } -> Some ("MongoDB server: " ^ why ^ if maybe_done then ", and it is not known whether this was done" else "")
+    | _ -> None)
+
 exception Try_again of exn
 
 type database = { collection : string -> collection; begin_ : unit -> session }

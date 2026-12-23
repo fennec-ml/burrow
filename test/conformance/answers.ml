@@ -43,13 +43,19 @@ let ask topic f =
   let show = shown topic in
   List.map (fun (q, answer) -> { asked = show q; mongod = expected show answer; burrow = said show (fun () -> f q) }) (questions topic)
 
-(* a browser and a small Linux do not know time zones by name *)
+(* a small Linux does not know time zones by name, and a browser neither these nor the categories of letters *)
 let zones = lazy (match Query.Calendar.zone "Europe/Berlin" 0L with (_ : int64) -> true | exception Refused.Refused _ -> false)
-let zoned r = List.mem "Europe" (String.split_on_char '"' (String.map (function '/' -> '"' | c -> c) r.asked))
+let categories = lazy (!Query.Pattern.categories "L" <> None)
+
+let mentions part r =
+  let n = String.length part in
+  List.exists (fun i -> String.sub r.asked i n = part) (List.init (max 0 (String.length r.asked - n + 1)) Fun.id)
+
+let answerable r = (Lazy.force zones || not (mentions "Europe/" r)) && (Lazy.force categories || not (mentions "\\p{" r || mentions "(*UCP)" r))
 
 (* every difference in one report, or nothing *)
 let differences rows =
-  match List.filter (fun r -> r.mongod <> r.burrow && (Lazy.force zones || not (zoned r))) rows with
+  match List.filter (fun r -> r.mongod <> r.burrow && answerable r) rows with
   | [] -> None
   | wrong ->
     let line r = Printf.sprintf "\n    %s\n      mongod %s\n      burrow %s" r.asked r.mongod r.burrow in
@@ -72,10 +78,16 @@ let ids docs = B.array (List.map (fun d -> field d "_id") docs)
 
 let find kind c q =
   let selector = field q "q" and fields = B.get q "fields" in
-  let near = Query.(Matcher.nearest (Matcher.compile selector)) <> None in
+  let near = Query.(Matcher.near (Matcher.compile selector)) <> None in
   let sort = match B.get q "sort" with None when not near -> Some by_id | sort -> sort in
   let found = kind.find c (Backend.query ~selector ?sort ?skip:(B.get_int q "skip") ?limit:(B.get_int q "limit") ?fields ()) in
   if fields = None then ids found else B.array found
+
+(* the documents come with the question *)
+let matching kind c q =
+  kind.clear c;
+  List.iteri (fun i d -> kind.insert c (B.Document (("_id", B.int i) :: B.fields d))) (Option.get (B.get_list q "docs"));
+  find kind c q
 
 let distinct kind c q = B.array (kind.distinct c (Option.get (B.get_string q "key")) (field q "q"))
 
@@ -130,10 +142,8 @@ let memory =
     insert = (fun c d -> ignore (Minimongo.insert c d));
     update =
       (fun c ~upsert ?filters q u ->
-        let before = Minimongo.(fetch (find c ())) in
-        let n = Minimongo.update c ~upsert ?filters q u in
-        let after = Minimongo.(fetch (find c ())) in
-        (n, if before = [] || List.equal Bson.same before after then 0 else 1));
+        let changed = Minimongo.modify c ~upsert ?filters (Backend.query ~selector:q ~limit:1 ()) u in
+        (List.length changed, List.length (List.filter (function Some was, is -> was != is | None, _ -> false) changed)));
     aggregate = (fun c stages -> Minimongo.aggregate ~others:other c stages);
     distinct = (fun c key selector -> Minimongo.distinct c ~key ~selector ());
     index =
@@ -161,6 +171,7 @@ let topics =
     ("distinct", both "docs" [ "age"; "tags"; "a.b" ] "distinct" distinct);
     ("what an index refuses", fun () -> ask "indexes" (indexes memory ~fresh:Minimongo.create));
     ("places", found "places" [] "geo");
+    ("matching", fun () -> ask "matching" (matching memory (filled "values")) @ ask "matching" (matching memory (filled "values" ~indexes:[ "a" ])));
     ("update", fun () -> ask "update" (update memory (Minimongo.create ())));
     ("change streams", fun () -> ask "changes" changes);
     ("aggregate", fun () -> Hashtbl.replace others "others" (filled "others"); ask "aggregate" (aggregate memory (filled "docs")));

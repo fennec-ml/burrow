@@ -17,9 +17,9 @@ type t
 val find : unit -> string option
 (** The [mongod] that is installed: on the [PATH], or where the usual installers put it. *)
 
-val start : ?dir:string -> ?port:int -> unit -> t
+val start : ?dir:string -> ?port:int -> ?arguments:string list -> unit -> t
 (** Returns when it can be written to, which takes about a second. Without [dir] its data is temporary, and gone when it stops.
-    Without [port] it gets a free one.
+    Without [port] it gets a free one. [arguments] are more for its command line, such as [["--setParameter"; "enableTestCommands=1"]].
     @raise Failure if there is no [mongod], or it does not start, and then with the end of its log *)
 
 val uri : ?db:string -> t -> string

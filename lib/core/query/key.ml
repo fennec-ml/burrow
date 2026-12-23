@@ -51,7 +51,7 @@ let filter (v : Bson.t) =
   let names = names_in v in
   List.iter (fun name -> if List.mem name names then Refused.refuse 224 "%s is not allowed in this context" name) [ "$expr"; "$jsonSchema" ];
   let m = Matcher.compile v in
-  if Matcher.nearest m <> None then Refused.refuse 5626500 "$near is not allowed in this context";
+  if Matcher.near m <> None then Refused.refuse 5626500 "$near is not allowed in this context";
   (v, m)
 
 (* the field below which the wildcard stands is in it already, and so is what is under that *)
@@ -141,28 +141,30 @@ let known t all =
 
 (* ---- what it has for a document --------------------------------------------------- *)
 
-let opens (spec : spec) doc = List.exists (fun (f : field) -> Path.opens f.path doc) spec.fields
+let arrays (spec : spec) doc =
+  let of_field (f : field) = Path.arrays f.path doc in
+  if List.for_all (fun f -> of_field f = 0) spec.fields then [] else List.map of_field spec.fields
 
 let tuples (spec : spec) doc =
   match spec with
   | { kind = Sphere | Plane | Wildcard; _ } -> []
   | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
-  | { kind = Hashed; _ } when opens spec doc -> Refused.refuse 16766 "hashed indexes do not currently support array values"
+  | { kind = Hashed; _ } when arrays spec doc <> [] -> Refused.refuse 16766 "hashed indexes do not currently support array values"
   | { sparse; fields; _ } -> Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc
 
 let encode (spec : spec) values =
   let one (f : field) v = let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
   match (spec.fields, values) with [ f ], [ v ] -> one f v | fields, _ -> String.concat "" (List.map2 one fields values)
 
-type entries = { keys : string list; opened : bool }
+type entries = { keys : string list; arrays : int list }
 
-let none = { keys = []; opened = false }
+let none = { keys = []; arrays = [] }
 
 let entries spec doc =
   match tuples spec doc with
   | [] -> none
-  | [ values ] -> { keys = [ encode spec values ]; opened = opens spec doc }
-  | several -> { keys = List.sort_uniq String.compare (List.map (encode spec) several); opened = true }
+  | [ values ] -> { keys = [ encode spec values ]; arrays = arrays spec doc }
+  | several -> { keys = List.sort_uniq String.compare (List.map (encode spec) several); arrays = arrays spec doc }
 
 let rec minus a b =
   match (a, b) with

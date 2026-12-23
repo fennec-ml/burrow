@@ -1,0 +1,45 @@
+; The pure part of Burrow for JavaScript. The sources are those of lib/core, compiled once more here, where stdlib/ has what
+; JavaScript brings along itself. That and the runtime below make it a quarter smaller.
+
+(copy_files#
+ (files ../../lib/core/*.{ml,mli}))
+
+(copy_files#
+ (files ../../lib/core/query/*.{ml,mli}))
+
+(copy_files#
+ (files stdlib/*.ml))
+
+; What is left out is for a network, or has nothing to do in a browser.
+
+(executable
+ (name engine)
+ (modules
+  :standard
+  \
+  burrow_core
+  gridfs
+  memory
+  url)
+ (modes js)
+ (flags
+  (:standard -no-alias-deps -w -49))
+ (js_of_ocaml
+  (enabled_if %{bin-available:js_of_ocaml})
+  (compilation_mode whole_program)
+  (sourcemap no)
+  (flags
+   (:include flags))
+  (javascript_files runtime.js)))
+
+; Burrow as one function that gives back its exports. js_of_ocaml looks for CommonJS, of which there is none in an ES module.
+
+(rule
+ (enabled_if %{bin-available:js_of_ocaml})
+ (action
+  (with-stdout-to
+   engine.js
+   (progn
+    (echo "const module = undefined;\n")
+    (cat engine.bc.js)
+    (echo "\nexport default burrow;\n")))))
