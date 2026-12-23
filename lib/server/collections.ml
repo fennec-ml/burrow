@@ -34,7 +34,7 @@ let drop_database (ask : Ask.t) =
   Profiles.over ask.server.profiles ask.db;
   []
 
-let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag) ]
+let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag); Meant.field ]
 
 let split what ns =
   let invalid ns = Refused.refuse 73 "Invalid %s namespace: %s" what ns in
@@ -55,6 +55,7 @@ let rename (ask : Ask.t) =
   let here = { ask with db } and there = { ask with db = into_db } in
   if db = into_db && name = into then Refused.refuse 20 "Can't rename a collection to itself";
   if List.mem "system.js" [ name; into ] then Refused.refuse 20 "renaming system.js collection or renaming to system.js is not allowed";
+  if db <> into_db && Fields.there ask.cmd Meant.name then Refused.refuse 72 "Cannot provide an expected collection UUID when renaming across databases";
   if not (Databases.valid_name into_db) then Refused.refuse 73 "Invalid target namespace: %s.%s" into_db into;
   let check what (ask : Ask.t) name =
     try ignore (Ask.to_write ask (Ask.collection_name ask (Some (String name)))) with
@@ -62,6 +63,7 @@ let rename (ask : Ask.t) =
   in
   check "source" here name;
   check "target" there into;
+  Meant.check here name ask.cmd;
   let is_view (_, c) = Engine.is_view c and replace = Fields.flag ask.cmd "dropTarget" in
   match Ask.existing here name with
   | None when db = into_db -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
@@ -118,5 +120,5 @@ let databases (ask : Ask.t) =
   let all = List.filter_map one (List.filter may_see (Databases.names ask.server.databases)) in
   let shown = selected ask (List.map snd all) in
   let total = List.fold_left (fun n (used, doc) -> if List.memq doc shown then n + used else n) 0 all in
-  Answer.values
-    (("databases", Bson.Array shown) :: if only_names then [] else [ ("totalSize", Bson.Int64 (Int64.of_int total)); ("totalSizeMb", Int64 (Int64.of_int (total / 1_000_000))) ])
+  let long n = Bson.Int64 (Int64.of_int n) in
+  Answer.values (("databases", Bson.Array shown) :: if only_names then [] else [ ("totalSize", long total); ("totalSizeMb", long (total / 1_000_000)) ])

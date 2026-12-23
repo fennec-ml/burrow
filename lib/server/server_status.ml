@@ -47,7 +47,8 @@ let memory () =
 (* what the databases that are open have removed by themselves *)
 let expired (server : Server.t) =
   let all = List.map (fun (_, engine) -> Engine.expired engine) (Databases.opened server.databases) in
-  let documents = List.fold_left (fun n (e : Engine.expired) -> n + e.documents) 0 all and passes = List.fold_left (fun n (e : Engine.expired) -> max n e.passes) 0 all in
+  let documents = List.fold_left (fun n (e : Engine.expired) -> n + e.documents) 0 all in
+  let passes = List.fold_left (fun n (e : Engine.expired) -> max n e.passes) 0 all in
   Bson.doc [ ("deletedDocuments", long documents); ("passes", long passes) ]
 
 let sections ~commands ~up (ask : Ask.t) : (string * (unit -> Bson.t)) list =

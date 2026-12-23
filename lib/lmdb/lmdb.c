@@ -13,6 +13,7 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
+#include "bytes.h"
 #include "env.h"
 
 static ssize_t write_pages(MDB_env *, const struct iovec *parts, int n, off_t at);
@@ -26,25 +27,26 @@ static ssize_t write_page(MDB_env *env, const void *data, size_t size, off_t at)
 
 static int take(burrow_lock *l) { return (errno = burrow_lock_take(l, !in_a_hurry)) ? -1 : 0; }
 
-static uint64_t first_eight(const void *at) {
-  uint64_t x;
-  memcpy(&x, at, sizeof x);
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-  x = __builtin_bswap64(x);
-#endif
-  return x;
-}
-
 /* as memcmp, but keys are short, and to look for one takes a dozen of these */
 static inline int compare_bytes(const void *a, const void *b, size_t n) {
   const unsigned char *x = a, *y = b;
   for (; n >= 8; x += 8, y += 8, n -= 8) {
-    const uint64_t p = first_eight(x), q = first_eight(y);
+    const uint64_t p = load_big(x), q = load_big(y);
     if (p != q) return p < q ? -1 : 1;
   }
   for (; n; x++, y++, n--) if (*x != *y) return *x < *y ? -1 : 1;
   return 0;
 }
+
+#if defined __linux__ && !defined __GLIBC__
+/* musl moves what overlaps word by word, and LMDB closes the gap in a page after each entry that it takes out. */
+static void *move(void *to, const void *from, size_t size) {
+  char between[4096];
+  if (size > sizeof between) return memmove(to, from, size);
+  return memcpy(to, memcpy(between, from, size), size);
+}
+#define memmove move
+#endif
 
 /* Nothing of what else this process has in its memory is to get into the file. LMDB would fill each page with zeros before
    it copies another one over it. MDB_NOMEMINIT saves that, and new memory is cleaned here: a page, or the last of several,
@@ -77,6 +79,7 @@ static void *clean(size_t size) {
 #include "mdb_padded.c"
 
 #undef memcmp
+#undef memmove
 #undef malloc
 #undef pwrite
 #undef writev

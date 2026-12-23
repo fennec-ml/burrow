@@ -6,7 +6,10 @@ let refuse_place fmt = Refused.refuse 73 fmt
 (* ---- a collection --------------------------------------------------------------------------------------- *)
 
 let stats_fields =
-  Fields.(make [ ("latencyStats", Part (make [ ("histograms", Flag) ])); ("storageStats", Part (make ~others:true [ ("scale", Number) ])); ("count", Object); ("queryExecStats", Object) ])
+  Fields.(
+    make
+      [ ("latencyStats", Part (make [ ("histograms", Flag) ])); ("storageStats", Part (make ~others:true [ ("scale", Number) ])); ("count", Object);
+        ("queryExecStats", Object) ])
 
 let is_object name code = function
   | Bson.Document _ -> ()
@@ -103,4 +106,6 @@ let of_ (ask : Ask.t) ?vars collection stages =
   | Document [ (("$indexStats" as stage), spec) ] :: rest, Some name -> of_the_collection ask stage name; Some (List.to_seq (index_stats ask name spec), rest)
   | Document [ (("$planCacheStats" as stage), spec) ] :: rest, Some name -> of_the_collection ask stage name; plan_stats ask name spec; Some (Seq.empty, rest)
   | Document [ ("$listSearchIndexes", _) ] :: _, _ -> Indexes.search ask
+  | Document [ ("$geoNear", _) ] :: _, Some name when Ask.existing ask name = None ->
+    Refused.refuse 26 "$geoNear needs a collection to run, but %s does not exist" (Ask.namespace ask name)
   | _ -> None

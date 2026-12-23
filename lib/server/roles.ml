@@ -97,8 +97,8 @@ let remove (ask : Ask.t) which =
   let gone = List.filter which (Accounts.made_roles accounts) in
   let had doc = List.exists (fun r -> List.mem r gone) (Accounts.roles_of doc) in
   let take_from collection =
-    let one doc = match Fields.text doc "_id" with Some id when had doc -> ignore (Users.change ask collection id (fun doc -> Users.with_roles doc (Users.removed gone))) | _ -> () in
-    List.iter one (Accounts.all accounts collection)
+    let from id = ignore (Users.change ask collection id (fun doc -> Users.with_roles doc (Users.removed gone))) in
+    List.iter (fun doc -> if had doc then Option.iter from (Fields.text doc "_id")) (Accounts.all accounts collection)
   in
   let e, c = Users.kept ask Accounts.roles in
   List.iter (fun r -> ignore (Engine.remove e c (Users.by_id (id r)))) gone;

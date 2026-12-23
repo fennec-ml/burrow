@@ -26,7 +26,9 @@ let change (ask : Ask.t) collection id f =
       | None -> false
       | Some doc -> ignore (Engine.update e ~tx c ~multi:false ~upsert:false (by_id id) (f doc)); true)
 
-let with_field doc name v = Bson.Document (List.map (fun (n, old) -> (n, if n = name then v else old)) (Bson.fields doc) @ if Bson.get doc name = None then [ (name, v) ] else [])
+let with_field doc name v =
+  let changed = List.map (fun (n, old) -> (n, if n = name then v else old)) (Bson.fields doc) in
+  Bson.Document (if Bson.get doc name = None then changed @ [ (name, v) ] else changed)
 
 (* ---- what a command says ------------------------------------------------------------------------------------ *)
 
@@ -63,8 +65,8 @@ let credentials (ask : Ask.t) ~user ~mechanisms password =
   let digested = not (Fields.flag ~default:true ask.cmd "digestPassword") in
   if List.mem Scram.Sha256 mechanisms then
     if digested then Refused.refuse 2 "Use of SCRAM-SHA-256 requires undigested passwords" else Password.check password;
-  let tuning = ask.server.tuning in
-  Account.with_password ~mechanisms ~digested ~pace:(fun () -> Running.step ask.running) ~rounds:(function Sha1 -> tuning.sha1_rounds | Sha256 -> tuning.sha256_rounds) ~user password
+  let rounds : Scram.mechanism -> int = function Sha1 -> ask.server.tuning.sha1_rounds | Sha256 -> ask.server.tuning.sha256_rounds in
+  Account.with_password ~mechanisms ~digested ~pace:(fun () -> Running.step ask.running) ~rounds ~user password
 
 (* ---- making and changing ---------------------------------------------------------------------------------------- *)
 

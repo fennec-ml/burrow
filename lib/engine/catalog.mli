@@ -1,8 +1,10 @@
 (** Which collections and indexes there are, on disk and in memory, and the transaction that everything else works in. *)
 
+type table
+
 type index = {
   spec : Query.Key.spec;
-  table : Store.db;  (** the encoded key and the document's id, to that id *)
+  table : table;  (** the encoded key and the document's id, to that id; see {!to_read} *)
   number : int;  (** of the table *)
   mutable arrays : int list;
       (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
@@ -49,6 +51,8 @@ type hint = {
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
+  mutable gone : (collection * [ `Dropped | `Replaced ]) list;
+      (** those that it has dropped, or put another one in the place of: it cannot use them any more *)
   mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
   mutable built : index list;  (** as [created] *)
   mutable log : Oplog.added;
@@ -66,6 +70,8 @@ type +'m work = {
   mutable misfit : (Bson.t -> unit) option;  (** who wants to know of those that it took all the same *)
   mutable unchecked : bool;  (** documents are written without validation *)
   mutable verbatim : bool;  (** empty timestamps in them stay empty *)
+  mutable written : int;  (** documents, since somebody has read *)
+  mutable gathered : (index * Filling.t) list;  (** see {!val:gathered} *)
 }
   constraint 'm = [< `R | `W ]
 
@@ -86,8 +92,29 @@ val changed_much : [ `W ] work -> collection -> unit
 (** In a way that would take long to say here. {!Commits} finds it out if somebody wants to know. *)
 
 val table : _ work -> collection -> Store.db option
+(** @raise Query.Refused.Refused (263) if it is [gone] *)
+
 val kind : _ work -> collection -> Kind.t
 val usable : _ work -> index -> bool
+val index_named : collection -> string -> index option
+
+(** {2 Entries of indexes that wait}
+
+    Where many documents are written one after the other, their entries are not put into the index one by one, where each would
+    look for its place from the root. They wait until somebody reads or the transaction ends, and go there in the order of their
+    keys. *)
+
+val gathered : [ `W ] work -> index -> Filling.t
+(** Where they wait. *)
+
+val settle : _ work -> unit
+(** Now they are there. This writes, so it comes before a scan is opened and not while one goes on. *)
+
+val to_read : _ work -> index -> Store.db
+(** @raise Invalid_argument if some still wait *)
+
+val to_write : index -> Store.db
+(** For whoever puts entries there himself. None may be waiting. *)
 
 val fresh : t -> _ Store.txn -> bool
 (** Whether the catalog is still as this one, or another process has changed it. *)
@@ -107,7 +134,7 @@ val passing : t -> string -> collection
 (** One that nobody else will ever ask for: when the transaction that makes it is over, it is dropped or has another name. *)
 
 val existing : ?within:_ work -> t -> string -> collection option
-(** A listed one, or one that this transaction has made. *)
+(** A listed one, and in a transaction one that it has made and none that it has dropped. *)
 
 val all : t -> collection list
 (** The listed ones, by name. *)
@@ -119,7 +146,7 @@ val create : t -> [ `W ] work -> collection -> Store.db
 (** Its table, made now if it is not listed. It is once the transaction is committed. *)
 
 val drop : t -> [ `W ] work -> collection -> unit
-(** The [collection] stays usable, and comes back with the next document. *)
+(** The [collection] stays usable for later transactions, and comes back with the next document. *)
 
 val rename : t -> [ `W ] work -> collection -> collection -> unit
 (** The other, which is not there or was just dropped, takes its tables, and this one is not there any more. Nothing is copied. *)

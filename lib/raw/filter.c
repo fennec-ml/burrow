@@ -4,6 +4,7 @@
 
 #include "area.h"
 #include "compare.h"
+#include "path.h"
 
 /* Matcher.condition */
 enum { Is, Lt, Lte, Gt, Gte, In, Pattern, Type, Size, Mod, Bits, Not, Element, Place };
@@ -143,7 +144,7 @@ static answer holds(raw v, value c) {
     case Type: return has_type(v, x);
     case Size: return has_size(v, Long_val(x));
     case Not: return opposite(holds_all(v, x));
-    case Place: return place_in(Field(x, 0), v);
+    case Place: return place_in(x, v);
     case Element: {
       if (v.type != ARRAY) return NO;
       rest r = inside(v);
@@ -195,11 +196,11 @@ static answer array_at_end(raw v, value at) {
 }
 
 static answer in_document(raw doc, value path, value at, int forks) {
-  value name = Field(path, 0), more = Field(path, 2);
+  value more = rest_of(path);
   raw v;
-  switch (lookup(inside(doc), name, &v)) {
+  switch (lookup(inside(doc), name_in(path), &v)) {
     case FOUND:
-      if (Is_some(more)) return on_path(v, Some_val(more), at, forks);
+      if (more) return on_path(v, more, at, forks);
       return v.type == ARRAY ? array_at_end(v, at) : holds(v, Field(at, CONDITION));
     case END: return yes(Bool_val(Field(at, MISSING)));
     default: return MAYBE;
@@ -208,21 +209,21 @@ static answer in_document(raw doc, value path, value at, int forks) {
 
 /* A number in the path means that element as well. A path that ends with a dot, Path.is_over, leads here and no further. */
 static answer in_array(raw array, value path, value at, int forks) {
-  value more = Field(path, 2);
-  if (Is_none(more) && string_size(Field(path, 0)) == 0) return array_at_end(array, at);
-  intnat index = Long_val(Field(path, 1)), i = 0;
+  value more = rest_of(path);
+  if (!more && string_size(name_in(path)) == 0) return array_at_end(array, at);
+  intnat index = number_in(path), i = 0;
   rest r = inside(array);
   field f;
   int found;
   answer a = NO;
   for (; a != YES && (found = next(&r, &f)) == FOUND; i++) {
     raw v = f.value;
-    if (i == index && v.type == DOCUMENT && Is_some(more) && ++forks > FORKS) return MAYBE;
+    if (i == index && v.type == DOCUMENT && more && ++forks > FORKS) return MAYBE;
     if (v.type == DOCUMENT) a = either(a, in_document(v, path, at, forks));
     else if (v.type == POINTER) a = MAYBE;
     if (i == index && a != YES) {
-      if (Is_none(more)) a = either(a, holds(v, Field(at, CONDITION)));
-      else if (v.type == DOCUMENT || v.type == ARRAY) a = either(a, on_path(v, Some_val(more), at, forks));
+      if (!more) a = either(a, holds(v, Field(at, CONDITION)));
+      else if (v.type == DOCUMENT || v.type == ARRAY) a = either(a, on_path(v, more, at, forks));
     }
   }
   return a != YES && found == BROKEN ? MAYBE : a;

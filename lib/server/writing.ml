@@ -208,6 +208,7 @@ let hinted into tx hint selector sort =
   else (Hint.name ~tx into.collection hint, Hint.within ~tx into.collection hint selector, Hint.order hint sort)
 
 let before_that check s = { s with run = (fun tx -> check (); s.run tx) }
+let if_meant ask name said s = if Fields.there said Meant.name then before_that (fun () -> Meant.check ask name said) s else s
 let is_pipeline = function Bson.Array _ -> true | _ -> false
 let not_again (ask : Ask.t) what = if ask.retry <> None then Refused.refuse 72 "Cannot use (or request) retryable writes with %s" what
 
@@ -295,11 +296,16 @@ let errors (outcome : outcome) =
 let again outcome = match List.rev outcome.again with [] -> [] | l -> [ ("retriedStmtIds", Bson.Array (List.map (fun i -> Bson.Int i) l)) ]
 let total outcome f = Bson.Int (List.fold_left (fun n (_, did) -> n + f did) 0 outcome.did)
 
-let insert_fields = shared @ Fields.[ ("documents", Each Object) ]
+(* the statements of a command that names one collection *)
+let run_all (ask : Ask.t) statement docs =
+  let meant = if_meant ask (Ask.collection ask) ask.cmd in
+  run ask ~ordered:(is_ordered ask) (List.mapi (fun index doc -> meant (statement index doc)) docs)
+
+let insert_fields = shared @ Fields.[ Meant.field; ("documents", Each Object) ]
 
 let insert_all (ask : Ask.t) =
   let into = into ask (Ask.collection ask) in
-  let outcome = run ask ~ordered:(is_ordered ask) (List.mapi (insert ask into) (batch ask "documents")) in
+  let outcome = run_all ask (insert ask into) (batch ask "documents") in
   Answer.values ([ ("n", total outcome (fun did -> did.n)) ] @ errors outcome @ again outcome)
 
 let update_statement =
@@ -307,7 +313,7 @@ let update_statement =
     [ ("q", Object); ("u", Any); ("c", Object); ("arrayFilters", Each Object); ("multi", Flag); ("upsert", Flag); ("upsertSupplied", Flag); ("collation", Object);
       ("sort", Object); ("hint", Any) ])
 
-let update_fields = shared @ Fields.[ ("updates", Each (Part update_statement)); ("let", Object) ]
+let update_fields = shared @ Fields.[ Meant.field; ("updates", Each (Part update_statement)); ("let", Object) ]
 
 let changes_of what = function
   | Some (Bson.Document _ as change) -> change
@@ -340,7 +346,7 @@ let update_all (ask : Ask.t) =
     check_change u;
     update ask into ~vars index u
   in
-  let outcome = run ask ~ordered:(is_ordered ask) (List.mapi statement (batch ask "updates")) in
+  let outcome = run_all ask statement (batch ask "updates") in
   let upserted (index, did) = Option.map (fun id -> Bson.doc [ ("index", Int index); ("_id", id) ]) did.upserted in
   let upserted = match List.filter_map upserted (List.rev outcome.did) with [] -> [] | l -> [ ("upserted", Bson.Array l) ] in
   Answer.values
@@ -349,7 +355,7 @@ let update_all (ask : Ask.t) =
 let delete_statement =
   Fields.(make ~needed:[ "q"; "limit" ] [ ("q", Object); ("limit", Any); ("collation", Object); ("hint", Any) ])
 
-let delete_fields = shared @ Fields.[ ("deletes", Each (Part delete_statement)); ("let", Object) ]
+let delete_fields = shared @ Fields.[ Meant.field; ("deletes", Each (Part delete_statement)); ("let", Object) ]
 
 let delete_all (ask : Ask.t) =
   let into = into ask (Ask.collection ask) and vars = Ask.vars ask ask.cmd in
@@ -365,7 +371,7 @@ let delete_all (ask : Ask.t) =
     Hint.check hint;
     delete ask into ~vars index ~selector:(Fields.object_ s "q") ~multi ~hint
   in
-  let outcome = run ask ~ordered:(is_ordered ask) (List.mapi statement (batch ask "deletes")) in
+  let outcome = run_all ask statement (batch ask "deletes") in
   Answer.values ([ ("n", total outcome (fun did -> did.n)) ] @ errors outcome @ again outcome)
 
 (* ---- one document, and what it was -------------------------------------------------------------------------------- *)
@@ -389,7 +395,8 @@ let changed (ask : Ask.t) into vars tx =
   in
   doing "findAndModify" ~read @@ fun () ->
   let before, after, r =
-    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ?vars ~make_id:(made_id ask) c selector what
+    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ?vars
+      ~make_id:(made_id ask) c selector what
   in
   let value = Option.fold ~none:Bson.Null ~some:show (if flag "new" then after else before) in
   let last =

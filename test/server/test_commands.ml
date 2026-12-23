@@ -54,7 +54,8 @@ let%test_unit "what findAndModify shows" =
 
 let%test_unit "a mistake says whether a statement was being carried out, and where" =
   with_client (fun _ run ->
-      ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
+      let list = l [ d [ ("a", l []) ]; d [ ("a", i 1) ] ] in
+      ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]); ("l", list) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
       ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("k", i 1) ]); ("name", s "k_1"); ("unique", yes) ] ]) ]);
       let says what why answer = is what "writeErrors.0.errmsg" (s why) answer in
       let update change = run [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i 1) ]); ("u", d [ change ]) ] ]) ] in
@@ -63,6 +64,10 @@ let%test_unit "a mistake says whether a statement was being carried out, and whe
       says "in an update" (during "update" ^ there) (update ("$set", d [ ("k", i 2) ]));
       says "at this field" (during "update" ^ "Cannot apply $inc to a value of non-numeric type. {_id: 1} has the field 'x' of non-numeric type string")
         (update ("$inc", d [ ("t.x", i 1) ]));
+      says "in this element" (during "update" ^ "The field 'l.1.a' must be an array but is of type int in document {_id: 1}")
+        (update ("$push", d [ ("l.$[].a", i 1) ]));
+      says "where there is no way on" (during "update" ^ "Cannot use the part (b) of (t.x.b) to traverse the element ({x: \"a\"})")
+        (update ("$pull", d [ ("t.x.b", i 1) ]));
       says "nothing was begun" "Cannot increment with non-numeric argument: {t.x: \"b\"}" (update ("$inc", d [ ("t.x", s "b") ]));
       match run [ ("findAndModify", s "c"); ("query", d [ ("_id", i 1) ]); ("update", d [ ("k", i 2) ]) ] with
       | exception Query.Refused.Refused (11000, why) -> check_eq "in the only one" ~expected:(during "findAndModify" ^ there) ~got:why
@@ -321,7 +326,17 @@ let%test_unit "a client that wants only what is stable" =
         [ [ ("distinct", s "c"); ("key", s "n") ]; [ ("isMaster", i 1) ]; [ ("findandmodify", s "c"); ("remove", yes) ]; find [ ("tailable", Bool false) ];
           [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
       List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
-        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
+        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ];
+          [ ("$changeStream", d [ ("showExpandedEvents", yes) ]) ] ];
+      let fresh = d [ ("$createObjectId", d []) ] and score = d [ ("$meta", s "textScore") ] in
+      List.iter (fun command -> refused 323 (fun () -> run (command @ strict)))
+        [ find [ ("filter", d [ ("$expr", fresh) ]) ]; find [ ("projection", d [ ("a", fresh) ]) ]; find [ ("sort", d [ ("a", score) ]) ];
+          [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", l [ d [ ("$set", d [ ("a", fresh) ]) ] ]) ] ]) ];
+          [ ("explain", d (find [ ("projection", d [ ("a", fresh) ]) ])) ]; [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("a", s "text") ]); ("name", s "a") ] ]) ] ];
+      let foremost = d [ ("$top", d [ ("output", s "$n"); ("sortBy", d [ ("n", i 1) ]) ]) ] in
+      is "one of many is, one of a list is not" "cursor.firstBatch.0.n" (i 0) (aggregate [ [ ("$group", d [ ("_id", Null); ("n", foremost) ]) ] ]);
+      check "what is only written down" (List.length (batch (aggregate [ [ ("$project", d [ ("a", d [ ("$literal", fresh) ]) ]) ] ])) = 3);
+      ignore (run ([ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("n", i 9) ]); ("u", d [ ("$currentDate", d [ ("a", yes) ]) ]) ] ]) ] @ strict));
       let more = [ ("getMore", cursor (run (find (("batchSize", i 1) :: strict)))); ("collection", s "c") ] in
       refused 347 (fun () -> run more);
       check "a cursor goes on for who says the same" (List.length (batch (run (more @ strict))) = 2);

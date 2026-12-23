@@ -43,8 +43,24 @@ sorts values, across all types, which makes every range of values a range of byt
 remembers that, because such an index still finds, but no longer sorts. The catalog and the log are tables too, so whatever changes them commits
 with the documents, or not at all.
 
-Vendored LMDB is 1.0, with a named semaphore for the writer: its default on Linux is a mutex that only the thread that took it can release, and a
-commit here waits for the disk in another thread than the one that began it.
+Vendored LMDB is 1.0, as it was released but for one line, which `lib/lmdb/dune` explains. `lmdb.c` takes it in as a whole and gives other answers to some
+of what it asks the system for: `disk.c` writes its pages, and its locks among processes are those of `lock.c`, which are free again when their holder is
+killed, and can be given back by another thread than the one that took them.
+
+## What a power failure leaves
+
+A commit gives all that it writes to the system, so the end of the process loses nothing. But the disk gets it from there in any order, and could have
+a meta page by the time the power fails, and not the pages that it leads to. LMDB would wait for the disk twice in each commit, first for the pages and then
+for the meta page. Here it never does, and `syncer.c` saves a state of the database now and then: all that was written goes to the disk, then the meta page
+of that state goes into another file, `sync.mdb`, and that to the disk, too. No page of it is used again before a later one is saved. Whoever opens the
+database first after the system was started anew puts that meta page back.
+
+So the three levels differ only in who waits. With `Full` a write returns when a state is saved that has it, and all that wait at a time wait for the same
+one. With `Relaxed` a thread saves one ten times a second, as long as there is something to save. With `No_sync` nobody does.
+
+LMDB does not use a page again as long as somebody reads a state that is older than the page's end, and the state that is saved is always being read. But a
+tenth of a second of small writes writes the same few pages thousands of times. So `pages.c` knows when a page was written as well, and those that came
+and went after the last one who reads are used again at once.
 
 ## A write
 
@@ -54,7 +70,12 @@ commits them together with one wait for the disk. A single writer pays for one w
 If nobody else is writing and nothing would wait, the caller does this itself and saves the way through the queue. Then the observers hear of it, and
 then the write returns.
 
-A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context.
+Where one transaction writes many documents, what they have in the indexes waits in memory (`Entries`) until one of these indexes is read or the transaction
+ends. Then it goes down in the order of the index: each page is written once, and gets full. An index that lets a key be there once cannot wait, for the next
+document has to know.
+
+A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context,
+or by its thread where there is no scheduler.
 
 ## A read
 
@@ -79,6 +100,25 @@ not sure, and OCaml decides about that document, or does the whole of it. So a n
 - A pointer into a value of OCaml does not outlive the call, for the collector moves values.
 - No call works on more than some thousand documents, since the other domains wait for it when they collect garbage.
 - No length that is read from a document is trusted.
+
+## For MongoDB's clients
+
+`lib/server` is a mongod to whoever connects, but it is the program itself that answers: each connection is a fiber beside its own. `Commands` is the one
+table of all commands, with their fields, whether they write, and what they are in a transaction; `Access` says what right each takes. The other files are
+called after what they are about. They only turn a question into one to the engine, and its answer into MongoDB's: what a query means is not decided here.
+
+- Documents go from the map of the file to the socket as the bytes that they are, unless a projection or a stage makes others of them.
+- A transaction of the program holds the writer until it ends. Clients take their time between two statements, so theirs are set aside when somebody waits:
+  what was written is taken back and done again before the next statement (`Transaction`). If the answers would not be the same then, the client begins
+  again, as after a conflict in MongoDB.
+- A write that has a number is written down with its answer in the commit that does it (`Retries`), so what is sent twice is done once, also after a crash.
+- One command can work for long inside a single document, or grow without end. `Pace` in `lib/core` counts such steps and calls back now and then. For a
+  command that is where others go on, and where it ends when its time is over, it has taken too much memory, somebody kills it, or its client has gone
+  (`Running`). `Turns` in the engine says in whose name a fiber works just then, since one often writes for others and must not end with them.
+- Every length that comes from a client is checked before anything is made for it, and there is a most of whatever a client can leave behind: cursors,
+  sessions, statements of a transaction, answers that nobody fetches.
+
+A mongod is asked for each answer first, for the documentation does not say which mistake is told first, nor with which number.
 
 ## On a MongoDB server
 
@@ -118,6 +158,7 @@ there is one for each database however many queries are observed.
 | `test/conformance` | The `*.txt` files have questions, and below each what a real `mongod` said. Memory has to give the same answers, with and without indexes; so do the engine, with five kinds of index, and JavaScript. `record.sh` asks again. |
 | `test/contract` | What every kind of database can do, as one program that runs on all of them: memory, disk, `mongod`, and the driver against our own server. |
 | `test/raw` | C against OCaml. |
+| `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. And processes are killed while they write. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |
 | `test/js` | The browser. |

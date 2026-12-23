@@ -43,7 +43,9 @@ let next ask (source : Cursors.source) ~docs ~wait =
     (some, f.most <= 0 || is_last some (Engine.at_end f.from), [])
   | Tail t ->
     let look () =
-      match Engine.next_encoded ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) t.from ~docs ~bytes:most_bytes with [] when not (Engine.at_end t.from) -> None | some -> Some some
+      match Engine.next_encoded ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) t.from ~docs ~bytes:most_bytes with
+      | [] when not (Engine.at_end t.from) -> None
+      | some -> Some some
     in
     let some = match look () with None when wait > 0. -> Running.waiting ask.running (fun () -> t.look_again ~seconds:wait look) | some -> some in
     (Option.value ~default:[] some, Engine.at_end t.from, [])
@@ -85,7 +87,7 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
   | _ -> invalid_arg "Batches: a cursor without a number"
 
 (* the collection of a cursor is gone, or there is no index for what was asked *)
-let before_it = [ 175; 291; 51174; 51175; 51183 ]
+let before_it = [ 27; 175; 291; 51174; 51175; 51183 ]
 
 let during ?(understood = ignore) what f =
   let told why = Printf.sprintf "Executor error during %s :: caused by :: %s" what why in

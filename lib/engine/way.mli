@@ -14,6 +14,9 @@ val plan : _ Catalog.work -> Catalog.collection -> Store.db -> Query.Matcher.t -
 val choose : _ Catalog.work -> Catalog.collection -> Store.db -> Query.Matcher.t -> Query.Sorter.t -> reading:bool -> wanted:int -> t
 (** A plan that is followed now. *)
 
+val one_of_each : _ Catalog.work -> Catalog.collection -> Store.db -> Query.Matcher.t -> string -> plan option
+(** See {!Query.Plan.one_of_each}. *)
+
 val again : _ Catalog.work -> Catalog.collection -> plan -> t
 (** To go on with a plan that was made before. *)
 
@@ -32,11 +35,14 @@ val explain : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> Bson.t
 val one_id : t -> string option
 (** The key of the one document that it is about. *)
 
-val scan : _ Store.txn -> Store.db -> ?at_once:int -> t -> Burrow_raw.Scan.t * (unit -> unit)
+val scan : _ Catalog.work -> Store.db -> ?at_once:int -> t -> Burrow_raw.Scan.t * (unit -> unit)
 (** What it leads to, see {!Store.scan}. *)
 
+val test : t -> Query.Matcher.t -> Query.Matcher.test option
+(** What is to be asked of the documents that a scan leads to, or nothing if they are those that match. *)
+
 val nearest :
-  _ Store.txn -> Store.db -> at_once:int -> ?behind:float * string -> t -> Catalog.index Query.Plan.nearest -> Query.Geo.centre ->
+  _ Catalog.work -> Store.db -> at_once:int -> ?behind:float * string -> t -> Catalog.index Query.Plan.nearest -> Query.Geo.centre ->
   Burrow_raw.Near.t * (unit -> unit)
 (** @param behind the last document that somebody has, see {!Burrow_raw.Near.way} *)
 

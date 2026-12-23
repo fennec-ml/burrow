@@ -31,7 +31,12 @@ let%test_unit "the time of a set, as somebody else says it is" =
   all_refused
     [ (14, time (i 5)); (40414, time (d [])); (14, time (d [ ("clusterTime", d []) ])); (0, time (d [ ("clusterTime", at 5); ("more", i 1) ]));
       (0, time (d [ ("clusterTime", at (now + (300 * a_day))); signature [ hash; ("keyId", long 0L) ] ])); (205, time (d [ ("clusterTime", at (now + (400 * a_day))) ]));
-      (40414, time (d [ ("clusterTime", at 5); signature [ hash ] ])); (14, time (d [ ("clusterTime", at 5); signature [ ("hash", s "x"); ("keyId", long 0L) ] ])) ]
+      (40414, time (d [ ("clusterTime", at 5); signature [ hash ] ])); (14, time (d [ ("clusterTime", at 5); signature [ ("hash", s "x"); ("keyId", long 0L) ] ])) ];
+  let after t more = ("readConcern", d (("afterClusterTime", at t) :: more)) and level name = ("level", s name) in
+  all_refused
+    [ (0, find [ after 5 [] ]); (0, find [ after now [ level "majority" ] ]); (72, find [ after 5 [ level "available" ] ]); (72, find [ after 5 [ level "linearizable" ] ]);
+      (72, find [ ("readConcern", d [ ("afterClusterTime", Timestamp { t = 0; i = 0 }) ]) ]); (72, find [ after (now + 60) [] ]);
+      (0, find [ after (now + 60) []; ("$clusterTime", d [ ("clusterTime", at (now + 60)) ]) ]) ]
 
 let%test_unit "numbers out of their range" =
   all_refused
@@ -106,6 +111,11 @@ let%test_unit "what there is not" =
        [ find [ ("collation", d [ ("locale", s "de") ]) ]; [ ("create", s "x"); ("capped", yes) ]; find [ ("returnKey", yes) ];
          find [ ("showRecordId", yes) ] ])
 
+let%test_unit "near a place, where there is no collection or no index" =
+  let near name = [ ("find", s name); ("filter", d [ ("p", d [ ("$near", l [ i 1; i 1 ]) ]) ]) ] in
+  let geo_near name = [ ("aggregate", s name); ("pipeline", l [ d [ ("$geoNear", d [ ("near", l [ i 1; i 1 ]); ("distanceField", s "far") ]) ] ]); ("cursor", d []) ] in
+  all_refused [ (0, near "none"); (291, near "c"); (26, geo_near "none"); (27, geo_near "c") ]
+
 let%test_unit "how sure a write is to be" =
   let with_ w = [ ("delete", s "c"); ("deletes", l [ d [ ("q", d [ ("a", i 9) ]); ("limit", i 0) ] ]); ("writeConcern", d [ ("w", w) ]) ] in
   all_refused [ (9, with_ nan); (9, with_ (i 51)); (9, with_ (d [])); (9, with_ (d [ ("a", s "x") ])); (9, with_ (s "a\000")); (9, with_ yes); (0, with_ Null); (0, with_ (s "majority")) ]
@@ -151,9 +161,10 @@ let%test_unit "what was being done when a document got in the way is told" =
   let all_at_once = l [ d [ ("$group", d [ ("_id", Null); ("x", d [ ("$sum", quotient) ]) ]) ] ] in
   says ("Executor error during aggregate command on namespace: t.c :: caused by :: " ^ wrong) [ ("aggregate", s "c"); ("pipeline", all_at_once); ("cursor", d []) ];
   let unknown = d [ ("$nope", i 1) ] in
-  let is_plain = function Query.Refused.Refused (2, why) -> not (String.starts_with ~prefix:"Executor" why) | _ -> false in
+  let is_plain = function Query.Refused.Refused ((2 | 27), why) -> not (String.starts_with ~prefix:"Executor" why) | _ -> false in
+  let without_an_index = d [ ("$text", d [ ("$search", s "tea") ]) ] in
   List.iter
     (fun command -> check_raises "nothing was being done yet" is_plain (fun () -> run command))
-    [ [ ("count", s "c"); ("query", unknown) ]; [ ("find", s "c"); ("filter", unknown) ]; [ ("count", s "v"); ("query", unknown) ] ]
+    [ [ ("count", s "c"); ("query", unknown) ]; [ ("find", s "c"); ("filter", unknown) ]; [ ("count", s "v"); ("query", unknown) ]; [ ("find", s "c"); ("filter", without_an_index) ] ]
 
 let () = exit (run ())

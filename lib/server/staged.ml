@@ -9,7 +9,8 @@ let make (ask : Ask.t) (e, c) ?hint ?(sort = Bson.Document []) stages =
   let base, below = Engine.below e ?tx c in
   let order = Hint.order hint sort in
   let first = Aggregate.of_find (Hint.within ?tx base hint (Document [])) in
-  { ns = Ask.namespace ask (Engine.name c); base; stages = first @ below @ stages; sort = (if Hint.is_natural order then Some order else None); hint = Hint.name ?tx base hint }
+  { ns = Ask.namespace ask (Engine.name c); base; stages = first @ below @ stages; sort = (if Hint.is_natural order then Some order else None);
+    hint = Hint.name ?tx base hint }
 
 let compile (ask : Ask.t) ?vars t = Aggregate.compile ?vars ~indexes:(Engine.indexes ?tx:(Ask.tx ask) t.base) t.stages
 

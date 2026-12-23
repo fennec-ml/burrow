@@ -6,10 +6,11 @@ let preference = Fields.(make ~others:true ~needed:[ "mode" ] [ ("mode", Text) ]
 let read_concern = Fields.(make [ ("level", Text); ("afterClusterTime", Time); ("atClusterTime", Time); ("afterOpTime", Object); ("provenance", Text) ])
 
 let fields =
-  Fields.[ ("$db", Text); ("lsid", Part (make ~needed:[ "id" ] [ ("id", Bytes); ("uid", Bytes) ])); ("txnNumber", Long); ("autocommit", Flag); ("startTransaction", Flag);
-           ("$clusterTime", Part cluster_time); ("$configTime", Any); ("$topologyTime", Any); ("$readPreference", Part preference); ("readConcern", Part read_concern);
-           ("writeConcern", Object); ("maxTimeMS", Number); ("comment", Any); ("apiVersion", Text); ("apiStrict", Flag); ("apiDeprecationErrors", Flag); ("$client", Any);
-           ("$audit", Any); ("mayBypassWriteBlocking", Flag); ("rawData", Flag); ("maxTimeMSOpOnly", Any); ("ok", Any) ]
+  Fields.[ ("$db", Text); ("lsid", Part (make ~needed:[ "id" ] [ ("id", Bytes); ("uid", Bytes) ])); ("txnNumber", Long); ("autocommit", Flag);
+           ("startTransaction", Flag); ("$clusterTime", Part cluster_time); ("$configTime", Any); ("$topologyTime", Any); ("$readPreference", Part preference);
+           ("readConcern", Part read_concern); ("writeConcern", Object); ("maxTimeMS", Number); ("comment", Any); ("apiVersion", Text); ("apiStrict", Flag);
+           ("apiDeprecationErrors", Flag); ("$client", Any); ("$audit", Any); ("mayBypassWriteBlocking", Flag); ("rawData", Flag); ("maxTimeMSOpOnly", Any);
+           ("ok", Any) ]
 
 (* a member takes over the latest time that it hears of, but not from anybody whose clock is wrong *)
 let check_time v =
