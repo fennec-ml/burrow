@@ -5,7 +5,7 @@
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow_raw))
- (libraries burrow burrow.core burrow_raw burrow_lmdb hunt.unit unix)
+ (libraries burrow burrow.core burrow_raw burrow_lmdb hunt.unit random_places unix)
  (preprocess
   (pps hunt.ppx)))
 
