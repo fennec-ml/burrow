@@ -54,12 +54,11 @@ let concat op env terms =
     | [] -> []
     | t :: rest -> ( match value env t with v when nothing v -> raise_notrace Exit | v -> let l = elements 28664 op v in l :: all rest)
   in
-  match all terms with [ l ] -> Bson.Array l | l -> Array (List.concat l) | exception Exit -> Null
+  match all terms with [ l ] -> Bson.Array l | l -> let l = List.concat l in Pace.after (List.length l); Array l | exception Exit -> Null
 
 let is_in op v l = bool (List.exists (fun x -> compare v x = 0) (elements 40081 op l))
 
-(* the bytes that MongoDB lets one array have, and what each number takes of them *)
-let room = 100. *. 1024. *. 1024.
+(* the bytes that so many numbers take in MongoDB *)
 let of_numbers n = (16. *. n) +. 40.
 
 let range c =
@@ -75,8 +74,8 @@ let range c =
       if step = 0 then refuse 34449 "%s in steps of 0" c.op;
       (* floats, since the distance can take more than the 32 bits of an int in JavaScript *)
       let size = Float.ceil ((float_of_int until -. float_of_int from) /. float_of_int step) in
-      if of_numbers size > room then refuse 146 "%s would have %.0f numbers" c.op size;
-      let rec down i l = if i < 0 then l else down (i - 1) (int (from + (i * step)) :: l) in
+      if of_numbers size > float_of_int room then refuse 146 "%s would have %.0f numbers" c.op size;
+      let rec down i l = Pace.at i; if i < 0 then l else down (i - 1) (int (from + (i * step)) :: l) in
       Array (down (int_of_float size - 1) []))
 
 let zip c =
@@ -95,6 +94,7 @@ let zip c =
   let[@tail_mod_cons] rec go env lists =
     if if longest then List.for_all is_empty lists else List.exists is_empty lists then []
     else
+      let () = turn env in
       let row = List.map2 (fun l other -> match l with v :: _ -> v | [] -> value env other) lists others in
       Bson.Array (List.filter (fun v -> v != missing) row) :: go env (List.map (drop 1) lists)
   in

@@ -10,12 +10,13 @@ type t = {
   mutable sha256_rounds : int;
   mutable localhost_exception : bool;
   mutable needs_version : bool;
+  mutable command_memory : int;
   changed : Eio.Condition.t;
 }
 
 let is_slow t seconds = t.log_level > 0 || match t.slow_ms with Some ms -> seconds *. 1000. >= float_of_int ms | None -> false
 let usual_expire_seconds = 60
 
-let usual ?slow_ms () =
+let usual ?slow_ms ?(command_memory = 1024 * 1024 * 1024) () =
   { log_level = 0; quiet = false; slow_ms; transaction_seconds = 60; lock_ms = 5000; cursor_ms = 600_000; expire_seconds = usual_expire_seconds;
-    sha1_rounds = Scram.usual Sha1; sha256_rounds = Scram.usual Sha256; localhost_exception = true; needs_version = false; changed = Eio.Condition.create () }
+    sha1_rounds = Scram.usual Sha1; sha256_rounds = Scram.usual Sha256; localhost_exception = true; needs_version = false; command_memory; changed = Eio.Condition.create () }

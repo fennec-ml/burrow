@@ -12,6 +12,7 @@ type t = {
   mutable sha256_rounds : int;  (** of the credentials that are made from now on *)
   mutable localhost_exception : bool;  (** while there is no user, whoever is at this machine can make the first one *)
   mutable needs_version : bool;  (** commands without an [apiVersion] are refused *)
+  mutable command_memory : int;  (** the bytes that one command may make the heap of this process grow by *)
   changed : Eio.Condition.t;  (** what waits for a time that is set here begins to wait anew *)
 }
 
@@ -20,5 +21,5 @@ val usual_expire_seconds : int
 val is_slow : t -> float -> bool
 (** Whether a command that took so many seconds is to be told. *)
 
-val usual : ?slow_ms:int -> unit -> t
-(** As MongoDB has them. *)
+val usual : ?slow_ms:int -> ?command_memory:int -> unit -> t
+(** As MongoDB has them. It has no limit for a whole command, but one for each part of it; here that is 1 GB. *)

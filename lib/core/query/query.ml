@@ -35,4 +35,5 @@ module Calendar = Calendar
 module Date_text = Date_text
 module Element_order = Element_order
 module Pattern = Pattern
+module Pace = Pace
 module Refused = Refused
