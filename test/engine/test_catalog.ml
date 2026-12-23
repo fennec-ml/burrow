@@ -183,4 +183,39 @@ let%test_unit "a collection under another name" =
           check_eq "a replica follows" ~show:(String.concat " ") ~expected:[ "b"; "c" ] ~got:(Engine.collection_names copy);
           check_docs "with all" (Engine.find db b all) (Engine.find copy (Engine.collection copy "b") all)))
 
+(* LMDB opens a table for good, and so many at most *)
+let%test_unit "collections come and go for ever" =
+  eio (fun sw ->
+      let dir = directory () in
+      let db = Engine.open_ ~sw ~durability:No_sync ~max_dbs:12 dir in
+      let there = ref [] in
+      let fill name n = ignore (Engine.insert db (Engine.collection db name) (d [ ("_id", i n); ("n", i n) ])); index db (Engine.collection db name) [ ("n", up) ] in
+      for n = 1 to 50 do
+        let name = Printf.sprintf "c%d" n in
+        fill name n;
+        there := (name, n) :: !there;
+        match !there with
+        | [ newest; middle; (oldest, _) ] when n mod 2 = 0 -> Engine.drop_collection db oldest; there := [ newest; middle ]
+        | [ (newest, _); middle; (oldest, _) ] -> Engine.rename_collection db newest ~replace:true ~into:oldest; there := [ (oldest, n); middle ]
+        | _ -> ()
+      done;
+      let all_there db =
+        check_eq "these" ~show:(String.concat " ") ~expected:(List.sort compare (List.map fst !there)) ~got:(Engine.collection_names db);
+        List.iter (fun (name, n) -> check_ids name [ string_of_int n ] (Engine.find db (Engine.collection db name) (d [ ("n", i n) ]))) !there
+      in
+      all_there db;
+      Engine.close db;
+      with_db ~dir all_there)
+
+let%test_unit "another name costs nothing" =
+  let dir = directory () in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "a" in
+      ignore (Engine.insert_many db c (List.init 5000 (fun n -> d [ ("_id", i n); ("text", s (String.make 200 'x')) ])));
+      index db c [ ("text", up) ];
+      let size = (Engine.usage db).used_bytes in
+      Engine.rename_collection db "a" ~into:"b";
+      check "no copy was made" (Int64.sub (Engine.usage db).used_bytes size < 100_000L);
+      check "all of it is there" (Engine.count db (Engine.collection db "b") all = 5000 && Engine.index_names (Engine.collection db "b") = [ "text_1" ]))
+
 let () = match Sys.getenv_opt "BURROW_CHILD" with Some dir -> hold dir | None -> exit (run ())

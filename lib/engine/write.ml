@@ -12,8 +12,14 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
    | Series { time; _ } when not (is_date (Bson.get doc time)) -> Refused.refuse 2 "'%s' must be present and contain a valid BSON UTC datetime value" time
    | _ -> ());
   match c.validation with
-  | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
-  | _ -> ()
+  | None -> ()
+  | Some _ when w.unchecked -> ()
+  | Some v when w.misfit = None && Validation.takes_all v -> ()
+  | Some v -> (
+    match Validation.judge v ?before doc with
+    | Fits -> ()
+    | Taken -> if Validation.is_told v then Option.iter (fun tell -> tell doc) w.misfit
+    | Not_taken -> w.invalid <- Some doc; Refused.invalid doc)
 
 (* Of views and time series change streams tell little, and nothing by their UUID. *)
 let uuid w (c : Catalog.collection) = match Catalog.kind w c with View _ | Series _ -> "" | Ordinary | Capped _ | Clustered _ -> c.uuid
@@ -139,8 +145,8 @@ let nothing = Bson.Document []
 
 let query ?(sort = nothing) ~multi selector : Observer.query =
   let scored = Option.is_some (Matcher.text selector) in
-  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none; position = Fun.const None;
-    scored = scored && Scored.is_asked sort; score = None }
+  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none;
+    scored = scored && Scored.is_asked sort; score = None; far = None }
 
 (* read to the end before the first of them is written *)
 let targets w c q = Reader.find w c q ~give:found
@@ -200,6 +206,7 @@ let output t w (o : Output.t) docs =
     (match Catalog.kind w c with
      | Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" c.name
      | Ordinary | View _ | Clustered _ | Series _ -> ());
+    ignore (records t w c);
     ignore (remove t w c ~multi:true nothing)
   in
   let into : Output.target =

@@ -1,4 +1,12 @@
-type tls = { certificate : string; authorities : string option; any_certificate : bool; no_certificate : bool; plain_too : bool; versions : [ `TLS_1_2 | `TLS_1_3 ] list }
+type tls = {
+  certificate : string;
+  authorities : string option;
+  any_certificate : bool;
+  no_certificate : bool;
+  plain_too : bool;
+  versions : [ `TLS_1_2 | `TLS_1_3 ] list;
+}
+
 type log = { file : string option; append : bool; reopen : bool; utc : bool }
 
 type t = {
@@ -52,7 +60,11 @@ let between given key least most ~default =
 
 (* documents within documents, as the keys say *)
 let rec nested given =
-  let first key = match String.index_opt key '.' with Some i -> (String.sub key 0 i, Some (String.sub key (i + 1) (String.length key - i - 1))) | None -> (key, None) in
+  let first key =
+    match String.index_opt key '.' with
+    | Some i -> (String.sub key 0 i, Some (String.sub key (i + 1) (String.length key - i - 1)))
+    | None -> (key, None)
+  in
   let names = List.sort_uniq String.compare (List.map (fun (key, _) -> fst (first key)) given) in
   let under name = List.filter_map (fun (key, v) -> match first key with n, Some rest when n = name -> Some (rest, v) | _ -> None) given in
   Bson.Document (List.map (fun name -> (name, match List.assoc_opt name given with Some v -> v | None -> nested (under name))) names)
@@ -76,7 +88,10 @@ let hosts given =
 
 let tls given =
   let named = text given in
-  let mode = one_of given "net.tls.mode" ~default:`Off [ ("disabled", `Off); ("allowTLS", `Both); ("allowSSL", `Both); ("preferTLS", `Both); ("preferSSL", `Both); ("requireTLS", `Only); ("requireSSL", `Only) ] in
+  let mode =
+    one_of given "net.tls.mode" ~default:`Off
+      [ ("disabled", `Off); ("allowTLS", `Both); ("allowSSL", `Both); ("preferTLS", `Both); ("preferSSL", `Both); ("requireTLS", `Only); ("requireSSL", `Only) ]
+  in
   match (mode, named "net.tls.certificateKeyFile") with
   | `Off, Some _ -> refuse 2 "need to enable TLS via the sslMode/tlsMode flag when using TLS configuration parameters"
   | `Off, None -> None
@@ -150,7 +165,8 @@ let changes given =
 let is_for_tests (name, _) = name = "enableTestCommands"
 
 let of_given given =
-  let given = if flag given "net.bindIpAll" then ("net.bindIp", Bson.String "*") :: List.filter (fun (key, _) -> not (List.mem key [ "net.bindIp"; "net.bindIpAll" ])) given else given in
+  let is_no_address (key, _) = not (List.mem key [ "net.bindIp"; "net.bindIpAll" ]) in
+  let given = if flag given "net.bindIpAll" then ("net.bindIp", Bson.String "*") :: List.filter is_no_address given else given in
   let without_effect = List.filter_map effect_of given and key_file = text given "security.keyFile" in
   let login_needed = one_of given "security.authorization" ~default:(key_file <> None) [ ("enabled", true); ("disabled", false) ] in
   let for_tests, parameters = List.partition is_for_tests (List.filter_map parameter given) in

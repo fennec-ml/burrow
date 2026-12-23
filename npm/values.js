@@ -96,9 +96,8 @@ export class MongoError extends Error {
 const classes = { ObjectId, Decimal128, Binary, Timestamp, BSONRegExp, Code, MinKey, MaxKey };
 
 const withClasses = () => {
-  const engine = burrow(globalThis);
-  Object.assign(engine.classes, classes, { MongoError });
-  return engine;
+  Object.assign(burrow.classes, classes, { MongoError });
+  return burrow;
 };
 
 /** What does the work, and makes values of these classes. A bundler can leave it out if nobody calls it. */
