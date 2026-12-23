@@ -147,6 +147,9 @@ let[@tail_mod_cons] rec shared round values ~share ~buckets ?lower from =
     { from; upto; bounds = Document [ ("min", lower); ("max", upper) ] } :: shared round values ~share ~buckets:(buckets - 1) ~lower:upper upto
   end
 
+(* a document, what it is grouped by, and when it came *)
+type placed = { value : Bson.t; turn : int; doc : Bson.t }
+
 (* These see the documents of a bucket in the order in which they came, and the others in that of their values. *)
 let in_turn (_, (spec : Bson.t)) =
   match spec with
@@ -169,28 +172,24 @@ let bucket_auto ?vars spec : Flow.stage =
   let outputs = outputs ?vars fields and in_turn = Array.of_list (List.map in_turn fields) in
   let round = Option.map Granularity.find (string ~wrong:40261 o "granularity") in
   Flow.gather (fun () ->
-      let docs = ref [] in
+      let placed = ref [] and n = ref 0 in
       let result () =
-        let docs = Array.of_list (List.rev !docs) in
-        let n = Array.length docs in
-        let value i = fst docs.(i) in
-        let order = Merge_sort.by ~prefix:(fun i -> Bson.prefix (value i)) (fun i j -> Bson.compare (value i) (value j)) (Array.init n Fun.id) in
+        let placed = Array.of_list (Best.sort ~prefix:(fun p -> Bson.prefix p.value) (fun a b -> Bson.compare a.value b.value) (List.rev !placed)) in
         let bucket { from; upto; bounds } =
-          let own = Array.sub order from (upto - from) in
-          let by_value = Array.map (fun i -> snd docs.(i)) own in
-          Array.sort Int.compare own;
-          let by_turn = Array.map (fun i -> snd docs.(i)) own in
+          let by_value = Array.to_list (Array.sub placed from (upto - from)) in
+          let by_turn = lazy (List.sort (fun a b -> Int.compare a.turn b.turn) by_value) in
           let g = start outputs bounds in
-          let tell i (_, (a : Accumulator.t)) = Array.iter (fun doc -> g.folds.(i).add (a.take doc)) (if in_turn.(i) then by_turn else by_value) in
+          let tell i (_, (a : Accumulator.t)) = List.iter (fun p -> g.folds.(i).add (a.take p.doc)) (if in_turn.(i) then Lazy.force by_turn else by_value) in
           Array.iteri tell outputs;
           finish outputs g
         in
-        let share = Int.max 1 (int_of_float (Float.round (float_of_int n /. float_of_int buckets))) in
-        Seq.map bucket (List.to_seq (shared round (Array.map (fun i -> fst docs.(i)) order) ~share ~buckets 0))
+        let share = Int.max 1 (int_of_float (Float.round (float_of_int !n /. float_of_int buckets))) in
+        Seq.map bucket (List.to_seq (shared round (Array.map (fun p -> p.value) placed) ~share ~buckets 0))
       in
       let add doc =
-        let v = Fold.or_null (Expr.run value doc) in
-        if round <> None then Granularity.check v;
-        docs := (v, doc) :: !docs
+        let value = Fold.or_null (Expr.run value doc) in
+        if round <> None then Granularity.check value;
+        incr n;
+        placed := { value; turn = !n; doc } :: !placed
       in
       { add; result })
