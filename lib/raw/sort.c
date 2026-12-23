@@ -9,6 +9,7 @@
 #include <stdlib.h>
 
 #include "arena.h"
+#include "collate.h"
 #include "key.h"
 #include "queue.h"
 #include "scan.h"
@@ -117,15 +118,19 @@ value burrow_sort_close(value v) {
   return Val_unit;
 }
 
+/* Sorter.t */
+enum { FIELDS = 0, COLLATION = 5 };
+
 /* the batch of a scan; what is not decided stays in it, and so does what has a key that only OCaml can tell */
 value burrow_sort_take(value v, value from, value order) {
   sort *s = Sort_val(v);
   batch *all = batch_of(from);
   uint32_t left = 0;
+  s->key.plain = plain_of(Field(order, COLLATION));
   for (uint32_t i = 0; i < all->count; i++) {
     item *found = &all->items[i];
     s->key.size = 0;
-    if (!found->sure || !encode_for_sort(&s->key, Field(order, 0), document(found))) all->items[left++] = *found;
+    if (!found->sure || !encode_for_sort(&s->key, Field(order, FIELDS), document(found))) all->items[left++] = *found;
     else if (!add(s, s->key.at, s->key.size, found)) caml_raise_out_of_memory();
   }
   all->count = left;

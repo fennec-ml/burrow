@@ -24,6 +24,9 @@
 #define fits burrow_fits
 #define let_go burrow_let_go
 #define size_of burrow_size_of
+/* collate.h */
+#define collate burrow_collate
+#define first_letter burrow_first_letter
 /* compare.h */
 #define compare burrow_compare
 #define compare_long_double burrow_compare_long_double

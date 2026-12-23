@@ -356,8 +356,8 @@ let all_matching (w : _ Catalog.work) c ?limit selector =
   | Some records -> matching w records selector ?limit (Way.choose w c records selector Sorter.none ~reading:true ~wanted:(Option.value ~default:max_int limit))
 
 (* where the documents lie; [None] if one of them has something that only OCaml knows *)
-let grouped (w : _ Catalog.work) by batches ~give =
-  let group = Group.create by in
+let grouped (w : _ Catalog.work) ?collation by batches ~give =
+  let group = Group.create ?collation by in
   let close = Store.hold w.txn (fun () -> Group.close group) in
   let found = if Seq.for_all (Group.add group) batches then Some (give (Group.result group)) else None in
   close ();
@@ -381,18 +381,18 @@ let one_of_each (w : _ Catalog.work) c ?collation selector key =
   | _ -> all_matching w c selector
 
 (* there can be as many as documents *)
-let in_order w values =
+let in_order w ?collation values =
   let compared = ref 0 in
-  let compare a b =
+  let compare (a, _) (b, _) =
     incr compared;
     if !compared land 1023 = 0 then Catalog.keep_pace w;
     Bson.compare a b
   in
-  List.sort compare (List.of_seq values)
+  List.map snd (List.sort compare (List.of_seq (Seq.map (fun v -> (Collation.value collation v, v)) values)))
 
 let distinct w c ?collation selector key =
   let path = Distinct.path key in
-  match if collation = None then grouped w (Values path) (one_of_each w c selector key) ~give:(in_order w) else None with
+  match grouped w ?collation (Values path) (one_of_each w c ?collation selector key) ~give:(in_order w ?collation) with
   | Some values -> values
   | None ->
     let batches = one_of_each w c ?collation selector key in
@@ -462,7 +462,7 @@ and aggregate ?most ~vars ?sort ?into (w : _ Catalog.work) catalog c pipeline =
     let found = found w c q in
     let arrived = ref 0 in
     let arriving = if w.effort = None then found else Seq.map (fun batch -> arrived := !arrived + List.length batch; batch) found in
-    match if vars.collation = None then Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) arriving ~give:(run after)) else None with
+    match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w ?collation:vars.collation (Fields by) arriving ~give:(run after)) with
     | Some docs -> came_together !arrived; docs
     | None -> run rest (decoded ?only:(Aggregate.fields rest) found))
 

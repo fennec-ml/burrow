@@ -5,18 +5,23 @@
 #include <stdlib.h>
 
 #include "cell.h"
+#include "collate.h"
 #include "compare.h"
 
 /* ---- bytes ---------------------------------------------------------------------------------- */
 
+static inline int make_room(buffer *b, size_t n) {
+  if (b->size + n <= b->room) return 1;
+  size_t room = 2 * (b->size + n) + 64;
+  uint8_t *at = realloc(b->at, room);
+  if (!at) return 0;
+  b->at = at;
+  b->room = room;
+  return 1;
+}
+
 int put(buffer *b, const void *p, size_t n) {
-  if (b->size + n > b->room) {
-    size_t room = 2 * (b->size + n) + 64;
-    uint8_t *at = realloc(b->at, room);
-    if (!at) return 0;
-    b->at = at;
-    b->room = room;
-  }
+  if (!make_room(b, n)) return 0;
   memcpy(b->at + b->size, p, n);
   b->size += n;
   return 1;
@@ -35,6 +40,15 @@ static int put_text(buffer *b, bytes p, size_t n) {
   if (!memchr(p, 0, n)) return put(b, p, n) && put(b, "\0", 2);
   for (size_t i = 0; i < n; i++)
     if (!(p[i] ? put_byte(b, p[i]) : put(b, "\0\377", 2))) return 0;
+  return put(b, "\0", 2);
+}
+
+/* Collation.entry. A symbol, which nobody has, stays a text there and is left to it. */
+static int put_sort_key(buffer *b, raw v) {
+  if (v.type == SYMBOL || !make_room(b, key_room(text_size(v)))) return 0;
+  const ptrdiff_t size = collate(b->plain, text(v), text_size(v), b->at + b->size);
+  if (size < 0) return 0;
+  b->size += size;
   return put(b, "\0", 2);
 }
 
@@ -80,7 +94,8 @@ static int put_value(buffer *b, raw v, int levels) {
     case INT32: return put_double(b, (int32_t)load32(v.at));
     case INT64: return put_long(b, load64(v.at));
     case DOUBLE: return put_double(b, load_double(v.at));
-    case STRING: case SYMBOL: case CODE: return v.size >= 5 && put_text(b, text(v), text_size(v));
+    case STRING: case SYMBOL: if (b->plain) return v.size >= 5 && put_sort_key(b, v); /* fall through */
+    case CODE: return v.size >= 5 && put_text(b, text(v), text_size(v));
     case OBJECT_ID: return put(b, v.at, 12);
     case BOOL: return put_byte(b, *v.at != 0);
     case DATE: return put64(b, load64(v.at) ^ 1ull << 63);

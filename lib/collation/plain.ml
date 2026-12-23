@@ -1,5 +1,5 @@
 let header = 4
-let pairs = header + (4 * 128)
+let pairs = header + (4 * 256)
 let unsure = 0xff
 
 let is_enough (s : Settings.t) =
@@ -32,6 +32,7 @@ let table order settings =
     let t = Buffer.create pairs in
     List.iter (Buffer.add_uint8 t) [ settings.strength; Bool.to_int !some; 0; 0 ];
     List.iter (fun c -> let n, p, third = character order c in Buffer.add_uint8 t n; Buffer.add_uint16_be t p; Buffer.add_uint8 t third) all;
+    Buffer.add_string t (String.make (4 * 128) (Char.chr unsure));
     if !some then Buffer.add_bytes t bits;
     Buffer.contents t
   end
@@ -54,7 +55,6 @@ let key table text =
   (* the primary weights; how many there are, and where they end *)
   let rec letters i at count =
     if i = n then third at count
-    else if String.unsafe_get text i > '\127' then None
     else
       let e = entry i in
       match String.get_uint8 table e with

@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "arena.h"
+#include "collate.h"
 #include "env.h"
 #include "key.h"
 #include "place.h"
@@ -59,7 +60,7 @@ static void clear(filling *f) {
   free(f->ends);
   free(f->keys.at);
   free(f->all);
-  f->keys = (buffer){ NULL, 0, 0 }, f->now = (pair){ NULL, 0, 0 };
+  f->keys = (buffer){ NULL, 0, 0, 0 }, f->now = (pair){ NULL, 0, 0 };
   f->all = NULL, f->ends = NULL, f->piles = NULL, f->mapped = NULL, f->file = -1;
   f->count = f->room = f->at = f->piles_count = f->piles_room = f->piles_left = 0;
 }
@@ -151,8 +152,8 @@ static int entry_with(void *context, raw v) {
 }
 
 /* what the entries of an index are made of, as in filling.ml */
-typedef struct { value fields; int sparse; frame frame; } kind;
-static kind kind_of(value v) { return (kind){ Field(v, 0), Bool_val(Field(v, 1)), frame_of(Field(v, 2)) }; }
+typedef struct { value fields; int sparse; frame frame; value plain; } kind;
+static kind kind_of(value v) { return (kind){ Field(v, 0), Bool_val(Field(v, 1)), frame_of(Field(v, 2)), plain_of(Field(v, 3)) }; }
 
 static int is_nothing(const raw *v) { return v->type == ABSENT || v->type == NOTHING; }
 
@@ -164,6 +165,7 @@ static int take_one(filling *f, const kind *kind, const item *found) {
   uint32_t n = 0, open = MOST_FIELDS, place = MOST_FIELDS;
   uint64_t cell = 0;
   value open_path = Val_unit;
+  f->keys.plain = kind->plain;
   for (value l = kind->fields; l != Val_emptylist; l = Field(l, 1), n++) {
     value field = Field(l, 0), path = Field(field, 1);
     if (n == MOST_FIELDS) return 0;
@@ -343,7 +345,7 @@ static int put_aside(filling *f, const char *dir) {
     f->ends = ends, f->piles_room = room;
   }
   sort(f->keys.at, f->all, f->count, 0);
-  buffer out = { NULL, 0, 0 };
+  buffer out = { NULL, 0, 0, 0 };
   size_t end = f->piles_count ? f->ends[f->piles_count - 1] : 0;
   int error = 0;
   for (size_t i = 0; i < f->count && !error; i++) {

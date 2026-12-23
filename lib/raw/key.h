@@ -5,9 +5,11 @@
 
 #include "path.h"
 
-typedef struct { uint8_t *at; size_t size, room; } buffer;
+/* [plain]: of the collation that texts go by, or 0. It is a value of OCaml's, and good for the call that has set it. */
+typedef struct { uint8_t *at; size_t size, room; value plain; } buffer;
 
-/* What these answer is whether they could: not for decimals, in broken documents or too deep in one, and without memory. */
+/* What these answer is whether they could: not for decimals, in broken documents or too deep in one, for texts that [collate] does not
+   know, and without memory. */
 
 int put(buffer *b, const void *p, size_t n);
 int encode(buffer *b, raw v);

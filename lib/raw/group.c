@@ -9,6 +9,7 @@
 #include <stdlib.h>
 
 #include "arena.h"
+#include "collate.h"
 #include "compare.h"
 #include "found.h"
 #include "hash.h"
@@ -75,7 +76,10 @@ static int compare_raws(table *t, raw a, raw b, int *c) {
     case INT32: *c = compare_long((int32_t)load32(a.at), (int32_t)load32(b.at)); return 1;
     case INT64: case DATE: *c = compare_long(load64(a.at), load64(b.at)); return 1;
     case DOUBLE: *c = compare_double(load_double(a.at), load_double(b.at)); return 1;
-    case STRING: *c = compare_text(text(a), text_size(a), text(b), text_size(b)); return 1;
+    case STRING:
+      if (t->key.plain) break;
+      *c = compare_text(text(a), text_size(a), text(b), text_size(b));
+      return 1;
   }
   t->key.size = 0;
   if (!encode(&t->key, a)) return 0;
@@ -197,8 +201,9 @@ static raw document_of(value r) { item found = item_of(r); return document(&foun
 enum { WORK = 1 << 22 };
 
 /* Those of a list of Raw.t that are not done yet; nothing if it gives up. */
-value burrow_group_add(value v, value by, value folds, value raws) {
+value burrow_group_add(value v, value by, value folds, value collation, value raws) {
   table *t = Table_val(v);
+  t->key.plain = plain_of(collation);
   const size_t paths = (size_t)t->by + t->folds;
   for (size_t work = 0; raws != Val_emptylist && work < WORK; raws = Field(raws, 1)) {
     const raw doc = document_of(Field(raws, 0));
@@ -219,7 +224,8 @@ static int add_value(void *context, raw v) {
 }
 
 /* each value at the path is a group: a distinct */
-value burrow_group_add_values(value v, value path, value raws) {
+value burrow_group_add_values(value v, value path, value collation, value raws) {
+  Table_val(v)->key.plain = plain_of(collation);
   for (size_t work = 0; raws != Val_emptylist && work < WORK; raws = Field(raws, 1)) {
     const raw doc = document_of(Field(raws, 0));
     if (!values_at(path, doc, add_value, Table_val(v))) return Val_none;
