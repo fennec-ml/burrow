@@ -26,6 +26,13 @@ let path ?wrong o name = Option.map Path.names (string ?wrong o name)
 let need ?(missing = 40414) reader o name =
   match reader o name with Some v -> v | None -> refuse missing "%s needs '%s'" o.stage name
 
+let paths o name =
+  let path = function Bson.String path -> path | _ -> refuse 14 "%s: '%s' must be strings" o.stage name in
+  List.map path (Option.value ~default:[] (list o name))
+
+let at_paths paths =
+  List.fold_left (fun spec path -> Path.put (Path.names path) (Bson.String ("$" ^ path)) spec) (Bson.Document []) paths
+
 let selector ?vars spec =
   let t = Matcher.compile ?vars spec in
   if Option.is_some (Matcher.near t) then refuse 5626500 "$geoNear, $near and $nearSphere are not allowed in this context";

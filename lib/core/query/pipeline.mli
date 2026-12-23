@@ -15,6 +15,7 @@ type host = {
 type kind =
   | Match of Bson.t list  (** conditions, all of which have to hold *)
   | Sort of (int option -> Flow.stage)  (** given how many documents are wanted, if that is known *)
+  | Ordering  (** brings the documents into an order of its own, whatever the one before was *)
   | Skip of int
   | Limit of int
   | Change  (** makes one document of each, and so does a [Join] *)
@@ -48,7 +49,7 @@ val matching : ?vars:Expr.vars -> Bson.t list -> stage
 val arrange : ?vars:Expr.vars -> stage list -> t
 (** What leaves documents away goes before what works on them:
     - [$skip] and [$limit] go before what makes one document of each,
-    - [$sort] before [$lookup] and [$unwind], if they leave its fields alone,
+    - [$sort] before [$lookup] and [$unwind], if they leave its fields alone, and in place of another one right before it,
     - each condition of a [$match] before all of these and [$sort], if they leave its fields alone.
 
     MongoDB does the same, and it shows in more than the time: no stage fails for a document that nobody wants. *)

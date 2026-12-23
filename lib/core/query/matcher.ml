@@ -61,7 +61,7 @@ let mem values v =
 let truncated (v : Bson.t) =
   match v with
   | Float f -> Num.to_int64 (Float (Float.trunc f))
-  | Decimal128 _ -> Decimal.to_int64 (Decimal.round `Down ~places:0 (Bson.decimal v))
+  | Decimal128 _ -> Decimal.to_int64 (Bson.decimal v)
   | v -> Num.to_int64 v
 
 (* what bit a value has at a position, if it has bits; a number goes on with its sign *)

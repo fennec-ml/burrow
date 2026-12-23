@@ -37,6 +37,7 @@ module type S = sig
   val length : 'v t -> int
   val iter : (key -> 'v -> unit) -> 'v t -> unit
   val fold : (key -> 'v -> 'acc -> 'acc) -> 'v t -> 'acc -> 'acc
+  val to_seq : 'v t -> (key * 'v) Seq.t
 end
 
 module Make (Key : HashedType) : S with type key = Key.t = struct
@@ -59,4 +60,5 @@ module Make (Key : HashedType) : S with type key = Key.t = struct
     | others -> Table.replace t (Key.hash key) others
 
   let fold f t acc = List.fold_left (fun acc (_, alike) -> List.fold_left (fun acc (key, v) -> f key v acc) acc alike) acc (Table.bindings t)
+  let to_seq t = Seq.concat_map (fun (_, alike) -> List.to_seq alike) (List.to_seq (Table.bindings t))
 end

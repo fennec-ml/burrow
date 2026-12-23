@@ -20,4 +20,5 @@
  +format.js
  +hash.js
  +ieee_754.js
+ +md5.js
  +jslib.js)
