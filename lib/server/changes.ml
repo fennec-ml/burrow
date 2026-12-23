@@ -43,9 +43,9 @@ let sources_from t known ~at =
 
 let told t (source : Logs.source) e = Change_event.of_entry t.asked.events ~about:(about t) ~db:source.db source.engine e
 
-let to_send t e ({ fields; ends } : Change_event.t) =
+let to_send t e ({ ends; _ } as event : Change_event.t) =
   let token = Resume_token.of_entry e ~ends in
-  match Change_stages.run t.stages ~token:(Resume_token.to_bson token) fields with
+  match Change_stages.run t.stages ~token:(Resume_token.to_bson token) event with
   | None -> [ { token; sent = None } ]
   | Some fields when Change_stages.split t.stages && Fragments.are_needed fields ->
     let token fragment = Resume_token.of_entry e ~fragment ~ends in
@@ -124,7 +124,7 @@ let open_ databases listeners (asked : Change_options.t) stages =
      Refused.refuse 280 "To resume from a split event, the $changeStream pipeline must include a $changeStreamSplitLargeEvent stage"
    | _ -> ());
   let collection = match asked.scope with Collection (_, name) -> Some name | Database _ | Everything -> None in
-  let listener = Listeners.join listeners ~collection asked.events (Change_stages.selector stages) in
+  let listener = Listeners.join listeners ~collection asked.events stages in
   { databases; listener; asked; beginning; stages; sources = None; missing = None; rest = []; token = beginning; over = false }
 
 (* The databases as they are by now. One that was made meanwhile has nothing that is earlier than what was told. *)

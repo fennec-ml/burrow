@@ -7,7 +7,8 @@ type options = { full : full; before : full; expanded : bool; raw : bool; same_c
 
 let usual = { full = As_logged; before = As_logged; expanded = false; raw = false; same_collection = false }
 
-type t = { fields : Answer.t; ends : bool }
+type lack = { unknown : string list; why : string Lazy.t }
+type t = { fields : Answer.t; ends : bool; lacks : lack option }
 
 let v = Answer.value
 let place db name = Bson.doc [ ("db", Bson.str db); ("coll", Bson.str name) ]
@@ -27,21 +28,28 @@ let event options (e : Oplog.entry) kind more : Answer.t =
 
 let end_ (e : Oplog.entry) =
   let fields = [ id e ~ends:true; v "operationType" (String "invalidate"); v "clusterTime" (Clock.timestamp e.time) ] in
-  { fields = fields @ [ v "wallTime" (Date (Clock.milliseconds e.time)) ]; ends = true }
+  { fields = fields @ [ v "wallTime" (Date (Clock.milliseconds e.time)) ]; ends = true; lacks = None }
 
 (* ---- of documents --------------------------------------------------------------------------------------- *)
 
 let not_kept what ~of_ ~db (e : Oplog.entry) kind =
   let event = Bson.doc [ ("operationType", String kind); ("ns", place db e.ns); ("clusterTime", Clock.timestamp e.time) ] in
-  Refused.refuse 47 "Change stream was configured to require a %s for all %s events, but the %s was not found for event: %s" what of_ what (Shown.closely event)
+  Printf.sprintf "Change stream was configured to require a %s for all %s events, but the %s was not found for event: %s" what of_ what (Shown.closely event)
+
+(* MongoDB looks for the document before the change, and then for the one after it. *)
+let lacks options ~db (e : Oplog.entry) kind =
+  match e.what with
+  | Changed _ | Replaced _ | Deleted when options.before = Required && e.before = None ->
+    let unknown = "fullDocumentBeforeChange" :: (if options.full = As_logged then [] else [ "fullDocument" ]) in
+    Some { unknown; why = lazy (not_kept "pre-image" ~of_:"update, delete and replace" ~db e kind) }
+  | Changed _ when options.full = Required && e.before = None ->
+    Some { unknown = [ "fullDocument" ]; why = lazy (not_kept "post-image" ~of_:"update" ~db e kind) }
+  | _ -> None
 
 let document name = function Some doc -> [ (name, Codec.Raw doc) ] | None -> [ v name Null ]
 
-let before options ~db (e : Oplog.entry) kind =
-  match (options.before, e.before) with
-  | (As_logged | Looked_up), _ -> []
-  | Required, None -> not_kept "pre-image" ~of_:"update, delete and replace" ~db e kind
-  | (If_there | Required), before -> document "fullDocumentBeforeChange" before
+let before options (e : Oplog.entry) =
+  match options.before with As_logged | Looked_up -> [] | If_there | Required -> document "fullDocumentBeforeChange" e.before
 
 (* as it is by now *)
 let look_up options engine (e : Oplog.entry) =
@@ -49,12 +57,11 @@ let look_up options engine (e : Oplog.entry) =
   | Some c when Engine.uuid c = e.uuid || not options.same_collection -> Engine.get engine c e.id
   | _ -> None
 
-let after options ~db engine (e : Oplog.entry) delta =
+let after options engine (e : Oplog.entry) delta =
   let then_ () = Option.map (fun before -> Codec.encode (Delta.apply delta (Codec.decode before))) e.before in
   match options.full with
   | As_logged -> []
   | Looked_up -> document "fullDocument" (look_up options engine e)
-  | Required when e.before = None -> not_kept "post-image" ~of_:"update" ~db e "update"
   | If_there | Required -> document "fullDocument" (then_ ())
 
 let described options delta =
@@ -112,7 +119,7 @@ let is_of_the_system name = String.starts_with ~prefix:"system." name
 
 let of_command options ~about ~db (e : Oplog.entry) what =
   let event = event options e and ns = v "ns" (place db e.ns) in
-  let one fields = [ { fields; ends = false } ] in
+  let one fields = [ { fields; ends = false; lacks = None } ] in
   let is name = about = Collection name in
   let ours = is e.ns || about = Database || about = Everything in
   let last fields = match about with Collection _ -> one fields @ [ end_ e ] | Database | Everything -> one fields in
@@ -139,7 +146,7 @@ let of_command options ~about ~db (e : Oplog.entry) what =
 
 let of_entry options ~about ~db engine (e : Oplog.entry) =
   let ns = v "ns" (place db e.ns) and key = v "documentKey" (Bson.doc [ ("_id", e.id) ]) in
-  let one kind fields = [ { fields = event options e kind fields; ends = false } ] in
+  let one kind fields = [ { fields = event options e kind fields; ends = false; lacks = lacks options ~db e kind } ] in
   let is_told = e.uuid <> "" && match about with Collection name -> name = e.ns | Everything | Database -> true in
   match e.what with
   | _ when is_of_the_system e.ns -> []
@@ -147,6 +154,6 @@ let of_entry options ~about ~db engine (e : Oplog.entry) =
   | _ when not is_told -> []
   | Measured _ -> []
   | Inserted doc -> one "insert" [ ("fullDocument", Raw doc); ns; key ]
-  | Replaced doc -> one "replace" (("fullDocument", Codec.Raw doc) :: ns :: key :: before options ~db e "replace")
-  | Changed delta -> one "update" ((ns :: key :: described options delta :: before options ~db e "update") @ after options ~db engine e delta)
-  | Deleted -> one "delete" (ns :: key :: before options ~db e "delete")
+  | Replaced doc -> one "replace" (("fullDocument", Codec.Raw doc) :: ns :: key :: before options e)
+  | Changed delta -> one "update" ((ns :: key :: described options delta :: before options e) @ after options engine e delta)
+  | Deleted -> one "delete" (ns :: key :: before options e)

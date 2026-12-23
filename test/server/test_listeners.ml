@@ -15,6 +15,7 @@ let ask ?(db = "t") ?collection ?(options = []) ?collation stages = { db; collec
 let matching selector = ("$match", d selector)
 let whole = [ ("allChangesForCluster", yes) ]
 let in_any_case = d [ ("locale", s "en"); ("strength", i 2) ]
+let required = s "required"
 
 let open_ dbs listeners ?(more = []) { db; collection; options; collation; stages } =
   let stages = Change_stages.compile ~vars:(Query.Vars.make ?collation []) (List.map (fun stage -> d [ stage ]) stages) in
@@ -27,6 +28,10 @@ let all_kinds =
     ask ~collection:"b" [ matching [ ("documentKey._id", i 5) ] ];
     ask ~collection:"b" ~options:[ ("fullDocumentBeforeChange", s "whenAvailable") ] [ matching [ ("fullDocumentBeforeChange.n", i 2) ] ];
     ask ~collection:"b" ~options:[ ("fullDocument", s "whenAvailable"); ("showExpandedEvents", yes) ] [ matching [ ("fullDocument.n", d [ ("$in", l [ i 0; i 4 ]) ]) ] ];
+    ask ~collection:"b" ~options:[ ("fullDocumentBeforeChange", required) ] [ matching [ ("operationType", s "insert") ] ];
+    ask ~collection:"a" ~options:[ ("fullDocumentBeforeChange", required) ] [ matching [ ("documentKey._id", i 5); ("fullDocumentBeforeChange.n", i 2) ] ];
+    ask ~collection:"c" ~options:[ ("fullDocumentBeforeChange", required) ] [ matching [ ("fullDocumentBeforeChange.n", i 2) ] ];
+    ask ~options:[ ("fullDocument", required) ] [ matching [ ("fullDocument.n", i 1); ("ns.coll", s "b") ] ];
     ask ~collection:"a" [ matching [ ("fullDocument.name", s "Anna") ] ];
     ask ~collection:"a" ~collation:in_any_case [ matching [ ("fullDocument.name", s "ANNA") ] ];
     ask ~collation:in_any_case [ matching [ ("fullDocument.name", d [ ("$in", l [ s "Bert"; s "" ]) ]) ] ];
@@ -68,7 +73,14 @@ let%test_unit "each hears what it would have found by itself" =
         (* some never ask before the end *)
         let later = [ ("startAtOperationTime", begun) ] in
         let streams = List.map (fun asked -> (asked, open_ dbs listeners ~more:later asked, ref [], Random.int 3)) all_kinds in
-        let take docs (_, stream, heard, _) = heard := List.rev_append (List.map shown (Changes.next stream ~docs ())) !heard in
+        let take docs (asked, stream, heard, _) =
+          (* with what is refused all is lost that the answer had before it *)
+          let docs = if List.exists (fun (_, v) -> v = required) asked.options then 1 else docs in
+          if List.is_empty !heard || List.hd !heard <> "refused" then
+            match Changes.next stream ~docs () with
+            | events -> heard := List.rev_append (List.map shown events) !heard
+            | exception Query.Refused.Refused (47, _) -> heard := "refused" :: !heard
+        in
         for _ = 1 to 1000 do
           happen dbs;
           if Random.int 10 = 0 then Eio.Fiber.yield ();
