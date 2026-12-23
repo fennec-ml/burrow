@@ -62,7 +62,8 @@ let move t w c ~id moves =
       List.iter (leave w index ~id) lost;
       List.iter (enter w index ~id) gained)
     moves;
-  Option.iter (fun effort -> List.iter (fun (_, _, lost, gained) -> Effort.move effort ~entered:(List.length gained) ~left:(List.length lost)) moves) w.effort
+  let all of_ = List.fold_left (fun n move -> n + List.length (of_ move)) 0 moves in
+  Option.iter (fun effort -> Effort.write effort ~entered:(all (fun (_, _, _, gained) -> gained)) ~left:(all (fun (_, _, lost, _) -> lost))) w.effort
 
 (* ---- single documents ---------------------------------------------------------------------------------- *)
 
@@ -100,7 +101,7 @@ let delete t (w : work) c { key; doc; size } =
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
 
 let add t (w : work) c ?(make_id = new_id) doc =
-  let id, doc = with_id make_id doc in
+  let id, doc = if Place.has_ids c then with_id make_id doc else (Bson.Null, doc) in
   let key = Place.next t.catalog w c id in
   let encoded = Limits.encode doc in
   validate w c doc;

@@ -21,18 +21,21 @@ type t = {
   snapshots : Snapshots.t;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  uses : Index_uses.t;
+  profiles : Profiles.t;
   mutable top : Top.t option;
   ending : unit Eio.Promise.t;
   end_ : unit Eio.Promise.u;
 }
 
-let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ?replica_set ?program ~test_commands databases =
+let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~profiling ?replica_set ?program ~test_commands databases =
   let ending, end_ = Eio.Promise.create () in
   let topology = Bson.doc [ ("processId", Object_id (Id.object_id ())); ("counter", Int64 0L) ] in
   { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; topology; program;
     defaults = (if replica_set = None then Defaults.none else Defaults.usual);
     failing = (if test_commands then Some (Failing.make ~topology) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
-    snapshots = Snapshots.none (); ways = Hashtbl.create 8; counts = Counts.create (); top = None; ending; end_ }
+    snapshots = Snapshots.none (); ways = Hashtbl.create 8; counts = Counts.create (); uses = Index_uses.none ();
+    profiles = Profiles.make ~sw ~usual:profiling databases; top = None; ending; end_ }
 
 (* asking for a database that does not exist does not make it *)
 let find t db =
@@ -108,4 +111,5 @@ let finish t =
   let busy () = List.filter_map (fun (p : Peer.t) -> p.doing) (List.of_seq (Hashtbl.to_seq_values t.peers)) in
   List.iter (fun (doing : Peer.doing) -> Running.end_ doing.running 11600 "interrupted at shutdown") (busy ());
   let until = Unix.gettimeofday () +. patience in
-  while busy () <> [] && Unix.gettimeofday () < until do Eio_unix.sleep 0.005 done
+  while busy () <> [] && Unix.gettimeofday () < until do Eio_unix.sleep 0.005 done;
+  Eio.Fiber.first (fun () -> Profiles.settle t.profiles) (fun () -> Eio_unix.sleep 1.)

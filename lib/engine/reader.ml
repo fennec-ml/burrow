@@ -234,7 +234,7 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
 let count (w : _ Catalog.work) c ?(most = max_int) selector =
   match Catalog.table w c with
   | None -> 0
-  | Some records when Matcher.is_all selector -> min most (Store.entries w.txn records)
+  | Some records when Matcher.is_all selector && w.hint = None -> min most (Store.entries w.txn records)
   | Some records ->
     let way = Way.choose w c records selector Sorter.none ~reading:false ~wanted:most in
     let scan, close = Way.scan w.txn records way and test = test selector way and matches = matches w selector in
