@@ -66,7 +66,7 @@ static const uint8_t rooms[256] = {
 /* 0 if Codec has to make it, or to say what is wrong with it */
 static inline size_t needs(const raw *v) {
   size_t words = rooms[v->type];
-  if (!(words & TEXT)) return words;
+  if (!(words & TEXT)) return v->type == BOOL && *v->at > 1 ? 0 : words;
   if (v->size < 5 || (v->type == BINARY ? v->at[4] == 2 : v->at[v->size - 1] != 0)) return 0;
   size_t text = string_words(v->size - 5);
   return (words & ~TEXT) + (text > LONGEST ? 0 : text + 1);
