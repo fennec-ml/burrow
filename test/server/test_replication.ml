@@ -30,5 +30,3 @@ let%test_unit "a replica of a database elsewhere" =
           Engine.keep_log source (Some Burrow.Oplog.usual);
           (match follow () with () -> fail "it goes on over what it has missed" | exception Replica.Too_stale -> ());
           refused 13 (fun () -> Replication.pull client ~db:"other" () ~after:0)))
-
-let () = exit (run ())

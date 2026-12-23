@@ -109,5 +109,3 @@ let%test_unit "$out and $merge" =
       let from = filled db "docs" and target = Engine.collection db "target" in
       index ~unique:true ~sparse:true db target [ ("k", up) ];
       compare (Answers.ask "output" (Answers.output (kind db) ~from ~target)))
-
-let () = exit (run ())

@@ -187,5 +187,3 @@ let%test_unit "a clustered collection" =
       shows "one" "EXPRESS_CLUSTERED_IXSCAN 0 keys 1 docs" [ ("_id", i 3) ];
       shows "some" "CLUSTERED_IXSCAN 4 docs" [ ("_id", d [ ("$gt", i 35) ]) ];
       shows "all" {|COLLSCAN {n: {$eq: 3}} 40 docs|} [ ("n", i 3) ])
-
-let () = exit (run ())

@@ -64,5 +64,3 @@ let%test_unit "what says nothing of a time or a size is refused, not taken for n
   with_client @@ fun _ run ->
   ignore (run [ ("create", s "x"); ("clusteredIndex", d [ ("key", d [ ("_id", i 1) ]); ("unique", yes) ]); ("expireAfterSeconds", i 9) ]);
   List.iter (fun v -> refused 14 (fun () -> run [ ("collMod", s "x"); ("expireAfterSeconds", v) ])) [ yes; l [ i 1 ]; d [] ]
-
-let () = exit (run ())

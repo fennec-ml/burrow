@@ -307,6 +307,8 @@ let child dir what =
         ignore (Engine.insert db (Engine.collection db what) (doc 1 []));
         Engine.close db)
 
+let spawn = again "transactions" child
+
 let%test_unit "a killed process loses nothing that it was told is written" =
   let dir = directory () in
   Unix.mkdir dir 0o700;
@@ -365,5 +367,3 @@ let%test_unit "indexes are built while another process writes" =
           check index.spec.name (List.sort compare (List.concat_map entries docs) = List.of_seq (Store.entries_of txn (Catalog.to_write index) Store.everything)))
         c.indexes;
       Store.close store)
-
-let () = run_or_be child

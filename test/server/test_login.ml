@@ -98,5 +98,3 @@ let%test_unit "who has not logged in" =
       check_eq "is told of" ~show:(String.concat " ") ~expected:[ "@admin"; "nobody@admin"; "ada@admin" ] ~got:(List.map (fun (e : Event.t) -> Option.get e.user) failed);
       let large = d [ ("x", s (String.make 100_000 'x')) ] in
       check "cannot send much" (Option.is_some (raised (fun () -> run [ ("ping", large) ]))))
-
-let () = exit (run ())

@@ -264,5 +264,3 @@ let%test_unit "many are moved farther away, each once" =
       let r = Engine.update db c ~multi:true ~upsert:false (d [ ("p", d [ ("$near", at 0) ]) ]) away in
       check_eq "all of them" ~show:string_of_int ~expected:600 ~got:r.modified;
       check_eq "once" ~show:string_of_int ~expected:600 ~got:(Engine.count db c (d [ ("moved", i 1) ])))
-
-let () = exit (run ())

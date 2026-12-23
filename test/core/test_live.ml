@@ -332,5 +332,3 @@ let%test_unit "an observer may write, observe and stop" =
   List.iter (fun n -> ignore (C.insert c (d [ ("_id", i n) ]))) [ 1; 3; 4 ];
   check_eq "the inner one was told of two" ~expected:2 ~got:!inner;
   h.stop ()
-
-let () = exit (Hunt_unit.run ())

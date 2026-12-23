@@ -48,5 +48,3 @@ let () =
       let next () = incr parts; if !parts > 3 then failwith "gone" else Some (bytes 100) in
       check_raises "raises on" (function Failure _ -> true | _ -> false) (fun () -> Files.write files next);
       check_eq "chunks" ~expected:0 ~got:(Memory.count (open_ "fs.chunks") (Bson.doc [])))
-
-let () = exit (run ())

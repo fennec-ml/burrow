@@ -338,5 +338,3 @@ let%test_unit "observers of a replica hear of it" =
               ignore (Engine.remove source s all);
               go_on ();
               check_eq "all of it" ~show:(String.concat " ") ~expected:[ "+1"; "~1"; "-1" ] ~got:(List.rev !heard))))
-
-let () = exit (run ())

@@ -27,5 +27,3 @@ let%test_unit "in which words it refuses" =
         (insert (d [ ("name", s "ADA") ]));
       ignore (run [ ("create", s "v"); ("viewOn", s "c"); ("pipeline", l []); any_case ]);
       refused "a view in another order" 167 "Cannot override a view's default collation" (fun () -> run [ ("find", s "v"); ("collation", d [ ("locale", s "en") ]) ]))
-
-let () = exit (run ())

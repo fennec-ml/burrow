@@ -161,5 +161,3 @@ let%test_unit "what is slow is told with its plan" =
     | _ -> false
   in
   check "the find" (List.exists is_it !(server.events))
-
-let () = exit (run ())

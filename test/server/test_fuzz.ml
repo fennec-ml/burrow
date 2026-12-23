@@ -130,4 +130,3 @@ let ask ?users ~seconds () =
 
 let%test_unit "who may do everything" = ask ~seconds:0.8 ()
 let%test_unit "who has not logged in" = ask ~users:[ Burrow_server.user "ann" ~password:"secret" ] ~seconds:0.8 ()
-let () = exit (run ())

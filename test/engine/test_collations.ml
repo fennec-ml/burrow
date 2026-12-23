@@ -84,21 +84,22 @@ let%test_unit "a collection with one" =
       ignore (Engine.aggregate db (Engine.collection db "u") [ d [ ("$out", s "v") ] ]);
       check "what it is written into has its own" (Engine.collation (Engine.collection db "v") = None))
 
+let spawn =
+  again "makes" (fun dir _ ->
+      with_db ~dir (fun db ->
+          fill db (made db "t") people;
+          Engine.create_collection db (Engine.collection db "v") ?collation:(vars any_case).collation ~kind:(Kind.view ~on:"t" []) ()))
+
 let%test_unit "what another process has made is known" =
   let dir = directory () in
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" and found = [ "0"; "2" ] in
       check_ids "there is none" [] (Engine.find db c (named "ADA"));
-      let pid = spawn dir "makes one" in
+      let pid = spawn dir "" in
       check "it ended well" (Eio_unix.run_in_systhread (fun () -> ended pid) = WEXITED 0);
       check "how it compares" (Query.Collation.same (Engine.vars db c Query.Vars.none).collation (vars any_case).collation);
       check_ids "documents" found (Engine.find db c (named "ADA"));
       check "a view" (Engine.count db (Engine.collection db "v") (named "ADA") = 2))
-
-let child dir _ =
-  with_db ~dir (fun db ->
-      fill db (made db "t") people;
-      Engine.create_collection db (Engine.collection db "v") ?collation:(vars any_case).collation ~kind:(Kind.view ~on:"t" []) ())
 
 let%test_unit "a view has its own, and no other" =
   with_docs people (fun db _ ->
@@ -124,8 +125,9 @@ let%test_unit "a text that is made to take long takes as long as it is, and lets
     check (Printf.sprintf "%s: %d questions" what !asked) (!asked > String.length text / 2000);
     made
   in
+  let before = !Query.Pace.make_room in
   Query.Pace.make_room := (fun () -> incr asked);
-  Fun.protect ~finally:(fun () -> Query.Pace.make_room := ignore) @@ fun () ->
+  Fun.protect ~finally:(fun () -> Query.Pace.make_room := before) @@ fun () ->
   check "marks in any order" (long "marks" normal ("a" ^ many n "\u{301}\u{323}") = long "marks" normal ("a" ^ many n "\u{323}" ^ many n "\u{301}"));
   ignore (long "marks that can be one letter with the next one" [] (many n "\u{f71}"));
   let digits = many n "1234567" in
@@ -269,5 +271,3 @@ let%test_unit "nor one of each group" =
         check_eq (Bson.to_string (l (by :: stages))) ~show:Bson.to_string ~equal:Bson.same ~expected ~got
       done;
       check (Printf.sprintf "%d by jumps" !jumps) (!jumps > 40))
-
-let () = run_or_be child

@@ -34,5 +34,3 @@ let%test_unit "how much there is" =
       ignore (Engine.remove db c all);
       check "what is removed gives room for more" (Int64.sub (Engine.usage db).free_bytes free_bytes > 80_000L);
       Engine.sync db)
-
-let () = exit (run ())

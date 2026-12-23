@@ -16,5 +16,3 @@ let%prop "nothing changed, nothing told" = fun (keys : int list) -> Diff.diff_fi
 let%test "a kind of number is a change, the id is not" =
   let old_doc = Bson.doc [ ("_id", Int 1); ("n", Int 1) ] and new_doc = Bson.doc [ ("_id", Int 2); ("n", Float 1.) ] in
   Diff.diff_fields ~old_doc ~new_doc = ([ ("n", Bson.Float 1.) ], [])
-
-let () = exit (Hunt_unit.run ())

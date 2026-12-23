@@ -1,5 +1,6 @@
 (* What happens on the way to a server: connections that break, are few, or have to be shared. *)
 
+open Support
 open Burrow_db
 
 let one name = d [ ("_id", s name) ]
@@ -60,7 +61,11 @@ let%test_unit "a write may take as long as it takes, if only the server lives [b
 
 let%test_unit "reads are sent again, and a cursor that broke says so [budget 30s: it starts a mongod]" =
   on_both (fun t ->
-      let c = collection t.db "c" in
+      let open_cursors () =
+        let rec at d = function [] -> Bson.as_float d | name :: path -> Option.bind (Bson.get d name) (fun d -> at d path) in
+        Option.get (at (t.admin [ ("serverStatus", i 1) ]) [ "metrics"; "cursor"; "open"; "total" ])
+      in
+      let c = collection t.db "c" and before = open_cursors () in
       ignore (insert_many c (List.init 300 (fun n -> d [ ("n", i n) ])));
       breaking t [ "find"; "aggregate"; "distinct" ] (fun () -> check_eq "find" ~expected:300 ~got:(List.length (find c (Backend.query ()))));
       breaking t [ "aggregate" ] (fun () -> check_eq "count" ~expected:300 ~got:(count c (d [])));
@@ -69,12 +74,8 @@ let%test_unit "reads are sent again, and a cursor that broke says so [budget 30s
       breaking t [ "getMore" ] (fun () ->
           check_raises "getMore" (function Unreachable _ -> true | _ -> false) (fun () -> iter ~size:100 c (Backend.query ()) (fun _ -> incr some)));
       check_eq "what had come was given out" ~expected:100 ~got:!some;
-      let open_cursors () =
-        let rec at d = function [] -> Bson.as_float d | name :: path -> Option.bind (Bson.get d name) (fun d -> at d path) in
-        at (t.admin [ ("serverStatus", i 1) ]) [ "metrics"; "cursor"; "open"; "total" ]
-      in
-      settle (fun () -> open_cursors () = Some 0.);
-      check_eq "the server keeps nothing of it" ~expected:(Some 0.) ~got:(open_cursors ()))
+      settle (fun () -> open_cursors () <= before);
+      check "the server keeps nothing of it" (open_cursors () <= before))
 
 let%test_unit "a transaction is done once, whatever breaks [budget 30s: it starts a mongod]" =
   on_both (fun t ->
@@ -179,5 +180,3 @@ let%test_unit "more than fits into one command [budget 60s: it writes 120 000 do
       iter c (Backend.query ~selector:(d [ ("large", d [ ("$exists", Bson.bool true) ]) ]) ()) (fun d -> size := !size + String.length (Option.get (Bson.get_string d "large")));
       check_eq "and back" ~expected:63_000_000 ~got:!size;
       check_eq "all of them" ~expected:120_000 ~got:(List.length (find c (Backend.query ~fields:(d [ ("_id", i 1) ]) ()))))
-
-let () = exit (run ())

@@ -352,5 +352,3 @@ let () =
           done;
           for seed = 1 to rounds / 4 do different_values name indexes seed done))
     index_sets
-
-let () = exit (run ())

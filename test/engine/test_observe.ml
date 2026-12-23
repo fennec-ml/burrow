@@ -201,5 +201,3 @@ let%test_unit "and a copy that follows the log, with observers of its own" =
                     all_heard copy;
                     are_right ("the copy's " ^ step)))))
   done
-
-let () = exit (run ())

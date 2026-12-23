@@ -70,5 +70,3 @@ let%test_unit "a driver is told that nothing has changed, again and again" =
       for _ = 1 to 3 do let answer, more = receive () in is "each time" "isWritablePrimary" yes answer; check "and goes on" more done;
       server.finish ();
       is "until the end" "code" (i 11600) (List.hd (List.rev (until_end ()))))
-
-let () = exit (run ())

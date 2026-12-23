@@ -1,5 +1,7 @@
 (* Who is let in: users that stay, and certificates. *)
 
+open Started
+
 let password = "correct horse"
 let create name roles = [ ("createUser", s name); ("pwd", s password); ("roles", Bson.array roles) ]
 let role name db = d [ ("role", s name); ("db", s db) ]
@@ -74,5 +76,3 @@ let%test_unit "encrypted" =
   serving [ "--memory"; "--tlsMode"; "preferTLS"; "--tlsCertificateKeyFile"; both ] (fun _ port ->
       with_client port alone;
       with_client port ~tls:(client ()) alone)
-
-let () = exit (run ())

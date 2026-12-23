@@ -162,5 +162,3 @@ let%test_unit "which collection is meant, by its UUID" =
   refused 4928901 (fun () -> run (in_all @ [ meant ]));
   refused 4928900 (fun () -> run [ ("aggregate", s "a"); ("pipeline", l [ d [ ("$changeStream", nothing) ] ]); ("cursor", d []); meant ]);
   refused 323 (fun () -> run (find "a" @ [ meant; ("apiVersion", s "1"); ("apiStrict", yes) ]))
-
-let () = exit (run ())

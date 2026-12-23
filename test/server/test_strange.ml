@@ -40,4 +40,3 @@ let%test_unit "reading" = ask_all ~db:"t" reading
 let%test_unit "writing" = ask_all ~db:"t" writing
 let%test_unit "of the server" = ask_all ~db:"admin" on_admin
 let%test_unit "the others" = ask_all ~db:"t" others
-let () = exit (run ())

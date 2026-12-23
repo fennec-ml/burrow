@@ -107,5 +107,3 @@ let%test_unit "whatever matches is found" =
       selectors
   done;
   Hunt_unit.check "and it is not all of them" (!matching > 0 && !asked < 300 * 2000 / 2)
-
-let () = exit (Hunt_unit.run ())

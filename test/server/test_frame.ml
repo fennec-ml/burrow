@@ -146,5 +146,3 @@ let%test_unit "what is wrong with a message" =
   match (parsed (msg [ body; sequence many ])).command with
   | Ok command -> check "as many as show that there are too many" (List.length (Fields.list command "documents") = 100_001)
   | Error (_, why) -> fail why
-
-let () = exit (run ())

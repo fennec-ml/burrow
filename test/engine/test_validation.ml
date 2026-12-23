@@ -75,5 +75,3 @@ let%test_unit "the options are listed as MongoDB does it" =
       let is what expected kind = check_eq what ~show:Fun.id ~expected ~got:(names kind) in
       is "a capped one" "capped size validator validationAction" (Kind.capped 1000);
       is "a clustered one" "validator validationAction clusteredIndex" (Kind.clustered ()))
-
-let () = exit (run ())

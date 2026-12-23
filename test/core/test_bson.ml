@@ -63,5 +63,3 @@ let%test "random_id does not replay the global Random's fixed-seed stream" =
   Random.init 7; let a = Id.random_id () in
   Random.init 7; let b = Id.random_id () in
   a <> b
-
-let () = exit (Hunt_unit.run ())

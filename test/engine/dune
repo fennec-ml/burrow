@@ -1,37 +1,15 @@
 ; The engine's own modules are tested directly too, through Burrow__.
 
-(tests
- (names
-  test_backup
-  test_between
-  test_builds
-  test_capped
-  test_catalog
-  test_choice
-  test_collations
-  test_conformance
-  test_deep
-  test_effort
-  test_indexes
-  test_joins
-  test_log
-  test_observe
-  test_others
-  test_outputs
-  test_places
-  test_plans
-  test_random
-  test_raw_buckets
-  test_raw_column
-  test_series
-  test_store
-  test_elsewhere
-  test_transactions
-  test_turns
-  test_validation
-  test_views
-  test_writes)
- (modules :standard)
+(rule
+ (deps
+  (glob_files test_*.ml))
+ (action
+  (with-stdout-to
+   main.ml
+   (run sh %{dep:../main.sh}))))
+
+(test
+ (name main)
  (package burrow)
  (deps
   ../conformance/documents.json

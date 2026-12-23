@@ -71,5 +71,3 @@ let%test_unit "what the catalog keeps can be read again" =
   with_db ~dir (fun db ->
       List.iter (fun (kind, n) -> check "it is there" (Option.is_some (Engine.collection_opt db (Printf.sprintf "%s%d" kind n)))) !kept;
       check "and in force" (Validation.rule (Option.get (Engine.validation (Engine.collection db "validator180"))) = Some (d [ ("a", deep 180) ])))
-
-let () = exit (run ())

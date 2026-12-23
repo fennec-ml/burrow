@@ -469,5 +469,3 @@ let%test_unit "a long query does not hold up the program" =
         (fun () -> ignore (run [ ("count", s "c"); ("query", slow) ]); over := true)
         (fun () -> while not !over do Eio.Time.sleep (Eio.Stdenv.clock server.env) 0.001; incr turns done);
       check (Printf.sprintf "it had only %d turns" !turns) (!turns > 10))
-
-let () = exit (run ())

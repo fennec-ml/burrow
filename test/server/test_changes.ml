@@ -217,5 +217,3 @@ let%test_unit "a look ends, however fast others write" =
       check_eq "with what there was when it began" ~show:string_of_int ~expected:2 ~got:(look ());
       let written = !next in
       check_eq "and the others the next time" ~show:string_of_int ~expected:(written - 2) ~got:(look ()))
-
-let () = exit (run ())

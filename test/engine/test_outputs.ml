@@ -57,5 +57,3 @@ let%test_unit "many change once" =
       let r = Engine.update db c ~multi:true ~upsert:false (d [ ("n", d [ ("$gte", i 0) ]) ]) (d [ ("$inc", d [ ("n", i 1) ]) ]) in
       check "all of them" (r.matched = n && r.modified = n && sum db c = before + n);
       check "half of them go" (Engine.remove db c (d [ ("n", d [ ("$gt", i (n / 2)) ]) ]) = n / 2 && Engine.count db c all = n / 2))
-
-let () = exit (run ())

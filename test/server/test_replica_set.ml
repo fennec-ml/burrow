@@ -74,5 +74,3 @@ let%test_unit "what counts for a write that says nothing" =
       is "is kept" "defaultWriteConcern.w" (i 1) again;
       is "somebody chose it" "defaultWriteConcernSource" (s "global") again);
   with_server (fun server -> refused 51300 (fun () -> admin server shown); refused 51300 (fun () -> admin server (set [ ("w", i 1) ])))
-
-let () = exit (run ())

@@ -1,24 +1,13 @@
-(tests
- (names
-  test_bson
-  test_codec
-  test_diff
-  test_fanout
-  test_hearer
-  test_limits
-  test_live
-  test_routes
-  test_minimongo
-  test_paths
-  test_indexes
-  test_joins
-  test_pace
-  test_places
-  test_ejson
-  test_url
-  test_wide
-  test_gridfs
-  test_key_codec)
+(rule
+ (deps
+  (glob_files test_*.ml))
+ (action
+  (with-stdout-to
+   main.ml
+   (run sh %{dep:../main.sh}))))
+
+(test
+ (name main)
  (package burrow)
  (libraries burrow.core hunt.unit hunt.prop)
  (preprocess

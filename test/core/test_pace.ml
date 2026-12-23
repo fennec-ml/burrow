@@ -96,5 +96,3 @@ let%test_unit "what has very many parts" =
   schema "patterns of a schema" ("o", d [ ("patternProperties", d [ ("^g", d []) ]) ]);
   let window = [ ("sortBy", d [ ("a", i 1) ]); ("output", fields (fun _ -> d [ ("$sum", i 1) ])) ] in
   asks "the outputs of a window" (fun () -> ignore (Aggregate.compile [ d [ ("$setWindowFields", d window) ] ]))
-
-let () = exit (run ())

@@ -64,5 +64,3 @@ let%test_unit "why a document does not fit its schema" =
   in
   same "in this order" (l [ s "multipleOf"; s "minimum"; s "enum" ]) (l (broken "int"));
   same "a text has no minimum" (l [ s "enum"; s "bsonType" ]) (l (broken "string"))
-
-let () = exit (run ())

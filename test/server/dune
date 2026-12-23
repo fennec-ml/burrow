@@ -1,37 +1,13 @@
-(tests
- (names
-  test_arrivals
-  test_batches
-  test_buckets
-  test_care
-  test_changes
-  test_collations
-  test_commands
-  test_databases
-  test_events
-  test_explain
-  test_failing
-  test_frame
-  test_fuzz
-  test_indexes
-  test_listeners
-  test_login
-  test_long
-  test_mongosh
-  test_numbers
-  test_oplog
-  test_profiler
-  test_replication
-  test_refusals
-  test_replica_set
-  test_snapshots
-  test_strange
-  test_streams
-  test_texts
-  test_transactions
-  test_users
-  test_validation
-  test_wire)
+(rule
+ (deps
+  (glob_files test_*.ml))
+ (action
+  (with-stdout-to
+   main.ml
+   (run sh %{dep:../main.sh}))))
+
+(test
+ (name main)
  (package burrow)
  (deps
   (glob_files ../conformance/*.txt))

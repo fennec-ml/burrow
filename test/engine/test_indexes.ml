@@ -372,5 +372,3 @@ let%test_unit "indexes are made anew from the documents" =
   with_db ~dir (fun db ->
       refused 11000 (fun () -> Engine.rebuild_indexes db (Engine.collection db "t") (fun _ -> true));
       are_wrong "all as they were" [ "a_1"; "b_1"; "u_1" ] db)
-
-let () = exit (run ())

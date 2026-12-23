@@ -49,5 +49,3 @@ let%test_unit "of several writes that are done together each has its own time" =
       check "the first one ended" !ended;
       check "the third one was asked" (!asked > 10);
       check_ids "the others are there" [ "2"; "3" ] (Engine.find db c (d [ ("v", d [ ("$exists", Bson.bool true) ]) ])))
-
-let () = exit (run ())

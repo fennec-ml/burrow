@@ -76,5 +76,3 @@ let%test_unit "how long one is kept" =
   let last = now () in
   check "who is reading comes to an end" (Snapshots.reading all last (fun () -> Snapshots.end_all all; count last) = 202);
   refused 239 (fun () -> read last)
-
-let () = exit (run ())

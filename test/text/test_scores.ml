@@ -43,5 +43,3 @@ let%test_unit "where there is no score" =
   refused 40218 [ Printf.sprintf {|{"$facet": {"a": [%s]}}|} text ];
   refused 17313 [ {|{"$limit": 1}|}; text ];
   refused 17313 [ {|{"$match": {"x": 1}}|}; text ]
-
-let () = exit (run ())

@@ -1,3 +1,5 @@
+open Support
+
 let%test_unit "answers and refusals [budget 30s: it starts a mongod]" =
   on_both (fun t ->
       let run = Client.run (Client.connect ~sw:t.sw t.uri) ~db:t.name in
@@ -54,5 +56,3 @@ let%test_unit "many at once [budget 30s: it starts a mongod]" =
       let c = Burrow_db.collection t.db "c" in
       Eio.Fiber.List.iter (fun n -> ignore (Burrow_db.insert c (d [ ("n", i n) ]))) (List.init 500 Fun.id);
       check_eq "all there" ~expected:500 ~got:(Burrow_db.count c (d [])))
-
-let () = exit (run ())

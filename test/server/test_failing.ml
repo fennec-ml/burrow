@@ -119,5 +119,3 @@ let%test_unit "what is wrong with a fail point is said" =
       code "negative" 2 (point (d [ ("times", i (-1)) ]));
       code "no number" 14 (point (d [ ("times", s "1") ]));
       code "chance" 2 (point (d [ ("activationProbability", i 2) ])))
-
-let () = exit (run ())

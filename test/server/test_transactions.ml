@@ -237,5 +237,3 @@ let%test_unit "a write that comes twice" =
       let run command = Client.ask (server.connect ()) ~db:"t" command in
       is "is known after a restart" "retriedStmtIds" (l [ i 0 ]) (run (plus 2 @ numbered !x 9 []));
       is "and not done again" "cursor.firstBatch.0.n" (i 4) (run (find [ ("_id", i 2) ])))
-
-let () = exit (run ())

@@ -167,5 +167,3 @@ let%test_unit "an index is used where it helps" =
   (* the second field of an index says nothing without the first *)
   by [ ("created", i 5) ] "COLLSCAN";
   by [ ("status", d [ ("$gte", i 0) ]) ] "COLLSCAN"
-
-let () = exit (Hunt_unit.run ())

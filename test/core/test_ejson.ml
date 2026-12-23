@@ -136,5 +136,3 @@ let%test "relaxed round-trips through of_string (numbers come back as ints)" =
   | _ -> false
   && BJ.of_string_opt "42 garbage" = None
   && match BJ.of_string_opt "{}" with Some (B.Document []) -> true | _ -> false
-
-let () = exit (Hunt_unit.run ())

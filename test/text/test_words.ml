@@ -33,5 +33,3 @@ let%test_unit "the stem of each word" =
 let%test_unit "what a search asks for" =
   let check (question, answer) = check_eq question ~expected:answer ~got:(Ejson.to_relaxed_string (explained (Ejson.of_string question))) in
   List.iter check (questions "searches.txt")
-
-let () = exit (run ())

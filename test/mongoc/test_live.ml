@@ -1,5 +1,7 @@
 (* What the contract does not say of live queries, because it is about the one change stream behind them. *)
 
+open Support
+
 let watch ?(selector = d []) c =
   let seen = Hashtbl.create 16 and told = ref 0 in
   let h =
@@ -220,5 +222,3 @@ let%test_unit "from several domains at once [budget 30s: it starts a mongod]" =
               sees "its own" seen 20;
               h.stop ()))
         [ 0; 1; 2; 3; 4; 5 ])
-
-let () = exit (run ())

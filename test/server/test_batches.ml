@@ -78,5 +78,3 @@ let%test_unit "a batch has 16 MB, or one document" =
       let found = batches run "c" [ ("find", s "c"); ("projection", d [ ("t", i 1) ]) ] in
       same "with a field" some (List.concat found);
       check_eq "how many of these" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 2; 1; 1; 3 ] ~got:(List.map List.length found))
-
-let () = exit (run ())

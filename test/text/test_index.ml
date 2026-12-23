@@ -218,5 +218,3 @@ let%test_unit "very long texts and searches [budget 20s: fifty thousand words in
   finds "phrases" ("tea " ^ each (fun word -> quoted ("x" ^ word))) [];
   finds "excluded words" ("tea " ^ each (( ^ ) "-")) [ "tea" ];
   finds "excluded phrases" ("tea " ^ each (fun word -> "-" ^ quoted word)) [ "tea" ]
-
-let () = exit (run ())

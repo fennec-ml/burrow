@@ -1,7 +1,15 @@
 ; Below each question in the *.txt files is what a real mongod says to it; record.sh asks again.
 
-(tests
- (names test_words test_index test_scores test_collections)
+(rule
+ (deps
+  (glob_files test_*.ml))
+ (action
+  (with-stdout-to
+   main.ml
+   (run sh %{dep:../main.sh}))))
+
+(test
+ (name main)
  (package burrow)
  (deps words.txt searches.txt)
  (libraries burrow.core burrow.db burrow.text eio_main hunt.unit)

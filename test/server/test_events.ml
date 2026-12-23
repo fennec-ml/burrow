@@ -88,5 +88,3 @@ let%test_unit "as a real mongod tells it" =
   with_server ~log:Burrow.Oplog.usual (fun server ->
       let client = server.connect () in
       Option.iter fail (Answers.differences (Answers.ask "events" (told (fun ~db cmd -> Client.run client ~db cmd)))))
-
-let () = exit (run ())

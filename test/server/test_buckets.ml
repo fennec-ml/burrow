@@ -91,5 +91,3 @@ let%test_unit "a plan tells how far in time the buckets are read" =
       is_bounded "of one place" of_one;
       is "the place" "inputStage.indexBounds.meta" (l [ s "[2, 2]" ]) of_one;
       check "and what is asked of each measurement is told" (match get "filter.$and" of_one with Array all -> List.length all = 4 | _ -> false))
-
-let () = exit (run ())

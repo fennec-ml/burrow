@@ -1,3 +1,5 @@
+open Support
+
 let connects port =
   let s = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
   Fun.protect
@@ -54,5 +56,3 @@ let%test_unit "it does not outlive a program that is killed [budget 30s: it star
   let rec wait () = try ignore (Unix.waitpid [] pid) with Unix.Unix_error (EINTR, _, _) -> wait () in
   wait ();
   check "ends with it" (gone port)
-
-let () = exit (Hunt_unit.run ())

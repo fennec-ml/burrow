@@ -1,5 +1,7 @@
 (* What the image mongo makes of its environment, without a container around it. *)
 
+open Started
+
 let name = "MONGO_INITDB_ROOT_USERNAME"
 let password = "MONGO_INITDB_ROOT_PASSWORD"
 
@@ -45,5 +47,3 @@ let%test_unit "what is wrong with the environment" =
 let%test_unit "another program in its place" =
   check_eq "as docker run IMAGE echo hello" ~expected:(0, "hello\n") ~got:(outcome [ "container"; "echo"; "hello" ]);
   check_eq "one that there is not" ~expected:127 ~got:(fst (outcome [ "container"; "there-is-no-such-program" ]))
-
-let () = exit (run ())

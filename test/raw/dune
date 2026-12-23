@@ -1,8 +1,16 @@
 ; What the C in lib/raw says is what the OCaml in lib/core says: about any value, and any selector. And the C in lib/collation makes the sort keys of
 ; the OCaml beside it.
 
-(tests
- (names test_columns test_deep test_gathered test_letters test_raw)
+(rule
+ (deps
+  (glob_files test_*.ml))
+ (action
+  (with-stdout-to
+   main.ml
+   (run sh %{dep:../main.sh}))))
+
+(test
+ (name main)
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow_raw))

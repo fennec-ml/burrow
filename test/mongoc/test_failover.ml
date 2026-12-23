@@ -1,6 +1,7 @@
 (* A program works on while the servers of its cluster fail one after another. It must not notice: nothing is lost, nothing is done
    twice, and no live query misses anything. *)
 
+open Support
 open Burrow_db
 
 let one name = d [ ("_id", s name) ]
@@ -75,5 +76,3 @@ let%test_unit "the primary steps down, is killed, and hangs [budget 90s: it star
   check_eq "each change was told once" ~expected:there_ids ~got:(ids !told);
   check_eq "and the last count" ~expected:!increments ~got:!count_seen;
   List.iter (fun (h : Backend.handle) -> h.stop ()) [ live; counted; each ]
-
-let () = exit (run ())

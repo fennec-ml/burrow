@@ -109,5 +109,3 @@ let%test_unit "what is damaged" =
     done
   in
   List.iter damage columns
-
-let () = exit (run ())

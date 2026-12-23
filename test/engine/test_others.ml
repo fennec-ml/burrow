@@ -52,6 +52,8 @@ let child dir = function
   | "writes nothing" -> Store.write (store dir) ignore
   | what -> write dir what
 
+let spawn = again "other" child
+
 let with_other dir what f =
   let pid = spawn dir what in
   f ();
@@ -160,5 +162,3 @@ let%test_unit "that a time is being given is over with who gives it, and with no
   Store.write store ignore;
   check "but a transaction of this one" (settled ());
   Store.close store
-
-let () = run_or_be child

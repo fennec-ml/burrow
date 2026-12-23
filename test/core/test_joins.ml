@@ -37,5 +37,3 @@ let%test_unit "many values find room in the end" =
 let%test_unit "what is long is not kept" =
   is "short enough" 3 (asked ~bytes:100_000 (turns 30 ~of_:3));
   is "too long" 30 (asked ~bytes:200_000 (turns 30 ~of_:3))
-
-let () = exit (run ())

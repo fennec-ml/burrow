@@ -163,5 +163,3 @@ let%test_unit "a replica has the same" =
           check "of the same kind" (Engine.kind same = Engine.kind c);
           ignore (Engine.insert copy same (doc 9));
           check_ids "it goes on by itself" [ "2"; "1"; "9" ] (Engine.find copy same all)))
-
-let () = exit (run ())

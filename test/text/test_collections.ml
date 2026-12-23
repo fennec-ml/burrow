@@ -343,5 +343,3 @@ let%test_unit "what a program without the library does with a file that has such
           opened (fun engine _ c ->
               Engine.drop_index engine (Engine.collection engine "mails") ~name:"words";
               check_eq "as long as it is there" ~expected:1 ~got:(remove c (of_json {|{"_id": 1}|})))))
-
-let () = exit (run ())

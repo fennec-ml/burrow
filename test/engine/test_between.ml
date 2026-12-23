@@ -81,5 +81,3 @@ let%test_unit "what is not wanted any more is closed with the transaction" =
       Store.end_read store was;
       close ();
       Store.end_read store now)
-
-let () = exit (run ())

@@ -39,5 +39,3 @@ let%test_unit "each hears what arrives at his own" =
       done)
 
 let%test_unit "one alone" = with_arrivals (fun arrivals -> List.iter (talk arrivals (Random.State.make [| 1 |])) [ "hello"; ""; String.make 2000 'x' ])
-
-let () = exit (run ())

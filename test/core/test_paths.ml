@@ -58,5 +58,3 @@ let%test_unit "more ways than anyone can try [budget 1s: one after the other the
   let selector = Bson.doc [ ("a." ^ zeros 100, Bson.int 1) ] in
   ignore (Minimongo.modify c (Backend.query ~selector ()) (Bson.doc [ ("$set", Bson.doc [ ("a.$.b", Bson.int 5) ]) ]));
   check "and which element it was" (Minimongo.count (Minimongo.find c ~selector:(Bson.doc [ ("a.b", Bson.int 5) ]) ()) = 1)
-
-let () = exit (run ())

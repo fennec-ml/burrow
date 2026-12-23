@@ -200,5 +200,3 @@ let%test_unit "the machine" =
   let memory = run [ ("serverStatus", i 1) ] in
   check "what it takes of that" (match (get "mem.resident" memory, get "mem.virtual" memory) with Int r, Int v -> 0 < r && r < v | _ -> false);
   is "no connections to others" "totalInUse" (i 0) (run [ ("connPoolStats", i 1) ])
-
-let () = exit (run ())

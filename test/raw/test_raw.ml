@@ -547,5 +547,3 @@ let%test_unit "very many values in a document" =
         check_eq "all taken" ~show:string_of_int ~expected:4 ~got:taken
       in
       List.iter entries paths)
-
-let () = exit (run ())

@@ -1,5 +1,6 @@
 (* What the command line and the configuration file mean. The answers are those of mongod 8.3.3, but for those that begin with Burrow. *)
 
+open Started
 open Burrow_program
 
 let settings ?file args =
@@ -128,5 +129,3 @@ let%test_unit "what would not be what was asked for" =
   not_so 72 "cannot be part of a sharded cluster" (fun () -> settings [ "--shardsvr" ]);
   check "every option says what it does, or why not"
     (List.for_all (fun (o : Options.t) -> match o.use with Used -> o.help <> "" | Idle why | Refused why -> why <> "") Options.all)
-
-let () = exit (run ())

@@ -1,5 +1,7 @@
 (* MongoDB's own C driver as a client of a Burrow: it is a judge of the protocol that does not know us. *)
 
+open Support
+
 let self_signed () =
   Mirage_crypto_rng_unix.use_default ();
   let key = X509.Private_key.generate ~bits:2048 `RSA in
@@ -61,5 +63,3 @@ let%test_unit "as an address says" =
       let id = Burrow_db.transaction (fun () -> Burrow_db.insert (Burrow_db.collection there "c") (d [ ("n", i 1) ])) in
       check_eq "what a client writes is in the program's database" ~expected:[ Some id ]
         ~got:(List.map (fun d -> Bson.get_string d "_id") (Burrow_db.find (Burrow_db.collection here "c") (Backend.query ()))))
-
-let () = exit (run ())

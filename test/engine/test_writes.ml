@@ -145,5 +145,3 @@ let%test_unit "after the end" =
       let closed f = check_raises "closed" (( = ) Engine.Closed) f in
       closed (fun () -> ignore (Engine.insert db c all));
       closed (fun () -> ignore (Engine.find db c all)))
-
-let () = exit (run ())

@@ -66,5 +66,3 @@ let%test_unit "mongosh logs in and works" =
   (try Eio.Process.run (Eio.Stdenv.process_mgr env) ~stdout:sink ~stderr:sink [ "mongosh"; uri; "--quiet"; "--norc"; file ] with Eio.Io _ -> ());
   let lines = String.split_on_char '\n' (String.trim (Buffer.contents out)) in
   check_eq "what it says" ~show:(String.concat "\n") ~expected ~got:lines
-
-let () = exit (run ())

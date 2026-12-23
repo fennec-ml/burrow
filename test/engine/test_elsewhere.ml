@@ -74,5 +74,3 @@ let%test_unit "it ends as it would here" =
       check "or for none" (not (second ())));
   check "outside of Eio it stays" (Elsewhere.use 1; Elsewhere.able (fun () -> not (Elsewhere.go ())));
   check "so does what is not able to" (not (Elsewhere.go ()))
-
-let () = exit (run ())

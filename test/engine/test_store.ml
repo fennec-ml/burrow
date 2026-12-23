@@ -171,15 +171,20 @@ let%test_unit "a record is larger than all the addresses there are" =
   check "it is there" (Store.read store (fun txn -> Store.get txn t "large" = Some large));
   Store.close store
 
+let other =
+  again "fill" (fun dir what ->
+      let from, until = Scanf.sscanf what "%d %d" (fun from until -> (from, until)) in
+      let store = growing dir in
+      fill store (write store (fun txn -> Store.db txn "t")) from until;
+      Store.close store)
+
 let%test_unit "a file outgrows its addresses because of another process" =
   let dir = directory () in
   Unix.mkdir dir 0o700;
   let store = growing dir in
   let t = write store (fun txn -> Store.db txn "t") in
   let filled_by_another from until =
-    let this = Sys.executable_name in
-    let env = Array.append (Unix.environment ()) [| Printf.sprintf "BURROW_CHILD=%d %d %s" from until dir |] in
-    let pid = Unix.create_process_env this [| this |] env Unix.stdin Unix.stdout Unix.stderr in
+    let pid = other dir (Printf.sprintf "%d %d" from until) in
     let rec ended () = match Unix.waitpid [] pid with _, status -> status | exception Unix.Unix_error (EINTR, _, _) -> ended () in
     check "it ended well" (ended () = WEXITED 0)
   in
@@ -189,10 +194,3 @@ let%test_unit "a file outgrows its addresses because of another process" =
   fill store t 5000 5100;
   check "and to write" (Store.read store (fun txn -> is_whole txn t 5100));
   Store.close store
-
-let child from until dir =
-  let store = growing dir in
-  fill store (write store (fun txn -> Store.db txn "t")) from until;
-  Store.close store
-
-let () = match Sys.getenv_opt "BURROW_CHILD" with Some about -> Scanf.sscanf about "%d %d %s" child | None -> exit (run ())

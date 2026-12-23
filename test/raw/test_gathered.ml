@@ -112,5 +112,3 @@ let%test_unit "what was given back is not there any more" =
   Gathered.give_back array;
   Gathered.give_back array;
   List.iter (fun (piece, _) -> check_eq "bytes" ~show:string_of_int ~expected:0 ~got:(Bigarray.Array1.dim piece)) array.pieces
-
-let () = exit (run ())

@@ -194,6 +194,8 @@ let write_beside dir =
       insert dbs "t" 1;
       insert dbs "theirs" 2)
 
+let () = Option.iter (fun dir -> write_beside dir; exit 0) (Sys.getenv_opt "BURROW_BESIDE")
+
 let%test_unit "it hears of a database that comes, and of what another process writes" =
   let dir = directory () in
   with_databases ~dir (fun dbs listeners ->
@@ -304,5 +306,3 @@ let%test_unit "who has been away for long is not told any more, and misses nothi
       hears "once" [ 3 ] away;
       List.iter Changes.close [ away; all; waits ];
       check_eq "nobody is left" ~show:string_of_int ~expected:0 ~got:(Listeners.listening listeners))
-
-let () = match Sys.getenv_opt "BURROW_BESIDE" with Some dir -> write_beside dir | None -> exit (run ())

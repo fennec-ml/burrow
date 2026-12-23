@@ -105,5 +105,3 @@ let%test_unit "one that a transaction makes is its own until it is committed" =
       check "changed inside" (Engine.count db ~tx v all = 100 && Engine.count db v all = 82);
       Engine.abort_txn db tx;
       check "and given up" (Engine.count db v all = 82))
-
-let () = exit (run ())

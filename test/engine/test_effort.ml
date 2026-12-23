@@ -207,5 +207,3 @@ let%test_unit "a plan without doing it" =
       let v = Engine.collection db "v" in
       Engine.create_collection db v ~kind:(Kind.view ~on:"t" []) ();
       refused 166 (fun () -> Engine.plan db v all))
-
-let () = exit (run ())

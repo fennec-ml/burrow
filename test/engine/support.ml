@@ -69,14 +69,13 @@ let set fields = d [ ("$set", d fields) ]
 
 (* ---- other processes ----------------------------------------------------------------------------------- *)
 
-(* this program again, which then does what it is told there *)
-let spawn dir what =
-  let env = Array.append (Unix.environment ()) [| "BURROW_CHILD=" ^ dir ^ ":" ^ what |] in
-  Unix.create_process_env Sys.executable_name [| Sys.executable_name |] env Unix.stdin Unix.stdout Unix.stderr
+(* This program once more, which then does nothing but [child dir what]. It has a name, since all files here are one program. *)
+let again name child =
+  (match String.split_on_char ':' (Option.value (Sys.getenv_opt "BURROW_CHILD") ~default:"") with
+   | [ its; dir; what ] when its = name -> child dir what; exit 0
+   | _ -> ());
+  fun ?(input = Unix.stdin) ?(output = Unix.stdout) dir what ->
+    let env = Array.append (Unix.environment ()) [| Printf.sprintf "BURROW_CHILD=%s:%s:%s" name dir what |] in
+    Unix.create_process_env Sys.executable_name [| Sys.executable_name |] env input output Unix.stderr
 
 let rec ended pid = match Unix.waitpid [] pid with _, status -> status | exception Unix.Unix_error (EINTR, _, _) -> ended pid
-
-let run_or_be child =
-  match Sys.getenv_opt "BURROW_CHILD" with
-  | Some args -> let n = String.rindex args ':' in child (String.sub args 0 n) (String.sub args (n + 1) (String.length args - n - 1))
-  | None -> exit (run ())

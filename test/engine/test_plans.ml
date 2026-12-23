@@ -306,5 +306,3 @@ let%test_unit "what has come already does not come again when it gets an array" 
           check_eq (Printf.sprintf "%d, now %d as well" came more) ~expected:(List.init 50 Fun.id)
             ~got:(List.sort Int.compare (List.filter_map (fun doc -> Bson.get_int doc "_id") (first @ others)))))
     [ (up, 3, 30); (down, 46, 20) ]
-
-let () = exit (run ())

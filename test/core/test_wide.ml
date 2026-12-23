@@ -183,5 +183,3 @@ let%test_unit "one text in another" =
   check "a pattern in a long one" (not (Pattern.matches (Pattern.compile (half ^ "b")) long));
   check_eq "what stands instead of it" ~show:string_of_int ~expected:1_000_000
     ~got:(match run_on [] (d [ ("$replaceAll", d [ ("input", Bson.str long); ("find", Bson.str (half ^ "b")); ("replacement", Bson.str "") ]) ]) with String s -> String.length s | _ -> 0)
-
-let () = exit (run ())

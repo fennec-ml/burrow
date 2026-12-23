@@ -198,5 +198,3 @@ let%test_unit "why a document could not be merged" =
   says 11000 "failed due to a DuplicateKey error :: caused by :: E11000" ~before:new_id [ ("whenMatched", s "fail") ];
   says 11000 "failed due to a DuplicateKey error :: caused by :: Plan executor error during update :: caused by :: E11000" [];
   says 66 "failed to update the matching document, did you attempt to modify the _id or the shard key?" [ ("on", s "a") ]
-
-let () = exit (run ())

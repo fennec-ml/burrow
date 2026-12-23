@@ -187,5 +187,3 @@ let%test_unit "a stream is told what changed of one" =
       is "what" "operationDescription"
         (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 5); ("hidden", yes) ]); ("validationLevel", s "moderate") ]) event;
       is "how it was" "stateBeforeChange.indexOptions" (d [ ("expireAfterSeconds", i 60); ("hidden", no) ]) event)
-
-let () = exit (run ())

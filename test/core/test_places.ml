@@ -128,5 +128,3 @@ let%test_unit "keys of cells" =
     check "inside is next to it" (Cell.area part ~inside:false < Cell.area part ~inside:true);
     check "so long" (String.length (Cell.area part ~inside) = Cell.size)
   done
-
-let () = exit (Hunt_unit.run ())

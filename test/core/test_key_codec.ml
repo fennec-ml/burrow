@@ -52,5 +52,3 @@ let%test_unit "any two values, and what follows them" =
 let%test "an empty array's inside is between MinKey and null" =
   let e = Key_codec.encode Path.empty in
   Key_codec.encode Min_key < e && e < Key_codec.encode Null
-
-let () = exit (run ())

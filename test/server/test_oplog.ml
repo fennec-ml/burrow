@@ -207,5 +207,3 @@ let%test_unit "who asks for it has to be allowed each part of it, before the fir
       refused 13 (fun () -> run ~db:"admin" [ ("applyOps", l [ d [ ("op", s "c"); ("ns", s "t.$cmd"); ("o", d [ ("dropDatabase", i 1) ]) ] ]) ]);
       check "nothing was done" (batch (run ~db:"t" [ ("find", s "c") ]) = []);
       is "what is allowed" "applied" (i 1) (run ~db:"admin" [ ("applyOps", l [ several [ insert "t.c" ] ]) ]))
-
-let () = exit (run ())

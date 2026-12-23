@@ -156,5 +156,3 @@ let%test_unit "others go on while a long message is read, and it takes no more m
   check (Printf.sprintf "others had only %d turns" had) (had > 3);
   let answer, _ = answered ~max_command_memory:30_000_000 1_500_000 in
   is "too large" "code" (i 146) answer
-
-let () = exit (run ())

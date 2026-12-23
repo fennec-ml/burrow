@@ -92,5 +92,3 @@ let%test "what a slow one holds up is forgotten if it becomes too much" =
   List.iter add [ -4; -3; -2; -1; 1 ];
   F.pump f;
   List.rev !got = [ -4; -3; -2; -1; 1; 100; 1000; 6 ]
-
-let () = exit (Hunt_unit.run ())

@@ -1,5 +1,7 @@
 (* From the first line of its log to its exit code, as those see it who start a mongod. *)
 
+open Started
+
 let some_docs = [ d [ ("_id", i 1) ]; d [ ("_id", i 2) ] ]
 
 let%test_unit "it says what it is" =
@@ -177,5 +179,3 @@ let%test_unit "a database that is dropped gives its room back" =
           check "it is gone" (not (there ()));
           ignore (insert ask "shop" some_docs);
           is "it can come again" (i 2) (count ask "shop")))
-
-let () = exit (run ())

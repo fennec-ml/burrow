@@ -411,5 +411,3 @@ let%test "multicore: concurrent subscribes during a write storm see a complete s
   ignore (C.remove_id c flush);
   h.C.stop ();
   !dup = 0 && Hashtbl.length seen >= 300 (* all 300 ids seen exactly once (flush may add 1) *)
-
-let () = exit (Hunt_unit.run ())

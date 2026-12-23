@@ -1,32 +1,31 @@
 ; Most of these need a mongod on the PATH. A test that finds none says so and is skipped.
 
-(library
- (name support)
- (modules support cluster)
- (wrapped false)
- (flags
-  (:standard -open Burrow_core))
- (libraries burrow burrow.db burrow.server burrow-mongoc eio_main hunt.unit))
+(rule
+ (deps
+  (glob_files test_*.ml))
+ (action
+  (with-stdout-to
+   main.ml
+   (run sh %{dep:../main.sh}))))
 
 (executable
  (name orphan)
  (modules orphan)
  (libraries burrow-mongoc unix))
 
-(tests
- (names test_address test_client test_contract test_copy test_endpoint test_failover test_live test_mongod test_transport)
- (modules :standard \ support cluster orphan)
+(test
+ (name main)
+ (modules :standard \ orphan)
  (deps orphan.exe)
  (package burrow-mongoc)
  (flags
-  (:standard -open Support))
+  (:standard -open Burrow_core))
  (libraries
   burrow
   burrow.db
   burrow.server
   burrow-mongoc
   contract
-  support
   eio_main
   hunt.unit
   mirage-crypto-rng.unix

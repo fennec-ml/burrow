@@ -80,5 +80,3 @@ let%test_unit "orders, groups and entries of too many levels are left to OCaml" 
         ignore (one_by_one (Values (Query.Path.parse field)))
       in
       List.iter by [ "a"; path "a" 100; path "a" 199; path "0" 60 ])
-
-let () = exit (run ())

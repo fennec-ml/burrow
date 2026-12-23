@@ -155,5 +155,3 @@ let%test_unit "what the bytes say has to be so" =
   refused "with two lengths" (String.mapi (fun i c -> if i = 12 then '\003' else c) old);
   let regex options = Codec.encode (Bson.doc [ ("r", Bson.Regex { pattern = "a"; options }) ]) in
   check "options in order" (regex "xim" = regex "imx")
-
-let () = exit (run ())

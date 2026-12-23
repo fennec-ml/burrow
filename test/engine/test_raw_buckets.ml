@@ -89,5 +89,3 @@ let%test_unit "a series is the same after it went through them" =
       check_raises "a bucket does not come in twice" is_duplicate (fun () -> Engine.insert_raw db copy (List.hd buckets));
       let backwards = all_raw (Engine.raw_buckets db ~sort:(d [ ("$natural", down) ]) c) in
       check_docs "backwards" (List.sort Bson.compare buckets) (List.sort Bson.compare backwards))
-
-let () = exit (run ())

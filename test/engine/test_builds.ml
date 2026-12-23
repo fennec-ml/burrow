@@ -76,5 +76,3 @@ let%test_unit "one that is not finished leaves nothing" =
       in
       check "it can end at several" (go 1 > 2);
       check "both are there" (Engine.index_names c = [ "a"; "u" ] && Check.is_sound (Engine.check db c)))
-
-let () = exit (run ())

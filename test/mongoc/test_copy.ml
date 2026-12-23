@@ -1,6 +1,8 @@
 (* Who hears of a database by nothing but its change stream can have a copy of it. Here several programs write at once, alone and in transactions,
    and drop and rename what the others write to, and the one who copies is cut off again and again. In the end he has what there is. *)
 
+open Support
+
 let is_among r l = List.nth l (Random.State.int r (List.length l))
 let number = Random.State.int
 let rec times n f = if n > 0 then begin f (); times (n - 1) f end
@@ -187,5 +189,3 @@ let%test_unit "a copy that is made from a change stream alone [budget 90s: it st
         check_eq (db ^ "." ^ name) ~show:Fun.id ~expected:(shown there) ~got:(shown (copied copy (db, name)))
       in
       List.iter (fun name -> List.iter (fun db -> same whole db name) dbs; same one t.name name) collections)
-
-let () = exit (run ())

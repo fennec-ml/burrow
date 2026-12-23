@@ -108,14 +108,15 @@ let%test_unit "a database is removed" =
         check "what somebody writes meanwhile is not lost" (count_in (Databases.get dbs "t") = 1)
       done)
 
-(* this program again, as another process that has the database open until it hears something *)
-let hold dir =
-  eio (fun sw ->
-      let db = Engine.open_ ~sw ~durability:No_sync dir in
-      print_string "!";
-      flush stdout;
-      ignore (input_char stdin);
-      Engine.close db)
+(* another process that has the database open until it hears something *)
+let hold =
+  again "hold" (fun dir _ ->
+      eio (fun sw ->
+          let db = Engine.open_ ~sw ~durability:No_sync dir in
+          print_string "!";
+          flush stdout;
+          ignore (input_char stdin);
+          Engine.close db))
 
 let%test_unit "a database that another process has open is not removed" =
   eio (fun sw ->
@@ -123,8 +124,7 @@ let%test_unit "a database that another process has open is not removed" =
       let dbs = Databases.at ~sw ~durability:No_sync dir in
       Engine.close (Databases.get dbs "t");
       let its_out, out = Unix.pipe ~cloexec:true () and into, its_in = Unix.pipe ~cloexec:true () in
-      let env = Array.append (Unix.environment ()) [| "BURROW_CHILD=" ^ Filename.concat dir "t" |] in
-      let pid = Unix.create_process_env Sys.executable_name [| Sys.executable_name |] env into out Unix.stderr in
+      let pid = hold ~input:into ~output:out (Filename.concat dir "t") "" in
       ignore (Unix.read its_out (Bytes.create 1) 0 1);
       check "it stays" ((not (Databases.remove dbs "t")) && Databases.names dbs = [ "t" ]);
       ignore (Unix.write_substring its_in "!" 0 1);
@@ -264,5 +264,3 @@ let%test_unit "another name costs nothing" =
       Engine.rename_collection db "a" ~into:"b";
       check "no copy was made" (Int64.sub (Engine.usage db).used_bytes size < 100_000L);
       check "all of it is there" (Engine.count db (Engine.collection db "b") all = 5000 && Engine.index_names (Engine.collection db "b") = [ "text_1" ]))
-
-let () = match Sys.getenv_opt "BURROW_CHILD" with Some dir -> hold dir | None -> exit (run ())

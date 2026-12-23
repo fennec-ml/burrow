@@ -163,5 +163,3 @@ let%test_unit "and no more than that" =
   is "a pipeline that says so" "_id k name" [ {|{"$lookup": {"from": "others", "localField": "k", "foreignField": "k", "pipeline": [{"$project": {"name": 1}}], "as": "@"}}|} ];
   is "a way through them" "_id k next v" [ List.nth joins 7; {|{"$group": {"_id": "$@.v.x"}}|} ];
   is "a join behind a join" "k next, name v" [ by_k; {|{"$lookup": {"from": "others", "localField": "@.next", "foreignField": "v.x", "as": "more"}}|}; {|{"$group": {"_id": "$more.name"}}|} ]
-
-let () = exit (run ())

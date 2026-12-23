@@ -13,5 +13,3 @@ let%test_unit "what finds the documents is told, whatever is done with their sco
       let answer = run [ ("explain", d [ ("aggregate", s "c"); ("pipeline", l pipeline); ("cursor", d []) ]) ] in
       is "in their order" "stages.0.$cursor.queryPlanner.winningPlan.stage" (s "SORT") answer;
       is "by the index" "stages.0.$cursor.queryPlanner.winningPlan.inputStage.indexName" (s "words") answer)
-
-let () = exit (run ())

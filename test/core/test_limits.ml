@@ -95,5 +95,3 @@ let%test_unit "the indexes of a collection" =
     for k = 1 to n do Minimongo.ensure_index c ~name:(string_of_int k) ~keys:(Bson.doc [ (Printf.sprintf "f%d" k, one) ]) ~unique:false ~sparse:false done
   in
   up_to 63 67 "indexes beside that of the _id" with_indexes
-
-let () = exit (run ())

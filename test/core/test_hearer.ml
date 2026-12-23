@@ -35,5 +35,3 @@ let%test "one that raises is told of the next one all the same" =
   Hearer.ready h;
   Hearer.tell h 2;
   !got = [ 2; 1 ]
-
-let () = exit (Hunt_unit.run ())

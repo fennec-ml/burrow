@@ -127,5 +127,3 @@ let%test_unit "an index is good for its second field too" =
       check (Printf.sprintf "%d found, for the work of %.0f documents" found one) (found = 4 && one < 50.);
       let found, some = looked_at (d [ ("number", d [ ("$gte", i 100); ("$lt", i 110) ]) ]) in
       check (Printf.sprintf "%d found, for the work of %.0f documents" found some) (found = 40 && some < 150.))
-
-let () = exit (run ())

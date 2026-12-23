@@ -181,5 +181,3 @@ let%test_unit "no more cursors than there may be" =
       refused 146 open_;
       ignore (run [ ("killCursors", s "c"); ("cursors", l [ first ]) ]);
       ignore (open_ ()))
-
-let () = exit (run ())

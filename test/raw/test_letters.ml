@@ -152,5 +152,3 @@ let%test_unit "bytes that are no character count as one if they begin like one" 
       ("\xe4\xb8A", ".A"); ("\xe0\x81\x81", "."); ("\xe4\xb8\xe4\xb8\x80", ".\u{4e00}"); ("\xed\xa0\x80\xed\xb0\x80", ".."); ("\xf0\x9f\x98", ".");
       ("\xf0\x9f\x98\x80\x80", "\u{1f600}."); ("\xf0\x80\x81\x81", "."); ("\xf5\x80\x80\x80", "."); ("\xf8\x88\x80\x80\x80\x80", "..");
       ("\xfc\x84\x80\x80\x80\x80", ".") ]
-
-let () = exit (run ())

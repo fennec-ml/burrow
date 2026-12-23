@@ -96,5 +96,3 @@ let%test_unit "damaged columns do no harm" =
     ignore (unpacked ~rows:40 columns looked_at);
     ignore (Columns.append columns ~rows:30 (List.map Codec.encode docs))
   done
-
-let () = exit (run ())

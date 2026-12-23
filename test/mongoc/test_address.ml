@@ -1,5 +1,6 @@
 (* What an address can say: each of these options does what it is for. *)
 
+open Support
 open Burrow_db
 
 let with_options t options = connect ~sw:t.sw (t.uri ^ options)
@@ -91,5 +92,3 @@ let%test_unit "mistakes are told at once" =
       wrong "maxpoolsize" "maxPoolSize=many";
       let nowhere = "mongodb+srv://no-such-name.invalid/x" in
       check_raises nowhere (function Unreachable { maybe_done = false; _ } -> true | _ -> false) (fun () -> connect ~sw nowhere))
-
-let () = exit (run ())
