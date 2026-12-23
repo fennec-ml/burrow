@@ -21,7 +21,7 @@
 {"q":{"p":{"$geoWithin":{"$centerSphere":[[0,0],0.001]}}}}
 => []
 {"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}}}
-=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"13"},{"$numberInt":"2"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
 {"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$maxDistance":100000}}}}
 => [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"}]
 {"q":{"at":{"$nearSphere":{"$geometry":{"type":"Point","coordinates":[7,51]},"$maxDistance":40000,"$minDistance":10000}}}}

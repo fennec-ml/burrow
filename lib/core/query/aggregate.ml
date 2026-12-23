@@ -264,7 +264,7 @@ let geo_near spec : stage =
       List.filter_map
         (fun doc ->
           match Path.get doc key with
-          | Some at when Geo.near centre at && Matcher.matches query doc -> Some (Geo.distance centre at, at, doc)
+          | Some at when Geo.is_in_range centre (Geo.distance centre at) && Matcher.matches query doc -> Some (Geo.distance centre at, at, doc)
           | _ -> None)
         docs
       |> List.stable_sort (fun (a, _, _) (b, _, _) -> Float.compare a b)

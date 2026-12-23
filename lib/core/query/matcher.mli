@@ -55,7 +55,7 @@ type condition =
   | Bits of { set : bool; all : bool; at : int list }  (** all of these bits, or any, are set, or clear *)
   | Not of condition list  (** not all of them *)
   | Element of { inner : inner; test : Bson.t -> bool }  (** an array with an element that passes [test], which is [inner] compiled *)
-  | Place of (Bson.t -> bool)  (** where on earth *)
+  | Place of Geo.t  (** where on earth *)
   | Never
 
 and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)

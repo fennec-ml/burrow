@@ -15,7 +15,7 @@ type condition =
   | Bits of { set : bool; all : bool; at : int list }
   | Not of condition list
   | Element of { inner : inner; test : Bson.t -> bool }
-  | Place of (Bson.t -> bool)
+  | Place of Geo.t
   | Never
 
 and inner = Itself of condition list | Within of test
@@ -101,7 +101,7 @@ let rec holds_one condition v =
     | None -> false)
   | Not conditions -> not (holds conditions v)
   | Element { test; _ } -> ( match v with Array l -> List.exists test l | _ -> false)
-  | Place test -> test v
+  | Place p -> p.holds v
   | Never -> false
 
 and holds conditions v = List.for_all (fun c -> holds_one c v) conditions
