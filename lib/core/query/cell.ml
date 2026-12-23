@@ -9,10 +9,12 @@ let parts t =
 
 (* ---- where they are ---------------------------------------------------------------------------- *)
 
-type frame = { faces : int list; from : float; width : float }
+type frame = { on_plane : bool; from : float; width : float }
 
-let sphere = { faces = List.init Cube.faces Fun.id; from = -1.; width = 2. }
-let plane ~from ~until = { faces = [ Cube.faces ]; from; width = until -. from }
+let sphere = { on_plane = false; from = -1.; width = 2. }
+let plane ~from ~until = { on_plane = true; from; width = until -. from }
+let whole face = { face; level = 0; x = 0; y = 0 }
+let faces frame = if frame.on_plane then [ whole Cube.faces ] else List.init Cube.faces whole
 let in_a_row = 1 lsl deepest
 
 let at { from; width; _ } face u v =
@@ -69,5 +71,6 @@ let point t = key points t ()
 let first = point
 let behind t = key points t ~bit:(2 * (deepest - t.level)) ()
 let area t ~inside = key areas t ~bit:((2 * (deepest - t.level)) - 1) ~last:(Bool.to_int inside) ()
+let is_area key = key <> "" && Char.code key.[0] >= areas
 let first_area t = key areas t ()
 let behind_area t = key areas t ~bit:(2 * (deepest - t.level)) ()

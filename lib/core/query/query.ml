@@ -22,6 +22,7 @@ module Distinct = Distinct
 module Path = Path
 module Key = Key
 module Key_codec = Key_codec
+module Placed = Placed
 module Plan = Plan
 module Id = Id
 module Fold = Fold

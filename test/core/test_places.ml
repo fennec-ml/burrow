@@ -51,7 +51,7 @@ let covering_has_all ~frame ~area ~cell ~is_on ~is_in =
     let middles = List.map (fun ((c : Cell.t), _) -> (c.face, Cell.middle frame c, Cell.half frame c)) cells in
     for _ = 1 to 100 do
       (* most of them near the border of one of the cells *)
-      let face, (u, v), half = match middles with [] -> (List.hd frame.faces, (0., 0.), 1.) | l -> List.nth l (Random.int (List.length l)) in
+      let face, (u, v), half = match middles with [] -> ((List.hd (Cell.faces frame)).face, (0., 0.), 1.) | l -> List.nth l (Random.int (List.length l)) in
       let u = u +. any (1.5 *. half) and v = v +. any (1.5 *. half) in
       let key = Cell.point (cell face u v) in
       let found = List.find_opt (fun (first, behind, _) -> first <= key && key < behind) bounds in

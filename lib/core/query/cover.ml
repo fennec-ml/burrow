@@ -31,9 +31,9 @@ let on_degrees (centre : Globe.t) lng lat half =
 (* ---- what an area has of a cell --------------------------------------------------------------------------------- *)
 
 let side (frame : Cell.frame) (area : Area.t) (cell : Cell.t) =
-  let u, v = Cell.middle frame cell and on_plane = cell.face = Cube.faces in
+  let u, v = Cell.middle frame cell in
   (* a little more, for what has been rounded *)
-  let half = Cell.half frame cell +. if on_plane then 1e-12 *. frame.width else 2. *. Area.near in
+  let half = Cell.half frame cell +. if frame.on_plane then 1e-12 *. frame.width else 2. *. Area.near in
   let of_piece (p : Area.piece) =
     if p.face <> cell.face then Outside else if Area.comes_near p u v half then Border else if Area.where p u v ~du:0. ~dv:0. = Inside then Inside else Outside
   in
@@ -50,7 +50,7 @@ let side (frame : Cell.frame) (area : Area.t) (cell : Cell.t) =
     let dx = Float.abs (u -. a.(0)) and dy = Float.abs (v -. a.(1)) in
     let far f = Area.far (f dx) (f dy) 0. 0. in
     between ~nearest:(far (fun d -> Float.max 0. (d -. half))) ~farthest:(far (( +. ) half)) ~least:a.(2) ~most:a.(3)
-  | Cap a when on_plane -> if on_degrees { x = a.(0); y = a.(1); z = a.(2) } u v half > sqrt a.(4) +. (2. *. Area.near) then Outside else Border
+  | Cap a when frame.on_plane -> if on_degrees { x = a.(0); y = a.(1); z = a.(2) } u v half > sqrt a.(4) +. (2. *. Area.near) then Outside else Border
   | Cap a ->
     let nearest, farthest = on_sphere { x = a.(0); y = a.(1); z = a.(2) } cell.face u v half in
     between ~nearest ~farthest ~least:(sqrt a.(3)) ~most:(sqrt a.(4))
@@ -67,7 +67,6 @@ let cells frame area ~most =
         let inside, border = List.fold_left (fun all part -> add part all) ([], []) (Cell.parts cell) in
         divide (n - 1 + List.length inside + List.length border) (inside @ found) (rest, border @ later)
   in
-  let faces = List.map (fun face -> { Cell.face; level = 0; x = 0; y = 0 }) frame.faces in
-  let found, border = List.fold_left (fun all face -> add face all) ([], []) faces in
+  let found, border = List.fold_left (fun all face -> add face all) ([], []) (Cell.faces frame) in
   let found = divide (List.length found + List.length border) found (border, []) in
   List.sort (fun (a, _) (b, _) -> String.compare (Cell.first a) (Cell.first b)) found

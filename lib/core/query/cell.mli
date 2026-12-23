@@ -28,12 +28,15 @@ val parts : t -> t list
 (** {2 Where they are} *)
 
 (** What is divided: from where on, both ways, and how wide a face of it is. *)
-type frame = { faces : int list; from : float; width : float }
+type frame = { on_plane : bool; from : float; width : float }
 
 val sphere : frame
 (** The faces of the cube, from -1 to 1. *)
 
 val plane : from:float -> until:float -> frame
+
+val faces : frame -> t list
+(** The largest cells. *)
 
 val of_point : Globe.t -> t
 (** The deepest one that it is in. *)
@@ -60,6 +63,9 @@ val behind : t -> string
 
 val area : t -> inside:bool -> string
 (** The key of something that is not a point, of which this cell has a part, or that has all of the cell [inside]. *)
+
+val is_area : string -> bool
+(** Whether a key is one of these, and not a point. *)
 
 val first_area : t -> string
 (** The least key of such a cell in this one, itself among them; the next after all of them is {!behind_area}. *)
