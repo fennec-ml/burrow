@@ -43,6 +43,13 @@
    static.sexp
    (run sh %{dep:static-gmp.sh}))))
 
+; whoever passes on the program, or one of their own with Burrow in it, passes on these too
+
+(install
+ (section doc)
+ (package burrow)
+ (files NOTICES))
+
 (executable
  (name main)
  (modules main)

@@ -23,3 +23,12 @@
   x509)
  (preprocess
   (pps hunt.ppx)))
+
+(rule
+ (alias runtest)
+ (enabled_if
+  (and
+   (= %{profile} dev)
+   %{bin-available:ocamlfind}))
+ (action
+  (run sh %{dep:notices.sh} %{dep:../../burrow.opam} %{dep:../../bin/NOTICES})))

@@ -1,10 +1,12 @@
-The orders of the languages in this folder are those of Unicode's Common Locale Data Repository, release 29, as ICU 57 has them, the
-library that MongoDB asks. They were learned from what a MongoDB server answers and brought into another form, see
-generate/generate.ml. The licence of these data is:
+The orders of the languages, lib/collation in the source, are those of Unicode's Common Locale Data
+Repository, release 29, as they are in ICU 57, the library that MongoDB asks. What is known of single
+characters, lib/system/unicode_data.ml and lib/text/letter_tables.ml, is from Unicode's Character
+Database. All of it was learned from the answers of a MongoDB server and brought into another form. The
+license of these data is:
 
 COPYRIGHT AND PERMISSION NOTICE
 
-Copyright © 1991-2016 Unicode, Inc. All rights reserved.
+Copyright © 1991-2021 Unicode, Inc. All rights reserved.
 Distributed under the Terms of Use in http://www.unicode.org/copyright.html.
 
 Permission is hereby granted, free of charge, to any person obtaining

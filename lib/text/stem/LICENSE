@@ -1,4 +1,6 @@
-The stemmers in this folder are written in OCaml after the algorithms of Snowball, https://snowballstem.org, whose licence is:
+The stemmers, lib/text/stem in the source, are written in OCaml after the algorithms of Snowball,
+https://snowballstem.org. The words that are left out, lib/text/stop_words.ml, were learned from the
+answers of a MongoDB server, which has most of its lists from there too. The license of Snowball is:
 
 Copyright (c) 2001, Dr Martin Porter
 Copyright (c) 2004,2005, Richard Boulton

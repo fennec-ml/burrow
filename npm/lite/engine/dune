@@ -25,6 +25,7 @@
   (with-stdout-to
    engine.js
    (progn
+    (echo "/*! @fennec-ml/burrow, MIT license. Contains parts of OCaml and js_of_ocaml, LGPL-2.1 with an exception for linking: see NOTICES. */\n")
     (echo "const module = { exports: {} };\n")
     (cat engine.bc.js)
     (echo "\nexport default module.exports;\n")))))

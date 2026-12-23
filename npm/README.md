@@ -217,5 +217,5 @@ module, which Node also takes with `require`. A bundler is not needed:
 
 ## License
 
-MIT. `engine.js` contains parts of OCaml's standard library and of js_of_ocaml's runtime. They are under the LGPL 2.1 with OCaml's
-linking exception, by which a program that contains them can have any license.
+MIT. `engine.js` contains parts of OCaml's standard library and of js_of_ocaml's runtime, which are under the LGPL 2.1 with an exception:
+whatever contains them can have any license. [NOTICES](NOTICES) has the words of it.

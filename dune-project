@@ -11,7 +11,8 @@
 
 (maintainers "Anonyfox")
 
-(license MIT)
+; its own, and those of LMDB, Snowball and Unicode, which are built in: see bin/NOTICES
+(license MIT OLDAP-2.8 BSD-3-Clause Unicode-DFS-2016)
 
 (package
  (name burrow)

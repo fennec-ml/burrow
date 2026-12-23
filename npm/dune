@@ -10,6 +10,7 @@
   package.json
   README.md
   LICENSE
+  NOTICES
   (glob_files *.js)
   (glob_files *.d.ts)
   (glob_files lite/*.js)

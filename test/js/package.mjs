@@ -23,7 +23,7 @@ const [packed] = Object.values(JSON.parse(run("npm", "pack", beside("../../npm")
 await test("the files of the package", () => {
   const modules = ["collection", "cursor", "database", "ejson", "engine", "functions", "index", "transaction", "values"].map((name) => `${name}.js`);
   const edition = [...modules, "index.d.ts"];
-  same(packed.files.map((f) => f.path).sort(), ["LICENSE", "README.md", "package.json", ...edition, ...edition.map((name) => `lite/${name}`)].sort());
+  same(packed.files.map((f) => f.path).sort(), ["LICENSE", "NOTICES", "README.md", "package.json", ...edition, ...edition.map((name) => `lite/${name}`)].sort());
 });
 
 // What a page has to load. More than this is a mistake or worth a thought.

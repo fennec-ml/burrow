@@ -17,7 +17,7 @@
     "./lite": { "types": "./lite/index.d.ts", "default": "./lite/index.js" },
     "./package.json": "./package.json"
   },
-  "files": ["*.js", "*.d.ts", "lite/*.js", "lite/*.d.ts"],
+  "files": ["NOTICES", "*.js", "*.d.ts", "lite/*.js", "lite/*.d.ts"],
   "engines": { "node": ">=20" },
   "publishConfig": { "access": "public" }
 }

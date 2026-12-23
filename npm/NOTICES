@@ -1,0 +1,26 @@
+@fennec-ml/burrow is under the MIT license, see LICENSE. Its files engine.js and lite/engine.js are
+compiled from OCaml, and contain parts of two works of others:
+
+- OCaml's standard library, https://ocaml.org
+  Copyright Institut National de Recherche en Informatique et en Automatique
+- the runtime of js_of_ocaml, https://ocsigen.org/js_of_ocaml
+  Copyright (C) 2010-2014 Jérôme Vouillon, Laboratoire PPS - CNRS Université Paris Diderot, and others
+
+Both are free software under the GNU Lesser General Public License, version 2.1, which is at
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html. Their authors added an exception, by which
+the whole has the license above. It is the same in both, here in the words of js_of_ocaml:
+
+    As a special exception to the GNU Lesser General Public License, you
+    may link, statically or dynamically, a "work that uses the Library"
+    with a publicly distributed version of the Library to produce an
+    executable file containing portions of the Library, and distribute
+    that executable file under terms of your choice, without any of the
+    additional requirements listed in clause 6 of the GNU Lesser General
+    Public License.  By "a publicly distributed version of the Library",
+    we mean either the unmodified Library, or a modified version of the
+    Library that is distributed under the conditions defined in clause 2
+    of the GNU Lesser General Public License.  This exception does not
+    however invalidate any other reasons why the executable file might be
+    covered by the GNU Lesser General Public License.
+
+The source of all of it is at https://github.com/fennec-ml/burrow, in npm/engine and lib/core.

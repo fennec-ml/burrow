@@ -166,6 +166,6 @@ OCaml 5.2 or later, on Linux and macOS. The [documentation](https://ocaml.org/p/
 
 ## License
 
-MIT. LMDB, in `lib/lmdb`, is under the [OpenLDAP Public License](lib/lmdb/LICENSE), the stemmers, in `lib/text/stem`, under the
-[BSD license of Snowball](lib/text/stem/LICENSE), and the orders of the languages, in `lib/collation`, are data under the [license of Unicode](lib/collation/LICENSE).
-MongoDB's C driver, which `burrow-mongoc` builds and links, is under the Apache License 2.0.
+MIT. Built in are LMDB, under the OpenLDAP Public License, the stemmers of Snowball, under a BSD license, and data of Unicode. Whoever passes on a program
+with Burrow in it passes on [bin/NOTICES](bin/NOTICES) too, which has these licenses and those of the packages of OCaml that Burrow is made with. For
+`burrow-mongoc` there are those of MongoDB's C driver, Apache License 2.0, beside the package's own.
