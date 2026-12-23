@@ -248,6 +248,21 @@ let%test_unit "in the order of an index with arrays, each document comes once" =
         [ ("undisturbed", nothing); ("the index goes", the_index_goes); ("another has its name", another_has_its_name); ("another field gets arrays", more_arrays) ])
     [ ([ ("tags", up); ("state", up); ("n", up) ], "tags_1_state_1_n_1"); ([ ("tags", down); ("state", down); ("n", down) ], "tags_-1_state_-1_n_-1") ]
 
+(* The entries of the others are between those that are read: they are passed by, and are no place to go on from. *)
+let%test_unit "in parts by an index that has its array behind another field" =
+  let with_tags n = d [ ("_id", i n); ("state", i (n mod 3)); ("tags", l [ s "a"; s (Printf.sprintf "b%d" (n mod 5)); s "c" ]); ("n", i (n * 7 mod 50)) ] in
+  with_docs (List.init 100 with_tags) (fun db c ->
+      List.iter (index db c) [ [ ("state", up); ("tags", up); ("n", up) ]; [ ("state", down); ("tags", down); ("n", down) ] ];
+      let asks hint sort tag =
+        let sort = d sort and selector = d [ ("tags", s tag) ] in
+        let what = Printf.sprintf "%s: %s by %s" hint tag (Bson.to_string sort) in
+        check_docs what (Engine.find db c ~sort selector) (to_its_end ~most:101 (Engine.cursor db c ~hint ~sort selector) 7)
+      in
+      List.iter
+        (fun hint ->
+          List.iter (fun way -> List.iter (asks hint [ ("state", way); ("n", way); ("_id", way) ]) [ "a"; "b3"; "c" ]; asks hint [ ("state", way); ("n", way) ] "b0") [ up; down ])
+        [ "state_1_tags_1_n_1"; "state_-1_tags_-1_n_-1" ])
+
 let%test_unit "what has come already does not come again when it gets an array" =
   List.iter
     (fun (way, came, more) ->

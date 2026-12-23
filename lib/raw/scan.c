@@ -365,6 +365,24 @@ value burrow_scan_close(value v) {
   return Val_unit;
 }
 
+/* A Plan.value list, how many bytes of a key are whole, a key, and the id that it ends with */
+value burrow_scan_admits(value values, value whole, value key, value id) {
+  counted n = { 0 };
+  questions q;
+  count_values(&n, values);
+  void *at = malloc(size_of(&n) + 1);
+  if (!at) caml_raise_out_of_memory();
+  begin_copy(&q, &n, at);
+  copy_values(&q, values);
+  q.whole = Long_val(whole);
+  entry e = { { string_size(key), (void *)String_val(key) }, { string_size(id), (void *)String_val(id) }, 1 };
+  miss m;
+  enum answer fit = fits(&q, 0, q.n_values, &e, 0, &m);
+  let_go(&q);
+  free(at);
+  return Val_bool(fit != NO);
+}
+
 /* ---- opening ------------------------------------------------------------------------------------------- */
 
 /* Scan.how, and Scan.part list */

@@ -15,6 +15,7 @@ external next : t -> Query.Matcher.test option -> int -> int = "burrow_scan_next
 external count : t -> Query.Matcher.test option -> int = "burrow_scan_count"
 external skip : t -> most:int -> int = "burrow_scan_skip"
 external items : t -> Raw.t list = "burrow_scan_items"
+external admits : value list -> whole:int -> string -> id:string -> bool = "burrow_scan_admits"
 external estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> string option -> int = "burrow_scan_estimate"
 
 let fill t test = ignore (next t test max_int)

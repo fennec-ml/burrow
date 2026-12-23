@@ -60,5 +60,8 @@ val count : t -> Query.Matcher.test option -> int * Raw.t list
 val skip : t -> most:int -> int
 (** Passes over so many, whatever they are. *)
 
+val admits : value list -> whole:int -> string -> id:string -> bool
+(** Whether a run with these values stops at such a key, which ends with the id, or passes it by. *)
+
 val estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> range -> int
 (** About how many keys there are. It takes a few steps, however many they are, and is exact if they lie close together. *)
