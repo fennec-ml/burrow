@@ -39,13 +39,11 @@ let rec in_parts most = function
   | [] -> []
   | l -> List.of_seq (Seq.take most (List.to_seq l)) :: in_parts most (List.of_seq (Seq.drop most (List.to_seq l)))
 
-(* An index of texts sorts their words itself. *)
-let rec fill_texts (t : Write.t) way c (index : Catalog.index) ~from =
-  match way.write (fun w -> Entries.fill t.catalog w c index ~from ~most:at_a_time) with
-  | Some next -> way.pause (); fill_texts t way c index ~from:next
-  | None -> index.building <- None
+(* they have their entries already, unless what was written has been undone *)
+let enter_again (t : Write.t) { write; pause; _ } c index ids =
+  List.iter (fun ids -> write (fun w -> List.iter (Entries.enter_again t.catalog w c index) ids); pause ()) (in_parts 1000 ids)
 
-let fill_sorted ~share (t : Write.t) { read; write; pause } c (index : Catalog.index) =
+let fill_sorted ~share (t : Write.t) ({ read; write; pause } as way) c (index : Catalog.index) =
   let entries = match index.building with Some filling -> filling | None -> Filling.create () in
   let g = { entries; arrays = []; cut = false } in
   let rec gather_all from =
@@ -61,8 +59,69 @@ let fill_sorted ~share (t : Write.t) { read; write; pause } c (index : Catalog.i
       Store.arrange t.store entries;
       while write (fun w -> put t w c index g) do pause () done);
   index.building <- None;
-  (* they have their entries already, unless what was written has been undone *)
-  List.iter (fun ids -> write (fun w -> List.iter (Entries.enter_again t.Write.catalog w c index) ids); pause ()) (in_parts 1000 (Filling.left_out entries))
+  enter_again t way c index (Filling.left_out entries)
+
+(* ---- of texts, whose words an index sorts itself ----------------------------------------------------------------------- *)
+
+(* What is read in one transaction. *)
+let read_at_once = 1 lsl 20
+
+(* those of the next documents, how much work they are, and where to go on *)
+let next_texts (w : _ Catalog.work) c (spec : Key.spec) text ~from =
+  let read records =
+    let scan, close = Store.walk w.txn records { lo = from; hi = None } and decode = Raw.decode ?only:(Key.reads spec) in
+    let look (found, size, _) (raw : Raw.t) =
+      let id = Raw.key raw in
+      let text = Key.text_document spec text ~id (decode raw) in
+      let of_text = Option.fold ~none:0 ~some:(fun (document : Text_index.document) -> document.size) text in
+      (Option.fold ~none:found ~some:(fun text -> text :: found) text, size + of_text + 100 + (raw.size / 8), id)
+    in
+    let rec go ((found, size, last) as sofar) =
+      if Scan.at_end scan then (List.rev found, size, None)
+      else if size > read_at_once then (List.rev found, size, Some (last ^ "\000"))
+      else go (List.fold_left look sofar (Scan.next scan None ~most:50))
+    in
+    let all = go ([], 0, from) in
+    close ();
+    all
+  in
+  Option.fold ~none:([], 0, None) ~some:read (Catalog.table w c)
+
+let fill_texts ~share t way c (index : Catalog.index) text =
+  let written () = Option.fold ~none:[] ~some:Filling.left_out index.building in
+  let rec read ~left from =
+    let documents, size, next = way.read (fun w -> next_texts w c index.spec text ~from) in
+    way.pause ();
+    match next with
+    | Some from when size < left -> let others, next = read ~left:(left - size) from in (documents @ others, next)
+    | _ -> (documents, next)
+  in
+  let gather documents = Elsewhere.able (fun () -> Texts.gather text documents ~pause:(fun () -> if not (Elsewhere.go ()) then way.pause ())) in
+  let rec tidy ~all = if not (way.write (fun w -> Texts.tidy w index ~all)) then begin way.pause (); tidy ~all end in
+  let rec go from =
+    let documents, next = read ~left:share from in
+    let put = gather documents in
+    let there = Hashtbl.create 16 in
+    List.iter (fun id -> Hashtbl.replace there id ()) (written ());
+    way.write (fun w -> put w index ~without:(Hashtbl.mem there));
+    way.pause ();
+    tidy ~all:false;
+    Option.iter go next
+  in
+  go "";
+  let ids = written () in
+  index.building <- None;
+  enter_again t way c index ids;
+  tidy ~all:true
+
+(* Where no two documents may have the same word, each is looked at while it is written. *)
+let rec fill_one_by_one (t : Write.t) way c (index : Catalog.index) ~from =
+  match way.write (fun w -> Entries.fill t.catalog w c index ~from ~most:at_a_time) with
+  | Some next -> way.pause (); fill_one_by_one t way c index ~from:next
+  | None -> index.building <- None
 
 let fill ?(share = 64 lsl 20) t way c (index : Catalog.index) =
-  if Option.is_some index.spec.text then fill_texts t way c index ~from:"" else fill_sorted ~share t way c index
+  match index.spec.text with
+  | None -> fill_sorted ~share t way c index
+  | Some _ when Key.guards index.spec -> fill_one_by_one t way c index ~from:""
+  | Some text -> fill_texts ~share:(share / 8) t way c index text
