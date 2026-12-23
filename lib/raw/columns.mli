@@ -22,5 +22,5 @@ val area : unit -> area
 val close : area -> unit
 
 val documents : area -> Raw.t -> packed -> ?only:string list -> Query.Selector.test option -> Raw.t list
-(** Those that are packed in this document and pass the test, with these of their fields only. They are gone when the next are read into
-    the same area, or it is closed. *)
+(** Those that are packed in this document and pass the test, with these of their fields only, or with all if these are very many. They are
+    gone when the next are read into the same area, or it is closed. *)
