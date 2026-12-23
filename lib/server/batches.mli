@@ -6,8 +6,11 @@ val first : Ask.t -> ns:string -> ?only:bool -> ?no_timeout:bool -> docs:int -> 
 (** The first documents, and a cursor if there are more.
     @param only there is to be no cursor *)
 
-val all : Ask.t -> ns:string -> Bson.t list -> Answer.t
-(** What was computed as a whole, in batches as the command's [cursor] option says. *)
+val made : Ask.t -> ns:string -> Bson.t list -> Answer.t
+(** What a pipeline has computed as a whole, in batches as the command's [cursor] option says. *)
+
+val listed : Ask.t -> ns:string -> Bson.t list -> Answer.t
+(** The same for a list, where the last batch says that it is the last also if it is full. *)
 
 val none : string -> Answer.t
 (** For what does not exist, by its name. *)

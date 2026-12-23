@@ -156,7 +156,9 @@ let list ask =
   let name = Ask.collection ask in
   let _, c = Ask.there ask name in
   Ask.no_view ask c;
-  Batches.all ask ~ns:(Ask.namespace ask name) (described c)
+  Batches.listed ask ~ns:(Ask.namespace ask name) (described c)
+
+let search _ = Refused.refuse 31082 "Burrow has no search indexes, which are a part of MongoDB Atlas"
 
 let drop_fields = Fields.[ ("index", Any) ]
 

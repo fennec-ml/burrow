@@ -13,10 +13,7 @@ let unsupported name level why =
 let is_of_snapshot cmd = Fields.text (Fields.object_ cmd "readConcern") "level" = Some "snapshot"
 
 let time_of cmd =
-  match Bson.get (Fields.object_ cmd "readConcern") "atClusterTime" with
-  | None -> None
-  | Some (Timestamp { t; i }) -> Some (t, i)
-  | Some v -> Refused.refuse 14 "\"atClusterTime\" had the wrong type. Expected 17, found %s" (Schema.type_name v)
+  match Bson.get (Fields.object_ cmd "readConcern") "atClusterTime" with Some (Timestamp { t; i }) -> Some (t, i) | _ -> None
 
 let check_time cmd ~in_transaction =
   let there = Fields.there (Fields.object_ cmd "readConcern") in

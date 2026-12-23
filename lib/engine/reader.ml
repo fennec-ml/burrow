@@ -54,8 +54,8 @@ let source w records selector ~wanted (way : Way.t) =
 
 let rec drop skip = function _ :: rest when skip > 0 -> drop (skip - 1) rest | batch -> (batch, skip)
 
-(* The documents that match, [limit] of them but for the first [skip], in batches. *)
-let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int) (way : Way.t) : Raw.t list Seq.t =
+(* The documents that match, [limit] of them but for the first [skip], in batches of no more than [at_once]. *)
+let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int) ?(at_once = at_once) (way : Way.t) : Raw.t list Seq.t =
   match Way.one_id way with
   | Some id -> (
     let found = Store.find w.txn records id in
@@ -176,11 +176,12 @@ let behind key plan =
   let there (s : _ Plan.scan) : Plan.range = if s.backwards then { lo = ""; hi = Some key } else { lo = key ^ "\000"; hi = None } in
   if key = "" then plan else Way.within there plan
 
+(* Whether there is more behind the last one is not looked for: that could take long. *)
 let take ~docs ~bytes ~give ~size batches =
   let rec go n used taken batch batches =
     match batch with
-    | [] -> ( match batches () with Seq.Nil -> (List.rev taken, None) | Cons (batch, batches) -> go n used taken batch batches)
     | _ when n = docs -> (List.rev taken, Some (Seq.cons batch batches))
+    | [] -> ( match batches () with Seq.Nil -> (List.rev taken, None) | Cons (batch, batches) -> go n used taken batch batches)
     | raw :: rest ->
       let x = give raw in
       let used = used + size x in
@@ -199,13 +200,14 @@ let check_place (w : _ Catalog.work) c records ~tail key =
       (Place.number key)
 
 (* From there on, and where that ends. One with a [tail] has no end: it goes on with what is written later. *)
-let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~take ~look place =
+let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~docs ~take ~look place =
   check_place w c records ~tail place.key;
-  let taken, more = take (matching w records q.selector { Way.plan = behind place.key place.plan; look } ~skip:place.skip ~limit:place.left) in
+  let at_once = if place.skip > 0 then at_once else Int.min docs at_once in
+  let taken, more = take (matching w records q.selector { Way.plan = behind place.key place.plan; look } ~skip:place.skip ~limit:place.left ~at_once) in
   let left = if place.left = max_int then max_int else place.left - List.length taken in
   let from key = Some (After { place with key; skip = 0; left }) in
   match if more = None && tail then Store.first ~rev:true w.txn records else None with
-  | None -> (taken, if more = None then None else from (last taken))
+  | None -> (taken, if more = None || left = 0 then None else from (last taken))
   | Some _ when taken = [] && place.skip > 0 -> ([], Some (After place))
   | Some newest -> (taken, from (Raw.key newest))
 
@@ -218,12 +220,12 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
     | Some records, None ->
       let way = way w c records q in
       let left = if q.limit = 0 then max_int else q.limit in
-      if tail || as_they_lie q way.plan then lying w c records q ~tail ~take ~look:way.look { plan = way.plan; key = ""; skip = q.skip; left }
+      if tail || as_they_lie q way.plan then lying w c records q ~tail ~docs ~take ~look:way.look { plan = way.plan; key = ""; skip = q.skip; left }
       else
         (* of the others only the keys are kept *)
         let taken, more = take (follow ?most w records q way) in
         keys taken (match more with None -> [] | Some more -> List.concat_map (List.map Raw.key) (List.of_seq more))
-    | Some records, Some (After place) -> lying w c records q ~tail ~take ~look:(Way.again w c place.plan).look place
+    | Some records, Some (After place) -> lying w c records q ~tail ~docs ~take ~look:(Way.again w c place.plan).look place
     | Some records, Some (Keys all) ->
       let matches = matches w q.selector in
       let still key = match Store.find w.txn records key with Some raw when matches { raw with sure = false } -> [ raw ] | _ -> [] in

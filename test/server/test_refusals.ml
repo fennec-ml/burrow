@@ -24,6 +24,15 @@ let%test_unit "fields that are not there, not known, or of another kind" =
       (14, [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d []); ("arrayFilters", l [ i 1 ]) ] ]) ]);
       (14, [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", l [ i 1 ]) ] ]) ]); (40415, [ ("delete", s "c"); ("deletes", l [ d [ ("nope", i 1) ] ]) ]) ]
 
+let%test_unit "the time of a set, as somebody else says it is" =
+  let at t = Bson.Timestamp { t; i = 1 } and signature more = ("signature", d more) and hash = ("hash", Bson.Binary { subtype = 0; data = String.make 20 '\000' }) in
+  let a_day = 86400 and now = int_of_float (Unix.gettimeofday ()) in
+  let time v = find [ ("$clusterTime", v) ] in
+  all_refused
+    [ (14, time (i 5)); (40414, time (d [])); (14, time (d [ ("clusterTime", d []) ])); (0, time (d [ ("clusterTime", at 5); ("more", i 1) ]));
+      (0, time (d [ ("clusterTime", at (now + (300 * a_day))); signature [ hash; ("keyId", long 0L) ] ])); (205, time (d [ ("clusterTime", at (now + (400 * a_day))) ]));
+      (40414, time (d [ ("clusterTime", at 5); signature [ hash ] ])); (14, time (d [ ("clusterTime", at 5); signature [ ("hash", s "x"); ("keyId", long 0L) ] ])) ]
+
 let%test_unit "numbers out of their range" =
   all_refused
     [ (2, [ ("getMore", long 1L); ("collection", s "c"); ("maxTimeMS", long Int64.max_int) ]); (9, [ ("getMore", long 1L); ("collection", s "c"); ("maxTimeMS", nan) ]);
@@ -36,6 +45,15 @@ let%test_unit "what a find cannot be, and so not be explained" =
   let one = d [ ("a", i 1) ] in
   let wrong = [ (51176, [ ("min", one); ("max", d [ ("b", i 1) ]) ]); (291, [ ("min", one) ]); (51174, [ ("max", one); ("hint", s "_id_") ]); (9, [ ("awaitData", yes) ]); (2, [ ("tailable", yes) ]) ] in
   all_refused (List.concat_map (fun (code, more) -> [ (code, find more); (code, [ ("explain", d (find more)) ]) ]) wrong)
+
+let%test_unit "what is explained is looked at as if it were done" =
+  let explain ?(more = []) cmd = (("explain", d cmd) :: more) and concern level = ("readConcern", d [ ("level", s level) ]) in
+  let aggregate = [ ("aggregate", s "c"); ("pipeline", l []); ("cursor", d []) ] and concern_of_write = ("writeConcern", d [ ("w", i 1) ]) in
+  all_refused
+    [ (2, explain (find [ ("maxTimeMS", i (-1)) ])); (2, explain (find [ concern "nope" ])); (0, explain (find [ concern "snapshot"; concern_of_write ]));
+      (0, explain (find []) ~more:[ concern "majority" ]); (0, explain (find []) ~more:[ concern "snapshot" ]); (72, explain (find []) ~more:[ concern_of_write ]);
+      (9, explain (aggregate @ [ concern_of_write ])); (9, aggregate @ [ ("explain", yes); concern_of_write ]);
+      (2, explain (find [ ("$readPreference", d [ ("mode", s "nope") ]) ])) ]
 
 let%test_unit "names" =
   let distinct key = [ ("distinct", s "c"); ("key", s key); ("query", d [ ("b", d [ ("$exists", yes) ]) ]) ] in
@@ -68,6 +86,13 @@ let%test_unit "collections and indexes" =
       (31170, [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$collStats", d [ ("count", d [ ("x", i 1) ]) ]) ] ]); ("cursor", d []) ]) ]
 
 (* a mongod has these *)
+let%test_unit "what only Atlas has" =
+  let aggregate stage more = (31082, [ ("aggregate", s "c"); ("pipeline", l [ d [ (stage, d []) ] ]); ("cursor", d []) ] @ more) in
+  all_refused
+    [ (31082, [ ("createSearchIndexes", s "c"); ("indexes", l [ d [ ("definition", d []) ] ]) ]); (31082, [ ("updateSearchIndex", s "c"); ("name", s "x"); ("definition", d []) ]);
+      (31082, [ ("dropSearchIndex", s "c"); ("name", s "x") ]); aggregate "$listSearchIndexes" []; aggregate "$search" []; aggregate "$vectorSearch" [];
+      (72, snd (aggregate "$listSearchIndexes" [ ("readConcern", d [ ("level", s "snapshot") ]) ])) ]
+
 let%test_unit "what there is not" =
   all_refused
     (List.map (fun cmd -> (72, cmd))

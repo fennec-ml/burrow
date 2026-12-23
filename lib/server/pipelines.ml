@@ -57,7 +57,7 @@ let check_concern (ask : Ask.t) stages =
   in
   let check level = function
     | "$changeStream" as name -> only "majority" name level
-    | ("$currentOp" | "$listLocalSessions" | "$planCacheStats") as name -> only "local" name level
+    | ("$currentOp" | "$listLocalSessions" | "$planCacheStats" | "$listSearchIndexes") as name -> only "local" name level
     | ("$out" | "$merge") as name when level = "linearizable" -> refuse level "%s cannot be used with a 'linearizable' read concern level" name
     | _ -> ()
   in
@@ -81,7 +81,7 @@ let written ask ~ns (output : Output.t) f =
   let there = target ask in
   let write () = Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx)) in
   Batches.during ("aggregate command on namespace: " ^ ns) write;
-  Batches.all ask ~ns []
+  Batches.made ask ~ns []
 
 let internal (ask : Ask.t) name =
   let db = (target ask).db in
@@ -93,7 +93,7 @@ let read_first ask ~ns ?vars stages read =
   let before = Int.max 0 (List.length stages - 1) in
   let last = List.drop before stages in
   match Aggregate.output (Aggregate.compile ?vars last) with
-  | None -> Batches.all ask ~ns (read stages)
+  | None -> Batches.made ask ~ns (read stages)
   | Some output ->
     let docs = List.to_seq (read (List.take before stages)) in
     written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)

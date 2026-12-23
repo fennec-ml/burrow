@@ -32,6 +32,7 @@ let%test_unit "what was read" =
       costs "different values" (100, 100) (fun effort -> ignore (Engine.distinct db ~effort c "c" (d [ ("a", i 3) ])));
       costs "one of them updated" (1, 1) (fun effort -> ignore (Engine.update db ~effort c ~multi:false ~upsert:false (d [ ("a", i 3) ]) (set [ ("z", i 1) ])));
       costs "all of them removed" (100, 100) (fun effort -> ignore (Engine.remove db ~effort c (d [ ("a", i 3) ])));
+      costs "no further than a batch needs" (0, 1) (fun effort -> ignore (Engine.next ~effort (Engine.cursor db c (d [ ("c", i 0) ])) 1));
       (* the first looks for all, and the others for what it found *)
       costs "in parts" (100, 193) (fun effort ->
           let cursor = Engine.cursor db c (d [ ("a", i 4) ]) in

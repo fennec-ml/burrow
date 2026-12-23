@@ -120,6 +120,7 @@ let of_source (ask : Ask.t) ?vars (docs, rest) ~verbosity =
   whole ask [ ("stages", in_stages ask first (List.map fst counts) ?output:(List.nth_opt output 0) work) ]
 
 let aggregate (ask : Ask.t) ~verbosity =
+  if Fields.there ask.cmd "writeConcern" then Refused.refuse 9 "Aggregation explain does not support the'writeConcern' option";
   let vars = Ask.vars ask ask.cmd and stages = Pipelines.stages ask in
   let only = match Bson.get ask.cmd "aggregate" with Some v when Fields.whole v <> None -> None | v -> Some (Ask.collection_name ask v) in
   (match stages with Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 20 "Cannot explain a change stream" | _ -> ());
@@ -175,6 +176,9 @@ let check ~fields_of (ask : Ask.t) =
   | Some _ when not (List.mem ask.name explained) -> Refused.refuse 20 "Cannot explain cmd: %s" ask.name
   | Some fields ->
     Fields.check fields ask.name ask.cmd;
+    Options.check ask.cmd;
+    ignore (Options.time_limit ask.cmd);
+    Concerns.check_read ask.server ask.cmd ~name:ask.name ~levels:All ~in_transaction:false;
     if ask.name = "aggregate" then
       if Fields.there ask.cmd "explain" then Refused.refuse 9 "The 'explain' option is illegal when a explain verbosity is also provided"
       else if not (Fields.there ask.cmd "cursor") then Refused.refuse 9 "The 'cursor' option is required, except for aggregate with the explain argument"

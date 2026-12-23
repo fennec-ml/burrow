@@ -1,5 +1,5 @@
 let names =
-  [ (1, "InternalError"); (2, "BadValue"); (4, "NoSuchKey"); (5, "GraphContainsCycle"); (6, "HostUnreachable"); (7, "HostNotFound"); (9, "FailedToParse"); (11, "UserNotFound");
+  [ (1, "InternalError"); (2, "BadValue"); (4, "NoSuchKey"); (5, "GraphContainsCycle"); (6, "HostUnreachable"); (7, "HostNotFound"); (9, "FailedToParse"); (11, "UserNotFound"); (12, "UnsupportedFormat");
     (13, "Unauthorized"); (14, "TypeMismatch"); (15, "Overflow"); (16, "InvalidLength"); (17, "ProtocolError"); (18, "AuthenticationFailed");
     (20, "IllegalOperation"); (22, "InvalidBSON"); (23, "AlreadyInitialized"); (24, "LockTimeout"); (26, "NamespaceNotFound"); (27, "IndexNotFound");
     (28, "PathNotViable"); (31, "RoleNotFound"); (34, "CannotBackfillArray"); (38, "FileNotOpen"); (40, "ConflictingUpdateOperators");
@@ -15,7 +15,7 @@ let names =
     (140, "InvalidSSLConfiguration"); (143, "CursorInUse"); (146, "ExceededMemoryLimit"); (150, "StaleEpoch"); (165, "ViewDepthLimitExceeded");
     (166, "CommandNotSupportedOnView"); (167, "OptionNotSupportedOnView"); (168, "InvalidPipelineOperator"); (171, "CannotIndexParallelArrays");
     (175, "QueryPlanKilled"); (182, "InvalidViewDefinition"); (183, "ClientMetadataMissingField"); (184, "ClientMetadataAppNameTooLarge"); (185, "ClientMetadataDocumentTooLarge"); (186, "ClientMetadataCannotBeMutated"); (189, "PrimarySteppedDown");
-    (197, "InvalidIndexSpecificationOption"); (206, "NoSuchSession"); (207, "InvalidUUID"); (211, "KeyNotFound");
+    (197, "InvalidIndexSpecificationOption"); (205, "ClusterTimeFailsRateLimiter"); (206, "NoSuchSession"); (207, "InvalidUUID"); (211, "KeyNotFound");
     (217, "IncompleteTransactionHistory"); (222, "CloseChangeStream"); (223, "IllegalOpMsgFlag"); (224, "QueryFeatureNotAllowed");
     (225, "TransactionTooOld"); (234, "RetryChangeStream"); (237, "CursorKilled"); (238, "NotImplemented"); (241, "ConversionFailure");
     (246, "SnapshotUnavailable"); (251, "NoSuchTransaction"); (256, "TransactionCommitted"); (257, "TransactionTooLarge");

@@ -449,7 +449,7 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~size =
   let { engine; of_; life; q; tail; hint; from_view; rest } = cursor in
   let some_of made =
     let taken, rest = Reader.take ~docs ~bytes ~give:make ~size (Seq.return made) in
-    (List.map snd taken, match rest with None -> Nothing | Some rest -> Made (List.concat (List.of_seq rest)))
+    (List.map snd taken, match List.concat (List.of_seq (Option.value ~default:Seq.empty rest)) with [] -> Nothing | rest -> Made rest)
   in
   let read from w =
     if from = None && Views.is_one w of_ then some_of (from_view w)

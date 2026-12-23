@@ -13,6 +13,10 @@ val create_fields : (string * Fields.kind) list
 val create : Ask.t -> Answer.t
 val list_fields : (string * Fields.kind) list
 val list : Ask.t -> Answer.t
+
+val search : Ask.t -> 'a
+(** 31082, for those of Atlas Search. *)
+
 val drop_fields : (string * Fields.kind) list
 val drop : Ask.t -> Answer.t
 

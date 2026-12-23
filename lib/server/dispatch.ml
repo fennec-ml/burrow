@@ -99,9 +99,7 @@ let with_concern (ask : Ask.t) (c : Commands.t) ~writes ~in_transaction f =
 let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Fields.check c.fields c.name cmd;
   Options.check cmd;
-  if Fields.flag cmd "apiStrict" then Stable.check ~name:c.name cmd;
-  if server.Server.tuning.needs_version && not (Fields.there cmd "apiVersion") then
-    Refused.refuse 498870 "The apiVersion parameter is required, please configure your MongoClient's API version";
+  Stable.check ~needed:server.Server.tuning.needs_version ~name:c.name cmd;
   let db = match Fields.text cmd "$db" with Some db -> db | None -> Fields.missing c.name "$db" in
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
