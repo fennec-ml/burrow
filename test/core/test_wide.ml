@@ -29,6 +29,22 @@ let%test_unit "an update" =
       let nested = update [ ("$set", d (List.map (fun (name, v) -> ("o." ^ name, v)) (numbers n i))) ] (d [ ("o", d [ ("f0", i 7) ]) ]) in
       check ("inside of another" ^ what) (List.length (Bson.fields (Option.get (Bson.get nested "o"))) = n))
 
+let%test_unit "names that are changed" =
+  let rename names doc = Modifier.apply (Modifier.compile (d [ ("$rename", d (List.map (fun (name, into) -> (name, Bson.str into)) names)) ])) doc in
+  let renamed n = List.init n (fun k -> (name k, "g" ^ name k)) in
+  let within place = List.map (fun (name, into) -> (place ^ name, place ^ into)) in
+  let same what names doc = check_doc what (d (List.sort compare (List.map (fun (name, v) -> ("g" ^ name, v)) doc))) (rename (renamed names) (d doc)) in
+  each (fun n what ->
+      let doc = numbers n i in
+      same ("each" ^ what) (n + 3) doc;
+      check_doc ("inside of others" ^ what) (d [ ("o", d [ ("p", rename (renamed n) (d doc)) ]) ]) (rename (within "o.p." (renamed n)) (d [ ("o", d [ ("p", d doc) ]) ]));
+      check_raises ("in an array" ^ what) (function Refused.Refused (2, _) -> true | _ -> false) (fun () ->
+          rename (renamed n @ [ ("l.0", "y") ]) (d (doc @ [ ("l", l [ i 1 ]) ]))));
+  let n = 20_000 and before = Sys.time () in
+  same "very many" n (numbers n i);
+  ignore (rename (within "o." (renamed n)) (d [ ("o", d (numbers n i)) ]));
+  check "are done in a moment" (Sys.time () -. before < 2.)
+
 let%test_unit "paths that meet are refused, among many as among two" =
   let refused fields = check_raises "refused" (function Refused.Refused (40, _) -> true | _ -> false) (fun () -> Modifier.compile (d [ ("$set", d fields) ])) in
   each (fun n _ ->

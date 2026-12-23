@@ -2,10 +2,12 @@ open Refused
 
 let missing = Fold.missing
 
-type context = { doc : Bson.t; insert : bool; matched : int option }
+type context = { doc : Bson.t; insert : bool; matched : int option; mutable wide : ((string * Bson.t) list * Bson.t Wide.t) list }
 type place = Top | Under of place * string | Nth of place * int
 type kind = Puts | Takes | Pushes of (int -> bool)
 type t = { change : context -> place -> Bson.t -> Bson.t option; kind : kind }
+
+let context ?matched ~insert doc = { doc; insert; matched; wide = [] }
 
 (* longer than every array, and still an Int in JavaScript *)
 let endless = 1_000_000_000
@@ -282,30 +284,42 @@ let compile ?now ?collation name : path:string -> Bson.t -> t =
   | "$pop" -> pop
   | _ -> refuse 9 "Unknown modifier: %s. Expected a valid update modifier or pipeline-style update specified as an array" name
 
+(* As many names may be looked for as a document has, so one with many fields gets a table. *)
+let field c name fields =
+  if Wide.few fields then Bson.field name fields
+  else begin
+    let there =
+      match List.assq_opt fields c.wide with
+      | Some there -> there
+      | None -> let there = Wide.of_fields fields in c.wide <- (fields, there) :: c.wide; there
+    in
+    match Wide.find there name with At (_, v) -> Some v | Nowhere -> None
+  end
+
 (* [above] is the name of [v] itself *)
-let rec find path ?(above = "") names (v : Bson.t) =
-  let below name rest = function Some v -> find path ~above:name rest v | None -> missing in
+let rec find c path ?(above = "") names (v : Bson.t) =
+  let below name rest = function Some v -> find c path ~above:name rest v | None -> missing in
   match (names, v) with
   | [], _ -> v
-  | name :: rest, Document d -> below name rest (Bson.field name d)
+  | name :: rest, Document d -> below name rest (field c name d)
   | name :: rest, Array l when index name >= 0 -> below name rest (List.nth_opt l (index name))
   | _ -> refuse 28 "cannot use the part (%s of %s) to traverse the element ({%s: %s})" above path above (Bson.to_string v)
 
-let rec array_within ?(above = "") names (v : Bson.t) =
+let rec array_within c ?(above = "") names (v : Bson.t) =
   match (names, v) with
   | _ :: _, Array _ -> Some above
-  | name :: rest, Document d -> Option.bind (Bson.field name d) (array_within ~above:name rest)
+  | name :: rest, Document d -> Option.bind (field c name d) (array_within c ~above:name rest)
   | _ -> None
 
 let rename ~from ~into =
   let source = String.split_on_char '.' from and target = String.split_on_char '.' into in
   let change c _ _ =
     let not_in_an_array which path names =
-      match array_within names c.doc with
+      match array_within c names c.doc with
       | Some array -> refuse 2 "The %s field cannot be an array element, '%s' in doc with %s has an array field called '%s'" which path (id c) array
       | None -> ()
     in
-    match find from source c.doc with
+    match find c from source c.doc with
     | v when v == missing -> None
     | v ->
       not_in_an_array "source" from source;
