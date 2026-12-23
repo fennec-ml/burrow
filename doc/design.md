@@ -101,6 +101,25 @@ not sure, and OCaml decides about that document, or does the whole of it. So a n
 - No call works on more than some thousand documents, since the other domains wait for it when they collect garbage.
 - No length that is read from a document is trusted.
 
+## For MongoDB's clients
+
+`lib/server` is a mongod to whoever connects, but it is the program itself that answers: each connection is a fiber beside its own. `Commands` is the one
+table of all commands, with their fields, whether they write, and what they are in a transaction; `Access` says what right each takes. The other files are
+called after what they are about. They only turn a question into one to the engine, and its answer into MongoDB's: what a query means is not decided here.
+
+- Documents go from the map of the file to the socket as the bytes that they are, unless a projection or a stage makes others of them.
+- A transaction of the program holds the writer until it ends. Clients take their time between two statements, so theirs are set aside when somebody waits:
+  what was written is taken back and done again before the next statement (`Transaction`). If the answers would not be the same then, the client begins
+  again, as after a conflict in MongoDB.
+- A write that has a number is written down with its answer in the commit that does it (`Retries`), so what is sent twice is done once, also after a crash.
+- One command can work for long inside a single document, or grow without end. `Pace` in `lib/core` counts such steps and calls back now and then. For a
+  command that is where others go on, and where it ends when its time is over, it has taken too much memory, somebody kills it, or its client has gone
+  (`Running`). `Turns` in the engine says in whose name a fiber works just then, since one often writes for others and must not end with them.
+- Every length that comes from a client is checked before anything is made for it, and there is a most of whatever a client can leave behind: cursors,
+  sessions, statements of a transaction, answers that nobody fetches.
+
+A mongod is asked for each answer first, for the documentation does not say which mistake is told first, nor with which number.
+
 ## On a MongoDB server
 
 libmongoc waits for the network in the thread that calls it, and OCaml must not wait with it. So every connection is a thread that OCaml does

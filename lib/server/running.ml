@@ -17,6 +17,7 @@ type t = {
   memory : int;
   mutable heap : int; (* when its turn began, or -1 in its first one *)
   mutable grown : int; (* in all of its turns *)
+  mutable over : bool;
 }
 
 let numbers = Atomic.make 1
@@ -24,7 +25,7 @@ let numbers = Atomic.make 1
 let start ?(takes_long = ignore) ?(memory = max_int) () =
   let now = Unix.gettimeofday () and ended, end_it = Eio.Promise.create () in
   { id = Atomic.fetch_and_add numbers 1; since = now; deadline = infinity; takes_long; long = false; ended; end_it; also = ignore; steps = 16; stride = 16;
-    looked = now; rested = now; waited = 0.; memory; heap = -1; grown = 0 }
+    looked = now; rested = now; waited = 0.; memory; heap = -1; grown = 0; over = false }
 
 let limit t seconds = t.deadline <- Float.min t.deadline (t.since +. seconds)
 
@@ -37,8 +38,12 @@ let end_ t code why = ignore (Eio.Promise.try_resolve t.end_it (code, why))
 let end_with (code, why) = Refused.refuse code "%s" why
 
 let check_at t now =
-  if now > t.deadline then late ();
-  Option.iter end_with (Eio.Promise.peek t.ended)
+  if not t.over then begin
+    if now > t.deadline then late ();
+    Option.iter end_with (Eio.Promise.peek t.ended)
+  end
+
+let work t f = Fun.protect f ~finally:(fun () -> t.over <- true)
 
 let also t f = t.also <- f
 let check t = check_at t (if t.deadline = infinity then 0. else Unix.gettimeofday ())
@@ -68,7 +73,7 @@ let look t =
   let now = Unix.gettimeofday () in
   t.looked <- now;
   check_at t now;
-  t.also ();
+  if not t.over then t.also ();
   if now -. t.rested > turn then make_room t
 
 (* the clock is looked at every tenth of a millisecond or two, however long a step is *)

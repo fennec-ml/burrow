@@ -61,19 +61,29 @@ let rec text how (v : Bson.t) =
   | Min_key, _ -> "MinKey"
   | Max_key, _ -> "MaxKey"
 
-and json (v : Bson.t) =
-  let is_plain =
-    match v with
+and json v =
+  let b = Buffer.create 64 and steps = ref 0 in
+  let add = Buffer.add_string b in
+  let is_plain : Bson.t -> bool = function
     | Null | Bool _ -> true
     | Float f -> Float.is_finite f
-    | Decimal128 _ -> ( match Bson.decimal v with Finite _ -> true | _ -> false)
+    | Decimal128 _ as v -> ( match Bson.decimal v with Finite _ -> true | _ -> false)
     | v -> Num.is_whole v
   in
-  match v with
-  | Array l -> "[" ^ String.concat "," (List.map json l) ^ "]"
-  (* MongoDB does not look at what is in a name *)
-  | Document d -> "{" ^ String.concat "," (List.map (fun (name, v) -> "\"" ^ name ^ "\":" ^ json v) d) ^ "}"
-  | v -> if is_plain then text plainly v else quoted (text { plainly with format = Some "auto" } v)
+  let part i =
+    incr steps;
+    Pace.at !steps;
+    check_text (Buffer.length b);
+    if i > 0 then add ","
+  in
+  let rec go : Bson.t -> unit = function
+    | Array l -> add "["; List.iteri (fun i v -> part i; go v) l; add "]"
+    (* MongoDB does not look at what is in a name *)
+    | Document d -> add "{"; List.iteri (fun i (name, v) -> part i; add "\""; add name; add "\":"; go v) d; add "}"
+    | v -> add (if is_plain v then text plainly v else quoted (text { plainly with format = Some "auto" } v))
+  in
+  go v;
+  Buffer.contents b
 
 (* A number keeps its text, behind a byte that no string has in it: {!Json.Number} does not tell 1 from 1.0. *)
 let number s = Json.String ("\255" ^ s)
@@ -192,7 +202,7 @@ let conversion name how (v : Bson.t) : Bson.t =
   | "decimal" -> to_decimal how v
   | _ -> unfit ()
 
-let refused v name = refuse 241 "%s, a value of type %s, cannot become a value of type %s" (Bson.to_string v) (kind v) name
+let refused v name = refuse 241 "%s, a value of type %s, cannot become a value of type %s" (Bson.brief v) (kind v) name
 
 (* ---- the operators -------------------------------------------------------------------------------- *)
 

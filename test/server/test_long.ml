@@ -35,6 +35,19 @@ let%test_unit "others go on while one document takes long, and maxTimeMS ends it
       refused 50 (fun () -> run (within 400 [ ("update", s "one"); ("updates", l [ set ]) ]));
       is "nothing was written" "cursor.firstBatch.0.v" Null (run [ ("find", s "one") ]))
 
+let%test_unit "whose time is over as it is answered is answered all the same" =
+  let running = Running.start () in
+  Running.limit running 0.;
+  refused 50 (fun () -> Running.work running (fun () -> Running.check running));
+  Running.check running;
+  with_one (fun _ run ->
+      let rows = d [ ("$map", d [ ("input", range 3000); ("in", d [ ("a", d [ ("b", l [ s "$$this" ]) ]) ]) ]) ] in
+      let ok = ref 0 and late = ref 0 in
+      for k = 1 to 300 do
+        match run (within (1 + (k mod 30)) (of_one rows)) with _ -> incr ok | exception Query.Refused.Refused (50, _) -> incr late
+      done;
+      check (Printf.sprintf "%d in time and %d not" !ok !late) (!ok + !late = 300))
+
 let%test_unit "it can be killed, and a writer after it is none the worse" =
   with_one (fun server run ->
       let update = [ ("update", s "one"); ("updates", l [ d [ ("q", d []); ("u", l [ d [ ("$set", d [ ("v", endless) ]) ] ]) ] ]) ] in

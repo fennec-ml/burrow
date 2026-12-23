@@ -57,6 +57,10 @@ program of its own.
 - Give it a user. Without one, whoever reaches the port may do everything.
 - For another machine to connect, name the address to listen on, and use [tls], since a password is safe on the way but the documents are not.
 - {!Burrow_server.Role} has roles for whoever should only read, or only one database. [readonly] in the address lets nobody write.
+- Many libraries use transactions and change streams only with a replica set. With [replicaset=main] in the address they see one, of this one member. All
+  databases keep a log then, with which a write costs about twice as much.
+- A command may take as long as it likes, unless its client says [maxTimeMS], while others go on. One that needs more than a gigabyte of memory is refused;
+  [max_command_memory] of {!Burrow_server.serve} changes that.
 - [on_event] hears of logins, refusals and slow commands, for your own log.
 
 {1 On a MongoDB server}

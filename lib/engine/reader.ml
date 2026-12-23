@@ -4,8 +4,8 @@ let at_once = 256
 
 (* what C is not sure about; a document can take long, so others go on after each *)
 let matches w selector =
-  let only = Matcher.fields selector in
-  fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Raw.decode ?only raw) end
+  let decode = Raw.decode ?only:(Matcher.fields selector) in
+  fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (decode raw) end
 
 (* ---- the documents bit by bit ---------------------------------------------------------------------- *)
 
@@ -139,9 +139,9 @@ let way ?now w c records q = planned Way.choose ?now w c records q
 
 (* from near to far, where no index gives them so *)
 let by_distance ?most w records (q : Observer.query) near way =
-  let distance = Matcher.distance near and only = Matcher.fields q.selector in
+  let distance = Matcher.distance near and decode = Raw.decode ?only:(Matcher.fields q.selector) in
   let nearest = Best.make (Observer.wanted q) (fun (a, _) (b, _) -> Float.compare a b) in
-  let add raw = Best.add nearest (distance (Raw.decode ?only raw), raw) in
+  let add raw = Best.add nearest (distance (decode raw), raw) in
   Seq.iter (List.iter add) (limited_to (if q.limit = 0 then most else None) (matching w records q.selector way));
   Seq.return (List.of_seq (Seq.drop q.skip (Seq.map snd (List.to_seq (Best.list nearest)))))
 
@@ -164,10 +164,10 @@ let found ?most w c q = match Catalog.table w c with None -> Seq.empty | Some re
 let find ?most w c q ~give = List.concat (List.of_seq (Seq.map (List.map give) (found ?most w c q)))
 
 let project (q : Observer.query) =
-  let only = Projection.fields q.projection in
+  let decode = Raw.decode ?only:(Projection.fields q.projection) in
   if Projection.positional q.projection then let show = Observer.project q in fun raw -> show (Raw.decode raw)
-  else if Projection.picks q.projection then fun raw -> Raw.decode ?only raw
-  else fun raw -> Projection.apply q.projection (Raw.decode ?only raw)
+  else if Projection.picks q.projection then decode
+  else fun raw -> Projection.apply q.projection (decode raw)
 
 (* ---- in parts --------------------------------------------------------------------------------------------- *)
 
@@ -357,7 +357,7 @@ let grouped (w : _ Catalog.work) by batches ~give =
   found
 
 (* One after the other, so that most are gone before the next batch comes. *)
-let decoded ?only batches = Seq.concat_map (fun batch -> Seq.map (Raw.decode ?only) (List.to_seq batch)) batches
+let decoded ?only batches = let decode = Raw.decode ?only in Seq.concat_map (fun batch -> Seq.map decode (List.to_seq batch)) batches
 
 (* the documents that match, or only one for each value of the field if an index leads from one value to the next *)
 let one_of_each (w : _ Catalog.work) c selector key =

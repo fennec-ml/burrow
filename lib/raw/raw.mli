@@ -16,7 +16,7 @@ val find : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> t option
 (** The record with this key. *)
 
 val decode : ?only:string list -> t -> Bson.t
-(** As {!Burrow_core.Codec.decode}, or with these of its fields only. *)
+(** As {!Burrow_core.Codec.decode}, or with these of its fields only. For several documents it is given the names once. *)
 
 val value : at:int -> size:int -> kind:int -> Bson.t
 (** Some value inside of one, by its type in BSON; 0 for none is null. *)

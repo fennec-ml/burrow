@@ -1,5 +1,5 @@
-let some = 16
-let few l = List.compare_length_with l some <= 0
+let narrow = 16
+let few l = List.compare_length_with l narrow <= 0
 
 type 'a found = Nowhere | At of int * 'a
 type 'a t = { fields : (string * 'a) list; mutable asked : int; mutable table : (string, 'a found) Hashtbl.t option }
@@ -19,4 +19,4 @@ let find_in_many t name =
   Option.value ~default:Nowhere (Hashtbl.find_opt table name)
 
 let[@inline] find t name =
-  if t.asked < some then (t.asked <- t.asked + 1; search 0 name t.fields) else if few t.fields then search 0 name t.fields else find_in_many t name
+  if t.asked < narrow then (t.asked <- t.asked + 1; search 0 name t.fields) else if few t.fields then search 0 name t.fields else find_in_many t name

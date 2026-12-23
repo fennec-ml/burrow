@@ -65,6 +65,16 @@ let%test_unit "lengths that are not true" =
       check "another protocol" (gone t);
       others_go_on server)
 
+let%test_unit "a driver that is too old hears so" =
+  with_server (fun server ->
+      let t = socket server and body = int32 0 ^ "t.c\000" ^ int32 0 ^ int32 0 ^ Codec.encode (d []) in
+      t.write (int32 (16 + String.length body) ^ int32 5 ^ int32 0 ^ int32 2004 ^ body);
+      let said = fst (Codec.decode_at (message t) 36) in
+      is "where it looks for it" "code" (i 5739101) said;
+      check "in words" (get "$err" said <> Null);
+      t.write (ping 6);
+      fine "and can ask again" 6 t)
+
 let%test_unit "the end in the middle" =
   with_server (fun server ->
       let whole = ping 1 and before = connections server in
