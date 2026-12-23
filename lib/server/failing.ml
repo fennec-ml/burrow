@@ -94,7 +94,7 @@ let labels data otherwise =
   | Some (Array given) -> List.filter_map (function Bson.String label -> Some label | _ -> None) given
   | _ -> otherwise
 
-let refused data cmd code why = Answer.refused ~labels:(labels data (Labels.of_error cmd code)) { code; why; more = [] }
+let refused data cmd code why = Answer.refused (Answer.labelled (labels data (Labels.of_error cmd code)) { code; why; more = [] })
 
 (* it stands before "ok" *)
 let with_concern data cmd error (answer : Answer.t) =
@@ -133,14 +133,15 @@ let write p ~commits cmd f =
     if comes_in p (if commits then 1 else written answer) && closes then raise Closed;
     answer
 
+let more t =
+  if comes t.more then
+    Refused.refuse (Option.value ~default:1 (Fields.number t.more.data "errorCode")) "Hit the 'failGetMoreAfterCursorCheckout' failpoint"
+
 let command t peer running ~names ~db cmd f =
   let is name = List.mem name names in
   let commits = is "commitTransaction" in
   if is "configureFailPoint" then f ()
   else if Fields.there cmd "maxTimeMS" && comes t.time then Answer.refused { code = 50; why = "operation exceeded time limit"; more = [] }
-  else if is "getMore" && comes t.more then
-    let code = Option.value ~default:1 (Fields.number t.more.data "errorCode") in
-    refused t.more.data cmd code "Hit the 'failGetMoreAfterCursorCheckout' failpoint"
   else if is_meant t.command.data peer ~names ~db cmd && comes t.command then fail t.command.data running cmd f
   else if t.write.mode <> Off && Fields.there cmd "txnNumber" && (commits || not (Fields.there cmd "autocommit")) then write t.write ~commits cmd f
   else f ()

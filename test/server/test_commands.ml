@@ -56,6 +56,11 @@ let%test_unit "reading, in batches" =
       check "none at first" (batch none = [] && cursor none <> i 0);
       is "killed" "cursorsKilled" (l [ cursor none ]) (run [ ("killCursors", s "c"); ("cursors", l [ cursor none; Int64 5L ]) ]);
       refused 43 (fun () -> run [ ("getMore", cursor none); ("collection", s "c") ]);
+      let fails = run (find [ ("batchSize", i 1); ("projection", d [ ("x", d [ ("$divide", l [ i 1; d [ ("$subtract", l [ i 5; s "$_id" ]) ] ]) ]) ]) ]) in
+      let more = [ ("getMore", cursor fails); ("collection", s "c") ] in
+      refused 13 (fun () -> run [ ("getMore", cursor fails); ("collection", s "other") ]);
+      refused 2 (fun () -> run more);
+      refused 43 (fun () -> run more);
       let some = run (find [ ("filter", d [ ("n", i 3) ]); ("sort", d [ ("_id", i (-1)) ]); ("skip", i 1); ("limit", i 2); ("projection", d [ ("_id", i 1) ]) ]) in
       check_eq "with all options" ~show:Bson.to_string ~expected:(l [ i 233; i 223 ]) ~got:(ids some);
       is "at once" "cursor.id" (i 0) (run (find [ ("batchSize", i 5); ("singleBatch", yes) ]));

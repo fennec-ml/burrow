@@ -98,6 +98,16 @@ let same_place (ask : Ask.t) (c : Cursors.cursor) =
     | Some n, None -> Refused.refuse 50741 "Cannot run getMore on cursor %Ld, which was created in transaction %Ld, without a txnNumber" c.id n
     | _ -> ())
 
+(* What was read and not sent would be missing in the next batch, so there is none after an error. *)
+let or_end (ask : Ask.t) (c : Cursors.cursor) f =
+  match Ask.within ask c.snapshot f with
+  | answer -> answer
+  | exception e -> (
+    Cursors.remove ask.server.cursors c;
+    match (Answer.error e, c.source) with
+    | Some e, Changes _ -> raise (Answer.Failed (Answer.labelled (Labels.of_stream e.code) e))
+    | _ -> raise e)
+
 let get_more (ask : Ask.t) =
   let id = Option.get (Fields.long ask.cmd "getMore") in
   let docs = match Fields.number ask.cmd "batchSize" with None | Some 0 -> max_int | Some n -> n in
@@ -111,7 +121,8 @@ let get_more (ask : Ask.t) =
         | _, None -> patience
       in
       let docs = match c.source with Changes _ -> min docs 1000 | _ -> docs in
-      Ask.within ask c.snapshot (fun ask ->
+      or_end ask c (fun ask ->
+          Option.iter Failing.more ask.server.failing;
           let some, ended, more = next ask c.source ~docs ~wait in
           Cursors.spend c (Unix.gettimeofday () -. Running.since ask.running);
           if ended then Cursors.remove ask.server.cursors c;

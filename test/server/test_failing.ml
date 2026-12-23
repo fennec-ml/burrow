@@ -71,6 +71,21 @@ let%test_unit "a command waits, or is done with a write concern error" =
       ignore (point once ~data:(commands [ "count" ] :: wait));
       is "out of time meanwhile" "code" (i 50) (answer (count @ [ ("maxTimeMS", i 5) ])))
 
+let%test_unit "a change stream is told whether it can go on" =
+  with_failing (fun _ ~ask:_ ~answer ~point ->
+      ignore (answer (insert 1));
+      let stream = [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$changeStream", d []) ] ]); ("cursor", d []) ] in
+      let refused_next first code =
+        ignore (point once ~name:"failGetMoreAfterCursorCheckout" ~data:[ ("errorCode", i code) ]);
+        answer [ ("getMore", cursor first); ("collection", s "c") ]
+      in
+      is "it can" "errorLabels" (label "ResumableChangeStreamError") (refused_next (answer stream) 234);
+      is "it cannot" "errorLabels" (label "NonResumableChangeStreamError") (refused_next (answer stream) 286);
+      is "not said of an error of its own" "errorLabels" Null (refused_next (answer stream) 2);
+      is "nor to other cursors" "errorLabels" Null (refused_next (answer [ ("find", s "c"); ("batchSize", i 0) ]) 234);
+      ignore (point once ~data:[ commands [ "aggregate" ]; ("errorCode", i 91) ]);
+      is "it can begin again" "errorLabels" (label "ResumableChangeStreamError") (answer stream))
+
 let%test_unit "one program is meant, or one collection" =
   with_failing (fun server ~ask:_ ~answer ~point ->
       let other = server.connect () in

@@ -118,4 +118,4 @@ let run server peer running ~size cmd =
         | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
   with
   | answer -> answer @ Answer.values [ ("ok", Float 1.) ]
-  | exception e -> ( match Answer.error e with Some e -> Answer.refused ~labels:(Labels.of_error cmd e.code) e | None -> raise e)
+  | exception e -> ( match Answer.error e with Some e -> Answer.refused (Answer.labelled (Labels.of_error cmd e.code) e) | None -> raise e)

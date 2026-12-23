@@ -26,10 +26,13 @@ val fields : error -> (string * Bson.t) list
 val has_errors : t -> bool
 (** Whether a statement was refused in a command that is answered all the same. *)
 
-val refused : ?labels:string list -> error -> t
+val labelled : string list -> error -> error
+(** With these [errorLabels], if there are any; see {!Labels}. *)
+
+val refused : error -> t
 
 val labels : string list -> t
-(** [errorLabels], if there are any; see {!Labels}. *)
+(** For a command that was done and still has some. *)
 
 val conflict : string -> 'a
 (** 112: others were faster. *)
