@@ -137,7 +137,9 @@ type updated = Write.updated = { matched : int; modified : int; upserted : Bson.
     - [vars], what [$$name] stands for in a selector, a projection and a pipeline;
     - [make_id], for a document that comes without an [_id];
     - [pace], called again and again while documents are looked at, and for each that is written. It may let other fibers run,
-      or raise to end it all. *)
+      or raise to end it all;
+    - [effort], which is told what was read for it;
+    - [hint], the name of the one index that it is to use, whether another would be better or not. *)
 
 val insert : t -> ?tx:session -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
 (** Gives back the [_id], an ObjectId made here if there was none. *)
@@ -147,27 +149,37 @@ val insert_many : t -> ?tx:session -> ?ordered:bool -> collection -> Bson.t list
     said): then the list ends there. *)
 
 val update :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list ->
-  ?vars:Query.Expr.vars -> ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> collection -> multi:bool -> upsert:bool -> ?sort:Bson.t ->
+  ?filters:Bson.t list -> ?vars:Query.Expr.vars -> ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated
 (** All documents that match or none.
     @param sort says which is the first, if only one is to be updated
     @param filters the [arrayFilters] *)
 
-val remove : t -> ?tx:session -> ?pace:(unit -> unit) -> ?multi:bool -> ?vars:Query.Expr.vars -> collection -> Bson.t -> int
+val remove :
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?multi:bool -> ?vars:Query.Expr.vars -> collection ->
+  Bson.t -> int
 
 val find_and_modify :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> ?sort:Bson.t -> ?upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
-  ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?upsert:bool -> ?filters:Bson.t list ->
+  ?vars:Query.Expr.vars -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
 (** Changes the first document that matches, and gives it back as it was and as it is. *)
 
-val find : t -> ?tx:session -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t -> Bson.t list
+val find :
+  t -> ?tx:session -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t ->
+  Bson.t list
 
 val find_one : t -> ?tx:session -> ?sort:Bson.t -> ?skip:int -> ?fields:Bson.t -> collection -> Bson.t -> Bson.t option
-val count : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Bson.t -> int
-val distinct : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string -> Bson.t -> Bson.t list
+
+val count : t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?most:int -> collection -> Bson.t -> int
+(** @param most counts no further than that *)
+
+val distinct :
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> collection -> string -> Bson.t -> Bson.t list
 
 val aggregate :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> collection -> Bson.t list -> Bson.t list
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> collection ->
+  Bson.t list ->
+  Bson.t list
 (** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing.
     @param sort [{$natural: -1}], for documents that the pipeline does not begin to sort *)
 
@@ -175,6 +187,12 @@ val below : t -> ?tx:session -> collection -> collection * Bson.t list
 (** What a view shows: the collection at the bottom, and the stages over it. All that reads does this by itself. A collection that is
     no view is its own bottom.
     @raise Query.Refused.Refused (165) if there are too many above each other *)
+
+val plan :
+  t -> ?tx:session -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> collection -> Bson.t ->
+  Query.Plan.facts Query.Plan.t
+(** How a query would be answered: which indexes it reads, from where to where. There is nothing in it if the collection is not there.
+    @raise Query.Refused.Refused (166) for a view: ask with its pipeline, see {!below} *)
 
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** Which index a query uses: [stage] is [COLLSCAN], [IXSCAN], [IDHACK] or [OR]. *)
@@ -187,12 +205,13 @@ val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 type cursor
 
 val cursor :
-  t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool -> collection -> Bson.t -> cursor
+  t -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool -> collection ->
+  Bson.t -> cursor
 (** @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}. *)
 
-val next : ?tx:session -> ?pace:(unit -> unit) -> cursor -> int -> Bson.t list
+val next : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> int -> Bson.t list
 
-val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> cursor -> docs:int -> bytes:int -> string list
+val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> docs:int -> bytes:int -> string list
 (** For who sends them on: without a projection they go from the disk as they are. *)
 
 val at_end : cursor -> bool

@@ -17,7 +17,7 @@ typedef struct { uint64_t start; const uint8_t *key; size_t size; item found; } 
 typedef struct { keyed *all, *at, *end; size_t room; } run; /* those before [at] were given */
 
 typedef struct {
-  size_t skip, wanted, most; /* wanted: with those to skip; most: in a run */
+  size_t skip, wanted, most, taken; /* wanted: with those to skip; most: in a run */
   buffer key;
   arena *keys;
   run *runs; /* the last one is being filled */
@@ -90,6 +90,7 @@ static keyed *place(sort *s) {
 /* false without memory */
 static int add(sort *s, const uint8_t *key, size_t size, const item *found) {
   keyed e = { 0, key, size, *found };
+  s->taken++;
   memcpy(&e.start, key, size < 8 ? size : 8);
   e.start = big64(e.start);
   if (s->bounded && compare_entries(&e, &s->worst) > 0) return 1;
@@ -138,6 +139,8 @@ value burrow_sort_add(value v, value raw_, value key) {
   if (!add(Sort_val(v), (bytes)String_val(key), string_size(key), &found)) caml_raise_out_of_memory();
   return Val_unit;
 }
+
+value burrow_sort_taken(value v) { return Val_long(Sort_val(v)->taken); }
 
 /* ---- the result -------------------------------------------------------------------------------------- */
 

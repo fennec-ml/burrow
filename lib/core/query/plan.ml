@@ -289,10 +289,12 @@ let choose t selector order ~wanted =
     { scans = [ { source = Records; runs = [ { prefix = 0; ranges = [ range ] } ]; backwards } ];
       sorted; loose = false; exact; whole = nodes <> [] && not (is_point range) }
   in
+  let is_never = function Matcher.Field (_, (Never | In ([||], []))) -> true | _ -> false in
   match nodes with
   (* the most frequent query of all, which needs no thought *)
   | [ Field ("_id", Eq v) ] when t.by_id && rank v <> array_rank && not (Sorter.natural order) ->
     records (point (Key_codec.encode v)) ~backwards:false ~sorted:true ~exact:true
+  | _ when List.exists is_never nodes -> { scans = [ { source = Records; runs = []; backwards = false } ]; sorted = true; loose = false; exact = true; whole = false }
   | _ when Sorter.natural order || (nodes = [] && sort = []) -> records everything ~backwards:(Sorter.backwards order) ~sorted:true ~exact:(nodes = [])
   | _ -> (
     match search t nodes ~in_order:(in_order t sort) ~wanted with

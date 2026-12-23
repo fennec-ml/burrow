@@ -99,8 +99,8 @@ val find : _ txn -> db -> string -> Raw.t option
 val first : ?rev:bool -> _ txn -> db -> Raw.t option
 (** By its key, or with [rev] the last. *)
 
-val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
-(** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
+val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> ?ending:(Scan.t -> unit) -> Scan.part list -> Scan.t * (unit -> unit)
+(** See {!Scan.open_}. It is closed with the transaction, or before that with the function; [ending] may look at it once more then. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)

@@ -8,6 +8,7 @@ include module type of struct include Burrow_core end
 module Clock = Clock
 module Engine = Engine
 module Databases = Databases
+module Effort = Effort
 module Kind = Kind
 module Oplog = Oplog
 module Replica = Replica

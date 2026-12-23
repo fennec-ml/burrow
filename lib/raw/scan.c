@@ -17,21 +17,22 @@ typedef struct { MDB_val lo, hi; } range; /* no hi.mv_data: to the end */
 /* the ranges at..end one after the other; of the entries that were read, first..last are still to come */
 typedef struct { walk walk; entry *entries; uint32_t prefix, at, end, first, last; } run;
 
-/* the runs at..end merged */
-typedef struct { MDB_dbi table; int entries, backwards; uint32_t at, end; } part;
+/* the runs at..end merged; [passed] is how many of its entries or records were read */
+typedef struct { MDB_dbi table; int entries, backwards; uint32_t at, end; size_t passed; } part;
 
 typedef struct { MDB_val *all; uint32_t room, count; } set;
 
 typedef struct {
   MDB_txn *txn;
   MDB_dbi records; /* where the entries of an index lead */
-  part *part, *parts_end;
+  part *parts, *part, *parts_end;
   run *runs;
   range *ranges;
   uint32_t room; /* for the entries of each run */
   uint32_t *next, live; /* a heap of the runs that have an entry */
   int once, ended;
   set seen;
+  size_t documents; /* that were looked at */
   batch *found;
 } scan;
 
@@ -189,6 +190,7 @@ static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch) 
   int entries = s->part->entries, rc = in_part(s, into, most, n);
   if (rc == MDB_NOTFOUND) return next_part(s);
   if (rc != MDB_SUCCESS) return rc;
+  s->part->passed += *n;
   if (entries) for (uint32_t i = 0; i < *n; i++) into[i].key = into[i].data;
   if (s->once) {
     uint32_t all = *n;
@@ -199,6 +201,7 @@ static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch) 
       if (added) into[(*n)++] = into[i];
     }
   }
+  if (fetch) s->documents += *n;
   return entries && fetch ? find_all(s->txn, s->records, into, *n) : MDB_SUCCESS;
 }
 
@@ -250,6 +253,7 @@ static int pass_over(scan *s, size_t most, size_t *n) {
   if (s->part->at == s->part->end) return next_part(s);
   run *r = &s->runs[s->part->at];
   int rc = walk_skip(&r->walk, most, n);
+  s->part->passed += *n;
   if (rc != MDB_SUCCESS || *n > 0) return rc;
   rc = next_range(s, r);
   return rc == MDB_NOTFOUND ? next_part(s) : rc;
@@ -301,6 +305,16 @@ value burrow_raw_find(value txn, value table, value key) {
 }
 
 value burrow_scan_ended(value v) { return Val_bool(Scan_val(v)->ended); }
+
+/* how many documents were looked at, and what was read of each part */
+value burrow_scan_passed(value v) {
+  scan *s = Scan_val(v);
+  size_t parts = (size_t)(s->parts_end - s->parts);
+  value passed = caml_alloc(1 + parts, 0);
+  Store_field(passed, 0, Val_long(s->documents));
+  for (size_t i = 0; i < parts; i++) Store_field(passed, 1 + i, Val_long(s->parts[i].passed));
+  return passed;
+}
 
 value burrow_scan_close(value v) {
   scan *s = Scan_val(v);
@@ -354,14 +368,14 @@ value burrow_scan_open(value txn, value records, value once, value capacity, val
   s->runs = (run *)&s->found->items[items];
   entry *entries = (entry *)(s->runs + n_runs);
   s->ranges = (range *)(entries + n_runs * room);
-  s->part = (part *)(s->ranges + n_ranges);
-  s->parts_end = s->part;
+  s->parts = (part *)(s->ranges + n_ranges);
+  s->part = s->parts_end = s->parts;
   s->next = (uint32_t *)(s->part + n_parts);
   char *into = (char *)(s->next + n_runs);
   uint32_t run_ = 0, range_ = 0;
   for_each(p, parts) {
     part *to = s->parts_end++;
-    *to = (part){ Int_val(Field(p, 0)), Bool_val(Field(p, 1)), Bool_val(Field(p, 2)), run_, run_ };
+    *to = (part){ Int_val(Field(p, 0)), Bool_val(Field(p, 1)), Bool_val(Field(p, 2)), run_, run_, 0 };
     for_each(r, Field(p, 3)) {
       run *of = &s->runs[run_++];
       memset(of, 0, sizeof(run));

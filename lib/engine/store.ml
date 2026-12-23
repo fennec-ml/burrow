@@ -138,9 +138,9 @@ let hold txn release =
       release ()
     end
 
-let scan txn ~records ?(once = false) ?(at_once = 256) parts =
+let scan txn ~records ?(once = false) ?(at_once = 256) ?(ending = ignore) parts =
   let scan = Scan.open_ txn.raw ~records ~once ~at_once parts in
-  (scan, hold txn (fun () -> Scan.close scan))
+  (scan, hold txn (fun () -> ending scan; Scan.close scan))
 
 let whole db ~backwards range : Scan.part = { table = db; entries = false; backwards; runs = [ { prefix = 0; ranges = [ range ] } ] }
 

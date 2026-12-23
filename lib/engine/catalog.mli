@@ -41,6 +41,8 @@ type +'m work = {
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
+  mutable effort : Effort.t option;  (** who wants to know what was read *)
+  mutable hint : (string * string) option;  (** a collection, and the index that is to be used there *)
   mutable clash : (Query.Key.spec * Bson.t list) option;  (** what the last duplicate was one of: the index and its key *)
   mutable invalid : Bson.t option;  (** the last document that the validation did not take *)
   mutable unchecked : bool;  (** documents are written without validation *)
