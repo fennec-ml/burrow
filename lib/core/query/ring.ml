@@ -1,6 +1,6 @@
 open Globe
 
-type t = { points : Globe.t array; holds_pole : bool; middle : Globe.t; reach : float }
+type t = { points : Globe.t array; holds_pole : bool; circle : Globe.circle }
 
 let next points i = points.(if i + 1 = Array.length points then 0 else i + 1)
 
@@ -31,7 +31,7 @@ let is_odd points p =
   done;
   !odd
 
-let holds t p = dot t.middle p >= t.reach && t.holds_pole <> is_odd t.points p
+let holds t p = is_in t.circle p && t.holds_pole <> is_odd t.points p
 
 (* ---- its smaller side ---------------------------------------------------------------------------------------- *)
 
@@ -45,21 +45,17 @@ let is_left_smaller points =
 
 let make points =
   let a = points.(0) and b = points.(1) and c = points.(2) in
-  let middle = unit (Array.fold_left plus { x = 0.; y = 0.; z = 0. } points) in
-  let least = Array.fold_left (fun least p -> Float.min least (dot middle p)) 1. points in
+  let circle = around points in
   (* a corner is inside if one who looks from it to its north, and turns to the left, sees the way out before the way in *)
   let holds_pole = Side.(in_order (north b) a c ~around:b) <> is_odd points b in
-  (* A ring that goes no farther from its middle than a quarter of the way around the earth has the other end of it outside, and
-     the pole is as good as that if it is as far away. *)
-  let is_near = least > 0.01 in
+  (* What is outside of the circle is outside of the ring, too: the pole, or else the other end of the earth. *)
   let is_small =
-    if not is_near then is_left_smaller points
-    else if dot middle pole < least then not holds_pole
-    else holds_pole = is_odd points (times (-1.) middle)
+    if circle == everywhere then is_left_smaller points
+    else if not (is_in circle pole) then not holds_pole
+    else holds_pole = is_odd points (times (-1.) circle.middle)
   in
-  let reach = if is_near then least -. 1e-8 else -2. in
-  if is_small then { points; holds_pole; middle; reach }
-  else let n = Array.length points in { points = Array.init n (fun i -> points.(n - 1 - i)); holds_pole = not holds_pole; middle; reach }
+  if is_small then { points; holds_pole; circle }
+  else let n = Array.length points in { points = Array.init n (fun i -> points.(n - 1 - i)); holds_pole = not holds_pole; circle }
 
 (* ---- where two of them touch --------------------------------------------------------------------------------- *)
 

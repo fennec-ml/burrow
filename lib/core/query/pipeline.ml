@@ -53,20 +53,33 @@ let matching ?vars conditions =
 
 let all_stay stage = function None -> false | Some names -> List.for_all stage.keeps names
 
-(* Whether they come from near to far, and it is by the distance that they are to be sorted. *)
-let rec is_order sort = function
-  | { kind = Match _ | Skip _ | Limit _; _ } :: before -> is_order sort before
-  | { name = "$geoNear"; kind = Change; spec; _ } :: _ -> (
-    match (Bson.get spec "distanceField", Sorter.fields (Sorter.compile sort)) with Some (String distance), [ (field, 1) ] -> field = distance | _ -> false)
-  | _ -> false
+(* The field with their distance, if they come from near to far. *)
+let rec by_distance = function
+  | { kind = Match _ | Skip _ | Limit _; _ } :: before -> by_distance before
+  | { name = "$geoNear"; kind = Change; spec; _ } :: _ -> Bson.get_string spec "distanceField"
+  | _ -> None
+
+(* What there is to do for one who sorts these by their distance first: only those that are equally far away have to be put in an order. But
+   if there can be a document that no sort takes, all have to be looked at: neither the distance nor the _id is an array. *)
+let sorted_already stage before =
+  let order fields = Sorter.compile (Bson.Document fields) in
+  match (by_distance before, Bson.fields stage.spec) with
+  | Some distance, ((field, up) as first) :: others when field = distance && Bson.as_float up = Some 1. ->
+    if others = [] then Some []
+    else if not (Sorter.takes_all (order (List.remove_assoc "_id" others))) then None
+    else
+      let by = order [ first ] in
+      let runs = Flow.runs (fun a b -> Sorter.compare by a b = 0) (Sorter.sort (Sorter.compile stage.spec)) in
+      Some [ { stage with kind = Sort (Fun.const runs); flow = Fun.const runs } ]
+  | _ -> None
 
 (* [before] has the last stage first. *)
 let rec add ?vars stage before =
   match (stage.kind, before) with
   | (Skip _ | Limit _), ({ kind = Change | Join; _ } as previous) :: rest -> previous :: add ?vars stage rest
   | (Sort _ | Ordering), { name = "$sort"; _ } :: rest -> add ?vars stage rest
-  | Sort _, _ when is_order stage.spec before -> before
   | Sort _, ({ kind = Join | Unwind; _ } as previous) :: rest when all_stay previous stage.reads -> previous :: add ?vars stage rest
+  | Sort _, _ -> Option.value (sorted_already stage before) ~default:[ stage ] @ before
   | Match conditions, { kind = Match earlier; _ } :: rest -> add ?vars (matching ?vars (earlier @ conditions)) rest
   | Match conditions, ({ kind = Change | Join | Unwind | Sort _; _ } as previous) :: rest -> (
     match List.partition (fun condition -> all_stay previous (matching ?vars [ condition ]).reads) conditions with

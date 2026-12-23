@@ -3,6 +3,7 @@ open Options
 
 let name = "$geoNear"
 let not_first () = refuse 40603 "%s was not the first stage in the pipeline" name
+let no_collection ns = refuse 26 "%s needs a collection to run, but %s does not exist" name ns
 let known = [ "near"; "distanceField"; "spherical"; "maxDistance"; "minDistance"; "query"; "distanceMultiplier"; "includeLocs"; "key"; "uniqueDocs" ]
 let retired = [ ("limit", 50858); ("num", 50857); ("start", 50856) ]
 
@@ -36,14 +37,21 @@ let start vars o =
 
 (* From where to where it is worth looking if this is asked of the distances afterwards. *)
 let within ~vars ~distance ~times (centre : Geo.centre) asked =
-  let far v = Option.map (fun d -> d /. times) (Bson.as_float v) in
-  let narrow (least, most) : Matcher.node -> _ = function
-    | Field (field, (Gt v | Gte v)) when field = distance -> (Option.fold ~none:least ~some:(Float.max least) (far v), most)
-    | Field (field, (Lt v | Lte v)) when field = distance -> (least, Option.fold ~none:most ~some:(fun d -> Float.max 0. (Float.min most d)) (far v))
+  let far v = Option.bind (Bson.as_float v) (fun d -> if Float.is_nan d then None else Some (d /. times)) in
+  let from least v = Option.fold ~none:least ~some:(Float.max least) (far v) in
+  let until most v = Option.fold ~none:most ~some:(fun d -> Float.max 0. (Float.min most d)) (far v) in
+  let rec narrow (least, most) node = List.fold_left narrow_one (least, most) (Facts.conjuncts node)
+  and narrow_one (least, most) : Matcher.node -> _ = function
+    | Field (field, (Gt v | Gte v)) when field = distance -> (from least v, most)
+    | Field (field, (Lt v | Lte v)) when field = distance -> (least, until most v)
+    | Field (field, Eq v) when field = distance -> (from least v, until most v)
+    (* the next page: behind that distance, or as far away and with a greater _id *)
+    | Or (first :: others) ->
+      let widest (least, most) (least', most') = (Float.min least least', Float.max most most') in
+      List.fold_left (fun all node -> widest all (narrow (least, most) node)) (narrow (least, most) first) others
     | _ -> (least, most)
   in
-  let asked = if times = 0. || asked = [] then [] else Facts.conjuncts (Matcher.node (Matcher.compile ~vars (Pipeline.together asked))) in
-  List.fold_left narrow (centre.min, centre.max) asked
+  if times = 0. || asked = [] then (centre.min, centre.max) else narrow (centre.min, centre.max) (Matcher.node (Matcher.compile ~vars (Pipeline.together asked)))
 
 (* ---- the stages ---------------------------------------------------------------------------------------------- *)
 

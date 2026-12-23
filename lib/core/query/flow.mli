@@ -30,6 +30,9 @@ val skip : int -> stage
 val limit : int -> stage
 (** At least 1. *)
 
+val runs : (Bson.t -> Bson.t -> bool) -> (Bson.t list -> Bson.t list) -> stage
+(** Holds documents as long as the next one is the same as the last, and gives what becomes of them together. *)
+
 type gathering = { add : Bson.t -> unit; result : unit -> Bson.t Seq.t }
 
 val gather : (unit -> gathering) -> stage

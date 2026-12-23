@@ -8,7 +8,7 @@ type t = {
 }
 
 val places : Bson.t -> (Bson.t * Geojson.t) list
-(** Those that a value has: itself, and the elements of an array. What is none is left out. *)
+(** Those that a value has: itself, and the elements of an array. What is none is left out, but one can have a {!Geojson.flaw}. *)
 
 val within : string -> Bson.t -> t
 (** From [$geoWithin], or its older name [$within], and the operand: [$geometry], [$centerSphere], or on the plane [$box], [$center] and

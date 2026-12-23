@@ -18,8 +18,9 @@ let figure_of x y = Area.figure (Point (Globe.point x y))
 
 (* [figures] says it exactly of several shapes, and of a point that is on a border. *)
 let any ?point area ~figures =
-  let has : Geojson.t -> bool = function
-    | Figures l -> figures l
+  let has (place : Geojson.t) =
+    match place with
+    | Figures l -> figures l && Geojson.flaw place = None
     | At (x, y) -> ( match Area.at area x y with Inside -> true | Outside -> false | Border -> figures [ figure_of x y ])
   in
   { area; holds = (fun v -> List.exists (fun (_, place) -> has place) (places v)); point; vouched = false }
@@ -153,7 +154,7 @@ let measure c (place : Geojson.t) =
 
 let nearest c path doc =
   let best = ref (Float.infinity, Bson.Null) in
-  let see (v, place) = let d = measure c place in if d < fst !best then best := (d, v) in
+  let see (v, place) = let d = measure c place in if d < fst !best && Geojson.flaw place = None then best := (d, v) in
   ignore (Path.exists path ~open_last:false ~missing:false (fun v -> List.iter see (places v); false) doc);
   !best
 

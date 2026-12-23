@@ -100,6 +100,26 @@ match, the plan has a second one, for when that takes too long.
 `Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only the
 fields they name. Those that are equal in an order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
 
+## Places
+
+An index of places is like all others, with the number of a square as its key. The earth is put on the faces of a cube, each face is divided into four
+squares, each of these into four again, and so on 28 times, down to some centimetres. `Cell` numbers them so that all that is in a square has numbers
+next to each other: a square is a range of keys. A `2d` index is the same with a single face, which counts in degrees or in whatever a program measures
+in. A point is one entry, that of the smallest square it is in. What is no point has an entry for each of a few squares that cover it, which also says
+whether it has all of that square.
+
+- **Inside of an area.** `Area` is a circle, a box or a polygon, prepared for many questions. `Cover` divides squares until they fit it well, and
+  `Covered` makes ranges of them, more of them if the first few have many entries. What is in a square that is wholly inside is not looked at any more,
+  so a count of many places reads hardly a document. The others are tested one by one.
+- **From near to far.** `lib/raw/near.c` has a heap of squares, entries and documents, each with the least distance that anything in it can have. The
+  nearest is taken out again and again: for a square come its parts or its entries, for an entry its document, and a document is the next one of the
+  answer. So the first twenty cost about as much among a million as among a thousand. With `{category: 1, place: "2dsphere"}` a search begins at each
+  category that is asked for, all in one heap. A cursor needs the last distance and key and nothing else to go on behind them.
+
+What is on a border is decided as MongoDB does it, which was found out by asking it. A point counts as a square of a centimetre there, edges are great
+circles, and on which side of an edge a point is never stays open (`Side`, `Ring`, `Leaf`). C decides about what is clearly away from every border, and
+leaves the rest to `Geo`. Distances are rounded alike on every machine and in JavaScript (`Globe.products`), or two places could change their order.
+
 ## In C
 
 `lib/raw` does the work of a read where the documents lie, in the map of the file: it walks an index or a collection by the leaf, looks the

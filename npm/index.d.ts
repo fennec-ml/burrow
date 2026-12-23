@@ -199,6 +199,12 @@ export interface IndexOptions {
   partialFilterExpression?: Document;
   /** Remembered, and that is all: nothing expires here. */
   expireAfterSeconds?: number;
+  /** Of a `"2d"` index: from where to where its plane goes, -180 and 180 if nothing is said. */
+  min?: number;
+  max?: number;
+  /** Remembered as well, for such an index and for a `"2dsphere"`: a place is always kept as exactly as an index can. */
+  bits?: number;
+  "2dsphereIndexVersion"?: number;
 }
 
 // ---- Results ----------------------------------------------------------------------------------------------
