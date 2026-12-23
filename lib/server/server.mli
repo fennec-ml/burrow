@@ -13,6 +13,7 @@ type t = {
   logins : login list;  (** if there is none, everybody may do everything *)
   secret : string;  (** makes up an answer for a user that there is not *)
   replica_set : Replica_set.t option;
+  failing : Failing.t option;  (** if clients may ask for errors *)
   peers : (int, Peer.t) Hashtbl.t;  (** by their numbers *)
   cursors : Cursors.t;
   sessions : Session.all;
@@ -21,7 +22,8 @@ type t = {
 }
 
 val make :
-  sw:Eio.Switch.t -> read_only:bool -> max_message_bytes:int -> most_connections:int -> logins:login list -> ?replica_set:Replica_set.t -> Databases.t -> t
+  sw:Eio.Switch.t -> read_only:bool -> max_message_bytes:int -> most_connections:int -> logins:login list -> ?replica_set:Replica_set.t ->
+  test_commands:bool -> Databases.t -> t
 
 (** {1 Databases} *)
 

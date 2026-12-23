@@ -90,22 +90,13 @@ let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Option.iter (Session.use server.Server.sessions) session;
   { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; retry = None }
 
-(* With these a driver does by itself what is to be done: the transaction again, or the write. *)
-let labels cmd (e : Answer.error) =
-  let ends = match cmd with Bson.Document ((("commitTransaction" | "abortTransaction"), _) :: _) -> true | _ -> false in
-  if e.code = 280 || e.code = 286 then [ "NonResumableChangeStreamError" ]
-  else if not (Fields.there cmd "txnNumber") then []
-  else if e.code = 91 && (ends || not (Fields.there cmd "autocommit")) then [ "RetryableWriteError" ]
-  else if Answer.passes e && Fields.there cmd "autocommit" then [ Answer.transient ]
-  else []
-
 let run server peer running ~size cmd =
   match
     let c = find cmd in
     let ask = ask_of server peer running ~size cmd c in
     let part = part_of c cmd ~session:ask.session in
     let writes = admit ask c in
-    if ask.name <> "getMore" then Option.iter (Running.limit running) (Options.time_limit cmd);
+    if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
     Concerns.check_read server cmd ~name:c.name ~reads:c.reads ~in_transaction:(match part with Statement _ -> true | Itself | Numbered _ -> false);
     Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
     with_concern ask c ~writes (fun () ->
@@ -115,4 +106,4 @@ let run server peer running ~size cmd =
         | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
   with
   | answer -> answer @ Answer.values [ ("ok", Float 1.) ]
-  | exception e -> ( match Answer.error e with Some e -> Answer.refused ~labels:(labels cmd e) e | None -> raise e)
+  | exception e -> ( match Answer.error e with Some e -> Answer.refused ~labels:(Labels.of_error cmd e.code) e | None -> raise e)

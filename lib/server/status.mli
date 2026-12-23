@@ -18,6 +18,10 @@ val connection_status : Ask.t -> Answer.t
 val get_parameter : Ask.t -> Answer.t
 val set_parameter : Ask.t -> Answer.t
 val command_line : Ask.t -> Answer.t
+
+val fail_point : Ask.t -> Answer.t
+(** See {!Failing}. *)
+
 val log : Ask.t -> Answer.t
 val profile_fields : (string * Fields.kind) list
 val profile : Ask.t -> Answer.t
