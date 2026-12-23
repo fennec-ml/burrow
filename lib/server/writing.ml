@@ -75,7 +75,7 @@ let some (ask : Ask.t) engine ~ordered state tx =
   after
 
 (* a table is made in a transaction of its own *)
-let is_new into = Engine.collection_opt into.engine (Engine.name into.collection) = None
+let is_new ?tx into = Engine.collection_opt into.engine ?tx (Engine.name into.collection) = None
 
 let checked (ask : Ask.t) f tx = if Fields.flag ask.cmd "bypassDocumentValidation" then Engine.unchecked tx f else f tx
 
@@ -156,7 +156,7 @@ type change = {
 }
 
 (* an index of a collection that is not there may be named *)
-let hinted into hint selector = if hint = None || is_new into then selector else Hint.within into.collection hint selector
+let hinted into tx hint selector = if hint = None || is_new ~tx into then selector else Hint.within ~tx into.collection hint selector
 
 let before_that check s = { s with run = (fun tx -> check (); s.run tx) }
 let is_pipeline = function Bson.Array _ -> true | _ -> false
@@ -180,7 +180,7 @@ let update (ask : Ask.t) into ~vars index u =
       Refused.refuse 9 "multi update is not supported for replacement-style update";
     if u.filters <> [] && is_pipeline u.change then Refused.refuse 9 "arrayFilters may not be specified for pipeline-style updates";
     let vars = with_constants vars u and filters = if u.filters = [] then None else Some u.filters in
-    let within = hinted into u.hint u.selector in
+    let within = hinted into tx u.hint u.selector in
     let selector = if u.upsert then u.selector else within in
     let r =
       Engine.update into.engine ~tx ~pace:(Ask.pace ask) into.collection ~multi:u.multi ~upsert:u.upsert ~sort:u.sort ?filters ?vars ~make_id selector u.change
@@ -193,7 +193,7 @@ let delete (ask : Ask.t) into ~vars index ~selector ~multi ~hint =
   Counts.add ask.server.counts Delete 1;
   let run tx =
     if multi then not_again ask "limit=0";
-    let n = Engine.remove into.engine ~tx ~pace:(Ask.pace ask) ~multi ?vars into.collection (hinted into hint selector) in
+    let n = Engine.remove into.engine ~tx ~pace:(Ask.pace ask) ~multi ?vars into.collection (hinted into tx hint selector) in
     { n; modified = 0; upserted = None }
   in
   { index; into; several = false; run }
@@ -306,7 +306,7 @@ let changed (ask : Ask.t) into vars tx =
   let flag = Fields.flag cmd and c = into.collection in
   let filters = match Fields.list cmd "arrayFilters" with [] -> None | l -> Some l in
   let query = Fields.object_ cmd "query" and projection = Projection.compile (Fields.object_ cmd "fields") in
-  let selector = hinted into (Bson.get cmd "hint") query in
+  let selector = hinted into tx (Bson.get cmd "hint") query in
   let what = if flag "remove" then `Remove else `Update (changes_of "Update" (Bson.get cmd "update")) in
   let before, after, r =
     Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~sort:(Fields.object_ cmd "sort") ~upsert:(flag "upsert") ?filters ?vars ~make_id:(made_id ask) c selector what

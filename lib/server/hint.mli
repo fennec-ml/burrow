@@ -8,7 +8,7 @@ open Burrow
 val check : Bson.t option -> unit
 (** @raise Query.Refused.Refused (9) for what can be no hint *)
 
-val within : Engine.collection -> Bson.t option -> Bson.t -> Bson.t
+val within : ?tx:Engine.session -> Engine.collection -> Bson.t option -> Bson.t -> Bson.t
 (** The selector, with what the index asks of a document besides.
     @raise Query.Refused.Refused (2) if there is no such index *)
 

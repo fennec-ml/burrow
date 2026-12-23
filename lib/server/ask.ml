@@ -55,7 +55,7 @@ let engine ask = Server.get ask.server ask.db
 (* what a transaction asks of has to be there, for it holds its state *)
 let engine_opt ask = if ask.place <> None then Some (engine ask) else Server.find ask.server ask.db
 
-let existing ask name = Option.bind (engine_opt ask) (fun e -> Option.map (fun c -> (e, c)) (Engine.collection_opt e name))
+let existing ask name = Option.bind (engine_opt ask) (fun e -> Option.map (fun c -> (e, c)) (Engine.collection_opt e ?tx:(tx ask) name))
 
 let there ask name =
   match existing ask name with Some found -> found | None -> Refused.refuse 26 "ns does not exist: %s" (namespace ask name)

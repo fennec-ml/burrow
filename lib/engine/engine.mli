@@ -86,7 +86,9 @@ val unchecked : session -> (session -> 'a) -> 'a
 val collection : t -> string -> collection
 (** Always the same for a name. It is made with its first document, index or validation. *)
 
-val collection_opt : t -> string -> collection option
+val collection_opt : t -> ?tx:session -> string -> collection option
+(** If there is one, which in a transaction can be its own. *)
+
 val collection_names : t -> string list
 val name : collection -> string
 
@@ -193,7 +195,9 @@ val ensure_index :
 
 val create_index : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec -> unit
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
-val indexes : collection -> Query.Key.spec list
+val indexes : ?tx:session -> collection -> Query.Key.spec list
+(** Those that can be used, which in a transaction are its own as well. *)
+
 val index_names : collection -> string list
 val validation : collection -> Validation.t option
 
