@@ -82,7 +82,10 @@ let save_index t w c spec ~multikey ~cut ~ready =
 let nothing name =
   { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; fan = Fanout.create () }
 
-let existing t name = match Names.find_opt name (Atomic.get t.collections) with Some c when c.listed -> Some c | _ -> None
+let made w c = match w with Some w -> List.mem_assq c w.created | None -> false
+
+let existing ?within t name =
+  match Names.find_opt name (Atomic.get t.collections) with Some c when c.listed || made within c -> Some c | _ -> None
 
 let rec collection t name =
   let known = Atomic.get t.collections in
@@ -152,21 +155,19 @@ let open_ store =
   | exception e -> Store.abort txn; raise e
 
 let create t w c =
-  let records =
-    match table w c with
-    | Some db -> db
-    | None ->
-      let db = Store.db w.txn (records_table c.name) in
-      w.created <- (c, db) :: w.created;
-      w.after <- (fun () -> c.records <- Some db) :: w.after;
-      db
-  in
-  if not c.listed then begin
+  match (List.assq_opt c w.created, c.records) with
+  | Some db, _ -> db
+  | None, Some db when c.listed -> db
+  | None, records ->
+    let db = match records with Some db -> db | None -> Store.db w.txn (records_table c.name) in
+    w.created <- (c, db) :: w.created;
     save_collection t w c ~long_ids:c.long_ids ~validation:c.validation;
-    c.listed <- true;
-    w.undo <- (fun () -> c.listed <- false) :: w.undo
-  end;
-  records
+    let after () =
+      c.records <- Some db;
+      c.listed <- true
+    in
+    w.after <- after :: w.after;
+    db
 
 let drop t w c =
   Option.iter (Store.clear w.txn) (table w c);

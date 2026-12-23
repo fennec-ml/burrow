@@ -44,6 +44,7 @@ let statement (ask : Ask.t) (c : Commands.t) ~writes ~key ~number ~first =
   if Fields.there ask.cmd "writeConcern" then Refused.refuse 72 "writeConcern is not allowed within a multi-statement transaction";
   if Fields.there ask.cmd "readConcern" && not first then
     Refused.refuse 72 "Only the first command in a transaction may specify a readConcern";
+  if first && c.name = "killCursors" then Refused.refuse 263 "Cannot run killCursors as the first operation in a multi-document transaction.";
   let server = ask.server in
   let db =
     match c.about ask with

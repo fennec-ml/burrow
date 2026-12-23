@@ -73,7 +73,7 @@
 {"d":{"a":3},"u":{"$mul":{"b":2}}}
 => {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"3"},"b":{"$numberInt":"0"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
 {"d":{"a":3},"u":{"$mul":{"b":2.5}}}
-=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"3"},"b":{"$numberInt":"0"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"3"},"b":{"$numberDouble":"0.0"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
 {"d":{"a":3},"u":{"$mul":{"a":1.5}}}
 => {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberDouble":"4.5"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
 {"d":{"a":2147483647},"u":{"$mul":{"a":2}}}

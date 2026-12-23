@@ -34,7 +34,7 @@ let find (ask : Ask.t) =
     ignore (Observer.query ?vars (Backend.query ~selector:filter ~sort ~fields ()));
     Batches.none ns
   | Some (e, c) ->
-    let cursor = Engine.cursor e ?vars ~sort ?skip:(Fields.number cmd "skip") ?limit:(Fields.number cmd "limit") ~fields c (Hint.within c hint filter) in
+    let cursor = Engine.cursor e ?vars ~sort ?skip:(Fields.number cmd "skip") ?limit:(Fields.number cmd "limit") ~fields c (Hint.within ?tx:(Ask.tx ask) c hint filter) in
     let docs = Option.value ~default:Batches.usual (Fields.number cmd "batchSize") in
     Batches.first ask ~ns ~only:(Fields.flag cmd "singleBatch") ~no_timeout:(Fields.flag cmd "noCursorTimeout") ~docs (Found cursor)
 
@@ -66,7 +66,7 @@ let count (ask : Ask.t) =
     match Ask.existing ask (Ask.collection ask) with
     | None -> ignore (Matcher.compile query); 0
     | Some (e, c) ->
-      let selector = Hint.within c hint query in
+      let selector = Hint.within ?tx:(Ask.tx ask) c hint query in
       if limit > 0 && selector <> Document [] then count_within ask e c selector ~skip ~limit
       else
         let all = max 0 (Engine.count e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c selector - skip) in
@@ -85,7 +85,7 @@ let distinct (ask : Ask.t) =
   let values =
     match Ask.existing ask (Ask.collection ask) with
     | None -> ignore (Matcher.compile query); []
-    | Some (e, c) -> Engine.distinct e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c key (Hint.within c hint query)
+    | Some (e, c) -> Engine.distinct e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c key (Hint.within ?tx:(Ask.tx ask) c hint query)
   in
   let answer = [ ("values", Bson.Array values) ] in
   if String.length (Codec.encode (Bson.doc answer)) > Batches.most_bytes then Refused.refuse 17217 "distinct too big, 16mb cap";

@@ -3,7 +3,7 @@ open Query
 
 let of_id = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ]
 let described c = of_id :: List.map (fun spec -> Bson.Document (Key.description spec)) (Engine.indexes c)
-let number c = 1 + List.length (Engine.indexes c)
+let number ?tx c = 1 + List.length (Engine.indexes ?tx c)
 
 (* ---- making them -------------------------------------------------------------------------------------- *)
 
@@ -59,16 +59,18 @@ let explained d f =
 
 let create_fields = Fields.[ ("indexes", Each (make ~others:true [])); ("ignoreUnknownIndexOptions", Flag); ("commitQuorum", Any) ]
 
-(* for a unique one all documents are looked at before others write again *)
 let build (ask : Ask.t) e c (spec : Key.spec) =
-  let pace = Ask.pace ask and same (s : Key.spec) = s.name = spec.name in
-  if spec.unique && not (List.exists same (Engine.indexes c)) then
-    Writing.as_one ask (Writing.into ask (Engine.name c)) (fun tx -> Engine.create_index e ~tx ~pace c spec)
-  else Engine.create_index e ?tx:(Ask.tx ask) ~pace c spec
+  let name = Engine.name c and tx = Ask.tx ask and pace = Ask.pace ask in
+  let known = Key.known spec (Engine.indexes ?tx c) in
+  if tx <> None && (not known) && Engine.collection_opt e name <> None then
+    Refused.refuse 263 "Cannot create new indexes on existing collection %s in a multi-document transaction." (Ask.namespace ask name);
+  (* of these all documents are looked at before others write again *)
+  if spec.unique && not known then Writing.as_one ask (Writing.into ask name) (fun tx -> Engine.create_index e ~tx ~pace c spec)
+  else Engine.create_index e ?tx ~pace c spec
 
 let create (ask : Ask.t) =
   let name = Ask.not_system ask (Ask.collection ask) in
-  let e = Ask.engine ask in
+  let e = Ask.engine ask and tx = Ask.tx ask in
   let c = Engine.collection e name in
   (* all are looked at before the first is built *)
   let wanted =
@@ -76,13 +78,16 @@ let create (ask : Ask.t) =
     | [] -> Refused.refuse 2 "Must specify at least one index to create"
     | specs -> List.filter_map (fun d -> explained d spec) specs
   in
-  let made = Engine.collection_opt e name = None and before = number c in
-  if made && wanted = [] then Engine.create_collection e ?tx:(Ask.tx ask) c ();
+  let made = Engine.collection_opt e name = None and before = number ?tx c in
+  if made && wanted = [] then Engine.create_collection e ?tx c ();
   List.iter (build ask e c) wanted;
-  let after = number c in
+  let after = number ?tx c in
+  let quorum = if ask.server.replica_set = None then [] else [ ("commitQuorum", Bson.str "votingMembers") ] in
   Answer.values
     ([ ("numIndexesBefore", Bson.Int before); ("numIndexesAfter", Int after) ]
-    @ if made || after > before then [ ("createdCollectionAutomatically", Bson.Bool made) ] else [ ("note", Bson.str "all indexes already exist") ])
+    @ (if made || after > before then [ ("createdCollectionAutomatically", Bson.Bool made) ] else [])
+    @ quorum
+    @ if made || after > before then [] else [ ("note", Bson.str "all indexes already exist") ])
 
 (* ---- listing and dropping ---------------------------------------------------------------------------------- *)
 
