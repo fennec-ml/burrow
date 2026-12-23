@@ -104,7 +104,7 @@ let%test_unit "what is near, whole and in parts" =
   each_kind (fun towns { db; c; plain } ->
       for _ = 1 to 60 do
         let at = somewhere towns in
-        let near = match Random.int 3 with 0 -> ("a.p", near at) | 1 -> ("a.p", near_on_sphere at) | _ -> ("m", near_on_map at) in
+        let near = match Random.int 4 with 0 -> ("a.p", near at) | 1 -> ("a.p", near_on_sphere at) | 2 -> ("m", near_on_sphere at) | _ -> ("m", near_on_map at) in
         let q = d (beside_it () @ [ near ]) in
         match Engine.find db c q with
         (* an index with something before the place needs a condition for it *)

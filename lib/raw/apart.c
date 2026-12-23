@@ -46,7 +46,8 @@ static double to_border(point p, square s) {
 /* ---- a square of degrees ------------------------------------------------------------------------------- */
 
 /* The way to a parallel is along the own meridian, and to another meridian to where that is nearest, or as near to there as the
-   square goes. */
+   square goes. A meridian on the other side of the earth may be nearest to a point over the pole, and the end of the square that is
+   nearer to it is the one that is less than half a turn away. */
 static double to_sides(const centre *c, square s, int outside) {
   double west = fmax(s.u - s.half, -180), east = fmin(s.u + s.half, 180), south = fmax(s.v - s.half, -90), north = fmin(s.v + s.half, 90);
   if (west > east || south > north) return INFINITY;
@@ -56,7 +57,8 @@ static double to_sides(const centre *c, square s, int outside) {
     least = DEGREE * fmin(fabs(c->y - south), fabs(c->y - north));
   }
   for (int i = 0; i < 2; i++) {
-    double lng = i ? east : west, lat = atan2(c->p.z, flat * cos(DEGREE * (lng - c->x))) / DEGREE;
+    double lng = i ? east : west, lat = atan2(c->p.z, flat * cos(DEGREE * (lng - c->x))) / DEGREE, off = lat - (south + north) / 2;
+    if (fabs(off) > 180) lat -= copysign(360, off);
     least = fmin(least, arc(c->p, on_earth(lng, fmax(south, fmin(north, lat)))));
   }
   return least;
