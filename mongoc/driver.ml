@@ -83,7 +83,7 @@ let option field collection = Option.bind (get collection "options") (fun option
 let collation client ~db name = Option.bind (Option.bind (described client ~db name) (option "collation")) Query.Collation.of_bson
 
 let ensure_collation client ~db name wanted =
-  let said = Query.Collation.of_bson wanted in
+  let said = Query.Collation.of_collection wanted in
   let rec ensure ~again =
     match described client ~db name with
     | Some there when Query.Collation.same said (Option.bind (option "collation" there) Query.Collation.of_bson) -> ()

@@ -813,7 +813,7 @@ let create_collection t ?tx ?uuid (c : collection) ?collation ?validation ?(imag
   watch_expiry t
 
 let ensure_collation t ?tx (c : collection) spec =
-  let wanted = Query.Collation.of_bson spec in
+  let wanted = Query.Collation.of_collection spec in
   let has_it w = Option.is_some (Catalog.existing ~within:w t.catalog c.name) && Query.Collation.same wanted c.collation in
   let make w = if not (has_it w) then Collections.create t.write w c ?collation:wanted None ~images:c.images c.kind in
   if not (reading t ?tx has_it) then change t ?tx make

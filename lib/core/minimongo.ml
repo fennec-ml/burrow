@@ -170,7 +170,7 @@ let distinct t ~key ?selector ?collation () =
 (* ---- writing ------------------------------------------------------------------------ *)
 
 let ensure_collation t spec =
-  let collation = Collation.of_bson spec in
+  let collation = Collation.of_collection spec in
   let is_new s = s.version = 0 in
   changing t (fun s ->
       if is_new s || Collation.same s.collation collation then { s with collation }
