@@ -91,11 +91,11 @@ let aggregate c stages other big =
 let id_index = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ]
 
 let create_index c keys options =
-  Choices.only [ "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds" ] options;
+  Choices.only [ "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "2dsphereIndexVersion"; "bits"; "min"; "max" ] options;
   let keys = if is keys "string" || is_array keys then Choices.sort keys else Value.document keys in
   let spec = Query.Key.of_description (Document (("key", keys) :: Bson.fields (Choices.shape options))) in
   Minimongo.ensure_index (Live.data c) ~name:spec.name ~keys:spec.keys ~unique:spec.unique ~sparse:spec.sparse
-    ?partial:(Option.map fst spec.partial) ?expire_after:spec.expire_after;
+    ?partial:(Option.map fst spec.partial) ?expire_after:spec.expire_after ~options:spec.options;
   text spec.name
 
 let drop_index c name =

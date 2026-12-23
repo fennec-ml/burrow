@@ -581,8 +581,8 @@ let build t ?tx ?pace c spec ~logged =
 
 let create_index t ?tx ?pace c spec = build t ?tx ?pace c spec ~logged:true
 
-let ensure_index ?partial ?expire_after t ?tx c ~name ~keys ~unique ~sparse =
-  create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after keys)
+let ensure_index ?partial ?expire_after ?options t ?tx c ~name ~keys ~unique ~sparse =
+  create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options keys)
 
 let drop_index t ?tx c ~name =
   Option.iter

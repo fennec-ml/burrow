@@ -112,7 +112,8 @@ val on_drained : t -> (unit -> unit) -> unit
 
 (** {2 Indexes and rules} *)
 
-val ensure_index : ?partial:doc -> ?expire_after:float -> t -> name:string -> keys:doc -> unique:bool -> sparse:bool -> unit
+val ensure_index :
+  ?partial:doc -> ?expire_after:float -> ?options:(string * Bson.t) list -> t -> name:string -> keys:doc -> unique:bool -> sparse:bool -> unit
 (** Over fields, dotted paths and arrays included. It serves what one of a MongoDB server does: equality, ranges, [$in] and the
     branches of an [$or], on its first fields, and a sort by them; {!explain} tells. A [unique] one refuses a second document with
     the same key. [partial] is a selector: other documents are not in the index. [expire_after] is only remembered; nothing expires

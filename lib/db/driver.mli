@@ -34,7 +34,9 @@ type collection = {
     Backend.handle;
   watch : (Backend.change -> unit) -> Backend.handle;
   fence : (unit -> unit) -> unit;
-  ensure_index : ?partial:Bson.t -> ?expire_after:float -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit -> unit;
+  ensure_index :
+    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit ->
+    unit;
   drop_index : name:string -> unit;
   index_names : unit -> string list;
   ensure_validator : Bson.t option -> unit;

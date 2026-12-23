@@ -1,6 +1,7 @@
 type t = { x : float; y : float; z : float }
 
 let earth = 6378100. (* MongoDB's, in metres *)
+let same (a : t) (b : t) = a.x = b.x && a.y = b.y && a.z = b.z
 let dot a b = (a.x *. b.x) +. (a.y *. b.y) +. (a.z *. b.z)
 let cross a b = { x = (a.y *. b.z) -. (a.z *. b.y); y = (a.z *. b.x) -. (a.x *. b.z); z = (a.x *. b.y) -. (a.y *. b.x) }
 let plus a b = { x = a.x +. b.x; y = a.y +. b.y; z = a.z +. b.z }

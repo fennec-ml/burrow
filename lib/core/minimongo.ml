@@ -43,8 +43,8 @@ let changing t f = commit t (fun s -> (f s, [], ()))
 
 let specs s = Option.fold ~none:[] ~some:Indexes.specs s.indexes
 
-let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
-  let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after keys in
+let ensure_index ?partial ?expire_after ?options t ~name ~keys ~unique ~sparse =
+  let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options keys in
   changing t (fun s -> if Key.known spec (specs s) then s else { s with indexes = Some (Indexes.add s.indexes spec (Docs.to_seq (Fun.const true) s.docs)) })
 
 let drop_index t ~name = changing t (fun s -> { s with indexes = Option.bind s.indexes (fun i -> Indexes.drop i name) })
