@@ -14,8 +14,15 @@ val plan : _ Catalog.work -> Catalog.collection -> Store.db -> Query.Matcher.t -
 val choose : _ Catalog.work -> Catalog.collection -> Store.db -> Query.Matcher.t -> Query.Sorter.t -> reading:bool -> wanted:int -> t
 (** A plan that is followed now. *)
 
-val one_of_each : _ Catalog.work -> Catalog.collection -> Store.db -> ?collation:Query.Collation.t -> Query.Matcher.t -> string -> plan option
+val followed : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> plan -> t
+(** The same for one that was made by {!plan}. *)
+
+val one_of_each :
+  _ Catalog.work -> Catalog.collection -> Store.db -> ?collation:Query.Collation.t -> Query.Matcher.t -> Query.Grouping.single -> other:plan -> plan option
 (** See {!Query.Plan.one_of_each}. *)
+
+val expected : _ Catalog.work -> Store.db -> plan -> int
+(** About how many entries or records it leads to. *)
 
 val again : _ Catalog.work -> Catalog.collection -> plan -> t
 (** To go on with a plan that was made before. *)

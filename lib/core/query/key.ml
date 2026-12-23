@@ -322,7 +322,7 @@ let key (spec : spec) values =
   match (spec.fields, values) with
   | _ when spec.kind = Text -> String.concat "" (key_of_term :: List.map Key_codec.encode values)
   | [ f ], [ v ] -> one f v
-  | fields, _ -> String.concat "" (List.map2 one fields values)
+  | fields, _ -> String.concat "" (List.map2 one (List.filteri (fun n _ -> List.compare_length_with values n > 0) fields) values)
 
 type entries = { keys : string list; arrays : int list }
 

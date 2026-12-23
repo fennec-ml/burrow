@@ -85,6 +85,9 @@ val fields : t -> string list option
 val grouping : t -> (Grouping.t * t) option
 (** If it begins with a [$group] that can be done where the documents lie: that, and the stages after it. *)
 
+val single : t -> Sorter.t -> (Grouping.single * [ `First | `Last ]) option
+(** If it begins with a [$group] for which one document of each group does, given the order in which all come to it: see {!Grouping.single}. *)
+
 val counted : t -> (Bson.t * int ref) list * t
 (** The same, and its stages as they were arranged, each with how many documents came to it. *)
 

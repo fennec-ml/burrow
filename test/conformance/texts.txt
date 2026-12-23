@@ -864,3 +864,19 @@
 => {"error":{"$numberInt":"40218"}}
 {"aggregate": "marks", "pipeline": [{"$match": {"$text": {"$search": "xyz"}}}, {"$set": {"c": {"$meta": "searchScore"}}}], "cursor": {}}
 => {"error":{"$numberInt":"40218"}}
+
+# ---- groups of what a text finds, and by the field in front of the texts
+{"createIndexes": "trays", "indexes": [{"key": {"box": 1, "a": "text"}, "name": "words"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"insert": "trays", "documents": [{"_id": 1, "box": 1, "n": 1, "a": "tea"}, {"_id": 2, "box": 1, "n": 1, "a": "tea tea"}, {"_id": 3, "box": 1, "n": 2, "a": "tea and coffee"}, {"_id": 4, "box": 2, "n": 1, "a": "tea"}, {"_id": 5, "box": 2, "n": 2, "a": "coffee"}]}
+=> {"n":{"$numberInt":"5"}}
+{"aggregate": "trays", "pipeline": [{"$match": {"box": 1, "$text": {"$search": "tea"}}}, {"$sort": {"s": {"$meta": "textScore"}, "_id": 1}}, {"$group": {"_id": "$n", "s": {"$first": {"$meta": "textScore"}}, "best": {"$first": "$$ROOT"}, "count": {"$sum": 1}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"s":{"$numberDouble":"1.5"},"best":{"_id":{"$numberInt":"2"},"box":{"$numberInt":"1"},"n":{"$numberInt":"1"},"a":"tea tea"},"count":{"$numberInt":"2"}},{"_id":{"$numberInt":"2"},"s":{"$numberDouble":"0.75"},"best":{"_id":{"$numberInt":"3"},"box":{"$numberInt":"1"},"n":{"$numberInt":"2"},"a":"tea and coffee"},"count":{"$numberInt":"1"}}]}}
+{"aggregate": "trays", "pipeline": [{"$match": {"box": 1, "$text": {"$search": "tea"}}}, {"$group": {"_id": "$n", "first": {"$min": "$$ROOT"}, "count": {"$sum": 1}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"first":{"_id":{"$numberInt":"1"},"box":{"$numberInt":"1"},"n":{"$numberInt":"1"},"a":"tea"},"count":{"$numberInt":"2"}},{"_id":{"$numberInt":"2"},"first":{"_id":{"$numberInt":"3"},"box":{"$numberInt":"1"},"n":{"$numberInt":"2"},"a":"tea and coffee"},"count":{"$numberInt":"1"}}]}}
+{"aggregate": "trays", "pipeline": [{"$group": {"_id": "$box", "first": {"$min": "$_id"}, "count": {"$sum": 1}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"first":{"$numberInt":"1"},"count":{"$numberInt":"3"}},{"_id":{"$numberInt":"2"},"first":{"$numberInt":"4"},"count":{"$numberInt":"2"}}]}}
+{"distinct": "trays", "key": "n", "query": {"box": 1, "$text": {"$search": "tea"}}}
+=> {"values":[{"$numberInt":"1"},{"$numberInt":"2"}]}
+{"explain": {"distinct": "trays", "key": "n", "query": {"box": 1, "$text": {"$search": "tea"}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.trays","parsedQuery":{"$and":[{"box":{"$eq":{"$numberInt":"1"}}},{"$text":{"$search":"tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"TEXT_MATCH","indexPrefix":{"box":{"$numberInt":"1"}},"indexName":"words","parsedTextQuery":{"terms":["tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"box":{"$numberInt":"1"},"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}},"rejectedPlans":[]}}

@@ -268,7 +268,7 @@ let%test_unit "values in keys" =
           let each = if once || Random.bool () then 0 else 1 + Random.int (List.length turned) in
           let found ~whole =
             let part : Scan.part = { backwards; runs = [ { table = index; index = true; prefix = 0; ranges = [ everything ]; values = asked } ]; certain = true } in
-            let scan = Scan.open_ txn ~records:table { once; each; whole } ~at_once:(1 + Random.int 70) [ part ] in
+            let scan = Scan.open_ txn ~records:table { once; each; nulls = 0; whole } ~at_once:(1 + Random.int 70) [ part ] in
             let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (Scan.next scan None ~most:(1 + Random.int 100) :: found) in
             let found = List.map Raw.key (go []) in
             Scan.close scan;

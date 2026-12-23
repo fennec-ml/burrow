@@ -23,7 +23,7 @@ let with_table f =
       Unix.rmdir dir)
 
 let key n = Printf.sprintf "%06d" n
-let how ?(each = 0) once : Scan.how = { once; each; whole = max_int }
+let how ?(each = 0) once : Scan.how = { once; each; nulls = 0; whole = max_int }
 let records ?(backwards = false) table ranges : Scan.part = { backwards; runs = [ { table; index = false; prefix = 0; ranges; values = [] } ]; certain = false }
 let everything = { Scan.lo = ""; hi = None }
 
