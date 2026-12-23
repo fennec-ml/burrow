@@ -34,6 +34,9 @@ val position : t -> Matcher.t Lazy.t -> Bson.t -> int option
 val fields : t -> string list option
 (** The top-level fields it reads; [None] for the whole document. *)
 
+val picks : t -> bool
+(** Whether the result is these fields, as they are. *)
+
 val shows : t -> string -> bool
 (** Whether a top-level field can appear in the result. *)
 

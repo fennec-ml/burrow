@@ -30,11 +30,11 @@ val find : t -> string -> Engine.t option
 (** The database if it exists. Creates nothing.
     @raise Query.Refused.Refused (38) as {!get} does *)
 
-val opened : t -> (string * Engine.t) list
-(** Those that were asked for already, by their names. *)
-
 val all : t -> (string * Engine.t) list
 (** Those that can be opened: one that cannot is no hindrance for the others. *)
+
+val opened : t -> (string * Engine.t) list
+(** Those that were asked for already, by their names. *)
 
 val names : t -> string list
 

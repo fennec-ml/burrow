@@ -123,15 +123,6 @@ val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> un
 val set_images : t -> [ `W ] work -> collection -> bool -> unit
 val set_kind : t -> [ `W ] work -> collection -> Kind.t -> unit
 
-val options : collection -> Kind.t -> (string * Bson.t) list
-(** Its validation and its images, and those of a kind, as [create] has them. *)
-
-val images : string
-(** The name of the option. *)
-
-val has_images : Bson.t -> bool
-(** Whether such options ask for that. *)
-
 val set_uuid : [ `W ] work -> collection -> string -> unit
 (** Before it is made. *)
 

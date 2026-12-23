@@ -57,7 +57,6 @@ let make ?(level = Strict) ?(action = Error) rule =
   of_options (Bson.Document (("validator", rule) :: (level @ action)))
 
 let options t = t.options
-
 let rule t = Option.map fst t.rule
 let is_told t = t.action <> Error
 let takes_all t = t.action = Warn || t.level = Off

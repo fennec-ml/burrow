@@ -144,10 +144,7 @@ let create (ask : Ask.t) =
   check_levels ask;
   let validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
   let has_these_options there =
-    let same a b = Option.equal Bson.same (Option.map Validation.options a) (Option.map Validation.options b) in
-    match validation () with
-    | rule -> Kind.is_same kind (Engine.kind there) && Engine.has_images there = images && same rule (Engine.validation there)
-    | exception Refused.Refused _ -> false
+    match validation () with rule -> Engine.is_made_with there ~images rule kind | exception Refused.Refused _ -> false
   in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;

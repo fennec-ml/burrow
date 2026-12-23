@@ -75,7 +75,6 @@ let with_times t ~db f =
     answer @ Hello.times ~operation:(max present !written)
   end
 
-(* These do not go the way of the others. *)
 let tell_of_login t ~name ~db cmd ~seconds =
   if List.mem name Login.commands && Tuning.is_told t.server.tuning ~slow:(Tuning.is_slow t.server.tuning seconds) then
     Peer.tell t.peer

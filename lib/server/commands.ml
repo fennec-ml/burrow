@@ -77,6 +77,10 @@ let collections =
     command "createIndexes" Writes ~transaction:Inside ~needed:[ "indexes" ] Indexes.create_fields Indexes.create;
     command "listIndexes" Reads Indexes.list_fields Indexes.list;
     command "dropIndexes" ~also:[ "deleteIndexes" ] Writes ~needed:[ "index" ] Indexes.drop_fields Indexes.drop;
+    command "createSearchIndexes" Reads ~others:true [] Indexes.search;
+    command "updateSearchIndex" Reads ~others:true [] Indexes.search;
+    command "dropSearchIndex" Reads ~others:true [] Indexes.search;
+    command "listSearchIndexes" Reads ~others:true [] Indexes.search;
     command "collStats" ~also:[ "collstats" ] Reads Sizes.collection_fields Sizes.collection;
     command "dbStats" ~also:[ "dbstats" ] Reads Sizes.database_fields Sizes.database;
     command "dataSize" ~also:[ "datasize" ] Reads Weight.fields Weight.run;
@@ -192,7 +196,7 @@ let known =
   let commands () = List.sort String.compare (Login.commands @ List.map (fun c -> c.name) (all ())) in
   let add c = Named.replace table c.name c in
   add (command "listCommands" Reads [] listed);
-  add (command "explain" Reads Explaining.fields (Explaining.run ~fields_of));
+  add (command "explain" Reads ~levels:All Explaining.fields (Explaining.run ~fields_of));
   add (command "serverStatus" Reads ~others:true [] (Server_status.run ~commands));
   add (command "getDiagnosticData" Reads ~admin:true [] (Server_status.diagnostic ~commands));
   table

@@ -37,7 +37,12 @@ let collections db =
     ("find 100", [ 2000; 5000; 10_000 ], fun _ -> find ~limit:100 (d []));
     ("find 10000", [ 40; 100; 200 ], fun _ -> find ~limit:10_000 (d []));
     ("insert", [ 1500; 5000; 10_000 ], fun n -> ignore (Burrow_db.insert inserts (document (new_id ()) n)));
-    ("update", [ 1500; 5000; 10_000 ], fun n -> ignore (Burrow_db.update c ~multi:false ~upsert:false (d [ ("_id", id n) ]) bump)) ]
+    ("update", [ 1500; 5000; 10_000 ], fun n -> ignore (Burrow_db.update c ~multi:false ~upsert:false (d [ ("_id", id n) ]) bump));
+    ("insert 1000", [ 20; 50; 50 ], fun n -> ignore (Burrow_db.insert_many inserts (List.init 1000 (fun _ -> document (new_id ()) n))));
+    ("update 1000", [ 20; 50; 50 ],
+     fun n ->
+       let one k : Backend.write = Update { selector = d [ ("_id", id (n + k)) ]; change = bump; multi = false; upsert = false; filters = [] } in
+       ignore (Burrow_db.write c ~ordered:false (List.init 1000 one))) ]
 
 let run f ~fibers ~times =
   let left = ref times in
@@ -68,7 +73,7 @@ let measure uri =
   let c = Burrow_db.collection db "bench" in
   if Burrow_db.count c (d []) <> documents then begin
     ignore (Burrow_db.remove c (d []));
-    Burrow_db.transaction (fun () -> for n = 0 to documents - 1 do ignore (Burrow_db.insert c (document (s (Printf.sprintf "u%07d" n)) n)) done)
+    ignore (Burrow_db.insert_many c (List.init documents (fun n -> document (s (Printf.sprintf "u%07d" n)) n)))
   end;
   show "Client" (commands (Client.connect ~sw uri));
   show "Burrow_db" (collections db)

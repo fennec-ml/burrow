@@ -477,7 +477,7 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~size =
   let { engine; of_; life; q; tail; hint; from_view; rest } = cursor in
   let some_of made =
     let taken, rest = Reader.take ~docs ~bytes ~give:make ~size (Seq.return made) in
-    (List.map snd taken, match rest with None -> Nothing | Some rest -> Made (List.concat (List.of_seq rest)))
+    (List.map snd taken, match List.concat (List.of_seq (Option.value ~default:Seq.empty rest)) with [] -> Nothing | rest -> Made rest)
   in
   let read from w =
     if from = None && Views.is_one w of_ then some_of (from_view w)
@@ -504,8 +504,9 @@ let next ?tx ?pace ?effort cursor docs =
   next_with ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~make:Fun.id ~size:(fun _ -> 0)
 
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
-  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Codec.encode (Reader.project cursor.q raw) in
-  next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Codec.encode ~size:String.length
+  let project = Reader.project cursor.q in
+  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Limits.encode_made (project raw) in
+  next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Limits.encode_made ~size:String.length
 
 let on_scan = Way.on_scan
 
@@ -553,10 +554,10 @@ let specs (c : collection) = List.map (fun (i : Catalog.index) -> i.spec) c.inde
 let index_names c = List.map (fun (s : Query.Key.spec) -> s.name) (indexes c)
 let validation (c : collection) = c.validation
 let kind (c : collection) = c.kind
-let has_images (c : collection) = c.images
 let is_view (c : collection) = match c.kind with View _ -> true | Ordinary | Capped _ | Clustered _ | Series _ -> false
 let uuid (c : collection) = c.uuid
-let options (c : collection) = Bson.Document (Catalog.options c c.kind)
+let options (c : collection) = Create_options.all c.kind ~images:c.images c.validation
+let is_made_with c ~images validation kind = Bson.same (options c) (Create_options.all kind ~images validation)
 let at_a_time = 1000
 
 let command t w c what = Write.command t.write w c what
@@ -745,7 +746,7 @@ let rename_collection t ?tx ?(replace = false) name ~into =
 
 (* ---- its options ------------------------------------------------------------------------------------- *)
 
-let options_of w (c : collection) = Bson.Document (Catalog.options c (Catalog.kind w c))
+let options_of w (c : collection) = Create_options.all (Catalog.kind w c) ~images:c.images c.validation
 let check_view t ?(shown = Fun.id) name view = reading t (fun w -> Views.check t.catalog w ~shown name view)
 let check_if_view t w (c : collection) = function Kind.View view -> Views.check t.catalog w c.name view | _ -> ()
 
@@ -761,26 +762,43 @@ let create_in t (w : Write.work) (c : collection) validation ~images kind =
   | Ordinary | View _ | Capped _ | Clustered _ | Series _ -> ()
 
 (* and what was said of it before *)
+let index_named (c : collection) name = List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes
+
+let alike t ?tx ?pace (c : collection) name ~bytes =
+  reading t ?tx ?pace (fun w -> Option.fold ~none:([], true) ~some:(fun index -> Reader.alike w c index ~bytes) (index_named c name))
+
+(* what is said of it, by the names that it is described with *)
+let meant = function
+  | "unique", on -> [ ("unique", on); ("prepareUnique", Bson.Bool false) ]
+  | "forceNonUnique", _ -> [ ("unique", Bson.Bool false) ]
+  | change -> [ change ]
+
 let modify_index t (w : Write.work) (c : collection) given =
   let name = Option.value ~default:"" (Bson.get_string given "name") in
-  match List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes with
+  match index_named c name with
   | None -> Query.Refused.refuse 27 "cannot find index %s for ns %s" name c.name
-  | Some i when not i.ready -> Query.Refused.refuse 117 "the index %s is being built" name
+  | Some i when not (Catalog.usable w i) -> Query.Refused.refuse 117 "the index %s is being built" name
   | Some i ->
-    let changes = List.remove_assoc "name" (Bson.fields given) and described = Query.Key.description i.spec in
+    let given = List.remove_assoc "name" (Bson.fields given) and described = Query.Key.description i.spec in
+    let changes = List.concat_map meant given in
     let same = List.filter (fun (option, _) -> not (List.mem_assoc option changes)) described in
-    Catalog.set_spec t.catalog w c i (Query.Key.of_description (Document (same @ changes)));
+    let spec = Query.Key.of_description (Document (same @ changes)) in
+    if spec.unique && (not i.spec.unique) && fst (Reader.alike w c i ~bytes:1) <> [] then
+      Query.Refused.refuse 359 "Cannot convert the index to unique. Please resolve conflicting documents before running collMod again.";
+    Catalog.set_spec t.catalog w c i spec;
     let was (option, _) =
-      match List.assoc_opt option described with None when option = "hidden" -> Some (option, Bson.Bool false) | was -> Option.map (fun v -> (option, v)) was
+      match List.assoc_opt option described with
+      | None when List.mem option [ "hidden"; "prepareUnique" ] -> Some (option, Bson.Bool false)
+      | was -> Option.map (fun v -> (option, v)) was
     in
-    Bson.Document (List.filter_map was changes)
+    Bson.Document (List.filter_map was given)
 
 let modify_in t (w : Write.work) (c : collection) options =
   let kind = Kind.changed (Catalog.kind w c) options in
   check_if_view t w c kind;
   let index = Option.map (modify_index t w c) (Bson.get options "index") in
   Catalog.set_validation t.catalog w c (Validation.changed c.validation options);
-  if Bson.get options Catalog.images <> None then Catalog.set_images t.catalog w c (Catalog.has_images options);
+  if Bson.get options Create_options.images <> None then Catalog.set_images t.catalog w c (Create_options.has_images options);
   Catalog.set_kind t.catalog w c kind;
   index
 
@@ -803,7 +821,7 @@ let create_collection t ?tx (c : collection) ?validation ?(images = false) ?(kin
     | None ->
       create_in t w c validation ~images kind;
       command t w c (("create", options_of w c) :: if Write.uuid w c = "" then [ ("uuid", uuid_value c.uuid) ] else [])
-    | Some _ when Kind.is_same (Catalog.kind w c) kind ->
+    | Some _ when Bson.same (Document (Kind.options (Catalog.kind w c))) (Document (Kind.options kind)) ->
       if not (Bson.same (Validation.all validation) (Validation.all c.validation)) then modify_logged t w c (Validation.all validation)
     | Some _ -> Query.Refused.refuse 48 "%s already exists, but with different options" c.name
   in
@@ -904,7 +922,7 @@ let apply_command t (e : Oplog.entry) what =
     let uuid = match Bson.get what "uuid" with Some (Binary { data; _ }) -> data | _ -> e.uuid in
     change (fun w ->
         Catalog.set_uuid w c uuid;
-        create_in t w c (Validation.of_options options) ~images:(Catalog.has_images options) (Kind.of_options options))
+        create_in t w c (Validation.of_options options) ~images:(Create_options.has_images options) (Kind.of_options options))
   | ("modify", options) :: _ -> change (fun w -> ignore (modify_in t w c options))
   | [ ("cap", size) ] -> change (fun w -> cap_in t w c (int_of_float (Option.get (Bson.as_float size))))
   | [ ("dropDatabase", _) ] -> change (fun w -> List.iter (drop_in t w) (Catalog.all t.catalog))

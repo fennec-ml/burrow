@@ -1,7 +1,7 @@
 open Burrow
 open Query
 
-let shared = Fields.[ ("hint", Any); ("collation", Object); ("maxTimeMS", Any) ]
+let shared = Fields.[ ("hint", Any); ("collation", Object) ]
 
 (* ---- find ------------------------------------------------------------------------------------------ *)
 
@@ -70,7 +70,7 @@ let find (ask : Ask.t) =
     let sort = Hint.order hint sort in
     ignore (Observer.query ?vars (Backend.query ~selector:filter ~sort ~fields ()));
     let derived = Derived.find ask ?vars name (Aggregate.of_find ~sort ?skip ?limit ~fields filter) in
-    first (Ready { rest = List.map Codec.encode (Option.value ~default:[] derived) })
+    first (Ready { rest = List.map Limits.encode_made (Option.value ~default:[] derived) })
   | Some (e, c) when Engine.is_view c ->
     let natural = if Hint.is_natural sort then Some sort else None in
     let source = Staged.make ask (e, c) ?hint ?sort:natural (Aggregate.of_find ~sort ?skip ?limit ~fields filter) in
@@ -82,7 +82,8 @@ let find (ask : Ask.t) =
       let from = Engine.cursor e ?vars ~sort:(Bson.doc [ ("$natural", Int 1) ]) ?skip ?limit ~fields ~tail:true c filter in
       first (Tail { from; look_again = (fun ~seconds look -> Engine.await e ~of_:c ~seconds look); waits = Fields.flag cmd "awaitData" })
     else
-      first (Found (Engine.cursor e ?hint:(Hint.name ?tx c hint) ?min ?max ?vars ~sort:(Hint.order hint sort) ?skip ?limit ~fields c (Hint.within ?tx c hint filter)))
+      let from = Engine.cursor e ?hint:(Hint.name ?tx c hint) ?min ?max ?vars ~sort:(Hint.order hint sort) ?skip ?limit ~fields c (Hint.within ?tx c hint filter) in
+      first (Cursors.found from ~limit filter)
 
 (* ---- count and distinct --------------------------------------------------------------------------------- *)
 
@@ -126,7 +127,7 @@ let distinct (ask : Ask.t) =
   let cmd = ask.cmd in
   let key = Option.get (Fields.text cmd "key") and query = Fields.object_ cmd "query" and hint = Bson.get cmd "hint" in
   if String.contains key '\000' then Refused.refuse 9527900 "Key field cannot contain an embedded null byte";
-  ignore (Path.names key);
+  ignore (Path.names ~most:max_int key);
   Ask.collation cmd;
   Hint.check hint;
   let values =

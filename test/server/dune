@@ -9,6 +9,7 @@
   test_frame
   test_indexes
   test_login
+  test_long
   test_mongosh
   test_profiler
   test_replication

@@ -82,9 +82,19 @@ let%test_unit "reading, in batches" =
       is "says so" "cursor.id" (i 0) last;
       refused 43 (fun () -> run more);
       let none = run (find [ ("batchSize", i 0) ]) in
-      check "none at first" (batch none = [] && cursor none <> i 0);
+      check "none at first" (batch none = [] && not (Bson.equal (cursor none) (i 0)));
       is "killed" "cursorsKilled" (l [ cursor none ]) (run [ ("killCursors", s "c"); ("cursors", l [ cursor none; Int64 5L ]) ]);
       refused 43 (fun () -> run [ ("getMore", cursor none); ("collection", s "c") ]);
+      let goes_on what expected command = check_eq what ~show:string_of_bool ~expected ~got:(not (Bson.equal (cursor (run command)) (i 0))) in
+      let few more = find (("filter", d [ ("n", i 3) ]) :: more) and aggregate stages = [ ("aggregate", s "c"); ("pipeline", l stages); ("cursor", d [ ("batchSize", i 10) ]) ] in
+      let group = d [ ("$group", d [ ("_id", s "$n") ]) ] in
+      goes_on "a full batch does not say that it is the last" true (few [ ("batchSize", i 25) ]);
+      goes_on "but one that is not full" false (few [ ("batchSize", i 26) ]);
+      goes_on "or has all that were asked for" false (few [ ("batchSize", i 10); ("limit", i 10) ]);
+      goes_on "or that one" false (find [ ("batchSize", i 1); ("filter", d [ ("_id", i 3) ]) ]);
+      goes_on "what was computed is no different" true (aggregate [ group ]);
+      goes_on "nor what was limited then" true (aggregate [ group; d [ ("$limit", i 10) ] ]);
+      goes_on "unlike a list" false [ ("listIndexes", s "c"); ("cursor", d [ ("batchSize", i 1) ]) ];
       let fails = run (find [ ("batchSize", i 1); ("projection", d [ ("x", d [ ("$divide", l [ i 1; d [ ("$subtract", l [ i 5; s "$_id" ]) ] ]) ]) ]) ]) in
       let more = [ ("getMore", cursor fails); ("collection", s "c") ] in
       refused 13 (fun () -> run [ ("getMore", cursor fails); ("collection", s "other") ]);
@@ -218,6 +228,22 @@ let%test_unit "collections and indexes" =
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
 
 (* bypassEmptyTsReplacement is what mongorestore says *)
+let%test_unit "indexes with the same keys are told apart by their names" =
+  with_client (fun _ run ->
+      let index ?(more = []) name = d ([ ("key", d [ ("k", i 1) ]); ("name", s name) ] @ more) in
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ index "all"; index "some" ~more:[ ("partialFilterExpression", d [ ("n", i 1) ]) ] ]) ]);
+      let left () = List.map (get "name") (batch (run [ ("listIndexes", s "c") ])) and drop index = run [ ("dropIndexes", s "c"); ("index", index) ] in
+      let k = d [ ("k", i 1) ] in
+      refused 181 (fun () -> drop k);
+      refused 181 (fun () -> run [ ("collMod", s "c"); ("index", d [ ("keyPattern", k); ("hidden", yes) ]) ]);
+      refused 27 (fun () -> run (find [ ("hint", k) ]));
+      check "none is gone" (left () = [ s "_id_"; s "all"; s "some" ]);
+      ignore (run (find [ ("hint", s "some") ]));
+      ignore (drop (l [ s "some" ]));
+      ignore (run (find [ ("hint", k) ]));
+      ignore (drop (l [ s "*" ]));
+      check "a star in a list is all" (left () = [ s "_id_" ]))
+
 let%test_unit "an empty timestamp is the time of now" =
   with_client (fun _ run ->
       let empty = Bson.Timestamp { t = 0; i = 0 } in

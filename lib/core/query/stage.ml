@@ -50,6 +50,8 @@ let of_spec : Bson.t -> string * Bson.t = function
   | Document _ -> refuse 40323 "A pipeline stage specification object must contain exactly one field."
   | _ -> refuse 14 "Each element of the 'pipeline' array must be an object"
 
+let check_length stages = if List.compare_length_with stages 1000 > 0 then refuse 7749501 "Pipeline length must be no longer than 1000 stages."
+
 (* ---- more of them, or fewer --------------------------------------------------------------------- *)
 
 let unwind (spec : Bson.t) : Flow.stage =
@@ -159,6 +161,7 @@ let count (spec : Bson.t) : Flow.stage =
 
 (* As with an aggregation, the names of all come first and then what each is given; what is not for updates comes last. *)
 let update ?(vars = []) stages =
+  check_length stages;
   let vars = Expr.at_one_time vars in
   let read (name, spec) =
     match name with

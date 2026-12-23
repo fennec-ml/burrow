@@ -51,14 +51,11 @@ let duplicate (w : work) (spec : Key.spec) key =
   w.clash <- Some (spec, key);
   Refused.duplicate ~index:spec.name key
 
-let check_unique (w : work) (index : Catalog.index) ~id doc keys =
-  if Key.is_unique index.spec then
-    List.iter
-      (fun key ->
-        let same = Store.entries_of w.txn index.table (Plan.point key) in
-        if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
-          duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
-      keys
+let check_unique (w : work) (index : Catalog.index) ~id doc =
+  List.iter (fun key ->
+      let same = Store.entries_of w.txn index.table (Plan.point key) in
+      if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
+        duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
 
 let enter (w : work) (index : Catalog.index) ~id key = Store.put w.txn index.table (key ^ id) id
 let leave (w : work) (index : Catalog.index) ~id key = ignore (Store.del w.txn index.table (key ^ id))
@@ -73,7 +70,7 @@ let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
       | _ ->
         let old = keys index before and now = keys index after in
         let gained = Key.minus now.keys old.keys in
-        if check then Option.iter (fun doc -> check_unique w index ~id doc gained) after;
+        if check && Key.guards index.spec then Option.iter (fun doc -> check_unique w index ~id doc gained) after;
         Some (index, now, Key.minus old.keys now.keys, gained))
     c.indexes
 
@@ -105,7 +102,7 @@ type found = { key : string; doc : Bson.t; size : int }
 let found (raw : Raw.t) = { key = Raw.key raw; doc = Raw.decode raw; size = raw.size }
 
 let replace t (w : work) c ~before:({ key; doc = before; size } : found) ?delta doc =
-  let encoded = Limits.encode doc in
+  let encoded = Limits.encode Update doc in
   validate w c ~before doc;
   let moves = moves w c ~check:true ~id:key ~before ~after:doc () in
   Store.put w.txn (records t w c) key encoded;
@@ -123,10 +120,10 @@ let delete t (w : work) c { key; doc; size } =
 
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
 
-let add t (w : work) c ?(make_id = new_id) doc =
+let add t (w : work) c way ?(make_id = new_id) doc =
   let id, doc = if Place.has_ids c then with_id make_id doc else (Bson.Null, doc) in
   let key = Place.next t.catalog w c id in
-  let encoded = Limits.encode doc in
+  let encoded = Limits.encode way doc in
   validate w c doc;
   let there () = Option.is_some (Reader.get w c id ~give:ignore) in
   let moves = try moves w c ~check:true ~id:key ~after:doc () with Refused.Refused (11000, _) when there () -> duplicate w Key.id [ id ] in
@@ -140,7 +137,7 @@ let add t (w : work) c ?(make_id = new_id) doc =
   make_room t w c;
   id
 
-let insert t w c ?make_id doc = add t w c ?make_id (if w.Catalog.verbatim then doc else Calendar.stamp doc)
+let insert t w c ?make_id doc = add t w c Insert ?make_id (if w.Catalog.verbatim then doc else Calendar.stamp doc)
 
 (* ---- by selector ------------------------------------------------------------------------------------------ *)
 
@@ -163,7 +160,7 @@ let modify t w c selector change (before : found) =
 
 let upsert t w c ?make_id selector change =
   let doc = Modifier.insert change selector in
-  let id = add t w c ?make_id doc in
+  let id = add t w c Upsert ?make_id doc in
   (Bson.Document (("_id", id) :: List.remove_assoc "_id" (Bson.fields doc)), { matched = 0; modified = 0; upserted = Some id })
 
 let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector change =
@@ -250,7 +247,7 @@ let replay t (w : work) (e : Oplog.entry) =
 
 let enter_all t (w : work) c (index : Catalog.index) ~id doc =
   let e = Index.entries index.spec doc in
-  check_unique w index ~id doc e.keys;
+  if Key.is_unique index.spec then check_unique w index ~id doc e.keys;
   note t w c index e;
   List.iter (enter w index ~id) e.keys
 

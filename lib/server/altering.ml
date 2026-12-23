@@ -17,7 +17,7 @@ let check_rule c options =
   | _ -> ()
   | exception Refused.Refused (code, why) -> Refused.refuse code "Parsing of collection validator failed :: caused by :: %s" why
 
-(* It is for making an index unique, which only one can be here that is already. *)
+(* It says whether an index can be made unique. *)
 let check_dry_run = function
   | None -> Refused.refuse 72 "dry run mode requires an valid index modification."
   | Some index when Fields.flag index "unique" -> ()
@@ -34,11 +34,18 @@ let change (ask : Ask.t) =
   if name = Kind.profile && Fields.there cmd "validator" then
     Refused.refuse 72 "Document validators not allowed on system collection %s with UUID %s" (Ask.namespace ask name) (Shown.uuid (Engine.uuid c));
   let of_index, answer = Option.fold ~none:([], []) ~some:(Indexes.change ask c) index in
-  if Fields.flag cmd "dryRun" then check_dry_run index;
   let of_the_collection = List.filter (fun (name, _) -> not (List.mem name of_an_index)) given in
   check_rule c (Bson.Document of_the_collection);
-  Engine.modify e c (Document (of_index @ of_the_collection));
-  Answer.values answer
+  if Fields.flag cmd "dryRun" then begin
+    check_dry_run index;
+    Indexes.check_unlike e c of_index;
+    []
+  end
+  else begin
+    (try Engine.modify e c (Document (of_index @ of_the_collection))
+     with Refused.Refused (359, _) as alike -> Indexes.check_unlike e c of_index; raise alike);
+    Answer.values answer
+  end
 
 (* ---- into capped ones -------------------------------------------------------------------------------------- *)
 

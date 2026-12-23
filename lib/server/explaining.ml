@@ -96,8 +96,9 @@ let tell (ask : Ask.t) (asked : Asked.t) ~verbosity =
   if is_a_find asked then whole ask found
   else
     (* a projection that is shown as a part of the find was run as the first stage behind it *)
-    let arrived = List.map snd (Effort.stages (Ask.effort ask)) in
-    let arrived = List.drop (List.length arrived - List.length asked.rest) arrived in
+    let all = List.map snd (Effort.stages (Ask.effort ask)) in
+    let before = List.length all - List.length asked.rest in
+    let arrived = List.filteri (fun i _ -> i >= before) all in
     let work = Option.map (fun ran -> (arrived, ran.given)) ran in
     let cursor = if asked.near then "$geoNearCursor" else "$cursor" in
     whole ask [ ("stages", in_stages ask (cursor, Bson.Document found) asked.rest ?output:asked.output work) ]
@@ -118,6 +119,7 @@ let of_source (ask : Ask.t) ?vars (docs, rest) ~verbosity =
   whole ask [ ("stages", in_stages ask first (List.map fst counts) ?output:(List.nth_opt output 0) work) ]
 
 let aggregate (ask : Ask.t) ~verbosity =
+  if Fields.there ask.cmd "writeConcern" then Refused.refuse 9 "Aggregation explain does not support the'writeConcern' option";
   let vars = Ask.vars ask ask.cmd and stages = Pipelines.stages ask in
   let only = match Bson.get ask.cmd "aggregate" with Some v when Fields.whole v <> None -> None | v -> Some (Ask.collection_name ask v) in
   (match stages with Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 20 "Cannot explain a change stream" | _ -> ());
@@ -161,6 +163,9 @@ let check ~fields_of (ask : Ask.t) =
   | Some _ when not (List.mem ask.name explained) -> Refused.refuse 20 "Cannot explain cmd: %s" ask.name
   | Some fields ->
     Fields.check fields ask.name ask.cmd;
+    Options.check ask.cmd;
+    ignore (Options.time_limit ask.cmd);
+    Concerns.check_read ask.server ask.cmd ~name:ask.name ~levels:All ~in_transaction:false;
     if ask.name = "aggregate" then
       if Fields.there ask.cmd "explain" then Refused.refuse 9 "The 'explain' option is illegal when a explain verbosity is also provided"
       else if not (Fields.there ask.cmd "cursor") then Refused.refuse 9 "The 'cursor' option is required, except for aggregate with the explain argument"
