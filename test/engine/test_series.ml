@@ -266,10 +266,14 @@ let%test_unit "a pipeline writes into one, and makes it" =
 (* Each field has to be found among those that the bucket has. *)
 let%test_unit "measurements of very many fields" =
   let fields n = List.init n (fun k -> (Printf.sprintf "f%d" k, i k)) and sorted doc = d (List.sort compare (Bson.fields doc)) in
+  let is_third = function "_id", _ -> true | _, Bson.Int k -> k mod 3 = 0 | _ -> false in
+  let thirds = List.filter is_third (fields 20_000) in
   let holds what docs ~in_buckets =
     with_series (fun db c ->
         List.iter (fun doc -> ignore (Engine.insert db c doc)) docs;
         check_docs what (List.map sorted docs) (List.map sorted (Engine.find db c (d [])));
+        let some = Engine.find db c (d []) ~fields:(d (List.map (fun (name, _) -> (name, i 1)) thirds)) in
+        check_docs (what ^ ": some of them") (List.map (fun doc -> sorted (d (List.filter is_third (Bson.fields doc)))) docs) (List.map sorted some);
         number (what ^ ": buckets") in_buckets (buckets db c))
   in
   let measured k more = measured (at (day + k)) (("_id", i k) :: more) in
