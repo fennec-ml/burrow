@@ -1,5 +1,5 @@
-(** Someone who is told of events, one after another. As long as he is not ready they are kept for him: that is for who first has
-    to read how things are, and wants to miss nothing of what happens meanwhile.
+(** Someone who is told of events, one after another. They are kept until somebody is ready for them: whoever first has to
+    read how things are misses nothing of what happens meanwhile.
 
     {[
       let hearer = Hearer.create print_endline in

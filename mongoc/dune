@@ -32,6 +32,9 @@
  (action
   (run vendor/discover.exe -build %{build})))
 
+(documentation
+ (package burrow-mongoc))
+
 (install
  (section doc)
  (package burrow-mongoc)

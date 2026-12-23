@@ -11,6 +11,7 @@ type t = {
   point : (float * float) option;  (** the one point that is asked about, for the shapes that have it *)
   vouched : bool;  (** every shape that is there is a valid one, for an index has taken it *)
 }
+(** @canonical Burrow_core.Query.Geo.t *)
 
 val places : Bson.t -> (Bson.t * Geojson.t) list
 (** Those that a value has: itself, and the elements of an array. What is none is left out, but one can have a {!Geojson.flaw}. *)
@@ -32,7 +33,9 @@ type centre = {
   max : float;
   at : float * float;  (** the point itself, longitude and latitude or x and y *)
 }
-(** What [$near] is given: a point, how to measure and between which distances. *)
+(** What [$near] is given: a point, how to measure and between which distances.
+
+    @canonical Burrow_core.Query.Geo.centre *)
 
 val is_measured_on : Cell.frame -> centre -> bool
 (** Whether an index can say what is near.

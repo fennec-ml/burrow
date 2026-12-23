@@ -42,6 +42,7 @@ and stage = {
   keeps : string -> bool;  (** whether a top-level field comes out as it went in *)
   flow : host -> Flow.stage;
 }
+(** @canonical Burrow_core.Query.Aggregate.stage *)
 
 and t = stage list
 

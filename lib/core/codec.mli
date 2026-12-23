@@ -13,10 +13,10 @@ val too_deep : unit -> 'a
 (** @raise Refused.Refused with 15 *)
 
 val encode : ?deepest:int -> Bson.t -> string
-(** @param deepest how many levels there may be, {!val:deepest} if it is not given
+(** Raises [Invalid_argument] for anything but a document, or an ObjectId that is none.
+    @param deepest how many levels there may be, {!val:deepest} if it is not given
     @raise Refused.Refused if there are more of them (15), or more bytes than {!most_bytes} (10334), or if a zero byte is in a field name (9867600) or in
-    a regular expression (51109)
-    @raise Invalid_argument for anything but a document, or an ObjectId that is none *)
+    a regular expression (51109) *)
 
 val length : ?deepest:int -> ?strict:bool -> Bson.t -> int
 (** How many bytes {!encode} makes, without making them, and however deep it is if [deepest] is not given. Of another value it is

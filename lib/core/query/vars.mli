@@ -18,6 +18,7 @@ type t = {
   said : bool;  (** the query says which one, so that it does not matter what its collection has *)
   meta : meta;
 }
+(** @canonical Burrow_core.Query.Vars.t *)
 
 val none : t
 

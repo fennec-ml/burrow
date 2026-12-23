@@ -3,5 +3,5 @@
 (executable
  (name generate)
  (flags
-  (:standard -open Burrow_core -open Burrow_collation))
+  (:standard -open Burrow_core -open Burrow_collation__))
  (libraries burrow.core burrow.collation burrow-mongoc eio_main unix))

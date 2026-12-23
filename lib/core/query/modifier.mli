@@ -9,6 +9,7 @@
     [_id]. *)
 
 type t
+(** @canonical Burrow_core.Query.Modifier.t *)
 
 val compile : ?vars:Vars.t -> ?filters:Bson.t list -> ?verbatim:bool -> Bson.t -> t
 (** [filters] are the [arrayFilters]. Variables are for a pipeline, and with ["NOW"] among them [$currentDate] is that too. The collation is

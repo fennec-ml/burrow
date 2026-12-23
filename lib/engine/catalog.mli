@@ -138,7 +138,7 @@ val put_down : _ work -> unit
 (** The entries only, for {!Packing}. *)
 
 val to_read : _ work -> index -> Store.db
-(** @raise Invalid_argument if some still wait *)
+(** Raises [Invalid_argument] if some still wait. *)
 
 val to_write : index -> Store.db
 (** For whoever puts entries there himself. None may be waiting. *)

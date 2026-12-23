@@ -12,6 +12,7 @@ type zone = {
   ahead : int64 -> int;  (** by how many milliseconds its clocks are ahead of UTC at a time *)
   is_summer : int64 -> bool;  (** whether they show summer time then *)
 }
+(** @canonical Burrow_core.Query.Calendar.zone *)
 
 val utc : zone
 
@@ -20,10 +21,10 @@ val zone : string -> zone
     @raise Refused.Refused with 40485 for any other. *)
 
 val zones : (string -> zone option) ref
-(** Looks up a named zone. Burrow's engine reads the system's; a browser has none unless you set one. *)
+(** Looks up a named zone. [Burrow_system] reads those of the system; a browser has none unless you set one. *)
 
 val now : (unit -> int64) ref
-(** The clock behind [$$NOW] and [$currentDate]. Burrow's engine sets it; in a browser, set it to yours. *)
+(** The clock behind [$$NOW] and [$currentDate]. [burrow] and [burrow.db] have set it, and so does [Burrow_system.install]; in a browser, set it to yours. *)
 
 val timestamp : unit -> Bson.t
 (** Of now, and another one each time. *)

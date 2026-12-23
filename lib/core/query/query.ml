@@ -1,53 +1,69 @@
+(** MongoDB's queries, asked of any documents, wherever they come from. *)
+
 module Matcher = Matcher
-module Selector = Selector
 module Modifier = Modifier
 module Projection = Projection
 module Sorter = Sorter
-module Best = Best
-module Expr = Expr
 module Aggregate = Aggregate
-module Nearby = Nearby
-module Output = Output
-module Schema = Schema
-module Json_schema = Json_schema
-module Geo = Geo
-module Geojson = Geojson
-module Area = Area
-module Cell = Cell
-module Cover = Cover
-module Flaw = Flaw
-module Shape = Shape
-module Ring = Ring
-module Side = Side
-module Leaf = Leaf
-module Overlap = Overlap
-module Globe = Globe
-module Cube = Cube
+module Distinct = Distinct
+module Id = Id
 module Diff = Diff
 module Delta = Delta
-module Distinct = Distinct
+module Collation = Collation
+module Refused = Refused
+
+(** {1 What they are made of} *)
+
+module Expr = Expr
+module Vars = Vars
 module Path = Path
-module Wildcard = Wildcard
+module Pattern = Pattern
+module Calendar = Calendar
+module Best = Best
+module Pace = Pace
+
+(** {1 For a store with indexes} *)
+
 module Key = Key
 module Key_codec = Key_codec
-module Placed = Placed
+module Selector = Selector
 module Bounds = Bounds
-module Facts = Facts
-module Covered = Covered
 module Plan = Plan
-module Id = Id
-module Num = Num
-module Fold = Fold
 module Grouping = Grouping
-module Total = Total
-module Calendar = Calendar
-module Date_text = Date_text
-module Element_order = Element_order
-module Pattern = Pattern
-module Collation = Collation
-module Vars = Vars
-module Pace = Pace
-module Refused = Refused
+module Output = Output
 module Text_index = Text_index
 module Text_way = Text_way
 module Scored = Scored
+module Wildcard = Wildcard
+
+(** {1 Places} *)
+
+module Geo = Geo
+module Geojson = Geojson
+module Shape = Shape
+module Area = Area
+module Ring = Ring
+module Cell = Cell
+module Globe = Globe
+module Cube = Cube
+module Flaw = Flaw
+
+(**/**)
+
+(* What the database on disk needs, and nobody else meets. The documentation does not show it. *)
+
+module Schema = Schema
+module Json_schema = Json_schema
+module Date_text = Date_text
+module Num = Num
+module Total = Total
+module Fold = Fold
+module Element_order = Element_order
+module Facts = Facts
+module Placed = Placed
+module Covered = Covered
+module Nearby = Nearby
+module Overlap = Overlap
+module Side = Side
+module Leaf = Leaf
+module Cover = Cover

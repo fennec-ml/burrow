@@ -26,6 +26,7 @@ type condition =
   | Beyond of { bound : Bson.t; below : bool; equal : bool }
       (** As an expression compares: values of all types come before the bound or behind it, an array is one of them, and nothing comes before
           null. *)
+(** @canonical Burrow_core.Query.Selector.condition *)
 
 and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)
 
@@ -46,7 +47,9 @@ and test =
   | Value of { path : Path.t; missing : bool; holds : Bson.t -> bool; condition : condition }
       (** [condition], asked of what an expression has at the path: just the value there. [holds] asks that of a whole document. Only OCaml does
           if there is an array on the way. *)
+(** @canonical Burrow_core.Query.Selector.test *)
 
+(** @canonical Burrow_core.Query.Selector.node *)
 type node =
   | Field of string * condition
   | And of node list

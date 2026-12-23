@@ -6,13 +6,14 @@
     those that the collation takes for equal. {!val-value} puts it in the place of every text in a value. The values that a query names go
     through it once, those of an index when it is written, and what compares them does not know of it.
 
-    The orders themselves are in the library [burrow.collation], which is too large for a browser to download without being asked. *)
+    The orders themselves are in the library [burrow.collation], for they are more than all the rest of [burrow.core]. *)
 
 type t = {
   document : Bson.t;  (** what {!to_bson} gives *)
   key : string -> string;  (** the sort key of a text *)
   letters : string array;  (** what C makes most of them from by itself, see lib/collation/collate.c; empty if it cannot *)
 }
+(** @canonical Burrow_core.Query.Collation.t *)
 
 val of_bson : Bson.t -> t option
 (** From [{locale: "en", strength: 2}] and its like. [None] is the order of the bytes, which is [{locale: "simple"}].
@@ -26,7 +27,7 @@ val to_bson : t -> Bson.t
 (** With all that was not said, as MongoDB shows it. *)
 
 val languages : (of_collection:bool -> Bson.t -> t option) ref
-(** What these two ask. [Burrow_system.install] sets it. *)
+(** What these two ask. [Burrow_collation.install] sets it. *)
 
 (** {2 In the place of a text}
 

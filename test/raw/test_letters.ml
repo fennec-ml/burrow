@@ -1,6 +1,6 @@
 (* The sort keys that lib/collation/collate.c makes are those that Sort_key.make does. *)
 open Support
-open Burrow_collation
+open Burrow_collation__
 
 external collate : string array -> string -> Bytes.t -> int = "burrow_sort_key" [@@noalloc]
 

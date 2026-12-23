@@ -7,7 +7,7 @@ type kind =
   | Hashed  (** ordered like the others here, but it takes no arrays, as in MongoDB *)
   | Sphere  (** [2dsphere]: it has the cells in which the places of a document are, as {!Placed} says *)
   | Plane  (** [2d], likewise *)
-  | Wildcard  (** [$**], an entry for each path that a document has, see {!Wildcard} *)
+  | Wildcard  (** [$**], an entry for each path that a document has, see {!module-Wildcard} *)
   | Text  (** the texts of a document, see {!Text_index} *)
 
 (** What of an index on [$**] is looked at. *)
@@ -15,6 +15,7 @@ type view =
   | Values of string  (** the values at this path *)
   | Below of string  (** and all that is below it: there is an entry if the path leads to anything *)
   | Beginning  (** the fields that come before the paths, whatever these are *)
+(** @canonical Burrow_core.Query.Key.view *)
 
 type spec = private {
   name : string;
@@ -34,6 +35,7 @@ type spec = private {
   collation : Collation.t option;  (** its keys have the sort keys of texts, and its [partial] compares by it *)
   wildcard : wildcard option;  (** if it is one, or a part of one *)
 }
+(** @canonical Burrow_core.Query.Key.spec *)
 
 and wildcard = private {
   paths : Wildcard.t;
@@ -44,7 +46,7 @@ and wildcard = private {
 and part = private {
   whole : spec;  (** the index itself *)
   view : view;
-  at : string list;  (** the paths under which its entries have what is looked for, see {!Wildcard.place} *)
+  at : string list;  (** the paths under which its entries have what is looked for, see {!Wildcard.val-place} *)
 }
 
 val spec :
@@ -149,7 +151,7 @@ val text_change : spec -> Text_index.t -> id:string -> ?before:Bson.t -> ?after:
 
 val on_path : spec -> known:(string -> int) -> view -> (spec * int list * bool) option
 (** The same with a field for the path before that of the value, {!Path.arrays} of each field, and whether some keys have lost their end. [known] is what
-    was noted of a path. [None] if {!Wildcard.place} finds none. *)
+    was noted of a path. [None] if {!Wildcard.val-place} finds none. *)
 
 val part : spec -> part option
 val declared : spec -> spec

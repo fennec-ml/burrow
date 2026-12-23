@@ -1,23 +1,35 @@
 {0 burrow}
 
-MongoDB's documents, queries and live queries inside your program. The
-{{:https://github.com/fennec-ml/burrow} README} shows what it looks like.
+MongoDB's documents, queries and live queries inside your program. The {{:https://github.com/fennec-ml/burrow} README} shows what it looks like. All examples
+here begin with [open Burrow_core].
 
 {1 Where to begin}
 
 - {!Burrow_db}: a database, wherever its address says it is. With {!Burrow_core.Backend.S}, which has what a collection can do, that is all that
   most programs need.
 - {!Burrow_core.Bson}: the values that everything is made of.
-- {!Burrow_core.Query}: selectors, updates, projections and pipelines, to be used on any value.
 - {!Burrow_core.Minimongo}: a collection in memory, for the browser and for tests.
+- {!Burrow_core.Query}: selectors, updates, projections and pipelines, to be used on any value.
+- {{!page-operation} Operation}: what to know before it holds data that matters.
+- {{!page-server} The server}: the program [burrow], in the place of a [mongod].
 
-{1 Beyond that}
+{1 What to link}
 
-- {!Burrow_text}: indexes of texts and [$text].
-- {!Burrow.Engine}: the database on disk, with copies, sizes, the log and what a query costs. {!Burrow.Databases} has a directory of them.
-- {!Burrow_server}: lets [mongosh] and drivers in.
-- {!page-server}: the same as a program of its own, in the place of a [mongod].
-- {!page-operation}: what to know before it holds data that matters.
+{t
+| library | | size of a program |
+|---|---|---|
+| [burrow.db] | {!Burrow_db}, for every address. Most programs need only this. | 13 MB, for TLS and the server are in it |
+| [burrow-mongoc] | {{:https://ocaml.org/p/burrow-mongoc/latest/doc} Burrow_mongoc}, for a MongoDB server behind an address. | 1.5 MB more |
+| [burrow.text] | {!Burrow_text}, for indexes of texts and [$text] in all kinds of databases. | 0.6 MB more |
+| [burrow] | {!Burrow.Engine}, the database on disk with copies, sizes, the log and what a query costs, and {!Burrow.Databases}, a directory of them. | 7 MB |
+| [burrow.server] | {!Burrow_server}, which lets [mongosh] and drivers in. | as with [burrow.db] |
+| [burrow.core] | {!Burrow_core}, for values, queries and collections in memory alone. | 4 MB, or 150 KB for a browser to download |
+| [burrow.system] | {!Burrow_system}, for what [burrow.core] alone does not have: a clock for [$$NOW], time zones by name, and the orders of the languages. Everything else here has it. | 0.9 MB more |
+| [burrow.collation] | {!Burrow_collation}, these orders alone. | 0.7 MB more |
+}
+
+What is linked and not used costs nothing but this room. Three of them are asked for when the program starts, with [Burrow_mongoc.install ()],
+[Burrow_text.install ()], and [Burrow_system.install ()] if it has nothing but [burrow.core].
 
 {1 Texts as people compare them}
 

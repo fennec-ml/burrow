@@ -186,4 +186,4 @@ let install () =
   Calendar.zones := zone;
   Calendar.now := now;
   Pattern.properties := Unicode.property;
-  Burrow_collation.Languages.install ()
+  Burrow_collation.install ()

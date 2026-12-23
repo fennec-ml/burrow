@@ -12,6 +12,7 @@
     leads to it. The [_id] is only there if it is asked for. *)
 
 type t
+(** @canonical Burrow_core.Query.Wildcard.t *)
 
 (** {2 Which paths it stands for} *)
 
@@ -43,7 +44,7 @@ val tops : t -> string list option
 (** {2 What it has of a document} *)
 
 val array : int
-(** There is an array at a path. This and the next two are bits of one number, for {!note} and {!place}. *)
+(** There is an array at a path. This and the next two are bits of one number, for {!note} and {!val-place}. *)
 
 val nested : int
 (** And an array in it. *)

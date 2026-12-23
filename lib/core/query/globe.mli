@@ -6,6 +6,7 @@
     ]} *)
 
 type t = { x : float; y : float; z : float }
+(** @canonical Burrow_core.Query.Globe.t *)
 
 val earth : float
 (** Its radius in metres, as MongoDB has it. *)
@@ -41,6 +42,7 @@ val chord_of : float -> float
 (** {2 Circles that have all of something} *)
 
 type circle = { middle : t; cosine : float  (** of the angle from the middle to the border *) }
+(** @canonical Burrow_core.Query.Globe.circle *)
 
 val everywhere : circle
 

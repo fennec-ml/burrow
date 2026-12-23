@@ -18,14 +18,14 @@ type t
 
 val connect : sw:Eio.Switch.t -> ?net:_ Eio.Net.t -> string -> t
 (** Opens it for as long as [sw] lives. An address with a host and port, [burrow://ops:secret@127.0.0.1:27017/var/lib/app/main],
-    also lets mongosh in there, and that takes [net]. A server need not be there yet.
-    @raise Invalid_argument if the address has a mistake *)
+    also lets mongosh in there, and that takes [net]. A server need not be there yet. Raises [Invalid_argument] if the address has a mistake,
+    and [Unix.Unix_error] if the port is taken. *)
 
 val connect_to : sw:Eio.Switch.t -> ?net:_ Eio.Net.t -> Burrow_core.Url.t -> t
 
 val from_env : sw:Eio.Switch.t -> ?net:_ Eio.Net.t -> unit -> t
-(** {!connect} to the address in [MONGO_URL].
-    @raise Failure if it is not set. There is no default: a program that forgot it must not start on an empty database. *)
+(** {!connect} to the address in [MONGO_URL]. Raises [Failure] if it is not set. There is no default: a program that forgot it must not
+    start on an empty database. *)
 
 val in_memory : unit -> t
 (** A new, empty one. *)

@@ -23,6 +23,7 @@ type piece = {
   names : int array;  (** of each: its number among all edges of the shapes; -1 if it stands for one that is on no face *)
 }
 
+(** @canonical Burrow_core.Query.Area.t *)
 type t =
   | Box of float array  (** least x and y, greatest x and y *)
   | Disc of float array  (** x, y, and the least and greatest distance from there *)
@@ -36,7 +37,9 @@ type figure = {
   pieces : piece list Lazy.t;  (** those of its edges, on the faces that it reaches *)
 }
 (** A shape on the sphere, prepared. The edges of a polygon have numbers through all rings, each that of its first corner. Of a
-    shape that is all but a ring, the pieces are those of the ring. *)
+    shape that is all but a ring, the pieces are those of the ring.
+
+    @canonical Burrow_core.Query.Area.figure *)
 
 val figure : Shape.t -> figure
 

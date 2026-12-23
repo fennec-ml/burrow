@@ -10,6 +10,7 @@
     ]} *)
 
 type t
+(** @canonical Burrow_core.Query.Sorter.t *)
 
 val compile : ?alone:bool -> ?vars:Vars.t -> Bson.t -> t
 (** [alone] is false for an order that comes behind another one, as inside of the partitions of a window.

@@ -27,8 +27,7 @@ val between : before:Bson.t -> after:Bson.t -> t option
     the new document: it is a replacement then. *)
 
 val apply : t -> Bson.t -> Bson.t
-(** Changes the document as it was changed then.
-    @raise Invalid_argument if that was another one *)
+(** Changes the document as it was changed then. Raises [Invalid_argument] if that was another one. *)
 
 val describe : ?expanded:bool -> t -> Bson.t
 (** The [updateDescription] of a change stream.

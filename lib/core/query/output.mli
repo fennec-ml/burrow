@@ -10,6 +10,7 @@ type merging
 (** What becomes of a document if there is one like it already, and what if there is none. *)
 
 type t = private { db : string option; into : string; how : how }
+(** @canonical Burrow_core.Query.Output.t *)
 
 and how =
   | Anew of Bson.t option

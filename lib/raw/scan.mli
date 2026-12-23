@@ -10,7 +10,7 @@ type run = {
   table : Burrow_lmdb.dbi;
   index : bool;  (** whose entries are the keys of documents; or else it has documents *)
   prefix : int;  (** how many bytes all its keys share *)
-  ranges : (range * bool) list;  (** as those of a {!Query.Plan.type-run} *)
+  ranges : (range * bool) list;  (** as those of a {!Burrow_core.Query.Plan.type-run} *)
   values : value list;  (** what else is asked of the values in the keys, from the first one on: nothing, if there are no more *)
   inside : value list;  (** and what in the ranges that are inside *)
 }
@@ -34,8 +34,7 @@ type how = {
 
 val open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> how -> at_once:int -> part list -> t
 (** The parts, one after the other. No more than [at_once] documents are given in one go. To be closed before the transaction
-    ends.
-    @raise Invalid_argument if a run has fewer values than [each] and [nulls] speak of *)
+    ends. Raises [Invalid_argument] if a run has fewer values than [each] and [nulls] speak of. *)
 
 val close : t -> unit
 val at_end : t -> bool

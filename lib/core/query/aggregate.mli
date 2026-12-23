@@ -14,13 +14,17 @@
 type t
 
 val compile : ?vars:Vars.t -> ?indexes:Key.spec list -> Bson.t list -> t
-(** Reads all the stages, checks that each stands where it may, and arranges them as [Pipeline.arrange] says.
+(** Reads all the stages, checks that each stands where it may, and arranges them so that documents that nobody wants are left out as soon as
+    they can be, as MongoDB does it.
     @param indexes those of the collection, one of which tells [$geoNear] the field
     @raise Refused.Refused *)
 
+type stage = Pipeline.stage
+(** One that has been read, see {!part}. *)
+
 (** What a pipeline needs of who runs it. *)
 type host = Pipeline.host = {
-  run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> Pipeline.t -> Flow.sink -> unit;
+  run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> stage list -> Output.writing -> unit;
       (** What [$lookup] and its like do with another collection: all documents of it that meet these conditions go through these stages, which are
           a {!part} of the pipeline, and into the sink. The variables have the values of now. If only some fields of what comes out are [asked]
           for, others need not be there. *)
@@ -37,7 +41,7 @@ val among : (string -> Bson.t Seq.t) -> host
 
 val run : ?most:int -> ?host:host -> ?into:Output.writing -> t -> Bson.t Seq.t -> Bson.t list
 (** All that comes out, but for what {!output} says of it.
-    @param most see [Flow.run]
+    @param most more documents than that are refused (292)
     @param host {!nobody} unless given
     @param into takes what comes out, one document after the other, so that nothing is in the list
     @raise Refused.Refused where MongoDB fails on a document *)
@@ -60,7 +64,7 @@ val split : ?host:host -> ?conditions:Bson.t list -> t -> find * t
 (** The first stages as a find that an index can answer, and the others.
     @param conditions what the documents have to meet before anything else *)
 
-val part : ?asked:string list -> ?after:t * Bson.t list -> vars:Vars.t -> Pipeline.t -> t
+val part : ?asked:string list -> ?after:t * Bson.t list -> vars:Vars.t -> stage list -> t
 (** The stages that a {!host} is given to run.
     @param after the pipeline of a view, and the conditions for what comes out of it *)
 

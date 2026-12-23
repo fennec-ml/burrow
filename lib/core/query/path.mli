@@ -7,6 +7,7 @@
     ]} *)
 
 type t = private { name : string; index : int;  (** -1 unless [name] is a number *) rest : t option }
+(** @canonical Burrow_core.Query.Path.t *)
 
 val parse : ?digits:bool -> string -> t
 (** [digits] makes a number of whatever consists of them: then [01] does not name a field where there is an array, but an element

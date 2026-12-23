@@ -39,6 +39,7 @@ val paths : t -> string list option
 val fields : t -> string list option
 (** The top-level fields among them. *)
 
+(** @canonical Burrow_core.Query.Projection.copied *)
 type copied = Only of string list | Without of string list
 
 val copied : t -> copied option

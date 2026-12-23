@@ -13,7 +13,7 @@ exception Unreachable of { why : string; maybe_done : bool }
 
 val connect : sw:Eio.Switch.t -> string -> t
 (** Returns before there is a connection, which the first command waits for. For an address with [+srv] it asks which servers that is.
-    @raise Invalid_argument for an address with a mistake
+    Raises [Invalid_argument] for an address with a mistake.
     @raise Unreachable if nobody knows an address with [+srv] *)
 
 val run : t -> db:string -> (string * Bson.t) list -> Bson.t

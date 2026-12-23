@@ -13,6 +13,7 @@ type 'i t = {
   prefix : string;  (** and that as {!Text_index.type-document} has it *)
   beside : Matcher.t;  (** the rest of what it says *)
 }
+(** @canonical Burrow_core.Query.Text_way.t *)
 
 val index_of : ('i -> Key.spec) -> 'i list -> 'i * Text_index.t
 (** The one for texts.

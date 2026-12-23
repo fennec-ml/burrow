@@ -124,7 +124,7 @@ val create_collection :
     there already.
     @param uuid 16 bytes that another server has for it: a new one is made if they are not said
     @param collation see {!ensure_collation}
-    @param storage see {!Create_options.storage}
+    @param storage what was said of the storage engine, which means nothing here and is given back by {!val:storage}
     @param images its documents are in the log as they were before each change, too, for change streams that ask for that
     @raise Query.Refused.Refused (48) if that is of another kind, or has another collation *)
 
@@ -204,7 +204,7 @@ val insert_encoded : t -> ?tx:session -> ?effort:Effort.t -> ?make_id:(unit -> B
     @raise Codec.Malformed if it is none *)
 
 val insert_raw : t -> ?tx:session -> ?effort:Effort.t -> collection -> Bson.t -> unit
-(** All measurements of a bucket as a [mongod] has it, see {!Raw_bucket}, into a time series.
+(** All measurements of a bucket as a [mongod] has it, [{_id, control, meta, data}], into a time series. {!raw_buckets} gives such ones.
     @raise Query.Refused.Refused (121) if it is none, and (11000) if it is there already *)
 
 val insert_many : t -> ?tx:session -> ?ordered:bool -> collection -> Bson.t list -> (Bson.t, exn) result list
@@ -289,7 +289,7 @@ val cursor :
     @param scored the documents come from {!next} with how well they answer the [$text], for a pipeline that goes on with them: see {!Query.Scored} *)
 
 val raw_buckets : t -> ?sort:Bson.t -> collection -> cursor
-(** Of a time series not the measurements, but its buckets as a [mongod] has them, see {!Raw_bucket}. {!next} can give a few more of them
+(** Of a time series not the measurements, but its buckets as a [mongod] has them, for {!insert_raw}. {!next} can give a few more of them
     than it is asked for.
     @param sort [{$natural: -1}] *)
 
@@ -459,11 +459,11 @@ val oplog_last : ?tx:session -> t -> Oplog.place
 
 val oplog_saved : ?least:Oplog.place -> t -> Oplog.place
 (** The newest of those that are on the disk, as far as somebody has waited for it, or of all if this is [No_sync]. It is for whoever
-    takes entries to another machine: after a power failure he must not have what is not here any more.
+    takes entries to another machine: after a power failure that one must not have what is not here any more.
     @param least is waited for, and up to 20 milliseconds more if somebody has done so just now *)
 
 val oplog_known : t -> upto:Oplog.place -> now:Clock.time -> Clock.time
-(** For who has read the log up to that place: all that has this time or an earlier one he has read, and nothing like that can come any more. It is
+(** For who has read the log up to that place: that was all with this time or an earlier one, and nothing like that can come any more. It is
     [now], or the time of the place if there is something behind it or something is just being written, or if this is a copy, see
     {!oplog_follow}. *)
 
@@ -475,7 +475,7 @@ val present : t -> Clock.time
 (** All that was written up to this time is seen by who reads from now on. *)
 
 val written : Clock.time ref Eio.Fiber.key
-(** For who wants to know when he has written: in a fiber that has this bound it is set by every commit to its time, if the log is
+(** For who wants to know when something was written: in a fiber that has this bound it is set by every commit to its time, if the log is
     kept.
     {[
       let last = ref Clock.none in

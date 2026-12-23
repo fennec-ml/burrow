@@ -7,6 +7,7 @@ before changing the engine. [doc/release.md](doc/release.md) says how a version 
 dune build @default @runtest             # everything, about 20 seconds; green before every commit
 dune build @test/engine/runtest          # one part of it
 dune exec test/engine/main.exe -- --only-file test_plans --grep "a page"
+dune build @doc                          # the documentation, in _build/default/_doc/_html, where a reference to nothing is an error
 dune exec --release bench/engine.exe     # the engine
 dune exec --release bench/databases.exe  # memory, disk and mongod side by side
 ```
@@ -28,3 +29,5 @@ Compare a benchmark only with another run on the same machine, a moment before o
 - LMDB is vendored as it is: do not edit `mdb.c` and `midl.c`.
 - Every public module has an `.mli` with an example in it, written as a program would write it. `test/doc` has the compiler read all of them, and those of
   the README and the pages in `doc`; what they speak of without saying where it is from is in its `names.ml`. One concept per file.
+- The documentation shows what a program can meet. A module that is there for the engine alone comes after `(**/**)` in `query.ml`. A type of `lib/core/query`
+  that other interfaces name says `@canonical`, for only then their pages have a link to it.

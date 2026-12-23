@@ -14,6 +14,10 @@
 
     An endpoint has them only if it is opened with [test_commands]. *)
 
+(**/**)
+
+(* what the server does with them *)
+
 type t
 
 exception Closed

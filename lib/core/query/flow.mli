@@ -10,6 +10,7 @@ type sink = {
   push : Bson.t -> bool;  (** Takes a document, and says whether it wants more. If it does not, it must not get another. *)
   finish : unit -> unit;  (** Comes once, after the last document. *)
 }
+(** @canonical Burrow_core.Query.Output.writing *)
 
 type stage = sink -> sink
 (** From what takes the documents after it to what takes those before it. What a stage remembers is made here, for one run. *)

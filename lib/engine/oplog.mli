@@ -5,7 +5,7 @@
     before it, which the numbers tell.
 
     All that one transaction has written has one time, and the transaction gets it when it is committed: so what a reader does not
-    see yet is always later than what he sees. *)
+    see yet is always later than what it sees. *)
 
 type what =
   | Inserted of string  (** the document, encoded *)

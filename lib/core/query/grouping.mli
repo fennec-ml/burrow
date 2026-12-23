@@ -21,6 +21,7 @@ type t = private {
   id : Bson.t option list -> Bson.t;  (** from those values *)
   names : string list;
 }
+(** @canonical Burrow_core.Query.Grouping.t *)
 
 val of_group : Bson.t -> t option
 (** From what a [$group] is given that [Group] can read; [None] if it asks for more. *)
@@ -42,6 +43,7 @@ type single = {
   elements : bool;  (** each element of an array is a value of its own, as for [distinct]; or else the array is one *)
   counted : bool;  (** how many documents each group has is wanted as well, and {!of_group} has what else *)
 }
+(** @canonical Burrow_core.Query.Grouping.single *)
 
 val of_values : string -> single
 (** Any document for each value of this field, and so for each element of an array. *)

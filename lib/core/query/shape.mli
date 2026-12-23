@@ -10,6 +10,7 @@ type t =
   | Line of Globe.t array
   | Polygon of Ring.t list  (** the border and the holes *)
   | Drawn of { border : Ring.t; is_inside : bool }  (** what is inside of a border, or else all but that *)
+(** @canonical Burrow_core.Query.Shape.t *)
 
 val polygon : Globe.t array list -> t
 (** Of the two sides of a border the smaller one is inside, whichever way it is drawn. *)

@@ -1,6 +1,8 @@
 open Refused
 open Pipeline
 
+type stage = Pipeline.stage
+
 type host = Pipeline.host = {
   run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> Pipeline.t -> Flow.sink -> unit;
   indexes : string -> Key.spec list;

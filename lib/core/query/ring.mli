@@ -10,6 +10,7 @@ type t = private {
   holds_pole : bool;  (** whether the point is inside from which all others are counted *)
   circle : Globe.circle;  (** what is outside of this is outside of the ring *)
 }
+(** @canonical Burrow_core.Query.Ring.t *)
 
 val make : Globe.t array -> t
 (** From at least three different corners. It is the same array of corners if the inside was to their left. *)

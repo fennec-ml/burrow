@@ -52,5 +52,4 @@ type t = sw:Eio.Switch.t -> uri:string -> db:string -> database
 val install : t -> unit
 
 val connect : t
-(** Through the installed driver.
-    @raise Failure if there is none *)
+(** Through the installed driver. Raises [Failure] if there is none. *)

@@ -12,6 +12,7 @@
     51156. *)
 
 type t
+(** @canonical Burrow_core.Query.Pattern.t *)
 
 val compile : ?options:string -> string -> t
 (** [options] are the letters [i], [m], [s], [x] and [u].

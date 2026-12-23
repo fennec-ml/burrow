@@ -2,6 +2,7 @@
 
 (** The encoded values of one type, a part of them, or one alone. *)
 type range = Point of string | Between of string * string option  (** up to and without the second, or to the end *)
+(** @canonical Burrow_core.Query.Bounds.range *)
 
 type t = range list
 (** In their order, and apart. *)

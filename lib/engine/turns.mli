@@ -8,7 +8,7 @@
     ]}
 
     One fiber often does what others asked for: it writes for all that wait for the writer, and it tells observers of what was
-    committed. Nobody pays for that with the time that he has, and no other is ended by his end. *)
+    committed. That takes nothing of the time that it has itself, and when it is ended the others are not. *)
 
 val taking : (unit -> unit) -> (unit -> 'a) -> 'a
 (** Work in this fiber, and in those that it forks meanwhile, calls the first function. *)

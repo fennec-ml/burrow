@@ -11,6 +11,7 @@
     Everything MongoDB has is here except [$where]. [$near] keeps what is in range; {!val-near} has the order. A [$text] needs an index, see {!val-text}. *)
 
 type t
+(** @canonical Burrow_core.Query.Matcher.t *)
 
 val compile : ?vars:Vars.t -> Bson.t -> t
 (** Variables are for [$expr], and the collation is for everything.
@@ -75,6 +76,7 @@ type text = {
   beside : Selector.node list;  (** what has to hold together with it *)
   around : Selector.node list option;  (** if it stands in an [$or], what has to hold beside that *)
 }
+(** @canonical Burrow_core.Query.Matcher.text *)
 
 val text : t -> text option
 (** [None] too if it does not matter what it finds: beside an [{$in: []}], which nothing can meet, or an [{}] in an [$or]. *)

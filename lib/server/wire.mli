@@ -18,14 +18,11 @@ val beneath_tls : Arrivals.t -> [> Eio.Flow.two_way_ty | Eio.Resource.close_ty ]
 (** What {!Tls_eio} is to read and write, so that those who say nothing cost nothing here either. *)
 
 val message : t -> largest:int -> string
-(** The next message, whole.
-    @raise Frame.Malformed if it says that it is larger
-    @raise End_of_file if the other side is gone *)
+(** The next message, whole. Raises [End_of_file] if the other side is gone.
+    @raise Frame.Malformed if it says that it is larger *)
 
 val wait : t -> unit
-(** Until there is something to read, which stays there for {!message}.
-    @raise End_of_file if there will be nothing any more *)
+(** Until there is something to read, which stays there for {!message}. Raises [End_of_file] if there will be nothing any more. *)
 
 val send : t -> Frame.piece list -> unit
-(** One behind the other.
-    @raise End_of_file if the other side is gone *)
+(** One behind the other. Raises [End_of_file] if the other side is gone. *)

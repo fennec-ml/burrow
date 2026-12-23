@@ -22,5 +22,7 @@ type t = {
 
 val is_sound : t -> bool
 
+(**/**)
+
 val collection : _ Catalog.work -> Catalog.collection -> t
 (** Reads every document, and looks for each of its entries. *)

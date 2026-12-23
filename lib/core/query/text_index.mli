@@ -14,6 +14,7 @@ type asked = {
   case : bool;  (** whether it counts *)
   diacritics : bool;
 }
+(** @canonical Burrow_core.Query.Text_index.asked *)
 
 val asked : Bson.t -> asked
 (** What [$text] is given.
@@ -69,7 +70,9 @@ type search = {
   in_full : Bson.t;  (** what [$text] was given, with what it can be given besides as the index has it *)
   explained : unit -> Bson.t;  (** as MongoDB shows how it understood it *)
 }
-(** A [$text] as one index understands it. The prefix is the one of {!type-document}. *)
+(** A [$text] as one index understands it. The prefix is the one of {!type-document}.
+
+    @canonical Burrow_core.Query.Text_index.search *)
 
 val lookup : search -> table -> (string -> Bson.t option) -> lookup
 (** In which nothing was looked at yet. *)
@@ -85,6 +88,7 @@ type document = {
   value : Bson.t;
   size : int;  (** of its texts in bytes, as {!type-t} says *)
 }
+(** @canonical Burrow_core.Query.Text_index.document *)
 
 val prefix : Bson.t list -> string * bool
 (** Of these values, and whether that is all of them: of very long ones it is the beginning. *)
@@ -119,6 +123,7 @@ type t = {
   everything : unit -> search;  (** what finds every document that is in it, without a [$text]: for who insists on this index *)
   memory : memory;  (** an empty one *)
 }
+(** @canonical Burrow_core.Query.Text_index.t *)
 
 val is_one : (string * Bson.t) list -> bool
 (** Whether these keys are those of a text index. *)

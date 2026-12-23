@@ -25,12 +25,10 @@ module Make (S : Backend.S) : sig
       of it is; if the function raises, nothing of it remains. *)
 
   val get : t -> string -> string option
-  (** The bytes of a file.
-      @raise Failure if pieces of it are gone *)
+  (** The bytes of a file. Raises [Failure] if pieces of it are gone. *)
 
   val read : t -> ?from:int -> ?length:int -> string -> (string -> unit) -> bool
-  (** Gives them out piece by piece, all or a range of them. [false] if there is no such file.
-      @raise Failure if pieces of it are gone *)
+  (** Gives them out piece by piece, all or a range of them. [false] if there is no such file. Raises [Failure] if pieces of it are gone. *)
 
   val stat : t -> string -> Bson.t option
   (** Its document: [length], [uploadDate], which {!Query.Calendar.now} said, [filename] and [metadata]. *)

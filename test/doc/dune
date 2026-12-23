@@ -15,7 +15,7 @@
 
 (rule
  (deps
-  (:pages ../../README.md ../../doc/index.mld ../../doc/server.mld)
+  (:pages ../../README.md ../../doc/index.mld ../../doc/server.mld ../../mongoc/index.mld)
   (:public ../../lib/db/burrow_db.mli ../../lib/server/burrow_server.mli ../../lib/text/burrow_text.mli ../../mongoc/burrow_mongoc.mli ../../mongoc/mongod.mli)
   (:core
    ../../lib/core/backend.ml
@@ -60,7 +60,7 @@
     "Burrow_core Burrow_text__"
     %{within_text}
     --open
-    "Burrow_core Burrow_collation"
+    "Burrow_core Burrow_collation__"
     %{within_collation}
     --open
     "Burrow_core Burrow_mongoc Burrow_mongoc__"

@@ -8,6 +8,7 @@
 type t =
   | At of float * float  (** a point, as it is written: a pair need not be on the earth, but GeoJSON's is *)
   | Figures of Area.figure list  (** everything else, and more than one if it has several parts *)
+(** @canonical Burrow_core.Query.Geojson.t *)
 
 exception No_place of string
 (** Why it is none: MongoDB's words, or most of them. *)

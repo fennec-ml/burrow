@@ -1,0 +1,6 @@
+; What is wrong in the documentation is an error for who works on it, and not for who installs a release.
+
+(env
+ (dev
+  (odoc
+   (warnings fatal))))

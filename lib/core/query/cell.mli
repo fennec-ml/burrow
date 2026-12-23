@@ -16,6 +16,7 @@ type t = {
   x : int;  (** how many of its size are to the left of it, and below it *)
   y : int;
 }
+(** @canonical Burrow_core.Query.Cell.t *)
 
 val deepest : int
 
@@ -29,6 +30,7 @@ val parts : t -> t list
 
 (** What is divided: from where on, both ways, and how wide a face of it is. *)
 type frame = { on_plane : bool; from : float; width : float }
+(** @canonical Burrow_core.Query.Cell.frame *)
 
 val sphere : frame
 (** The faces of the cube, from -1 to 1. *)
