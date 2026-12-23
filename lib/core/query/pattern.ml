@@ -1,506 +1,397 @@
-type chars = (int * int) list (* ranges of code points: sorted, apart *)
+(* ---- characters -------------------------------------------------------------- *)
 
-type node =
-  | Chars of chars
-  | Seq of node list
-  | Alt of node list
-  | Repeat of { node : node; min : int; max : int; greedy : bool }
-  | Group of int * node
-  | Line_start
-  | Line_end
-  | Text_start
-  | Text_end
-  | Last_line_end (* the end, or before a final newline *)
-  | Boundary of bool
-  | Look of { ahead : bool; wanted : bool; node : node }
-  | Back of int
+let yes = '\001'
+let no = '\000'
 
-let refuse fmt = Refused.refuse 51091 ("Regular expression is invalid: " ^^ fmt)
+(* A set, made for asking: [leads] says of each byte whether a character begins with it, and [turns] where the set begins and where it
+   ends, one after the other. *)
+type chars = { leads : string; turns : int array }
 
-(* ---- sets of characters --------------------------------------------------- *)
+let leads set =
+  let lead c = if c < 0x80 then c else if c < 0x800 then 0xc0 lor (c lsr 6) else if c < 0x10000 then 0xe0 lor (c lsr 12) else 0xf0 lor (c lsr 18) in
+  let table = Bytes.make 256 no in
+  List.iter (fun (a, b) -> Bytes.fill table (lead a) (lead b - lead a + 1) yes) set;
+  Bytes.fill table 0x80 0x40 no;
+  Bytes.unsafe_to_string table
 
-let last = 0x10ffff
+let chars set = { leads = leads set; turns = Array.of_list (List.concat_map (fun (a, b) -> [ a; b + 1 ]) set) }
+let allows leads text i = String.unsafe_get leads (Char.code (String.unsafe_get text i)) <> no
+let rec skip leads text n i = if i < n && not (allows leads text i) then skip leads text n (i + 1) else i
 
-let normal ranges =
-  let rec merge = function
-    | (a, b) :: (c, d) :: rest when c <= b + 1 -> merge ((a, max b d) :: rest)
-    | r :: rest -> r :: merge rest
-    | [] -> []
-  in
-  merge (List.sort compare ranges)
+(* [c] is not before the turn [low], but before [high] *)
+let rec has turns c low high =
+  if high - low = 1 then low land 1 = 0
+  else
+    let middle = (low + high) asr 1 in
+    if c < turns.(middle) then has turns c low middle else has turns c middle high
 
-let complement ranges =
-  let rec go from = function
-    | [] -> if from <= last then [ (from, last) ] else []
-    | (a, b) :: rest -> if a > from then (from, a - 1) :: go (b + 1) rest else go (b + 1) rest
-  in
-  go 0 (normal ranges)
+let decoded d = Uchar.to_int (Uchar.utf_decode_uchar d)
 
-let digit = [ (48, 57) ]
-let word = [ (48, 57); (65, 90); (95, 95); (97, 122) ]
-let space = [ (9, 13); (32, 32) ]
+(* the position after as many of [chars] as there are, up to [most], or -1 if there are less than [least] *)
+let rec many chars text n i least most =
+  if i >= n || most = 0 || not (allows chars.leads text i) then if least > 0 then -1 else i
+  else if String.unsafe_get text i < '\128' then many chars text n (i + 1) (least - 1) (most - 1)
+  else
+    let d = String.get_utf_8_uchar text i in
+    if has chars.turns (decoded d) (-1) (Array.length chars.turns) then many chars text n (i + Uchar.utf_decode_length d) (least - 1) (most - 1)
+    else if least > 0 then -1
+    else i
 
-(* the letter's other case, for the alphabets where that is a rule and not a table *)
-let other_case c =
-  let within a b = c >= a && c <= b in
-  if within 65 90 || (within 0xc0 0xde && c <> 0xd7) || (within 0x391 0x3a9 && c <> 0x3a2) || within 0x410 0x42f then c + 32
-  else if within 97 122 || (within 0xe0 0xfe && c <> 0xf7) || (within 0x3b1 0x3c9 && c <> 0x3c2) || within 0x430 0x44f then c - 32
-  else if within 0x400 0x40f then c + 80
-  else if within 0x450 0x45f then c - 80
-  else if (within 0x100 0x137 && not (within 0x130 0x131)) || within 0x14a 0x177 || within 0x460 0x481 || within 0x48a 0x4bf || within 0x4d0 0x52f
-  then c lxor 1
-  else if within 0x139 0x148 || within 0x179 0x17e then if c land 1 = 1 then c + 1 else c - 1
-  else c
+(* [count] characters before *)
+let rec before text i count =
+  if count = 0 then i else if i = 0 then -1 else before text (i - 1) (if Char.code text.[i - 1] land 0xc0 = 0x80 then count else count - 1)
 
-let any_case ranges =
-  let extra = ref [] in
-  List.iter
-    (fun (a, b) ->
-      for c = a to min b 0x52f do
-        let d = other_case c in
-        if d <> c then extra := (d, d) :: !extra
-      done)
-    ranges;
-  normal (!extra @ ranges)
+let rec stands s n k text i = k = n || (String.unsafe_get text (i + k) = String.unsafe_get s k && stands s n (k + 1) text i)
 
-let posix name =
-  match name with
-  | "alpha" -> [ (65, 90); (97, 122) ]
-  | "digit" -> digit
-  | "alnum" -> [ (48, 57); (65, 90); (97, 122) ]
-  | "upper" -> [ (65, 90) ]
-  | "lower" -> [ (97, 122) ]
-  | "space" -> space
-  | "blank" -> [ (9, 9); (32, 32) ]
-  | "punct" -> [ (33, 47); (58, 64); (91, 96); (123, 126) ]
-  | "cntrl" -> [ (0, 31); (127, 127) ]
-  | "graph" -> [ (33, 126) ]
-  | "print" -> [ (32, 126) ]
-  | "xdigit" -> [ (48, 57); (65, 70); (97, 102) ]
-  | "word" -> word
-  | _ -> refuse "unknown class [:%s:]" name
+(* the position after a repetition of what is from [a] to [b], or -1 *)
+let rec repeated ~any_case text a b i =
+  if a = b then i
+  else if i >= String.length text then -1
+  else
+    let c = String.get_utf_8_uchar text a and d = String.get_utf_8_uchar text i in
+    if decoded c = decoded d || (any_case && Letters.small (decoded c) = Letters.small (decoded d)) then
+      repeated ~any_case text (a + Uchar.utf_decode_length c) b (i + Uchar.utf_decode_length d)
+    else -1
 
-(* ---- reading ---------------------------------------------------------------- *)
+(* ---- a pattern as steps -------------------------------------------------------- *)
 
-type flags = { i : bool; m : bool; s : bool; x : bool }
+(* A step says by its number which one comes next, and its [leads] with which bytes the text can go on there. *)
+type step =
+  | Matched
+  | One of { chars : chars; next : int }
+  | Text of { text : string; next : int }
+  | Back of { groups : int list; any_case : bool; next : int }  (* a group is named by where its numbers are in the memory *)
+  | At of { place : Regex.place; next : int }
+  | Edge of { wanted : bool; word : chars; next : int }
+  | Before of { count : int; next : int }  (* so many characters back *)
+  | Keep of { next : int }
+  | Open of { group : int; next : int }
+  | Close of { group : int; next : int }
+  | Try of { first : int; first_leads : string; second : int; second_leads : string }
+  | Aside of { kind : aside; inner : int; next : int }
+  (* A loop over single characters takes as many as it can, and then [Fewer], or as few as it must, and then [More]. *)
+  | Many of { chars : chars; loop : int; min : int; max : int; free : bool; greedy : bool; rest : int }
+  | Fewer of { next : int; next_leads : string }
+  | More of { chars : chars; next : int; next_leads : string }
+  (* Any other: [Enter] begins it, and [Loop] decides whether to go on to another [Turn], which ends in the [Loop] again. *)
+  | Enter of { loop : int; next : int }
+  | Loop of { loop : int; min : int; max : int; memo : int; turn : int; next : int; choice : int }
+  | Turn of { loop : int; next : int }
 
-(* a code point and where the next one starts; a stray byte stands for itself *)
-let code_at s i =
-  let d = String.get_utf_8_uchar s i in
-  if Uchar.utf_decode_is_valid d then (Uchar.to_int (Uchar.utf_decode_uchar d), i + Uchar.utf_decode_length d)
-  else (Char.code s.[i], i + 1)
+and aside = Only_way | Look of bool
 
-let parse flags src =
-  let n = String.length src in
-  let pos = ref 0 and groups = ref 0 and names = ref [] in
-  let peek () = if !pos < n then src.[!pos] else '\000' in
-  let at s = !pos + String.length s <= n && String.sub src !pos (String.length s) = s in
-  let accept s = at s && (pos := !pos + String.length s; true) in
-  let until c =
-    match String.index_from_opt src !pos c with
-    | Some e ->
-      let s = String.sub src !pos (e - !pos) in
-      pos := e + 1;
-      s
-    | None -> refuse "missing %c" c
-  in
-  let number s = match int_of_string_opt s with Some n -> n | None -> refuse "bad number %s" s in
-  let hex () =
-    if accept "{" then number ("0x" ^ until '}')
-    else begin
-      let start = !pos in
-      while !pos < min n (start + 2) && (match peek () with '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false) do incr pos done;
-      if !pos = start then 0 else number ("0x" ^ String.sub src start (!pos - start))
-    end
-  in
-  (* after a backslash, what means the same inside a class and out *)
-  let escape c =
-    match c with
-    | 'd' -> digit
-    | 'D' -> complement digit
-    | 'w' -> word
-    | 'W' -> complement word
-    | 's' -> space
-    | 'S' -> complement space
-    | 'h' -> [ (9, 9); (32, 32); (0xa0, 0xa0) ]
-    | 'v' -> [ (10, 13); (0x85, 0x85); (0x2028, 0x2029) ]
-    | 'n' -> [ (10, 10) ]
-    | 't' -> [ (9, 9) ]
-    | 'r' -> [ (13, 13) ]
-    | 'f' -> [ (12, 12) ]
-    | 'a' -> [ (7, 7) ]
-    | 'e' -> [ (27, 27) ]
-    | '0' -> [ (0, 0) ]
-    | 'x' -> let c = hex () in [ (c, c) ]
-    | 'a' .. 'z' | 'A' .. 'Z' -> refuse "\\%c is not supported" c
-    | c -> [ (Char.code c, Char.code c) ]
-  in
-  let next () =
-    let c, after = code_at src !pos in
-    pos := after;
-    c
-  in
-  let chars flags set = Chars (if flags.i then any_case set else normal set) in
-  let class_ flags =
-    let negative = accept "^" in
-    let item () =
-      if accept "[:" then begin
-        let negative = accept "^" in
-        let name = until ':' in
-        if not (accept "]") then refuse "bad class name";
-        `Set (if negative then complement (posix name) else posix name)
-      end
-      else if accept "\\" then begin
-        if !pos >= n then refuse "\\ at the end";
-        if accept "b" then `One 8
-        else if Char.code (peek ()) >= 128 then `One (next ())
-        else
-          let c = peek () in
-          incr pos;
-          match escape c with [ (a, b) ] when a = b -> `One a | set -> `Set set
-      end
-      else `One (next ())
-    in
-    let rec items first acc =
-      if !pos >= n then refuse "missing ]"
-      else if peek () = ']' && not first then (incr pos; acc)
-      else
-        match item () with
-        | `Set s -> items false (s @ acc)
-        | `One a ->
-          if peek () = '-' && !pos + 1 < n && src.[!pos + 1] <> ']' then begin
-            incr pos;
-            match item () with
-            | `One b when b >= a -> items false ((a, b) :: acc)
-            | `One _ -> refuse "range out of order"
-            | `Set s -> items false ((a, a) :: (45, 45) :: s @ acc)
-          end
-          else items false ((a, a) :: acc)
-    in
-    let set = items true [] in
-    let set = if flags.i then any_case set else normal set in
-    Chars (if negative then complement set else set)
-  in
-  let quantified node =
-    let bounds =
-      match peek () with
-      | '*' -> incr pos; Some (0, max_int)
-      | '+' -> incr pos; Some (1, max_int)
-      | '?' -> incr pos; Some (0, 1)
-      | '{' -> (
-        let start = !pos in
-        incr pos;
-        let count () =
-          let from = !pos in
-          while (match peek () with '0' .. '9' -> true | _ -> false) do incr pos done;
-          if !pos = from then None else Some (number (String.sub src from (!pos - from)))
-        in
-        let min = count () in
-        let comma = accept "," in
-        let max = if comma then count () else min in
-        match min with
-        | Some a when accept "}" ->
-          let b = Option.value ~default:max_int max in
-          if b < a then refuse "{%d,%d} is out of order" a b;
-          if a > 1000 || (b <> max_int && b > 1000) then refuse "{%d,} is too large" a;
-          Some (a, b)
-        | _ -> pos := start; None)
-      | _ -> None
-    in
-    match bounds with
-    | None -> node
-    | Some (min, max) ->
-      (match node with
-       | Line_start | Line_end | Text_start | Text_end | Last_line_end | Boundary _ -> refuse "nothing to repeat"
-       | _ -> ());
-      let greedy = not (accept "?") in
-      if accept "+" then refuse "possessive quantifiers are not supported";
-      Repeat { node; min; max; greedy }
-  in
-  let rec alternatives flags =
-    let rec more acc = if accept "|" then more (sequence flags :: acc) else List.rev acc in
-    match more [ sequence flags ] with [ one ] -> one | many -> Alt many
-  and sequence flags =
-    let flags = ref flags in
-    let rec go acc =
-      if !pos >= n || peek () = '|' || peek () = ')' then Seq (List.rev acc)
-      else if !flags.x && (match peek () with ' ' | '\t' | '\n' | '\r' -> true | _ -> false) then (incr pos; go acc)
-      else if !flags.x && peek () = '#' then begin
-        pos := (match String.index_from_opt src !pos '\n' with Some e -> e + 1 | None -> n);
-        go acc
-      end
-      else if at "{" && (match quantified (Seq []) with Repeat _ -> true | _ -> false) then refuse "nothing to repeat"
-      else match atom flags with Some node -> go (quantified node :: acc) | None -> go acc
-    in
-    go []
-  and group flags =
-    let node = alternatives flags in
-    if not (accept ")") then refuse "missing )";
-    node
-  and capture flags name =
-    incr groups;
-    let index = !groups in
-    Option.iter (fun name -> names := (name, index) :: !names) name;
-    Some (Group (index, group flags))
-  and atom flags =
-    let c = next () in
-    let f = !flags in
-    match Char.unsafe_chr (c land 255) with
-    | _ when c > 127 -> Some (chars f [ (c, c) ])
-    | '.' -> Some (Chars (if f.s then [ (0, last) ] else complement [ (10, 10) ]))
-    | '^' -> Some (if f.m then Line_start else Text_start)
-    | '$' -> Some (if f.m then Line_end else Last_line_end)
-    | '[' -> Some (class_ f)
-    | '(' ->
-      if accept "?:" then Some (group f)
-      else if accept "?=" then Some (Look { ahead = true; wanted = true; node = group f })
-      else if accept "?!" then Some (Look { ahead = true; wanted = false; node = group f })
-      else if accept "?<=" then Some (Look { ahead = false; wanted = true; node = group f })
-      else if accept "?<!" then Some (Look { ahead = false; wanted = false; node = group f })
-      else if accept "?P<" || accept "?<" then capture f (Some (until '>'))
-      else if accept "?#" then (ignore (until ')'); None)
-      else if accept "?" then begin
-        let on = ref true and f = ref f in
-        let rec letters () =
-          let c = peek () in
-          incr pos;
-          let set = !on in
-          match c with
-          | 'i' -> f := { !f with i = set }; letters ()
-          | 'm' -> f := { !f with m = set }; letters ()
-          | 's' -> f := { !f with s = set }; letters ()
-          | 'x' -> f := { !f with x = set }; letters ()
-          | '-' -> on := false; letters ()
-          | ')' -> flags := !f; None
-          | ':' -> Some (group !f)
-          | _ -> refuse "unknown group"
-        in
-        letters ()
-      end
-      else capture f None
-    | '\\' -> (
-      if !pos >= n then refuse "\\ at the end";
-      if Char.code (peek ()) >= 128 then let c = next () in Some (chars f [ (c, c) ])
-      else
-        let c = peek () in
-        incr pos;
-        match c with
-        | 'b' -> Some (Boundary true)
-        | 'B' -> Some (Boundary false)
-        | 'A' -> Some Text_start
-        | 'z' -> Some Text_end
-        | 'Z' -> Some Last_line_end
-        | 'Q' ->
-          let rec literal acc =
-            if !pos >= n || accept "\\E" then Some (Seq (List.rev acc))
-            else let c = next () in literal (chars f [ (c, c) ] :: acc)
-          in
-          literal []
-        | 'E' -> None
-        | 'R' -> Some (Alt [ Seq [ Chars [ (13, 13) ]; Chars [ (10, 10) ] ]; Chars [ (10, 13) ] ])
-        | '1' .. '9' -> Some (Back (Char.code c - 48))
-        | 'k' -> (
-          ignore (accept "<" || accept "{" || accept "'");
-          let start = !pos in
-          while (match peek () with '>' | '}' | '\'' | '\000' -> false | _ -> true) do incr pos done;
-          let name = String.sub src start (!pos - start) in
-          incr pos;
-          match List.assoc_opt name !names with Some i -> Some (Back i) | None -> refuse "no group %s" name)
-        | c -> Some (chars f (escape c)))
-    | '*' | '+' | '?' -> refuse "nothing to repeat"
-    | _ -> Some (chars f [ (c, c) ])
-  in
-  let node = alternatives flags in
-  if !pos < n then refuse "unmatched )";
-  let rec check = function
-    | Back i -> if i > !groups then refuse "no group %d" i
-    | Seq l | Alt l -> List.iter check l
-    | Repeat { node; _ } | Group (_, node) | Look { node; _ } -> check node
-    | _ -> ()
-  in
-  check node;
-  (node, !groups)
+type builder = {
+  regex : Regex.t;
+  mutable steps : step array;
+  mutable firsts : Letters.set array;  (* with which characters the text can go on at each step *)
+  mutable count : int;
+  mutable numbers : int;  (* that a match has to remember: see [run] *)
+  mutable memos : int;
+}
 
-(* ---- in linear time, by Re -------------------------------------------------- *)
+let all = [ (0, Letters.last) ]
+let newline = [ (10, 10) ]
 
-let rec linear = function
-  | Boundary _ | Look _ | Back _ -> false
-  | Seq l | Alt l -> List.for_all linear l
-  | Repeat { node; _ } | Group (_, node) -> linear node
-  | _ -> true
+let add b first step =
+  if b.count = Array.length b.steps then begin
+    b.steps <- Array.append b.steps (Array.make (b.count + 8) Matched);
+    b.firsts <- Array.append b.firsts (Array.make (b.count + 8) all)
+  end;
+  b.steps.(b.count) <- step;
+  b.firsts.(b.count) <- first;
+  b.count <- b.count + 1;
+  b.count - 1
 
-let encode c =
-  let b = Buffer.create 4 in
-  Buffer.add_utf_8_uchar b (if Uchar.is_valid c then Uchar.of_int c else Uchar.rep);
-  Buffer.contents b
+let try_ b first second =
+  let set = Letters.normal (b.firsts.(first) @ b.firsts.(second)) in
+  add b set (Try { first; first_leads = leads b.firsts.(first); second; second_leads = leads b.firsts.(second) })
 
-(* the byte sequences of the code points from [a] to [b], which encode to the same length *)
-let bytes a b =
-  let a = encode a and b = encode b in
-  let n = String.length a in
-  let continuation = Re.rg '\x80' '\xbf' in
-  let any k = List.init (n - k) (fun _ -> continuation) in
-  let all c s k = String.for_all (Char.equal c) (String.sub s k (n - k)) in
-  let rec go a b k =
-    if k = n - 1 then Re.rg a.[k] b.[k]
-    else if a.[k] = b.[k] then Re.seq [ Re.char a.[k]; go a b (k + 1) ]
-    else
-      let low = all '\x80' a (k + 1) and high = all '\xbf' b (k + 1) in
-      let first = if low then a.[k] else Char.chr (Char.code a.[k] + 1) in
-      let final = if high then b.[k] else Char.chr (Char.code b.[k] - 1) in
-      let fill c = String.make n c in
-      Re.alt
-        ((if low then [] else [ Re.seq [ Re.char a.[k]; go a (fill '\xbf') (k + 1) ] ])
-        @ (if first <= final then [ Re.seq (Re.rg first final :: any (k + 1)) ] else [])
-        @ if high then [] else [ Re.seq [ Re.char b.[k]; go (fill '\x80') b (k + 1) ] ])
-  in
-  go a b 0
+let loop b =
+  b.numbers <- b.numbers + 2;
+  b.numbers - 2
 
-let set_to_re ranges =
-  let split (a, b) =
-    List.filter_map
-      (fun (lo, hi) -> if a <= hi && b >= lo then Some (max a lo, min b hi) else None)
-      [ (0, 0x7f); (0x80, 0x7ff); (0x800, 0xd7ff); (0xe000, 0xffff); (0x10000, last) ]
-  in
-  let ascii, wide = List.partition (fun (_, b) -> b < 128) (List.concat_map split ranges) in
-  let ascii = List.map (fun (a, b) -> Re.rg (Char.chr a) (Char.chr b)) ascii in
-  match (ascii, List.map (fun (a, b) -> bytes a b) wide) with
-  | [], [] -> Re.empty
-  | ascii, [] -> Re.alt ascii
-  | ascii, wide -> Re.alt (Re.alt ascii :: wide)
-
-let rec to_re = function
-  | Chars set -> set_to_re set
-  | Seq l -> Re.seq (List.map to_re l)
-  | Alt l -> Re.alt (List.map to_re l)
+(* The step with which [node] begins, if [next] comes after it. [free] says that whether [next] matches depends on nothing but the
+   position. Then what has failed once fails again, which keeps the time in bounds: (a+)+$ would try two ways for each letter. *)
+let rec build b ~free (node : Regex.node) next =
+  let first = b.firsts.(next) in
+  match node with
+  | Chars set -> add b set (One { chars = chars set; next })
+  | Text text -> let c = decoded (String.get_utf_8_uchar text 0) in add b [ (c, c) ] (Text { text; next })
+  | Seq nodes -> List.fold_left (fun next node -> build b ~free node next) next (List.rev nodes)
+  | Alt nodes -> alternatives b (List.map (fun node -> build b ~free node next) nodes)
+  | Group (group, node) ->
+    let group = 3 * (group - 1) in
+    let inner = build b ~free node (add b first (Close { group; next })) in
+    add b b.firsts.(inner) (Open { group; next = inner })
+  | Back { group; any_case } ->
+    let groups = match group with Nth g -> [ g ] | Named name -> List.filter_map (fun (n, g) -> if n = name then Some g else None) b.regex.names in
+    add b all (Back { groups = List.map (fun g -> 3 * (g - 1)) groups; any_case; next })
+  | At place -> add b (match place with Last | Line_end -> newline | End -> [] | _ -> first) (At { place; next })
+  | Edge { wanted; word } -> add b first (Edge { wanted; word = chars word; next })
+  | Keep -> add b first (Keep { next })
+  | Atomic node -> let inner = build b ~free:false node 0 in add b b.firsts.(inner) (Aside { kind = Only_way; inner; next })
+  | Ahead { wanted; node } -> add b first (Aside { kind = Look wanted; inner = build b ~free:false node 0; next })
+  | Behind { wanted; nodes } ->
+    let inner = alternatives b (List.map (fun (count, node) -> let next = build b ~free:false node 0 in add b all (Before { count; next })) nodes) in
+    add b first (Aside { kind = Look wanted; inner; next })
+  | Repeat { node; min = 1; max = 1; _ } -> build b ~free node next
+  | Repeat { node = Chars set; min; max; greedy } ->
+    let chars = chars set and next_leads = leads first and either = Letters.normal (set @ first) in
+    let rest = add b either (if greedy then Fewer { next; next_leads } else More { chars; next; next_leads }) in
+    add b (if min > 0 then set else either) (Many { chars; loop = loop b; min; max; free = free && max = Regex.unlimited; greedy; rest })
+  | Repeat { node; min = 0; max = 1; greedy } -> let once = build b ~free node next in if greedy then try_ b once next else try_ b next once
   | Repeat { node; min; max; greedy } ->
-    let r = Re.repn (to_re node) min (if max = max_int then None else Some max) in
-    if greedy then Re.greedy r else Re.non_greedy r
-  | Group (_, node) -> Re.group (to_re node)
-  | Line_start -> Re.bol
-  | Line_end -> Re.eol
-  | Text_start -> Re.bos
-  | Text_end -> Re.eos
-  | Last_line_end -> Re.leol
-  | Boundary _ | Look _ | Back _ -> assert false
+    let free = free && min <= 1 && max = Regex.unlimited in
+    let loop = loop b in
+    let head = add b all Matched in
+    let turn = let inner = build b ~free node head in add b b.firsts.(inner) (Turn { loop; next = inner }) in
+    let choice = if greedy then try_ b turn next else try_ b next turn in
+    let memo = if free then (b.memos <- b.memos + 1; b.memos - 1) else -1 in
+    b.steps.(head) <- Loop { loop; min; max; memo; turn; next; choice };
+    add b (if min > 0 then b.firsts.(turn) else b.firsts.(choice)) (Enter { loop; next = head })
 
-(* ---- by backtracking -------------------------------------------------------- *)
+and alternatives b ways =
+  let ways = List.rev ways in
+  List.fold_left (fun second first -> try_ b first second) (List.hd ways) (List.tl ways)
 
-let rec inside c = function [] -> false | (a, b) :: rest -> c <= b && (c >= a || inside c rest) || (c > b && inside c rest)
-let limit = 2_000_000
+(* ---- a match -------------------------------------------------------------------- *)
 
-let backtrack node groups s from =
-  let n = String.length s in
-  let steps = ref 0 in
-  let caps = Array.make (groups + 1) (-1, -1) in
-  let is_word i = i >= 0 && i < n && match s.[i] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false in
-  let one set i = if i >= n then -1 else let c, after = code_at s i in if inside c set then after else -1 in
-  let rec go node i k =
-    incr steps;
-    if !steps > limit then Refused.refuse 51156 "Regular expression took too long";
-    match node with
-    | Chars set -> ( match one set i with -1 -> false | j -> k j)
-    | Seq l -> seq l i k
-    | Alt l -> List.exists (fun node -> go node i k) l
-    | Group (g, node) ->
-      let before = caps.(g) in
-      go node i (fun j ->
-          let inner = caps.(g) in
-          caps.(g) <- (i, j);
-          k j || (caps.(g) <- inner; false))
-      || (caps.(g) <- before; false)
-    | Line_start -> (i = 0 || s.[i - 1] = '\n') && k i
-    | Line_end -> (i = n || s.[i] = '\n') && k i
-    | Text_start -> i = 0 && k i
-    | Text_end -> i = n && k i
-    | Last_line_end -> (i = n || (i = n - 1 && s.[i] = '\n')) && k i
-    | Boundary wanted -> (is_word (i - 1) <> is_word i) = wanted && k i
-    | Look { ahead = true; wanted; node } -> go node i (fun _ -> true) = wanted && k i
-    | Look { ahead = false; wanted; node } ->
-      let rec from j = j >= 0 && (go node j (fun e -> e = i) || from (j - 1)) in
-      from i = wanted && k i
-    | Back g -> (
-      match caps.(g) with
-      | -1, _ -> false
-      | a, b -> i + b - a <= n && String.sub s a (b - a) = String.sub s i (b - a) && k (i + b - a))
-    | Repeat { node = Chars set; min; max; greedy = true } ->
-      (* without recursion, for this one runs along the text *)
-      let rec forward count j = if count = max then (count, j) else match one set j with -1 -> (count, j) | e -> forward (count + 1) e in
-      let count, stop = forward 0 i in
-      let rec back count j =
-        count >= min && (k j || (count > min && back (count - 1) (previous j)))
-      and previous j =
-        let rec lead j = if j > i && Char.code s.[j] land 0xc0 = 0x80 then lead (j - 1) else j in
-        lead (j - 1)
-      in
-      back count stop
-    | Repeat { node; min; max; greedy } ->
-      let rec times count i =
-        let again () = count < max && go node i (fun j -> (j > i || count < min) && times (count + 1) j) in
-        if count < min then again () else if greedy then again () || k i else k i || again ()
-      in
-      times 0 i
-  and seq l i k = match l with [] -> k i | node :: rest -> go node i (fun j -> seq rest j k) in
-  let rec start i =
-    if i > n then None
-    else if go node i (fun j -> caps.(0) <- (i, j); true) then Some caps
-    else start (if i < n then snd (code_at s i) else i + 1)
-  in
-  start from
+type run = {
+  steps : step array;
+  text : string;
+  length : int;
+  from : int;
+  mutable start : int;  (* where the match begins *)
+  memos : int;
+  mutable memory : int array;
+      (* First three numbers of each group: where it begins, where it ends, and where the one began that is not at its end yet; -1
+         for nowhere. Then two of each loop: where the last turn began and how many there were, or for one over characters from
+         where to where the rest has failed. Then, three by three, what to do when something fails, the last first. *)
+  mutable top : int;
+  mutable base : int;
+  mutable extra : int;  (* for [Fewer] the least position, for [More] how many characters more it may take *)
+  mutable left : int;  (* how many steps may still be done *)
+  mutable failed : Bytes.t;  (* where which loop is known to fail; made only for a match that takes long *)
+}
 
-(* ---- -------------------------------------------------------------------------- *)
+let patience = 10_000_000
+
+(* What to do is to try a step at a position, with [extra]; or to put back two numbers, for which it is -1 minus their place; or: *)
+let lost = min_int  (* to note that a loop fails *)
+let kept = min_int + 1  (* to put back the start *)
+
+let spend r steps =
+  r.left <- r.left - steps;
+  if r.left < 0 then Refused.refuse 51156 "Regular expression took too long"
+
+let push r a b c =
+  let top = r.top in
+  if top + 3 > Array.length r.memory then r.memory <- Array.append r.memory (Array.make (top + 30) 0);
+  r.memory.(top) <- a;
+  r.memory.(top + 1) <- b;
+  r.memory.(top + 2) <- c;
+  r.top <- top + 3
+
+(* two numbers are about to change *)
+let save r at = push r (-1 - at) r.memory.(at) r.memory.(at + 1)
+
+(* what the entry above the top says *)
+let put_back r =
+  let what = r.memory.(r.top) and a = r.memory.(r.top + 1) in
+  if what = lost then Bytes.set r.failed a yes
+  else if what = kept then r.start <- a
+  else (r.memory.(-1 - what) <- a; r.memory.(-what) <- r.memory.(r.top + 2))
+
+let undo r top =
+  while r.top > top do
+    r.top <- r.top - 3;
+    if r.memory.(r.top) < 0 then put_back r
+  done
+
+(* what was put aside since [top] is not tried any more, but numbers will still have to be put back *)
+let forget r top =
+  let kept = ref top and at = ref top in
+  while !at < r.top do
+    if r.memory.(!at) < 0 then (Array.blit r.memory !at r.memory !kept 3; kept := !kept + 3);
+    at := !at + 3
+  done;
+  r.top <- !kept
+
+let holds r (place : Regex.place) i =
+  let n = r.length in
+  match place with
+  | Start -> i = 0
+  | From -> i = r.from
+  | End -> i = n
+  | Last -> i = n || (i = n - 1 && r.text.[i] = '\n')
+  | Line_start -> i = 0 || (i < n && r.text.[i - 1] = '\n')
+  | Line_end -> i = n || r.text.[i] = '\n'
+
+let is_edge word text n i =
+  let at i = many word text n i 1 1 >= 0 in
+  (i > 0 && at (before text i 1)) <> at i
+
+(* the last position from [i] down to [least] where the text can go on, or one before *)
+let rec downwards leads text n i least = if i < least || i >= n || allows leads text i then i else downwards leads text n (i - 1) least
+
+let fail = -1
+
+(* Goes on with a step at a position, until it knows where the match ends, or that there is none: then it returns -1. *)
+let rec go r step i =
+  if step < 0 then begin
+    let top = r.top - 3 in
+    if top < r.base then -1
+    else begin
+      r.top <- top;
+      let what = r.memory.(top) in
+      if what >= 0 then (r.extra <- r.memory.(top + 2); go r what r.memory.(top + 1)) else (put_back r; go r fail 0)
+    end
+  end
+  else
+    let text = r.text and n = r.length in
+    match r.steps.(step) with
+    | Matched -> i
+    | One { chars; next } -> let j = many chars text n i 1 1 in go r (if j < 0 then fail else next) j
+    | Text { text = t; next } ->
+      let length = String.length t in
+      if i + length <= n && stands t length 0 text i then go r next (i + length) else go r fail 0
+    | Back { groups; any_case; next } -> (
+      match List.find_opt (fun g -> r.memory.(g) >= 0) groups with
+      | None -> go r fail 0
+      | Some g -> let j = repeated ~any_case text r.memory.(g) r.memory.(g + 1) i in go r (if j < 0 then fail else next) j)
+    | At { place; next } -> go r (if holds r place i then next else fail) i
+    | Edge { wanted; word; next } -> go r (if is_edge word text n i = wanted then next else fail) i
+    | Before { count; next } -> let j = before text i count in go r (if j < 0 then fail else next) j
+    | Keep { next } -> push r kept r.start 0; r.start <- i; go r next i
+    | Open { group; next } -> save r (group + 1); r.memory.(group + 2) <- i; go r next i
+    | Close { group; next } ->
+      save r group;
+      r.memory.(group) <- r.memory.(group + 2);
+      r.memory.(group + 1) <- i;
+      go r next i
+    | Try { first; first_leads; second; second_leads } ->
+      if i < n && not (allows first_leads text i) then go r second i
+      else begin
+        spend r 1;
+        if i >= n || allows second_leads text i then push r second i 0;
+        go r first i
+      end
+    | Aside { kind; inner; next } ->
+      let base = r.base and top = r.top in
+      r.base <- top;
+      let j = go r inner i in
+      r.base <- base;
+      if kind = Look false then (undo r top; go r (if j < 0 then next else fail) i)
+      else (forget r top; go r (if j < 0 then fail else next) (if kind = Only_way then j else i))
+    | Many { chars; loop; min; max; free; greedy; rest } ->
+      let least = many chars text n i min min in
+      if least < 0 || (free && least >= r.memory.(loop) && least <= r.memory.(loop + 1)) then go r fail 0
+      else begin
+        let most = if greedy || free then many chars text n least 0 (max - min) else least in
+        spend r (most - least);
+        if free && most > least then push r (-1 - loop) least most;
+        r.extra <- (if greedy then least else max - min);
+        go r rest (if greedy then most else least)
+      end
+    | Fewer { next; next_leads } ->
+      let least = r.extra in
+      let i = downwards next_leads text n i least in
+      if i > least then push r step (i - 1) least;
+      go r (if i < least then fail else next) i
+    | More { chars; next; next_leads } ->
+      spend r 1;
+      let left = r.extra in
+      let j = if left > 0 then many chars text n i 1 1 else -1 in
+      if j >= 0 then push r step j (left - 1);
+      go r (if i >= n || allows next_leads text i then next else fail) i
+    | Enter { loop; next } ->
+      save r loop;
+      r.memory.(loop) <- -1;
+      r.memory.(loop + 1) <- 0;
+      go r next i
+    | Turn { loop; next } ->
+      spend r 1;
+      save r loop;
+      r.memory.(loop) <- i;
+      r.memory.(loop + 1) <- r.memory.(loop + 1) + 1;
+      go r next i
+    | Loop { loop; min; max; memo; turn; next; choice } ->
+      let count = r.memory.(loop + 1) in
+      if count < min then go r turn i
+      else if count >= max || (max = Regex.unlimited && r.memory.(loop) = i) then go r next i
+      else if memo < 0 || r.left > patience + (14 * n) then go r choice i
+      else begin
+        if r.failed = Bytes.empty then r.failed <- Bytes.make (r.memos * (n + 1)) no;
+        let at = (memo * (n + 1)) + i in
+        if Bytes.get r.failed at = yes then go r fail 0 else (push r lost at 0; go r choice i)
+      end
+
+(* ---- patterns ---------------------------------------------------------------------- *)
 
 type plain = { text : string; at_start : bool }
 
-(* lib/raw reads the first three from C *)
-type t = { pattern : string; options : string; plain : plain option; run : [ `Re of Re.re | `Backtrack of node * int ]; prefix : (string * bool) option }
+type t = {
+  pattern : string;
+  options : string;
+  plain : plain option;  (* lib/raw reads this and what is before it from C *)
+  regex : Regex.t;
+  once : bool;  (* whether there is only one place where it can begin *)
+  steps : step array;
+  first : int;
+  leads : string;  (* with which bytes it can begin *)
+  numbers : int;
+  memos : int;
+}
+
+let rec once : Regex.node -> bool = function
+  | At (Start | From) -> true
+  | Seq (node :: _) | Group (_, node) | Atomic node -> once node
+  | Alt nodes -> List.for_all once nodes
+  | _ -> false
 
 (* a pattern without anything special is a text to look for *)
-let plain_of node =
-  let b = Buffer.create 16 in
-  let rec go = function Chars [ (c, d) ] when c = d -> Buffer.add_string b (encode c); true | Seq l -> List.for_all go l | _ -> false in
-  let at_start, node = match node with Seq (Text_start :: rest) -> (true, Seq rest) | n -> (false, n) in
-  if go node then Some { text = Buffer.contents b; at_start } else None
+let plain_of (node : Regex.node) =
+  let at_start, rest = match node with Seq (At Start :: rest) -> (true, rest) | Seq l -> (false, l) | node -> (false, [ node ]) in
+  match rest with [] -> Some { text = ""; at_start } | [ Text text ] -> Some { text; at_start } | _ -> None
 
 let found { text; at_start } s =
   let n = String.length text in
   let last = if at_start then min 0 (String.length s - n) else String.length s - n in
-  let rec here i j = j = n || (String.unsafe_get s (i + j) = String.unsafe_get text j && here i (j + 1)) in
-  let rec from i = i <= last && (here i 0 || from (i + 1)) in
+  let rec from i = i <= last && (stands text n 0 s i || from (i + 1)) in
   from 0
-
-(* the letters every match begins with, and whether they are all that is asked *)
-let prefix_of = function
-  | Seq (Text_start :: rest) ->
-    let b = Buffer.create 16 in
-    let rec go = function
-      | [] -> true
-      | Chars [ (c, d) ] :: rest when c = d -> Buffer.add_string b (encode c); go rest
-      | Seq inner :: rest -> go (inner @ rest)
-      | _ -> false
-    in
-    let all = go rest in
-    if Buffer.length b = 0 then None else Some (Buffer.contents b, all)
-  | _ -> None
 
 let compile ?(options = "") pattern =
   String.iter (function 'i' | 'm' | 's' | 'x' | 'u' -> () | c -> Refused.refuse 51108 "invalid flag in regex options: %c" c) options;
   if String.contains pattern '\000' then Refused.refuse 51109 "Regular expression cannot contain a null byte";
-  let has = String.contains options in
-  let node, groups = parse { i = has 'i'; m = has 'm'; s = has 's'; x = has 'x' } pattern in
-  let run = if linear node then `Re (Re.compile (to_re node)) else `Backtrack (node, groups) in
-  { pattern; options; plain = plain_of node; run; prefix = prefix_of node }
+  let regex = Regex.parse ~options pattern in
+  let b = { regex; steps = [||]; firsts = [||]; count = 0; numbers = 3 * regex.groups; memos = 0 } in
+  let matched = add b all Matched in
+  let first = build b ~free:(not regex.refers) regex.node matched in
+  { pattern; options; plain = plain_of regex.node; regex; once = once regex.node; steps = b.steps; first; leads = leads b.firsts.(first); numbers = b.numbers; memos = b.memos }
 
+let categories = Letters.categories
 let source t = (t.pattern, t.options)
-let prefix t = t.prefix
+let prefix t = match t.regex.node with Seq (At Start :: Text s :: rest) -> Some (s, rest = []) | _ -> None
 
-let matches t s =
-  match t with
-  | { plain = Some text; _ } -> found text s
-  | { run = `Re re; _ } -> Re.execp re s
-  | { run = `Backtrack (node, groups); _ } -> backtrack node groups s 0 <> None
+let run t ~from text =
+  let length = String.length text in
+  { steps = t.steps; text; length; from; start = from; memos = t.memos; memory = (if t.numbers = 0 then [||] else Array.make (t.numbers + 30) (-1)); top = t.numbers;
+    base = t.numbers; extra = 0; left = patience + (16 * length); failed = Bytes.empty }
 
-let exec t ~from s =
-  match t.run with
-  | `Backtrack (node, groups) -> backtrack node groups s from
-  | `Re re -> Option.map Re.Group.all_offset (Re.exec_opt ~pos:from re s)
+(* where the first match ends, or -1 *)
+let search t r =
+  let rec from i =
+    r.start <- i;
+    match if i < r.length && not (allows t.leads r.text i) then -1 else go r t.first i with
+    | -1 when i < r.length && not t.once -> from (skip t.leads r.text r.length (i + 1))
+    | e -> e
+  in
+  from r.from
+
+let matches t text = match t.plain with Some plain -> found plain text | None -> search t (run t ~from:0 text) >= 0
+
+let exec t ~from text =
+  let r = run t ~from text in
+  match search t r with
+  | -1 -> None
+  | e -> Some (Array.init (t.regex.groups + 1) (fun g -> if g = 0 then (r.start, e) else (r.memory.(3 * (g - 1)), r.memory.((3 * (g - 1)) + 1))))

@@ -85,12 +85,7 @@ static int put_value(buffer *b, raw v) {
     case BOOL: return put_byte(b, *v.at != 0);
     case DATE: return put64(b, load64(v.at) ^ 1ull << 63);
     case TIMESTAMP: return put32(b, load32(v.at + 4)) && put32(b, load32(v.at));
-    case BINARY: {
-      bytes at = v.at + 5;
-      uint32_t size = v.size - 5;
-      if (v.at[4] == 2 && size >= 4) at += 4, size -= 4;
-      return put32(b, size) && put_byte(b, v.at[4]) && put(b, at, size);
-    }
+    case BINARY: return put32(b, v.size - 5) && put_byte(b, v.at[4]) && put(b, v.at + 5, v.size - 5);
     case REGEX: {
       size_t pattern = strlen((const char *)v.at);
       return put_text(b, v.at, pattern) && put_text(b, v.at + pattern + 1, v.size - pattern - 2);

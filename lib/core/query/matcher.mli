@@ -101,7 +101,7 @@ val holds : condition list -> Bson.t -> bool
 val missing : condition -> bool
 (** Whether a document without the field meets it. *)
 
-val element : ?vars:Expr.vars -> Bson.t -> Bson.t -> bool
+val element : Bson.t -> Bson.t -> bool
 (** The test that [{$elemMatch: _}] puts to each element. *)
 
 val schema : Bson.t -> Bson.t -> bool

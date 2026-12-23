@@ -76,6 +76,10 @@ val decimal : t -> Decimal.t
 val is_int32 : int -> bool
 (** Whether MongoDB would store this [Int] in 32 bits. A larger one is an int64 there. *)
 
+val payload : subtype:int -> string -> string
+(** The bytes of a [Binary] as MongoDB stores and compares them. In subtype 2, which is old, the length of the data comes
+    first once more. *)
+
 (** {2 Order} *)
 
 val compare : t -> t -> int
