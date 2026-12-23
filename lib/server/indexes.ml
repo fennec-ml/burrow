@@ -2,12 +2,24 @@ open Burrow
 open Query
 
 let of_id = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ]
-let described c = of_id :: List.map (fun spec -> Bson.Document (Key.description spec)) (Engine.indexes c)
-let number ?tx c = 1 + List.length (Engine.indexes ?tx c)
+
+(* In a clustered collection the documents themselves are the first one. *)
+let on_id c =
+  match Engine.kind c with
+  | Clustered _ as kind ->
+    let index = List.assoc "clusteredIndex" (Kind.options kind) in
+    [ Bson.Document (Bson.fields index @ [ ("clustered", Bson.Bool true) ]) ]
+  | Series _ | View _ -> []
+  | Ordinary | Capped _ -> [ of_id ]
+
+let described c = on_id c @ List.map (fun spec -> Bson.Document (Key.description spec)) (Engine.indexes c)
+
+(* the documents themselves are not counted *)
+let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with Ordinary | Capped _ -> 1 | Clustered _ | Series _ | View _ -> 0
 
 (* ---- making them -------------------------------------------------------------------------------------- *)
 
-let known = [ "key"; "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "v"; "ns"; "background"; "collation"; "hidden"; "2dsphereIndexVersion"; "bits"; "min"; "max" ]
+let known = [ "key"; "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "v"; "ns"; "background"; "collation"; "hidden"; "clustered"; "2dsphereIndexVersion"; "bits"; "min"; "max" ]
 
 let check_name = function
   | None -> Refused.refuse 9 "The 'name' field is a required property of an index specification"
@@ -65,6 +77,16 @@ let check_alike (wanted : Key.spec list) ~there =
   in
   ignore (List.fold_left add [] wanted)
 
+(* A clustered index comes with its collection: it can only be asked for again. *)
+let check_clustered ask name c d =
+  if Fields.flag d "clustered" then begin
+    if Engine.collection_opt (Ask.engine ask) ?tx:(Ask.tx ask) name = None then
+      Refused.refuse 6100900 "Cannot implicitly create a new collection with createIndex 'clustered' option";
+    match Engine.kind c with
+    | Clustered _ when Bson.equal (Fields.object_ d "key") (Bson.doc [ ("_id", Int 1) ]) -> ()
+    | _ -> Refused.refuse 6243700 "Cannot create index with option 'clustered' that does not match an existing clustered index"
+  end
+
 let create_fields = Fields.[ ("indexes", Each (make ~others:true [])); ("ignoreUnknownIndexOptions", Flag); ("commitQuorum", Any) ]
 
 let build (ask : Ask.t) e c (spec : Key.spec) =
@@ -80,11 +102,12 @@ let create (ask : Ask.t) =
   let name = Ask.not_system ask (Ask.collection ask) in
   let e = Ask.engine ask and tx = Ask.tx ask in
   let c = Engine.collection e name in
+  Ask.no_view ask c;
   (* all are looked at before the first is built *)
   let wanted =
     match Fields.list ask.cmd "indexes" with
     | [] -> Refused.refuse 2 "Must specify at least one index to create"
-    | specs -> List.filter_map (fun d -> explained d spec) specs
+    | specs -> List.filter_map (fun d -> explained d (fun d -> check_clustered ask name c d; spec d)) specs
   in
   check_alike wanted ~there:(Engine.indexes ?tx c);
   let made = Engine.collection_opt e name = None and before = number ?tx c in
@@ -107,23 +130,30 @@ let list_fields = Fields.[ ("cursor", Part (make [ ("batchSize", Count) ])); ("i
 let list ask =
   let name = Ask.collection ask in
   let _, c = Ask.there ask name in
+  Ask.no_view ask c;
   Batches.all ask ~ns:(Ask.namespace ask name) (described c)
 
 let drop_fields = Fields.[ ("index", Any) ]
-let not_the_first () = Refused.refuse 72 "cannot drop _id index"
+
+let not_the_first c =
+  match Engine.kind c with
+  | Clustered _ -> Refused.refuse 5979800 "It is illegal to drop the clusteredIndex"
+  | _ -> Refused.refuse 72 "cannot drop _id index"
 
 let drop (ask : Ask.t) =
   let name = Ask.collection ask in
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns not found %s" (Ask.namespace ask name) in
+  Ask.no_view ask c;
   let was = number c in
+  let of_the_first name = match Engine.kind c with Clustered { name = given; _ } -> name = given | _ -> name = "_id_" in
   let names which = List.filter_map (fun (s : Key.spec) -> if which s then Some s.name else None) (Engine.indexes c) in
-  let named name = if name = "_id_" then not_the_first () else names (fun s -> s.name = name) in
+  let named name = if of_the_first name then not_the_first c else names (fun s -> s.name = name) in
   let gone, note =
     match Bson.get ask.cmd "index" with
     | Some (String "*") -> (Engine.index_names c, [ ("msg", Bson.str "non-_id indexes dropped for collection") ])
     | Some (String name) -> (named name, [])
     | Some (Array l) -> (List.concat_map (function Bson.String name -> named name | v -> Fields.wrong "dropIndexes.index" v " 'string'") l, [])
-    | Some (Document [ ("_id", _) ]) -> not_the_first ()
+    | Some (Document [ ("_id", _) ]) -> not_the_first c
     | Some (Document _ as keys) -> (names (fun s -> Bson.equal s.keys keys), [])
     | Some v -> Fields.wrong "dropIndexes.index" v "s '[string, object]'"
     | None -> Fields.missing "dropIndexes" "index"

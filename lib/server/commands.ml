@@ -60,8 +60,10 @@ let writing =
     command "bulkWrite" Writes ~admin:true ~about:Bulk.databases ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "ops"; "nsInfo" ] Bulk.fields Bulk.run ]
 
 let collections =
-  [ command "create" Writes ~transaction:Inside Collections.create_fields Collections.create;
-    command "collMod" Writes Collections.change_fields Collections.change;
+  [ command "create" Writes ~transaction:Inside Creating.fields Creating.create;
+    command "collMod" Writes Altering.fields Altering.change;
+    command "convertToCapped" Writes Altering.cap_fields Altering.cap;
+    command "cloneCollectionAsCapped" Writes Altering.copy_fields Altering.copy;
     command "drop" Writes [] Collections.drop;
     command "dropDatabase" Writes Collections.drop_database_fields Collections.drop_database;
     command "renameCollection" Writes ~admin:true ~about:(fun ask -> [ fst (Collections.renamed ask) ]) ~needed:[ "to" ] Collections.rename_fields Collections.rename;

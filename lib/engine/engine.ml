@@ -26,6 +26,7 @@ type t = {
   mutable seen : int; (* the last transaction whose catalog is known to be this one *)
   turn : int Atomic.t; (* odd while the catalog in memory changes, see [reading] *)
   logged : Eio.Condition.t; (* when there is more in the log *)
+  elsewhere : Eio.Condition.t; (* when another process has written *)
   looking : Eio.Mutex.t; (* whoever watches for what other processes write *)
   mutable held_since : float option;
   mutable expiring : bool;
@@ -67,7 +68,9 @@ let commit t (w : Write.work) =
 
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
-  let child = { (Catalog.work (Store.child w.txn)) with created = w.created; built = w.built; pace = w.pace; unchecked = w.unchecked } in
+  let child =
+    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; unchecked = w.unchecked }
+  in
   match body child with
   | exception e -> w.clash <- child.clash; give_up child; raise e
   | v ->
@@ -75,6 +78,7 @@ let inside (w : Write.work) body =
      | () -> ()
      | exception e -> List.iter (fun undo -> undo ()) child.undo; raise e);
     w.created <- child.created;
+    w.kinds <- child.kinds;
     w.built <- child.built;
     w.changes <- child.changes @ w.changes;
     w.undo <- child.undo @ w.undo;
@@ -197,7 +201,7 @@ let paced (w : _ Catalog.work) pace f =
   end
 
 let writing t ?tx ?pace (c : collection) body =
-  let body w = paced w pace body in
+  let body w = Views.refuse w c; paced w pace body in
   match tx with Some tx -> body (to_write tx) | None -> submit t ~alone:(c.records = None) body
 
 let together t ?(alone = false) f = submit t ~alone (fun w -> f (Writing w))
@@ -308,55 +312,55 @@ let find_and_modify t ?tx ?pace ?sort ?(upsert = false) ?filters ?vars ?make_id 
   let q = query ?vars ?sort selector in
   writing t ?tx ?pace c (fun w -> Write.find_and_modify t.write w c q ~upsert ?filters ?vars ?make_id what)
 
+(* ---- reading ---------------------------------------------------------------------------------------------- *)
+
+let natural = function Bson.Document [ ("$natural", _) ] as sort -> Some sort | _ -> None
+let stages_of = Query.Aggregate.of_find
+
+let below t ?tx c = reading t ?tx (fun w -> Views.below t.catalog w c)
+
+(* a pipeline over a view is one over the collection below it, with the stages of the view before its own *)
+let unfolded t w ?vars c stages =
+  let c, below = Views.below t.catalog w c in
+  (c, Query.Aggregate.compile ?vars ~indexes:(Reader.indexes w c) (below @ stages))
+
+let from_view t w ?vars ?sort c stages =
+  let c, pipeline = unfolded t w ?vars c stages in
+  Reader.aggregate ?most:t.most ?vars ?sort w t.catalog c pipeline
+
 let find t ?tx ?sort ?skip ?limit ?fields c selector =
   let q = query ?sort ?skip ?limit ?fields selector in
-  reading t ?tx (fun w -> Reader.find ?most:t.most w c q ~give:(Reader.project q))
-
-type cursor = { of_ : collection; life : int; q : Observer.query; mutable rest : [ `All | `Rest of Reader.rest | `Nothing ]; engine : t }
-
-let cursor engine ?vars ?sort ?skip ?limit ?fields c selector =
-  { of_ = c; life = c.life; q = query ?vars ?sort ?skip ?limit ?fields selector; rest = `All; engine }
-
-let at_end cursor = cursor.rest = `Nothing
-
-let next_with ?tx ?pace cursor ~docs ~bytes ~give ~size =
-  let read from =
-    let { engine; of_; q; life; _ } = cursor in
-    if of_.life <> life then Query.Refused.refuse 175 "the collection was dropped while a cursor was reading it: %s" of_.name;
-    let taken, rest = reading engine ?tx ?pace (fun w -> Reader.next ?most:engine.most w of_ q ~from ~docs ~bytes ~give ~size) in
-    cursor.rest <- (match rest with None -> `Nothing | Some rest -> `Rest rest);
-    taken
-  in
-  match cursor.rest with `Nothing -> [] | _ when docs <= 0 -> [] | `All -> read None | `Rest rest -> read (Some rest)
-
-let next ?tx ?pace cursor docs = next_with ?tx ?pace cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~size:(fun _ -> 0)
-
-let next_encoded ?tx ?pace cursor ~docs ~bytes =
-  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Codec.encode (Reader.project cursor.q raw) in
-  next_with ?tx ?pace cursor ~docs ~bytes ~give ~size:String.length
+  reading t ?tx (fun w ->
+      if Views.is_one w c then from_view t w ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector)
+      else Reader.find ?most:t.most w c q ~give:(Reader.project q))
 
 let find_one t ?tx ?sort ?skip ?fields c selector =
   match find t ?tx ?sort ?skip ?fields ~limit:1 c selector with [] -> None | d :: _ -> Some d
 
 let count t ?tx ?pace c selector =
-  let selector = Query.Matcher.compile selector in
-  reading t ?tx ?pace (fun w -> Reader.count w c selector)
+  let matcher = Query.Matcher.compile selector in
+  let counted docs = Option.value ~default:0 (Option.bind (List.nth_opt docs 0) (fun doc -> Bson.get_int doc "n")) in
+  reading t ?tx ?pace (fun w ->
+      if Views.is_one w c then counted (from_view t w c (stages_of selector @ [ Bson.doc [ ("$count", Bson.str "n") ] ])) else Reader.count w c matcher)
 
 let distinct t ?tx ?pace c key selector =
-  let selector = Query.Matcher.compile selector in
-  reading t ?tx ?pace (fun w -> Reader.distinct w c selector key)
+  let matcher = Query.Matcher.compile selector in
+  reading t ?tx ?pace (fun w ->
+      if Views.is_one w c then Query.Distinct.values (Query.Path.parse key) (List.to_seq (from_view t w c (stages_of selector)))
+      else Reader.distinct w c matcher key)
 
 let indexes ?tx (c : collection) =
-  let usable i = match tx with Some (Writing w) -> Catalog.usable w i | Some (Reading _) | None -> i.Catalog.ready in
-  List.filter_map (fun (i : Catalog.index) -> if usable i then Some i.spec else None) c.indexes
+  match tx with
+  | Some (Writing w) -> Reader.indexes w c
+  | Some (Reading _) | None -> List.filter_map (fun (i : Catalog.index) -> if i.ready && i.spec.name <> Place.ids.name then Some i.spec else None) c.indexes
 
 let write_out t ?tx ?pace (o : Query.Output.t) run =
   writing t ?tx ?pace (collection t o.into) (fun w -> Write.output t.write w o (run w));
   []
 
-let aggregate t ?tx ?pace ?vars c stages =
+let aggregate t ?tx ?pace ?vars ?sort c stages =
   let pipeline = Query.Aggregate.compile ?vars ~indexes:(indexes ?tx c) stages in
-  let run w = Reader.aggregate ?most:t.most ?vars w t.catalog c pipeline in
+  let run w = if Views.is_one w c then from_view t w ?vars ?sort c stages else Reader.aggregate ?most:t.most ?vars ?sort w t.catalog c pipeline in
   match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace run | Some o -> write_out t ?tx ?pace o run
 
 let aggregate_over t ?tx ?pace ?vars docs stages =
@@ -364,7 +368,68 @@ let aggregate_over t ?tx ?pace ?vars docs stages =
   let run w = Reader.aggregate_over ?most:t.most w t.catalog docs pipeline in
   match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace run | Some o -> write_out t ?tx ?pace o run
 
-let explain t ?sort ?limit c selector = reading t (fun w -> Reader.explain w c (query ?sort ?limit selector))
+let explain t ?sort ?limit c selector =
+  reading t (fun w ->
+      if Views.is_one w c then
+        let c, pipeline = unfolded t w c (stages_of ?sort ?limit selector) in
+        Reader.explain w c (Reader.first ?sort:(Option.bind sort natural) (fst (Query.Aggregate.split pipeline)))
+      else Reader.explain w c (query ?sort ?limit selector))
+
+(* ---- reading in parts -------------------------------------------------------------------------------------- *)
+
+type rest = All | Rest of Reader.rest | Made of Bson.t list (* by a view *) | Nothing
+
+type cursor = {
+  engine : t;
+  of_ : collection;
+  life : int;
+  q : Observer.query;
+  tail : bool;
+  from_view : [ `R | `W ] Catalog.work -> Bson.t list;
+  mutable rest : rest;
+}
+
+let cursor engine ?vars ?sort ?skip ?limit ?fields ?(tail = false) c selector =
+  let from_view w = from_view engine w ?vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector) in
+  { engine; of_ = c; life = c.life; q = query ?vars ?sort ?skip ?limit ?fields selector; tail; from_view; rest = All }
+
+let at_end cursor = cursor.rest = Nothing
+
+(* [give] is for the documents of a collection, [make] for those that a view has made *)
+let next_with ?tx ?pace cursor ~docs ~bytes ~give ~make ~size =
+  let { engine; of_; life; q; tail; from_view; rest } = cursor in
+  let some_of made =
+    let taken, rest = Reader.take ~docs ~bytes ~give:make ~size (Seq.return made) in
+    (List.map snd taken, match rest with None -> Nothing | Some rest -> Made (List.concat (List.of_seq rest)))
+  in
+  let read from w =
+    if from = None && Views.is_one w of_ then some_of (from_view w)
+    else
+      let taken, rest = Reader.next ?most:engine.most ~tail w of_ q ~from ~docs ~bytes ~give ~size in
+      (taken, match rest with None -> Nothing | Some rest -> Rest rest)
+  in
+  let reading f =
+    if of_.life <> life then Query.Refused.refuse 175 "the collection was dropped while a cursor was reading it: %s" of_.name;
+    reading engine ?tx ?pace f
+  in
+  let taken, rest =
+    match rest with
+    | _ when docs <= 0 -> ([], rest)
+    | Nothing -> ([], Nothing)
+    | Made made -> some_of made
+    | Rest rest -> reading (read (Some rest))
+    | All -> reading (read None)
+  in
+  cursor.rest <- rest;
+  taken
+
+let next ?tx ?pace cursor docs =
+  next_with ?tx ?pace cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~make:Fun.id ~size:(fun _ -> 0)
+
+let next_encoded ?tx ?pace cursor ~docs ~bytes =
+  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Codec.encode (Reader.project cursor.q raw) in
+  next_with ?tx ?pace cursor ~docs ~bytes ~give ~make:Codec.encode ~size:String.length
+
 let on_scan = Reader.on_scan
 
 (* ---- observing ---------------------------------------------------------------------------------------------- *)
@@ -376,6 +441,7 @@ let observe_changes t (c : collection) q ~added ~changed ~removed =
   let since = ref max_int in
   let window () =
     reading t (fun w ->
+        Views.refuse w c;
         since := Store.id w.txn;
         Reader.find ?most:t.most w c q ~give:Raw.decode)
   in
@@ -399,11 +465,36 @@ let watch (c : collection) f =
 
 let fence (c : collection) k = Fanout.on_drained c.fan k
 
+(* Another process says nothing when it writes, and one of those who wait here looks for all of them. *)
+let look_for_others t =
+  Eio.Mutex.use_ro t.looking (fun () ->
+      let rec look last =
+        Eio_unix.sleep 0.02;
+        let now = Store.read t.store Store.id in
+        if now <> last && now <> t.seen then List.iter Eio.Condition.broadcast [ t.logged; t.elsewhere ];
+        look now
+      in
+      look (-1))
+
+let wait_for_more t (c : collection) ~seconds look =
+  let bell = Eio.Condition.create () in
+  let ring _ = Eio.Condition.broadcast bell in
+  let sub = Fanout.subscribe c.fan ~ready:true ring in
+  let found () = Some (Eio.Condition.loop_no_mutex bell look) and nothing () = Eio_unix.sleep seconds; None in
+  let elsewhere () = Eio.Condition.loop_no_mutex t.elsewhere (fun () -> ring (); None) in
+  Fun.protect ~finally:(fun () -> Fanout.unsubscribe c.fan sub) (fun () -> Eio.Fiber.any [ found; nothing; elsewhere; (fun () -> look_for_others t) ])
+
+let await t c ~seconds look = match look () with None when seconds > 0. -> wait_for_more t c ~seconds look | found -> found
+
 (* ---- the catalog ---------------------------------------------------------------------------------------------- *)
 
 let specs (c : collection) = List.map (fun (i : Catalog.index) -> i.spec) c.indexes
-let index_names c = List.map (fun (s : Query.Key.spec) -> s.name) (specs c)
+let index_names c = List.map (fun (s : Query.Key.spec) -> s.name) (indexes c)
 let validation (c : collection) = c.validation
+let kind (c : collection) = c.kind
+let is_view (c : collection) = match c.kind with View _ -> true | Ordinary | Capped _ | Clustered _ | Series _ -> false
+let uuid (c : collection) = c.uuid
+let options (c : collection) = Bson.Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation @ Kind.options c.kind)
 let at_a_time = 1000
 
 let command t w name what v = Write.command t.write w name what v
@@ -431,34 +522,32 @@ let fill t c index =
     submit t ~alone:true (fun w -> drop_index_logged t w c index.spec);
     raise e
 
+(* the fields whose dates say when a document is over, and after how many seconds *)
+let expiring (c : collection) =
+  let by_index (i : Catalog.index) = match (i.spec.expire_after, i.spec.fields) with Some seconds, [ field ] when i.ready -> Some (field.name, seconds) | _ -> None in
+  let by_kind = match c.kind with Clustered { expire_after = Some seconds; _ } -> [ ("_id", float_of_int seconds) ] | _ -> [] in
+  by_kind @ List.filter_map by_index c.indexes
+
 let expire t =
   let now = Unix.gettimeofday () in
-  List.iter
-    (fun (c : collection) ->
-      List.iter
-        (fun (i : Catalog.index) ->
-          match (i.spec.expire_after, i.spec.fields) with
-          | Some seconds, [ field ] when i.ready ->
-            let limit = Bson.Date (Int64.of_float ((now -. seconds) *. 1000.)) in
-            let old = (field.name, Bson.doc [ ("$lt", limit) ]) in
-            (* others write in between *)
-            let rec go () =
-              let found = find t c ~limit:at_a_time ~fields:(Bson.doc [ ("_id", Bson.int 1) ]) (Bson.doc [ old ]) in
-              if found <> [] then begin
-                let ids = Bson.array (List.filter_map (fun d -> Bson.get d "_id") found) in
-                ignore (remove t c (Bson.doc [ ("_id", Bson.doc [ ("$in", ids) ]); old ]));
-                if List.compare_length_with found at_a_time = 0 then (breathe (); go ())
-              end
-            in
-            go ()
-          | _ -> ())
-        c.indexes)
-    (Catalog.all t.catalog)
+  let expire_by c (field, seconds) =
+    let old = (field, Bson.doc [ ("$lt", Date (Int64.of_float ((now -. seconds) *. 1000.))) ]) in
+    (* others write in between *)
+    let rec go () =
+      let found = find t c ~limit:at_a_time ~fields:(Bson.doc [ ("_id", Bson.int 1) ]) (Bson.doc [ old ]) in
+      if found <> [] then begin
+        let these = Bson.doc [ ("_id", Bson.doc [ ("$in", Bson.array (List.filter_map (fun d -> Bson.get d "_id") found)) ]) ] in
+        ignore (remove t c (Bson.doc [ ("$and", Bson.array [ these; Bson.doc [ old ] ]) ]));
+        if List.compare_length_with found at_a_time = 0 then (breathe (); go ())
+      end
+    in
+    go ()
+  in
+  List.iter (fun c -> List.iter (expire_by c) (expiring c)) (Catalog.all t.catalog)
 
-(* begun by the first index that needs it *)
+(* begun by the first collection that needs it *)
 let watch_expiry t =
-  let needed = List.exists (fun c -> List.exists (fun (s : Query.Key.spec) -> s.expire_after <> None) (specs c)) (Catalog.all t.catalog) in
-  if needed && not t.expiring then begin
+  if (not t.expiring) && List.exists (fun c -> expiring c <> []) (Catalog.all t.catalog) then begin
     t.expiring <- true;
     Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
         while not (Atomic.get t.closed) do
@@ -471,19 +560,21 @@ let watch_expiry t =
 (* what changes the catalog has a transaction to itself, or is part of an open one *)
 let change t ?tx body = match tx with Some tx -> body (to_write tx) | None -> submit t ~alone:true body
 
+let fill_at_once t w c index =
+  let rec go from = Option.iter go (Write.fill t.write w c index ~from ~most:at_a_time) in
+  go ""
+
 let build t ?tx ?pace c spec ~logged =
   if not (Query.Key.known spec (specs c)) then begin
     let at_once = spec.unique || tx <> None in
     let made =
       change t ?tx (fun w ->
+          Views.refuse w c;
           if Query.Key.known spec (specs c) then None
           else paced w pace @@ fun w ->
             if logged then ignore (Write.records t.write w c);
             let index = Catalog.add_index t.catalog w c spec ~ready:at_once in
-            if at_once then begin
-              let rec all from = Option.iter all (Write.fill t.write w c index ~from ~most:at_a_time) in
-              all ""
-            end;
+            if at_once then fill_at_once t w c index;
             if logged then command t w c.name "createIndex" (described spec);
             if at_once then None else Some index)
     in
@@ -525,6 +616,7 @@ let rename_in t (w : Write.work) name into =
   | Some c when List.exists (fun (i : Catalog.index) -> not i.ready) c.indexes ->
     Query.Refused.refuse 117 "an index of %s is being built" name
   | Some c ->
+    Views.refuse w c;
     let target = Catalog.collection t.catalog into in
     let told (c : collection) = Fanout.count c.fan > 0 in
     let docs = if told c || told target then Reader.find w c (query (Bson.doc [])) ~give:Raw.decode else [] in
@@ -542,16 +634,60 @@ let rename_collection t ?(replace = false) name ~into =
         rename_in t w name into;
         command t w name (if over then "renameOver" else "rename") (String into))
 
-let set_validation_in t (w : Write.work) what c v =
-  Catalog.set_validation t.catalog w c v;
-  command t w c.Catalog.name what (Option.fold ~none:Bson.Null ~some:Validation.options v)
+(* ---- its options ------------------------------------------------------------------------------------- *)
 
-let same_validation (c : collection) v = Option.equal Bson.same (Option.map Validation.options c.validation) (Option.map Validation.options v)
+let options_of (w : _ Catalog.work) (c : collection) =
+  Bson.Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation @ Kind.options (Catalog.kind w c))
 
-let create_collection t ?tx c ?validation () =
-  if not (c.Catalog.listed && same_validation c validation) then change t ?tx (fun w -> set_validation_in t w (if c.listed then "validator" else "create") c validation)
+let check_view t ?(shown = Fun.id) name view = reading t (fun w -> Views.check t.catalog w ~shown name view)
+let check_if_view t w (c : collection) = function Kind.View view -> Views.check t.catalog w c.name view | _ -> ()
 
-let set_validation t ?tx c v = if not (same_validation c v) then change t ?tx (fun w -> set_validation_in t w "validator" c v)
+let create_in t (w : Write.work) (c : collection) validation kind =
+  check_if_view t w c kind;
+  Catalog.set_validation t.catalog w c validation;
+  if kind <> Kind.ordinary then Catalog.set_kind t.catalog w c kind;
+  match kind with Capped _ -> ignore (Catalog.add_index t.catalog w c Place.ids ~ready:true) | _ -> ()
+
+let modify_in t (w : Write.work) (c : collection) options =
+  let kind = Kind.changed (Catalog.kind w c) options in
+  check_if_view t w c kind;
+  Catalog.set_validation t.catalog w c (Validation.changed c.validation options);
+  Catalog.set_kind t.catalog w c kind
+
+(* what was is for change streams *)
+let modify_logged t w (c : collection) options =
+  let was = Bson.Document (("uuid", Binary { subtype = 4; data = c.uuid }) :: Bson.fields (options_of w c)) in
+  modify_in t w c options;
+  Oplog.append t.log w.txn Command ~ns:c.name ~id:Null (Document (Codec.encode (Bson.doc [ ("modify", options); ("was", was) ])))
+
+let modify t ?tx c options =
+  change t ?tx (fun w -> modify_logged t w c options);
+  watch_expiry t
+
+let set_validation t ?tx c v = if not (Bson.same (Validation.all v) (Validation.all c.Catalog.validation)) then modify t ?tx c (Validation.all v)
+
+let create_collection t ?tx (c : collection) ?validation ?(kind = Kind.ordinary) () =
+  let create w =
+    match Catalog.existing ~within:w t.catalog c.name with
+    | None ->
+      create_in t w c validation kind;
+      command t w c.name "create" (options_of w c)
+    | Some _ when Bson.same (Document (Kind.options (Catalog.kind w c))) (Document (Kind.options kind)) ->
+      if not (Bson.same (Validation.all validation) (Validation.all c.validation)) then modify_logged t w c (Validation.all validation)
+    | Some _ -> Query.Refused.refuse 48 "%s already exists, but with different options" c.name
+  in
+  change t ?tx create;
+  watch_expiry t
+
+let cap_in t (w : Write.work) (c : collection) size =
+  Views.refuse w c;
+  List.iter (Catalog.drop_index t.catalog w c) c.indexes;
+  if Place.by_id w c then Capped.take_over t.catalog w c ~size;
+  Catalog.set_kind t.catalog w c (Kind.capped size);
+  fill_at_once t w c (Catalog.add_index t.catalog w c Place.ids ~ready:true);
+  Write.make_room t.write w c
+
+let cap t ?tx c ~size = change t ?tx (fun w -> cap_in t w c size; command t w c.Catalog.name "cap" (Bson.int size))
 
 type sizes = { documents : int; weight : int; exact : bool; bytes : int; index_bytes : (string * int) list }
 
@@ -591,17 +727,6 @@ let oplog_read t ~after ?ns ?bytes most =
 let oplog_tail ?bytes t ~from_lsn ~limit = reading t (fun w -> fst (Oplog.read t.log w.txn ~after:{ Oplog.start with lsn = from_lsn } ?bytes limit))
 let has_log t = Oplog.kept t.log
 
-(* Another process says nothing when it writes, and one of those who wait here looks for all of them. *)
-let look_for_others t =
-  Eio.Mutex.use_ro t.looking (fun () ->
-      let rec look last =
-        Eio_unix.sleep 0.02;
-        let now = Store.read t.store Store.id in
-        if now <> last && now <> t.seen then Eio.Condition.broadcast t.logged;
-        look now
-      in
-      look (-1))
-
 let oplog_await t ~after =
   let there () = if Int64.compare (oplog_lsn t) after > 0 then Some () else None in
   if there () = None then Eio.Fiber.first (fun () -> Eio.Condition.loop_no_mutex t.logged there) (fun () -> look_for_others t)
@@ -619,8 +744,9 @@ let apply_command t (e : Oplog.entry) =
   | Some [ ("drop", _) ] -> submit t ~alone:true (fun w -> ignore (drop_in t w e.ns); recorded w)
   | Some [ (("rename" | "renameOver"), String into) ] ->
     submit t ~alone:true (fun w -> ignore (drop_in t w into); rename_in t w e.ns into; recorded w)
-  | Some [ (("create" | "validator"), v) ] ->
-    submit t ~alone:true (fun w -> Catalog.set_validation t.catalog w c (Validation.of_options v); recorded w)
+  | Some [ ("create", options) ] -> submit t ~alone:true (fun w -> create_in t w c (Validation.of_options options) (Kind.of_options options); recorded w)
+  | Some (("modify", options) :: _) -> submit t ~alone:true (fun w -> modify_in t w c options; recorded w)
+  | Some [ ("cap", size) ] -> submit t ~alone:true (fun w -> cap_in t w c (int_of_float (Option.get (Bson.as_float size))); recorded w)
   | _ -> submit t ~alone:false recorded
 
 let oplog_apply t entries =
@@ -656,7 +782,7 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?(oplog_keep = 1_000_0
     let t =
       { store; catalog; log; notes; write = { catalog; log }; most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0;
         queue = Eio.Stream.create 4096; closed = Atomic.make false; ended; crowded = false; at_once = 0; seen = -1; turn = Atomic.make 0;
-        logged = Eio.Condition.create (); looking = Eio.Mutex.create (); held_since = None; expiring = false }
+        logged = Eio.Condition.create (); elsewhere = Eio.Condition.create (); looking = Eio.Mutex.create (); held_since = None; expiring = false }
     in
     Eio.Fiber.fork_daemon ~sw (fun () -> write_all t; Eio.Promise.resolve ending (); `Stop_daemon);
     watch_expiry t;

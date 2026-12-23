@@ -27,8 +27,8 @@ val single : Store.range -> Store.range
 (** Of the records: a point leaves room for one key only, for that is all of an id. *)
 
 val choose :
-  Catalog.collection -> Query.Matcher.t -> Query.Sorter.t -> limited:bool -> count:(scan -> most:int -> int) -> t
-(** [count] is asked where several indexes would do, and says how many entries a scan has. *)
+  Catalog.collection -> Query.Matcher.t -> Query.Sorter.t -> by_id:bool -> limited:bool -> count:(scan -> most:int -> int) -> t
+(** [by_id] is {!Place.by_id}. [count] is asked where several indexes would do, and says how many entries a scan has. *)
 
 val explain : t -> Bson.t
 (** The stages as [explain] names them. *)

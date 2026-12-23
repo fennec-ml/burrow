@@ -34,10 +34,16 @@ let through ask from stages ~docs over =
 (* what comes next, and whether that was the last of it *)
 let next ask (source : Cursors.source) ~docs ~wait =
   match source with
-  | Found _ | Piped _ | Ready _ when docs = 0 -> ([], false, [])
+  | Found _ | Piped _ | Tail _ | Ready _ when docs = 0 -> ([], false, [])
   | Found cursor ->
     let some = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) cursor ~docs ~bytes:most_bytes in
     (some, Engine.at_end cursor, [])
+  | Tail t ->
+    let look () =
+      match Engine.next_encoded ~pace:(Ask.pace ask) t.from ~docs ~bytes:most_bytes with [] when not (Engine.at_end t.from) -> None | some -> Some some
+    in
+    let some = match look () with None when wait > 0. -> Running.waiting ask.running (fun () -> t.look_again ~seconds:wait look) | some -> some in
+    (Option.value ~default:[] some, Engine.at_end t.from, [])
   | Piped p ->
     let some, over = through ask p.from p.through ~docs p.over in
     p.over <- over;
@@ -54,7 +60,10 @@ let next ask (source : Cursors.source) ~docs ~wait =
 (* ---- the first ---------------------------------------------------------------------------------------- *)
 
 let usual = 101
-let left (ask : Ask.t) = Running.deadline ask.running -. Unix.gettimeofday ()
+
+(* the time that a client gives is for all its batches, but not for one that waits *)
+let left (ask : Ask.t) (source : Cursors.source) =
+  match source with Tail { waits = true; _ } -> infinity | _ -> Running.deadline ask.running -. Unix.gettimeofday ()
 
 let keep (ask : Ask.t) ~ns ~no_timeout source =
   let cursors = ask.server.cursors in
@@ -62,12 +71,20 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
   | Int64 id ->
     Option.iter (fun key -> ignore (Session.get ask.server.sessions key)) ask.session;
     let transaction = Option.bind ask.place (fun _ -> Fields.long ask.cmd "txnNumber") in
-    Cursors.add cursors ~id ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~no_timeout ~left:(left ask) source;
+    Cursors.add cursors ~id ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~no_timeout ~left:(left ask source) source;
     id
   | _ -> invalid_arg "Batches: a cursor without a number"
 
-let first ask ~ns ?(only = false) ?(no_timeout = false) ~docs source =
-  let some, ended, more = next ask source ~docs ~wait:0. in
+(* It was understood, and went wrong when it was done. That a cursor has lost its place is not about what it does. *)
+let during what f =
+  let told why = Printf.sprintf "Executor error during %s :: caused by :: %s" what why in
+  try f () with
+  | Refused.Refused (code, why) when code <> 175 && code <> 136 -> Refused.refuse code "%s" (told why)
+  | Answer.Failed e -> raise (Answer.Failed { e with why = told e.why })
+
+let first (ask : Ask.t) ~ns ?(only = false) ?(no_timeout = false) ~docs source =
+  let what = if ask.name = "find" then "find command: " else ask.name ^ " command on namespace: " in
+  let some, ended, more = during (what ^ ns) (fun () -> next ask source ~docs ~wait:0.) in
   let id = if ended || only then 0L else keep ask ~ns ~no_timeout source in
   reply ~id ~ns ~first:true ~more ~seen:(Ask.seen ask) some
 
@@ -79,7 +96,7 @@ let none ns = reply ~id:0L ~ns ~first:true []
 
 let more = Fields.[ ("getMore", Long); ("collection", Text); ("batchSize", Count); ("maxTimeMS", Count); ("term", Any); ("lastKnownCommittedOpTime", Any); ("includeQueryStatsMetrics", Flag) ]
 
-(* a change stream is waited for so long, if the client does not say *)
+(* what is still to come is waited for so long, if the client does not say *)
 let patience = 1.
 
 let same_place (ask : Ask.t) (c : Cursors.cursor) =
@@ -114,16 +131,17 @@ let get_more (ask : Ask.t) =
   Cursors.using ask.server.cursors ~owner:ask.peer.owner ~running:ask.running id (fun c ->
       same_place ask c;
       Running.limit ask.running c.left;
+      let waits = match c.source with Changes _ | Tail { waits = true; _ } -> true | Found _ | Piped _ | Tail _ | Ready _ -> false in
       let wait =
-        match (c.source, Fields.number ask.cmd "maxTimeMS") with
-        | Changes _, Some ms -> float_of_int ms /. 1000.
-        | _, Some _ -> Refused.refuse 2 "cannot set maxTimeMS on getMore command for a non-awaitData cursor"
-        | _, None -> patience
+        match Fields.number ask.cmd "maxTimeMS" with
+        | Some _ when not waits -> Refused.refuse 2 "cannot set maxTimeMS on getMore command for a non-awaitData cursor"
+        | Some ms -> float_of_int ms /. 1000.
+        | None -> if waits then patience else 0.
       in
       let docs = match c.source with Changes _ -> min docs 1000 | _ -> docs in
       or_end ask c (fun ask ->
           Option.iter Failing.more ask.server.failing;
-          let some, ended, more = next ask c.source ~docs ~wait in
+          let some, ended, more = during "getMore" (fun () -> next ask c.source ~docs ~wait) in
           Cursors.spend c (Unix.gettimeofday () -. Running.since ask.running);
           if ended then Cursors.remove ask.server.cursors c;
           reply ~id:(if ended then 0L else id) ~ns:c.ns ~first:false ~more ~seen:(Ask.seen ask) some))
