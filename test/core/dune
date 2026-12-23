@@ -5,6 +5,7 @@
   test_diff
   test_fanout
   test_minimongo
+  test_places
   test_ejson
   test_url
   test_gridfs

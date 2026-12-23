@@ -1,0 +1,109 @@
+(* Places as the keys of an index: that they are found in the cells of an area, and in the order of the keys. *)
+open Hunt_unit
+open Burrow_core
+open Query
+
+let any width = Random.float (2. *. width) -. width
+
+(* as many near the poles and the date line, and in one town, as anywhere *)
+let place () =
+  match Random.int 5 with
+  | 0 -> (any 180., Float.copy_sign (90. -. (10. ** any 3.)) (any 1.) |> Float.max (-90.) |> Float.min 90.)
+  | 1 -> (Float.copy_sign (180. -. Random.float 0.1) (any 1.), any 90.)
+  | 2 -> (13.4 +. any 0.1, 52.5 +. any 0.1)
+  | _ -> (any 180., any 90.)
+
+let near (x, y) far = (Float.max (-180.) (Float.min 180. (x +. any far)), Float.max (-90.) (Float.min 90. (y +. any far)))
+let point (x, y) = Globe.point x y
+
+(* corners around a middle, by their angle *)
+let ring (x, y) far n =
+  let corner i =
+    let angle = 2. *. Float.pi *. float_of_int i /. float_of_int n and far = far *. (0.4 +. Random.float 0.6) in
+    point (Float.max (-180.) (Float.min 180. (x +. (far *. cos angle))), Float.max (-90.) (Float.min 90. (y +. (far *. sin angle))))
+  in
+  Array.init n corner
+
+let on_sphere () =
+  let middle = place () and far = 10. ** (Random.float 5. -. 3.5) in
+  let circle ~least = Area.cap (point middle) ~least ~most:(Globe.chord_of (far *. Float.pi /. 180.)) in
+  match Random.int 6 with
+  | 0 -> circle ~least:(Globe.chord_of (0.5 *. far *. Float.pi /. 180.))
+  | 1 | 2 -> circle ~least:0.
+  | 3 -> Area.round [ Area.figure (Line (ring middle far 5)) ]
+  | 4 -> Area.round [ Area.figure (Point (point middle)); Area.figure (Shape.polygon [ ring (place ()) far 20 ]) ]
+  | _ -> Area.round [ Area.figure (Shape.polygon [ ring middle far (3 + Random.int 40) ]) ]
+
+let on_plane () =
+  let ((x, y) as middle) = (any 180., any 180.) and far = 10. ** (Random.float 5. -. 3.) in
+  match Random.int 3 with
+  | 0 -> Area.Box [| x; y; x +. far; y +. (2. *. far) |]
+  | 1 -> Disc [| x; y; (if Random.bool () then 0. else 0.5 *. far); far |]
+  | _ -> Area.flat (Array.init (3 + Random.int 20) (fun _ -> near middle far))
+
+let covering_has_all ~frame ~area ~cell ~is_on ~is_in =
+  for _ = 1 to 300 do
+    let area = area () in
+    let cells = Cover.cells frame area ~most:(4 + Random.int 60) in
+    let bounds = List.map (fun (c, inside) -> (Cell.first c, Cell.behind c, inside)) cells in
+    let rec in_order = function (_, a, _) :: ((b, _, _) :: _ as rest) -> a <= b && in_order rest | _ -> true in
+    check "one behind the other" (in_order bounds);
+    let middles = List.map (fun ((c : Cell.t), _) -> (c.face, Cell.middle frame c, Cell.half frame c)) cells in
+    for _ = 1 to 100 do
+      (* most of them near the border of one of the cells *)
+      let face, (u, v), half = match middles with [] -> (List.hd frame.faces, (0., 0.), 1.) | l -> List.nth l (Random.int (List.length l)) in
+      let u = u +. any (1.5 *. half) and v = v +. any (1.5 *. half) in
+      let key = Cell.point (cell face u v) in
+      let found = List.find_opt (fun (first, behind, _) -> first <= key && key < behind) bounds in
+      match (found, is_in area face u v) with
+      | _ when not (is_on u && is_on v) -> ()
+      | None, true -> fail "a point of the area is in no cell"
+      | Some (_, _, true), false -> fail "a cell is not inside"
+      | _ -> ()
+    done
+  done
+
+let%test_unit "all points of an area are in its cells, on the sphere" =
+  Random.init 1;
+  let at face u v = Cube.from face (Globe.unit { x = u; y = v; z = 1. }) in
+  covering_has_all ~frame:Cell.sphere ~area:on_sphere ~cell:(fun face u v -> Cell.of_point (at face u v)) ~is_on:(fun _ -> true) ~is_in:(fun area face u v -> Area.has area (at face u v))
+
+let%test_unit "and on the plane" =
+  Random.init 2;
+  let frame = Cell.plane ~from:(-200.) ~until:200. in
+  covering_has_all ~frame ~area:on_plane ~cell:(fun _ x y -> Cell.on_plane frame x y) ~is_on:(fun x -> Float.abs x < 200.) ~is_in:(fun area _ x y -> Area.holds area x y)
+
+let%test_unit "a circle on the sphere is found in degrees, too" =
+  Random.init 3;
+  let frame = Cell.plane ~from:(-180.) ~until:180. in
+  for _ = 1 to 300 do
+    let ((x, y) as middle) = place () and far = 10. ** (Random.float 5. -. 3.) in
+    let area = Area.cap (point middle) ~least:0. ~most:(Globe.chord_of (far *. Float.pi /. 180.)) in
+    let bounds = List.map (fun (c, _) -> (Cell.first c, Cell.behind c)) (Cover.cells frame area ~most:20) in
+    for _ = 1 to 100 do
+      let x, y = if Random.bool () then place () else near (x, y) (2. *. far) in
+      let key = Cell.point (Cell.on_plane frame x y) in
+      if Area.holds area x y && not (List.exists (fun (first, behind) -> first <= key && key < behind) bounds) then fail (Printf.sprintf "%g %g is not found" x y)
+    done
+  done
+
+let%test_unit "keys of cells" =
+  Random.init 4;
+  for _ = 1 to 5000 do
+    let deep = Cell.of_point (point (place ())) in
+    let level = Random.int Cell.deepest in
+    let cell = Cell.above deep level in
+    let other = Cell.of_point (point (place ())) in
+    let within (c : Cell.t) = c.face = cell.face && Cell.above c level = cell in
+    let between key first behind = first <= key && key < behind in
+    check "it is in the one above" (between (Cell.point deep) (Cell.first cell) (Cell.behind cell));
+    check "and another if it is" (between (Cell.point other) (Cell.first cell) (Cell.behind cell) = within other);
+    let part = Cell.above deep (level + Random.int (Cell.deepest - level)) and other = Cell.above other (Random.int Cell.deepest) in
+    let inside = Random.bool () in
+    check "areas too" (between (Cell.area part ~inside) (Cell.first_area cell) (Cell.behind_area cell));
+    check "and no others" (between (Cell.area other ~inside) (Cell.first_area cell) (Cell.behind_area cell) = (other.level >= level && within other));
+    check "inside is next to it" (Cell.area part ~inside:false < Cell.area part ~inside:true);
+    check "so long" (String.length (Cell.area part ~inside) = Cell.size)
+  done
+
+let () = exit (Hunt_unit.run ())
