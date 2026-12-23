@@ -82,7 +82,7 @@
   (:standard \ -open Burrow_core))
  (package burrow))
 
-; With TypeScript, a bundler and the `bson` package, which come over the network.
+; With TypeScript, a bundler, React, Svelte, Vue and the `bson` package, as they are today. They come over the network.
 
 (rule
  (alias registry)
@@ -92,6 +92,7 @@
   check.mjs
   types.ts
   bson.mjs
+  lists.mjs
   (alias ../../npm/package))
  (action
   (run node %{dep:package.mjs} registry)))

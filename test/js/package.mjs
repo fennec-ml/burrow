@@ -1,5 +1,5 @@
 // What `npm pack` makes, installed into an empty project and used from there. With the word "registry" the project also gets
-// TypeScript, a bundler and the `bson` package, for which it needs the network.
+// TypeScript, a bundler, React, Svelte, Vue and the `bson` package, for which it needs the network.
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -42,17 +42,40 @@ await test("a page may forbid what would run text as a program", () => {
 file("package.json", '{ "type": "module", "private": true }');
 install("--offline", packed.filename);
 
+// An example of the README, by something that is in it.
+const readme = readFileSync(beside("../../npm/README.md"), "utf8");
+const example = (part) => [...readme.matchAll(/```\w+\n([^]*?)```/g)].map(([, text]) => text).find((text) => text.includes(part));
+
 await test("the first example of the README, as JavaScript and as TypeScript", () => {
-  const [, example] = readFileSync(beside("../../npm/README.md"), "utf8").match(/```js\n([^]*?)```/);
   for (const name of process.features.typescript ? ["example.js", "example.ts"] : ["example.js"]) {
-    file(name, example);
+    file(name, example("people.insertMany"));
     equal(run("node", name), "[]\n[ 'Ada', 'Grace' ]\n[ 'Ada', 'Grace', 'Tim' ]\n");
   }
 });
 
+await test("its examples for several collections, for plain objects and of the lite edition", () => {
+  file("several.js", `${example("new Database").replace("books.aggregate", "const [book] = $&")}\nconsole.log(book.title, "by", book.by[0].name);`);
+  equal(run("node", "several.js"), "The Dispossessed by Ursula\n");
+
+  const products = [{ tags: ["new", "red"], price: 10, stock: { count: 2 } }, { tags: ["new"], price: 5, stock: { count: 0 } }];
+  const [first, , ...lines] = example("applyUpdate(").split("\n");
+  const asked = lines.filter(Boolean).map((line) => `console.log(JSON.stringify(${line.replace(/;[^;]*$/, "")}));`);
+  file("plain.js", `${first}\nconst products = ${JSON.stringify(products)}, [product] = products;\n${asked.join("\n")}`);
+  same(run("node", "plain.js").trim().split("\n").map((line) => JSON.parse(line)), [
+    true,
+    [products[0]],
+    [products[1], products[0]],
+    { ...products[0], tags: ["new", "red", "sale"], price: 8 },
+    [{ _id: "new", count: 2 }, { _id: "red", count: 1 }],
+  ]);
+
+  file("lite.js", `${example("burrow/lite")}\nconsole.log(new Collection().find().count());`);
+  equal(run("node", "lite.js"), "0\n");
+});
+
 if (process.argv[2] === "registry") {
   // the oldest and the newest that it is for
-  install("typescript@latest", "oldest@npm:typescript@5.0", "bson@latest", "esbuild@latest");
+  install(...["typescript", "bson", "esbuild", "react", "react-dom", "svelte", "vue", "happy-dom"].map((name) => `${name}@latest`), "oldest@npm:typescript@5.0");
 
   await test("its types", () => {
     copyFileSync(beside("types.ts"), join(project, "types.ts"));
@@ -64,6 +87,17 @@ if (process.argv[2] === "registry") {
   await test("the classes of the bson package", () => {
     copyFileSync(beside("bson.mjs"), join(project, "bson.mjs"));
     equal(run("node", "bson.mjs"), "");
+  });
+
+  // each shows the list, and what a write makes of it
+  await test("the live lists of the README, in React, Svelte and Vue", () => {
+    copyFileSync(beside("lists.mjs"), join(project, "lists.mjs"));
+    file("people.js", 'import { Collection } from "@fennec-ml/burrow";\nexport const people = new Collection("people");\n');
+    file("react.jsx", `import { people } from "./people.js";\n${example("useSyncExternalStore")}\nexport { Adults };`);
+    file("adults.svelte", example("<script>"));
+    file("vue.js", `import { onScopeDispose, shallowRef } from "vue";\nimport { people } from "./people.js";\nexport const adults = () => {\n${example("shallowRef")}\nreturn adults;\n};`);
+    const lines = "AdaGrace\nAdaGraceTim\n";
+    equal(run("node", "lists.mjs"), `react\n${lines}on a server: AdaGraceTim\nsvelte\n${lines}vue\n${lines}`);
   });
 
   await test("a bundler leaves out what is not used", () => {

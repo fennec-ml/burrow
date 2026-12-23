@@ -3,6 +3,10 @@
 MongoDB in memory, for browsers and every other JavaScript: its queries, updates and pipelines with the answers that MongoDB gives,
 and live queries that tell you what changes.
 
+```
+npm install @fennec-ml/burrow
+```
+
 ```js
 import { Collection } from "@fennec-ml/burrow";
 
@@ -18,12 +22,8 @@ people.updateOne({ name: "Tim" }, { $inc: { age: 1 } });
 // [], [ "Ada", "Grace" ] and [ "Ada", "Grace", "Tim" ]
 ```
 
-```
-npm install @fennec-ml/burrow
-```
-
 - **The answers of MongoDB.** All query and update operators, all aggregation stages for documents and about 170 expressions, with
-  MongoDB's rules for arrays, missing fields and numbers of different kinds. 2900 answers of a real server are recorded, and every
+  MongoDB's rules for arrays, missing fields and numbers of different kinds. About 3000 answers of a real server are recorded, and every
   version of this package has to give the same.
 - **A better minimongo.** The collection of Meteor, with the names of MongoDB's driver next to those of Meteor, and with pipelines, indexes,
   transactions and validators.
@@ -82,7 +82,7 @@ document that did not change is the same object as before. It returns the functi
 
 With **React**:
 
-```js
+```jsx
 import { useMemo, useSyncExternalStore } from "react";
 
 function useFind(query, deps) {
@@ -91,15 +91,34 @@ function useFind(query, deps) {
     let docs = cursor.fetch();
     return { docs: () => docs, subscribe: (changed) => cursor.subscribe((now) => { docs = now; changed(); }) };
   }, deps);
-  return useSyncExternalStore(live.subscribe, live.docs);
+  return useSyncExternalStore(live.subscribe, live.docs, live.docs);
 }
 
-const adults = useFind(() => people.find({ age: { $gte: 18 } }), []);
+function Adults() {
+  const adults = useFind(() => people.find({ age: { $gte: 18 } }, { sort: { name: 1 } }), []);
+  return <ul>{adults.map((person) => <li key={person._id}>{person.name}</li>)}</ul>;
+}
 ```
 
-In TypeScript that is `function useFind<T, D>(query: () => Cursor<T, D>, deps: DependencyList): D[]`.
+In TypeScript the hook is `function useFind<T, D>(query: () => Cursor<T, D>, deps: DependencyList): D[]`.
 
-With **Svelte**, a cursor is a store: `const adults = people.find({ age: { $gte: 18 } })`, and `{#each $adults as person}`.
+With **Svelte** a cursor is a store:
+
+```svelte
+<script>
+  import { people } from "./people.js";
+  const adults = people.find({ age: { $gte: 18 } }, { sort: { name: 1 } });
+</script>
+
+<ul>{#each $adults as person (person._id)}<li>{person.name}</li>{/each}</ul>
+```
+
+With **Vue** it goes into a `shallowRef`:
+
+```js
+const adults = shallowRef([]);
+onScopeDispose(people.find({ age: { $gte: 18 } }, { sort: { name: 1 } }).subscribe((docs) => { adults.value = docs; }));
+```
 
 With **Meteor**, `new Collection("people", { tracker: Tracker })` makes whatever a computation reads reactive.
 
