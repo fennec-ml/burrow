@@ -28,7 +28,14 @@ let path t name = if valid_name name then Filename.concat t.dir name else raise 
 let open_already t name =
   match Names.find_opt name (Atomic.get t.asked) with Some engine when not (Engine.is_closed engine) -> Some engine | _ -> None
 
-let entries t = if Sys.file_exists t.dir then Sys.readdir t.dir else [||]
+let too_many_files = 264
+
+(* It takes a file to read a directory, and what is wrong is only said in words. *)
+let entries t =
+  let is_for_want_of_files why = List.exists (fun e -> String.ends_with ~suffix:(Unix.error_message e) why) [ Unix.EMFILE; ENFILE ] in
+  match if Sys.file_exists t.dir then Sys.readdir t.dir else [||] with
+  | names -> names
+  | exception Sys_error why when is_for_want_of_files why -> Query.Refused.refuse too_many_files "the databases cannot be looked for: %s" why
 
 (* Many a disk takes "Shop" for "shop", and some "strasse" for "straße": what counts is what the directory is called, or a link to it. *)
 let is_called t name dir = Filename.basename dir = name || Array.mem name (entries t)
@@ -91,8 +98,6 @@ let change t name dir f =
   remember t name engine;
   Bell.ring bell;
   engine
-
-let too_many_files = 264
 
 (* damaged, written by another version, or not ours to read; or this process has as many files open as it may *)
 let open_in t ?log name dir =
