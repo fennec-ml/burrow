@@ -86,6 +86,9 @@ val compare : t -> t -> int
 (** MongoDB's order over all values: by type first, then by value. Numbers of every kind compare by value and exactly, and
     NaN comes before them. Documents compare field by field, so the order of fields counts. *)
 
+val prefix : t -> int
+(** A number in that order: a value with a smaller one comes first. Only {!compare} can tell values with the same one apart. *)
+
 val equal : t -> t -> bool
 (** [equal a b] is [compare a b = 0]: [Int 1] equals [Float 1.0]. *)
 
@@ -98,6 +101,9 @@ val hash : t -> int
 
 val field : string -> (string * t) list -> t option
 (** The first field of that name. *)
+
+val same_name : string -> string -> bool
+(** [String.equal], but sooner done where the first letters differ. *)
 
 val type_rank : t -> int
 (** The place of a value's type in that order; the kinds of number share one. *)

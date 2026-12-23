@@ -94,6 +94,12 @@ let choose w (c : Catalog.collection) records selector order ~reading ~wanted =
   if plan.whole then !on_scan c.name ~selector:(Matcher.source selector);
   again w c plan
 
+let toward w (c : Catalog.collection) records ~index selector =
+  let there = List.find_opt (fun (i : Catalog.index) -> String.equal i.spec.name index && Catalog.usable w i) c.indexes in
+  match Option.bind there (Plan.towards (collection w c records) selector) with
+  | Some plan -> again w c plan
+  | None -> Refused.refuse 175 "query plan killed :: index '%s' dropped" index
+
 let explain w c records plan = Plan.explain (collection w c records) plan
 
 (* ---- following ---------------------------------------------------------------------------------------- *)
@@ -131,9 +137,9 @@ let scan txn records ?at_once { plan; look } =
   let tell look scan = Effort.read look (passed plan (Scan.passed scan)) ~documents:(Scan.documents scan) in
   Store.scan txn ~records ~how:{ once; each = 0; whole } ?at_once ?ending:(Option.map tell look) (List.map (part records) parts)
 
-let nearest txn records ~at_once { look; _ } (n : Catalog.index Plan.nearest) centre =
+let nearest txn records ~at_once ?behind { look; _ } (n : Catalog.index Plan.nearest) centre =
   let way : Near.way =
-    { table = n.index.table; begins = n.begins; values = n.beside; frame = n.frame; points = n.points; once = n.again; whole = Index.whole (Entries n.index) }
+    { table = n.index.table; begins = n.begins; values = n.beside; frame = n.frame; points = n.points; once = n.again; whole = Index.whole (Entries n.index); behind }
   in
   let tell look near = Effort.read look [| Near.keys near |] ~documents:(Near.documents near) in
   Store.nearest txn ~records ~at_once ?ending:(Option.map tell look) way centre

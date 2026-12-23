@@ -250,6 +250,34 @@ let more_indexes c =
   equal "one that lets documents expire" true (List.mem "at" (index_names c));
   refused "the same name for another index" 86 (fun () -> ensure_index c ~name:"at" ~keys ~unique:false ~sparse:false)
 
+(* along a street that goes to the east, a hundredth of a degree from one to the next *)
+let places c =
+  let at lng lat = doc [ ("type", str "Point"); ("coordinates", Bson.array [ Float lng; Float lat ]) ] in
+  ensure_index c ~name:"at" ~keys:(doc [ ("at", str "2dsphere") ]) ~unique:false ~sparse:false;
+  ensure_index c ~name:"kind" ~keys:(doc [ ("kind", int 1); ("at", str "2dsphere") ]) ~unique:false ~sparse:false;
+  let house n = doc [ ("_id", str (Printf.sprintf "%02d" n)); ("kind", str (if n mod 3 = 0 then "cafe" else "shop")); ("at", at (7. +. (0.01 *. float_of_int n)) 50.) ] in
+  ignore (insert_many c (List.init 40 house));
+  let field name q = doc [ (name, doc q) ] and and_ a b = doc (Bson.fields a @ Bson.fields b) in
+  let near ?most lng = field "at" [ ("$near", doc (("$geometry", at lng 50.) :: Option.to_list (Option.map (fun d -> ("$maxDistance", int d)) most))) ] in
+  let found ?skip ?limit selector = List.filter_map (fun d -> Bson.get_string d "_id") (find c (query ~selector ?skip ?limit ())) in
+  equal "the nearest come first" [ "10"; "11"; "09"; "12" ] (found (near 7.102) ~limit:4);
+  equal "those behind them" [ "09"; "12" ] (found (near 7.102) ~skip:2 ~limit:2);
+  equal "no farther than that" [ "10"; "11"; "09" ] (found (near 7.102 ~most:1000));
+  equal "of one kind" [ "09"; "12"; "06" ] (found (and_ (doc [ ("kind", str "cafe") ]) (near 7.102)) ~limit:3);
+  equal "in parts" (found (near 7.102)) (let got = ref [] in iter ~size:7 c (query ~selector:(near 7.102) ()) (fun d -> got := Option.get (Bson.get_string d "_id") :: !got); List.rev !got);
+  let ring = Bson.array (List.map (fun (x, y) -> Bson.array [ Float x; Float y ]) [ (7.095, 49.9); (7.145, 49.9); (7.145, 50.1); (7.095, 50.1); (7.095, 49.9) ]) in
+  let inside = field "at" [ ("$geoWithin", field "$geometry" [ ("type", str "Polygon"); ("coordinates", Bson.array [ ring ]) ]) ] in
+  equal "in a polygon" [ "10"; "11"; "12"; "13"; "14" ] (List.sort compare (found inside));
+  equal "how many" 5 (count c inside);
+  let circle = field "at" [ ("$geoWithin", doc [ ("$centerSphere", Bson.array [ Bson.array [ Float 7.1; Float 50. ]; Float (1. /. 6378.1) ]) ]) ] in
+  equal "in a circle" [ "09"; "10"; "11" ] (List.sort compare (found circle));
+  let stage = doc [ ("$geoNear", doc [ ("near", at 7.102 50.); ("key", str "at"); ("distanceField", str "far"); ("query", doc [ ("kind", str "cafe") ]) ]) ] in
+  let far = List.filter_map (fun d -> Option.map (fun far -> int_of_float far) (Bson.get_float d "far")) (aggregate c [ stage; doc [ ("$limit", int 2) ] ]) in
+  equal "with the distance" [ 858; 1287 ] far;
+  refused "what is no place" 16755 (fun () -> insert c (doc [ ("at", at 200. 50.) ]));
+  equal "one that moves" 1 (update c ~multi:false ~upsert:false (id "39") (set [ ("at", at 7.102 50.) ]));
+  equal "is nearer" [ "39"; "10" ] (found (near 7.102) ~limit:2)
+
 (* the same documents are valid everywhere *)
 let schemas c =
   let property what = doc what in
@@ -568,6 +596,7 @@ let without_transactions db ~settle =
   pipelines db;
   on "indexes" indexes;
   on "more_indexes" more_indexes;
+  on "places" places;
   on "validator" validator;
   on "schemas" schemas;
   files db;

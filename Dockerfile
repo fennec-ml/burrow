@@ -9,10 +9,13 @@
 
 FROM ocaml/opam:alpine-ocaml-5.4 AS build
 WORKDIR /home/opam/burrow
+RUN sudo apk add --no-cache gmp-dev gmp-static
 COPY --chown=opam burrow.opam .
 RUN opam update --quiet && opam install --yes --confirm-level=unsafe-yes --deps-only ./burrow.opam
 COPY --chown=opam . .
-RUN opam exec -- dune build --root . --profile static bin/main.exe \
+ARG VERSION
+RUN if [ -n "$VERSION" ]; then echo "(version $VERSION)" >> dune-project; fi \
+ && opam exec -- dune build --root . --profile static bin/main.exe \
  && mkdir out && cp _build/default/bin/main.exe out/burrow && chmod u+w out/burrow && strip out/burrow \
  && if ldd out/burrow 2>/dev/null; then echo "it is not static" >&2; exit 1; fi \
  && out/burrow --version && sudo mv out /out
@@ -32,7 +35,7 @@ RUN apk add --no-cache tzdata \
 FROM node:24-alpine AS mongosh
 # 2.14.4 lacks a package that it needs
 ARG MONGOSH=2.14.3
-RUN apk add --no-cache bash tzdata && npm install --global --no-fund --no-audit mongosh@$MONGOSH && npm cache clean --force \
+RUN apk add --no-cache bash openssl tzdata && npm install --global --no-fund --no-audit mongosh@$MONGOSH && npm cache clean --force \
  && ln -s "$(command -v mongosh)" /usr/local/bin/mongo && ln -sf /usr/local/bin/burrow /usr/local/bin/docker-entrypoint.sh \
  && ln -s /usr/local/bin/burrow /usr/bin/mongod && mkdir /docker-entrypoint-initdb.d
 COPY --from=around /image/data /data

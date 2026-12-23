@@ -14,7 +14,14 @@ let lock_name = "mongod.lock"
    should be. *)
 let lock path =
   let file = path / lock_name in
-  let fd = try Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o600 with Unix.Unix_error (e, _, _) -> unusable "DBPathInUse: Unable to create/open the lock file: %s (%s). Ensure the user executing mongod is the owner of the lock file and has the appropriate permissions." file (Unix.error_message e) in
+  let fd =
+    try Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o600
+    with Unix.Unix_error (e, _, _) ->
+      unusable
+        "DBPathInUse: Unable to create/open the lock file: %s (%s). Ensure the user executing mongod is the owner of the lock file and has the appropriate \
+         permissions."
+        file (Unix.error_message e)
+  in
   match Unix.lockf fd F_TLOCK 0 with
   | () -> fd
   | exception Unix.Unix_error (e, _, _) ->
@@ -70,7 +77,10 @@ let sweep parent =
     | exception Unix.Unix_error (ENOENT, _, _) -> false
   in
   let names = try Sys.readdir parent with Sys_error _ -> [||] in
-  Array.iter (fun name -> if String.starts_with ~prefix name && is_left (parent / name) then try remove (parent / name) with Unix.Unix_error _ | Sys_error _ -> ()) names
+  let sweep_one name =
+    if String.starts_with ~prefix name && is_left (parent / name) then try remove (parent / name) with Unix.Unix_error _ | Sys_error _ -> ()
+  in
+  Array.iter sweep_one names
 
 let temporary () =
   let parent = Filename.get_temp_dir_name () in

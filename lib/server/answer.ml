@@ -6,6 +6,23 @@ type t = (string * Codec.part) list
 let value name v : string * Codec.part = (name, Value v)
 let values fields : t = List.map (fun (name, v) -> value name v) fields
 
+(* ---- what it says ----------------------------------------------------------------------------------------- *)
+
+let found name (t : t) = match List.assoc_opt name t with Some (Value v) -> Some v | _ -> None
+let number name t = match found name t with Some (Bson.Int n) -> n | _ -> 0
+
+let is_refused t = match found "ok" t with Some (Float 0.) -> true | _ -> false
+
+let returned ~name (t : t) =
+  match (name, List.assoc_opt "cursor" t) with
+  | ("find" | "aggregate" | "getMore" | "bulkWrite"), Some (Parts ((_, Raws batch) :: _)) -> Some (List.length batch)
+  | "distinct", _ -> ( match found "values" t with Some (Array l) -> Some (List.length l) | _ -> None)
+  | "count", _ -> Some 1
+  | ("findAndModify" | "findandmodify"), _ -> Some (if found "value" t = Some Null then 0 else 1)
+  | _ -> None
+
+(* ---- errors ------------------------------------------------------------------------------------------------ *)
+
 type error = { code : int; why : string; more : (string * Bson.t) list }
 
 exception Failed of error
@@ -30,4 +47,4 @@ let has_errors (t : t) =
 
 let conflict why = raise (Failed { code = 112; why; more = [] })
 let now () = Bson.Date (Int64.of_float (Unix.gettimeofday () *. 1000.))
-let time (t, i) = Bson.Timestamp { t; i }
+let time = Clock.timestamp

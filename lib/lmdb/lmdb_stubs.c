@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <string.h>
+#include <sys/statvfs.h>
 
 #define CAML_NAME_SPACE
 #include <caml/alloc.h>
@@ -89,15 +90,22 @@ value burrow_env_copy(value v, value path, value compact) {
 
 value burrow_env_usage(value v) {
   CAMLparam1(v);
-  CAMLlocal1(pair);
+  CAMLlocal1(usage);
+  MDB_env *env = Env_val(v)->lmdb;
   MDB_envinfo info;
   MDB_stat stat;
-  check(mdb_env_info(Env_val(v)->lmdb, &info));
-  check(mdb_env_stat(Env_val(v)->lmdb, &stat));
-  pair = caml_alloc_tuple(2);
-  Store_field(pair, 0, caml_copy_int64((int64_t)(info.me_last_pgno + 1) * stat.ms_psize));
-  Store_field(pair, 1, caml_copy_int64((int64_t)Env_val(v)->most));
-  CAMLreturn(pair);
+  mdb_filehandle_t file;
+  struct statvfs disk;
+  check(mdb_env_info(env, &info));
+  check(mdb_env_stat(env, &stat));
+  check(mdb_env_get_fd(env, &file));
+  if (fstatvfs(file, &disk) != 0) check(errno);
+  usage = caml_alloc_tuple(4);
+  Store_field(usage, 0, caml_copy_int64((int64_t)(info.me_last_pgno + 1) * stat.ms_psize));
+  Store_field(usage, 1, caml_copy_int64((int64_t)Env_val(v)->most));
+  Store_field(usage, 2, caml_copy_int64((int64_t)disk.f_blocks * disk.f_frsize));
+  Store_field(usage, 3, caml_copy_int64((int64_t)disk.f_bavail * disk.f_frsize));
+  CAMLreturn(usage);
 }
 
 value burrow_sync_names(value path) {
@@ -110,6 +118,20 @@ value burrow_sync_names(value path) {
   check(rc);
   CAMLreturn(Val_unit);
 }
+
+/* ---- between processes ------------------------------------------------------ */
+
+value burrow_bell_queue(value env) {
+  int queue;
+  check(burrow_bell_open(Env_val(env), &queue));
+  return Val_int(queue);
+}
+
+value burrow_bell_empty(value queue) { burrow_bell_heard(Int_val(queue)); return Val_unit; }
+value burrow_bell_await(value env) { burrow_bell_wait(Env_val(env)); return Val_unit; }
+value burrow_bell_sound(value env) { burrow_bell_ring(Env_val(env)); return Val_unit; }
+value burrow_time_begin(value env) { return Val_long((intnat)burrow_time_give(Env_val(env))); }
+value burrow_time_seen(value env, value time) { return Val_bool(burrow_time_settle(Env_val(env), (uint64_t)Long_val(time))); }
 
 /* ---- transactions --------------------------------------------------------- */
 
@@ -201,6 +223,25 @@ value burrow_bytes(value txn, value dbi) {
   MDB_stat stat;
   check(mdb_stat(Txn_val(txn), Dbi_val(dbi), &stat));
   return Val_long((stat.ms_branch_pages + stat.ms_leaf_pages + stat.ms_overflow_pages) * stat.ms_psize);
+}
+
+/* What was freed, and can be written to again once nobody reads it any more: LMDB keeps it in a table of its own, in lists
+   that begin with their length. */
+value burrow_free_bytes(value txn) {
+  MDB_cursor *cursor;
+  MDB_stat stat;
+  MDB_val key, list;
+  size_t pages = 0, length;
+  int rc;
+  check(mdb_env_stat(mdb_txn_env(Txn_val(txn)), &stat));
+  check(mdb_cursor_open(Txn_val(txn), 0, &cursor));
+  while ((rc = mdb_cursor_get(cursor, &key, &list, MDB_NEXT)) == 0) {
+    memcpy(&length, list.mv_data, sizeof length);
+    pages += length;
+  }
+  mdb_cursor_close(cursor);
+  if (rc != MDB_NOTFOUND) check(rc);
+  return Val_long(pages * stat.ms_psize);
 }
 
 value burrow_put(value txn, value dbi, value key, value data) {

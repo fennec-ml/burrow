@@ -43,12 +43,14 @@ let names =
   [ "$match"; "$project"; "$addFields"; "$set"; "$unset"; "$replaceRoot"; "$replaceWith"; "$sort"; "$skip"; "$limit"; "$sample"; "$count"; "$group"; "$sortByCount";
     "$bucket"; "$bucketAuto"; "$unwind"; "$redact"; "$lookup"; "$graphLookup"; "$unionWith"; "$facet"; "$setWindowFields"; "$fill"; "$densify"; "$geoNear";
     "$documents"; "$out"; "$merge"; "$collStats"; "$indexStats"; "$planCacheStats"; "$currentOp"; "$listSessions"; "$listLocalSessions"; "$queryStats";
-    "$querySettings"; "$changeStream"; "$search"; "$searchMeta"; "$vectorSearch"; "$listSearchIndexes" ]
+    "$querySettings"; "$changeStream"; "$changeStreamSplitLargeEvent"; "$search"; "$searchMeta"; "$vectorSearch"; "$listSearchIndexes" ]
 
 let of_spec : Bson.t -> string * Bson.t = function
   | Document [ ((name, _) as stage) ] -> if List.mem name names then stage else refuse 40324 "Unrecognized pipeline stage name: '%s'" name
   | Document _ -> refuse 40323 "A pipeline stage specification object must contain exactly one field."
   | _ -> refuse 14 "Each element of the 'pipeline' array must be an object"
+
+let check_length stages = if List.compare_length_with stages 1000 > 0 then refuse 7749501 "Pipeline length must be no longer than 1000 stages."
 
 (* ---- more of them, or fewer --------------------------------------------------------------------- *)
 
@@ -118,15 +120,15 @@ let redact ?(vars = []) e : Flow.stage =
   Flow.filter_map (fun doc -> let doc = Scored.bare doc in root := doc; visible doc)
 
 (* The first so many in the order of what each is worth, or all of them. *)
-let first most compare worth : Flow.stage =
+let first ?(prefix = Fun.const 0) compare worth most : Flow.stage =
   Flow.gather (fun () ->
-      let best = Best.make (Option.value ~default:max_int most) (fun (a, _) (b, _) -> compare a b) in
+      let best = Best.make ~prefix:(fun (a, _) -> prefix a) (Option.value ~default:max_int most) (fun (a, _) (b, _) -> compare a b) in
       { add = (fun doc -> Best.add best (worth doc, doc)); result = (fun () -> Seq.map snd (List.to_seq (Best.list best))) })
 
 let sort ?(vars = []) spec =
   if spec = Bson.Document [] then refuse 15976 "$sort stage must have at least one sort key";
   let order = Sorter.compile ~scored:(Scored.is_known vars) spec in
-  (List.map fst (Sorter.fields order), fun most -> first most (Sorter.compare_keys order) (Sorter.key order))
+  (List.map fst (Sorter.fields order), first ~prefix:(Sorter.prefix order) (Sorter.compare_keys order) (Sorter.key order))
 
 (* an order made by chance *)
 let sample spec =
@@ -137,7 +139,7 @@ let sample spec =
     | None when Bson.compare size (Int 0) > 0 -> None
     | _ -> refuse 28747 "size argument to $sample must be a positive integer, not %s" (Bson.to_string size)
   in
-  first most Float.compare (fun _ -> Id.random ())
+  first Float.compare (fun _ -> Id.random ()) most
 
 let count (spec : Bson.t) : Flow.stage =
   let name =
@@ -159,6 +161,7 @@ let count (spec : Bson.t) : Flow.stage =
 
 (* As with an aggregation, the names of all come first and then what each is given; what is not for updates comes last. *)
 let update ?(vars = []) stages =
+  check_length stages;
   let vars = Expr.at_one_time vars in
   let read (name, spec) =
     match name with

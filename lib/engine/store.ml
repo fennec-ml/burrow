@@ -103,13 +103,16 @@ let confirm t id = if t.durability = Full then within t (fun () -> save t id)
 let durability t = t.durability
 let saving t = Atomic.get t.saving <> None
 
+let newest t = within t (fun () -> L.newest t.env)
+let bell t = within t (fun () -> guarded L.bell t.env)
+let listen t = within t (fun () -> L.listen t.env)
+let ring t = try within t (fun () -> L.ring t.env) with Closed -> ()
+let give_time t : Clock.time = L.give_time t.env
+let settle t (time : Clock.time) = within t (fun () -> L.settle t.env time)
+
 let backup t ~dir ~compact =
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
   within t (fun () -> Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ()))
-
-type usage = { used_bytes : int64; map_bytes : int64 }
-
-let usage t = within t (fun () -> let used_bytes, map_bytes = L.env_usage t.env in { used_bytes; map_bytes })
 
 (* ---- transactions ---------------------------------------------------------------- *)
 
@@ -136,6 +139,13 @@ let recycle t txn = end_ txn; L.reset txn.raw; push t.idle txn.raw
 let read t f =
   let txn = fresh (reading t) in
   match f txn with x -> recycle t txn; x | exception e -> recycle t txn; raise e
+
+type usage = { used_bytes : int64; free_bytes : int64; map_bytes : int64; disk_bytes : int64; disk_free_bytes : int64 }
+
+let usage t =
+  read t (fun txn ->
+      let used_bytes, map_bytes, disk_bytes, disk_free_bytes = L.env_usage t.env in
+      { used_bytes; free_bytes = Int64.of_int (L.free_bytes txn.raw); map_bytes; disk_bytes; disk_free_bytes })
 
 let begin_read t = let txn = fresh (reading t) in push t.kept txn.raw; txn
 let go_on t txn f = within t (fun () -> f txn)
@@ -217,6 +227,10 @@ let nearest txn ~records ~at_once ?(ending = ignore) way centre =
 
 let walk txn db ?at_once ?(rev = false) ?(certain = true) range =
   scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain } ]
+
+let between ~was ~now =
+  let open_ () = Between.open_ ~was:((fst was).raw, snd was) ~now:((fst now).raw, snd now) in
+  Option.map (fun changes -> (changes, hold (fst was) (fun () -> Between.close changes))) (guarded open_ ())
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in
