@@ -18,6 +18,7 @@
   test_places
   test_plans
   test_random
+  test_series
   test_store
   test_elsewhere
   test_transactions

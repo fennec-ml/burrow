@@ -31,3 +31,6 @@ val check : Catalog.t -> _ Catalog.work -> ?shown:(string -> string) -> ?collati
 val refuse : _ Catalog.work -> Catalog.collection -> unit
 (** To be called before something is done to a collection that cannot be done to a view.
     @raise Query.Refused.Refused (166) *)
+
+val refuse_to_observe : _ Catalog.work -> Catalog.collection -> unit
+(** Neither a view nor a time series tells what changes in it. *)

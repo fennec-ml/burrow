@@ -6,7 +6,9 @@ type by =
   | Fields of Query.Grouping.t  (** a [$group]: its documents *)
   | Values of Query.Path.t  (** a [distinct]: each value at the path, once *)
 
-val create : by -> t
+val create : ?passing:bool -> by -> t
+(** [passing] is for documents that are gone when the next ones come, as {!Columns.documents} are. *)
+
 val close : t -> unit
 
 val add : t -> Raw.t list -> bool

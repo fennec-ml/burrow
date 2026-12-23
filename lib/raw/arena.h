@@ -8,8 +8,8 @@
 
 typedef struct arena { struct arena *next; size_t used, room; unsigned char at[]; } arena;
 
-/* a copy, or NULL */
-static inline void *keep(arena **all, const void *p, size_t size) {
+/* so many bytes, or NULL */
+static inline void *allot(arena **all, size_t size) {
   arena *a = *all;
   if (!a || a->room - a->used < size) {
     size_t room = !a ? 1024 : a->room < 1 << 16 ? 4 * a->room : 1 << 16;
@@ -19,10 +19,14 @@ static inline void *keep(arena **all, const void *p, size_t size) {
     *a = (arena){ *all, 0, room };
     *all = a;
   }
-  void *to = a->at + a->used;
-  memcpy(to, p, size);
   a->used += size;
-  return to;
+  return a->at + a->used - size;
+}
+
+/* a copy, or NULL */
+static inline void *keep(arena **all, const void *p, size_t size) {
+  void *to = allot(all, size);
+  return to ? memcpy(to, p, size) : NULL;
 }
 
 static inline void forget(arena *a) {

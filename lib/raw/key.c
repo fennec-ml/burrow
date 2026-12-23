@@ -9,19 +9,6 @@
 
 /* ---- bytes ---------------------------------------------------------------------------------- */
 
-int put(buffer *b, const void *p, size_t n) {
-  if (b->size + n > b->room) {
-    size_t room = 2 * (b->size + n) + 64;
-    uint8_t *at = realloc(b->at, room);
-    if (!at) return 0;
-    b->at = at;
-    b->room = room;
-  }
-  memcpy(b->at + b->size, p, n);
-  b->size += n;
-  return 1;
-}
-
 void turn_around(buffer *b, size_t from) {
   uint8_t *p = b->at + from, *end = b->at + b->size;
   for (uint64_t n; end - p >= 8; p += 8) { memcpy(&n, p, 8); n = ~n; memcpy(p, &n, 8); }

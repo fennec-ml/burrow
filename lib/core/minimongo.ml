@@ -401,7 +401,8 @@ let aggregate ?others ?collation t stages =
     in
     let write_into target =
       match o.how with
-      | Anew -> let docs = Lazy.force docs in ignore (remove target (Document [])); insert_all target docs
+      | Anew (Some _) -> Refused.refuse 72 "there are no time series here"
+      | Anew None -> let docs = Lazy.force docs in ignore (remove target (Document [])); insert_all target docs
       | Merged merging ->
         let collation = (Atomic.get target.state).collation in
         let into = Output.merge_into { collation; indexes = indexes target; insert = (fun d -> insert_all target [ d ]); update = update target } merging in

@@ -22,6 +22,7 @@ type collection = Catalog.collection
 
 val open_ :
   sw:Eio.Switch.t ->
+  ?name:string ->
   ?durability:Store.durability ->
   ?map_size:int ->
   ?max_dbs:int ->
@@ -31,6 +32,7 @@ val open_ :
   string ->
   t
 (** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}.
+    @param name what [$out] and [$merge] call this database, if they do; that of the directory unless given
     @param durability [Full] unless given
     @param map_size the most bytes the file can grow to, 64 terabytes
     @param max_dbs how many collections and indexes there can be, 4096

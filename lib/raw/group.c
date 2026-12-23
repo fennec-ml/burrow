@@ -16,12 +16,13 @@
 #include "key.h"
 
 typedef struct { double sum, lost, plain; int64_t ints, longs, doubles; } total; /* Query.Total */
-typedef union { total total; raw value; } state; /* a value with no type is none yet */
+typedef union { total total; struct { raw value; uint32_t room; }; } state; /* a value with no type is none yet */
 typedef struct { const uint8_t *key; size_t key_size; uint32_t hash; } group; /* its values follow, and the states */
 enum { COUNT, SUM, AVERAGE, MIN, MAX, FIRST, LAST };
 
 typedef struct {
   uint32_t by, folds, count, room, given; /* given: so many were asked for already */
+  int passing; /* the documents do not stay where they are */
   size_t size; /* of a group with all that follows */
   char *groups;
   uint32_t *slots, slots_room; /* by their hash, from 1 on */
@@ -85,6 +86,22 @@ static int compare_raws(table *t, raw a, raw b, int *c) {
   return 1;
 }
 
+/* Of a document that passes by only a copy can be kept, and the next one takes its place. */
+static enum outcome remember(table *t, state *s, raw v) {
+  if (t->passing) {
+    uint8_t *to = (uint8_t *)s->value.at;
+    if (v.size > s->room) {
+      uint32_t room = v.size < 16 ? 16 : 2 * v.size;
+      if (!(to = allot(&t->keys, room))) return NO_MEMORY;
+      s->room = room;
+    }
+    if (v.size) memcpy(to, v.at, v.size);
+    v.at = to;
+  }
+  s->value = v;
+  return DONE;
+}
+
 static enum outcome step(table *t, state *s, value fold, raw doc) {
   raw v = doc;
   int kind = Tag_val(fold), c;
@@ -99,10 +116,9 @@ static enum outcome step(table *t, state *s, value fold, raw doc) {
         if (!compare_raws(t, v, s->value, &c)) return GIVEN_UP;
         if (kind == MIN ? c >= 0 : c <= 0) return DONE;
       }
-      s->value = v;
-      return DONE;
-    case FIRST: if (!s->value.type) s->value = v; return DONE;
-    default: s->value = v; return DONE;
+      return remember(t, s, v);
+    case FIRST: return s->value.type ? DONE : remember(t, s, v);
+    default: return remember(t, s, v);
   }
 }
 
@@ -139,7 +155,10 @@ static group *its_group(table *t) {
   memset(g, 0, t->size);
   *g = (group){ keep(&t->keys, t->key.at, t->key.size), t->key.size, h };
   if (!g->key) return NULL;
-  memcpy(values_of(g), t->found, t->by * sizeof(raw));
+  raw *values = values_of(g);
+  memcpy(values, t->found, t->by * sizeof(raw));
+  for (uint32_t i = 0; t->passing && i < t->by; i++)
+    if (!(values[i].at = keep(&t->keys, values[i].at, values[i].size))) return NULL;
   t->slots[at] = ++t->count;
   return g;
 }
@@ -169,12 +188,13 @@ static uint32_t length(value l) {
   return n;
 }
 
-value burrow_group_create(value by, value folds) {
+value burrow_group_create(value by, value folds, value passing) {
   uint32_t values = length(by), states = length(folds);
   table *t = calloc(1, sizeof(table) + values * sizeof(raw) + states);
   if (!t) caml_raise_out_of_memory();
   t->by = values;
   t->folds = states;
+  t->passing = Bool_val(passing);
   t->size = sizeof(group) + values * sizeof(raw) + states * sizeof(state);
   t->kinds = (uint8_t *)(t->found + values);
   for (uint32_t i = 0; i < states; i++, folds = Field(folds, 1)) t->kinds[i] = Tag_val(Field(folds, 0));
