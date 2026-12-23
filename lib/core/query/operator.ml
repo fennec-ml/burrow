@@ -17,6 +17,10 @@ let index name =
 let puts change = { change = (fun _ v -> change v); kind = Puts }
 let type_name v = if v == missing then "missing" else Schema.type_name v
 
+(* what is said of the place where an operator cannot be applied *)
+let last path = List.hd (List.rev (String.split_on_char '.' path))
+let id c = Option.fold ~none:"no id" ~some:(fun id -> "_id: " ^ Bson.to_string id) (Bson.get c.doc "_id")
+
 (* ---- values ------------------------------------------------------------------------- *)
 
 let put v old = if old != missing && Bson.same v old then None else Some v
@@ -32,48 +36,61 @@ let number (v : Bson.t) (old : Bson.t) =
   in
   if equal then None else Some v
 
-let arithmetic name combine absent by =
-  if not (Num.is_number by) then refuse 14 "Cannot %s with non-numeric argument: %s" name (Bson.to_string by);
-  fun v ->
+let arithmetic name ~verb ~path combine absent by =
+  if not (Num.is_number by) then refuse 14 "Cannot %s with non-numeric argument: {%s: %s}" verb path (Bson.to_string by);
+  let too_large c (v : Bson.t) =
+    let shown = match v with Int64 n -> Printf.sprintf "(NumberLong)%Ld" n | v -> "(NumberInt)" ^ Bson.to_string v in
+    refuse 2 "Failed to apply %s operations to current value (%s) for document {%s}" name shown (id c)
+  in
+  let change c v =
     if v == missing then Some absent
-    else if not (Num.is_number v) then refuse 14 "Cannot apply %s to a value of non-numeric type %s" name (type_name v)
-    else match combine v by with Some w -> number w v | None -> refuse 2 "Failed to apply %s: the result is not a 64-bit integer" name
+    else if not (Num.is_number v) then
+      refuse 14 "Cannot apply %s to a value of non-numeric type. {%s} has the field '%s' of non-numeric type %s" name (id c) (last path) (type_name v)
+    else match combine v by with Some w -> number w v | None -> too_large c v
+  in
+  { change; kind = Puts }
 
-let bit (operand : Bson.t) =
+let bit ~path (operand : Bson.t) =
   let operation (name, (by : Bson.t)) =
     let f =
       match name with
       | "and" -> Int64.logand
       | "or" -> Int64.logor
       | "xor" -> Int64.logxor
-      | _ -> refuse 2 "The $bit modifier only supports 'and', 'or', and 'xor', not '%s'" name
+      | _ -> refuse 2 "The $bit modifier only supports 'and', 'or', and 'xor', not '%s' which is an unknown operator: {%s: %s}" name name (Bson.to_string by)
     in
     match by with
     | Int _ | Int64 _ -> (f, by)
-    | _ -> refuse 2 "The $bit modifier field must be an Integer(32/64 bit); a '%s' is not supported here" (type_name by)
+    | _ -> refuse 2 "The $bit modifier field must be an Integer(32/64 bit); a '%s' is not supported here: {%s: %s}" (type_name by) name (Bson.to_string by)
   in
   let operations =
     match operand with
     | Document (_ :: _ as l) -> List.map operation l
-    | _ -> refuse 2 "The $bit modifier takes {and: #}, {or: #} or {xor: #}, and no %s" (type_name operand)
+    | Document [] -> refuse 2 "You must pass in at least one bitwise operation. The format is: {$bit: {field: {and/or/xor: #}}"
+    | _ -> refuse 2 "The $bit modifier is not compatible with a %s. You must pass in an embedded document: {$bit: {field: {and/or/xor: #}}" (type_name operand)
   in
-  let long : Bson.t -> int64 = function
+  let long c : Bson.t -> int64 = function
     | Int n -> Int64.of_int n
     | Int64 n -> n
-    | v -> refuse 2 "Cannot apply $bit to a value of non-integral type %s" (type_name v)
+    | v -> refuse 2 "Cannot apply $bit to a value of non-integral type.%s has the field %s of non-integer type %s" (id c) (last path) (type_name v)
   in
-  let apply v (f, by) : Bson.t =
-    let r = f (long v) (long by) in
+  let apply c v (f, by) : Bson.t =
+    let r = f (long c v) (long c by) in
     match (v, by) with Bson.Int _, Bson.Int _ -> Int (Int64.to_int r) | _ -> Int64 r
   in
-  fun old -> put (List.fold_left apply (if old == missing then Bson.Int 0 else old) operations) old
+  { change = (fun c old -> put (List.fold_left (apply c) (if old == missing then Bson.Int 0 else old) operations) old); kind = Puts }
 
 let current_date now (operand : Bson.t) =
   match operand with
   | Bool _ | Document [ ("$type", String "date") ] -> fun _ -> Some (Bson.Date (match now with Some ms -> ms | None -> !Calendar.now ()))
   | Document [ ("$type", String "timestamp") ] ->
     fun _ -> Some (match now with Some ms -> Timestamp { t = Int64.to_int (Int64.div ms 1000L); i = 1 } | None -> Calendar.timestamp ())
-  | _ -> refuse 2 "$currentDate takes true, {$type: 'date'} or {$type: 'timestamp'}, but was given %s" (Bson.to_string operand)
+  | Document d -> (
+    match List.find_opt (fun (name, _) -> name <> "$type") d with
+    | Some (name, _) -> refuse 2 "Unrecognized $currentDate option: %s" name
+    | None -> refuse 2 "The '$type' string field is required to be 'date' or 'timestamp': {$currentDate: {field : {$type: 'date'}}}")
+  | _ ->
+    refuse 2 "%s is not valid type for $currentDate. Please use a boolean ('true') or a $type expression ({$type: 'timestamp/date'})." (type_name operand)
 
 (* ---- arrays ---------------------------------------------------------------------------- *)
 
@@ -81,11 +98,7 @@ let[@tail_mod_cons] rec take n = function x :: l when n > 0 -> x :: take (n - 1)
 let rec drop n = function _ :: l when n > 0 -> drop (n - 1) l | l -> l
 
 (* there are none where nothing is *)
-let elements ?(code = 2) name (v : Bson.t) =
-  match v with
-  | Array l -> l
-  | _ when v == missing -> []
-  | _ -> refuse code "Cannot apply %s to a value of non-array type %s" name (type_name v)
+let elements ~wrong c (v : Bson.t) = match v with Array l -> l | _ when v == missing -> [] | _ -> wrong c (type_name v)
 
 let rec uses name (selector : Bson.t) =
   match selector with
@@ -94,15 +107,13 @@ let rec uses name (selector : Bson.t) =
   | _ -> false
 
 let selector spec =
-  let ban code name = refuse code "%s is not allowed here: %s" name (Bson.to_string spec) in
+  let ban code name = refuse code "%s is not allowed in this context" name in
   List.iter (fun (name, code) -> if uses name spec then ban code name) [ ("$expr", 224); ("$jsonSchema", 224); ("$text", 2) ];
   let selector = Matcher.compile spec in
   if Matcher.near selector <> None then ban 5626500 "$near";
   selector
 
-let each name code : Bson.t -> Bson.t list = function
-  | Array l -> l
-  | v -> refuse code "The argument to $each in %s must be an array but it was of type %s" name (type_name v)
+let each ~wrong : Bson.t -> Bson.t list = function Array l -> l | v -> wrong (type_name v)
 
 (* What a document has at a path, for sorting. An array is taken whole, and one of its elements by a number without zeros. *)
 let rec at names (v : Bson.t) =
@@ -114,16 +125,17 @@ let rec at names (v : Bson.t) =
   | _ -> Null
 
 let sorting (order : Bson.t) =
-  let direction v =
-    match Bson.as_float v with Some 1. -> Fun.id | Some -1. -> Int.neg | _ -> refuse 2 "The $sort element value must be either 1 or -1"
+  let direction what v =
+    match Bson.as_float v with Some 1. -> Fun.id | Some -1. -> Int.neg | _ -> refuse 2 "The %s element value must be either 1 or -1" what
   in
   match order with
-  | Document [] -> refuse 2 "The $sort pattern is empty when it should be a set of fields."
+  | Document [] -> refuse 2 "The sort pattern is empty when it should be a set of fields."
   | Document fields ->
     let field (path, v) =
       let names = String.split_on_char '.' path in
-      if List.mem "" names then refuse 2 "The $sort field '%s' has an empty part" path;
-      (names, direction v)
+      if path = "" then refuse 2 "The sort field cannot be empty";
+      if List.mem "" names then refuse 2 "The sort field is a dotted field but has an empty part: %s" path;
+      (names, direction "sort" v)
     in
     let fields = List.map field fields in
     let key (e : Bson.t) = List.map (fun (names, _) -> match e with Document _ -> at names e | _ -> Bson.Null) fields in
@@ -133,14 +145,15 @@ let sorting (order : Bson.t) =
       | _ -> 0
     in
     fun l -> List.map (fun e -> (key e, e)) l |> List.stable_sort (fun (a, _) (b, _) -> compare fields a b) |> List.map snd
-  | v ->
-    let turn = direction v in
+  | v when Num.is_number v ->
+    let turn = direction "$sort" v in
     List.stable_sort (fun a b -> turn (Bson.compare a b))
+  | _ -> refuse 2 "The $sort is invalid: use 1/-1 to sort the whole element, or {field:1/-1} to sort embedded fields"
 
-let count name v =
+let count ~wrong v =
   match Num.to_int64 v with
   | Some n -> Int64.to_int (Int64.max (Int64.of_int (-endless)) (Int64.min (Int64.of_int endless) n))
-  | None -> refuse 2 "The value for %s must be an integer value but was given %s" name (Bson.to_string v)
+  | None -> wrong (type_name v)
 
 (* before the one at this position of [n], which is counted from the end if it is negative *)
 let put_in values position n l =
@@ -149,9 +162,12 @@ let put_in values position n l =
     let position = if position < 0 then max 0 (n + position) else position in
     take position l @ values @ drop position l
 
-let push (operand : Bson.t) =
+let push ~path (operand : Bson.t) =
   let values, clauses =
-    match operand with Document d when List.mem_assoc "$each" d -> (each "$push" 2 (List.assoc "$each" d), d) | v -> ([ v ], [])
+    match operand with
+    | Document d when List.mem_assoc "$each" d ->
+      (each ~wrong:(refuse 2 "The argument to $each in $push must be an array but it was of type: %s") (List.assoc "$each" d), d)
+    | v -> ([ v ], [])
   in
   let names = List.map fst clauses in
   let known = [ "$each"; "$position"; "$slice"; "$sort" ] in
@@ -159,11 +175,14 @@ let push (operand : Bson.t) =
   if List.compare_lengths names (List.sort_uniq String.compare names) <> 0 then
     refuse 2 "Each clause of $push can be there only once: %s" (Bson.to_string operand);
   let clause name read = Option.map read (List.assoc_opt name clauses) in
-  let position = clause "$position" (count "$position") and slice = clause "$slice" (count "$slice") and sort = clause "$sort" sorting in
+  let position = clause "$position" (count ~wrong:(refuse 2 "The value for $position must be an integer value, not of type: %s"))
+  and slice = clause "$slice" (count ~wrong:(refuse 2 "The value for $slice must be an integer value but was given type: %s"))
+  and sort = clause "$sort" sorting in
   let more = List.length values in
   let cuts n = match slice with Some most -> n + more > abs most | None -> false in
-  let change v =
-    let l = elements "$push" v in
+  let wrong c kind = refuse 2 "The field '%s' must be an array but is of type %s in document {%s}" path kind (id c) in
+  let change c v =
+    let l = elements ~wrong c v in
     let n = List.length l in
     if more = 0 && (n = 0 || Option.is_none sort) && (not (cuts n)) && v != missing then None
     else
@@ -172,91 +191,101 @@ let push (operand : Bson.t) =
       Some (Bson.Array (match slice with Some most when cuts n -> if most < 0 then drop (n + more + most) l else take most l | _ -> l))
   in
   let at_end n = n > 0 && Option.is_none sort && (match position with Some p -> p > n | None -> true) && not (cuts n) in
-  { change = (fun _ v -> change v); kind = Pushes at_end }
+  { change; kind = Pushes at_end }
 
-let add_to_set (operand : Bson.t) =
+let add_to_set ~path (operand : Bson.t) =
   let values =
     match operand with
-    | Document [ ("$each", v) ] -> each "$addToSet" 14 v
+    | Document [ ("$each", v) ] -> each ~wrong:(refuse 14 "The argument to $each in $addToSet must be an array but it was of type %s") v
     | Document (("$each", _) :: _) -> refuse 2 "Found unexpected fields after $each in $addToSet: %s" (Bson.to_string operand)
     | v -> [ v ]
   in
-  let change v =
-    let l = elements "$addToSet" v in
+  let wrong _ = refuse 2 "Cannot apply $addToSet to non-array field. Field named '%s' has non-array type %s" (last path) in
+  let change c v =
+    let l = elements ~wrong c v in
     let add added v = if List.exists (Bson.equal v) l || List.exists (Bson.equal v) added then added else v :: added in
     match List.fold_left add [] values with [] when v != missing -> None | added -> Some (Bson.Array (l @ List.rev added))
   in
-  { change = (fun _ v -> change v); kind = Pushes (fun _ -> true) }
+  { change; kind = Pushes (fun _ -> true) }
 
-let taking ?code name f =
-  let change v =
-    let l = elements ?code name v in
+let taking ~wrong f =
+  let change c v =
+    let l = elements ~wrong c v in
     let kept = f l in
     if List.compare_lengths l kept = 0 then None else Some (Bson.Array kept)
   in
-  { change = (fun _ v -> change v); kind = Takes }
+  { change; kind = Takes }
 
-let without name test = taking name (List.filter (fun e -> not (test e)))
+let without test = taking ~wrong:(fun _ _ -> refuse 2 "Cannot apply $pull to a non-array value") (List.filter (fun e -> not (test e)))
 
 (* A condition is asked of a field that holds the element, a selector of an element that is a document. *)
 let pull (operand : Bson.t) =
-  without "$pull"
+  without
     (match operand with
      | _ when Matcher.is_condition operand -> let field = selector (Document [ ("", operand) ]) in fun e -> Matcher.matches field (Document [ ("", e) ])
      | Document _ -> let selector = selector operand in (function Bson.Document _ as e -> Matcher.matches selector e | _ -> false)
      | _ -> Bson.equal operand)
 
 let pull_all : Bson.t -> t = function
-  | Array l -> without "$pullAll" (fun e -> List.exists (Bson.equal e) l)
+  | Array l -> without (fun e -> List.exists (Bson.equal e) l)
   | v -> refuse 2 "$pullAll requires an array argument but was given a %s" (type_name v)
 
-let pop (operand : Bson.t) =
+let pop ~path (operand : Bson.t) =
+  let wrong _ = refuse 14 "Path '%s' contains an element of non-array type '%s'" path in
   match Bson.as_float operand with
-  | Some 1. -> taking ~code:14 "$pop" (fun l -> take (List.length l - 1) l)
-  | Some -1. -> taking ~code:14 "$pop" (drop 1)
-  | _ -> refuse 9 "$pop expects 1 or -1, found: %s" (Bson.to_string operand)
+  | Some 1. -> taking ~wrong (fun l -> take (List.length l - 1) l)
+  | Some -1. -> taking ~wrong (drop 1)
+  | Some n when Float.is_integer n -> refuse 9 "$pop expects 1 or -1, found: %s" (Bson.to_string operand)
+  | n -> refuse 9 "Expected %s: %s: %s" (if n = None then "a number in" else "an integer") path (Bson.to_string operand)
 
 (* ---- all of them --------------------------------------------------------------------------- *)
 
-let compile ?now name : Bson.t -> t =
+let compile ?now name : path:string -> Bson.t -> t =
+  let anywhere f ~path:_ v = f v in
   match name with
-  | "$set" -> fun v -> puts (put v)
-  | "$setOnInsert" -> fun v -> { change = (fun c old -> if c.insert then put v old else None); kind = Puts }
-  | "$unset" -> fun _ -> puts (fun _ -> Some missing)
-  | "$inc" -> fun v -> puts (arithmetic name Num.add v v)
-  | "$mul" -> fun v -> puts (arithmetic name Num.mul (Option.value ~default:(Bson.Int 0) (Num.mul v (Int 0))) v)
-  | "$min" -> fun v -> puts (keep_if (fun c -> c < 0) v)
-  | "$max" -> fun v -> puts (keep_if (fun c -> c > 0) v)
-  | "$bit" -> fun v -> puts (bit v)
-  | "$currentDate" -> fun v -> puts (current_date now v)
+  | "$set" -> anywhere (fun v -> puts (put v))
+  | "$setOnInsert" -> anywhere (fun v -> { change = (fun c old -> if c.insert then put v old else None); kind = Puts })
+  | "$unset" -> anywhere (fun _ -> puts (fun _ -> Some missing))
+  | "$inc" -> fun ~path v -> arithmetic name ~verb:"increment" ~path Num.add v v
+  | "$mul" -> fun ~path v -> arithmetic name ~verb:"multiply" ~path Num.mul (Option.value ~default:(Bson.Int 0) (Num.mul v (Int 0))) v
+  | "$min" -> anywhere (fun v -> puts (keep_if (fun c -> c < 0) v))
+  | "$max" -> anywhere (fun v -> puts (keep_if (fun c -> c > 0) v))
+  | "$bit" -> bit
+  | "$currentDate" -> anywhere (fun v -> puts (current_date now v))
   | "$push" -> push
   | "$addToSet" -> add_to_set
-  | "$pull" -> pull
-  | "$pullAll" -> pull_all
+  | "$pull" -> anywhere pull
+  | "$pullAll" -> anywhere pull_all
   | "$pop" -> pop
   | _ -> refuse 9 "Unknown modifier: %s. Expected a valid update modifier or pipeline-style update specified as an array" name
 
-let rec find path names (v : Bson.t) =
+(* [above] is the name of [v] itself *)
+let rec find path ?(above = "") names (v : Bson.t) =
+  let below name rest = function Some v -> find path ~above:name rest v | None -> missing in
   match (names, v) with
   | [], _ -> v
-  | name :: rest, Document d -> ( match Bson.field name d with Some v -> find path rest v | None -> missing)
-  | name :: rest, Array l when index name >= 0 -> ( match List.nth_opt l (index name) with Some v -> find path rest v | None -> missing)
-  | name :: _, _ -> refuse 28 "cannot use the part (%s of %s) to traverse the element (%s)" name path (Bson.to_string v)
+  | name :: rest, Document d -> below name rest (Bson.field name d)
+  | name :: rest, Array l when index name >= 0 -> below name rest (List.nth_opt l (index name))
+  | _ -> refuse 28 "cannot use the part (%s of %s) to traverse the element ({%s: %s})" above path above (Bson.to_string v)
 
-let rec through_array names (v : Bson.t) =
+let rec array_within ?(above = "") names (v : Bson.t) =
   match (names, v) with
-  | _ :: _, Array _ -> true
-  | name :: rest, Document d -> ( match Bson.field name d with Some v -> through_array rest v | None -> false)
-  | _ -> false
+  | _ :: _, Array _ -> Some above
+  | name :: rest, Document d -> Option.bind (Bson.field name d) (array_within ~above:name rest)
+  | _ -> None
 
 let rename ~from ~into =
   let source = String.split_on_char '.' from and target = String.split_on_char '.' into in
   let change c _ =
+    let not_in_an_array which path names =
+      let wrong = refuse 2 "The %s field cannot be an array element, '%s' in doc with %s has an array field called '%s'" which path (id c) in
+      Option.iter wrong (array_within names c.doc)
+    in
     match find from source c.doc with
     | v when v == missing -> None
     | v ->
-      if through_array source c.doc then refuse 2 "The source field cannot be an array element, '%s'" from;
-      if through_array target c.doc then refuse 2 "The destination field cannot be an array element, '%s'" into;
+      not_in_an_array "source" from source;
+      not_in_an_array "destination" into target;
       Some v
   in
   { change; kind = Puts }
