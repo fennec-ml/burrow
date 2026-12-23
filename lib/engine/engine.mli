@@ -427,10 +427,12 @@ val oplog_at : t -> Clock.time -> Oplog.place option
 val oplog_transaction : t -> Clock.time -> int option
 (** The number of the first entry that has exactly this time. *)
 
-val oplog_read : t -> after:int -> ?of_:collection -> ?bytes:int -> int -> (Oplog.entry list * Oplog.place) option
+val oplog_read : t -> after:int -> ?of_:collection -> ?bytes:int -> ?durable:bool -> int -> (Oplog.entry list * Oplog.place) option
 (** Looks at so many of the entries behind this one, or until those that it gives have so many bytes, and says how far it got; [None]
     if some of what came after it is not kept any more.
-    @param of_ gives only those of this collection, and all that are of the catalog *)
+    @param of_ gives only those of this collection, and all that are of the catalog
+    @param durable waits until they are on the disk, unless this is [No_sync]. It is for whoever takes them to another machine: after a
+    power failure he must not have what is not here any more *)
 
 val oplog_apply : t -> Oplog.entry list -> unit
 (** What was written elsewhere. The entries become part of the log here with their numbers, in the same transaction, so

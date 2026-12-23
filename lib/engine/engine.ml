@@ -60,6 +60,7 @@ let commit t ?by (w : Write.work) =
   let place, id =
     match
       let place = Oplog.close t.log w.txn ?session:by w.log in
+      Catalog.settle w;
       (place, Store.commit w.txn)
     with
     | done_ -> done_
@@ -99,12 +100,13 @@ let after t { id; known; _ } =
 
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
+  Catalog.settle w;
   let child =
     { (Catalog.work ~log:w.log (Store.child w.txn)) with
       created = w.created; kinds = w.kinds; built = w.built; touched = w.touched; kept = w.kept; pace = w.pace; effort = w.effort; hint = w.hint;
       misfit = w.misfit; unchecked = w.unchecked; verbatim = w.verbatim }
   in
-  match body child with
+  match let v = body child in Catalog.settle child; v with
   | exception e -> w.clash <- child.clash; w.invalid <- child.invalid; give_up child; raise e
   | v ->
     (match Store.commit_child child.txn ~into:w.txn with
@@ -334,7 +336,7 @@ let reading t ?tx ?pace ?effort ?hint (f : [ `R | `W ] Catalog.work -> 'a) : 'a 
   let f w = accompanied w ?pace ?effort ?hint f in
   match tx with
   | None -> within t ~using:(Store.read t.store) f
-  | Some (Writing w) -> going_on w.txn; f (w :> [ `R | `W ] Catalog.work)
+  | Some (Writing w) -> going_on w.txn; Catalog.settle w; f (w :> [ `R | `W ] Catalog.work)
   | Some (Reading { at; turn }) -> (
     going_on at;
     let as_it_was () = Atomic.get t.turn = turn in
@@ -427,7 +429,7 @@ let indexes ?tx (c : collection) =
   | Some (Reading _) | None -> List.filter_map (fun (i : Catalog.index) -> if i.ready && i.spec.name <> Query.Key.id.name then Some i.spec else None) c.indexes
 
 let write_out t ?tx ?pace ?effort ?hint (o : Query.Output.t) run =
-  writing t ?tx ?pace ?effort ?hint (collection t o.into) (fun w -> Write.output t.write w o (run w));
+  writing t ?tx ?pace ?effort ?hint (collection t o.into) (fun w -> Catalog.settle w; Write.output t.write w o (run w));
   []
 
 let aggregate t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
@@ -578,7 +580,7 @@ exception Elsewhere
 (* Another process does not tell which documents it writes. Then each is read and gets its entries in one transaction. *)
 let fill_one_by_one t c index =
   let rec go from =
-    match submit t ~alone:false (fun w -> Option.bind (index ()) (fun index -> Write.fill t.write w c index ~from ~most:at_a_time)) with
+    match submit t ~alone:false (fun w -> Option.bind (index ()) (fun index -> Entries.fill t.catalog w c index ~from ~most:at_a_time)) with
     | Some next -> breathe (); go next
     | None -> ()
   in
@@ -847,7 +849,7 @@ let sizes t ?tx ?pace c =
       | Some records ->
         let weight, exact = Reader.weight w c in
         { documents = Store.entries w.txn records; weight; exact; bytes = Store.bytes w.txn records;
-          index_bytes = List.map (fun (i : Catalog.index) -> (i.spec.name, Store.bytes w.txn i.table)) c.indexes })
+          index_bytes = List.map (fun (i : Catalog.index) -> (i.spec.name, Store.bytes w.txn (Catalog.to_read w i))) c.indexes })
 
 let check t ?pace c = reading t ?pace (fun w -> Check.collection w c)
 
@@ -903,11 +905,14 @@ let time t tx =
   let last = (oplog_last ~tx t).time in
   if settled && Store.newest t.store = moment tx then max now last else last
 
-let oplog_read t ~after ?of_ ?bytes most =
+let oplog_read t ~after ?of_ ?bytes ?(durable = false) most =
   let last = oplog_last t in
   let nothing = match of_ with Some c -> Commits.nothing_since t.commits c after | None -> false in
   if after >= last.lsn || nothing then Some ([], last)
-  else reading t (fun w -> Oplog.read t.log w.txn ~after ~upto:last.lsn ?ns:(Option.map name of_) ?bytes most)
+  else begin
+    if durable && Store.durability t.store = Relaxed then Store.sync t.store;
+    reading t (fun w -> Oplog.read t.log w.txn ~after ~upto:last.lsn ?ns:(Option.map name of_) ?bytes most)
+  end
 
 let apply_command t (e : Oplog.entry) what =
   let c = Catalog.collection t.catalog e.ns in

@@ -181,7 +181,7 @@ let rec peek ~pace r =
   | [] -> (
     pace ();
     r.source.at <- r.upto;
-    match Engine.oplog_read r.source.engine ~after:r.upto.lsn ?of_:r.only ~bytes:r.bytes r.at_once with
+    match Engine.oplog_read r.source.engine ~after:r.upto.lsn ?of_:r.only ~bytes:r.bytes ~durable:true r.at_once with
     | None -> left_behind r.upto
     | Some (_, upto) when upto.lsn = r.upto.lsn -> None
     | Some (entries, upto) ->

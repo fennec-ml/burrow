@@ -47,8 +47,8 @@ let () =
   Burrow_mongoc.install ();
   let dir = Filename.temp_dir "burrow-bench" "" in
   let on address = Eio_main.run (fun _ -> Eio.Switch.run (fun sw -> measure (Burrow_db.connect ~sw address))) in
-  let ours =
-    [ ("memory", on ":memory:"); ("disk", on ("burrow://" ^ dir ^ "/safe")); ("disk, nosync", on ("burrow://" ^ dir ^ "-fast/main?nosync")) ] in
+  let disk level = ("sync=" ^ level, on (Printf.sprintf "burrow://%s/%s/main?sync=%s" dir level level)) in
+  let ours = ("memory", on ":memory:") :: List.map disk [ "full"; "relaxed"; "none" ] in
   let theirs = if Burrow_mongoc.Mongod.find () = None then [] else [ ("mongod", Burrow_mongoc.Mongod.with_ (fun s -> on (Burrow_mongoc.Mongod.uri ~db:"b" s))) ] in
   let columns = ours @ theirs in
   Printf.printf "%d documents, µs for one operation\n\n%-24s" documents "";
@@ -57,4 +57,4 @@ let () =
     (fun row name -> Printf.printf "\n%-24s" name; List.iter (fun (_, times) -> Printf.printf "%14.1f" (List.nth times row)) columns)
     (List.map (fun (name, _, _) -> name) cases);
   print_newline ();
-  ignore (Sys.command ("rm -r " ^ Filename.quote dir ^ " " ^ Filename.quote (dir ^ "-fast")))
+  ignore (Sys.command ("rm -r " ^ Filename.quote dir))

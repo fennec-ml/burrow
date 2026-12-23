@@ -1,6 +1,8 @@
+type table = Store.db
+
 type index = {
   spec : Query.Key.spec;
-  table : Store.db;
+  table : table;
   number : int;
   mutable arrays : int list;
   mutable cut : bool;
@@ -56,12 +58,14 @@ type +'m work = {
   mutable misfit : (Bson.t -> unit) option;
   mutable unchecked : bool;
   mutable verbatim : bool;
+  mutable written : int;
+  mutable gathered : (index * Filling.t) list;
 }
   constraint 'm = [< `R | `W ]
 
 let work ?(log = Oplog.nothing) txn =
   { txn; created = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None; clash = None;
-    invalid = None; misfit = None; unchecked = false; verbatim = false }
+    invalid = None; misfit = None; unchecked = false; verbatim = false; written = 0; gathered = [] }
 
 (* ---- what has changed -------------------------------------------------------------------------------- *)
 
@@ -89,6 +93,20 @@ let changed_much w c = touch w c None
 
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
+
+let gathered w index =
+  match List.assq_opt index w.gathered with
+  | Some entries -> entries
+  | None -> let entries = Filling.create () in w.gathered <- (index, entries) :: w.gathered; entries
+
+let settle w =
+  let gathered = w.gathered in
+  w.written <- 0;
+  w.gathered <- [];
+  List.iter (fun (index, entries) -> Store.put_down w.txn index.table entries) gathered
+
+let to_write index = index.table
+let to_read w index = if List.mem_assq index w.gathered then invalid_arg "Catalog: an index is read that is not settled"; index.table
 let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
 let kind w c = match w.kinds with [] -> c.kind | changed -> Option.value ~default:c.kind (List.assq_opt c changed)
 
@@ -271,6 +289,7 @@ let strike t w c =
   w.after <- (fun () -> forget c) :: w.after
 
 let drop t w c =
+  settle w;
   Option.iter (Store.clear w.txn) (table w c);
   List.iter (fun i -> Store.clear w.txn i.table) c.indexes;
   strike t w c
@@ -370,6 +389,7 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   index
 
 let empty_index t w c index =
+  settle w;
   Store.clear w.txn index.table;
   let empty = { index with arrays = List.map (fun _ -> 0) index.spec.fields; cut = false; ready = false } in
   save_index t w c empty ~ready:true;
@@ -378,6 +398,7 @@ let empty_index t w c index =
   empty
 
 let drop_index t w c index =
+  settle w;
   Store.clear w.txn index.table;
   ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
   announce t w;
@@ -385,6 +406,7 @@ let drop_index t w c index =
 
 (* Its entries stay: this is for what they do not depend on. *)
 let set_spec t w c index spec =
+  settle w;
   let changed = { index with spec } in
   save_index t w c changed ~ready:(usable w index);
   if List.memq index w.built then usable_here w changed;
