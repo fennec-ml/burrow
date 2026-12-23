@@ -203,10 +203,11 @@ let geo_near ?vars ?(indexes = []) spec =
 
 (* ---- updates --------------------------------------------------------------------------------------------- *)
 
-let update ?vars stages =
+let update ?(vars = []) stages =
+  let vars = Expr.at_one_time vars in
   let read spec =
     let name, spec = of_spec spec in
-    match change ?vars ~late:true name spec with
+    match change ~vars ~late:true name spec with
     | Some change -> change.apply
     | None -> refuse 72 "%s is not allowed to be used within an update" name
   in

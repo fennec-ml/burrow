@@ -69,6 +69,17 @@ let%test "an empty timestamp in a document that is written whole becomes the tim
   let set = after (d [ ("$set", doc) ]) in
   let replaced = after doc in
   inserted && (not set) && replaced
+let%test "a command has one time of day, however often its expressions ask" =
+  let was = !Calendar.now and ms = ref 0L in
+  Calendar.now := (fun () -> ms := Int64.succ !ms; !ms);
+  let c = C.create () in
+  let _ = C.insert c (d [ ("v", i 1) ]) in
+  let now = Bson.str "$$NOW" in
+  let _ = C.update c (d []) (Bson.array [ d [ ("$set", d [ ("made", now); ("changed", now) ]) ]; d [ ("$set", d [ ("seen", now) ]) ] ]) in
+  Calendar.now := was;
+  match C.fetch (C.find c ()) with
+  | [ doc ] -> ( match List.map (Bson.get doc) [ "made"; "changed"; "seen" ] with [ Some (Date a); Some b; Some c ] -> b = Date a && c = b | _ -> false)
+  | _ -> false
 let%test "modify changes what a query finds, sort and limit included, and tells before and after" =
   let c = C.create () in
   List.iter (fun n -> ignore (C.insert c (d [ ("v", i n) ]))) [ 2; 3; 1 ];

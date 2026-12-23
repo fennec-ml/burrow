@@ -139,10 +139,12 @@ let rec field r before (name, (v : Bson.t)) =
     put r (path ()) (Compute value);
     tells r false ~else_:31310 "Cannot use an expression in an exclusion"
 
-let computed ?vars ?late e = Expr.run (Expr.compile ?vars ?late e)
+let computed ?(vars = []) ?late () =
+  let vars = Expr.at_one_time vars in
+  fun e -> Expr.run (Expr.compile ~vars ?late e)
 
 let read ~stage ?vars ?late fields =
-  let r = { stage; compute = computed ?vars ?late; chosen = empty; stay = None; cut = []; id = false; element = false } in
+  let r = { stage; compute = computed ?vars ?late (); chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen.nodes <> None then r.chosen else tree (("_id", Keep) :: r.chosen.nodes) in
@@ -195,8 +197,8 @@ let leaves fields =
 let add_fields ?vars ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
-    let leaves = leaves fields in
-    let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (computed ?vars ?late v) in
+    let leaves = leaves fields and compute = computed ?vars ?late () in
+    let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (compute v) in
     { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
 
