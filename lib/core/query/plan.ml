@@ -15,6 +15,7 @@ type 'i t = {
 }
 
 type about = { spec : Key.spec; arrays : int list; cut : bool }
+type costs = { lying : int; fetched : int; placed : int; sorted : int }
 
 type 'i collection = {
   indexes : 'i list;
@@ -25,6 +26,7 @@ type 'i collection = {
   as_inserted : bool;
   documents : int;
   estimate : 'i scan -> int;
+  costs : costs;
 }
 
 let successor = Key_codec.successor
@@ -82,7 +84,7 @@ type 'i candidate = {
   scan : 'i scan;
   columns : (column * known) list;
   ones : int;  (** the bytes of the values that are known at the beginning of all keys *)
-  in_order : column -> bool;  (** whether the entries that are found have all that it has for a document *)
+  in_order : column -> bool;  (** whether the entries that are found have all that the documents have there; a sparse index leaves some of it out *)
   narrow : bool;  (** it does not go through all there is *)
   certain : bool;  (** hardly more than one document for each run *)
   exact : bool;  (** the ranges say all that the selector does *)
@@ -134,7 +136,7 @@ let candidate (facts, all) source { spec; arrays; cut } ~partly ~given =
   { scan = { source; runs = (if nothing then [] else runs); points; values; backwards = false; once };
     columns;
     ones = ones 0 bounds;
-    in_order = (fun c -> c.arrays = 0 || (List.assq c columns = Anything && anywhere { name = ""; condition = Exists; elements = [] } c));
+    in_order = (fun c -> c.arrays = 0 || ((not spec.sparse) && List.assq c columns = Anything && anywhere { name = ""; condition = Exists; elements = [] } c));
     narrow = partly || snd (List.hd bounds) <> None;
     certain = Key.is_unique spec && points;
     exact = all && (not cut) && List.for_all (fun f -> List.exists (fun (g, exact, _) -> f == g && exact) taken || given f) facts }
@@ -204,9 +206,7 @@ let ordered t ~cut sort c =
     | Some found -> Some (through (joined c) ~merged:false found)
     | None -> Option.map (through c.scan ~merged:true) (follow ~merged:true sort columns ~in_order:c.in_order)
 
-(* ---- what they cost: in steps from one entry to the next ------------------------------------------------------- *)
-
-let lying = 5 and fetched = 15 and placed = 10 and sorted = 60
+(* ---- what they cost ----------------------------------------------------------------------------------------------- *)
 
 (* A condition on a later field of an index is thought to leave one entry in four. *)
 let cost t sort ~reading ~wanted ~sorting way =
@@ -216,8 +216,13 @@ let cost t sort ~reading ~wanted ~sorting way =
     let n = t.estimate scan in
     let passing = Int.min ((n lsr asked) + 1) enough in
     let steps = Int.min n (passing lsl asked) in
-    let read = match scan.source with Records -> steps * lying | Entries _ -> (steps * if asked = 0 then 1 else 2) + if reading || not way.exact then passing * fetched else 0 in
-    read + if way.sorted || not sorting then 0 else passing * if sort = [] then placed else sorted
+    let read =
+      match scan.source with
+      | Records -> steps * t.costs.lying
+      | Entries _ -> (steps * if asked = 0 then 1 else 2) + if reading || not way.exact then passing * t.costs.fetched else 0
+    in
+    let arranged = if way.sorted || not sorting then 0 else if sort <> [] then t.costs.sorted else if reading then t.costs.placed else 0 in
+    read + (passing * arranged)
   in
   List.fold_left (fun n scan -> n + of_scan scan) 0 way.through
 
@@ -252,9 +257,9 @@ let rec ways t cost sort nodes =
   let (facts, _) as said = Facts.of_nodes nodes in
   let of_index i =
     let { spec; cut; _ } as about = t.about i in
-    if has_all facts spec then
-      Some (candidate said (Entries i) about ~partly:(spec.sparse || spec.partial <> None) ~given:(given spec), cut || t.long_ids)
-    else None
+    let partly = spec.sparse || spec.partial <> None and first = (List.hd spec.fields).name in
+    let helps = partly || List.exists (fun (f : Facts.t) -> String.equal f.name first) facts || List.mem_assoc first sort in
+    if helps && has_all facts spec then Some (candidate said (Entries i) about ~partly ~given:(given spec), cut || t.long_ids) else None
   in
   let records = candidate (if t.by_id then said else ([], nodes = [])) Records { spec = Key.id; arrays = [ 0 ]; cut = t.long_ids } ~partly:false ~given:(fun _ -> false) in
   let all = if records.certain then [] else List.filter_map of_index t.indexes in
@@ -311,7 +316,7 @@ let search t nodes sort ~reading ~wanted =
       let most = total best in
       if total w <= most then plan w
       (* if enough of them are found soon along the order, that is faster *)
-      else if wanted < most / fetched then plan w ~instead:(most / fetched, plan best)
+      else if wanted < most / t.costs.fetched then plan w ~instead:(most / t.costs.fetched, plan best)
       else plan best)
 
 let choose t selector order ~reading ~wanted =

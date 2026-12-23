@@ -45,7 +45,7 @@ struct burrow_disk {
   int64_t rest; /* so many bytes until the room on the disk is looked at again */
 };
 
-enum { MB = 1 << 20, LOOK_AT_HOLES = 1000 };
+enum { KB = 1 << 10, MB = 1 << 20, LOOK_AT_HOLES = 1000 };
 
 /* These write a page to the place that it has. The first two may have to find a new one, if the file was cloned. */
 static int in_place(const struct statfs *s) {
@@ -128,24 +128,22 @@ static int zeros(int fd, off_t from, off_t to) {
   return rc;
 }
 
-/* LMDB leaves out pages that it has no use for yet. What it leaves out behind the end of the file is filled here. Inside
-   of the file a hole only means that the mapping ends there: APFS takes pages for holes that it has not written yet. */
-static int write_behind(burrow_disk *d, const struct iovec *parts, int n, size_t size, off_t at) {
-  struct stat s;
-  if (fstat(d->fd, &s)) return errno;
-  if (d->solid < s.st_size && --d->patience < 0) {
-    const off_t hole = lseek(d->fd, d->solid, SEEK_HOLE);
-    if (hole > d->solid) d->solid = hole;
-    d->patience = LOOK_AT_HOLES;
-  }
-  if (at > s.st_size) {
-    int rc = zeros(d->fd, s.st_size, at);
-    if (rc) return rc;
-    if (d->solid == s.st_size) d->solid = at;
-  }
-  int rc = put_all(d->fd, parts, n, size, at);
-  if (!rc && at <= d->solid && at + (off_t)size > d->solid) d->solid = at + (off_t)size;
-  return rc;
+/* Inside of the file a hole only means that the mapping ends there: another process may have made the file longer, and APFS
+   takes pages for holes that it has not written yet. */
+static void look_for_holes(burrow_disk *d, off_t size) {
+  if (d->solid >= size || --d->patience >= 0) return;
+  const off_t hole = lseek(d->fd, d->solid, SEEK_HOLE);
+  if (hole > d->solid) d->solid = hole;
+  d->patience = d->solid < size ? LOOK_AT_HOLES : 0;
+}
+
+/* Each page that makes the file longer would take a call of its own, which costs ten times what writing it does. So the file
+   is a little longer than it has to be. */
+static off_t some_more(off_t size) { return size < 8 * 64 * KB ? 64 * KB : size > 8 * MB ? MB : size / 8; }
+
+/* By zeros. LMDB leaves out pages that it has no use for yet, and they have to get their place, too. */
+static void lengthen(burrow_disk *d, off_t size, off_t to) {
+  if (to > size && zeros(d->fd, size, to) == 0 && d->solid == size) d->solid = to;
 }
 
 static int mapped(burrow_disk *d, size_t size, off_t at) {
@@ -154,10 +152,24 @@ static int mapped(burrow_disk *d, size_t size, off_t at) {
   return ((d->rest -= (int64_t)size) >= 0 || room(d)) && (end <= d->window || widen(d, end));
 }
 
-int burrow_disk_write(burrow_disk *d, const struct iovec *parts, int n, size_t size, off_t at) {
-  if (!mapped(d, size, at)) return write_behind(d, parts, n, size, at);
+static int write_mapped(burrow_disk *d, const struct iovec *parts, int n, off_t at) {
   for (int k = 0; k < n; at += (off_t)parts[k++].iov_len) memcpy(d->map + at, parts[k].iov_base, parts[k].iov_len);
   return 0;
+}
+
+int burrow_disk_write(burrow_disk *d, const struct iovec *parts, int n, size_t size, off_t at) {
+  if (mapped(d, size, at)) return write_mapped(d, parts, n, at);
+  const off_t end = at + (off_t)size;
+  if (d->maps) {
+    struct stat s;
+    if (fstat(d->fd, &s)) return errno;
+    look_for_holes(d, s.st_size);
+    lengthen(d, s.st_size, size >= MB ? at : end > s.st_size ? end + some_more(s.st_size) : 0);
+    if (mapped(d, size, at)) return write_mapped(d, parts, n, at);
+  }
+  const int rc = put_all(d->fd, parts, n, size, at);
+  if (!rc && at <= d->solid && end > d->solid) d->solid = end;
+  return rc;
 }
 
 static int publish(burrow_disk *d, const char *meta, size_t rest, off_t at) {
