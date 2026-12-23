@@ -19,7 +19,11 @@ val wanted : query -> int
 (** How many of the documents in order it needs to know at most, [max_int] for all. *)
 
 val project : query -> Bson.t -> Bson.t
-(** Without the score that the document may have. *)
+(** Without the score that the document may have. For several, give the query once. *)
+
+val project_changed : after:bool -> query -> Bson.t -> Bson.t
+(** Of the document that the query has found and changed, as it was or as it is [after] that.
+    @raise Query.Refused.Refused if a new one is to be shown by what the old one had: [emails.$] *)
 
 (** {2 Moves} *)
 

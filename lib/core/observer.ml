@@ -36,11 +36,14 @@ let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.
 
 let with_score q doc = match Option.bind q.score (fun score -> score doc) with Some score -> Scored.put score doc | None -> doc
 
-let project q doc =
-  let doc = with_score q doc in
-  let position = if Projection.positional q.projection then Matcher.position q.selector doc else None in
-  let shown = Projection.apply ?position q.projection doc in
-  if q.scored then Scored.bare shown else shown
+let project q =
+  let position = if Projection.positional q.projection then Matcher.position q.selector else Fun.const None in
+  let show doc = Projection.apply ?position:(position doc) q.projection doc in
+  if q.scored then fun doc -> Scored.bare (show (with_score q doc)) else if q.projection == Projection.none then Fun.id else show
+
+let project_changed ~after q =
+  if after && Projection.positional q.projection then Refused.refuse 2 "cannot use a positional projection and return the new document";
+  project q
 
 (* ---- moves -------------------------------------------------------------------------------------------- *)
 
@@ -83,7 +86,11 @@ type shown =
   | First of { first : row array; more : bool } (* of a window, in order. There are [more] behind them *)
 
 let nowhere = -1
-let row q (place, doc) = { id = Diff.doc_id doc; doc = project q doc; key = Sorter.key q.order (with_score q doc); place }
+
+let row q =
+  let project = project q in
+  fun (place, doc) -> { id = Diff.doc_id doc; doc = project doc; key = Sorter.key q.order (with_score q doc); place }
+
 let added r = come r.id r.doc
 
 (* none for documents of which only the collection knows which comes first *)

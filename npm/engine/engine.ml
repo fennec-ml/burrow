@@ -136,10 +136,9 @@ let updater change options =
 
 let projector projection options =
   Choices.only [ "selector"; "useBigInt64" ] options;
-  let projection = Query.Projection.compile (Choices.shape projection) and position = position options in
-  one (fun doc ->
-      let doc = Value.document doc in
-      value (Query.Projection.apply ?position:(position doc) projection doc) (Choices.given options "useBigInt64"))
+  let selector = match Choices.given options "selector" with v when nothing v -> None | v -> Some (Value.selector v) in
+  let show = Observer.(project (query (Backend.query ?selector ~fields:(Choices.shape projection) ()))) in
+  one (fun doc -> value (show (Value.document doc)) (Choices.given options "useBigInt64"))
 
 (* The given objects themselves, in their new order. *)
 let sort docs order limit =
