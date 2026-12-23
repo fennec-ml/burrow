@@ -1,4 +1,4 @@
-(* The flags to compile and link against libmongoc, which build.sh has built if it was not there yet. *)
+(* What build.sh has built, if it was not there yet: libmongoc as one object, the flags to compile and link with it, and its licences. *)
 
 module C = Configurator.V1
 
@@ -17,7 +17,13 @@ let () =
       let pkg_config args = words (run c ~env "pkg-config" args) in
       let cflags = pkg_config [ "--cflags"; "mongoc2-static" ] in
       let libs = pkg_config [ "--libs"; "--static"; "mongoc2-static" ] in
-      (* the .pc file misspells it, which a case-sensitive disk minds *)
+      (* the object is made of these two; and the .pc file misspells a name, which a case-sensitive disk minds *)
+      let libs = List.filter (fun flag -> not (String.starts_with ~prefix flag)) libs in
       let libs = List.map (function "Corefoundation" -> "CoreFoundation" | flag -> flag) libs in
-      C.Flags.write_sexp "c_flags.sexp" cflags;
-      C.Flags.write_sexp "c_library_flags.sexp" libs)
+      C.Flags.write_lines "c_flags" [ String.concat " " cflags ];
+      C.Flags.write_lines "c_library_flags" [ String.concat " " libs ];
+      C.Flags.write_sexp "c_library_flags.sexp" libs;
+      let take file ~as_ = ignore (run c "cp" [ Filename.concat prefix file; as_ ]) in
+      take "libmongoc.o" ~as_:"libmongoc.o";
+      take "LICENSE" ~as_:"LICENSE.mongo-c-driver";
+      take "NOTICES" ~as_:"NOTICES.mongo-c-driver")

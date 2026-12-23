@@ -13,8 +13,8 @@ name=mongo-c-driver-$version.tar.gz
 
 os=$(uname -s)
 case $os in
-  Darwin) ssl=DARWIN ;;
-  *) ssl=OPENSSL ;;
+  Darwin) ssl=DARWIN join=-Wl,-keep_private_externs ;;
+  *) ssl=OPENSSL join= ;;
 esac
 libc=$os
 if ldd --version 2>&1 | grep -qi musl; then libc=musl; fi
@@ -55,6 +55,14 @@ cmake -S "$work/src" -B "$work/build" -G "Unix Makefiles" \
   -DENABLE_TESTS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_MAN_PAGES=OFF -DENABLE_HTML_DOCS=OFF -DENABLE_UNINSTALL=OFF >&2
 cmake --build "$work/build" --parallel "$(getconf _NPROCESSORS_ONLN)" >&2
 cmake --install "$work/build" >&2
+
+# Both libraries as one object, which the package takes along into its own: where opam builds, this folder is gone once it is installed.
+mkdir "$work/bson" "$work/mongoc"
+cd "$work/bson" && ar x "$prefix/lib/libbson2.a" && rm common-oid.c.o # the other one has it too
+cd "$work/mongoc" && ar x "$prefix/lib/libmongoc2.a"
+cc -r -nostdlib $join "$work"/bson/*.o "$work"/mongoc/*.o -o "$prefix/libmongoc.o"
+cp "$work/src/COPYING" "$prefix/LICENSE"
+cp "$work/src/THIRD_PARTY_NOTICES" "$prefix/NOTICES"
 
 touch "$done_"
 echo "$prefix"
