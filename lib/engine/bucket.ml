@@ -137,10 +137,12 @@ let count_in doc = Option.value ~default:0 (Bson.get_int (part doc "control") "c
 
 let of_document doc =
   let bounds name = match part (part doc "control") name with Document l -> l | _ -> [] in
+  let least = bounds "min" and greatest = bounds "max" in
+  if List.compare_lengths least greatest <> 0 then raise Store.Damaged;
   { id = part doc "_id";
     meta = Bson.get doc "meta";
     count = count_in doc;
-    ranges = List.map2 (fun (name, least) (_, greatest) -> (name, { least; greatest })) (bounds "min") (bounds "max");
+    ranges = List.map2 (fun (name, least) (_, greatest) -> (name, { least; greatest })) least greatest;
     columns = (match part doc "data" with Binary { data; _ } -> data | _ -> "") }
 
 let with_rows series id before rows =
