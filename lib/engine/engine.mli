@@ -118,11 +118,13 @@ val collection_names : t -> string list
 val name : collection -> string
 
 val create_collection :
-  t -> ?tx:session -> ?uuid:string -> collection -> ?collation:Query.Collation.t -> ?validation:Validation.t -> ?images:bool -> ?kind:Kind.t -> unit -> unit
+  t -> ?tx:session -> ?uuid:string -> collection -> ?collation:Query.Collation.t -> ?storage:Bson.t -> ?validation:Validation.t -> ?images:bool ->
+  ?kind:Kind.t -> unit -> unit
 (** Without a document: for who wants to see it listed, or another {!Kind} of collection than an ordinary one. Nothing happens if it is
     there already.
     @param uuid 16 bytes that another server has for it: a new one is made if they are not said
     @param collation see {!ensure_collation}
+    @param storage see {!Create_options.storage}
     @param images its documents are in the log as they were before each change, too, for change streams that ask for that
     @raise Query.Refused.Refused (48) if that is of another kind, or has another collation *)
 
@@ -142,12 +144,13 @@ val kind : collection -> Kind.t
 val is_view : collection -> bool
 
 val has_images : collection -> bool
+val storage : collection -> Bson.t option
 (** See {!create_collection}. *)
 
 val options : collection -> Bson.t
 (** As [listCollections] shows them. *)
 
-val is_made_with : collection -> ?collation:Query.Collation.t -> images:bool -> Validation.t option -> Kind.t -> bool
+val is_made_with : collection -> ?collation:Query.Collation.t -> ?storage:Bson.t -> images:bool -> Validation.t option -> Kind.t -> bool
 (** Whether [create] with these options would make one like that. *)
 
 val check_view : t -> ?shown:(string -> string) -> ?collation:Query.Collation.t -> string -> Kind.view -> unit

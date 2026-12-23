@@ -217,6 +217,19 @@ let%test_unit "a time series as MongoDB's tools copy it" =
       is "what comes from Burrow goes in" "n" (i 1) (raw (d [ ("at", Bson.Date 0L); ("of", s "door") ]));
       is "and is there" "n" (i 1) (run [ ("count", s "series") ]))
 
+let%test_unit "what is said of a storage engine is given back" =
+  with_client (fun server run ->
+      let storage text = ("storageEngine", d [ ("wiredTiger", d [ ("configString", s text) ]) ]) in
+      let create more = run (("create", s "x") :: more) in
+      let given_back name = is "as it was said" "cursor.firstBatch.0.options" (d [ storage "a" ]) (run [ ("listCollections", i 1); ("filter", d [ ("name", s name) ]) ]) in
+      ignore (create [ storage "a" ]);
+      given_back "x";
+      is "the same again" "ok" (i 1) (create [ storage "a" ]);
+      refused 48 (fun () -> create [ storage "b" ]);
+      refused 48 (fun () -> create []);
+      ignore (Client.run (server.connect ()) ~db:"admin" [ ("renameCollection", s "t.x"); ("to", s "t.y") ]);
+      given_back "y")
+
 let%test_unit "collections and indexes" =
   with_client (fun server run ->
       ignore (run (insert (numbered 30)));

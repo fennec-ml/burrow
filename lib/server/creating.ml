@@ -152,8 +152,9 @@ let create (ask : Ask.t) =
   check_images ask;
   check_levels ask;
   let has_images = has_images cmd and validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
+  let storage = match (kind, Fields.object_ cmd "storageEngine") with View _, _ | _, Document [] -> None | _, engine -> Some engine in
   let has_these_options there =
-    match validation () with rule -> Engine.is_made_with there ?collation ~images:has_images rule kind | exception Refused.Refused _ -> false
+    match validation () with rule -> Engine.is_made_with there ?collation ?storage ~images:has_images rule kind | exception Refused.Refused _ -> false
   in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;
@@ -163,10 +164,10 @@ let create (ask : Ask.t) =
    | Some _, _ when ask.place <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
    | Some there, _ -> if not (has_these_options there) then refuse_another ask there ~wanted:kind ~collation
    | None, View view -> check_view ask ?collation name view; Engine.create_collection e (Engine.collection e name) ?collation ~kind ()
-   | None, _ -> Engine.create_collection e ?tx ?uuid (Engine.collection e name) ?collation ?validation:(validation ()) ~images:has_images ~kind ());
+   | None, _ -> Engine.create_collection e ?tx ?uuid (Engine.collection e name) ?collation ?storage ?validation:(validation ()) ~images:has_images ~kind ());
   []
 
 let copy e ~tx c ?(kind = Engine.kind c) name =
   let copy = Engine.collection e name in
-  Engine.create_collection e ~tx copy ?collation:(Engine.collation c) ?validation:(Engine.validation c) ~images:(Engine.has_images c) ~kind ();
+  Engine.create_collection e ~tx copy ?collation:(Engine.collation c) ?storage:(Engine.storage c) ?validation:(Engine.validation c) ~images:(Engine.has_images c) ~kind ();
   copy
