@@ -4,6 +4,7 @@
 type query = {
   selector : Query.Matcher.t;
   order : Query.Sorter.t;
+  far : (Bson.t -> float) option;  (** how far a document is, if they come from near to far: with a [$near] and no other order *)
   skip : int;
   limit : int;  (** 0 for none *)
   projection : Query.Projection.t;

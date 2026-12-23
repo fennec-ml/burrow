@@ -3,6 +3,7 @@ open Query
 type query = {
   selector : Matcher.t;
   order : Sorter.t;
+  far : (Bson.t -> float) option;
   skip : int;
   limit : int;
   projection : Projection.t;
@@ -19,7 +20,9 @@ let query ?vars ?text (q : Backend.query) =
   let vars = if can_be_scored then Some (Scored.known (Option.value ~default:[] vars)) else vars in
   let projection = Projection.compile ?vars q.fields in
   let order = Sorter.of_find ~scored:can_be_scored q.sort in
-  if can_be_scored && Sorter.natural order then Refused.refuse 2 "text expression not allowed with $natural sort order";
+  let near = Matcher.near selector in
+  if Sorter.natural order && (can_be_scored || Option.is_some near) then
+    Refused.refuse 2 "%s expression not allowed with $natural sort order" (if can_be_scored then "text" else "geoNear");
   let order = if Matcher.id selector = None || Sorter.natural order then order else Sorter.none in
   let scored = can_be_scored && (Scored.is_asked q.fields || Scored.is_asked q.sort) in
   let selector, score =
@@ -29,7 +32,8 @@ let query ?vars ?text (q : Backend.query) =
       (Matcher.with_text selector (Doc { reads = None; holds = (fun doc -> Option.is_some (score doc)) }), Some score)
     | _ -> (selector, None)
   in
-  { selector; projection; order; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
+  let far = if Sorter.fields order = [] then Option.map Matcher.distance near else None in
+  { selector; projection; order; far; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
 
 let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 
@@ -82,12 +86,13 @@ type shown =
   | First of { first : row array; more : bool } (* of a window, in order. There are [more] behind them *)
 
 let nowhere = -1
-let row q (place, doc) = { id = Diff.doc_id doc; doc = project q doc; key = Sorter.key q.order (with_score q doc); place }
+let key q doc = match q.far with Some far -> [ Bson.Float (far doc) ] | None -> Sorter.key q.order (with_score q doc)
+let row q (place, doc) = { id = Diff.doc_id doc; doc = project q doc; key = key q doc; place }
 let added r = come r.id r.doc
 
 (* none for documents of which only the collection knows which comes first *)
 let compare_rows q a b =
-  match Sorter.compare_keys q.order a.key b.key with
+  match if Option.is_some q.far then List.compare Bson.compare a.key b.key else Sorter.compare_keys q.order a.key b.key with
   | 0 when a.place = nowhere || b.place = nowhere -> 0
   | 0 -> if Sorter.backwards q.order then Int.compare b.place a.place else Int.compare a.place b.place
   | c -> c

@@ -339,11 +339,7 @@ let on_drained t k = Fanout.on_drained (Live.fan t.live) k
 let follow cur tell =
   let read asked =
     let q = Observer.query asked in
-    (* the places say nothing of an order by distance *)
-    let by_place = Matcher.near q.selector = None in
-    fun () ->
-      let s = state cur in
-      (s.version, List.of_seq (Seq.map (fun (at, d) -> ((if by_place then at else Observer.nowhere), d)) (placed s q)))
+    fun () -> let s = state cur in (s.version, List.of_seq (placed s q))
   in
   { stop = Live.observe cur.coll.live ~read cur.asked tell }
 
