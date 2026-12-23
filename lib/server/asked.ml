@@ -90,7 +90,7 @@ let of_command (ask : Ask.t) =
       let first = fst (Aggregate.split pipeline) in
       in_collection ask name None ~vars ~sort:first.sort ~skip:first.skip ?limit:first.limit first.selector)
   | "find" ->
-    Reading.check_find ask found;
+    if Reading.check_find ask found then Ask.refuse_option "returnKey";
     let min, max = Hint.keys cmd in
     look ?min ?max ~sort ?skip ?limit:(some_limit (Fields.number cmd "limit")) ~fields:(doc "projection") (doc "filter")
   | "count" ->

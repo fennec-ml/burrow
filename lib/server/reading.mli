@@ -8,9 +8,9 @@ val shared : (string * Fields.kind) list
 val find_fields : (string * Fields.kind) list
 val find : Ask.t -> Answer.t
 
-val check_find : Ask.t -> (Engine.t * Engine.collection) option -> unit
-(** What it says that cannot be done in this collection, or in none; [explain] asks the same.
-    @raise Query.Refused.Refused *)
+val check_find : Ask.t -> (Engine.t * Engine.collection) option -> bool
+(** Whether it wants what an index has of the documents, see {!Return_key}; [explain] asks the same.
+    @raise Query.Refused.Refused for what it says that cannot be done in this collection, or in none *)
 
 val no_texts : Ask.t -> string -> Bson.t -> unit
 (** For a selector where there is no collection of this name.
