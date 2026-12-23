@@ -47,7 +47,7 @@ let () =
     end
     else None
   in
-  print_string "(* Written by generate.ml. MongoDB asks ICU, whose orders are Unicode's: see LICENSE. *)\n\nopen Language\n\nlet all =\n  [\n";
+  print_string "(* Written by generate.ml. MongoDB asks ICU, whose orders are Unicode's: see LICENSE. *)\n\nopen Settings\nopen Language\n\nlet all =\n  [\n";
   let search = List.hd (List.map (write root) of_all) in
   List.iter (fun name -> ignore (write root name)) (words languages @ words variants);
   Option.iter

@@ -1,5 +1,6 @@
 (* Written by generate.ml. MongoDB asks ICU, whose orders are Unicode's: see LICENSE. *)
 
+open Settings
 open Language
 
 let all =

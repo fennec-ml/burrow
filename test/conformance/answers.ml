@@ -31,7 +31,7 @@ let rec plain : B.t -> B.t = function
 let show v = Ejson.to_string (plain v)
 
 (* of these it has the types of the numbers too *)
-let shown topic = if List.mem topic [ "update"; "changes"; "events"; "output"; "stages"; "numbers"; "arrays"; "texts" ] then Ejson.to_string else show
+let shown topic = if List.mem topic [ "update"; "changes"; "events"; "output"; "stages"; "numbers"; "arrays"; "texts"; "collations" ] then Ejson.to_string else show
 
 let said show f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
 let expected show v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v

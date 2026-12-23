@@ -71,5 +71,5 @@ let make (settings : Settings.t) =
     Atomic.set made ((settings, collation) :: List.filteri (fun i _ -> i < most - 1) (Atomic.get made));
     collation
 
-let collation spec = Option.map make (Settings.of_bson ~usual spec)
+let collation ~of_collection spec = Option.map make (Settings.of_bson ~usual (if of_collection then Settings.completed spec else spec))
 let install () = Collation.languages := collation

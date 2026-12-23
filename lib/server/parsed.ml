@@ -88,7 +88,7 @@ let one_of by field values =
   | [ v ] -> on field "$eq" v
   | several -> on field "$in" (Array several)
 
-(* Several values of one field are one condition. *)
+(* Several values of one field are one condition, which beside others stays an [$in] also if only one of them is left. *)
 let any by branches =
   let nested = function [ Bson.Document [ ("$or", Array inner) ] ] -> List.map apart inner | branch -> [ branch ] in
   let branches = List.filter (fun branch -> not (is_never branch)) (List.concat_map nested branches) in
@@ -102,8 +102,15 @@ let any by branches =
   else if List.mem [] branches then []
   else
     let values, others = List.partition_map value branches in
-    let of_field field = one_of by field (List.filter_map (fun (f, v) -> if String.equal f field then Some v else None) values) in
-    match distinct by (sorted (List.map of_field (List.sort_uniq String.compare (List.map fst values)) @ others)) with
+    let fields = List.sort_uniq String.compare (List.map fst values) in
+    let is_alone = others = [] && List.length fields = 1 in
+    let of_field field =
+      let said = List.filter_map (fun (f, v) -> if String.equal f field then Some v else None) values in
+      match (said, in_order by said) with
+      | _ :: _ :: _, [ v ] when not is_alone -> on field "$in" (Array [ v ])
+      | _ -> one_of by field said
+    in
+    match distinct by (sorted (List.map of_field fields @ others)) with
     | [ one ] -> apart one
     | several -> [ doc "$or" (Array several) ]
 
