@@ -288,7 +288,7 @@ and operator all (name, (v : Bson.t)) =
   | "$bitsAllClear" -> [ Bits { set = false; all = true; at = bits name v } ]
   | "$bitsAnyClear" -> [ Bits { set = false; all = false; at = bits name v } ]
   | ("$geoWithin" | "$within" | "$geoIntersects") when List.compare_length_with all 1 > 0 -> refuse 2 "%s stands alone in the conditions of a field" name
-  | "$geoWithin" | "$within" -> [ Place (Geo.within v) ]
+  | "$geoWithin" | "$within" -> [ Place (Geo.within name v) ]
   | "$geoIntersects" -> [ Place (Geo.intersects v) ]
   | "$near" | "$nearSphere" -> refuse 2 "%s must come first in the conditions of a field" name
   | _ -> refuse 2 "unknown operator: %s" name
@@ -420,6 +420,18 @@ let with_text t node =
   let rec put = function Text _ -> node | And l -> And (List.map put l) | Or l -> Or (List.map put l) | other -> other in
   let node = put t.node in
   { t with node; test = prepare node; text = None }
+
+(* what an [$elemMatch] asks is not looked for *)
+let vouched names t =
+  let rec go = function
+    | At ({ path; condition = Place p; _ } as at) when List.mem (Path.to_string path) names -> At { at with condition = Place { p with vouched = true } }
+    | All l -> All (List.map go l)
+    | Any l -> Any (List.map go l)
+    | Not_all l -> Not_all (List.map go l)
+    | None_of l -> None_of (List.map go l)
+    | test -> test
+  in
+  if names = [] then t else { t with test = go t.test }
 
 let matches t doc = passes t.test doc
 let node t = t.node

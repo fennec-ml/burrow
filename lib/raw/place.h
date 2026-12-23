@@ -12,6 +12,18 @@
    lines and polygons and several places, is for Geojson to read. */
 enum answer point_of(raw v, double *x, double *y);
 
+/* The first two numbers of an array or of the fields of a document, as Geojson.pair: MAYBE if there are arrays or documents in it, for
+   these can be places as well. */
+enum answer pair_of(raw v, double *x, double *y);
+
+/* The type and the coordinates of GeoJSON, or nothing for what is not there. False for what says how it is to be read, a crs. */
+int geojson_of(raw v, raw *type, raw *coordinates);
+static inline int is_text(raw v, const char *s) { size_t n = strlen(s); return v.type == STRING && text_size(v) == n && memcmp(text(v), s, n) == 0; }
+
+/* The cell of one point, if it is sure to be the same that Placed finds: false for all else, for what an index refuses, and where
+   rounding could decide. */
+int cell_of(const frame *f, raw v, uint64_t *cell);
+
 /* from the middle of the earth, whose radius is 1 */
 typedef struct { double x, y, z; } point;
 

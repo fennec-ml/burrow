@@ -5,7 +5,7 @@ external clear : t -> unit = "burrow_filling_clear" [@@noalloc]
 external count : t -> int = "burrow_filling_count" [@@noalloc]
 external keep : t -> int -> unit = "burrow_filling_keep" [@@noalloc]
 external bytes : t -> int = "burrow_filling_bytes" [@@noalloc]
-external take : t -> Scan.t -> Query.Key.field list -> sparse:bool -> unit = "burrow_filling_take"
+external take : t -> Scan.t -> Query.Key.field list -> sparse:bool -> Query.Cell.frame -> unit = "burrow_filling_take"
 external add : t -> key:string -> id:string -> unit = "burrow_filling_add"
 external last : t -> string = "burrow_filling_last"
 external arrays : t -> int -> int list = "burrow_filling_arrays"
@@ -21,5 +21,6 @@ external now : t -> string * string = "burrow_filling_now"
 
 let take t scan (spec : Query.Key.spec) =
   Scan.fill scan (Option.map (fun (_, selector) -> Raw.test selector) spec.partial);
-  take t scan (if spec.kind = Ordered then spec.fields else []) ~sparse:spec.sparse;
+  let is_place = spec.kind = Sphere || spec.kind = Plane in
+  take t scan (if spec.kind = Ordered || is_place then spec.fields else []) ~sparse:(spec.sparse && not is_place) spec.frame;
   Scan.items scan

@@ -474,7 +474,7 @@ let toward t nodes (near : Matcher.near) i =
   let { spec; _ } as about = t.about i and facts, all = Facts.of_nodes nodes in
   let is_near (f : Key.field) = f.is_place && String.equal f.name near.field in
   match List.find_index is_near spec.fields with
-  | Some at when Geo.is_measured_on ~plane:spec.frame.on_plane near.centre && has_all facts spec ->
+  | Some at when Geo.is_measured_on spec.frame near.centre && has_all facts spec ->
     let same, beside = List.partition (fun (f : Facts.t) -> String.equal f.name near.field) facts in
     let c = candidate t (beside, all && List.compare_length_with same 1 = 0) (Entries i) about ~partly:true ~given:(given spec) in
     let before = List.filteri (fun i _ -> i < at) (List.map snd c.columns) in

@@ -96,6 +96,10 @@ type node =
 val node : t -> node
 val test : t -> test
 
+val vouched : string list -> t -> t
+(** For documents that come from an index of the shapes in these fields, which has refused what is none: then {!test} says so, and lib/raw
+    need not doubt them. *)
+
 val id : t -> Bson.t option
 (** The [_id] that it asks for, if it asks for nothing else. *)
 

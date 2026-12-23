@@ -18,6 +18,7 @@
 #include "env.h"
 #include "hash.h"
 #include "key.h"
+#include "place.h"
 #include "scan.h"
 
 enum { MOST_FIELDS = 32, BITS = 30 /* as in Path */, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */, AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
@@ -133,17 +134,17 @@ static int add(filling *f, size_t from, const void *id, size_t id_size) {
   return 1;
 }
 
-enum place { VALUE, OPENS, UNKNOWN_PLACE };
+enum way { ENDS, OPENS, UNKNOWN_WAY };
 
-/* the value at a path, unless an array is on the way or there */
-static enum place at_path(value path, raw v, raw *found, int *there) {
+/* the value at the end of a path, unless an array is on the way */
+static enum way follow(value path, raw v, raw *found, int *there) {
   for (;;) {
     raw x;
-    if (v.type == ARRAY) return has_number(path) ? UNKNOWN_PLACE : OPENS;
+    if (v.type == ARRAY) return has_number(path) ? UNKNOWN_WAY : OPENS;
     int is = v.type == DOCUMENT ? lookup(inside(v), Field(path, 0), &x) : END;
-    if (is == BROKEN) return UNKNOWN_PLACE;
-    if (is == END) { *found = (raw){ v.at, 0, NOTHING }; return VALUE; }
-    if (!Is_some(Field(path, 2))) { *found = x; *there = 1; return x.type == ARRAY ? OPENS : VALUE; }
+    if (is == BROKEN) return UNKNOWN_WAY;
+    if (is == END) { *found = (raw){ v.at, 0, NOTHING }; return ENDS; }
+    if (!Is_some(Field(path, 2))) { *found = x; *there = 1; return ENDS; }
     path = Some_val(Field(path, 2));
     v = x;
   }
@@ -176,7 +177,8 @@ static int put_down(buffer *b, raw v, int down) {
   return 1;
 }
 
-typedef struct { filling *f; raw *values; int *down; uint32_t fields, open; int may_be_empty; const item *found; } product;
+/* [cell]: of the place in field [place], already as it is in the key */
+typedef struct { filling *f; raw *values; int *down; uint32_t fields, open, place; uint64_t cell; int may_be_empty; const item *found; } product;
 
 /* one entry, for this value of the field that has several */
 static int entry_with(void *context, raw v) {
@@ -185,31 +187,39 @@ static int entry_with(void *context, raw v) {
   size_t from = keys->size;
   if (v.type == ABSENT && !p->may_be_empty) return 1;
   for (uint32_t i = 0; i < p->fields; i++)
-    if (!put_down(keys, i == p->open ? v : p->values[i], p->down[i])) return 0;
+    if (!(i == p->place ? append(keys, &p->cell, CELL) : put_down(keys, i == p->open ? v : p->values[i], p->down[i]))) return 0;
   return keys->size - from < WHOLE && add(p->f, from, p->found->key.mv_data, p->found->key.mv_size);
 }
 
-/* whether this can be done here: two arrays, long keys and what [encode] does not know are for Index.entries */
-static int take_one(filling *f, value fields, int sparse, const item *found) {
+/* what the entries of an index are made of, see filling.ml */
+typedef struct { value fields; int sparse; frame frame; } kind;
+
+/* whether this can be done here: two arrays, long keys, what [encode] does not know, and places that are more than a point are for
+   Index.entries */
+static int take_one(filling *f, const kind *kind, const item *found) {
   raw values[MOST_FIELDS], doc = document(found);
   int down[MOST_FIELDS], there = 0;
-  uint32_t n = 0, open = MOST_FIELDS;
+  uint32_t n = 0, open = MOST_FIELDS, place = MOST_FIELDS;
+  uint64_t cell = 0;
   value open_path = Val_unit;
-  for (value l = fields; l != Val_emptylist; l = Field(l, 1), n++) {
+  for (value l = kind->fields; l != Val_emptylist; l = Field(l, 1), n++) {
     value field = Field(l, 0);
     if (n == MOST_FIELDS) return 0;
     down[n] = Bool_val(Field(field, 2));
-    switch (at_path(Field(field, 1), doc, &values[n], &there)) {
-      case UNKNOWN_PLACE: return 0;
-      case OPENS:
-        open_path = Field(field, 1);
-        if (open < MOST_FIELDS || !has_bits(open_path)) return 0;
-        open = n;
-        break;
-      case VALUE: break;
+    enum way way = follow(Field(field, 1), doc, &values[n], &there);
+    if (way == UNKNOWN_WAY) return 0;
+    if (Bool_val(Field(field, 3))) {
+      if (way == OPENS || place < MOST_FIELDS) return 0;
+      if (values[n].type != NOTHING && !cell_of(&kind->frame, values[n], &cell)) return 0;
+      place = n;
+    } else if (way == OPENS || values[n].type == ARRAY) {
+      open_path = Field(field, 1);
+      if (open < MOST_FIELDS || kind->frame.on_plane || !has_bits(open_path)) return 0;
+      open = n;
     }
   }
-  product p = { f, values, down, n, open, !sparse || there, found };
+  if (place < MOST_FIELDS && !cell) return 1;
+  product p = { f, values, down, n, open, place, big64(cell), !kind->sparse || there, found };
   size_t before = f->count;
   if (open == MOST_FIELDS) return !p.may_be_empty || entry_with(&p, values[0]);
   if (!values_at(open_path, doc, entry_with, &p)) return 0;
@@ -218,8 +228,9 @@ static int take_one(filling *f, value fields, int sparse, const item *found) {
 }
 
 /* the batch of a scan; what is not decided stays in it */
-value burrow_filling_take(value v, value from, value fields, value sparse) {
+value burrow_filling_take(value v, value from, value fields, value sparse, value frame) {
   filling *f = Filling_val(v);
+  kind kind = { fields, Bool_val(sparse), frame_of(frame) };
   batch *all = batch_of(from);
   if (all->count > 0) {
     const MDB_val *key = &all->items[all->count - 1].key;
@@ -230,7 +241,7 @@ value burrow_filling_take(value v, value from, value fields, value sparse) {
   for (uint32_t i = 0; i < all->count; i++) {
     const item *found = &all->items[i];
     size_t before = f->count;
-    if (fields != Val_emptylist && found->sure && take_one(f, fields, Bool_val(sparse), found)) continue;
+    if (fields != Val_emptylist && found->sure && take_one(f, &kind, found)) continue;
     go_back(f, before);
     all->items[left++] = *found;
   }
