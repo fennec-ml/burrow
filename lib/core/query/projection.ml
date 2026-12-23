@@ -161,7 +161,9 @@ let read ~stage ?vars ?late fields =
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen <> None then r.chosen else add "_id" Keep r.chosen in
-  let reads = if others then None else Option.map (fun names -> List.sort_uniq String.compare (names @ tree.turns)) (Expr.fields (Document fields)) in
+  let stays name = match find name tree with Some Drop -> false | _ -> true in
+  let also names = List.sort_uniq String.compare (names @ List.filter stays tree.turns) in
+  let reads = if others then None else Option.map also (Expr.fields (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
 let compile ?vars (spec : Bson.t) =
@@ -328,5 +330,6 @@ let position t selector =
   else refuse 224 "$expr and $jsonSchema are not allowed with a positional projection"
 
 let fields t = t.reads
+let picks t = (not t.others) && t.cuts = [] && Names.for_all (fun _ -> function Keep | Drop -> true | Compute _ | Tree _ -> false) t.tree.nodes
 let shows t name = match find name t.tree with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree with None -> t.others | Some Keep -> true | Some _ -> false

@@ -161,9 +161,11 @@ let rec follow ?most w records (q : Observer.query) (way : Way.t) =
 let found ?most w c q = match Catalog.table w c with None -> Seq.empty | Some records -> follow ?most w records q (way w c records q)
 let find ?most w c q ~give = List.concat (List.of_seq (Seq.map (List.map give) (found ?most w c q)))
 
-let project (q : Observer.query) raw =
-  if Projection.positional q.projection then Observer.project q (Raw.decode raw)
-  else Projection.apply q.projection (Raw.decode ?only:(Projection.fields q.projection) raw)
+let project (q : Observer.query) =
+  let only = Projection.fields q.projection in
+  if Projection.positional q.projection then fun raw -> Observer.project q (Raw.decode raw)
+  else if Projection.picks q.projection then fun raw -> Raw.decode ?only raw
+  else fun raw -> Projection.apply q.projection (Raw.decode ?only raw)
 
 (* ---- in parts --------------------------------------------------------------------------------------------- *)
 

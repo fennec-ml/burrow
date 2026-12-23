@@ -2,7 +2,7 @@
 
 #include "leaves.h"
 
-_Static_assert(sizeof(MDB_cursor) <= sizeof(((walk *)0)->cursor), "a walk has room for a cursor");
+_Static_assert(sizeof(MDB_cursor) <= sizeof(((walk *)0)->cursor) && sizeof(MDB_cursor) <= sizeof(((finder *)0)->cursor), "there is room for a cursor");
 
 static int usable(MDB_txn *txn, MDB_dbi table) {
   if (!TXN_DBI_EXIST(txn, table, DB_USRVALID)) return EINVAL;
@@ -223,39 +223,69 @@ static void in_page(search *s, const entry *wanted, uint32_t n) {
     }
 }
 
-int find_all(MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n) {
-  MDB_cursor c;
+static int look_up(finder *f, entry *wanted, uint32_t n) {
+  MDB_cursor *c = Cursor(f);
   search s[TOGETHER];
+  int rc;
+  for (uint32_t i = 0; i < n; i++) {
+    const MDB_val *key = &wanted[i].key;
+    s[i].page = c->mc_pg[0];
+    if (key->mv_size >= 8) s[i].first = first_bytes(key->mv_data), s[i].last = first_bytes((char *)key->mv_data + key->mv_size - 8);
+  }
+  while (IS_BRANCH(s[0].page)) { /* all leaves are equally deep; the first entry of a branch has no key, and is before all */
+    in_page(s, wanted, n);
+    for (uint32_t i = 0; i < n; i++) {
+      if ((rc = MDB_PAGE_GET(c, NODEPGNO(NODEPTR(s[i].page, s[i].at)), 1, &s[i].page)) != MDB_SUCCESS) return rc;
+      await(s[i].page);
+    }
+  }
+  in_page(s, wanted, n);
+  for (uint32_t i = 0; i < n; i++) {
+    MDB_node *node = NUMKEYS(s[i].page) ? NODEPTR(s[i].page, s[i].at) : NULL;
+    if (!node || compare(&wanted[i].key, node) != 0) wanted[i].data = (MDB_val){ 0, NULL };
+    else if ((rc = read_node(c, node, &wanted[i])) != MDB_SUCCESS) return rc;
+    else await(wanted[i].data.mv_data);
+  }
+  f->leaf = s[n - 1].page;
+  f->at = s[n - 1].at;
+  return MDB_SUCCESS;
+}
+
+/* Whether it is beside the last one: on the side where the one before was, or on the other. */
+static int is_beside(finder *f, const MDB_val *key) {
+  MDB_page *leaf = f->leaf;
+  for (int i = 0; leaf && i < 2; i++, f->step = -f->step) {
+    uint32_t at = f->at + f->step;
+    if (at < NUMKEYS(leaf) && compare(key, NODEPTR(leaf, at)) == 0) { f->at = at; return 1; }
+  }
+  return 0;
+}
+
+static int find_start(finder *f, MDB_txn *txn, MDB_dbi table) {
   int rc = usable(txn, table);
   if (rc != MDB_SUCCESS) return rc;
-  mdb_cursor_init(&c, txn, table, NULL);
-  rc = mdb_page_search(&c, NULL, MDB_PS_ROOTONLY);
+  mdb_cursor_init(Cursor(f), txn, table, NULL);
+  f->leaf = NULL;
+  f->step = 1;
+  return mdb_page_search(Cursor(f), NULL, MDB_PS_ROOTONLY);
+}
+
+/* Behind a row of neighbours, which ends where a leaf does, only one is looked up, for it can be the first of another row. */
+int find_all(finder *f, MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n) {
+  int rc = Cursor(f)->mc_snum ? MDB_SUCCESS : find_start(f, txn, table);
   if (rc == MDB_NOTFOUND) {
     for (uint32_t i = 0; i < n; i++) wanted[i].data = (MDB_val){ 0, NULL };
     return MDB_SUCCESS;
   }
-  if (rc != MDB_SUCCESS) return rc;
-  for (uint32_t m; n > 0; wanted += m, n -= m) {
-    m = n < TOGETHER ? n : TOGETHER;
-    for (uint32_t i = 0; i < m; i++) {
-      const MDB_val *key = &wanted[i].key;
-      s[i].page = c.mc_pg[0];
-      if (key->mv_size >= 8) s[i].first = first_bytes(key->mv_data), s[i].last = first_bytes((char *)key->mv_data + key->mv_size - 8);
+  for (uint32_t m = 1; n > 0 && rc == MDB_SUCCESS; wanted += m, n -= m)
+    if (is_beside(f, &wanted->key)) {
+      rc = read_node(Cursor(f), NODEPTR((MDB_page *)f->leaf, f->at), wanted);
+      f->row++;
+      m = 1;
+    } else {
+      m = f->row >= 8 ? 1 : n < TOGETHER ? n : TOGETHER;
+      f->row = 0;
+      rc = look_up(f, wanted, m);
     }
-    while (IS_BRANCH(s[0].page)) { /* all leaves are equally deep; the first entry of a branch has no key, and is before all */
-      in_page(s, wanted, m);
-      for (uint32_t i = 0; i < m; i++) {
-        if ((rc = MDB_PAGE_GET(&c, NODEPGNO(NODEPTR(s[i].page, s[i].at)), 1, &s[i].page)) != MDB_SUCCESS) return rc;
-        await(s[i].page);
-      }
-    }
-    in_page(s, wanted, m);
-    for (uint32_t i = 0; i < m; i++) {
-      MDB_node *node = NUMKEYS(s[i].page) ? NODEPTR(s[i].page, s[i].at) : NULL;
-      if (!node || compare(&wanted[i].key, node) != 0) wanted[i].data = (MDB_val){ 0, NULL };
-      else if ((rc = read_node(&c, node, &wanted[i])) != MDB_SUCCESS) return rc;
-      else await(wanted[i].data.mv_data);
-    }
-  }
-  return MDB_SUCCESS;
+  return rc;
 }
