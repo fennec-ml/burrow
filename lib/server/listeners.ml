@@ -87,35 +87,31 @@ let news log (e : Oplog.entry) =
 let at_once = 64
 let most_bytes = 1024 * 1024
 
-(* Up to what is there when it begins. Nobody is told what is not on the disk, and if it is for nobody the disk need not hurry. *)
-let read_on log =
-  let last = Engine.oplog_last log.engine and saved = lazy (Engine.oplog_last ~durable:true log.engine) in
-  let rec go () =
-    if log.at.lsn < last.lsn then begin
-      (match Engine.oplog_read log.engine ~after:log.at.lsn ~upto:last ~bytes:most_bytes at_once with
-       | Some (entries, upto) ->
-         log.reached <- upto;
-         let news = List.concat_map (news log) entries in
-         if news <> [] then ignore (Lazy.force saved);
-         List.iter (fun (ear, (place : Oplog.place)) -> tell ear ~first:place.lsn place) news;
-         log.at <- upto
-       | None ->
-         (* it is not kept any more, which everybody finds out when he reads it *)
-         log.reached <- last;
-         everybody log (fun ear -> tell ear ~first:(log.at.lsn + 1) last);
-         log.at <- last);
+(* Nobody is told what is not on the disk, and if it is for nobody the disk need not hurry. It is waited for once, and what was
+   written until then is read, too. *)
+let rec read_on log ~saved (last : Oplog.place) =
+  if log.at.lsn < last.lsn then
+    match Engine.oplog_read log.engine ~after:log.at.lsn ~upto:last ~bytes:most_bytes at_once with
+    | Some (entries, upto) ->
+      log.reached <- upto;
+      let news = List.concat_map (news log) entries in
+      let last = if saved || news = [] then last else Engine.oplog_last ~durable:true log.engine in
+      List.iter (fun (ear, (place : Oplog.place)) -> tell ear ~first:place.lsn place) news;
+      log.at <- upto;
       Eio.Fiber.yield ();
-      go ()
-    end
-  in
-  go ()
+      read_on log ~saved:(saved || news <> []) last
+    | None ->
+      (* it is not kept any more, which everybody finds out when he reads it *)
+      log.reached <- last;
+      everybody log (fun ear -> tell ear ~first:(log.at.lsn + 1) last);
+      log.at <- last
 
 (* Whoever comes while another one reads waits, and then most of it is done. *)
 let catch_up log =
   let last = Engine.oplog_last log.engine in
   if log.at.lsn < last.lsn then begin
     Eio.Mutex.lock log.turn;
-    Fun.protect (fun () -> if log.at.lsn < last.lsn then Turns.alone (fun () -> read_on log)) ~finally:(fun () -> Eio.Mutex.unlock log.turn)
+    Fun.protect (fun () -> Turns.alone (fun () -> read_on log ~saved:false last)) ~finally:(fun () -> Eio.Mutex.unlock log.turn)
   end
 
 (* What is wrong everybody finds out by himself, and can say so. *)

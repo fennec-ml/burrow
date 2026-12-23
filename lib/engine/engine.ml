@@ -768,9 +768,14 @@ let oplog_last ?tx ?(durable = false) t =
   match tx with
   | Some _ -> reading t ?tx (fun w -> Oplog.last t.log w.txn)
   | None ->
-    let { Commits.id; place } = sure t in
-    if durable && Store.durability t.store = Relaxed then Store.sync t.store ~upto:id;
-    place
+    let now = sure t in
+    if durable && not (Store.is_saved t.store now.id) then begin
+      Store.let_rest t.store;
+      let { Commits.id; place } = sure t in
+      Store.sync t.store ~upto:id;
+      place
+    end
+    else now.place
 
 let oplog_first t = reading t (fun w -> Oplog.first t.log w.txn)
 
