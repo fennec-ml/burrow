@@ -37,6 +37,14 @@ let%test_unit "ranges, forwards and backwards" =
           check_eq "counted up to 2" ~show:string_of_int ~expected:2 ~got:(Store.count txn t ~most:2 Store.everything);
           check_eq "entries" ~show:string_of_int ~expected:5 ~got:(Store.entries txn t)))
 
+let%test_unit "a large table is read to its end" =
+  with_store (fun store ->
+      let n = 10_000 in
+      let t = write store (fun txn -> let t = Store.db txn "t" in for k = 1 to n do Store.put txn t (Printf.sprintf "%05d" k) "" done; t) in
+      let read ?rev () = Store.read store (fun txn -> Seq.length (Seq.take (n + 1) (Store.entries_of txn t ?rev Store.everything))) in
+      check_eq "forwards" ~show:string_of_int ~expected:n ~got:(read ());
+      check_eq "backwards" ~show:string_of_int ~expected:n ~got:(read ~rev:true ()))
+
 let%test_unit "a reader keeps its state, and is used again" =
   with_store (fun store ->
       let t = filled store in
