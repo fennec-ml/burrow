@@ -50,6 +50,17 @@ An address with a port lets [mongosh] and drivers in. By default only programs o
 - The user of the program needs the role [readWrite] on its database, and [dbAdmin] as well if it is to change validators.
 - {{:https://ocaml.org/p/burrow-mongoc/latest/doc} burrow-mongoc} says what the options of an address do.
 
+{1 Places}
+
+[{place: "2dsphere"}] is an index for places on the earth, as GeoJSON or as pairs of longitude and latitude, and [{place: "2d"}] one for points on a
+plane. With other fields before the place, as in [{category: 1, place: "2dsphere"}], the nearest of a category are found as quickly as the nearest of all.
+
+- [$near], [$nearSphere] and [$geoNear] need such an index, and are refused without one as on a MongoDB server: with 291, or 27 for a [$geoNear] that does
+  not say which field it means. In memory they work without an index and look at every document, for tests and for the browser. [$geoWithin] and
+  [$geoIntersects] work without an index everywhere, and take as long as it takes to look at all documents.
+- With a [2dsphere] index, a document whose place is none is refused with 16755. One without a place is taken, and none of these queries finds it.
+- [$nearSphere] through a [2d] index also finds what is near across the date line and the poles. On a MongoDB server that takes a [2dsphere] index.
+
 {1 Limits}
 
 {ul
