@@ -162,6 +162,11 @@ val aggregate :
 (** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing.
     @param sort [{$natural: -1}], for documents that the pipeline does not begin to sort *)
 
+val below : t -> ?tx:session -> collection -> collection * Bson.t list
+(** What a view shows: the collection at the bottom, and the stages over it. All that reads does this by itself. A collection that is
+    no view is its own bottom.
+    @raise Query.Refused.Refused (165) if there are too many above each other *)
+
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** Which index a query uses: [stage] is [COLLSCAN], [IXSCAN], [IDHACK] or [OR]. *)
 

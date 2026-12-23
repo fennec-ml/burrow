@@ -314,19 +314,12 @@ let find_and_modify t ?tx ?pace ?sort ?(upsert = false) ?filters ?vars ?make_id 
 
 (* ---- reading ---------------------------------------------------------------------------------------------- *)
 
-let nothing = Bson.Document []
 let natural = function Bson.Document [ ("$natural", _) ] as sort -> Some sort | _ -> None
+let stages_of = Query.Aggregate.of_find
 
-(* a query as stages that do the same, for who reads from a view *)
-let stages_of ?(sort = nothing) ?(skip = 0) ?(limit = 0) ?(fields = nothing) selector =
-  let stage name v ~wanted = if wanted then [ Bson.doc [ (name, v) ] ] else [] in
-  stage "$match" selector ~wanted:(selector <> nothing)
-  @ stage "$sort" sort ~wanted:(sort <> nothing && natural sort = None)
-  @ stage "$skip" (Bson.int skip) ~wanted:(skip > 0)
-  @ stage "$limit" (Bson.int limit) ~wanted:(limit > 0)
-  @ stage "$project" fields ~wanted:(fields <> nothing)
+let below t ?tx c = reading t ?tx (fun w -> Views.below t.catalog w c)
 
-(* the collection below a view, and the stages of the view and those that follow *)
+(* a pipeline over a view is one over the collection below it, with the stages of the view before its own *)
 let unfolded t w ?vars c stages =
   let c, below = Views.below t.catalog w c in
   (c, Query.Aggregate.compile ?vars ~indexes:(Reader.indexes w c) (below @ stages))
