@@ -257,6 +257,14 @@ static int leave_freed(burrow_env *b, MDB_txn *txn) {
 
 /* ---- transactions -------------------------------------------------------------------------------------------------- */
 
+/* LMDB reads the record of a table, where its tree begins, once in every transaction that uses it. If that sees the same
+   state as the last one, for which these were its [flags], the records are the same, too, and they are still there. A handle
+   that was new then may have been given up, and stand for another table now. */
+static void know_tables(MDB_txn *txn, const unsigned char *flags, unsigned n) {
+  for (unsigned k = CORE_DBS; k < n && k < txn->mt_numdbs; k++)
+    if ((flags[k] & (DB_VALID | DB_STALE | DB_NEW)) == DB_VALID) txn->mt_dbflags[k] &= ~DB_STALE;
+}
+
 int burrow_begin_write(burrow_env *b, int wait, MDB_txn **txn) {
   in_a_hurry = !wait;
   int rc = mdb_txn_begin(b->lmdb, NULL, 0, txn);
@@ -264,6 +272,8 @@ int burrow_begin_write(burrow_env *b, int wait, MDB_txn **txn) {
   if (rc) return rc;
   if ((rc = burrow_syncer_begin(b, (*txn)->mt_txnid - 1, wait))) mdb_txn_abort(*txn);
   else if ((rc = take_freed(b, *txn))) burrow_abort(*txn);
+  else if (b->tables.at == (*txn)->mt_txnid - 1) know_tables(*txn, b->tables.flags, b->tables.n);
+  b->tables.at = 0;
   return rc;
 }
 
@@ -275,10 +285,14 @@ static int wrote(const MDB_txn *txn) {
 int burrow_commit(MDB_txn *txn, uint64_t *id) {
   burrow_env *b = txn->mt_env->me_userctx;
   *id = wrote(txn) ? txn->mt_txnid : 0;
+  const uint64_t state = *id ? *id : txn->mt_txnid - 1;
   int rc = *id && !(txn->mt_flags & MDB_TXN_ERROR) ? leave_freed(b, txn) : 0;
+  b->tables.n = txn->mt_numdbs;
+  memcpy(b->tables.flags, txn->mt_dbflags, txn->mt_numdbs);
   if (rc) mdb_txn_abort(txn);
   else rc = mdb_txn_commit(txn);
   if (rc) *id = 0;
+  else b->tables.at = state;
   burrow_syncer_end(b, *id);
   return rc;
 }
@@ -297,8 +311,18 @@ static int late(const MDB_txn *reader) {
   return reader->mt_env->me_txns->mti_txnid != reader->mt_txnid;
 }
 
+static int renew(MDB_txn *txn) {
+  unsigned char flags[256];
+  const uint64_t state = txn->mt_txnid;
+  const unsigned tables = txn->mt_env->me_numdbs, n = tables < sizeof flags ? tables : sizeof flags;
+  memcpy(flags, txn->mt_dbflags, n);
+  const int rc = mdb_txn_renew(txn);
+  if (!rc && txn->mt_txnid == state) know_tables(txn, flags, n);
+  return rc;
+}
+
 int burrow_begin_read(burrow_env *b, MDB_txn **txn) {
-  int rc = *txn ? mdb_txn_renew(*txn) : mdb_txn_begin(b->lmdb, NULL, MDB_RDONLY, txn);
+  int rc = *txn ? renew(*txn) : mdb_txn_begin(b->lmdb, NULL, MDB_RDONLY, txn);
   while (!rc && late(*txn)) {
     mdb_txn_reset(*txn);
     rc = mdb_txn_renew(*txn);
@@ -467,19 +491,22 @@ static int open_with(burrow_env *b, size_t map_size, unsigned max_dbs, unsigned 
   env->me_maxfree_1pg = A_FEW / 2; /* the small parts */
   b->older.at = malloc((max_readers + 2) * sizeof *b->older.at);
   b->kept = mdb_midl_alloc(256);
+  b->tables.flags = malloc(env->me_maxdbs);
   b->disk = burrow_disk_open(env->me_fd);
-  return b->older.at && b->kept && b->disk ? 0 : ENOMEM;
+  return b->older.at && b->kept && b->tables.flags && b->disk ? 0 : ENOMEM;
 }
 
 static void undo_open(burrow_env *b) {
   free(b->older.at);
   mdb_midl_free(b->kept);
+  free(b->tables.flags);
   if (b->disk) burrow_disk_close(b->disk);
   if (b->hold) mdb_txn_abort(b->hold);
   if (b->lmdb) mdb_env_close(b->lmdb);
   burrow_syncer_close(b);
   b->older.at = NULL;
   b->kept = NULL;
+  b->tables.flags = NULL;
   b->disk = NULL;
   b->hold = NULL;
   b->lmdb = NULL;

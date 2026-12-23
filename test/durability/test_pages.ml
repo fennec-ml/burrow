@@ -10,12 +10,17 @@ let rec remove path =
   end
   else Sys.remove path
 
-let with_store durability f =
+let in_directory f =
   let dir = Unix.realpath (Filename.temp_dir "burrow-pages" "") in
-  Fun.protect ~finally:(fun () -> remove dir) (fun () ->
-      Eio_main.run @@ fun _ ->
-      let store = Store.open_ ~durability dir in
-      Fun.protect ~finally:(fun () -> Store.close store) (fun () -> f store (fun () -> In_channel.with_open_bin (Filename.concat dir "data.mdb") In_channel.input_all)))
+  Fun.protect ~finally:(fun () -> remove dir) (fun () -> Eio_main.run (fun _ -> f dir))
+
+let opened ?durability dir f =
+  let store = Store.open_ ?durability dir in
+  Fun.protect ~finally:(fun () -> Store.close store) (fun () -> f store)
+
+let with_store durability f =
+  in_directory (fun dir ->
+      opened ~durability dir (fun store -> f store (fun () -> In_channel.with_open_bin (Filename.concat dir "data.mdb") In_channel.input_all)))
 
 let write store f =
   let txn = Store.begin_write store in
@@ -109,5 +114,25 @@ let%test_unit "large transactions take turns with the same pages" =
       for _ = 1 to 20 do fill store done;
       check_eq "megabytes" ~show:string_of_int ~expected:before ~got:(megabytes file);
       Whole.check_pages (file ()))
+
+(* ---- where the tables begin -------------------------------------------------------------------------------------------------- *)
+
+let%test_unit "what a transaction knows of a table is not taken for another one" =
+  in_directory (fun dir ->
+      let names = [ "a"; "b" ] in
+      opened dir (fun store ->
+          let txn = Store.begin_write store in
+          List.iter (fun name -> Store.put txn (Store.db txn name) name name) names;
+          Store.confirm store (Store.commit txn));
+      opened dir (fun store ->
+          let found name txn = Store.get txn (Option.get (Store.existing txn name)) name in
+          let show = Option.value ~default:"nothing" in
+          (* a table that nobody has used yet is given up with its reader, and the next one gets its place *)
+          check_eq "a" ~show ~expected:(Some "a") ~got:(Store.read store (found "a"));
+          let txn = Store.begin_write store in
+          check_eq "b, by the writer" ~show ~expected:(Some "b") ~got:(found "b" txn);
+          ignore (Store.commit txn);
+          check_eq "b" ~show ~expected:(Some "b") ~got:(Store.read store (found "b"));
+          check_eq "a again" ~show ~expected:(Some "a") ~got:(Store.read store (found "a"))))
 
 let () = exit (run ())

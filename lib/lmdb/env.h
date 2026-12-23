@@ -50,6 +50,7 @@ typedef struct {
   int fenced;           /* the record behind all others is there */
   uint64_t again;       /* from this transaction on there are some that were kept, or 0 */
   uint64_t held_back;   /* how many transactions found a reader of an older state */
+  struct { uint64_t at; unsigned n; unsigned char *flags; } tables; /* what LMDB knew of them after its last transaction */
 
   /* syncer.c */
   int file; /* sync.mdb */
