@@ -75,6 +75,7 @@ export type Filter<T> = { [K in keyof T]?: Condition<T[K]> } & { _id?: Condition
     $nor?: readonly Filter<T>[];
     /** An expression over the document. Not in the lite edition. */
     $expr?: any;
+    /** Not in the lite edition. */
     $jsonSchema?: Document;
     $comment?: string;
   };
