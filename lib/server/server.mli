@@ -44,8 +44,6 @@ val way : t -> string -> Transaction.way
 val dropped : t -> string -> Engine.t -> unit
 (** To be called once there are no collections in it any more. *)
 
-val each_database : t -> (Engine.t -> unit) -> unit
-
 (** {1 What ends} *)
 
 val end_session : t -> string -> unit

@@ -62,8 +62,6 @@ let dropped t db engine =
     ignore (Databases.remove t.databases db : bool)
   end
 
-let each_database t f = List.iter (fun db -> Option.iter f (Databases.find t.databases db)) (Databases.names t.databases)
-
 (* ---- what ends by itself ------------------------------------------------------------------------------ *)
 
 let end_session t key =
@@ -77,8 +75,8 @@ let tidy t =
   List.iter Peer.must_go_on (List.of_seq (Hashtbl.to_seq_values t.peers))
 
 let in_each t f =
-  let one db = try Option.iter (f db) (Databases.find t.databases db) with Engine.Closed | Store.(Full_disk | Disk_failed _) -> () in
-  List.iter one (Databases.names t.databases)
+  let one (db, engine) = try f db engine with Engine.Closed | Store.(Full_disk | Disk_failed _) -> () in
+  List.iter one (Databases.all t.databases)
 
 (* a write that finds nothing makes a database as well *)
 let tidy_database t db engine =

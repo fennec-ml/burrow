@@ -322,7 +322,7 @@ let ordered t ~cut sort c =
 (* A condition on a later field of an index is thought to leave one entry in four. *)
 let asked scan = List.fold_left (fun n v -> if v.within = [] then n else n + 2) 0 scan.values
 let entries t scan = match scan.expected with Some n -> n | None -> t.estimate scan
-let found t (way : _ way) = List.fold_left (fun n scan -> n + (entries t scan lsr asked scan) + 1) 0 way.through
+let sum f (way : _ way) = List.fold_left (fun n scan -> n + f scan) 0 way.through
 
 let cost t sort ~reading ~wanted ~sorting way =
   let enough = if way.exact && way.sorted then wanted else max_int in
@@ -338,7 +338,7 @@ let cost t sort ~reading ~wanted ~sorting way =
     let arranged = if way.sorted || not sorting then 0 else if sort <> [] then t.costs.sorted else if reading then t.costs.placed else 0 in
     read + (passing * arranged)
   in
-  List.fold_left (fun n scan -> n + of_scan scan) 0 way.through
+  sum of_scan way
 
 (* The costs are estimates. If they are about the same, it is the index with fewer fields. *)
 let least cost = function
@@ -437,10 +437,10 @@ let search t nodes sort ~reading ~wanted =
     | Some w ->
       let most = total best in
       if total w <= most then plan w
-      (* If enough of them are found soon along the order, that is faster. The best way tells how many there are at all. *)
+      (* If enough of them are found soon along the order, that is faster. No more match than the best way has entries, and perhaps all do. *)
       else
-        let enough = most / t.costs.fetched in
-        if wanted < enough && wanted * (found t w / found t best) < enough then plan w ~instead:(enough, plan best) else plan best)
+        let enough = most / t.costs.fetched and passed = sum (fun scan -> entries t scan lsr asked scan) w in
+        if wanted < enough && wanted * (passed / Int.max 1 (sum (entries t) best)) < enough then plan w ~instead:(enough, plan best) else plan best)
 
 (* ---- from near to far --------------------------------------------------------------------------------------------- *)
 
