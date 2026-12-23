@@ -458,7 +458,6 @@ let element v = inside (inner v)
 let all = compile (Document [])
 let is_all t = match t.node with And [] -> true | _ -> false
 let both t other = let node = And [ t.node; other.node ] in { t with node; test = prepare node }
-let schema = Json_schema.compile
 
 let fields t =
   let exception Whole in
