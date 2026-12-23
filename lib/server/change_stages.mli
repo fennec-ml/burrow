@@ -13,6 +13,9 @@ val compile : ?vars:Query.Expr.vars -> Bson.t list -> t
 val split : t -> bool
 (** Whether the last one is [$changeStreamSplitLargeEvent]. *)
 
+val of_each_event : t -> Bson.t list
+(** The others, as they were given. *)
+
 val run : t -> token:Bson.t -> Answer.t -> Answer.t option
 (** What they make of an event, if they let it through.
     @param token that of the event, with which it has to come out: without it nobody could go on behind it

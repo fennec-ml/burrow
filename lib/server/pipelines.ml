@@ -124,11 +124,16 @@ let need_collection : Bson.t list -> 'a = function
   | [] -> Refused.refuse 73 "{aggregate: 1} is not valid for an empty pipeline."
   | stage :: _ -> Refused.refuse 73 "{aggregate: 1} is not valid for '%s'; a collection is required." (name_of stage)
 
-let watch (ask : Ask.t) only ?vars spec rest =
+(* what a stream is asked for, and what is to be done with its events *)
+let stream (ask : Ask.t) only ?vars spec rest =
   let asked = Change_options.read ~db:ask.db ~collection:only spec in
-  let is_told (e, c) = match Engine.kind c with View _ | Series _ -> Refused.refuse 166 "Namespace %s is a view, not a collection" (Ask.namespace ask (Engine.name c)) | _ -> ignore e in
-  Option.iter is_told (Option.bind only (Ask.existing ask));
-  Changes.open_ ask.server.databases asked (Change_stages.compile ?vars rest)
+  let check_kind (_, c) =
+    match Engine.kind c with
+    | View _ | Series _ -> Refused.refuse 166 "Namespace %s is a view, not a collection" (Ask.namespace ask (Engine.name c))
+    | Ordinary | Capped _ | Clustered _ -> ()
+  in
+  Option.iter check_kind (Option.bind only (Ask.existing ask));
+  (asked, Change_stages.compile ?vars rest)
 
 let of_collection ask (e, c) ?vars ~ns ~docs stages =
   let hint = Bson.get ask.Ask.cmd "hint" in
@@ -141,15 +146,14 @@ let of_collection ask (e, c) ?vars ~ns ~docs stages =
     if ask.snapshot = None && (target ask).db = ask.db then written ask ~ns output (fun _ tx -> read (Some tx) source.stages)
     else read_first ask ~ns ?vars source.stages (read (Ask.tx ask))
 
-let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
-
 let run (ask : Ask.t) only stages =
-  if List.exists is_stream (List.drop 1 stages) then Refused.refuse 40602 "$changeStream is only valid as the first stage in a pipeline";
   let ns = Ask.namespace ask (Option.value ~default:"$cmd.aggregate" only) in
   let vars = Ask.vars ask ask.cmd in
   let docs = Batches.of_cursor_option ask in
   match (stages, only) with
-  | Bson.Document [ ("$changeStream", spec) ] :: rest, _ -> Batches.first ask ~ns ~docs (Changes (watch ask only ?vars spec rest))
+  | Bson.Document [ ("$changeStream", spec) ] :: rest, _ ->
+    let asked, stages = stream ask only ?vars spec rest in
+    Batches.first ask ~ns ~docs (Changes (Changes.open_ ask.server.databases asked stages))
   | _ -> (
     match (Sources.of_ ask ?vars only stages, only) with
     | Some (docs, rest), _ -> over ask ~ns ?vars docs rest
