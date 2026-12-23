@@ -2,13 +2,8 @@
 
 type t
 
-type range = { lo : string; hi : string option }
-(** The keys from [lo] up to and without [hi]. *)
-
-type value = {
-  turned : bool;  (** all bytes of it, as in a key that goes down *)
-  within : range list;  (** in their order, and apart; any value if there are none *)
-}
+type range = Query.Plan.range = { lo : string; hi : string option }
+type value = Query.Plan.value = { turned : bool; within : range list }
 
 type run = {
   table : Burrow_lmdb.dbi;

@@ -6,7 +6,7 @@ type range = Point of string | Between of string * string option  (** up to and 
 type t = range list
 (** In their order, and apart. *)
 
-val of_condition : arrays:bool -> Query.Matcher.condition -> (t * bool) option
+val of_condition : arrays:bool -> Matcher.condition -> (t * bool) option
 (** Where some value of every document is that meets the condition, and whether each document with one there does. [arrays]: a
     document can have several values. [None] if an index does not help, as for the size of an array. *)
 

@@ -32,9 +32,29 @@ val known : spec -> spec list -> bool
 (** Whether this very index is among them, or the one that every collection has on its [_id].
     @raise Refused.Refused if another has its name, or its keys *)
 
-val of_document : spec -> Bson.t -> Bson.t list list
-(** {!Path.tuples} of the fields. Distinct, in order; none for a document that the index says nothing of.
-    @raise Refused.Refused for two arrays side by side, which no index can hold *)
+val id : spec
+(** The one of the [_id]. It is unique, which MongoDB does not say of it either. *)
 
-val arrays : spec -> Bson.t -> int list
-(** {!Path.arrays} of the fields, or nothing if there are none. The index knows the elements of an array, and not it. *)
+(** {2 What an index has for a document} *)
+
+type entries = {
+  keys : string list;
+      (** the values of the fields one behind the other, as {!Key_codec.encode} has them, turned around where a field goes down.
+          Distinct, in order; none for a document that the index says nothing of *)
+  arrays : int list;
+      (** {!Path.arrays} of each field, or nothing if there are none. Of an array the index knows the elements and not the whole. *)
+}
+
+val entries : spec -> Bson.t -> entries
+(** @raise Refused.Refused for two arrays side by side, which no index can hold *)
+
+val none : entries
+
+val minus : string list -> string list -> string list
+(** The keys that only the first has, both in order. *)
+
+val values : spec -> Bson.t -> of_key:(string -> bool) -> Bson.t list
+(** What the first of a document's keys that passes was made of: a value for each field. *)
+
+val untouched : spec -> Bson.t -> Bson.t -> bool
+(** Whether an update left alone all that the index looks at. Says no when in doubt. *)

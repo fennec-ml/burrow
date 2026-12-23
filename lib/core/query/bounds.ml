@@ -1,5 +1,3 @@
-open Query
-
 type range = Point of string | Between of string * string option
 type t = range list
 
@@ -7,7 +5,7 @@ type t = range list
 
    No encoding begins another one, so a range from one of them to the successor of the same has nothing else in it. *)
 
-let successor = Index.successor
+let successor = Key_codec.successor
 let lo = function Point e | Between (e, _) -> e
 let hi = function Point e -> successor e | Between (_, hi) -> hi
 let below s = function None -> true | Some hi -> String.compare s hi < 0

@@ -266,7 +266,12 @@ and inner ?vars (v : Bson.t) =
 
 and inside = function
   | Itself conditions -> holds conditions
-  | Within test -> fun v -> (match v with Document _ | Array _ -> true | _ -> false) && passes test v
+  | Within test -> (
+    function
+    | Document _ as v -> passes test v
+    (* as a document, an array has numbers for names *)
+    | Array l -> passes test (Document (List.mapi (fun i v -> (string_of_int i, v)) l))
+    | _ -> false)
 
 and read ?vars (selector : Bson.t) =
   match selector with

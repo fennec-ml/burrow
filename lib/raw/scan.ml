@@ -1,6 +1,6 @@
 type t = nativeint
-type range = { lo : string; hi : string option }
-type value = { turned : bool; within : range list }
+type range = Query.Plan.range = { lo : string; hi : string option }
+type value = Query.Plan.value = { turned : bool; within : range list }
 type run = { table : Burrow_lmdb.dbi; index : bool; prefix : int; ranges : range list; values : value list }
 type part = { backwards : bool; runs : run list }
 type how = { once : bool; each : int; whole : int }
