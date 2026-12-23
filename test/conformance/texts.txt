@@ -800,3 +800,41 @@
 => {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
 {"find": "marks", "filter": {"$text": {"$search": "x yz \"xyz\""}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
 => {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+
+# ---- where other documents come first, and time series
+{"create": "above", "viewOn": "marks", "pipeline": [{"$match": {"_id": {"$gt": 1}}}]}
+=> {}
+{"create": "beside", "viewOn": "marks", "pipeline": []}
+=> {}
+{"find": "beside", "filter": {"$text": {"$search": "xyz"}}}
+=> {"error":{"$numberInt":"27"}}
+{"aggregate": "above", "pipeline": [{"$match": {"$text": {"$search": "xyz"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"17313"}}
+{"aggregate": "beside", "pipeline": [{"$match": {"$text": {"$search": "xyz \"xy\""}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"a":"xyz"},{"_id":{"$numberInt":"3"},"a":"x́yz"},{"_id":{"$numberInt":"5"},"a":"﻿xyz x"}]}}
+{"aggregate": "marks", "pipeline": [{"$match": {"_id": 1}}, {"$lookup": {"from": "above", "pipeline": [{"$match": {"$text": {"$search": "xyz"}}}], "as": "found"}}], "cursor": {}}
+=> {"error":{"$numberInt":"17313"}}
+{"aggregate": "marks", "pipeline": [{"$match": {"_id": 1}}, {"$lookup": {"from": "beside", "pipeline": [{"$match": {"$text": {"$search": "xyz -\"xy\""}}}, {"$project": {"score": {"$meta": "textScore"}}}], "as": "found"}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x﻿yz","found":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"1.0"}}]}]}}
+{"aggregate": "marks", "pipeline": [{"$graphLookup": {"from": "marks", "startWith": 1, "connectFromField": "_id", "connectToField": "_id", "as": "found", "restrictSearchWithMatch": {"$text": {"$search": "xyz"}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"2"}}
+{"create": "series", "timeseries": {"timeField": "t", "metaField": "m"}}
+=> {}
+{"createIndexes": "series", "indexes": [{"key": {"m.a": "text"}, "name": "words"}]}
+=> {"error":{"$numberInt":"72"}}
+{"createIndexes": "series", "indexes": [{"key": {"$**": "text"}, "name": "words"}]}
+=> {"error":{"$numberInt":"72"}}
+{"find": "series", "filter": {"$text": {"$search": "xyz"}}}
+=> {"error":{"$numberInt":"27"}}
+{"aggregate": "series", "pipeline": [{"$match": {"$text": {"$search": "xyz"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"17313"}}
+{"insert": "series", "documents": [{"_id": 1, "t": {"$date": "2024-01-01T00:00:00Z"}, "m": {"a": "xyz"}}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "series", "filter": {"$text": {"$search": "xyz"}}}
+=> {"error":{"$numberInt":"27"}}
+{"aggregate": "series", "pipeline": [{"$match": {"$text": {"$search": "xyz"}}}, {"$group": {"_id": null, "n": {"$sum": 1}}}], "cursor": {}}
+=> {"error":{"$numberInt":"17313"}}
+{"count": "series", "query": {"$text": {"$search": "xyz"}}}
+=> {"error":{"$numberInt":"17313"}}
+{"aggregate": "marks", "pipeline": [{"$limit": 1}, {"$unionWith": {"coll": "series", "pipeline": [{"$match": {"$text": {"$search": "xyz"}}}]}}], "cursor": {}}
+=> {"error":{"$numberInt":"17313"}}

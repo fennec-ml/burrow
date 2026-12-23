@@ -348,15 +348,19 @@ let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Ob
 
 (* ---- time series, by asking their buckets ------------------------------------------------------------------- *)
 
+(* None has an index of texts, and in a pipeline the measurements come out of a stage of their own. *)
+let ask_buckets (c : Catalog.collection) series q = if is_text q then without_texts c.name; Unpacked.ask series q
+let only_first w c q = if is_text q && Option.is_some (Catalog.series w c) then Text_index.not_first ()
+
 (* The order and the limits are left to others. Each batch is gone when the next one comes. *)
 let measured ?only w c series (q : Observer.query) =
-  let asked = Unpacked.ask series q in
+  let asked = ask_buckets c series q in
   Unpacked.batches w asked ?only (found w c (Unpacked.of_buckets asked))
 
 let in_parts (q : Observer.query) = Sorter.fields q.order <> [] || q.skip > 0 || q.limit > 0
 
 let next_measured ?most ?only w c series (q : Observer.query) ~from ~docs ~bytes =
-  let asked = Unpacked.ask series q in
+  let asked = ask_buckets c series q in
   let read place ~most give = next w c (Unpacked.of_buckets asked) ~from:place ~docs:most ~bytes:max_int ~give:(fun ?score:_ raw -> give raw) ~size:(fun _ -> 0) in
   let from = match from with Some (Measured rest) -> rest | _ -> Unpacked.beginning q in
   let document = if q.projection == Projection.none then Raw.document else fun raw -> Limits.encode_made (project q raw) in
@@ -386,10 +390,11 @@ let counted (w : _ Catalog.work) records selector (way : Way.t) ~most =
 
 let count (w : _ Catalog.work) c ?(most = max_int) selector =
   let all = Observer.matching selector in
+  only_first w c all;
   match (table w c all, Catalog.series w c) with
   | None, _ -> 0
   | Some _, Some series ->
-    let asked = Unpacked.ask series all in
+    let asked = ask_buckets c series all in
     Unpacked.count w asked ~most (found w c (Unpacked.of_buckets asked))
   | Some records, None when Matcher.is_all selector && w.hint = None -> min most (Store.entries w.txn records)
   | Some records, None -> (
@@ -534,7 +539,9 @@ and other w catalog ~vars name =
   | Some (c, view) ->
     let view = Aggregate.compile ~vars ~indexes:(indexes w c) view in
     fun ?asked conditions stages into ->
-      if Aggregate.is_near (Aggregate.part ~vars stages) then Nearby.not_first ();
+      let own = Aggregate.part ~vars stages in
+      if Aggregate.is_near own then Nearby.not_first ();
+      if Aggregate.scored own || List.exists Text_index.is_asked_in conditions then Text_index.not_first ();
       ignore (aggregate ~is_part:true ~vars ~into w catalog c (Aggregate.part ?asked ~after:(view, conditions) ~vars stages))
 
 and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Catalog.work) catalog c pipeline =
@@ -546,6 +553,7 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Cata
   let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) effort in
   let q = first ~vars ?sort find in
   let q = { q with scored = q.scored || Aggregate.scored rest } in
+  only_first w c q;
   let run stages docs = aggregate_over ?most ?into w catalog docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) effort in
   let series = Catalog.series w c and only = Aggregate.fields rest in
@@ -567,7 +575,7 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Cata
     | None -> run rest (documents ?only w c q))
 
 (* what of the collection is asked *)
-let asked w c q = Option.fold ~none:q ~some:(fun series -> Unpacked.of_buckets (Unpacked.ask series q)) (Catalog.series w c)
+let asked w c q = Option.fold ~none:q ~some:(fun series -> Unpacked.of_buckets (ask_buckets c series q)) (Catalog.series w c)
 
 let plan w c ?distinct (q : Observer.query) =
   let q = asked w c q and distinct = if Catalog.series w c = None then distinct else None in
