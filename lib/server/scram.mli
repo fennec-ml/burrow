@@ -1,22 +1,35 @@
-(** SCRAM-SHA-256 (RFC 5802 and 7677), how MongoDB's clients log in: neither side sends the password or could learn it from
-    what is sent, and both prove that they know it.
+(** SCRAM (RFC 5802 and 7677), how MongoDB's clients log in: neither side sends the password or could learn it from what is
+    sent, and both prove that they know it.
 
     Nothing here is random or waits. The caller brings the nonces and the salt, and carries the messages. *)
 
 exception Failed
 (** Without a reason, for the other side is not to learn one. *)
 
-type credential
+type mechanism = Sha1  (** for clients that ask for it, and for users who come from an old MongoDB *) | Sha256
+
+val mechanisms : mechanism list
+
+val name : mechanism -> string
+(** ["SCRAM-SHA-256"]. *)
+
+type credential = { mechanism : mechanism; salt : string; iterations : int; stored_key : string; server_key : string }
 (** What a server keeps of a password. It does not give the password away. *)
 
-val salt_length : int
-(** 28 bytes. Drivers refuse any other. *)
+val usual : mechanism -> int
+(** The rounds of hashing: 15000, and 10000 for SHA-1. *)
 
-val credential : ?iterations:int -> salt:string -> string -> credential
+val salt_length : mechanism -> int
+(** 28 bytes for SHA-256 and 16 for SHA-1. Drivers refuse any other. *)
+
+val credential : ?mechanism:mechanism -> ?iterations:int -> salt:string -> string -> credential
 (** Of a password, which takes some ten milliseconds on purpose. One that is not ASCII has to be in the form that SASLprep
-    gives it (NFKC), as drivers send it. *)
+    gives it (NFKC), as drivers send it. For SHA-1 it is the {!old_password}. *)
 
-val nobody : secret:string -> string -> credential
+val old_password : user:string -> string -> string
+(** What clients send for a password with SHA-1. *)
+
+val nobody : ?mechanism:mechanism -> secret:string -> string -> credential
 (** For a user that does not exist: no password fits it, and it looks the same each time, so that nobody can find out who
     exists. *)
 
@@ -33,7 +46,9 @@ val challenge : credential -> nonce:string -> string -> t * string
 val verify : t -> string -> string
 (** Answers its second one, if the password was right. *)
 
-(** {2 The client} *)
+(** {2 The client}
+
+    With SHA-256. *)
 
 val hello : user:string -> nonce:string -> string
 val respond : password:string -> hello:string -> string -> string * string

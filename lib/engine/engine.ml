@@ -25,6 +25,8 @@ type t = {
   mutable at_once : int; (* writes since another fiber could last go on *)
   mutable seen : int; (* the last transaction whose catalog is known to be this one *)
   turn : int Atomic.t; (* odd while the catalog in memory changes, see [reading] *)
+  logged : Eio.Condition.t; (* when there is more in the log *)
+  looking : Eio.Mutex.t; (* whoever watches for what other processes write *)
   mutable held_since : float option;
   mutable expiring : bool;
 }
@@ -58,7 +60,7 @@ let commit t (w : Write.work) =
     Atomic.incr t.turn
   end;
   (* one that wrote nothing leaves its number to the next one, whose catalog may be another *)
-  if Store.writes w.txn > 0 then t.seen <- id;
+  if Store.writes w.txn > 0 then begin t.seen <- id; Eio.Condition.broadcast t.logged end;
   let observed = List.filter (fun ((c : collection), _) -> Fanout.count c.fan > 0) (List.rev w.changes) in
   List.iter (fun ((c : collection), change) -> Fanout.enqueue c.fan (id, change)) observed;
   List.fold_left (fun fans ((c : collection), _) -> if List.memq c.fan fans then fans else c.fan :: fans) [] observed
@@ -377,23 +379,35 @@ let observe_changes t (c : collection) q ~added ~changed ~removed =
   | () -> Fanout.ready c.fan sub; fun () -> Fanout.unsubscribe c.fan sub
   | exception e -> Fanout.unsubscribe c.fan sub; raise e
 
+let watch (c : collection) f =
+  let tell (_, (change : Catalog.change)) =
+    match (change.before, change.after) with
+    | None, Some d -> f (Backend.Inserted d)
+    | Some _, Some d -> f (Updated d)
+    | Some d, None -> Option.iter (fun id -> f (Backend.Removed id)) (Bson.get d "_id")
+    | None, None -> ()
+  in
+  let sub = Fanout.subscribe c.fan ~ready:true tell in
+  fun () -> Fanout.unsubscribe c.fan sub
+
 let fence (c : collection) k = Fanout.on_drained c.fan k
 
 (* ---- the catalog ---------------------------------------------------------------------------------------------- *)
-
-(* What changes the catalog is in the log too, for a replica. *)
-let command t (w : Write.work) name what v =
-  Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Some (Codec.encode (Bson.doc [ (what, v) ])))
 
 let specs (c : collection) = List.map (fun (i : Catalog.index) -> i.spec) c.indexes
 let index_names c = List.map (fun (s : Query.Key.spec) -> s.name) (specs c)
 let validation (c : collection) = c.validation
 let at_a_time = 1000
 
+let command t w name what v = Write.command t.write w name what v
+let described spec = Bson.doc (Query.Key.description spec)
+
 let drop_index_in t w (c : collection) name =
   match List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes with
   | None -> false
   | Some index -> Catalog.drop_index t.catalog w c index; true
+
+let drop_index_logged t w c (spec : Query.Key.spec) = if drop_index_in t w c spec.name then command t w c.name "dropIndex" (described spec)
 
 (* long work lets others go on in between *)
 let breathe () = if in_fiber () then Eio.Fiber.yield ()
@@ -407,7 +421,7 @@ let fill t c index =
   match go "" with
   | () -> submit t ~alone:true (fun w -> if List.memq index c.indexes then Catalog.set_ready t.catalog w c index)
   | exception e ->
-    submit t ~alone:true (fun w -> if drop_index_in t w c index.spec.name then command t w c.name "dropIndex" (String index.spec.name));
+    submit t ~alone:true (fun w -> drop_index_logged t w c index.spec);
     raise e
 
 let expire t =
@@ -457,12 +471,13 @@ let build t ?tx ?pace c spec ~logged =
       change t ?tx (fun w ->
           if Query.Key.known spec (specs c) then None
           else paced w pace @@ fun w ->
+            if logged then ignore (Write.records t.write w c);
             let index = Catalog.add_index t.catalog w c spec ~ready:at_once in
             if at_once then begin
               let rec all from = Option.iter all (Write.fill t.write w c index ~from ~most:at_a_time) in
               all ""
             end;
-            if logged then command t w c.name "createIndex" (Bson.doc (Query.Key.description spec));
+            if logged then command t w c.name "createIndex" (described spec);
             if at_once then None else Some index)
     in
     Option.iter (fill t c) made;
@@ -475,8 +490,9 @@ let ensure_index ?partial ?expire_after t ?tx c ~name ~keys ~unique ~sparse =
   create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after keys)
 
 let drop_index t ?tx c ~name =
-  if List.mem name (index_names c) then
-    change t ?tx (fun w -> if drop_index_in t w c name then command t w c.name "dropIndex" (String name))
+  Option.iter
+    (fun spec -> change t ?tx (fun w -> drop_index_logged t w c spec))
+    (List.find_opt (fun (s : Query.Key.spec) -> s.name = name) (specs c))
 
 let drop_in t (w : Write.work) name =
   match Catalog.existing ~within:w t.catalog name with
@@ -487,7 +503,14 @@ let drop_in t (w : Write.work) name =
     Catalog.drop t.catalog w c;
     true
 
-let drop_collection t name = submit t ~alone:true (fun w -> if drop_in t w name then command t w name "drop" Null)
+let drop_logged t w name = if drop_in t w name then command t w name "drop" Null
+let drop_collection t name = submit t ~alone:true (fun w -> drop_logged t w name)
+
+let drop_all t =
+  submit t ~alone:true (fun w ->
+      let all = Catalog.all t.catalog in
+      List.iter (fun (c : collection) -> drop_logged t w c.name) all;
+      if all <> [] then command t w "" "dropDatabase" Null)
 
 let rename_in t (w : Write.work) name into =
   match Catalog.existing ~within:w t.catalog name with
@@ -508,30 +531,30 @@ let rename_collection t ?(replace = false) name ~into =
   if name <> into then
     submit t ~alone:true (fun w ->
         if c.listed && not replace then Query.Refused.refuse 48 "target namespace exists";
-        if drop_in t w into then command t w into "drop" Null;
+        let over = drop_in t w into in
         rename_in t w name into;
-        command t w name "rename" (String into))
+        command t w name (if over then "renameOver" else "rename") (String into))
 
-let set_validation_in t (w : Write.work) c v =
+let set_validation_in t (w : Write.work) what c v =
   Catalog.set_validation t.catalog w c v;
-  command t w c.Catalog.name "validator" (Option.fold ~none:Bson.Null ~some:Validation.options v)
+  command t w c.Catalog.name what (Option.fold ~none:Bson.Null ~some:Validation.options v)
 
 let same_validation (c : collection) v = Option.equal Bson.same (Option.map Validation.options c.validation) (Option.map Validation.options v)
 
 let create_collection t ?tx c ?validation () =
-  if not (c.Catalog.listed && same_validation c validation) then change t ?tx (fun w -> set_validation_in t w c validation)
+  if not (c.Catalog.listed && same_validation c validation) then change t ?tx (fun w -> set_validation_in t w (if c.listed then "validator" else "create") c validation)
 
-let set_validation t ?tx c v = if not (same_validation c v) then change t ?tx (fun w -> set_validation_in t w c v)
+let set_validation t ?tx c v = if not (same_validation c v) then change t ?tx (fun w -> set_validation_in t w "validator" c v)
 
-type sizes = { documents : int; bytes : int; index_bytes : (string * int) list }
+type sizes = { documents : int; weight : int; exact : bool; bytes : int; index_bytes : (string * int) list }
 
-let sizes t c =
-  reading t (fun w ->
+let sizes t ?tx ?pace c =
+  reading t ?tx ?pace (fun w ->
       match Catalog.table w c with
-      | None -> { documents = 0; bytes = 0; index_bytes = [] }
+      | None -> { documents = 0; weight = 0; exact = true; bytes = 0; index_bytes = [] }
       | Some records ->
-        { documents = Store.entries w.txn records;
-          bytes = Store.bytes w.txn records;
+        let weight, exact = Reader.weight w c in
+        { documents = Store.entries w.txn records; weight; exact; bytes = Store.bytes w.txn records;
           index_bytes = List.map (fun (i : Catalog.index) -> (i.spec.name, Store.bytes w.txn i.table)) c.indexes })
 
 (* ---- notes -------------------------------------------------------------------------------------------------------- *)
@@ -543,22 +566,45 @@ let notes t f = reading t (fun w -> List.of_seq (Seq.filter_map (fun (key, v) ->
 
 (* ---- the log ------------------------------------------------------------------------------------------------------ *)
 
-let oplog_lsn t = reading t (fun w -> Oplog.last t.log w.txn)
+let oplog_last t = reading t (fun w -> Oplog.last t.log w.txn)
+let oplog_lsn t = (oplog_last t).lsn
 let oplog_floor t = reading t (fun w -> Oplog.first t.log w.txn)
-let oplog_tail t ~from_lsn ~limit = reading t (fun w -> Oplog.after t.log w.txn from_lsn ~limit)
+let oplog_at t time = reading t (fun w -> Oplog.at t.log w.txn time)
+let oplog_read t ~after ?ns ?bytes most =
+  reading t (fun w -> if Oplog.goes_on t.log w.txn ~after then Some (Oplog.read t.log w.txn ~after ?ns ?bytes most) else None)
+
+let oplog_tail ?bytes t ~from_lsn ~limit = reading t (fun w -> fst (Oplog.read t.log w.txn ~after:{ Oplog.start with lsn = from_lsn } ?bytes limit))
+let has_log t = Oplog.kept t.log
+
+(* Another process says nothing when it writes, and one of those who wait here looks for all of them. *)
+let look_for_others t =
+  Eio.Mutex.use_ro t.looking (fun () ->
+      let rec look last =
+        Eio_unix.sleep 0.02;
+        let now = Store.read t.store Store.id in
+        if now <> last && now <> t.seen then Eio.Condition.broadcast t.logged;
+        look now
+      in
+      look (-1))
+
+let oplog_await t ~after =
+  let there () = if Int64.compare (oplog_lsn t) after > 0 then Some () else None in
+  if there () = None then Eio.Fiber.first (fun () -> Eio.Condition.loop_no_mutex t.logged there) (fun () -> look_for_others t)
 
 let apply_command t (e : Oplog.entry) =
   let c = Catalog.collection t.catalog e.ns in
   let recorded (w : Write.work) = Oplog.record t.log w.txn e in
-  match Option.map Bson.fields e.doc with
+  match match e.what with Document doc -> Some (Bson.fields (Codec.decode doc)) | Nothing | Changed _ -> None with
   | Some [ ("createIndex", spec) ] ->
     (* where it came from it was given up as well, and its removal is one of the next entries *)
     (try build t c (Query.Key.of_description spec) ~logged:false with Query.Refused.Refused _ -> ());
     submit t ~alone:false recorded
-  | Some [ ("dropIndex", String name) ] -> submit t ~alone:true (fun w -> ignore (drop_index_in t w c name); recorded w)
+  | Some [ ("dropIndex", spec) ] ->
+    submit t ~alone:true (fun w -> ignore (drop_index_in t w c (Query.Key.of_description spec).name); recorded w)
   | Some [ ("drop", _) ] -> submit t ~alone:true (fun w -> ignore (drop_in t w e.ns); recorded w)
-  | Some [ ("rename", String into) ] -> submit t ~alone:true (fun w -> rename_in t w e.ns into; recorded w)
-  | Some [ ("validator", v) ] ->
+  | Some [ (("rename" | "renameOver"), String into) ] ->
+    submit t ~alone:true (fun w -> ignore (drop_in t w into); rename_in t w e.ns into; recorded w)
+  | Some [ (("create" | "validator"), v) ] ->
     submit t ~alone:true (fun w -> Catalog.set_validation t.catalog w c (Validation.of_options v); recorded w)
   | _ -> submit t ~alone:false recorded
 
@@ -594,7 +640,8 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?(oplog_keep = 1_000_0
     let ended, ending = Eio.Promise.create () in
     let t =
       { store; catalog; log; notes; write = { catalog; log }; most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0;
-        queue = Eio.Stream.create 4096; closed = Atomic.make false; ended; crowded = false; at_once = 0; seen = -1; turn = Atomic.make 0; held_since = None; expiring = false }
+        queue = Eio.Stream.create 4096; closed = Atomic.make false; ended; crowded = false; at_once = 0; seen = -1; turn = Atomic.make 0;
+        logged = Eio.Condition.create (); looking = Eio.Mutex.create (); held_since = None; expiring = false }
     in
     Eio.Fiber.fork_daemon ~sw (fun () -> write_all t; Eio.Promise.resolve ending (); `Stop_daemon);
     watch_expiry t;

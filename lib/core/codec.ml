@@ -367,3 +367,15 @@ let decode_fields names s : Bson.t =
       | None -> go (e + 1 + n) left all
   in
   Document (go 4 (List.length names) [])
+
+let within name s =
+  let stop = inner s 0 (String.length s) - 1 in
+  let rec go at =
+    if at >= stop then None
+    else
+      let tag = Char.code s.[at] in
+      let e = name_end s (at + 1) stop in
+      let n = size s tag (e + 1) stop in
+      if tag = 0x03 && is_name s (at + 1) e name then Some (String.sub s (e + 1) n) else go (e + 1 + n)
+  in
+  go 4

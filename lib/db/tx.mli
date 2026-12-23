@@ -9,6 +9,9 @@ val outside : t -> string -> (unit -> unit) -> unit
 val on_commit : (unit -> unit) -> unit
 val current : unit -> t option
 
+val step : t -> (unit -> 'a) -> 'a
+(* One operation in it. If that is refused, all later ones are, and so is the transaction. *)
+
 val in_memory : t -> Minimongo.t -> Minimongo.t
 (* the collection as the transaction sees it, for all that reads or writes *)
 

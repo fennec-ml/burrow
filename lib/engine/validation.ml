@@ -6,6 +6,28 @@ type t = { options : Bson.t; rule : (Bson.t * Matcher.t) option; level : level; 
 let names = [ (Off, "off"); (Moderate, "moderate"); (Strict, "strict") ]
 let empty = Bson.Document []
 
+let rec operators (rule : Bson.t) =
+  let one (name, v) =
+    match (name, v) with
+    | ("$and" | "$or" | "$nor"), Bson.Array l -> List.concat_map operators l
+    | ("$not" | "$elemMatch"), v -> operators v
+    | name, _ when String.starts_with ~prefix:"$" name -> [ name ]
+    | _, v -> operators v
+  in
+  match rule with Document l -> List.concat_map one l | _ -> []
+
+(* Those that put documents in an order, need an index or run a program say nothing about one document by itself. *)
+let compile rule =
+  let refuse = function
+    | "$near" | "$nearSphere" | "$geoNear" ->
+      Refused.refuse 5626500
+        "$geoNear, $near, and $nearSphere are not allowed in this context, as these operators require sorting geospatial data. If you do not need sort, consider using $geoWithin instead."
+    | ("$where" | "$text") as name -> Refused.refuse 2 "%s is not allowed in this context" name
+    | _ -> ()
+  in
+  List.iter refuse (operators rule);
+  Matcher.compile rule
+
 let of_options d =
   let given name = match Bson.get d name with None | Some Bson.Null -> None | v -> v in
   let rule = match given "validator" with Some rule when rule <> empty -> Some rule | _ -> None in
@@ -16,7 +38,7 @@ let of_options d =
     let options = Bson.Document fields in
     let level = List.find_opt (fun (_, name) -> Bson.get_string options "validationLevel" = Some name) names in
     Some
-      { options; rule = Option.map (fun rule -> (rule, Matcher.compile rule)) rule; level = Option.fold ~none:Strict ~some:fst level;
+      { options; rule = Option.map (fun rule -> (rule, compile rule)) rule; level = Option.fold ~none:Strict ~some:fst level;
         warns = Bson.get_string options "validationAction" = Some "warn" }
 
 let make ?(level = Strict) rule =

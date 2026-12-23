@@ -12,6 +12,12 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
 
 let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
 
+let command t (w : work) name what v = Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Document (Codec.encode (Bson.doc [ (what, v) ])))
+
+let records t w (c : Catalog.collection) =
+  if not c.listed && Catalog.table w c = None then command t w c.name "create" Null;
+  Catalog.create t.catalog w c
+
 (* ---- index entries -------------------------------------------------------------------------------- *)
 
 let note t (w : work) c index (e : Index.entries) = Catalog.note w t.catalog c index ~multikey:e.opened ~cut:e.cut
@@ -79,26 +85,29 @@ let add t (w : work) c ?(make_id = new_id) doc =
   let key = Index.id id in
   let encoded = Limits.encode doc in
   validate w c doc;
-  let moves = try moves w c ~check:true ~id:key ~after:doc () with Refused.Refused (11000, _) when Reader.get w c id <> None -> duplicate w ids [ id ] in
-  let records = Catalog.create t.catalog w c in
+  let moves =
+    try moves w c ~check:true ~id:key ~after:doc ()
+    with Refused.Refused (11000, _) when Reader.get w c id <> None -> duplicate w ids [ id ]
+  in
+  let records = records t w c in
   if not (Store.add w.txn records key encoded) then duplicate w ids [ id ];
   if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
   move t w c ~id:key moves;
-  Oplog.append t.log w.txn Insert ~ns:c.name ~id (Some encoded);
+  Oplog.append t.log w.txn Insert ~ns:c.name ~id (Document encoded);
   changed w c ~after:doc ();
   id
 
 let insert t w c ?make_id doc = add t w c ?make_id (Calendar.stamp doc)
 
-let replace t (w : work) c ~before doc =
+let replace t (w : work) c ~before ?delta doc =
   let id = id_of before in
   let key = Index.id id in
   let encoded = Limits.encode doc in
   validate w c ~before doc;
   let moves = moves w c ~check:true ~id:key ~before ~after:doc () in
-  Store.put w.txn (Catalog.create t.catalog w c) key encoded;
+  Store.put w.txn (records t w c) key encoded;
   move t w c ~id:key moves;
-  Oplog.append t.log w.txn Update ~ns:c.name ~id (Some encoded);
+  Oplog.append t.log w.txn Update ~ns:c.name ~id (match delta with Some delta -> Changed delta | None -> Document encoded);
   changed w c ~before ~after:doc ()
 
 let delete t (w : work) c doc =
@@ -106,7 +115,7 @@ let delete t (w : work) c doc =
   let key = Index.id id in
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   move t w c ~id:key (moves w c ~check:false ~id:key ~before:doc ());
-  Oplog.append t.log w.txn Delete ~ns:c.name ~id None;
+  Oplog.append t.log w.txn Delete ~ns:c.name ~id Nothing;
   changed w c ~before:doc ()
 
 (* ---- by selector ------------------------------------------------------------------------------------------ *)
@@ -122,7 +131,7 @@ let targets w c q = Reader.find w c q ~give:Raw.decode
 let modify t w c selector change before =
   let position = if Modifier.positional change then Matcher.position selector before else None in
   let after = Modifier.apply ?position change before in
-  if after != before then replace t w c ~before after;
+  if after != before then replace t w c ~before ?delta:(if Oplog.kept t.log then Modifier.delta ?position change ~before ~after else None) after;
   after
 
 let upsert t w c ?make_id selector change =
@@ -183,7 +192,14 @@ let replay t (w : work) (e : Oplog.entry) =
   let c = Catalog.collection t.catalog e.ns in
   let key = Index.id e.id in
   let before = Reader.get w c e.id in
-  (match e.doc with
+  let after =
+    match (e.what, before) with
+    | Nothing, _ -> None
+    | Document doc, _ -> Some (Codec.decode doc)
+    | Changed delta, Some before -> Some (Delta.apply delta before)
+    | Changed _, None -> Refused.refuse 47 "the log changes a document that is not here: %s in %s" (Bson.to_string e.id) e.ns
+  in
+  (match after with
    | Some doc ->
      let moves = moves w c ~check:false ~id:key ?before ~after:doc () in
      Store.put w.txn (Catalog.create t.catalog w c) key (Codec.encode doc);
@@ -192,7 +208,7 @@ let replay t (w : work) (e : Oplog.entry) =
    | None ->
      Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
      move t w c ~id:key (moves w c ~check:false ~id:key ?before ()));
-  if before <> None || e.doc <> None then changed w c ?before ?after:e.doc ();
+  if before <> None || after <> None then changed w c ?before ?after ();
   Oplog.record t.log w.txn e
 
 let fill t (w : work) c (index : Catalog.index) ~from ~most =
@@ -210,5 +226,5 @@ let fill t (w : work) c (index : Catalog.index) ~from ~most =
         List.iter (enter w index ~id) e.keys;
         incr n;
         last := id)
-      (Seq.take most (Store.entries_of w.txn records { lo = from; hi = None }));
+      (Store.entries_of w.txn records ~most { lo = from; hi = None });
     if !n < most then None else Some (!last ^ "\000")

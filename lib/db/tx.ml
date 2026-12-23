@@ -6,6 +6,7 @@ type t = {
   mutable engine : local option;
   mutable remote : remote option;
   mutable on_commit : (unit -> unit) list; (* newest first *)
+  mutable refused : exn option;
   mutable over : bool;
   mutable outside : string list; (* done on the server for this transaction, but not in it *)
 }
@@ -57,12 +58,19 @@ let in_remote tx (database : Driver.database) =
     tx.remote <- Some { database; session };
     session.raw
 
+(* A server gives a transaction up when it refuses something in it. If the function goes on all the same, it hears the reason again
+   and not that its transaction is gone. *)
+let step tx f =
+  Option.iter raise tx.refused;
+  try f () with Query.Refused.Refused _ as e -> tx.refused <- Some e; raise e
+
 let rollback tx =
   tx.over <- true;
   Option.iter (fun e -> Burrow.Engine.abort_txn e.db e.txn) tx.engine;
   Option.iter (fun r -> r.session.abort ()) tx.remote
 
 let commit tx =
+  Option.iter raise tx.refused;
   (* taken out first: what failed to commit is gone, and must not be aborted again *)
   let engine = tx.engine and remote = tx.remote and drafts = List.map snd tx.drafts in
   tx.engine <- None;
@@ -100,7 +108,7 @@ let run f =
   | None ->
     let deadline = lazy (Unix.gettimeofday () +. patience) in
     let rec attempt outside =
-      let tx = { drafts = []; engine = None; remote = None; on_commit = []; over = false; outside } in
+      let tx = { drafts = []; engine = None; remote = None; on_commit = []; refused = None; over = false; outside } in
       match bound tx (fun () -> let v = f () in commit tx; v) with
       | v -> List.iter after (List.rev tx.on_commit); v
       | exception e -> (

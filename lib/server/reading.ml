@@ -27,9 +27,10 @@ let find (ask : Ask.t) =
   refuse_what_there_is_not cmd;
   Ask.collation cmd;
   Hint.check hint;
-  let sort = Hint.order hint (Fields.object_ cmd "sort") and vars = Ask.vars ask cmd in
+  let found = Ask.existing ask name and vars = Ask.vars ask cmd in
+  let sort = Hint.order ?tx:(Ask.tx ask) (Option.map snd found) hint (Fields.object_ cmd "sort") in
   let filter = Fields.object_ cmd "filter" and fields = Fields.object_ cmd "projection" in
-  match Ask.existing ask name with
+  match found with
   | None ->
     ignore (Observer.query ?vars (Backend.query ~selector:filter ~sort ~fields ()));
     Batches.none ns

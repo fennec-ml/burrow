@@ -17,6 +17,7 @@ type kind =
   | Number  (** of any kind; what stands behind the point is cut off *)
   | Count  (** a number that is not negative *)
   | Long  (** a 64-bit integer and nothing else *)
+  | Bytes
   | Object
   | List
   | Part of t  (** an object with fields of its own *)
