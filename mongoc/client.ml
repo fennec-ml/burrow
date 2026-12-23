@@ -1,6 +1,6 @@
-exception Unreachable of string
+exception Unreachable = Burrow_db.Driver.Unreachable
 
-let () = Printexc.register_printer (function Unreachable why -> Some ("MongoDB server: " ^ why) | _ -> None)
+let unreachable why = raise (Unreachable { why; maybe_done = false })
 
 type time = int * int
 type t = { pool : Raw.pool; time : time Atomic.t }
@@ -14,7 +14,8 @@ let patience = 2.
 
 let connect ~sw address =
   Raw.init ();
-  let t = { pool = Eio_unix.run_in_systhread ~label:"mongodb" (fun () -> Raw.open_ address); time = Atomic.make never } in
+  let pool = try Eio_unix.run_in_systhread ~label:"mongodb" (fun () -> Raw.open_ address) with Failure why -> unreachable why in
+  let t = { pool; time = Atomic.make never } in
   Eio.Switch.on_release sw (fun () ->
       Eio.Fiber.first (fun () -> ignore (Inbox.ask (Raw.close t.pool))) (fun () -> Eio_unix.sleep patience));
   t
@@ -43,7 +44,7 @@ let understood t (o : Raw.outcome) =
     | 0, Some e -> Some (refusal e)
     | 1, _ when list answer "writeErrors" <> [] -> None
     | 1, _ -> Some (Query.Refused.Refused (o.code, o.why))
-    | _ -> Some (Unreachable o.why)
+    | whose, _ -> Some (Unreachable { why = o.why; maybe_done = whose = 3 })
   in
   let again = List.mem (Bson.String "TransientTransactionError") (list answer "errorLabels") in
   match error with None -> answer | Some e -> raise (if again then Burrow_db.Driver.Try_again e else e)
@@ -54,7 +55,7 @@ type way = { t : t; place : Raw.place; over : bool ref (* the transaction it is 
 
 let any t = { t; place = Anywhere; over = ref false }
 
-let sent way f = if !(way.over) then raise (Unreachable "the transaction is over") else try f way.place with Failure why -> raise (Unreachable why)
+let sent way f = if !(way.over) then unreachable "the transaction is over" else try f way.place with Failure why -> unreachable why
 let leave way = match way.place with More cursor -> Raw.forget way.t.pool cursor | Anywhere | Within _ -> ()
 
 let send way kind ~db bson =
@@ -113,7 +114,7 @@ type transaction = { raw : Raw.transaction; way : way }
 let begin_ t =
   match Raw.begin_ t.pool with
   | raw -> { raw; way = { t; place = Within raw; over = ref false } }
-  | exception Failure why -> raise (Unreachable why)
+  | exception Failure why -> unreachable why
 
 let within tx = tx.way
 

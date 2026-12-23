@@ -18,7 +18,7 @@ type kind =
   | Write  (** with the write concern of the address *)
   | Once  (** the same, and again if the connection broke: the server does it once, however often it comes *)
 
-(* 0 for no error, 1 for the server's, 2 for one on the way there *)
+(* 0 for no error, 1 for the server's, 2 for one on the way there, and 3 if it was sent and the server may have done it *)
 type outcome = { whose : int; code : int; why : string; answer : string; cursor : cursor option }
 
 external init : unit -> unit = "burrow_mongoc_init"

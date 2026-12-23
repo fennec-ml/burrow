@@ -40,6 +40,9 @@ type collection = {
   ensure_validator : Bson.t option -> unit;
 }
 
+exception Unreachable of { why : string; maybe_done : bool }
+(** See {!Burrow_db.Unreachable}. *)
+
 exception Try_again of exn
 (** From an operation in a transaction, or its commit: the server gave up on the transaction because another one was in the way,
     and it can work the next time. Then {!Burrow_db.transaction} does all of it again. *)
