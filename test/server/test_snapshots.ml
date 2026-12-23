@@ -58,7 +58,7 @@ let%test_unit "a time that nobody has" =
 let%test_unit "how long one is kept" =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
-  let e = Engine.open_ ~sw ~durability:No_sync (directory ()) and all = Snapshots.none () in
+  let e = Engine.open_ ~sw ~durability:No_sync ~log:Burrow.Oplog.usual (directory ()) and all = Snapshots.none () in
   let c = Engine.collection e "c" in
   let add () = ignore (Engine.insert e c (d [])) in
   let now () = Snapshots.take all (Some e) None in

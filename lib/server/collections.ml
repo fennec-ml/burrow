@@ -97,12 +97,14 @@ let databases (ask : Ask.t) =
   if Fields.there ask.cmd "authorizedDatabases" && not (of_who_asks || all) then Refused.refuse 13 "Insufficient permissions to list all databases";
   let may_see db = (all && not of_who_asks) || Need.is_met ask (Anything_in db) in
   let one db =
-    match Databases.find ask.server.databases db with
-    | Some e when Engine.collection_names e <> [] ->
-      let used = (Engine.usage e).used_bytes in
+    let taking used =
       let size = if only_names then [] else [ ("sizeOnDisk", Bson.Int64 used); ("empty", Bool false) ] in
       Some (Int64.to_int used, Bson.Document (("name", Bson.str db) :: size))
+    in
+    match Databases.find ask.server.databases db with
+    | Some e when Engine.collection_names e <> [] -> taking (Engine.usage e).used_bytes
     | _ -> None
+    | exception Refused.Refused _ -> taking 0L (* it cannot be opened, but it is there *)
   in
   let all = List.filter_map one (List.filter may_see (Databases.names ask.server.databases)) in
   let shown = selected ask (List.map snd all) in

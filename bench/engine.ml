@@ -66,8 +66,8 @@ let () =
       ignore (aggregate db c [ d [ ("$group", d [ ("_id", s "$status"); ("n", d [ ("$sum", s "$score") ]) ]) ] ]));
   let bump = d [ ("$inc", d [ ("score", i 1) ]) ] in
   time "update by _id" 2000 (fun k -> update db c (id k) bump);
-  for k = 1 to 200 do observe db c (d [ ("uid", i k) ]) done;
-  time "update by _id, 200 observers" 1000 (fun k -> update db c (id k) bump);
+  for k = 1 to 10_000 do observe db c (d [ ("uid", i k) ]) done;
+  time "update by _id, 10 000 live queries" 2000 (fun k -> update db c (id k) bump);
   Engine.close db;
   (* written through to the disk *)
   let db = Engine.open_ ~sw (directory ()) in

@@ -1,12 +1,17 @@
 type t = Engine.t
 
-let create engine = engine
-let last_applied = Engine.oplog_lsn
+let create engine =
+  if Engine.log engine = None then
+    if Engine.collection_names engine = [] then Engine.keep_log engine (Some Oplog.usual)
+    else invalid_arg "Replica.create: this database has no log, which would say how far it is a copy";
+  engine
+let last_applied t = (Engine.oplog_last t).lsn
+
+exception Too_stale
 
 let step t ~pull =
-  let entries = pull ~from_lsn:(last_applied t) in
-  if entries <> [] then Engine.oplog_apply t entries;
-  List.length entries
-
-let lag t ~source_lsn = Int64.sub source_lsn (last_applied t)
-let too_stale t ~source_floor = Int64.compare (Int64.succ (last_applied t)) source_floor < 0
+  match pull ~after:(last_applied t) with
+  | None -> raise Too_stale
+  | Some entries ->
+    Engine.oplog_apply t entries;
+    List.length entries

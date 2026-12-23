@@ -82,7 +82,7 @@ let%test_unit "a profiler wants what is slow, or what its filter says, or a part
   error 2 [ ("profile", i 1); ("filter", d [ ("$nope", i 1) ]) ]
 
 let%test_unit "system.profile is written by the server alone, and nobody hears of it in the log" =
-  with_client @@ fun server run ->
+  with_client ~log:Burrow.Oplog.usual @@ fun server run ->
   hundred run;
   ok "on" (run [ ("profile", i 2) ]);
   let error n command = refused n (fun () -> run command) in
@@ -93,7 +93,7 @@ let%test_unit "system.profile is written by the server alone, and nobody hears o
   is "capped" "options" (d [ ("capped", yes); ("size", i 1048576) ]) options;
   is "without an index" "idIndex" Null options;
   let e = Burrow.Databases.get server.databases "t" in
-  let told, _ = Option.get (Burrow.Engine.oplog_read e ~after:Burrow.Oplog.start 1000) in
+  let told, _ = Option.get (Burrow.Engine.oplog_read e ~after:0 1000) in
   check "not even that it was made" (told <> [] && List.for_all (fun (entry : Burrow.Oplog.entry) -> entry.ns <> "system.profile") told);
   ok "off" (run [ ("profile", i 0) ]);
   is "dropped" "nIndexesWas" (i 0) (run [ ("drop", s "system.profile") ])

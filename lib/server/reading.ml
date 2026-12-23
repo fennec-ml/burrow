@@ -79,7 +79,7 @@ let find (ask : Ask.t) =
     if Fields.flag cmd "tailable" then
       (* as they lie, whatever index there is *)
       let from = Engine.cursor e ?vars ~sort:(Bson.doc [ ("$natural", Int 1) ]) ?skip ?limit ~fields ~tail:true c filter in
-      first (Tail { from; look_again = (fun ~seconds look -> Engine.await e c ~seconds look); waits = Fields.flag cmd "awaitData" })
+      first (Tail { from; look_again = (fun ~seconds look -> Engine.await e ~of_:c ~seconds look); waits = Fields.flag cmd "awaitData" })
     else
       first (Found (Engine.cursor e ?hint:(Hint.name ?tx c hint) ?min ?max ?vars ~sort:(Hint.order hint sort) ?skip ?limit ~fields c (Hint.within ?tx c hint filter)))
 

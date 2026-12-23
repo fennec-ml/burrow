@@ -46,6 +46,29 @@ val durability : t -> durability
 val saving : t -> bool
 (** Whether somebody waits for the disk. *)
 
+(** {2 Several processes}
+
+    {!Others} hears of what other processes write, and {!Oplog} gives it a time. *)
+
+val newest : t -> int
+(** The number of the last transaction that wrote something, in whatever process. *)
+
+val bell : t -> Unix.file_descr
+(** Can be read from once another process has written something, after this one said that it would {!listen}. To be closed. *)
+
+val listen : t -> unit
+(** For the next time only. What is new already is to be looked for after this. *)
+
+val ring : t -> unit
+(** After a commit, for other processes that listen. If there are none it costs nothing. *)
+
+val give_time : t -> Clock.time
+(** What a transaction writes that is about to be committed has to have a later time than this. *)
+
+val settle : t -> Clock.time -> bool
+(** What is written from now on, by any process, has a later time than this. [false] if a time was given already, perhaps an
+    earlier one, to something that is not committed yet. *)
+
 val backup : t -> dir:string -> compact:bool -> unit
 (** A copy of the state of this moment into [dir], while others read and write. *)
 
@@ -145,6 +168,9 @@ val nearest :
 
 val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> ?certain:bool -> range -> Scan.t * (unit -> unit)
 (** One range of one table. Only if it is not [certain] does a selector have a say. *)
+
+val between : [ `R ] txn -> now:[ `R ] txn -> db -> (Between.t * (unit -> unit)) option
+(** What is not the same in both. It is closed with the first of them, or before that with the function. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)
