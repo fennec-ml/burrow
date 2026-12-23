@@ -24,12 +24,14 @@ let change (ask : Ask.t) =
   (match Kind.changed (Engine.kind c) (Document given) with View view when given <> [] -> Creating.check_view ask name view | _ -> ());
   Creating.without_images cmd;
   Creating.check_levels ask;
-  let of_the_collection = Bson.Document (List.filter (fun (name, _) -> not (List.mem name of_an_index)) given) in
-  check_rule c of_the_collection;
-  let index = Option.map (Indexes.change ask e c) (Fields.object_opt cmd "index") in
-  if Fields.flag cmd "dryRun" && index = None then Refused.refuse 72 "dry run mode requires an valid index modification.";
-  if of_the_collection <> Document [] then Engine.modify e c of_the_collection;
-  Option.fold ~none:[] ~some:(fun change -> Answer.values (change ())) index
+  let of_the_collection = List.filter (fun (name, _) -> not (List.mem name of_an_index)) given in
+  check_rule c (Document of_the_collection);
+  let index = Fields.object_opt cmd "index" in
+  if Fields.flag cmd "dryRun" then
+    Refused.refuse 72 (if index = None then "dry run mode requires an valid index modification." else "dry run mode requires an index modification with unique: true.");
+  let index, said = match index with None -> ([], []) | Some d -> Indexes.change ask c d in
+  if of_the_collection @ index <> [] then Engine.modify e c (Document (index @ of_the_collection));
+  Answer.values said
 
 (* ---- into capped ones -------------------------------------------------------------------------------------- *)
 

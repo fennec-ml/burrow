@@ -21,13 +21,14 @@ let error = function
 
 let fields e : (string * Bson.t) list = ("code", Bson.Int e.code) :: ("errmsg", String e.why) :: e.more
 
-let labels = function [] -> [] | l -> values [ ("errorLabels", Array (List.map Bson.str l)) ]
-
-let refused ?labels:(l = []) e =
-  labels l @ values ([ ("ok", Bson.Float 0.); ("errmsg", String e.why); ("code", Int e.code); ("codeName", String (Codes.name e.code)) ] @ e.more)
+let label = function [] -> [] | l -> [ ("errorLabels", Bson.Array (List.map Bson.str l)) ]
+let labels l = values (label l)
+let labelled l e = { e with more = label l @ e.more }
+let refused e = values ([ ("ok", Bson.Float 0.); ("errmsg", String e.why); ("code", Int e.code); ("codeName", String (Codes.name e.code)) ] @ e.more)
 
 let has_errors (t : t) =
   List.exists (function "writeErrors", _ -> true | "nErrors", Codec.Value (Bson.Int n) -> n > 0 | _ -> false) t
 
 let conflict why = raise (Failed { code = 112; why; more = [] })
 let now () = Bson.Date (Int64.of_float (Unix.gettimeofday () *. 1000.))
+let time (t, i) = Bson.Timestamp { t; i }

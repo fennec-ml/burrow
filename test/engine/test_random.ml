@@ -157,6 +157,7 @@ let run_one name indexes seed ~arrays =
             (try_ (fun () -> Minimongo.fetch (Minimongo.find m ~selector:q ~sort ~skip ~limit ())))
         end
       done;
+      List.iter (fun (i : Check.index) -> if i.wrong <> [] then fail (Printf.sprintf "%s, seed %d: %s: %s" name seed i.spec.name (String.concat ", " i.wrong))) (Engine.check db c).indexes;
       Eio.Switch.run (fun sw ->
           using ~sw (fun copy ->
               Engine.oplog_apply copy (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int);

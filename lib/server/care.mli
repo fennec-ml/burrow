@@ -1,7 +1,8 @@
 (** Looking after what is stored. *)
 
-val validate_fields : (string * Fields.kind) list
 val validate : Ask.t -> Answer.t
+(** Reads the collection and its indexes, or with [metadata] nothing. What it finds is told and not repaired. *)
+
 val compact_fields : (string * Fields.kind) list
 val compact : Ask.t -> Answer.t
 val sync_fields : (string * Fields.kind) list

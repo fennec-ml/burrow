@@ -54,6 +54,7 @@ let%test_unit "collections and indexes" =
   let make ?(on = "a") more = [ ("createIndexes", s "c"); ("indexes", l [ d (("key", d [ (on, i 1) ]) :: more) ]) ] in
   all_refused
     [ (72, index []); (72, index [ ("name", s "x") ]); (72, index [ ("name", s "a_1"); ("expireAfterSeconds", i (-1)) ]); (27, index [ ("name", s "x"); ("expireAfterSeconds", i 1) ]);
+      (2, index [ ("name", s "_id_"); ("hidden", yes) ]); (72, index [ ("name", s "_id_"); ("expireAfterSeconds", i 1) ]); (0, index [ ("name", s "a_1"); ("hidden", no) ]);
       (0, index [ ("name", s "a_1"); ("expireAfterSeconds", i 1_000_000) ]); (48, [ ("create", s "c"); ("validator", d [ ("$nope", i 1) ]) ]); (0, [ ("create", s "c") ]);
       (85, make [ ("name", s "a_1") ]); (85, make [ ("name", s "b") ]); (86, make [ ("name", s "a_1"); ("sparse", yes) ]); (0, make [ ("name", s "b"); ("sparse", yes) ]);
       (67, make ~on:"y" [ ("name", s "x"); ("expireAfterSeconds", nan) ]); (197, make [ ("name", s "x"); ("nope", i 1) ]);
@@ -64,11 +65,10 @@ let%test_unit "collections and indexes" =
 
 (* a mongod has these *)
 let%test_unit "what there is not" =
-  let hidden = d [ ("key", d [ ("y", i 1) ]); ("name", s "y"); ("hidden", yes) ] in
   all_refused
     (List.map (fun cmd -> (72, cmd))
-       [ find [ ("collation", d [ ("locale", s "de") ]) ]; [ ("profile", i 1) ]; [ ("createIndexes", s "c"); ("indexes", l [ hidden ]) ]; [ ("create", s "x"); ("capped", yes) ];
-         find [ ("readConcern", d [ ("level", s "snapshot") ]) ]; find [ ("returnKey", yes) ] ])
+       [ find [ ("collation", d [ ("locale", s "de") ]) ]; [ ("profile", i 1) ]; [ ("create", s "x"); ("capped", yes) ]; find [ ("returnKey", yes) ];
+         find [ ("min", d [ ("a", i 1) ]); ("hint", s "a_1") ]; [ ("collMod", s "c"); ("index", d [ ("name", s "a_1"); ("prepareUnique", yes) ]) ] ])
 
 let%test_unit "how sure a write is to be" =
   let with_ w = [ ("delete", s "c"); ("deletes", l [ d [ ("q", d [ ("a", i 9) ]); ("limit", i 0) ] ]); ("writeConcern", d [ ("w", w) ]) ] in

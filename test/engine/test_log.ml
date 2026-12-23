@@ -95,7 +95,7 @@ let some_of_everything db =
   ignore (Engine.update db c ~multi:true ~upsert:false (d [ ("n", i 3) ]) (set [ ("n", i 9) ]));
   ignore (Engine.remove db c (d [ ("n", i 1) ]));
   (try index db c [ ("n", up); ("x", up) ]; index ~unique:true db c [ ("n", down) ] with Refused.Refused (11000, _) -> ());
-  Engine.set_expiry db c ~name:"n_1" 1e6;
+  Engine.modify db c (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 1_000_000) ]) ]);
   Engine.set_validation db u (Validation.make ~level:Moderate (d [ ("a", i 1) ]));
   ignore (Engine.insert db u (doc 1 [ ("a", i 1) ]));
   Engine.drop_collection db "gone";

@@ -39,8 +39,9 @@ val open_ :
 exception Other_format of string
 
 val close : t -> unit
-(** After what is waiting has been written and, unless it is [No_sync], is on the disk. The end of [sw] does it as well. Using it
-    afterwards raises {!Closed}. *)
+(** After what is waiting has been written and, unless it is [No_sync], is on the disk, and once nobody reads any more: a function
+    that is called while documents are read must not call this. The end of [sw] does it as well. Using it afterwards raises
+    {!Closed}. *)
 
 exception Closed
 
@@ -57,7 +58,10 @@ val begin_txn : ?snapshot:bool -> t -> session
     kept meanwhile, in the file, also if it was changed or removed since. *)
 
 val commit_txn : t -> session -> unit
+(** Whether it succeeds or fails, the session is over then, and using it raises [Invalid_argument]. *)
+
 val abort_txn : t -> session -> unit
+(** Nothing happens to one that is over already. *)
 
 val moment : session -> int
 (** The number of the last commit before it, which grows by one with each: if that of another one is the same, both began from
@@ -117,7 +121,9 @@ val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
     @raise Query.Refused.Refused *)
 
 val modify : t -> ?tx:session -> collection -> Bson.t -> unit
-(** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}. *)
+(** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}. An index is named, and what is changed of
+    it, [expireAfterSeconds] or [hidden], does not make it anew, however large it is.
+    {[ Engine.modify db sessions (doc [ ("index", doc [ ("name", str "at_1"); ("expireAfterSeconds", int 600) ]) ]) ]} *)
 
 val cap : t -> ?tx:session -> collection -> size:int -> unit
 (** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
@@ -184,6 +190,9 @@ val below : t -> ?tx:session -> collection -> collection * Bson.t list
     no view is its own bottom.
     @raise Query.Refused.Refused (165) if there are too many above each other *)
 
+val aggregate_over : t -> ?tx:session -> ?pace:(unit -> unit) -> ?vars:Query.Expr.vars -> Bson.t Seq.t -> Bson.t list -> Bson.t list
+(** The same over documents that are in no collection, as those of [$documents]. *)
+
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** Which index a query uses: [stage] is [COLLSCAN], [IXSCAN], [IDHACK] or [OR]. *)
 
@@ -243,10 +252,6 @@ val ensure_index :
 val create_index : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec -> unit
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
 
-val set_expiry : t -> collection -> name:string -> float -> unit
-(** From now on what an index finds expires so many seconds after its date. The index stays as it is, however large.
-    @raise Query.Refused.Refused if there is none of this name *)
-
 val indexes : ?tx:session -> collection -> Query.Key.spec list
 (** Those that can be used, which in a transaction are its own as well. *)
 
@@ -288,6 +293,9 @@ type sizes = {
 
 val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 
+val check : t -> ?pace:(unit -> unit) -> collection -> Check.t
+(** Reads all of it, as it is at this moment, while others go on. *)
+
 val sync : t -> unit
 (** Waits until all that was written is on the disk, by whomever: at any level, this is what [Full] does for each write. All who
     wait at a time wait for the same.
@@ -309,7 +317,11 @@ val oplog_lsn : t -> int64
 val oplog_floor : t -> int64
 (** The newest and the oldest entry; 0 without any. *)
 
-val oplog_last : t -> Oplog.place
+val oplog_last : ?tx:session -> t -> Oplog.place
+
+val time : t -> session -> Clock.time
+(** Of a snapshot that was just begun: all that was written up to then is in it, and nothing later. It is the time of the last write
+    in it if somebody is writing, and otherwise the present. *)
 
 val oplog_at : t -> Clock.time -> Oplog.place option
 (** Behind all that is not later than this time; [None] if the log does not go back so far. *)

@@ -9,6 +9,7 @@ type kind =
   | Count
   | Long
   | Bytes
+  | Id
   | Object
   | List
   | Part of t
@@ -47,7 +48,7 @@ and be kind path name (v : Bson.t) =
   | Not_null _, Null -> wrong " 'bool'"
   | Not_null kind, v -> be kind path name v
   | _, Null -> ()
-  | Any, _ | Text, String _ | Flag, Bool _ | Truth, Bool _ | Long, Int64 _ | Bytes, Binary _ | Object, Document _ | List, Array _ -> ()
+  | Any, _ | Text, String _ | Flag, Bool _ | Truth, Bool _ | Long, Int64 _ | Bytes, Binary _ | Id, Object_id _ | Object, Document _ | List, Array _ -> ()
   | Part t, Document fields -> check_in t (path ^ "." ^ name) fields
   | Each kind, Array l ->
     let path = path ^ "." ^ name in
@@ -64,6 +65,7 @@ and be kind path name (v : Bson.t) =
   | Flag, _ -> wrong " 'bool'"
   | Long, _ -> wrong " 'long'"
   | Bytes, _ -> wrong " 'binData'"
+  | Id, _ -> wrong " 'objectId'"
   | (Object | Part _), _ -> wrong " 'object'"
   | (List | Each _), _ -> wrong " 'array'"
   | (Number | Count), _ -> wrong "s '[int, double, long, decimal]'"

@@ -233,7 +233,8 @@ let least cost = function
 (* ---- choosing --------------------------------------------------------------------------------------------------- *)
 
 let has_all facts (spec : Key.spec) =
-  (match spec.kind with Ordered | Hashed -> true | Sphere | Plane | Wildcard -> false)
+  (not spec.hidden)
+  && (match spec.kind with Ordered | Hashed -> true | Sphere | Plane | Wildcard -> false)
   && ((not spec.sparse) || List.exists (fun (f : Key.field) -> Facts.implied facts (Field (f.name, Exists))) spec.fields)
   && match spec.partial with None -> true | Some (_, filter) -> Facts.implied facts (Matcher.node filter)
 
@@ -336,7 +337,7 @@ let explain t { scans; merged; _ } : Bson.t =
       let { spec; arrays; _ } = t.about i in
       Document
         [ ("stage", String "IXSCAN"); ("keyPattern", spec.keys); ("indexName", String spec.name); ("isMultiKey", Bool (List.exists (( <> ) 0) arrays));
-          ("direction", direction) ]
+          ("isUnique", Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse); ("isPartial", Bool (spec.partial <> None)); ("direction", direction) ]
   in
   match scans with
   | [ s ] -> stage s

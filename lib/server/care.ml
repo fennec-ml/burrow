@@ -1,20 +1,59 @@
 open Burrow
 open Query
 
-let validate_fields = Fields.[ ("full", Any); ("repair", Truth); ("metadata", Truth); ("checkBSONConformance", Truth); ("fixMultikey", Truth); ("background", Truth) ]
+(* ---- whether all is as it should be -------------------------------------------------------------------------- *)
 
-(* Every document is read. That the indexes agree with them is not looked at. *)
+let refuse_together one other = Refused.refuse 72 "Running the validate command with both { %s: true } and { %s: true } is not supported." one other
+
+let check_options (ask : Ask.t) =
+  let there = Fields.flag ask.cmd in
+  let only_alone option =
+    if there option then
+      if ask.server.replica_set = None then Ask.refuse_option option
+      else Refused.refuse 72 "Running the validate command with { %s: true } can only be performed in standalone mode." option
+  in
+  List.iter (fun (one, other) -> if there one && there other then refuse_together one other) [ ("checkBSONConformance", "repair"); ("background", "full") ];
+  List.iter only_alone [ "repair"; "fixMultikey" ];
+  if there "metadata" && List.exists there [ "full"; "background"; "checkBSONConformance"; "enforceFastCount" ] then
+    Refused.refuse 72 "Running the validate command with { metadata: true } is not supported with any other options"
+
+(* MongoDB counts the index of the [_id] with the others, and here the documents lie by it *)
+let of_indexes c (found : Check.t) =
+  let one (i : Check.index) : string * int * Bson.t =
+    let errors = if i.wrong = [] then [] else [ ("errors", Bson.array (List.map Bson.str i.wrong)) ] in
+    (i.spec.name, i.entries, Bson.doc ([ ("valid", Bson.Bool (i.wrong = [])); ("spec", Document (Key.description i.spec)); ("isMultikey", Bool i.multikey) ] @ errors))
+  in
+  let known = List.map one found.indexes in
+  match Engine.kind c with
+  | Ordinary -> one { spec = Key.id; entries = found.documents; multikey = false; wrong = [] } :: known
+  | Capped _ | Clustered _ | Series _ | View _ -> known
+
+let of_documents c (found : Check.t) =
+  let warnings = if found.invalid > 0 then [ Bson.str "Detected one or more documents not compliant with the collection's schema." ] else [] in
+  let in_words = found.wrong @ List.concat_map (fun (i : Check.index) -> List.map (fun wrong -> i.spec.name ^ ": " ^ wrong) i.wrong) found.indexes in
+  let indexes = of_indexes c found in
+  [ ("valid", Bson.Bool (Check.is_sound found)); ("warnings", Array warnings); ("errors", Array (List.map Bson.str in_words));
+    ("nInvalidDocuments", Int found.unreadable); ("nNonCompliantDocuments", Int found.invalid); ("nrecords", Int found.documents);
+    ("keysPerIndex", Document (List.map (fun (name, entries, _) -> (name, Bson.Int entries)) indexes));
+    ("indexDetails", Document (List.map (fun (name, _, details) -> (name, details)) indexes)) ]
+
 let validate (ask : Ask.t) =
+  check_options ask;
   let name = Ask.collection ask in
   match Ask.existing ask name with
   | None -> Refused.refuse 26 "Collection '%s' does not exist to validate." (Ask.namespace ask name)
   | Some (e, c) ->
-    let cursor = Engine.cursor e c (Document []) in
-    let rec read n = if Engine.at_end cursor then n else read (n + List.length (Engine.next ~pace:(Ask.pace ask) cursor 100)) in
-    let n, errors = match read 0 with n -> (n, []) | exception Codec.Malformed why -> (0, [ Bson.str why ]) in
+    Ask.no_view ask c;
+    let found =
+      if Fields.flag ask.cmd "metadata" then [ ("valid", Bson.Bool true); ("warnings", Array []); ("errors", Array []) ]
+      else of_documents c (Engine.check e ~pace:(Ask.pace ask) c)
+    in
     Answer.values
-      [ ("valid", Bool (errors = [])); ("repaired", Bool false); ("ns", String (Ask.namespace ask name)); ("warnings", Array []); ("errors", Array errors);
-        ("nrecords", Int n); ("nIndexes", Int (Indexes.number c)) ]
+      ([ ("ns", Bson.str (Ask.namespace ask name)); ("uuid", Bson.Binary { subtype = 4; data = Engine.uuid c }); ("repaired", Bool false);
+         ("nIndexes", Int (Indexes.number c)) ]
+      @ found)
+
+(* ---- room --------------------------------------------------------------------------------------------------- *)
 
 (* The file has no holes to close: what is freed is written to again. *)
 let compact_fields = Fields.[ ("force", Flag); ("freeSpaceTargetMB", Number); ("dryRun", Flag) ]

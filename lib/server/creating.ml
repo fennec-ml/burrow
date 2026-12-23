@@ -137,15 +137,17 @@ let create (ask : Ask.t) =
   if Fields.there cmd "encryptedFields" then Ask.refuse_option "encryptedFields";
   without_images cmd;
   check_levels ask;
-  let validation = lazy (match kind with View _ -> None | _ -> Validation.of_options cmd) in
+  let validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
+  let is_like there =
+    match validation () with
+    | v -> Bson.same (Engine.options there) (Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) v @ Kind.options kind))
+    | exception Refused.Refused _ -> false
+  in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;
   (match (Engine.collection_opt e ?tx name, kind) with
    | Some _, _ when ask.place <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
-   | Some there, _ ->
-     let options validation = Bson.Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) validation @ Kind.options kind) in
-     let is_as_wanted = match Lazy.force validation with v -> Bson.same (Engine.options there) (options v) | exception Refused.Refused _ -> false in
-     if not is_as_wanted then refuse_another ask there ~wanted:kind
+   | Some there, _ -> if not (is_like there) then refuse_another ask there ~wanted:kind
    | None, View view -> check_view ask name view; Engine.create_collection e (Engine.collection e name) ~kind ()
-   | None, _ -> Engine.create_collection e ?tx (Engine.collection e name) ?validation:(Lazy.force validation) ~kind ());
+   | None, _ -> Engine.create_collection e ?tx (Engine.collection e name) ?validation:(validation ()) ~kind ());
   []

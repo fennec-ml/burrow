@@ -56,6 +56,11 @@ let%test_unit "reading, in batches" =
       check "none at first" (batch none = [] && cursor none <> i 0);
       is "killed" "cursorsKilled" (l [ cursor none ]) (run [ ("killCursors", s "c"); ("cursors", l [ cursor none; Int64 5L ]) ]);
       refused 43 (fun () -> run [ ("getMore", cursor none); ("collection", s "c") ]);
+      let fails = run (find [ ("batchSize", i 1); ("projection", d [ ("x", d [ ("$divide", l [ i 1; d [ ("$subtract", l [ i 5; s "$_id" ]) ] ]) ]) ]) ]) in
+      let more = [ ("getMore", cursor fails); ("collection", s "c") ] in
+      refused 13 (fun () -> run [ ("getMore", cursor fails); ("collection", s "other") ]);
+      refused 2 (fun () -> run more);
+      refused 43 (fun () -> run more);
       let some = run (find [ ("filter", d [ ("n", i 3) ]); ("sort", d [ ("_id", i (-1)) ]); ("skip", i 1); ("limit", i 2); ("projection", d [ ("_id", i 1) ]) ]) in
       check_eq "with all options" ~show:Bson.to_string ~expected:(l [ i 233; i 223 ]) ~got:(ids some);
       is "at once" "cursor.id" (i 0) (run (find [ ("batchSize", i 5); ("singleBatch", yes) ]));
@@ -88,13 +93,32 @@ let%test_unit "pipelines" =
       check_eq "the rest" ~show:Bson.to_string ~expected:(l (List.init 6 (fun n -> i (n + 4)))) ~got:(ids (run [ ("getMore", cursor grouped); ("collection", s "c") ]));
       check "into another" (batch (aggregate [ [ ("$out", d [ ("db", s "t"); ("coll", s "copy") ]) ] ]) = []);
       is "which is there" "n" (i 30) (run [ ("count", s "copy") ]);
-      refused 40601 (fun () -> aggregate [ [ ("$out", d [ ("db", s "other"); ("coll", s "copy") ]) ] ]);
       is "from nothing" "cursor.firstBatch.0.x" (i 2) (aggregate ~from:(i 1) [ [ ("$documents", l [ d [ ("x", i 1) ]; d [ ("x", i 2) ] ]) ]; [ ("$match", d [ ("x", i 2) ]) ] ]);
+      let made n = [ ("$documents", l (List.init n (fun k -> d [ ("_id", i k) ]))) ] in
+      check "from nothing into a collection" (batch (aggregate ~from:(i 1) [ made 3; [ ("$merge", s "made") ] ]) = []);
+      is "which has them" "n" (i 3) (run [ ("count", s "made") ]);
+      check "in the place of others" (batch (aggregate ~from:(i 1) [ made 2; [ ("$out", s "made") ] ]) = []);
+      is "which are gone" "n" (i 2) (run [ ("count", s "made") ]);
       is "of a collection that is not there" "cursor.firstBatch" (l []) (aggregate ~from:(s "none") [ [ ("$match", d []) ] ]);
       is "counted there" "cursor.firstBatch" (l []) (aggregate ~from:(s "none") [ [ ("$count", s "n") ] ]);
       is "its size" "cursor.firstBatch.0.storageStats.count" (i 30) (aggregate [ [ ("$collStats", d [ ("storageStats", d []) ]) ] ]);
       is "its indexes" "cursor.firstBatch.0.name" (s "_id_") (aggregate [ [ ("$indexStats", d []) ] ]);
       refused 26 (fun () -> aggregate ~from:(s "none") [ [ ("$collStats", d [ ("count", d []) ]) ] ]))
+
+let%test_unit "a pipeline that writes into another database" =
+  with_client (fun server run ->
+      ignore (run (insert (numbered 3)));
+      let there = Client.run (server.connect ()) ~db:"other" in
+      let into name = d [ ("coll", s name); ("db", s "other") ] in
+      let aggregate from stages = ignore (run [ ("aggregate", from); ("pipeline", l (List.map d stages)); ("cursor", d []) ]) in
+      let own = [ ("$lookup", d [ ("from", s "c"); ("localField", s "_id"); ("foreignField", s "_id"); ("as", s "own") ]) ] in
+      aggregate (s "c") [ own; [ ("$out", into "a") ] ];
+      is "with what its own database has" "cursor.firstBatch.2.own.0._id" (i 2) (there [ ("find", s "a") ]);
+      aggregate (i 1) [ [ ("$documents", l [ d [ ("_id", i 1) ] ]) ]; own; [ ("$merge", d [ ("into", into "b") ]) ] ];
+      is "from no collection" "cursor.firstBatch.0.own.0._id" (i 1) (there [ ("find", s "b") ]);
+      refused 31321 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "admin"); ("coll", s "a") ]) ] ]);
+      refused 31320 (fun () -> aggregate (s "c") [ [ ("$merge", d [ ("into", d [ ("db", s "local"); ("coll", s "a") ]) ]) ] ]);
+      refused 73 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "a.b"); ("coll", s "a") ]) ] ]))
 
 let%test_unit "collections, indexes and how a query is run" =
   with_client (fun server run ->
@@ -117,6 +141,12 @@ let%test_unit "collections, indexes and how a query is run" =
       is "gone already" "nIndexesWas" (i 2) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
       ignore (run [ ("dropIndexes", s "c"); ("index", s "*") ]);
       check_eq "but for one" ~show:string_of_int ~expected:1 ~got:(List.length (batch (run [ ("listIndexes", s "c") ])));
+      let sound = run [ ("validate", s "c"); ("whatever", yes) ] in
+      is "is sound" "valid" yes sound;
+      is "all of it" "nrecords" (i 30) sound;
+      is "with its index" "keysPerIndex" (d [ ("_id_", i 30) ]) sound;
+      refused 72 (fun () -> run [ ("validate", s "c"); ("repair", yes) ]);
+      refused 72 (fun () -> run [ ("validate", s "c"); ("full", yes); ("background", yes) ]);
       let validator = d [ ("n", d [ ("$type", s "int") ]) ] in
       ignore (run [ ("create", s "strict"); ("validator", validator) ]);
       ignore (run [ ("create", s "strict"); ("validator", validator) ]);
@@ -181,6 +211,21 @@ let%test_unit "what tools ask of a server" =
       is "without a login" "commands.ping.requiresAuth" (Bool false) commands;
       refused 7369100 (fun () -> admin [ ("setFeatureCompatibilityVersion", s Status.compatibility) ]);
       refused 4926900 (fun () -> admin [ ("setFeatureCompatibilityVersion", s "9.0"); ("confirm", yes) ]))
+let%test_unit "a client that wants only what is stable" =
+  with_client (fun server run ->
+      let strict = [ ("apiVersion", s "1"); ("apiStrict", yes) ] in
+      ignore (run (insert (numbered 3) @ strict));
+      let aggregate stages = run ([ ("aggregate", s "c"); ("pipeline", l (List.map d stages)); ("cursor", d []) ] @ strict) in
+      is "what is" "cursor.firstBatch.0.n" (i 3) (aggregate [ [ ("$collStats", d [ ("count", d []) ]) ]; [ ("$project", d [ ("n", s "$count") ]) ] ]);
+      List.iter (fun command -> refused 323 (fun () -> run (command @ strict)))
+        [ [ ("distinct", s "c"); ("key", s "n") ]; [ ("isMaster", i 1) ]; [ ("findandmodify", s "c"); ("remove", yes) ]; find [ ("tailable", Bool false) ];
+          [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
+      List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
+        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
+      let admin = Client.run (server.connect ()) ~db:"admin" in
+      ignore (admin [ ("setParameter", i 1); ("requireApiVersion", yes) ]);
+      refused 498870 (fun () -> run [ ("ping", i 1) ]);
+      ignore (run (("ping", i 1) :: strict)))
 
 let%test_unit "read only" =
   with_server ~read_only:true (fun server ->
@@ -190,6 +235,16 @@ let%test_unit "read only" =
       is "reads" "n" (i 1) (run [ ("count", s "c") ]);
       List.iter (fun command -> refused 13 (fun () -> run command))
         [ insert []; [ ("drop", s "c") ]; [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$out", s "x") ] ]) ] ])
+
+let%test_unit "a write concern that cannot be had is told of, also with an error" =
+  with_server ~replica_set:(Burrow_server.replica_set "rs") (fun server ->
+      let ask command = Client.ask (server.connect ()) ~db:"t" (command @ [ ("writeConcern", d [ ("w", i 2) ]) ]) in
+      let done_ = ask (insert (numbered 1)) in
+      is "done" "n" (i 1) done_;
+      is "by one" "writeConcernError.code" (i 100) done_;
+      let refused = ask [ ("dropIndexes", s "nothing"); ("index", s "x_1") ] in
+      is "refused" "code" (i 26) refused;
+      is "by one" "writeConcernError.code" (i 100) refused)
 
 let%test_unit "a client that sends nonsense harms itself alone" =
   with_server ~max_message_bytes:1000 (fun server ->
