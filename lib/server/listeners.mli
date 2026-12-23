@@ -3,7 +3,7 @@
     streams there are, and only those wake up that hear something.
 
     {[
-      let one = Listeners.join listeners ~collection:(Some "orders") Change_event.usual selector in
+      let one = Listeners.join listeners ~collection:(Some "orders") Change_event.usual stages in
       let source = { Logs.db = "shop"; engine; at; way = Listeners.hear one ~db:"shop" engine ~behind:at } in
       Listeners.await one ~seconds:1. (fun () -> Logs.next (Logs.read ~docs:100 [ source ]));
       Listeners.leave one
@@ -20,9 +20,9 @@ type listener
 val make : sw:Eio.Switch.t -> t
 (** A fiber of the switch reads a log as long as somebody listens to it. *)
 
-val join : t -> collection:string option -> Change_event.options -> Query.Matcher.t -> listener
-(** One who wants to hear of this collection, or of all, if the selector lets the event pass that the options make of an entry. He
-    also gets some that it does not. *)
+val join : t -> collection:string option -> Change_event.options -> Change_stages.t -> listener
+(** One who wants to hear of this collection, or of all, if the stages let the event pass that the options make of an entry. He
+    also gets some that they do not. *)
 
 val hear : listener -> db:string -> Burrow.Engine.t -> behind:Burrow.Oplog.place -> Logs.way
 (** To read what is for him in the log of this database behind that place. It is all on the disk, for a change stream tells

@@ -36,12 +36,12 @@ let cut_if condition word at = if condition then upto word at else word
 let step_3 r1 r2 word =
   match ending third word with
   | Some (at, action) when at >= r2 -> (
-      let short = upto word at in
-      match action with
-      | `Ung -> cut_if (ends short "ig" at && at - 2 >= r2 && not (ends short "e" (at - 2))) short (at - 2)
-      | `Ig -> cut_if (not (ends short "e" at)) word at
-      | `Lich -> cut_if ((ends short "er" at || ends short "en" at) && at - 2 >= r1) short (at - 2)
-      | `Keit -> ( match ending before_keit short with Some (at, ()) when at >= r2 -> upto short at | _ -> short))
+    let short = upto word at in
+    match action with
+    | `Ung -> cut_if (ends short "ig" at && at - 2 >= r2 && not (ends short "e" (at - 2))) short (at - 2)
+    | `Ig -> cut_if (not (ends short "e" at)) word at
+    | `Lich -> cut_if ((ends short "er" at || ends short "en" at) && at - 2 >= r1) short (at - 2)
+    | `Keit -> ( match ending before_keit short with Some (at, ()) when at >= r2 -> upto short at | _ -> short))
   | _ -> word
 
 let without_sharp_s = replace [ ("ß", "ss") ]

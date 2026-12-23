@@ -1,7 +1,7 @@
 (** The bytes of a connection, a message at a time.
 
     {[
-      let wire = Wire.over flow in
+      let wire = Wire.over arrivals flow in
       let message = Wire.message wire ~largest:48_000_000 in
       ...
       Wire.send wire answer ~length
@@ -12,8 +12,11 @@
 
 type t
 
-val over : _ Eio.Flow.two_way -> t
+val over : Arrivals.t -> _ Eio.Flow.two_way -> t
 (** A socket has to be used by nothing else from here on. *)
+
+val beneath_tls : Arrivals.t -> [> Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
+(** What {!Tls_eio} is to read and write, so that those who say nothing cost nothing here either. *)
 
 val message : t -> largest:int -> string
 (** The next message, whole.

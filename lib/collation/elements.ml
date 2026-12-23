@@ -23,6 +23,7 @@ let append t from ~at ~count =
 
 let primary t i = Int32.to_int (Bytes.get_int32_be t.bytes (8 * i)) land 0xffffffff
 let weights t i = Int32.to_int (Bytes.get_int32_be t.bytes ((8 * i) + 4)) land 0xffffffff
+let to_list t = List.init t.length (fun i -> (primary t i, weights t i))
 let secondary t i = Bytes.get_uint16_be t.bytes ((8 * i) + 4)
 let tertiary t i = Bytes.get_uint16_be t.bytes ((8 * i) + 6)
 let common = 0x05000500

@@ -13,6 +13,7 @@ MongoDB's documents, queries and live queries inside your program. The
 
 {1 Beyond that}
 
+- {!Burrow_text}: indexes of texts and [$text].
 - {!Burrow.Engine}: the database on disk, with copies, sizes, the log and what a query costs. {!Burrow.Databases} has a directory of them.
 - {!Burrow_server}: lets [mongosh] and drivers in.
 - {!page-server}: the same as a program of its own, in the place of a [mongod].
@@ -31,6 +32,28 @@ the address is written:
 ]}
 
 A collection can have one that counts wherever nothing else is said, see {!Burrow_core.Backend.S.ensure_collation}.
+
+{1 Searching texts}
+
+An index of texts finds documents by the words in some of their fields. [{$text: {$search: "invoice coffee"}}] asks for one of the two, ["\"two pounds\""] for just
+that, and ["coffee -tea"] for what does not have the other. What counts is what a language leaves of a word, so that ["Rechnungen"] finds a ["Rechnung"], and it
+says how well a document answers. The languages are in a library of their own, [burrow.text], which the program asks for when it starts:
+
+{[
+  let () = Burrow_text.install ()
+
+  (* the subject counts ten times as much, and a mail can say in [language] that it is in another one *)
+  let keys = Bson.(doc [ ("box", int 1); ("subject", str "text"); ("body", str "text") ])
+  let options = Bson.[ ("default_language", str "german"); ("weights", doc [ ("subject", int 10) ]) ]
+  let () = Burrow_db.ensure_index mails ~name:"words" ~keys ~options ~unique:false ~sparse:false
+
+  let best_twenty box words =
+    let score = Bson.(doc [ ("score", doc [ ("$meta", str "textScore") ]) ]) in
+    let selector = Bson.(doc [ ("box", int box); ("$text", doc [ ("$search", str words) ]) ]) in
+    Burrow_db.find mails (Backend.query ~selector ~sort:score ~limit:20 ())
+]}
+
+{!page-operation} says what such an index takes, and what it cannot do.
 
 {1 What is refused}
 

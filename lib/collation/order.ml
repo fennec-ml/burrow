@@ -39,7 +39,7 @@ let digit t c =
       let middle = (low + high) / 2 in
       if t.zeros.(middle) <= c then last middle high else last low middle
   in
-  if c < 48 then unknown else match c - last 0 (Array.length t.zeros) with d when d < 10 -> d | _ -> unknown
+  if c < 0x660 then if c >= 48 && c < 58 then c - 48 else unknown else match c - last 0 (Array.length t.zeros) with d when d < 10 -> d | _ -> unknown
 
 let implicit c =
   if Ideographs.among c then Ideographs.primary (Ideographs.rank c)
@@ -55,10 +55,12 @@ let compressible primary =
   let first = primary lsr 24 in
   (first >= 0x5f && first <= 0x7c) || first = 0xfe
 
-let elements_of t c =
-  match find t c with
-  | e when e = unknown -> [ (implicit c, Elements.common) ]
-  | e -> List.init (count e) (fun i -> (Elements.primary t.elements (at e + i), Elements.weights t.elements (at e + i)))
+let those_of t e =
+  let own = Elements.create (count e) in
+  Elements.append own t.elements ~at:(at e) ~count:(count e);
+  own
+
+let elements_of t c = match find t c with e when e = unknown -> [ (implicit c, Elements.common) ] | e -> Elements.to_list (those_of t e)
 
 (* ---- making one ----------------------------------------------------------------- *)
 
@@ -106,6 +108,7 @@ let define t text elements =
 (* ---- looking through one ---------------------------------------------------------- *)
 
 let characters t = List.filter (fun c -> find t c <> unknown) (List.init 0x110000 Fun.id)
+let steps t = List.sort (fun (_, _, a) (_, _, b) -> Int.compare a b) (Ints.fold (fun edge next all -> (edge lsr 21, edge land 0x1fffff, next) :: all) t.steps [])
 
 let longer t =
   let before = Ints.create 1024 in

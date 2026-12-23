@@ -82,7 +82,7 @@ let%test_unit "one document of each group" =
       costs "an order that no index has" (7, 3000) [ stage "$sort" [ ("c", up) ]; stage "$group" [ ("_id", s "$b"); ("one", first "$c") ] ];
       costs "not the same for both" (10, 3000) [ stage "$group" [ ("_id", s "$a"); ("most", d [ ("$max", s "$c") ]); ("least", d [ ("$min", s "$c") ]) ] ];
       costs "only of the first ones" (10, 100) [ stage "$sort" [ ("a", up); ("c", down) ]; d [ ("$limit", i 100) ]; stage "$group" [ ("_id", s "$c") ]; d [ ("$limit", i 10) ] ];
-      costs "a group for each document" (3000, 3005) [ stage "$group" [ ("_id", s "$c") ] ])
+      costs "a group for each document" (3000, 3004) [ stage "$group" [ ("_id", s "$c") ] ])
 
 let%test_unit "one document of each group, by as many fields as an index can have" =
   let names = List.init 32 (Printf.sprintf "f%d") in

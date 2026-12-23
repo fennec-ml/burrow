@@ -61,10 +61,13 @@ database with [sync=none].
 
 {1 Back to a moment}
 
-A database keeps a log of what is written if you ask it to, with {!Burrow.Engine.keep_log}, which also says how far back. A copy that is opened says with
-{!Burrow.Engine.oplog_last} how far it goes. What came after is in the log of the original, and {!Burrow.Engine.oplog_apply} brings the copy forward as far as you
-like, entry by entry, each with its time. {!Burrow.Replica} does this again and again, which makes a second machine that follows the first.
-{!Burrow_server.Replication} is the way there over the network.
+A database keeps a log of what is written if you ask it to, with {!Burrow.Engine.keep_log}, which also says how far back: three days and no more than a gigabyte
+if you take {!Burrow.Oplog.usual}. A copy that is opened says with {!Burrow.Engine.oplog_last} how far it goes. What came after is in the log of the
+original, and {!Burrow.Engine.oplog_apply} brings the copy forward as far as you like, entry by entry, each with its time. {!Burrow.Replica} does this again and
+again, which makes a second machine that follows the first. {!Burrow_server.Replication} is the way there over the network.
+
+A copy that follows another database lets no documents expire, for it hears of that. With the first write of its own it is a database like any other, and cannot
+follow any more.
 
 {1 Letting others in}
 
@@ -99,6 +102,22 @@ plane. With other fields before the place, as in [{category: 1, place: "2dsphere
   [$geoIntersects] work without an index everywhere, and take as long as it takes to look at all documents.
 - With a [2dsphere] index, a document whose place is none is refused with 16755. One without a place is taken, and none of these queries finds it.
 - [$nearSphere] through a [2d] index also finds what is near across the date line and the poles. On a MongoDB server that takes a [2dsphere] index.
+
+{1 Texts}
+
+[{subject: "text", body: "text"}] is an index of the words in these fields, and [{"$**": "text"}] one of those in all of them. As on a MongoDB server a
+collection has no more than one, and a [$text] is refused without it (27).
+
+- A program calls [Burrow_text.install] of the library [burrow.text] at its beginning. One that does not is refused when it makes such an index (67). If a file
+  has one already, it can drop it and read the collection without it, but not write what the index would have to know of.
+- With other fields before the texts, as in [{box: 1, subject: "text"}], a search looks at the words of one box only, however large the others are. Each [$text]
+  has to say then which box it means (291).
+- It takes about a quarter of the room of the texts, and three times as much while it is made. That is free afterwards, for what comes next.
+- Ten megabytes of texts are read in a second while it is made, and the others go on writing. A mail of 2 KB takes a millisecond with it, instead of a tenth.
+- The best ones of many are found by reading the list of each word from its beginning to its end. That is 50 ns for each document that has one of them.
+- An index of another version of Burrow can have another format, and is refused then (38). Drop it and make it again, or let
+  {!Burrow.Engine.rebuild_indexes} do both.
+- It is for programs of 64 bits, and not for JavaScript.
 
 {1 Limits}
 

@@ -120,14 +120,14 @@ value burrow_sort_take(value v, value from, value order) {
   sort *s = Sort_val(v);
   batch *all = batch_of(from);
   uint32_t left = 0;
-  const value fields = Field(order, FIELDS), plain = plain_of(Field(order, COLLATION));
+  const value fields = Field(order, FIELDS), letters = letters_of(Field(order, COLLATION));
   const uint32_t paths = length(fields);
   for (uint32_t i = 0; i < all->count; i++) {
     const item *found = &all->items[i];
     pile *p = with_room(s);
     if (!p) caml_raise_out_of_memory();
     size_t start = p->texts.size;
-    if (found->sure && !is_too_large(found, paths) && encode_for_sort(&p->texts, fields, document(found), plain)) {
+    if (found->sure && !is_too_large(found, paths) && encode_for_sort(&p->texts, fields, document(found), letters)) {
       if (!add(s, p, start, found)) caml_raise_out_of_memory();
     } else {
       p->texts.size = start;

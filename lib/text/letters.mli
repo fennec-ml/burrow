@@ -13,4 +13,5 @@ val fold : ?turkish:bool -> ?case:bool -> ?diacritics:bool -> string -> string
     of I is ı, and that of İ is i. *)
 
 val has : turkish:bool -> case:bool -> diacritics:bool -> string -> string -> bool
-(** Whether a phrase, folded like that, is somewhere in the text up to its first zero byte, if this is folded too. It makes no other text of it. *)
+(** Whether a phrase, folded like that, is somewhere in the text up to its first zero byte, if this is folded too. It makes no other text of it. An empty phrase
+    is in each text of which anything is left. *)

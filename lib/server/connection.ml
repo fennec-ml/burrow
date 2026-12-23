@@ -161,7 +161,7 @@ let exchange t (message : Frame.message) cmd =
 let serve (server : Server.t) flow ~local ~reached ~hear address =
   Eio.Switch.run ~name:"connection" (fun sw ->
       let peer = Peer.make ~local ~reached ~hear ~stop:(Eio.Switch.fail sw) address in
-      let t = { server; peer; login = Login.start server peer; sw; wire = Wire.over flow; listening = None } in
+      let t = { server; peer; login = Login.start server peer; sw; wire = Wire.over server.arrivals flow; listening = None } in
       Hashtbl.replace server.peers peer.number peer;
       Peer.tell peer Came;
       Eio.Switch.on_release sw (fun () -> Hashtbl.remove server.peers peer.number; Peer.tell peer Went);

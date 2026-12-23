@@ -125,10 +125,12 @@ let sorted t (q : Observer.query) others =
 
 let find w records (way : Way.t) (q : Observer.query) ~others () =
   let t = start w records way ~scored:q.scored in
-  let { Text_way.search; prefix; _ } = t.words and left = if q.limit = 0 then max_int else q.limit in
+  let { Text_way.search; prefix; beside; _ } = t.words and left = if q.limit = 0 then max_int else q.limit in
   match ((searched way.plan).others, Sorter.fields q.order) with
   | None, [] -> read t (search.all ~prefix ~scored:q.scored) ~skip:q.skip ~left ()
-  | None, [ (name, _) ] when name == Scored.field -> read t (search.best ~prefix) ~skip:q.skip ~left ()
+  | None, [ (name, _) ] when name == Scored.field ->
+    let enough = if Matcher.is_all beside then Some (Observer.wanted q) else None in
+    read t (search.best ~prefix ~enough) ~skip:q.skip ~left ()
   | branches, _ -> known t ~again:false (sorted t q (Option.map (fun (selector, plan) -> others selector plan) branches)) ()
 
 let go_on w (c : Catalog.collection) records { plan; scored; at } =

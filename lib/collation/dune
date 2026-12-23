@@ -1,8 +1,14 @@
-; The orders of the languages. It is OCaml alone, but not a part of burrow.core, for a browser would have to download its tables.
+; The orders of the languages. They are not a part of burrow.core, for a browser would have to download their tables.
 
 (library
  (name burrow_collation)
  (public_name burrow.collation)
  (flags
   (:standard -open Burrow_core))
+ (foreign_stubs
+  (language c)
+  (names collate)
+  (include_dirs ../lmdb)
+  (flags
+   (:standard -O2)))
  (libraries burrow.core))

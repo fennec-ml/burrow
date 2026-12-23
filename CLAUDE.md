@@ -21,7 +21,8 @@ Compare a benchmark only with another run on the same machine, a moment before o
 - The tests of this package are in `test`, not beside the code: what is built into `lib` is built into every program and page.
 - A feature that is not used costs nothing on the way of a query or a write.
 - Nothing calls an observer, or waits, while it holds a lock.
-- `lib/lmdb`, `lib/raw` and `mongoc/mongoc_stubs.c` are the only C of our own. A pointer there never outlives the switch, and nothing blocks the scheduler.
-  What `lib/raw` does is said in OCaml too, which decides whatever C is not sure about: `test/raw` compares the two.
+- `lib/lmdb`, `lib/raw`, `lib/collation/collate.c` and `mongoc/mongoc_stubs.c` are the only C of our own, but for a question to the system here and there.
+  A pointer there never outlives the switch, and nothing blocks the scheduler. What a query needs of it is said in OCaml too, which decides whatever C
+  is not sure about: `test/raw` compares the two.
 - LMDB is vendored as it is: do not edit `mdb.c` and `midl.c`.
 - Every public module has an `.mli` with an example in it. One concept per file.

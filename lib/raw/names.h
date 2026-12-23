@@ -25,9 +25,6 @@
 #define fits burrow_fits
 #define let_go burrow_let_go
 #define size_of burrow_size_of
-/* collate.h */
-#define collate burrow_collate
-#define first_letter burrow_first_letter
 /* column.h */
 #define column_add burrow_column_add
 #define column_at burrow_column_at
@@ -51,7 +48,7 @@
 /* found.h */
 #define raw_list burrow_raw_list
 /* key.h */
-#define behind burrow_behind
+#define behind_any burrow_behind_any
 #define encode burrow_encode
 #define encode_for_sort burrow_encode_for_sort
 #define turn_around burrow_turn_around

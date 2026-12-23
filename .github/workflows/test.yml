@@ -1,7 +1,8 @@
 name: test
+# By hand, for as long as the repository is private: a run takes about a hundred of the minutes that GitHub gives for free, since those on macOS
+# count tenfold.
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
   pull_request:
 
 jobs:

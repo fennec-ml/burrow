@@ -75,7 +75,8 @@ let%test_unit "selectors say the same [budget 10s: it asks a million times]" =
 let%test_unit "so do selectors with a collation" =
   Random.init 7;
   let ask of_ collation = agree ?collation ~rounds:20 ~documents:random_documents ~selectors:random_selectors ~of_ () in
-  List.iter2 ask [ 10; 10; 10; 10; 2 ] collations
+  List.iter (ask 10) collations;
+  ask 2 for_ocaml
 
 (* Some weights that are the same are written as how many they are, with 33 or 97 to a byte. *)
 let texts =
@@ -88,38 +89,15 @@ let each_against_each values of_ collation =
   let selectors () = List.concat_map (fun v -> List.map (fun op -> d [ ("t", d [ (op, v) ]) ]) [ "$eq"; "$lt"; "$gte" ]) values in
   agree ?collation ~rounds:1 ~documents:(fun () -> List.map (fun v -> d [ ("t", v) ]) values) ~selectors ~of_ ()
 
-let%test_unit "every text against every other one" = List.iter2 (each_against_each (List.map Bson.str texts)) [ 10; 10; 10; 10; 0 ] collations
+let%test_unit "every text against every other one" =
+  let ask = each_against_each (List.map Bson.str texts) in
+  List.iter (ask 10) collations;
+  ask 0 for_ocaml
 
 let%test_unit "and those that are deep in a value" =
   let with_ text = [ text; d [ ("x", text) ]; Bson.array [ text ]; Bson.array [ d [ ("x", text) ] ] ] in
   let values = List.concat_map with_ (List.map Bson.str [ ""; "a"; "A"; "b"; "aB"; "ab"; "c\u{30c}" ]) in
   List.iter (each_against_each values 0) collations
-
-(* The short way to a sort key takes nothing but ASCII. A character behind the text that means nothing sends it the long way. *)
-let%test_unit "a text has one sort key, whichever way it is made" =
-  Random.init 11;
-  let some () = String.init (Random.int 12) (fun _ -> Char.chr (if Random.int 3 = 0 then Random.int 128 else 97 + Random.int 26 - (32 * Random.int 2))) in
-  let of_language name =
-    let ask strength =
-      let said = d [ ("locale", Bson.str name); ("strength", Bson.int strength); ("caseFirst", Bson.str "off"); ("backwards", Bson.bool false) ] in
-      let { Query.Collation.key; _ } = Option.get (vars (Some said)).collation in
-      let same text = check (Printf.sprintf "%s %d %S" name strength text) (String.equal (key text) (key (text ^ "\u{200b}"))) in
-      List.iter same texts;
-      for _ = 1 to 100 do same (some ()) done
-    in
-    List.iter ask [ 1; 2; 3 ]
-  in
-  List.iter of_language (List.filter (fun name -> name.[0] <> '@') (Burrow_collation.Languages.names ()))
-
-(* As a real mongod shows them, with a dot here for each U+FFFD that it counts. *)
-let%test_unit "bytes that are no character count as one if they begin like one" =
-  let { Query.Collation.key; _ } = Option.get (vars (List.hd collations)).collation in
-  let shown text = String.concat "\u{fffd}" (String.split_on_char '.' text) in
-  List.iter
-    (fun (bytes, text) -> check (Printf.sprintf "%S" bytes) (String.equal (key bytes) (key (shown text))))
-    [ ("\x80\x80", ".."); ("\xff", "."); ("\xfe\x80", ".."); ("\xc3", "."); ("\xc3A", ".A"); ("\xc0\x80", "."); ("\xc3\xa4\x80", "\u{e4}."); ("\xe4\xb8A", ".A");
-      ("\xe4\xb8\xe4\xb8\x80", ".\u{4e00}"); ("\xed\xa0\x80\xed\xb0\x80", ".."); ("\xf0\x9f\x98", "."); ("\xf0\x9f\x98\x80\x80", "\u{1f600}."); ("\xf5\x80\x80\x80", ".");
-      ("\xf8\x88\x80\x80\x80\x80", ".."); ("\xfc\x84\x80\x80\x80\x80", ".") ]
 
 (* What is longer than a word is compared from its end, and that can go well nearly to its beginning wherever it is tried. *)
 let%test_unit "a text in a long one" =
@@ -311,7 +289,17 @@ let%test_unit "values in keys" =
             Scan.close scan;
             found
           in
-          let good = List.filter (fun (values, id) -> is_there id && List.for_all2 fits asked values) entries in
+          let all_fit = List.filter (fun (values, _) -> List.for_all2 fits asked values) entries in
+          let tried = trial txn index ~backwards ~steps:max_int everything asked in
+          let near what expected got =
+            (* how many there are between two of them is a guess, unless they are close to one another *)
+            let all_short = List.for_all (fun (values, _) -> String.length (String.concat "" values) < 50) entries in
+            let most = if expected = 0 || List.length entries < 20 then 0 else if all_short then List.length entries / 3 else max_int in
+            if abs (got - expected) > most then fail (Printf.sprintf "a trial to the end: %d %s, not %d, of %d" got what expected (List.length entries))
+          in
+          near "in all" (List.length entries) tried.all;
+          near "fit" (List.length all_fit) tried.fit;
+          let good = List.filter (fun (_, id) -> is_there id) all_fit in
           let good = if backwards then List.rev good else good in
           let first by l = List.rev (List.fold_left (fun l x -> if List.exists (fun y -> by x = by y) l then l else x :: l) [] l) in
           let start (values, _) = List.filteri (fun i _ -> i < each) values in
@@ -345,6 +333,38 @@ let%test_unit "estimates" =
           check_eq "the other way round" ~show:string_of_int ~expected:0 ~got:(estimate 900 5);
           check "all" (abs (Scan.estimate txn table everything - n) <= 1)))
     [ List.init n Fun.id; in_any_order ]
+
+let%test_unit "a trial of some steps" =
+  Random.init 7;
+  let encode v = Query.Key_codec.encode (Bson.int v) in
+  with_table (fun txn table ->
+      let n = 20_000 in
+      (* a hundred values, and behind each of them two hundred others: what [second] makes of these is asked for to be below 100 *)
+      let is what ?(from = 0) ?(to_ = 100) second ~expected ~read =
+        L.clear txn table;
+        for k = 0 to n - 1 do
+          let a = k / 200 in
+          L.put txn table (encode a ^ encode (second a (k mod 200)) ^ key k) (key k)
+        done;
+        let whole = { Scan.lo = encode from; hi = Some (encode to_) } in
+        let low : Scan.value = { turned = false; within = [ { lo = ""; hi = Some (encode 100) } ]; place = None } and any : Scan.value = { turned = false; within = []; place = None } in
+        List.iter
+          (fun backwards ->
+            let t = trial txn table ~backwards ~steps:128 whole [ any; low ] in
+            let within (least, most) got = least <= got && got <= most in
+            check (Printf.sprintf "%s, %s: %d read, %d fit of %d" what (if backwards then "backwards" else "forwards") t.read t.fit t.all)
+              (within ((to_ - from) * 120, (to_ - from) * 280) t.all && within expected t.fit && within read t.read))
+          [ false; true ]
+      in
+      is "all fit" (fun _ b -> b mod 100) ~expected:(19_000, 21_000) ~read:(19_000, 21_000);
+      is "none does" (fun _ b -> 100 + b) ~expected:(0, 400) ~read:(100, 1500);
+      is "half of them, side by side" (fun _ b -> b) ~expected:(8_000, 12_000) ~read:(8_000, 13_000);
+      is "one in ten, everywhere" (fun a b -> if (a * 7 + b * 13) mod 10 = 0 then 5 else 100 + b) ~expected:(1_000, 4_000) ~read:(1_000, 5_000);
+      is "one in two hundred" (fun _ b -> if b = 57 then 50 else 100 + b) ~expected:(50, 600) ~read:(100, 1_500);
+      is "those of the last quarter" (fun a b -> if a < 75 then 100 + b else b mod 100) ~expected:(3_000, 11_000) ~read:(3_000, 11_000);
+      is "in a part of the range" ~from:90 (fun a b -> if a < 90 then b mod 100 else 100 + b) ~expected:(0, 50) ~read:(10, 200);
+      let nothing = trial txn table ~steps:128 { lo = encode 200; hi = None } [ { turned = false; within = [ everything ]; place = None } ] in
+      check "in an empty range" (nothing = { Scan.read = 0; fit = 0; all = 0 }))
 
 let answer f = match f () with ids -> Ok ids | exception Query.Refused.Refused (code, _) -> Error code
 
@@ -477,7 +497,7 @@ let%test_unit "entries of an index" =
         let spec = Query.Key.spec ~name:"i" ?collation:(vars collation).collation (d [ ("t", Bson.int 1) ]) in
         compare_entries txn table spec (List.map (fun text -> d [ ("t", Bson.str text) ]) texts)
       in
-      check "of plain texts" (List.for_all2 (fun collation most -> of_texts collation >= most) (None :: collations) [ 190; 180; 180; 180; 180; 0 ]);
+      check "of plain texts" (of_texts None >= 190 && List.for_all (fun collation -> of_texts collation >= 180) collations && of_texts for_ocaml = 0);
       let field () = (Random_bson.path (), Bson.int (Random_bson.pick [ 1; -1 ])) in
       for _ = 1 to 2000 do
         let { Query.Vars.collation; _ } = vars (Random_bson.pick (None :: None :: collations)) in

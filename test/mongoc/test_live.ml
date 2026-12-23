@@ -64,6 +64,12 @@ let%test_unit "a fence waits for what this program wrote, and for nothing else [
       check "nothing new" (at_once ());
       ignore (Burrow_db.update c ~multi:true ~upsert:false (d [ ("n", i 77) ]) (set [ ("x", i 1) ]));
       check "nothing was changed" (at_once ());
+      (* of which nobody can say that it was not: the stream has to *)
+      ignore (Burrow_db.find_and_update c (d [ ("n", i 1) ]) (set [ ("n", i 1) ]));
+      let opened = ref false in
+      Burrow_db.fence c (fun () -> opened := true);
+      settle (fun () -> !opened);
+      check "nothing was changed after all" !opened;
       Burrow_db.transaction (fun () -> add c 2);
       let there = ref (-1) in
       Burrow_db.fence c (fun () -> there := Hashtbl.length seen);

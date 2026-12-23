@@ -9,14 +9,16 @@ let with_databases ?(durability = Burrow.Store.No_sync) f =
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. @@ fun () ->
   Eio.Switch.run @@ fun sw -> f (Databases.at ~sw ~durability (directory ())) (Listeners.make ~sw)
 
-type asked = { db : string; collection : string option; options : (string * Bson.t) list; stages : (string * Bson.t) list }
+type asked = { db : string; collection : string option; options : (string * Bson.t) list; collation : Bson.t option; stages : (string * Bson.t) list }
 
-let ask ?(db = "t") ?collection ?(options = []) stages = { db; collection; options; stages }
+let ask ?(db = "t") ?collection ?(options = []) ?collation stages = { db; collection; options; collation; stages }
 let matching selector = ("$match", d selector)
 let whole = [ ("allChangesForCluster", yes) ]
+let in_any_case = d [ ("locale", s "en"); ("strength", i 2) ]
+let required = s "required"
 
-let open_ dbs listeners ?(more = []) { db; collection; options; stages } =
-  let stages = Change_stages.compile (List.map (fun stage -> d [ stage ]) stages) in
+let open_ dbs listeners ?(more = []) { db; collection; options; collation; stages } =
+  let stages = Change_stages.compile ~vars:(Query.Vars.make ?collation []) (List.map (fun stage -> d [ stage ]) stages) in
   Changes.open_ dbs listeners (Change_options.read ~db ~collection (d (more @ options))) stages
 
 let all_kinds =
@@ -26,6 +28,13 @@ let all_kinds =
     ask ~collection:"b" [ matching [ ("documentKey._id", i 5) ] ];
     ask ~collection:"b" ~options:[ ("fullDocumentBeforeChange", s "whenAvailable") ] [ matching [ ("fullDocumentBeforeChange.n", i 2) ] ];
     ask ~collection:"b" ~options:[ ("fullDocument", s "whenAvailable"); ("showExpandedEvents", yes) ] [ matching [ ("fullDocument.n", d [ ("$in", l [ i 0; i 4 ]) ]) ] ];
+    ask ~collection:"b" ~options:[ ("fullDocumentBeforeChange", required) ] [ matching [ ("operationType", s "insert") ] ];
+    ask ~collection:"a" ~options:[ ("fullDocumentBeforeChange", required) ] [ matching [ ("documentKey._id", i 5); ("fullDocumentBeforeChange.n", i 2) ] ];
+    ask ~collection:"c" ~options:[ ("fullDocumentBeforeChange", required) ] [ matching [ ("fullDocumentBeforeChange.n", i 2) ] ];
+    ask ~options:[ ("fullDocument", required) ] [ matching [ ("fullDocument.n", i 1); ("ns.coll", s "b") ] ];
+    ask ~collection:"a" [ matching [ ("fullDocument.name", s "Anna") ] ];
+    ask ~collection:"a" ~collation:in_any_case [ matching [ ("fullDocument.name", s "ANNA") ] ];
+    ask ~collation:in_any_case [ matching [ ("fullDocument.name", d [ ("$in", l [ s "Bert"; s "" ]) ]) ] ];
     ask ~collection:"c" [ matching [ ("operationType", s "insert") ] ];
     ask [ matching [ ("ns.coll", d [ ("$in", l [ s "a"; s "c" ]) ]) ] ];
     ask [ matching [ ("operationType", s "delete") ]; ("$project", d [ ("documentKey", i 1) ]) ];
@@ -51,7 +60,7 @@ let happen dbs =
   | 3 -> Engine.together e ~alone:true (fun tx -> List.iter (fun _ -> change ~tx [ ("$set", d [ n () ]) ]) (List.init (Random.int 150) Fun.id))
   | k when k < 20 -> ignore (Engine.remove e c (one ()))
   | k when k < 40 -> change [ ("$set", d [ n () ]) ]
-  | _ -> change [ n (); ("whole", yes) ]
+  | _ -> change [ n (); ("name", s (pick [ "anna"; "Anna"; "bert"; "Zoe" ])) ]
 
 let shown event = Bson.to_string (Codec.decode event)
 
@@ -64,7 +73,14 @@ let%test_unit "each hears what it would have found by itself" =
         (* some never ask before the end *)
         let later = [ ("startAtOperationTime", begun) ] in
         let streams = List.map (fun asked -> (asked, open_ dbs listeners ~more:later asked, ref [], Random.int 3)) all_kinds in
-        let take docs (_, stream, heard, _) = heard := List.rev_append (List.map shown (Changes.next stream ~docs ())) !heard in
+        let take docs (asked, stream, heard, _) =
+          (* with what is refused all is lost that the answer had before it *)
+          let docs = if List.exists (fun (_, v) -> v = required) asked.options then 1 else docs in
+          if List.is_empty !heard || List.hd !heard <> "refused" then
+            match Changes.next stream ~docs () with
+            | events -> heard := List.rev_append (List.map shown events) !heard
+            | exception Query.Refused.Refused (47, _) -> heard := "refused" :: !heard
+        in
         for _ = 1 to 1000 do
           happen dbs;
           if Random.int 10 = 0 then Eio.Fiber.yield ();
@@ -107,6 +123,45 @@ let%test_unit "nothing is told before the disk has it, and who only looks does n
       let heard = Changes.await stream ~seconds:10. (fun () -> match look () with 0 -> None | n -> Some n) in
       same "nobody else has to ask the disk for it" 1 (Option.value ~default:0 heard))
 
+let%test_unit "what comes after a token is not earlier than that" =
+  with_databases (fun dbs listeners ->
+      let engines = List.map (Databases.get dbs) [ "t"; "u" ] in
+      List.iter (fun e -> Engine.keep_log e (Some Burrow.Oplog.usual)) engines;
+      let write e over () = let c = Engine.collection e "c" in while not (Atomic.get over) do ignore (Engine.insert e c (d [])) done in
+      let follow asked =
+        let stream = open_ dbs listeners asked and over = Atomic.make false and heard = ref 0 in
+        let writers = List.map (fun e -> Domain.spawn (write e over)) engines in
+        let time token = (Resume_token.of_bson token).time in
+        let look () =
+          let until = time (Changes.token stream) in
+          let is_later event = check "it is" (time (get "_id" (Codec.decode event)) >= until); incr heard in
+          List.iter is_later (Changes.next stream ~docs:1000 ());
+          Eio.Fiber.yield ()
+        in
+        let finally () = Atomic.set over true; Eio_unix.run_in_systhread (fun () -> List.iter Domain.join writers) in
+        Fun.protect ~finally (fun () -> for _ = 1 to 5000 do look () done);
+        check "there was something" (!heard > 0);
+        Changes.close stream
+      in
+      List.iter follow [ ask ~db:"admin" ~options:whole [ matching [ ("ns.db", s "u") ] ]; ask ~db:"u" [] ])
+
+(* The disk has the gap already, and not yet what comes behind it, when the one who reads for all finds both. *)
+let%test_unit "who listens while the log is put away and begun again hears that something is missing" =
+  with_databases ~durability:Relaxed (fun dbs listeners ->
+      let e = Databases.get dbs "t" in
+      let c = Engine.collection e "c" in
+      let insert id = ignore (Engine.insert e c (d [ ("_id", i id) ])) in
+      insert 0;
+      let stream = open_ dbs listeners (ask ~collection:"c" []) in
+      ignore (Changes.next stream ~docs:10 ());
+      Engine.keep_log e None;
+      insert 1;
+      Engine.keep_log e (Some Burrow.Oplog.usual);
+      Domain.join (Domain.spawn (fun () -> Engine.sync e)); (* and no other fiber of this one has had a turn *)
+      insert 2;
+      for _ = 1 to 10 do Eio.Fiber.yield () done;
+      refused 136 (fun () -> ignore (Changes.next stream ~docs:10 ()); Engine.sync e; ignore (Changes.next stream ~docs:10 ())))
+
 let%test_unit "only those wake up that something is for" =
   with_databases (fun dbs listeners ->
       let e = Databases.get dbs "t" in
@@ -126,6 +181,7 @@ let%test_unit "only those wake up that something is for" =
       in
       List.iter (fun (stream, _) -> ignore (Changes.next stream ~docs:10 ())) streams;
       Eio.Fiber.all (write :: List.map hear streams);
-      check (Printf.sprintf "%d looks" (looks ())) (looks () < 110))
+      (* and each once more when its time is over *)
+      check (Printf.sprintf "%d looks" (looks ())) (looks () < 210))
 
 let () = exit (run ())

@@ -30,7 +30,7 @@ typedef struct {
   set keys; /* each is behind its group */
   arena *kept;
   buffer key;
-  value plain; /* of the collation, or 0: good for the call that has set it */
+  value letters; /* of the collation, or 0: good for the call that has set it */
   uint8_t *kinds; /* of the folds */
   raw found[]; /* the values of the document at hand */
 } table;
@@ -79,14 +79,14 @@ static int compare_raws(table *t, raw a, raw b, int *c) {
     case INT64: case DATE: *c = compare_long(load64(a.at), load64(b.at)); return 1;
     case DOUBLE: *c = compare_double(load_double(a.at), load_double(b.at)); return 1;
     case STRING:
-      if (t->plain) break;
+      if (t->letters) break;
       *c = compare_text(text(a), text_size(a), text(b), text_size(b));
       return 1;
   }
   t->key.size = 0;
-  if (!encode(&t->key, a, t->plain)) return 0;
+  if (!encode(&t->key, a, t->letters)) return 0;
   size_t middle = t->key.size;
-  if (!encode(&t->key, b, t->plain)) return 0;
+  if (!encode(&t->key, b, t->letters)) return 0;
   *c = compare_text(t->key.at, middle, t->key.at + middle, t->key.size - middle);
   return 1;
 }
@@ -157,7 +157,7 @@ static enum outcome add(table *t, value by, value folds, raw doc) {
     if (!at_path(Field(by, 0), v) || v->size + t->key.size > LARGE) return GIVEN_UP;
     raw key = *v;
     if (t->by > 1 && key.type == ABSENT) key.type = EMPTY; /* not the same as null: a key that no other value has */
-    if (!encode(&t->key, key, t->plain)) return GIVEN_UP;
+    if (!encode(&t->key, key, t->letters)) return GIVEN_UP;
   }
   group *g = its_group(t);
   if (!g) return NO_MEMORY;
@@ -206,7 +206,7 @@ static int has_too_many(const item *i, uint32_t paths) { return is_too_large(i, 
 /* Those of a list of Raw.t that are not done yet; nothing if it gives up. */
 value burrow_group_add(value v, value by, value folds, value collation, value raws) {
   table *t = Table_val(v);
-  t->plain = plain_of(collation);
+  t->letters = letters_of(collation);
   const uint32_t paths = t->by + t->folds;
   for (size_t work = 0; raws != Val_emptylist && work < 4 * BYTES; raws = Field(raws, 1)) {
     const item found = item_of(Field(raws, 0));
@@ -223,13 +223,13 @@ static int add_value(void *context, raw v) {
   if (v.type == ABSENT || v.type == EMPTY) return 1;
   t->key.size = 0;
   t->found[0] = v;
-  return encode(&t->key, v, t->plain) && its_group(t);
+  return encode(&t->key, v, t->letters) && its_group(t);
 }
 
 /* Each value at the path is a group: a distinct. A document can have a million of them, and is still in the list until all are done. */
 value burrow_group_add_values(value v, value path, value collation, value raws) {
   table *t = Table_val(v);
-  t->plain = plain_of(collation);
+  t->letters = letters_of(collation);
   for (size_t work = 0; raws != Val_emptylist && work < PART;) {
     const item found = item_of(Field(raws, 0));
     if (!values_in_part(path, document(&found), &t->done, add_value, t)) return Val_none;

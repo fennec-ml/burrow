@@ -1,3 +1,5 @@
+open Query
+
 (* The first byte says that it is a number. The second one says how long it is, and has a part of the value if there is room. *)
 let add_weight out rest = Elements.add out (0x0f000000 lor rest) Elements.common
 
@@ -27,11 +29,12 @@ let large out digits =
   in
   write 0
 
-let rec add out digits =
+let rec add ?(from = 0) out digits =
+  Pace.step ();
   let n = String.length digits in
   let rec zeros i = if i < n - 1 && digits.[i] = '0' then zeros (i + 1) else i in
-  let from = zeros 0 in
+  let from = zeros from in
   let until = Int.min n (from + 254) in
   let part = String.sub digits from (until - from) in
   (match if until - from <= 7 then small (int_of_string part) else None with Some rest -> add_weight out rest | None -> large out part);
-  if until < n then add out (String.sub digits until (n - until))
+  if until < n then add ~from:until out digits

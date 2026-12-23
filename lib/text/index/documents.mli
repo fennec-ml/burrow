@@ -1,7 +1,7 @@
 (** What an index knows of the documents themselves. Each has a number, given in the order in which they come; one that changes gets a new one. They lie 64 to
     a record, so that whoever goes through many of them reads few. *)
 
-val add : Table.t -> first:int -> (string * Score.string_ array) option list -> unit
+val add : Table.t -> first:int -> (string * Score.strings) option list -> unit
 (** Those with the numbers from [first] on, by the ids of the documents, with their strings in order. A number can be left out. *)
 
 val number : Table.t -> string -> int option
@@ -30,7 +30,7 @@ val is_there : t -> int -> bool
 val id : t -> int -> string option
 
 val longest : t -> int -> Score.string_
-(** Of one that is there, as {!Score.longest} says. *)
+(** Of one that is there. *)
 
-val strings : t -> int -> Score.string_ array
+val strings : t -> int -> Score.strings
 (** The same, all of them. *)

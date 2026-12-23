@@ -54,6 +54,10 @@ let give_up (w : Write.work) =
   List.iter (fun undo -> undo ()) w.undo;
   Store.abort w.txn
 
+let follow t follows (w : Write.work) =
+  w.undo <- Oplog.follow t.log w.txn follows :: w.undo;
+  Catalog.announce t.catalog w
+
 (* [known]: nobody else has written anything before it that is not known here *)
 type committed = { id : int; time : Clock.time; known : bool }
 
@@ -62,6 +66,7 @@ let commit t ?by (w : Write.work) =
     match
       Catalog.pack w;
       Catalog.write_texts w;
+      if Oplog.follows t.log && Oplog.is_own w.log then follow t false w;
       let place = Oplog.close t.log w.txn ?session:by w.log in
       Catalog.settle w;
       (place, Store.commit w.txn)
@@ -629,7 +634,8 @@ let observe t (c : collection) q tell =
     in
     fun () -> within t ~using:(fun f -> catch_up t; Commits.read t.commits f) found
   in
-  while_observed t c (fun () -> Live.observe c.live ~read (Observer.said (vars t c Query.Vars.none).collation q) tell)
+  let text () = List.find_map (fun (i : Catalog.index) -> if i.ready then i.spec.text else None) c.indexes in
+  while_observed t c (fun () -> Live.observe c.live ~text ~read (Observer.said (vars t c Query.Vars.none).collation q) tell)
 
 let watch t (c : collection) f =
   reading t (fun w -> Views.refuse_to_observe w c);
@@ -727,7 +733,7 @@ let rec clear_away ?(wait = 0.05) t c indexes =
   | exception _ -> if Domain.self () = t.domain && Waiting.in_fiber () then in_background ~sw:t.sw again
 
 (* All of them or none. They are in the log once they can be used. *)
-let finish t (c : collection) indexes ~logged =
+let finish t (c : collection) indexes ~is_logged =
   let check (index : Catalog.index) =
     if not (List.exists (is_like index) c.indexes) then Query.Refused.refuse 276 "the index %s was dropped while it was built" index.shown.name
   in
@@ -740,7 +746,7 @@ let finish t (c : collection) indexes ~logged =
       let left = List.filter (fun i -> not (List.memq i filled)) (unfinished there) in
       if left = [] then begin
         List.iter (Catalog.set_ready t.catalog w c) (unfinished there);
-        if logged then tell_of_indexes t w c there
+        if is_logged () then tell_of_indexes t w c there
       end;
       left
     in
@@ -749,11 +755,11 @@ let finish t (c : collection) indexes ~logged =
   try go (fill_all (unfinished indexes)) with e -> undisturbed (fun () -> clear_away t c indexes); raise e
 
 (* Those with these names that another process builds, or had begun when it ended. Who is about to make one in a transaction is waited for. *)
-let finish_begun t (c : collection) names ~logged =
+let finish_begun t (c : collection) names ~is_logged =
   let begun () = List.filter (fun (i : Catalog.index) -> List.mem i.shown.name names) (unfinished c.indexes) in
   match if begun () = [] then [] else submit t ~alone:true (fun _ -> begun ()) with
   | [] -> ()
-  | indexes -> finish t c indexes ~logged
+  | indexes -> finish t c indexes ~is_logged
 
 (* the fields whose dates say when a document is over, after how many seconds, and of which documents *)
 let expiring (c : collection) =
@@ -793,7 +799,8 @@ let expire t =
     go ()
   in
   t.passes <- t.passes + 1;
-  List.iter (fun c -> List.iter (Hearer.contained (expire_by c)) (expiring c)) (Catalog.all t.catalog)
+  (* a copy hears what is gone *)
+  if not (Oplog.follows t.log) then List.iter (fun c -> List.iter (Hearer.contained (expire_by c)) (expiring c)) (Catalog.all t.catalog)
 
 type expired = { passes : int; documents : int }
 
@@ -839,9 +846,10 @@ let build t ?tx ?pace c wanted ~logged =
       let told = if size = 0 then List.map (fun index -> [ index ]) made else [ made ] in
       if List.for_all (Catalog.usable w) made then begin if logged then List.iter (tell_of_indexes t w c) told; [] end else made
   in
+  let is_logged () = logged in
   let make () =
     if new_ones c wanted <> [] then begin
-      (match change t ?tx (fun w -> accompanied w ?pace begin_) with [] -> () | made -> finish t c made ~logged);
+      (match change t ?tx (fun w -> accompanied w ?pace begin_) with [] -> () | made -> finish t c made ~is_logged);
       if List.exists (fun (s : Query.Key.spec) -> s.expire_after <> None) wanted then watch_expiry t
     end
   in
@@ -849,7 +857,7 @@ let build t ?tx ?pace c wanted ~logged =
   else if tx <> None then make ()
   else begin
     let names = List.map (fun (s : Query.Key.spec) -> s.name) wanted in
-    building t c names (fun () -> finish_begun t c names ~logged; make ())
+    building t c names (fun () -> finish_begun t c names ~is_logged; make ())
   end
 
 let create_indexes t ?tx ?pace c specs = build t ?tx ?pace c specs ~logged:true
@@ -973,13 +981,21 @@ let oplog_settled t ~now =
   let { Commits.id; place } = sure t in
   if settled && Store.newest t.store = id then max now place.time else place.time
 
+(* In a copy what is still to come may have been written long ago. *)
+let is_settled t now = Store.settle (store t) now && not (Oplog.follows t.log)
+
+let oplog_known t ~(upto : Oplog.place) ~now =
+  let settled = is_settled t now in
+  let { Commits.id; place } = sure t in
+  if settled && Store.newest t.store = id && place.lsn <= upto.lsn then max now upto.time else upto.time
+
 let present t =
   let now = Clock.now () in
-  if Store.settle (store t) now then now else reading t (fun w -> (Oplog.last t.log w.txn).time)
+  if is_settled t now then now else reading t (fun w -> (Oplog.last t.log w.txn).time)
 
 let time t tx =
   let now = Clock.now () in
-  let settled = Store.settle (store t) now in
+  let settled = is_settled t now in
   let last = (oplog_last ~tx t).time in
   if settled && Store.newest t.store = moment tx then max now last else last
 
@@ -996,7 +1012,10 @@ let apply_command t (e : Oplog.entry) what =
    | _ -> ());
   submit t ~alone:true (fun w -> Collections.replay t.write w e what; w.log <- Oplog.copy t.log w.txn e)
 
+let oplog_follow t = if not (Oplog.follows t.log) then submit t ~alone:true (follow t true)
+
 let oplog_apply t entries =
+  oplog_follow t;
   let last = oplog_last t in
   let is_command (e : Oplog.entry) = match e.what with Command _ -> true | Inserted _ | Replaced _ | Changed _ | Measured _ | Deleted -> false in
   let rec go = function
@@ -1038,9 +1057,10 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
     heard := Hearer.contained (fun () -> catch_up t);
     in_background ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending));
     watch_expiry t;
-    (* indexes that were being built when the process ended *)
-    let finish_one c (i : Catalog.index) = in_background ~sw (fun () -> building t c [ i.shown.name ] (fun () -> finish_begun t c [ i.shown.name ] ~logged:true)) in
-    let look (c : collection) = List.iter (finish_one c) (unfinished c.indexes) in
+    (* Indexes that were being built when the process ended. A copy hears of them when the other database has them. *)
+    let is_logged () = not (Oplog.follows t.log) in
+    let go_on c names = in_background ~sw (fun () -> building t c names (fun () -> finish_begun t c names ~is_logged)) in
+    let look (c : collection) = List.iter (fun (i : Catalog.index) -> go_on c [ i.shown.name ]) (unfinished c.indexes) in
     List.iter look (Catalog.all catalog);
     (* a transaction that is still there then has nobody any more who would end it *)
     Eio.Switch.on_release sw (fun () -> if not (Atomic.exchange t.closed true) then begin Option.iter (fun (_, w) -> give_up w) t.held; Store.close t.store end);

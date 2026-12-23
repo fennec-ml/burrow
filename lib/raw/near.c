@@ -126,8 +126,8 @@ static size_t put_key(const near *s, uint8_t *to, uint32_t run, uint64_t cell) {
 static void push_entry(near *s, uint32_t run, const entry *e, int certain) {
   size_t begins = s->asked.ranges[run].lo.mv_size;
   if (e->key.mv_size < begins + CELL + e->data.mv_size) return;
-  miss m;
-  answer fit = s->asked.n_values ? fits(&s->asked, 0, s->asked.n_values, e, 0, &m) : YES;
+  border to;
+  answer fit = s->asked.n_values ? fits(&s->asked, 0, s->asked.n_values, e, 0, &to) : YES;
   if (fit == NO) return;
   uint64_t cell = load_big((bytes)e->key.mv_data + begins);
   square q = square_of_key(&s->frame, cell);

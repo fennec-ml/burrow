@@ -5,7 +5,7 @@ open Query
    one. [middle] stands for as many as one byte can say. *)
 type row = { out : Buffer.t; low : int; middle : int; high : int; mutable length : int }
 
-let row out low middle high = { out; low; middle; high; length = 0 }
+let row out (low, middle, high) = { out; low; middle; high; length = 0 }
 let one_more row = row.length <- row.length + 1
 
 let finish row ~greater =
@@ -33,6 +33,7 @@ let between = 0x02000000
 let primary out order e =
   let shared = ref 0 in
   for i = 0 to Elements.length e - 1 do
+    Pace.at i;
     let own = Elements.primary e i in
     if own <> 0 then begin
       let p = Order.moved order own and compressible = Order.compressible own in
@@ -48,8 +49,9 @@ let primary out order e =
 
 (* [n] elements from this one on, or back from it if [step] is -1 *)
 let accents out e first step n =
-  let row = row out 0x05 0x25 0x45 in
+  let row = row out (0x05, 0x25, 0x45) in
   for i = 0 to n - 1 do
+    Pace.at i;
     match Elements.secondary e (first + (i * step)) with
     | 0 -> ()
     | 0x0500 -> one_more row
@@ -78,6 +80,7 @@ let cases out e ~upper_first ~with_accents =
     small := 0
   in
   for i = 0 to Elements.length e - 1 do
+    Pace.at i;
     if if with_accents then Elements.secondary e i <> 0 else Elements.primary e i <> 0 then
       match Elements.tertiary e i lsr 14 with
       | 0 -> incr small
@@ -88,49 +91,48 @@ let cases out e ~upper_first ~with_accents =
   let half i = if i < n then Char.code (Buffer.nth halves i) else 0 in
   for i = 0 to ((n + 1) / 2) - 1 do Buffer.add_uint8 out ((half (2 * i) lsl 4) lor half ((2 * i) + 1)) done
 
+let third_row : Settings.case_first -> int * int * int = function Off -> (0x05, 0x65, 0xc5) | Lower -> (0x05, 0x25, 0x45) | Upper -> (0x85, 0xa5, 0xc5)
+
 (* with small and capital in it, unless they have a level of their own or do not come first *)
-let tertiary out e (case_first : Settings.case_first) =
-  let row, mask =
-    match case_first with
-    | Off -> (row out 0x05 0x65 0xc5, 0x3f3f)
-    | Lower -> (row out 0x05 0x25 0x45, 0xff3f)
-    | Upper -> (row out 0x85 0xa5 0xc5, 0xff3f)
-  in
+let third (case_first : Settings.case_first) weights =
+  match (case_first, weights land if case_first = Off then 0x3f3f else 0xff3f) with
+  | _, 0 -> 0
+  | Off, t -> if t > 0x0500 then t + 0xc000 else t
+  | Lower, t -> if t > 0x0500 then t + 0x4000 else t
+  | Upper, 0x0500 -> 0x8500
+  | Upper, t when weights lsr 16 = 0 -> t + 0x4000
+  | Upper, t -> let t = t lxor 0xc000 in if t < 0xc500 then t - 0x4000 else t
+
+let tertiary out e case_first =
+  let row = row out (third_row case_first) in
   for i = 0 to Elements.length e - 1 do
-    match Elements.tertiary e i land mask with
+    Pace.at i;
+    match third case_first (Elements.weights e i) with
     | 0 -> ()
-    | 0x0500 -> one_more row
-    | t ->
-      let t =
-        match case_first with
-        | Off -> if t > 0x0500 then t + 0xc000 else t
-        | Lower -> if t > 0x0500 then t + 0x4000 else t
-        | Upper when Elements.secondary e i = 0 -> t + 0x4000
-        | Upper -> let t = t lxor 0xc000 in if t < 0xc500 then t - 0x4000 else t
-      in
-      finish row ~greater:(t lsr 8 >= row.low);
-      write out ~bits:16 t
+    | t when t = row.low lsl 8 -> one_more row
+    | t -> finish row ~greater:(t lsr 8 >= row.low); write out ~bits:16 t
   done;
   finish row ~greater:false
 
+(* A space or a punctuation mark can be such that it does not count before the fourth level: its first weight is below this then, or none is. *)
+let variable_below (s : Settings.t) = match (s.alternate, s.max_variable) with Non_ignorable, _ -> 0 | Shifted, Space -> 0x05000000 | Shifted, Punct -> 0x0c000000
 let variable e i ~below = let p = Elements.primary e i in p > between && p < below
 
 (* the next one that is a letter of its own, for marks go with what they are on *)
-let rec after_marks e i = if i < Elements.length e && Elements.primary e i = 0 then after_marks e (i + 1) else i
+let rec after_marks e i = Pace.at i; if i < Elements.length e && Elements.primary e i = 0 then after_marks e (i + 1) else i
 
-(* what is left if spaces and punctuation do not count before the fourth level *)
 let without_variable e ~below =
   let left = Elements.create (Elements.length e) in
   let rec go i =
     if i < Elements.length e then
       if variable e i ~below then go (after_marks e (i + 1))
-      else begin Elements.append left e ~at:i ~count:1; go (i + 1) end
+      else begin Pace.at i; Elements.append left e ~at:i ~count:1; go (i + 1) end
   in
   go 0;
   left
 
 let quaternary out order e ~below =
-  let empty = Buffer.length out and row = row out 0x1c 0x8c 0xfc in
+  let empty = Buffer.length out and row = row out (0x1c, 0x8c, 0xfc) in
   let rec go i =
     if i < Elements.length e then
       if variable e i ~below then begin
@@ -141,6 +143,7 @@ let quaternary out order e ~below =
         go (after_marks e (i + 1))
       end
       else begin
+        Pace.at i;
         (match (Elements.tertiary e i lsr 6) land 3 with
         | 0 -> if Elements.weights e i <> 0 then one_more row
         | q -> finish row ~greater:true; Buffer.add_uint8 out (0xfc + q));
@@ -170,6 +173,7 @@ let identical out cs n =
   in
   let last = ref 0 in
   for i = 0 to n - 1 do
+    Pace.at i;
     let c = cs.(i) in
     if c = 0xfffe then begin Buffer.add_uint8 out 2; last := 0 end
     else begin
@@ -184,7 +188,7 @@ let identical out cs n =
 let make order (s : Settings.t) text =
   let out = Buffer.create (16 + (2 * String.length text)) in
   let all = Text.elements order ~normal:s.normalization ~numbers:s.numeric_ordering text in
-  let below = match s.alternate with Non_ignorable -> 0 | Shifted -> if s.max_variable = Space then 0x05000000 else 0x0c000000 in
+  let below = variable_below s in
   let e = if below = 0 then all else without_variable all ~below in
   let level on write = if on then begin Buffer.add_uint8 out 1; write () end in
   primary out order e;
@@ -197,7 +201,3 @@ let make order (s : Settings.t) text =
       Text.put_marks_in_order order cs n;
       identical out cs n);
   Buffer.contents out
-
-let collation order settings : Collation.t =
-  let plain = Plain.table order settings and make = make order settings in
-  { document = Settings.to_bson settings; key = (fun text -> match Plain.key plain text with Some key -> key | None -> make text); plain }

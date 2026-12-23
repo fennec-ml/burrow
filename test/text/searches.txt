@@ -94,3 +94,23 @@
 => {"terms":["café","run"],"negatedTerms":["tea"],"phrases":["In the Cafés"],"negatedPhrases":[]}
 {"$search": "The Cafés Running \"In the Cafés\" -Teas", "$caseSensitive": true, "$diacriticSensitive": true}
 => {"terms":["Café","Run"],"negatedTerms":["Tea"],"phrases":["In the Cafés"],"negatedPhrases":[]}
+
+# A zero byte is the end of the words, or of those that are excluded, and phrases go on.
+{"$search": "\"one\u0000two\" three"}
+=> {"terms":["one"],"negatedTerms":[],"phrases":["one\u0000two"],"negatedPhrases":[]}
+{"$search": "one\u0000 \"two three\" four -\"five\" -six"}
+=> {"terms":["one"],"negatedTerms":["six"],"phrases":["two three"],"negatedPhrases":["five"]}
+{"$search": "\"one -two\u0000 -three\" -\"four\" five"}
+=> {"terms":["one","two"],"negatedTerms":[],"phrases":["one -two\u0000 -three"],"negatedPhrases":["four"]}
+{"$search": "one -two\u0000three four -five"}
+=> {"terms":["four","one"],"negatedTerms":["two"],"phrases":[],"negatedPhrases":[]}
+{"$search": "one -two \u0000 three -four"}
+=> {"terms":["one"],"negatedTerms":["four","two"],"phrases":[],"negatedPhrases":[]}
+{"$search": "one -\u0000two three -four"}
+=> {"terms":["one","three"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "-\u0000"}
+=> {"terms":[],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "one\u0000-two three\u0000 -four-five"}
+=> {"terms":["one"],"negatedTerms":["five","four"],"phrases":[],"negatedPhrases":[]}
+{"$search": "-\"one\u0000two\" three -four"}
+=> {"terms":["three"],"negatedTerms":["four"],"phrases":[],"negatedPhrases":["one\u0000two"]}

@@ -20,7 +20,7 @@ val make : ?pause:(unit -> unit) -> Fields.t -> document list -> t
 (** @param pause is called about every millisecond
     @raise Query.Refused.Refused for a language that there is not *)
 
-val documents : t -> (string * Score.string_ array) list
+val documents : t -> (string * Score.strings) list
 (** Their ids and strings, in the order of their numbers from zero on. One without any words is not among them. *)
 
 val languages : t -> Language.t list

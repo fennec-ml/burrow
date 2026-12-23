@@ -29,16 +29,16 @@ let standard_suffix rv r1 r2 word =
   match ending suffixes word with
   | None -> None
   | Some (place, action) -> (
-      let short = upto word place in
-      let inside region result = if place >= region then Some result else None in
-      match action with
-      | `Cut -> inside r2 short
-      | `By text -> inside r2 (short ^ text)
-      | `Amente -> inside r1 (amente r2 short)
-      | `Mente -> inside r2 (cut r2 before_mente short)
-      | `Idade -> inside r2 (cut r2 before_idade short)
-      | `At -> inside r2 (cut r2 at short)
-      | `Ir -> if ends word "e" place then inside rv (short ^ "ir") else None)
+    let short = upto word place in
+    let inside region result = if place >= region then Some result else None in
+    match action with
+    | `Cut -> inside r2 short
+    | `By text -> inside r2 (short ^ text)
+    | `Amente -> inside r1 (amente r2 short)
+    | `Mente -> inside r2 (cut r2 before_mente short)
+    | `Idade -> inside r2 (cut r2 before_idade short)
+    | `At -> inside r2 (cut r2 at short)
+    | `Ir -> if ends word "e" place then inside rv (short ^ "ir") else None)
 
 let verbs =
   table
@@ -61,8 +61,8 @@ let last = table [ ("e é ê", `Cut); ("ç", `C) ]
 let residual_form rv word =
   match ending last word with
   | Some (at, `Cut) when at >= rv ->
-      let short = upto word at in
-      if (ends short "gu" at || ends short "ci" at) && at - 1 >= rv then upto short (at - 1) else short
+    let short = upto word at in
+    if (ends short "gu" at || ends short "ci" at) && at - 1 >= rv then upto short (at - 1) else short
   | Some (at, `C) -> upto word at ^ "c"
   | _ -> word
 

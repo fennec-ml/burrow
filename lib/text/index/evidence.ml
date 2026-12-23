@@ -1,5 +1,6 @@
 (* What one of the forms of a document has to do. *)
 type need = Has of string | Begins of string | Ends of string | Is of string
+type needs = { is_one_word : bool; each : need list }
 
 let text (Has text | Begins text | Ends text | Is text) = text
 let byte_order_mark = "\u{feff}"
@@ -12,6 +13,9 @@ let meets form = function
   | Ends part -> Term.has form ~at:(Term.length form - String.length part) part
   | Is word -> Term.length form = String.length word && Term.has form ~at:0 word
 
+(* Which has so many words of a phrase most likely has the others. *)
+let enough = 16
+
 (* An apostrophe is part of a word in one language and not in others, so that "don't" can be one form or two. *)
 let needs phrase =
   let words = ref [] in
@@ -21,9 +25,9 @@ let needs phrase =
     let word = String.sub phrase first (last - first) in
     if quoted || (first = 0 && last = length) then Has word else if last = length then Begins word else if first = 0 then Ends word else Is word
   in
-  List.map need !words
+  { is_one_word = !words = [ (0, length) ]; each = List.map need (List.filteri (fun at _ -> at < enough) (List.rev !words)) }
 
-let shows form phrase = match needs phrase with [ (Has word as need) ] -> word = phrase && meets form need | _ -> false
+let shows form { is_one_word; each } = is_one_word && List.for_all (meets form) each
 
 (* ---- some of the documents of a part, a bit for each --------------------------------------------------------------- *)
 
@@ -78,11 +82,9 @@ let start table part ~prefix ~languages phrases =
     let low, high = if is_first then (prefix ^ String.sub text 0 1, prefix ^ text ^ "\255") else (prefix, prefix ^ "\255") in
     { need; pairs = Pairs.of_text ~is_first ~is_last text; low; high; those = none () }
   in
-  let phrase folded =
-    let needs = needs folded in
-    let is_one_word = match needs with [ Has word ] -> word = folded | _ -> false in
-    let told = List.filter is_told needs in
-    { is_one_word; is_told = told <> []; sought = List.map sought (if is_one_word then needs else told) }
+  let phrase { is_one_word; each } =
+    let told = List.filter is_told each in
+    { is_one_word; is_told = told <> []; sought = List.map sought (if is_one_word then each else told) }
   in
   { phrases = List.map (Option.map phrase) phrases; odd; from = Some prefix }
 
@@ -94,8 +96,10 @@ let go_on table part ~prefix t =
   let sought = List.concat_map (function Some { sought; _ } -> sought | None -> []) t.phrases in
   let look (place : Segment.place) { need; those; _ } =
     let key = Bytes.unsafe_to_string place.word and upto = place.length in
-    (* most end with another letter, which is seen at once *)
-    let may_end_with text = let last = key.[upto - 1] in (if last > '\002' then last else key.[upto - 3]) = text.[String.length text - 1] in
+    (* most end with another letter, which is seen at once, and one that is empty with none *)
+    let may_end_with text =
+      upto - before > 2 && let last = key.[upto - 1] in (if last > '\002' then last else key.[upto - 3]) = text.[String.length text - 1]
+    in
     let may_meet = match need with Has _ | Begins _ -> true | Ends text | Is text -> may_end_with text in
     if may_meet && meets (Term.form ~from:before ~upto key) need then add_all those (postings (Segment.entry place))
   in
@@ -114,9 +118,9 @@ let go_on table part ~prefix t =
     match pages () with
     | Seq.Nil -> None
     | Cons ((last, page), pages) ->
-        let sought = List.filter (may_have page ~from ~last) sought in
-        if sought <> [] then look_through sought page;
-        let work = work - if sought = [] then 1 else at_once in
-        if not (String.starts_with ~prefix last) then None else if work <= 0 then Some (last ^ "\000") else read work ~from:last pages
+      let sought = List.filter (may_have page ~from ~last) sought in
+      if sought <> [] then look_through sought page;
+      let work = work - if sought = [] then 1 else at_once in
+      if not (String.starts_with ~prefix last) then None else if work <= 0 then Some (last ^ "\000") else read work ~from:last pages
   in
   if sought = [] then t.from <- None else Option.iter (fun from -> t.from <- read at_once ~from (Segment.pages table part ~from)) t.from

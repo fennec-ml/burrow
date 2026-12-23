@@ -85,6 +85,9 @@ val reach : t -> reach option
 
 val kept : t -> bool
 
+val follows : t -> bool
+(** What comes was written elsewhere a while ago, and has the time that it had there. *)
+
 val reload : t -> _ Store.txn -> unit
 (** Another process may have changed that. *)
 
@@ -106,6 +109,12 @@ val keep : t -> [ `W ] Store.txn -> reach option -> empty:bool -> added * (unit 
 (** Keeps one from now on, or none, and says how to take that back if the transaction is given up. What an earlier one had is gone,
     for something may have been written since.
     @param empty there are no collections yet, so this one has all from the beginning *)
+
+val follow : t -> [ `W ] Store.txn -> bool -> unit -> unit
+(** From now on, or not any more. That is written in the database, too, and it says how to take it back. *)
+
+val is_own : added -> bool
+(** There is something, and it was not written elsewhere. *)
 
 val close : t -> [ `W ] Store.txn -> ?session:Bson.t -> added -> place
 (** Gives them their time, and drops old ones. The transaction is to be committed now. *)

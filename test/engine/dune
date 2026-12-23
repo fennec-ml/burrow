@@ -7,6 +7,7 @@
   test_builds
   test_capped
   test_catalog
+  test_choice
   test_collations
   test_conformance
   test_deep

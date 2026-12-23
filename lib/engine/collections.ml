@@ -72,6 +72,8 @@ let make_another t w c ?uuid ~collation validation ~images kind =
 
 (* ---- changing its options ---------------------------------------------------------------------------------------- *)
 
+let fill_index t w c index = Build.fill t (Build.within w) c index
+
 (* what is said of an index, by the names that it is described with *)
 let meant = function
   | "unique", on -> [ ("unique", on); ("prepareUnique", Bson.Bool false) ]
@@ -94,6 +96,9 @@ let change_index t (w : work) (c : collection) given =
         Refused.refuse 359 "Cannot convert the index to unique. Please resolve conflicting documents before running collMod again."
     end;
     Catalog.set_spec t.catalog w c i spec;
+    (* a text index has the terms of the documents as entries only while it guards them *)
+    if spec.kind = Text && Key.guards spec <> Key.guards i.shown then
+      Option.iter (fun i -> fill_index t w c (Catalog.empty_index t.catalog w c i)) (Catalog.index_named c name);
     let was (option, _) =
       match List.assoc_opt option described with
       | None when List.mem option [ "hidden"; "prepareUnique" ] -> Some (option, Bson.Bool false)
@@ -159,8 +164,6 @@ let begin_anew t w name (like : collection) kind =
   make t w c ~collation:like.collation like.validation ~images:like.images kind;
   Write.command t w c [ ("create", options ~temporary:true w c) ];
   c
-
-let fill_index t w c index = Build.fill t (Build.within w) c index
 
 (* Nobody is told of the documents: whoever follows the log takes them out of his own. *)
 let take_documents t w ~from (c : collection) =

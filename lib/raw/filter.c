@@ -173,7 +173,7 @@ static answer place(raw v, value asked, size_t *work) {
 }
 
 static answer holds_all(raw v, value conditions, size_t *work);
-static answer collated(raw v, value plain, value keys, size_t *work);
+static answer collated(raw v, value letters, value keys, size_t *work);
 
 static answer holds(raw v, value c, size_t *work) {
   if (Is_long(c)) return yes(c == Exists);
@@ -213,21 +213,32 @@ static answer holds(raw v, value c, size_t *work) {
   }
 }
 
-/* What is asked with sort keys, of a value whose texts are written as such. That of a longer text would take much of the stack; not inlined,
-   it is there once, however deep [holds] is. */
+/* What is asked with sort keys. That of a longer text would take much of the stack; not inlined, these are there once, however deep
+   [holds] is. */
 enum { LONGEST_TEXT = 500 };
 
-static __attribute__((noinline)) answer collated(raw v, value plain, value keys, size_t *work) {
-  const int several = Tag_val(keys) == In, rank = raw_rank(v.type);
-  if (!several && value_rank(Argument(keys)) != rank) return holds(v, keys, work);
-  if (rank != raw_rank(STRING)) return v.type == DOCUMENT || v.type == ARRAY || v.type == POINTER ? MAYBE : holds(v, keys, work);
-  uint8_t key[4 + 4 * LONGEST_TEXT + 8];
-  const size_t n = text_size(v), first = several ? 0 : first_letter(plain, text(v), n, Argument(Argument(keys)), key + 4);
-  const ptrdiff_t size = first ? (ptrdiff_t)first : n <= LONGEST_TEXT ? collate(plain, text(v), n, key + 4) : -1;
+static __attribute__((noinline)) answer whole_text(raw v, value letters, value keys, size_t *work) {
+  uint8_t key[4 + 13 * LONGEST_TEXT + 8];
+  const size_t n = text_size(v);
+  const ptrdiff_t size = n <= LONGEST_TEXT ? collate(letters, text(v), n, key + 4) : -1;
   if (size < 0) return MAYBE;
   const raw as_key = { key, size + 5, STRING };
   *work += size / 4;
-  return several ? among_or_like(as_key, v, keys, work) : holds(as_key, keys, work);
+  return Tag_val(keys) == In ? among_or_like(as_key, v, keys, work) : holds(as_key, keys, work);
+}
+
+/* of a value whose texts are written as such */
+static __attribute__((noinline)) answer collated(raw v, value letters, value keys, size_t *work) {
+  const int several = Tag_val(keys) == In, rank = raw_rank(v.type);
+  if (!several && value_rank(Argument(keys)) != rank) return holds(v, keys, work);
+  if (rank != raw_rank(STRING)) return v.type == DOCUMENT || v.type == ARRAY || v.type == POINTER ? MAYBE : holds(v, keys, work);
+  if (!several) {
+    uint8_t key[4 + 8];
+    const value other = Argument(Argument(keys));
+    const size_t size = first_letter(letters, text(v), text_size(v), (bytes)String_val(other), string_size(other), key + 4);
+    if (size) return holds((raw){ key, size + 5, STRING }, keys, work);
+  }
+  return whole_text(v, letters, keys, work);
 }
 
 static answer holds_all(raw v, value conditions, size_t *work) {

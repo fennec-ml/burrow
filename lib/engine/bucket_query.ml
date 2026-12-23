@@ -126,6 +126,7 @@ let rec about_meta series filter =
 
 (* Where nothing can be said of the buckets it has all of them, by the time. *)
 let index (series : Kind.series) (spec : Key.spec) =
+  if Option.is_some spec.text then Refused.refuse 72 "Text indexes are not supported on time-series collections";
   let key (path, way) =
     match field series path with
     | Meta path -> [ (path, way) ]

@@ -13,8 +13,11 @@
 #define find_all burrow_find_all
 #define walk_around burrow_walk_around
 #define walk_estimate burrow_walk_estimate
+#define walk_between burrow_walk_between
+#define walk_is_over burrow_walk_is_over
 #define walk_next burrow_walk_next
 #define walk_skip burrow_walk_skip
+#define walk_spread burrow_walk_spread
 #define walk_start burrow_walk_start
 #define walk_to burrow_walk_to
 
@@ -49,6 +52,13 @@ int walk_around(const walk *w, entry *first, entry *last);
 
 /* About how many entries there are from lo to before hi. It is exact if they are in one leaf or in two. */
 int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n);
+
+/* The same, and as many ways into the range: the first begins at its beginning, and the others behind equal parts of it. If it is empty there are none. */
+int walk_spread(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards, walk *ways, uint32_t n, size_t *all);
+
+/* About how many entries there are between two places of one way, with leaps or without. It must have begun somewhere, and not be over. */
+size_t walk_between(const walk *start, const walk *w);
+int walk_is_over(const walk *w);
 
 /* Looks up records of one table. It knows where the last one was, for an index often leads from one record to the one beside it.
    In a new one is nothing but zeros. */

@@ -13,11 +13,14 @@ let refused code what f = check_raises (Printf.sprintf "%s: %d" what code) (func
 
 module Engine = Burrow.Engine
 
-let with_engine f =
+(* [f] may open it, and open it again *)
+let with_engines f =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
   let dir = Filename.temp_dir "burrow" "" in
-  Fun.protect (fun () -> f (Engine.open_ ~sw ~durability:No_sync dir)) ~finally:(fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)))
+  Fun.protect (fun () -> f (fun () -> Engine.open_ ~sw ~durability:No_sync dir)) ~finally:(fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)))
+
+let with_engine f = with_engines (fun open_ -> f (open_ ()))
 
 let on_disk f = with_engine (fun engine -> f (embedded engine))
 
@@ -143,6 +146,76 @@ let%test_unit "pipelines" =
         (run [ {|{"$match": {"$text": {"$search": "tea"}}}|}; {|{"$sort": {"s": {"$meta": "textScore"}}}|}; {|{"$project": {"s": 1, "t": {"$meta": "textScore"}}}|};
                {|{"$project": {"s": "$t"}}|} ]))
 
+(* ---- live queries ---------------------------------------------------------------------------------------------------- *)
+
+let%test_unit "a live query shows what is found, whatever is written" =
+  everywhere (fun db ->
+      let c = collection db "live" and random = Random.State.make [| 5 |] in
+      let any n = Random.State.int random n in
+      let words = [| "tea"; "teas"; "green"; "coffee"; "Kaffee"; "break" |] in
+      let text () = Bson.str (String.concat " " (List.init (any 6) (fun _ -> words.(any (Array.length words))))) in
+      let index_texts ~weight = index c {|{"a": "text", "b": "text"}|} ~options:(Printf.sprintf {|{"weights": {"a": %d}}|} weight) in
+      index_texts ~weight:3;
+      ensure_index c ~name:"n" ~keys:(of_json {|{"n": 1}|}) ~unique:false ~sparse:false;
+      let score = {|{"s": {"$meta": "textScore"}}|} in
+      let queries =
+        [ query {|{"$text": {"$search": "tea"}}|}; query {|{"$text": {"$search": "tea -coffee"}, "n": {"$gt": 3}}|};
+          query {|{"$text": {"$search": "\"green tea\""}}|} ~fields:{|{"b": 0}|}; query {|{"$text": {"$search": "tea break"}}|} ~fields:score;
+          query {|{"$text": {"$search": "tea break"}}|} ~sort:{|{"s": {"$meta": "textScore"}, "_id": 1}|} ~limit:3;
+          query {|{"$text": {"$search": "green"}}|} ~sort:{|{"n": 1, "_id": 1}|} ~skip:1 ~limit:2;
+          query {|{"$or": [{"$text": {"$search": "kaffee"}}, {"n": 2}]}|} ]
+      in
+      let view q =
+        let seen = Hashtbl.create 16 in
+        let put doc = Hashtbl.replace seen (Query.Diff.doc_id doc) doc in
+        (q, seen, observe c q ~added:put ~changed:(fun now _ -> put now) ~removed:(fun doc -> Hashtbl.remove seen (Query.Diff.doc_id doc)))
+      in
+      let views = List.map view queries in
+      let in_order docs = List.sort Bson.compare docs in
+      let write () =
+        let id = Bson.(doc [ ("_id", int (any 20)) ]) in
+        match any 5 with
+        | 0 -> ignore (remove c id)
+        | 1 -> ignore (update c ~multi:true ~upsert:false (of_json {|{"$text": {"$search": "coffee"}}|}) (of_json {|{"$inc": {"n": 1}}|}))
+        | _ -> ignore (update c ~multi:false ~upsert:true id Bson.(doc [ ("$set", doc [ ("a", text ()); ("b", text ()); ("n", int (any 8)) ]) ]))
+      in
+      for round = 1 to 200 do
+        if round mod 40 = 0 then begin drop_index c ~name:"words"; index_texts ~weight:(round / 40) end;
+        if any 3 = 0 then transaction (fun () -> for _ = 0 to any 4 do write () done) else write ();
+        (* one that each of them hears of *)
+        ignore (insert c Bson.(doc [ ("_id", int (100 + round)); ("a", text ()); ("n", int (any 8)) ]));
+        let shows_it (q, seen, _) =
+          check_eq ~show (Printf.sprintf "round %d" round) ~expected:(in_order (find c q)) ~got:(in_order (List.of_seq (Hashtbl.to_seq_values seen)))
+        in
+        List.iter shows_it views
+      done;
+      List.iter (fun (_, _, (live : Burrow_core.Backend.handle)) -> live.stop ()) views)
+
+let%test_unit "a document that changes is asked itself, and all are found again only by another index" =
+  let open Burrow_core in
+  let words options = (Query.Key.spec ~name:"words" (of_json {|{"a": "text"}|}) ~options:(Bson.fields (of_json options))).text in
+  let now = ref (words "{}") and reads = ref 0 and live = Live.create () and shown = Hashtbl.create 8 in
+  let doc id a = Bson.(doc [ ("_id", int id); ("a", str a) ]) in
+  let read _ () = incr reads; (0, [ (Observer.nowhere, doc 1 "green tea") ]) in
+  let tell = Observer.by_fields ~added:(fun id _ -> Hashtbl.replace shown id ()) ~changed:(fun _ _ _ -> ()) ~removed:(Hashtbl.remove shown) in
+  let stop = Live.observe live ~text:(fun () -> !now) ~read (query {|{"$text": {"$search": "tea"}}|}) tell in
+  let writes at id text = Fanout.publish (Live.fan live) (Written (at, [ Live.written ~after:(doc id text) () ])) in
+  let sees what ids ~read =
+    check_eq what ~expected:ids ~got:(List.sort compare (List.of_seq (Hashtbl.to_seq_keys shown)));
+    check_eq "read" ~expected:read ~got:!reads
+  in
+  sees "what is there" [ "1" ] ~read:1;
+  writes 1 2 "two teas";
+  writes 2 3 "coffee";
+  sees "one more" [ "1"; "2" ] ~read:1;
+  now := None;
+  writes 3 4 "tea without an index";
+  sees "and another" [ "1"; "2"; "4" ] ~read:1;
+  now := words {|{"weights": {"a": 2}}|};
+  writes 0 5 "coffee";
+  sees "what another index has" [ "1" ] ~read:2;
+  stop ()
+
 (* ---- made for documents that are there ------------------------------------------------------------------------------- *)
 
 let words = Array.init 3000 (fun n -> Printf.sprintf "w%dx%d" (n * 7919 mod 3000) n)
@@ -206,5 +279,40 @@ let%test_unit "without an index" =
       refused 27 "count" (fun () -> count c (of_json tea));
       refused 27 "remove" (fun () -> remove c (of_json tea));
       refused 27 "a collection that is not there" (fun () -> find (collection db "nope") (query tea)))
+
+(* as a program is that does not call [Burrow_text.install] *)
+let without_library f =
+  let library = Query.Text_index.library in
+  let there = !library in
+  library := None;
+  Fun.protect f ~finally:(fun () -> library := there)
+
+let%test_unit "what a program without the library does with a file that has such an index" =
+  let tea = {|{"$text": {"$search": "tea"}}|} in
+  with_engines (fun open_ ->
+      let opened f =
+        let engine = open_ () in
+        Fun.protect (fun () -> let db = embedded engine in f engine db (collection db "mails")) ~finally:(fun () -> Engine.close engine)
+      in
+      opened (fun _ db c -> ignore (filled db); index c {|{"subject": "text", "body": "text"}|} ~partial:{|{"box": {"$lt": 9}}|});
+      without_library (fun () ->
+          opened (fun engine _ c ->
+              refused 67 "find" (fun () -> find c (query tea));
+              refused 67 "count" (fun () -> count c (of_json tea));
+              finds c "another way" [ 1; 2 ] {|{"box": 1}|};
+              refused 67 "insert" (fun () -> insert c (of_json {|{"_id": 5, "box": 1}|}));
+              refused 67 "update" (fun () -> update c ~multi:false ~upsert:false (of_json {|{"_id": 1}|}) (of_json {|{"$set": {"read": true}}|}));
+              refused 67 "remove" (fun () -> remove c (of_json {|{"_id": 1}|}));
+              refused 67 "another one" (fun () -> index c ~name:"others" {|{"body": "text"}|});
+              refused 67 "check" (fun () -> Engine.check engine (Engine.collection engine "mails"));
+              ignore (insert c (of_json {|{"_id": 9, "box": 9, "subject": "tea"}|}));
+              check_eq "one of which the index knows nothing" ~expected:1 ~got:(remove c (of_json {|{"_id": 9}|}))));
+      opened (fun engine _ c ->
+          finds c "all as it was" [ 1; 2; 3 ] {|{"box": {"$lt": 9}, "$text": {"$search": "tea"}}|};
+          check_eq "whole" ~expected:true ~got:(Burrow.Check.is_sound (Engine.check engine (Engine.collection engine "mails"))));
+      without_library (fun () ->
+          opened (fun engine _ c ->
+              Engine.drop_index engine (Engine.collection engine "mails") ~name:"words";
+              check_eq "as long as it is there" ~expected:1 ~got:(remove c (of_json {|{"_id": 1}|})))))
 
 let () = exit (run ())
