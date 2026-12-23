@@ -261,7 +261,7 @@ value burrow_group_next(value v) {
   table *t = Table_val(v);
   size_t words = 3 + t->by * (3 + PLACE + 1) + t->folds * (3 + TOTAL + 1 + FLOATS + 1);
   uint32_t n = t->count - t->given < AT_ONCE ? t->count - t->given : AT_ONCE;
-  heap h;
+  heap h = {NULL, NULL};
   list = Val_emptylist;
   if (n) begin(&h, n * words);
   for (uint32_t i = t->given + n; i-- > t->given;) {
