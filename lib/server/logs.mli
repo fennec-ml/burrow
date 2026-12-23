@@ -29,6 +29,5 @@ val peek : ?pace:(unit -> unit) -> t -> (source * Oplog.entry) option
 (** The earliest that is not done with. *)
 
 val next : ?pace:(unit -> unit) -> t -> (source * Oplog.entry) option
-(** The same, and it is done with. Two databases have the same time by the greatest chance only, and then they are in the order in
-    which they were given.
+(** The same, and it is done with. If two databases have the same time they are in the order in which they were given.
     @raise Query.Refused.Refused (136) if it is not kept any more *)

@@ -26,7 +26,8 @@ let was_done = function 26 | 27 | 48 -> true | _ -> false
 let change_catalog ask entry =
   let name, _ = command_of entry in
   let uuid = Option.fold ~none:[] ~some:(fun uuid -> [ ("uuid", uuid) ]) (Bson.get entry "ui") in
-  let cmd = Bson.Document (Bson.fields (part "o" entry) @ uuid) in
+  (* one that is passing gets another name soon *)
+  let cmd = Bson.Document (List.remove_assoc "temp" (Bson.fields (part "o" entry)) @ uuid) in
   match Named.find_opt commands name with
   | Some run -> ( try ignore (run (as_command ask ~db:(fst (place entry)) cmd)) with Refused.Refused (code, _) when was_done code -> ()); true
   | None ->

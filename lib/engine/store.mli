@@ -34,8 +34,9 @@ val destroy : t -> next:int -> bool
 (** {!close}, and its files are deleted. [false], and they stay, if another process has them open, or somebody has written since
     the next transaction was to have the number [next]. *)
 
-val sync : t -> unit
-(** Waits until all that was written, by whomever, is on the disk. *)
+val sync : ?upto:int -> t -> unit
+(** Waits until all that was written, by whomever, is on the disk, or what the transaction with this number and those before it
+    have written. *)
 
 val confirm : t -> int -> unit
 (** What the transaction with this number has to wait for once it is committed: for the disk if this is [Full], and else for

@@ -168,7 +168,7 @@ let cap t w (c : collection) ~size =
   ignore (Write.records t w c);
   let capped = begin_anew t w (Printf.sprintf "tmp%s.convertToCapped.%s" (Id.random_id ~n:5 ()) c.name) c (Kind.capped size) in
   take_documents t w ~from:c capped;
-  take_place t w capped ~of_:c [ ("filled", Bool true) ]
+  take_place t w capped ~of_:c [ ("filled", Bson.int size) ]
 
 let fill t w (into : collection) : Output.writing =
   Views.refuse w into;
