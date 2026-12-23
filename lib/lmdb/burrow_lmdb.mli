@@ -13,8 +13,8 @@ type txn
 type dbi
 
 external env_open : string -> map_size:int -> max_dbs:int -> max_readers:int -> syncs:bool -> env = "burrow_env_open"
-(** Takes half of [map_size] again and again where the system does not give so much address space. If it [syncs], what is
-    written comes to the disk within a tenth of a second, and a power failure leads back to a state that was there. *)
+(** The file can grow to [map_size] bytes, and takes the addresses for them as it does. If it [syncs], what is written comes to
+    the disk within a tenth of a second, and a power failure leads back to a state that was there. *)
 
 external env_close : env -> unit = "burrow_env_close"
 (** Also when it raises: then what was written last did not come to the disk. *)
