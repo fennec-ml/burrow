@@ -20,7 +20,7 @@
 #include "scan.h"
 #include "seen.h"
 
-enum { MOST_FIELDS = 32, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */, PUT_AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
+enum { MOST_FIELDS = 32, BITS = 30 /* as in Path */, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */, PUT_AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
 
 /* An entry is a key and, behind it, the id of its document, from [at] on in all of them. [start]: eight bytes, from a depth on. */
 typedef struct { uint64_t start; uint32_t at; uint16_t size, id_size; } made;
@@ -110,7 +110,13 @@ static int add(filling *f, size_t from, const void *id, size_t id_size) {
   return 1;
 }
 
-/* Path.arrays, but for a number in the path */
+static int has_bits(value path) {
+  int names = 0;
+  for (; path; path = rest_of(path)) names++;
+  return names <= BITS;
+}
+
+/* Path.arrays, but for a number in the path, and one of more names than have a bit */
 static uint32_t arrays_at(value path, raw v, uint32_t bit) {
   raw x;
   if (v.type != DOCUMENT || lookup(inside(v), name_in(path), &x) != FOUND) return 0;
@@ -153,9 +159,9 @@ static int take_one(filling *f, value fields, int sparse, const item *found) {
     values[n] = doc;
     if (!follow(&path, &values[n]) || has_number(path)) return 0;
     if (values[n].type == ARRAY) {
-      if (open < MOST_FIELDS) return 0;
-      open = n;
       open_path = Field(field, 1);
+      if (open < MOST_FIELDS || !has_bits(open_path)) return 0;
+      open = n;
     } else there |= values[n].type != ABSENT;
   }
   product p = { f, values, down, n, open, !sparse || there, found };

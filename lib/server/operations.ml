@@ -32,21 +32,20 @@ let current (ask : Ask.t) =
   let own = [ "currentOp"; "comment"; "$all"; "$ownOps"; "$db"; "lsid"; "$clusterTime"; "$readPreference"; "maxTimeMS" ] in
   let filter = Matcher.compile (Document (List.filter (fun (name, _) -> not (List.mem name own)) (Bson.fields ask.cmd))) in
   let found = in_progress ask ~all:(not (Fields.flag ask.cmd "$ownOps")) ~idle:(Fields.flag ask.cmd "$all") in
-  Answer.values [ ("inprog", Array (List.filter (Matcher.matches filter) found)) ]
-
-let kill_fields = Fields.[ ("op", Any) ]
+  let is_locked = [ ("fsyncLock", Bson.Bool true); ("info", String "use db.fsyncUnlock() to terminate the fsync write/snapshot lock") ] in
+  Answer.values (("inprog", Array (List.filter (Matcher.matches filter) found)) :: if Frozen.count ask.server.frozen > 0 then is_locked else [])
 
 let named (ask : Ask.t) =
   let id =
     match Bson.get ask.cmd "op" with
-    | None -> Refused.refuse 4 "Did not provide \"op\" field"
+    | None -> Refused.refuse 4 "Missing expected field \"op\""
+    | Some v when not (Fields.is_number v) -> Refused.refuse 14 "Expected field \"op\" to have numeric type, but found %s" (Schema.type_name v)
     | Some v -> (
-      match (Fields.whole v, Bson.as_float v) with
-      | None, _ | _, None -> Refused.refuse 14 "Expected \"op\" to be a number"
-      | Some id, Some f when Float.is_integer f || f = float_of_int id ->
-        if id < -0x80000000 || id > 0xffffffff then Refused.refuse 26823 "invalid op : %d. Op ID cannot be represented with 32 bits" id;
-        id
-      | _ -> Refused.refuse 2 "Expected field \"op\" to have a value exactly representable as a 64-bit integer, but found op: %s" (Bson.to_string v))
+      match Bson.as_float v with
+      | Some f when Float.is_integer f && Float.abs f <= 0x1p63 ->
+        if f < -0x1p31 || f >= 0x1p31 then Refused.refuse 26823 "invalid op : %.0f. Op ID cannot be represented with 32 bits" f;
+        int_of_float f
+      | _ -> Refused.refuse 2 "Expected field \"op\" to have a value exactly representable as a 64-bit integer, but found op: %s" (Shown.value v))
   in
   let one _ (peer : Peer.t) found = match peer.doing with Some doing when Running.id doing.running = id -> Some (peer, doing) | _ -> found in
   Hashtbl.fold one ask.server.peers None

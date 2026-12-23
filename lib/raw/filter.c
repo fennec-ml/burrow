@@ -177,7 +177,11 @@ static answer holds_all(raw v, value conditions) {
 
 /* ---- at the end of a path, which Path.exists walks alike ---------------------------------------- */
 
-static answer on_path(raw v, value path, value at);
+/* An element that is a document goes on with the number in the path as its own and as the name of a field. Where that happens
+   again and again the ways are more than can be tried, and Path.exists lets them go on together: [forks] is how often it did. */
+enum { FORKS = 4 };
+
+static answer on_path(raw v, value path, value at, int forks);
 
 /* one of the elements, or all of it */
 static answer array_at_end(raw v, value at) {
@@ -191,12 +195,12 @@ static answer array_at_end(raw v, value at) {
   return a == YES ? YES : either(found == BROKEN ? MAYBE : a, holds(v, c));
 }
 
-static answer in_document(raw doc, value path, value at) {
+static answer in_document(raw doc, value path, value at, int forks) {
   value more = rest_of(path);
   raw v;
   switch (lookup(inside(doc), name_in(path), &v)) {
     case FOUND:
-      if (more) return on_path(v, more, at);
+      if (more) return on_path(v, more, at, forks);
       return v.type == ARRAY ? array_at_end(v, at) : holds(v, Field(at, CONDITION));
     case END: return yes(Bool_val(Field(at, MISSING)));
     default: return MAYBE;
@@ -204,7 +208,7 @@ static answer in_document(raw doc, value path, value at) {
 }
 
 /* A number in the path means that element as well. A path that ends with a dot, Path.is_over, leads here and no further. */
-static answer in_array(raw array, value path, value at) {
+static answer in_array(raw array, value path, value at, int forks) {
   value more = rest_of(path);
   if (!more && string_size(name_in(path)) == 0) return array_at_end(array, at);
   intnat index = number_in(path), i = 0;
@@ -214,20 +218,21 @@ static answer in_array(raw array, value path, value at) {
   answer a = NO;
   for (; a != YES && (found = next(&r, &f)) == FOUND; i++) {
     raw v = f.value;
-    if (v.type == DOCUMENT) a = either(a, in_document(v, path, at));
+    if (i == index && v.type == DOCUMENT && more && ++forks > FORKS) return MAYBE;
+    if (v.type == DOCUMENT) a = either(a, in_document(v, path, at, forks));
     else if (v.type == POINTER) a = MAYBE;
     if (i == index && a != YES) {
       if (!more) a = either(a, holds(v, Field(at, CONDITION)));
-      else if (v.type == DOCUMENT || v.type == ARRAY) a = either(a, on_path(v, more, at));
+      else if (v.type == DOCUMENT || v.type == ARRAY) a = either(a, on_path(v, more, at, forks));
     }
   }
   return a != YES && found == BROKEN ? MAYBE : a;
 }
 
-static answer on_path(raw v, value path, value at) {
+static answer on_path(raw v, value path, value at, int forks) {
   switch (v.type) {
-    case DOCUMENT: return in_document(v, path, at);
-    case ARRAY: return in_array(v, path, at);
+    case DOCUMENT: return in_document(v, path, at, forks);
+    case ARRAY: return in_array(v, path, at, forks);
     case POINTER: return MAYBE;
     default: return yes(Bool_val(Field(at, MISSING)));
   }
@@ -258,7 +263,7 @@ static answer any(value tests, raw doc) {
 answer passes(value test, raw doc) {
   value x = Argument(test);
   switch (Tag_val(test)) {
-    case At: return on_path(doc, x, test);
+    case At: return on_path(doc, x, test, 0);
     case All: return all(x, doc);
     case Any: return any(x, doc);
     case Not_all: return opposite(all(x, doc));

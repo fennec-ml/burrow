@@ -14,10 +14,11 @@ let write store f = let txn = Store.begin_write store in let v = f txn in ignore
 
 (* a table that was made later is not known to the state *)
 let all txn table = try Names.of_seq (Store.entries_of txn table Store.everything) with Burrow_lmdb.Error (22, _) -> Names.empty
-let compared was now table = Names.bindings (Names.merge (fun _ a b -> if a = b then None else Some (a, b)) (all was table) (all now table))
+let of_side (txn, table) = Option.fold ~none:Names.empty ~some:(all txn) table
+let compared was now = Names.bindings (Names.merge (fun _ a b -> if a = b then None else Some (a, b)) (of_side was) (of_side now))
 
-let found was now table =
-  match Store.between was ~now table with
+let found was now =
+  match Store.between ~was ~now with
   | None -> []
   | Some (changes, close) ->
     let key a b = Raw.key (Option.get (if a = None then b else a)) in
@@ -45,6 +46,8 @@ let change txn table =
   | 10 -> ()
   | _ -> if Random.int 4 = 0 then Store.clear txn table
 
+let compare_ what was now = check_eq what ~show ~expected:(compared was now) ~got:(found was now)
+
 let one_after_the_other seed =
   Random.init seed;
   with_store (fun store ->
@@ -54,12 +57,15 @@ let one_after_the_other seed =
       for _ = 1 to 40 do
         write store (fun txn -> change txn table; change txn other);
         let now = Store.begin_read store in
-        let was = List.nth !states (Random.int (List.length !states)) in
-        check_eq "forwards" ~show ~expected:(compared was now table) ~got:(found was now table);
-        check_eq "and back" ~show ~expected:(compared now was table) ~got:(found now was table);
+        let was = (List.nth !states (Random.int (List.length !states)), Some table) and is = (now, Some table) in
+        compare_ "forwards" was is;
+        compare_ "and back" is was;
+        compare_ "another table has taken its place" was (now, Some other);
+        compare_ "none was there" (fst was, None) is;
+        compare_ "none is there" was (now, None);
         states := now :: !states
       done;
-      check "nothing between a state and itself" (Store.between first ~now:first table = None);
+      check "nothing between a state and itself" (Store.between ~was:(first, Some table) ~now:(first, Some table) = None);
       List.iter (Store.end_read store) !states)
 
 let%test_unit "random writes" = for seed = 1 to 6 do one_after_the_other seed done
@@ -70,7 +76,7 @@ let%test_unit "what is not wanted any more is closed with the transaction" =
       let was = Store.begin_read store in
       write store (fun txn -> Store.clear txn table);
       let now = Store.begin_read store in
-      let changes, close = Option.get (Store.between was ~now table) in
+      let changes, close = Option.get (Store.between ~was:(was, Some table) ~now:(now, Some table)) in
       check "some of them" (List.length (Between.next changes) = 64);
       Store.end_read store was;
       close ();

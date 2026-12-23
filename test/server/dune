@@ -1,5 +1,6 @@
 (tests
  (names
+  test_care
   test_changes
   test_commands
   test_databases
@@ -19,6 +20,7 @@
   test_streams
   test_transactions
   test_users
+  test_validation
   test_wire)
  (package burrow)
  (flags

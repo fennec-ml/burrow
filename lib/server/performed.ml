@@ -27,18 +27,7 @@ let is_recorded name = List.mem name looking || List.mem name others
 
 (* ---- what the answer says ------------------------------------------------------------------------------- *)
 
-let value name (answer : Answer.t) = match List.assoc_opt name answer with Some (Value v) -> Some v | _ -> None
-let number name answer = match value name answer with Some (Bson.Int n) -> n | _ -> 0
 let is_change name = name = "findAndModify" || name = "findandmodify"
-
-let returned (ask : Ask.t) (answer : Answer.t) =
-  match (ask.name, List.assoc_opt "cursor" answer) with
-  | ("find" | "aggregate" | "getMore"), Some (Parts ((_, Raws batch) :: _)) -> Some (List.length batch)
-  | "distinct", _ -> ( match value "values" answer with Some (Array l) -> Some (List.length l) | _ -> None)
-  | "count", _ -> Some 1
-  | name, _ when is_change name -> Some (if value "value" answer = Some Null then 0 else 1)
-  | _ -> None
-
 let count name n = (name, Bson.Int n)
 
 (* The index of the [_id] is that of the documents themselves here, and one of its entries comes and goes with each. *)
@@ -55,9 +44,9 @@ let updated effort ~matched ~modified ~is_new =
 
 let changes (ask : Ask.t) answer effort =
   match ask.name with
-  | "insert" -> inserted effort (number "n" answer)
+  | "insert" -> inserted effort (Answer.number "n" answer)
   | name when is_change name ->
-    let last = Option.value ~default:Bson.Null (value "lastErrorObject" answer) in
+    let last = Option.value ~default:Bson.Null (Answer.found "lastErrorObject" answer) in
     let n = Option.value ~default:0 (Bson.get_int last "n") and is_new = Bson.get last "upserted" <> None in
     if Fields.flag ask.cmd "remove" then removed effort n
     else let matched = if is_new then 0 else n in updated effort ~matched ~modified:(min matched (Effort.written effort)) ~is_new
@@ -124,7 +113,8 @@ let asked_by (ask : Ask.t) () =
   | _, "delete" -> Asked.of_statement ask (List.hd (Fields.list ask.cmd "deletes"))
   | _ -> Asked.of_command ask
 
-let given (ask : Ask.t) answer = match ask.name with "count" | "update" | "delete" -> number "n" answer | _ -> Option.value ~default:0 (returned ask answer)
+let given (ask : Ask.t) answer =
+  match ask.name with "count" | "update" | "delete" -> Answer.number "n" answer | name -> Option.value ~default:0 (Answer.returned ~name answer)
 
 let whole (ask : Ask.t) result ~seconds =
   let effort = Ask.effort ask and ns = namespace ask in
@@ -132,7 +122,7 @@ let whole (ask : Ask.t) result ~seconds =
   let length = match result with Ok answer -> answer | Error e -> Answer.refused e in
   let looks = List.mem ask.name looking and failed = Result.fold ~ok:(fun _ -> None) ~error:Option.some result in
   let found = if looks then found ask effort ~given:(given ask answer) ~failed (asked_by ask) else nowhere in
-  let returned = if failed = None then returned ask answer else None and cursor, ended = about_cursor ask answer in
+  let returned = if failed = None then Answer.returned ~name:ask.name answer else None and cursor, ended = about_cursor ask answer in
   let batches = if ask.name = "find" || ask.name = "getMore" then [ count "nBatches" 1 ] else [] in
   let read = if looks then cursor @ examined found else [] in
   { op = kind ask.name; db = database ns; ns; command = without_documents ask; origin = Seen.origin ask.seen; seconds; stages = found.stages; keys = found.keys;

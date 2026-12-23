@@ -368,3 +368,5 @@
 => {"error":{"$numberInt":"51246"}}
 {"q":{"n":2,"$expr":{"$gt":["$age",20]}},"fields":{"n.$":1}}
 => {"error":{"$numberInt":"224"}}
+{"fields":{"n":{"$slice":[1,-2]},"name":0}}
+=> {"error":{"$numberInt":"31254"}}

@@ -3,6 +3,9 @@
  (public_name burrow.server)
  (flags
   (:standard -open Burrow_core))
+ (foreign_stubs
+  (language c)
+  (names machine))
  (libraries
   burrow
   digestif

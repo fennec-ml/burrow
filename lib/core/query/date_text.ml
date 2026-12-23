@@ -44,12 +44,27 @@ let rec padded b width n =
     Buffer.add_char b (Char.chr (48 + (n mod 10)))
   end
 
+let four_digits year = if year < 0 || year > 9999 then refuse 18537 "the year %d has more than four digits" year else year
+
+(* By itself, for most programs need no other form, and the formats weigh much more than this. *)
+let iso ms =
+  let p = Calendar.parts Calendar.utc ms and b = Buffer.create 24 in
+  let part width n after = padded b width n; Buffer.add_char b after in
+  part 4 (four_digits p.year) '-';
+  part 2 p.month '-';
+  part 2 p.day 'T';
+  part 2 p.hour ':';
+  part 2 p.minute ':';
+  part 2 p.second '.';
+  part 3 p.millisecond 'Z';
+  Buffer.contents b
+
 let format spec =
   check "YmdHMSLjwuUVGbBzZ%" spec;
   fun zone ms ->
     let p = Calendar.parts zone ms and b = Buffer.create 24 in
     let padded = padded b in
-    let year y = if y < 0 || y > 9999 then refuse 18537 "the year %d has more than four digits" y else padded 4 y in
+    let year y = padded 4 (four_digits y) in
     (* MongoDB looks at the whole second, which before 1970 is the next one *)
     let ahead () = zone.Calendar.ahead (Int64.mul (Int64.div ms 1000L) 1000L) / 60_000 in
     let field = function
@@ -76,8 +91,6 @@ let format spec =
     in
     each spec ~text:(Buffer.add_char b) ~field;
     Buffer.contents b
-
-let iso = format "%Y-%m-%dT%H:%M:%S.%LZ" Calendar.utc
 
 (* ---- reading ----------------------------------------------------------------------------------- *)
 
@@ -120,6 +133,40 @@ let fraction most r =
   shift n (r.at - from)
 
 let within least top n = if n < least || n > top then raise_notrace Unlike else n
+let is_end r = r.at = String.length r.text
+
+let read_iso text =
+  let r = { text; at = 0; told = [||] } in
+  let two least top = within least top (number ~least:2 2 r) in
+  let ahead () =
+    if is_end r || accept r "Z" then 0
+    else begin
+      let sign = if accept r "-" then -1 else (expect r "+"; 1) in
+      let hours = two 0 23 in
+      sign * ((60 * hours) + if accept r ":" || not (is_end r) then two 0 59 else 0)
+    end
+  in
+  let time (day : Calendar.parts) =
+    expect r "T";
+    let hour = two 0 23 in
+    expect r ":";
+    let minute = two 0 59 in
+    let second = if accept r ":" then two 0 59 else 0 in
+    let millisecond = if accept r "." then fraction 6 r / 1000 else 0 in
+    skip r "0123456789";
+    { day with hour; minute = minute - ahead (); second; millisecond }
+  in
+  try
+    let year = number ~least:4 4 r in
+    expect r "-";
+    let month = two 1 12 in
+    expect r "-";
+    let day = two 1 31 in
+    if Calendar.(civil (days_of year month day)) <> (year, month, day) then raise_notrace Unlike;
+    let day : Calendar.parts = { year; month; day; hour = 0; minute = 0; second = 0; millisecond = 0 } in
+    let parts = if is_end r then day else time day in
+    if is_end r then Some (Calendar.of_parts Calendar.utc parts) else None
+  with Unlike -> None
 
 let word r =
   let from = r.at in

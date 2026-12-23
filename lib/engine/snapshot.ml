@@ -6,7 +6,7 @@ let release t = if Atomic.fetch_and_add t.users (-1) = 1 then Store.end_read t.s
 let id t = Store.id t.txn
 let read t f = Mutex.protect t.lock (fun () -> Store.go_on t.store t.txn f)
 
-let between ~was ~now table =
+let between ~was:(was, its) ~now:(now, table) =
   let both f = read was (fun a -> read now (fun b -> f a b)) in
   let decoded (a, b) = (Option.map Raw.decode a, Option.map Raw.decode b) in
   let rec go (changes, close) () =
@@ -14,4 +14,4 @@ let between ~was ~now table =
     | [] -> both (fun _ _ -> close ()); Seq.Nil
     | some -> Seq.Cons (some, go (changes, close))
   in
-  Option.map go (both (fun a b -> Store.between a ~now:b table))
+  Option.map go (both (fun a b -> Store.between ~was:(a, its) ~now:(b, table)))

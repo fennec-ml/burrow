@@ -1,5 +1,8 @@
-val compile : Bson.t -> Bson.t -> bool
-(** The test a [$jsonSchema] makes. Keywords and types that MongoDB does not know are refused. *)
+(** What selectors and schemas say of a value: its type, and tests of it.
+
+    {[
+      Schema.type_name (Bson.str "Ada") = "string" && Schema.type_codes (Bson.str "number") = [ 1; 16; 18; 19 ]
+    ]} *)
 
 val types : (string * int) list
 (** The names of the types and their numbers. *)
@@ -16,5 +19,9 @@ val pattern : ?options:string -> string -> Pattern.t
 val natural : ?code:int -> string -> Bson.t -> int64
 (** The operand of [name] as a whole number that is not negative, of whatever kind. [code] is the number of the refusal: 9. *)
 
-val all : (Bson.t -> bool) list -> Bson.t -> bool
+type test = Bson.t -> bool
+
+val anything : test
+
+val all : test list -> test
 (** Whether a value passes all of these tests. *)

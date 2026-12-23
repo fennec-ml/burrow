@@ -1,6 +1,6 @@
 open Query
 
-type t = { stages : Aggregate.t; none : bool; split : bool }
+type t = { stages : Aggregate.t; asked : Bson.t list; split : bool }
 
 (* ---- which there can be --------------------------------------------------------------------------------- *)
 
@@ -26,7 +26,13 @@ let compile ?vars stages =
   let is_splitting stage = name_of stage = splitting in
   let parts, others = List.partition is_splitting stages in
   List.iter check_splitting parts;
-  List.iter (fun stage -> if List.mem (name_of stage) sources then check_place (name_of stage)) others;
+  let check_source = function
+    | "$changeStream" -> Refused.refuse 40602 "$changeStream is only valid as the first stage in a pipeline"
+    | name -> if List.mem name sources then check_place name
+  in
+  List.iter (fun stage -> check_source (name_of stage)) others;
+  let by_text = function Bson.Document [ ("$match", selector) ] -> Text_index.is_asked_in selector | _ -> false in
+  if List.exists by_text others then Refused.refuse 17313 "$match with $text is only allowed as the first pipeline stage";
   (* what is wrong within a stage is said before that it cannot be here *)
   let compiled = Aggregate.compile ?vars others in
   List.iter (fun stage -> check_place (name_of stage)) others;
@@ -34,9 +40,10 @@ let compile ?vars stages =
    | last :: before when List.exists is_splitting before || (parts <> [] && not (is_splitting last)) ->
      Refused.refuse 7182802 "%s must be the last stage in the pipeline" splitting
    | _ -> ());
-  { stages = compiled; none = others = []; split = parts <> [] }
+  { stages = compiled; asked = others; split = parts <> [] }
 
 let split t = t.split
+let of_each_event t = t.asked
 
 (* ---- what they do ------------------------------------------------------------------------------------------- *)
 
@@ -50,7 +57,7 @@ let check_token ~token event =
       (shown (Some token)) (shown other)
 
 let run t ~token (fields : Answer.t) =
-  if t.none then Some fields
+  if t.asked = [] then Some fields
   else
     let event = Codec.decode (Codec.assemble fields) in
     match Aggregate.run t.stages (Seq.return event) with

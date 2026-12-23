@@ -8,6 +8,10 @@ let yes = Bson.bool true
 let no = Bson.bool false
 let refused n f = check_raises (Printf.sprintf "refused with %d" n) (function Query.Refused.Refused (m, _) -> m = n | _ -> false) f
 
+(* BSON as no one of us would write it *)
+let int32 n = let b = Bytes.create 4 in Bytes.set_int32_le b 0 (Int32.of_int n); Bytes.to_string b
+let nested n = String.concat "" (List.init n (fun k -> int32 (5 + (8 * (n - k))) ^ "\003a\000")) ^ int32 5 ^ String.make (n + 1) '\000'
+
 let rec remove path =
   if Sys.is_directory path then begin
     Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);

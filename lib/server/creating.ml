@@ -144,10 +144,7 @@ let create (ask : Ask.t) =
   check_levels ask;
   let validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
   let has_these_options there =
-    let kept = if images then [ ("changeStreamPreAndPostImages", Bson.doc [ ("enabled", Bool true) ]) ] else [] in
-    match validation () with
-    | rule -> Bson.same (Engine.options there) (Document (kept @ Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) rule @ Kind.options kind))
-    | exception Refused.Refused _ -> false
+    match validation () with rule -> Engine.is_made_with there ~images rule kind | exception Refused.Refused _ -> false
   in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;

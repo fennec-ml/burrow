@@ -12,12 +12,7 @@ let is_object name code = function
   | Bson.Document _ -> ()
   | v -> Refused.refuse code "%s must take a nested object but found: %s: %s" name name (Shown.value v)
 
-(* they are not counted for each collection *)
-let latency =
-  let none = Bson.doc [ ("latency", Int64 0L); ("ops", Int64 0L) ] in
-  Bson.doc (List.map (fun kind -> (kind, none)) [ "reads"; "writes"; "commands"; "transactions" ])
-
-let collection_stats ask name spec =
+let collection_stats (ask : Ask.t) name spec =
   is_object "$collStats" 5447000 spec;
   Fields.check_all stats_fields "$collStats" spec;
   let ns = Ask.namespace ask name and size = lazy (Sizes.of_ ask name) in
@@ -27,16 +22,20 @@ let collection_stats ask name spec =
     | Some size -> of_ options size
     | None -> Refused.refuse 26 "Unable to retrieve %s in $collStats stage :: caused by :: Collection [%s] not found." what ns
   in
-  let storage = of_size "storageStats" (fun options t -> Bson.Document (Sizes.of_collection ~scale:(Sizes.scale options) (Some t))) in
+  let storage = of_size "storageStats" (fun options t -> Bson.Document (Sizes.of_collection ~scale:(Sizes.scale options) t)) in
   let counted options (t : Sizes.t) =
     if options <> Bson.Document [] then Refused.refuse 31170 "expected an empty object, but got %s" (Shown.value options);
     Bson.Int t.sizes.documents
   in
   let count = of_size "count" counted in
-  let scans = Bson.doc [ ("collectionScans", Bson.doc [ ("total", Int64 0L); ("nonTailable", Int64 0L) ]) ] in
+  let scans _ =
+    let long n = Bson.Int64 (Int64.of_int n) and collection = Option.fold ~none:"" ~some:(fun (_, c) -> Engine.uuid c) (Ask.existing ask name) in
+    let { Index_uses.total; tails } = Index_uses.none_of_them ask.server.uses ~collection in
+    Bson.doc [ ("collectionScans", Bson.doc [ ("total", long total); ("nonTailable", long (total - tails)) ]) ]
+  in
   Bson.Document
     ([ ("ns", Bson.str ns); ("host", String (Status.host ask)); ("localTime", Answer.now ()) ]
-    @ part "latencyStats" (fun _ -> latency) @ part "storageStats" storage @ part "count" count @ part "queryExecStats" (fun _ -> scans))
+    @ part "latencyStats" (fun _ -> Top.latencies (Server.timed ask.server) ns) @ part "storageStats" storage @ part "count" count @ part "queryExecStats" scans)
 
 let index_stats (ask : Ask.t) name spec =
   if spec <> Bson.Document [] then Refused.refuse 28803 "The $indexStats stage specification must be an empty object";
@@ -83,6 +82,12 @@ let sessions ask name spec =
 
 (* ---- all of them --------------------------------------------------------------------------------------------- *)
 
+(* the stages of a view come before it *)
+let of_the_collection ask stage name =
+  match Ask.existing ask name with
+  | Some (_, c) when Engine.is_view c -> Refused.refuse 40602 "%s is only valid as the first stage in a pipeline" stage
+  | _ -> ()
+
 let of_ (ask : Ask.t) ?vars collection stages =
   match (stages, collection) with
   | Bson.Document [ ("$documents", _) ] :: _, Some _ ->
@@ -95,7 +100,7 @@ let of_ (ask : Ask.t) ?vars collection stages =
   | Document [ ("$listSessions", spec) ] :: rest, Some "system.sessions" when ask.db = "config" -> Some (List.to_seq (sessions ask "$listSessions" spec), rest)
   | Document [ ("$listSessions", _) ] :: _, _ -> refuse_place "$listSessions may only be run against config.system.sessions"
   | Document [ ("$collStats", spec) ] :: rest, Some name -> Some (Seq.return (collection_stats ask name spec), rest)
-  | Document [ ("$indexStats", spec) ] :: rest, Some name -> Some (List.to_seq (index_stats ask name spec), rest)
-  | Document [ ("$planCacheStats", spec) ] :: rest, Some name -> plan_stats ask name spec; Some (Seq.empty, rest)
+  | Document [ (("$indexStats" as stage), spec) ] :: rest, Some name -> of_the_collection ask stage name; Some (List.to_seq (index_stats ask name spec), rest)
+  | Document [ (("$planCacheStats" as stage), spec) ] :: rest, Some name -> of_the_collection ask stage name; plan_stats ask name spec; Some (Seq.empty, rest)
   | Document [ ("$listSearchIndexes", _) ] :: _, _ -> Indexes.search ask
   | _ -> None
