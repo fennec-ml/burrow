@@ -16,7 +16,7 @@ let is_refused t = match found "ok" t with Some (Float 0.) -> true | _ -> false
 let returned ~name (t : t) =
   match (name, List.assoc_opt "cursor" t) with
   | ("find" | "aggregate" | "getMore" | "bulkWrite"), Some (Parts ((_, Raws batch) :: _)) -> Some (List.length batch)
-  | ("find" | "aggregate" | "getMore"), Some (Parts ((_, Apart batch) :: _)) -> Some batch.documents
+  | ("find" | "aggregate" | "getMore" | "bulkWrite"), Some (Parts ((_, Apart batch) :: _)) -> Some batch.documents
   | "distinct", _ -> ( match found "values" t with Some (Array l) -> Some (List.length l) | _ -> None)
   | "count", _ -> Some 1
   | ("findAndModify" | "findandmodify"), _ -> Some (if found "value" t = Some Null then 0 else 1)
