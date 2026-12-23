@@ -109,9 +109,9 @@ and term scope (e : Bson.t) =
 
 type t = { term : Term.t; size : int }
 
-let compile ?(vars = []) e =
+let compile ?(vars = []) ?(late = false) e =
   let frame = { size = 0; failed = None; used = [] } in
-  let term = build { vars; locals = []; depth = 0; late = false; frame; build } e in
+  let term = build { vars; locals = []; depth = 0; late; frame; build } e in
   Option.iter raise frame.failed;
   { term; size = frame.size }
 

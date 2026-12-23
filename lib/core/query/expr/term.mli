@@ -100,6 +100,9 @@ val once : call -> t list -> (env -> 'a) -> env -> 'a
 val late : call -> call
 (** For the operators that leave the constants among their arguments alone until they are asked for. *)
 
+val at_once : call -> call
+(** For an argument that has to be a constant, wherever the expression stands. *)
+
 (** {2 Parts that may be dropped} *)
 
 type part = private { term : t; failed : exn option; used : t list }

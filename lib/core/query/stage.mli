@@ -17,11 +17,12 @@ type change = {
   reads : string list option;  (** the top-level fields that the result depends on, but for those that are kept with all others *)
 }
 
-val change : ?vars:Expr.vars -> string -> Bson.t -> change option
-(** [$project], [$set], [$addFields], [$unset], [$replaceRoot] and [$replaceWith]; [None] for the others. *)
+val change : ?vars:Expr.vars -> ?late:bool -> string -> Bson.t -> change option
+(** [$project], [$set], [$addFields], [$unset], [$replaceRoot] and [$replaceWith]; [None] for the others. For [late] see
+    {!Expr.compile}. *)
 
 val update : ?vars:Expr.vars -> Bson.t list -> Bson.t -> Bson.t
-(** An update given as a pipeline, which has only these. *)
+(** An update given as a pipeline, which has only these. It computes nothing before it has a document. *)
 
 (** {2 More of them, or fewer} *)
 

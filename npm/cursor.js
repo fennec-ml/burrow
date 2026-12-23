@@ -67,6 +67,8 @@ export class Cursor extends Results {
     return engine.count(this.#query);
   }
 
+  explain() { return engine.explain(this.#query); }
+
   *[Symbol.iterator]() {
     this.#depend();
     for (const doc of engine.found(this.#query)) yield this.#value(doc);

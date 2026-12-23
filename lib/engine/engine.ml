@@ -66,15 +66,12 @@ let commit t (w : Write.work) =
   end;
   (* one that wrote nothing leaves its number to the next one, whose catalog may be another *)
   if Store.writes w.txn > 0 then begin t.seen <- id; Eio.Condition.broadcast t.logged end;
-  let tell fans ((c : collection), written) =
-    let fan = Live.fan c.live in
-    if not (Live.is_observed c.live) then fans
-    else begin
-      Fanout.enqueue fan (Written { written with at = id });
-      if List.memq fan fans then fans else fan :: fans
-    end
+  let add told ((c : collection), written) =
+    if not (Live.is_observed c.live) then told
+    else match List.assq_opt c told with Some all -> all := written :: !all; told | None -> (c, ref [ written ]) :: told
   in
-  { id; fans = List.fold_left tell [] (List.rev w.changes) }
+  let tell ((c : collection), all) = let fan = Live.fan c.live in Fanout.enqueue fan (Written (id, !all)); fan in
+  { id; fans = List.map tell (List.fold_left add [] w.changes) }
 
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
