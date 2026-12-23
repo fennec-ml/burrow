@@ -31,6 +31,8 @@ let parse ?(digits = false) path =
   in
   Option.get (go (String.split_on_char '.' path))
 
+let of_name name = { name; index = -1; rest = None }
+
 let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
 let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
 
@@ -181,7 +183,7 @@ let enter elements = function
       | Some v when numbered = None -> follow path i p.rest v
       | Some _ -> Refused.refuse 16746 "Ambiguous field name found in array: '%s' is a field of an element, and an element" p.name)
 
-(* without an array on the way, which most documents have not *)
+(* what most documents have: no array on the way, nor at the end *)
 let rec straight path (v : Bson.t) =
   match v with
   | Document fields -> (

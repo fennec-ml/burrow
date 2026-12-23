@@ -11,8 +11,9 @@
 
 type t
 
-val start : ?takes_long:(t -> unit) -> unit -> t
-(** @param takes_long is called once if it does not end within its first turn *)
+val start : ?takes_long:(t -> unit) -> ?memory:int -> unit -> t
+(** @param takes_long is called once if it does not end within its first turn
+    @param memory the bytes that the heap of this process may grow by in its turns, before it is ended (146) *)
 
 val limit : t -> float -> unit
 (** So many seconds it may take, from its start on. *)
@@ -29,6 +30,9 @@ val deadline : t -> float
 val step : t -> unit
 (** To be called for every document or as often. Costs nothing but a subtraction most of the time.
     @raise Query.Refused.Refused if the command is to end: 50 if its time is over, or what {!end_} was given *)
+
+val look : t -> unit
+(** {!step}, for what took longer: a part of a document's work, see {!Burrow.Turns}. *)
 
 val check : t -> unit
 (** The same without making room. *)

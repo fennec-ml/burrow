@@ -128,7 +128,7 @@ let few = 16
 let merge () =
   (* the first document as it is, then the names and values in the order in which they came *)
   let first = ref [] and fields = ref [] and size = ref 0 in
-  let table = lazy (let table = Hashtbl.create 64 in List.iter (fun (name, cell) -> Hashtbl.replace table name cell) !fields; table) in
+  let table = lazy (let all = Hashtbl.create 64 in List.iter (fun (name, cell) -> Hashtbl.add all name cell) !fields; all) in
   let rec find name = function [] -> None | (k, cell) :: rest -> if Bson.same_name k name then Some cell else find name rest in
   let set (name, v) =
     match if !size <= few then find name !fields else Hashtbl.find_opt (Lazy.force table) name with

@@ -1,0 +1,52 @@
+type t = { name : string; turkish : bool; apostrophe : bool; stop_words : string array; stem : string -> string }
+
+let language name code ?(turkish = false) ?(apostrophe = false) stop_words stem =
+  ([ name; code ], { name; turkish; apostrophe; stop_words = Array.of_list (String.split_on_char ' ' stop_words); stem })
+
+let none = { name = "none"; turkish = false; apostrophe = false; stop_words = [||]; stem = Fun.id }
+
+let languages =
+  [ ([ "none" ], none); language "danish" "da" Stop_words.danish Danish.stem; language "dutch" "nl" Stop_words.dutch Dutch.stem;
+    language "english" "en" ~apostrophe:true Stop_words.english English.stem; language "finnish" "fi" Stop_words.finnish Finnish.stem;
+    language "french" "fr" Stop_words.french French.stem; language "german" "de" Stop_words.german German.stem;
+    language "hungarian" "hu" Stop_words.hungarian Hungarian.stem; language "italian" "it" Stop_words.italian Italian.stem;
+    language "norwegian" "nb" Stop_words.norwegian Norwegian.stem; language "portuguese" "pt" Stop_words.portuguese Portuguese.stem;
+    language "romanian" "ro" Stop_words.romanian Romanian.stem; language "russian" "ru" Stop_words.russian Russian.stem;
+    language "spanish" "es" Stop_words.spanish Spanish.stem; language "swedish" "sv" Stop_words.swedish Swedish.stem;
+    language "turkish" "tr" ~turkish:true Stop_words.turkish Turkish.stem ]
+
+let of_name name =
+  let name = String.lowercase_ascii name in
+  List.find_map (fun (names, language) -> if List.mem name names then Some language else None) languages
+
+(* Nothing is left of U+FEFF in a word, whatever counts. *)
+let whole word =
+  if not (String.contains word '\xef') then word
+  else begin
+    let result = Buffer.create (String.length word) in
+    let rec go at =
+      if at < String.length word then begin
+        let letter = String.get_utf_8_uchar word at in
+        if Uchar.utf_decode_uchar letter <> Uchar.bom then Buffer.add_utf_8_uchar result (Uchar.utf_decode_uchar letter);
+        go (at + Uchar.utf_decode_length letter)
+      end
+    in
+    go 0;
+    Buffer.contents result
+  end
+
+let stem ?(case = false) ?diacritics language word =
+  let word = whole word in
+  let word = if case then word else Letters.fold ~turkish:language.turkish ~diacritics:true word in
+  Letters.fold ~case:true ?diacritics (language.stem word)
+
+let leaves_out language word =
+  let word = Letters.fold ~turkish:language.turkish ~diacritics:true (whole word) in
+  let words = language.stop_words in
+  let rec search low high =
+    low < high
+    &&
+    let middle = (low + high) / 2 in
+    match String.compare word words.(middle) with 0 -> true | order when order < 0 -> search low middle | _ -> search (middle + 1) high
+  in
+  word = "" || search 0 (Array.length words)
