@@ -221,8 +221,12 @@ let in_order t sort c =
 
 (* ---- choosing ------------------------------------------------------------------------------------------- *)
 
-let usable nodes { spec; _ } =
+(* An index has to have all documents that match, and it is of no use if nothing is asked of its first field, unless the order
+   begins with that. *)
+let usable nodes sort { spec; _ } =
+  let first name = String.equal (List.hd spec.fields).name name in
   (match spec.kind with Ordered | Hashed -> true | Sphere | Plane | Wildcard -> false)
+  && (List.exists (function Matcher.Field (name, _) -> first name | _ -> false) nodes || match sort with Some ((name, _) :: _) -> first name | _ -> false)
   && ((not spec.sparse) || List.exists (fun (f : Key.field) -> List.exists present (on f.name nodes)) spec.fields)
   && match spec.partial with None -> true | Some (_, filter) -> implied nodes filter
 
@@ -241,10 +245,15 @@ let race count candidates =
   in
   go 100
 
-let rec search t nodes ~in_order ~wanted =
-  let by_id = candidate nodes Records { spec = Key.id; multikey = false; cut = false } in
-  let of_index i = let facts = t.facts i in if usable nodes facts then Some (candidate nodes (Entries i) facts) else None in
-  let bounded, others = List.partition (fun c -> c.bounded > 0) (by_id :: if by_id.certain then [] else List.filter_map of_index t.indexes) in
+let ids = { spec = Key.id; multikey = false; cut = false }
+
+(* [sort] is [None] if it does not matter *)
+let rec search t nodes sort ~wanted =
+  let of_index i = let facts = t.facts i in if usable nodes sort facts then Some (candidate nodes (Entries i) facts) else None in
+  let by_id = if usable nodes sort ids || (t.by_insertion && sort = Some []) then [ candidate nodes Records ids ] else [] in
+  let all = match by_id with [ { certain = true; _ } ] -> by_id | _ -> by_id @ List.filter_map of_index t.indexes in
+  let bounded, others = List.partition (fun c -> c.bounded > 0) all in
+  let in_order c = Option.bind sort (fun sort -> in_order t sort c) in
   match List.find_opt (fun c -> c.certain) bounded with
   | Some c -> ( match in_order c with Some c -> plan ~sorted:true c | None -> plan ~sorted:false (flat c))
   | None -> (
@@ -271,7 +280,7 @@ let rec search t nodes ~in_order ~wanted =
 (* an [$or] of which every branch has an index *)
 and branches t nodes =
   let each branch =
-    match search t (conjuncts branch) ~in_order:(fun _ -> None) ~wanted:max_int with Some { scans; whole = false; _ } -> Some scans | _ -> None
+    match search t (conjuncts branch) None ~wanted:max_int with Some { scans; whole = false; _ } -> Some scans | _ -> None
   in
   let all = function
     | Matcher.Or l ->
@@ -292,7 +301,7 @@ let choose t selector order ~wanted =
   | [ Field ("_id", Eq v) ] when rank v <> array_rank -> records (point (Key_codec.encode v)) ~backwards:false ~sorted:true ~exact:true
   | _ when Sorter.backwards order || (nodes = [] && sort = []) -> records everything ~backwards:(Sorter.backwards order) ~sorted:true ~exact:(nodes = [])
   | _ -> (
-    match search t nodes ~in_order:(in_order t sort) ~wanted with
+    match search t nodes (Some sort) ~wanted with
     | Some p -> { p with whole = p.whole && nodes <> [] }
     | None -> records everything ~backwards:false ~sorted:(sort = []) ~exact:false)
 

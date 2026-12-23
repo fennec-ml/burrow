@@ -19,5 +19,8 @@ val find : string -> t -> int option
 
 val count : t -> _ Query.Plan.scan -> int
 
-val read : t -> _ Query.Plan.scan -> int Seq.t
-(** In the order of the keys, or backwards; those of one key always as they were inserted. *)
+val iter : (int -> unit) -> t -> _ Query.Plan.scan -> unit
+(** All the places, in no order that means anything. *)
+
+val read : t -> (int -> 'a) -> _ Query.Plan.scan -> 'a Seq.t
+(** This of every place, in the order of the keys, or backwards; those of one key always as they were inserted. *)
