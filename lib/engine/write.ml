@@ -101,9 +101,9 @@ let nothing = Bson.Document []
 let within (c : Catalog.collection) vars = Vars.within c.collation (Option.value ~default:Vars.none vars)
 
 let query ?(sort = nothing) ~(vars : Vars.t) ~multi selector : Observer.query =
-  let scored = Option.is_some (Matcher.text selector) in
+  let vars = if Matcher.has_text selector then { vars with meta = Scores } else vars in
   { (Observer.matching ~limit:(if multi then 0 else 1) selector) with
-    order = Sorter.compile ~vars:(if scored then { vars with meta = Scores } else vars) sort; collation = vars.collation; scored = scored && Scored.is_asked sort }
+    order = Sorter.compile ~vars sort; collation = vars.collation; scored = Option.is_some (Matcher.text selector) && Scored.is_asked sort }
 
 (* One that is asked for by its id is found without an index. *)
 let settle (w : work) c (q : Observer.query) =

@@ -550,6 +550,7 @@ let rec choose t selector order ~reading ~wanted =
     { scans = [ { source = Records; runs = [ { prefix = 0; ranges; inside = [] } ]; points; values = []; backwards; once = false; certain = exact; expected = None } ];
       nearest = None; text = None; merged = false; sorted = true; loose = false; each = 0; nulls = 0; exact; whole; instead = None }
   in
+  if Matcher.has_text selector then ignore (Text_way.index_of (fun i -> (t.about i).spec) t.indexes);
   match Matcher.id ?collation:t.collation selector with
   (* the most frequent query of all, which needs no thought *)
   | Some id when t.by_id && not (Sorter.natural order) -> of_records [ point (Key_codec.encode id) ] ~points:true ~backwards:false ~exact:true ~whole:false
@@ -631,7 +632,7 @@ let group_by_group t ?collation nodes (one : Grouping.single) i =
     List.filter_map through (snd (ways { t with indexes = [ i ] } cost sort (there @ nodes)))
 
 let one_of_each t ?collation selector one ~other =
-  let in_an_order = Matcher.near selector = None && Matcher.text selector = None && Option.is_none (insisted_texts t) in
+  let in_an_order = Matcher.near selector = None && (not (Matcher.has_text selector)) && Option.is_none (insisted_texts t) in
   let nodes = Facts.conjuncts (Matcher.simplified selector) and all = to_read t other in
   if all < jump || not in_an_order then None
   else

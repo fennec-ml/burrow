@@ -111,7 +111,7 @@ let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~r
   match w.hint with
   | Some ({ on; index; min; max; _ } as hint) when String.equal on c.name ->
     if Sorter.natural order then Refused.refuse 2 "index hint not allowed with $natural sort order";
-    if Option.is_some (Matcher.text selector) then Refused.refuse 2 "text and hint not allowed in same query";
+    if Matcher.has_text selector then Refused.refuse 2 "text and hint not allowed in same query";
     let index = named w c all index in
     if min = None && max = None then choose (insisting index selector all)
     else

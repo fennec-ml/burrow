@@ -14,6 +14,10 @@ type 'i t = {
   beside : Matcher.t;  (** the rest of what it says *)
 }
 
+val index_of : ('i -> Key.spec) -> 'i list -> 'i * Text_index.t
+(** The one for texts.
+    @raise Refused.Refused (27) if there is none *)
+
 val choose : ('i -> Key.spec) -> 'i list -> Matcher.t -> Matcher.text -> 'i t
 (** Among all indexes of a collection.
     @raise Refused.Refused

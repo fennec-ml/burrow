@@ -934,3 +934,23 @@
 => {"n":{"$numberInt":"3"}}
 {"find": "accents", "sort": {"_id": 1}}
 => {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"},"a":"tea ﻿"},{"_id":{"$numberInt":"5"},"a":"tea ^"},{"_id":{"$numberInt":"6"},"a":"^"}]}}
+
+# ---- beside what no document can meet: nothing is found, but an index there has to be
+{"find": "accents", "filter": {"$text": {"$search": "tea"}, "_id": {"$in": []}}, "projection": {"score": {"$meta": "textScore"}}, "sort": {"score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "accents", "filter": {"$text": {"$search": "tea"}, "$nor": [{}]}, "projection": {"score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[]}}
+{"aggregate": "accents", "pipeline": [{"$match": {"$text": {"$search": "tea"}, "_id": {"$in": []}}}, {"$sort": {"score": {"$meta": "textScore"}}}, {"$project": {"score": {"$meta": "textScore"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"findAndModify": "accents", "query": {"$text": {"$search": "tea"}, "_id": {"$in": []}}, "sort": {"score": {"$meta": "textScore"}}, "update": {"$set": {"seen": true}}}
+=> {"lastErrorObject":{"n":{"$numberInt":"0"},"updatedExisting":false},"value":null}
+{"update": "accents", "updates": [{"q": {"$text": {"$search": "tea"}, "_id": {"$in": []}}, "u": {"$set": {"seen": true}}, "multi": true}]}
+=> {"n":{"$numberInt":"0"},"nModified":{"$numberInt":"0"}}
+{"find": "accents", "filter": {"$or": [{"$text": {"$search": "tea"}}, {}]}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"6"}}]}}
+{"insert": "bare", "documents": [{"_id": 1, "t": "tea"}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "bare", "filter": {"$text": {"$search": "tea"}, "_id": {"$in": []}}}
+=> {"error":{"$numberInt":"27"}}
+{"find": "bare", "filter": {"$or": [{"$text": {"$search": "tea"}}, {}]}}
+=> {"error":{"$numberInt":"27"}}
