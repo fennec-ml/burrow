@@ -458,9 +458,14 @@ let fields t =
   in
   match go [] t.node with names -> Some (List.sort_uniq String.compare names) | exception Whole -> None
 
-let is_of_fields t =
-  let rec go = function Field _ | Text _ -> true | And l | Or l | Nor l -> List.for_all go l | Doc { reads; _ } -> reads = Some [] in
-  go t.node
+let check_positional t =
+  let rec check = function
+    | Field _ | Doc { reads = Some []; _ } -> ()
+    | And l | Or l | Nor l -> List.iter check l
+    | Text _ -> refuse 2 "$text is not allowed in this context"
+    | Doc _ -> refuse 224 "$expr and $jsonSchema are not allowed in this context"
+  in
+  check t.node
 
 (* MongoDB asks the conditions of a selector in this order, and those of a kind by their path, however they are written. *)
 let turn = function

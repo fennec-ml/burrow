@@ -145,7 +145,7 @@ let nothing = Bson.Document []
 
 let query ?(sort = nothing) ~multi selector : Observer.query =
   let scored = Option.is_some (Matcher.text selector) in
-  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none; position = Fun.const None;
+  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none;
     scored = scored && Scored.is_asked sort; score = None }
 
 (* read to the end before the first of them is written *)

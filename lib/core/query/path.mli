@@ -15,6 +15,9 @@ val to_string : t -> string
 val unnumbered : t -> t
 (** The same path, where a number is nothing but the name of a field, as in an expression. *)
 
+val has_number : t -> bool
+(** Whether one of the names can be the number of an element. *)
+
 val is_longer : string -> than:int -> bool
 (** Whether it has more names. *)
 

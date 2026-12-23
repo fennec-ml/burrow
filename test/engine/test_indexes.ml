@@ -111,7 +111,7 @@ let%test_unit "gathered and sorted, or one after the other" =
         let w = Catalog.work (Store.begin_write store) in
         let c = Catalog.collection catalog (string_of_int round) in
         let alone n = if n = 700 && round mod 2 = 0 then 1 else n in
-        for n = 1 to 700 do ignore (Write.insert write w c (doc n (("u", i (alone n)) :: Bson.fields (fields 3)))) done;
+        for n = 1 to 700 do ignore (Write.insert write w c (doc n (("u", i (alone n)) :: Bson.fields (fields 4)))) done;
         let build name (keys, sparse, partial) fill =
           let unique = List.mem_assoc "u" keys in
           let index = Catalog.add_index catalog w c (Query.Key.spec ~name ~unique ~sparse ?partial (d keys)) ~ready:false in
@@ -129,6 +129,7 @@ let%test_unit "gathered and sorted, or one after the other" =
             ("two, sparse", ([ ("a.a", down); ("b.b", up) ], true, None));
             ("three", ([ ("a", up); ("b.a", down); ("b.b.a", up) ], false, None));
             ("a number in the path", ([ ("a.1", up) ], false, None));
+            ("a number behind an array", ([ ("a.b.0", up) ], false, None));
             ("unique", ([ ("u", down) ], false, None));
             ("some documents", ([ ("a", up) ], false, Some (d [ ("b", d [ ("$gt", i 1) ]) ]))) ];
         List.iter (Catalog.drop_index catalog w c) c.indexes;

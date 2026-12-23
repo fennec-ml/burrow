@@ -381,7 +381,7 @@ and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
   let run stages docs = aggregate_over ?most w catalog docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) w.effort in
   match Aggregate.counting rest with
-  | Some (counted, after) when Matcher.near q.selector = None ->
+  | Some (counted, after) when Matcher.near q.selector = None && Sorter.takes_all q.order ->
     let n = Int.max 0 (count w c ~most:(Observer.wanted q) q.selector - q.skip) in
     came_together n;
     run after (List.to_seq (counted n))
