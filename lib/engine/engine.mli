@@ -136,13 +136,14 @@ val cap : t -> ?tx:session -> collection -> size:int -> unit
 val uuid : collection -> string
 (** 16 bytes. Another one if it is dropped and comes back. *)
 
-val drop_collection : t -> string -> unit
-(** With its indexes and validation. The {!type-collection} can still be used, and is then new. *)
+val drop_collection : t -> ?tx:session -> string -> unit
+(** With its indexes and validation. The {!type-collection} can still be used, and is then new: in a transaction once that is
+    committed, and what is written into it before is gone as well. *)
 
 val drop_all : t -> unit
 (** Every collection. Change streams hear of the end of the database. *)
 
-val rename_collection : t -> ?replace:bool -> string -> into:string -> unit
+val rename_collection : t -> ?tx:session -> ?replace:bool -> string -> into:string -> unit
 (** With its indexes and validation, which takes a copy of it all. An observer sees the documents go from one and come to the
     other.
     @param replace drops the collection that has the name. Without, that is refused (48) *)

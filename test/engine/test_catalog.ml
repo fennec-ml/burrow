@@ -52,6 +52,8 @@ let%test_unit "one engine to a directory" =
       check "listed" (Databases.names dbs = [ "main" ]);
       check_raises "not by itself" (function Invalid_argument _ -> true | _ -> false) (fun () -> Engine.open_ ~sw (Filename.concat dir "main"));
       List.iter (fun name -> check_raises name (( = ) (Databases.Invalid_name name)) (fun () -> Databases.get dbs name)) [ ""; "../x"; "a.b"; String.make 64 'x' ];
+      refused 13297 (fun () -> Databases.get dbs "Main");
+      check "whatever the disk says" (Databases.find (Databases.at ~sw dir) "Main" = None);
       Engine.close main;
       check "opened anew" (Databases.get dbs "main" != main);
       let dbs = Databases.at ~sw dir in

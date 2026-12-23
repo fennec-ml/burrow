@@ -51,9 +51,10 @@ let way t db =
     Hashtbl.replace t.ways db way;
     way
 
-(* Its files go, and with them the room that they took, unless there is a log that somebody may want to read. *)
+(* Its files go, and with them the room that they took, unless there is a log that somebody may want to read. A program that has
+   other things to do may hold the engine. *)
 let dropped t db engine =
-  if not (Engine.has_log engine) then begin
+  if t.program <> None && not (Engine.has_log engine) then begin
     Hashtbl.remove t.ways db;
     ignore (Databases.remove t.databases db : bool)
   end
@@ -72,8 +73,16 @@ let tidy t =
   Snapshots.expire t.snapshots ~in_use:(List.filter_map (fun (c : Cursors.cursor) -> c.snapshot) (Cursors.to_list t.cursors));
   List.iter Peer.must_go_on (List.of_seq (Hashtbl.to_seq_values t.peers))
 
-let in_each t f = each_database t (fun e -> try f e with Engine.Closed | Store.(Full_disk | Disk_failed _) -> ())
-let forget_retries = 600.
+let in_each t f =
+  let one db = try Option.iter (f db) (Databases.find t.databases db) with Engine.Closed | Store.(Full_disk | Disk_failed _) -> () in
+  List.iter one (Databases.names t.databases)
+
+(* a write that finds nothing makes a database as well *)
+let tidy_database t db engine =
+  Retries.forget_old engine;
+  if Engine.collection_names engine = [] then dropped t db engine
+
+let now_and_then = 600.
 
 (* what is to be done in so many seconds, which someone can change meanwhile *)
 let every t seconds f =
@@ -86,8 +95,8 @@ let every t seconds f =
 
 let look_after t =
   every t (fun () -> Float.min 10. (float_of_int t.tuning.transaction_seconds)) (fun () -> tidy t);
-  every t (fun () -> forget_retries) (fun () -> in_each t Retries.forget_old);
-  every t (fun () -> float_of_int t.tuning.expire_seconds) (fun () -> if t.tuning.expire_seconds <> Tuning.usual_expire_seconds then in_each t Engine.expire);
+  every t (fun () -> now_and_then) (fun () -> in_each t (tidy_database t));
+  every t (fun () -> float_of_int t.tuning.expire_seconds) (fun () -> if t.tuning.expire_seconds <> Tuning.usual_expire_seconds then in_each t (fun _ -> Engine.expire));
   Eio.Switch.on_release t.sw (fun () -> Session.end_all t.sessions; Snapshots.end_all t.snapshots)
 
 (* ---- the end -------------------------------------------------------------------------------------------- *)
