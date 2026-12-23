@@ -5,7 +5,7 @@ let preference = Fields.(make ~others:true ~needed:[ "mode" ] [ ("mode", Text) ]
 let read_concern = Fields.(make [ ("level", Text); ("afterClusterTime", Any); ("atClusterTime", Any); ("afterOpTime", Any); ("provenance", Text) ])
 
 let fields =
-  Fields.[ ("$db", Text); ("lsid", Part (make ~needed:[ "id" ] [ ("id", Any); ("uid", Any) ])); ("txnNumber", Long); ("autocommit", Flag); ("startTransaction", Flag);
+  Fields.[ ("$db", Text); ("lsid", Part (make ~needed:[ "id" ] [ ("id", Bytes); ("uid", Bytes) ])); ("txnNumber", Long); ("autocommit", Flag); ("startTransaction", Flag);
            ("$clusterTime", Part time); ("$configTime", Any); ("$topologyTime", Any); ("$readPreference", Part preference); ("readConcern", Part read_concern);
            ("writeConcern", Object); ("maxTimeMS", Any); ("comment", Any); ("apiVersion", Text); ("apiStrict", Flag); ("apiDeprecationErrors", Flag); ("$client", Any);
            ("$audit", Any); ("mayBypassWriteBlocking", Flag); ("rawData", Flag); ("maxTimeMSOpOnly", Any); ("ok", Any) ]

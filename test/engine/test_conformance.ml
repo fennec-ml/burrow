@@ -11,6 +11,8 @@ let kind db : Engine.collection Answers.kind =
     insert = (fun c d -> ignore (Engine.insert db c d));
     update = (fun c ~upsert ?filters q u -> let r = Engine.update db c ~multi:false ~upsert ?filters q u in ((if r.upserted = None then r.matched else 1), r.modified));
     aggregate = (fun c stages -> Engine.aggregate db c stages);
+    distinct = (fun c key selector -> Engine.distinct db c key selector);
+    index = (fun c spec -> Engine.create_index db c spec);
     clear = (fun c -> ignore (Engine.remove db c all)) }
 
 (* the indexes a collection can have on these fields *)
@@ -45,6 +47,15 @@ let everywhere ?(only = fun _ -> true) name fields topic ask =
 let%test_unit "every operator between every pair of types" = everywhere "values" [ "a" ] "values" Answers.find
 let%test_unit "find" = everywhere "docs" [ "age"; "name"; "tags"; "addr.city"; "emails.address"; "n" ] "find" Answers.find
 let%test_unit "projections" = everywhere "docs" [ "n"; "tags"; "a.b" ] "projection" Answers.find
+let%test_unit "sorting" = everywhere "lists" [ "a.b"; "a.c"; "n" ] "sort" Answers.find
+let%test_unit "distinct" = everywhere "docs" [ "age"; "tags"; "a.b" ] "distinct" Answers.distinct
+
+let%test_unit "what an index refuses" =
+  with_db (fun db ->
+      let n = ref 0 in
+      let fresh () = incr n; Engine.collection db (Printf.sprintf "c%d" !n) in
+      compare (Answers.ask "indexes" (Answers.indexes (kind db) ~fresh)))
+
 let%test_unit "places" = everywhere "places" [] "geo" ~only:(fun kind -> kind = "without an index") Answers.find
 let%test_unit "update" = with_db (fun db -> compare (Answers.ask "update" (Answers.update (kind db) (Engine.collection db "u"))))
 

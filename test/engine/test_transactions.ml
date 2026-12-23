@@ -232,14 +232,17 @@ let%test_unit "a killed process loses nothing that it was told is written" =
   let dir = directory () in
   Unix.mkdir dir 0o700;
   let pid = spawn (dir ^ ":killed") in
-  let told () = try In_channel.with_open_bin (Filename.concat dir "told") In_channel.input_all |> String.split_on_char '\n' with Sys_error _ -> [] in
+  let told () =
+    try In_channel.with_open_bin (Filename.concat dir "told") In_channel.input_all |> String.split_on_char '\n' |> List.filter_map int_of_string_opt
+    with Sys_error _ -> []
+  in
   let limit = Unix.gettimeofday () +. 20. in
   while List.compare_length_with (told ()) 200 < 0 && Unix.gettimeofday () < limit do Unix.sleepf 0.01 done;
   Unix.kill pid Sys.sigkill;
   ignore (ended pid);
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
-      let ids = List.filter_map int_of_string_opt (told ()) in
+      let ids = told () in
       check "it got somewhere" (List.length ids >= 200);
       List.iter (fun id -> check (Printf.sprintf "%d is there" id) (Engine.find_one db c (d [ ("_id", i id) ]) <> None)) ids;
       let all_docs = Engine.find db c all in

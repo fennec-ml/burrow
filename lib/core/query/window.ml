@@ -1,343 +1,370 @@
 open Refused
-module Table = Fold.Table
+open Options
 
-let need spec what key = match Bson.get spec key with Some v -> v | None -> refuse 9 "%s needs '%s'" what key
+(* From the documents of a partition, in order, to the value of each. They are asked for from the first to the last. *)
+type output = Bson.t array -> int -> Bson.t
 
-(* in the order in which the groups first appear *)
-let partitions key docs =
-  let groups = Table.create 16 and order = ref [] in
-  List.iter
-    (fun doc ->
-      let k = match key doc with v when v == Expr.missing -> Bson.Null | v -> v in
-      match Table.find_opt groups k with
-      | Some l -> l := doc :: !l
-      | None ->
-        let l = ref [ doc ] in
-        Table.add groups k l;
-        order := l :: !order)
-    docs;
-  List.rev_map (fun l -> List.rev !l) !order
+(* What the functions are told about the order: the only field, if there is just one, and which way it goes. *)
+type order = { sorter : Sorter.t; fields : (string * int) list }
 
-let by_expression ?vars = function
-  | None -> fun docs -> [ docs ]
-  | Some e ->
-    let e = Expr.compile ?vars e in
-    partitions (Expr.run e)
+let one_field { fields; _ } = match fields with [ (name, direction) ] -> Some (Expr.compile (String ("$" ^ name)), direction) | _ -> None
 
-let number v = match Bson.as_float v with Some f when v != Expr.missing -> Some f | _ -> None
+(* ---- which documents are in the window ------------------------------------------------------------- *)
 
-(* the milliseconds or numbers that a range window or a derivative counts in *)
-let scale (v : Bson.t) = match v with Date ms -> Some (Int64.to_float ms) | v -> number v
+type bound = Unbounded | By of Bson.t
+type window = Documents of bound * bound | Range of bound * bound * Calendar.unit_ option
 
-let unit_ms = function
-  | None -> 1.
-  | Some (Bson.String u) -> (
-    match Calendar.unit_ u with
-    | Week -> 604800000. | Day -> 86400000. | Hour -> 3600000. | Minute -> 60000. | Second -> 1000. | Millisecond -> 1.
-    | _ -> refuse 5490704 "unit must be 'week' or smaller")
-  | Some _ -> refuse 5490704 "'unit' must be a string"
+let whole = Documents (Unbounded, Unbounded)
+let left_open = function Documents (low, _) | Range (low, _, _) -> low = Unbounded
 
-type bound = Unbounded | Current | By of float
-
-let bounds (v : Bson.t) =
-  let bound = function
-    | Bson.String "unbounded" -> Unbounded
-    | String "current" -> Current
-    | v -> ( match number v with Some f -> By f | None -> refuse 5339902 "Window bounds must be 'unbounded', 'current', or a number") in
-  match v with Array [ a; b ] -> (bound a, bound b) | _ -> refuse 5339900 "Window bounds must be a 2-element array"
-
-(* from the documents of a partition to the value of each *)
-type output = Bson.t array -> Bson.t array
-
-let value e doc = match Expr.run e doc with v when v == Expr.missing -> Bson.Null | v -> v
-
-let accumulated ?vars ~sort spec window : output =
-  let make = Accumulator.compile ?vars spec in
-  let whole docs =
-    let run = make () in
-    Array.iter run.step docs;
-    let v = run.result () in
-    Array.map (fun _ -> v) docs
+let window_of spec =
+  let o = read "'window'" [ "documents"; "range"; "unit" ] spec ~wrong:9 ~unknown:9 in
+  let unit = Option.map Calendar.unit_ (string ~wrong:9 o "unit") in
+  let bound ~whole : Bson.t -> bound = function
+    | String "unbounded" -> Unbounded
+    | String "current" -> By (Int 0)
+    | v when not (Num.is_number v) -> refuse 9 "Window bounds must be 'unbounded', 'current', or a number"
+    | v when whole && Num.to_int64 v = None -> refuse 9 "Numeric window bounds must be an integer for documents, and with a 'unit'"
+    | v -> By v
   in
-  (* [first i] and [last i] never go back as [i] goes on *)
-  let sliding docs first last =
-    let n = Array.length docs in
-    let run = ref (make ()) and from = ref 0 and upto = ref 0 in
-    Array.init n (fun i ->
-        let a = max 0 (first i) and b = min n (last i + 1) in
-        if a > !from then (run := make (); from := a; upto := a);
-        for j = !upto to b - 1 do !run.step docs.(j) done;
-        upto := max !upto b;
-        !run.result ())
+  let bounds ~whole = function
+    | [ low; high ] -> (
+      match (bound ~whole low, bound ~whole high) with
+      | By low, By high when Bson.compare low high > 0 -> refuse 5339900 "Lower bound must not exceed upper bound"
+      | bounds -> bounds)
+    | _ -> refuse 9 "Window bounds must be a 2-element array"
   in
+  match (list ~wrong:9 o "documents", list ~wrong:9 o "range") with
+  | Some _, Some _ -> refuse 9 "Window bounds can specify either 'documents' or 'range', not both"
+  | None, Some l -> let low, high = bounds ~whole:(unit <> None) l in Range (low, high, unit)
+  | _, None when unit <> None -> refuse 9 "Window bounds can only specify 'unit' with range-based bounds"
+  | Some l, None -> let low, high = bounds ~whole:true l in Documents (low, high)
+  | None, None -> whole
+
+(* The window of each document: from this one up to, and without, that one. Neither goes back from one document to the next. *)
+let edges window order : Bson.t array -> int -> int * int =
   match window with
-  | None -> whole
-  | Some w -> (
-    match (Bson.get w "documents", Bson.get w "range") with
-    | Some d, None -> (
-      let shift = function
-        | By f when Float.is_integer f -> int_of_float f
-        | By _ -> refuse 5339902 "Numeric document-based bounds must be an integer"
-        | _ -> 0
-      in
-      match bounds d with
-      | Unbounded, Unbounded -> whole
-      | a, b ->
-        fun docs ->
-          sliding docs
-            (fun i -> if a = Unbounded then 0 else i + shift a)
-            (fun i -> if b = Unbounded then Array.length docs - 1 else i + shift b))
-    | None, Some r -> (
-      let a, b = bounds r and unit_ = unit_ms (Bson.get w "unit") in
-      let path = match sort with [ (name, 1) ] -> name | _ -> refuse 5339902 "Range-based bounds require sortBy a single field, ascending" in
-      match (a, b) with
-      | Unbounded, Unbounded -> whole
-      | _ ->
-        fun docs ->
-          let at =
-            Array.map
-              (fun d ->
-                match Option.bind (Path.get d path) scale with
-                | Some f -> f
-                | None -> refuse 5429413 "Invalid range: Expected the sortBy field to be a number or a date")
-              docs
-          in
-          let n = Array.length docs in
-          let by = function By f -> f *. unit_ | _ -> 0. in
-          let lo = ref 0 and hi = ref (-1) in
-          let first i = if a = Unbounded then 0 else (while !lo < n && at.(!lo) < at.(i) +. by a do incr lo done; !lo) in
-          let last i = if b = Unbounded then n - 1 else (while !hi + 1 < n && at.(!hi + 1) <= at.(i) +. by b do incr hi done; !hi) in
-          sliding docs first last)
-    | None, None -> whole
-    | _ -> refuse 5339901 "'window' takes either 'documents' or 'range'")
+  | Documents (Unbounded, Unbounded) -> fun docs _ -> (0, Array.length docs)
+  | Documents (low, high) ->
+    if order.fields = [] then refuse 5339901 "Document-based bounds require a sortBy";
+    let by = function Unbounded -> 0 | By v -> Num.clamp (Option.get (Num.to_int64 v)) in
+    let low = if low = Unbounded then min_int / 2 else by low and high = if high = Unbounded then max_int / 2 else by high in
+    fun docs ->
+      let n = Array.length docs in
+      let within i = Int.max 0 (Int.min n i) in
+      let low = Int.max (-n) (Int.min n low) and high = Int.max (-n) (Int.min n high) in
+      fun i -> (within (i + low), within (i + high + 1))
+  | Range (low, high, unit) ->
+    let field =
+      match one_field order with
+      | Some (field, 1) -> field
+      | Some _ -> refuse 8947401 "Range-based bounds require an ascending sortBy"
+      | None -> refuse 5339902 "Range-based bounds require sortBy a single field"
+    in
+    let check (key : Bson.t) =
+      match (unit, key) with
+      | Some _, Date _ -> ()
+      | Some _, _ -> refuse 5429513 "Invalid range: Expected the sortBy field to be a date"
+      | None, _ -> if not (Num.is_number key) then refuse 5429414 "Invalid range: Expected the sortBy field to be a number"
+    in
+    let shift (key : Bson.t) by =
+      match (unit, key) with
+      | Some unit, Date ms -> Bson.Date (Calendar.add Calendar.utc unit (Option.get (Num.to_int64 by)) ms)
+      | _ -> Num.plus key by
+    in
+    fun docs ->
+      let n = Array.length docs in
+      let keys = Array.map (Expr.run field) docs in
+      let from = ref 0 and upto = ref 0 in
+      let rec pass at test = if at < n && (check keys.(at); test keys.(at)) then pass (at + 1) test else at in
+      fun i ->
+        check keys.(i);
+        (match low with Unbounded -> () | By v -> let bound = shift keys.(i) v in from := pass !from (fun key -> Bson.compare key bound < 0));
+        (match high with Unbounded -> upto := n | By v -> let bound = shift keys.(i) v in upto := pass !upto (fun key -> Bson.compare key bound <= 0));
+        (!from, Int.max !from !upto)
 
-let ranked order f : output =
- fun docs ->
-  let rank = ref 0 and dense = ref 0 in
-  Array.mapi
-    (fun i d ->
-      if i = 0 || Sorter.compare order docs.(i - 1) d <> 0 then (rank := i + 1; incr dense);
-      Bson.Int (f ~rank:!rank ~dense:!dense))
-    docs
+(* ---- what gathers over it ------------------------------------------------------------------------------ *)
 
-(* the documents where the value is a number, with where they are *)
-let points ~sort e docs =
-  let path = match sort with [ (name, _) ] -> name | _ -> refuse 605001 "a single sortBy field is needed" in
-  Array.map (fun d -> match (Option.bind (Path.get d path) scale, number (value e d)) with Some x, Some y -> Some (x, y) | _ -> None) docs
-
-(* null between two known values *)
-let interpolate points i =
-  match points.(i) with
-  | Some (_, y) -> Some y
-  | None -> None
-
-let linear ~sort ?vars e : output =
-  let e = Expr.compile ?vars e in
+let over window order ~take start : output =
+  let edges = edges window order in
   fun docs ->
-    let path = match sort with [ (name, _) ] -> name | _ -> refuse 605001 "$linearFill needs a single sortBy field" in
-    let x i = Option.value ~default:0. (Option.bind (Path.get docs.(i) path) scale) in
-    let known = points ~sort e docs in
-    let n = Array.length docs in
-    let next = Array.make (n + 1) n in
-    for i = n - 1 downto 0 do next.(i) <- (if known.(i) <> None then i else next.(i + 1)) done;
-    let before = ref (-1) in
-    Array.init n (fun i ->
-        match interpolate known i with
-        | Some _ -> before := i; value e docs.(i)
-        | None when !before < 0 || next.(i) = n -> Null
-        | None ->
-          let y j = snd (Option.get known.(j)) in
-          let a = !before and b = next.(i) in
-          Float (y a +. ((y b -. y a) *. (x i -. x a) /. (x b -. x a))))
+    let edges = edges docs and gathered : Slide.t = start () in
+    let taken = Array.make (Array.length docs) Bson.Null in
+    let from = ref 0 and upto = ref 0 and value = ref Bson.Null in
+    fun i ->
+      let low, high = edges i in
+      if i = 0 || low > !from || high > !upto then begin
+        for j = Int.max low !upto to high - 1 do
+          taken.(j) <- take docs.(j);
+          gathered.add taken.(j)
+        done;
+        for j = !from to Int.min low !upto - 1 do gathered.remove taken.(j) done;
+        from := low;
+        upto := Int.max high !upto;
+        value := gathered.result ()
+      end;
+      !value
 
-let carried ?vars e : output =
-  let e = Expr.compile ?vars e in
+let accumulated ?vars op arg window order : output =
+  let a = Accumulator.compile ?vars ~window:true op arg in
+  let folded = Slide.of_fold (fun () -> a.make (Document [])) in
+  over window order ~take:a.take (if left_open window then folded else (ignore (a.slide ()); a.slide))
+
+(* the two values of a point or a pair *)
+let two a b = fun doc -> Bson.Array [ Expr.run a doc; Expr.run b doc ]
+
+let covariance ?vars op (arg : Bson.t) window order =
+  let sample = op = "$covarianceSamp" in
+  let take = match arg with Array [ x; y ] -> two (Expr.compile ?vars x) (Expr.compile ?vars y) | _ -> Expr.run (Expr.compile ?vars arg) in
+  over window order ~take (Slide.covariance ~sample)
+
+let milliseconds unit =
+  match Calendar.unit_ unit with
+  | Week -> 604800000. | Day -> 86400000. | Hour -> 3600000. | Minute -> 60000. | Second -> 1000. | Millisecond -> 1.
+  | _ -> refuse 5490710 "unit must be 'week' or smaller"
+
+let curve ?vars op arg window order =
+  let o = read op [ "input"; "unit" ] arg ~wrong:9 ~unknown:9 in
+  let input = Expr.compile ?vars (need ~missing:9 any o "input") and unit = Option.map milliseconds (string ~wrong:9 o "unit") in
+  let x = match one_field order with Some (field, _) -> field | None -> refuse 9 "%s requires a non-compound sortBy" op in
+  let window =
+    match window with
+    | Some window -> window
+    | None -> if op = "$derivative" then refuse 9 "$derivative requires explicit window bounds" else whole
+  in
+  over window order ~take:(two x input) (if op = "$derivative" then Slide.derivative ~unit else Slide.integral ~unit)
+
+(* Where a value lies between the least and the greatest of the window. *)
+let min_max_scaler ?vars arg window order : output =
+  let o = read "$minMaxScaler" [ "input"; "min"; "max" ] arg in
+  let input = Expr.compile ?vars (need any o "input") in
+  let low, high =
+    match (any o "min", any o "max") with
+    | None, None -> (Bson.Int 0, Bson.Int 1)
+    | Some low, Some high -> (constant ?vars 9 low, constant ?vars 9 high)
+    | _ -> refuse 9 "$minMaxScaler needs neither or both of 'min' and 'max'"
+  in
+  if not (Num.is_number low && Num.is_number high) then refuse 9 "'min' and 'max' must be numbers, as arguments to $minMaxScaler";
+  if Bson.compare low high >= 0 then refuse 9 "the 'max' must be strictly greater than 'min', as arguments to $minMaxScaler";
+  (match window with
+   | Documents (By low, _) | Range (By low, _, _) when Bson.compare low (Int 0) > 0 -> refuse 9 "The window of $minMaxScaler must contain the current document"
+   | Documents (_, By high) | Range (_, By high, _) when Bson.compare high (Int 0) < 0 -> refuse 9 "The window of $minMaxScaler must contain the current document"
+   | _ -> ());
+  let take doc =
+    let v = Expr.run input doc in
+    if Num.is_number v then v else refuse 10487001 "'input' argument to $minMaxScaler must evaluate to a number"
+  in
+  let end_ pick = over window order ~take pick in
+  let least = end_ Slide.min and greatest = end_ Slide.max in
+  fun docs ->
+    let least = least docs and greatest = greatest docs in
+    fun i ->
+      let least = least i and range = Num.minus (greatest i) (least i) in
+      if Bson.compare range (Int 0) = 0 then low
+      else Num.(plus (times (over (minus (take docs.(i)) least) range) (minus high low)) low)
+
+(* ---- what does not take a window ------------------------------------------------------------------------- *)
+
+let ranked op arg order : output =
+  if arg <> Bson.Document [] then refuse 5371603 "%s must be specified with '{}' as the value" op;
+  if one_field order = None then refuse 5371602 "%s must be specified with a top level sortBy expression with exactly one element" op;
+  fun docs ->
+    let rank = ref 0 and dense = ref 0 in
+    fun i ->
+      if i = 0 || Sorter.compare order.sorter docs.(i - 1) docs.(i) <> 0 then begin
+        rank := i + 1;
+        incr dense
+      end;
+      Int (match op with "$rank" -> !rank | "$denseRank" -> !dense | _ -> i + 1)
+
+let shift ?vars arg order : output =
+  let o = read "$shift" [ "output"; "by"; "default" ] arg ~wrong:9 ~unknown:9 in
+  let value = Expr.compile ?vars (need ~missing:9 any o "output") in
+  let by = match Num.to_int64 (need ~missing:9 any o "by") with Some n -> Num.clamp n | None -> refuse 9 "'$shift:by' field must be an integer" in
+  let default = Option.fold ~none:Bson.Null ~some:(constant ?vars 9) (any o "default") in
+  if order.fields = [] then refuse 9 "'$shift' requires a sortBy";
+  fun docs i ->
+    let from = i + by in
+    let v = if from >= 0 && from < Array.length docs then Expr.run value docs.(from) else Fold.missing in
+    if v == Fold.missing then default else v
+
+(* In decimals, whatever the numbers are: only what is given out is a double again. *)
+let moving_average ?vars arg order : output =
+  let o = read "$expMovingAvg" [ "input"; "N"; "alpha" ] arg ~wrong:9 ~unknown:9 in
+  let input = Expr.compile ?vars (need ~missing:9 any o "input") in
+  let one = Decimal.of_int64 1L in
+  let alpha =
+    match (any o "N", any o "alpha") with
+    | Some n, None -> (
+      match Num.to_int64 n with
+      | Some n when Int64.compare n 0L > 0 -> Decimal.(div (of_int64 2L) (add (of_int64 n) one))
+      | _ -> refuse 9 "'N' field must be an integer greater than zero")
+    | None, Some v ->
+      if not (Num.is_number v && Bson.compare v (Int 0) > 0 && Bson.compare v (Int 1) < 0) then refuse 9 "'alpha' must be between 0 and 1 (exclusive)";
+      Num.to_decimal v
+    | _ -> refuse 9 "$expMovingAvg sub object must have exactly two fields: An 'input' field, and either an 'N' field or an 'alpha' field"
+  in
+  let rest = Decimal.(add one (neg alpha)) in
+  if order.fields = [] then refuse 9 "$expMovingAvg requires an explicit 'sortBy'";
+  fun docs ->
+    let mean = ref None and decimals = ref false in
+    fun i ->
+      let v = Expr.run input docs.(i) in
+      if Num.is_number v then begin
+        let x = Num.to_decimal v in
+        mean := Some (match !mean with None -> x | Some mean -> Decimal.(add (mul x alpha) (mul mean rest)));
+        match v with Decimal128 _ -> decimals := true | _ -> ()
+      end;
+      match !mean with
+      | None -> Null
+      | Some mean -> if !decimals then Num.of_decimal mean else Float (Decimal.to_float mean)
+
+let carried ?vars arg : output =
+  let e = Expr.compile ?vars arg in
   fun docs ->
     let last = ref Bson.Null in
-    Array.map (fun d -> (match value e d with Null -> () | v -> last := v); !last) docs
+    fun i ->
+      let v = Expr.run e docs.(i) in
+      if not (Fold.nothing v) then last := v;
+      !last
 
-let function_ ?vars ~sort ~order (spec : Bson.t) : output =
-  let fields = match spec with Document f -> f | _ -> refuse 9 "The output of $setWindowFields must be an object" in
-  let window = List.assoc_opt "window" fields in
-  let sorted name = if sort = [] then refuse 5371602 "%s must be specified with a sortBy" name in
-  match List.remove_assoc "window" fields with
-  | [ (("$rank" | "$denseRank" | "$documentNumber") as op, Document []) ] ->
-    sorted op;
-    if op = "$documentNumber" then Array.mapi (fun i _ -> Bson.Int (i + 1))
-    else ranked order (fun ~rank ~dense -> if op = "$rank" then rank else dense)
-  | [ ("$shift", arg) ] ->
-    sorted "$shift";
-    let e = Expr.compile ?vars (need arg "$shift" "output") in
-    let by = match Num.to_int64 (need arg "$shift" "by") with Some n -> Int64.to_int n | None -> refuse 5371601 "$shift 'by' must be a whole number" in
-    let default = match Bson.get arg "default" with Some d -> value (Expr.compile ?vars d) (Document []) | None -> Null in
-    fun docs -> Array.mapi (fun i _ -> if i + by < 0 || i + by >= Array.length docs then default else value e docs.(i + by)) docs
-  | [ ("$locf", e) ] -> carried ?vars e
-  | [ ("$linearFill", e) ] -> linear ~sort ?vars e
-  | [ ("$expMovingAvg", arg) ] ->
-    sorted "$expMovingAvg";
-    let e = Expr.compile ?vars (need arg "$expMovingAvg" "input") in
-    let alpha =
-      match (Option.bind (Bson.get arg "N") number, Option.bind (Bson.get arg "alpha") number) with
-      | Some n, None when n > 0. -> 2. /. (n +. 1.)
-      | None, Some a when a > 0. && a < 1. -> a
-      | _ -> refuse 9 "$expMovingAvg needs either 'N' or 'alpha', between 0 and 1"
-    in
-    fun docs ->
-      let mean = ref None in
-      Array.map
-        (fun d ->
-          (match (number (value e d), !mean) with
-           | Some x, None -> mean := Some x
-           | Some x, Some m -> mean := Some ((x *. alpha) +. (m *. (1. -. alpha)))
-           | None, _ -> ());
-          match !mean with Some m -> Bson.Float m | None -> Null)
-        docs
-  | [ (("$derivative" | "$integral" | "$covariancePop" | "$covarianceSamp") as op, arg) ] ->
-    let xy, scale =
-      if String.starts_with ~prefix:"$cov" op then
-        match arg with
-        | Array [ x; y ] ->
-          let x = Expr.compile ?vars x and y = Expr.compile ?vars y in
-          ((fun docs -> Array.map (fun d -> match (number (value x d), number (value y d)) with Some x, Some y -> Some (x, y) | _ -> None) docs), 1.)
-        | _ -> refuse 9 "%s takes two expressions" op
-      else (sorted op; (points ~sort (Expr.compile ?vars (need arg op "input")), unit_ms (Bson.get arg "unit")))
-    in
-    let over l : Bson.t =
-      let n = float_of_int (List.length l) in
-      let area = List.fold_left ( +. ) 0. in
-      match (op, l) with
-      | "$derivative", (x, y) :: _ :: _ ->
-        let x', y' = List.nth l (List.length l - 1) in
-        if x' = x then Null else Float ((y' -. y) /. ((x' -. x) /. scale))
-      | "$derivative", _ | _, [] -> Null
-      | "$integral", l ->
-        let rec go = function (x, y) :: ((x', y') :: _ as rest) -> ((x' -. x) /. scale *. (y +. y') /. 2.) :: go rest | _ -> [] in
-        Float (area (go l))
-      | _ ->
-        let by = if op = "$covariancePop" then n else n -. 1. in
-        let mean f = area (List.map f l) /. n in
-        let mx = mean fst and my = mean snd in
-        if by <= 0. then Null else Float (area (List.map (fun (x, y) -> (x -. mx) *. (y -. my)) l) /. by)
-    in
-    (* the window gathers places, the points are read once *)
-    let places = accumulated ?vars ~sort (Document [ ("$push", String "$i") ]) in
-    fun docs ->
-      let points = xy docs in
-      let marked = Array.mapi (fun i d -> Bson.Document (("i", Int i) :: List.remove_assoc "i" (Bson.fields d))) docs in
-      Array.map
-        (function
-          | Bson.Array l -> over (List.filter_map (function Bson.Int i -> points.(i) | _ -> None) l)
-          | _ -> Null)
-        (places window marked)
-  | [ field ] -> accumulated ?vars ~sort (Document [ field ]) window
-  | _ -> refuse 9 "The output of $setWindowFields takes one function and a window"
-
-let put outputs docs =
-  let docs = Array.of_list docs in
-  let made = List.map (fun (path, f) -> (path, f docs)) outputs in
-  List.mapi
-    (fun i doc ->
-      List.fold_left (fun doc (path, values) -> Projection.apply (Projection.add_fields (Document [ (path, Document [ ("$literal", values.(i)) ]) ])) doc) doc made)
-    (Array.to_list docs)
-
-let sorting spec =
-  match Bson.get spec "sortBy" with
-  | None -> (Sorter.compile (Document []), [])
-  | Some s ->
-    let order = Sorter.compile s in
-    (order, Sorter.fields order)
-
-let fields ?vars spec =
-  let order, sort = sorting spec in
-  let split = by_expression ?vars (Bson.get spec "partitionBy") in
-  let outputs = List.map (fun (path, f) -> (path, function_ ?vars ~sort ~order f)) (Bson.fields (need spec "$setWindowFields" "output")) in
-  fun docs -> List.concat_map (fun docs -> put outputs (Sorter.sort order docs)) (split docs)
-
-let by_fields spec =
-  match Bson.get spec "partitionByFields" with
-  | None | Some (Array []) -> fun docs -> [ docs ]
-  | Some (Array names) ->
-    let names = List.map (function Bson.String s -> s | _ -> refuse 14 "partitionByFields must be strings") names in
-    partitions (fun d -> Array (List.map (fun n -> Option.value ~default:Bson.Null (Path.get d n)) names))
-  | Some _ -> refuse 14 "partitionByFields must be an array"
-
-let fill ?vars spec =
-  let order, sort = sorting spec in
-  let split =
-    match Bson.get spec "partitionBy" with Some _ as e -> by_expression ?vars e | None -> by_fields spec
+(* on the line between the known values before and behind it *)
+let interpolated ?vars arg order : output =
+  let x =
+    match one_field order with
+    | Some (x, _) -> x
+    | None -> refuse 605001 "$linearFill must be specified with a top level sortBy expression with exactly one element"
   in
-  let outputs =
-    List.map
-      (fun (path, how) ->
-        let old = Bson.String ("$" ^ path) in
-        match (Bson.get how "value", Bson.get how "method") with
-        | Some v, None ->
-          let e = Expr.compile ?vars (Document [ ("$ifNull", Array [ old; v ]) ]) in
-          (path, Array.map (value e))
-        | None, Some (String "locf") -> (path, carried ?vars old)
-        | None, Some (String "linear") -> (path, linear ~sort ?vars old)
-        | _ -> refuse 6050202 "$fill takes a 'value' or a 'method', 'linear' or 'locf'")
-      (Bson.fields (need spec "$fill" "output"))
-  in
-  fun docs -> List.concat_map (fun docs -> put outputs (Sorter.sort order docs)) (split docs)
-
-let densify spec =
-  let name = match need spec "$densify" "field" with String s -> s | _ -> refuse 14 "$densify 'field' must be a string" in
-  let range = need spec "$densify" "range" in
-  let step = match Num.to_int64 (need range "$densify" "step"), number (need range "$densify" "step") with
-    | _, Some f when f <= 0. -> refuse 5733401 "$densify 'step' must be positive"
-    | Some n, _ -> `Whole n
-    | None, Some f -> `Real f
-    | _ -> refuse 14 "$densify 'step' must be a number"
-  in
-  let unit_ = Option.map (function Bson.String u -> Calendar.unit_ u | _ -> refuse 14 "'unit' must be a string") (Bson.get range "unit") in
-  let next (v : Bson.t) : Bson.t =
-    match (v, unit_, step) with
-    | Date ms, Some u, `Whole n -> Date (Calendar.add Calendar.utc u n ms)
-    | Date _, _, _ -> refuse 5733402 "$densify over dates needs a 'unit' and a whole 'step'"
-    | v, _, `Whole n -> Option.value ~default:v (Num.add v (Num.of_int64 n))
-    | v, _, `Real f -> Option.value ~default:v (Num.add v (Float f))
-  in
-  let split = by_fields spec in
-  let keep = match Bson.get spec "partitionByFields" with Some (Array l) -> List.filter_map (function Bson.String s -> Some s | _ -> None) l | _ -> [] in
-  let order = Sorter.compile (Document [ (name, Int 1) ]) in
-  let at doc = Path.get doc name in
-  let ends all =
-    let known = List.filter_map at all in
-    match known with
-    | [] -> None
-    | v :: rest ->
-      let pick better = List.fold_left (fun a b -> if better (Bson.compare b a) then b else a) v rest in
-      Some (pick (fun c -> c < 0), pick (fun c -> c > 0))
-  in
+  let e = Expr.compile ?vars arg in
   fun docs ->
-    let overall = ends docs in
-    let one docs =
-      let docs = Sorter.sort order docs in
-      let limits =
-        match need range "$densify" "bounds" with
-        | String "full" -> Option.map (fun (a, b) -> (a, b, true)) overall
-        | String "partition" -> Option.map (fun (a, b) -> (a, b, true)) (ends docs)
-        | Array [ a; b ] -> Some (a, b, false)
-        | _ -> refuse 5733402 "$densify 'bounds' must be 'full', 'partition' or two values"
-      in
-      match (limits, docs) with
-      | None, _ | _, [] -> docs
-      | Some (from, upto, inclusive), sample :: _ ->
-        let base = List.filter_map (fun k -> Option.map (fun v -> (k, v)) (Path.get sample k)) keep in
-        let made v = Projection.apply (Projection.add_fields (Document (List.map (fun (k, v) -> (k, Bson.Document [ ("$literal", v) ])) (base @ [ (name, v) ])))) (Document []) in
-        let inside v = let c = Bson.compare v upto in c < 0 || (inclusive && c = 0) in
-        let rec go v docs acc =
-          match docs with
-          | d :: rest when (match at d with None | Some Null -> true | Some x -> Bson.compare x v < 0 || not (inside v)) -> go v rest (d :: acc)
-          | d :: rest when Bson.equal (Option.get (at d)) v -> same v d rest acc
-          | _ when inside v -> go (next v) docs (made v :: acc)
-          | _ -> List.rev_append acc docs
-        and same v d docs acc =
-          match docs with
-          | e :: rest when Option.fold ~none:false ~some:(Bson.equal v) (at e) -> same v e rest (d :: acc)
-          | _ -> go (next v) docs (d :: acc)
-        in
-        go from docs []
+    let x_of i =
+      match Expr.run x docs.(i) with
+      | Date _ as v -> v
+      | v -> if Num.is_number v then v else refuse 14 "Value of the sortBy field must be numeric or a date"
     in
-    List.concat_map one (split docs)
+    let x i : Bson.t =
+      let v = x_of i in
+      if i > 0 then begin
+        let last = x_of (i - 1) in
+        if Bson.type_rank last <> Bson.type_rank v then refuse 14 "Conflicting sort value types";
+        if Bson.compare last v = 0 then refuse 6050106 "There can be no repeated values in the sort field in the same partition"
+      end;
+      match v with Date ms -> Int64 ms | v -> v
+    in
+    let y i =
+      match Expr.run e docs.(i) with
+      | v when Fold.nothing v -> None
+      | v -> if Num.is_number v then Some v else refuse 14 "Value to be filled must be numeric or nullish"
+    in
+    let rec next i = if i = Array.length docs then None else match y i with Some y -> Some (i, x i, y) | None -> next (i + 1) in
+    let before = ref None and behind = ref None in
+    fun i ->
+      let x = x i in
+      match (y i, !before) with
+      | Some y, _ -> before := Some (x, y); y
+      | None, None -> Null
+      | None, Some (x1, y1) -> (
+        (match !behind with Some (j, _, _) when j > i -> () | _ -> behind := next i);
+        match !behind with None -> Null | Some (_, x2, y2) -> Num.(plus y1 (times (over (minus y2 y1) (minus x2 x1)) (minus x x1))))
+
+(* ---- the stages --------------------------------------------------------------------------------------------- *)
+
+let function_ ?vars order (name, (spec : Bson.t)) : output =
+  let fields = match spec with Document fields -> fields | _ -> refuse 9 "The field '%s' must be an object" name in
+  let window, functions = List.partition (fun (key, _) -> key = "window") fields in
+  let window = match window with [] -> None | (_, spec) :: _ -> Some (window_of spec) in
+  let without op code f = if window = None then f else refuse code "'window' field is not allowed in %s" op in
+  match functions with
+  | [ (op, arg) ] -> (
+    match op with
+    | "$rank" | "$denseRank" | "$documentNumber" -> without op 5371601 (ranked op arg order)
+    | "$shift" -> without op 9 (shift ?vars arg order)
+    | "$expMovingAvg" -> without op 9 (moving_average ?vars arg order)
+    | "$locf" -> without op 9 (carried ?vars arg)
+    | "$linearFill" -> without op 9 (interpolated ?vars arg order)
+    | "$derivative" | "$integral" -> curve ?vars op arg window order
+    | "$covariancePop" | "$covarianceSamp" -> covariance ?vars op arg (Option.value ~default:whole window) order
+    | "$minMaxScaler" -> min_max_scaler ?vars arg (Option.value ~default:whole window) order
+    | _ -> accumulated ?vars op arg (Option.value ~default:whole window) order)
+  | _ -> refuse 9 "The output '%s' must be one window function, beside its 'window'" name
+
+(* what the documents are given at these paths, as [$addFields] gives it *)
+let put paths =
+  let cells = List.mapi (fun i path -> (path, ("v" ^ string_of_int i, ref Bson.Null))) paths in
+  let spec = Bson.Document (List.map (fun (path, (name, _)) -> (path, Bson.String ("$$" ^ name))) cells) in
+  let t = Projection.add_fields ~vars:(List.map snd cells) spec in
+  fun doc values ->
+    List.iter2 (fun (_, (_, cell)) v -> cell := v) cells values;
+    Projection.apply t doc
+
+let check_paths paths =
+  let rec conflict a b = match (a, b) with x :: a, y :: b -> x = y && conflict a b | _ -> true in
+  let rec go = function
+    | [] -> ()
+    | path :: rest ->
+      if List.exists (conflict path) rest then refuse 6307900 "$setWindowFields 'output' specification contains two conflicting paths";
+      go rest
+  in
+  go (List.map Path.names paths)
+
+let partitions key docs =
+  let groups = Fold.Table.create 16 in
+  let put doc =
+    let key = Fold.or_null (Expr.run key doc) in
+    (match key with Array _ -> refuse 14 "An expression used to partition cannot evaluate to value of type array" | _ -> ());
+    match Fold.Table.find_opt groups key with Some docs -> docs := doc :: !docs | None -> Fold.Table.add groups key (ref [ doc ])
+  in
+  List.iter put docs;
+  Fold.Table.fold (fun key docs l -> (key, List.rev !docs) :: l) groups [] |> List.sort (fun (a, _) (b, _) -> Bson.compare a b) |> List.map snd
+
+let set_fields ?vars spec : Flow.stage =
+  let o = read "$setWindowFields" [ "partitionBy"; "sortBy"; "output" ] spec ~wrong:9 in
+  let output = Bson.fields (need document o "output") in
+  let sorter = Sorter.compile (Option.value ~default:(Bson.Document []) (document o "sortBy")) in
+  let functions = List.map (function_ ?vars { sorter; fields = Sorter.fields sorter }) output in
+  let paths = List.map fst output in
+  check_paths paths;
+  let put = put paths and partitions = Option.fold ~none:(fun docs -> [ docs ]) ~some:(fun e -> partitions (Expr.compile ?vars e)) (any o "partitionBy") in
+  let computed docs =
+    let docs = Array.of_list (Sorter.sort sorter docs) in
+    let values = List.map (fun f -> f docs) functions in
+    Seq.init (Array.length docs) (fun i -> put docs.(i) (List.map (fun value -> value i) values))
+  in
+  Flow.gather (fun () ->
+      let docs = ref [] in
+      { add = (fun doc -> docs := doc :: !docs); result = (fun () -> Seq.concat_map computed (List.to_seq (partitions (List.rev !docs)))) })
+
+(* Methods are functions of [$setWindowFields], and values are what [$addFields] puts where there is nothing. *)
+let fill ?vars spec : Flow.stage =
+  let o = read "$fill" [ "partitionBy"; "partitionByFields"; "sortBy"; "output" ] spec ~wrong:9 in
+  let output = Bson.fields (need document o "output") in
+  if output = [] then refuse 6050203 "The output field in '$fill' must contain an object with at least one element";
+  let by : Bson.t option =
+    match (any o "partitionBy", list o "partitionByFields") with
+    | Some _, Some _ -> refuse 6050204 "Maximum one of 'partitionBy' and 'partitionByFields' can be specified in '$fill'"
+    | Some (String _ | Document _), None -> any o "partitionBy"
+    | Some _, None -> refuse 14 "$fill: 'partitionBy' must be an object or a string"
+    | None, (None | Some []) -> None
+    | None, Some fields ->
+      let field i : Bson.t -> string * Bson.t = function
+        | String path -> ignore (Path.names path); (string_of_int i, String ("$" ^ path))
+        | _ -> refuse 14 "$fill: 'partitionByFields' must be strings"
+      in
+      Some (Document (List.mapi field fields))
+  in
+  let filled (path, how) =
+    let old = Bson.String ("$" ^ path) in
+    let o = match how with Bson.Document _ -> read "$fill" [ "value"; "method" ] how | _ -> refuse 6050200 "Each fill output specification must be an object with exactly one field" in
+    match (any o "value", string o "method") with
+    | Some _, Some _ -> refuse 6050201 "Each fill output specification must have exactly one of 'method' or 'value' fields, not both"
+    | Some value, None -> Some (Either.Right (path, Bson.doc [ ("$ifNull", Bson.array [ old; value ]) ]))
+    | None, Some "locf" -> Some (Left (path, Bson.doc [ ("$locf", old) ]))
+    | None, Some "linear" -> Some (Left (path, Bson.doc [ ("$linearFill", old) ]))
+    | None, Some _ -> refuse 6050202 "Method must be either locf or linear"
+    | None, None -> None
+  in
+  let methods, values = List.partition_map Fun.id (List.filter_map filled output) in
+  let given name = Option.fold ~none:[] ~some:(fun v -> [ (name, v) ]) in
+  let windows = set_fields ?vars (Bson.doc (given "partitionBy" by @ given "sortBy" (document o "sortBy") @ [ ("output", Bson.doc methods) ])) in
+  let set = Flow.map (Projection.apply (Projection.add_fields ?vars (Bson.doc values))) in
+  Flow.compose [ (if methods = [] then Fun.id else windows); set ]

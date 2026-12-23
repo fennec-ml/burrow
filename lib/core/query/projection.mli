@@ -28,3 +28,6 @@ val fields : t -> string list option
 
 val shows : t -> string -> bool
 (** Whether a top-level field can appear in the result. *)
+
+val keeps : t -> string -> bool
+(** Whether a top-level field comes out as it went in, there or not. *)

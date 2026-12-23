@@ -2,28 +2,20 @@ open Burrow
 
 (* ---- the time of a replica set ------------------------------------------------------------------------- *)
 
-let latest (server : Server.t) =
-  List.fold_left
-    (fun last db -> match Databases.find server.databases db with Some e -> max last (Engine.oplog_lsn e) | None -> last)
-    0L (Databases.names server.databases)
-
-let timestamp lsn : Bson.t = Timestamp { t = Int64.to_int (Int64.shift_right_logical lsn 32); i = Int64.to_int (Int64.logand lsn 0xFFFFFFFFL) }
+let timestamp (t, i) = Bson.Timestamp { t; i }
 
 (* Drivers send it back with their next command, so that all members of a set agree on it. Here there is one. *)
 let unsigned = Bson.doc [ ("hash", Binary { subtype = 0; data = String.make 20 '\000' }); ("keyId", Int64 0L) ]
 
-let times (server : Server.t) =
-  match server.replica_set with
-  | None -> []
-  | Some _ ->
-    let time = timestamp (latest server) in
-    Answer.values [ ("$clusterTime", Bson.doc [ ("clusterTime", time); ("signature", unsigned) ]); ("operationTime", time) ]
+let times (server : Server.t) operation =
+  if server.replica_set = None then []
+  else Answer.values [ ("$clusterTime", Bson.doc [ ("clusterTime", timestamp (Clock.now ())); ("signature", unsigned) ]); ("operationTime", timestamp operation) ]
 
 (* ---- hello ------------------------------------------------------------------------------------------------ *)
 
 let member (ask : Ask.t) (set : Replica_set.t) =
   let me = Bson.str (Replica_set.host set ~reached:(Lazy.force ask.peer.reached)) in
-  let last = Bson.doc [ ("ts", timestamp (latest ask.server)); ("t", Int64 (Int64.of_int Replica_set.term)) ] in
+  let last = Bson.doc [ ("ts", timestamp (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] in
   let at = Bson.Date (Int64.of_float (set.began *. 1000.)) in
   ( [ ("hosts", Bson.Array [ me ]); ("setName", String set.name); ("setVersion", Int 1) ],
     [ ("secondary", Bson.Bool false); ("primary", me); ("me", me); ("electionId", set.election);
@@ -53,7 +45,7 @@ let set (ask : Ask.t) = match ask.server.replica_set with Some set -> set | None
 
 let status ask =
   let s = set ask in
-  let time = Bson.doc [ ("ts", timestamp (latest ask.server)); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
+  let time = Bson.doc [ ("ts", timestamp (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
   let up = Bson.Int (int_of_float (Unix.gettimeofday () -. s.began)) in
   let me = Bson.str (Replica_set.host s ~reached:(Lazy.force ask.peer.reached)) in
   Answer.values

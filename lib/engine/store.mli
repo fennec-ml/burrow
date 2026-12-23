@@ -86,8 +86,9 @@ val everything : range
 
 val count : _ txn -> db -> ?most:int -> range -> int
 
-val entries_of : _ txn -> db -> ?rev:bool -> range -> (string * string) Seq.t
-(** In the order of the keys, or backwards. To be consumed once, while the transaction lasts. *)
+val entries_of : _ txn -> db -> ?rev:bool -> ?most:int -> range -> (string * string) Seq.t
+(** In the order of the keys, or backwards. To be consumed once, while the transaction lasts, and to its end if many are begun: only
+    there it closes its cursor. *)
 
 (** {2 Documents where they lie}
 
