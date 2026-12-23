@@ -30,6 +30,10 @@ val append : t -> t -> at:int -> count:int -> unit
 
 val primary : t -> int -> int
 val weights : t -> int -> int
+
+val to_list : t -> (int * int) list
+(** The primary weight of each, and the others. *)
+
 val secondary : t -> int -> int
 
 val tertiary : t -> int -> int

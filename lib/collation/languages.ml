@@ -67,7 +67,7 @@ let make (settings : Settings.t) =
   match List.assoc_opt settings (Atomic.get made) with
   | Some collation -> collation
   | None ->
-    let collation = Sort_key.collation (Once.get (Option.get (find settings.locale)).order) settings in
+    let collation = Letters.collation (Once.get (Option.get (find settings.locale)).order) settings in
     Atomic.set made ((settings, collation) :: List.filteri (fun i _ -> i < most - 1) (Atomic.get made));
     collation
 

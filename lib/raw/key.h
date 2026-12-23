@@ -7,9 +7,9 @@
 #include "path.h"
 
 /* What these answer is whether they could: not for decimals, in broken documents or too deep in one, for texts that [collate] does not
-   know, and without memory. Texts go by the collation that has this [plain], if it is not 0. */
+   know, and without memory. Texts go by the collation that has this [letters], if it is not 0. */
 
-int encode(buffer *b, raw v, value plain);
+int encode(buffer *b, raw v, value letters);
 
 /* what goes down has all its bytes turned around */
 void turn_around(buffer *b, size_t from);
@@ -31,6 +31,6 @@ static inline int is_null(uint8_t first, uint8_t turn) { return (first ^ turn) =
 
 /* What a sort goes by: of each field the least value at its path, or the greatest and all bytes turned around. Which elements
    belong together, if there are arrays in two fields, and what a number in a path means in one, is for Path.tuples to say. */
-int encode_for_sort(buffer *b, value fields, raw doc, value plain);
+int encode_for_sort(buffer *b, value fields, raw doc, value letters);
 
 #endif

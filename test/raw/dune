@@ -1,11 +1,12 @@
-; What the C in lib/raw says is what the OCaml in lib/core says: about any value, and any selector.
+; What the C in lib/raw says is what the OCaml in lib/core says: about any value, and any selector. And the C in lib/collation makes the sort keys of
+; the OCaml beside it.
 
 (tests
- (names test_columns test_deep test_raw)
+ (names test_columns test_deep test_letters test_raw)
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow_raw))
- (libraries burrow burrow.core burrow_raw burrow_lmdb hunt.unit random_places unix)
+ (libraries burrow burrow.collation burrow.core burrow_raw burrow_lmdb hunt.unit random_places unix)
  (preprocess
   (pps hunt.ppx)))
 
@@ -13,4 +14,9 @@
  (alias runtest)
  (package burrow)
  (action
-  (run sh %{dep:names.sh} %{dep:../../lib/raw/libburrow_raw_stubs.a} %{dep:../../lib/lmdb/libburrow_lmdb_stubs.a})))
+  (run
+   sh
+   %{dep:names.sh}
+   %{dep:../../lib/collation/libburrow_collation_stubs.a}
+   %{dep:../../lib/raw/libburrow_raw_stubs.a}
+   %{dep:../../lib/lmdb/libburrow_lmdb_stubs.a})))

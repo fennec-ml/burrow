@@ -39,8 +39,11 @@ val elements : t -> Elements.t
 val at : entry -> int
 val count : entry -> int
 
+val those_of : t -> entry -> Elements.t
+(** Its elements, if it is not {!composed}. *)
+
 val elements_of : t -> int -> (int * int) list
-(** Those of a character that is not {!composed}. *)
+(** Those of a character that is not composed, too. *)
 
 val begins_longer : entry -> bool
 (** Whether a longer text begins with it that has elements of its own. *)
@@ -70,6 +73,9 @@ val compressible : int -> bool
 
 val characters : t -> int list
 (** Those that are not {!unknown}. *)
+
+val steps : t -> (int * int * int) list
+(** All that {!step} knows: from which node, with which character, to which. What leads to a node is before what leads on. *)
 
 val longer : t -> int list list
 (** The texts of several characters that have elements of their own. *)

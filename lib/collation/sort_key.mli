@@ -5,5 +5,15 @@ val make : Order.t -> Settings.t -> string -> string
 (** The sort key of a text. Each level of strength is a part of it: letters, then accents, then small and capital ones.
     {[ make order { settings with strength = 1 } "abc" = "\x29\x2b\x2d" ]} *)
 
-val collation : Order.t -> Settings.t -> Query.Collation.t
-(** The same, but with {!Plain} for the texts that it is enough for. *)
+val variable_below : Settings.t -> int
+(** Below this primary weight are spaces and punctuation that do not count, 0 if they do. *)
+
+val without_variable : Elements.t -> below:int -> Elements.t
+(** What is left without them, and without the marks behind them. *)
+
+val third : Settings.case_first -> int -> int
+(** From the weights of an element what is written of them on the third level, in two bytes of which the second one can be 0. *)
+
+val third_row : Settings.case_first -> int * int * int
+(** Those that are the first of these three bytes are written as how many are in a row, with the bytes from the first to the second one if a
+    smaller weight or none comes next, and from the third one down if a greater one does. *)
