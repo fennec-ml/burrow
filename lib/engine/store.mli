@@ -145,6 +145,12 @@ val add : [ `W ] txn -> db -> string -> string -> bool
 val del : [ `W ] txn -> db -> string -> bool
 val clear : [ `W ] txn -> db -> unit
 
+val numbered : int -> string
+(** Eight bytes. As keys they are in the order of the numbers, if none is negative. *)
+
+val number : ?at:int -> string -> int
+(** The other way, from byte [at] on. It is {!Damaged} if there are no eight. *)
+
 (** Many entries at a time. What {!Filling} does with files goes on in another thread, next to the database. *)
 
 val put_aside : t -> Filling.t -> unit

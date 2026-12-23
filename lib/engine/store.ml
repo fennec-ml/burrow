@@ -216,6 +216,9 @@ let put_down txn db filling = aside_if_large filling (fun () -> guarded (Filling
 
 let clear txn db = writing txn (L.clear txn.raw) db
 
+let numbered n = let b = Bytes.create 8 in Bytes.set_int64_be b 0 (Int64.of_int n); Bytes.unsafe_to_string b
+let number ?(at = 0) s = if String.length s < at + 8 then raise Damaged else Int64.to_int (String.get_int64_be s at)
+
 type range = Scan.range = { lo : string; hi : string option }
 
 let everything = { lo = ""; hi = None }

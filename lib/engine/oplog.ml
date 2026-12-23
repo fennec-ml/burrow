@@ -92,8 +92,8 @@ type t = {
   mutable shrinks : bool; (* until there is some room again *)
 }
 
-let key lsn = let b = Bytes.create 8 in Bytes.set_int64_be b 0 (Int64.of_int lsn); Bytes.unsafe_to_string b
-let lsn_of raw = Int64.to_int (String.get_int64_be (Raw.key raw) 0)
+let key = Store.numbered
+let lsn_of raw = Store.number (Raw.key raw)
 let entry t txn lsn = Store.find txn t.table (key lsn)
 let begins raw = lsn_of raw - number (Raw.decode ~only:[ "i" ] raw) "i"
 
