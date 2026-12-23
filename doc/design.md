@@ -149,8 +149,9 @@ through it once, a value of a document only where it meets a text, and what an i
   the collection (`Vars.within`).
 - The keys are MongoDB's, byte for byte, for it shows them: in the bounds that `explain` tells, and when it says what would be in a unique index twice. It has them
   from ICU 57.
-- Most texts are English to most languages. C makes their keys from a table with a line for each character of ASCII (`Plain`, `collate.c`), and only the first
-  letter of one if that tells the answer. A text with anything else in it is for OCaml.
+- `collate.c` makes nearly all of them, some thirty times as fast as `Sort_key.make` in OCaml does. It reads what `Letters` writes down of an order: eight bytes
+  for a character, in pages of 256 that are made when a text first has one of these. Where marks may have to change places, or a letter is not what it is
+  elsewhere, it says that it does not know. If the first letter of a text tells the answer, no more of a key is made.
 - `burrow.collation` has the order that all languages share, in 88 KB, and what each of them does to it, in 312 KB. More than half of that is Chinese, Japanese and
   Korean. All of it is text, which is read when somebody asks for a language first: 6 ms for the common order, 1 ms for a language, 10 ms for Chinese.
 - `lib/collation/generate` writes both. It needs a MongoDB server and nothing else, for that says the sort key of any text. It asks for each character that there

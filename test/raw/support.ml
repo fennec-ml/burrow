@@ -4,10 +4,16 @@ module L = Burrow_lmdb
 let d = Bson.doc
 let () = Burrow_system.install ()
 
-(* What texts can go by. English and German have an order that C knows, Czech one where ch is a letter, and numbers in texts are for OCaml. *)
+(* What texts can go by. In Czech ch is a letter, in French of Canada the last accent counts first, and in Danish capitals come first. Numbers can go
+   by their value, and small and capital can have a level of their own. *)
+let collation ?(more = []) locale strength = Some (d ([ ("locale", Bson.str locale); ("strength", Bson.int strength) ] @ more))
 let collations =
-  let collation locale strength more = Some (d ([ ("locale", Bson.str locale); ("strength", Bson.int strength) ] @ more)) in
-  [ collation "en" 1 []; collation "en" 2 []; collation "de" 3 []; collation "cs" 2 []; collation "en" 2 [ ("numericOrdering", Bson.bool true) ] ]
+  let yes name = [ (name, Bson.bool true) ] in
+  [ collation "en" 1; collation "en" 2; collation "de" 3; collation "cs" 2; collation "fr_CA" 2; collation "da" 3; collation "en" 2 ~more:(yes "numericOrdering");
+    collation "en" 1 ~more:(yes "caseLevel") ]
+
+(* C does nothing with a fourth level. *)
+let for_ocaml = collation "en" 4
 
 let vars collation = Query.Vars.make ?collation []
 

@@ -1,4 +1,4 @@
-type t = { document : Bson.t; key : string -> string; plain : string }
+type t = { document : Bson.t; key : string -> string; letters : string array }
 
 let languages = ref (fun ~of_collection:_ _ -> Refused.refuse 72 "there are no collations here: call Burrow_system.install")
 let read ~of_collection : Bson.t -> t option = function Document [ ("locale", String "simple") ] -> None | spec -> !languages ~of_collection spec

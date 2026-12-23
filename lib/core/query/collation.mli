@@ -11,7 +11,7 @@
 type t = {
   document : Bson.t;  (** what {!to_bson} gives *)
   key : string -> string;  (** the sort key of a text *)
-  plain : string;  (** what C needs to make those of plain English text by itself, see lib/raw/collate.c; empty if it cannot *)
+  letters : string array;  (** what C makes most of them from by itself, see lib/collation/collate.c; empty if it cannot *)
 }
 
 val of_bson : Bson.t -> t option
