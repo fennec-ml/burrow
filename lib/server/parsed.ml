@@ -6,29 +6,39 @@ let on field operator v = doc field (doc operator v)
 
 let together : Bson.t list -> Bson.t = function [] -> Document [] | [ one ] -> one | several -> doc "$and" (Array several)
 
-(* MongoDB has the kinds of conditions in an order of its own, and those of one kind by the fields they are about. *)
+(* MongoDB has the kinds of conditions in an order of its own, those of one kind by the field they are about, and then by their parts. *)
 let order =
-  [ "$or"; "$and"; "$elemMatch"; "$size"; "$eq"; "$lte"; "$lt"; "$gt"; "$gte"; "$regex"; "$mod"; "$exists"; "$in"; "$bitsAllSet"; "$bitsAllClear"; "$bitsAnySet";
-    "$bitsAnyClear"; "$not"; "$nor"; "$type"; "$geoWithin"; "$within"; "$geoIntersects"; "$near"; "$nearSphere" ]
+  [ "$or"; "$and"; "$elemMatch"; "$elemMatch of values"; "$size"; "$eq"; "$lte"; "$lt"; "$gt"; "$gte"; "$regex"; "$mod"; "$exists"; "$in"; "$bitsAllSet";
+    "$bitsAllClear"; "$bitsAnySet"; "$bitsAnyClear"; "$not"; "$nor"; "$type"; "$geoWithin"; "$within"; "$geoIntersects"; "$near"; "$nearSphere" ]
+
+let kind name = Option.value ~default:(List.length order) (List.find_index (String.equal name) order)
 
 let is_near : Bson.t -> bool = function Document [ (_, Document ((("$near" | "$nearSphere"), _) :: _)) ] -> true | _ -> false
 
 let is_text : Bson.t -> bool = function Document [ ("$text", _) ] -> true | _ -> false
 
-let place : Bson.t -> int * string = function
-  | condition when is_text condition -> (max_int, "")
-  | Document [ (field, Document ((operator, _) :: _)) ] when Bson.is_operator_key operator ->
-    (Option.value ~default:(List.length order) (List.find_index (String.equal operator) order), field)
-  | Document [ (name, _) ] -> (Option.value ~default:(List.length order) (List.find_index (String.equal name) order), "")
-  | _ -> (List.length order, "")
+type place = { kind : int; field : string; parts : place list }
 
-let sorted conditions = List.stable_sort (fun a b -> compare (place a) (place b)) conditions
+let rec place : Bson.t -> place = function
+  | Document [ ("$text", _) ] -> { kind = max_int; field = ""; parts = [] }
+  | Document [ ((("$and" | "$or" | "$nor") as name), Array conditions) ] -> { kind = kind name; field = ""; parts = List.map place conditions }
+  | Document [ (field, Document [ ("$not", condition) ]) ] -> { kind = kind "$not"; field = ""; parts = [ place (doc field condition) ] }
+  | Document [ (field, Document [ ("$elemMatch", (Document ((name, _) :: _ as conditions) as inner)) ]) ] ->
+    if Bson.is_operator_key name && not (List.mem name [ "$and"; "$or"; "$nor" ]) then
+      { kind = kind "$elemMatch of values"; field; parts = List.map (fun (operator, v) -> place (on "" operator v)) conditions }
+    else { kind = kind "$elemMatch"; field; parts = [ place inner ] }
+  | Document [ (field, Document ((operator, _) :: _)) ] when Bson.is_operator_key operator -> { kind = kind operator; field; parts = [] }
+  | Document [ (name, _) ] -> { kind = kind name; field = ""; parts = [] }
+  | _ -> { kind = List.length order; field = ""; parts = [] }
+
+let by place conditions = List.map snd (List.stable_sort (fun (a, _) (b, _) -> compare a b) (List.map (fun c -> (place c, c)) conditions))
+let sorted = by place
 
 (* What is not so comes before all that is about a field, like what is about several of them. *)
 let rec by_path : Bson.t -> Bson.t = function
   | Document [ ((("$and" | "$or" | "$nor") as name), Array conditions) ] ->
-    let path = function Bson.Document [ (_, Document (("$not", _) :: _)) ] as c -> ("", place c) | c -> let kind, field = place c in (field, (kind, "")) in
-    doc name (Array (List.stable_sort (fun a b -> compare (path a) (path b)) (List.map by_path conditions)))
+    let path condition = let { kind; field; parts } = place condition in (field, kind, parts) in
+    doc name (Array (by path (List.map by_path conditions)))
   | Document [ (field, Document [ ("$elemMatch", inner) ]) ] -> on field "$elemMatch" (by_path inner)
   | condition -> condition
 

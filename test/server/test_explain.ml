@@ -56,6 +56,19 @@ let%test_unit "a find" =
       let answer = explained run [ ("find", s "c"); filter [ ("n", d [ ("$gte", i 2); ("$ne", i 5) ]); ("s", d [ ("$exists", yes) ]) ] ] in
       is "the query as it is understood" "queryPlanner.parsedQuery"
         (d [ ("$and", l [ d [ ("n", d [ ("$gte", i 2) ]) ]; d [ ("s", d [ ("$exists", yes) ]) ]; d [ ("n", d [ ("$not", d [ ("$eq", i 5) ]) ]) ] ]) ]) answer;
+      let op name v = d [ (name, v) ] in
+      let on field name v = d [ (field, op name v) ] and all l' = op "$and" (l l') in
+      let branches =
+        [ d [ ("n", op "$gt" (i 3)); ("s", s "x") ]; on "m" "$not" (op "$lt" (i 5)); d [ ("m", op "$gt" (i 2)); ("n", i 1) ]; on "m" "$elemMatch" (op "$gt" (i 1));
+          on "n" "$elemMatch" (d [ ("a", i 1) ]); on "m" "$not" (op "$eq" (i 5)); d [ ("n", i 1); ("m", op "$gte" (i 9)); ("s", s "y") ] ]
+      in
+      is "and in which order several of a kind are" "queryPlanner.parsedQuery"
+        (op "$or"
+           (l
+              [ all [ on "n" "$eq" (i 1); on "s" "$eq" (s "y"); on "m" "$gte" (i 9) ]; all [ on "n" "$eq" (i 1); on "m" "$gt" (i 2) ];
+                all [ on "s" "$eq" (s "x"); on "n" "$gt" (i 3) ]; on "n" "$elemMatch" (on "a" "$eq" (i 1)); on "m" "$elemMatch" (op "$gt" (i 1));
+                on "m" "$not" (op "$eq" (i 5)); on "m" "$not" (op "$lt" (i 5)) ]))
+        (explained run [ ("find", s "c"); filter [ ("$or", l branches) ] ]);
       is "which collection" "queryPlanner.namespace" (s "t.c") answer;
       is "how many" "executionStats.nReturned" (i 28) answer;
       is "of how many" "executionStats.totalDocsExamined" (i 28) answer)
