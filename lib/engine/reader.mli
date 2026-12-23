@@ -22,7 +22,7 @@ val count : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> int
 val distinct : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> string -> Bson.t list
 val get : _ Catalog.work -> Catalog.collection -> Bson.t -> Bson.t option
 
-val aggregate : ?most:int -> _ Catalog.work -> Catalog.t -> Catalog.collection -> Bson.t list -> Bson.t list
+val aggregate : ?most:int -> ?vars:Query.Expr.vars -> _ Catalog.work -> Catalog.t -> Catalog.collection -> Bson.t list -> Bson.t list
 (** Without [$out] and [$merge], which {!Write.output} is for. [$lookup] and its like read the other collections in the same
     transaction, and with their indexes. *)
 

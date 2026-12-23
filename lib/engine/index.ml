@@ -24,11 +24,16 @@ let rec successor s =
 
 type entries = { keys : string list; opened : bool; cut : bool }
 
-let entries (index : Catalog.index) doc =
+let encoded (spec : Key.spec) values =
   let encode (f : Key.field) v = let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
+  match (spec.fields, values) with [ f ], [ v ] -> encode f v | fields, _ -> String.concat "" (List.map2 encode fields values)
+
+let key spec values = shorten (encoded spec values)
+
+let entries (index : Catalog.index) doc =
   let cut = ref false in
   let key values =
-    let s = match (index.spec.fields, values) with [ f ], [ v ] -> encode f v | fields, _ -> String.concat "" (List.map2 encode fields values) in
+    let s = encoded index.spec values in
     if String.length s > longest then (cut := true; shorten s) else s
   in
   let keys = List.sort_uniq String.compare (List.map key (Key.of_document index.spec doc)) in

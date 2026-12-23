@@ -7,6 +7,7 @@ type t = {
   dir : string;
   durability : durability;
   idle : L.txn list Atomic.t; (* read transactions that wait to be used again *)
+  kept : L.txn list Atomic.t; (* and those that go on until they are ended *)
 }
 
 type +'m txn = { raw : L.txn; mutable held : held list; mutable writes : int } constraint 'm = [< `R | `W ]
@@ -38,12 +39,12 @@ let open_ ?(map_size = 1 lsl 40) ?(max_dbs = 4096) ?(durability = Full) dir =
       if Hashtbl.mem opened dir then invalid_arg (dir ^ " is open in this process already");
       let env = L.env_open dir ~flags:(sync lor L.no_tls) ~map_size:(Int64.of_int map_size) ~max_dbs ~max_readers:1024 in
       Hashtbl.replace opened dir ();
-      { env; dir; durability; idle = Atomic.make [] })
+      { env; dir; durability; idle = Atomic.make []; kept = Atomic.make [] })
 
 let rec take_all idle = let l = Atomic.get idle in if Atomic.compare_and_set idle l [] then l else take_all idle
 
 let close t =
-  List.iter L.txn_abort (take_all t.idle);
+  List.iter L.txn_abort (take_all t.kept @ take_all t.idle);
   Mutex.protect opening (fun () -> L.env_close t.env; Hashtbl.remove opened t.dir)
 
 let sync t = L.env_sync t.env
@@ -70,24 +71,35 @@ let reading t =
   | None -> L.txn_begin t.env ~read_only:true
   | Some txn -> ( match L.txn_renew txn with () -> txn | exception e -> L.txn_abort txn; raise e)
 
+let fresh raw = { raw; held = []; writes = 0 }
+
+(* a child may write, and what was held lies elsewhere then *)
+let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
+let recycle t txn = let_go txn; L.txn_reset txn.raw; push t.idle txn.raw
+
 let read t f =
-  let txn = { raw = reading t; held = []; writes = 0 } in
-  let finish () =
-    List.iter (fun h -> h.release ()) txn.held;
-    L.txn_reset txn.raw;
-    push t.idle txn.raw
-  in
-  match f txn with x -> finish (); x | exception e -> finish (); raise e
+  let txn = fresh (reading t) in
+  match f txn with x -> recycle t txn; x | exception e -> recycle t txn; raise e
+
+let begin_read t = let txn = fresh (reading t) in push t.kept txn.raw; txn
+
+let rec remove kept txn =
+  let l = Atomic.get kept in
+  List.memq txn l && (Atomic.compare_and_set kept l (List.filter (fun other -> other != txn) l) || remove kept txn)
+
+(* one that [close] has ended is not there any more *)
+let end_read t txn = if remove t.kept txn.raw then recycle t txn
 
 let id txn = L.txn_id txn.raw
-let fresh raw = { raw; held = []; writes = 0 }
 let writes txn = txn.writes
 let begin_write t = fresh (L.txn_begin t.env ~read_only:false)
-
-(* LMDB wants no open cursor of a parent that has a child, and forgets them all at the end *)
-let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
 let child txn = let_go txn; fresh (L.txn_begin_child txn.raw)
-let commit_child txn = let_go txn; guarded L.txn_commit txn.raw
+
+let commit_child txn ~into =
+  let_go txn;
+  guarded L.txn_commit txn.raw;
+  into.writes <- into.writes + txn.writes
+
 let abort txn = let_go txn; L.txn_abort txn.raw
 
 let commit t txn =

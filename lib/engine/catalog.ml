@@ -30,10 +30,13 @@ type +'m work = {
   mutable changes : (collection * change) list;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
+  mutable pace : (unit -> unit) option;
+  mutable clash : (Query.Key.spec * Bson.t list) option;
 }
   constraint 'm = [< `R | `W ]
 
-let work txn = { txn; created = []; built = []; changes = []; undo = []; after = [] }
+let work txn = { txn; created = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None }
+let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
 let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
 

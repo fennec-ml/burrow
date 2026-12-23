@@ -36,10 +36,15 @@ type +'m work = {
   mutable changes : (collection * change) list;  (** the latest first *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
+  mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
+  mutable clash : (Query.Key.spec * Bson.t list) option;  (** what the last duplicate was one of: the index and its key *)
 }
   constraint 'm = [< `R | `W ]
 
 val work : 'm Store.txn -> 'm work
+val keep_pace : _ work -> unit
+(** For each document that is written, and each batch that is read. *)
+
 val table : _ work -> collection -> Store.db option
 val usable : _ work -> index -> bool
 

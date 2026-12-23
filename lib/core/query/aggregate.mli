@@ -15,8 +15,9 @@ type t
 type read = string -> Bson.t -> Bson.t Seq.t
 (** The documents of another collection that match a selector, for [$lookup], [$graphLookup] and [$unionWith]. *)
 
-val compile : ?vars:Expr.vars -> ?read:read -> Bson.t list -> t
+val compile : ?vars:Expr.vars -> ?read:read -> ?pace:(unit -> unit) -> Bson.t list -> t
 (** Every stage of MongoDB's that works on documents. Without [read] the other collections are empty.
+    @param pace called for each document that a stage gives, by who wants to end what takes too long, or let others go on
     @raise Refused.Refused *)
 
 val run : t -> Bson.t Seq.t -> Bson.t Seq.t

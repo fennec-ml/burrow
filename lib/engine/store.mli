@@ -35,6 +35,12 @@ val usage : t -> usage
 
 val read : t -> ([ `R ] txn -> 'a) -> 'a
 
+val begin_read : t -> [ `R ] txn
+(** One that goes on until {!end_read}. The pages that it sees are not used again before, so the file grows by what is written
+    meanwhile. *)
+
+val end_read : t -> [ `R ] txn -> unit
+
 val id : _ txn -> int
 (** The number of a write transaction, or of the last one a reader sees. *)
 
@@ -43,7 +49,7 @@ val id : _ txn -> int
 
 val begin_write : t -> [ `W ] txn
 val child : [ `W ] txn -> [ `W ] txn
-val commit_child : [ `W ] txn -> unit
+val commit_child : [ `W ] txn -> into:[ `W ] txn -> unit
 
 val writes : _ txn -> int
 (** How many there have been, tried ones included. *)

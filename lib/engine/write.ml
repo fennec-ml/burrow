@@ -20,13 +20,17 @@ let encode doc =
 
 let note t (w : work) c index (e : Index.entries) = Catalog.note w t.catalog c index ~multikey:e.opened ~cut:e.cut
 
+let duplicate (w : work) (spec : Key.spec) key =
+  w.clash <- Some (spec, key);
+  Refused.duplicate ~index:spec.name key
+
 let check_unique (w : work) (index : Catalog.index) ~id doc keys =
   if index.spec.unique then
     List.iter
       (fun key ->
         let same = Store.entries_of w.txn index.table { lo = key; hi = Index.successor key } in
         if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
-          Refused.duplicate ~index:index.spec.name (match Key.of_document index.spec doc with k :: _ -> k | [] -> []))
+          duplicate w index.spec (List.find (fun values -> String.equal (Index.key index.spec values) key) (Key.of_document index.spec doc)))
       keys
 
 let enter (w : work) (index : Catalog.index) ~id key = Store.put w.txn index.table (key ^ id) id
@@ -63,21 +67,25 @@ let move t w c ~id moves =
 
 (* ---- single documents ---------------------------------------------------------------------------------- *)
 
-let with_id doc =
+let new_id () = Bson.Object_id (Id.object_id ())
+
+let with_id make_id doc =
   match Bson.get doc "_id" with
   | Some id -> (id, doc)
   | None ->
-    let id = Bson.Object_id (Id.object_id ()) in
+    let id = make_id () in
     (id, Bson.Document (("_id", id) :: Bson.fields doc))
 
-let insert t (w : work) c doc =
-  let id, doc = with_id doc in
+let ids = Key.spec ~unique:true ~name:"_id_" (Bson.doc [ ("_id", Bson.Int 1) ])
+
+let insert t (w : work) c ?(make_id = new_id) doc =
+  let id, doc = with_id make_id doc in
   let key = Index.id id in
   if not (valid c doc) then Refused.invalid doc;
   let encoded = encode doc in
   let moves = moves w c ~check:true ~id:key ~after:doc () in
   let records = Catalog.create t.catalog w c in
-  if not (Store.add w.txn records key encoded) then Refused.duplicate ~index:"_id_" [ id ];
+  if not (Store.add w.txn records key encoded) then duplicate w ids [ id ];
   if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
   move t w c ~id:key moves;
   Oplog.append t.log w.txn Insert ~ns:c.name ~id (Some encoded);
@@ -120,37 +128,37 @@ let modify t w c selector change before =
   if after != before then replace t w c ~before after;
   after
 
-let upsert t w c selector change =
-  let doc = snd (with_id (Modifier.insert change selector)) in
+let upsert t w c ?(make_id = new_id) selector change =
+  let doc = snd (with_id make_id (Modifier.insert change selector)) in
   let id = insert t w c doc in
   (doc, { matched = 0; modified = 0; upserted = Some id })
 
-let update t w c ~multi ~upsert:wanted ?filters selector change =
-  let selector = Matcher.compile selector and change = Modifier.compile ?filters change in
-  match targets w c (query ~multi selector) with
-  | [] when wanted -> snd (upsert t w c selector change)
+let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector change =
+  let selector = Matcher.compile ?vars selector and change = Modifier.compile ?filters ?vars change in
+  match targets w c (query ?sort ~multi selector) with
+  | [] when wanted -> snd (upsert t w c ?make_id selector change)
   | found ->
-    let one n before = if modify t w c selector change before == before then n else n + 1 in
+    let one n before = Catalog.keep_pace w; if modify t w c selector change before == before then n else n + 1 in
     let modified = List.fold_left one 0 found in
     { matched = List.length found; modified; upserted = None }
 
-let remove t w c ~multi selector =
-  let found = targets w c (query ~multi (Matcher.compile selector)) in
-  List.iter (delete t w c) found;
+let remove t w c ~multi ?vars selector =
+  let found = targets w c (query ~multi (Matcher.compile ?vars selector)) in
+  List.iter (fun doc -> Catalog.keep_pace w; delete t w c doc) found;
   List.length found
 
-let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters what =
+let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?make_id what =
   let found = match targets w c { q with limit = 1 } with [] -> None | d :: _ -> Some d in
   match (what, found) with
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
   | `Remove, Some d -> delete t w c d; (Some d, None, { matched = 1; modified = 1; upserted = None })
   | `Update change, _ -> (
-    let change = Modifier.compile ?filters change in
+    let change = Modifier.compile ?filters ?vars change in
     match found with
     | Some before ->
       let after = modify t w c q.selector change before in
       (Some before, Some after, { matched = 1; modified = (if after == before then 0 else 1); upserted = None })
-    | None when wanted -> let doc, updated = upsert t w c q.selector change in (None, Some doc, updated)
+    | None when wanted -> let doc, updated = upsert t w c ?make_id q.selector change in (None, Some doc, updated)
     | None -> (None, None, { matched = 0; modified = 0; upserted = None }))
 
 let output t w (o : Output.t) docs =

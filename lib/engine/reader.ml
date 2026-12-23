@@ -33,6 +33,7 @@ let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int
     if skip = 0 && found <> [] then Seq.return found else Seq.empty
   | _ ->
     let rec go ((scan, close) as s) skip limit () =
+      Catalog.keep_pace w;
       if limit = 0 || Scan.at_end scan then (close (); Seq.Nil)
       else if skip > 0 && plan.exact then go s (skip - Scan.skip scan ~most:skip) limit ()
       else
@@ -54,6 +55,7 @@ let sorted (w : _ Catalog.work) records selector order ~skip ~limit (plan : Plan
   let sort = Sort.create ~skip ~limit in
   let close = Store.hold w.txn (fun () -> Sort.close sort) in
   while not (Scan.at_end scan) do
+    Catalog.keep_pace w;
     List.iter (fun raw -> if matches raw then Sort.add sort raw ~key:(key raw)) (Sort.take sort scan test order)
   done;
   close_scan ();
@@ -176,6 +178,7 @@ let count (w : _ Catalog.work) c selector =
     let plan = told c selector (plan w c records selector no_order ~limited:false) in
     let scan, close = open_ w.txn records plan and test = test selector plan and matches = matches selector in
     let rec go n =
+      Catalog.keep_pace w;
       if Scan.at_end scan then (close (); n)
       else if plan.exact then go (n + Scan.skip scan ~most:max_int)
       else
@@ -210,19 +213,20 @@ let distinct w c selector key =
 let get (w : _ Catalog.work) c id =
   Option.bind (Catalog.table w c) (fun records -> Option.map Raw.decode (Store.find w.txn records (Index.id id)))
 
-let aggregate ?most w catalog c stages =
+let aggregate ?most ?vars (w : _ Catalog.work) catalog c stages =
   let read name selector =
     match Catalog.existing catalog name with
     | Some c -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (all_matching w c (Matcher.compile selector))
     | None -> Seq.empty
   in
   let head = Aggregate.split stages in
-  let rest = Aggregate.compile ~read head.rest in
-  let q = Observer.query (Backend.query ~selector:head.selector ~sort:head.sort ~skip:head.skip ?limit:head.limit ()) in
+  let compile stages = Aggregate.compile ?vars ~read ?pace:w.pace stages in
+  let rest = compile head.rest in
+  let q = Observer.query ?vars (Backend.query ~selector:head.selector ~sort:head.sort ~skip:head.skip ?limit:head.limit ()) in
   let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (planned w c records q) in
   let results stages docs = List.concat (List.of_seq (limited_to most (Seq.map (fun d -> [ d ]) (Aggregate.run stages docs)))) in
   let in_place =
-    Option.bind (Grouping.of_stages head.rest) (fun (by, after) -> grouped w (Fields by) found ~give:(results (Aggregate.compile ~read after)))
+    Option.bind (Grouping.of_stages head.rest) (fun (by, after) -> grouped w (Fields by) found ~give:(results (compile after)))
   in
   match in_place with
   | Some docs -> docs

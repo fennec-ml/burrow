@@ -2,12 +2,12 @@ open Query
 
 type query = { selector : Matcher.t; order : Sorter.t; skip : int; limit : int; projection : Projection.t }
 
-let query (q : Backend.query) =
-  { selector = Matcher.compile q.selector;
+let query ?vars (q : Backend.query) =
+  { selector = Matcher.compile ?vars q.selector;
     order = Sorter.compile q.sort;
     skip = max 0 q.skip;
     limit = abs q.limit;
-    projection = Projection.compile q.fields }
+    projection = Projection.compile ?vars q.fields }
 
 let project q doc =
   if Projection.positional q.projection then Projection.apply ?position:(Matcher.position q.selector doc) q.projection doc
