@@ -104,7 +104,7 @@ let rec save t id =
             Atomic.set t.saved newest);
       save t id
 
-let sync t = within t (fun () -> save t (L.newest t.env))
+let sync ?upto t = within t (fun () -> save t (match upto with Some id -> id | None -> L.newest t.env))
 let confirm t id = if t.durability = Full then within t (fun () -> save t id)
 let durability t = t.durability
 let saving t = Atomic.get t.saving <> None
@@ -224,6 +224,11 @@ let hold txn release =
       txn.held <- List.filter (fun h -> h != held) txn.held;
       release ()
     end
+
+let briefly txn f =
+  let before = txn.held in
+  txn.held <- [];
+  Fun.protect f ~finally:(fun () -> let_go txn; txn.held <- before)
 
 let estimate txn db range = Scan.estimate txn.raw db range
 

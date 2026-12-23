@@ -61,12 +61,13 @@ let get (ask : Ask.t) =
 (* ---- changing ------------------------------------------------------------------------------------------ *)
 
 let coerced p (v : Bson.t) =
-  match (p.kind, v) with
-  | _, Bool b -> Bool.to_int b
-  | _, v -> (
-    match Fields.whole v with
-    | Some n -> n
-    | None -> Refused.refuse 2 "Failed validating %s: Unable to coerce value to integral type" p.name)
+  let no why = Refused.refuse 2 "Failed validating %s: %s" p.name why in
+  match (v, Bson.as_float v) with
+  | Bool b, _ -> Bool.to_int b
+  | _, None -> no "Unable to coerce value to integral type"
+  | _, Some f when not (Float.is_finite f) -> no "Unable to coerce NaN/Inf to integral type"
+  | _, Some f when Float.abs f > 0x1p63 -> no "Out of bounds coercing to integral value"
+  | _ -> Option.get (Fields.whole v)
 
 let change server p n =
   (match p.kind with

@@ -168,9 +168,9 @@ let cap t w (c : collection) ~size =
   ignore (Write.records t w c);
   let capped = begin_anew t w (Printf.sprintf "tmp%s.convertToCapped.%s" (Id.random_id ~n:5 ()) c.name) c (Kind.capped size) in
   take_documents t w ~from:c capped;
-  take_place t w capped ~of_:c [ ("filled", Bool true) ]
+  take_place t w capped ~of_:c [ ("filled", Bson.int size) ]
 
-let fill t w (into : collection) docs =
+let fill t w (into : collection) : Output.writing =
   Views.refuse w into;
   let kind = Catalog.kind w into in
   (match kind with
@@ -180,9 +180,11 @@ let fill t w (into : collection) docs =
   let specs = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) into.indexes in
   let specs = List.filter (fun spec -> not (Key.known spec (List.map (fun (i : Catalog.index) -> i.spec) c.indexes))) specs in
   List.iter (fun spec -> tell_of_indexes t w c [ spec ]) specs;
-  List.iter (fun doc -> Catalog.keep_pace w; ignore (Write.insert t w c doc)) docs;
-  List.iter (fun spec -> fill_index t w c (Catalog.add_index t.catalog w c spec ~ready:true)) specs;
-  take_place t w c ~of_:into []
+  let finish () =
+    List.iter (fun spec -> fill_index t w c (Catalog.add_index t.catalog w c spec ~ready:true)) specs;
+    take_place t w c ~of_:into []
+  in
+  { push = (fun doc -> Catalog.keep_pace w; ignore (Write.insert t w c doc); true); finish }
 
 (* ---- as the log says --------------------------------------------------------------------------------------------- *)
 

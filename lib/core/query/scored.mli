@@ -4,11 +4,12 @@
     other can have. It is there only if something asks for it, and nobody outside sees it.
 
     {[
-      let doc = Scored.put 1.5 (Bson.doc [ ("a", Bson.int 1) ]) in
+      let doc = Scored.put (Some 1.5) (Bson.doc [ ("a", Bson.int 1) ]) in
       Scored.find doc = Float 1.5 && Scored.bare doc = Bson.doc [ ("a", Bson.int 1) ]
     ]} *)
 
-val put : float -> Bson.t -> Bson.t
+val put : float option -> Bson.t -> Bson.t
+(** As it is, if there is no score. *)
 
 val find : Bson.t -> Bson.t
 (** {!none} where there is none. *)

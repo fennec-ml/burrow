@@ -87,6 +87,16 @@ let%test_unit "documents change" =
       finds c "nor when they are gone" [] {|{"$text": {"$search": "water"}}|};
       finds c "the others are there" [ 1 ] {|{"$text": {"$search": "kaffee"}}|})
 
+let%test_unit "each of many is changed once, though it has another place in the index then" =
+  everywhere (fun db ->
+      let c = collection db "many" and tea = of_json {|{"$text": {"$search": "tea"}}|} in
+      index c {|{"a": "text"}|};
+      transaction (fun () -> for n = 1 to 1000 do ignore (insert c (of_json (Printf.sprintf {|{"_id": %d, "a": "green tea", "n": 0}|} n))) done);
+      check_eq "changed" ~expected:1000 ~got:(update c ~multi:true ~upsert:false tea (of_json {|{"$inc": {"n": 1}, "$set": {"a": "black tea"}}|}));
+      check_eq "once" ~expected:1000 ~got:(count c (of_json {|{"$text": {"$search": "black"}, "n": 1}|}));
+      check_eq "removed" ~expected:1000 ~got:(remove c tea);
+      check_eq "nothing is left" ~expected:0 ~got:(count c (of_json {|{"$text": {"$search": "tea"}}|})))
+
 let%test_unit "what a transaction writes" =
   everywhere (fun db ->
       let c = filled db in

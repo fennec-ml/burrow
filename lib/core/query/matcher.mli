@@ -29,8 +29,11 @@ val both : t -> t -> t
 val source : t -> Bson.t
 (** What it was compiled from. *)
 
+val paths : t -> string list option
+(** The paths the answer depends on, see {!Expr.paths}; [None] when that is the whole document. *)
+
 val fields : t -> string list option
-(** The top-level fields the answer depends on; [None] when that is the whole document. *)
+(** The top-level fields among them. *)
 
 val position : t -> Bson.t -> int option
 (** The element that made a matching document match: what [$] stands for in an update or a projection. *)

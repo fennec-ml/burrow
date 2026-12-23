@@ -4,7 +4,7 @@ type work = [ `W ] Catalog.work
 
 let duplicate (w : work) (spec : Key.spec) key =
   w.clash <- Some (spec, key);
-  Refused.duplicate ~index:spec.name key
+  Key.duplicate spec key
 
 let check_alone (w : work) (index : Catalog.index) ~id doc =
   List.iter (fun key ->

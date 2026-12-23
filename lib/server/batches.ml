@@ -105,7 +105,7 @@ let none ns = reply ~id:0L ~ns ~first:true []
 
 (* ---- those after it ------------------------------------------------------------------------------------- *)
 
-let more = Fields.[ ("getMore", Long); ("collection", Text); ("batchSize", Count); ("term", Any); ("lastKnownCommittedOpTime", Any); ("includeQueryStatsMetrics", Flag) ]
+let more = Fields.[ ("getMore", Long); ("collection", Text); ("batchSize", Count); ("term", Long); ("lastKnownCommittedOpTime", Any); ("includeQueryStatsMetrics", Flag) ]
 
 (* what is still to come is waited for so long, if the client does not say *)
 let patience = 1.

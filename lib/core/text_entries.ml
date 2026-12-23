@@ -18,6 +18,6 @@ let answers t docs ({ search; prefix; beside; _ } : _ Text_way.t) ~scored =
   let lookup = Text_index.lookup search t.memory.table (fun id -> Some (document id)) in
   let answer ({ id; score; _ } : Text_index.found) =
     let doc = document id in
-    if Matcher.matches beside doc then Some (int_of_string id, if scored then Scored.put score doc else doc) else None
+    if Matcher.matches beside doc then Some (int_of_string id, Scored.put (if scored then Some score else None) doc) else None
   in
   Seq.filter_map answer (Seq.unfold (fun (reading : Text_index.reading) -> reading.next lookup) (search.all ~prefix ~scored))

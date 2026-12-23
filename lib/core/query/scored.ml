@@ -1,7 +1,8 @@
 let field = "\000textScore"
 let none = Fold.missing
 
-let put score (doc : Bson.t) = match doc with Document fields -> Bson.Document ((field, Bson.Float score) :: fields) | v -> v
+let put score (doc : Bson.t) =
+  match (score, doc) with Some score, Document fields -> Bson.Document ((field, Bson.Float score) :: fields) | _ -> doc
 let find : Bson.t -> Bson.t = function Document ((name, score) :: _) when name == field -> score | _ -> none
 let bare : Bson.t -> Bson.t = function Document ((name, _) :: fields) when name == field -> Document fields | v -> v
 

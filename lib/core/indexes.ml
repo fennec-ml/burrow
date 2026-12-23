@@ -28,7 +28,7 @@ let moved ~at ~before ~after ({ spec; entries; arrays; words } as index) =
     let rest = List.fold_left (fun all key -> Entries.remove key at all) entries (Key.minus was.keys is.keys) in
     let add all key =
       try Entries.add ~alone:spec.unique key at all with
-      | Entries.Taken -> Refused.duplicate ~index:spec.name (Option.fold ~none:[] ~some:(Key.values spec ~of_key:(String.equal key)) after)
+      | Entries.Taken -> Key.duplicate spec (Option.fold ~none:[] ~some:(Key.values spec ~of_key:(String.equal key)) after)
     in
     { spec; entries = List.fold_left add rest gained; arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays);
       words = Option.map (fun words -> Text_entries.moved spec words ~at ~before ~after) words }
@@ -149,11 +149,11 @@ let add t (spec : Key.spec) docs =
   let empty = { spec; entries = Entries.empty; arrays = List.map (fun _ -> 0) spec.fields; words } in
   let enter index (at, doc) = moved ~at ~before:None ~after:(Some doc) index in
   (* many texts at once are less work, but where none may come twice each is looked at by itself *)
-  let index =
+  let filled =
     match words with
     | Some words when not spec.unique -> { empty with words = Some (Text_entries.enter spec words docs) }
     | _ -> Seq.fold_left enter empty docs
   in
-  make (index :: Option.fold ~none:[] ~some:(fun t -> t.all) t)
+  make (Option.fold ~none:[] ~some:(fun t -> t.all) t @ [ filled ])
 
 let drop t name = match List.filter (fun i -> i.spec.name <> name) t.all with [] -> None | all -> Some (make all)

@@ -181,7 +181,7 @@ let placing s doc =
   let id = id_of doc and at = Docs.next s.docs in
   match Entries.add ~alone:true (Key_codec.encode id) at s.ids with
   | ids -> { s with docs = Docs.add doc s.docs; ids; indexes = move s at ~after:doc () }
-  | exception Entries.Taken -> Refused.duplicate ~index:"_id_" [ id ]
+  | exception Entries.Taken -> Refused.duplicate ~index:"_id_" [ ("_id", id) ]
 
 let adding way s doc =
   Limits.check way doc;
@@ -360,12 +360,12 @@ let aggregate ?others t stages =
   let pipeline = Aggregate.compile ~indexes:(indexes t) stages in
   let first, rest = Aggregate.split pipeline in
   let scored cur scored = { cur with query = { cur.query with scored } } in
-  let read = Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (scored (find c ~selector ()) true)) ()) others in
+  let read = Option.map (fun other ?only:_ name selector () -> (let c = other name in window (Atomic.get c.state) (scored (find c ~selector ()) true)) ()) others in
   let of_other = Option.map (fun other name -> indexes (other name)) others in
   let cur = find t ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
-  let docs = Aggregate.run ?read ?indexes:of_other rest (window (state cur) (scored cur (Aggregate.scored rest))) in
+  let docs = lazy (Aggregate.run ?read ?indexes:of_other rest (window (state cur) (scored cur (Aggregate.scored rest)))) in
   match Aggregate.output pipeline with
-  | None -> docs
+  | None -> Lazy.force docs
   | Some o ->
     let target =
       match others with
@@ -379,8 +379,10 @@ let aggregate ?others t stages =
     in
     let write_into target =
       match o.how with
-      | Anew -> ignore (remove target (Document [])); insert_all target docs
-      | Merged merging -> Output.merge_into { indexes = indexes target; insert = (fun d -> insert_all target [ d ]); update = update target } merging docs
+      | Anew -> let docs = Lazy.force docs in ignore (remove target (Document [])); insert_all target docs
+      | Merged merging ->
+        let into = Output.merge_into { indexes = indexes target; insert = (fun d -> insert_all target [ d ]); update = update target } merging in
+        Output.write into (Lazy.force docs)
     in
     let rec write () =
       let d = draft target in

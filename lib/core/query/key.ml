@@ -85,7 +85,7 @@ let about_places kind given =
     | Some (_, f) when List.mem f [ 1.; 2.; 3.; 4. ] -> (Cell.sphere, [ (version, Bson.Int (int_of_float f)) ])
     | Some (v, _) -> no_index "unsupported geo index version { 2dsphereIndexVersion : %s }, only versions: [1,2,3,4] are supported" (Bson.to_string v))
   | Plane ->
-    let bits = Option.map (fun (_, f) -> int_of_float f) (number "bits") in
+    let bits = Option.bind (number "bits") (fun (v, _) -> Num.whole v) in
     let bound name default = Option.fold ~none:default ~some:snd (number name) in
     let from = bound "min" (-180.) and until = bound "max" 180. in
     Option.iter (fun n -> if n < 1 || n > 32 then Refused.refuse 72 "bits for hash must be > 0 and <= 32, but %d bits were specified" n) bits;
@@ -318,6 +318,7 @@ let rec minus a b =
   | x :: a', y :: b' -> ( match String.compare x y with 0 -> minus a' b' | c when c < 0 -> x :: minus a' b | _ -> minus a b')
 
 let values spec doc ~of_key = List.find (fun values -> of_key (key spec values)) (tuples spec doc)
+let duplicate (spec : spec) values = Refused.duplicate ~index:spec.name (List.map2 (fun (f : field) v -> (f.name, v)) spec.fields values)
 
 let reads (spec : spec) =
   let own = List.map (fun (f : field) -> f.path.name) spec.fields in

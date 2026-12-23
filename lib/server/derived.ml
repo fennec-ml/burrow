@@ -66,16 +66,15 @@ let documents ask name stages =
     Seq.of_dispenser (fun () -> Oplog_reader.next ~pace:(Ask.pace ask) reader)
   | _ -> Seq.empty
 
-(* What there is not is not asked: so [$near], which no stage can have, is nothing but a selector that finds nothing. *)
-let is_there ask name = name = "system.views" || Ask.is_log ask name
-let run ask ?vars name stages = if is_there ask name then Aggregate.run ~pace:(Ask.pace ask) (Aggregate.compile ?vars stages) (documents ask name stages) else []
-let all ask name stages = run ask name stages
+(* Where nothing is, nothing is found, also by what else would need an index. *)
+let all ask ?vars name stages =
+  if List.mem name (names ask) then Aggregate.run ~pace:(Ask.pace ask) (Aggregate.compile ?vars stages) (documents ask name stages) else []
 
 let find ask ?vars name ~sort ?(skip = 0) ?(limit = 0) ~fields selector : Cursors.source =
   if Ask.is_log ask name && (sort = Bson.Document [] || Hint.is_natural sort) then
     let backwards = Bson.get_int sort "$natural" = Some (-1) in
     read_log ask ?vars ~backwards ~skip ~limit:(if limit = 0 then max_int else limit) ~fields selector
-  else Ready { rest = List.map Limits.encode_made (run ask ?vars name (Aggregate.of_find ~sort ~skip ~limit ~fields selector)) }
+  else Ready { rest = List.map Limits.encode_made (all ask ?vars name (Aggregate.of_find ~sort ~skip ~limit ~fields selector)) }
 
 let drop ask name =
   if Ask.is_log ask name then Refused.refuse 5255000 "can't drop live oplog while replicating";

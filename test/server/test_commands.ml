@@ -181,6 +181,9 @@ let%test_unit "a pipeline that writes into another database" =
       is "with what its own database has" "cursor.firstBatch.2.own.0._id" (i 2) (there [ ("find", s "a") ]);
       aggregate (i 1) [ [ ("$documents", l [ d [ ("_id", i 1) ] ]) ]; own; [ ("$merge", d [ ("into", into "b") ]) ] ];
       is "from no collection" "cursor.firstBatch.0.own.0._id" (i 1) (there [ ("find", s "b") ]);
+      ignore (run (insert ~into:"many" (numbered 2500)));
+      aggregate (s "many") [ [ ("$match", d [ ("_id", d [ ("$gte", i 100) ]) ]) ]; [ ("$out", into "many") ] ];
+      is "in several parts" "n" (i 2400) (there [ ("count", s "many") ]);
       refused 31321 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "admin"); ("coll", s "a") ]) ] ]);
       refused 31320 (fun () -> aggregate (s "c") [ [ ("$merge", d [ ("into", d [ ("db", s "local"); ("coll", s "a") ]) ]) ] ]);
       refused 73 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "a.b"); ("coll", s "a") ]) ] ]))

@@ -36,6 +36,29 @@ let%test_unit "an update changes all it matches or none" =
       check_docs "as before" before (Engine.find db c all);
       check_ids "and in the index" [ "3" ] (Engine.find db c (d [ ("n", i 3) ])))
 
+(* more than are in memory at the same time *)
+let%test_unit "each of many is changed once, and removed once" =
+  let many = 1500 in
+  let made = List.init many (fun n -> doc n [ ("n", i n); ("tags", l [ i n; i (n + 1) ]) ]) in
+  with_docs made (fun db c ->
+      index db c [ ("n", up) ];
+      index db c [ ("tags", up) ];
+      let from_zero name = d [ (name, d [ ("$gte", i 0) ]) ] and add what = d [ ("$inc", d [ ("n", i 1000); ("m", i 1) ]); ("$push", d [ ("tags", s what) ]) ] in
+      let changed what times ?hint selector =
+        let r = Engine.update db c ?hint ~multi:true ~upsert:true selector (add what) in
+        check (what ^ ": so many") (r = { matched = many; modified = many; upserted = None });
+        check_eq (what ^ ": once each") ~expected:many ~got:(Engine.count db c (d [ ("m", i times) ]));
+        check_eq (what ^ ": also in the index") ~expected:many ~got:(Engine.count db c (d [ ("n", d [ ("$gte", i (1000 * times)) ]) ]))
+      in
+      changed "as they lie" 1 all;
+      (* each goes ahead of those that are still to come *)
+      changed "by an index" 2 ~hint:"n_1" (from_zero "n");
+      changed "by one with several entries" 3 ~hint:"tags_1" (from_zero "tags");
+      check_eq "a few" ~expected:700 ~got:(Engine.remove db c (d [ ("_id", d [ ("$gte", i 800) ]) ]));
+      check_eq "by an index" ~expected:500 ~got:(Engine.remove db c (d [ ("n", d [ ("$gte", i 3300) ]) ]));
+      check_eq "all the others" ~expected:300 ~got:(Engine.remove db c all);
+      check "nothing is left" (Engine.find db c all = [] && Engine.find db c (from_zero "n") = []))
+
 let%test_unit "counts of what matched and what changed" =
   with_docs (List.init 4 (fun n -> doc n [ ("n", i (min n 2)) ])) (fun db c ->
       let r = Engine.update db c ~multi:true ~upsert:false all (set [ ("n", i 2) ]) in

@@ -105,7 +105,8 @@ let rec known t ~again all () =
 (* Of each only its key is kept, and what it is sorted by. *)
 let sorted t (q : Observer.query) others =
   let only = List.filter_map (fun (name, _) -> if name == Scored.field then None else Some (Path.top name)) (Sorter.fields q.order) in
-  let with_document raw (known : known) = (known, Option.fold ~none:Fun.id ~some:Scored.put known.score (Raw.decode ~only raw)) in
+  let decode = Raw.decode ~only in
+  let with_document raw (known : known) = (known, Scored.put known.score (decode raw)) in
   let seen = Hashtbl.create 64 in
   let of_texts (raw, (known : known), _) =
     if others <> None then Hashtbl.replace seen known.key ();

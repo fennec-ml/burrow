@@ -7,7 +7,7 @@ let of_json text = Ejson.of_string text
 let score = {|{"$meta": "textScore"}|}
 
 (* what [$text] has found: a document with an [_id] of 1 has a score of 1.5, and so on *)
-let found = List.map (fun n -> Scored.put (float_of_int n +. 0.5) (of_json (Printf.sprintf {|{"_id": %d, "x": %d}|} n (n mod 2)))) [ 1; 2; 3 ]
+let found = List.map (fun n -> Scored.put (Some (float_of_int n +. 0.5)) (of_json (Printf.sprintf {|{"_id": %d, "x": %d}|} n (n mod 2)))) [ 1; 2; 3 ]
 
 let gives what stages expected =
   let find, rest = Aggregate.split (Aggregate.compile (List.map of_json ({|{"$match": {"$text": {"$search": "tea"}}}|} :: stages))) in

@@ -349,7 +349,7 @@ let pattern sort =
   Bson.Document (List.mapi part (Bson.fields sort))
 
 let sorted asked ~given ?(simple = true) input =
-  let most = Option.map (fun limit -> asked.skip + limit) asked.limit in
+  let most = Option.map (Num.sum asked.skip) asked.limit in
   let about =
     [ ("sortPattern", pattern asked.sort); ("memLimit", number (100 * 1024 * 1024)) ]
     @ (match most with Some n -> [ ("limitAmount", number n) ] | None -> [])

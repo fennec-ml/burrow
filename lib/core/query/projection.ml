@@ -182,15 +182,22 @@ let computing ?(vars = []) ?(late = false) read =
   in
   if late then read ~late else try read ~late with Refused _ as mistake -> ignore (read ~late:true); raise mistake
 
+(* the paths of all that is kept or made *)
+let rec paths_in tree =
+  let paths = function
+    | _, Drop -> []
+    | name, Tree sub -> ( match paths_in sub with [] -> [ name ] | paths -> List.map (fun path -> name ^ "." ^ path) paths)
+    | name, (Keep | Compute _) -> [ name ]
+  in
+  List.concat_map paths tree.nodes
+
 let read ~stage compute fields =
   let r = { stage; compute; chosen = seed; stay = None; cut = []; id = false; meta = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || r.meta || (r.element && r.cut = [])) in
   let chosen = grown r.chosen in
   let tree = if others || find "_id" chosen <> None then chosen else of_nodes (("_id", Keep) :: chosen.nodes) in
-  let stay = List.filter_map (function _, Drop -> None | name, _ -> Some name) tree.nodes in
-  let also names = List.sort_uniq String.compare (List.rev_append stay names) in
-  let reads = if others then None else Option.map also (Expr.fields (Document fields)) in
+  let reads = if others then None else Option.map (List.append (paths_in tree)) (Expr.paths (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
 let read_all ~stage ?vars ?late fields = computing ?vars ?late (fun compute -> read ~stage compute fields)
@@ -377,7 +384,8 @@ let in_turn ts =
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 
-let fields t = t.reads
+let paths t = t.reads
+let fields t = Option.map Path.tops t.reads
 let picks t = (not t.others) && t.cuts = [] && List.for_all (function _, (Keep | Drop) -> true | _, (Compute _ | Tree _) -> false) t.tree.nodes
 let shows t name = match find name t.tree with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree with None -> t.others | Some Keep -> true | Some _ -> false
