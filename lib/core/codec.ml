@@ -82,8 +82,8 @@ let decimal_at s at =
 
 (* ---- writing ------------------------------------------------------------------------------ *)
 
-(* One growing buffer; a length is written once what it counts is there. *)
-type out = { mutable bytes : Bytes.t; mutable at : int }
+(* One growing buffer; a length is written once what it counts is there. [level] is how many documents and arrays are open. *)
+type out = { mutable bytes : Bytes.t; mutable at : int; mutable level : int; deepest : int }
 
 let room o n =
   let have = Bytes.length o.bytes in
@@ -109,8 +109,14 @@ let add_name o s =
 
 let measured o write =
   let from = room o 4 in
+  o.level <- o.level + 1;
   write ();
+  (* an empty one, of five bytes, does not count *)
+  if o.level > o.deepest && o.at > from + 5 then Refused.refuse 15 "Document exceeds maximum nesting depth of %d" o.deepest;
+  o.level <- o.level - 1;
   Bytes.set_int32_le o.bytes from (Int32.of_int (o.at - from))
+
+let in_order options = String.of_seq (List.to_seq (List.sort Char.compare (List.of_seq (String.to_seq options))))
 
 let tag : Bson.t -> int = function
   | Float _ -> 0x01
@@ -154,7 +160,7 @@ and add_value o (v : Bson.t) =
   | Bool x -> add_byte o (Bool.to_int x)
   | Date ms | Int64 ms -> add_int64 o ms
   | Null | Min_key | Max_key -> ()
-  | Regex { pattern; options } -> add_name o pattern; add_name o options
+  | Regex { pattern; options } -> add_name o pattern; add_name o (in_order options)
   | Code_with_scope (code, scope) -> measured o (fun () -> add_string o code; add_document o scope)
   | Int n -> if Bson.is_int32 n then add_int32 o n else add_int64 o (Int64.of_int n)
   | Timestamp { t; i } -> add_int32 o i; add_int32 o t
@@ -175,16 +181,29 @@ let rec add_part o name = function
 
 and add_parts o l = measured o (fun () -> List.iter (fun (name, p) -> add_part o name p) l; add_byte o 0)
 
-let written write =
-  let o = { bytes = Bytes.create 256; at = 0 } in
+let written ?(deepest = max_int) write =
+  let o = { bytes = Bytes.create 256; at = 0; level = 0; deepest } in
   write o;
   Bytes.sub_string o.bytes 0 o.at
 
-let encode : Bson.t -> string = function
-  | Document d -> written (fun o -> add_document o d)
+let encode ?deepest (doc : Bson.t) =
+  match doc with
+  | Document d -> written ?deepest (fun o -> add_document o d)
   | _ -> invalid_arg "Codec: only a document can stand alone"
 
 let assemble parts = written (fun o -> add_parts o parts)
+
+(* about as much as it takes, so that the buffer need not grow *)
+let rec likely = function
+  | Value _ -> 32
+  | Raw doc -> String.length doc + 16
+  | Raws docs -> List.fold_left (fun n doc -> n + String.length doc + 10) 16 docs
+  | Parts parts -> List.fold_left (fun n (_, part) -> n + likely part) 32 parts
+
+let assemble_after n parts =
+  let o = { bytes = Bytes.create (n + likely (Parts parts) + 128); at = n; level = 0; deepest = max_int } in
+  add_parts o parts;
+  (o.bytes, o.at)
 
 (* ---- reading ---------------------------------------------------------------------------------
 
@@ -241,10 +260,12 @@ let rec value s tag at stop depth : Bson.t =
   | 0x04 -> Array (elements s at stop depth)
   | 0x05 ->
     let n = int32 s at stop and subtype = Char.code s.[at + 4] in
-    if subtype = 2 && n >= 4 then Binary { subtype; data = String.sub s (at + 9) (n - 4) }
-    else Binary { subtype; data = String.sub s (at + 5) n }
+    let from = at + 5 in
+    if subtype <> 2 then Binary { subtype; data = String.sub s from n }
+    else if n < 4 || int32 s from stop <> n - 4 then malformed "an old binary with two lengths"
+    else Binary { subtype; data = String.sub s (from + 4) (n - 4) }
   | 0x07 -> Object_id (hex s at)
-  | 0x08 -> Bool (s.[at] <> '\000')
+  | 0x08 -> ( match s.[at] with '\000' -> Bool false | '\001' -> Bool true | _ -> malformed "neither true nor false")
   | 0x09 -> Date (String.get_int64_le s at)
   | 0x06 | 0x0a -> Null
   | 0x0b ->
@@ -296,7 +317,10 @@ and elements s at stop depth =
 
 let length_at s at = int32 s at (String.length s)
 let decode_at s at : Bson.t * int = (Document (document s at (String.length s) 0), at + length_at s at)
-let decode s : Bson.t = Document (document s 0 (String.length s) 0)
+
+let decode s : Bson.t =
+  if length_at s 0 <> String.length s then malformed "a length that is not that of the document";
+  Document (document s 0 (String.length s) 0)
 
 let is_name s at stop name =
   let n = String.length name in

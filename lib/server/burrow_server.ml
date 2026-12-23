@@ -6,32 +6,49 @@ module Replication = Replication
 type user = { name : string; password : string; roles : Role.t list }
 
 let user ?(roles = [ Role.Root ]) name ~password = { name; password; roles }
-let seeded = lazy (Mirage_crypto_rng_unix.use_default ())
-let peer address = Format.asprintf "%a" Eio.Net.Sockaddr.pp address
 
-let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?(users = []) ?(read_only = false) ?tls
-    ?(max_message_bytes = 48_000_000) ?(max_connections = 1000) ?(on_event = ignore) ?slow_ms databases =
+type replica_set = Replica_set.t
+
+let replica_set ?host name = Replica_set.make ?host name
+let seeded = lazy (Mirage_crypto_rng_unix.use_default ())
+let login u : Server.login = { user = u.name; credential = Scram.credential ~salt:(Mirage_crypto_rng.generate Scram.salt_length) u.password; roles = u.roles }
+let shown address = Format.asprintf "%a" Eio.Net.Sockaddr.pp address
+
+(* [host:port], as an address of MongoDB has it *)
+let host_and_port = function
+  | Unix.ADDR_INET (ip, port) ->
+    let ip = Unix.string_of_inet_addr ip in
+    Printf.sprintf "%s:%d" (if String.contains ip ':' then "[" ^ ip ^ "]" else ip) port
+  | ADDR_UNIX path -> path
+
+(* Answers are small, and not to wait for more; and who has vanished without a word is to be noticed. *)
+let prepare flow =
+  match Eio_unix.Resource.fd_opt flow with
+  | None -> lazy "localhost"
+  | Some fd ->
+    Eio_unix.Fd.use_exn "prepare" fd (fun fd ->
+        (try Unix.setsockopt fd TCP_NODELAY true; Unix.setsockopt fd SO_KEEPALIVE true with Unix.Unix_error _ -> ());
+        let here = Unix.getsockname fd in
+        lazy (host_and_port here))
+
+let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?(users = []) ?(read_only = false) ?replica_set ?tls
+    ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000) ?(on_event = ignore) ?slow_ms databases =
   Lazy.force seeded;
-  let logins = Hashtbl.create 8 in
-  List.iter
-    (fun u -> Hashtbl.replace logins u.name (Scram.credential ~salt:(Mirage_crypto_rng.generate Scram.salt_length) u.password, u.roles))
-    users;
-  let endpoint =
-    { Connection.server = { databases; cursors = Cursors.create (); read_only; max_message_bytes };
-      logins; secret = Mirage_crypto_rng.generate 32; slow_ms; heard = on_event; open_ = Atomic.make 0 }
-  in
+  let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~logins:(List.map login users) ?replica_set databases in
+  Server.look_after server;
+  let endpoint = Connection.endpoint ?slow_ms server in
   let broken peer e = on_event { Event.at = Unix.gettimeofday (); peer; user = None; what = Broken e } in
   let client flow address =
-    let peer = peer address in
+    let peer = shown address and reached = prepare flow in
     match tls with
-    | None -> Connection.serve endpoint flow ~peer
+    | None -> Connection.serve endpoint flow ~reached ~hear:on_event peer
     | Some config -> (
       match Tls_eio.server_of_flow config flow with
-      | flow -> Connection.serve endpoint flow ~peer
+      | flow -> Connection.serve endpoint flow ~reached ~hear:on_event peer
       | exception (Eio.Cancel.Cancelled _ as e) -> raise e
       | exception e -> broken peer e)
   in
-  let socket = Eio.Net.listen ~sw ~backlog:128 ~reuse_addr:true net addr in
+  let socket = Eio.Net.listen ~sw ~backlog:1024 ~reuse_addr:true net addr in
   Eio.Fiber.fork_daemon ~sw (fun () -> Eio.Net.run_server ~max_connections ~on_error:(broken "") socket client)
 
 let address_of net (e : Url.endpoint) =

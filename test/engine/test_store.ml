@@ -23,7 +23,7 @@ let filled store =
 let%test_unit "ranges, forwards and backwards" =
   with_store (fun store ->
       let t = filled store in
-      let scan ?rev lo hi = Store.read store (fun txn -> List.of_seq (Seq.map fst (Store.scan txn t ?rev { lo; hi }))) in
+      let scan ?rev lo hi = Store.read store (fun txn -> List.of_seq (Seq.map fst (Store.entries_of txn t ?rev { lo; hi }))) in
       let is what expected got = check_eq what ~show:(String.concat " ") ~expected ~got in
       is "all" letters (scan "" None);
       is "all, back" (List.rev letters) (scan ~rev:true "" None);
@@ -36,6 +36,14 @@ let%test_unit "ranges, forwards and backwards" =
           check_eq "counted" ~show:string_of_int ~expected:3 ~got:(Store.count txn t { lo = "b"; hi = Some "d" });
           check_eq "counted up to 2" ~show:string_of_int ~expected:2 ~got:(Store.count txn t ~most:2 Store.everything);
           check_eq "entries" ~show:string_of_int ~expected:5 ~got:(Store.entries txn t)))
+
+let%test_unit "a table of many entries, to its end" =
+  with_store (fun store ->
+      let all = List.init 20_000 (Printf.sprintf "%05d") in
+      let t = write store (fun txn -> let t = Store.db txn "t" in List.iter (fun k -> Store.put txn t k k) all; t) in
+      let read ?rev () = Store.read store (fun txn -> List.of_seq (Seq.map fst (Store.entries_of txn t ?rev Store.everything))) in
+      check "forwards" (read () = all);
+      check "backwards" (read ~rev:true () = List.rev all))
 
 let%test_unit "a reader keeps its state, and is used again" =
   with_store (fun store ->
@@ -57,15 +65,15 @@ let%test_unit "a child fails alone" =
           let c = Store.child w in
           check "added" (Store.add c t "y" "2");
           check "not twice" (not (Store.add c t "y" "3"));
-          Store.commit_child c);
+          Store.commit_child c ~into:w);
       Store.read store (fun txn -> check "only the second" (Store.get txn t "x" = None && Store.get txn t "y" = Some "2")))
 
 let%test_unit "a scan that is left early, or by an exception, leaves nothing open" =
   with_store (fun store ->
       let t = filled store in
       for _ = 1 to 2000 do
-        Store.read store (fun txn -> ignore (Seq.uncons (Store.scan txn t Store.everything)));
-        try Store.read store (fun txn -> Seq.iter (fun _ -> raise Exit) (Store.scan txn t Store.everything)) with Exit -> ()
+        Store.read store (fun txn -> ignore (Seq.uncons (Store.entries_of txn t Store.everything)));
+        try Store.read store (fun txn -> Seq.iter (fun _ -> raise Exit) (Store.entries_of txn t Store.everything)) with Exit -> ()
       done)
 
 let%test_unit "readers in several domains" =

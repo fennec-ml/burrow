@@ -21,7 +21,7 @@ let entry_of_bson d =
 let key lsn = let b = Bytes.create 8 in Bytes.set_int64_be b 0 lsn; Bytes.unsafe_to_string b
 let lsn_of key = String.get_int64_be key 0
 
-let end_ t txn ~rev = match Store.scan txn t.table ~rev Store.everything () with Cons ((key, _), _) -> lsn_of key | Nil -> 0L
+let end_ t txn ~rev = match Store.entries_of txn t.table ~rev Store.everything () with Cons ((key, _), _) -> lsn_of key | Nil -> 0L
 let last t txn = end_ t txn ~rev:true
 let first t txn = end_ t txn ~rev:false
 let resume t txn = t.next <- Int64.succ (last t txn)
@@ -49,11 +49,11 @@ let record t txn e =
 let trim t txn =
   let from = Int64.sub t.next (Int64.of_int (max 1 t.keep)) in
   if Int64.compare from 1L > 0 then
-    let old = List.of_seq (Store.scan txn t.table { lo = ""; hi = Some (key from) }) in
+    let old = List.of_seq (Store.entries_of txn t.table { lo = ""; hi = Some (key from) }) in
     List.iter (fun (key, _) -> ignore (Store.del txn t.table key)) old
 
 let after t txn lsn ~limit =
-  Store.scan txn t.table { lo = key (Int64.succ lsn); hi = None }
+  Store.entries_of txn t.table { lo = key (Int64.succ lsn); hi = None }
   |> Seq.take limit
   |> Seq.map (fun (_, data) -> entry_of_bson (Codec.decode data))
   |> List.of_seq

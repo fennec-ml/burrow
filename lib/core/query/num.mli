@@ -18,6 +18,9 @@ val plus : Bson.t -> Bson.t -> Bson.t
 val minus : Bson.t -> Bson.t -> Bson.t
 val times : Bson.t -> Bson.t -> Bson.t
 
+val over : Bson.t -> Bson.t -> Bson.t
+(** The quotient, a double or a decimal. *)
+
 val rem : Bson.t -> Bson.t -> Bson.t
 (** The second must not be zero. *)
 
@@ -43,6 +46,9 @@ val to_int32 : Bson.t -> int option
 val to_long : Bson.t -> int64 option
 (** As MongoDB makes a long of a number for its own use: a double loses its fraction, a decimal is rounded. [None] if it does
     not fit. *)
+
+val clamp : int64 -> int
+(** As an [int], or the nearest there is: it holds less than an [int64], above all in JavaScript. *)
 
 val to_float : Bson.t -> float
 (** NaN for what is no number. *)

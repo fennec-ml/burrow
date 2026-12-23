@@ -61,6 +61,11 @@ let times a b =
   | Float x, Int y -> Float (x *. float_of_int y)
   | _ -> widened mul_longs ( *. ) Decimal.mul a b
 
+let over a b =
+  match (a, b) with
+  | Decimal128 _, _ | _, Decimal128 _ -> of_decimal (Decimal.div (to_decimal a) (to_decimal b))
+  | _ -> Float (to_float a /. to_float b)
+
 let rem = widened (fun a b -> Some (Int64.rem a b)) Float.rem Decimal.rem
 let fitting op a b = match op a b with Float _ when is_whole a && is_whole b -> None | n -> Some n
 let add = fitting plus
@@ -84,6 +89,8 @@ let to_int32 v =
   match v with
   | Int n when is_int32 n -> Some n
   | v -> ( match to_int64 v with Some n when n >= -2147483648L && n <= 2147483647L -> Some (Int64.to_int n) | _ -> None)
+
+let clamp n = Int64.to_int (Int64.max (Int64.of_int min_int) (Int64.min (Int64.of_int max_int) n))
 
 (* the number of 17 digits that is above the nearest of 16, unless it has fewer: [None] if it is not read as [f] *)
 let above f =

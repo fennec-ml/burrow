@@ -4,7 +4,7 @@ type t
 
 type +'m txn constraint 'm = [< `R | `W ]
 
-type db
+type db = Burrow_lmdb.dbi
 (** One of the named tables in the file. *)
 
 type durability =
@@ -35,6 +35,12 @@ val usage : t -> usage
 
 val read : t -> ([ `R ] txn -> 'a) -> 'a
 
+val begin_read : t -> [ `R ] txn
+(** One that goes on until {!end_read}. The pages that it sees are not used again before, so the file grows by what is written
+    meanwhile. *)
+
+val end_read : t -> [ `R ] txn -> unit
+
 val id : _ txn -> int
 (** The number of a write transaction, or of the last one a reader sees. *)
 
@@ -43,7 +49,7 @@ val id : _ txn -> int
 
 val begin_write : t -> [ `W ] txn
 val child : [ `W ] txn -> [ `W ] txn
-val commit_child : [ `W ] txn -> unit
+val commit_child : [ `W ] txn -> into:[ `W ] txn -> unit
 
 val writes : _ txn -> int
 (** How many there have been, tried ones included. *)
@@ -73,13 +79,24 @@ val add : [ `W ] txn -> db -> string -> string -> bool
 val del : [ `W ] txn -> db -> string -> bool
 val clear : [ `W ] txn -> db -> unit
 
-type range = { lo : string; hi : string option }
+type range = Scan.range = { lo : string; hi : string option }
 (** The keys from [lo] up to and without [hi]. *)
 
 val everything : range
 
 val count : _ txn -> db -> ?most:int -> range -> int
 
-val scan : _ txn -> db -> ?rev:bool -> range -> (string * string) Seq.t
-(** In the order of the keys, or backwards. Read as it is consumed, once, and only while the transaction lasts. In a write
-    transaction it may not be mixed with writes to the same table. *)
+val entries_of : _ txn -> db -> ?rev:bool -> range -> (string * string) Seq.t
+(** In the order of the keys, or backwards. To be consumed once, while the transaction lasts. *)
+
+(** {2 Documents where they lie}
+
+    Until the transaction ends or writes, whichever is first. *)
+
+val find : _ txn -> db -> string -> Raw.t option
+
+val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
+(** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
+
+val hold : _ txn -> (unit -> unit) -> unit -> unit
+(** The same for anything else that has to be released: what it is given is called once. *)

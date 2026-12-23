@@ -5,6 +5,16 @@ type t = private { name : string; index : int;  (** -1 unless [name] is a number
 
 val parse : string -> t
 
+val unnumbered : t -> t
+(** The same path, where a number is nothing but the name of a field, as in an expression. *)
+
+val names : string -> string list
+(** The parts of a path that a projection, a sort or a stage names.
+    @raise Refused.Refused for the names MongoDB does not allow there: empty ones, and those that begin with [$] *)
+
+val is_reference : string -> bool
+(** [$ref], [$id] or [$db], the fields of a DBRef, which are allowed everywhere. *)
+
 val top : string -> string
 (** What comes before the first dot. *)
 
@@ -12,15 +22,43 @@ val exists : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -
 (** [exists path ~open_last ~missing test doc]: whether [test] holds for some value at the path. [open_last] also offers the
     elements of an array found there. [missing] answers for a document without the field. *)
 
-val position : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -> int
-(** The element of the first array on the way that satisfies {!exists}, or -1. *)
+val position : t -> missing:int -> at_end:(opened:bool -> Bson.t -> int) -> Bson.t -> int
+(** Which element of the first array on the way leads to what is asked for, where {!exists} says only whether one does. An
+    array that the path goes into by a number does not count. [at_end] says it of the value at the end, [opened] unless a
+    number led there, and [missing] of a document without the field. *)
 
-val get : Bson.t -> string -> Bson.t option
+val alone : int
+(** It is there, but not in an array. *)
+
+val nowhere : int
+
+val first : (Bson.t -> bool) -> Bson.t list -> int
+(** The number of the first that passes, or {!nowhere}. *)
+
+val find : t -> Bson.t -> Bson.t option
 (** Through documents only; [None] when an array is in the way. *)
 
+val get : Bson.t -> string -> Bson.t option
+(** The same for a path that is not worth parsing. *)
+
 val keys : t -> Bson.t -> (Bson.t option -> unit) -> unit
-(** The values an index has for the document: each element where there is an array, [None] where the field is missing. An
-    empty array at the end of the path gives {!empty}. *)
+(** The values that [distinct] and [$lookup] find at the path: each element where there is an array, [None] where the field is
+    missing. An empty array at the end of the path gives {!empty}. *)
+
+val tuples : ?sparse:bool -> parallel:int -> t list -> Bson.t -> Bson.t list list
+(** What an index has for a document, and what a sort goes by: a value for each path, null where there is none, and one such
+    tuple for each element of an array on the way. All the paths into an array stand at the same element, and an array that a
+    number at the end of a path names is a value. [sparse] leaves out the tuples of nothing but missing fields.
+    @raise Refused.Refused
+      with the number [parallel] if two paths lead to two arrays, and with 16746 where a number is an element of an array and
+      a field of its elements *)
+
+val opens : t -> Bson.t -> bool
+(** Whether there is an array at the path or on the way. *)
 
 val empty : Bson.t
 (** Stands for the inside of an empty array, which sorts before null. Compare with [==]: [[[]]] has an ordinary one inside. *)
+
+val put : string list -> Bson.t -> Bson.t -> Bson.t
+(** [put names value doc]: with the value at that path, as a stage puts there what it makes. What is no document on the way is
+    replaced by one, an array too. *)

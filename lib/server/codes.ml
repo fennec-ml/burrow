@@ -1,0 +1,24 @@
+let names =
+  [ (1, "InternalError"); (2, "BadValue"); (9, "FailedToParse"); (11, "UserNotFound"); (13, "Unauthorized"); (14, "TypeMismatch"); (16, "InvalidLength");
+    (17, "ProtocolError"); (18, "AuthenticationFailed"); (20, "IllegalOperation"); (22, "InvalidBSON"); (23, "AlreadyInitialized"); (24, "LockTimeout");
+    (26, "NamespaceNotFound"); (27, "IndexNotFound"); (28, "PathNotViable"); (31, "RoleNotFound"); (40, "ConflictingUpdateOperators"); (43, "CursorNotFound");
+    (48, "NamespaceExists"); (50, "MaxTimeMSExpired"); (52, "DollarPrefixedFieldName"); (53, "InvalidIdField"); (54, "NotSingleValueField");
+    (55, "InvalidDBRef"); (56, "EmptyFieldName"); (57, "DottedFieldName"); (59, "CommandNotFound"); (66, "ImmutableField"); (67, "CannotCreateIndex");
+    (68, "IndexAlreadyExists"); (72, "InvalidOptions"); (73, "InvalidNamespace"); (76, "NoReplicationEnabled"); (79, "UnknownReplWriteConcern");
+    (85, "IndexOptionsConflict"); (86, "IndexKeySpecsConflict"); (91, "ShutdownInProgress"); (96, "OperationFailed"); (100, "UnsatisfiableWriteConcern");
+    (112, "WriteConflict"); (115, "CommandNotSupported"); (117, "ConflictingOperationInProgress"); (121, "DocumentValidationFailure");
+    (123, "NotAReplicaSet"); (125, "CommandFailed"); (136, "CappedPositionLost"); (143, "CursorInUse"); (146, "ExceededMemoryLimit");
+    (165, "ViewDepthLimitExceeded"); (166, "CommandNotSupportedOnView"); (167, "OptionNotSupportedOnView"); (168, "InvalidPipelineOperator");
+    (171, "CannotIndexParallelArrays"); (175, "QueryPlanKilled"); (182, "InvalidViewDefinition"); (186, "ClientMetadataCannotBeMutated");
+    (197, "InvalidIndexSpecificationOption"); (206, "NoSuchSession"); (207, "InvalidUUID"); (217, "IncompleteTransactionHistory");
+    (222, "CloseChangeStream"); (223, "IllegalOpMsgFlag"); (225, "TransactionTooOld"); (237, "CursorKilled"); (238, "NotImplemented");
+    (241, "ConversionFailure"); (246, "SnapshotUnavailable"); (251, "NoSuchTransaction"); (256, "TransactionCommitted"); (257, "TransactionTooLarge");
+    (260, "InvalidResumeToken"); (261, "TooManyLogicalSessions"); (262, "ExceededTimeLimit"); (263, "OperationNotSupportedInTransaction");
+    (276, "IndexBuildAborted"); (277, "ClientMarkedKilled"); (279, "ClientDisconnect"); (280, "ChangeStreamFatalError"); (286, "ChangeStreamHistoryLost");
+    (291, "NoQueryExecutionPlans"); (292, "QueryExceededMemoryLimitNoDiskUseAllowed"); (322, "APIVersionError"); (323, "APIStrictError");
+    (324, "APIDeprecationError"); (334, "MechanismUnavailable"); (10003, "CannotGrowDocumentInCappedNamespace"); (10107, "NotWritablePrimary");
+    (10334, "BSONObjectTooLarge"); (11000, "DuplicateKey"); (11600, "InterruptedAtShutdown"); (11601, "Interrupted"); (13113, "MergeStageNoMatchingDocument");
+    (14031, "OutOfDiskSpace"); (40414, "IDLFailedToParse"); (40415, "IDLUnknownField"); (50768, "NotARetryableWriteCommand") ]
+
+let known = Hashtbl.of_seq (List.to_seq names)
+let name code = match Hashtbl.find_opt known code with Some name -> name | None -> Printf.sprintf "Location%d" code

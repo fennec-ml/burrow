@@ -3,6 +3,7 @@ type what =
   | Login_failed
   | Denied of { command : string; db : string }
   | Slow of { command : string; db : string; seconds : float }
+  | Failed of { command : string; db : string; error : exn }
   | Broken of exn
 
 type t = { at : float; peer : string; user : string option; what : what }
@@ -14,4 +15,5 @@ let pp ppf t =
   | Login_failed -> Format.pp_print_string ppf "failed to log in"
   | Denied { command; db } -> Format.fprintf ppf "may not %s in %s" command db
   | Slow { command; db; seconds } -> Format.fprintf ppf "%s in %s took %.0f ms" command db (seconds *. 1000.)
+  | Failed { command; db; error } -> Format.fprintf ppf "%s in %s failed: %s" command db (Printexc.to_string error)
   | Broken e -> Format.fprintf ppf "connection ended: %s" (Printexc.to_string e)

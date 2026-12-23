@@ -1,0 +1,31 @@
+# The values of a field in the documents "docs", in order. Of equal ones it is the first.
+{"key":"age"}
+=> [null,{"$numberInt":"-7"},{"$numberInt":"25"},{"$numberInt":"30"},{"$numberDouble":"30.5"},"30"]
+{"key":"tags"}
+=> ["a","b","c"]
+{"key":"n"}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"20"},{"0":{"$numberInt":"2"},"1":{"$numberInt":"5"}},[{"$numberInt":"1"},{"$numberInt":"2"}]]
+{"key":"g"}
+=> [[{"$numberInt":"1"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"4"}]]
+{"key":"addr.city"}
+=> ["Bonn","Köln","Ulm"]
+{"key":"emails.address","q":{"_id":{"$lt":4}}}
+=> ["a@y.de","ann@x.de","bob@x.de"]
+{"key":"flags","q":{"age":30}}
+=> [{"$numberInt":"0"},{"$numberInt":"5"}]
+{"key":"nothing"}
+=> []
+
+# A number names an element of an array, and never a field of its elements.
+{"key":"n.0"}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"10"}]
+{"key":"n.0.1"}
+=> [{"$numberInt":"2"}]
+{"key":"a.b.c"}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}]
+{"key":"a.0.b"}
+=> [{"$numberInt":"4"},{"c":{"$numberInt":"1"}},{"c":{"$numberInt":"2"}}]
+{"key":"a.b.0"}
+=> [{"$numberInt":"6"},{"c":{"$numberInt":"1"}}]
+{"key":"0"}
+=> []

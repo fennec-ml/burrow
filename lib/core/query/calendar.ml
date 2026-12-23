@@ -30,6 +30,21 @@ let utc _ = 0L
 let zones : (string -> zone option) ref = ref (fun _ -> None)
 let now = ref (fun () -> Refused.refuse 2 "there is no clock here: set Query.Calendar.now")
 
+(* those of one second count up *)
+let last = Atomic.make (0, 0)
+
+let rec timestamp () =
+  let t = Int64.to_int (Int64.div (!now ()) 1000L) in
+  let was = Atomic.get last in
+  let i = if fst was = t then snd was + 1 else 1 in
+  if Atomic.compare_and_set last was (t, i) then Bson.Timestamp { t; i } else timestamp ()
+
+let stamp doc =
+  let empty (name, (v : Bson.t)) = match v with Timestamp { t = 0; i = 0 } -> name <> "_id" | _ -> false in
+  match (doc : Bson.t) with
+  | Document fields when List.exists empty fields -> Bson.Document (List.map (fun ((name, _) as f) -> if empty f then (name, timestamp ()) else f) fields)
+  | _ -> doc
+
 (* [+02], [+0230] or [+02:30] *)
 let offset name =
   let part at n = String.sub name at n in

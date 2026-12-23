@@ -1,0 +1,150 @@
+open Burrow
+open Query
+
+let of_id = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ]
+let described c = of_id :: List.map (fun spec -> Bson.Document (Key.description spec)) (Engine.indexes c)
+let number ?tx c = 1 + List.length (Engine.indexes ?tx c)
+
+(* ---- making them -------------------------------------------------------------------------------------- *)
+
+let known = [ "key"; "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "v"; "ns"; "background"; "collation"; "hidden"; "2dsphereIndexVersion"; "bits"; "min"; "max" ]
+
+let check_name = function
+  | None -> Refused.refuse 9 "The 'name' field is a required property of an index specification"
+  | Some (Bson.String "*") -> Refused.refuse 2 "The index name '*' is not valid."
+  | Some (String "") -> Refused.refuse 67 "index name cannot be empty"
+  | Some (String _) -> ()
+  | Some v -> Refused.refuse 14 "The field 'name' must be a string, but got %s" (Schema.type_name v)
+
+let must_be_object name = function
+  | Some (Bson.Document _) -> ()
+  | Some v -> Refused.refuse 14 "The field '%s' must be an object, but got %s" name (Schema.type_name v)
+  | None -> Refused.refuse 9 "The '%s' field is a required property of an index specification" name
+
+let check_flag d name =
+  match Bson.get d name with
+  | None | Some (Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _) -> ()
+  | Some v -> Refused.refuse 14 "The field '%s has value %s: %s, which is not convertible to bool" name name (Bson.to_string v)
+
+let check_expiry = function
+  | None -> ()
+  | Some v -> (
+    match Bson.as_float v with
+    | None -> Refused.refuse 67 "TTL index 'expireAfterSeconds' option must be numeric, but received a type of '%s'" (Schema.type_name v)
+    | Some s when s < 0. -> Refused.refuse 67 "TTL index 'expireAfterSeconds' option cannot be less than 0"
+    | Some _ -> ())
+
+(* the one on _id is always there *)
+let spec d =
+  let field = Bson.get d in
+  let unknown (name, _) = if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification" name in
+  List.iter unknown (Bson.fields d);
+  must_be_object "key" (field "key");
+  check_name (field "name");
+  List.iter (check_flag d) [ "unique"; "sparse"; "background"; "hidden" ];
+  check_expiry (field "expireAfterSeconds");
+  if field "partialFilterExpression" <> None then must_be_object "partialFilterExpression" (field "partialFilterExpression");
+  Ask.collation d;
+  if Fields.flag d "hidden" then Ask.refuse_option "hidden";
+  (match Option.bind (field "v") Fields.whole with
+   | None | Some (1 | 2) -> ()
+   | Some n -> Refused.refuse 67 "cannot create an index with v=%d" n);
+  match Fields.object_ d "key" with
+  | Document [ ("_id", v) ] when Bson.as_float v = Some 1. -> None
+  | Document [ ("_id", _) ] as keys -> Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Bson.to_string keys)
+  | _ -> Some (Key.of_description d)
+
+let explained d f =
+  try f d with Refused.Refused (code, why) -> Refused.refuse code "Error in specification %s :: caused by :: %s" (Bson.to_string d) why
+
+let create_fields = Fields.[ ("indexes", Each (make ~others:true [])); ("ignoreUnknownIndexOptions", Flag); ("commitQuorum", Any) ]
+
+let build (ask : Ask.t) e c (spec : Key.spec) =
+  let name = Engine.name c and tx = Ask.tx ask and pace = Ask.pace ask in
+  let known = Key.known spec (Engine.indexes ?tx c) in
+  if tx <> None && (not known) && Engine.collection_opt e name <> None then
+    Refused.refuse 263 "Cannot create new indexes on existing collection %s in a multi-document transaction." (Ask.namespace ask name);
+  (* of these all documents are looked at before others write again *)
+  if spec.unique && not known then Writing.as_one ask (Writing.into ask name) (fun tx -> Engine.create_index e ~tx ~pace c spec)
+  else Engine.create_index e ?tx ~pace c spec
+
+let create (ask : Ask.t) =
+  let name = Ask.not_system ask (Ask.collection ask) in
+  let e = Ask.engine ask and tx = Ask.tx ask in
+  let c = Engine.collection e name in
+  (* all are looked at before the first is built *)
+  let wanted =
+    match Fields.list ask.cmd "indexes" with
+    | [] -> Refused.refuse 2 "Must specify at least one index to create"
+    | specs -> List.filter_map (fun d -> explained d spec) specs
+  in
+  let made = Engine.collection_opt e name = None and before = number ?tx c in
+  if made && wanted = [] then Engine.create_collection e ?tx c ();
+  List.iter (build ask e c) wanted;
+  let after = number ?tx c in
+  let quorum = if ask.server.replica_set = None then [] else [ ("commitQuorum", Bson.str "votingMembers") ] in
+  Answer.values
+    ([ ("numIndexesBefore", Bson.Int before); ("numIndexesAfter", Int after) ]
+    @ (if made || after > before then [ ("createdCollectionAutomatically", Bson.Bool made) ] else [])
+    @ quorum
+    @ if made || after > before then [] else [ ("note", Bson.str "all indexes already exist") ])
+
+(* ---- listing and dropping ---------------------------------------------------------------------------------- *)
+
+let list_fields = Fields.[ ("cursor", Part (make [ ("batchSize", Count) ])); ("includeBuildUUIDs", Any); ("includeIndexBuildInfo", Any) ]
+
+let list ask =
+  let name = Ask.collection ask in
+  let _, c = Ask.there ask name in
+  Batches.all ask ~ns:(Ask.namespace ask name) (described c)
+
+let drop_fields = Fields.[ ("index", Any) ]
+let not_the_first () = Refused.refuse 72 "cannot drop _id index"
+
+let drop (ask : Ask.t) =
+  let name = Ask.collection ask in
+  let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns not found %s" (Ask.namespace ask name) in
+  let was = number c in
+  let names which = List.filter_map (fun (s : Key.spec) -> if which s then Some s.name else None) (Engine.indexes c) in
+  let named name = if name = "_id_" then not_the_first () else names (fun s -> s.name = name) in
+  let gone, note =
+    match Bson.get ask.cmd "index" with
+    | Some (String "*") -> (Engine.index_names c, [ ("msg", Bson.str "non-_id indexes dropped for collection") ])
+    | Some (String name) -> (named name, [])
+    | Some (Array l) -> (List.concat_map (function Bson.String name -> named name | v -> Fields.wrong "dropIndexes.index" v " 'string'") l, [])
+    | Some (Document [ ("_id", _) ]) -> not_the_first ()
+    | Some (Document _ as keys) -> (names (fun s -> Bson.equal s.keys keys), [])
+    | Some v -> Fields.wrong "dropIndexes.index" v "s '[string, object]'"
+    | None -> Fields.missing "dropIndexes" "index"
+  in
+  List.iter (fun name -> Engine.drop_index e c ~name) gone;
+  Answer.values (("nIndexesWas", Bson.Int was) :: note)
+
+(* ---- changing one -------------------------------------------------------------------------------------------- *)
+
+let change_fields = Fields.(make [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth); ("forceNonUnique", Truth) ])
+
+(* only when its documents expire, for which it is made again *)
+let change ask e c d =
+  let is (s : Key.spec) =
+    match (Fields.text d "name", Fields.object_opt d "keyPattern") with
+    | Some name, None -> s.name = name
+    | None, Some keys -> Bson.equal s.keys keys
+    | Some _, Some _ -> Refused.refuse 72 "Cannot specify both key pattern and name."
+    | None, None -> Refused.refuse 72 "Must specify either index name or key pattern."
+  in
+  List.iter (fun option -> if Fields.flag d option then Ask.refuse_option option) [ "hidden"; "unique"; "prepareUnique"; "forceNonUnique" ];
+  match (List.find_opt is (Engine.indexes c), Fields.number d "expireAfterSeconds") with
+  | None, _ ->
+    let what = match Fields.text d "name" with Some name -> name | None -> Bson.to_string (Fields.object_ d "keyPattern") in
+    Refused.refuse 27 "cannot find index %s for ns %s" what (Ask.namespace ask (Engine.name c))
+  | _, None -> Refused.refuse 72 "no expireAfterSeconds, hidden, unique, or prepareUnique field"
+  | Some spec, Some seconds ->
+    let was = match spec.expire_after with Some s -> [ ("expireAfterSeconds_old", Bson.Int64 (Int64.of_float s)) ] | None -> [] in
+    if spec.expire_after <> Some (float_of_int seconds) then begin
+      let same = List.remove_assoc "expireAfterSeconds" (Key.description spec) in
+      let changed = Key.of_description (Document (same @ [ ("expireAfterSeconds", Bson.Int seconds) ])) in
+      Engine.drop_index e c ~name:spec.name;
+      Engine.create_index e c changed
+    end;
+    was @ [ ("expireAfterSeconds_new", Int64 (Int64.of_int seconds)) ]

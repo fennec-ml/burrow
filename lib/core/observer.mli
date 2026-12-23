@@ -9,7 +9,7 @@ type query = {
   projection : Query.Projection.t;
 }
 
-val query : Backend.query -> query
+val query : ?vars:Query.Expr.vars -> Backend.query -> query
 (** @raise Query.Refused.Refused *)
 
 val project : query -> Bson.t -> Bson.t

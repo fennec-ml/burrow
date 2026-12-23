@@ -160,3 +160,31 @@
 => {"error":{"$numberInt":"31325"}}
 [{"$group":{"_id":1,"x":{"$foo":1}}}]
 => {"error":{"$numberInt":"15952"}}
+[{"$sort":{"_id":1}},{"$project":{"name":1,"_id":{"$add":["$_id",1]}}}]
+=> [{"name":"ann","_id":{"$numberInt":"2"}},{"name":"bob","_id":{"$numberInt":"3"}},{"name":"cy","_id":{"$numberInt":"4"}},{"name":"dee","_id":{"$numberInt":"5"}},{"name":"Eve","_id":{"$numberInt":"6"}},{"name":"fay\nfox","_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}},{"name":"gus","_id":{"$numberInt":"9"}}]
+[{"$project":{"n":{"$slice":1}}}]
+=> {"error":{"$numberInt":"28667"}}
+[{"$project":{"emails":{"$elemMatch":{"ok":true}}}}]
+=> {"error":{"$numberInt":"168"}}
+[{"$project":{"n.$":1}}]
+=> {"error":{"$numberInt":"31324"}}
+[{"$project":5}]
+=> {"error":{"$numberInt":"15969"}}
+[{"$sort":{"_id":1}},{"$set":{"addr":{},"x":1,"addr.city":{"$literal":5}}}]
+=> [{"_id":{"$numberInt":"1"},"name":"ann","age":{"$numberInt":"30"},"tags":["a","b"],"addr":{"city":{"$numberInt":"5"},"zip":"53111"},"emails":[{"address":"ann@x.de","ok":true},{"address":"a@y.de","ok":false}],"n":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}],"g":[[{"$numberInt":"1"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"4"}]],"flags":{"$numberInt":"5"},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"name":"bob","age":{"$numberInt":"25"},"tags":["b"],"addr":{"city":{"$numberInt":"5"}},"emails":[{"address":"bob@x.de","ok":false}],"n":[],"flags":{"$numberInt":"2"},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"},"name":"cy","age":{"$numberInt":"30"},"tags":[],"addr":{"city":{"$numberInt":"5"}},"emails":[],"n":[{"$numberInt":"10"},{"$numberInt":"20"}],"flags":{"$numberInt":"0"},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"4"},"name":"dee","tags":"a","addr":[{"city":{"$numberInt":"5"}},{"city":{"$numberInt":"5"}}],"n":{"$numberInt":"2"},"flags":{"$numberLong":"7"},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"5"},"name":"Eve","age":null,"tags":["c","a","a"],"addr":{"city":{"$numberInt":"5"}},"emails":{"address":"eve@x.de","ok":true},"n":[[{"$numberInt":"1"},{"$numberInt":"2"}],{"$numberInt":"3"}],"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"6"},"name":"fay\nfox","age":"30","a":[{"b":[{"c":{"$numberInt":"1"}},{"c":{"$numberInt":"2"}}]},{"b":{"c":{"$numberInt":"3"}}}],"n":{"0":{"$numberInt":"2"},"1":{"$numberInt":"5"}},"addr":{"city":{"$numberInt":"5"}},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"7"},"age":{"$numberDouble":"30.5"},"a":[{"b":{"$numberInt":"4"}},{"$numberInt":"5"},{"b":[{"$numberInt":"6"},{"$numberInt":"7"}]}],"d":{"$date":{"$numberLong":"1767323045678"}},"r":{"$regularExpression":{"pattern":"^a","options":"i"}},"addr":{"city":{"$numberInt":"5"}},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"8"},"name":"gus","age":{"$numberInt":"-7"},"a":{"b":{"c":{"$numberInt":"1"}}},"addr":{"zip":null,"city":{"$numberInt":"5"}},"n":[{"$numberInt":"2"}],"dec":{"$numberDecimal":"1.10"},"flags":{"$numberInt":"-1"},"x":{"$numberInt":"1"}}]
+[{"$sort":{"_id":1}},{"$limit":1},{"$set":{"x":{},"y":{"z":{}}}},{"$set":{}}]
+=> [{"_id":{"$numberInt":"1"},"name":"ann","age":{"$numberInt":"30"},"tags":["a","b"],"addr":{"city":"Bonn","zip":"53111"},"emails":[{"address":"ann@x.de","ok":true},{"address":"a@y.de","ok":false}],"n":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}],"g":[[{"$numberInt":"1"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"4"}]],"flags":{"$numberInt":"5"},"x":{},"y":{"z":{}}}]
+[{"$set":{"addr":1,"addr.city":1}}]
+=> {"error":{"$numberInt":"40176"}}
+[{"$set":{"addr":{"city.x":1}}}]
+=> {"error":{"$numberInt":"40183"}}
+[{"$set":{"addr":{"city":1,"$add":[1,1]}}}]
+=> {"error":{"$numberInt":"40181"}}
+[{"$unset":["addr.city","addr"]}]
+=> {"error":{"$numberInt":"31250"}}
+[{"$unset":[]}]
+=> {"error":{"$numberInt":"31119"}}
+[{"$unset":["name",1]}]
+=> {"error":{"$numberInt":"31120"}}
+[{"$unset":5}]
+=> {"error":{"$numberInt":"31002"}}

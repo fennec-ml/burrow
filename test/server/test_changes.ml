@@ -5,7 +5,7 @@ let insert ?(into = "c") id = [ ("insert", s into); ("documents", l [ d [ ("_id"
 let watch ?(from = s "c") ?(more = []) ?(stages = []) run =
   run [ ("aggregate", from); ("pipeline", l (d [ ("$changeStream", d more) ] :: stages)); ("cursor", d []) ]
 
-let next ?(wait = 0) run id = run [ ("getMore", id); ("collection", s "c"); ("maxTimeMS", i wait) ]
+let next ?(from = "c") ?(wait = 0) run id = run [ ("getMore", id); ("collection", s from); ("maxTimeMS", i wait) ]
 let kinds answer = List.map (fun e -> match (get "operationType" e, get "documentKey._id" e) with String k, Null -> k | String k, id -> k ^ " " ^ Bson.to_string id | _ -> "?") (batch answer)
 let same what expected got = check_eq what ~show:(String.concat ", ") ~expected ~got
 
@@ -36,7 +36,7 @@ let%test_unit "what happens to a collection" =
       let all = cursor (watch ~from:(i 1) run) in
       ignore (run (insert ~into:"other" (i 6)));
       ignore (run [ ("drop", s "c") ]);
-      same "of the database" [ "insert 6"; "drop" ] (kinds (next run all));
+      same "of the database" [ "insert 6"; "drop" ] (kinds (next run all ~from:"$cmd.aggregate"));
       let last = next run id in
       same "the end" [ "drop"; "invalidate" ] (kinds last);
       is "is one" "cursor.id" (i 0) last;
@@ -55,7 +55,7 @@ let%test_unit "it waits for something to happen" =
         (fun () -> same "and no longer" [ "insert 1" ] (kinds (next one id ~wait:10_000)))
         (fun () ->
           Eio_unix.sleep 0.05;
-          refused 12051 (fun () -> next other id);
+          refused 143 (fun () -> next other id);
           ignore (other (insert (i 1)))))
 
 let%test_unit "what the log does not have any more" =

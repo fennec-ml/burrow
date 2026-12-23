@@ -19,12 +19,19 @@ type user
 val user : ?roles:Role.t list -> string -> password:string -> user
 (** Without [roles] it may do everything. *)
 
+type replica_set
+
+val replica_set : ?host:string -> string -> replica_set
+(** Clients see the only member of a replica set with this name.
+    @param host the [host:port] that they are told to connect to. Without it, it is the address that each has reached *)
+
 val serve :
   sw:Eio.Switch.t ->
   net:_ Eio.Net.t ->
   ?addr:Eio.Net.Sockaddr.stream ->
   ?users:user list ->
   ?read_only:bool ->
+  ?replica_set:replica_set ->
   ?tls:Tls.Config.server ->
   ?max_message_bytes:int ->
   ?max_connections:int ->

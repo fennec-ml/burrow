@@ -4,7 +4,6 @@ let () = Callback.register_exception "burrow_lmdb_error" (Error (0, ""))
 
 type env = nativeint
 type txn = nativeint
-type cursor = nativeint
 type dbi = int
 
 external env_open : string -> flags:int -> map_size:int64 -> max_dbs:int -> max_readers:int -> env = "burrow_env_open"
@@ -29,12 +28,6 @@ external add : txn -> dbi -> string -> string -> bool = "burrow_add"
 external get : txn -> dbi -> string -> string option = "burrow_get"
 external del : txn -> dbi -> string -> bool = "burrow_del"
 external count : txn -> dbi -> lo:string -> hi:string option -> most:int -> int = "burrow_count"
-external cursor_open : txn -> dbi -> cursor = "burrow_cursor_open"
-external cursor_close : cursor -> unit = "burrow_cursor_close"
-external cursor_from : cursor -> string -> (string * string) option = "burrow_cursor_from"
-external cursor_before : cursor -> string option -> (string * string) option = "burrow_cursor_before"
-external cursor_next : cursor -> (string * string) option = "burrow_cursor_next"
-external cursor_prev : cursor -> (string * string) option = "burrow_cursor_prev"
 
 let no_meta_sync = 0x40000
 let no_sync = 0x10000

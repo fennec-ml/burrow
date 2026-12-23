@@ -1,0 +1,33 @@
+/* What LMDB has no functions for: the entries of a table by the leaf, and many records at once. Nothing here writes, and what
+   is found lies in the map: it is good until the transaction ends, or writes. */
+
+#ifndef BURROW_LEAVES_H
+#define BURROW_LEAVES_H
+
+#include <stdint.h>
+
+#include "lmdb.h"
+
+typedef struct { MDB_val key, data; } entry;
+
+/* A way through a table. LMDB does not know of it, so there is nothing to close. One with only zeros in it is at its end. */
+typedef struct {
+  uint64_t cursor[52];
+  MDB_val lo, hi;
+  uint32_t at, end; /* what is left of the leaf */
+  int backwards, more; /* more: the next leaf counts, too */
+} walk;
+
+/* From lo to before hi, or that turned around. An empty lo is before everything, and no hi.mv_data behind it. */
+int walk_start(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards);
+
+/* the next ones, all from one leaf; none at the end */
+int walk_next(walk *w, entry *into, uint32_t room, uint32_t *n);
+
+/* passes over so many without a look at them; fewer at the end */
+int walk_skip(walk *w, size_t most, size_t *passed);
+
+/* The data for each key, and where the key itself lies; data.mv_data is NULL if there is no such record. */
+int find_all(MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n);
+
+#endif
