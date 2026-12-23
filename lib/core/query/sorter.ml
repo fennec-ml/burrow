@@ -6,7 +6,7 @@ type t = { fields : field list; paths : Path.t list; backwards : bool; natural :
 
 let direction name (v : Bson.t) =
   match v with
-  | Document [ ("$meta", String "textScore") ] -> refuse 40218 "there is no text score to sort by without $text"
+  | Document [ ("$meta", String "textScore") ] -> refuse 40218 "query requires text score metadata, but it is not available"
   | Document [ ("$meta", kind) ] -> refuse 31138 "Illegal $meta sort: %s" (Bson.to_string kind)
   | Document (_ :: _ :: _ as l) when List.mem_assoc "$meta" l -> refuse 9 "Cannot have additional keys in a $meta sort specification"
   | Document _ -> refuse 17312 "$meta is the only expression supported by $sort"
@@ -24,12 +24,17 @@ let make ?(alone = true) ?(natural = false) ?(backwards = false) fields =
 
 let none = make []
 
-let compile ?alone (spec : Bson.t) =
-  let field fields (name, v) =
+let best_first = { name = Scored.field; path = Path.of_name Scored.field; dir = -1 }
+
+let compile ?alone ?(scored = false) (spec : Bson.t) =
+  let field fields (name, (v : Bson.t)) =
     if List.exists (fun f -> f.name = name) fields then refuse 7472500 "$sort key must not contain duplicate keys: '%s'" name;
-    let dir = direction name v in
-    ignore (Path.names name);
-    { name; path = Path.parse name; dir } :: fields
+    match v with
+    | Document [ ("$meta", String "textScore") ] when scored -> best_first :: fields
+    | _ ->
+      let dir = direction name v in
+      ignore (Path.names name);
+      { name; path = Path.parse name; dir } :: fields
   in
   match spec with
   | Document fields when List.compare_length_with fields 32 > 0 -> refuse 13103 "too many compound keys"
@@ -38,12 +43,12 @@ let compile ?alone (spec : Bson.t) =
 
 let of_top spec = make ~alone:false (List.map (fun f -> { f with path = Path.unnumbered f.path }) (compile spec).fields)
 
-let of_find (spec : Bson.t) =
+let of_find ?scored (spec : Bson.t) =
   match spec with
   | Document [ ("$natural", v) ] when Bson.as_float v = Some 1. -> make ~natural:true []
   | Document [ ("$natural", v) ] when Bson.as_float v = Some (-1.) -> make ~natural:true ~backwards:true []
   | Document l when List.mem_assoc "$natural" l -> refuse 2 "$natural sort cannot be set to a value other than -1 or 1, nor have other fields beside it"
-  | Document _ -> compile spec
+  | Document _ -> compile ?scored spec
   | _ -> refuse 14 "Expected field sort to be of type object"
 
 let fields t = List.map (fun f -> (f.name, f.dir)) t.fields
@@ -64,6 +69,12 @@ let compare_keys t a b =
   in
   go t.fields a b
 
+(* that of an empty array is behind the one of MinKey, and before all others *)
+let prefix t key =
+  match (t.fields, key) with
+  | f :: _, v :: _ -> f.dir * if v == Path.empty then 1 else Bson.prefix v
+  | _ -> 0
+
 let key t doc =
   if t.whole then [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
   else
@@ -78,7 +89,7 @@ let compare t a b = compare_keys t (key t a) (key t b)
 let sort_by ?(limit = max_int) t doc xs =
   if t.fields = [] || limit = 0 then List.of_seq (Seq.take limit xs)
   else begin
-    let best = Best.make limit (fun (a, _) (b, _) -> compare_keys t a b) in
+    let best = Best.make ~prefix:(fun (key, _) -> prefix t key) limit (fun (a, _) (b, _) -> compare_keys t a b) in
     Seq.iter (fun x -> Best.add best (key t (doc x), x)) xs;
     List.map snd (Best.list best)
   end

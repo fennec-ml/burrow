@@ -111,22 +111,21 @@ let matcher selector =
   let part = Value.part (Query.Matcher.fields m) in
   one (fun doc -> bool (Query.Matcher.matches m (part doc)))
 
-(* what [$] stands for in a document, by the [selector] among the options *)
-let position options =
-  match Choices.given options "selector" with
-  | v when nothing v -> fun _ -> None
-  | v -> Query.Matcher.(position (compile (Value.selector v)))
+(* it tells what [$] stands for in a document *)
+let selector options =
+  match Choices.given options "selector" with v when nothing v -> Query.Matcher.all | v -> Query.Matcher.compile (Value.selector v)
 
 let updater change options =
   Choices.only [ "arrayFilters"; "selector"; "useBigInt64" ] options;
-  let change = Query.Modifier.compile ?filters:(Choices.filters options) (Value.of_js change) and position = position options in
+  let change = Query.Modifier.compile ?filters:(Choices.filters options) (Value.of_js change) and position = Query.Matcher.position (selector options) in
   one (fun doc ->
       let doc = Value.document doc in
       value (Query.Modifier.apply ?position:(position doc) change doc) (Choices.given options "useBigInt64"))
 
 let projector projection options =
   Choices.only [ "selector"; "useBigInt64" ] options;
-  let projection = Query.Projection.compile (Choices.shape projection) and position = position options in
+  let projection = Query.Projection.compile (Choices.shape projection) in
+  let position = Query.Projection.position projection (lazy (selector options)) in
   one (fun doc ->
       let doc = Value.document doc in
       value (Query.Projection.apply ?position:(position doc) projection doc) (Choices.given options "useBigInt64"))

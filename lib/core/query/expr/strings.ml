@@ -27,7 +27,10 @@ let concat op env terms =
       | v when nothing v -> raise_notrace Exit
       | v -> (needs [@tailcall false]) 16702 op "strings" v)
   in
-  match texts terms with l -> str (String.concat "" l) | exception Exit -> Null
+  match texts terms with
+  | [ s ] -> str s
+  | l -> check_text (List.fold_left (fun n s -> n + String.length s) 0 l); str (String.concat "" l)
+  | exception Exit -> Null
 
 let changed f = unary (fun op v -> str (f (text op v)))
 let any_case = binary (fun op a b -> let a = String.uppercase_ascii (text op a) in sign (String.compare a (String.uppercase_ascii (text op b))))
@@ -64,8 +67,7 @@ let by_points op s first size =
   if length < 0 then needs 34454 op "a length" size;
   if from < 0 then needs 34455 op start first;
   let first = Text.offset s from in
-  let rest = String.sub s first (String.length s - first) in
-  String.sub rest 0 (Text.offset rest length)
+  String.sub s first (Text.offset ~from:first s length - first)
 
 (* ---- searching ---------------------------------------------------------------------- *)
 
@@ -135,7 +137,14 @@ let split c =
 let replaced s places by =
   let b = Buffer.create (String.length s) in
   let until at next = Buffer.add_substring b s at (next - at) in
-  let last = List.fold_left (fun at groups -> let first, last = groups.(0) in until at first; Buffer.add_string b by; last) 0 places in
+  let one at groups =
+    let first, last = groups.(0) in
+    until at first;
+    check_text (Buffer.length b + String.length by);
+    Buffer.add_string b by;
+    last
+  in
+  let last = List.fold_left one 0 places in
   until last (String.length s);
   Buffer.contents b
 

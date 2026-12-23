@@ -48,6 +48,9 @@ val counting : t -> ((int -> Bson.t list) * t) option
 val of_find : ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> Bson.t -> Bson.t list
 (** The stages that do the same as a find with this selector. An order as [{$natural: 1}] is none that a stage could make. *)
 
+val scored : t -> bool
+(** Whether it begins with a [$text], and something in it asks for the score: then the documents are to come to {!run} with it, see {!Scored}. *)
+
 val is_empty : t -> bool
 (** Whether documents come out as they go in. *)
 

@@ -6,8 +6,9 @@ type index = {
   mutable arrays : int list;
       (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
           several entries. *)
-  mutable cut : bool;  (** some key was too long for LMDB and is kept as its beginning and a hash *)
+  mutable cut : bool;  (** some key may have been too long for LMDB, and is kept as its beginning and a hash then *)
   mutable ready : bool;  (** not while it is being built: it is written to but not asked *)
+  mutable building : Filling.t option;  (** and then this is told of each document that is written *)
 }
 
 type collection = {

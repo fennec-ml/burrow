@@ -25,13 +25,18 @@ let unset : Bson.t -> string list = function
   | Array l -> List.map (function Bson.String name -> name | _ -> refuse 31120 "$unset specification must be an array of strings") l
   | _ -> refuse 31002 "$unset specification must be a string or an array"
 
-let change ?vars ?late name spec =
+(* What is made of a document has its score. *)
+let scored vars change =
+  if not (Scored.is_known vars) then change
+  else { change with apply = (fun doc -> Scored.carry doc (change.apply doc)); keeps = (fun name -> name == Scored.field || change.keeps name) }
+
+let change ?(vars = []) ?late name spec =
   match name with
-  | "$project" -> Some (fields spec (Projection.project ?vars ?late spec))
-  | "$addFields" | "$set" -> Some (fields spec (Projection.add_fields ?vars ?late spec))
+  | "$project" -> Some (scored vars (fields spec (Projection.project ~vars ?late spec)))
+  | "$addFields" | "$set" -> Some (fields spec (Projection.add_fields ~vars ?late spec))
   | "$unset" -> Some (fields spec (Projection.remove (unset spec)))
-  | "$replaceRoot" -> Some (root ?vars ?late (need any (read name [ "newRoot" ] spec ~wrong:40229) "newRoot"))
-  | "$replaceWith" -> Some (root ?vars ?late spec)
+  | "$replaceRoot" -> Some (scored vars (root ~vars ?late (need any (read name [ "newRoot" ] spec ~wrong:40229) "newRoot")))
+  | "$replaceWith" -> Some (scored vars (root ~vars ?late spec))
   | _ -> None
 
 let names =
@@ -110,18 +115,18 @@ let redact ?(vars = []) e : Flow.stage =
     | Array l -> Some (Array (List.filter_map visible l))
     | v -> Some v
   in
-  Flow.filter_map (fun doc -> root := doc; visible doc)
+  Flow.filter_map (fun doc -> let doc = Scored.bare doc in root := doc; visible doc)
 
 (* The first so many in the order of what each is worth, or all of them. *)
-let first most compare worth : Flow.stage =
+let first ?(prefix = Fun.const 0) compare worth most : Flow.stage =
   Flow.gather (fun () ->
-      let best = Best.make (Option.value ~default:max_int most) (fun (a, _) (b, _) -> compare a b) in
+      let best = Best.make ~prefix:(fun (a, _) -> prefix a) (Option.value ~default:max_int most) (fun (a, _) (b, _) -> compare a b) in
       { add = (fun doc -> Best.add best (worth doc, doc)); result = (fun () -> Seq.map snd (List.to_seq (Best.list best))) })
 
-let sort spec =
+let sort ?(vars = []) spec =
   if spec = Bson.Document [] then refuse 15976 "$sort stage must have at least one sort key";
-  let order = Sorter.compile spec in
-  (List.map fst (Sorter.fields order), fun most -> first most (Sorter.compare_keys order) (Sorter.key order))
+  let order = Sorter.compile ~scored:(Scored.is_known vars) spec in
+  (List.map fst (Sorter.fields order), first ~prefix:(Sorter.prefix order) (Sorter.compare_keys order) (Sorter.key order))
 
 (* an order made by chance *)
 let sample spec =
@@ -132,7 +137,7 @@ let sample spec =
     | None when Bson.compare size (Int 0) > 0 -> None
     | _ -> refuse 28747 "size argument to $sample must be a positive integer, not %s" (Bson.to_string size)
   in
-  first most Float.compare (fun _ -> Id.random ())
+  first Float.compare (fun _ -> Id.random ()) most
 
 let count (spec : Bson.t) : Flow.stage =
   let name =

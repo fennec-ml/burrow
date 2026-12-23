@@ -1,21 +1,46 @@
 open Query
 
-type query = { selector : Matcher.t; order : Sorter.t; skip : int; limit : int; projection : Projection.t }
+type query = {
+  selector : Matcher.t;
+  order : Sorter.t;
+  skip : int;
+  limit : int;
+  projection : Projection.t;
+  position : Bson.t -> int option;
+  scored : bool;
+  score : (Bson.t -> float option) option;
+}
 
 (* MongoDB looks at the projection before the sort, which shows in what it refuses, and does not sort what it looks up by its
    [_id] alone, even if that could not be sorted. *)
-let query ?vars (q : Backend.query) =
+let query ?vars ?text (q : Backend.query) =
   let selector = Matcher.compile ?vars q.selector in
+  let asked = Matcher.text selector in
+  let can_be_scored = Option.is_some asked in
+  let vars = if can_be_scored then Some (Scored.known (Option.value ~default:[] vars)) else vars in
   let projection = Projection.compile ?vars q.fields in
-  let order = Sorter.of_find q.sort in
+  let position = Projection.position projection (lazy selector) in
+  let order = Sorter.of_find ~scored:can_be_scored q.sort in
+  if can_be_scored && Sorter.natural order then Refused.refuse 2 "text expression not allowed with $natural sort order";
   let order = if Matcher.id selector = None || Sorter.natural order then order else Sorter.none in
-  { selector; projection; order; skip = Int.max 0 q.skip; limit = abs q.limit }
+  let scored = can_be_scored && (Scored.is_asked q.fields || Scored.is_asked q.sort) in
+  let selector, score =
+    match (asked, text) with
+    | Some { asked; _ }, Some search ->
+      let { Text_index.score; _ } = search asked in
+      (Matcher.with_text selector (Doc { reads = None; holds = (fun doc -> Option.is_some (score doc)) }), Some score)
+    | _ -> (selector, None)
+  in
+  { selector; projection; position; order; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
 
 let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 
+let with_score q doc = match Option.bind q.score (fun score -> score doc) with Some score -> Scored.put score doc | None -> doc
+
 let project q doc =
-  if Projection.positional q.projection then Projection.apply ?position:(Matcher.position q.selector doc) q.projection doc
-  else Projection.apply q.projection doc
+  let doc = with_score q doc in
+  let shown = Projection.apply ?position:(q.position doc) q.projection doc in
+  if q.scored then Scored.bare shown else shown
 
 (* ---- moves -------------------------------------------------------------------------------------------- *)
 
@@ -58,7 +83,7 @@ type shown =
   | First of { first : row array; more : bool } (* of a window, in order. There are [more] behind them *)
 
 let nowhere = -1
-let row q (place, doc) = { id = Diff.doc_id doc; doc = project q doc; key = Sorter.key q.order doc; place }
+let row q (place, doc) = { id = Diff.doc_id doc; doc = project q doc; key = Sorter.key q.order (with_score q doc); place }
 let added r = come r.id r.doc
 
 (* none for documents of which only the collection knows which comes first *)
@@ -179,6 +204,7 @@ let found q make = function
   | None -> None
 
 let change q shown ~id ~place ~before ~after =
+  if Option.is_some (Matcher.text q.selector) then raise Read_again;
   let id = Diff.id_to_string id and row doc = row q (place, doc) in
   match shown with
   | Not_kept -> { shown; moves = move id (found q (project q) before) (found q (project q) after); let_go = [] }

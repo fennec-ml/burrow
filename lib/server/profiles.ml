@@ -68,7 +68,7 @@ let rec go_on t =
 let begin_ t document =
   let written, tell = Eio.Promise.create () in
   t.coming <- Some { documents = Queue.of_seq (Seq.return document); written; tell };
-  if t.writing = None then Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> go_on t)
+  if t.writing = None then Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> go_on t))
 
 let record t ~db document =
   match t.coming with

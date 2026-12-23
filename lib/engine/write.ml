@@ -57,7 +57,8 @@ let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
 
 let move t w c ~id moves =
   List.iter
-    (fun (index, now, lost, gained) ->
+    (fun ((index : Catalog.index), now, lost, gained) ->
+      Option.iter (fun filling -> Filling.leave_out filling id) index.building;
       note t w c index now;
       List.iter (leave w index ~id) lost;
       List.iter (enter w index ~id) gained)
@@ -124,7 +125,9 @@ let insert t w c ?make_id doc = add t w c ?make_id (if w.Catalog.verbatim then d
 let nothing = Bson.Document []
 
 let query ?(sort = nothing) ~multi selector : Observer.query =
-  { selector; order = Sorter.compile sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none }
+  let scored = Option.is_some (Matcher.text selector) in
+  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none; position = Fun.const None;
+    scored = scored && Scored.is_asked sort; score = None }
 
 (* read to the end before the first of them is written *)
 let targets w c q = Reader.find w c q ~give:found
@@ -223,24 +226,36 @@ let replay t (w : work) (e : Oplog.entry) =
   if before <> None || after <> None then Catalog.changed w c ?before:old ?after ();
   Oplog.record t.log w.txn e
 
+let enter_all t (w : work) c (index : Catalog.index) ~id doc =
+  let e = Index.entries index.spec doc in
+  check_unique w index ~id doc e.keys;
+  note t w c index e;
+  List.iter (enter w index ~id) e.keys
+
+let enter_again t (w : work) c index id =
+  Option.iter (fun raw -> enter_all t w c index ~id (Raw.decode raw)) (Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records id))
+
+let has_twice (w : work) c (index : Catalog.index) ~key ~id =
+  let doc = Raw.decode (Option.get (Store.find w.txn (Option.get (Catalog.table w c)) id)) in
+  duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key))
+
 let fill t (w : work) c (index : Catalog.index) ~from ~most =
   match Catalog.table w c with
   | None -> None
   | Some records ->
     let scan, close = Store.walk w.txn records { lo = from; hi = None } and decode = Raw.decode ?only:(Key.reads index.spec) in
-    let read raw = let doc = decode raw in (Raw.key raw, doc, Index.entries index.spec doc) in
     (* where the documents lie, so nothing is written before all are read *)
     let rec batches left =
       if left = 0 || Scan.at_end scan then []
-      else let batch = List.map read (Scan.next scan None ~most:left) in batch :: batches (left - List.length batch)
+      else
+        let batch = List.map (fun raw -> (Raw.key raw, decode raw)) (Scan.next scan None ~most:left) in
+        batch :: batches (left - List.length batch)
     in
     let found = List.concat (batches most) in
     close ();
     List.iter
-      (fun (id, doc, (e : Index.entries)) ->
+      (fun (id, doc) ->
         Catalog.keep_pace w;
-        check_unique w index ~id doc e.keys;
-        note t w c index e;
-        List.iter (enter w index ~id) e.keys)
+        enter_all t w c index ~id doc)
       found;
-    if List.compare_length_with found most < 0 then None else Option.map (fun (id, _, _) -> id ^ "\000") (List.nth_opt found (most - 1))
+    if List.compare_length_with found most < 0 then None else Option.map (fun (id, _) -> id ^ "\000") (List.nth_opt found (most - 1))

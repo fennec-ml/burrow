@@ -74,14 +74,68 @@ let%test_unit "built while others write" =
             incr written;
             ignore (Engine.insert db c (doc (n + k) [ ("n", i 3) ]));
             ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i (n - 1 - k)) ]) (set [ ("n", i 3) ]));
-            ignore (Engine.remove db c (d [ ("_id", i k) ]))
+            ignore (Engine.remove db c (d [ ("_id", i k) ]));
+            (* as if nothing had been *)
+            let tx = Engine.begin_txn db in
+            ignore (Engine.update db ~tx c ~multi:true ~upsert:false (d [ ("_id", d [ ("$mod", l [ i 100; i (k mod 100) ]) ]) ]) (set [ ("n", i 9) ]));
+            Engine.abort_txn db tx
           done);
       check "several came in between" (!written > 1);
-      let q = d [ ("n", i 3) ] in
-      explained db c q "n_1";
+      explained db c (d [ ("n", i 3) ]) "n_1";
       let by_id = d [ ("_id", up) ] in
-      let looked = List.filter (fun x -> Bson.get x "n" = Some (Bson.Int 3)) (Engine.find db c ~sort:by_id all) in
-      check_docs "the same documents" looked (Engine.find db c ~sort:by_id q))
+      let there = Engine.find db c ~sort:by_id all in
+      for v = 0 to 9 do
+        let looked = List.filter (fun x -> Bson.get x "n" = Some (Bson.Int v)) there in
+        check_docs (Printf.sprintf "the same documents with %d" v) looked (Engine.find db c ~sort:by_id (d [ ("n", i v) ]))
+      done)
+
+let%test_unit "gathered and sorted, or one after the other" =
+  Random.init 1;
+  let pick l = List.nth l (Random.int (List.length l)) in
+  let rec value depth : Bson.t =
+    match Random.int (if depth = 0 then 8 else 11) with
+    | 0 -> Null
+    | 1 | 2 -> i (Random.int 5)
+    | 3 -> Float (float_of_int (Random.int 9) /. 2.)
+    | 4 -> Decimal128 (pick [ "0.1"; "3"; "1E+400" ])
+    | 5 | 6 -> s (pick [ ""; "a"; "ab"; "a\000b"; "abcdefgh"; "abcdefghi" ])
+    | 7 -> s (String.make (1390 + Random.int 20) 'x' ^ pick [ "a"; "b" ])
+    | 8 | 9 -> l (List.init (Random.int 4) (fun _ -> value (depth - 1)))
+    | _ -> fields (depth - 1)
+  and fields depth = d (List.filter_map (fun name -> if Random.bool () then Some (name, value depth) else None) [ "a"; "b" ]) in
+  eio (fun _ ->
+      let store = Store.open_ ~durability:No_sync (directory ()) in
+      let catalog = Catalog.open_ store in
+      let write = { Write.catalog; log = Oplog.open_ ~keep:0 store } in
+      for round = 1 to 30 do
+        let w = Catalog.work (Store.begin_write store) in
+        let c = Catalog.collection catalog (string_of_int round) in
+        let alone n = if n = 700 && round mod 2 = 0 then 1 else n in
+        for n = 1 to 700 do ignore (Write.insert write w c (doc n (("u", i (alone n)) :: Bson.fields (fields 3)))) done;
+        let build name (keys, sparse, partial) fill =
+          let unique = List.mem_assoc "u" keys in
+          let index = Catalog.add_index catalog w c (Query.Key.spec ~name ~unique ~sparse ?partial (d keys)) ~ready:false in
+          match fill index with
+          | () -> Ok (List.of_seq (Store.entries_of w.txn index.table Store.everything), index.arrays, index.cut)
+          | exception Refused.Refused (n, _) -> Error n
+        in
+        let one_by_one index = let rec go from = Option.iter go (Write.fill write w c index ~from ~most:100) in go "" in
+        let sorted index = Burrow__Build.(fill ~share:(pick [ 0; 1 lsl 40 ]) write (within store w)) c index in
+        List.iter
+          (fun (what, spec) -> check what (build (what ^ " so") spec sorted = build (what ^ " and so") spec one_by_one))
+          [ ("one field", ([ ("a", up) ], false, None));
+            ("downwards, in a document", ([ ("a.b", down) ], false, None));
+            ("one, sparse", ([ ("a.b", up) ], true, None));
+            ("two, sparse", ([ ("a.a", down); ("b.b", up) ], true, None));
+            ("three", ([ ("a", up); ("b.a", down); ("b.b.a", up) ], false, None));
+            ("a number in the path", ([ ("a.1", up) ], false, None));
+            ("unique", ([ ("u", down) ], false, None));
+            ("some documents", ([ ("a", up) ], false, Some (d [ ("b", d [ ("$gt", i 1) ]) ]))) ];
+        List.iter (Catalog.drop_index catalog w c) c.indexes;
+        ignore (Store.commit w.txn);
+        List.iter (fun after -> after ()) (List.rev w.after)
+      done;
+      Store.close store)
 
 let%test_unit "a build that was interrupted is done when the database is opened" =
   let dir = directory () in
@@ -165,6 +219,21 @@ let%test_unit "all of it is there when the database is opened again" =
       refused 11000 (fun () -> Engine.insert db c (doc 1 [ ("n", i 1); ("u", s long) ]));
       check "one document, once" (List.length (Engine.find db c (d [ ("tags", d [ ("$gt", i 0) ]) ])) = 1);
       check "by its long id" (Engine.count db c (d [ ("_id", s long) ]) = 1))
+
+let%test_unit "a document comes once, also if some of its keys were cut" =
+  let long c = String.make 1390 'm' ^ c in
+  let docs = [ doc 1 [ ("b", l [ i 2; s (long "x") ]) ]; doc 2 [ ("b", i 2) ]; doc 3 [ ("b", l [ s (long "x"); s (long "y"); i 5 ]) ] ] in
+  with_docs docs (fun db c ->
+      index ~sparse:true db c [ ("a", up); ("b", up) ];
+      let finds what b expected =
+        (* the index does not say all of it *)
+        let q = d [ ("b", b); ("c", Null) ] in
+        explained db c q "a_1_b_1";
+        check_ids what expected (Engine.find db c q);
+        check_eq what ~expected:(List.length expected) ~got:(Engine.count db c q)
+      in
+      finds "a short value beside a long one" (i 2) [ "1"; "2" ];
+      finds "one of several long ones" (s (long "y")) [ "3" ])
 
 let%test_unit "what a damaged file has wrong is found" =
   let dir = directory () in
