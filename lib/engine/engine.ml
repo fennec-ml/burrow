@@ -79,7 +79,8 @@ let commit t (w : Write.work) =
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
   let child =
-    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; unchecked = w.unchecked }
+    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; unchecked = w.unchecked;
+      verbatim = w.verbatim }
   in
   match body child with
   | exception e -> w.clash <- child.clash; give_up child; raise e
@@ -222,6 +223,12 @@ let unchecked tx f =
   let before = w.unchecked in
   w.unchecked <- true;
   Fun.protect (fun () -> f tx) ~finally:(fun () -> w.unchecked <- before)
+
+let verbatim tx f =
+  let w = to_write tx in
+  let before = w.verbatim in
+  w.verbatim <- true;
+  Fun.protect (fun () -> f tx) ~finally:(fun () -> w.verbatim <- before)
 
 let begin_writing t =
   lock t;
@@ -787,3 +794,4 @@ let close t =
 let backup t ?(compact = true) dir = Store.backup t.store ~dir ~compact
 let usage t = Store.usage t.store
 let sync t = Store.sync t.store
+let durability t = Store.durability t.store

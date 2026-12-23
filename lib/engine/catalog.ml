@@ -36,11 +36,12 @@ type +'m work = {
   mutable clash : (Query.Key.spec * Bson.t list) option;
   mutable invalid : Bson.t option;
   mutable unchecked : bool;
+  mutable verbatim : bool;
 }
   constraint 'm = [< `R | `W ]
 
 let work txn =
-  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false }
+  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false; verbatim = false }
 
 let changed w c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
 

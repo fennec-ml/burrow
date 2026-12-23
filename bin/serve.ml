@@ -72,7 +72,7 @@ let serve log (settings : Settings.t) data ~arguments ~ready =
   Option.iter Burrow_system.look_in settings.time_zones;
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
-  let databases = Burrow.Databases.at ~sw ~durability:(if settings.directory = None then No_sync else Full) (Data.path data) in
+  let databases = Burrow.Databases.at ~sw ~durability:(if settings.directory = None then No_sync else Relaxed) (Data.path data) in
   let program =
     { Burrow_server.Program.arguments = Document [ ("argv", Array (List.map (fun a -> String a) arguments)); ("parsed", settings.given) ]; log = Log.recent log;
       rotate_log = (fun () -> rotate log settings data); finish = (fun () -> Told.finish told) }

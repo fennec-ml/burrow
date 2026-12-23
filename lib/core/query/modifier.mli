@@ -10,11 +10,12 @@
 
 type t
 
-val compile : ?vars:Expr.vars -> ?filters:Bson.t list -> Bson.t -> t
+val compile : ?vars:Expr.vars -> ?filters:Bson.t list -> ?verbatim:bool -> Bson.t -> t
 (** [filters] are the [arrayFilters]. [vars] are for a pipeline, and with ["NOW"] among them [$currentDate] is that too.
+    With [verbatim] empty timestamps in a whole new document stay, and do not become the time of this moment.
     @raise Refused.Refused *)
 
-val replace : Bson.t -> t
+val replace : ?verbatim:bool -> Bson.t -> t
 (** By this document, whatever its names are. {!compile} takes one that begins with a dollar for an operator. *)
 
 val positional : t -> bool

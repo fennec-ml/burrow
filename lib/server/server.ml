@@ -11,6 +11,7 @@ type t = {
   tuning : Tuning.t;
   secret : string;
   replica_set : Replica_set.t option;
+  mutable defaults : Defaults.t;
   failing : Failing.t option;
   program : Program.t option;
   peers : (int, Peer.t) Hashtbl.t;
@@ -18,6 +19,7 @@ type t = {
   sessions : Session.all;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  mutable top : Top.t option;
   ending : unit Eio.Promise.t;
   end_ : unit Eio.Promise.u;
 }
@@ -25,8 +27,9 @@ type t = {
 let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ?replica_set ?program ~test_commands databases =
   let ending, end_ = Eio.Promise.create () in
   { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; program;
+    defaults = (if replica_set = None then Defaults.none else Defaults.usual);
     failing = (if test_commands then Some (Failing.make ()) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
-    ways = Hashtbl.create 8; counts = Counts.create (); ending; end_ }
+    ways = Hashtbl.create 8; counts = Counts.create (); top = None; ending; end_ }
 
 (* asking for a database that does not exist does not make it *)
 let find t db =

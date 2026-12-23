@@ -70,14 +70,14 @@ let find cmd =
   let name = match cmd with Bson.Document ((name, _) :: _) -> name | _ -> "" in
   match Commands.find name with Some c -> c | None -> Refused.refuse 59 "no such command: '%s'" name
 
-let with_concern (ask : Ask.t) (c : Commands.t) ~writes f =
+let with_concern (ask : Ask.t) (c : Commands.t) ~writes ~in_transaction f =
+  let ends = writes || c.transaction = Ends and might = match c.kind with Perhaps_writes _ -> true | Reads | Writes -> false in
+  if Fields.there ask.cmd "writeConcern" && not (ends || might) then Refused.refuse 72 "Command does not support writeConcern";
   match Concerns.of_write ask.server ask.cmd with
-  | None -> f ()
-  | Some _ when not (writes || c.transaction = Ends || match c.kind with Perhaps_writes _ -> true | Reads | Writes -> false) ->
-    Refused.refuse 72 "Command does not support writeConcern"
-  | Some concern ->
+  | Some concern when ends && not in_transaction ->
     let answer = f () in
     answer @ Concerns.satisfy concern ask.server (c.about ask)
+  | _ -> f ()
 
 let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Fields.check c.fields c.name cmd;
@@ -96,10 +96,11 @@ let run server peer running ~size cmd =
     let part = part_of c cmd ~session:ask.session in
     let writes = admit ask c in
     if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
-    Concerns.check_read server cmd ~name:c.name ~reads:c.reads ~in_transaction:(match part with Statement _ -> true | Itself | Numbered _ -> false);
+    let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
+    Concerns.check_read server cmd ~name:c.name ~reads:c.reads ~in_transaction;
     Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
     let answer =
-      with_concern ask c ~writes (fun () ->
+      with_concern ask c ~writes ~in_transaction (fun () ->
           match part with
           | Itself -> c.run ask
           | Numbered (key, number) -> numbered ask c ~key ~number
@@ -110,4 +111,7 @@ let run server peer running ~size cmd =
     answer
   with
   | answer -> answer @ Answer.values [ ("ok", Float 1.) ]
-  | exception e -> ( match Answer.error e with Some e -> Answer.refused ~labels:(Labels.of_error cmd e.code) e | None -> raise e)
+  | exception e -> (
+    match Answer.error e with
+    | Some e -> Counts.refused server.counts; Answer.refused ~labels:(Labels.of_error cmd e.code) e
+    | None -> raise e)
