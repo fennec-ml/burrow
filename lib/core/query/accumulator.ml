@@ -6,18 +6,16 @@ type t = { take : Bson.t -> Bson.t; make : Bson.t -> Fold.t; slide : unit -> Sli
 let run e = fun doc -> Expr.run e doc
 let no_key = Bson.Document []
 
-(* The [n] of [$firstN] and the like. The key of the group stands for the document that it is computed from. A window has none,
-   nor does it round. *)
+(* The [n] of [$firstN] and the like. The key of the group stands for the document that it is computed from. A window has none. *)
 let size ?vars ~window e =
   let e = Expr.compile ?vars e in
   let of_key (key : Bson.t) =
     let v = Expr.run e (match key with Document _ -> key | _ -> no_key) in
-    match Num.to_long v with
-    | None when Num.is_number v -> refuse 31109 "Can't coerce out of range value %s to long" (Bson.to_string v)
-    | None -> refuse 5787902 "Value for 'n' must be of integral type, but found %s" (Bson.to_string (Fold.or_null v))
-    | Some _ when window && Num.to_int64 v = None -> refuse 5787903 "Value for 'n' must be of integral type, but found %s" (Bson.to_string v)
-    | Some n when Int64.compare n 0L <= 0 -> refuse 5787908 "'n' must be greater than 0, found %s" (Bson.to_string v)
-    | Some n -> Num.clamp n
+    match (v, Num.to_int64 v) with
+    | _, Some n when Int64.compare n 0L <= 0 -> refuse 5787908 "'n' must be greater than 0, found %s" (Bson.to_string v)
+    | _, Some n -> Num.clamp n
+    | Float _, None when Num.to_long v = None -> refuse 31109 "Can't coerce out of range value %s to long" (Bson.to_string v)
+    | _ -> refuse (if Num.is_number v then 5787903 else 5787902) "Value for 'n' must be of integral type, but found %s" (Bson.brief (Fold.or_null v))
   in
   if window then Fun.const (of_key no_key) else of_key
 
@@ -62,9 +60,9 @@ let percentiles ?vars op arg =
   let input = Expr.compile ?vars (need any o "input") in
   let share p =
     match Bson.as_float p with
-    | Some f when f >= 0. && f <= 1. -> f
-    | Some _ -> refuse 7750303 "'p' must be numbers from 0 to 1, not %s" (Bson.to_string p)
-    | None -> refuse 7750302 "'p' must be numbers from 0 to 1, not %s" (Bson.to_string p)
+    | Some f when Fold.is_share f -> f
+    | Some _ -> refuse 7750303 "'p' must be numbers from 0 to 1, not %s" (Bson.brief p)
+    | None -> refuse 7750302 "'p' must be numbers from 0 to 1, not %s" (Bson.brief p)
   in
   let ps, make =
     if median then ([ 0.5 ], List.hd)

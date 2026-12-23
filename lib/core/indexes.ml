@@ -23,7 +23,7 @@ let moved ~at ~before ~after ({ spec; entries; arrays } as index) =
     let rest = List.fold_left (fun all key -> Entries.remove key at all) entries (Key.minus was.keys is.keys) in
     let add all key =
       try Entries.add ~alone:spec.unique key at all with
-      | Entries.Taken -> Refused.duplicate ~index:spec.name (Option.fold ~none:[] ~some:(Key.values spec ~of_key:(String.equal key)) after)
+      | Entries.Taken -> Key.duplicate spec (Option.fold ~none:[] ~some:(Key.values spec ~of_key:(String.equal key)) after)
     in
     { spec; entries = List.fold_left add rest gained; arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays) }
 
@@ -127,6 +127,7 @@ let rec make all = { all; move = (fun ~at ~before ~after -> make (List.map (move
 
 let add t spec docs =
   let enter index (at, doc) = moved ~at ~before:None ~after:(Some doc) index in
-  make (Seq.fold_left enter { spec; entries = Entries.empty; arrays = List.map (fun _ -> 0) spec.fields } docs :: Option.fold ~none:[] ~some:(fun t -> t.all) t)
+  let filled = Seq.fold_left enter { spec; entries = Entries.empty; arrays = List.map (fun _ -> 0) spec.fields } docs in
+  make (Option.fold ~none:[] ~some:(fun t -> t.all) t @ [ filled ])
 
 let drop t name = match List.filter (fun i -> i.spec.name <> name) t.all with [] -> None | all -> Some (make all)

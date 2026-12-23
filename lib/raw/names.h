@@ -30,8 +30,13 @@
 #define raw_rank burrow_raw_rank
 #define value_rank burrow_value_rank
 /* filter.h, place.h */
+#define cell_of burrow_cell_of
+#define geojson_of burrow_geojson_of
+#define pair_of burrow_pair_of
 #define passes burrow_passes
 #define point_of burrow_point_of
+/* polygon.h */
+#define polygon_has burrow_polygon_has
 /* found.h */
 #define check burrow_check
 #define raw_list burrow_raw_list

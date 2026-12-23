@@ -1,4 +1,4 @@
-type side = Outside | Border | Inside
+type side = Area.where = Outside | Border | Inside
 
 (* between which two numbers something is, against the bounds of an area *)
 let between ~nearest ~farthest ~least ~most =
@@ -18,15 +18,16 @@ let on_sphere (centre : Globe.t) face u v half =
   (Float.max (far -. radius) (Float.max (beyond u c.x) (beyond v c.y)), Float.min 2. (far +. radius))
 
 (* A cell of the plane, whose sides are degrees. The nearest point of it is on the meridian of the centre, or on the nearer one of
-   its two sides. *)
+   its two sides: where that is nearest, or else at one of its ends, for the way can lead over a pole. *)
 let on_degrees (centre : Globe.t) lng lat half =
   let degree = Float.pi /. 180. in
   let apart = Float.abs (Float.rem (lng -. (Float.atan2 centre.y centre.x /. degree)) 360.) in
   let apart = degree *. Float.max 0. (Float.min apart (360. -. apart) -. half) in
   let flat = sqrt (Float.max 0. (1. -. (centre.z *. centre.z))) in
   let least = degree *. (lat -. half) and most = degree *. (lat +. half) in
-  let lat = Float.max least (Float.min most (Float.atan2 centre.z (flat *. cos apart))) in
-  sqrt (Globe.chord { x = flat; y = 0.; z = centre.z } { x = cos lat *. cos apart; y = cos lat *. sin apart; z = sin lat })
+  let chord lat = Globe.chord { x = flat; y = 0.; z = centre.z } { x = cos lat *. cos apart; y = cos lat *. sin apart; z = sin lat } in
+  let nearest = Float.atan2 centre.z (flat *. cos apart) in
+  sqrt (if nearest > least && nearest < most then chord nearest else Float.min (chord least) (chord most))
 
 (* ---- what an area has of a cell --------------------------------------------------------------------------------- *)
 
@@ -35,7 +36,7 @@ let side (frame : Cell.frame) (area : Area.t) (cell : Cell.t) =
   (* a little more, for what has been rounded *)
   let half = Cell.half frame cell +. if frame.on_plane then 1e-12 *. frame.width else 2. *. Area.near in
   let of_piece (p : Area.piece) =
-    if p.face <> cell.face then Outside else if Area.comes_near p u v half then Border else if Area.where p u v ~du:0. ~dv:0. = Inside then Inside else Outside
+    if p.face <> cell.face then Outside else if Area.comes_near p u v half then Border else Area.in_piece p u v
   in
   match area with
   | Round pieces ->

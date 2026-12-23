@@ -11,6 +11,7 @@ type kind =
   | Bytes
   | Time
   | Id
+  | Uuid
   | Object
   | List
   | Part of t
@@ -54,7 +55,10 @@ and be kind path name (v : Bson.t) =
   | Not_null _, Null -> wrong " 'bool'"
   | Not_null kind, v -> be kind path name v
   | _, Null -> ()
-  | Any, _ | Text, String _ | Flag, Bool _ | Truth, Bool _ | Long, Int64 _ | Bytes, Binary _ | Time, Timestamp _ | Id, Object_id _ | Object, Document _ | List, Array _ -> ()
+  | Any, _ | Text, String _ | (Flag | Truth), Bool _ | Long, Int64 _ | Bytes, Binary _ | Time, Timestamp _ -> ()
+  | Id, Object_id _ | Object, Document _ | List, Array _ -> ()
+  | Uuid, Binary { subtype = 4; data } -> if String.length data <> 16 then Refused.refuse 207 "uuid must be a 16-byte binary field with UUID (4) subtype"
+  | Uuid, Binary _ -> Refused.refuse 14 "BSON field '%s.%s' is the wrong binData type, expected type 'UUID'" path name
   | Part t, Document fields -> check_in t (path ^ "." ^ name) fields
   | Each kind, Array l ->
     let path = path ^ "." ^ name in
@@ -70,7 +74,7 @@ and be kind path name (v : Bson.t) =
   | Text, _ -> wrong " 'string'"
   | Flag, _ -> wrong " 'bool'"
   | Long, _ -> wrong " 'long'"
-  | Bytes, _ -> wrong " 'binData'"
+  | (Bytes | Uuid), _ -> wrong " 'binData'"
   | Time, _ -> wrong " 'timestamp'"
   | Id, _ -> wrong " 'objectId'"
   | (Object | Part _), _ -> wrong " 'object'"
@@ -99,22 +103,9 @@ let object_opt t name = match Bson.get t name with Some (Document _ as d) -> Som
 let list t name : Bson.t list = match Bson.get t name with Some (Array l) -> List.filter (fun v -> v <> Bson.Null) l | _ -> []
 let text t name = match Bson.get t name with Some (String s) -> Some s | _ -> None
 
-(* cut to a whole one, and to what an integer can hold *)
-let whole (v : Bson.t) =
-  let of_float f = if Float.is_nan f then 0 else if f >= 0x1p62 then max_int else if f <= -0x1p62 then min_int else int_of_float f in
-  match v with
-  | Int n -> Some n
-  | Int64 n -> Some (if Int64.of_int (Int64.to_int n) = n then Int64.to_int n else if n > 0L then max_int else min_int)
-  | v -> Option.map of_float (if is_number v then Bson.as_float v else None)
+let whole = Num.whole
 
-let exact name (v : Bson.t) =
-  match (v, Bson.as_float v) with
-  | (Int _ | Int64 _), _ -> whole v
-  | _, None -> None
-  | _, Some f when Float.is_nan f -> Refused.refuse 9 "Expected an integer, but found NaN in: %s: %s" name (Bson.to_string v)
-  | _, Some f when Float.abs f >= 0x1p63 -> Refused.refuse 9 "Cannot represent as a 64-bit integer: %s: %s" name (Bson.to_string v)
-  | _, Some f when not (Float.is_integer f) -> Refused.refuse 9 "Expected an integer: %s: %s" name (Bson.to_string v)
-  | _ -> whole v
+let exact name v = if is_number v then Some (Num.clamp (Num.exactly name v)) else None
 
 let number t name = Option.bind (Bson.get t name) whole
 let long t name = match Bson.get t name with Some (Int64 n) -> Some n | v -> Option.map Int64.of_int (Option.bind v whole)

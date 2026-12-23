@@ -177,7 +177,9 @@ let rules : (string * rule) list =
       (* the cursors, sessions and operations of others are not found *)
       [ "getMore"; "killCursors"; "startSession"; "refreshSessions"; "killSessions"; "commitTransaction"; "abortTransaction"; "whatsmyuri"; "listDatabases";
         "features";
-        "configureFailPoint" ]
+        "configureFailPoint";
+        (* and for each entry of a log it is seen what that needs *)
+        "applyOps" ]
   @ several
       (fun name -> (name, on_cluster name))
       [ "serverStatus"; "hostInfo"; "getParameter"; "setParameter"; "getCmdLineOpts"; "getLog"; "logRotate"; "shutdown"; "top"; "connPoolStats"; "fsync";
@@ -189,7 +191,7 @@ let rules : (string * rule) list =
         "listSearchIndexes" ]
   @ several (fun name -> (name, on_database name)) [ "dropDatabase"; "dbStats"; "dbHash" ]
   @ [ ("find", on_collection "find"); ("count", on_collection "find"); ("distinct", on_collection "find"); ("aggregate", Needs pipeline);
-      ("dataSize", Needs (of_named "find"));
+      ("dataSize", Needs (of_named "find")); ("filemd5", Needs (fun ask -> [ at ask.db (File_hash.chunks ask) "find" ]));
       ("insert", Needs (fun ask -> own ask "insert" :: without_checking ask)); ("update", Needs updates); ("delete", on_collection "remove");
       ("findAndModify", Needs changes_one); ("bulkWrite", Needs bulk);
       ("create", Needs creates); ("cloneCollectionAsCapped", Needs copies); ("drop", on_collection "dropCollection"); ("renameCollection", Needs renames);

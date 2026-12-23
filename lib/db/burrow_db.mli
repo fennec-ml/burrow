@@ -9,7 +9,10 @@
     ]}
 
     [burrow://] is on the disk of this process, [:memory:] is for tests, and [mongodb://] a server, through [burrow-mongoc].
-    {!Burrow_core.Url} has all addresses. *)
+    {!Burrow_core.Url} has all addresses.
+
+    A call can let other fibers go on: while it waits for a server, and on the disk of this process every two milliseconds. In a
+    transaction there it does not. *)
 
 type t
 

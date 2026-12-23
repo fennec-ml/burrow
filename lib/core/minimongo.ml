@@ -179,7 +179,7 @@ let placing s doc =
   let id = id_of doc and at = Docs.next s.docs in
   match Entries.add ~alone:true (Key_codec.encode id) at s.ids with
   | ids -> { s with docs = Docs.add doc s.docs; ids; indexes = move s at ~after:doc () }
-  | exception Entries.Taken -> Refused.duplicate ~index:"_id_" [ id ]
+  | exception Entries.Taken -> Refused.duplicate ~index:"_id_" [ ("_id", id) ]
 
 let adding way s doc =
   Limits.check way doc;
@@ -340,11 +340,7 @@ let on_drained t k = Fanout.on_drained (Live.fan t.live) k
 let follow cur tell =
   let read asked =
     let q = Observer.query asked in
-    (* the places say nothing of an order by distance *)
-    let by_place = Matcher.near q.selector = None in
-    fun () ->
-      let s = state cur in
-      (s.version, List.of_seq (Seq.map (fun (at, d) -> ((if by_place then at else Observer.nowhere), d)) (placed s q)))
+    fun () -> let s = state cur in (s.version, List.of_seq (placed s q))
   in
   { stop = Live.observe cur.coll.live ~read cur.asked tell }
 
@@ -359,27 +355,33 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 let aggregate ?others t stages =
   let pipeline = Aggregate.compile ~indexes:(indexes t) stages in
   let first, rest = Aggregate.split pipeline in
-  let read = Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others in
+  let read = Option.map (fun other ?only:_ name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others in
   let of_other = Option.map (fun other name -> indexes (other name)) others in
   let cur = find t ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
-  let docs = Aggregate.run ?read ?indexes:of_other rest (window (state cur) cur) in
+  let docs = lazy (Aggregate.run ?read ?indexes:of_other rest (window (state cur) cur)) in
   match Aggregate.output pipeline with
-  | None -> docs
+  | None -> Lazy.force docs
   | Some o ->
     let target =
       match others with
       | Some other when o.db = None -> other o.into
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
-    let ops target =
-      { Output.indexes = indexes target;
-        insert = (fun d -> ignore (insert target d));
-        update = (fun selector change -> rewrite target (Observer.query (one_or_all ~multi:false selector)) change <> []);
-        clear = (fun () -> ignore (remove target (Document []))) }
+    let insert_all target = List.iter (fun d -> ignore (insert target d)) in
+    let update target selector change =
+      let change = Option.fold ~none:Fun.id ~some:(fun change before -> Modifier.apply (Lazy.force change) before) change in
+      rewrite target (Observer.query (one_or_all ~multi:false selector)) change <> []
+    in
+    let write_into target =
+      match o.how with
+      | Anew -> let docs = Lazy.force docs in ignore (remove target (Document [])); insert_all target docs
+      | Merged merging ->
+        let into = Output.merge_into { indexes = indexes target; insert = (fun d -> insert_all target [ d ]); update = update target } merging in
+        Output.write into (Lazy.force docs)
     in
     let rec write () =
       let d = draft target in
-      Output.write o (ops d.view) docs;
+      write_into d.view;
       if not (publish [ d ]) then write ()
     in
     write ();

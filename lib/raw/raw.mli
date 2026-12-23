@@ -1,6 +1,7 @@
 (** Documents as they lie in the file of LMDB, read by C without a copy.
 
-    A {!t} is a place in the map. It is good as long as the transaction that found it lasts and nothing is written in that.
+    A {!t} is a place in the map. It is good as long as the transaction that found it lasts, but if that has written into the collection
+    only until its next write.
     What MongoDB's language means is defined by {!Burrow_core}, in OCaml. The C here reads the same values and selectors, does
     what is frequent, and leaves the rest to it. *)
 
@@ -16,7 +17,7 @@ val find : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> t option
 (** The record with this key. *)
 
 val decode : ?only:string list -> t -> Bson.t
-(** As {!Burrow_core.Codec.decode}, or with these of its fields only. *)
+(** As {!Burrow_core.Codec.decode}, or with these of its fields only. For several documents it is given the names once. *)
 
 val value : at:int -> size:int -> kind:int -> Bson.t
 (** Some value inside of one, by its type in BSON; 0 for none is null. *)

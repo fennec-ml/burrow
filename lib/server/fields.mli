@@ -20,6 +20,7 @@ type kind =
   | Bytes
   | Time  (** a timestamp, as those of the log *)
   | Id  (** an ObjectId *)
+  | Uuid  (** 16 bytes, said to be one *)
   | Object
   | List
   | Part of t  (** an object with fields of its own *)

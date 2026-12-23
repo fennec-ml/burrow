@@ -38,6 +38,16 @@ static inline int compare_bytes(const void *a, const void *b, size_t n) {
   return 0;
 }
 
+#if defined __linux__ && !defined __GLIBC__
+/* musl moves what overlaps word by word, and LMDB closes the gap in a page after each entry that it takes out. */
+static void *move(void *to, const void *from, size_t size) {
+  char between[4096];
+  if (size > sizeof between) return memmove(to, from, size);
+  return memcpy(to, memcpy(between, from, size), size);
+}
+#define memmove move
+#endif
+
 /* Nothing of what else this process has in its memory is to get into the file. LMDB would fill each page with zeros before
    it copies another one over it. MDB_NOMEMINIT saves that, and new memory is cleaned here: a page, or the last of several,
    for the others are always filled. */
@@ -69,6 +79,7 @@ static void *clean(size_t size) {
 #include "mdb_padded.c"
 
 #undef memcmp
+#undef memmove
 #undef malloc
 #undef pwrite
 #undef writev

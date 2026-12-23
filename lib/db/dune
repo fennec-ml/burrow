@@ -3,4 +3,4 @@
  (public_name burrow.db)
  (flags
   (:standard -open Burrow_core))
- (libraries burrow burrow.server burrow.system eio unix))
+ (libraries burrow burrow.server burrow.system eio eio.unix threads.posix unix))

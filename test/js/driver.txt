@@ -1,0 +1,196 @@
+insertMany
+=> {"acknowledged":true,"insertedCount":{"$numberInt":"5"},"insertedIds":{"0":{"$numberInt":"1"},"1":{"$numberInt":"2"},"2":{"$numberInt":"3"},"3":{"$numberInt":"4"},"4":"five"}}
+insertOne
+=> {"acknowledged":true,"insertedId":{"$numberInt":"6"}}
+insertOne, a duplicate
+=> refused with 11000
+insertMany, in order, with a duplicate
+=> refused with 11000 {"insertedCount":1,"insertedIds":{"0":7},"writeErrors":[{"index":1,"code":11000}]}
+insertMany, in any order, with duplicates
+=> refused with 11000 {"insertedCount":2,"insertedIds":{"0":8,"2":9},"writeErrors":[{"index":1,"code":11000},{"index":3,"code":11000}]}
+insertOne, an array as the _id
+=> refused with 53
+insertOne, a RegExp as the _id
+=> refused with 53
+insertOne, an operator in the _id
+=> refused with 52
+insertOne, odd names
+=> [{"acknowledged":true,"insertedId":{"$numberInt":"10"}},{"_id":{"$numberInt":"10"},"a.b":{"$numberInt":"1"},"$c":{"$numberInt":"2"},"":{"$numberInt":"3"},"d":[null,null]}]
+insertOne, odd numbers
+=> [{"acknowledged":true,"insertedId":{"$numberInt":"11"}},{"_id":{"$numberInt":"11"},"a":{"$numberDouble":"-0.0"},"b":{"$numberDouble":"Infinity"},"c":{"$numberInt":"5"},"d":{"$numberDouble":"9007199254740992.0"}}]
+deleteMany, a range
+=> {"acknowledged":true,"deletedCount":{"$numberInt":"6"}}
+deleteOne, nothing
+=> {"acknowledged":true,"deletedCount":{"$numberInt":"0"}}
+find
+=> [{"_id":{"$numberInt":"1"},"name":"Ada","age":{"$numberInt":"36"},"tags":["a","b"],"address":{"city":"London","zip":"N1"},"score":{"$numberDouble":"1.5"},"at":{"$date":{"$numberLong":"1772600767089"}},"big":{"$numberDouble":"5000000000.0"}},{"_id":{"$numberInt":"2"},"name":"Grace","age":{"$numberInt":"85"},"tags":["b"],"address":{"city":"New York"},"score":{"$numberInt":"2"},"on":true},{"_id":{"$numberInt":"3"},"name":"Tim","age":{"$numberInt":"17"},"tags":[],"score":null,"list":[{"x":{"$numberInt":"1"},"y":{"$numberInt":"2"}},{"x":{"$numberInt":"3"},"y":{"$numberInt":"4"}}]},{"_id":{"$numberInt":"4"},"name":"Édith","age":{"$numberInt":"42"},"tags":["c","a"],"score":{"$numberDouble":"3.25"},"list":[{"x":{"$numberInt":"3"},"y":{"$numberInt":"9"}}]},{"_id":"five","name":"bob","age":"old","tags":"a"}]
+find, some
+=> [{"_id":{"$numberInt":"4"},"name":"Édith"}]
+find, a RegExp
+=> [{"_id":{"$numberInt":"1"},"name":"Ada"},{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":"five","name":"bob"}]
+find, a RegExp with a flag of JavaScript
+=> [{"_id":{"$numberInt":"4"},"name":"Édith"}]
+find, RegExps in $in
+=> [{"_id":{"$numberInt":"1"},"name":"Ada"},{"_id":{"$numberInt":"3"},"name":"Tim"}]
+find, a RegExp in $regex
+=> [{"_id":"five","name":"bob"}]
+find, a date
+=> [{"_id":{"$numberInt":"1"},"name":"Ada"}]
+find, a bigint
+=> [{"_id":{"$numberInt":"1"},"name":"Ada"}]
+find, null
+=> [{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":"five","name":"bob"}]
+find, undefined
+=> [{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":"five","name":"bob"}]
+find, an unknown operator
+=> refused with 2
+sort
+=> [{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":{"$numberInt":"1"},"name":"Ada"},{"_id":{"$numberInt":"4"},"name":"Édith"},{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":"five","name":"bob"}]
+sort, a name
+=> [{"_id":{"$numberInt":"1"},"name":"Ada"},{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":"five","name":"bob"},{"_id":{"$numberInt":"4"},"name":"Édith"}]
+sort, a name and a direction
+=> [{"_id":{"$numberInt":"4"},"name":"Édith"},{"_id":"five","name":"bob"},{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":{"$numberInt":"1"},"name":"Ada"}]
+sort, a name and a word
+=> [{"_id":{"$numberInt":"4"},"name":"Édith"},{"_id":"five","name":"bob"},{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":{"$numberInt":"1"},"name":"Ada"}]
+sort, pairs
+=> [{"_id":"five","name":"bob"},{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":{"$numberInt":"4"},"name":"Édith"},{"_id":{"$numberInt":"1"},"name":"Ada"},{"_id":{"$numberInt":"3"},"name":"Tim"}]
+sort, one pair
+=> [{"_id":"five","name":"bob"},{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":{"$numberInt":"4"},"name":"Édith"},{"_id":{"$numberInt":"1"},"name":"Ada"},{"_id":{"$numberInt":"3"},"name":"Tim"}]
+sort, names
+=> [{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":{"$numberInt":"1"},"name":"Ada"},{"_id":"five","name":"bob"},{"_id":{"$numberInt":"4"},"name":"Édith"},{"_id":{"$numberInt":"2"},"name":"Grace"}]
+sort, nothing
+=> [{"_id":{"$numberInt":"1"},"name":"Ada"},{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":{"$numberInt":"4"},"name":"Édith"},{"_id":"five","name":"bob"}]
+sort, backwards
+=> [{"_id":"five","name":"bob"},{"_id":{"$numberInt":"4"},"name":"Édith"},{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":{"$numberInt":"1"},"name":"Ada"}]
+skip and limit
+=> [{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":{"$numberInt":"3"},"name":"Tim"}]
+skip and limit, 0
+=> [{"_id":{"$numberInt":"1"},"name":"Ada"},{"_id":{"$numberInt":"2"},"name":"Grace"},{"_id":{"$numberInt":"3"},"name":"Tim"},{"_id":{"$numberInt":"4"},"name":"Édith"},{"_id":"five","name":"bob"}]
+project
+=> [{"name":"Ada"},{"name":"Grace"},{"name":"Tim"},{"name":"Édith"},{"name":"bob"}]
+project, once more
+=> [{"_id":{"$numberInt":"1"},"age":{"$numberInt":"36"}},{"_id":{"$numberInt":"2"},"age":{"$numberInt":"85"}},{"_id":{"$numberInt":"3"},"age":{"$numberInt":"17"}},{"_id":{"$numberInt":"4"},"age":{"$numberInt":"42"}},{"_id":"five","age":"old"}]
+project, what was found
+=> [{"_id":{"$numberInt":"3"},"list":[{"x":{"$numberInt":"3"},"y":{"$numberInt":"4"}}]},{"_id":{"$numberInt":"4"},"list":[{"x":{"$numberInt":"3"},"y":{"$numberInt":"9"}}]}]
+for await
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},"five"]
+forEach
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},"five"]
+findOne
+=> {"name":"Édith"}
+findOne, nothing
+=> null
+countDocuments
+=> {"$numberInt":"5"}
+countDocuments, some
+=> {"$numberInt":"3"}
+countDocuments, no more than
+=> {"$numberInt":"2"}
+estimatedDocumentCount
+=> {"$numberInt":"5"}
+distinct
+=> ["a","b","c"]
+distinct, some
+=> ["London","New York"]
+updateOne
+=> {"acknowledged":true,"modifiedCount":{"$numberInt":"1"},"upsertedId":null,"upsertedCount":{"$numberInt":"0"},"matchedCount":{"$numberInt":"1"}}
+updateOne, the same
+=> {"acknowledged":true,"modifiedCount":{"$numberInt":"0"},"upsertedId":null,"upsertedCount":{"$numberInt":"0"},"matchedCount":{"$numberInt":"1"}}
+updateOne, nothing
+=> {"acknowledged":true,"modifiedCount":{"$numberInt":"0"},"upsertedId":null,"upsertedCount":{"$numberInt":"0"},"matchedCount":{"$numberInt":"0"}}
+updateOne, or insert
+=> [{"acknowledged":true,"modifiedCount":{"$numberInt":"0"},"upsertedId":{"$numberInt":"20"},"upsertedCount":{"$numberInt":"1"},"matchedCount":{"$numberInt":"0"}},{"_id":{"$numberInt":"20"},"k":{"$numberInt":"1"},"a":{"$numberInt":"1"},"b":{"$numberInt":"2"}}]
+updateOne, or insert, once more
+=> {"acknowledged":true,"modifiedCount":{"$numberInt":"1"},"upsertedId":null,"upsertedCount":{"$numberInt":"0"},"matchedCount":{"$numberInt":"1"}}
+updateOne, a pipeline
+=> [{"acknowledged":true,"modifiedCount":{"$numberInt":"1"},"upsertedId":null,"upsertedCount":{"$numberInt":"0"},"matchedCount":{"$numberInt":"1"}},{"_id":{"$numberInt":"1"},"name":"Ada","age":{"$numberInt":"37"},"tags":["a","b","z"],"address":{"city":"London","zip":"N1"},"score":{"$numberDouble":"1.5"},"at":{"$date":{"$numberLong":"1772600767089"}},"big":{"$numberDouble":"5000000000.0"},"twice":{"$numberInt":"74"}}]
+updateOne, the element that was found
+=> [{"acknowledged":true,"modifiedCount":{"$numberInt":"1"},"upsertedId":null,"upsertedCount":{"$numberInt":"0"},"matchedCount":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"},"name":"Tim","age":{"$numberInt":"17"},"tags":[],"score":null,"list":[{"x":{"$numberInt":"1"},"y":{"$numberInt":"2"}},{"x":{"$numberInt":"3"},"y":{"$numberInt":"7"}}]}]
+updateOne, the _id
+=> refused with 66
+updateOne, a text by $inc
+=> refused with 14
+updateOne, the same twice
+=> refused with 40
+updateMany
+=> {"acknowledged":true,"modifiedCount":{"$numberInt":"3"},"upsertedId":null,"upsertedCount":{"$numberInt":"0"},"matchedCount":{"$numberInt":"3"}}
+updateMany, arrayFilters
+=> [{"acknowledged":true,"modifiedCount":{"$numberInt":"2"},"upsertedId":null,"upsertedCount":{"$numberInt":"0"},"matchedCount":{"$numberInt":"2"}},[{"_id":{"$numberInt":"3"},"name":"Tim","age":{"$numberInt":"17"},"tags":[],"score":null,"list":[{"x":{"$numberInt":"1"},"y":{"$numberInt":"2"}},{"x":{"$numberInt":"3"},"y":{"$numberInt":"0"}}]},{"_id":{"$numberInt":"4"},"name":"Édith","age":{"$numberInt":"43"},"tags":["c","a"],"list":[{"x":{"$numberInt":"3"},"y":{"$numberInt":"0"}}],"n":{"$numberDouble":"1.5"}}]]
+updateMany, one that cannot be
+=> refused with 14
+replaceOne
+=> [{"acknowledged":true,"modifiedCount":{"$numberInt":"1"},"upsertedId":null,"upsertedCount":{"$numberInt":"0"},"matchedCount":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"name":"Grace H.","x":{"y":[{"$numberInt":"1"},{"z":{"$numberInt":"2"}}]}}]
+replaceOne, another _id
+=> refused with 66
+replaceOne, or insert
+=> {"acknowledged":true,"modifiedCount":{"$numberInt":"0"},"upsertedId":{"$numberInt":"21"},"upsertedCount":{"$numberInt":"1"},"matchedCount":{"$numberInt":"0"}}
+findOneAndUpdate
+=> {"_id":{"$numberInt":"21"},"a":{"$numberInt":"1"}}
+findOneAndUpdate, after
+=> {"a":{"$numberInt":"3"}}
+findOneAndUpdate, the last
+=> {"_id":{"$numberInt":"4"},"name":"Édith"}
+findOneAndUpdate, or insert
+=> null
+findOneAndUpdate, or insert, after
+=> {"_id":{"$numberInt":"23"},"a":{"$numberInt":"1"}}
+findOneAndUpdate, nothing
+=> null
+findOneAndReplace
+=> {"_id":{"$numberInt":"23"},"b":{"$numberInt":"1"}}
+findOneAndDelete
+=> {"_id":{"$numberInt":"23"},"b":{"$numberInt":"1"}}
+findOneAndDelete, nothing
+=> null
+deleteOne
+=> {"acknowledged":true,"deletedCount":{"$numberInt":"1"}}
+deleteMany
+=> {"acknowledged":true,"deletedCount":{"$numberInt":"2"}}
+createIndex
+=> "name_1"
+createIndex, a name
+=> "age_1"
+createIndex, two fields
+=> "name_1_age_-1"
+createIndex, unique
+=> "alone"
+createIndex, unique, but it is not
+=> refused with 11000
+createIndex, the same
+=> "name_1"
+createIndex, other keys by the same name
+=> refused with 86
+createIndex, of no kind
+=> refused with 67
+createIndex, no keys
+=> refused with 67
+createIndexes
+=> ["a_1","bee"]
+indexes
+=> [{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"name":{"$numberInt":"1"}},"name":"name_1"},{"v":{"$numberInt":"2"},"key":{"age":{"$numberInt":"1"}},"name":"age_1"},{"v":{"$numberInt":"2"},"key":{"name":{"$numberInt":"1"},"age":{"$numberInt":"-1"}},"name":"name_1_age_-1"},{"v":{"$numberInt":"2"},"key":{"k":{"$numberInt":"1"}},"name":"alone","unique":true,"sparse":true},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"a_1"},{"v":{"$numberInt":"2"},"key":{"b":{"$numberInt":"1"}},"name":"bee","sparse":true}]
+insertOne, unique
+=> refused with 11000
+updateOne, unique
+=> refused with 11000
+dropIndex
+=> {"$numberInt":"6"}
+dropIndex, that of the _id
+=> refused with 72
+dropIndex, none
+=> {"$numberInt":"6"}
+aggregate
+=> [{"_id":"int","n":{"$numberInt":"3"},"average":{"$numberDouble":"32.666666666666664"}},{"_id":"missing","n":{"$numberInt":"3"},"average":null},{"_id":"string","n":{"$numberInt":"1"},"average":null}]
+aggregate, nothing
+=> [{"_id":{"$numberInt":"1"},"name":"Ada","age":{"$numberInt":"38"},"tags":["a","b","z"],"address":{"city":"London","zip":"N1"},"at":{"$date":{"$numberLong":"1772600767089"}},"big":{"$numberDouble":"5000000000.0"},"twice":{"$numberInt":"74"},"n":{"$numberDouble":"1.5"}},{"_id":{"$numberInt":"2"},"name":"Grace H.","x":{"y":[{"$numberInt":"1"},{"z":{"$numberInt":"2"}}]}},{"_id":{"$numberInt":"3"},"name":"Tim","age":{"$numberInt":"17"},"tags":[],"score":null,"list":[{"x":{"$numberInt":"1"},"y":{"$numberInt":"2"}},{"x":{"$numberInt":"3"},"y":{"$numberInt":"0"}}]},{"_id":{"$numberInt":"4"},"name":"Édith","age":{"$numberInt":"43"},"tags":["c","a"],"list":[{"x":{"$numberInt":"3"},"y":{"$numberInt":"0"}}],"n":{"$numberDouble":"1.5"},"last":true},{"_id":"five","name":"bob","age":"old","tags":"a"},{"_id":{"$numberInt":"40"},"k":{"$numberInt":"1"}},{"_id":{"$numberInt":"42"},"k":{"$numberInt":"2"}}]
+aggregate, an unknown stage
+=> refused with 40324
+aggregate, for await
+=> [{"_id":null,"count":{"$numberInt":"3"}},{"_id":"a","count":{"$numberInt":"1"}},{"_id":[],"count":{"$numberInt":"1"}},{"_id":["a","b","z"],"count":{"$numberInt":"1"}},{"_id":["c","a"],"count":{"$numberInt":"1"}}]
+$lookup
+=> [{"_id":{"$numberInt":"1"},"name":"Ada","age":{"$numberInt":"38"},"tags":["a","b","z"],"address":{"city":"London","zip":"N1"},"at":{"$date":{"$numberLong":"1772600767089"}},"big":{"$numberDouble":"5000000000.0"},"twice":{"$numberInt":"74"},"n":{"$numberDouble":"1.5"},"orders":[{"_id":{"$numberInt":"1"},"by":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"by":{"$numberInt":"1"}}]},{"_id":{"$numberInt":"2"},"name":"Grace H.","x":{"y":[{"$numberInt":"1"},{"z":{"$numberInt":"2"}}]},"orders":[]}]
+$lookup, in nothing
+=> [{"_id":{"$numberInt":"1"},"name":"Ada","age":{"$numberInt":"38"},"tags":["a","b","z"],"address":{"city":"London","zip":"N1"},"at":{"$date":{"$numberLong":"1772600767089"}},"big":{"$numberDouble":"5000000000.0"},"twice":{"$numberInt":"74"},"n":{"$numberDouble":"1.5"},"none":[]}]
+$out
+=> [[],[{"_id":{"$numberInt":"1"},"name":"Ada"}]]
+$merge
+=> [{"_id":{"$numberInt":"1"},"name":"Ada","age":{"$numberInt":"38"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"age":{"$numberInt":"17"}}]

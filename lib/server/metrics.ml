@@ -137,7 +137,9 @@ let transactions t ~open_ ~active =
     [ ("currentActive", active); ("currentInactive", open_ - active); ("currentOpen", open_); ("totalAborted", t.begun - t.committed - open_);
       ("totalCommitted", t.committed); ("totalStarted", t.begun) ]
 
-let asserts t = Bson.doc (List.map (fun name -> (name, Bson.Int (if name = "user" then t.refused else 0))) [ "regular"; "warning"; "msg"; "user"; "tripwire"; "rollovers" ])
+let asserts t =
+  let none name = (name, Bson.Int 0) in
+  Bson.doc [ none "regular"; none "warning"; none "msg"; ("user", Int t.refused); none "tripwire"; none "rollovers" ]
 
 let latencies t =
   let one l = longs [ ("latency", l.micros); ("ops", l.ops) ] in
@@ -148,10 +150,13 @@ let bson t ~commands ~cursors ~expired =
     let total, failed = match Hashtbl.find_opt t.commands name with Some c -> (c.total, c.failed) | None -> (0, 0) in
     (name, longs [ ("failed", failed); ("total", total) ])
   in
-  let looks = [ ("scanned", long t.keys); ("scannedObjects", long t.documents); ("collectionScans", longs [ ("nonTailable", t.scans - t.tails); ("total", t.scans) ]) ] in
+  let scans = longs [ ("nonTailable", t.scans - t.tails); ("total", t.scans) ] in
+  let looks = [ ("scanned", long t.keys); ("scannedObjects", long t.documents); ("collectionScans", scans) ] in
   Bson.doc
     [ ("commands", Bson.doc (("<UNKNOWN>", long t.unknown) :: List.map of_command commands)); ("cursor", cursors);
       ("document", longs [ ("deleted", t.deleted); ("inserted", t.inserted); ("returned", t.returned); ("updated", t.updated) ]);
       ("operation",
-       longs [ ("insertFailedDueToDuplicateKeyError", t.duplicates); ("killedDueToMaxTimeMSExpired", t.late); ("scanAndOrder", t.sorts); ("writeConflicts", t.conflicts) ]);
+       longs
+         [ ("insertFailedDueToDuplicateKeyError", t.duplicates); ("killedDueToMaxTimeMSExpired", t.late); ("scanAndOrder", t.sorts);
+           ("writeConflicts", t.conflicts) ]);
       ("queryExecutor", Bson.doc looks); ("ttl", expired) ]

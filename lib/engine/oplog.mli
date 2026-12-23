@@ -57,6 +57,9 @@ val first : t -> _ Store.txn -> int
 val last : t -> _ Store.txn -> place
 (** Behind all of them. *)
 
+val size : t -> _ Store.txn -> int * int
+(** How many there are, and the bytes that they take of the file. *)
+
 val at : t -> _ Store.txn -> Clock.time -> place option
 (** Behind all that are not later than this time; [None] if some of those after it may have been dropped. *)
 

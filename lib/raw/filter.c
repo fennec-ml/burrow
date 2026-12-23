@@ -144,7 +144,7 @@ static answer holds(raw v, value c) {
     case Type: return has_type(v, x);
     case Size: return has_size(v, Long_val(x));
     case Not: return opposite(holds_all(v, x));
-    case Place: return place_in(Field(x, 0), v);
+    case Place: return place_in(x, v);
     case Element: {
       if (v.type != ARRAY) return NO;
       rest r = inside(v);

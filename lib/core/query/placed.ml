@@ -8,11 +8,14 @@ let key_of n =
 
 let encode : Bson.t -> string = function Int64 n -> key_of n | v -> Key_codec.encode v
 
-(* what is at the end of a path, arrays as a whole *)
-let values path doc =
-  let found = ref [] in
-  ignore (Path.exists path ~open_last:false ~missing:false (fun v -> found := v :: !found; false) doc);
-  List.rev !found
+(* What is at the end of a path, arrays as a whole. Behind an array a number leads to an element, and to no field of one. *)
+let rec values (path : Path.t) (v : Bson.t) =
+  let behind = function None -> [] | Some v -> ( match path.rest with None -> [ v ] | Some rest -> values rest v) in
+  match v with
+  | Document fields -> behind (Bson.field path.name fields)
+  | Array elements when path.index >= 0 -> behind (List.nth_opt elements path.index)
+  | Array elements -> List.concat_map (function Bson.Document _ as e -> values path e | _ -> []) elements
+  | _ -> []
 
 let is_container : Bson.t -> bool = function Document _ | Array _ -> true | _ -> false
 
@@ -30,10 +33,13 @@ let cells : Geojson.t -> string list = function
 
 (* The elements of an array can be places beside it, as they are for a selector. *)
 let on_sphere (v : Bson.t) =
-  let itself = cells (Geojson.read v) in
+  let place = Geojson.read v in
+  Option.iter (fun why -> raise (Geojson.No_place why)) (Geojson.flaw place);
   match v with
-  | Array l when List.exists is_container l -> itself @ List.concat_map (fun (_, place) -> cells place) (List.concat_map Geo.places (List.filter is_container l))
-  | _ -> itself
+  | Array l when List.exists is_container l ->
+    let sound (_, place) = if Geojson.flaw place = None then Some place else None in
+    List.concat_map cells (place :: List.filter_map sound (List.concat_map Geo.places (List.filter is_container l)))
+  | _ -> cells place
 
 let on_earth doc path =
   match List.sort_uniq Bson.compare (values path doc) with
@@ -94,11 +100,13 @@ let tuples (frame : Cell.frame) fields doc =
 
 let is_area : Bson.t -> bool = function Int64 n -> Cell.is_area (key_of n) | _ -> false
 
-let arrays fields tuples doc =
+let arrays (frame : Cell.frame) fields tuples doc =
   let is_one i = match List.sort_uniq Bson.compare (List.map (fun l -> List.nth l i) tuples) with [ v ] -> not (is_area v) | _ -> false in
+  (* an index on a plane has pairs that lie too deep in a value for a selector *)
+  let is_seen path = (not frame.on_plane) || List.for_all (fun v -> Geo.places v <> []) (values path doc) in
   let of_field i (path, is_place) =
     let found = Path.arrays path doc in
-    if is_place then found land (Path.last path - 1) lor if is_one i then 0 else Path.last path else found
+    if is_place then found land (Path.last path - 1) lor if is_one i && is_seen path then 0 else Path.last path else found
   in
   let all = List.mapi of_field fields in
   if List.for_all (( = ) 0) all then [] else all

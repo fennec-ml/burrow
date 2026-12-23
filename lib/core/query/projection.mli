@@ -15,6 +15,9 @@ val compile : ?vars:Expr.vars -> Bson.t -> t
 val project : ?vars:Expr.vars -> ?late:bool -> Bson.t -> t
 (** [$project], which has neither [$elemMatch] nor [emails.$], and the [$slice] of expressions. For [late] see {!Expr.compile}. *)
 
+val choose : Bson.t -> t
+(** That of a wildcard index, which computes nothing. *)
+
 val add_fields : ?vars:Expr.vars -> ?late:bool -> Bson.t -> t
 val remove : string list -> t
 
@@ -27,8 +30,11 @@ val in_turn : t list -> Bson.t -> Bson.t
 
 val positional : t -> bool
 
+val paths : t -> string list option
+(** What it reads, see {!Expr.paths}; [None] for the whole document. *)
+
 val fields : t -> string list option
-(** The top-level fields it reads; [None] for the whole document. *)
+(** The top-level fields among them. *)
 
 val picks : t -> bool
 (** Whether the result is these fields, as they are. *)

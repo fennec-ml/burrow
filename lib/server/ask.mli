@@ -48,8 +48,8 @@ val namespace : t -> string -> string
 val collection_name : t -> Bson.t option -> string
 (** @raise Query.Refused.Refused (73) if it is none that a collection can have *)
 
-val collection : t -> string
-(** The one that the command names first, as in [{find: "people"}]. *)
+val is_log : t -> string -> bool
+(** Whether it is [local.oplog.rs], which there is as soon as a replica set has begun; see {!Derived}. *)
 
 val to_write : t -> string -> string
 (** For a collection that is written to.
@@ -59,6 +59,13 @@ val engine : t -> Engine.t
 (** Of the database, which is made if it is not there. *)
 
 val engine_opt : t -> Engine.t option
+
+val with_uuid : t -> string -> string option
+(** The collection of the database that has these 16 bytes. *)
+
+val collection : t -> string
+(** The one that the command names first, as in [{find: "people"}]. *)
+
 val existing : t -> string -> (Engine.t * Engine.collection) option
 
 val there : t -> string -> Engine.t * Engine.collection

@@ -1,6 +1,8 @@
+type table = Store.db
+
 type index = {
   spec : Query.Key.spec;
-  table : Store.db;
+  table : table;
   number : int;
   mutable arrays : int list;
   mutable cut : bool;
@@ -41,6 +43,7 @@ type hint = { on : string; index : string; min : Bson.t option; max : Bson.t opt
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;
+  mutable gone : (collection * [ `Dropped | `Replaced ]) list;
   mutable kinds : (collection * Kind.t) list;
   mutable built : index list;
   mutable log : Oplog.added;
@@ -56,12 +59,14 @@ type +'m work = {
   mutable misfit : (Bson.t -> unit) option;
   mutable unchecked : bool;
   mutable verbatim : bool;
+  mutable written : int;
+  mutable gathered : (index * Filling.t) list;
 }
   constraint 'm = [< `R | `W ]
 
 let work ?(log = Oplog.nothing) txn =
-  { txn; created = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None; clash = None;
-    invalid = None; misfit = None; unchecked = false; verbatim = false }
+  { txn; created = []; gone = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None;
+    clash = None; invalid = None; misfit = None; unchecked = false; verbatim = false; written = 0; gathered = [] }
 
 (* ---- what has changed -------------------------------------------------------------------------------- *)
 
@@ -84,12 +89,36 @@ let changed w c ?before ?after () =
       touch w c (Some (Live.written ?before ?after () :: changes))
     | _ -> touch w c None)
 
-let is_there w c = c.listed || List.mem_assq c w.created
 let changed_much w c = touch w c None
 
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
-let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
+
+let gathered w index =
+  match List.assq_opt index w.gathered with
+  | Some entries -> entries
+  | None -> let entries = Filling.create () in w.gathered <- (index, entries) :: w.gathered; entries
+
+let settle w =
+  let gathered = w.gathered in
+  w.written <- 0;
+  w.gathered <- [];
+  List.iter (fun (index, entries) -> Store.put_down w.txn index.table entries) gathered
+
+let to_write index = index.table
+let to_read w index = if List.mem_assq index w.gathered then invalid_arg "Catalog: an index is read that is not settled"; index.table
+let index_named c name = List.find_opt (fun i -> String.equal i.spec.name name) c.indexes
+
+(* what it is in memory is still what it was before this transaction, which has to be so for the readers *)
+let refuse_gone w c =
+  if List.mem_assq c w.gone then
+    Query.Refused.refuse 263 "%s was dropped in this transaction or gave its name to another collection, and only the next one can use the name again" c.name
+
+let table w c =
+  (match w.gone with [] -> () | _ -> refuse_gone w c);
+  match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
+
+let is_there w c = match List.assq_opt c w.gone with Some how -> how = `Replaced | None -> c.listed || List.mem_assq c w.created
 let kind w c = match w.kinds with [] -> c.kind | changed -> Option.value ~default:c.kind (List.assq_opt c changed)
 
 exception Other_format of string
@@ -150,10 +179,9 @@ let nothing t name =
   { name; records = None; number = 0; listed = false; life = 0; long_ids = false; indexes = []; validation = None; kind = Kind.ordinary; images = false; uuid = new_uuid ();
     live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0 }
 
-let made w c = match w with Some w -> List.mem_assq c w.created | None -> false
-
 let existing ?within t name =
-  match Names.find_opt name (Atomic.get t.collections) with Some c when c.listed || made within c -> Some c | _ -> None
+  let is_there c = match within with Some w -> is_there w c | None -> c.listed in
+  Option.bind (Names.find_opt name (Atomic.get t.collections)) (fun c -> if is_there c then Some c else None)
 
 let rec collection t name =
   let known = Atomic.get t.collections in
@@ -247,9 +275,9 @@ let open_ ~bell store =
 let taken t w = List.map fst w.created @ all t
 
 let create t w c =
-  match (List.assq_opt c w.created, c.records) with
-  | Some table, _ | None, Some table -> table
-  | None, None ->
+  match table w c with
+  | Some table -> table
+  | None ->
     c.number <- another (List.map (fun c -> c.number) (taken t w));
     let table = Store.db w.txn (documents_table c.number) in
     w.created <- (c, table) :: w.created;
@@ -268,15 +296,18 @@ let strike t w c =
   ignore (Store.del w.txn t.meta (collection_key c.name));
   ignore (Store.del w.txn t.meta (tally_key c.name));
   announce t w;
+  w.gone <- (c, `Dropped) :: w.gone;
   w.after <- (fun () -> forget c) :: w.after
 
 let drop t w c =
+  settle w;
   Option.iter (Store.clear w.txn) (table w c);
   List.iter (fun i -> Store.clear w.txn i.table) c.indexes;
   strike t w c
 
 (* The indexes are usable, and [into] is not listed, or dropped in the same transaction. *)
 let rename t w c into =
+  if is_there w into then refuse_gone w into;
   let table = create t w c and kind = kind w c in
   let { number; long_ids; validation; images; uuid; indexes; _ } = c in
   Option.iter (Store.put w.txn t.meta (tally_key into.name)) (Store.get w.txn t.meta (tally_key c.name));
@@ -284,7 +315,7 @@ let rename t w c into =
   List.iter (save_index t w into ~ready:true) indexes;
   strike t w c;
   w.created <- (into, table) :: w.created;
-  w.kinds <- (into, kind) :: w.kinds;
+  w.gone <- (into, `Replaced) :: w.gone;
   let after () =
     into.records <- Some table;
     into.number <- number;
@@ -370,6 +401,7 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   index
 
 let empty_index t w c index =
+  settle w;
   Store.clear w.txn index.table;
   let empty = { index with arrays = List.map (fun _ -> 0) index.spec.fields; cut = false; ready = false } in
   save_index t w c empty ~ready:true;
@@ -378,6 +410,7 @@ let empty_index t w c index =
   empty
 
 let drop_index t w c index =
+  settle w;
   Store.clear w.txn index.table;
   ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
   announce t w;
@@ -385,6 +418,7 @@ let drop_index t w c index =
 
 (* Its entries stay: this is for what they do not depend on. *)
 let set_spec t w c index spec =
+  settle w;
   let changed = { index with spec } in
   save_index t w c changed ~ready:(usable w index);
   if List.memq index w.built then usable_here w changed;

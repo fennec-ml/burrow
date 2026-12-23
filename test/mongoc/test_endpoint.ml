@@ -50,4 +50,16 @@ let%test_unit "encrypted" =
       check_eq "back" ~expected:[ Some 1_000_000 ]
         ~got:(List.map (fun d -> Option.map String.length (Bson.get_string d "large")) (Burrow_db.find c (Backend.query ()))))
 
+let%test_unit "as an address says" =
+  need_ports ();
+  within (fun env ->
+      Eio.Switch.run @@ fun outer ->
+      let host = Printf.sprintf "ada:love%%20lace@127.0.0.1:%d" (free_port env) in
+      let here = Burrow_db.connect ~sw:outer ~net:(Eio.Stdenv.net env) (Printf.sprintf "burrow://%s%s/main?nosync&replicaset=one" host (directory ~sw:outer)) in
+      Eio.Switch.run @@ fun sw ->
+      let there = Burrow_db.connect ~sw (Printf.sprintf "mongodb://%s/main?authSource=admin&replicaSet=one&serverSelectionTimeoutMS=5000" host) in
+      let id = Burrow_db.transaction (fun () -> Burrow_db.insert (Burrow_db.collection there "c") (d [ ("n", i 1) ])) in
+      check_eq "what a client writes is in the program's database" ~expected:[ Some id ]
+        ~got:(List.map (fun d -> Bson.get_string d "_id") (Burrow_db.find (Burrow_db.collection here "c") (Backend.query ()))))
+
 let () = exit (run ())

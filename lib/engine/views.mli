@@ -12,6 +12,12 @@ val below : Catalog.t -> _ Catalog.work -> Catalog.collection -> Catalog.collect
 (** The collection at the bottom of a view, and the stages of all the views above it. For a collection that is itself, and none.
     @raise Query.Refused.Refused (165) if there are too many above each other *)
 
+val others : Bson.t list -> string list
+(** The collections that stages read besides the one they begin with. *)
+
+val all_read : Catalog.t -> _ Catalog.work -> string list -> string list
+(** These collections and, for the views among them, all that those are made of. *)
+
 val check : Catalog.t -> _ Catalog.work -> ?shown:(string -> string) -> string -> Kind.view -> unit
 (** Whether there can be such a view with this name.
     @param shown the names of collections in what is refused
