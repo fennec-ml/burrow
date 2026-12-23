@@ -78,11 +78,14 @@ let%test_unit "C knows the usual texts of a language" =
     check (Printf.sprintf "%s: %s" name text) (same (order name) usual text)
   in
   List.iter ask
-    [ ("en", "He said: “naïve café” – it's 5 € … 👍🏽"); ("de", "Müßiggang, Größe Übung"); ("cs", "Příliš žluťoučký kůň, chata"); ("da", "Århus, Aabenraa, smørrebrød");
-      ("hr", "Ljubičica i Njemačka, Hodžić"); ("hu", "Árvíztűrő tükörfúrógép, gyors dzsem"); ("tr", "İstanbul'da güneşli bir gün"); ("vi", "Nguyễn Văn Thắng, Tiếng Việt");
-      ("el", "Ελληνικό κείμενο, ΆΈΉ"); ("ru", "Съешь ещё этих булок, йод"); ("ka", "ქართული ტექსტი"); ("he", "טקסט בעברית"); ("ar", "النص العربي هنا"); ("fa", "متن فارسی اینجاست");
-      ("hi", "नमस्ते दुनिया, यह हिन्दी में है"); ("bn", "বাংলা ভাষায় লেখা পাঠ্য"); ("ta", "தமிழ் மொழியில் ஒரு வாக்கியம்"); ("si", "සිංහල භාෂාවෙන් වාක්‍යයක්"); ("th", "เพื่อนรู้จักผู้คนอยู่ที่นี่"); ("lo", "ພາສາລາວແມ່ນງາມ");
-      ("my", "မြန်မာဘာသာစကား"); ("km", "ភាសាខ្មែរស្អាត"); ("am", "በአማርኛ የተጻፈ ጽሑፍ"); ("ja", "日本語のテキスト、ひらがなとカタカナー"); ("ko", "한국어로 된 텍스트입니다"); ("zh", "中文文本 你好世界"); ("zh_Hant", "繁體中文 你好世界") ]
+    [ ("en", "He said: “naïve café” – it's 5 € … \u{1f44d}\u{1f3fd}"); ("de", "Müßiggang, Größe Übung"); ("cs", "Příliš žluťoučký kůň, chata");
+      ("da", "Århus, Aabenraa, smørrebrød"); ("hr", "Ljubičica i Njemačka, Hodžić"); ("hu", "Árvíztűrő tükörfúrógép, gyors dzsem");
+      ("tr", "İstanbul'da güneşli bir gün"); ("vi", "Nguyễn Văn Thắng, Tiếng Việt"); ("el", "Ελληνικό κείμενο, ΆΈΉ");
+      ("ru", "Съешь ещё этих булок, йод"); ("ka", "ქართული ტექსტი"); ("he", "טקסט בעברית"); ("ar", "النص العربي هنا"); ("fa", "متن فارسی اینجاست");
+      ("hi", "नमस्ते दुनिया, यह हिन्दी में है"); ("bn", "বাংলা ভাষায় লেখা পাঠ্য"); ("ta", "தமிழ் மொழியில் ஒரு வாக்கியம்");
+      ("si", "සිංහල භාෂාවෙන් වාක්‍යයක්"); ("th", "เพื่อนรู้จักผู้คนอยู่ที่นี่"); ("lo", "ພາສາລາວແມ່ນງາມ");
+      ("my", "မြန်မာဘာသာစကား"); ("km", "ភាសាខ្មែរស្អាត"); ("am", "በአማርኛ የተጻፈ ጽሑፍ"); ("ja", "日本語のテキスト、ひらがなとカタカナー");
+      ("ko", "한국어로 된 텍스트입니다"); ("zh", "中文文本 你好世界"); ("zh_Hant", "繁體中文 你好世界") ]
 
 (* ---- those in which much can go wrong ------------------------------------------------- *)
 
@@ -145,8 +148,9 @@ let%test_unit "bytes that are no character count as one if they begin like one" 
     (fun (bytes, text) ->
       check (Printf.sprintf "%S" bytes) (String.equal (key bytes) (key (shown text)));
       check (Printf.sprintf "%S is for OCaml" bytes) (not (is_done_in_c letters bytes)))
-    [ ("\x80\x80", ".."); ("\xff", "."); ("\xfe\x80", ".."); ("\xc3", "."); ("\xc3A", ".A"); ("\xc0\x80", "."); ("\xc3\xa4\x80", "\u{e4}."); ("\xe4\xb8A", ".A");
-      ("\xe0\x81\x81", "."); ("\xe4\xb8\xe4\xb8\x80", ".\u{4e00}"); ("\xed\xa0\x80\xed\xb0\x80", ".."); ("\xf0\x9f\x98", "."); ("\xf0\x9f\x98\x80\x80", "\u{1f600}."); ("\xf0\x80\x81\x81", ".");
-      ("\xf5\x80\x80\x80", "."); ("\xf8\x88\x80\x80\x80\x80", ".."); ("\xfc\x84\x80\x80\x80\x80", ".") ]
+    [ ("\x80\x80", ".."); ("\xff", "."); ("\xfe\x80", ".."); ("\xc3", "."); ("\xc3A", ".A"); ("\xc0\x80", "."); ("\xc3\xa4\x80", "\u{e4}.");
+      ("\xe4\xb8A", ".A"); ("\xe0\x81\x81", "."); ("\xe4\xb8\xe4\xb8\x80", ".\u{4e00}"); ("\xed\xa0\x80\xed\xb0\x80", ".."); ("\xf0\x9f\x98", ".");
+      ("\xf0\x9f\x98\x80\x80", "\u{1f600}."); ("\xf0\x80\x81\x81", "."); ("\xf5\x80\x80\x80", "."); ("\xf8\x88\x80\x80\x80\x80", "..");
+      ("\xfc\x84\x80\x80\x80\x80", ".") ]
 
 let () = exit (run ())
