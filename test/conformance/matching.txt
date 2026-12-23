@@ -138,3 +138,55 @@
 => {"error":{"$numberInt":"9"}}
 {"docs":[],"q":{"$jsonSchema":{"allOf":[]}}}
 => {"error":{"$numberInt":"2"}}
+
+# ---- the syntax of $regex is that of PCRE2
+
+{"docs":[{"a":"s"},{"a":"S"},{"a":"ſ"},{"a":"ß"},{"a":"ẞ"},{"a":"ss"},{"a":"k"},{"a":"K"},{"a":"Σ"},{"a":"ς"}],"q":{"a":{"$regex":"^[sßkσ]$","$options":"i"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"8"},{"$numberInt":"9"}]
+{"docs":[{"a":"]"},{"a":"a-"},{"a":"_1"},{"a":"é"},{"a":"^"}],"q":{"a":{"$regex":"^[]\\w-]+$"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"2"}]
+{"docs":[{"a":"A1"},{"a":"a1"},{"a":"É1"},{"a":"!"}],"q":{"a":{"$regex":"^[[:upper:][:digit:]]+$|^[[:^alnum:]]$"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"3"}]
+{"docs":[{"a":"aab"},{"a":"xyz"},{"a":"xz"}],"q":{"a":{"$regex":"^a*+b|^(?>x|xy)z$"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"2"}]
+{"docs":[{"a":"abd"},{"a":"cd"},{"a":"bd"},{"a":"cde"}],"q":{"a":{"$regex":"(?<=ab|c)d(?!e)"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"}]
+{"docs":[{"a":"aAcC"},{"a":"aacd"},{"a":"abcc"}],"q":{"a":{"$regex":"^(?<x>a|b)\\k<x>(c)\\g{-1}$","$options":"i"}}}
+=> [{"$numberInt":"0"}]
+# a setting holds to the end of the group, in the alternatives that follow too
+{"docs":[{"a":"aB"},{"a":"AB"},{"a":"C"},{"a":"c"},{"a":"xD"},{"a":"XD"}],"q":{"a":{"$regex":"^a(?i)b$|^c$|^(?-i:x)d$"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"}]
+{"docs":[{"a":"abc "},{"a":"abc"},{"a":"a b c "}],"q":{"a":{"$regex":"^ a b # as written\n c [ ] $","$options":"x"}}}
+=> [{"$numberInt":"0"}]
+{"docs":[{"a":".*éA"},{"a":"xxéA"}],"q":{"a":{"$regex":"^\\Q.*\\E\\x{e9}\\101$"}}}
+=> [{"$numberInt":"0"}]
+{"docs":[{"a":"a"},{"a":"a\n"},{"a":"a\nb"}],"q":{"a":{"$regex":"a$"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"}]
+{"docs":[{"a":"a"},{"a":"a\n"},{"a":"a\nb"}],"q":{"a":{"$regex":"a\\z"}}}
+=> [{"$numberInt":"0"}]
+{"docs":[{"a":"a"},{"a":"a\n"},{"a":"a\nb"},{"a":"b\na"}],"q":{"a":{"$regex":"^a$","$options":"m"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}]
+{"docs":[{"a":"a{,2}"},{"a":"aa"}],"q":{"a":{"$regex":"^a{,2}$"}}}
+=> [{"$numberInt":"0"}]
+# what fails once fails again: this does not take forever
+{"docs":[{"a":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!"},{"a":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],"q":{"a":{"$regex":"^(a+)+$"}}}
+=> [{"$numberInt":"1"}]
+{"docs":[],"q":{"a":{"$regex":"[\\w-a]"}}}
+=> {"error":{"$numberInt":"51091"}}
+{"docs":[],"q":{"a":{"$regex":"a{2,1}"}}}
+=> {"error":{"$numberInt":"51091"}}
+{"docs":[],"q":{"a":{"$regex":"(?<=a+)b"}}}
+=> {"error":{"$numberInt":"51091"}}
+{"docs":[],"q":{"a":{"$regex":"\\1"}}}
+=> {"error":{"$numberInt":"51091"}}
+{"docs":[],"q":{"a":{"$regex":"*a"}}}
+=> {"error":{"$numberInt":"51091"}}
+{"docs":[],"q":{"a":{"$regex":"(?<n>a)(?<n>b)"}}}
+=> {"error":{"$numberInt":"51091"}}
+# all of Unicode
+{"docs":[{"a":"É"},{"a":"é"},{"a":"E"},{"a":"漢"},{"a":"1"}],"q":{"a":{"$regex":"^\\p{Lu}"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"2"}]
+{"docs":[{"a":"É"},{"a":"é"},{"a":"E"},{"a":"漢"},{"a":"1"},{"a":"٣"}],"q":{"a":{"$regex":"^[^\\p{L}\\d]"}}}
+=> [{"$numberInt":"5"}]
+{"docs":[{"a":"é"},{"a":"é1"},{"a":"٣"},{"a":"-é"},{"a":"_"}],"q":{"a":{"$regex":"(*UCP)^\\w+\\b$"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"}]

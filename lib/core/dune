@@ -1,4 +1,4 @@
-; Everything in here runs in the browser too: no Eio, no Unix, no C, `re` as the only dependency. test/js holds it to that.
+; Everything in here runs in the browser too: no Eio, no Unix, no C, no dependency. test/js holds it to that.
 ; With -no-alias-deps a program carries only the modules it names, so one that uses Bson alone does not pay for the queries.
 
 (include_subdirs unqualified)
@@ -7,5 +7,4 @@
  (name burrow_core)
  (public_name burrow.core)
  (flags
-  (:standard -no-alias-deps))
- (libraries re))
+  (:standard -no-alias-deps)))

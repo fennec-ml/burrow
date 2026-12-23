@@ -37,13 +37,19 @@ type row = { asked : string; mongod : string; burrow : string }
 (* what is asked, in rows *)
 let ask topic f = List.map (fun (q, answer) -> { asked = show q; mongod = expected answer; burrow = said (fun () -> f q) }) (questions topic)
 
-(* a browser and a small Linux do not know time zones by name *)
+(* a small Linux does not know time zones by name, and a browser neither these nor the categories of letters *)
 let zones = lazy (match Query.Calendar.zone "Europe/Berlin" 0L with (_ : int64) -> true | exception Refused.Refused _ -> false)
-let zoned r = List.mem "Europe" (String.split_on_char '"' (String.map (function '/' -> '"' | c -> c) r.asked))
+let categories = lazy (!Query.Pattern.categories "L" <> None)
+
+let mentions part r =
+  let n = String.length part in
+  List.exists (fun i -> String.sub r.asked i n = part) (List.init (max 0 (String.length r.asked - n + 1)) Fun.id)
+
+let answerable r = (Lazy.force zones || not (mentions "Europe/" r)) && (Lazy.force categories || not (mentions "\\p{" r || mentions "(*UCP)" r))
 
 (* every difference in one report, or nothing *)
 let differences rows =
-  match List.filter (fun r -> r.mongod <> r.burrow && (Lazy.force zones || not (zoned r))) rows with
+  match List.filter (fun r -> r.mongod <> r.burrow && answerable r) rows with
   | [] -> None
   | wrong ->
     let line r = Printf.sprintf "\n    %s\n      mongod %s\n      burrow %s" r.asked r.mongod r.burrow in

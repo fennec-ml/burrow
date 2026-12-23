@@ -18,7 +18,7 @@ several places are what a MongoDB server is for.
 - A read takes no lock and waits for nobody.
 - Whoever wants to know something asks for it. The engine keeps no statistics on the way.
 - Observers are called without a lock, in the order of the commits.
-- `burrow.core` runs in a browser: no C, no Unix, no Eio, and `re` as its only dependency.
+- `burrow.core` runs in a browser: no C, no Unix, no Eio, and no dependency.
 
 ## The layers
 
