@@ -60,8 +60,8 @@ module type S = sig
       those after it are not. *)
 
   val update : collection -> multi:bool -> upsert:bool -> ?filters:Bson.t list -> ?collation:Bson.t -> Bson.t -> Bson.t -> int
-  (** [update c ~multi ~upsert selector change], and how many matched. The change is [{$set: …}] and its like, a whole document,
-      or an [Array] with a pipeline. [filters] are the [arrayFilters]. *)
+  (** [update c ~multi ~upsert selector change], and how many matched. The change is [{$set: …}] and its like, an [Array] with a
+      pipeline, or a whole document, which can only be for one. [filters] are the [arrayFilters]. *)
 
   val remove : ?collation:Bson.t -> collection -> Bson.t -> int
   (** All that match, and how many they were. *)

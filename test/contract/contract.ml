@@ -47,6 +47,7 @@ let updates c =
   equal "the best" [ Some 100 ] (List.map (fun d -> Bson.get_int d "best") (all c));
   equal "one that matches and changes nothing" 1 (update c ~multi:false ~upsert:false id (set [ ("best", int 100) ]));
   equal "one that matches nothing" 0 (update c ~multi:true ~upsert:false (person "nobody") (set [ ("best", int 1) ]));
+  refused "a whole document for many" 9 (fun () -> update c ~multi:true ~upsert:false (doc []) (person "everybody"));
   refused "the id stays" 66 (fun () -> update c ~multi:false ~upsert:false id (set [ ("_id", str "b") ]));
   refused "a string has no sum" 14 (fun () -> update c ~multi:false ~upsert:false id (doc [ ("$inc", doc [ ("marks", int 1) ]) ]));
   refused "an id twice" 11000 (fun () -> insert c id);

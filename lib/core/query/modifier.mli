@@ -34,5 +34,9 @@ val check_upsert : Matcher.t -> unit
 (** Refuses [$expr] in the selector of an upsert, whether there will be a match or not.
     @raise Refused.Refused *)
 
+val check_many : t -> unit
+(** Refuses a whole document for all that match, as all of them would lose what they have: mostly a [$set] was forgotten.
+    @raise Refused.Refused (9) *)
+
 val insert : t -> Matcher.t -> Bson.t
 (** The document of an upsert that matched nothing: what the selector says of it, updated, with [$setOnInsert]. *)

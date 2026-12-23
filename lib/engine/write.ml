@@ -142,6 +142,7 @@ let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector ch
   let change = Modifier.compile ~vars ?filters ~verbatim:w.Catalog.verbatim change in
   let selector = Matcher.compile ~vars selector in
   if wanted then Modifier.check_upsert selector;
+  if multi then Modifier.check_many change;
   let matched = ref 0 and modified = ref 0 in
   each_target w c (query ?sort ~vars ~multi selector) (fun before ->
       incr matched;
