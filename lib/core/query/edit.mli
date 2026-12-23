@@ -10,7 +10,7 @@ type filter = { identifier : string; test : Bson.t -> bool; mutable used : bool 
 type tree =
   | Leaf of Operator.t
   | Fields of { named : t; matched : tree option  (** at [$] *) }  (** also of the elements of an array by their numbers *)
-  | Elements of { array : string;  (** the path to it *) picked : (filter * tree) list  (** what is to be done to those that pass *) }
+  | Elements of (filter * tree) list  (** what is to be done to those that pass *)
 
 and t = (string * tree) list
 (** In the order in which the fields are taken. *)

@@ -41,7 +41,8 @@ let%test_unit "writing" =
 
 let%test_unit "a mistake says whether a statement was being carried out, and where" =
   with_client (fun _ run ->
-      ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
+      let list = l [ d [ ("a", l []) ]; d [ ("a", i 1) ] ] in
+      ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]); ("l", list) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
       ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("k", i 1) ]); ("name", s "k_1"); ("unique", yes) ] ]) ]);
       let says what why answer = is what "writeErrors.0.errmsg" (s why) answer in
       let update change = run [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i 1) ]); ("u", d [ change ]) ] ]) ] in
@@ -50,6 +51,10 @@ let%test_unit "a mistake says whether a statement was being carried out, and whe
       says "in an update" (during "update" ^ there) (update ("$set", d [ ("k", i 2) ]));
       says "at this field" (during "update" ^ "Cannot apply $inc to a value of non-numeric type. {_id: 1} has the field 'x' of non-numeric type string")
         (update ("$inc", d [ ("t.x", i 1) ]));
+      says "in this element" (during "update" ^ "The field 'l.1.a' must be an array but is of type int in document {_id: 1}")
+        (update ("$push", d [ ("l.$[].a", i 1) ]));
+      says "where there is no way on" (during "update" ^ "Cannot use the part (b) of (t.x.b) to traverse the element ({x: \"a\"})")
+        (update ("$pull", d [ ("t.x.b", i 1) ]));
       says "nothing was begun" "Cannot increment with non-numeric argument: {t.x: \"b\"}" (update ("$inc", d [ ("t.x", s "b") ]));
       match run [ ("findAndModify", s "c"); ("query", d [ ("_id", i 1) ]); ("update", d [ ("k", i 2) ]) ] with
       | exception Query.Refused.Refused (11000, why) -> check_eq "in the only one" ~expected:(during "findAndModify" ^ there) ~got:why
