@@ -20,7 +20,7 @@
 #include "key.h"
 #include "scan.h"
 
-enum { MOST_FIELDS = 32, LONGEST = 1400, LONGEST_ID = 500 /* as in Index */, AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
+enum { MOST_FIELDS = 32, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */, AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
 
 /* An entry is a key and, behind it, the id of its document, from [at] on in all of them. [start]: eight bytes, from a depth on. */
 typedef struct { uint64_t start; uint32_t at; uint16_t size, id_size : 15, gone : 1; } made;
@@ -182,7 +182,7 @@ static int entry_with(void *context, raw v) {
   if (v.type == ABSENT && !p->may_be_empty) return 1;
   for (uint32_t i = 0; i < p->fields; i++)
     if (!put_down(keys, i == p->open ? v : p->values[i], p->down[i])) return 0;
-  return keys->size - from <= LONGEST && add(p->f, from, p->found->key.mv_data, p->found->key.mv_size);
+  return keys->size - from < WHOLE && add(p->f, from, p->found->key.mv_data, p->found->key.mv_size);
 }
 
 /* whether this can be done here: two arrays, long keys and what [encode] does not know are for Index.entries */
@@ -557,7 +557,7 @@ static int settle_one(MDB_cursor *c, const uint8_t *entry, const made *m) {
   return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc ? rc : mdb_cursor_del(c, 0);
 }
 
-value burrow_filling_settle(value v, value txn, value table) {
+value burrow_filling_put_down(value v, value txn, value table) {
   CAMLparam1(v);
   filling *f = Filling_val(v);
   MDB_txn *t = (MDB_txn *)Nativeint_val(txn);

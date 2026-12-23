@@ -30,6 +30,9 @@ typedef struct {
   _Atomic uint32_t error;       /* what the disk said when it failed; nothing is written any more */
   _Atomic uint64_t synced;      /* the last state that is on the disk, and recorded there */
   _Atomic uint64_t recorded[2]; /* the states that a power failure may lead back to */
+  _Atomic uint32_t waits;       /* the process that wants to hear of more; see bell.c */
+  _Atomic uint32_t giving;      /* a time is being given to what is written */
+  _Atomic uint64_t settled;     /* and it is later than this */
 } burrow_shared;
 
 typedef struct { uint64_t page, by; } burrow_birth;
@@ -89,6 +92,10 @@ int burrow_open(const char *dir, size_t most, unsigned max_dbs, unsigned max_rea
 /* It is closed also if something comes back: then what was written last is not saved. */
 int burrow_close(burrow_env *);
 
+/* Closes it and deletes its files. EBUSY, and they stay, if another process has them open, or somebody has written since the
+   next transaction was to have the number [next]. */
+int burrow_destroy(burrow_env *, uint64_t next);
+
 /* Into an existing directory. The copy is on the disk when it is done. */
 int burrow_copy(burrow_env *, const char *dir, int compact);
 
@@ -139,7 +146,26 @@ void burrow_syncer_end(burrow_env *, uint64_t id);
 /* until this state is on the disk */
 int burrow_syncer_wait(burrow_env *, uint64_t id);
 
-/* Saves what this process has written, and ends its thread. */
-int burrow_syncer_stop(burrow_env *);
+/* Ends the thread, after it has saved what this process has written if that is still wanted. */
+int burrow_syncer_stop(burrow_env *, int wanted);
+
+/* ---- bell.c ---- */
+
+/* A queue that can be read from after another process has rung. It is for one who has said that he waits, and only once:
+   when he has heard it he says so again, and then looks for what is new. */
+int burrow_bell_open(burrow_env *, int *queue);
+void burrow_bell_heard(int queue);
+void burrow_bell_wait(burrow_env *);
+
+/* When something was committed. It costs nothing if no other process waits. */
+void burrow_bell_ring(burrow_env *);
+
+/* The time that a transaction gets, shortly before it is committed, has to be later than the one that comes back. That it
+   is given is over with the transaction. */
+uint64_t burrow_time_give(burrow_env *);
+void burrow_time_given(burrow_env *);
+
+/* Nothing gets this time or an earlier one from now on. 0 if there may be something that has one and is not committed yet. */
+int burrow_time_settle(burrow_env *, uint64_t time);
 
 #endif

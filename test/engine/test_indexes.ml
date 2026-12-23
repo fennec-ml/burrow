@@ -105,8 +105,8 @@ let%test_unit "gathered and sorted, or one after the other" =
   and fields depth = d (List.filter_map (fun name -> if Random.bool () then Some (name, value depth) else None) [ "a"; "b" ]) in
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync (directory ()) in
-      let catalog = Catalog.open_ store in
-      let write = { Write.catalog; log = Oplog.open_ ~keep:0 store } in
+      let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
+      let write = { Write.catalog; log = Oplog.open_ store } in
       for round = 1 to 30 do
         let w = Catalog.work (Store.begin_write store) in
         let c = Catalog.collection catalog (string_of_int round) in
@@ -178,7 +178,7 @@ let%test_unit "a build that was interrupted is done when the database is opened"
   with_db ~dir (fun db -> let c = Engine.collection db "t" in for n = 1 to 50 do ignore (Engine.insert db c (doc n [ ("n", i n) ])) done);
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync dir in
-      let catalog = Catalog.open_ store in
+      let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
       let work = Catalog.work (Store.begin_write store) in
       ignore (Catalog.add_index catalog work (Catalog.collection catalog "t") (Query.Key.spec ~name:"n_1" (d [ ("n", up) ])) ~ready:false);
       ignore (Store.commit work.txn);
@@ -255,6 +255,21 @@ let%test_unit "all of it is there when the database is opened again" =
       refused 11000 (fun () -> Engine.insert db c (doc 1 [ ("n", i 1); ("u", s long) ]));
       check "one document, once" (List.length (Engine.find db c (d [ ("tags", d [ ("$gt", i 0) ]) ])) = 1);
       check "by its long id" (Engine.count db c (d [ ("_id", s long) ]) = 1))
+
+let%test_unit "a document comes once, also if some of its keys were cut" =
+  let long c = String.make 1390 'm' ^ c in
+  let docs = [ doc 1 [ ("b", l [ i 2; s (long "x") ]) ]; doc 2 [ ("b", i 2) ]; doc 3 [ ("b", l [ s (long "x"); s (long "y"); i 5 ]) ] ] in
+  with_docs docs (fun db c ->
+      index ~sparse:true db c [ ("a", up); ("b", up) ];
+      let finds what b expected =
+        (* the index does not say all of it *)
+        let q = d [ ("b", b); ("c", Null) ] in
+        explained db c q "a_1_b_1";
+        check_ids what expected (Engine.find db c q);
+        check_eq what ~expected:(List.length expected) ~got:(Engine.count db c q)
+      in
+      finds "a short value beside a long one" (i 2) [ "1"; "2" ];
+      finds "one of several long ones" (s (long "y")) [ "3" ])
 
 let%test_unit "what a damaged file has wrong is found" =
   let dir = directory () in

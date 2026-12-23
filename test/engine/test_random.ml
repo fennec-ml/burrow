@@ -113,13 +113,13 @@ let by_id = List.sort (fun a b -> Bson.compare (Option.get (Bson.get a "_id")) (
 
 (* [together]: many writes in one transaction, where the entries of the indexes wait for each other until somebody reads *)
 let run_one name indexes seed ~arrays ~together =
-  with_db (fun db ->
+  with_db ~log:logged (fun db ->
       Random.init seed;
       next := 0;
       let c = Engine.collection db "t" and m = Minimongo.create () in
       indexes db c;
       let tx = ref (if together then Some (Engine.begin_txn db) else None) in
-      let end_txn how = Option.iter (how db) !tx; tx := None in
+      let end_txn how = Option.iter how !tx; tx := None in
       (* all of it is done or nothing, in a transaction as well *)
       let whole f = match !tx with Some tx -> Engine.part tx (fun tx -> f (Some tx)) | None -> f None in
       let one_of_them () = i (Random.int (!next + 1)) in
@@ -139,9 +139,9 @@ let run_one name indexes seed ~arrays ~together =
           fail
             (Printf.sprintf "%s, seed %d: %s\n%s\nengine:\n%s\nmemory:\n%s\n" name seed what q (show ours) (show theirs))
       in
-      Fun.protect ~finally:(fun () -> end_txn Engine.abort_txn) @@ fun () ->
+      Fun.protect ~finally:(fun () -> end_txn (Engine.abort_txn db)) @@ fun () ->
       for n = 1 to 400 do
-        if together && Random.int 100 = 0 then begin end_txn Engine.commit_txn; tx := Some (Engine.begin_txn db) end;
+        if together && Random.int 100 = 0 then begin end_txn (Engine.commit_txn db); tx := Some (Engine.begin_txn db) end;
         (match Random.int 10 with
          | 0 | 1 | 2 | 3 | 4 ->
            let doc = fit (document ()) in
@@ -190,11 +190,11 @@ let run_one name indexes seed ~arrays ~together =
             (try_ (fun () -> Minimongo.fetch (Minimongo.find m ~selector:q ~sort ~skip ~limit ())))
         end
       done;
-      end_txn Engine.commit_txn;
+      end_txn (Engine.commit_txn db);
       List.iter (fun (i : Check.index) -> if i.wrong <> [] then fail (Printf.sprintf "%s, seed %d: %s: %s" name seed i.spec.name (String.concat ", " i.wrong))) (Engine.check db c).indexes;
       Eio.Switch.run (fun sw ->
-          using ~sw (fun copy ->
-              Engine.oplog_apply copy (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int);
+          using ~sw ~log:logged (fun copy ->
+              Engine.oplog_apply copy (tail db);
               let contents db = Ok (by_id (Engine.find db (Engine.collection db "t") all)) in
               compare_both "the log, done again elsewhere," "" (contents copy) (contents db))))
 

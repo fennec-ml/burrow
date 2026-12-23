@@ -20,6 +20,10 @@ val again : _ Catalog.work -> Catalog.collection -> plan -> t
 val instead : _ Catalog.work -> t -> plan -> t
 (** The other plan, for this one has not led to enough. *)
 
+val toward : _ Catalog.work -> Catalog.collection -> Store.db -> index:string -> Query.Matcher.t -> t
+(** From near to far through this index, for who has begun with it.
+    @raise Query.Refused.Refused (175) if it is not there any more *)
+
 val shown : plan -> Query.Plan.about Query.Plan.t
 val explain : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> Bson.t
 
@@ -31,7 +35,10 @@ val one_id : t -> string option
 val scan : _ Catalog.work -> Store.db -> ?at_once:int -> t -> Burrow_raw.Scan.t * (unit -> unit)
 (** What it leads to, see {!Store.scan}. *)
 
-val nearest : _ Catalog.work -> Store.db -> at_once:int -> t -> Catalog.index Query.Plan.nearest -> Query.Geo.centre -> Burrow_raw.Near.t * (unit -> unit)
+val nearest :
+  _ Catalog.work -> Store.db -> at_once:int -> ?behind:float * string -> t -> Catalog.index Query.Plan.nearest -> Query.Geo.centre ->
+  Burrow_raw.Near.t * (unit -> unit)
+(** @param behind the last document that somebody has, see {!Burrow_raw.Near.way} *)
 
 val by_key : t -> found:bool -> unit
 (** That document was looked up. *)

@@ -295,6 +295,7 @@ int burrow_commit(MDB_txn *txn, uint64_t *id) {
   else rc = mdb_txn_commit(txn);
   if (rc) *id = 0;
   else b->tables.at = state;
+  burrow_time_given(b);
   burrow_syncer_end(b, *id);
   return rc;
 }
@@ -302,6 +303,7 @@ int burrow_commit(MDB_txn *txn, uint64_t *id) {
 void burrow_abort(MDB_txn *txn) {
   burrow_env *b = txn->mt_env->me_userctx;
   const int writer = !txn->mt_parent && !(txn->mt_flags & MDB_TXN_RDONLY);
+  if (writer) burrow_time_given(b);
   mdb_txn_abort(txn);
   if (writer) burrow_syncer_end(b, 0);
 }
@@ -532,15 +534,46 @@ int burrow_open(const char *dir, size_t most, unsigned max_dbs, unsigned max_rea
   return rc;
 }
 
-int burrow_close(burrow_env *b) {
-  const int rc = burrow_syncer_stop(b);
-  burrow_syncer_enter(b);
+static void close_all(burrow_env *b) {
   undo_open(b);
   if (b->file) close(b->file); /* others can enter then */
   pthread_mutex_destroy(&b->enlarging);
   free(b->births);
   free(b->dir);
   free(b);
+}
+
+int burrow_close(burrow_env *b) {
+  const int rc = burrow_syncer_stop(b, 1);
+  burrow_syncer_enter(b);
+  close_all(b);
+  return rc;
+}
+
+/* Without the first one there is no database any more, whatever happens next. The directory stays if there is anything else. */
+static int delete_files(const char *dir) {
+  static const char *const files[] = { "data.mdb", "lock.mdb", "sync.mdb" };
+  for (int k = 0; k < 3; k++) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", dir, files[k]);
+    if (unlink(path) && errno != ENOENT) return errno;
+  }
+  rmdir(dir);
+  return 0;
+}
+
+int burrow_destroy(burrow_env *b, uint64_t next) {
+  burrow_syncer_enter(b);
+  /* every process that has the file open shares this lock of LMDB, and who gets it alone is the only one */
+  struct flock l;
+  memset(&l, 0, sizeof l);
+  l.l_type = F_WRLCK;
+  l.l_whence = SEEK_SET;
+  l.l_len = 1;
+  const int stays = burrow_newest(b) >= next || fcntl(b->lmdb->me_lfd, F_SETLK, &l);
+  int rc = burrow_syncer_stop(b, stays);
+  if (!rc) rc = stays ? EBUSY : delete_files(b->dir);
+  close_all(b);
   return rc;
 }
 

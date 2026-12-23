@@ -7,6 +7,8 @@ type span = Seconds | Minutes | Hours | Every of int
 type series = { time : string; meta : string option; span : span; expire_after : int option }
 type t = Ordinary | View of view | Capped of capped | Clustered of clustered | Series of series
 
+let profile = "system.profile"
+
 let ordinary = Ordinary
 
 (* ---- making one --------------------------------------------------------------------------------- *)

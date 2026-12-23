@@ -1,0 +1,190 @@
+(* Places that are found through an index: the same as without one, and no more is read for it than there has to be. *)
+open Support
+open Random_places
+
+let sphere = s "2dsphere"
+let plane = s "2d"
+
+(* the collection in memory answers without an index, and test/conformance has what MongoDB says to that *)
+type both = { db : Engine.t; c : Engine.collection; plain : Minimongo.t }
+
+let with_both docs indexes f =
+  with_db (fun db ->
+      let c = Engine.collection db "t" and plain = Minimongo.create () in
+      let half = List.length docs / 2 in
+      let insert docs = List.iter (function Ok _ -> () | Error e -> raise e) (Engine.insert_many db c docs) in
+      (* some of the entries are made at once and the others one by one *)
+      insert (List.take half docs);
+      List.iter (fun (keys, partial) -> index db c ?partial keys) indexes;
+      insert (List.drop half docs);
+      List.iter (fun x -> ignore (Minimongo.insert plain x)) docs;
+      f { db; c; plain })
+
+let documents n ~points towns =
+  let at () = somewhere towns in
+  let several f = if Random.int 6 = 0 then l (some 3 (fun () -> d [ ("p", f ()) ])) else d [ ("p", f ()) ] in
+  List.init n (fun n ->
+      d
+        [ ("_id", i n); ("c", i (Random.int 6)); ("r", i (Random.int 100)); ("a", if points then d [ ("p", place ~points (at ())) ] else several (fun () -> place (at ())));
+          ("m", pair (let x, y = at () in (x, y))); ("s", s (String.make (Random.int 300) 'x')) ])
+
+(* what is asked beside the place *)
+let beside_it () =
+  match Random.int 6 with
+  | 0 | 1 -> []
+  | 2 -> [ ("c", i (Random.int 6)) ]
+  | 3 -> [ ("c", d [ ("$in", l [ i 1; i 4; i 5 ]) ]); ("r", d [ ("$lt", i 60) ]) ]
+  | 4 -> [ ("c", d [ ("$gte", i 2) ]) ]
+  | _ -> [ ("r", d [ ("$gte", i 30) ]) ]
+
+let in_index i =
+  let c = ("c", up) and p = ("a.p", sphere) and m = ("m", plane) in
+  List.nth
+    [ [ ([ p ], None); ([ m ], None) ]; [ ([ c; p ], None); ([ m; c ], None); ([ m ], None); ([ p ], None) ]; [ ([ p; ("c", down); ("r", up) ], None); ([ m; ("r", down) ], None) ];
+      [ ([ ("s", up); p ], None); ([ p ], None); ([ m ], None) ] ]
+    i
+
+let each_kind f =
+  List.iter
+    (fun (kind, points) ->
+      Random.init (kind + if points then 10 else 20);
+      let towns = towns 8 in
+      with_both (documents 400 ~points towns) (in_index kind) (f towns))
+    (List.concat_map (fun kind -> [ (kind, true); (kind, false) ]) [ 0; 1; 2; 3 ])
+
+let%test_unit "what is in an area" =
+  each_kind (fun towns { db; c; plain } ->
+      for _ = 1 to 80 do
+        let at = somewhere towns in
+        let q = d (beside_it () @ [ (if Random.bool () then ("a.p", on_earth at) else ("m", on_map_only at)) ]) in
+        let expected = List.sort compare (ids (Minimongo.fetch (Minimongo.find plain ~selector:q ()))) in
+        check_eq (Bson.to_string q) ~show:(String.concat ",") ~expected ~got:(List.sort compare (ids (Engine.find db c q)));
+        check_eq ("how many: " ^ Bson.to_string q) ~show:string_of_int ~expected:(List.length expected) ~got:(Engine.count db c q)
+      done)
+
+(* those that are as far away as another come in any order *)
+let distances selector docs = List.map (Query.Matcher.distance (Option.get (Query.Matcher.near (Query.Matcher.compile selector)))) docs
+let as_far a b = List.equal (fun a b -> Float.abs (a -. b) <= 1e-9 *. Float.max 1. (Float.abs a)) a b
+
+let%test_unit "what is near, whole and in parts" =
+  each_kind (fun towns { db; c; plain } ->
+      for _ = 1 to 60 do
+        let at = somewhere towns in
+        let near = match Random.int 3 with 0 -> ("a.p", near at) | 1 -> ("a.p", near_on_sphere at) | _ -> ("m", near_on_map at) in
+        let q = d (beside_it () @ [ near ]) in
+        match Engine.find db c q with
+        (* an index with something before the place needs a condition for it *)
+        | exception Refused.Refused (291, _) -> ()
+        | found ->
+          let far = distances q in
+          let same what expected got = check_eq (what ^ ": " ^ Bson.to_string q) ~show:show_docs ~equal:(fun a b -> as_far (far a) (far b)) ~expected ~got in
+          let expected = Minimongo.fetch (Minimongo.find plain ~selector:q ()) in
+          same "all of them" expected found;
+          let few = 1 + Random.int 20 and skip = Random.int 10 in
+          same "some of them" (List.take few (List.drop skip expected)) (Engine.find db c q ~skip ~limit:few);
+          let cursor = Engine.cursor db c q ~skip ~limit:(5 * few) in
+          let rec parts found = if Engine.at_end cursor then List.concat (List.rev found) else parts (Engine.next cursor few :: found) in
+          let got = parts [] in
+          same "in parts" (List.take (5 * few) (List.drop skip expected)) got;
+          check "none of them twice" (List.length (List.sort_uniq compare (ids got)) = List.length got)
+      done)
+
+let%test_unit "what has the same distance, in parts" =
+  let at = (7.1, 50.7) in
+  with_docs (List.init 300 (fun n -> d [ ("_id", i (n * 7 mod 300)); ("p", point at); ("n", i n) ])) (fun db c ->
+      index db c [ ("p", sphere) ];
+      let parts q =
+        let cursor = Engine.cursor db c (d q) in
+        let rec go found = if Engine.at_end cursor then List.concat (List.rev found) else go (ids (Engine.next cursor 11) :: found) in
+        go []
+      in
+      let near = ("p", d [ ("$near", point at) ]) in
+      check_eq "each of them once" ~show:(String.concat ",") ~expected:(List.init 300 string_of_int) ~got:(parts [ near ]);
+      check_eq "and with a condition" ~show:(String.concat ",") ~expected:(List.init 150 (fun n -> string_of_int n))
+        ~got:(parts [ near; ("_id", d [ ("$lt", i 150) ]) ]))
+
+(* ten thousand places in a town of some kilometres, the same every time *)
+let in_town f =
+  Random.init 7;
+  let docs = List.init 10_000 (fun n -> d [ ("_id", i n); ("c", i (n mod 10)); ("p", point (beside (7.1, 50.7) 0.05)); ("open", Bson.Bool (n mod 3 = 0)) ]) in
+  with_docs docs (fun db c ->
+      index db c [ ("p", sphere) ];
+      index db c [ ("c", up); ("p", sphere) ];
+      f db c)
+
+let near_town = ("p", d [ ("$near", point (7.1, 50.7)) ])
+let within km = ("p", of_ "$geoWithin" "$centerSphere" (l [ pair (7.1, 50.7); Bson.float (km /. 6378.1) ]))
+
+let%test_unit "no more is read than there has to be" =
+  in_town (fun db c ->
+      let read what ~keys ~documents ask =
+        let effort = Effort.make () in
+        ask effort;
+        check (Printf.sprintf "%s: %d keys, %d documents" what (Effort.keys effort) (Effort.documents effort))
+          (Effort.keys effort <= keys && Effort.documents effort <= documents)
+      in
+      let find ?skip ?limit q effort = ignore (Engine.find db c (d q) ~effort ?skip ?limit) in
+      read "the nearest" ~keys:200 ~documents:20 (find ~limit:20 [ near_town ]);
+      read "of a category" ~keys:120 ~documents:20 (find ~limit:20 [ ("c", i 3); near_town ]);
+      read "that are open" ~keys:300 ~documents:70 (find ~limit:20 [ ("open", Bson.Bool true); near_town ]);
+      read "behind a hundred" ~keys:400 ~documents:120 (find ~skip:100 ~limit:20 [ near_town ]);
+      read "a page behind a hundred" ~keys:400 ~documents:30 (fun effort ->
+          let cursor = Engine.cursor db c (d [ near_town ]) in
+          ignore (Engine.next cursor 100);
+          ignore (Engine.next ~effort cursor 20));
+      read "in a circle" ~keys:250 ~documents:100 (find [ within 0.5 ]);
+      read "how many are in a circle" ~keys:250 ~documents:0 (fun effort -> ignore (Engine.count db c (d [ within 0.5 ]) ~effort)))
+
+let%test_unit "between two parts others can write" =
+  in_town (fun db c ->
+      let q = d [ near_town ] in
+      let cursor = Engine.cursor db c q in
+      let first = Engine.next cursor 50 in
+      let id x = Option.get (Bson.get x "_id") in
+      let expected = ids (List.drop 50 (Engine.find db c q ~limit:150)) in
+      let move x at = ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", id x) ]) (set [ ("p", point at) ])) in
+      (* one of those that were given goes away, and one that is far away comes to where the cursor has been *)
+      ignore (Engine.remove db c (d [ ("_id", id (List.nth first 49)) ]));
+      move (List.nth (Engine.find db c q) 5000) (7.1, 50.7);
+      check_ids "the others come as if nothing had been" expected (Engine.next cursor 100);
+      (* there are none of the others, in the place of which one could go on *)
+      Engine.drop_index db c ~name:{|p_"2dsphere"|};
+      Engine.drop_index db c ~name:{|c_1_p_"2dsphere"|};
+      refused 175 (fun () -> Engine.next cursor 10))
+
+let%test_unit "a partial one, one of two, and one that is unique" =
+  let at = List.init 200 (fun n -> (7. +. (0.001 *. float_of_int n), 50.)) in
+  with_docs (List.mapi (fun n at -> d [ ("_id", i n); ("c", i (n mod 4)); ("p", point at) ]) at) (fun db c ->
+      let near = ("p", d [ ("$near", point (7., 50.)) ]) in
+      index db c [ ("p", sphere) ] ~partial:(d [ ("c", i 1) ]);
+      refused 291 (fun () -> Engine.find db c (d [ near ]));
+      check_ids "by the partial one" [ "1"; "5"; "9" ] (Engine.find db c (d [ ("c", i 1); near ]) ~limit:3);
+      index db c [ ("p", sphere) ];
+      index db c [ ("c", up); ("p", sphere) ];
+      List.iter
+        (fun hint -> check_ids hint [ "2"; "6"; "10" ] (Engine.find db c (d [ ("c", i 2); near ]) ~hint ~limit:3))
+        [ {|p_"2dsphere"|}; {|c_1_p_"2dsphere"|} ];
+      refused 291 (fun () -> Engine.find db c (d [ near ]) ~hint:"_id_");
+      let unique = Engine.collection db "u" in
+      index db unique [ ("p", sphere) ] ~unique:true;
+      ignore (Engine.insert db unique (d [ ("p", point (7., 50.)) ]));
+      refused 11000 (fun () -> Engine.insert db unique (d [ ("p", pair (7., 50.)) ]));
+      ignore (Engine.insert db unique (d [ ("p", point (7., 50.0001)) ])))
+
+let%test_unit "what is nearest is changed, and a place has to be one" =
+  let at n = point (7. +. (0.001 *. float_of_int n), 50.) in
+  with_docs (List.init 50 (fun n -> d [ ("_id", i n); ("p", at n) ])) (fun db c ->
+      index db c [ ("p", sphere) ];
+      let near = d [ ("p", d [ ("$near", at 20) ]) ] and seen = set [ ("seen", Bson.Bool true) ] in
+      ignore (Engine.update db c ~multi:false ~upsert:false near seen);
+      check_ids "the nearest is updated" [ "20" ] (Engine.find db c (d [ ("seen", Bson.Bool true) ]));
+      let before, _, _ = Engine.find_and_modify db c near `Remove in
+      check_ids "and taken" [ "20" ] (Option.to_list before);
+      let close = d [ ("p", d [ ("$near", d [ ("$geometry", at 20); ("$maxDistance", i 200) ]) ]) ] in
+      check_eq "all that are close" ~show:string_of_int ~expected:4 ~got:(Engine.remove db c close);
+      check_ids "the next are farther" [ "17"; "23" ] (List.sort compare (Engine.find db c near ~limit:2));
+      refused 16755 (fun () -> Engine.update db c ~multi:true ~upsert:false all (set [ ("p", point (200., 0.)) ]));
+      refused 16755 (fun () -> Engine.insert db c (d [ ("p", s "here") ]));
+      check_eq "nothing has changed" ~show:string_of_int ~expected:45 ~got:(List.length (Engine.find db c near)))
+
+let () = exit (run ())

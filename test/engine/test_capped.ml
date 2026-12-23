@@ -100,13 +100,13 @@ let%test_unit "who waits for more is woken by it" =
       insert [ 1 ];
       let cursor = tailed db c in
       let look () = match Engine.next cursor 10 with [] -> None | some -> Some (ids some) in
-      check "at once" (Engine.await db c ~seconds:5. look = Some [ "1" ]);
+      check "at once" (Engine.await db ~of_:c ~seconds:5. look = Some [ "1" ]);
       let start = Unix.gettimeofday () in
       Eio.Fiber.both
-        (fun () -> check "as soon as it is written" (Engine.await db c ~seconds:20. look = Some [ "2" ]))
+        (fun () -> check "as soon as it is written" (Engine.await db ~of_:c ~seconds:20. look = Some [ "2" ]))
         (fun () -> Eio_unix.sleep 0.05; ignore (Engine.insert db (Engine.collection db "other") (doc 1)); insert [ 2 ]);
       check "not later" (Unix.gettimeofday () -. start < 5.);
-      check "nothing comes" (Engine.await db c ~seconds:0.05 look = None))
+      check "nothing comes" (Engine.await db ~of_:c ~seconds:0.05 look = None))
 
 let%test_unit "others limits, for what is written next" =
   with_log ~most:5 (fun db c insert ->
@@ -143,13 +143,13 @@ let%test_unit "made of an ordinary one" =
       check "which is capped" (match Engine.kind u with Capped _ -> true | _ -> false))
 
 let%test_unit "a replica has the same" =
-  with_db (fun db ->
+  with_db ~log:logged (fun db ->
       let c = Engine.collection db "log" in
       Engine.create_collection db c ~kind:(Kind.capped ~most:3 1_000_000) ();
       List.iter (fun n -> ignore (Engine.insert db c (doc n))) [ 5; 4; 3; 2; 1 ];
       ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 2) ]) (set [ ("text", s "new") ]));
-      with_db (fun copy ->
-          Engine.oplog_apply copy (Engine.oplog_tail db ~from_lsn:0L ~limit:1000);
+      with_db ~log:logged (fun copy ->
+          Engine.oplog_apply copy (tail db);
           let same = Engine.collection copy "log" in
           check_docs "the documents in the same order" (Engine.find db c all) (Engine.find copy same all);
           check "of the same kind" (Engine.kind same = Engine.kind c);

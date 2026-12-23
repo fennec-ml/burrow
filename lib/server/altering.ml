@@ -8,9 +8,9 @@ let span_fields = Fields.(make [ ("granularity", Text); ("bucketMaxSpanSeconds",
 let fields =
   Creating.validation_fields
   @ Fields.[ ("index", Part Indexes.change_fields); ("viewOn", Text); ("pipeline", Each Object); ("expireAfterSeconds", Any); ("cappedSize", Number);
-             ("cappedMax", Number); ("timeseries", Part span_fields); ("changeStreamPreAndPostImages", Object); ("dryRun", Flag) ]
+             ("cappedMax", Number); ("timeseries", Part span_fields); ("changeStreamPreAndPostImages", Part Creating.images_fields); ("dryRun", Flag) ]
 
-let of_an_index = [ "index"; "dryRun"; "changeStreamPreAndPostImages" ]
+let of_an_index = [ "index"; "dryRun" ]
 
 let check_rule c options =
   match Validation.changed (Engine.validation c) options with
@@ -28,15 +28,16 @@ let change (ask : Ask.t) =
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns does not exist" in
   let given = List.filter (fun (name, _) -> List.mem_assoc name fields && Fields.there cmd name) (Bson.fields cmd) in
   (match Kind.changed (Engine.kind c) (Document given) with View view when given <> [] -> Creating.check_view ask name view | _ -> ());
-  Creating.without_images cmd;
+  ignore (Creating.images ask);
   Creating.check_levels ask;
   let index = Fields.object_opt cmd "index" in
+  if name = Kind.profile && Fields.there cmd "validator" then
+    Refused.refuse 72 "Document validators not allowed on system collection %s with UUID %s" (Ask.namespace ask name) (Shown.uuid (Engine.uuid c));
   let of_index, answer = Option.fold ~none:([], []) ~some:(Indexes.change ask c) index in
   if Fields.flag cmd "dryRun" then check_dry_run index;
   let of_the_collection = List.filter (fun (name, _) -> not (List.mem name of_an_index)) given in
   check_rule c (Bson.Document of_the_collection);
-  let changes = of_index @ of_the_collection in
-  if changes <> [] then Engine.modify e c (Document changes);
+  Engine.modify e c (Document (of_index @ of_the_collection));
   Answer.values answer
 
 (* ---- into capped ones -------------------------------------------------------------------------------------- *)

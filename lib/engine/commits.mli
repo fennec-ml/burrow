@@ -1,0 +1,52 @@
+(** What was committed, by this process or another one, and who hears of it once it is sure, which means on the disk: change streams
+    and whoever else waits, and live queries.
+
+    Of what this process writes it knows the changes, unless they are too many. All else it finds out from two states of the
+    database: the one that everybody here has heard of, which it keeps as long as somebody observes, and the new one. Their
+    documents are the same wherever the two share the pages of the file.
+
+    {[
+      (* with the lock of whoever writes *)
+      let known = Commits.add commits { id; place } work.touched in
+      (* without it *)
+      let news = if known then Commits.confirm commits id else Commits.catch_up commits ~refresh in
+      List.iter Fanout.pump news
+    ]} *)
+
+type t
+
+type state = { id : int;  (** the number of the transaction *) place : Oplog.place  (** where the log ends *) }
+
+type news = Live.news Fanout.t list
+(** For live queries. It is on its way to them once these are pumped, which has to be done outside of all locks. *)
+
+val make : bell:Bell.t -> Store.t -> Catalog.t -> Oplog.t -> t
+(** @param bell of the whole database, which is rung for every commit, while those of the collections are for what is about them *)
+
+val add : t -> state -> (Catalog.collection * Live.written list option) list -> bool
+(** One that this process has committed just now, with what it has touched. [false] if others have written before it, and not all
+    of that is known. *)
+
+val confirm : t -> int -> news
+(** Waits until the transaction with this number is on the disk, and wakes those that wait for something in it. *)
+
+val catch_up : t -> refresh:(unit -> unit) -> news
+(** Looks whether there is something that is not known here, and does the same for that.
+    @param refresh has the catalog read again, which another process has changed *)
+
+val sure : t -> state
+(** The last state that is on the disk and known here. *)
+
+val nothing_since : t -> Catalog.collection -> int -> bool
+(** Whether the log has nothing about this collection behind this entry, as far as it is {!sure}. *)
+
+(** {2 Observing} *)
+
+val observe : t -> refresh:(unit -> unit) -> news
+(** Somebody does, from now on. *)
+
+val read : t -> ([ `R ] Store.txn -> 'a) -> 'a
+(** In the state that is known here, for whoever observes: he will hear of what changes after it. *)
+
+val leave : t -> Catalog.collection -> unit
+(** One who has observed this collection does not any more. *)

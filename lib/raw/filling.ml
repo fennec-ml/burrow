@@ -22,7 +22,7 @@ type next = Done | More | Twice
 
 external put : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unique:bool -> next = "burrow_filling_put"
 external now : t -> string * string = "burrow_filling_now"
-external settle : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unit = "burrow_filling_settle"
+external put_down : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unit = "burrow_filling_put_down"
 
 let is_easy (spec : Query.Key.spec) = spec.kind = Ordered && spec.partial = None
 let take_new t (spec : Query.Key.spec) ~id encoded = is_easy spec && take_new t spec.fields ~sparse:spec.sparse ~id encoded

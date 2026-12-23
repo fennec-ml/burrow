@@ -79,7 +79,7 @@ let find (ask : Ask.t) =
     if Fields.flag cmd "tailable" then
       (* as they lie, whatever index there is *)
       let from = Engine.cursor e ?vars ~sort:(Bson.doc [ ("$natural", Int 1) ]) ?skip ?limit ~fields ~tail:true c filter in
-      first (Tail { from; look_again = (fun ~seconds look -> Engine.await e c ~seconds look); waits = Fields.flag cmd "awaitData" })
+      first (Tail { from; look_again = (fun ~seconds look -> Engine.await e ~of_:c ~seconds look); waits = Fields.flag cmd "awaitData" })
     else
       first (Found (Engine.cursor e ?hint:(Hint.name ?tx c hint) ?min ?max ?vars ~sort:(Hint.order hint sort) ?skip ?limit ~fields c (Hint.within ?tx c hint filter)))
 
@@ -127,7 +127,7 @@ let distinct (ask : Ask.t) =
     match Ask.existing ask (Ask.collection ask) with
     | None -> ignore (Matcher.compile query); []
     | Some (e, c) when Engine.is_view c ->
-      Distinct.values (Path.parse key) (List.to_seq (Staged.all ask e (Staged.make ask (e, c) ?hint (Aggregate.of_find query))))
+      Distinct.values (Distinct.path key) (List.to_seq (Staged.all ask e (Staged.make ask (e, c) ?hint (Aggregate.of_find query))))
     | Some (e, c) ->
       let tx = Ask.tx ask in
       Engine.distinct e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:(Hint.name ?tx c hint) c key (Hint.within ?tx c hint query)

@@ -16,7 +16,9 @@ let%test_unit "the contract, through the driver" =
       Eio.Switch.run @@ fun outer ->
       let port = serve ~env ~sw:outer ~replica_set:(Burrow_server.replica_set "one") () in
       Eio.Switch.run @@ fun sw ->
-      Contract.run (Burrow_db.connect ~sw (Printf.sprintf "mongodb://127.0.0.1:%d/contract?replicaSet=one&serverSelectionTimeoutMS=3000" port)) ~settle)
+      let db = Burrow_db.connect ~sw (Printf.sprintf "mongodb://127.0.0.1:%d/contract?replicaSet=one&serverSelectionTimeoutMS=3000" port) in
+      Contract.run db ~settle;
+      Contract.together db)
 
 let%test_unit "logged in, and without transactions" =
   need_ports ();

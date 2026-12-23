@@ -15,10 +15,26 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
   | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
   | _ -> ()
 
-let command t (w : work) name what v = Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Document (Codec.encode (Bson.doc [ (what, v) ])))
+(* Of views and time series change streams tell little, and nothing by their UUID. *)
+let uuid w (c : Catalog.collection) = match Catalog.kind w c with View _ | Series _ -> "" | Ordinary | Capped _ | Clustered _ -> c.uuid
+
+(* what has no _id cannot be told of *)
+let is_logged t c = Oplog.kept t.log && Place.has_ids c
+
+let log t (w : work) (c : Catalog.collection) ~id ?was what =
+  if is_logged t c then
+    let before = match was with Some doc when c.images -> Some (Codec.encode doc) | _ -> None in
+    w.log <- Oplog.append t.log w.txn w.log ~ns:c.name ~uuid:(uuid w c) ~id ?before what
+
+let command t w c what =
+  log t w c ~id:Bson.Null (Command (Bson.doc what));
+  Catalog.is_about w c
+
+let command_for_all t (w : work) what =
+  if Oplog.kept t.log then w.log <- Oplog.append t.log w.txn w.log ~ns:"" ~uuid:"" ~id:Bson.Null (Command (Bson.doc what))
 
 let records t w (c : Catalog.collection) =
-  if not c.listed && Catalog.table w c = None then command t w c.name "create" Null;
+  if not (Catalog.is_there w c) then command t w c [ ("create", Document []) ];
   Catalog.create t.catalog w c
 
 (* ---- single documents ---------------------------------------------------------------------------------- *)
@@ -44,20 +60,20 @@ let replace t (w : work) c ~before:({ key; doc = before; size } : found) ?delta 
   Store.put w.txn (records t w c) key encoded;
   Entries.write t.catalog w c ~id:key entries;
   Capped.grown t.catalog w c (String.length encoded - size);
-  Oplog.append t.log w.txn Update ~ns:c.name ~id:(id_of before) (match delta with Some delta -> Changed delta | None -> Document encoded);
+  log t w c ~id:(id_of before) ~was:before (match delta with Some delta -> Changed delta | None -> Replaced encoded);
   Catalog.changed w c ~before ~after:doc ()
 
 let delete t (w : work) c { key; doc; size } =
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   Entries.write t.catalog w c ~id:key (Entries.of_change w c ~check:false ~id:key ~before:doc ());
   Capped.grown t.catalog w c (-size);
-  Oplog.append t.log w.txn Delete ~ns:c.name ~id:(id_of doc) Nothing;
+  log t w c ~id:(id_of doc) ~was:doc Deleted;
   Catalog.changed w c ~before:doc ()
 
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
 
 let add t (w : work) c ?(make_id = new_id) doc =
-  let id, doc = with_id make_id doc in
+  let id, doc = if Place.has_ids c then with_id make_id doc else (Bson.Null, doc) in
   let key = Place.next t.catalog w c id in
   let encoded = Limits.encode doc in
   validate w c doc;
@@ -69,7 +85,7 @@ let add t (w : work) c ?(make_id = new_id) doc =
   if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
   Entries.write t.catalog w c ~id:key entries;
   Capped.entered t.catalog w c (String.length encoded);
-  Oplog.append t.log w.txn Insert ~ns:c.name ~id (Document encoded);
+  log t w c ~id (Inserted encoded);
   Catalog.changed w c ~after:doc ();
   make_room t w c;
   id
@@ -81,7 +97,9 @@ let insert t w c ?make_id doc = add t w c ?make_id (if w.Catalog.verbatim then d
 let nothing = Bson.Document []
 
 let query ?(sort = nothing) ~multi selector : Observer.query =
-  { selector; order = Sorter.compile sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none }
+  let scored = Option.is_some (Matcher.text selector) in
+  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none; position = Fun.const None;
+    scored = scored && Scored.is_asked sort; score = None }
 
 (* Read to the end before the first of them is written. One that is asked for by its id is found without an index. *)
 let targets w c (q : Observer.query) =
@@ -161,8 +179,8 @@ let replay t (w : work) (e : Oplog.entry) =
   let before = Reader.get w c e.id ~give:found in
   let after =
     match (e.what, before) with
-    | Nothing, _ -> None
-    | Document doc, _ -> Some (Codec.decode doc)
+    | (Deleted | Command _), _ -> None
+    | (Inserted doc | Replaced doc), _ -> Some (Codec.decode doc)
     | Changed delta, Some it -> Some (Delta.apply delta it.doc)
     | Changed _, None -> Refused.refuse 47 "the log changes a document that is not here: %s in %s" (Bson.to_string e.id) e.ns
   in
@@ -180,4 +198,4 @@ let replay t (w : work) (e : Oplog.entry) =
      Capped.grown t.catalog w c (-size));
   Entries.write t.catalog w c ~id:key entries;
   if before <> None || after <> None then Catalog.changed w c ?before:old ?after ();
-  Oplog.record t.log w.txn e
+  w.log <- Oplog.copy t.log w.txn e

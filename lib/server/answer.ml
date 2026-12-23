@@ -16,7 +16,6 @@ let error = function
   | Invalid_argument why -> Some { code = 2; why; more = [] }
   | Databases.Invalid_name name -> Some { code = 73; why = Printf.sprintf "Invalid database name: '%s'" name; more = [] }
   | Store.Full_disk -> Some { code = 14031; why = "the disk is full"; more = [] }
-  | Engine.Closed -> Some { code = 91; why = "the database is closed"; more = [] }
   | _ -> None
 
 let fields e : (string * Bson.t) list = ("code", Bson.Int e.code) :: ("errmsg", String e.why) :: e.more
@@ -31,4 +30,4 @@ let has_errors (t : t) =
 
 let conflict why = raise (Failed { code = 112; why; more = [] })
 let now () = Bson.Date (Int64.of_float (Unix.gettimeofday () *. 1000.))
-let time (t, i) = Bson.Timestamp { t; i }
+let time = Clock.timestamp

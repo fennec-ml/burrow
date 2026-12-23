@@ -224,6 +224,8 @@
 => {"error":{"$numberInt":"4161105"}}
 {"$setField":{"field":"$word","input":"$obj","value":1}}
 => {"error":{"$numberInt":"4161108"}}
+{"$setField":{"field":{},"input":"$obj","value":1}}
+=> {"error":{"$numberInt":"4161107"}}
 {"$setField":{"field":"x","input":"$obj"}}
 => {"error":{"$numberInt":"4161103"}}
 {"$unsetField":{"field":"nope","input":"$obj"}}

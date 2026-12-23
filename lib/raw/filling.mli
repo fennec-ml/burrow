@@ -64,7 +64,7 @@ val back : t -> unit
 val lose : t -> key:string -> id:string -> unit
 (** This entry goes. *)
 
-val settle : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unit
+val put_down : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unit
 (** Puts down what came in, in the order of the keys, and takes away what goes. If both was said of an entry, what was said last
     counts. Nothing is in here afterwards. *)
 

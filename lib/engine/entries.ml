@@ -76,13 +76,13 @@ let write_one catalog (w : work) c ~id = function
       List.iter (enter w index ~id) gained
     end
 
-let count effort = function
-  | Waiting (_, entries) -> Effort.move effort ~entered:(Filling.taken entries) ~left:0
-  | Found { lost; gained; _ } -> Effort.move effort ~entered:(List.length gained) ~left:(List.length lost)
+let entered = function Waiting (_, entries) -> Filling.taken entries | Found { gained; _ } -> List.length gained
+let left = function Waiting _ -> 0 | Found { lost; _ } -> List.length lost
+let sum of_ moves = List.fold_left (fun n move -> n + of_ move) 0 moves
 
 let write catalog (w : work) c ~id moves =
   List.iter (write_one catalog w c ~id) moves;
-  Option.iter (fun effort -> List.iter (count effort) moves) w.effort;
+  Option.iter (fun effort -> Effort.write effort ~entered:(sum entered moves) ~left:(sum left moves)) w.effort;
   w.written <- w.written + 1;
   if List.exists (fun (_, entries) -> Filling.bytes entries > most_bytes) w.gathered then Catalog.settle w
 

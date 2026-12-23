@@ -53,6 +53,17 @@ value burrow_env_close(value v) {
   return Val_unit;
 }
 
+value burrow_env_destroy(value v, value next) {
+  burrow_env *env = Env_val(v);
+  const uint64_t number = (uint64_t)Long_val(next);
+  caml_enter_blocking_section();
+  int rc = burrow_destroy(env, number);
+  caml_leave_blocking_section();
+  if (rc == EBUSY) return Val_false;
+  check(rc);
+  return Val_true;
+}
+
 value burrow_env_newest(value env) { return Val_long((intnat)burrow_newest(Env_val(env))); }
 
 value burrow_env_wait(value v, value id) {
@@ -99,6 +110,20 @@ value burrow_sync_names(value path) {
   check(rc);
   CAMLreturn(Val_unit);
 }
+
+/* ---- between processes ------------------------------------------------------ */
+
+value burrow_bell_queue(value env) {
+  int queue;
+  check(burrow_bell_open(Env_val(env), &queue));
+  return Val_int(queue);
+}
+
+value burrow_bell_empty(value queue) { burrow_bell_heard(Int_val(queue)); return Val_unit; }
+value burrow_bell_await(value env) { burrow_bell_wait(Env_val(env)); return Val_unit; }
+value burrow_bell_sound(value env) { burrow_bell_ring(Env_val(env)); return Val_unit; }
+value burrow_time_begin(value env) { return Val_long((intnat)burrow_time_give(Env_val(env))); }
+value burrow_time_seen(value env, value time) { return Val_bool(burrow_time_settle(Env_val(env), (uint64_t)Long_val(time))); }
 
 /* ---- transactions --------------------------------------------------------- */
 

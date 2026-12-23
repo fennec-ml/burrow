@@ -7,15 +7,20 @@ type query = {
   skip : int;
   limit : int;  (** 0 for none *)
   projection : Query.Projection.t;
+  position : Bson.t -> int option;  (** {!Query.Projection.position} *)
+  scored : bool;  (** the order or the projection asks how well a document answers the [$text], see {!Query.Scored} *)
+  score : (Bson.t -> float option) option;  (** then, if a look at the document can tell, see {!val-query} *)
 }
 
-val query : ?vars:Query.Expr.vars -> Backend.query -> query
-(** @raise Query.Refused.Refused *)
+val query : ?vars:Query.Expr.vars -> ?text:(Query.Text_index.asked -> Query.Text_index.search) -> Backend.query -> query
+(** @param text the text index of the collection, for who asks single documents whether they match and has no other use for it
+    @raise Query.Refused.Refused *)
 
 val wanted : query -> int
 (** How many of the documents in order it needs to know at most, [max_int] for all. *)
 
 val project : query -> Bson.t -> Bson.t
+(** Without the score that the document may have. *)
 
 (** {2 Moves} *)
 
@@ -70,7 +75,8 @@ exception Read_again
 
 val change : query -> shown -> id:Bson.t -> place:int -> before:Bson.t option -> after:Bson.t option -> change
 (** One document was written. [before] does not matter where what is shown is kept.
-    @raise Read_again if a window has lost more than was kept behind it, or a document may be on either side of its edge *)
+    @raise Read_again if a window has lost more than was kept behind it, or a document may be on either side of its edge, and for a [$text]
+    without an index that could tell *)
 
 val moves : query -> was:shown -> now:shown -> move list
 (** What leads from one to the other. *)

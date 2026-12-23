@@ -93,20 +93,24 @@ let check_collection txn (c : Catalog.collection) =
     List.map snd docs
 
 let check_log txn log =
-  let last = Oplog.last log txn in
-  let entries, over = Oplog.read log txn ~after:Oplog.start max_int in
-  let follows (a : Oplog.entry) (b : Oplog.entry) = b.lsn = Int64.succ a.lsn && b.time > a.time in
-  let rec go = function a :: (b :: _ as rest) -> follows a b && go rest | [ (e : Oplog.entry) ] -> e.lsn = last.lsn | [] -> last.lsn = 0L in
+  let before = Oplog.first log txn - 1 and last = Oplog.last log txn in
+  let entries, over = Option.get (Oplog.read log txn ~after:before max_int) in
+  let goes_on (a : Oplog.entry) (b : Oplog.entry) = if b.index = 0 then b.time > a.time else b.index = a.index + 1 && b.time = a.time in
+  let rec go = function
+    | (a : Oplog.entry) :: (b :: _ as rest) -> b.lsn = a.lsn + 1 && goes_on a b && go rest
+    | [ last_one ] -> last_one.lsn = last.lsn
+    | [] -> last.lsn = before
+  in
   if not (go entries && over = last) then failwith "the log is not whole";
-  Int64.to_int last.lsn
+  last.lsn
 
 (* the number of the last change, and the documents of each collection *)
 let check dir =
   let store = Store.open_ ~durability:No_sync dir in
   let found =
     Fun.protect ~finally:(fun () -> Store.close store) (fun () ->
-        let catalog = Catalog.open_ store in
-        let log = Oplog.open_ ~keep:1_000_000 store in
+        let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
+        let log = Oplog.open_ store in
         Store.read store (fun txn -> (check_log txn log, List.map (fun (c : Catalog.collection) -> (c.name, check_collection txn c)) (Catalog.all catalog))))
   in
   check_pages (In_channel.with_open_bin (Filename.concat dir "data.mdb") In_channel.input_all);

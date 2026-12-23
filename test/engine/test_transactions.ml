@@ -44,7 +44,8 @@ let%test_unit "a session that is over is not used again" =
       let insert ?tx n = ignore (Engine.insert db ?tx c (d [ ("_id", i n) ])) in
       let over what f = check_raises what (function Invalid_argument _ -> true | _ -> false) f in
       let ended ?snapshot end_ = let tx = Engine.begin_txn ?snapshot db in end_ db tx; tx in
-      let committed = ended Engine.commit_txn and aborted = ended Engine.abort_txn and read = ended ~snapshot:true Engine.commit_txn in
+      let commit db tx = Engine.commit_txn db tx in
+      let committed = ended commit and aborted = ended Engine.abort_txn and read = ended ~snapshot:true commit in
       List.iter (Engine.abort_txn db) [ committed; aborted; read ];
       let open_ = Engine.begin_txn db in
       insert ~tx:open_ 2;
@@ -77,7 +78,7 @@ let%test_unit "it is closed when nobody uses it any more" =
       let closed f = check_raises "closed" (( = ) Engine.Closed) f in
       List.iter closed
         [ (fun () -> ignore (Engine.find db c all)); (fun () -> ignore (Engine.count db ~tx:snapshot c all)); (fun () -> ignore (Engine.begin_txn db));
-          (fun () -> ignore (Engine.usage db)); (fun () -> Engine.sync db); (fun () -> Engine.backup db (directory ())); (fun () -> ignore (Engine.oplog_lsn db)) ];
+          (fun () -> ignore (Engine.usage db)); (fun () -> Engine.sync db); (fun () -> Engine.backup db (directory ())); (fun () -> ignore (Engine.oplog_last db)) ];
       Engine.abort_txn db snapshot;
       Engine.close db)
 
@@ -250,14 +251,10 @@ let%test_unit "variables, and which one is updated" =
 
 (* ---- other processes ------------------------------------------------------------------------------- *)
 
-(* this program again, as another process *)
-let spawn args = Unix.create_process_env Sys.executable_name [| Sys.executable_name |] (Array.append (Unix.environment ()) [| "BURROW_CHILD=" ^ args |]) Unix.stdin Unix.stdout Unix.stderr
-
-let rec ended pid = match Unix.waitpid [] pid with _, status -> status | exception Unix.Unix_error (EINTR, _, _) -> ended pid
-
 let child dir what =
   eio (fun sw ->
       let db = Engine.open_ ~sw ~durability:(if what = "killed" then Full else No_sync) dir in
+      Engine.keep_log db (Some logged);
       let c = Engine.collection db "t" in
       match what with
       | "killed" ->
@@ -274,10 +271,12 @@ let child dir what =
                in
                go 0))
       | "restless" ->
-        for n = 1 to 1500 do
-          ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i (n * 7 mod 5000)) ]) (set [ ("n", i n) ]));
-          ignore (Engine.remove db c (d [ ("_id", i (4999 - n)) ]));
-          ignore (Engine.insert db c (d [ ("_id", i (5000 + n)); ("n", i n) ]))
+        let n = ref 0 in
+        while not (Sys.file_exists (Filename.concat dir "enough")) do
+          ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i (!n + (!n * 7 mod 5000))) ]) (set [ ("n", i !n) ]));
+          ignore (Engine.remove db c (d [ ("_id", i !n) ]));
+          ignore (Engine.insert db c (d [ ("_id", i (5000 + !n)); ("n", i !n) ]));
+          incr n
         done;
         Engine.close db
       | _ ->
@@ -289,7 +288,7 @@ let child dir what =
 let%test_unit "a killed process loses nothing that it was told is written" =
   let dir = directory () in
   Unix.mkdir dir 0o700;
-  let pid = spawn (dir ^ ":killed") in
+  let pid = spawn dir "killed" in
   let told () =
     try In_channel.with_open_bin (Filename.concat dir "told") In_channel.input_all |> String.split_on_char '\n' |> List.filter_map int_of_string_opt
     with Sys_error _ -> []
@@ -305,14 +304,14 @@ let%test_unit "a killed process loses nothing that it was told is written" =
       List.iter (fun id -> check (Printf.sprintf "%d is there" id) (Engine.find_one db c (d [ ("_id", i id) ]) <> None)) ids;
       let all_docs = Engine.find db c all in
       count "and the index has them all" (List.length all_docs) (Engine.count db c (d [ ("n", d [ ("$gte", i 0) ]) ]));
-      count "as has the log" (List.length all_docs) (List.length (List.filter (fun (e : Oplog.entry) -> e.op = Insert) (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int))))
+      count "as has the log" (List.length all_docs) (List.length (List.filter (fun (e : Oplog.entry) -> match e.what with Inserted _ -> true | _ -> false) (tail db))))
 
 let%test_unit "two processes write to one database" =
   let dir = directory () in
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
       check_eq "no indexes yet" ~show:(String.concat ",") ~expected:[] ~got:(Engine.index_names c);
-      let pids = List.map (fun name -> spawn (dir ^ ":" ^ name)) [ "one"; "two" ] in
+      let pids = List.map (spawn dir) [ "one"; "two" ] in
       for n = 0 to 99 do ignore (Engine.insert db c (doc n [ ("n", i n) ])); Eio.Fiber.yield () done;
       List.iter (fun pid -> check "it ended well" (Eio_unix.run_in_systhread (fun () -> ended pid) = WEXITED 0)) pids;
       count "all documents" 500 (Engine.count db c all);
@@ -321,24 +320,23 @@ let%test_unit "two processes write to one database" =
       check "and so are the collections" (Engine.collection_names db = [ "one"; "t"; "two" ]))
 
 let%test_unit "indexes are built while another process writes" =
-  let dir = directory () and built = ref 0 in
+  let dir = directory () and built = 12 in
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
       for n = 0 to 4999 do ignore (Engine.insert db c (d [ ("_id", i n); ("n", i 0) ])) done;
-      let pid = spawn (dir ^ ":restless") and over = ref false in
+      let pid = spawn dir "restless" in
       Eio.Fiber.both
-        (fun () -> check "it ended well" (Eio_unix.run_in_systhread (fun () -> ended pid) = WEXITED 0); over := true)
+        (fun () -> check "it ended well" (Eio_unix.run_in_systhread (fun () -> ended pid) = WEXITED 0))
         (fun () ->
-          while not (!over || !built = 12) do
-            incr built;
-            index db c [ ("n", up); (Printf.sprintf "x%d" !built, up) ]
-          done));
-  check "several" (!built > 1);
+          let it_writes () = Engine.count db c (d [ ("_id", d [ ("$gte", i 5000) ]) ]) > 0 in
+          while not (it_writes ()) do Eio_unix.sleep 0.001 done;
+          for k = 1 to built do index db c [ ("n", up); (Printf.sprintf "x%d" k, up) ] done;
+          Out_channel.with_open_bin (Filename.concat dir "enough") ignore));
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync dir in
-      let c = Catalog.collection (Catalog.open_ store) "t" and txn = Store.begin_read store in
+      let c = Catalog.collection (Catalog.open_ ~bell:(Bell.make ()) store) "t" and txn = Store.begin_read store in
       let docs = List.of_seq (Store.entries_of txn (Option.get c.records) Store.everything) in
-      count "all are there" !built (List.length c.indexes);
+      count "all are there" built (List.length c.indexes);
       List.iter
         (fun (index : Catalog.index) ->
           let entries (id, doc) = List.map (fun key -> (key ^ id, id)) (Index.entries index.spec (Codec.decode doc)).keys in
@@ -346,7 +344,4 @@ let%test_unit "indexes are built while another process writes" =
         c.indexes;
       Store.close store)
 
-let () =
-  match Sys.getenv_opt "BURROW_CHILD" with
-  | Some args -> let n = String.rindex args ':' in child (String.sub args 0 n) (String.sub args (n + 1) (String.length args - n - 1))
-  | None -> exit (run ())
+let () = run_or_be child
