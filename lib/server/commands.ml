@@ -37,7 +37,7 @@ let log_fields = Fields.[ ("after", Number); ("limit", Number) ]
 let log (ask : Ask.t) : Answer.t =
   let e = Ask.engine ask and number name = Fields.number ask.cmd name in
   if Engine.log e = None then Query.Refused.refuse 76 "the database '%s' keeps no log" ask.db;
-  match Engine.oplog_read e ~after:(Option.value ~default:0 (number "after")) ~bytes:Batches.most_bytes (Option.value ~default:1000 (number "limit")) with
+  match Engine.oplog_read e ~after:(Option.value ~default:0 (number "after")) ~bytes:Batches.most_bytes ~durable:true (Option.value ~default:1000 (number "limit")) with
   | Some (entries, _) -> [ ("entries", Raws (List.map Oplog.encode entries)); Answer.value "last" (Bson.int (Engine.oplog_last e).lsn) ]
   | None -> Query.Refused.refuse 286 "the log does not go back so far any more: its first entry is number %d" (Engine.oplog_first e)
 
@@ -52,7 +52,7 @@ let reading =
   [ command "find" Reads ~levels:All ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
     command "count" Reads ~levels:All_but_snapshot ~transaction:(Outside count_in_transaction) Reading.count_fields Reading.count;
     command "distinct" Reads ~levels:All ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
-    command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~levels:All ~transaction:Inside Pipelines.fields
+    command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~levels:All ~transaction:Inside ~counts:(Some Query) Pipelines.fields
       (Pipelines.aggregate ~explain:Explaining.pipeline);
     command "getMore" Reads ~about:none ~levels:All ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
     command "killCursors" Reads ~about:none ~transaction:Inside ~needed:[ "cursors" ] Batches.kill Batches.kill_cursors ]
@@ -83,11 +83,14 @@ let collections =
     command "listSearchIndexes" Reads ~others:true [] Indexes.search;
     command "collStats" ~also:[ "collstats" ] Reads Sizes.collection_fields Sizes.collection;
     command "dbStats" ~also:[ "dbstats" ] Reads Sizes.database_fields Sizes.database;
-    command "dataSize" ~also:[ "datasize" ] Reads Sizes.data_fields Sizes.data;
-    command "validate" Writes ~others:true [] Care.validate;
+    command "dataSize" ~also:[ "datasize" ] Reads Weight.fields Weight.run;
+    command "dbHash" ~also:[ "dbhash" ] Reads ~others:true [] Fingerprint.run;
+    command "validate" (Perhaps_writes Care.repairs) ~others:true [] Care.validate;
+    command "reIndex" Writes ~others:true [] Care.reindex;
     command "compact" Writes Care.compact_fields Care.compact;
-    command "planCacheClear" Writes Care.plan_fields nothing;
-    command "fsync" Writes ~admin:true Care.sync_fields Care.sync ]
+    command "planCacheClear" Writes Care.plan_fields Care.forget_plans;
+    command "fsync" Reads ~admin:true Care.sync_fields Care.sync;
+    command "fsyncUnlock" Reads ~admin:true [] Care.unlock ]
 
 let sessions =
   let ends = Fields.[ ("recoveryToken", Any) ] in
@@ -106,8 +109,7 @@ let status =
     command "buildInfo" ~also:[ "buildinfo" ] Reads [] Status.build_info;
     command "whatsmyuri" Reads ~transaction:without_meaning_there [] (fun ask -> Answer.values [ ("you", String ask.peer.address) ]);
     command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Truth) ] Status.connection_status;
-    command "serverStatus" Reads ~others:true [] Status.server_status;
-    command "hostInfo" Reads ~admin:true [] Status.host_info;
+    command "hostInfo" Reads [] Machine.host_info;
     command "top" Reads ~admin:true [] Status.top;
     command "setFeatureCompatibilityVersion" Reads ~admin:true [ ("setFeatureCompatibilityVersion", Text); ("confirm", Flag) ] Status.set_compatibility;
     command "getParameter" Reads ~admin:true ~others:true [] Parameters.get;
@@ -121,8 +123,17 @@ let status =
     command "getDefaultRWConcern" Reads ~admin:true [ ("inMemory", Flag) ] Member.show_defaults;
     command "setDefaultRWConcern" Writes ~admin:true Member.default_fields Member.set_defaults;
     command "currentOp" Reads ~admin:true ~others:true [] Operations.current;
-    command "killOp" Reads ~admin:true Operations.kill_fields Operations.kill;
+    command "killOp" Reads ~admin:true ~others:true [] Operations.kill;
     command "burrowOplog" Reads log_fields log ]
+
+let absent =
+  [ command "features" Reads ~others:true [] Absent.features;
+    command "connPoolStats" Reads ~others:true [] Absent.connections;
+    command "lockInfo" Reads ~admin:true ~others:true [] Absent.locks;
+    command "planCacheListFilters" Reads ~others:true [] Absent.filters;
+    command "shardingState" Reads ~admin:true ~others:true [] Absent.shards;
+    command "getShardMap" Reads ~admin:true ~others:true [] Absent.no_shards;
+    command "flushRouterConfig" Reads ~admin:true ~others:true [] Absent.no_shards ]
 
 let replica_set =
   let still_primary = Member.as_primary "primaries can't modify maintenance mode" and no_source = Member.as_primary "primaries don't sync" in
@@ -178,11 +189,16 @@ let described c =
 
 let known =
   let named c = List.map (fun name -> (name, c)) (c.name :: c.also) in
-  let table = Named.of_list (List.concat_map (List.concat_map named) [ reading; writing; collections; sessions; status; replica_set; users ]) in
+  let table = Named.of_list (List.concat_map (List.concat_map named) [ reading; writing; collections; sessions; status; absent; replica_set; users ]) in
   let fields_of name = Option.map (fun c -> c.fields) (Named.find_opt table name) in
-  let listed _ = Answer.values [ ("commands", Document (List.map described (List.sort_uniq by_name (List.of_seq (Named.to_seq_values table))))) ] in
-  Named.replace table "listCommands" (command "listCommands" Reads [] listed);
-  Named.replace table "explain" (command "explain" Reads ~levels:All Explaining.fields (Explaining.run ~fields_of));
+  let all () = List.sort_uniq by_name (List.of_seq (Named.to_seq_values table)) in
+  let listed _ = Answer.values [ ("commands", Document (List.map described (all ()))) ] in
+  let commands () = List.sort String.compare (Login.commands @ List.map (fun c -> c.name) (all ())) in
+  let add c = Named.replace table c.name c in
+  add (command "listCommands" Reads [] listed);
+  add (command "explain" Reads ~levels:All Explaining.fields (Explaining.run ~fields_of));
+  add (command "serverStatus" Reads ~others:true [] (Server_status.run ~commands));
+  add (command "getDiagnosticData" Reads ~admin:true [] (Server_status.diagnostic ~commands));
   table
 
 let find name = Named.find_opt known name

@@ -18,7 +18,8 @@ let build =
 
 let introduce log (settings : Settings.t) data =
   control log 4615611 "MongoDB starting"
-    [ ("pid", Int (Unix.getpid ())); ("port", Int settings.port); ("dbPath", String (Data.path data)); ("architecture", String "64-bit"); ("host", String (Unix.gethostname ())) ];
+    [ ("pid", Int (Unix.getpid ())); ("port", Int settings.port); ("dbPath", String (Data.path data)); ("architecture", String "64-bit");
+      ("host", String (Unix.gethostname ())) ];
   control log 23403 "Build Info" [ ("buildInfo", build) ];
   control log 21951 "Options set by command line" [ ("options", settings.given) ]
 
@@ -27,7 +28,9 @@ let is_of_this_machine host = host = "::1" || host.[0] = '/' || String.starts_wi
 let warn log (settings : Settings.t) data =
   let warn id message = control log ~severity:Warning ~startup:true id message [] in
   if Data.was_in_use data then
-    control log ~severity:Warning 22271 "Detected unclean shutdown - Lock file is not empty" [ ("why", String "the server before this one was killed. Nothing that it had answered is lost, but for the last tenth of a second if the whole machine went down") ];
+    control log ~severity:Warning 22271 "Detected unclean shutdown - Lock file is not empty"
+      [ ("why", String "the server before this one was killed. Nothing that it had answered is lost, but for the last tenth of a second if the whole machine \
+                        went down") ];
   if not settings.login_needed then warn 22120 "Access control is not enabled for the database. Read and write access to data and configuration is unrestricted";
   if Unix.geteuid () = 0 then warn 22138 "You are running this process as the root user, which is not recommended";
   if List.for_all is_of_this_machine settings.hosts then
@@ -35,7 +38,8 @@ let warn log (settings : Settings.t) data =
       "This server is bound to localhost. Remote systems will be unable to connect to this server. Start the server with --bind_ip <address> to specify which IP \
        addresses it should serve responses from, or with --bind_ip_all to bind to all interfaces. If this behavior is desired, start the server with --bind_ip \
        127.0.0.1 to disable this warning";
-  List.iter (fun (option, why) -> control log 1 "An option that makes no difference to Burrow" [ ("option", String option); ("why", String why) ]) settings.without_effect
+  let taken (option, why) = control log 1 "An option that makes no difference to Burrow" [ ("option", String option); ("why", String why) ] in
+  List.iter taken settings.without_effect
 
 (* ---- what it needs ------------------------------------------------------------------------------------------- *)
 
@@ -46,7 +50,8 @@ let system_refuses code what f =
 
 (* A key is for other members of the set, of which there are none. But if it is not there, someone wants to know. *)
 let check_key file = system_refuses 30 "Error reading the key" (fun () -> Unix.access file [ R_OK ])
-let check_place (directory, _) = if not (Sys.file_exists directory && Sys.is_directory directory) then raise (Settings.Refused (2, directory ^ " must be a directory"))
+let check_place (directory, _) =
+  if not (Sys.file_exists directory && Sys.is_directory directory) then raise (Settings.Refused (2, directory ^ " must be a directory"))
 
 let write_pid file =
   system_refuses 38 "Failed to write the process id" (fun () ->
@@ -115,7 +120,10 @@ let run_with log (settings : Settings.t) ~arguments ~first ~ready =
     warn log settings data;
     Fun.protect ~finally:(fun () -> Data.close data) (fun () -> live log settings data ~arguments ~first ~ready)
   with
-  | () -> control log 20565 "Now exiting" []; control log 8423404 "mongod shutdown complete" []; ends log ~severity:Info well 23138 "Shutting down" [ ("exitCode", Int well) ]
+  | () ->
+    control log 20565 "Now exiting" [];
+    control log 8423404 "mongod shutdown complete" [];
+    ends log ~severity:Info well 23138 "Shutting down" [ ("exitCode", Int well) ]
   | exception Settings.Refused (code, why) -> refuse log (code, why)
   | exception Data.Unusable why -> ends log no_data 20557 "DBException in initAndListen, terminating" [ ("error", String why) ]
   | exception First_start.Failed (code, why) -> ends log ~severity:Fatal code 7 "The first start did not come to its end" [ ("error", String why) ]
@@ -125,4 +133,6 @@ let run_with log (settings : Settings.t) ~arguments ~first ~ready =
 let run ?first (settings : Settings.t) ~arguments ~ready =
   match Log.make settings.log with
   | log -> run_with log settings ~arguments ~first ~ready
-  | exception Unix.Unix_error (e, _, file) -> raise (Settings.Refused (38, Printf.sprintf "Can't initialize rotatable log file :: caused by :: Failed to open %s: %s" file (Unix.error_message e)))
+  | exception Unix.Unix_error (e, _, file) ->
+    let why = Printf.sprintf "Can't initialize rotatable log file :: caused by :: Failed to open %s: %s" file (Unix.error_message e) in
+    raise (Settings.Refused (38, why))

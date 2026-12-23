@@ -104,9 +104,9 @@ let%test_unit "a point is inside or not, whichever corner is the first" =
     in
     let p = point (on_map at) and n = Array.length ring in
     let from i = Shape.polygon [ Array.init n (fun j -> ring.((i + j) mod n)) ] in
-    let inside = List.sort_uniq Bool.compare (List.init n (fun i -> Shape.holds (from i) p)) in
-    let is_right = match Area.at_point (Area.round [ Area.figure (from 0) ]) p with Inside -> inside = [ true ] | Outside -> inside = [ false ] | Border -> List.length inside = 1 in
-    if not is_right then
+    let holds = List.init n (fun i -> Shape.holds (from i) p) in
+    let answers = match Area.at_point (Area.round [ Area.figure (from 0) ]) p with Border -> holds | where -> (where = Inside) :: holds in
+    if List.length (List.sort_uniq Bool.compare answers) > 1 then
       fail (String.concat " " (List.map (fun (x, y) -> Printf.sprintf "[%d,%d]" x y) (at :: corners)))
   done
 

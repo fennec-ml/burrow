@@ -3,6 +3,7 @@
 #include <math.h>
 
 #include "place.h"
+#include "polygon.h"
 
 /* Area.piece */
 enum { FACE, AROUND, COUNTS, NEAR, FROM, WIDTH, LOW, HIGH, STARTS, EDGES };
@@ -120,8 +121,15 @@ answer area_at(value area, double x, double y) {
   return Tag_val(area) == Cap ? cap_has(Argument(area), p, 0) : area_has(area, on_face(p));
 }
 
-answer place_in(value area, raw v) {
+/* Geo.t */
+enum { AREA, HOLDS, POINT, VOUCHED };
+
+answer place_in(value asked, raw v) {
   double x, y;
   answer is_point = point_of(v, &x, &y);
-  return is_point == YES ? area_at(area, x, y) : is_point;
+  if (is_point == YES) return area_at(Field(asked, AREA), x, y);
+  if (is_point == NO || v.type != DOCUMENT || Is_none(Field(asked, POINT))) return is_point;
+  value point = Some_val(Field(asked, POINT));
+  answer a = polygon_has(v, Double_val(Field(point, 0)), Double_val(Field(point, 1)));
+  return a == YES && !Bool_val(Field(asked, VOUCHED)) ? MAYBE : a;
 }

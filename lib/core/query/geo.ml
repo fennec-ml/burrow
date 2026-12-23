@@ -1,4 +1,4 @@
-type t = { area : Area.t; holds : Bson.t -> bool }
+type t = { area : Area.t; holds : Bson.t -> bool; point : (float * float) option; vouched : bool }
 
 let refuse format = Refused.refuse 2 format
 let or_refuse f v = match f v with p -> p | exception Geojson.No_place why -> refuse "%s" why
@@ -17,17 +17,17 @@ let places (v : Bson.t) =
 let figure_of x y = Area.figure (Point (Globe.point x y))
 
 (* [figures] says it exactly of several shapes, and of a point that is on a border. *)
-let any area ~figures =
+let any ?point area ~figures =
   let has (place : Geojson.t) =
     match place with
     | Figures l -> figures l && Geojson.flaw place = None
     | At (x, y) -> ( match Area.at area x y with Inside -> true | Outside -> false | Border -> figures [ figure_of x y ])
   in
-  { area; holds = (fun v -> List.exists (fun (_, place) -> has place) (places v)) }
+  { area; holds = (fun v -> List.exists (fun (_, place) -> has place) (places v)); point; vouched = false }
 
 (* ---- the shape that is asked for ------------------------------------------------------------------------------ *)
 
-type asked = On_plane of Area.t | Circle of Globe.t * float | Shapes of Area.figure list
+type asked = On_plane of Area.t | Circle of Globe.t * float | Point of float * float | Shapes of Area.figure list
 
 let members name : Bson.t -> Bson.t list = function Array l -> l | Document d -> List.map snd d | v -> unknown name v
 let point = or_refuse (Geojson.pair ~alone:true)
@@ -40,20 +40,20 @@ let circle name v =
   | _ -> refuse "Only 2 fields allowed for circular region, but more were provided"
 
 let read : string * Bson.t -> asked = function
-  | "$box", v -> (
-    match List.map point (List.filteri (fun i _ -> i < 2) (members "$box" v)) with
+  | ("$box" as name), v -> (
+    match List.map point (List.filteri (fun i _ -> i < 2) (members name v)) with
     | [ (x, y); (x', y') ] -> On_plane (Box [| Float.min x x'; Float.min y y'; Float.max x x'; Float.max y y' |])
     | _ -> refuse "a $box needs two corners")
-  | "$center", v -> let x, y, r = circle "$center" v in On_plane (Disc [| x; y; 0.; r |])
-  | "$polygon", v ->
-    let corners = Array.of_list (List.map point (members "$polygon" v)) in
+  | ("$center" as name), v -> let x, y, r = circle name v in On_plane (Disc [| x; y; 0.; r |])
+  | ("$polygon" as name), v ->
+    let corners = Array.of_list (List.map point (members name v)) in
     if Array.length corners < 3 then refuse "Polygon must have at least 3 points, instead got %d vertices" (Array.length corners);
     On_plane (Area.flat corners)
-  | "$centerSphere", v ->
-    let x, y, r = circle "$centerSphere" v in
+  | ("$centerSphere" as name), v ->
+    let x, y, r = circle name v in
     if not (Globe.is_on x y) then refuse "Longitude/latitude is out of bounds, lng: %g lat: %g" x y;
     Circle (Globe.point x y, r)
-  | "$geometry", v -> Shapes (match or_refuse (Geojson.read ~asked:true) v with At (x, y) -> [ figure_of x y ] | Figures l -> l)
+  | "$geometry", v -> ( match or_refuse (Geojson.read ~asked:true) v with At (x, y) -> Point (x, y) | Figures l -> Shapes l)
   | name, v -> unknown name v
 
 (* [$geoWithin] takes one shape. The older ones read all that they are given, and the last one counts. *)
@@ -87,16 +87,19 @@ let within name operand =
     let parts = List.filter is_polygon l in
     if parts = [] then unsupported "$within" operand;
     any (Area.round parts) ~figures:(List.for_all (fun f -> List.exists (fun part -> Overlap.within part f) parts))
+  | Point _ -> unsupported "$within" operand
 
 let intersects operand =
+  let any_of ?point parts = any ?point (Area.round parts) ~figures:(List.exists (fun f -> List.exists (fun part -> Overlap.meet part f) parts)) in
   match shape "$geoIntersects" operand with
-  | Shapes parts -> any (Area.round parts) ~figures:(List.exists (fun f -> List.exists (fun part -> Overlap.meet part f) parts))
+  | Point (x, y) -> any_of ~point:(x, y) [ figure_of x y ]
+  | Shapes parts -> any_of parts
   | Circle _ -> any (Round []) ~figures:no_figures
   | On_plane _ -> unsupported "$geoIntersect" operand
 
 (* ---- $near and $nearSphere --------------------------------------------------------------------------------------- *)
 
-type centre = { around : Area.t; radian : float; is_geojson : bool; min : float; max : float }
+type centre = { around : Area.t; radian : float; is_geojson : bool; min : float; max : float; at : float * float }
 
 let centre ~all (name, (operand : Bson.t)) =
   let limits ?(within = false) options =
@@ -110,7 +113,7 @@ let centre ~all (name, (operand : Bson.t)) =
   in
   let on_earth (x, y) ~radian ~is_geojson (min, max) =
     let chord d = Globe.chord_of (d /. radian) in
-    { around = Area.cap (Globe.point x y) ~least:(chord min) ~most:(chord max); radian; is_geojson; min; max }
+    { around = Area.cap (Globe.point x y) ~least:(chord min) ~most:(chord max); radian; is_geojson; min; max; at = (x, y) }
   in
   match operand with
   | Document options when List.mem_assoc "$geometry" options ->
@@ -129,11 +132,16 @@ let centre ~all (name, (operand : Bson.t)) =
       | _ -> refuse "invalid point provided to geo near query: %s" (Bson.to_string operand)
     in
     let (min, max) as limits = limits (all @ third) in
-    if name <> "$nearSphere" then { around = Disc [| x; y; min; max |]; radian = 1.; is_geojson = false; min; max }
+    if name <> "$nearSphere" then { around = Disc [| x; y; min; max |]; radian = 1.; is_geojson = false; min; max; at = (x, y) }
     else if Globe.is_on x y then on_earth (x, y) ~radian:1. ~is_geojson:false limits
     else refuse "Legacy point is out of bounds for spherical query"
 
-let is_measured_on ~plane c = match c.around with Cap _ -> not (plane && c.is_geojson) | _ -> plane
+let is_measured_on (frame : Cell.frame) c =
+  let is_flat = match c.around with Cap _ -> false | _ -> true and x, y = c.at and until = frame.from +. frame.width in
+  if not frame.on_plane then not is_flat
+  else if c.is_geojson then false
+  else if Float.min x y < frame.from || Float.max x y > until then Refused.refuse 16433 "point not in interval of [ %g, %g ]" frame.from until
+  else true
 
 let measure c (place : Geojson.t) =
   match (c.around, place) with

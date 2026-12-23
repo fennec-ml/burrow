@@ -126,7 +126,7 @@ let measured o write =
   o.level <- o.level - 1;
   Bytes.set_int32_le o.bytes from (Int32.of_int (o.at - from))
 
-let in_order options = String.of_seq (List.to_seq (List.sort Char.compare (List.of_seq (String.to_seq options))))
+let in_order options = String.concat "" (List.sort String.compare (List.init (String.length options) (fun i -> String.make 1 options.[i])))
 
 let tag : Bson.t -> int = function
   | Float _ -> 0x01

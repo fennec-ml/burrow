@@ -3,6 +3,8 @@
 type t = {
   area : Area.t;  (** where the points are that pass *)
   holds : Bson.t -> bool;  (** the test of a field's value, whatever it is *)
+  point : (float * float) option;  (** the one point that is asked about, for the shapes that have it *)
+  vouched : bool;  (** every shape that is there is a valid one, for an index has taken it *)
 }
 
 val places : Bson.t -> (Bson.t * Geojson.t) list
@@ -23,11 +25,13 @@ type centre = {
   is_geojson : bool;
   min : float;
   max : float;
+  at : float * float;  (** the point itself, longitude and latitude or x and y *)
 }
 (** What [$near] is given: a point, how to measure and between which distances. *)
 
-val is_measured_on : plane:bool -> centre -> bool
-(** Whether an index on a plane, or else one on the earth, can say what is near. *)
+val is_measured_on : Cell.frame -> centre -> bool
+(** Whether an index can say what is near.
+    @raise Refused.Refused (16433) if it could, but would not take such a point itself *)
 
 val centre : all:(string * Bson.t) list -> string * Bson.t -> centre
 (** From [$near] or [$nearSphere] and its operand; [all] are the operators beside it. A plain pair is on the plane with [$near]

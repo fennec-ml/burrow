@@ -94,7 +94,7 @@ module type S = sig
   (** Of all documents, at once however many there are. A server that was not shut down as it should be can be a little wrong. *)
 
   val aggregate : collection -> Bson.t list -> Bson.t list
-  (** Can read the other collections of the database, and write to them with [$out] and [$merge]. *)
+  (** Can read the other collections of the database, and write to them with [$out] and [$merge], which a transaction cannot (263). *)
 
   val iter_aggregate : ?size:int -> collection -> Bson.t list -> (Bson.t -> unit) -> unit
   (** For a result that should not be in memory all at once, as {!iter}. *)

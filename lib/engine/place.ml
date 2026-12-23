@@ -20,6 +20,6 @@ let find (w : _ Catalog.work) (c : Catalog.collection) id =
   if by_id w c then Some (Index.id id)
   else
     let key = Index.shorten (Key_codec.encode id) in
-    let first (index : Catalog.index) = Seq.uncons (Store.entries_of w.txn index.table ~most:1 (Plan.point key)) in
+    let first index = Seq.uncons (Store.entries_of w.txn (Catalog.to_read w index) ~most:1 (Plan.point key)) in
     let index = List.find_opt (fun (i : Catalog.index) -> i.spec.name = Key.id.name) c.indexes in
     Option.map (fun ((_, place), _) -> place) (Option.bind index first)

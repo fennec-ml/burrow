@@ -11,9 +11,10 @@ val received : t -> int -> unit
 
 val sent : t -> int -> unit
 
-val refused : t -> unit
-(** A command, whatever the reason. *)
+val turn_away : t -> unit
+(** A connection, for there are too many. *)
+
+val turned_away : t -> int
 
 val bson : t -> Bson.t
 val traffic : t -> Bson.t
-val asserts : t -> Bson.t

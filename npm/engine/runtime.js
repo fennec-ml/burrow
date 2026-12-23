@@ -73,6 +73,35 @@ function burrow_property(name) {
   return (burrow_properties[name] = [0, ranges]);
 }
 
+// The table of capital letters, for each that has a small one: from where to where, and how far that is. Few blocks have any.
+
+//Provides: burrow_capitals
+function burrow_capitals() {
+  var table = [0];
+  var alone = function (text, otherwise) {
+    return text.length === (text.codePointAt(0) > 0xffff ? 2 : 1) ? text : otherwise;
+  };
+  for (var c = 0; c < 0x1f000; c++) {
+    if (c % 64 === 0) {
+      var block = "";
+      for (var i = 0; i < 64; i++) block += String.fromCodePoint(c + i);
+      if (block.toLowerCase() === block.toUpperCase()) {
+        c += 63;
+        continue;
+      }
+    }
+    var letter = String.fromCodePoint(c);
+    var large = alone(letter.toUpperCase(), letter);
+    var distance = alone(large.toLowerCase(), large).codePointAt(0) - c;
+    // the capital letter of the one without a dot, which Turkish has, is that of another
+    if (!distance || c === 0x131) continue;
+    var last = table.length - 1;
+    if (distance === table[last] && table[last - 1] === c - (distance === 1 ? 2 : 1)) table[last - 1] = c;
+    else table.push(c, c, distance);
+  }
+  return table;
+}
+
 // An OCaml string is UTF-8 with a byte to each unit. The encoders of the platform are good at long texts, and take most of their
 // time only to begin, which a name or a word is not worth.
 
