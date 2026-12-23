@@ -10,12 +10,12 @@ let attached_pronoun rv word =
   match ending pronouns word with
   | None -> word
   | Some (pronoun, ()) -> (
-      let short = upto word pronoun in
-      match ending before_pronoun short with
-      | Some (at, `By text) when at >= rv -> upto word at ^ text
-      | Some (at, `Cut) when at >= rv -> short
-      | Some (at, `U) when at >= rv && ends word "u" at -> short
-      | _ -> word)
+    let short = upto word pronoun in
+    match ending before_pronoun short with
+    | Some (at, `By text) when at >= rv -> upto word at ^ text
+    | Some (at, `Cut) when at >= rv -> short
+    | Some (at, `U) when at >= rv && ends word "u" at -> short
+    | _ -> word)
 
 let suffixes =
   table
@@ -39,16 +39,16 @@ let standard_suffix r1 r2 word =
   match ending suffixes word with
   | None -> None
   | Some (place, action) -> (
-      let short = upto word place in
-      let inside region result = if place >= region then Some result else None in
-      match action with
-      | `Cut -> inside r2 short
-      | `Ic -> inside r2 (cut r2 ic short)
-      | `By text -> inside r2 (short ^ text)
-      | `Amente -> inside r1 (amente r2 short)
-      | `Mente -> inside r2 (cut r2 before_mente short)
-      | `Idad -> inside r2 (cut r2 before_idad short)
-      | `At -> inside r2 (cut r2 at short))
+    let short = upto word place in
+    let inside region result = if place >= region then Some result else None in
+    match action with
+    | `Cut -> inside r2 short
+    | `Ic -> inside r2 (cut r2 ic short)
+    | `By text -> inside r2 (short ^ text)
+    | `Amente -> inside r1 (amente r2 short)
+    | `Mente -> inside r2 (cut r2 before_mente short)
+    | `Idad -> inside r2 (cut r2 before_idad short)
+    | `At -> inside r2 (cut r2 at short))
 
 let y_verbs = table [ ("ya ye yan yen yeron yendo yo yó yas yes yais yamos", ()) ]
 let y_verb_suffix rv word = match ending ~from:rv y_verbs word with Some (at, ()) when ends word "u" at -> Some (upto word at) | _ -> None

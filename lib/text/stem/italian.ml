@@ -41,16 +41,16 @@ let standard_suffix rv r1 r2 word =
   match ending suffixes word with
   | None -> None
   | Some (place, action) -> (
-      let short = upto word place in
-      let inside region result = if place >= region then Some result else None in
-      match action with
-      | `Cut -> inside r2 short
-      | `Ic -> inside r2 (snd (cut r2 ic short))
-      | `By text -> inside r2 (short ^ text)
-      | `Verb -> inside rv short
-      | `Amente -> inside r1 (amente r2 short)
-      | `Ita -> inside r2 (snd (cut r2 before_ita short))
-      | `At_ic -> inside r2 (match cut r2 at short with true, word -> snd (cut r2 ic word) | false, word -> word))
+    let short = upto word place in
+    let inside region result = if place >= region then Some result else None in
+    match action with
+    | `Cut -> inside r2 short
+    | `Ic -> inside r2 (snd (cut r2 ic short))
+    | `By text -> inside r2 (short ^ text)
+    | `Verb -> inside rv short
+    | `Amente -> inside r1 (amente r2 short)
+    | `Ita -> inside r2 (snd (cut r2 before_ita short))
+    | `At_ic -> inside r2 (match cut r2 at short with true, word -> snd (cut r2 ic word) | false, word -> word))
 
 let verbs =
   table

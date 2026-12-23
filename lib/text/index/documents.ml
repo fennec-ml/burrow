@@ -115,12 +115,12 @@ let rec add (table : Table.t) ~first documents =
   let fill start record =
     let rec go number = function
       | document :: others when number < next ->
-          let put ((id, _) as document) =
-            record.(number - start) <- encode document;
-            table.put (id_key id) (encoded_number number)
-          in
-          Option.iter put document;
-          go (number + 1) others
+        let put ((id, _) as document) =
+          record.(number - start) <- encode document;
+          table.put (id_key id) (encoded_number number)
+        in
+        Option.iter put document;
+        go (number + 1) others
       | others -> rest := others
     in
     go first documents

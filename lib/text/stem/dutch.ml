@@ -39,13 +39,13 @@ let third = table [ ("end ing", `Ing); ("ig", `Ig); ("lijk", `Lijk); ("baar", `B
 let step_3b r1 r2 e_found word =
   match ending third word with
   | Some (at, action) when at >= r2 -> (
-      let short = upto word at in
-      match action with
-      | `Ing -> if ends short "ig" at && at - 2 >= r2 && not (ends short "e" (at - 2)) then upto short (at - 2) else undouble short
-      | `Ig -> if ends word "e" at then word else short
-      | `Lijk -> snd (e_ending r1 short)
-      | `Baar -> short
-      | `Bar -> if e_found then short else word)
+    let short = upto word at in
+    match action with
+    | `Ing -> if ends short "ig" at && at - 2 >= r2 && not (ends short "e" (at - 2)) then upto short (at - 2) else undouble short
+    | `Ig -> if ends word "e" at then word else short
+    | `Lijk -> snd (e_ending r1 short)
+    | `Baar -> short
+    | `Bar -> if e_found then short else word)
   | _ -> word
 
 (* A double vowel between consonants becomes a single one. *)

@@ -19,15 +19,15 @@ let iter ~apostrophe text word =
       | '.' -> ends first at
       | '\'' when apostrophe -> go first (at + 1)
       | '*' ->
-          let letter = String.get_utf_8_uchar text at in
-          let next = at + Uchar.utf_decode_length letter in
-          if Letters.separates (Uchar.to_int (Uchar.utf_decode_uchar letter)) then begin
-            ends first at;
-            go next next
-          end
-          else go first next
-      | _ ->
+        let letter = String.get_utf_8_uchar text at in
+        let next = at + Uchar.utf_decode_length letter in
+        if Letters.separates (Uchar.to_int (Uchar.utf_decode_uchar letter)) then begin
           ends first at;
-          go (at + 1) (at + 1)
+          go next next
+        end
+        else go first next
+      | _ ->
+        ends first at;
+        go (at + 1) (at + 1)
   in
   go 0 0

@@ -32,10 +32,10 @@ let inflection rv word =
   match cut rv gerunds word with
   | Some word -> word
   | None -> (
-      let word = or_same (cut_all rv reflexives) word in
-      match cut_all rv adjectives word with
-      | Some word -> or_same (cut rv participles) word
-      | None -> ( match cut rv verbs word with Some word -> word | None -> or_same (cut_all rv nouns) word))
+    let word = or_same (cut_all rv reflexives) word in
+    match cut_all rv adjectives word with
+    | Some word -> or_same (cut rv participles) word
+    | None -> ( match cut rv verbs word with Some word -> word | None -> or_same (cut_all rv nouns) word))
 
 let without rv letter word =
   let length = String.length word in

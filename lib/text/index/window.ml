@@ -48,14 +48,14 @@ let add_scores t documents weights ~first =
     let longest = t.longest.(slot) in
     match t.others.(slot) with
     | [] ->
-        if longest > 0 then begin
-          t.scores.(slot) <- t.scores.(slot) +. Score.of_string weights (Documents.longest documents (first + slot)) longest;
-          t.longest.(slot) <- 0
-        end
+      if longest > 0 then begin
+        t.scores.(slot) <- t.scores.(slot) +. Score.of_string weights (Documents.longest documents (first + slot)) longest;
+        t.longest.(slot) <- 0
+      end
     | others ->
-        t.scores.(slot) <- t.scores.(slot) +. Score.of_places weights (Documents.strings documents (first + slot)) { longest; others };
-        t.longest.(slot) <- 0;
-        t.others.(slot) <- []
+      t.scores.(slot) <- t.scores.(slot) +. Score.of_places weights (Documents.strings documents (first + slot)) { longest; others };
+      t.longest.(slot) <- 0;
+      t.others.(slot) <- []
   done
 
 (* ---- all of them -------------------------------------------------------------------------------------------------------- *)

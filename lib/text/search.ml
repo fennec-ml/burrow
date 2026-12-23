@@ -35,8 +35,8 @@ let read (language : Language.t) text =
     match (text.[at], !quote) with
     | '"', None -> quote := Some (at + 1)
     | '"', Some first ->
-        phrase first at;
-        quote := None
+      phrase first at;
+      quote := None
     | '-', None when starts -> excluded := true
     | '\000', _ when not !excluded -> words_end := true
     | '\000', None -> not_words_end := true
@@ -56,8 +56,8 @@ let read (language : Language.t) text =
   let rec from first =
     match String.index_from_opt text first '\000' with
     | Some zero ->
-        words_of first zero;
-        from (zero + 1)
+      words_of first zero;
+      from (zero + 1)
     | None -> words_of first (String.length text)
   in
   from 0;

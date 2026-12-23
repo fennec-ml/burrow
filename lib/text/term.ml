@@ -21,7 +21,7 @@ let form ?(from = 0) ?upto key =
   let upto = match upto with Some upto -> upto | None -> String.length key in
   match String.rindex_from_opt key (upto - 1) '\000' with
   | Some stem when stem < upto - 1 ->
-      if key.[stem + 1] = '\001' then { key; first = from; gap = stem; length = upto - from - 2 } else { key; first = stem + 2; gap = max_int; length = upto - stem - 2 }
+    if key.[stem + 1] = '\001' then { key; first = from; gap = stem; length = upto - from - 2 } else { key; first = stem + 2; gap = max_int; length = upto - stem - 2 }
   | _ -> Varint.malformed ()
 
 let length form = form.length

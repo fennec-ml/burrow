@@ -114,9 +114,9 @@ let go_on table part ~prefix t =
     match pages () with
     | Seq.Nil -> None
     | Cons ((last, page), pages) ->
-        let sought = List.filter (may_have page ~from ~last) sought in
-        if sought <> [] then look_through sought page;
-        let work = work - if sought = [] then 1 else at_once in
-        if not (String.starts_with ~prefix last) then None else if work <= 0 then Some (last ^ "\000") else read work ~from:last pages
+      let sought = List.filter (may_have page ~from ~last) sought in
+      if sought <> [] then look_through sought page;
+      let work = work - if sought = [] then 1 else at_once in
+      if not (String.starts_with ~prefix last) then None else if work <= 0 then Some (last ^ "\000") else read work ~from:last pages
   in
   if sought = [] then t.from <- None else Option.iter (fun from -> t.from <- read at_once ~from (Segment.pages table part ~from)) t.from

@@ -6,7 +6,7 @@ let rec join_others a b =
   match (a, b) with
   | [], others | others, [] -> others
   | ((s, n) as first) :: a', ((s', n') as second) :: b' ->
-      if s < s' then first :: join_others a' b else if s > s' then second :: join_others a b' else (s, n + n') :: join_others a' b'
+    if s < s' then first :: join_others a' b else if s > s' then second :: join_others a b' else (s, n + n') :: join_others a' b'
 
 let join a b = { longest = a.longest + b.longest; others = join_others a.others b.others }
 
@@ -36,10 +36,10 @@ let rec add_number w n =
 let rec add_others w = function
   | [] -> ()
   | (string, times) :: rest ->
-      let few = if times < 8 then times else 0 in
-      add_number w ((((string lsl 3) lor few) lsl 1) lor if rest = [] then 0 else 1);
-      if few = 0 then add_number w times;
-      add_others w rest
+    let few = if times < 8 then times else 0 in
+    add_number w ((((string lsl 3) lor few) lsl 1) lor if rest = [] then 0 else 1);
+    if few = 0 then add_number w times;
+    add_others w rest
 
 (* The distance and whether anything follows, for a document that has it just once. *)
 let add w document { longest; others } =

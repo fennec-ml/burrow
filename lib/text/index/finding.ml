@@ -133,12 +133,12 @@ let answer t { Window.number; said; _ } evidence =
     match evidence with
     | None -> Unsure
     | Some evidence ->
-        let answer phrase answer = if shows said phrase then Evidence.Yes else answer in
-        let turned : Evidence.answer -> Evidence.answer = function Yes -> No | No -> Yes | Unsure -> Unsure in
-        let phrases = List.length t.phrases in
-        let answers = List.map2 answer (t.phrases @ t.not_phrases) (Evidence.ask evidence number) in
-        let answers = List.mapi (fun at answer -> if at < phrases then answer else turned answer) answers in
-        if List.mem Evidence.No answers then No else if List.mem Evidence.Unsure answers then Unsure else Yes
+      let answer phrase answer = if shows said phrase then Evidence.Yes else answer in
+      let turned : Evidence.answer -> Evidence.answer = function Yes -> No | No -> Yes | Unsure -> Unsure in
+      let phrases = List.length t.phrases in
+      let answers = List.map2 answer (t.phrases @ t.not_phrases) (Evidence.ask evidence number) in
+      let answers = List.mapi (fun at answer -> if at < phrases then answer else turned answer) answers in
+      if List.mem Evidence.No answers then No else if List.mem Evidence.Unsure answers then Unsure else Yes
 
 (* Of one that has all the words the others say nothing. *)
 let read_in_vain t (part : Segment.t) evidence =
@@ -147,10 +147,10 @@ let read_in_vain t (part : Segment.t) evidence =
     match evidence with
     | Some evidence -> evidence
     | None ->
-        let phrases = List.map (fun phrase -> phrase.folded) (t.phrases @ t.not_phrases) in
-        let evidence = Evidence.start t.lookup.table part ~prefix ~languages:t.languages phrases in
-        Hashtbl.add t.evidence part.id evidence;
-        evidence
+      let phrases = List.map (fun phrase -> phrase.folded) (t.phrases @ t.not_phrases) in
+      let evidence = Evidence.start t.lookup.table part ~prefix ~languages:t.languages phrases in
+      Hashtbl.add t.evidence part.id evidence;
+      evidence
   in
   Evidence.go_on t.lookup.table part ~prefix evidence
 
@@ -161,9 +161,9 @@ let has_phrases t (candidate : Window.candidate) id =
   | No -> false
   | Yes when t.told -> true
   | Yes | Unsure ->
-      let holds = match t.lookup.document id with Some doc -> One.holds t.query.fields t.query.search doc | None -> false in
-      if not (holds || candidate.is_likely) then read_in_vain t part evidence;
-      holds
+    let holds = match t.lookup.document id with Some doc -> One.holds t.query.fields t.query.search doc | None -> false in
+    if not (holds || candidate.is_likely) then read_in_vain t part evidence;
+    holds
 
 (* whether a term is all that is asked for *)
 let is_simple t = t.told && t.phrases = [] && t.not_phrases = []
@@ -205,9 +205,9 @@ let all query ~scored =
     let rec pass ~likely t windows_of_t ~from now =
       match (if now == t then windows_of_t else windows now ~from) () with
       | Seq.Cons (window, rest) ->
-          let mine, not_mine = List.partition (fun (candidate : Window.candidate) -> candidate.is_likely = likely) window.candidates in
-          if not_mine <> [] then others := true;
-          Some { known = List.filter (fun (candidate : Window.candidate) -> candidate.number < until) mine; more = pass ~likely now rest ~from:window.next }
+        let mine, not_mine = List.partition (fun (candidate : Window.candidate) -> candidate.is_likely = likely) window.candidates in
+        if not_mine <> [] then others := true;
+        Some { known = List.filter (fun (candidate : Window.candidate) -> candidate.number < until) mine; more = pass ~likely now rest ~from:window.next }
       | Nil -> if likely && !others then pass ~likely:false now (windows now ~from:0) ~from:0 now else None
     in
     { known = []; more = pass ~likely:true start (windows start ~from:0) ~from:0 }

@@ -47,8 +47,8 @@ let at_ic r2 word =
 let ement rv r1 r2 word =
   match ending before_ement word with
   | Some (at, `Iv) when at >= r2 ->
-      let word = upto word at in
-      if ends word "at" at && at - 2 >= r2 then upto word (at - 2) else word
+    let word = upto word at in
+    if ends word "at" at && at - 2 >= r2 then upto word (at - 2) else word
   | Some (at, `Eus) -> if at >= r2 then upto word at else if at >= r1 then upto word at ^ "eux" else word
   | Some (at, `Cut) when at >= r2 -> upto word at
   | Some (at, `Ier) when at >= rv -> upto word at ^ "i"
@@ -65,22 +65,22 @@ let standard_suffix rv r1 r2 word =
   match ending suffixes word with
   | None -> `Verb word
   | Some (at, action) -> (
-      let short = upto word at in
-      let inside region result = if at >= region then `Done result else `Verb word in
-      match action with
-      | `Cut -> inside r2 short
-      | `Ation -> inside r2 (ic r2 short)
-      | `By text -> inside r2 (short ^ text)
-      | `Ement -> inside rv (ement rv r1 r2 short)
-      | `Ite -> inside r2 (ite r2 short)
-      | `If -> inside r2 (at_ic r2 short)
-      | `Eau -> `Done (short ^ "eau")
-      | `Al -> inside r1 (short ^ "al")
-      | `Euse -> inside r1 (cut_or r2 word at "eux")
-      | `Issement -> if other_before vowels word at then inside r1 short else `Verb word
-      | `Amment -> `Verb (if at >= rv then short ^ "ant" else word)
-      | `Emment -> `Verb (if at >= rv then short ^ "ent" else word)
-      | `Ment -> `Verb (if before vowels word at && previous word at >= rv then short else word))
+    let short = upto word at in
+    let inside region result = if at >= region then `Done result else `Verb word in
+    match action with
+    | `Cut -> inside r2 short
+    | `Ation -> inside r2 (ic r2 short)
+    | `By text -> inside r2 (short ^ text)
+    | `Ement -> inside rv (ement rv r1 r2 short)
+    | `Ite -> inside r2 (ite r2 short)
+    | `If -> inside r2 (at_ic r2 short)
+    | `Eau -> `Done (short ^ "eau")
+    | `Al -> inside r1 (short ^ "al")
+    | `Euse -> inside r1 (cut_or r2 word at "eux")
+    | `Issement -> if other_before vowels word at then inside r1 short else `Verb word
+    | `Amment -> `Verb (if at >= rv then short ^ "ant" else word)
+    | `Emment -> `Verb (if at >= rv then short ^ "ent" else word)
+    | `Ment -> `Verb (if before vowels word at && previous word at >= rv then short else word))
 
 let i_verbs =
   table
@@ -96,11 +96,11 @@ let verb_suffix rv r2 word =
   match ending ~from:rv i_verbs word with
   | Some (at, ()) when at > rv && other_before vowels word at -> Some (upto word at)
   | _ -> (
-      match ending ~from:rv verbs word with
-      | Some (at, `Ions) when at >= r2 -> Some (upto word at)
-      | Some (at, `Cut) -> Some (upto word at)
-      | Some (at, `E) -> Some (upto word (if at > rv && ends word "e" at then at - 1 else at))
-      | _ -> None)
+    match ending ~from:rv verbs word with
+    | Some (at, `Ions) when at >= r2 -> Some (upto word at)
+    | Some (at, `Cut) -> Some (upto word at)
+    | Some (at, `E) -> Some (upto word (if at > rv && ends word "e" at then at - 1 else at))
+    | _ -> None)
 
 let residues = table [ ("ion", `Ion); ("ier ière Ier Ière", `I); ("e", `Cut); ("ë", `E) ]
 

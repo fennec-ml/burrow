@@ -133,11 +133,11 @@ let replace pairs =
     if at < String.length word then
       match here word at with
       | Some (what, by) ->
-          Buffer.add_string result by;
-          change result word (at + String.length what)
+        Buffer.add_string result by;
+        change result word (at + String.length what)
       | None ->
-          Buffer.add_char result word.[at];
-          change result word (at + 1)
+        Buffer.add_char result word.[at];
+        change result word (at + 1)
   in
   fun word ->
     if (not (has_one first word 0)) || stays word 0 then word

@@ -45,9 +45,9 @@ let weight (name, v) =
   match Bson.as_float v with
   | None -> refuse "weight for text index needs numeric type"
   | Some f ->
-      let f = Float.trunc f in
-      if not (f > 0. && f < 100_000.) then refuse "text index weight must be in the exclusive interval (0,100000) but found: %.0f" f;
-      (name, int_of_float f)
+    let f = Float.trunc f in
+    if not (f > 0. && f < 100_000.) then refuse "text index weight must be in the exclusive interval (0,100000) but found: %.0f" f;
+    (name, int_of_float f)
 
 let given_weights (v : Bson.t option) =
   match v with

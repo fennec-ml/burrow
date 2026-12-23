@@ -6,15 +6,15 @@ let find t number =
   match t.last with
   | Some (last, chunk) when last = number -> Some chunk
   | _ ->
-      let found = Hashtbl.find_opt t.all number in
-      Option.iter (fun chunk -> t.last <- Some (number, chunk)) found;
-      found
+    let found = Hashtbl.find_opt t.all number in
+    Option.iter (fun chunk -> t.last <- Some (number, chunk)) found;
+    found
 
 let get t number =
   match find t number with
   | Some chunk -> chunk
   | None ->
-      let chunk = t.make () in
-      Hashtbl.add t.all number chunk;
-      t.last <- Some (number, chunk);
-      chunk
+    let chunk = t.make () in
+    Hashtbl.add t.all number chunk;
+    t.last <- Some (number, chunk);
+    chunk
