@@ -2,7 +2,7 @@ open Refused
 
 (* lib/raw/sort.c reads these *)
 type field = { name : string; path : Path.t; dir : int }
-type t = { fields : field list; paths : Path.t list; backwards : bool; natural : bool; whole : bool }
+type t = { fields : field list; paths : Path.t list; backwards : bool; natural : bool; whole : bool; collation : Collation.t option }
 
 let direction name (v : Bson.t) =
   match v with
@@ -18,19 +18,19 @@ let direction name (v : Bson.t) =
     | _ -> refuse 15975 "$sort key ordering must be 1 (for ascending) or -1 (for descending)")
 
 (* In a collection an _id is no array. Where a stage makes one of it, an order by nothing else does not look into it. *)
-let make ?(alone = true) ?(natural = false) ?(backwards = false) fields =
+let make ?(alone = true) ?(natural = false) ?(backwards = false) ?collation fields =
   let whole = alone && match fields with [ { name; _ } ] -> name = "_id" | _ -> false in
-  { fields; paths = List.map (fun f -> f.path) fields; backwards; natural; whole }
+  { fields; paths = List.map (fun f -> f.path) fields; backwards; natural; whole; collation }
 
 let none = make []
 
 let best_first = { name = Scored.field; path = Path.of_name Scored.field; dir = -1 }
 
-let compile ?alone ?(scored = false) (spec : Bson.t) =
+let compile ?alone ?(vars = Vars.none) (spec : Bson.t) =
   let field fields (name, (v : Bson.t)) =
     if List.exists (fun f -> f.name = name) fields then refuse 7472500 "$sort key must not contain duplicate keys: '%s'" name;
     match v with
-    | Document [ ("$meta", String "textScore") ] when scored -> best_first :: fields
+    | Document [ ("$meta", String "textScore") ] when vars.scored -> best_first :: fields
     | _ ->
       let dir = direction name v in
       ignore (Path.names name);
@@ -38,23 +38,26 @@ let compile ?alone ?(scored = false) (spec : Bson.t) =
   in
   match spec with
   | Document fields when List.compare_length_with fields 32 > 0 -> refuse 13103 "too many compound keys"
-  | Document fields -> make ?alone (List.rev (List.fold_left field [] fields))
+  | Document fields -> make ?alone ?collation:vars.collation (List.rev (List.fold_left field [] fields))
   | _ -> refuse 15973 "the $sort key specification must be an object"
 
-let of_top spec = make ~alone:false (List.map (fun f -> { f with path = Path.unnumbered f.path }) (compile spec).fields)
+let of_top ?vars spec =
+  let t = compile ?vars spec in
+  make ~alone:false ?collation:t.collation (List.map (fun f -> { f with path = Path.unnumbered f.path }) t.fields)
 
-let of_find ?scored (spec : Bson.t) =
+let of_find ?vars (spec : Bson.t) =
   match spec with
   | Document [ ("$natural", v) ] when Bson.as_float v = Some 1. -> make ~natural:true []
   | Document [ ("$natural", v) ] when Bson.as_float v = Some (-1.) -> make ~natural:true ~backwards:true []
   | Document l when List.mem_assoc "$natural" l -> refuse 2 "$natural sort cannot be set to a value other than -1 or 1, nor have other fields beside it"
-  | Document _ -> compile ?scored spec
+  | Document _ -> compile ?vars spec
   | _ -> refuse 14 "Expected field sort to be of type object"
 
 let fields t = List.map (fun f -> (f.name, f.dir)) t.fields
 let takes_all t = match t.paths with [] -> true | [ path ] -> not (Path.has_number path) | _ -> false
 let backwards t = t.backwards
 let natural t = t.natural
+let collation t = t.collation
 
 (* nothing else sorts before null but MinKey *)
 let compare_values (a : Bson.t) (b : Bson.t) =
@@ -77,11 +80,14 @@ let prefix t key =
   | _ -> 0
 
 let key t doc =
-  if t.whole then [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
+  let entries key = if Option.is_none t.collation then key else List.map (Collation.entry t.collation) key in
+  if t.whole then entries [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
   else
     match Path.tuples ~parallel:2 t.paths doc with
-    | [ key ] -> key
-    | first :: others -> List.fold_left (fun best key -> if compare_keys t key best < 0 then key else best) first others
+    | [ key ] -> entries key
+    | first :: others ->
+      let least best key = let key = entries key in if compare_keys t key best < 0 then key else best in
+      List.fold_left least (entries first) others
     | [] -> []
 
 let keys t doc = List.map2 (fun v f -> (v, f.dir < 0)) (key t doc) t.fields

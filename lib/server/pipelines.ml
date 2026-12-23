@@ -96,23 +96,23 @@ let internal (ask : Ask.t) name =
 let last_apart stages = match List.rev stages with [] -> ([], []) | last :: before -> (List.rev before, [ last ])
 
 (* what the stages before the last one gave *)
-let written_over ask ~ns ?vars output docs last =
-  written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)
+let written_over ask ~ns ~vars output docs last =
+  written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~vars docs last)
 
 (* over documents that are of no collection *)
-let over (ask : Ask.t) ~ns ?vars docs stages =
+let over (ask : Ask.t) ~ns ~vars docs stages =
   let read stages =
     let pace = Ask.pace ask in
     match Ask.engine_opt ask with
-    | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ~effort:(Ask.effort ask) ?vars docs stages
-    | None -> Aggregate.run ~pace (Aggregate.compile ?vars stages) docs
+    | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ~effort:(Ask.effort ask) ~vars docs stages
+    | None -> Aggregate.run ~pace (Aggregate.compile ~vars stages) docs
   in
   let before, last = last_apart stages in
-  match Aggregate.output (Aggregate.compile ?vars last) with
+  match Aggregate.output (Aggregate.compile ~vars last) with
   | None ->
-    let understood () = ignore (Aggregate.compile ?vars stages) in
+    let understood () = ignore (Aggregate.compile ~vars stages) in
     Batches.made ask ~ns (Batches.during (Batches.command "aggregate" ns) ~understood (fun () -> read stages))
-  | Some output -> written_over ask ~ns ?vars output (List.to_seq (read before)) last
+  | Some output -> written_over ask ~ns ~vars output (List.to_seq (read before)) last
 
 (* ---- in a transaction --------------------------------------------------------------------------------------- *)
 
@@ -132,8 +132,8 @@ let need_collection : Bson.t list -> 'a = function
   | [] -> Refused.refuse 73 "{aggregate: 1} is not valid for an empty pipeline."
   | stage :: _ -> Refused.refuse 73 "{aggregate: 1} is not valid for '%s'; a collection is required." (name_of stage)
 
-(* what a stream is asked for, and what is to be done with its events *)
-let stream (ask : Ask.t) only ?vars spec rest =
+(* What a stream is asked for, and what is to be done with its events. The collation of the collection is none for what happens in it. *)
+let stream (ask : Ask.t) only spec rest =
   let asked = Change_options.read ~db:ask.db ~collection:only spec in
   let check_kind (_, c) =
     match Engine.kind c with
@@ -141,38 +141,37 @@ let stream (ask : Ask.t) only ?vars spec rest =
     | Ordinary | Capped _ | Clustered _ -> ()
   in
   Option.iter check_kind (Option.bind only (Ask.existing ask));
-  (asked, Change_stages.compile ?vars rest)
+  (asked, Change_stages.compile ~vars:(Ask.vars ask ask.cmd) rest)
 
-let of_collection ask (e, c) ?vars ~ns ~docs stages =
+let of_collection ask (e, c) ~vars ~ns ~docs stages =
   let hint = Bson.get ask.Ask.cmd "hint" in
   Hint.check hint;
-  let source stages = Staged.make ask (e, c) ?hint stages in
+  let source stages = Staged.make ask (e, c) ~vars ?hint stages in
   let whole = source stages in
-  match Aggregate.output (Staged.compile ask ?vars whole) with
-  | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e ?vars whole)
+  match Aggregate.output (Staged.compile ask whole) with
+  | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e whole)
   | Some output when ask.snapshot = None && (target ask).db = ask.db ->
     written ask ~ns output (fun _ tx ->
-        Engine.aggregate e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:whole.hint ?vars ?sort:whole.sort whole.base whole.stages)
-  | Some output -> let before, last = last_apart stages in written_over ask ~ns ?vars output (Staged.read ask e ?vars (source before)) last
+        Engine.aggregate e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:whole.hint ~vars ?sort:whole.sort whole.base whole.stages)
+  | Some output -> let before, last = last_apart stages in written_over ask ~ns ~vars output (Staged.read ask e (source before)) last
 
 let run (ask : Ask.t) only stages =
   let ns = Ask.namespace ask (Option.value ~default:"$cmd.aggregate" only) in
-  let vars = Ask.vars ask ask.cmd in
   let docs = Batches.of_cursor_option ask in
   match (stages, only) with
   | Bson.Document [ ("$changeStream", spec) ] :: rest, _ ->
-    let asked, stages = stream ask only ?vars spec rest in
+    let asked, stages = stream ask only spec rest in
     Batches.first ask ~ns ~docs (Changes (Changes.open_ ask.server.databases asked stages))
   | _ -> (
-    match (Sources.of_ ask ?vars only stages, only) with
-    | Some (docs, rest), _ -> over ask ~ns ?vars docs rest
-    | None, None -> need_collection stages
-    | None, Some name -> (
-      match Ask.existing ask name with
-      | Some there -> of_collection ask there ?vars ~ns ~docs stages
-      | None ->
-        if Aggregate.is_near (Aggregate.compile ?vars stages) then Nearby.no_collection ns;
-        over ask ~ns ?vars (Derived.documents ask name stages) stages))
+    let found = Option.bind only (Ask.existing ask) in
+    let vars = Ask.vars ask ?of_:found ask.cmd in
+    match (Sources.of_ ask ~vars only stages, only, found) with
+    | Some (docs, rest), _, _ -> over ask ~ns ~vars docs rest
+    | None, None, _ -> need_collection stages
+    | None, _, Some there -> of_collection ask there ~vars ~ns ~docs stages
+    | None, Some name, None ->
+      if Aggregate.is_near (Aggregate.compile ~vars stages) then Nearby.no_collection ns;
+      over ask ~ns ~vars (Derived.documents ask name stages) stages)
 
 let check_meant (ask : Ask.t) only stages =
   let refuse_with code what = if Fields.there ask.cmd Meant.name then Refused.refuse code "collectionUUID is not supported for a %s" what in
@@ -192,7 +191,6 @@ let aggregate ~explain (ask : Ask.t) =
   Option.iter (internal ask) (output_of stages);
   check_cursor ask;
   check_concern ask stages;
-  Ask.collation ask.cmd;
   if ask.place <> None then refuse_in_transaction stages;
   check_meant ask only stages;
   if explains ask then explain ask else run ask only stages

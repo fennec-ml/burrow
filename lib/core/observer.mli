@@ -8,13 +8,19 @@ type query = {
   skip : int;
   limit : int;  (** 0 for none *)
   projection : Query.Projection.t;
+  collation : Query.Collation.t option;
   scored : bool;  (** the order or the projection asks how well a document answers the [$text], see {!Query.Scored} *)
   score : (Bson.t -> float option) option;  (** then, if a look at the document can tell, see {!val-query} *)
 }
 
-val query : ?vars:Query.Expr.vars -> ?text:(Query.Text_index.asked -> Query.Text_index.search) -> Backend.query -> query
-(** @param text the text index of the collection, for who asks single documents whether they match and has no other use for it
+val query :
+  ?vars:Query.Vars.t -> ?collation:Query.Collation.t -> ?text:(Query.Text_index.asked -> Query.Text_index.search) -> Backend.query -> query
+(** @param collation the default one of the collection
+    @param text the text index of the collection, for who asks single documents whether they match and has no other use for it
     @raise Query.Refused.Refused *)
+
+val said : Query.Collation.t option -> Backend.query -> Backend.query
+(** The same, and it says its collation itself if that is the default one of the collection. *)
 
 val wanted : query -> int
 (** How many of the documents in order it needs to know at most, [max_int] for all. *)

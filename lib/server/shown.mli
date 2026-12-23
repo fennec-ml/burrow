@@ -12,5 +12,10 @@ val brief : most:int -> Bson.t -> string
 val for_others : Bson.t -> Bson.t
 (** A command without the password or the proof of it that is in it. *)
 
+val hex : string -> string
+
+val sort_key : string -> string
+(** What an index with a collation has instead of a text: [CollationKey(0x290105)] *)
+
 val uuid : string -> string
 (** Of 16 bytes. *)

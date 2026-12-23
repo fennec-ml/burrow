@@ -8,17 +8,17 @@ type t
 val none : t
 (** Gives documents back as they are. *)
 
-val compile : ?vars:Expr.vars -> Bson.t -> t
+val compile : ?vars:Vars.t -> Bson.t -> t
 (** Of a find.
     @raise Refused.Refused where MongoDB does: keeping one field and leaving out another *)
 
-val project : ?vars:Expr.vars -> ?late:bool -> Bson.t -> t
+val project : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 (** [$project], which has neither [$elemMatch] nor [emails.$], and the [$slice] of expressions. For [late] see {!Expr.compile}. *)
 
 val choose : Bson.t -> t
 (** That of a wildcard index, which computes nothing. *)
 
-val add_fields : ?vars:Expr.vars -> ?late:bool -> Bson.t -> t
+val add_fields : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 val remove : string list -> t
 
 val apply : ?position:int -> t -> Bson.t -> Bson.t

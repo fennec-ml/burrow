@@ -55,7 +55,7 @@ val observe : t -> ?known:(int -> bool) -> read:(Backend.query -> unit -> found)
 
     A query that others observe already need not be read, if they know all that this one has to see: what the caller has
     written himself above all. [known at] says so, where they read at [at] and have heard of everything since that was told. Without
-    it that is when nothing waits in the {!fan}.
+    it that is when nothing waits in the {!fan}. The collation of the collection has to be {!Observer.said} in the query.
     @raise Query.Refused.Refused and whatever [read] raises *)
 
 val watch : t -> ?after:int -> (Backend.change -> unit) -> unit -> unit

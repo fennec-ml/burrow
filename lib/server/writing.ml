@@ -14,14 +14,27 @@ let into ask name =
 
 (* ---- what goes wrong ---------------------------------------------------------------------------------- *)
 
-(* A clustered collection has no index on [_id], and MongoDB does not name one. *)
+(* What is taken there is an entry, which with a collation has sort keys instead of texts. A clustered collection has no index on [_id], and
+   MongoDB does not name one. *)
 let duplicate into ((spec : Key.spec), key) : Answer.error =
-  let value = Bson.Document (List.map2 (fun (f : Key.field) v -> (f.name, v)) spec.fields key) in
+  let entry = List.map (Collation.entry spec.collation) key in
+  let is_key = function Bson.String _ -> Option.is_some spec.collation | _ -> false in
+  let shown how =
+    let one : Bson.t -> Bson.t = function String s as v when is_key v -> String (how s) | v -> v in
+    Bson.Document (List.map2 (fun (f : Key.field) v -> (f.name, one v)) spec.fields entry)
+  in
   let clustered = match Engine.kind into.collection with Clustered _ -> spec.name = "_id_" | _ -> false in
-  let index = if clustered then "" else " index: " ^ spec.name in
+  let collation = Option.map Collation.to_bson spec.collation in
+  let index = (if clustered then "" else " index: " ^ spec.name) ^ Option.fold ~none:"" ~some:(fun c -> " collation: " ^ Shown.value c) collation in
   { code = Refused.duplicate_key;
-    why = Printf.sprintf "E11000 duplicate key error collection: %s%s dup key: %s%s" into.ns index (Shown.value value) (if clustered then " found value: {}" else "");
-    more = [ ("keyPattern", spec.keys); ("keyValue", value) ] @ if clustered then [ ("foundValue", Bson.Document []) ] else [] }
+    why =
+      Printf.sprintf "E11000 duplicate key error collection: %s%s dup key: %s%s" into.ns index (Shown.value (shown Shown.sort_key))
+        (if clustered then " found value: {}" else "");
+    more =
+      [ ("keyPattern", spec.keys); ("keyValue", shown Shown.hex) ]
+      @ (if List.exists is_key entry then [ ("hexEncoded", Bson.Array (List.map (fun v -> Bson.Bool (is_key v)) entry)) ] else [])
+      @ Option.fold ~none:[] ~some:(fun c -> [ ("collation", c) ]) collation
+      @ if clustered then [ ("foundValue", Bson.Document []) ] else [] }
 
 let of_the_command = [ 50; 91; 112; 246; 251; 290; 11601; 14031 ]
 
@@ -212,25 +225,28 @@ let if_meant ask name said s = if Fields.there said Meant.name then before_that 
 let is_pipeline = function Bson.Array _ -> true | _ -> false
 let not_again (ask : Ask.t) what = if ask.retry <> None then Refused.refuse 72 "Cannot use (or request) retryable writes with %s" what
 
+(* what [said] is read with, a statement of the command: if something is wrong with that, it alone is refused *)
+let vars ask into said tx = Ask.vars ask ~tx ~of_:(into.engine, into.collection) said
+
 (* what a pipeline can name: constants of the statement before those of the command *)
-let with_constants vars u =
+let with_constants u vars =
   match Bson.fields u.constants with
   | [] -> vars
   | _ when not (is_pipeline u.change) -> Refused.refuse 51198 "Constant values may only be specified for pipeline updates"
   | constants ->
     let constant (name, v) = Variables.check name; (name, ref v) in
-    Some (List.map constant constants @ Option.value ~default:[] vars)
+    Vars.and_ (List.map constant constants) vars
 
-let read_selector ?vars ?(sort = Bson.Document []) selector =
-  ignore (Sorter.compile sort);
-  Matcher.compile ?vars selector
+let read_selector ~vars ?(sort = Bson.Document []) selector =
+  ignore (Sorter.compile ~vars sort);
+  Matcher.compile ~vars selector
 
-let read_update ?vars ?filters ~upsert ~sort selector change =
-  let selector = read_selector ?vars ~sort selector in
-  ignore (Modifier.compile ?vars ?filters change);
+let read_update ~vars ?filters ~upsert ~sort selector change =
+  let selector = read_selector ~vars ~sort selector in
+  ignore (Modifier.compile ~vars ?filters change);
   if upsert then Modifier.check_upsert selector
 
-let update (ask : Ask.t) into ~vars index u =
+let update (ask : Ask.t) into ~said index u =
   Counts.add ask.server.counts Update 1;
   let make_id = made_id ask in
   let run tx =
@@ -239,31 +255,32 @@ let update (ask : Ask.t) into ~vars index u =
     if u.multi && not (is_pipeline u.change || match u.change with Document ((name, _) :: _) -> Bson.is_operator_key name | _ -> false) then
       Refused.refuse 9 "multi update is not supported for replacement-style update";
     if u.filters <> [] && is_pipeline u.change then Refused.refuse 9 "arrayFilters may not be specified for pipeline-style updates";
-    let vars = with_constants vars u and filters = if u.filters = [] then None else Some u.filters in
+    let vars = with_constants u (vars ask into said tx) and filters = if u.filters = [] then None else Some u.filters in
     let hint, within, sort = hinted into tx u.hint u.selector u.sort in
     let selector = if u.upsert then u.selector else within in
-    let read () = read_update ?vars ?filters ~upsert:u.upsert ~sort u.selector u.change in
+    let read () = read_update ~vars ?filters ~upsert:u.upsert ~sort u.selector u.change in
     let r =
       doing "update" ~read (fun () ->
-          Engine.update into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint into.collection ~multi:u.multi ~upsert:u.upsert ~sort ?filters ?vars
+          Engine.update into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint into.collection ~multi:u.multi ~upsert:u.upsert ~sort ?filters ~vars
             ~make_id selector u.change)
     in
     { n = (if r.upserted = None then r.matched else 1); modified = r.modified; upserted = r.upserted }
   in
   { index; into; several = u.multi; run }
 
-let delete (ask : Ask.t) into ~vars index ~selector ~multi ~hint =
+let delete (ask : Ask.t) into ~said index ~selector ~multi ~hint =
   Counts.add ask.server.counts Delete 1;
   let run tx =
     only_outside ask into (Refused.refuse 20 "Cannot remove from a capped collection in a multi-document transaction: %s");
     if multi then not_again ask "limit=0";
-    let hint, selector, sort = hinted into tx hint selector (Document []) and pace = Ask.pace ask and effort = Ask.effort ask in
-    let read () = ignore (read_selector ?vars selector) in
+    let vars = vars ask into said tx and pace = Ask.pace ask and effort = Ask.effort ask in
+    let hint, selector, sort = hinted into tx hint selector (Document []) in
+    let read () = ignore (read_selector ~vars selector) in
     let n =
       doing "delete" ~read @@ fun () ->
-      if multi || sort = Document [] then Engine.remove into.engine ~tx ~pace ~effort ?hint ~multi ?vars into.collection selector
+      if multi || sort = Document [] then Engine.remove into.engine ~tx ~pace ~effort ?hint ~multi ~vars into.collection selector
       else (* the first of them, or the last, as they lie *)
-        let _, _, r = Engine.find_and_modify into.engine ~tx ~pace ~effort ~sort ?vars into.collection selector `Remove in
+        let _, _, r = Engine.find_and_modify into.engine ~tx ~pace ~effort ~sort ~vars into.collection selector `Remove in
         r.matched
     in
     { n; modified = 0; upserted = None }
@@ -336,15 +353,14 @@ let check_change u =
   match u.change with Array stages -> List.iter check_stage stages | _ -> ()
 
 let update_all (ask : Ask.t) =
-  let into = into ask (Ask.collection ask) and vars = Ask.vars ask ask.cmd in
+  let into = into ask (Ask.collection ask) in
   let statement index s =
     let u =
       { selector = Fields.object_ s "q"; change = changes_of "Update" (Bson.get s "u"); multi = Fields.flag s "multi"; upsert = Fields.flag s "upsert";
         sort = Fields.object_ s "sort"; filters = Fields.list s "arrayFilters"; hint = Bson.get s "hint"; constants = Fields.object_ s "c" }
     in
-    Ask.collation s;
     check_change u;
-    update ask into ~vars index u
+    update ask into ~said:s index u
   in
   let outcome = run_all ask statement (batch ask "updates") in
   let upserted (index, did) = Option.map (fun id -> Bson.doc [ ("index", Int index); ("_id", id) ]) did.upserted in
@@ -358,7 +374,7 @@ let delete_statement =
 let delete_fields = shared @ Fields.[ Meant.field; ("deletes", Each (Part delete_statement)); ("let", Object) ]
 
 let delete_all (ask : Ask.t) =
-  let into = into ask (Ask.collection ask) and vars = Ask.vars ask ask.cmd in
+  let into = into ask (Ask.collection ask) in
   let statement index s =
     let limit = Bson.get s "limit" and hint = Bson.get s "hint" in
     let multi =
@@ -367,9 +383,8 @@ let delete_all (ask : Ask.t) =
       | Some 1. -> false
       | Some _ -> Refused.refuse 9 "The limit field in delete objects must be 0 or 1. Got %s" (Shown.value (Option.get limit))
     in
-    Ask.collation s;
     Hint.check hint;
-    delete ask into ~vars index ~selector:(Fields.object_ s "q") ~multi ~hint
+    delete ask into ~said:s index ~selector:(Fields.object_ s "q") ~multi ~hint
   in
   let outcome = run_all ask statement (batch ask "deletes") in
   Answer.values ([ ("n", total outcome (fun did -> did.n)) ] @ errors outcome @ again outcome)
@@ -380,22 +395,23 @@ let find_and_modify_fields =
   Fields.[ ("query", Object); ("sort", Object); ("fields", Object); ("update", Any); ("new", Truth); ("upsert", Truth); ("remove", Truth); ("arrayFilters", List);
            ("collation", Object); ("hint", Any); ("let", Object); ("bypassDocumentValidation", Truth); ("bypassEmptyTsReplacement", Flag) ]
 
-let changed (ask : Ask.t) into vars tx =
+let changed (ask : Ask.t) into tx =
   let cmd = ask.cmd in
+  let vars = vars ask into cmd tx in
   let flag = Fields.flag cmd and c = into.collection in
   let filters = match Fields.list cmd "arrayFilters" with [] -> None | l -> Some l in
   let query = Fields.object_ cmd "query" in
-  let show = Observer.project_changed ~after:(flag "new") (Observer.query ?vars (Backend.query ~selector:query ~fields:(Fields.object_ cmd "fields") ())) in
+  let show = Observer.project_changed ~after:(flag "new") (Observer.query ~vars (Backend.query ~selector:query ~fields:(Fields.object_ cmd "fields") ())) in
   let hint, selector, sort = hinted into tx (Bson.get cmd "hint") query (Fields.object_ cmd "sort") in
   let what = if flag "remove" then `Remove else `Update (changes_of "Update" (Bson.get cmd "update")) in
   let read () =
     match what with
-    | `Remove -> ignore (read_selector ?vars ~sort query)
-    | `Update change -> read_update ?vars ?filters ~upsert:(flag "upsert") ~sort query change
+    | `Remove -> ignore (read_selector ~vars ~sort query)
+    | `Update change -> read_update ~vars ?filters ~upsert:(flag "upsert") ~sort query change
   in
   doing "findAndModify" ~read @@ fun () ->
   let before, after, r =
-    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ?vars
+    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ~vars
       ~make_id:(made_id ask) c selector what
   in
   let value = Option.fold ~none:Bson.Null ~some:show (if flag "new" then after else before) in
@@ -418,12 +434,11 @@ let check_find_and_modify cmd =
 let find_and_modify (ask : Ask.t) =
   let cmd = ask.cmd in
   check_find_and_modify cmd;
-  Ask.collation cmd;
   Hint.check (Bson.get cmd "hint");
-  let into = into ask (Ask.collection ask) and vars = Ask.vars ask cmd in
+  let into = into ask (Ask.collection ask) in
   let work tx =
     only_outside ask into not_in_a_transaction;
-    let done_, answer = changed ask into vars tx in
+    let done_, answer = changed ask into tx in
     Option.iter
       (fun (r : Ask.retry) -> if done_ then Retries.remember into.engine tx ~session:(Option.get ask.session) r.number (Answer (Document answer)))
       ask.retry;

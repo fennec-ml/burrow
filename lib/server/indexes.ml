@@ -1,18 +1,19 @@
 open Burrow
 open Query
 
-let of_id = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ]
+let shown spec = Bson.Document (Key.description spec)
 
-(* In a clustered collection the documents themselves are the first one. *)
 let on_id c =
-  match Engine.kind c with
-  | Clustered _ as kind ->
-    let index = List.assoc "clusteredIndex" (Kind.options kind) in
-    [ Bson.Document (Bson.fields index @ [ ("clustered", Bson.Bool true) ]) ]
-  | Series _ | View _ -> []
-  | Ordinary | Capped _ -> if Engine.name c = Kind.profile then [] else [ of_id ]
+  match (Engine.on_id c, Engine.kind c) with
+  | None, _ -> []
+  (* in a clustered collection the documents themselves are the first one *)
+  | Some spec, Clustered _ ->
+    let first, collation = List.partition (fun (name, _) -> name <> "collation") (Key.description spec) in
+    [ Bson.Document (first @ [ ("unique", Bson.Bool true) ] @ collation @ [ ("clustered", Bson.Bool true) ]) ]
+  | Some spec, _ -> [ shown spec ]
 
-let described c = on_id c @ List.map (fun spec -> Bson.Document (Key.description spec)) (Engine.indexes c)
+let described c = on_id c @ List.map shown (Engine.indexes c)
+let all c = Option.to_list (Engine.on_id c) @ Engine.indexes c
 
 (* the documents themselves are not counted *)
 let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with Ordinary | Capped _ -> List.length (on_id c) | Clustered _ | Series _ | View _ -> 0
@@ -63,6 +64,8 @@ let check_version d =
   | None -> ()
   | Some v -> (
     match Num.to_int32 v with
+    | Some 1 when Fields.there d "collation" ->
+      Refused.refuse 67 "Invalid index specification %s; cannot create an index with the 'collation' option and v=1" (Shown.value d)
     | Some (1 | 2) -> ()
     | None -> Refused.refuse 2 "Index version must be representable as a 32-bit integer, but got %s" (Shown.value v)
     | _ -> Refused.refuse 67 "Invalid index specification %s; cannot create an index with v=%s" (Shown.value d) (Shown.value v))
@@ -90,6 +93,20 @@ let is_on_id d =
   | Document [ ("_id", _) ] as keys -> Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value keys)
   | _ -> false
 
+(* What does not say one has that of the collection, and that on [_id] can have no other. *)
+let collated ~usual d =
+  let shown c = Shown.value (Option.fold ~none:(Bson.doc [ ("locale", String "simple") ]) ~some:Collation.to_bson c) in
+  let own =
+    match Bson.get d "collation" with
+    | None -> usual
+    | Some (Document []) -> Refused.refuse 2 "The field 'collation' cannot be an empty object."
+    | v -> must_be_object "collation" v; Collation.of_bson (Option.get v)
+  in
+  if is_on_id d && not (Collation.same own usual) then
+    Refused.refuse 2 "The _id index must have the same collation as the collection. Index collation: %s, collection collation: %s" (shown own) (shown usual);
+  let others = List.remove_assoc "collation" (Bson.fields d) in
+  Bson.Document (others @ Option.fold ~none:[] ~some:(fun c -> [ ("collation", Collation.to_bson c) ]) own)
+
 (* there is no other engine than the one that everybody talks to, for which Burrow stands *)
 let check_storage (v : Bson.t) =
   let one : string * Bson.t -> unit = function
@@ -103,7 +120,7 @@ let check_strict cmd d =
   let is_text (_, v) = v = Bson.String "text" in
   if Stable.is_strict cmd && List.exists is_text (Bson.fields (Fields.object_ d "key")) then Refused.refuse 323 "text indexes cannot be created with apiStrict: true"
 
-let spec cmd d =
+let spec cmd ~usual d =
   let field = Bson.get d in
   check_known d;
   must_be_object "key" (field "key");
@@ -118,13 +135,13 @@ let spec cmd d =
   check_hidden (field "hidden");
   check_expiry (field "expireAfterSeconds");
   if field "partialFilterExpression" <> None then must_be_object "partialFilterExpression" (field "partialFilterExpression");
-  Ask.collation d;
   check_version d;
   check_strict cmd d;
+  let d = collated ~usual d in
   if is_on_id d then None else Some (Key.of_description d)
 
-let check_on_id cmd d =
-  if Option.is_some (spec cmd d) then Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value (Fields.object_ d "key"))
+let check_on_id cmd ~usual d =
+  if Option.is_some (spec cmd ~usual d) then Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value (Fields.object_ d "key"))
 
 let no_collection = 6100900
 
@@ -169,13 +186,14 @@ let create (ask : Ask.t) =
   let e = Ask.engine ask and tx = Ask.tx ask in
   let c = Engine.collection e name in
   Ask.no_view ask c;
+  let { Vars.collation = usual; _ } = Engine.vars e ?tx c Vars.none in
   (* all are looked at before the first is built *)
   let only_known d = Bson.Document (List.filter (fun (name, _) -> List.mem name known) (Bson.fields d)) in
   let without_unknown = if Fields.flag ask.cmd "ignoreUnknownIndexOptions" then only_known else Fun.id in
   let wanted =
     match Fields.list ask.cmd "indexes" with
     | [] -> Refused.refuse 2 "Must specify at least one index to create"
-    | specs -> List.filter_map (fun d -> explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd d)) specs
+    | specs -> List.filter_map (fun d -> explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd ~usual d)) specs
   in
   check_alike wanted ~there:(Engine.indexes ?tx c);
   let made = Engine.collection_opt e name = None and before = number ?tx c in
@@ -215,9 +233,10 @@ let named c name =
 
 (* Several may have the same keys, if they hold other documents or refuse others: then it takes a name to say which. *)
 let with_keys c keys ~told =
-  let shown (spec : Key.spec) = Shown.value (Document (Key.description spec)) in
-  match List.filter (fun (spec : Key.spec) -> Bson.equal spec.keys keys) (Key.id :: Engine.indexes c) with
-  | _ :: _ :: _ as several -> Refused.refuse 181 "%s%s" (told (Shown.value keys) (List.length several)) (String.concat ", " (List.map shown several))
+  match List.filter (fun (spec : Key.spec) -> Bson.equal spec.keys keys) (all c) with
+  | _ :: _ :: _ as several ->
+    let names = String.concat ", " (List.map (fun spec -> Shown.value (shown spec)) several) in
+    Refused.refuse 181 "%s%s" (told (Shown.value keys) (List.length several)) names
   | one -> one
 
 let is_all : Bson.t option -> bool = function Some (String "*" | Array (String "*" :: _)) -> true | _ -> false
@@ -301,7 +320,7 @@ let longest = 0x7fffffff
 let change ask c d =
   let find =
     match (Fields.text d "name", Fields.object_opt d "keyPattern") with
-    | Some name, None -> fun () -> List.filter (fun (s : Key.spec) -> s.name = name) (Key.id :: Engine.indexes c)
+    | Some name, None -> fun () -> List.filter (fun (s : Key.spec) -> s.name = name) (all c)
     | None, Some keys ->
       let told keys n = Printf.sprintf "index keyPattern %s matches %d indexes, must use index name. Conflicting indexes:" keys n in
       fun () -> with_keys c keys ~told

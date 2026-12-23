@@ -13,7 +13,7 @@
 
 type t
 
-val compile : ?vars:Expr.vars -> ?indexes:Key.spec list -> Bson.t list -> t
+val compile : ?vars:Vars.t -> ?indexes:Key.spec list -> Bson.t list -> t
 (** Reads all the stages, checks that each stands where it may, and arranges them as {!Pipeline.arrange} says.
     @param indexes those of the collection, one of which tells [$geoNear] the field
     @raise Refused.Refused *)
@@ -37,7 +37,7 @@ val run :
     @param into takes what comes out, one document after the other, so that nothing is in the list
     @raise Refused.Refused where MongoDB fails on a document *)
 
-val documents : ?vars:Expr.vars -> Bson.t -> Bson.t Seq.t
+val documents : ?vars:Vars.t -> Bson.t -> Bson.t Seq.t
 (** What [$documents] gives, which stands in the place of a collection: the stages after it are {!run} over them.
     @raise Refused.Refused if that is not an array of documents *)
 

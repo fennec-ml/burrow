@@ -1,0 +1,8 @@
+; The orders of the languages. It is OCaml alone, but not a part of burrow.core, for a browser would have to download its tables.
+
+(library
+ (name burrow_collation)
+ (public_name burrow.collation)
+ (flags
+  (:standard -open Burrow_core))
+ (libraries burrow.core))

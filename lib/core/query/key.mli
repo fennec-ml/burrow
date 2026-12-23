@@ -25,11 +25,12 @@ type spec = private {
   options : (string * Bson.t) list;  (** what was said of its places or texts, or of the fields that a wildcard stands for *)
   hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
   background : bool option;  (** means nothing any more, and is listed as it was given *)
+  collation : Collation.t option;  (** its keys have the sort keys of texts, and its [partial] compares by it *)
 }
 
 val spec :
   ?unique:bool -> ?prepare_unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool ->
-  ?background:bool -> ?stored:bool -> name:string -> Bson.t -> spec
+  ?background:bool -> ?collation:Collation.t -> ?stored:bool -> name:string -> Bson.t -> spec
 (** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; those of texts: [weights], [default_language], [language_override]; and the
     [wildcardProjection].
     @param stored see {!Text_index.make}
@@ -48,6 +49,9 @@ val known : spec -> spec list -> bool
 
 val id : spec
 (** The one of the [_id], which says nothing of being unique, as in MongoDB. *)
+
+val id_in : ?name:string -> Collation.t option -> spec
+(** That of a collection with this collation. Only that of a clustered one can have another name. *)
 
 val is_unique : spec -> bool
 (** Whether no two documents can have the same key, as with [unique] and for the [_id]. *)

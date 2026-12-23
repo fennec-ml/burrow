@@ -19,9 +19,9 @@ let open_log (ask : Ask.t) ~since ~backwards =
   Oplog_reader.open_ databases ~since ~backwards
 
 (* as they come, up to the last by now or for ever *)
-let read_log (ask : Ask.t) ?vars ~backwards ~skip ~limit ~fields selector : Cursors.source =
+let read_log (ask : Ask.t) ~vars ~backwards ~skip ~limit ~fields selector : Cursors.source =
   let reader = open_log ask ~since:(Oplog_reader.since selector) ~backwards in
-  let stages = Aggregate.compile ?vars (Aggregate.of_find ~fields selector) in
+  let stages = Aggregate.compile ~vars (Aggregate.of_find ~fields selector) in
   let tail = Fields.flag ask.cmd "tailable" and skip = ref skip and left = ref limit and over = ref false in
   let next ~pace ~effort:_ ~docs =
     let rec go docs room all =
@@ -47,7 +47,7 @@ let names ask = (if views ask = [] then [] else [ "system.views" ]) @ if Ask.is_
 let described (ask : Ask.t) name =
   let more = [ ("info", Bson.doc [ ("readOnly", Bson.Bool ask.server.read_only) ]) ] in
   if name = log then ("options", Bson.doc [ ("capped", Bool true); ("size", Int (reach ask).bytes); ("autoIndexId", Bool false) ]) :: more
-  else (("options", Bson.doc []) :: more) @ [ ("idIndex", Indexes.of_id) ]
+  else (("options", Bson.doc []) :: more) @ [ ("idIndex", Document (Key.description Key.id)) ]
 
 let sizes (ask : Ask.t) name =
   let weigh (sizes : Engine.sizes) doc = { sizes with documents = sizes.documents + 1; weight = sizes.weight + Codec.length doc } in
@@ -67,14 +67,14 @@ let documents ask name stages =
   | _ -> Seq.empty
 
 (* Where nothing is, nothing is found, also by what else would need an index. *)
-let all ask ?vars name stages =
-  if List.mem name (names ask) then Aggregate.run ~pace:(Ask.pace ask) (Aggregate.compile ?vars stages) (documents ask name stages) else []
+let all ask ~vars name stages =
+  if List.mem name (names ask) then Aggregate.run ~pace:(Ask.pace ask) (Aggregate.compile ~vars stages) (documents ask name stages) else []
 
-let find ask ?vars name ~sort ?(skip = 0) ?(limit = 0) ~fields selector : Cursors.source =
+let find ask ~vars name ~sort ?(skip = 0) ?(limit = 0) ~fields selector : Cursors.source =
   if Ask.is_log ask name && (sort = Bson.Document [] || Hint.is_natural sort) then
     let backwards = Bson.get_int sort "$natural" = Some (-1) in
-    read_log ask ?vars ~backwards ~skip ~limit:(if limit = 0 then max_int else limit) ~fields selector
-  else Ready { rest = List.map Limits.encode_made (all ask ?vars name (Aggregate.of_find ~sort ~skip ~limit ~fields selector)) }
+    read_log ask ~vars ~backwards ~skip ~limit:(if limit = 0 then max_int else limit) ~fields selector
+  else Ready { rest = List.map Limits.encode_made (all ask ~vars name (Aggregate.of_find ~sort ~skip ~limit ~fields selector)) }
 
 let drop ask name =
   if Ask.is_log ask name then Refused.refuse 5255000 "can't drop live oplog while replicating";

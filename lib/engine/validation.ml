@@ -25,7 +25,7 @@ let rec operators (rule : Bson.t) =
   match rule with Document l -> List.concat_map one l | _ -> []
 
 (* Those that put documents in an order, need an index, run a program or throw dice say nothing about one document by itself. *)
-let compile rule =
+let compile ?collation rule =
   let refuse = function
     | "$near" | "$nearSphere" | "$geoNear" ->
       Refused.refuse 5626500
@@ -36,7 +36,7 @@ let compile rule =
     | _ -> ()
   in
   List.iter refuse (operators rule);
-  Matcher.compile rule
+  Matcher.compile ~vars:{ Vars.none with collation } rule
 
 let of_options d =
   let given name = match Bson.get d name with None | Some Bson.Null -> None | v -> v in
@@ -55,6 +55,9 @@ let make ?(level = Strict) ?(action = Error) rule =
   let level = if level = Strict then [] else [ ("validationLevel", Bson.str (List.assoc level levels)) ] in
   let action = if action = Error then [] else [ ("validationAction", Bson.str (List.assoc action actions)) ] in
   of_options (Bson.Document (("validator", rule) :: (level @ action)))
+
+let collated collation t =
+  if Option.is_none collation then t else { t with rule = Option.map (fun (rule, _) -> (rule, compile ?collation rule)) t.rule }
 
 let options t = t.options
 let rule t = Option.map fst t.rule

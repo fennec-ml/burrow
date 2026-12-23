@@ -58,7 +58,7 @@ let within ~vars ~distance ~times (centre : Geo.centre) asked =
 let stages ~vars ~indexes spec : Pipeline.t =
   List.iter (fun (option, code) -> if Bson.get spec option <> None then refuse code "%s no longer supports the '%s' parameter" name option) retired;
   let o = read name known spec ~wrong:10065 ~unknown:2 in
-  let start = if mentions (List.map fst vars) spec then fun () -> start vars o else Fun.const (start vars o) in
+  let start = if mentions (List.map fst vars.Vars.named) spec then fun () -> start vars o else Fun.const (start vars o) in
   let times =
     match Option.bind (number o "distanceMultiplier") Bson.as_float with
     | None -> 1.

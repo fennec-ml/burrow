@@ -32,7 +32,13 @@ type 'i t = {
 type about = { spec : Key.spec; arrays : int list; cut : bool }
 type costs = { lying : int; fetched : int; placed : int; sorted : int }
 
+(* what a query is sorted by *)
+type order = { by : (string * int) list; collation : Collation.t option }
+
+let unsorted = { by = []; collation = None }
+
 type 'i collection = {
+  collation : Collation.t option;
   indexes : 'i list;
   insisted : bool;
   about : 'i -> about;
@@ -117,12 +123,12 @@ let located (spec : Key.spec) facts column =
 
 (* What is asked of a column, and by which facts: all of them, unless it is arrays that they go into. Then several entries can
    meet them, and only one of them may narrow the search. [taken] is for the columns before. *)
-let constrain ~sparse taken facts column =
+let constrain ?collation ~sparse taken facts column =
   let possible (f : Facts.t) =
     if not (String.equal f.name column.field.name) then None
     else
       let inside = List.fold_left (fun n (names, _) -> max n names) 0 f.elements in
-      match Bounds.of_condition ~arrays:(behind inside column.arrays <> 0) f.condition with
+      match Bounds.of_condition ?collation ~arrays:(behind inside column.arrays <> 0) f.condition with
       | Some (ranges, exact) when (not (doubtful ~sparse column ranges)) && List.for_all (together (f, column)) taken -> Some (f, ranges, exact)
       | _ -> None
   in
@@ -144,7 +150,9 @@ type 'i candidate = {
   columns : (column * known) list;
   ones : int;  (** the bytes of the values that are known at the beginning of all keys *)
   ends : int list list;  (** for each run, where its first value ends, its first two, and so on *)
-  in_order : column -> bool;  (** whether the entries that are found have all that the documents have there; a sparse index leaves some of it out *)
+  in_order : Collation.t option -> column -> bool;
+      (** whether the entries that are found have all that the documents have there, in the order of this collation; a sparse index leaves some
+          of it out *)
   narrow : bool;  (** it does not go through all there is *)
   certain : bool;  (** hardly more than one document for each run *)
   exact : bool;  (** the ranges say all that the selector does *)
@@ -167,7 +175,7 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
         match place column with
         | Some (covered, by) -> Some (Covered.all covered, by)
         | None when column.field.is_place || (spec.kind = Plane && column.arrays <> 0) -> None (* there, an array is one value *)
-        | None -> constrain ~sparse:spec.sparse taken facts column
+        | None -> constrain ?collation:spec.collation ~sparse:spec.sparse taken facts column
       in
       match found with
       | None -> (column, None) :: bounds taken rest
@@ -231,8 +239,9 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
     ones = ones 0 bounds;
     ends = (if nothing then [] else List.map (fun (_, ends) -> List.rev ends) begins);
     in_order =
-      (fun c ->
+      (fun collation c ->
         (not c.field.is_place)
+        && (Collation.same spec.collation collation || match List.assq_opt c bounds with Some (Some (ranges, _)) -> not (Bounds.has_text ranges) | _ -> false)
         && (c.arrays = 0 || ((not spec.sparse) && List.assq c columns = Anything && anywhere { name = ""; condition = Exists; elements = [] } c)));
     narrow = partly || snd (List.hd bounds) <> None;
     certain = Key.is_unique spec && points;
@@ -246,6 +255,7 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
    goes by. *)
 
 let id_column = { field = List.hd Key.id.fields; arrays = 0 }
+
 
 (* Whether to go backwards, whether more fields come behind the order, and what it is made of: the fields in the keys, with an
    empty name for one between them that does not count, and those that have one value. Where that is the same without a gap the
@@ -294,17 +304,18 @@ let way t sort (c : _ candidate) =
   let one_place = match c.scan.source with Records -> not c.narrow | Entries _ -> List.for_all (function _, One _ -> true | _ -> false) c.columns in
   let one = c.certain && List.compare_length_with c.scan.runs 1 <= 0 in
   (* one document is sorted too, for that can be refused *)
-  { through = [ joined c ]; merged = false; sorted = sort = [] && ((not t.as_inserted) || one || one_place); loose = false; exact = c.exact;
+  { through = [ joined c ]; merged = false; sorted = sort.by = [] && ((not t.as_inserted) || one || one_place); loose = false; exact = c.exact;
     narrow = c.narrow; sure = c.certain; order = []; width = List.length c.columns }
 
-let ordered t ~cut ~in_or sort c =
+let ordered t ~cut ~in_or (sort : order) c =
   let turned scan = function
     | true -> { scan with backwards = true; runs = List.rev_map (fun r -> { r with ranges = List.rev r.ranges; inside = List.rev r.inside }) scan.runs }
     | false -> scan
   in
-  let columns = if (not t.ties_by_id) || List.exists (fun (col, _) -> col.field.name = "_id") c.columns then c.columns else c.columns @ [ (id_column, Anything) ] in
+  let has_id = List.exists (fun (col, _) -> col.field.name = "_id") c.columns and in_order = c.in_order sort.collation in
+  let columns = if t.ties_by_id && (not has_id) && Collation.same t.collation sort.collation then c.columns @ [ (id_column, Anything) ] else c.columns in
   let through scan ~merged (turn, loose, order, _) = { (way t sort c) with through = [ turned scan turn ]; merged; sorted = true; loose; order } in
-  let along ~merged = follow ~merged sort columns ~in_order:c.in_order in
+  let along ~merged = follow ~merged sort.by columns ~in_order in
   (* The next page of a list is asked for with [a < x], or [a = x and b < y]. Where [a] has one value it takes part, too, so that the
      entries of both can be compared: from the end of the last value that does not count. *)
   let compared (_, _, _, before) =
@@ -320,7 +331,7 @@ let ordered t ~cut ~in_or sort c =
       | Some found -> Some (through (joined c) ~merged:false found)
       | None -> Option.map (through c.scan ~merged:true) (along ~merged:true)
     in
-    let also = if in_or then Option.bind (follow ~merged:true ~compared:true sort columns ~in_order:c.in_order) to_compare else None in
+    let also = if in_or then Option.bind (follow ~merged:true ~compared:true sort.by columns ~in_order) to_compare else None in
     Option.to_list usual @ Option.to_list also
 
 (* ---- what they cost ----------------------------------------------------------------------------------------------- *)
@@ -341,7 +352,7 @@ let cost t sort ~reading ~wanted ~sorting way =
       | Records -> steps * t.costs.lying
       | Entries _ -> (steps * if asked = 0 then 1 else 2) + if reading || not way.exact then passing * t.costs.fetched else 0
     in
-    let arranged = if way.sorted || not sorting then 0 else if sort <> [] then t.costs.sorted else if reading then t.costs.placed else 0 in
+    let arranged = if way.sorted || not sorting then 0 else if sort.by <> [] then t.costs.sorted else if reading then t.costs.placed else 0 in
     read + (passing * arranged)
   in
   sum of_scan way
@@ -365,14 +376,14 @@ let has_all facts (spec : Key.spec) =
       (* without a place a document is not in it *)
       | Sphere | Plane -> asked (fun field at -> field.is_place && List.exists (fun f -> at f && Covered.asked spec.frame f.condition <> None) facts)
       | Wildcard | Text -> false)
-  && match spec.partial with None -> true | Some (_, filter) -> Facts.implied facts (Matcher.node filter)
+  && match spec.partial with None -> true | Some (_, filter) -> Facts.implied ?collation:spec.collation facts (Matcher.node filter)
 
 (* what is said of each document in it, so that nobody has to ask again *)
 let given (spec : Key.spec) =
   match spec with
-  | { partial = Some (_, filter); _ } ->
+  | { partial = Some (_, filter); collation; _ } ->
     let known, _ = Facts.of_nodes (Facts.conjuncts (Matcher.node filter)) in
-    fun (f : Facts.t) -> f.elements = [] && Facts.implied known (Field (f.name, f.condition))
+    fun (f : Facts.t) -> f.elements = [] && Facts.implied ?collation known (Field (f.name, f.condition))
   | { sparse = true; fields = [ only ]; _ } -> fun f -> f.elements = [] && f.condition = Exists && String.equal f.name only.name
   | _ -> fun _ -> false
 
@@ -384,13 +395,13 @@ let rec ways ?(in_or = false) t cost sort nodes =
     let { spec; cut; _ } as about = t.about i in
     let partly = spec.sparse || spec.partial <> None || List.exists (fun (f : Key.field) -> f.is_place) spec.fields in
     let first = (List.hd spec.fields).name in
-    let helps = partly || List.exists (fun (f : Facts.t) -> String.equal f.name first) facts || List.mem_assoc first sort in
+    let helps = partly || List.exists (fun (f : Facts.t) -> String.equal f.name first) facts || List.mem_assoc first sort.by in
     if t.insisted || (helps && has_all facts spec) then Some (candidate t said (Entries i) about ~partly ~given:(given spec), cut || t.long_ids) else None
   in
-  let records = candidate t (if t.by_id then said else ([], nodes = [])) Records { spec = Key.id; arrays = [ 0 ]; cut = t.long_ids } ~partly:false ~given:(fun _ -> false) in
+  let records = candidate t (if t.by_id then said else ([], nodes = [])) Records { spec = Key.id_in t.collation; arrays = [ 0 ]; cut = t.long_ids } ~partly:false ~given:(fun _ -> false) in
   let all = if records.certain then [] else List.filter_map of_index t.indexes in
   let plain = List.filter_map (fun ((c : _ candidate), _) -> if c.narrow || t.insisted then Some (way t sort c) else None) all in
-  let in_order = if sort = [] then [] else List.concat_map (fun (c, cut) -> ordered t ~cut ~in_or sort c) (if t.by_id then (records, t.long_ids) :: all else all) in
+  let in_order = if sort.by = [] then [] else List.concat_map (fun (c, cut) -> ordered t ~cut ~in_or sort c) (if t.by_id then (records, t.long_ids) :: all else all) in
   let either = List.filter_map (function Matcher.Or l as node when not records.certain -> branches t cost sort l (List.filter (( != ) node) nodes) | _ -> None) nodes in
   (plain @ List.map fst either @ (if t.insisted then [] else [ way t sort records ]), in_order @ List.filter_map snd either)
 
@@ -400,7 +411,7 @@ and branches t cost sort l others =
   let alone = List.compare_lengths beside others = 0 in
   let all ways ~sorted ~order =
     let of_branch (s : _ scan) = { s with once = true; certain = s.certain && alone } in
-    { through = List.concat_map (fun w -> List.map of_branch w.through) ways; merged = sorted; sorted = sorted || (sort = [] && not t.as_inserted);
+    { through = List.concat_map (fun w -> List.map of_branch w.through) ways; merged = sorted; sorted = sorted || (sort.by = [] && not t.as_inserted);
       loose = true; exact = alone && List.for_all (fun (w : _ way) -> w.exact) ways; narrow = true; sure = List.for_all (fun w -> w.sure) ways; order; width = 1 }
   in
   let least ways = least (cost ~sorting:false) (List.filter (fun w -> w.narrow) ways) in
@@ -414,7 +425,7 @@ and branches t cost sort l others =
       if (not first.narrow) || first.order = [] || List.mem None those then None
       else Some (all (first :: List.filter_map Fun.id those) ~sorted:true ~order:first.order)
     in
-    let merged = match each with (_, in_order) :: more when sort <> [] -> least (List.filter_map (merged_with more) in_order) | _ -> None in
+    let merged = match each with (_, in_order) :: more when sort.by <> [] -> least (List.filter_map (merged_with more) in_order) | _ -> None in
     Some (all (List.filter_map Fun.id plain) ~sorted:false ~order:[], merged)
 
 (* Few documents are found through any index: that is what is expected of one, and no loss. *)
@@ -432,7 +443,7 @@ let search t nodes sort ~reading ~wanted =
   let plain = if narrow <> [] && t.documents < few then narrow else plain in
   (* No other way reads fewer documents. Only if nearly all are wanted it is faster to take them as they lie. *)
   let perfect (w : _ way) =
-    w.exact && w.sorted && w.narrow && List.for_all (fun s -> s.values = []) w.through && (sort <> [] || wanted < max_int || not reading)
+    w.exact && w.sorted && w.narrow && List.for_all (fun s -> s.values = []) w.through && (sort.by <> [] || wanted < max_int || not reading)
   in
   match List.find_opt (fun w -> w.sure || perfect w) (in_order @ plain) with
   | Some w -> plan w
@@ -454,15 +465,15 @@ let choose t selector order ~reading ~wanted =
     { scans = [ { source = Records; runs = [ { prefix = 0; ranges; inside = [] } ]; points; values = []; backwards; once = false; certain = exact; expected = None } ];
       nearest = None; merged = false; sorted = true; loose = false; each = 0; exact; whole; instead = None }
   in
-  match Matcher.id selector with
+  match Matcher.id ?collation:t.collation selector with
   (* the most frequent query of all, which needs no thought *)
   | Some id when t.by_id && not (Sorter.natural order) -> of_records [ point (Key_codec.encode id) ] ~points:true ~backwards:false ~exact:true ~whole:false
   | _ -> (
-    let nodes = Facts.conjuncts (Matcher.simplified selector) and sort = Sorter.fields order in
+    let nodes = Facts.conjuncts (Matcher.simplified selector) and sort = { by = Sorter.fields order; collation = Sorter.collation order } in
     match nodes with
     (* no document meets it *)
     | [ Or [] ] -> of_records [] ~points:true ~backwards:false ~exact:true ~whole:false
-    | _ when Sorter.natural order || (nodes = [] && sort = [] && not t.insisted) ->
+    | _ when Sorter.natural order || (nodes = [] && sort.by = [] && not t.insisted) ->
       of_records [ everything ] ~points:false ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
     | _ -> search t nodes sort ~reading ~wanted)
 
@@ -477,7 +488,7 @@ let to_read t plan =
    when it has cost a tenth of what it costs to read all. *)
 let jump = 40
 
-let one_of_each t selector name =
+let one_of_each t ?collation selector name =
   let nodes = Facts.conjuncts (Matcher.simplified selector) and up_to (f : Key.field) = String.equal f.name name in
   let of_index (w : _ way) =
     match w.through with
@@ -488,12 +499,12 @@ let one_of_each t selector name =
       Option.map (fun before -> (scan, before + 1)) (List.find_index up_to fields)
     | _ -> None
   in
-  let cost = cost t [] ~reading:true ~wanted:max_int in
-  let in_order = if Matcher.near selector = None then snd (ways t cost [ (name, 1) ] (Field (name, Exists) :: nodes)) else [] in
+  let cost = cost t unsorted ~reading:true ~wanted:max_int in
+  let in_order = if Matcher.near selector = None then snd (ways t cost { by = [ (name, 1) ]; collation } (Field (name, Exists) :: nodes)) else [] in
   match least (cost ~sorting:false) (List.filter (fun w -> of_index w <> None) in_order) with
   | None -> None
   | Some w ->
-    let other = search t nodes [] ~reading:true ~wanted:max_int in
+    let other = search t nodes unsorted ~reading:true ~wanted:max_int in
     let enough = to_read t other / jump / 10 in
     let plan (scan, each) = followed { w with through = [ scan ] } ~each ~instead:(enough, other) in
     if enough = 0 then None else Option.map plan (of_index w)
@@ -535,12 +546,12 @@ let from_near_to_far t nodes (near : Matcher.near) ~wanted =
   let ways = List.filter_map (toward t nodes near) t.indexes in
   if ways = [] then nothing_near ();
   match List.sort (fun (a, _) (b, _) -> compare b a) (List.filter (fun ((_, begins, _, _), _) -> begins) ways) with
-  | [] -> search t nodes [] ~reading:true ~wanted:max_int
+  | [] -> search t nodes unsorted ~reading:true ~wanted:max_int
   | (_, way) :: _ ->
     if way.certain || t.insisted then by_nearest way
     else
       let others = { t with indexes = List.filter (fun i -> not (is_of_places t i)) t.indexes } in
-      let other = search others nodes [] ~reading:true ~wanted:max_int in
+      let other = search others nodes unsorted ~reading:true ~wanted:max_int in
       let most = to_read t other in
       if wanted < most / t.costs.fetched then by_nearest way ~instead:(most / t.costs.fetched, other)
       else if wanted < max_int then other

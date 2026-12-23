@@ -8,9 +8,9 @@ let hash = 16
 let cut_to most s = String.sub s 0 (most - hash) ^ Digest.BLAKE128.string s
 let shorten s = if String.length s > longest then cut_to longest s else s
 
-let id v =
+let id ?collation v =
   Id.check v;
-  let s = Key_codec.encode v in
+  let s = Key_codec.encode (Collation.entry collation v) in
   if String.length s > longest_id then cut_to longest_id s else s
 
 (* A key that was not cut can have just this length, which costs it nothing but the use of the order. *)

@@ -15,15 +15,16 @@ and how =
   | Anew  (** [$out]: these documents are all that the collection has from then on *)
   | Merged of merging
 
-val read : ?vars:Expr.vars -> string -> Bson.t -> t
+val read : ?vars:Vars.t -> string -> Bson.t -> t
 (** Of the stage with this name, what it is given.
     @raise Refused.Refused *)
 
 (** What the collection that is merged into has, and has to do. *)
 type target = {
+  collation : Collation.t option;  (** its default one, which its [_id]s go by *)
   indexes : Key.spec list;  (** the one of [_id] need not be among them *)
   insert : Bson.t -> unit;
-  update : Bson.t -> Modifier.t Lazy.t option -> bool;  (** changes the document that matches a selector, if anything; whether there is one *)
+  update : Matcher.t -> Modifier.t Lazy.t option -> bool;  (** changes the document that matches, if anything; whether there is one *)
 }
 
 type writing = Flow.sink

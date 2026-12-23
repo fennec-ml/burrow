@@ -12,8 +12,8 @@
 
 type t
 
-val compile : ?vars:Expr.vars -> Bson.t -> t
-(** [vars] are for [$expr].
+val compile : ?vars:Vars.t -> Bson.t -> t
+(** Variables are for [$expr], and the collation is for everything.
     @raise Refused.Refused for an operator that does not exist or an operand it cannot take. *)
 
 val matches : t -> Bson.t -> bool
@@ -73,6 +73,9 @@ type condition =
   | Place of Geo.t  (** where on earth *)
   | Near of Geo.centre  (** asked of a document, for the nearest of its places counts *)
   | Never
+  | Collated of { by : Collation.t; condition : condition; keys : condition }
+      (** One of the first six, with a text in it, as it was written and with sort keys. Those are for what the collation sees of a value,
+          and the patterns of an [In] for the value itself. *)
 
 and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)
 
@@ -106,8 +109,15 @@ val vouched : string list -> t -> t
 (** For documents that come from an index of the shapes in these fields, which has refused what is none: then {!test} says so, and lib/raw
     need not doubt them. *)
 
-val id : t -> Bson.t option
-(** The [_id] that it asks for, if it asks for nothing else. *)
+val values : ?collation:Collation.t -> condition -> Bson.t list option
+(** Those that it lets through and no others, if it names them: as an index with this collation has them. [None] too for a text that is
+    compared by another one, for then others are equal to it. *)
+
+val id : ?collation:Collation.t -> t -> Bson.t option
+(** The [_id] that it asks for, if it asks for nothing else, as {!values} has it. [collation] is the one of the collection. *)
+
+val written : condition -> condition * Collation.t option
+(** As it was written, and the collation that it compares by, if that matters. *)
 
 val simplified : t -> node
 (** As MongoDB simplifies it: without the parts that do not matter, and [{$or: [{a: 1}, {a: 2}]}] is an [$in]. Every document
@@ -129,14 +139,11 @@ val with_text : t -> node -> t
 val is_condition : Bson.t -> bool
 (** Whether it asks something of a value, as a pattern and [{$gt: 1}] do, and is no selector and no value to equal. *)
 
-val condition : Bson.t -> condition list
-(** What the operand of a field asks: [{$gt: 1}], a pattern, or a value to equal.  *)
-
 val holds : condition list -> Bson.t -> bool
 (** Whether a value itself meets them all, arrays not opened. *)
 
 val missing : condition -> bool
 (** Whether a document without the field meets it. *)
 
-val element : Bson.t -> Bson.t -> bool
+val element : ?collation:Collation.t -> Bson.t -> Bson.t -> bool
 (** The test that [{$elemMatch: _}] puts to each element. *)

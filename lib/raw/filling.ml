@@ -4,8 +4,9 @@ type t
    are parts of. *)
 type kind = Query.Key.field list * bool * Query.Cell.frame
 
-let kind ({ kind; fields; sparse; frame; _ } : Query.Key.spec) : kind =
+let kind ({ kind; fields; sparse; frame; collation; _ } : Query.Key.spec) : kind =
   match kind with
+  | (Ordered | Sphere) when collation <> None -> ([], false, frame)
   | Ordered -> (fields, sparse, frame)
   (* a document without a place has no entry anyway *)
   | Sphere | Plane -> (fields, false, frame)

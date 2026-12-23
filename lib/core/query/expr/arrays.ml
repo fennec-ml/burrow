@@ -34,7 +34,7 @@ let slice c =
           cut l n size)
 
 let index_of c =
-  let terms = between 2 4 c in
+  let terms = List.map (seen c) (between 2 4 c) in
   let within, others = (List.hd terms, List.tl terms) in
   let code = if is_constant within && not (List.for_all is_constant others) then 50809 else 40090 in
   let array = once c [ within ] (fun env -> match value env within with v when nothing v -> None | v -> Some (elements code c.op v)) in
@@ -112,8 +112,9 @@ let zip c =
 
 (* the parts of an operator that sorts, and in which order it does *)
 let ordered c ~not_object ~unknown names =
-  let order = ref (Element_order.compile (Bson.Int 1)) in
-  let read name e = if name = "sortBy" then (order := Element_order.compile e; Constant e) else build c e in
+  let compile = Element_order.compile ?collation:(collation c) in
+  let order = ref (compile (Bson.Int 1)) in
+  let read name e = if name = "sortBy" then (order := compile e; Constant e) else build c e in
   let parts = named_by read c ~not_object ~unknown ("sortBy" :: names) in
   (parts, !order)
 
@@ -160,7 +161,7 @@ let find : string -> (call -> t) option = function
   | "$indexOfArray" -> Some index_of
   | "$concatArrays" -> Some (nary In_order concat)
   | "$reverseArray" -> Some (unary_or_null (fun op v -> Array (List.rev (elements 34435 op v))))
-  | "$in" -> Some (binary is_in)
+  | "$in" -> Some (compared is_in)
   | "$range" -> Some range
   | "$zip" -> Some zip
   | "$sortArray" -> Some sort
