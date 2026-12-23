@@ -9,24 +9,29 @@ type t =
 
 let immutable () = refuse 66 "Performing an update on the path '_id' would modify the immutable field '_id'"
 
-(* A name with a dollar is for a reference: $ref, $id and perhaps $db, one after the other. *)
-let check_name before name (v : Bson.t) rest =
-  match (name, v) with
-  | "$ref", String _ -> ( match rest with ("$id", _) :: _ -> () | _ -> refuse 55 "The DBRef $ref field must be followed by a $id field")
-  | "$id", _ -> if before <> "$ref" then refuse 55 "Found $id field without a $ref before it, which is invalid."
-  | "$db", String _ -> if before <> "$id" then refuse 55 "Found $db field without a $id before it, which is invalid."
-  | ("$ref" | "$db"), _ -> refuse 55 "The DBRef %s field must be a String, not a %s" name (Schema.type_name v)
+(* A name with a dollar is for a reference: $ref, then $id, and perhaps $db. Each vouches for those before it. *)
+let rec check_name before ((name, (v : Bson.t)) as field) rest =
+  let text () = match v with String _ -> () | _ -> refuse 55 "The DBRef %s field must be a String, not a %s" name (Schema.type_name v) in
+  let behind wanted =
+    match before with
+    | ((there, _) as one) :: before when there = wanted -> check_name before one (field :: rest)
+    | _ -> refuse 55 "Found %s field without a %s before it, which is invalid." name wanted
+  in
+  match name with
+  | "$ref" -> text (); ( match rest with ("$id", _) :: _ -> () | _ -> refuse 55 "The DBRef $ref field must be followed by a $id field")
+  | "$id" -> behind "$ref"
+  | "$db" -> text (); behind "$id"
   | _ ->
     if Bson.is_operator_key name then
       refuse 52 "The dollar ($) prefixed field '%s' in '%s' is not allowed in the context of an update's replacement document." name name
 
-(* each field with the name before it and the fields behind it *)
+(* each field with those before it, the last first, and those behind it *)
 let scan check fields =
-  let rec go before = function [] -> () | (name, v) :: rest -> check before name v rest; go name rest in
-  go "" fields
+  let rec go before = function [] -> () | field :: rest -> check before field rest; go (field :: before) rest in
+  go [] fields
 
 let rec check_deep : Bson.t -> unit = function
-  | Document fields -> scan (fun before name v rest -> check_name before name v rest; check_deep v) fields
+  | Document fields -> scan (fun before field rest -> check_name before field rest; check_deep (snd field)) fields
   | Array l -> List.iter check_deep l
   | _ -> ()
 
@@ -45,7 +50,7 @@ let at_top (c : Operator.context) fields ((name, tree) as child) =
      | _ -> ());
     let writes = match tree with Leaf { kind = Takes; _ } -> false | Leaf _ -> true | _ -> not there in
     if Bson.is_operator_key name && writes && not c.insert then
-      scan (fun before n v rest -> if String.equal n name then check_name before n v rest) after
+      scan (fun before field rest -> if String.equal (fst field) name then check_name before field rest) after
   end;
   after
 
@@ -163,7 +168,8 @@ let replace (doc : Bson.t) =
   let dollars = List.exists (fun (name, _) -> Bson.is_operator_key name) fields in
   Replacement
     (fun ~insert ->
-      if dollars && not insert then scan (fun before name v rest -> if name = "_id" then check_id v else check_name before name v rest) fields;
+      let check before ((name, v) as field) rest = if name = "_id" then check_id v else check_name before field rest in
+      if dollars && not insert then scan check fields;
       Calendar.stamp doc)
 
 let compile ?vars ?filters:(specs = []) (update : Bson.t) =
