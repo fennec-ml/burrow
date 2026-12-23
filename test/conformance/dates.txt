@@ -240,6 +240,21 @@
 => {"error":{"$numberInt":"241"}}
 {"$dateFromString":{"dateString":"2026-03-04 05:06","timezone":"Europe/Berlin"}}
 => {"v":{"$date":{"$numberLong":"1772597160000"}},"t":"date"}
+# parts that follow each other: names end where they can, a day of the week is looked for from January 1 on if there is a week
+{"$toDate":"4 MarT10:00 2026"}
+=> {"v":{"$date":{"$numberLong":"1772618400000"}},"t":"date"}
+{"$toDate":"2026-W10 Wednesday"}
+=> {"v":{"$date":{"$numberLong":"1772928000000"}},"t":"date"}
+{"$toDate":"2026-03-04 2 Wed 2 Fridays"}
+=> {"v":{"$date":{"$numberLong":"1773964800000"}},"t":"date"}
+{"$toDate":"1999 T07 March 4"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"1999 T07 4 March"}
+=> {"v":{"$date":{"$numberLong":"920530800000"}},"t":"date"}
+{"$toDate":"2026-03-04 10:11 nonsense"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"20260304T156307"}
+=> {"error":{"$numberInt":"241"}}
 # and in a form of one's own
 {"$dateFromString":{"dateString":"04.03.2026 5h6","format":"%d.%m.%Y %Hh%M"}}
 => {"error":{"$numberInt":"241"}}
@@ -271,6 +286,10 @@
 => {"error":{"$numberInt":"241"}}
 {"$dateFromString":{"dateString":"x","format":1,"onError":"$word"}}
 => {"error":{"$numberInt":"40684"}}
+{"$dateFromString":{"dateString":"4 iii 2026","format":"%d %b %Y"}}
+=> {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
+{"$dateFromString":{"dateString":"EST-2026-3-4","format":"%z-%Y-%m-%d"}}
+=> {"error":{"$numberInt":"241"}}
 # what MongoDB takes for the time in an ObjectId and a timestamp
 {"$tsSecond":"$when"}
 => {"error":{"$numberInt":"5687301"}}
