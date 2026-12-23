@@ -43,7 +43,8 @@ let%test_unit "what is no such bucket" =
         d [ ("_id", id); ("control", control); ("meta", s "door"); ("data", d data) ]
       in
       let times = ("at", d [ ("0", at 0); ("1", at 1) ]) in
-      refused "one that a mongod has compressed, with the number on which mongorestore goes on with the others" (bucket ~version:2 [ ("at", s "packed") ]);
+      refused "a column that is none, with the number on which mongorestore goes on with the others" (bucket ~version:2 [ ("at", s "packed") ]);
+      refused "or is compressed in a way that is not known" (bucket ~version:2 [ ("at", Binary { subtype = 7; data = "\240" }) ]);
       refused "a version that nobody knows" (bucket ~version:4 [ times ]);
       refused "without a time" (bucket [ ("v", d [ ("0", i 1) ]) ]);
       refused "with a time that is none" (bucket [ ("at", d [ ("0", i 1) ]) ]);
@@ -54,5 +55,19 @@ let%test_unit "what is no such bucket" =
       is "a measurement goes in as it is" "n" (i 1) (insert (measured 1));
       Support.refused 72 (fun () -> run [ ("findAndModify", s "series"); ("query", d []); ("remove", yes); raw ]);
       is "nor are they changed" "writeErrors.0.code" (i 72) (run [ ("delete", s "series"); ("deletes", l [ d [ ("q", d []); ("limit", i 0) ] ]); raw ]))
+
+(* one time, and then blocks that say that it is the same again, 1920 times each *)
+let again blocks = "\009\000" ^ String.make 8 '\000' ^ String.concat "" (List.init blocks (fun _ -> "\128\255" ^ String.make 7 '\000')) ^ "\000"
+
+let%test_unit "a few bytes do not become as many measurements as they like" =
+  with_client (fun _ run ->
+      ignore (run (series ()));
+      let bucket blocks =
+        let control = d [ ("version", i 2); ("min", d [ ("at", Date 0L) ]); ("max", d [ ("at", Date 0L) ]) ] in
+        d [ ("_id", Bson.oid "000000000000000000000001"); ("control", control); ("data", d [ ("at", Binary { subtype = 7; data = again blocks }) ]) ]
+      in
+      is "ten times what a mongod puts into one is too much" "writeErrors.0.code" (i 121) (run (into "series" [ bucket 1000 ] @ [ raw ]));
+      is "what it can have is taken" "n" (i 1) (run (into "series" [ bucket 5 ] @ [ raw ]));
+      is "with all that is in it" "n" (i 9601) (run [ ("count", s "series") ]))
 
 let () = exit (run ())
