@@ -38,6 +38,13 @@ val remove : t -> doc -> int
 
 val remove_id : t -> string -> bool
 
+val modify : t -> ?upsert:bool -> ?filters:doc list -> Backend.query -> doc -> (doc option * doc) list
+(** As {!update}, for all that a query finds with its [sort], [skip] and [limit]. Gives back each document as it was before,
+    [None] for the one of an [upsert], and as it is now: the very same, by [==], where nothing changed. *)
+
+val take : t -> Backend.query -> doc list
+(** Removes all that a query finds, and gives it back. *)
+
 (** {2 Reading} *)
 
 type cursor
@@ -51,6 +58,10 @@ val fetch : cursor -> doc list
 val first : cursor -> doc option
 val for_each : cursor -> (doc -> unit) -> unit
 val map : cursor -> (doc -> 'a) -> 'a list
+
+val rows : cursor -> (int * doc) list
+(** The documents as they are, without the projection, each with its place in the order in which all were inserted. It keeps that
+    place for good, and among documents that a [sort] finds equal the lower place comes first. *)
 
 val count : cursor -> int
 (** How many match the selector, whatever [skip] and [limit] say. *)
@@ -86,7 +97,7 @@ val observe :
 (** The same with whole documents, [changed now before]. It looks at the collection on every change. *)
 
 type change_op = Insert | Update | Remove
-type change = { op : change_op; id : string; new_doc : doc option; old_doc : doc option }
+type change = { op : change_op; id : string; place : int  (** see {!rows} *); new_doc : doc option; old_doc : doc option }
 
 val watch : t -> (change -> unit) -> handle
 (** Every single write. *)
