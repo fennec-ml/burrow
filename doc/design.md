@@ -243,7 +243,8 @@ tokens sort like what they stand for, are good after a restart as well, and the 
   who is slow holds up nobody and takes no memory. If the log does not reach back to him any more, he hears that.
 - **Nobody looks for nothing.** Of hundreds of streams one or two want to hear of a write. So `Listeners` reads each entry once for all who wait, finds those
   that it can concern by the values that their conditions ask for, as `Live` does it for live queries, and wakes them. This is no more than a hint: what a
-  stream tells, `Changes` alone decides.
+  stream tells, `Changes` alone decides. One that nobody has asked for a minute is not told any more until somebody asks again, and then it looks by itself:
+  a program that is killed leaves its streams behind for half an hour, and no write is to pay for them.
 - **What is told is on the disk**, for who has heard of it must not find it gone after a power failure. To save a state writes the same few pages again
   each time. So on behalf of the streams that happens fifty times a second at most, and they hear earlier if a write waits for the disk anyway.
 - **Several logs are read in the order of their times**, for a stream of the whole deployment. Before an event is told, nothing earlier may still come from

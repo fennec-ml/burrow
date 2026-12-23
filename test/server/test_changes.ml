@@ -196,7 +196,7 @@ let with_streams f =
   let dbs = Burrow.Databases.at ~sw ~durability:No_sync (directory ()) in
   let e = Burrow.Databases.get dbs "t" in
   let c = Burrow.Engine.collection e "c" in
-  let listeners = Listeners.make ~sw in
+  let listeners = Listeners.make ~sw () in
   let open_ more = Changes.open_ dbs listeners (Change_options.read ~db:"t" ~collection:None (d more)) (Change_stages.compile []) in
   f e c ~open_ ~write:(List.iter (fun n -> ignore (Burrow.Engine.insert e c (d [ ("_id", i n) ]))))
 
