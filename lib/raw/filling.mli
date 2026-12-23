@@ -49,6 +49,25 @@ val put : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unique:bool -> next
 val now : t -> string * string
 (** The key of the last one, and that of its document. *)
 
+(** {2 What is written in one transaction} *)
+
+val take_new : t -> Query.Key.spec -> id:string -> string -> bool
+(** The entries of an encoded document that is about to be written. [false] if C cannot decide what they are: they are to be
+    {!add}ed then. *)
+
+val taken : t -> int
+(** How many entries it has. *)
+
+val back : t -> unit
+(** The document that was taken last is not written after all. *)
+
+val lose : t -> key:string -> id:string -> unit
+(** This entry goes. *)
+
+val settle : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unit
+(** Puts down what came in, in the order of the keys, and takes away what goes. If both was said of an entry, what was said last
+    counts. Nothing is in here afterwards. *)
+
 (** {2 Others who write meanwhile} *)
 
 val leave_out : t -> string -> unit

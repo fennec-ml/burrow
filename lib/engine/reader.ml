@@ -16,7 +16,7 @@ type source = { next : int -> Raw.t list; pass : (int -> int) option; at_end : u
 
 let scanning (w : _ Catalog.work) records selector ~wanted (way : Way.t) =
   let matches = matches w selector and test = test selector way in
-  let scan, close = Way.scan w.txn records way ~at_once:(min at_once wanted) in
+  let scan, close = Way.scan w records way ~at_once:(min at_once wanted) in
   { next = (fun most -> let batch = Scan.next scan test ~most in if way.plan.exact then batch else List.filter matches batch);
     pass = (if way.plan.exact then Some (fun most -> Scan.skip scan ~most) else None);
     at_end = (fun () -> Scan.at_end scan);
@@ -30,7 +30,7 @@ let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted way (n : 
     if not (matches raw) then None
     else let d = distance (Raw.decode ~only:[ path.name ] raw) in if Geo.is_in_range near.centre d then Some d else None
   in
-  let search, close = Way.nearest w.txn records ~at_once:(min at_once wanted) way n near.centre in
+  let search, close = Way.nearest w records ~at_once:(min at_once wanted) way n near.centre in
   let most = ref (if wanted <= at_once then wanted else 32) in
   let next wanted =
     let found = Near.next search ~path ~certain:n.certain ~others:(Matcher.test near.others) ~most:(min wanted !most) ~measure in
@@ -101,7 +101,7 @@ let sorted (w : _ Catalog.work) records selector order ~skip ~limit way : Raw.t 
   let only = List.map (fun (name, _) -> Path.top name) (Sorter.fields order) in
   let encoded (v, down) = let e = Key_codec.encode v in if down then Key_codec.complement e else e in
   let key raw = String.concat "" (List.map encoded (Sorter.keys order (Raw.decode ~only raw))) in
-  let scan, close_scan = Way.scan w.txn records way in
+  let scan, close_scan = Way.scan w records way in
   let sort = Sort.create ~skip ~limit in
   let close = Store.hold w.txn (fun () -> Sort.close sort) in
   while not (Scan.at_end scan) do
@@ -237,7 +237,7 @@ let count (w : _ Catalog.work) c ?(most = max_int) selector =
   | Some records when Matcher.is_all selector -> min most (Store.entries w.txn records)
   | Some records ->
     let way = Way.choose w c records selector Sorter.none ~reading:false ~wanted:most in
-    let scan, close = Way.scan w.txn records way and test = test selector way and matches = matches w selector in
+    let scan, close = Way.scan w records way and test = test selector way and matches = matches w selector in
     let rec go n =
       Catalog.keep_pace w;
       if n >= most || Scan.at_end scan then (close (); Way.matched way n; min n most)

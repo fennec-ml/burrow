@@ -116,10 +116,10 @@ let%test_unit "gathered and sorted, or one after the other" =
           let unique = List.mem_assoc "u" keys in
           let index = Catalog.add_index catalog w c (Query.Key.spec ~name ~unique ~sparse ?partial (d keys)) ~ready:false in
           match fill index with
-          | () -> Ok (List.of_seq (Store.entries_of w.txn index.table Store.everything), index.arrays, index.cut)
+          | () -> Ok (List.of_seq (Store.entries_of w.txn (Catalog.to_read w index) Store.everything), index.arrays, index.cut)
           | exception Refused.Refused (n, _) -> Error n
         in
-        let one_by_one index = let rec go from = Option.iter go (Write.fill write w c index ~from ~most:100) in go "" in
+        let one_by_one index = let rec go from = Option.iter go (Entries.fill catalog w c index ~from ~most:100) in go "" in
         let sorted index = Burrow__Build.(fill ~share:(pick [ 0; 1 lsl 40 ]) write (within store w)) c index in
         List.iter
           (fun (what, spec) -> check what (build (what ^ " so") spec sorted = build (what ^ " and so") spec one_by_one))
@@ -136,6 +136,42 @@ let%test_unit "gathered and sorted, or one after the other" =
         List.iter (fun after -> after ()) (List.rev w.after)
       done;
       Store.close store)
+
+let sound what db c = check what (Check.is_sound (Engine.check db c))
+
+let%test_unit "one goes and comes back among many writes" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" and tx = Engine.begin_txn db in
+      let insert_from first = for n = first to first + 99 do ignore (Engine.insert db ~tx c (doc n [ ("n", i n) ])) done in
+      let make () = Engine.ensure_index db ~tx c ~name:"n_1" ~keys:(d [ ("n", up) ]) ~unique:false ~sparse:false in
+      make ();
+      insert_from 0;
+      Engine.drop_index db ~tx c ~name:"n_1";
+      ignore (Engine.remove db ~tx c (d [ ("_id", i 7) ]));
+      insert_from 100;
+      make ();
+      insert_from 200;
+      let found = Engine.count db ~tx c (d [ ("n", d [ ("$gte", i 50) ]) ]) in
+      Engine.commit_txn db tx;
+      check "all of them" (found = 250);
+      sound "and no others" db c)
+
+let%test_unit "the last word counts, if one transaction writes a document again and again" =
+  with_docs (List.init 20 (fun n -> doc n [ ("n", i 0) ])) (fun db c ->
+      index db c [ ("n", up) ];
+      Engine.together db (fun tx ->
+          for _ = 1 to 5000 do
+            ignore (Engine.update db ~tx c ~multi:false ~upsert:false (d [ ("_id", i (Random.int 20)) ]) (set [ ("n", i (Random.int 5)) ]))
+          done);
+      sound "each lies where its value is now" db c)
+
+let%test_unit "more entries in one transaction than wait for each other" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      index db c [ ("text", up) ];
+      let text n = s (Printf.sprintf "%d%s" (n * 7919 mod 15_000) (String.make 1300 'x')) in
+      ignore (Engine.insert_many db c (List.init 15_000 (fun n -> doc n [ ("text", text n) ])));
+      sound "each is there" db c)
 
 let%test_unit "a build that was interrupted is done when the database is opened" =
   let dir = directory () in

@@ -20,4 +20,4 @@ let find (w : _ Catalog.work) (c : Catalog.collection) id =
   else
     let index = List.find (fun (i : Catalog.index) -> i.spec.name = Key.id.name) c.indexes in
     let key = Index.shorten (Key_codec.encode id) in
-    match List.of_seq (Store.entries_of w.txn index.table ~most:1 (Plan.point key)) with (_, place) :: _ -> Some place | [] -> None
+    match List.of_seq (Store.entries_of w.txn (Catalog.to_read w index) ~most:1 (Plan.point key)) with (_, place) :: _ -> Some place | [] -> None

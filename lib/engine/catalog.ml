@@ -1,6 +1,8 @@
+type table = Store.db
+
 type index = {
   spec : Query.Key.spec;
-  table : Store.db;
+  table : table;
   mutable arrays : int list;
   mutable cut : bool;
   mutable ready : bool;
@@ -42,17 +44,33 @@ type +'m work = {
   mutable invalid : Bson.t option;
   mutable unchecked : bool;
   mutable verbatim : bool;
+  mutable written : int;
+  mutable gathered : (index * Filling.t) list;
 }
   constraint 'm = [< `R | `W ]
 
 let work txn =
   { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; effort = None; hint = None; clash = None; invalid = None;
-    unchecked = false; verbatim = false }
+    unchecked = false; verbatim = false; written = 0; gathered = [] }
 
 let changed w c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
 
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
+
+let gathered w index =
+  match List.assq_opt index w.gathered with
+  | Some entries -> entries
+  | None -> let entries = Filling.create () in w.gathered <- (index, entries) :: w.gathered; entries
+
+let settle w =
+  let gathered = w.gathered in
+  w.written <- 0;
+  w.gathered <- [];
+  List.iter (fun (index, entries) -> Store.settle w.txn index.table entries) gathered
+
+let to_write index = index.table
+let to_read w index = if List.mem_assq index w.gathered then invalid_arg "Catalog: an index is read that is not settled"; index.table
 let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
 let kind w c = match w.kinds with [] -> c.kind | changed -> Option.value ~default:c.kind (List.assq_opt c changed)
 
@@ -203,6 +221,7 @@ let create t w c =
     db
 
 let drop t w c =
+  settle w;
   Option.iter (Store.clear w.txn) (table w c);
   List.iter
     (fun i ->
@@ -220,6 +239,7 @@ let copy (w : [ `W ] work) from into =
 
 (* [into] is not listed, or dropped in the same transaction *)
 let rename t w c into =
+  settle w;
   let records = Store.db w.txn (records_table into.name) in
   Option.iter (fun from -> copy w from records) (table w c);
   Option.iter (Store.put w.txn t.meta (tally_key into.name)) (Store.get w.txn t.meta (tally_key c.name));
@@ -305,6 +325,7 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   index
 
 let drop_index t w c index =
+  settle w;
   Store.clear w.txn index.table;
   ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
   touch t w;
@@ -312,6 +333,7 @@ let drop_index t w c index =
 
 (* Its entries stay: this is for what they do not depend on. *)
 let set_spec t w c index spec =
+  settle w;
   save_index t w c spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index);
   let changed = { index with spec } in
   set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)

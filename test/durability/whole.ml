@@ -81,7 +81,7 @@ let check_pages file =
 
 let check_index txn (index : Catalog.index) docs =
   let expected = List.concat_map (fun (id, doc) -> List.map (fun key -> (key ^ id, id)) (Index.entries index.spec doc).keys) docs in
-  if List.sort compare expected <> List.of_seq (Store.entries_of txn index.table Store.everything) then
+  if List.sort compare expected <> List.of_seq (Store.entries_of txn (Catalog.to_write index) Store.everything) then
     failwith (Printf.sprintf "the index %s does not agree with the documents" index.spec.name)
 
 let check_collection txn (c : Catalog.collection) =

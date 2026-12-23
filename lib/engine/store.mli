@@ -102,14 +102,18 @@ val add : [ `W ] txn -> db -> string -> string -> bool
 (** [false] if the key is there already; nothing is written then. *)
 
 val del : [ `W ] txn -> db -> string -> bool
-(** What {!Filling} does with files goes on in another thread, next to the database. *)
+val clear : [ `W ] txn -> db -> unit
+
+(** Many entries at a time. What {!Filling} does with files goes on in another thread, next to the database. *)
 
 val put_aside : t -> Filling.t -> unit
 val arrange : t -> Filling.t -> unit
+
 val fill : [ `W ] txn -> db -> Filling.t -> unique:bool -> Filling.next
 (** {!Filling.put}. *)
 
-val clear : [ `W ] txn -> db -> unit
+val settle : _ txn -> db -> Filling.t -> unit
+(** {!Filling.settle}. Only what writes can have anything to settle. *)
 
 type range = Scan.range = { lo : string; hi : string option }
 (** The keys from [lo] up to and without [hi]. *)

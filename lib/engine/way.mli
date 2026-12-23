@@ -28,10 +28,10 @@ val explain : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> Bson.t
 val one_id : t -> string option
 (** The key of the one document that it is about. *)
 
-val scan : _ Store.txn -> Store.db -> ?at_once:int -> t -> Burrow_raw.Scan.t * (unit -> unit)
+val scan : _ Catalog.work -> Store.db -> ?at_once:int -> t -> Burrow_raw.Scan.t * (unit -> unit)
 (** What it leads to, see {!Store.scan}. *)
 
-val nearest : _ Store.txn -> Store.db -> at_once:int -> t -> Catalog.index Query.Plan.nearest -> Query.Geo.centre -> Burrow_raw.Near.t * (unit -> unit)
+val nearest : _ Catalog.work -> Store.db -> at_once:int -> t -> Catalog.index Query.Plan.nearest -> Query.Geo.centre -> Burrow_raw.Near.t * (unit -> unit)
 
 val by_key : t -> found:bool -> unit
 (** That document was looked up. *)

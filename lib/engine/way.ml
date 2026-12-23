@@ -7,12 +7,12 @@ let on_scan : (string -> selector:Bson.t -> unit) ref = ref (fun _ ~selector:_ -
 
 (* ---- choosing ------------------------------------------------------------------------------------- *)
 
-let table records (s : Catalog.index Plan.scan) = match s.source with Records -> records | Entries i -> i.table
+let table w records (s : Catalog.index Plan.scan) = match s.source with Records -> records | Entries i -> Catalog.to_read w i
 
 (* of many ranges only some are looked at *)
-let estimate txn records scan =
-  let ranges = List.concat_map Plan.all_ranges (Index.fit scan).runs and table = table records scan in
-  let count = List.fold_left (fun n range -> n + Store.estimate txn table range) 0 in
+let estimate (w : _ Catalog.work) records scan =
+  let ranges = List.concat_map Plan.all_ranges (Index.fit scan).runs and table = table w records scan in
+  let count = List.fold_left (fun n range -> n + Store.estimate w.txn table range) 0 in
   let all = List.length ranges and most = 16 in
   if all <= most then count ranges
   else
@@ -32,7 +32,7 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     as_inserted = false;
     by_distance = true;
     documents = Store.entries w.txn records;
-    estimate = estimate w.txn records;
+    estimate = estimate w records;
     costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
 
 let from_key_to_key (source : unit Plan.source) (spec : Key.spec) ~min ~max : Plan.range =
@@ -85,15 +85,15 @@ let explain w c records plan = Plan.explain (collection w c records) plan
 let one_id way =
   match way.plan.scans with [ { source = Records; points = true; runs = [ { ranges = [ { lo; _ } ]; _ } ]; _ } ] -> Some lo | _ -> None
 
-let run records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
+let run w records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
   let index = match s.source with Records -> false | Entries _ -> true in
   (* in the range of an id there is room for one key *)
   let only (r : Plan.range) = { r with hi = Some (r.lo ^ "\000") } in
-  { table = table records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values }
+  { table = table w records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values }
 
-let part records scans : Scan.part =
+let part w records scans : Scan.part =
   { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans;
-    runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run records s) s.runs) scans;
+    runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run w records s) s.runs) scans;
     certain = List.for_all (fun (s : _ Plan.scan) -> s.certain) scans }
 
 (* What was read of each run, scan by scan. If there are two parts of one scan, both have all of its runs. *)
@@ -108,19 +108,19 @@ let passed (plan : plan) counts =
   in
   Array.concat (List.map of_scan plan.scans)
 
-let scan txn records ?at_once { plan; look } =
+let scan (w : _ Catalog.work) records ?at_once { plan; look } =
   let parts = if plan.merged then [ plan.scans ] else List.map (fun s -> [ s ]) (List.concat_map Plan.parts plan.scans) in
   let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
   let whole = if plan.exact then max_int else Index.whole (Entries ()) in
   let tell look scan = Effort.read look (passed plan (Scan.passed scan)) ~documents:(Scan.documents scan) in
-  Store.scan txn ~records ~how:{ once; each = 0; whole } ?at_once ?ending:(Option.map tell look) (List.map (part records) parts)
+  Store.scan w.txn ~records ~how:{ once; each = 0; whole } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
 
-let nearest txn records ~at_once { look; _ } (n : Catalog.index Plan.nearest) centre =
+let nearest (w : _ Catalog.work) records ~at_once { look; _ } (n : Catalog.index Plan.nearest) centre =
   let way : Near.way =
-    { table = n.index.table; begins = n.begins; values = n.beside; frame = n.frame; points = n.points; once = n.again; whole = Index.whole (Entries n.index) }
+    { table = Catalog.to_read w n.index; begins = n.begins; values = n.beside; frame = n.frame; points = n.points; once = n.again; whole = Index.whole (Entries n.index) }
   in
   let tell look near = Effort.read look [| Near.keys near |] ~documents:(Near.documents near) in
-  Store.nearest txn ~records ~at_once ?ending:(Option.map tell look) way centre
+  Store.nearest w.txn ~records ~at_once ?ending:(Option.map tell look) way centre
 
 let by_key { look; _ } ~found = if found then Option.iter (fun look -> Effort.read look [| 1 |] ~documents:1) look
 let matched { look; _ } n = Option.iter (fun look -> Effort.matched look n) look
