@@ -1,4 +1,5 @@
-# Which documents a selector finds. A question brings its own documents, and the answer is the positions of those that match.
+# Which documents a selector finds. A question brings its own documents, and the answer is the positions of those that match. With a
+# "key" it is what distinct finds there.
 
 # ---- the order of values
 
@@ -77,6 +78,36 @@
 {"docs":[],"q":{"a":{"$type":0}}}
 => {"error":{"$numberInt":"2"}}
 
+# ---- a path that ends with a dot leads to an array, but not into it
+
+{"docs":[{"b":[0]},{"b":[{"":0}]},{"b":{"":0}},{"b":0},{"b":[]},{"b":[[0]]},{"b":{"":[0]}},{"b":[{"":[0]}]},{}],"q":{"b.":0}}
+=> [{"$numberInt":"0"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"docs":[{"b":[0]},{"b":[{"":0}]},{"b":{"":0}},{"b":0},{"b":[]},{"b":[[0]]},{"b":{"":[0]}},{"b":[{"":[0]}]},{}],"q":{"b.":null}}
+=> [{"$numberInt":"3"},{"$numberInt":"8"}]
+{"docs":[{"b":[0]},{"b":[{"":0}]},{"b":{"":0}},{"b":0},{"b":[]},{"b":[[0]]},{"b":{"":[0]}},{"b":[{"":[0]}]},{}],"q":{"b.":{"$exists":true}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"}]
+{"docs":[{"b":[0]},{"b":[{"":0}]},{"b":{"":0}},{"b":0},{"b":[]},{"b":[[0]]},{"b":{"":[0]}},{"b":[{"":[0]}]},{}],"q":{"b.":{"$size":1}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"}]
+{"docs":[{"b":[0]},{"b":[{"":0}]},{"b":{"":0}},{"b":0},{"b":[]},{"b":[[0]]},{"b":{"":[0]}},{"b":[{"":[0]}]},{}],"q":{"b.":{"$elemMatch":{"$gte":0}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"6"}]
+{"docs":[{"b":[0]},{"b":[{"":0}]},{"b":{"":0}},{"b":0},{"b":[]},{"b":[[0]]},{"b":{"":[0]}},{"b":[{"":[0]}]},{}],"q":{"b..":0}}
+=> [{"$numberInt":"6"},{"$numberInt":"7"}]
+{"docs":[{"b":[0]},{"b":[{"":0}]},{"b":{"":0}},{"b":0},{"b":[]},{"b":[[0]]},{"b":{"":[0]}},{"b":[{"":[0]}]},{}],"q":{"b.0.":0}}
+=> [{"$numberInt":"1"},{"$numberInt":"5"},{"$numberInt":"7"}]
+{"docs":[{"":0},{"":[0]},{"":{"":0}},{"":[{"":0}]},{"b":0}],"q":{".":0}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"}]
+
+# ---- distinct: any number, 01 too, is for an array the number of an element, and never a name
+
+{"docs":[{"a":[{"01":1,"1":2},{"01":3}]},{"a":{"01":4,"1":5}},{"a":[[6,7],[8]]}],"key":"a.01"}
+=> [{"$numberInt":"4"}]
+{"docs":[{"a":[{"01":1,"1":2},{"01":3}]},{"a":{"01":4,"1":5}},{"a":[[6,7],[8]]}],"key":"a.1"}
+=> [{"$numberInt":"5"},{"$numberInt":"8"},{"01":{"$numberInt":"3"}}]
+{"docs":[{"a":[{"01":[1,2]}]},{"a":[{"b":3},4]}],"key":"a.0.01"}
+=> [{"$numberInt":"1"},{"$numberInt":"2"}]
+{"docs":[{"a":[{"99999999999":1}]},{"a":{"99999999999":2}}],"key":"a.99999999999"}
+=> [{"$numberInt":"2"}]
+
 # ---- $regex and $options are one condition
 
 {"docs":[{"a":"XAY"}],"q":{"a":{"$options":"i","$regex":"a"}}}
@@ -141,6 +172,13 @@
 
 # ---- the syntax of $regex is that of PCRE2
 
+# a pattern of nothing is in every text
+{"docs":[{"a":"x"},{"a":""},{"a":5},{"a":["y",1]},{}],"q":{"a":{"$regex":""}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"3"}]
+{"docs":[{"a":"x"},{"a":""},{"a":5},{"a":["y",1]},{}],"q":{"a":{"$in":[{"$regularExpression":{"pattern":"","options":""}}]}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"3"}]
+{"docs":[{"a":"x"},{"a":""},{"a":5},{"a":["y",1]},{}],"q":{"a":{"$not":{"$regularExpression":{"pattern":"^","options":""}}}}}
+=> [{"$numberInt":"2"},{"$numberInt":"4"}]
 {"docs":[{"a":"s"},{"a":"S"},{"a":"ſ"},{"a":"ß"},{"a":"ẞ"},{"a":"ss"},{"a":"k"},{"a":"K"},{"a":"Σ"},{"a":"ς"}],"q":{"a":{"$regex":"^[sßkσ]$","$options":"i"}}}
 => [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"8"},{"$numberInt":"9"}]
 {"docs":[{"a":"]"},{"a":"a-"},{"a":"_1"},{"a":"é"},{"a":"^"}],"q":{"a":{"$regex":"^[]\\w-]+$"}}}

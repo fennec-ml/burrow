@@ -30,12 +30,13 @@ const find = (name) => (c) => {
   const docs = batch({ find: name, filter: c.q || {}, ...(near ? {} : { sort: { _id: 1 } }), ...some(c, ["sort", "skip", "limit"]), projection: c.fields || {}, batchSize: 1000 });
   return c.fields ? docs : ids(docs);
 };
+const distinct = (name) => (c) => run({ distinct: name, key: c.key, query: c.q || {} }).values;
 const topics = {
   values: find("values"),
   find: find("docs"),
   projection: find("docs"),
   sort: find("lists"),
-  distinct: (c) => run({ distinct: "docs", key: c.key, query: c.q || {} }).values,
+  distinct: distinct("docs"),
   indexes: (c) => {
     fill("i", []);
     const named = (d) => ({ name: Object.entries(d.key).map(([k, v]) => `${k}_${v}`).join("_"), ...d });
@@ -45,7 +46,7 @@ const topics = {
     };
   },
   geo: find("places"),
-  matching: (c) => { refill("m", c.docs.map((d, i) => ({ _id: i, ...d }))); return find("m")(c); },
+  matching: (c) => { refill("m", c.docs.map((d, i) => ({ _id: i, ...d }))); return (c.key ? distinct : find)("m")(c); },
   update: (c) => {
     refill("u", c.d ? [Object.assign({ _id: 1 }, c.d)] : []);
     const r = update(c);

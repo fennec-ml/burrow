@@ -153,7 +153,7 @@ let find_one t ?selector ?sort ?skip ?fields () = first (find t ?selector ?sort 
 
 let distinct t ~key ?selector () =
   let cur = find t ?selector () in
-  Distinct.values (Path.parse key) (Seq.map snd (selected cur))
+  Distinct.values (Distinct.path key) (Seq.map snd (selected cur))
 
 (* ---- writing ------------------------------------------------------------------------ *)
 
