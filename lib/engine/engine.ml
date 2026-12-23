@@ -968,7 +968,12 @@ let oplog_sizes t =
   let documents, bytes = reading t (fun w -> Oplog.size t.log w.txn) in
   { documents; weight = bytes; exact = true; bytes; index_bytes = [] }
 
-let settle t time = if not (Store.settle (store t) time) then submit t ~alone:true ignore
+(* Who is just ending his transaction has its time already, which is over in a moment. The next one gets a later time, and may take long: he is not
+   waited for. *)
+let settle t time =
+  let store = store t in
+  let rec wait before = if Store.newest store = before && not (Store.settle store time) then begin Waiting.a_moment (); wait before end in
+  if not (Store.settle store time) then wait (Store.newest store)
 
 let oplog_at t time =
   settle t (min time (Clock.now ()));

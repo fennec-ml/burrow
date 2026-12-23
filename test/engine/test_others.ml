@@ -5,8 +5,12 @@ let doc n more = d (("_id", i n) :: more)
 
 (* ---- the other one ----------------------------------------------------------------------------------------- *)
 
+let store dir = Store.open_ ~map_size:(1 lsl 26) ~durability:No_sync dir
+let wait_for_file dir name = let limit = Unix.gettimeofday () +. 20. in while not (Sys.file_exists (Filename.concat dir name)) && Unix.gettimeofday () < limit do Unix.sleepf 0.001 done
+let make_file dir name = close_out (open_out (Filename.concat dir name))
+
 (* Between two steps it waits until there is a document with their number in "ready". *)
-let child dir what =
+let write dir what =
   eio (fun sw ->
       let db = Engine.open_ ~sw ~durability:(if what = "killed" then Relaxed else No_sync) dir in
       let c = Engine.collection db "t" and ready = Engine.collection db "ready" in
@@ -36,6 +40,14 @@ let child dir what =
          done
        | _ -> ());
       Engine.close db)
+
+(* This one is not in the middle of a transaction. *)
+let give_a_time dir = ignore (Store.give_time (store dir)); make_file dir "given"; wait_for_file dir "seen"
+
+let child dir = function
+  | "gives a time" -> give_a_time dir
+  | "writes nothing" -> Store.write (store dir) ignore
+  | what -> write dir what
 
 let with_other dir what f =
   let pid = spawn dir what in
@@ -128,5 +140,22 @@ let%test_unit "who waits is woken, and does not look before" =
           (* at first, once it listens, and for the write; a safety look may come between *)
           check_eq "looked" ~show:string_of_int ~expected:3 ~got:(min 3 !looked);
           ignore (Engine.insert_many db ready [ doc 2 []; doc 3 [] ])))
+
+let%test_unit "that a time is being given is over with who gives it, and with nobody else" =
+  let dir = directory () in
+  let store = store dir in
+  let settled () = Store.settle store (Clock.now ()) and ends pid = check "it ended well" (ended pid = WEXITED 0) in
+  let other = spawn dir "gives a time" in
+  wait_for_file dir "given";
+  check "what he writes may be earlier" (not (settled ()));
+  make_file dir "seen";
+  ends other;
+  check "he has gone without writing it" (settled ());
+  ignore (Store.give_time store);
+  ends (spawn dir "writes nothing");
+  check "no other process ends that" (not (settled ()));
+  Store.write store ignore;
+  check "but a transaction of this one" (settled ());
+  Store.close store
 
 let () = run_or_be child

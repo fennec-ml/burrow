@@ -32,7 +32,7 @@ typedef struct {
   _Atomic uint64_t synced;      /* the last state that is on the disk, and recorded there */
   _Atomic uint64_t recorded[2]; /* the states that a power failure may lead back to */
   _Atomic uint32_t waits;       /* the process that wants to hear of more; see bell.c */
-  _Atomic uint32_t giving;      /* a time is being given to what is written */
+  _Atomic uint32_t giving;      /* the process that is giving a time to what it writes */
   _Atomic uint64_t settled;     /* and it is later than this */
 } burrow_shared;
 
@@ -195,7 +195,7 @@ void burrow_bell_wait(burrow_env *);
 void burrow_bell_ring(burrow_env *);
 
 /* The time that a transaction gets, shortly before it is committed, has to be later than the one that comes back. That it
-   is given is over with the transaction. */
+   is given is over with the transaction, or when the process is killed. */
 uint64_t burrow_time_give(burrow_env *);
 void burrow_time_given(burrow_env *);
 

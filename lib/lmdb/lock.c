@@ -9,14 +9,14 @@ enum { SPINS = 100, NAP = 50 /* microseconds */ };
 
 static const uint32_t nobody = UINT32_MAX;
 
-static int alive(int file, uint32_t process) {
+int burrow_lock_alive(const burrow_lock *k, uint32_t process) {
   struct flock l;
   memset(&l, 0, sizeof l);
   l.l_type = F_WRLCK;
   l.l_whence = SEEK_SET;
   l.l_start = process;
   l.l_len = 1;
-  return fcntl(file, F_GETLK, &l) != 0 || l.l_type != F_UNLCK;
+  return fcntl(k->file, F_GETLK, &l) != 0 || l.l_type != F_UNLCK;
 }
 
 static int taken(burrow_lock *l, uint32_t *holder) {
@@ -38,7 +38,7 @@ int burrow_lock_take(burrow_lock *l, int wait) {
   let_others_go_first(l);
   for (int tries = 0; !taken(l, &holder); tries++) {
     if (tries < SPINS) continue;
-    if (holder != l->me && !alive(l->file, holder) && atomic_compare_exchange_strong(&l->word->holder, &holder, l->me)) {
+    if (holder != l->me && !burrow_lock_alive(l, holder) && atomic_compare_exchange_strong(&l->word->holder, &holder, l->me)) {
       rc = EOWNERDEAD;
       break;
     }

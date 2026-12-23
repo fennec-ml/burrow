@@ -549,6 +549,7 @@ static int open_with(burrow_env *b, size_t map, unsigned max_dbs, unsigned max_r
   burrow_lock_disown(&b->readers);
   burrow_lock_disown(&b->writer);
   burrow_lock_disown(&b->recorder);
+  burrow_time_given(b);
   /* LMDB has the file open a second time for the last page of a commit, which is written otherwise here. A process can have thousands of databases. */
   close(env->me_mfd);
   env->me_mfd = INVALID_HANDLE_VALUE;
