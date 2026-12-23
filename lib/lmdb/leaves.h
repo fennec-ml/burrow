@@ -31,7 +31,7 @@ int walk_skip(walk *w, size_t most, size_t *passed);
    [far] says whether that has saved more than it took. */
 int walk_to(walk *w, MDB_val key, int *far);
 
-/* About how many entries there are from lo to before hi. It is right if they are all in one leaf. */
+/* About how many entries there are from lo to before hi. It is exact if they are in one leaf or in two. */
 int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n);
 
 /* The data for each key, and where the key itself lies; data.mv_data is NULL if there is no such record. */

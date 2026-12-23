@@ -191,15 +191,23 @@ let%test_unit "values in keys" =
       done)
 
 let%test_unit "estimates" =
-  with_table (fun txn table ->
-      let n = 20_000 in
-      List.iter (fun n -> L.put txn table (key n) (String.make 40 'x')) (List.init n Fun.id);
-      List.iter
-        (fun (from, to_) ->
-          let got = Scan.estimate txn table { lo = key from; hi = Some (key to_) } and real = to_ - from in
-          check (Printf.sprintf "%d from %d: %d" real from got) (abs (got - real) <= max 40 (real / 4)))
-        [ (0, 5); (17, 17); (100, 130); (5, 900); (400, 9000); (0, 20_000); (19_000, 20_000); (10_000, 9_000 + 1_010) ];
-      check "all" (abs (Scan.estimate txn table everything - n) < 2))
+  Random.init 5;
+  let n = 20_000 in
+  let in_any_order = List.map snd (List.sort Stdlib.compare (List.init n (fun n -> (Random.bits (), n)))) in
+  List.iter
+    (fun numbers ->
+      with_table (fun txn table ->
+          List.iter (fun n -> L.put txn table (key n) (String.make 40 'x')) numbers;
+          let estimate from to_ = Scan.estimate txn table { lo = key from; hi = Some (key to_) } in
+          let near from to_ =
+            let got = estimate from to_ and real = to_ - from in
+            check (Printf.sprintf "%d from %d: %d" real from got) (abs (got - real) <= real / 3)
+          in
+          List.iter (fun (from, to_) -> near from to_) [ (0, 5); (17, 17); (100, 110); (5, 900); (400, 9000); (0, 20_000); (19_000, 20_000); (10_000, 10_010) ];
+          for _ = 1 to 200 do let from = Random.int n in near from (from + Random.int (n - from)) done;
+          check_eq "the other way round" ~show:string_of_int ~expected:0 ~got:(estimate 900 5);
+          check "all" (abs (Scan.estimate txn table everything - n) <= 1)))
+    [ List.init n Fun.id; in_any_order ]
 
 let answer f = match f () with ids -> Ok ids | exception Query.Refused.Refused (code, _) -> Error code
 

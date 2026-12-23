@@ -52,4 +52,4 @@ val skip : t -> most:int -> int
 (** Passes over so many. *)
 
 val estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> range -> int
-(** About how many keys there are. It takes a few steps, however many they are, and is right if they lie close together. *)
+(** About how many keys there are. It takes a few steps, however many they are, and is exact if they lie close together. *)

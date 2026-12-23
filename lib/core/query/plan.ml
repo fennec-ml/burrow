@@ -178,6 +178,7 @@ type 'i way = {
   narrow : bool;
   sure : bool;  (** hardly more than one document *)
   order : string list;  (** see {!follow} *)
+  width : int;  (** how many fields the index has *)
 }
 
 (* runs that need not be merged are one *)
@@ -187,7 +188,7 @@ let way t sort (c : _ candidate) =
   let one_place = match c.scan.source with Records -> not c.narrow | Entries _ -> List.for_all (function _, One _ -> true | _ -> false) c.columns in
   let one = c.certain && List.compare_length_with c.scan.runs 1 <= 0 in
   { through = [ joined c ]; merged = false; sorted = one || (sort = [] && ((not t.as_inserted) || one_place)); loose = false; exact = c.exact;
-    narrow = c.narrow; sure = c.certain; order = [] }
+    narrow = c.narrow; sure = c.certain; order = []; width = List.length c.columns }
 
 let ordered t ~cut sort c =
   let turned scan = function
@@ -219,10 +220,14 @@ let cost t sort ~reading ~wanted ~sorting way =
   in
   List.fold_left (fun n scan -> n + of_scan scan) 0 way.through
 
+(* The costs are estimates. If they are about the same, it is the index with fewer fields. *)
 let least cost = function
   | [] -> None
   | [ way ] -> Some way
-  | first :: more -> Some (fst (List.fold_left (fun (a, m) b -> let n = cost b in if n < m then (b, n) else (a, m)) (first, cost first) more))
+  | first :: more ->
+    let better (a, n) (b, m) = if a.width < b.width then n <= m + (m / 8) else if a.width = b.width then n < m else n + (n / 8) < m in
+    let less a b = let b = (b, cost b) in if better b a then b else a in
+    Some (fst (List.fold_left less (first, cost first) more))
 
 (* ---- choosing --------------------------------------------------------------------------------------------------- *)
 
@@ -262,7 +267,7 @@ and branches t cost sort l others =
   let alone = List.compare_lengths beside others = 0 in
   let all ways ~sorted =
     { through = List.concat_map (fun w -> List.map (fun s -> { s with once = true }) w.through) ways; merged = sorted; sorted = sorted || (sort = [] && not t.as_inserted);
-      loose = true; exact = alone && List.for_all (fun (w : _ way) -> w.exact) ways; narrow = true; sure = List.for_all (fun w -> w.sure) ways; order = [] }
+      loose = true; exact = alone && List.for_all (fun (w : _ way) -> w.exact) ways; narrow = true; sure = List.for_all (fun w -> w.sure) ways; order = []; width = 1 }
   in
   let least ways = least (cost ~sorting:false) (List.filter (fun w -> w.narrow) ways) in
   let each = List.map (fun branch -> ways t cost sort (Facts.conjuncts branch @ beside)) l in

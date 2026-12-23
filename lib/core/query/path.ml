@@ -170,6 +170,17 @@ let enter elements = function
       | Some v when numbered = None -> follow path i p.rest v
       | Some _ -> Refused.refuse 16746 "Ambiguous field name found in array: '%s' is a field of an element, and an element" p.name)
 
+(* without an array on the way, which most documents have not *)
+let rec straight path (v : Bson.t) =
+  match v with
+  | Document fields -> (
+    match (Bson.field path.name fields, path.rest) with
+    | Some (Array _), _ -> raise_notrace Exit
+    | Some v, None -> v
+    | Some v, Some rest -> straight rest v
+    | None, _ -> Bson.Null)
+  | _ -> Bson.Null
+
 let tuples ?(sparse = false) ~parallel paths doc =
   let rec expand places =
     match List.find_opt (function Opens _ -> true | Value _ | Nothing -> false) places with
@@ -183,7 +194,9 @@ let tuples ?(sparse = false) ~parallel paths doc =
     | _ when sparse && List.for_all (fun place -> place = Nothing) places -> []
     | _ -> [ List.map (function Value v -> v | Nothing | Opens _ -> Bson.Null) places ]
   in
-  expand (List.map (fun path -> place path doc) paths)
+  match if sparse then raise_notrace Exit else List.map (fun path -> straight path doc) paths with
+  | values -> [ values ]
+  | exception Exit -> expand (List.map (fun path -> place path doc) paths)
 
 let rec put names v (doc : Bson.t) : Bson.t =
   match names with

@@ -18,8 +18,11 @@ val find : string -> t -> int option
 (** The first of those that have this very key. *)
 
 val count : t -> _ Query.Plan.scan -> int
-(** In its ranges, whatever it asks of the values. *)
+(** In its ranges, whatever it asks of the values, as the next two. *)
 
-val read : (t * _ Query.Plan.scan) list -> int Seq.t
-(** These too. In the order of the keys, or backwards, and those of one key always as they were inserted. All runs are merged.
-    A document comes as often as it has entries there. *)
+val iter : (int -> unit) -> t -> _ Query.Plan.scan -> unit
+(** All the places, in no order that means anything. *)
+
+val read : (t * _ Query.Plan.scan) list -> (int -> 'a) -> 'a Seq.t
+(** This of every place, in the order of the keys, or backwards; those of one key always as they were inserted. All runs are
+    merged. A document comes as often as it has entries there. *)

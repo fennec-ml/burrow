@@ -138,35 +138,39 @@ int walk_to(walk *w, MDB_val key, int *far) {
   return w->backwards ? walk_start(w, c->mc_txn, c->mc_dbi, w->lo, key, 1) : walk_start(w, c->mc_txn, c->mc_dbi, key, w->hi, 0);
 }
 
-/* What part of the table is before the key, as if all pages of a level had the same number of entries. Without a key it is one of
-   the ends of the table. */
-static int share(MDB_cursor *c, MDB_val *key, int end, double *before) {
+/* To the first entry that is not before the key, or without a key to one of the ends of the table. */
+static int descend(MDB_cursor *c, MDB_val *key, int end) {
   int rc = mdb_page_search(c, key, end);
-  double width = 1;
-  *before = 0;
   if (rc != MDB_SUCCESS) return rc;
   if (end == 0) place(c, key);
   else c->mc_ki[c->mc_top] = end == MDB_PS_LAST ? NUMKEYS(c->mc_pg[c->mc_top]) : 0;
-  for (unsigned int i = 0; i <= c->mc_top; i++) {
-    width /= NUMKEYS(c->mc_pg[i]) ? NUMKEYS(c->mc_pg[i]) : 1;
-    *before += width * c->mc_ki[i];
-  }
   return MDB_SUCCESS;
 }
 
+/* Two ways down the tree, and on each level how far they are from one another. The pages between them are not looked at: they are
+   taken for the average of their level, which is known. So it is exact as long as there are none between them. */
 int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n) {
   MDB_cursor from, to;
-  double first, last;
   int rc = usable(txn, table);
   *n = 0;
   if (rc != MDB_SUCCESS) return rc;
   mdb_cursor_init(&from, txn, table, NULL);
   mdb_cursor_init(&to, txn, table, NULL);
-  if ((rc = share(&from, &lo, lo.mv_size ? 0 : MDB_PS_FIRST, &first)) == MDB_SUCCESS) rc = share(&to, &hi, hi.mv_data ? 0 : MDB_PS_LAST, &last);
+  if ((rc = descend(&from, &lo, lo.mv_size ? 0 : MDB_PS_FIRST)) == MDB_SUCCESS) rc = descend(&to, &hi, hi.mv_data ? 0 : MDB_PS_LAST);
   if (rc != MDB_SUCCESS) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
-  if (from.mc_pg[from.mc_top] == to.mc_pg[to.mc_top])
-    *n = to.mc_ki[to.mc_top] > from.mc_ki[from.mc_top] ? to.mc_ki[to.mc_top] - from.mc_ki[from.mc_top] : 0;
-  else if (last > first) *n = (size_t)((last - first) * txn->mt_dbs[table].md_entries) | 1; /* some */
+  MDB_db *all = &txn->mt_dbs[table];
+  double pages = 1, above = 0, far = 0; /* pages of this level, and of those above it */
+  for (int i = 0, leaf = from.mc_top; i <= leaf; i++) {
+    MDB_page *a = from.mc_pg[i], *b = to.mc_pg[i];
+    above += pages;
+    double below = i == leaf ? all->md_entries : i == leaf - 1 ? all->md_leaf_pages : i == leaf - 2 ? all->md_branch_pages - above
+                 : pages * (NUMKEYS(a) + NUMKEYS(b)) / 2;
+    double between = far > 1 && pages > 2 ? (far - 1) * (below - NUMKEYS(a) - NUMKEYS(b)) / (pages - 2) : 0;
+    far = a == b ? (double)to.mc_ki[i] - from.mc_ki[i] : NUMKEYS(a) - from.mc_ki[i] + between + to.mc_ki[i];
+    if (far < 0) return MDB_SUCCESS;
+    pages = below;
+  }
+  *n = (size_t)(far + 0.5);
   return MDB_SUCCESS;
 }
 
