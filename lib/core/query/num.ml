@@ -36,10 +36,8 @@ let mul = arithmetic mul_long ( *. ) Decimal.mul
 let to_int64 = function
   | Int n -> Some (Int64.of_int n)
   | Int64 n -> Some n
-  | (Float _ | Decimal128 _) as v -> (
-    match as_float v with
-    | Some f when Float.is_integer f && f >= -9223372036854775808. && f < 9223372036854775808. -> Some (Int64.of_float f)
-    | _ -> None)
+  | Float f when Float.is_integer f && f >= -9223372036854775808. && f < 9223372036854775808. -> Some (Int64.of_float f)
+  | Decimal128 _ as v -> Decimal.to_int64 (decimal v)
   | _ -> None
 
 let float_to_string f =
