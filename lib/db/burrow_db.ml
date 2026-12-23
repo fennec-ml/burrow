@@ -63,7 +63,7 @@ let rem db (c : Driver.collection) = match Tx.current () with Some tx -> c.withi
 
 (* the open transaction, if there is one, which this makes part of it *)
 let session e = Option.map (fun tx -> Tx.in_engine tx e) (Tx.current ())
-let writing m = Option.iter (fun tx -> Tx.touch tx m) (Tx.current ())
+let mem m = match Tx.current () with Some tx -> Tx.in_memory tx m | None -> m
 
 (* the id is made here, so that it is the same kind everywhere, and finds the document again as a string *)
 let insert t d =
@@ -75,14 +75,14 @@ let insert t d =
       (id, Bson.Document (("_id", Bson.String id) :: Bson.fields d))
   in
   (match t with
-   | Mem m -> writing m.it; ignore (Minimongo.insert m.it d)
+   | Mem m -> ignore (Minimongo.insert (mem m.it) d)
    | Rem (db, c, _) -> (rem db c).insert d
    | Emb (e, c) -> ignore (Engine.insert e ?tx:(session e) c d));
   id
 
 let update t ~multi ~upsert ?filters selector change =
   match t with
-  | Mem m -> writing m.it; Minimongo.update m.it ~multi ~upsert ?filters selector change
+  | Mem m -> Minimongo.update (mem m.it) ~multi ~upsert ?filters selector change
   | Rem (db, c, _) -> (rem db c).update ~multi ~upsert ?filters selector change
   | Emb (e, c) ->
     let r = Engine.update e ?tx:(session e) c ~multi ~upsert ?filters selector change in
@@ -90,13 +90,13 @@ let update t ~multi ~upsert ?filters selector change =
 
 let remove t selector =
   match t with
-  | Mem m -> writing m.it; Minimongo.remove m.it selector
+  | Mem m -> Minimongo.remove (mem m.it) selector
   | Rem (db, c, _) -> (rem db c).remove selector
   | Emb (e, c) -> Engine.remove e ?tx:(session e) c selector
 
 let find t (q : Backend.query) =
   match t with
-  | Mem m -> Memory.find m.it q
+  | Mem m -> Memory.find (mem m.it) q
   | Rem (db, c, _) -> (rem db c).find q
   | Emb (e, c) -> Engine.find e ?tx:(session e) c ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields q.selector
 
@@ -117,19 +117,19 @@ let iter ?(size = 1000) t (q : Backend.query) f =
 
 let count t selector =
   match t with
-  | Mem m -> Memory.count m.it selector
+  | Mem m -> Memory.count (mem m.it) selector
   | Rem (db, c, _) -> (rem db c).count selector
   | Emb (e, c) -> Engine.count e ?tx:(session e) c selector
 
 let aggregate t stages =
   match t with
-  | Mem m -> Minimongo.aggregate ~others:(fun name -> let c = m.others name in writing c; c) m.it stages
+  | Mem m -> Minimongo.aggregate ~others:(fun name -> mem (m.others name)) (mem m.it) stages
   | Rem (db, c, _) -> (rem db c).aggregate stages
   | Emb (e, c) -> Engine.aggregate e ?tx:(session e) c stages
 
 let distinct t key selector =
   match t with
-  | Mem m -> Memory.distinct m.it key selector
+  | Mem m -> Memory.distinct (mem m.it) key selector
   | Rem (db, c, _) -> (rem db c).distinct key selector
   | Emb (e, c) -> Engine.distinct e ?tx:(session e) c key selector
 
@@ -145,7 +145,7 @@ let on_server what f = match Tx.current () with Some tx -> Tx.outside tx what f 
 
 let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
   match t with
-  | Mem m -> writing m.it; Memory.ensure_index ?partial ?expire_after m.it ~name ~keys ~unique ~sparse
+  | Mem m -> Memory.ensure_index ?partial ?expire_after (mem m.it) ~name ~keys ~unique ~sparse
   | Rem (_, c, coll) ->
     let ensure = c.ensure_index ?partial ?expire_after ~name ~keys ~unique ~sparse in
     if in_transaction () && List.mem name (c.index_names ()) then ensure () else on_server (Printf.sprintf "index %s of %s" name coll) ensure
@@ -153,15 +153,15 @@ let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
 
 let drop_index t ~name =
   match t with
-  | Mem m -> writing m.it; Memory.drop_index m.it ~name
+  | Mem m -> Memory.drop_index (mem m.it) ~name
   | Rem (_, c, coll) -> on_server (Printf.sprintf "the end of index %s of %s" name coll) (fun () -> c.drop_index ~name)
   | Emb (e, c) -> Engine.drop_index e ?tx:(session e) c ~name
 
-let index_names = function Mem m -> Memory.index_names m.it | Rem (_, c, _) -> c.index_names () | Emb (_, c) -> Engine.index_names c
+let index_names = function Mem m -> Memory.index_names (mem m.it) | Rem (_, c, _) -> c.index_names () | Emb (_, c) -> Engine.index_names c
 
 let ensure_validator t validator =
   match t with
-  | Mem m -> writing m.it; Memory.ensure_validator m.it validator
+  | Mem m -> Memory.ensure_validator (mem m.it) validator
   | Rem (_, c, coll) -> on_server ("the validator of " ^ coll) (fun () -> c.ensure_validator validator)
   | Emb (e, c) -> Engine.set_validator e ?tx:(session e) c validator
 

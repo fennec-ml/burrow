@@ -21,21 +21,24 @@ type snapshot = {
   validator : (Bson.t * Matcher.t) option;
 }
 
-type t = { writing : Mutex.t; state : snapshot Atomic.t; fan : (int * change) Fanout.t; gen_id : unit -> string }
+type t = { number : int; writing : Mutex.t; state : snapshot Atomic.t; fan : (int * change) Fanout.t; gen_id : unit -> string }
 
 let empty = { docs = Docs.empty; ids = By_value.empty; next = 0; version = 0; indexes = []; validator = None }
-
-let create ?(gen_id = fun () -> Id.random_id ()) () =
-  { writing = Mutex.create (); state = Atomic.make empty; fan = Fanout.create (); gen_id }
+let made = Atomic.make 0
+let holding state gen_id = { number = Atomic.fetch_and_add made 1; writing = Mutex.create (); state = Atomic.make state; fan = Fanout.create (); gen_id }
+let create ?(gen_id = fun () -> Id.random_id ()) () = holding empty gen_id
 
 (* The events go into the queue together with the new state, and out to the observers after the lock. *)
+let become t state events =
+  let version = state.version + 1 in
+  Atomic.set t.state { state with version };
+  List.iter (fun e -> Fanout.enqueue t.fan (version, e)) events
+
 let commit t f =
   let result =
     Mutex.protect t.writing (fun () ->
         let state, events, result = f (Atomic.get t.state) in
-        let version = state.version + 1 in
-        Atomic.set t.state { state with version };
-        List.iter (fun e -> Fanout.enqueue t.fan (version, e)) events;
+        become t state events;
         result)
   in
   Fanout.pump t.fan;
@@ -169,13 +172,13 @@ let with_id t doc =
 let store s at doc = { s with docs = Docs.add at doc s.docs; indexes = List.map (remember ~check:true at doc) s.indexes }
 
 let replacing s at old doc = store { s with indexes = List.map (forget at old) s.indexes } at doc
+let placing s at doc = store { s with ids = By_value.add (id_of doc) at s.ids; next = max s.next (at + 1) } at doc
 
 let adding s doc =
   let id = id_of doc in
   if By_value.mem id s.ids then Refused.duplicate ~index:"_id_" [ id ];
   if not (valid s doc) then Refused.invalid doc;
-  let s' = store s s.next doc in
-  { s' with ids = By_value.add id s.next s'.ids; next = s.next + 1 }
+  placing s s.next doc
 
 let insert t doc =
   commit t (fun s ->
@@ -239,7 +242,7 @@ let remove_id t id =
         let s, events = removing (s, []) (at, Docs.find at s.docs) in
         (s, events, true))
 
-(* ---- transactions -------------------------------------------------------------------- *)
+(* ---- going back ---------------------------------------------------------------------- *)
 
 let tx_snapshot t = Atomic.get t.state
 
@@ -253,6 +256,74 @@ let tx_restore t before =
         | _ -> None
       in
       ({ before with version = now.version }, List.map snd (Docs.bindings (Docs.merge undo now.docs before.docs)), ()))
+
+(* ---- drafts --------------------------------------------------------------------------- *)
+
+(* [changes] has each document that is not as it was, by its place: what it was, and what it is. *)
+type draft = { original : t; view : t; since : snapshot; changes : (doc option * doc option) Docs.t ref }
+
+let draft original =
+  let since = Atomic.get original.state in
+  let view = holding since original.gen_id and changes = ref Docs.empty in
+  let note (_, c) = changes := Docs.update c.place (fun known -> Some (Option.fold ~none:c.old_doc ~some:fst known, c.new_doc)) !changes in
+  ignore (Fanout.subscribe view.fan ~ready:true note);
+  { original; view; since; changes }
+
+let view d = d.view
+
+exception Conflict
+
+let same_rules a b = a.validator == b.validator && List.equal (fun (_, i) (_, j) -> i.spec == j.spec) a.indexes b.indexes
+
+(* What a draft makes of the collection as it is now. All that it changes is taken out before anything is put in, for two
+   documents can have swapped a key. *)
+let onto now d =
+  let mine = Atomic.get d.view.state and changes = !(d.changes) in
+  let told at = function
+    | None, Some doc -> Some (event Insert at ~new_doc:doc doc)
+    | Some old, None -> Some (event Remove at ~old_doc:old old)
+    | Some old, Some doc when doc != old -> Some (event Update at ~new_doc:doc ~old_doc:old doc)
+    | _ -> None
+  in
+  let take_out at (was, _) s =
+    match (was, Docs.find_opt at s.docs) with
+    | None, _ -> s
+    | Some old, Some doc when doc == old -> fst (removing (s, []) (at, old))
+    | _ -> raise Conflict
+  in
+  let put_in at (was, is) (s, events) =
+    let at = if was = None then s.next else at in
+    let s = match is with None -> s | Some doc when By_value.mem (id_of doc) s.ids -> raise Conflict | Some doc -> placing s at doc in
+    (s, Option.to_list (told at (was, is)) @ events)
+  in
+  if now == d.since then (mine, List.filter_map (fun (at, change) -> told at change) (Docs.bindings changes))
+  else if not (same_rules now d.since && same_rules mine d.since) then raise Conflict
+  else
+    let s, events = Docs.fold put_in changes (Docs.fold take_out changes now, []) in
+    (s, List.rev events)
+
+let publish drafts =
+  let written = List.filter (fun d -> Atomic.get d.view.state != d.since) drafts in
+  let rec all = function
+    | [] -> ()
+    | d :: rest ->
+      Mutex.protect d.original.writing (fun () ->
+          let state, events = onto (Atomic.get d.original.state) d in
+          all rest;
+          become d.original state events)
+  in
+  (* one order for all, so that two who publish do not wait for each other *)
+  match all (List.sort (fun a b -> Int.compare a.original.number b.original.number) written) with
+  | () -> List.iter (fun d -> Fanout.pump d.original.fan) written; true
+  | exception (Conflict | Refused.Refused _) -> false
+
+let overwrite d =
+  let one = function
+    | _, Some doc -> put d.original doc
+    | Some old, None -> ignore (remove d.original (Bson.Document [ ("_id", id_of old) ]))
+    | None, None -> ()
+  in
+  Docs.iter (fun _ change -> one change) !(d.changes)
 
 (* ---- observing ------------------------------------------------------------------------ *)
 
@@ -320,17 +391,21 @@ let aggregate ?others t stages =
       | Some other when o.db = None -> other o.into
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
-    let before = tx_snapshot target in
     let unique fields =
       let same (_, i) = i.spec.unique && i.spec.partial = None && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.spec.fields) = List.sort compare fields in
-      List.exists same (state (find target ())).indexes
+      List.exists same (Atomic.get target.state).indexes
     in
-    let ops =
+    let ops target =
       { Output.find = (fun selector -> find_one target ~selector ());
         insert = (fun d -> ignore (insert target d));
         replace = (fun selector d -> ignore (update target selector d));
         clear = (fun () -> ignore (remove target (Document [])));
         unique }
     in
-    (try Output.write o ops docs with e -> tx_restore target before; raise e);
+    let rec write () =
+      let d = draft target in
+      Output.write o (ops d.view) docs;
+      if not (publish [ d ]) then write ()
+    in
+    write ();
     []
