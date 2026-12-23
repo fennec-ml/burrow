@@ -74,6 +74,10 @@ Where one transaction writes many documents, what they have in the indexes waits
 ends. Then it goes down in the order of the index: each page is written once, and gets full. An index that lets a key be there once cannot wait, for the next
 document has to know.
 
+`$out` and `$merge` write while the pipeline still reads, so that a large result is never in memory as a whole. Only a pipeline that reads what it writes,
+or what its transaction has written before, comes to its end first. An update or a removal of many knows all of them before it changes the first, but
+holds only where they lie.
+
 A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context.
 
 ## A read
@@ -95,7 +99,8 @@ what is to be done, and C reads them. When it comes to something that it does no
 not sure, and OCaml decides about that document, or does the whole of it. So a new operator is written once, and told to C when it is worth it.
 `test/raw` gives both the same random documents and selectors and compares.
 
-- A pointer into the map is good until the transaction ends, and in one that writes until its next write. `Store.hold` ties the memory of C to it.
+- A pointer into the map is good until the transaction ends, but into what that has written itself only until its next write. `Store.hold` ties the
+  memory of C to it.
 - A pointer into a value of OCaml does not outlive the call, for the collector moves values.
 - No call works on more than some thousand documents, since the other domains wait for it when they collect garbage.
 - No length that is read from a document is trusted.

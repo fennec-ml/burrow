@@ -394,11 +394,11 @@ let unfolded t w ?vars c stages =
   let c, below = Views.below t.catalog w c in
   (c, Query.Aggregate.compile ?vars ~indexes:(Reader.indexes w c) (below @ stages))
 
-let from_view t w ?vars ?sort c stages =
+let from_view t w ?vars ?sort ?into c stages =
   let c, pipeline = unfolded t w ?vars c stages in
   (* an index that was named is one of the collection below *)
   w.hint <- Option.map (fun hint -> { hint with Catalog.on = c.name }) w.hint;
-  Reader.aggregate ?most:t.most ?vars ?sort w t.catalog c pipeline
+  Reader.aggregate ?most:t.most ?vars ?sort ?into w t.catalog c pipeline
 
 let find t ?tx ?effort ?hint ?sort ?skip ?limit ?fields c selector =
   let q = query ?sort ?skip ?limit ?fields selector in
@@ -428,19 +428,31 @@ let indexes ?tx (c : collection) =
   | Some (Writing w) -> Reader.indexes w c
   | Some (Reading _) | None -> List.filter_map (fun (i : Catalog.index) -> if i.ready && i.spec.name <> Query.Key.id.name then Some i.spec else None) c.indexes
 
-let write_out t ?tx ?pace ?effort ?hint (o : Query.Output.t) run =
-  writing t ?tx ?pace ?effort ?hint (collection t o.into) (fun w -> Catalog.settle w; Write.output t.write w o (run w));
+(* What a pipeline reads has to stay as it was before. So what comes out is written at once if it goes elsewhere, and this transaction has
+   changed nothing of what is read. Otherwise all of it is read first. *)
+let write_out t ?tx ?pace ?effort ?hint (o : Query.Output.t) ~reads (run : ?into:Query.Output.writing -> Write.work -> Bson.t list) =
+  writing t ?tx ?pace ?effort ?hint (collection t o.into) (fun w ->
+      Catalog.settle w;
+      let into = Query.Output.writing o (Write.target t.write w o) in
+      let changes name = name = o.into || List.exists (fun ((c : collection), _) -> c.name = name) w.touched in
+      if List.exists changes (Views.all_read t.catalog w reads) then Query.Output.write into (run w) else ignore (run ~into w));
   []
 
 let aggregate t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
   let pipeline = Query.Aggregate.compile ?vars ~indexes:(indexes ?tx c) stages and hint = index_of c hint in
-  let run w = if Views.is_one w c then from_view t w ?vars ?sort c stages else Reader.aggregate ?most:t.most ?vars ?sort w t.catalog c pipeline in
-  match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace ?effort ?hint run | Some o -> write_out t ?tx ?pace ?effort ?hint o run
+  let run ?into w =
+    if Views.is_one w c then from_view t w ?vars ?sort ?into c stages else Reader.aggregate ?most:t.most ?vars ?sort ?into w t.catalog c pipeline
+  in
+  match Query.Aggregate.output pipeline with
+  | None -> reading t ?tx ?pace ?effort ?hint (fun w -> run w)
+  | Some o -> write_out t ?tx ?pace ?effort ?hint o ~reads:(c.name :: Views.others stages) run
 
 let aggregate_over t ?tx ?pace ?effort ?vars docs stages =
   let pipeline = Query.Aggregate.compile ?vars stages in
-  let run w = Reader.aggregate_over ?most:t.most w t.catalog docs pipeline in
-  match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace ?effort run | Some o -> write_out t ?tx ?pace ?effort o run
+  let run ?into w = Reader.aggregate_over ?most:t.most ?into w t.catalog docs pipeline in
+  match Query.Aggregate.output pipeline with
+  | None -> reading t ?tx ?pace ?effort (fun w -> run w)
+  | Some o -> write_out t ?tx ?pace ?effort o ~reads:(Views.others stages) run
 
 let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit c selector =
   let q = query ?vars ?sort ?skip ?limit selector in

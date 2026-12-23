@@ -1,6 +1,7 @@
 (** Documents as they lie in the file of LMDB, read by C without a copy.
 
-    A {!t} is a place in the map. It is good as long as the transaction that found it lasts and nothing is written in that.
+    A {!t} is a place in the map. It is good as long as the transaction that found it lasts, but if that has written into the collection
+    only until its next write.
     What MongoDB's language means is defined by {!Burrow_core}, in OCaml. The C here reads the same values and selectors, does
     what is frequent, and leaves the rest to it. *)
 

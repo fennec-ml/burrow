@@ -91,7 +91,7 @@ let during ?(understood = ignore) what f =
   let told why = Printf.sprintf "Executor error during %s :: caused by :: %s" what why in
   try f () with
   | Refused.Refused (code, why) when not (List.mem code before_it) -> understood (); Refused.refuse code "%s" (told why)
-  | Answer.Failed e -> raise (Answer.Failed { e with why = told e.why })
+  | Answer.Failed e when not (List.mem e.code before_it) -> raise (Answer.Failed { e with why = told e.why })
 
 let first (ask : Ask.t) ~ns ?(by = ask.name) ?(only = false) ?(no_timeout = false) ~docs source =
   let what = if by = "find" then "find command: " else by ^ " command on namespace: " in

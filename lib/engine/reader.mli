@@ -42,15 +42,18 @@ val indexes : _ Catalog.work -> Catalog.collection -> Query.Key.spec list
 (** Those that can be asked, without the one of [_id]. *)
 
 val aggregate :
-  ?most:int -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> _ Catalog.work -> Catalog.t -> Catalog.collection -> Query.Aggregate.t -> Bson.t list
-(** Without [$out] and [$merge], which {!Write.output} is for. [$lookup] and its like read the other collections, and views, in the same
-    transaction, and with their indexes.
-    @param sort the order in which the documents come if the pipeline begins with none, [{$natural: -1}] *)
+  ?most:int -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?into:Query.Output.writing -> _ Catalog.work -> Catalog.t -> Catalog.collection ->
+  Query.Aggregate.t ->
+  Bson.t list
+(** [$lookup] and its like read the other collections, and views, in the same transaction, and with their indexes.
+    @param sort the order in which the documents come if the pipeline begins with none, [{$natural: -1}]
+    @param into takes what comes out while there is still more to be read, so that nothing is in the list. In this transaction it must not
+    write into what is read, nor may that have been written before: the documents are read where they lie *)
 
 val first : ?vars:Query.Expr.vars -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
 (** What {!aggregate} begins with. *)
 
-val aggregate_over : ?most:int -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
+val aggregate_over : ?most:int -> ?into:Query.Output.writing -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
 (** The same over documents that are in no collection. *)
 
 val plan : _ Catalog.work -> Catalog.collection -> Observer.query -> Query.Plan.about Query.Plan.t option

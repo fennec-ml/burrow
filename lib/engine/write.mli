@@ -32,8 +32,8 @@ val find_and_modify :
   ?make_id:(unit -> Bson.t) -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
 (** The first document of the query, before and after. *)
 
-val output : t -> work -> Query.Output.t -> Bson.t list -> unit
-(** What comes out of a pipeline into the collection that its last stage names. *)
+val target : t -> work -> Query.Output.t -> Query.Output.target
+(** The collection that the last stage of a pipeline writes into. *)
 
 val make_room : t -> work -> Catalog.collection -> unit
 (** The oldest documents go from a capped collection that has more than it may. *)

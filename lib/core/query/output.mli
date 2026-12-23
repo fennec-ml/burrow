@@ -2,7 +2,7 @@
 
     {[
       let totals = Query.Output.read "$merge" (Bson.doc [ ("into", Bson.str "totals"); ("whenMatched", Bson.str "replace") ]) in
-      Query.Output.write totals target docs
+      Query.Output.write (Query.Output.writing totals target) docs
     ]} *)
 
 type t = private { db : string option; into : string; how : how }
@@ -22,5 +22,12 @@ type target = {
   clear : unit -> unit;
 }
 
-val write : t -> target -> Bson.t list -> unit
-(** Is to be part of a transaction: a document can be refused after others were written. *)
+type writing = Flow.sink
+
+val writing : t -> target -> writing
+(** Takes the documents while they come, see {!Aggregate.run}, and writes nothing before the first of them or the end. It is to be part
+    of a transaction: one can be refused after others were written.
+    @raise Refused.Refused if the target has no index that a [$merge] needs *)
+
+val write : writing -> Bson.t list -> unit
+(** Those that are all there: a pipeline that reads what it writes has to come to its end first. *)

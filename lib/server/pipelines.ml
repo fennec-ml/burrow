@@ -124,24 +124,26 @@ let internal (ask : Ask.t) name =
   if List.mem db [ "admin"; "config"; "local" ] then
     if name = "$out" then Refused.refuse 31321 "Can't $out to internal database: %s" db else Refused.refuse 31320 "Cannot $merge to internal database: %s" db
 
-(* The last stage writes what [read] gives for the others. *)
-let read_first ask ~ns ?vars stages read =
-  let last, before = match List.rev stages with [] -> ([], []) | last :: before -> ([ last ], List.rev before) in
+let last_apart stages = match List.rev stages with [] -> ([], []) | last :: before -> (List.rev before, [ last ])
+
+(* what the stages before the last one gave *)
+let written_over ask ~ns ?vars output docs last =
+  written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)
+
+(* over documents that are of no collection *)
+let over (ask : Ask.t) ~ns ?vars docs stages =
+  let read stages =
+    let pace = Ask.pace ask in
+    match Ask.engine_opt ask with
+    | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ~effort:(Ask.effort ask) ?vars docs stages
+    | None -> Aggregate.run ~pace (Aggregate.compile ?vars stages) docs
+  in
+  let before, last = last_apart stages in
   match Aggregate.output (Aggregate.compile ?vars last) with
   | None ->
     let understood () = ignore (Aggregate.compile ?vars stages) in
     Batches.made ask ~ns (Batches.during ("aggregate command on namespace: " ^ ns) ~understood (fun () -> read stages))
-  | Some output ->
-    let docs = List.to_seq (read before) in
-    written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)
-
-(* over documents that are of no collection *)
-let over (ask : Ask.t) ~ns ?vars docs stages =
-  let pace = Ask.pace ask in
-  read_first ask ~ns ?vars stages (fun stages ->
-      match Ask.engine_opt ask with
-      | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ~effort:(Ask.effort ask) ?vars docs stages
-      | None -> Aggregate.run ~pace (Aggregate.compile ?vars stages) docs)
+  | Some output -> written_over ask ~ns ?vars output (List.to_seq (read before)) last
 
 (* ---- in a transaction --------------------------------------------------------------------------------------- *)
 
@@ -175,13 +177,14 @@ let stream (ask : Ask.t) only ?vars spec rest =
 let of_collection ask (e, c) ?vars ~ns ~docs stages =
   let hint = Bson.get ask.Ask.cmd "hint" in
   Hint.check hint;
-  let source = Staged.make ask (e, c) ?hint stages in
-  match Aggregate.output (Staged.compile ask ?vars source) with
-  | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e ?vars source)
-  | Some output ->
-    let read tx = Engine.aggregate e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:source.hint ?vars ?sort:source.sort source.base in
-    if ask.snapshot = None && (target ask).db = ask.db then written ask ~ns output (fun _ tx -> read (Some tx) source.stages)
-    else read_first ask ~ns ?vars source.stages (read (Ask.tx ask))
+  let source stages = Staged.make ask (e, c) ?hint stages in
+  let whole = source stages in
+  match Aggregate.output (Staged.compile ask ?vars whole) with
+  | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e ?vars whole)
+  | Some output when ask.snapshot = None && (target ask).db = ask.db ->
+    written ask ~ns output (fun _ tx ->
+        Engine.aggregate e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:whole.hint ?vars ?sort:whole.sort whole.base whole.stages)
+  | Some output -> let before, last = last_apart stages in written_over ask ~ns ?vars output (Staged.read ask e ?vars (source before)) last
 
 let run (ask : Ask.t) only stages =
   let ns = Ask.namespace ask (Option.value ~default:"$cmd.aggregate" only) in

@@ -174,9 +174,9 @@ let compile ?(vars = []) ?(indexes = []) specs =
   let output = List.find_map (fun name -> Option.map (Output.read ~vars name) (written name)) [ "$out"; "$merge" ] in
   { stages; output; scored = List.exists Scored.is_asked specs && begins_with_text (List.map Stage.of_spec specs) }
 
-let run ?most ?pace ?(read = nobody.read) ?(indexes = nobody.indexes) t docs =
-  let stages = if t.scored then t.stages @ [ without_score ] else t.stages in
-  Flow.run ?most (flow stages { read; indexes; pace }) docs
+let run ?most ?pace ?(read = nobody.read) ?(indexes = nobody.indexes) ?into t docs =
+  let flow = flow (if t.scored then t.stages @ [ without_score ] else t.stages) { read; indexes; pace } in
+  match into with None -> Flow.run ?most flow docs | Some writing -> Flow.feed docs (flow writing); []
 
 let output t = t.output
 let scored t = t.scored

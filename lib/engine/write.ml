@@ -107,10 +107,14 @@ let query ?(sort = nothing) ~multi selector : Observer.query =
   { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none;
     scored = scored && Scored.is_asked sort; score = None; far = None }
 
-(* Read to the end before the first of them is written. One that is asked for by its id is found without an index. *)
+let most_held = 1000
+
+(* All of them are known before the first is written, but of many only where they lie. One that is asked for by its id is found without an
+   index. *)
 let targets w c (q : Observer.query) =
   if w.Catalog.gathered <> [] && not (Place.by_id w c && Matcher.id q.selector <> None) then Catalog.settle w;
-  Reader.find w c q ~give:found
+  let later key () = found (Option.get (Store.find w.txn (Option.get (Catalog.table w c)) key)) and held = ref 0 in
+  Reader.find w c q ~give:(fun raw -> incr held; if !held <= most_held then Fun.const (found raw) else later (Raw.key raw))
 
 let modify t w c selector change (before : found) =
   let position = if Modifier.positional change then Matcher.position selector before.doc else None in
@@ -131,17 +135,21 @@ let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector ch
   match targets w c (query ?sort ~multi selector) with
   | [] when wanted -> snd (upsert t w c ?make_id selector change)
   | found ->
-    let one n (before : found) = Catalog.keep_pace w; if modify t w c selector change before == before.doc then n else n + 1 in
+    let one n before =
+      Catalog.keep_pace w;
+      let before = before () in
+      if modify t w c selector change before == before.doc then n else n + 1
+    in
     let modified = List.fold_left one 0 found in
     { matched = List.length found; modified; upserted = None }
 
 let remove t w c ~multi ?vars selector =
   let found = targets w c (query ~multi (Matcher.compile ?vars selector)) in
-  List.iter (fun it -> Catalog.keep_pace w; delete t w c it) found;
+  List.iter (fun it -> Catalog.keep_pace w; delete t w c (it ())) found;
   List.length found
 
 let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?make_id what =
-  let found = match targets w c { q with limit = 1 } with [] -> None | d :: _ -> Some d in
+  let found = match targets w c { q with limit = 1 } with [] -> None | it :: _ -> Some (it ()) in
   match (what, found) with
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
   | `Remove, Some it -> delete t w c it; (Some it.doc, None, { matched = 1; modified = 1; upserted = None })
@@ -155,12 +163,12 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
     | None when wanted -> let doc, updated = upsert t w c ?make_id q.selector change in (None, Some doc, updated)
     | None -> (None, None, { matched = 0; modified = 0; upserted = None }))
 
-let output t w (o : Output.t) docs =
+let target t w (o : Output.t) : Output.target =
   if o.db <> None then Refused.refuse 40601 "a pipeline can only write into its own database here";
   let c = Catalog.collection t.catalog o.into in
   let update selector change =
     match targets w c (query ~multi:false (Matcher.compile selector)) with
-    | before :: _ -> let after = change before.doc in if after != before.doc then replace t w c ~before after; true
+    | it :: _ -> let before = it () in let after = change before.doc in if after != before.doc then replace t w c ~before after; true
     | [] -> false
   in
   let clear () =
@@ -170,13 +178,10 @@ let output t w (o : Output.t) docs =
     ignore (records t w c);
     ignore (remove t w c ~multi:true nothing)
   in
-  let into : Output.target =
-    { indexes = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) c.indexes;
-      insert = (fun d -> ignore (insert t w c d));
-      update;
-      clear }
-  in
-  Output.write o into docs
+  { indexes = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) c.indexes;
+    insert = (fun d -> ignore (insert t w c d));
+    update;
+    clear }
 
 (* ---- replay --------------------------------------------------------------------------------------- *)
 

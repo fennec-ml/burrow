@@ -215,7 +215,8 @@ val aggregate :
   t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> collection ->
   Bson.t list ->
   Bson.t list
-(** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing.
+(** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing, and hold only as much as the stages before
+    them have to, unless the pipeline reads what it writes.
     @param sort [{$natural: -1}], for documents that the pipeline does not begin to sort *)
 
 val below : t -> ?tx:session -> collection -> collection * Bson.t list

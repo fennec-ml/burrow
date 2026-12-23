@@ -35,13 +35,13 @@ let gather make out =
   let g = make () in
   { push = (fun doc -> g.add doc; true); finish = (fun () -> feed (g.result ()) out) }
 
-let batches f out =
+let batches ?(most = 4096) f out =
   let size = ref 128 and docs = ref [] and n = ref 0 in
   let flush () =
     let batch = List.rev !docs in
     docs := [];
     n := 0;
-    size := min 4096 (2 * !size);
+    size := min most (2 * !size);
     batch = [] || Seq.for_all out.push (f batch)
   in
   let wants = ref true in

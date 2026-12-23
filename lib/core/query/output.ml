@@ -113,8 +113,10 @@ let key on ~sparse doc =
   in
   Bson.Document (List.map same on)
 
+type writing = Flow.sink
+
 (* Each document becomes an update of the one that is there. If none is, it is inserted as it is. *)
-let merge_into target ~on ~matched ~unmatched docs =
+let merge_into target ~on ~matched ~unmatched : writing =
   let supports (i : Key.spec) =
     i.unique && i.partial = None && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.fields) = List.sort compare on
   in
@@ -138,17 +140,24 @@ let merge_into target ~on ~matched ~unmatched docs =
   in
   (* whether there can be one like it: with 'fail' it has to be new, and nothing is like a document without an _id *)
   let is_sought doc = match matched with Fail -> false | _ -> not (List.mem "_id" on && Bson.get doc "_id" = None) in
+  let all_found = ref true in
   let one (key, doc) =
     let change = change doc in
-    let found = is_sought doc && target.update key change in
-    if (not found) && unmatched = `Insert then target.insert doc;
-    found
+    if not (is_sought doc && target.update key change) then
+      match unmatched with `Insert -> target.insert doc | `Fail -> all_found := false | `Discard -> ()
   in
-  let found = List.map one (List.map (fun doc -> (key on ~sparse doc, doc)) docs) in
-  if unmatched = `Fail && List.mem false found then
-    refuse 13113 "$merge could not find a matching document in the target collection for at least one document in the source collection"
+  (* what is wrong with a key is found before the documents in front of it are written *)
+  let some docs = List.iter one (List.map (fun doc -> (key on ~sparse doc, doc)) docs); Seq.empty in
+  let finish () =
+    if not !all_found then refuse 13113 "$merge could not find a matching document in the target collection for at least one document in the source collection"
+  in
+  Flow.batches ~most:128 some { push = Fun.const true; finish }
 
-let write t target docs =
+let writing t target =
   match t.how with
-  | Out -> target.clear (); List.iter target.insert docs
-  | Into { on; matched; unmatched } -> merge_into target ~on ~matched ~unmatched docs
+  | Out ->
+    let cleared = lazy (target.clear ()) in
+    { Flow.push = (fun doc -> Lazy.force cleared; target.insert doc; true); finish = (fun () -> Lazy.force cleared) }
+  | Into { on; matched; unmatched } -> merge_into target ~on ~matched ~unmatched
+
+let write writing docs = Flow.feed (List.to_seq docs) writing
