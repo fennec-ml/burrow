@@ -2,11 +2,14 @@ open Query
 
 type query = { selector : Matcher.t; order : Sorter.t; skip : int; limit : int; projection : Projection.t }
 
-(* MongoDB looks at the projection before the sort, which shows in what it refuses *)
+(* MongoDB looks at the projection before the sort, which shows in what it refuses, and does not sort what it looks up by its
+   [_id] alone, even if that could not be sorted. *)
 let query ?vars (q : Backend.query) =
   let selector = Matcher.compile ?vars q.selector in
   let projection = Projection.compile ?vars q.fields in
-  { selector; projection; order = Sorter.of_find q.sort; skip = Int.max 0 q.skip; limit = abs q.limit }
+  let order = Sorter.of_find q.sort in
+  let order = if Matcher.id selector = None || Sorter.natural order then order else Sorter.none in
+  { selector; projection; order; skip = Int.max 0 q.skip; limit = abs q.limit }
 
 let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 
@@ -164,25 +167,25 @@ let change_window q ~first ~more id now =
   let at = place_of first id in
   match now with
   | None when at < 0 -> { shown = First { first; more }; moves = []; let_go = [] }
-  | Some row when at >= 0 && Sorter.compare_keys q.order row.key first.(at).key = 0 ->
+  | Some row when at >= 0 && compare_rows q row first.(at) = 0 ->
     let next = Array.copy first in
     next.(at) <- row;
     { shown = First { first = next; more }; moves = move id (shown_at q at first) (shown_at q at next); let_go = [] }
   | _ -> move_in_window q ~first ~more id now
 
+(* A document for which the query would be refused, one that cannot be sorted for example, is not shown. *)
+let found q make = function
+  | Some doc -> ( try if Matcher.matches q.selector doc then Some (make doc) else None with Refused.Refused _ -> None)
+  | None -> None
+
 let change q shown ~id ~place ~before ~after =
-  let matching = function Some d when Matcher.matches q.selector d -> Some d | _ -> None in
-  let id = Diff.id_to_string id and after = matching after in
+  let id = Diff.id_to_string id and row doc = row q (place, doc) in
   match shown with
-  | Not_kept ->
-    let moves = match (matching before, after) with None, None -> [] | was, now -> move id (Option.map (project q) was) (Option.map (project q) now) in
-    { shown; moves; let_go = [] }
+  | Not_kept -> { shown; moves = move id (found q (project q) before) (found q (project q) after); let_go = [] }
   | All all -> (
     let was = Option.map (fun r -> r.doc) (Ids.find_opt id all) in
-    match after with
+    match found q row after with
     | None when was = None -> { shown; moves = []; let_go = [] }
     | None -> { shown = All (Ids.remove id all); moves = move id was None; let_go = [ id ] }
-    | Some doc ->
-      let now = row q (place, doc) in
-      { shown = All (Ids.add id now all); moves = move id was (Some now.doc); let_go = [] })
-  | First { first; more } -> change_window q ~first ~more id (Option.map (fun doc -> row q (place, doc)) after)
+    | Some now -> { shown = All (Ids.add id now all); moves = move id was (Some now.doc); let_go = [] })
+  | First { first; more } -> change_window q ~first ~more id (found q row after)
