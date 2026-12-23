@@ -9,6 +9,7 @@
 
 type look = private {
   collection : string;
+  uuid : string;  (** of the collection, see {!Engine.uuid} *)
   plan : Query.Plan.about Query.Plan.t;
   mutable times : int;  (** a pipeline can look for one thing after the other in the same way *)
   passed : int array;  (** for each run of the plan, scan by scan, or for the nearest, how many entries of the index were read, or records *)
@@ -24,6 +25,9 @@ val make : ?stages:bool -> unit -> t
 val looks : t -> look list
 (** In the order in which they began: what a command itself looks for is the first. *)
 
+val places : _ Query.Plan.t -> int
+(** How many numbers {!passed} has for this plan. *)
+
 val keys_of : look -> int
 (** How many entries of indexes were read, that of the [_id] among them. *)
 
@@ -35,15 +39,18 @@ val documents : t -> int
 val stages : t -> (Bson.t * int) list
 (** The stages behind what a pipeline looks for, as they were run, and how many documents came to each. *)
 
+val written : t -> int
+(** How many documents were written or removed. *)
+
 val entered : t -> int
-(** How many entries were written into indexes. *)
+(** How many entries were written into indexes for that. *)
 
 val left : t -> int
 (** How many went from them. *)
 
 (** {2 For who does the work} *)
 
-val look : t -> string -> Query.Plan.about Query.Plan.t -> look
+val look : t -> uuid:string -> string -> Query.Plan.about Query.Plan.t -> look
 (** One that begins, in this collection. The same as before if that is done in the same way. *)
 
 val instead : t -> look -> Query.Plan.about Query.Plan.t -> look
@@ -64,4 +71,4 @@ val through : t -> Query.Aggregate.t -> Query.Aggregate.t
 val together : t -> int -> unit
 (** So many documents went into the first stage at once, without going through that pipeline. *)
 
-val move : t -> entered:int -> left:int -> unit
+val write : t -> entered:int -> left:int -> unit

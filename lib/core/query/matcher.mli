@@ -8,7 +8,7 @@
       List.filter (Query.Matcher.matches adults) people
     ]}
 
-    Everything MongoDB has is here except [$where] and [$text]. [$near] keeps what is in range; {!near} has the order. *)
+    Everything MongoDB has is here except [$where]. [$near] keeps what is in range; {!near} has the order. A [$text] needs an index, see {!text}. *)
 
 type t
 
@@ -29,11 +29,12 @@ val source : t -> Bson.t
 val fields : t -> string list option
 (** The top-level fields the answer depends on; [None] when that is the whole document. *)
 
-val is_of_fields : t -> bool
-(** Whether each part is about one field, and none about several, as [$expr] and [$jsonSchema] are. *)
-
 val position : t -> Bson.t -> int option
 (** The element that made a matching document match: what [$] stands for in an update or a projection. *)
+
+val check_positional : t -> unit
+(** For a projection with [$], beside which no condition may be about more than one field.
+    @raise Refused.Refused for [$expr], [$jsonSchema] and [$text] *)
 
 type near = { field : string; centre : Geo.centre; others : t  (** what else is asked *) }
 
@@ -89,6 +90,7 @@ type node =
   | And of node list
   | Or of node list
   | Nor of node list
+  | Text of Text_index.asked  (** can be asked of a document {!with_text} only *)
   | Doc of { reads : string list option; holds : Bson.t -> bool }
 
 val node : t -> node
@@ -100,6 +102,19 @@ val id : t -> Bson.t option
 val simplified : t -> node
 (** As MongoDB simplifies it: without the parts that do not matter, and [{$or: [{a: 1}, {a: 2}]}] is an [$in]. Every document
     meets [And []] and none [Or []]. *)
+
+val of_nodes : Bson.t -> node list -> t
+(** What meets all of these, of this selector. *)
+
+type text = {
+  asked : Text_index.asked;
+  beside : node list option;  (** what else has to hold, unless it is one of the things that an [$or] is about *)
+}
+
+val text : t -> text option
+
+val with_text : t -> node -> t
+(** Asks this in the place of the [$text]. *)
 
 val is_condition : Bson.t -> bool
 (** Whether it asks something of a value, as a pattern and [{$gt: 1}] do, and is no selector and no value to equal. *)

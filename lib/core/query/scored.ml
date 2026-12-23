@@ -1,0 +1,23 @@
+let field = "\000textScore"
+
+let put score (doc : Bson.t) = match doc with Document fields -> Bson.Document ((field, Bson.Float score) :: fields) | v -> v
+let find : Bson.t -> Bson.t = function Document ((name, score) :: _) when name == field -> score | _ -> Fold.missing
+let bare : Bson.t -> Bson.t = function Document ((name, _) :: fields) when name == field -> Document fields | v -> v
+
+let carry (from : Bson.t) (into : Bson.t) =
+  match (from, into) with
+  | Document (((name, _) as score) :: _), Document fields when name == field && find into == Fold.missing -> Bson.Document (score :: fields)
+  | _ -> into
+
+let rec is_asked (v : Bson.t) =
+  match v with
+  | Document [ ("$meta", String "textScore") ] -> true
+  | Document fields -> List.exists (fun (_, v) -> is_asked v) fields
+  | Array l -> List.exists is_asked l
+  | _ -> false
+
+type vars = (string * Bson.t ref) list
+
+let unknown vars = List.filter (fun (name, _) -> name != field) vars
+let known vars = (field, ref Bson.Null) :: unknown vars
+let is_known vars = List.exists (fun (name, _) -> name == field) vars

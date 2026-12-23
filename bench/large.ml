@@ -4,9 +4,6 @@
    large.exe 1000000                      with a mongod of its own, if one is installed
    large.exe 1000000 mongodb://localhost  with one that is there, whose database "large" is dropped *)
 
-module Engine = Burrow.Engine
-module Client = Burrow_mongoc.Client
-
 let orders = if Array.length Sys.argv > 1 then int_of_string Sys.argv.(1) else 200_000
 let users = max 1 (orders / 4)
 let d = Bson.doc
@@ -115,79 +112,13 @@ let writes : (string * int * (Burrow_db.t -> int -> unit)) list =
     ("update all", 1, fun db _ -> update ~multi:true [] [ ("$set", d [ ("seen", Bson.bool true) ]) ] db);
     ("remove a tenth", 1, fun db _ -> ignore (Burrow_db.remove (Burrow_db.collection db "orders") (d (tenth 4)))) ]
 
-(* ---- measuring --------------------------------------------------------------------------------------------------- *)
-
-type side = { db : Burrow_db.t; insert : string -> Bson.t list -> unit; size : unit -> float }
-
-let clock f = let start = Unix.gettimeofday () in f (); (Unix.gettimeofday () -. start) *. 1000.
-
-(* the least of several runs in milliseconds, and the largest heap in MB that was seen at the end of a collection *)
-let measured ~runs f =
-  Gc.full_major ();
-  let words = ref 0 in
-  let look () = words := max !words (Gc.quick_stat ()).heap_words in
-  let alarm = Gc.create_alarm look in
-  let best = List.fold_left Float.min infinity (List.init runs f) in
-  Gc.delete_alarm alarm;
-  look ();
-  (best, float !words *. 8. /. 1e6)
-
-let load side (name, make, many) =
-  let batch n = let docs = List.init 1000 (fun k -> make ((n * 1000) + k)) in clock (fun () -> side.insert name docs) in
-  let batches = many / 1000 in
-  ("load 1000 " ^ name, measured ~runs:1 (fun _ -> List.fold_left ( +. ) 0. (List.init batches batch) /. float batches))
-
-let index side (c, name, keys, unique) =
-  let build () = Burrow_db.ensure_index (Burrow_db.collection side.db c) ~name ~keys:(d keys) ~unique ~sparse:false in
-  ("index " ^ c ^ "." ^ name, measured ~runs:1 (fun _ -> clock build))
-
-let ask side ~runs (name, times, f) =
-  (* a write happens only once *)
-  if runs > 1 then f side.db 0;
-  let run r = clock (fun () -> for n = 1 to times do f side.db ((r * times) + n) done) /. float times in
-  (name, measured ~runs run)
-
-let measure side =
-  let loaded = List.map (load side) [ ("users", user, users); ("orders", order, orders) ] in
-  let built = List.map (index side) indexes in
+let measure (side : Sides.side) =
+  let loaded = List.map (Sides.load side) [ ("users", user, users); ("orders", order, orders) ] in
+  let built = List.map (Sides.index side) indexes in
   let size = side.size () in
-  let asked = List.map (ask side ~runs:3) queries in
-  (loaded @ built @ asked @ List.map (ask side ~runs:1) writes, size)
-
-let burrow () =
-  let dir = Filename.temp_dir "burrow-bench" "" in
-  Fun.protect ~finally:(fun () -> ignore (Sys.command (Filename.quote_command "rm" [ "-r"; dir ]))) @@ fun () ->
-  Eio_main.run @@ fun _ ->
-  Eio.Switch.run @@ fun sw ->
-  let engine = Engine.open_ ~sw ~durability:Burrow.Store.No_sync dir in
-  measure
-    { db = Burrow_db.embedded engine;
-      insert = (fun name docs -> ignore (Engine.insert_many engine (Engine.collection engine name) docs));
-      size = (fun () -> Int64.to_float (Engine.usage engine).used_bytes) }
-
-let mongod address =
-  Eio_main.run @@ fun _ ->
-  Eio.Switch.run @@ fun sw ->
-  let run = Client.run (Client.connect ~sw address) ~db:"large" in
-  ignore (run [ ("dropDatabase", i 1) ]);
-  measure
-    { db = Burrow_db.connect ~sw address;
-      insert = (fun name docs -> ignore (run [ ("insert", s name); ("documents", l docs) ]));
-      size = (fun () -> Option.value ~default:0. (Bson.get_float (run [ ("dbStats", i 1) ]) "totalSize")) }
+  let asked = List.map (Sides.ask side ~runs:3) queries in
+  (loaded @ built @ asked @ List.map (Sides.ask side ~runs:1) writes, size)
 
 let () =
-  Burrow_mongoc.install ();
-  let ours, our_size = burrow () in
-  let theirs =
-    if Array.length Sys.argv > 2 then Some (mongod (Sys.argv.(2) ^ "/large?directConnection=true"))
-    else Option.map (fun _ -> Burrow_mongoc.Mongod.(with_ (fun server -> mongod (uri ~db:"large" server)))) (Burrow_mongoc.Mongod.find ())
-  in
-  let shown ms = Printf.sprintf (if ms < 1. then "%.4f" else if ms < 100. then "%.2f" else "%.0f") ms in
-  Printf.printf "%d orders of %d users, milliseconds for one\n\n%-38s%12s%12s%12s%12s\n" orders users "" "Burrow" "heap, MB" "mongod" "times";
-  let row name ms heap theirs =
-    Printf.printf "%-38s%12s%12s" name (shown ms) heap;
-    Option.iter (fun theirs -> Printf.printf "%12s%12.1f" (shown theirs) (theirs /. ms)) theirs;
-    print_newline ()
-  in
-  List.iteri (fun n (name, (ms, heap)) -> row name ms (Printf.sprintf "%.0f" heap) (Option.map (fun (rows, _) -> fst (snd (List.nth rows n))) theirs)) ours;
-  row "on disk, with the indexes, MB" (our_size /. 1e6) "" (Option.map (fun (_, size) -> size /. 1e6) theirs)
+  let address = if Array.length Sys.argv > 2 then Some Sys.argv.(2) else None in
+  Sides.table ~name:"large" ~title:(Printf.sprintf "%d orders of %d users" orders users) ?address measure

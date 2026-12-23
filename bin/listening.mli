@@ -10,3 +10,6 @@ val start : Log.t -> Burrow_server.t -> net:_ Eio.Net.t -> Settings.t -> int
 
 val why : exn -> string
 (** An error of the system in its own words, or any other as OCaml shows it. *)
+
+val socket_file : string -> int -> string
+(** Where the socket for this port is in a directory. *)

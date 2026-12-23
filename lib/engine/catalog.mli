@@ -8,6 +8,7 @@ type index = {
           several entries. *)
   mutable cut : bool;  (** some key may have been too long for LMDB, and is kept as its beginning and a hash then *)
   mutable ready : bool;  (** not while it is being built: it is written to but not asked *)
+  mutable building : Filling.t option;  (** and then this is told of each document that is written *)
 }
 
 type collection = {

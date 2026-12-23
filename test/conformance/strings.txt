@@ -1,0 +1,271 @@
+# Strings and what is made from them, asked like expr.txt.
+
+# a letter may have several bytes; only the 26 letters of English have large ones
+{"$strLenCP":"aé😀b"}
+=> {"v":{"$numberInt":"4"},"t":"int"}
+{"$strLenBytes":"aé😀b"}
+=> {"v":{"$numberInt":"8"},"t":"int"}
+{"$strLenCP":"$nope"}
+=> {"error":{"$numberInt":"34471"}}
+{"$strLenBytes":5}
+=> {"error":{"$numberInt":"34473"}}
+{"$substrCP":["aé😀b",1,2]}
+=> {"v":"é😀","t":"string"}
+{"$substrCP":["abc",5,1]}
+=> {"v":"","t":"string"}
+{"$substrCP":["abc",-1,1]}
+=> {"error":{"$numberInt":"34455"}}
+{"$substrCP":["abc",1.5,1]}
+=> {"error":{"$numberInt":"34451"}}
+{"$substrCP":[null,0,1]}
+=> {"v":"","t":"string"}
+{"$substrCP":[12345,1,2]}
+=> {"v":"23","t":"string"}
+{"$substrBytes":["aé",1,2]}
+=> {"v":"é","t":"string"}
+{"$substrBytes":["aé",1,1]}
+=> {"error":{"$numberInt":"28657"}}
+{"$substrBytes":["aé",2,1]}
+=> {"error":{"$numberInt":"28656"}}
+{"$substrBytes":["abc",1,-1]}
+=> {"v":"bc","t":"string"}
+{"$substrBytes":["abc",-1,1]}
+=> {"error":{"$numberInt":"50752"}}
+{"$toUpper":"aéß"}
+=> {"v":"Aéß","t":"string"}
+{"$toUpper":1.5}
+=> {"v":"1.5","t":"string"}
+{"$toLower":"$when"}
+=> {"v":"2026-03-04t05:06:07.089z","t":"string"}
+{"$toLower":true}
+=> {"error":{"$numberInt":"16007"}}
+{"$strcasecmp":["É","é"]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$strcasecmp":["b",null]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$strcasecmp":["10",10]}
+=> {"v":{"$numberInt":"0"},"t":"int"}
+# what is null, and what is no string
+{"$concat":[]}
+=> {"v":"","t":"string"}
+{"$concat":["a","$nope","b"]}
+=> {"v":null,"t":"null"}
+{"$concat":["$nope",1]}
+=> {"v":null,"t":"null"}
+{"$concat":["$one","$nope"]}
+=> {"error":{"$numberInt":"16702"}}
+{"$split":["a--b","--"]}
+=> {"v":["a","b"],"t":"array"}
+{"$split":["","a"]}
+=> {"v":[""],"t":"array"}
+{"$split":["abc","abc"]}
+=> {"v":["",""],"t":"array"}
+{"$split":[1,"a"]}
+=> {"error":{"$numberInt":"40085"}}
+{"$split":["a",null]}
+=> {"v":null,"t":"null"}
+{"$split":["a","$one"]}
+=> {"error":{"$numberInt":"40086"}}
+# white space is what Unicode says, and the null byte
+{"$trim":{"input":"\u00a0\u2003\u0000 x \t\n"}}
+=> {"v":"x","t":"string"}
+{"$trim":{"input":"\u200bx"}}
+=> {"v":"​x","t":"string"}
+{"$trim":{"input":"ößxßö","chars":"öß"}}
+=> {"v":"x","t":"string"}
+{"$rtrim":{"input":"abc","chars":""}}
+=> {"v":"abc","t":"string"}
+{"$ltrim":{"input":"abc","chars":null}}
+=> {"v":null,"t":"null"}
+{"$trim":{"input":1}}
+=> {"error":{"$numberInt":"50699"}}
+{"$trim":{"input":"a","chars":1}}
+=> {"error":{"$numberInt":"50700"}}
+{"$trim":"a"}
+=> {"error":{"$numberInt":"50696"}}
+# places are counted from 0, and the end is not among them
+{"$indexOfCP":["aéé","é"]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$indexOfBytes":["aéé","é",2]}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$indexOfCP":["abcabc","c",3,5]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$indexOfCP":["abc","",3]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$indexOfCP":["abc","",4]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$indexOfCP":["abc","c",2,1]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$indexOfCP":[null,1]}
+=> {"v":null,"t":"null"}
+{"$indexOfCP":["abc",null]}
+=> {"error":{"$numberInt":"40094"}}
+{"$indexOfCP":[1,"a"]}
+=> {"error":{"$numberInt":"40093"}}
+{"$indexOfCP":["abc","a",-1]}
+=> {"error":{"$numberInt":"40097"}}
+{"$indexOfCP":["abc","a","x"]}
+=> {"error":{"$numberInt":"40096"}}
+{"$indexOfBytes":["abc",1]}
+=> {"error":{"$numberInt":"40092"}}
+# all three are looked at before one of them is null
+{"$replaceAll":{"input":"aaa","find":"aa","replacement":"b"}}
+=> {"v":"ba","t":"string"}
+{"$replaceOne":{"input":"abc","find":"","replacement":"x"}}
+=> {"v":"xabc","t":"string"}
+{"$replaceAll":{"input":"aéa","find":"é","replacement":""}}
+=> {"v":"aa","t":"string"}
+{"$replaceOne":{"input":"$nope","find":"a","replacement":"b"}}
+=> {"v":null,"t":"null"}
+{"$replaceOne":{"input":null,"find":1,"replacement":"b"}}
+=> {"error":{"$numberInt":"10503903"}}
+{"$replaceOne":{"input":1,"find":"a","replacement":"b"}}
+=> {"error":{"$numberInt":"10503904"}}
+{"$replaceOne":{"input":"a","find":"a","replacement":1}}
+=> {"error":{"$numberInt":"10503902"}}
+{"$replaceOne":{"input":"a","find":"a"}}
+=> {"error":{"$numberInt":"51747"}}
+# patterns
+{"$regexMatch":{"input":"a\nB","regex":"^b","options":"im"}}
+=> {"v":true,"t":"bool"}
+{"$regexMatch":{"input":"a b","regex":"A B # both","options":"ix"}}
+=> {"v":false,"t":"bool"}
+{"$regexMatch":{"input":"ab","regex":{"$regularExpression":{"pattern":"B","options":"i"}}}}
+=> {"v":true,"t":"bool"}
+{"$regexMatch":{"input":"ab","regex":{"$regularExpression":{"pattern":"B","options":"i"}},"options":"m"}}
+=> {"error":{"$numberInt":"51107"}}
+{"$regexMatch":{"input":"ab","regex":"a","options":"g"}}
+=> {"error":{"$numberInt":"51108"}}
+{"$regexMatch":{"input":"ab","regex":"("}}
+=> {"error":{"$numberInt":"51111"}}
+{"$regexMatch":{"input":"$nope","regex":"a"}}
+=> {"v":false,"t":"bool"}
+{"$regexMatch":{"input":"$one","regex":"a"}}
+=> {"error":{"$numberInt":"51104"}}
+{"$regexMatch":{"input":"a","regex":null}}
+=> {"v":false,"t":"bool"}
+{"$regexMatch":{"input":"a","regex":1}}
+=> {"error":{"$numberInt":"51105"}}
+{"$regexMatch":{"input":"a","regex":"a","options":1}}
+=> {"error":{"$numberInt":"51106"}}
+{"$regexFind":{"input":"😀ab","regex":"(a)|(x)"}}
+=> {"v":{"match":"a","idx":{"$numberInt":"1"},"captures":["a",null]},"t":"object"}
+{"$regexFind":{"input":"$nope","regex":"a"}}
+=> {"v":null,"t":"null"}
+{"$regexFindAll":{"input":"éaé","regex":""}}
+=> {"v":[{"match":"","idx":{"$numberInt":"0"},"captures":[]},{"match":"","idx":{"$numberInt":"1"},"captures":[]},{"match":"","idx":{"$numberInt":"2"},"captures":[]}],"t":"array"}
+{"$regexFindAll":{"input":"$nope","regex":"a"}}
+=> {"v":[],"t":"array"}
+# to a string, and from one to what it says
+{"$toString":"$epoch"}
+=> {"v":"1970-01-01T00:00:00.000Z","t":"string"}
+{"$toString":{"$date":{"$numberLong":"-1"}}}
+=> {"v":"1969-12-31T23:59:59.999Z","t":"string"}
+{"$toString":{"$date":{"$numberLong":"253402300800000"}}}
+=> {"error":{"$numberInt":"18537"}}
+{"$toString":{"$binary":{"base64":"AQL/","subType":"00"}}}
+=> {"v":"AQL/","t":"string"}
+{"$toString":{"$binary":{"base64":"AAECAwQFBgcICQoLDA0ODw==","subType":"04"}}}
+=> {"v":"00010203-0405-0607-0809-0a0b0c0d0e0f","t":"string"}
+{"$toString":{"$literal":{"a":[1,{"$numberLong":"2"},1.5,null,"x\n"],"b":{"$oid":"507f1f77bcf86cd799439011"}}}}
+=> {"v":"{\"a\":[1,2,1.5,null,\"x\\n\"],\"b\":\"507f1f77bcf86cd799439011\"}","t":"string"}
+{"$toString":"$objs"}
+=> {"v":"[{\"k\":2},{\"k\":1},5,{\"z\":1}]","t":"string"}
+{"$toString":{"$minKey":1}}
+=> {"v":"MinKey","t":"string"}
+{"$toBool":""}
+=> {"v":true,"t":"bool"}
+{"$toBool":"false"}
+=> {"v":true,"t":"bool"}
+{"$toBool":{"$numberDecimal":"0.00"}}
+=> {"v":false,"t":"bool"}
+{"$toBool":{"$numberDouble":"NaN"}}
+=> {"v":true,"t":"bool"}
+{"$toObjectId":"507F1F77BCF86CD799439011"}
+=> {"v":{"$oid":"507f1f77bcf86cd799439011"},"t":"objectId"}
+{"$toObjectId":"507f1f77bcf86cd79943901"}
+=> {"error":{"$numberInt":"241"}}
+{"$toUUID":"00010203-0405-0607-0809-0a0b0c0d0e0f"}
+=> {"v":{"$binary":{"base64":"AAECAwQFBgcICQoLDA0ODw==","subType":"04"}},"t":"binData"}
+{"$toUUID":"000102030405060708090a0b0c0d0e0f"}
+=> {"error":{"$numberInt":"241"}}
+{"$toArray":"[1, 2.5, 3000000000, \"a\", null, {\"b\": []}]"}
+=> {"v":[{"$numberInt":"1"},{"$numberDouble":"2.5"},{"$numberLong":"3000000000"},"a",null,{"b":[]}],"t":"array"}
+{"$toArray":"{}"}
+=> {"error":{"$numberInt":"241"}}
+{"$toObject":"{\"a\": 1, \"b\": 2, \"a\": 3}"}
+=> {"v":{"a":{"$numberInt":"3"},"b":{"$numberInt":"2"}},"t":"object"}
+{"$toObject":"{a: 1}"}
+=> {"error":{"$numberInt":"241"}}
+{"$toObject":"{\"a\": 1} x"}
+=> {"error":{"$numberInt":"241"}}
+{"$toObject":"[1]"}
+=> {"error":{"$numberInt":"241"}}
+# to and from bytes
+{"$convert":{"input":"Köln","to":"binData","format":"utf8"}}
+=> {"v":{"$binary":{"base64":"S8O2bG4=","subType":"00"}},"t":"binData"}
+{"$convert":{"input":"S8O2bG4=","to":"binData","format":"base64"}}
+=> {"v":{"$binary":{"base64":"S8O2bG4=","subType":"00"}},"t":"binData"}
+{"$convert":{"input":"S8O2bG4","to":"binData","format":"base64url"}}
+=> {"v":{"$binary":{"base64":"S8O2bG4=","subType":"00"}},"t":"binData"}
+{"$convert":{"input":"S8O2bG4","to":"binData","format":"base64"}}
+=> {"error":{"$numberInt":"241"}}
+{"$convert":{"input":"4bc3B6","to":{"type":"binData","subtype":5},"format":"hex"}}
+=> {"v":{"$binary":{"base64":"S8O2","subType":"05"}},"t":"binData"}
+{"$convert":{"input":"00010203-0405-0607-0809-0a0b0c0d0e0f","to":{"type":"binData","subtype":4},"format":"uuid"}}
+=> {"v":{"$binary":{"base64":"AAECAwQFBgcICQoLDA0ODw==","subType":"04"}},"t":"binData"}
+{"$convert":{"input":"00010203-0405-0607-0809-0a0b0c0d0e0f","to":"binData","format":"uuid"}}
+=> {"error":{"$numberInt":"241"}}
+{"$convert":{"input":"a","to":"binData"}}
+=> {"error":{"$numberInt":"4341115"}}
+{"$convert":{"input":"a","to":"binData","format":"nothing"}}
+=> {"error":{"$numberInt":"4341125"}}
+{"$convert":{"input":{"$binary":{"base64":"S8O2bG4=","subType":"00"}},"to":"string","format":"utf8"}}
+=> {"v":"Köln","t":"string"}
+{"$convert":{"input":{"$binary":{"base64":"w7bD","subType":"00"}},"to":"string","format":"utf8"}}
+=> {"error":{"$numberInt":"241"}}
+{"$convert":{"input":{"$binary":{"base64":"+/8=","subType":"00"}},"to":"string","format":"base64url"}}
+=> {"v":"-_8","t":"string"}
+{"$convert":{"input":{"$binary":{"base64":"+/8=","subType":"00"}},"to":"string","format":"hex"}}
+=> {"v":"FBFF","t":"string"}
+{"$convert":{"input":258,"to":"binData"}}
+=> {"v":{"$binary":{"base64":"AgEAAA==","subType":"00"}},"t":"binData"}
+{"$convert":{"input":258,"to":"binData","byteOrder":"big"}}
+=> {"v":{"$binary":{"base64":"AAABAg==","subType":"00"}},"t":"binData"}
+{"$convert":{"input":1.5,"to":"binData","byteOrder":"big"}}
+=> {"v":{"$binary":{"base64":"P/gAAAAAAAA=","subType":"00"}},"t":"binData"}
+{"$convert":{"input":[0.5],"to":{"type":"binData","subtype":100}}}
+=> {"error":{"$numberInt":"4341107"}}
+{"$convert":{"input":{"$binary":{"base64":"AQI=","subType":"00"}},"to":"int"}}
+=> {"v":{"$numberInt":"513"},"t":"int"}
+{"$convert":{"input":{"$binary":{"base64":"AQI=","subType":"00"}},"to":"int","byteOrder":"big"}}
+=> {"v":{"$numberInt":"258"},"t":"int"}
+{"$convert":{"input":{"$binary":{"base64":"AQID","subType":"00"}},"to":"int"}}
+=> {"error":{"$numberInt":"241"}}
+{"$convert":{"input":{"$binary":{"base64":"AADAPw==","subType":"00"}},"to":"double"}}
+=> {"v":{"$numberDouble":"1.5"},"t":"double"}
+# onError is for what cannot be converted, and for nothing else
+{"$convert":{"input":"x","to":"int","onError":"$word"}}
+=> {"v":"w","t":"string"}
+{"$convert":{"input":"$nope","to":"int"}}
+=> {"v":null,"t":"null"}
+{"$convert":{"input":"$nope","to":"int","onNull":"$nope"}}
+=> {"t":"missing"}
+{"$convert":{"input":"$one","to":null}}
+=> {"v":null,"t":"null"}
+{"$convert":{"input":"$one","to":"nothing"}}
+=> {"error":{"$numberInt":"2"}}
+{"$convert":{"input":"$one","to":99}}
+=> {"error":{"$numberInt":"9"}}
+{"$convert":{"input":"$one","to":16}}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$convert":{"input":{"$divide":["$one",0]},"to":"int","onError":0}}
+=> {"error":{"$numberInt":"2"}}
+{"$convert":{"input":{"$minKey":1},"to":"int","onError":0}}
+=> {"v":{"$numberInt":"0"},"t":"int"}
+{"$convert":{"input":"1"}}
+=> {"error":{"$numberInt":"9"}}
+{"$convert":{"input":"1","to":"int","other":1}}
+=> {"error":{"$numberInt":"9"}}
+{"$toInt":["$one","$one"]}
+=> {"error":{"$numberInt":"50723"}}

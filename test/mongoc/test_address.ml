@@ -54,6 +54,14 @@ let%test_unit "who waits too long for a connection goes without [budget 30s: it 
         (fun () -> check_raises "in the queue" (function Unreachable { maybe_done = false; _ } -> true | _ -> false) (fun () -> insert c (one "c")));
       check_eq "the first was slow, and in time all the same" ~expected:2 ~got:(count c (d [])))
 
+let%test_unit "and what it wanted is not done [budget 30s: it starts a mongod]" =
+  on_server (fun t ->
+      let c = collection (with_options t "&maxPoolSize=2&waitQueueTimeoutMS=1") "c" in
+      let write n = match insert c (d [ ("n", i n) ]) with _ -> 1 | exception Unreachable { maybe_done = false; _ } -> 0 in
+      let done_ = List.concat (List.init 20 (fun _ -> Eio.Fiber.List.map write (List.init 64 Fun.id))) in
+      check "some had to wait" (List.mem 0 done_);
+      check_eq "as many as were told so" ~expected:(List.fold_left ( + ) 0 done_) ~got:(count (collection t.db "c") (d [])))
+
 let%test_unit "answers are compressed, with what both know [budget 30s: it starts a mongod]" =
   on_server (fun t ->
       let through_zlib () = Option.bind (at (t.admin [ ("serverStatus", i 1) ]) [ "network"; "compression"; "zlib"; "compressor"; "bytesIn" ]) Bson.as_float in

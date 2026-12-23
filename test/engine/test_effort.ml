@@ -105,6 +105,11 @@ let%test_unit "an index that leaves some documents out" =
       finds "a place" "place" [ ("b", i 5) ] [ 1 ];
       finds "one of two values" "a" [ ("$or", l [ d [ ("a", i 1) ]; d [ ("b", i 9) ] ]) ] [ 1; 4 ];
       finds "every document once" "a" [] [ 2; 5; 1; 3; 4 ];
+      index "wild" [ ("$**", up) ];
+      finds "anything" "wild" [ ("a", i 3) ] [ 3 ];
+      refused 291 (fun () -> Engine.find db ~hint:"wild" c all);
+      refused 51174 (fun () -> Engine.next (Engine.cursor db ~hint:"wild" ~min:(d [ ("_id", i 1) ]) c all) 1);
+      check_eq "how many it has" ~show:string_of_int ~expected:2 ~got:(Engine.count db ~hint:"place" c all);
       refused 2 (fun () -> Engine.find db ~hint:"hidden" c all);
       refused 291 (fun () -> Engine.find db ~hint:"a" c (d [ ("g", d [ ("$near", place 1 1) ]) ])))
 let%test_unit "from one of its keys to another" =

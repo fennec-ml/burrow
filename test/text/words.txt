@@ -1,0 +1,355 @@
+# Words of each language that end in many ways, and below them what a mongod makes of them; - is a word that the language leaves out. record.sh asks again.
+
+danish: aflægges Agruppen analogt ANNEKTERE Basinger Baumann Bebygget Begrebet BEKÆMPELSEN besættelsen bilnyheder BJERRE Bloggen blusser Bogklubben
+=> aflæg agrup analog annek basing bauman bebyg begreb bekæmp besæt bilny bjer blog blus bogklub
+danish: bordene borgerens brillerne Brolæggere Brøgger bønner Carell chopper danskere DIMITTERET Dionne DNBZone drikke duellen embederne ERSTATTER
+=> bord borg bril brolæg brøg bøn carel chop dansk dimit dion dnbzon drik duel embed erstat
+danish: estimerer fejlagtig festlige festlighed fiskernes FORMELLE FORNØJELSER FORSIGTIGE FYLDIGERE færdigheder Genremæssigt GLASSET Grosses grådighed
+=> estim fejlag fest fest fisk formel fornøj forsig fyld færd genremæs glas gros grad
+danish: hannen HASTIGHEDEN Headsets ignoreres inddæmmet inkariget INSTALLERE Intriger invaderende JOBMULIGHEDER KARRIEREN Kartellet KITEOPEN Kleins
+=> han hast heads ignor inddæm inkar instal intr invad jobmu karri kartel kiteop klein
+danish: Krabber Krimkrigen krukkerne kæmpemæssige levendes Lyrikken Musikkens Nedlæggelse nisserne Omfattende oplevelserne oprigtigt PACKERS parathed
+=> krab krimkr kruk kæmpemæs lev lyrik musik nedlæg nis omfat oplev oprig pack parat
+danish: PRANGENDE Preussen prikket proff pådømmelse påskønnelse raketterne reciterede retsligt Ringenes rydder sammmen SCANNET scepteret Scheffer
+=> prang preus prik prof padøm paskøn raket recit rets ring ryd samm scan scept schef
+danish: SCOTTS shoppe skamme SKATTEMÆSSIG Skjaller skuffe SKUMMERE SKYGGE skyttens SKÆNDTES SLUKKES smækker solrig sonetten spiddet SPILLES SPÆRRER
+=> scot shop skam skattemæs skjal skuf skum skyg skyt skænd sluk smæk solr sonet spid spil spær
+danish: stadens statelige Stiftelsens Stoppet Strasse svømmende tidligste tilses TOPP TRAPPERNE Treffen trimmer TROFEO TROMMERNE TRUFFET trækkende
+=> stad stat stift stop stras svøm tid tils top trap tref trim trofeo trom truf træk
+danish: TYNGDEN tætliggende tømmes TØNNES udbyttet udlagde udnyttelse udrette Udstedelse UDTØRRET uendelig uligheden ulovlig uredelighed utydeligt
+=> tyng tætlig tøm tøn udbyt udlag udnyt udret udsted udtør uend ulig ulov ured utyd
+danish: vendigt Vennerne vældige WELLS
+=> vend ven væld wel
+danish: Ad blive der Dog et havde Hvad jer men Noget op sine
+=> - - - - - - - - - - - -
+
+dutch: aanhorigheden aanpasbaarheid aanvullend akkeloos ANTIGOON Aquitaanse Bacteriën Balcón BEGEEF Beheers Belgié beroof Beschutting bespoedigen
+=> aanhor aanpas aanvull akkelos antigon aquitan bacterien balcon begef beher belgie berof beschut bespoed
+dutch: bevrijdende bezoldigingen burgerlijke cheese Cnoops cocotte COMPEED CROOKS dadaïsme DEFINIËREN dictees Dokudów doods Drievoudig Ederveen
+=> bevrijd bezold burger ches cnop cocot comped crok dadaism definier dictes dokudow dod drievoud ederven
+dutch: Eerdaags eingenlijk Ellenoor Erezée fagosoom Farfán Feniciërs FORWARD geborgenheid GELDNOOD geograaf GROOTS GroteZaal Gymvereniging hackers
+=> eerdag eingen ellenor erezee fagosom farfan fenicier forward geborg geldnod geograf grot grotezal gymveren hacker
+dutch: Haxleet Hazaël Helleense Hoeflaak hoogdekkende ideetje Ingrediënten JKooy Jordaans JUSTITIËLE Kabobweekend Kortooms kweepeer Laagdekking
+=> haxlet hazael hellen hoeflak hoogdek ideetj ingredient jkoy jordan justitiel kabobwek kortom kweeper laagdek
+dutch: lavalaag Luteïne MAAKBAARHEID makelaar makke Martín MEEKREEG Meerdaagse Mladá moduleerbaar moeizaam mondde Nablussen negroïde NIEUWIGHEDEN
+=> lavalag lutein maakbar makelar mak martin meekreg meerdag mlada moduler moeizam mond nabluss negroid nieuwig
+dutch: nogmaals Noodzakelijke noors Oceanië OIRSBEEK Olympiër omvattende Onderlinge ONGELOFELIJK ONSCHULDIGE ontladings ooievaars Opeens oproepbaar
+=> nogmal noodzak nor oceanie oirsbek olympier omvat onderl ongelof onschuld ontlad ooievar open oproep
+dutch: oprotten Optekeningen OuderRaad oudgedienden OUTLOOK ouvrés patroons Piauí privé Provó Quotiënt reeds RUILSYSTEEM sandía SCHAAP SCHOOLS Servaas
+=> oprot opteken ouderrad oudgedi outlok ouvres patron piaui priv provo quotient - ruilsystem sandia schap schol servas
+dutch: Slapeloosheid spelreeks stapelbare statuut Steels stekene steunzool Sweets Teelen Tekstgrootte TIJDSEENHEID Troebelheid Truus uitzettingen
+=> slapelos spelrek stapel statut stel stek steunzol swet tel tekstgrot tijdsen troebel trus uitzet
+dutch: Ukkelse urethaan Veenhoop Verdedigend verdikkingen vergroting verrukkelijk Verstikkend voedden Voetboog Voorradigheid Vrijheden waardeerbare
+=> ukkel urethan veenhop verded verdik vergrot verruk verstik voed voetbog voorrad vrijheid waarder
+dutch: Weede Werkzaamheid wildplaats Wittstraat zandgeel zeepokken Zeevloot zonnekuur Zweep
+=> wed werkzam wildplat wittstrat zandgel zeepok zeevlot zonnekur zwep
+dutch: Aan daar doch Ge hem ik Maar na omdat Tegen veel wie
+=> - - - - - - - - - - - -
+
+english: absorbency accessible ALTERNATELY Aluka's Apologizes assuredly Bafana Bellydance bugged Burraneer Calcifications Carbonize Celebrating
+=> absorb access altern aluka apolog assur bafana bellyd bug burran calcif carbon celebr
+english: Celebrations CHATTING Chipping Chopped cognitive colocalization COMPARATIVELY Compatability Compelling Computational continously CONVENTION'S
+=> celebr chat chip chop cognit coloc compar compat compel comput contin convent
+english: CONVEXITY darlings Deepender defensiveness Demsky Dependencies deployment Designates digestion DIRECTIVES Disposables DISSIPATIVE distiller
+=> convex darl deepend defens demski depend deploy design digest direct dispos dissip distil
+english: divinely dubbing Efficiently electricals Endorsements ENEMYS energizer enforceable Enforcement Esquire FACTORIZATION favored Feasibility
+=> divin dub effici electr endors enemi energ enforc enforc esquir factor favor feasibl
+english: finned Globalizing HOSPITAL'S Ideologies impassioned IMPEDIMENTS Imperialism Important impurities INFLEXIBILITY Installers insurances
+=> fin global hospit ideolog impass impedi imperi import impur inflex instal insur
+english: Interfering IRRADIATED Irvine's isotopically jamming Jovanovic Kimball's laryngitis laughingly LIGHTLY locator locators logistics LUBRICANTS
+=> interf irradi irvin isotop jam jovanov kimbal laryng laugh light locat locat logist lubric
+english: Lucky's MAGLI MAGNIFICATION MALIGNANCY meditators mobilizations MULTIPLICITY nonaqueous Normalized Nothing's nubiles O'Neill Occurrences
+=> lucki mag magnif malign medit mobil multipl nonaqu normal noth nubil o'neil occurr
+english: OMITTED PASTORATE PERCOLATION Personality PERSONALIZED Petits Physically pitiful playfully poisonous possibly PRECLINICAL President
+=> omit pastor percol person person petit physic piti play poison possibl preclin presid
+english: Prominence PROVISIONING pudendal Rates's REASONABLY Rebuttals Recorder's Redding resonantly rivalled RULED sawmills Seaweeds SENSITIVITY
+=> promin provis pudend rate reason rebutt record red reson rival rule sawmil seawe sensit
+english: simulator Sparring Starred STOCKING Studying Succulents summed TANNING Tentatively TIRING TRADITIONS Tunings UNDENIABLE UNIQUENESS UNNUMBERED
+=> simul spar star stock studi succul sum tan tentat tire tradit tune undeni uniqu unnumb
+english: Vaporizers VIBRATIONAL Volcanism WAGGING wanderers waviness WEBBED wholemeal
+=> vapor vibrat volcan wag wander wavi web wholem
+english: A at couldn't Further here's in Myself ourselves than They'll we while
+=> - - - - - - - - - - - -
+
+finnish: Accessin AGRIPPA Alajärvellä alankoon Apulinkit ARTISTINA arvailee asutettu Autoliitto Bergmannin CAROLINE COLLININ Cremona dopingista
+=> acces agrip alajarv alanko apulink artist arvail asutetu autoliito bergman carol collin cremo doping
+finnish: edeltäjäksi erkkariin Excedea faaraoiden festareille FREGATTIA Gazette Haploidia havaittuja Hopeakuun HOSTELLI Hupituotteet hyvinkää hyötynä
+=> edeltaj erkkar exced faarao festar fregat gazet haploid havaitu hopeaku hostel hupituot hyvink hyoty
+finnish: hävittää Ihmisillä ihonpinnan ilkeyttä Isomäestä Jekyll joukoksi jääkäreiden kaapattiin kartonkeja keisareista keitellä keitetty KENNEDYÄ
+=> havit ihmis ihonpin ilkeyt isomae jekyl jouko jaakar kaapat kartonk keisar keite keitety kennedy
+finnish: Keuhkojen KEVYEMPÄÄN kiemuraista kiinni KIRIMIEHENÄ Kirjallista KIUKAS koepäivänä koiransa kokoukselta kolaristaan Konnevesi KRAMPPI Krauss
+=> keuhko kevyemp kiemur kiin kirimieh kirjal kiukas koepaiv koira kokouks kolar konnev kramp kraus
+finnish: KULUTUKSESTA kuvaavansa laajuudessa laikku LAIVALTA Lastauksen LEPPOISASTI Lombardi Lupaavan MAAHAMME MAAILMALTA maaperästä mallinetta
+=> kulutuks kuvaav laajuud laiku laiva lastauks leppois lombard lupaav maaha maailm maaper mallin
+finnish: Mirandalle Monarkki MUISTOT muuttivat naapureita nauhoilla NAURETAAN Neikirkiä neuronien Newtonissa nostureissa origossa otteluja panostaa
+=> mirand monark muisto muuttiv naapur nauho naure neikirk neuron newton nostur origo ottelu panost
+finnish: Pastore Pijallin pitäjissä Pohjolasta Poliiseilla pudonnut Puhemieheksi pöksyihin rakkautensa Rangeriksi Rentukka rightilta Riksulle Ritaala
+=> pastor pijal pitaj pohjol poliis pudonu puhemieh poksy rakkaut ranger rentuk right riksu ritaal
+finnish: ROIHUSI Rossetti rostereihin räiskyvät saastuneet sakottaa Sallittua seinässä Sextuksella sirkusta sivullisesti SULATUKSEEN SUOSIOTA
+=> roihu rosset roster raiskyv saastun sakot sallitu seina sextuks sirku sivullis sulatuks suosio
+finnish: Suurempana syntymässä SÄHKÖISESSÄ säätämän tanjo TEKIJÖINÄ tekstille tekstitä TENTTIMÄLLÄ TIIKEREITÄ toipumaan TOISELLA Toivakassa toiveita
+=> suuremp syntym sahkois saatam tanj tekijo tekst tekst tenttim tiiker toipum toise toivak toive
+finnish: torjun tuntuvalla Tupakkaa TYÖVOIMAKSI Täplähyeena Ulkomaiset uusikaan UUSIKIN Vaihakko vaihtuu valitetaan VASTAISELLE Vesilain viileydestä
+=> torju tuntuv tupak tyovoim taplahye ulkomais uusi uusi vaihako vaihtu valit vastais vesil viileyd
+finnish: viineistä Violettien
+=> viine violet
+finnish: Ei hänelle joista Keillä kuin minkä Niihin noista olette Se sinä tuon
+=> - - - - - - - - - - - -
+
+french: aboutissant ACTUALITÉS adjectif agressive ALGÉRIE ALTERNATIVES Amatai Ancienne athlétique attentifs attentivement baisse Baromètre barrière
+=> about actual adject agress alger altern amat ancien athlet attent attent baiss barometr barri
+french: barrières barème biologistes blessé bruxelles brève bétons CALCULATEUR catholiques charmant charmantes classées climatique cognitives colonnes
+=> barri barem biolog bless bruxel brev beton calcul cathol charm charm class climat cognit colon
+french: CONNECTIVITÉ Coordonnées Counter couronnée coûteuse cumulés curieuses dangereux dell Diabète diabétiques Difference Dirigeant dominants
+=> connect coordon count couron couteux cumul curieux danger del diabet diabet different dirig domin
+french: Déclarations DÉCÈS DÉFINISSENT délicieuses Echangisme ennuyé ENVOYANT espérer Fabrication Facultatif Facultative Fiscalité fusionner
+=> declar deces defin delici echang ennui envoi esper fabriqu facult facult fiscal fusion
+french: fédérations galère genèse génération généré HACHETTE Haiti Historiquement hobby idéalement impeccable Implications insérant insérés jouabilité
+=> feder galer genes gener gener hachet hait histor hobby ideal impecc impliqu inser inser jouabl
+french: Labège Legifrance libérée Ludothèque Maltais MANQUANTE Maquettes maudit menaçant modifiables MODÈLE Mutuelle nella nouvellement Numérique
+=> labeg legifr liber ludothequ malt manqu maquet maud menac modifi model mutuel nel nouvel numer
+french: officieuse oubliez OUVRIRA parlaient PARTITIONS Paysagiste planètes PLAYA POINTES PRAIRIES provenances Préparatifs Publicité raisonnement
+=> offici oubl ouvr parl partit paysag planet plai point prair proven prepar publiqu raison
+french: raisonné rayonnant repasse Rideaux Royer Réanimation résolutions réticences Révolution scènes SENTIMENT servait simulateurs SIRÈNE SOURIS
+=> raison rayon rep rideau roi reanim resolu reticent revolu scen sent serv simul siren sour
+french: Supplément surgir tentera tentez TERRA texas thèmes Tolède TRAITEMENTS TROPHÉE ulcères Variation VARIÉTÉ veiller verifie vigoureusement
+=> suppl surg tent tent terr tex them toled trait troph ulcer variat variet veil verif vigour
+french: Villiers violemment vitraux voyez vérification vérifications Établissement ÉTABLISSEMENTS éveillé
+=> villi violent vitral voi verif verif etabl etabl eveil
+french: A auront ceci Devrez eu font Juste n personne Seraient sous un
+=> - - - - - - - - - - - -
+
+german: abfällt abweichend Anfälle ANFÄNGEN ANFÄNGER angefügt ANGRENZENDE anhält Anhänge anhört Anteile anwaltlichen AUSLÄNDER Ausläufer AUSLÖSEN
+=> abfallt abweich anfall anfang anfang angefugt angrenz anhalt anhang anhort anteil anwalt ausland auslauf auslos
+german: auswendig Bauhöhe Baupläne Bauträger BEGRÜNDET Behauptungen Beliebtheit benützt besaßen Besseres BETRÄGT Bezüge biggest biologisch
+=> auswend bauhoh bauplan bautrag begrundet behaupt beliebt benutzt besass bess betragt bezug bigg biolog
+german: biologischen BRÜSTE Buchhändler bulgarische dafür Dateigröße derartiges diejenigen Drücken Eierlikör eigentliche EINHEITLICH EINSÄTZE Einwände
+=> biolog brust buchhandl bulgar dafur dateigross derart diejen druck eierlikor eigent einheit einsatz einwand
+german: ENTFÜHREN entführt erfaßt Ergebnissen Erklären Erträgen ERZÄHLEN Erzählt Fakultäten Falträder festem Flüsse fordern FORTFÜHRUNG fühl gehängt
+=> entfuhr entfuhrt erfasst ergebnis erklar ertrag erzahl erzahlt fakultat faltrad fest fluss ford fortfuhr fuhl gehangt
+german: Gehören GELASSENHEIT gelungene gelungenen gelöst GENERIEREN genügen glätten Gothaer Grabstätte Gründe gründen HANDTÜCHER HAUPTÜBERSICHT
+=> gehor gelass gelung gelung gelost generi genug glatt gotha grabstatt grund grund handtuch hauptubersicht
+german: Hausärzte HISTORIKER Hotelführer INHALTLICHER Juristisches Katholischer Kaufhäuser keinster kenntnisse küssen Ladefläche Ladegeräte
+=> hausarzt histor hotelfuhr inhalt jurist kathol kaufhaus kein kenntnis kuss ladeflach ladegerat
+german: Langlebigkeit lebendige LEHRKRÄFTE Lesertests Ländern Machbarkeit menü Mertens Modernste Motorsäge Mühlen Napalm Perücke Pistolen Players
+=> langleb lebend lehrkraft lesert land machbar menu mert modern motorsag muhl napalm peruck pistol play
+german: Polyester reguläre RIGHTS Sanierungs Sanitär Scheiße Schuß schwächen schätzen SELBSTÄNDIGE seltenes SERIÖSE SICHERER Siegener Singlebörse
+=> poly regular right sanier sanitar scheiss schuss schwach schatz selbstand selt serios sich sieg singlebors
+german: sofortiger Sprüche STRÄNDEN Studierender Stühle stützen suchst Telematik träume TRÄUMEN Vereinigung VERMÖGEN VERRÜCKT Vitalität Vollendung
+=> sofort spruch strand studier stuhl stutz such telemat traum traum verein vermog verruckt vitalitat vollend
+german: weitere weitesten WENIGSTEN WESENTLICHES wishes Worüber Wunderlich zurück zustehenden zuständig
+=> weit weit wenig wesent wish worub wund zuruck zusteh zustand
+german: Aber auch deiner Dieselben einigen haben Indem keiner mit Selbst unsen welches
+=> - - - - - - - - - - - -
+
+hungarian: ALÁHÚZÁSSAL anyagából asztalához Atyámfia barki belejön belügyei Bemegyünk beszédüket bármit bárányhoz békességgel büntetnek bűvkörében
+=> alahuzas anyag asztal atyamf bar belej belugy bemegy beszed barm barany bekesseg buntet buvkor
+hungarian: ciganyokat család Csapdába csillám címlapról Dezsőné dobálod Egerke egyhaznak egyházban EGÉSZÉRT ejtettem ELEMZÉSÉNEK elhoztuk ELISMERI
+=> cigany csala csapd csilla cimlap dezson dobal eger egyhaz egyhaz egesz ejtett elemzes elhozt elismer
+hungarian: ELOLVADT eltűnök ELŐKERÜL eszközben fedezetére fehérjét fejezed fejezzen felülieket fikcio fizetők FORRÁSOKRA futáskor FÉRFIAKAT FÖNÖKÖM
+=> elolv eltun eloker eszkoz fedezet feher fejez fejezz feluli fikc fizeto forras futas ferfi fonoko
+hungarian: gitárjának gkötése gyónását hajlamait Hajtsd haladókat HALLANÁ haverját hazudtok hibáján hibátlan HIRDETJÜK hitélettel hiányától HOLNAPTÓL
+=> gitar gkotes gyonas hajlam hajts halado hallana haver hazudt hiba hibatl hirdet hitel hiany holnap
+hungarian: hordóba hozatta ismeretéhez jelöltekre Johnnie jácintot JÁRMŰVEL KAFFKA keretbe kibuktam KIVITELÉVEL kizárjuk kolóniát Krakkóból kutatóként
+=> hordo hozatt ismeret jelolt johnn jacint jarmu kaff keret kibukt kivitel kizar kolon krakko kutato
+hungarian: kártyánál KÜLDENÉM KÜLVILÁGGAL lanyhul leckéje LEPLEZIK levélnél LIPCSÉBE lágerekben Maharaja Malvin MARIPENT MEGÖLÉSÉT melto MENTŐKET
+=> karty kuldene kulvilag lanyh lecke leplez level lipcs lager mahara malv maripen megoles melt mento
+hungarian: MONDATÁVAL mozognának médiákat Nagyobb osztán PARTNERE POMPÁJÁBAN posztokon RADIATION rongyokkal siratták stein SZABADKAI szamócára szazad
+=> mondat mozogn media - oszt partn pompa poszt radiat rongy siratta stei szabad szamoc szaz
+hungarian: szerephez szinteken szorzat szálig SZÖVEGEIT Szünetet sütöttük tanulnék TELEPÉN tempóval tobbieknek Tomikánk Továbbra turistak Törlésre
+=> szerep szint szorz szal szoveg szunet sutott tanulne telep tempo tobbi tomika tovabb turist torles
+hungarian: utazásáról utóljára Vasúton veronai vigyelek vonatoknak vádolom váltónál városokról Zsófika ÁLDOZUNK állagában államukat ÁLLATAINAK
+=> utazas utol vasut veron vigyel vonat vadol valto varos zsof aldoz allag allam allat
+hungarian: állásokban áramlanak ÉLETEMET érveléssel érzéseinek öltésekkel ÖZÖNLENEK
+=> allas araml elet erveles erzes oltes ozonl
+hungarian: A amikor be Egyre ezzel jobban Lenni mindent ne Semmi után voltak
+=> - - - - - - - - - - - -
+
+italian: Accordatori adeguamenti adoravo adriatiche Afrodita alchimisti ALTERNANZA anatomici antropico appendice Arriveranno ASCIUGATRICE Ascoltatore
+=> accord adegu ador adriat afrod alchim altern anatom antrop append arriv asciug ascolt
+italian: ASSENTE associata Attachi Attribuzione Autenticazione avanzarono balistica binario bloccarlo BLUVACANZE BRUNCH Cangemi Cefalà CHESSÒ chiedono
+=> assent assoc attac attribu autent avanz balist binar blocc bluvac brunc cangem cefal chess chied
+italian: CHIUDERSI comparabili comprarne Comté Converti Cooperativo Correte credevi dedicandosi degradabile Degustazioni delegando dilatata
+=> chiud compar compr comt conv cooper corr cred dedic degrad degust deleg dilat
+italian: DIVULGATIVI DOMINAVA dovevo eccolo Economicamente ESCLUSIVI esclusività esibirono ESPERIENZE ESPERIMENTI eternamente excessive Finanziamento
+=> divulg domin dov eccol econom esclus esclus esib esperient esper etern excess finanz
+italian: Fontevivo fornirà fornì GALASSIAMENTE GENERALMENTE GOVERNATIVA GOVERNATIVE GUARDARCI INDICAVANO INDIGNAZIONE insidia intuito Leggende
+=> fontev forn forn galass general govern govern guard indic indign insid intu legg
+italian: leggermi leggiti LifeGate Maniche manierismo MERCADANTE Millar miramare misurati monodose Monterosi morir nutrendosi occupato omaggiare
+=> legg legg lifeg manic manier mercad mill miram misur monod monter mor nutr occup omagg
+italian: OTTENENDO pacchia parlerò Pelagie perciò PERDERCI piacevano piazzarsi portiere postano poterne Praticanti PREFERIBILE preleva PRENDERLO
+=> otten pacc parl pelag perc perd piac piazz port post pot pratic prefer prel prend
+italian: Presidenza purè recentemente recidiva religiosa renderla rendiamo RICEVERÀ ricevimento Rifugiati rifugiato RIMANERE riunirsi sancite secchio
+=> president pur recent recid relig rend rend ricev ricev rifug rifug riman riun sanc secc
+italian: SINCERITÀ smistamento SOSTENIBILI SpagoLista spedisce Spedisco Spetta speziate sposarla Statuti suonasse SVENUTO timer toccarti torneremo
+=> sincer smist sosten spagol sped sped spett spez spos stat suon sven timer tocc torn
+italian: tradisci tradiscono Tribiano trovarli troverebbe tuberosa ufficioso valoroso VENDUTA vestire Viaggiando VISSUTE voltarmi
+=> trad trad trib trov trov tuber uffic valor vend vest viagg viss volt
+italian: A avessero avute Del facciate faremo Hanno nel quasi Senza starà sua
+=> - - - - - - - - - - - -
+
+norwegian: abortloven ANGIVELIGE anvendelser Barnehagelova Beckylove belegget BENEVNELSENE berettigede berettiget beroligende boenhetene bolagets
+=> abort angiv anvend barnehag becky belegg benevn berett berett bero boen bolag
+norwegian: bootlegs BRANDTS Bryggens bygningslov bygningslova BYGNINGSLOVEN bygningslovens Colleges colleget COLTRANE egentligen ENDRINGSLOVER
+=> boot brand brygg bygning bygning bygning bygning col col coltr egent endring
+norwegian: eneboligene Extraliga faktum Fastlege FASTLEGENE Ferieboliger festlighetene flankert Folkehelsa FORLOVEDE forlover forlovet GRUNNLOVENS
+=> enebo extra faktum fast fast feriebo fest flanker folkeh for for for grunn
+norwegian: GRUSOMHETER gulfkrigen hektar HELLIGES helliget Helselovene Hemmeligheten Hofstadter hudlegers hurtighet INTELLIGENS intetsigende jordlov
+=> grusom gulfkr hekt hel hel hels hemm hofstad hud hurt intel intets jord
+norwegian: KIRKELOV Kjuttaviga Kjærligheten Kjærlighetens kollega KUNSTIGE Kyrkjelege leggast LEILIGHETENE Leipzigs lettelsens Lommelegen LOMMELEGENS
+=> kirk kjuttav kjær kjær kol kunst kyrkj legg leil leipz lett lomm lomm
+norwegian: MARTYRER Meddelelsen Menighetens Mercedes MIHAILOVA mottakelse MULIGENS MYNDIGHETEN MYNDIGHETENES MYRTEIGENS Niclas Nights OVERLEGER
+=> martyr meddel men merc mihai mottak mul mynd mynd myrt nicl night over
+norwegian: OVERSENDES Pfordten Poelzig Pornolegende prelaten Pårørande rediger Renhetsloven RETTIGHETER rimelighetens robotene Rodgers ROSEKRIGENE
+=> overs pford poelz porno prelat parør red ren rett rim robot rodg rosekr
+norwegian: RØYKELOVEN saboterte skinnende skyldtes smittede Solveig SOSIALLOVENE Språklig Spøkelset statlige stillhet stoltheten Straffelovens
+=> røyk saboter skinn skyld smitt solv sosial sprak spøk stat still stolt straff
+norwegian: Strangelove Sveriges synleg Tannlegen Tannlegens Tippeliga travle trives Tueteigen Tungenes turmuligheter udødelighet ULATEIGS utdannelses
+=> strang sver syn tann tann tipp travl triv tuet tung turmu udød ulat utdann
+norwegian: Utleige VANSKELIGHETENE vemmelig vennlighet VERKELEG vinna virkeligheter Virksomhetens VOLDTA voldtar
+=> utl vansk vemm venn verk vinn virk virksom vold vold
+norwegian: Alle deg din Enn hennar hvilke Ja man mykje Om sitt ut
+=> - - - - - - - - - - - -
+
+portuguese: abertamente ACASALAMENTO ACENDEU achas AFIRMANDO ajustes alinhamentos Almoço ALMOÇOS ALTERNATIVOS ameaçam Apartir apreciados artigo
+=> abert acasal acend achas afirm ajust alinh almoc almoc altern ameac apart aprec artig
+portuguese: associada associado ASSUMIRÁ AVALIOU AVANÇADO Bacanas barbear Bartira causarem Ceará Cialis Colectivas Compara Comparativas COMPUTADORAS
+=> assoc assoc assum avali avanc bacan barb bart caus cear cial colect comp compar comput
+portuguese: Condé CONECTIVIDADE CONFERÊNCIAS conhecimento contavam CORPORATIVA Cratera croácia DEGRADANTE delícias descendo desejáveis DESIGNADAMENTE
+=> cond conect conferent conhec cont corpor crat croac degrad delic desc desej design
+portuguese: DIFICILMENTE Dirigindo ECONÔMICAS Eliminador EMERGIU EMINENTEMENTE enviará Escutar especiais Espécie Estiveram Estudiantes EXECUTIVO
+=> dificil dirig econom elimin emerg eminent envi escut espec espec - estudi execut
+portuguese: Exportadores EXTINTIVA facilidades FARAÓ FEIJOADA FOLHEADOS formamos forçar Gaveta generosa GEOLÓGICO GERMÂNICOS gostaria Governadora
+=> export extint facil fara feijo folh form forc gavet gener geolog german gost govern
+portuguese: habeas Harmônica impedância INCUMBÊNCIA INFORMAÇÕES INOXIDÁVEL invejosos Investimentos Jacuí Janice lançada Lavagem League LIBERAIS
+=> hab harmon imped incumbent inform inoxid invej invest jacu janic lanc lavag leag liber
+portuguese: LONGEVIDADE luminoso Láctea líquida MASSAGISTAS Mondeo MOTIVADAS NAMORADO NOROESTE noticiar NÚCLEOS pacificamente Paisagismo papéis
+=> longev lumin lact liqu massag mond motiv namor noro notic nucl pacif paisag pap
+portuguese: partidas passares Peguei pejorativo pensava Penteado perderá perdesse perigosas Pescarias Platéia poderes poderias positivamente PRATEADA
+=> part pass pegu pejor pens pent perd perd perig pesc plat pod pod posit prat
+portuguese: preferem PREFERÍVEL preparam péssimos QUEBRADOS REGRAVAÇÃO relativos reunirem ROMANCISTA SAFFI seguido seguiram semeia SENTIAM severas
+=> pref prefer prep pess quebr regrav relat reun romanc saff segu segu sem sent sev
+portuguese: SOLUÇA SOLÚVEIS Sommer surgidos TENTARMOS TENTASSE tevê travam traças TRILHOS USAREMOS viveria votarão
+=> soluc soluv somm surg tent tent tev trav trac trilh usar viv vot
+portuguese: A delas essas Estiver for houvemos Houvéssemos muito ou Serei te teve
+=> - - - - - - - - - - - -
+
+romanian: ADEVARATII Ajutor alaptezi ALTERNATIV AMÂNDOI ANIMALUTE anonim Anunţaţi apele APLICĂM armenească ASCULTATOR ASCUNZĂTOARE ASIGURATORII
+=> adevar ajutor alapt altern amando animal anon anunt ape aplic armen ascult ascunz asigur
+romanian: ATRIBUITĂ bolșevice briciului bursele CANTITATIVĂ CAPTURATI centrelor CERCETATA CERCETĂTORI cinstesc CLUBURILE COMBINATIILE COMPARABIL
+=> atribu bolsev bric bur cantit captur centr cercet cercet cinst clubur combin compar
+romanian: Comparative CONFERITE CONSUMAREA CONȚINUTĂ corăbiile culinară CULTURISM CÂRSTEA CÂŞTIGĂTOR DATABASE debitorii DECLARATIEI DECORAŢIILE
+=> compar confer consum contin corab culin culturist carst castig datab debit declar decor
+romanian: demitere detaliilor DEVENISE dinamicii dormeam EXCLUSIVĂ Executie EXECUTIV existând fabuloasa facilitati FANTANII feliciti FOLOSIND făgete
+=> demit detal deven dinam dorm exclus execut execut exist fabul facil fantan felic folos faget
+romanian: Galactica GRAULUI Iepurele ILUMINAT Ilustrată Impotriva IMPRIMABILA IMPROBABILĂ INCREDIBIL inrudita INVARTIT invaziei invidios Invitaţii
+=> galact graul iepur ilumin ilustr impotr imprim improb incred inrud invart invaz invid invit
+romanian: IRELEVANTE IREVOCABILE istoricul Japonez kazahă legalităţii LIBERTATE Libertatea LifeCam localitatii majoreze Mesianismul minoritatea
+=> irelev irevoc istor japon kazah legal libert libert lifec local major mesianist minor
+romanian: modelatoare moderatorilor mouse NAVIGAU Neamţului NECESITĂŢI nevazatori NEVOIA nevoiţi nisipoasă NORMATIVE Notariate numeroase numeros
+=> model moder mou navig neamt neces nevaz nevoi nevo nisip normat notar numer numer
+romanian: născuse OASPEŢI ocrotire ordonanta oscilează otravitoare parașuta Populaţie Populaţiei PREFERATELE priveşti PROFETIC raposatului Rasaritul
+=> nasc oasp ocrot ordon oscil otrav paras popul popul prefer priv profet rapos rasar
+romanian: refugiat regulatorul regulatorului reiese relevant roditor romeditor răpitori RĂZUIEŞTE SCRISUL scurgerea seminare senatorul SIMBOLISMULUI
+=> refug regul regul rei relev rodit romed rapit razui scris scurg semin senat simbolist
+romanian: statură TECTONICĂ terapia tiparirea toxicitate ucideau ursitoare usilor Vechiul Vegetaţia verifici Voicem vroiai împaratul început Țăranilor
+=> stat tecton terap tipar toxic ucid ursit usi vech veget verif voic vroi impar incep taran
+romanian: A ai as Azi cele daca Era in mare O sau tuturor
+=> - - - - - - - - - - - -
+
+russian: актрисой Артист Брестского Бройля валунам Взморье ВНЕШНЕЙ ВОЗНИКАЮЩАЯ восстали выходило выявление головными Горючее Горячего гостевую ГУМИЛЕВ
+=> актрис артист брестск броил валун взмор внешн возника восста выход выявлен головн горюч горяч гостев гумил
+russian: дворцами ДОБИВАЯСЬ доводов догадались доказанным дублируются дублирующие ЕВАНГЕЛИИ Женевских жертвенный ЖИВОПИСЬ ЗАКЛЮЧАЕМЫХ закупаться
+=> дворц добив довод догада доказа дублир дублир евангел женевск жертвен живоп заключа закупа
+russian: заметив занято запутанная запутанный ЗАСТРЯЛА защищенности ЗЕЛЬДЕН зовётся зубчатым ИЗВИНИТЬСЯ ИЗМЕНИЛ изощренность Киевскому крашеная
+=> замет занят запута запута застря защищен зельд зовет зубчат извин измен изощрен киевск крашен
+russian: Латинский МЕДАЛЯМИ мембранной МОДУЛЯМ Моргана мочегонные Мунтян нажимает НАЗНАЧАЕМЫЙ намеченного нанесенными напорные НАРЕЗАНИЯ нарезанные
+=> латинск медал мембра модул морга мочегон мунтя нажима назнача намечен нанесен напорн нарезан нареза
+russian: наследуют немногое необычности нержав никакими НОРВЕГИЕЙ ОБВИНИЛА обгона обжигают обладающим обнаженным обобщающих обожженных Обращайте
+=> наслед немног необычн нержа никак норвег обвин обгон обжига облада обнажен обобща обожжен обраща
+russian: одобренной одобрять ОКАЗЫВАЕМЫЕ омрачены опасаюсь оперирует оплачено ОПРОСУ осилит осознанных останься осужденному отдай отдыхающий отобрано
+=> одобрен одобря оказыва омрач опаса оперир оплач опрос осил осозна остан осужден отда отдыха отобра
+russian: пагоды пенсионную ПЕРЕДАЛО Печатался печатающей письменном поверхность повинны повышающего повышенное ПОГАШЕНА поднят ПОЖЕЛАЕТЕ поздняя
+=> пагод пенсион переда печата печата письмен поверхн повин повыша повышен погаш подн пожела поздн
+russian: ПОКИДАЛ полагаются получающие ПОЛУЧИЛИСЬ понижается ПОРАЗИТЬ Посетили правдивостью Правлением празднуется привитых ПРИЗВАННОГО ПРИСЛАННОЕ
+=> покида полага получа получ понижа пораз посет правдив правлен праздн привит призва присла
+russian: ПРОЯВИЛАСЬ ПРОЯВИЛОСЬ различиями резвятся РУБЕЖАХ саблях сердится скамья СКРЫЛАСЬ сложите Слушаю созданиям СООБЩАЛОСЬ СТРЕМИЛСЯ суевериях
+=> прояв прояв различ резв рубеж сабл серд скам скрыл слож слуша создан сообща стрем суевер
+russian: ТВЕНТЕ телеком ТЯНУЛИ УВЕНЧАЛАСЬ УРОЖДЕННАЯ усвоению фасадный ХОРОШИМ ХУДШЕМУ Цезарем эмалью Эртиль
+=> твент телек тянул увенча урожден усвоен фасадн хорош худш цезар эмал эртил
+russian: А в вы Ем и кто Мы ни она Сам там три
+=> - - - - - - - - - - - -
+
+spanish: ABARCABA Aburrido accederá aceptados ACERCÁNDOSE acudimos ADMITIRÁN adoptarse AGREGARLO Alertan alojaran apague aromáticos ARRENDAMIENTO
+=> abarc aburr acced acept acerc acud admit adopt agreg alert aloj apag aromat arrend
+spanish: ASESORÍA ATENDERÁN atrás AUTENTICA ayudaré Bambú belén BNamericas CAFETERÍA campeón CAPTURADORA CARRIZOSA CIDCID climáticas Comandantes
+=> asesor atend atras autent ayud bambu belen bnamer cafet campeon captur carriz cidc climat comand
+spanish: COMEDIANTE COMETIDAS COMETIDOS Comparativas COMPILADOR CONECTIVIDAD CONFIANDO CONMUTADORES contaste converse CORREAS COSMETICOS CUALITATIVA
+=> comedi comet comet compar compil conect confi conmut cont conv corr cosmet cualit
+spanish: CUMPLIERON cumplirlo Debatir debéis Delfín Dependencia desfase Directivos dramática echas Entidad Entrevistas ESPACIOSO Evidentemente
+=> cumpl cumpl debat deb delfin dependent desf direct dramat echas entid entrev espaci evident
+spanish: EXPLOSIVAS Formativo FRENÉTICA Generada Golmés gustarle Guzmán hidden honrosas ignorancia ILUSTRATIVOS Imperdible IMPERDIBLES impío INCIDIÓ
+=> explos format frenet gener golmes gust guzman hidd honr ignor ilustr imperd imperd impi incid
+spanish: INCLUIRÁ Indexed INDICADAS INDICARON Inmigración inmunidades innovadoras involución Inyectable LIBERÓ Lindavista llamarme llevarla llevaría
+=> inclu index indic indic inmigr inmun innov involu inyect liber lindav llam llev llev
+spanish: MAKETAS MELODÍAS Mentalidad Mercé MIRATE mitológicas mitológico NARRATIVA Negociables Neumático normalmente ocuparemos Ojalá organico
+=> maket melod mental merc mirat mitolog mitolog narrat negoci neumat normal ocup ojal organ
+spanish: patológica pedagógicos Pedazo PERDIERA peyorativo pintaban pizzerías podrida POSTEADO Postear PREPARA Pulpí PUNTUAR quejarnos queriendo
+=> patolog pedagog pedaz perd peyor pint pizz podr post post prep pulp puntu quej quer
+spanish: ratificación RECIBIRÍA reclamos RECUBRIMIENTO Relevamientos REQUERIMIENTOS residencias RESUMIRSE RETINA revelaciones saliste Simbolismo
+=> ratif recib recl recubr relev requer resident resum retin revel sal simbol
+spanish: SUELDOS temerosos tenerlo Titulado tratarlos tuvieran Ultimamente USAREMOS VALORARÁ variarán Verter verónica VOLVÍAN zombies
+=> sueld temer ten titul trat - ultim usar valor vari vert veron volv zombi
+spanish: A erais estarán Estuvimos fui habíais Hubimos ni sea Sus tengas tuvieran
+=> - - - - - - - - - - - -
+
+swedish: ADAPTERN AKTÖRERNAS Allmänna arbetade avstannade axelbanden Bemyndigande Berättelser BERÄTTIGAD berättigade berättigar beskyddare bevarades
+=> adapt aktor allman arbet avstan axelb bemynd beratt beratt beratt beratt beskyd bevar
+swedish: Bigwigs Bjerke bloggaren bojkottade bojkottat bromsar DRINKARNA egenligen enkelhetens ersattes Esplanad experten fastighetens fastigheter
+=> bigw bjerk blogg bojkot bojkot broms drink egen enkel ersat esplan expert fast fast
+swedish: FATTIGAS festlighet fisluktens FORDONS fotpinnar fästes fåglarnas FÅNGVAKTARE Förbannad FÖRBANNAT FÖRFATTADES Författarens författarna
+=> fatt fest fisluk fordon fotpin fast fagl fangvak forban forban forfat forfat forfat
+swedish: Förintelsen förlöjligande förtydligas förverkligade giftighet glesbygdens godkännande GODKÄNNANDET GODSÄGARE GRAVARNE Grisbukten
+=> forint forloj fortyd forverk gift glesbyg godkan godkan godsag grav grisbuk
+swedish: hemligheterna HERTIGEN Hilfiger hyllorna IMPOTENS inledde inrättandet invigd invigda invigdes klurigt KOLONNERNA Kungligheter Kyrkornas
+=> hem hert hilf hyll impot inled inrat inv inv inv klur kolon kung kyrk
+swedish: Landbygd LARSDOTTER liggandes LÄCKERHETER lägenheterna manligaste MARIANNE maximannen MOTORMÄNNENS Mäktigaste mängder mängderna Märkpennor
+=> landbyg larsdot ligg lacker lagen man marian maximan motorman makt mang mang markpen
+swedish: nakenheten nedlagda oartig Olyckor ombetts omfattas osakligt oskyddat oändlig pampiga posattaren prestige Prisvinnare Produkterna
+=> naken nedlag oart olyck ombet omfat osak oskyd oand pamp posat prest prisvin produk
+swedish: produkternas påminnas PÅMINNELSE rafflande riktigheten rörligheten savanner seinem sexigast Sickla skallige skapelsens skapliga Sköldpaddor
+=> produk pamin paminn raffl rikt ror savan seinem sex sickl skal skap skap skoldpad
+swedish: släckte släkterna slängdes SNARAST Sommarens Spikmattor STEGLÖST styrelserna Suzannes SVÅRIGHETERNA Sökbarhet Thomann TRÅKIGARE TUNNASTE
+=> slack slakt slang snar somm spikmat steglos styr suzan svar sokbar thoman trak tunn
+swedish: UPPFATTAR uppfinnaren Uppladdad Uppladdade uppladdaren upprättad Upprättande UPPVAKTA UTDELAT UTGIVANDET UTSATTHET utvinns vanligare
+=> uppfat uppfin upplad upplad upplad upprat upprat uppvak utdel utgiv utsat utvin van
+swedish: Vanligast VERKLIGHETENS Vestiges värvas VÅGLÄNGDEN åligger Österns
+=> van verk vest varv vaglang aligg ost
+swedish: Alla dem din En han i Man mycket oss Skulle ut vart
+=> - - - - - - - - - - - -
+
+turkish: acıyorum Almayin ARIZALARIN arterlerinden asamasında aşamanın aştıktan bakarsın Bakımına BALAYINDA balonlarını Barışta bayrağa BAĞIRDIĞINI
+=> acıyor almay arıza arter asama asama astık bakar bakım balay balon barıs bayrak bagırdık
+turkish: besleme beyinlerinde bibersin bozkaya bulutlar butonları böbreğin CANLILARLA Cedric cisimlere Ciğerim Damara derinlerine devrelerin
+=> besle beyin biber bozka bulut buton bobrek canlı cedric cisim ciger damar derin devre
+turkish: dilekleriyle direklerinin Divanında doğanda DOĞRUNUN Duralım DUYGULARINI Duygularıyla Döneminden düğmeyi Eklemeniz ELEMANI evreninin fakülte
+=> dilek direk divan doga dogru dural duygu duygu donem dugme ekleme elema evren fakul
+turkish: faydacı faydayı firmasinin firmasının Fiyatlarında Fortuna girenleri girmeye gozeldir gölgesinde GÖNLÜN görüşlerini gövdelidir güneşle
+=> faydac fayda firma firma fiyat fort giren girme gozel golge gonl gorus govdel gunes
+turkish: Havuzlarda HAYATIMIZ hepsinin herifler hesaplari Heyetinde ikinici imalatıdır inerse içeriğe işlediğine kadehten Kaderde KARARINI kararmış
+=> havuz hayat hepsi herif hesap heyet ikinic imalat iner icerik isledik kadeh kader karar karar
+turkish: KATKIDAN Katkılarımız Kazandığı KAZANIRSINIZ KOMŞULARDAN konulsa kremasını KULAKLIĞI Kursunu kızartı levhasına Maddeden MARATONU MASKEYLE
+=> katkı katkı kazandık kazanır komsu konul krema kulaklık kurs kızar levha madde marato maske
+turkish: meblağın Memurlarının METBEX metresini Modellerden MODÜLLERDE Nutella olmadığına olsana parkından partisine pişene Postayla REGARD Rekord
+=> meblak memur metbex metre model modul nutel olmadık olsa park parti pise posta regardı rekordu
+turkish: saklan Salonlara sanıyoruz SAPTAMA Sarışın Savcıların serilmiş Sevgilerle siding sikildi sorardı sunduğu sünnettir Sınırının Taşındığını
+=> sakla salon sanıyor sapta sarıs savcı seril sevgi sidingi sikil sorar sunduk sunnet sınır tasındık
+turkish: TEKRARI tenimi topraktır TURNAM tutturdu TürküLerimiz UĞRADIĞIM Varise Videolarına Virusu yaralarından yağarken yekun yeteneğiniz YOKMUSUN
+=> tekrar ten toprak turna tuttur turku ugradık varis video virus yara yagar yek yetenek yokmu
+turkish: yılnda Zımbası Çilesiz örgütü ötekine Öğretti ünvanı ŞAHSINA şartını şekliniz
+=> yıln zımbas ciles orgut otek ogret unva sahs sart sekl
+turkish: Acaba benim bizden Bunu diye hem Ise kime neden Ona sanki siz
+=> - - - - - - ıse - - - - -
+
+none: Running The RUNS Ärger straße ﬁne İstanbul Ὀδυσσεύς ἈΡΧΉ Чай 中文 日本語 e_mail 007 3rd
+=> running the runs arger straße ﬁne Istanbul οδυσσευσ αρχη чаи 中文 日本語 e_mail 007 3rd

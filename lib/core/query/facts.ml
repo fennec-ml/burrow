@@ -53,4 +53,4 @@ let rec implied facts (node : Matcher.node) =
   | And l -> List.for_all (implied facts) l
   | Or l -> List.exists (implied facts) l
   | Field (name, wanted) -> List.exists (fun f -> String.equal f.name name && implies f wanted) facts
-  | Nor _ | Doc _ -> false
+  | Nor _ | Text _ | Doc _ -> false

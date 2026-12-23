@@ -38,15 +38,15 @@ let collection_stats ask name spec =
     ([ ("ns", Bson.str ns); ("host", String (Status.host ask)); ("localTime", Answer.now ()) ]
     @ part "latencyStats" (fun _ -> latency) @ part "storageStats" storage @ part "count" count @ part "queryExecStats" (fun _ -> scans))
 
-let index_stats ask name spec =
+let index_stats (ask : Ask.t) name spec =
   if spec <> Bson.Document [] then Refused.refuse 28803 "The $indexStats stage specification must be an empty object";
-  let since = Bson.Date (Int64.of_float (Status.started *. 1000.)) in
-  let one spec =
-    Bson.doc
-      [ ("name", Option.get (Bson.get spec "name")); ("key", Option.get (Bson.get spec "key")); ("host", String (Status.host ask));
-        ("accesses", Bson.doc [ ("ops", Int64 0L); ("since", since) ]); ("spec", spec) ]
+  let one c spec =
+    let name = Option.value ~default:"" (Bson.get_string spec "name") in
+    let { Index_uses.ops; since } = Index_uses.of_ ask.server.uses ~collection:(Engine.uuid c) name in
+    let accesses = Bson.doc [ ("ops", Int64 (Int64.of_int ops)); ("since", Date (Int64.of_float (since *. 1000.))) ] in
+    Bson.doc [ ("name", String name); ("key", Option.get (Bson.get spec "key")); ("host", String (Status.host ask)); ("accesses", accesses); ("spec", spec) ]
   in
-  match Ask.existing ask name with Some (_, c) -> List.map one (Indexes.described c) | None -> []
+  match Ask.existing ask name with Some (_, c) -> List.map (one c) (Indexes.described c) | None -> []
 
 (* a plan is made in no time, and none is kept *)
 let plan_stats ask name spec =

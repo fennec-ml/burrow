@@ -25,13 +25,18 @@ let unset : Bson.t -> string list = function
   | Array l -> List.map (function Bson.String name -> name | _ -> refuse 31120 "$unset specification must be an array of strings") l
   | _ -> refuse 31002 "$unset specification must be a string or an array"
 
-let change ?vars ?late name spec =
+(* What is made of a document has its score. *)
+let scored vars change =
+  if not (Scored.is_known vars) then change
+  else { change with apply = (fun doc -> Scored.carry doc (change.apply doc)); keeps = (fun name -> name == Scored.field || change.keeps name) }
+
+let change ?(vars = []) ?late name spec =
   match name with
-  | "$project" -> Some (fields spec (Projection.project ?vars ?late spec))
-  | "$addFields" | "$set" -> Some (fields spec (Projection.add_fields ?vars ?late spec))
+  | "$project" -> Some (scored vars (fields spec (Projection.project ~vars ?late spec)))
+  | "$addFields" | "$set" -> Some (fields spec (Projection.add_fields ~vars ?late spec))
   | "$unset" -> Some (fields spec (Projection.remove (unset spec)))
-  | "$replaceRoot" -> Some (root ?vars ?late (need any (read name [ "newRoot" ] spec ~wrong:40229) "newRoot"))
-  | "$replaceWith" -> Some (root ?vars ?late spec)
+  | "$replaceRoot" -> Some (scored vars (root ~vars ?late (need any (read name [ "newRoot" ] spec ~wrong:40229) "newRoot")))
+  | "$replaceWith" -> Some (scored vars (root ~vars ?late spec))
   | _ -> None
 
 let names =
@@ -110,7 +115,7 @@ let redact ?(vars = []) e : Flow.stage =
     | Array l -> Some (Array (List.filter_map visible l))
     | v -> Some v
   in
-  Flow.filter_map (fun doc -> root := doc; visible doc)
+  Flow.filter_map (fun doc -> let doc = Scored.bare doc in root := doc; visible doc)
 
 (* The first so many in the order of what each is worth, or all of them. *)
 let first most compare worth : Flow.stage =
@@ -118,9 +123,9 @@ let first most compare worth : Flow.stage =
       let best = Best.make (Option.value ~default:max_int most) (fun (a, _) (b, _) -> compare a b) in
       { add = (fun doc -> Best.add best (worth doc, doc)); result = (fun () -> Seq.map snd (List.to_seq (Best.list best))) })
 
-let sort spec =
+let sort ?(vars = []) spec =
   if spec = Bson.Document [] then refuse 15976 "$sort stage must have at least one sort key";
-  let order = Sorter.compile spec in
+  let order = Sorter.compile ~scored:(Scored.is_known vars) spec in
   (List.map fst (Sorter.fields order), fun most -> first most (Sorter.compare_keys order) (Sorter.key order))
 
 (* an order made by chance *)
@@ -150,65 +155,21 @@ let count (spec : Bson.t) : Flow.stage =
       let result () = if !n = 0 then Seq.empty else Seq.return (Bson.Document [ (name, Num.of_int64 (Int64.of_int !n)) ]) in
       { add = (fun _ -> incr n); result })
 
-(* ---- $geoNear ---------------------------------------------------------------------------------------- *)
-
-(* The field of the only index for places. *)
-let place (indexes : Key.spec list) =
-  let fields kind = List.concat_map (fun (i : Key.spec) -> List.filter (fun (_, v) -> v = Bson.String kind) (Bson.fields i.keys)) indexes in
-  match (fields "2d", fields "2dsphere") with
-  | [ (name, _) ], _ | [], [ (name, _) ] -> name
-  | [], [] -> refuse 27 "$geoNear requires a 2d or 2dsphere index, but none were found"
-  | _ -> refuse 27 "There is more than one 2d or 2dsphere index; unsure which to use for $geoNear"
-
-let geo_near ?vars ?(indexes = []) spec =
-  let name = "$geoNear" in
-  let retired = [ ("limit", 50858); ("num", 50857); ("start", 50856) ] in
-  List.iter (fun (option, code) -> if Bson.get spec option <> None then refuse code "%s no longer supports the '%s' parameter" name option) retired;
-  let known = [ "near"; "distanceField"; "spherical"; "maxDistance"; "minDistance"; "query"; "distanceMultiplier"; "includeLocs"; "key" ] in
-  let o = read name known spec ~wrong:10065 ~unknown:2 in
-  let constant e = constant ?vars 5860402 e in
-  let near =
-    match constant (need ~missing:5860400 any o "near") with
-    | (Document _ | Array _) as near -> near
-    | _ -> refuse 5860401 "$geoNear requires near argument to be a GeoJSON object or a legacy point(array)"
-  in
-  let bound option =
-    let check v = if Num.is_number v then ("$" ^ option, v) else refuse 14 "%s must be a number" option in
-    Option.map (fun e -> check (constant e)) (any o option)
-  in
-  let is_spherical = Option.fold ~none:false ~some:Expr.truthy (any o "spherical") in
-  let centre = Geo.centre ~all:(List.filter_map bound [ "minDistance"; "maxDistance" ]) ((if is_spherical then "$nearSphere" else "$near"), near) in
-  let times =
-    match Option.bind (number o "distanceMultiplier") Bson.as_float with
-    | None -> 1.
-    | Some f when f >= 0. -> f
-    | Some _ -> refuse 2 "distanceMultiplier must be nonnegative"
-  in
-  let distance_field = path ~wrong:16606 o "distanceField" and place_field = path ~wrong:16607 o "includeLocs" in
-  let key = string o "key" in
-  if key = Some "" then refuse 2 "$geoNear parameter 'key' cannot be the empty string";
-  Option.iter (fun key -> ignore (Path.names key)) key;
-  let set field v doc = match field with None -> doc | Some names -> Path.put names v doc in
-  let sorted limit =
-    let at = Path.parse (match key with Some key -> key | None -> place indexes) in
-    Flow.gather (fun () ->
-        let found = Best.make (Option.value ~default:max_int limit) (fun (a, _, _) (b, _, _) -> Float.compare a b) in
-        let add doc = let d, place = Geo.nearest centre at doc in if Geo.is_in_range centre d then Best.add found (d, place, doc) in
-        let result () = Seq.map (fun (d, place, doc) -> set place_field place (set distance_field (Float (d *. times)) doc)) (List.to_seq (Best.list found)) in
-        { Flow.add; result })
-  in
-  let query = Option.value ~default:(Bson.Document []) (document o "query") in
-  ignore (selector ?vars query);
-  (query, sorted)
-
 (* ---- updates --------------------------------------------------------------------------------------------- *)
 
-let update ?vars stages =
-  let read spec =
-    let name, spec = of_spec spec in
-    match change ?vars ~late:true name spec with
-    | Some change -> change.apply
-    | None -> refuse 72 "%s is not allowed to be used within an update" name
+(* As with an aggregation, the names of all come first and then what each is given; what is not for updates comes last. *)
+let update ?(vars = []) stages =
+  let vars = Expr.at_one_time vars in
+  let read (name, spec) =
+    match name with
+    | "$set" | "$addFields" -> `Sets [ Projection.add_fields ~vars ~late:true spec ]
+    | _ -> `Other (name, change ~vars ~late:true name spec)
   in
-  let changes = List.map read stages in
+  let join stage rest = match (stage, rest) with `Sets a, `Sets b :: rest -> `Sets (a @ b) :: rest | _ -> stage :: rest in
+  let apply = function
+    | `Sets l -> Projection.in_turn l
+    | `Other (_, Some change) -> change.apply
+    | `Other (name, None) -> refuse 72 "%s is not allowed to be used within an update" name
+  in
+  let changes = List.map apply (List.fold_right join (List.map read (List.map of_spec stages)) []) in
   fun doc -> List.fold_left (fun doc change -> change doc) doc changes

@@ -31,6 +31,8 @@ let change (ask : Ask.t) =
   Creating.without_images cmd;
   Creating.check_levels ask;
   let index = Fields.object_opt cmd "index" in
+  if name = Kind.profile && Fields.there cmd "validator" then
+    Refused.refuse 72 "Document validators not allowed on system collection %s with UUID %s" (Ask.namespace ask name) (Shown.uuid (Engine.uuid c));
   let of_index, answer = Option.fold ~none:([], []) ~some:(Indexes.change ask c) index in
   if Fields.flag cmd "dryRun" then check_dry_run index;
   let of_the_collection = List.filter (fun (name, _) -> not (List.mem name of_an_index)) given in

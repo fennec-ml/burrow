@@ -8,17 +8,17 @@ let is_lead c = Char.code c land 0xc0 <> 0x80
 let rec next s i = if i + 1 < String.length s && not (is_lead s.[i + 1]) then next s (i + 1) else i + 1
 let rec previous s i = if i > 1 && not (is_lead s.[i - 1]) then previous s (i - 1) else i - 1
 
-let points s until =
+let points ?(from = 0) s until =
   let n = ref 0 in
-  for i = 0 to until - 1 do
+  for i = from to until - 1 do
     if is_lead (String.unsafe_get s i) then incr n
   done;
   !n
 
-let offset s point =
+let offset ?(from = 0) s point =
   let length = String.length s in
   let rec go at left = if left = 0 || at >= length then at else go (next s at) (left - 1) in
-  if point >= length then length else go 0 point
+  if point >= length - from then length else go from point
 
 let is_at s sub i =
   let n = String.length sub in

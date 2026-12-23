@@ -150,7 +150,7 @@ let to_date (v : Bson.t) =
 let to_object_id (v : Bson.t) =
   match v with
   | Object_id _ -> v
-  | String s -> ( match Bson.object_id_of_string s with Some _ -> Object_id (String.lowercase_ascii s) | None -> unfit ())
+  | String s -> or_unfit (Bson.object_id_of_string s)
   | _ -> unfit ()
 
 let to_binary how (v : Bson.t) =
@@ -164,7 +164,11 @@ let to_binary how (v : Bson.t) =
     let format = need_format how in
     let subtype = how.subtype () in
     Binary { subtype; data = bytes_of_text format subtype s }
-  | Array l -> Binary { subtype = Vectors.subtype; data = Vectors.of_list ~big_endian:how.big_endian l }
+  | Array l ->
+    let data = Vectors.of_list ~big_endian:how.big_endian l in
+    (* MongoDB has no use for the subtype here, but refuses a wrong one beside a vector of floats *)
+    if String.starts_with ~prefix:Vectors.floats data then ignore (how.subtype ());
+    Binary { subtype = Vectors.subtype; data }
   | _ -> unfit ()
 
 let to_array how (v : Bson.t) =
