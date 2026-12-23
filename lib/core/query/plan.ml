@@ -190,7 +190,8 @@ let joined c = { c.scan with runs = [ { prefix = c.ones; ranges = List.concat_ma
 let way t sort (c : _ candidate) =
   let one_place = match c.scan.source with Records -> not c.narrow | Entries _ -> List.for_all (function _, One _ -> true | _ -> false) c.columns in
   let one = c.certain && List.compare_length_with c.scan.runs 1 <= 0 in
-  { through = [ joined c ]; merged = false; sorted = one || (sort = [] && ((not t.as_inserted) || one_place)); loose = false; exact = c.exact;
+  (* one document is sorted too, for that can be refused *)
+  { through = [ joined c ]; merged = false; sorted = sort = [] && ((not t.as_inserted) || one || one_place); loose = false; exact = c.exact;
     narrow = c.narrow; sure = c.certain; order = []; width = List.length c.columns }
 
 let ordered t ~cut sort c =
@@ -320,17 +321,18 @@ let search t nodes sort ~reading ~wanted =
       else plan best)
 
 let choose t selector order ~reading ~wanted =
-  let nodes = Facts.conjuncts (Matcher.node selector) and sort = Sorter.fields order in
   let of_records range ~points ~backwards ~exact ~whole =
     { scans = [ { source = Records; runs = [ { prefix = 0; ranges = [ range ] } ]; points; values = []; backwards; once = false } ];
       merged = false; sorted = true; loose = false; exact; whole; instead = None }
   in
-  match nodes with
+  match Matcher.id selector with
   (* the most frequent query of all, which needs no thought *)
-  | [ Field ("_id", Eq v) ] when t.by_id && (match v with Array _ -> false | _ -> true) && not (Sorter.natural order) -> of_records (point (Key_codec.encode v)) ~points:true ~backwards:false ~exact:true ~whole:false
-  | _ when Sorter.natural order || (nodes = [] && sort = []) ->
-    of_records everything ~points:false ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
-  | _ -> search t nodes sort ~reading ~wanted
+  | Some id when t.by_id && not (Sorter.natural order) -> of_records (point (Key_codec.encode id)) ~points:true ~backwards:false ~exact:true ~whole:false
+  | _ ->
+    let nodes = Facts.conjuncts (Matcher.node selector) and sort = Sorter.fields order in
+    if Sorter.natural order || (nodes = [] && sort = []) then
+      of_records everything ~points:false ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
+    else search t nodes sort ~reading ~wanted
 
 let explain t { scans; merged; _ } : Bson.t =
   let stage scan : Bson.t =
