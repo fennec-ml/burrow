@@ -16,7 +16,7 @@ let user ?(roles = [ Role.root ]) name ~password =
 
 type replica_set = Replica_set.t
 
-let replica_set ?host name = Replica_set.make ?host name
+let replica_set ?host ?begun name = Replica_set.make ?host ?begun name
 
 type t = { server : Server.t; endpoint : Connection.endpoint; hear : Event.t -> unit }
 
@@ -33,10 +33,12 @@ let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica
   let tuning = Tuning.usual ?slow_ms () in
   let accounts = Accounts.make databases ~given:(List.map (account tuning) users) ~required:login_needed in
   let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ?replica_set ?program ~test_commands databases in
+  Member.resume server;
   Server.look_after server;
   let hear (e : Event.t) = match e.what with (Came | Went | Says _) when tuning.quiet -> () | _ -> on_event e in
   { server; endpoint = Connection.endpoint server; hear }
 
+let configuration t = Option.bind t.server.replica_set (fun (s : Replica_set.t) -> Option.map Configuration.document s.configuration)
 let set_parameter t name text = Parameters.start t.server name text
 let finish t = Server.finish t.server
 

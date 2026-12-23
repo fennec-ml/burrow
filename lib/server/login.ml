@@ -24,7 +24,7 @@ let begin_ t cmd =
   let account = Accounts.find t.server.accounts ~db user in
   let credential =
     match account with
-    | None -> Scram.nobody ~mechanism ~secret:t.server.secret (Account.shown ~db user)
+    | None | Some { credentials = []; _ } -> Scram.nobody ~mechanism ~secret:t.server.secret (Account.shown ~db user)
     | Some a -> (
       match List.find_opt (fun (c : Scram.credential) -> c.mechanism = mechanism) a.credentials with
       | Some credential -> credential

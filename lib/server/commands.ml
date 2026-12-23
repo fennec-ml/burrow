@@ -114,9 +114,9 @@ let replica_set =
   let still_primary = Member.as_primary "primaries can't modify maintenance mode" and no_source = Member.as_primary "primaries don't sync" in
   let frozen = Member.as_primary "Cannot freeze node when primary or running for election, state: Primary" in
   [ command "replSetGetStatus" Reads ~admin:true [ ("initialSync", Any) ] Member.status;
-    command "replSetGetConfig" Reads ~admin:true [ ("commitmentStatus", Flag); ("includeNewlyAdded", Flag) ] Member.config;
+    command "replSetGetConfig" Reads ~admin:true ~others:true [ ("commitmentStatus", Flag) ] Member.config;
     command "replSetInitiate" Reads ~admin:true [] Member.initiate;
-    command "replSetReconfig" Reads ~admin:true [ ("replSetReconfig", Object); ("force", Flag); ("maxTimeMS", Any) ] Member.configure;
+    command "replSetReconfig" Reads ~admin:true [ ("force", Flag) ] Member.configure;
     command "replSetStepDown" Reads ~admin:true Member.step_down_fields Member.step_down;
     command "replSetFreeze" Reads ~admin:true [] frozen;
     command "replSetMaintenance" Reads ~admin:true [] still_primary;

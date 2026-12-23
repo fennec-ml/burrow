@@ -10,6 +10,7 @@ type what =
   | Slow of { command : string; db : string; seconds : float; asked : Bson.t  (** all of it, but for a password *) }
   | Failed of { command : string; db : string; error : exn }  (** not refused but gone wrong, which is a mistake in here *)
   | Broken of exn  (** a connection that did not end as it should *)
+  | Configured of { first : bool;  (** the replica set begins *) configuration : Bson.t }
   | Went
 
 type t = {

@@ -23,9 +23,11 @@ val user : ?roles:Role.t list -> string -> password:string -> user
 
 type replica_set
 
-val replica_set : ?host:string -> string -> replica_set
+val replica_set : ?host:string -> ?begun:bool -> string -> replica_set
 (** Clients see the only member of a replica set with this name.
-    @param host the [host:port] that they are told to connect to. Without it, it is the address that each has reached *)
+    @param host the [host:port] that they are told to connect to. Without it, it is the address that each has reached
+    @param begun is false if someone is still to begin it with [rs.initiate()], as programs do that start a mongod: then it
+    answers as one that is not begun when it is asked about itself, but writes all the same. What it is told then stays *)
 
 val serve :
   sw:Eio.Switch.t ->
@@ -93,6 +95,9 @@ val make :
 val set_parameter : t -> string -> string -> bool
 (** What [mongod --setParameter name=value] does; [false] if there is no parameter with this name.
     @raise Burrow_core.Query.Refused.Refused for a value that it cannot have *)
+
+val configuration : t -> Bson.t option
+(** Of its replica set, if that was begun, maybe in an earlier life: what [rs.conf()] shows. *)
 
 val listen : t -> net:_ Eio.Net.t -> ?tls:Tls.Config.server -> ?plain_too:bool -> Eio.Net.Sockaddr.stream -> Eio.Net.Sockaddr.stream
 (** From now on clients can come. Returns the address with the port, if that was 0 and the system chose one.

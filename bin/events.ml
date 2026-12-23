@@ -58,4 +58,7 @@ let log log (e : Burrow_server.Event.t) =
       [ ("type", String "command"); ("ns", String (namespace db asked)); ("command", brief asked); ("remote", String e.peer); ("durationMillis", Int (int_of_float (seconds *. 1000.))) ]
   | Failed { command; db; error = e } ->
     say ~severity:Error "COMMAND" 5 "A command went wrong, which is a mistake in Burrow" [ ("command", String command); ("db", String db); ("error", String (error e)) ]
+  | Configured { first; configuration } ->
+    say "REPL" (if first then 21356 else 21352) (Printf.sprintf "%s admin command received from client" (if first then "replSetInitiate" else "replSetReconfig")) [];
+    Replication.in_use log ~context ~first configuration
   | Broken e -> say "NETWORK" 6 "A connection broke" (("error", String (error e)) :: remote)

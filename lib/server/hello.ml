@@ -15,7 +15,7 @@ let member (ask : Ask.t) (set : Replica_set.t) =
   let me = Member.me ask set in
   let last = Bson.doc [ ("ts", Member.timestamp (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] in
   let at = Bson.Date (Int64.of_float (set.began *. 1000.)) in
-  ( [ ("hosts", Bson.Array [ me ]); ("setName", String set.name); ("setVersion", Int 1) ],
+  ( [ ("hosts", Bson.Array [ me ]); ("setName", String set.name); ("setVersion", Int (Replica_set.version set)) ],
     [ ("secondary", Bson.Bool false); ("primary", me); ("me", me); ("electionId", set.election);
       ("lastWrite", Bson.doc [ ("opTime", last); ("lastWriteDate", at); ("majorityOpTime", last); ("majorityWriteDate", at) ]) ] )
 

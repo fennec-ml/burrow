@@ -78,10 +78,13 @@ let serve log (settings : Settings.t) data ~arguments ~ready =
       rotate_log = (fun () -> rotate log settings data); finish = (fun () -> Told.finish told) }
   in
   let server =
-    Burrow_server.make ~sw ~login_needed:settings.login_needed ?replica_set:(Option.map Burrow_server.replica_set settings.replica_set)
+    Burrow_server.make ~sw ~login_needed:settings.login_needed ?replica_set:(Option.map (Burrow_server.replica_set ~begun:false) settings.replica_set)
       ~max_connections:settings.most_connections ~on_event:(Events.log log) ~slow_ms:settings.slow_ms ~program databases
   in
   List.iter (set log server) settings.parameters;
+  (match Burrow_server.configuration server with
+   | Some configuration -> Replication.in_use log ~context:"initandlisten" ~first:true configuration
+   | None -> if settings.replica_set <> None then Replication.none log);
   Listening.start log server ~net:(Eio.Stdenv.net env) settings;
   Option.iter write_pid settings.pid_file;
   control log 8423403 "mongod startup complete" [];
