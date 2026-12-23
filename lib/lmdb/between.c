@@ -42,6 +42,7 @@ static int begin_side(side *s, MDB_txn *txn, MDB_dbi table) {
   mdb_cursor_init(&s->cursor, txn, table, NULL);
   const int rc = mdb_page_search(&s->cursor, NULL, MDB_PS_ROOTONLY);
   if (rc == MDB_NOTFOUND || rc == MDB_BAD_DBI) return MDB_SUCCESS;
+  s->cursor.mc_snum = 0; /* the way is here, and begins with the root once more */
   s->over = 0;
   s->left = txn->mt_next_pgno;
   return rc;

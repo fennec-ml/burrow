@@ -1,6 +1,7 @@
 ; LMDB 1.0 (mdb.c, midl.c) as it is, and what is added to it. lmdb.c takes in both, for only from there they can be gone beyond
 ; their interface: leaves.c reads by the leaf, between.c finds what has changed between two states, sound.c looks at the pages
-; before they are used, map.c gives the file more addresses as it grows, and pages.c writes the pages, and uses them again.
+; before they are used, map.c gives the file more addresses as it grows, pages.c writes the pages, and uses them again, and draft.c
+; is for those who write beside the file.
 ; disk.c is what talks to the disk, and memory.c what asks for memory: tests have others in their place. syncer.c decides when
 ; the disk is asked, lock.c is the lock among processes, bell.c wakes those that wait, and lmdb_stubs.c is the binding.
 
@@ -19,6 +20,6 @@
  (foreign_stubs
   (language c)
   (names bell disk lmdb lmdb_stubs lock memory syncer)
-  (extra_deps mdb_sound.c midl.c sound.h tables.h leaves.c between.c sound.c map.c pages.c)
+  (extra_deps mdb_sound.c midl.c sound.h tables.h leaves.c between.c sound.c map.c pages.c draft.c)
   (flags
    (:standard -O2 -w))))

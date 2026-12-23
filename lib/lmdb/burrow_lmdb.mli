@@ -13,6 +13,9 @@ val map_full : int
 val tables_full : int
 val readers_full : int
 
+val transaction_full : int
+(** A {!draft} has written into more pages than it can have. If they are too large together it is [map_full]. *)
+
 type env
 type txn
 type dbi
@@ -73,6 +76,10 @@ external write : env -> txn option = "burrow_txn_write"
 
 external write_waiting : env -> txn = "burrow_txn_write_waiting"
 external child : txn -> txn = "burrow_txn_child"
+
+external draft : env -> txn -> txn = "burrow_txn_draft"
+(** One that writes on from the state that this other one reads, which has to go on until it is over. Nobody else sees anything of
+    what it writes, it waits for nobody, and it can only be aborted. *)
 
 external commit : txn -> int = "burrow_txn_commit"
 (** Its number, or 0 if it wrote nothing: then the next one has that number. The disk is not waited for. *)

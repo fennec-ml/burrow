@@ -16,7 +16,7 @@ type t = {
 
 exception Closed
 
-type +'m txn = { raw : L.txn; mutable held : held list; mutable writes : int; mutable over : bool } constraint 'm = [< `R | `W ]
+type +'m txn = { raw : L.txn; is_draft : bool; mutable held : held list; mutable writes : int; mutable over : bool } constraint 'm = [< `R | `W ]
 and held = { release : unit -> unit }
 type db = L.dbi
 
@@ -160,7 +160,7 @@ let rec with_a_place ?(until = infinity) f x =
     Waiting.a_moment ();
     with_a_place ~until:(Float.min until (now +. patience)) f x
 
-let fresh raw = { raw; held = []; writes = 0; over = false }
+let fresh ?(is_draft = false) raw = { raw; is_draft; held = []; writes = 0; over = false }
 
 (* a child may write, and what was held lies elsewhere then *)
 let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
@@ -190,6 +190,7 @@ let usage t =
 
 let begin_read ?(wait = true) t = let txn = fresh (if wait then with_a_place reading t else reading t) in push t.kept txn.raw; txn
 let go_on t txn f = within t (fun () -> f txn)
+let stay t = enter t; let left = Atomic.make false in fun () -> if not (Atomic.exchange left true) then leave t
 
 let rec take_one kept txn =
   let l = Atomic.get kept in
@@ -208,11 +209,20 @@ let begin_write t =
   if Atomic.get t.closing then raise Closed;
   fresh (with_a_place the_writer t)
 
-let child txn = let_go txn; fresh (L.child txn.raw)
+let draft t (at : [ `R ] txn) = within t (fun () -> fresh ~is_draft:true (L.draft t.env at.raw))
+
+(* that has nothing to do with the disk *)
+let guarded_in txn f x =
+  if not txn.is_draft then guarded f x
+  else
+    try f x with L.Error (n, _) when n = L.map_full || n = L.transaction_full ->
+      Query.Refused.refuse 388 "transaction is too large and will not fit in the storage engine cache"
+
+let child txn = let_go txn; fresh ~is_draft:txn.is_draft (L.child txn.raw)
 
 let commit_child txn ~into =
   end_ txn;
-  guarded L.commit_child txn.raw;
+  guarded_in txn L.commit_child txn.raw;
   into.writes <- into.writes + txn.writes
 
 let abort txn = if not txn.over then begin end_ txn; L.abort txn.raw end
@@ -231,7 +241,7 @@ let write t f =
 
 (* LMDB makes room for so many when it opens the file *)
 let table txn name ~create =
-  try guarded (fun () -> L.dbi_open txn.raw name ~create) ()
+  try guarded_in txn (fun () -> L.dbi_open txn.raw name ~create) ()
   with L.Error (n, _) when n = L.tables_full -> Query.Refused.refuse 264 "there is no room for another collection or index in this database (max_dbs)"
 
 let existing txn name = table txn name ~create:false
@@ -240,7 +250,7 @@ let entries txn db = L.entries txn.raw db
 let bytes txn db = L.bytes txn.raw db
 let get txn db key = L.get txn.raw db key
 let find txn db key = Raw.find txn.raw db key
-let writing txn f x = txn.writes <- txn.writes + 1; guarded f x
+let writing txn f x = txn.writes <- txn.writes + 1; guarded_in txn f x
 let put txn db key data = writing txn (L.put txn.raw db key) data
 let add txn db key data = writing txn (L.add txn.raw db key) data || (txn.writes <- txn.writes - 1; false)
 let del txn db key = writing txn (L.del txn.raw db) key || (txn.writes <- txn.writes - 1; false)
@@ -250,7 +260,7 @@ let put_aside t filling = Waiting.aside (fun () -> guarded (fun dir -> Filling.p
 (* a little is sooner done than another thread is there *)
 let aside_if_large filling work = if Filling.bytes filling < 1 lsl 20 then work () else Waiting.aside work
 let arrange t filling = aside_if_large filling (fun () -> guarded (fun dir -> Filling.arrange filling ~dir) t.dir)
-let put_down txn db filling = aside_if_large filling (fun () -> guarded (Filling.put_down filling txn.raw) db)
+let put_down txn db filling = aside_if_large filling (fun () -> guarded_in txn (Filling.put_down filling txn.raw) db)
 
 let clear txn db = writing txn (L.clear txn.raw) db
 

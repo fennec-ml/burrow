@@ -184,6 +184,12 @@ value burrow_txn_child(value parent) {
   return handle(txn);
 }
 
+value burrow_txn_draft(value env, value reader) {
+  MDB_txn *txn;
+  check(burrow_begin_draft(Env_val(env), Txn_val(reader), &txn));
+  return handle(txn);
+}
+
 value burrow_txn_commit(value v) {
   MDB_txn *txn = Txn_val(v);
   uint64_t id;

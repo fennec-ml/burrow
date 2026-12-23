@@ -37,6 +37,7 @@ static void copy_pages(const struct iovec *parts, int n, char *to, unsigned size
 static ssize_t write_pages(MDB_env *env, const struct iovec *parts, int n, off_t at) {
   burrow_env *b = env->me_userctx;
   size_t size = 0;
+  if (b->is_draft) { errno = MDB_TXN_FULL; return -1; } /* LMDB wants to make room for more of its pages */
   for (int k = 0; k < n; k++) size += parts[k].iov_len;
   int rc;
   if (!b->disk) rc = burrow_disk_put(env->me_fd, parts->iov_base, size, at); /* the first two pages of a new file */
@@ -313,6 +314,7 @@ int burrow_commit_child(MDB_txn *txn) {
 
 int burrow_commit(MDB_txn *txn, uint64_t *id) {
   burrow_env *b = txn->mt_env->me_userctx;
+  if (b->is_draft) { *id = 0; end_draft(txn); return EINVAL; }
   *id = wrote(txn) ? txn->mt_txnid : 0;
   const uint64_t state = *id ? *id : txn->mt_txnid - 1;
   int rc = *id && !(txn->mt_flags & MDB_TXN_ERROR) ? BURROW_WATCHED(txn, leave_freed(b, txn)) : 0;
@@ -328,6 +330,7 @@ int burrow_commit(MDB_txn *txn, uint64_t *id) {
 void burrow_abort(MDB_txn *txn) {
   burrow_env *b = txn->mt_env->me_userctx;
   const int writer = !txn->mt_parent && !(txn->mt_flags & MDB_TXN_RDONLY);
+  if (writer && b->is_draft) { end_draft(txn); return; }
   if (writer) burrow_time_given(b);
   mdb_txn_abort(txn);
   if (writer) burrow_syncer_end(b, 0);

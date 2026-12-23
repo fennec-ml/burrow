@@ -107,6 +107,9 @@ val begin_read : ?wait:bool -> t -> [ `R ] txn
 val go_on : t -> [ `R ] txn -> ([ `R ] txn -> 'a) -> 'a
 (** To read in it, which {!close} waits for. *)
 
+val stay : t -> unit -> unit
+(** The same for what is not one function: {!close} waits until the one is called that comes back. *)
+
 val end_read : t -> [ `R ] txn -> unit
 (** Of one that is over already, it is nothing. *)
 
@@ -134,6 +137,11 @@ val abort : [ `W ] txn -> unit
 
 val write : t -> ([ `W ] txn -> 'a) -> 'a
 (** One that is committed at the end, or aborted if [f] raises. *)
+
+val draft : t -> [ `R ] txn -> [ `W ] txn
+(** One that writes on from the state of a reader, however old that is, for itself alone: nobody else sees anything of it, it waits for nobody,
+    and there can be any number of them. What it writes stays in memory, so it is refused (388) if that is more than a gigabyte. It is to be
+    ended with {!abort}, before the reader is. *)
 
 (** {2 Tables} *)
 
@@ -204,8 +212,9 @@ val nearest :
 val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> ?certain:bool -> range -> Scan.t * (unit -> unit)
 (** One range of one table. Only if it is not [certain] does a selector have a say. *)
 
-val between : was:[ `R ] txn * db option -> now:[ `R ] txn * db option -> (Between.t * (unit -> unit)) option
-(** What is not the same in both. It is closed with the first of the two transactions, or before that with the function. *)
+val between : was:[ `R ] txn * db option -> now:_ txn * db option -> (Between.t * (unit -> unit)) option
+(** What is not the same in both, the second of which can be a {!draft} of the first. It is closed with the first, or before that with the
+    function. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)

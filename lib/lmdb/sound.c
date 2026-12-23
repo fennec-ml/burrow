@@ -264,7 +264,7 @@ static void give_up(MDB_env *env, const char *why) {
 /* The cursors of LMDB were on a part of the stack that is gone. */
 int burrow_given_up(MDB_txn *txn) {
   burrow_env *b = txn->mt_env->me_userctx;
-  burrow_pin(b->hold, 0);
+  if (b->hold) burrow_pin(b->hold, 0);
   for (; txn; txn = txn->mt_parent) {
     memset(txn->mt_cursors, 0, txn->mt_numdbs * sizeof *txn->mt_cursors);
     txn->mt_flags |= MDB_TXN_ERROR;
