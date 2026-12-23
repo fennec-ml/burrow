@@ -28,11 +28,8 @@ val has_errors : t -> bool
 
 val refused : ?labels:string list -> error -> t
 
-val transient : string
-(** The label of an error in a transaction which may succeed if all of it is done again. Drivers do that by themselves. *)
-
-val passes : error -> bool
-(** Whether it has that label. *)
+val labels : string list -> t
+(** [errorLabels], if there are any; see {!Labels}. *)
 
 val conflict : string -> 'a
 (** 112: others were faster. *)

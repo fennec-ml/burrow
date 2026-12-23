@@ -46,6 +46,29 @@ let%test "update $set mutates the stored document" =
   (match C.find_one c ~selector:(d [ ("_id", Bson.str id) ]) () with
    | Some doc -> Bson.get doc "v" = Some (Bson.Int 2)
    | None -> false)
+let%test "new fields come in the order of their names, and numbers in that of their size" =
+  let c = C.create () in
+  let one = i 1 in
+  let _ = C.insert c (d [ ("_id", one); ("z", one) ]) in
+  (* which a program in JavaScript cannot ask, for its objects have an order of their own for these names *)
+  let _ = C.update c (d []) (d [ ("$set", d [ ("b", one); ("10", one); ("9", one); ("B", one) ]) ]) in
+  List.map fst (Bson.fields (List.hd (C.fetch (C.find c ())))) = [ "_id"; "z"; "9"; "10"; "B"; "b" ]
+let%test "an empty timestamp in a document that is written whole becomes the time, if it is at the top" =
+  Calendar.now := (fun () -> 7_000L);
+  let empty = Bson.Timestamp { t = 0; i = 0 } in
+  let doc = d [ ("t", empty); ("in", d [ ("t", empty) ]) ] in
+  let c = C.create () in
+  let filled () =
+    let kept = List.hd (C.fetch (C.find c ())) in
+    match (Bson.get kept "t", Bson.get kept "in") with
+    | Some (Timestamp { t; _ }), Some inner -> if inner = d [ ("t", empty) ] then t = 7 else false
+    | _ -> false
+  in
+  let after change = ignore (C.update c (d []) change); filled () in
+  let inserted = ignore (C.insert c doc); filled () in
+  let set = after (d [ ("$set", doc) ]) in
+  let replaced = after doc in
+  inserted && (not set) && replaced
 let%test "modify changes what a query finds, sort and limit included, and tells before and after" =
   let c = C.create () in
   List.iter (fun n -> ignore (C.insert c (d [ ("v", i n) ]))) [ 2; 3; 1 ];
@@ -73,6 +96,56 @@ let%test "a document keeps its place, also when it is changed or comes back" =
   C.tx_restore c before;
   let places = List.map (fun (at, x) -> (at, vals [ x ])) (C.rows (C.find c ~sort:(d [ ("v", i (-1)) ]) ())) in
   List.rev !told = [ 1; 2; 3; 1; 2; 3 ] && places = [ (2, [ 7 ]); (1, [ 6 ]); (0, [ 5 ]) ]
+
+let set_v n = d [ ("$set", d [ ("v", i n) ]) ]
+let all c = vals (C.fetch (C.find c ~sort:(d [ ("v", i 1) ]) ()))
+
+let%test "a draft: nobody sees it, then all of it is there at once" =
+  let c = C.create () and told = ref [] in
+  List.iter (fun n -> ignore (C.insert c (d [ ("v", i n) ]))) [ 1; 2; 3 ];
+  let _ = C.watch c (fun change -> told := (change.C.op, change.place) :: !told) in
+  let draft = C.draft c in
+  let mine = C.view draft in
+  ignore (C.insert mine (d [ ("v", i 4) ]));
+  ignore (C.update mine (d [ ("v", i 1) ]) (set_v 10));
+  ignore (C.update mine (d [ ("v", i 10) ]) (set_v 11));
+  ignore (C.remove mine (d [ ("v", i 2) ]));
+  ignore (C.insert mine (d [ ("v", i 5) ]));
+  ignore (C.remove mine (d [ ("v", i 5) ]));
+  let before = (all c, !told) in
+  before = ([ 1; 2; 3 ], []) && all mine = [ 3; 4; 11 ] && C.publish [ draft ] && all c = [ 3; 4; 11 ]
+  && List.rev !told = [ (Insert, 3); (Update, 0); (Update, 0); (Remove, 1); (Insert, 4); (Remove, 4) ]
+
+let%test "a draft keeps what others have written meanwhile, and gives way where they were first" =
+  let c = C.create () in
+  C.ensure_index c ~name:"v" ~keys:(d [ ("v", i 1) ]) ~unique:true ~sparse:false;
+  List.iter (fun n -> ignore (C.insert c (d [ ("v", i n) ]))) [ 1; 2; 3 ];
+  let try_ mine others =
+    let draft = C.draft c in
+    mine (C.view draft);
+    others ();
+    let published = C.publish [ draft ] in
+    (published, all c)
+  in
+  let set was is c = ignore (C.update c (d [ ("v", i was) ]) (set_v is)) in
+  let add n c = ignore (C.insert c (d [ ("v", i n) ])) in
+  try_ (fun c -> set 1 10 c; add 20 c) (fun () -> set 3 30 c; add 40 c) = (true, [ 2; 10; 20; 30; 40 ])
+  && try_ (fun c -> set 2 5 c; set 10 2 c) (fun () -> add 50 c) = (true, [ 2; 5; 20; 30; 40; 50 ])
+  && try_ (set 5 6) (fun () -> set 5 7 c) = (false, [ 2; 7; 20; 30; 40; 50 ])
+  && try_ (add 8) (fun () -> add 8 c) = (false, [ 2; 7; 8; 20; 30; 40; 50 ])
+  && try_ (set 7 9) (fun () -> ignore (C.remove c (d [ ("v", i 7) ]))) = (false, [ 2; 8; 20; 30; 40; 50 ])
+  && try_ (add 9) (fun () -> C.set_validator c (Some (d [ ("v", d [ ("$lt", i 9) ]) ]))) = (false, [ 2; 8; 20; 30; 40; 50 ])
+
+let%test "drafts of several collections go together or not at all" =
+  let a = C.create () and b = C.create () in
+  ignore (C.insert b (d [ ("v", i 1) ]));
+  let da = C.draft a and db = C.draft b in
+  ignore (C.insert (C.view da) (d [ ("v", i 1) ]));
+  ignore (C.update (C.view db) (d []) (set_v 2));
+  ignore (C.update b (d []) (set_v 3));
+  let refused = not (C.publish [ da; db ]) && all a = [] && all b = [ 3 ] in
+  C.overwrite db;
+  refused && all b = [ 2 ]
 let%test "_id point-lookup fast path agrees with the scan (hit, miss, and extra-field cases)" =
   let c = C.create () in
   let id = C.insert c (d [ ("v", i 1) ]) in

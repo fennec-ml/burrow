@@ -21,21 +21,24 @@ type snapshot = {
   validator : (Bson.t * Matcher.t) option;
 }
 
-type t = { writing : Mutex.t; state : snapshot Atomic.t; fan : (int * change) Fanout.t; gen_id : unit -> string }
+type t = { number : int; writing : Mutex.t; state : snapshot Atomic.t; fan : (int * change) Fanout.t; gen_id : unit -> string }
 
 let empty = { docs = Docs.empty; ids = By_value.empty; next = 0; version = 0; indexes = []; validator = None }
-
-let create ?(gen_id = fun () -> Id.random_id ()) () =
-  { writing = Mutex.create (); state = Atomic.make empty; fan = Fanout.create (); gen_id }
+let made = Atomic.make 0
+let holding state gen_id = { number = Atomic.fetch_and_add made 1; writing = Mutex.create (); state = Atomic.make state; fan = Fanout.create (); gen_id }
+let create ?(gen_id = fun () -> Id.random_id ()) () = holding empty gen_id
 
 (* The events go into the queue together with the new state, and out to the observers after the lock. *)
+let become t state events =
+  let version = state.version + 1 in
+  Atomic.set t.state { state with version };
+  List.iter (fun e -> Fanout.enqueue t.fan (version, e)) events
+
 let commit t f =
   let result =
     Mutex.protect t.writing (fun () ->
         let state, events, result = f (Atomic.get t.state) in
-        let version = state.version + 1 in
-        Atomic.set t.state { state with version };
-        List.iter (fun e -> Fanout.enqueue t.fan (version, e)) events;
+        become t state events;
         result)
   in
   Fanout.pump t.fan;
@@ -170,11 +173,15 @@ let store s at doc = { s with docs = Docs.add at doc s.docs; indexes = List.map 
 
 let replacing s at old doc = store { s with indexes = List.map (forget at old) s.indexes } at doc
 
-let adding s doc =
+let placing s at doc =
   let id = id_of doc in
-  let ids = By_value.update id (function None -> Some s.next | Some _ -> Refused.duplicate ~index:"_id_" [ id ]) s.ids in
+  let ids = By_value.update id (function None -> Some at | Some _ -> Refused.duplicate ~index:"_id_" [ id ]) s.ids in
+  store { s with ids; next = max s.next (at + 1) } at doc
+
+let adding s doc =
+  Limits.check doc;
   if not (valid s doc) then Refused.invalid doc;
-  { (store s s.next doc) with ids; next = s.next + 1 }
+  placing s s.next doc
 
 let insert t doc =
   commit t (fun s ->
@@ -192,19 +199,19 @@ let put t doc =
         else (replacing s at old doc, [ event Update at ~new_doc:doc ~old_doc:old doc ], ()))
 
 (* the documents a query finds, changed: each as it was, if it was there, and as it is *)
-let rewrite t ~upsert (q : Observer.query) change =
-  let positional = Modifier.positional change in
+let rewrite t ?insert (q : Observer.query) change =
   commit t (fun s ->
-      match List.of_seq (placed s q) with
-      | [] when upsert ->
-        let doc = with_id t (Modifier.insert change q.selector) in
+      match (List.of_seq (placed s q), insert) with
+      | [], Some insert ->
+        let doc = with_id t (insert ()) in
         (adding s doc, [ event Insert s.next ~new_doc:doc doc ], [ (None, doc) ])
-      | found ->
+      | found, _ ->
         let one (s, events, changed) (at, old) =
-          let doc = Modifier.apply ?position:(if positional then Matcher.position q.selector old else None) change old in
+          let doc = change old in
           let changed = (Some old, doc) :: changed in
           if doc == old then (s, events, changed)
           else begin
+            Limits.check doc;
             (* what was not valid before may stay so *)
             if valid s old && not (valid s doc) then Refused.invalid doc;
             (replacing s at old doc, event Update at ~new_doc:doc ~old_doc:old doc :: events, changed)
@@ -217,7 +224,9 @@ let modify t ?(upsert = false) ?filters query change =
   let change = Modifier.compile ?filters change in
   let q = Observer.query query in
   if upsert then Modifier.check_upsert q.selector;
-  rewrite t ~upsert q change
+  let position = if Modifier.positional change then Matcher.position q.selector else fun _ -> None in
+  let insert = if upsert then Some (fun () -> Modifier.insert change q.selector) else None in
+  rewrite t ?insert q (fun old -> Modifier.apply ?position:(position old) change old)
 
 let one_or_all ~multi selector = Backend.query ~selector ~limit:(if multi then 0 else 1) ()
 let update t ?(multi = false) ?upsert ?filters selector change = List.length (modify t ?upsert ?filters (one_or_all ~multi selector) change)
@@ -244,7 +253,7 @@ let remove_id t id =
         let s, events = removing (s, []) (at, Docs.find at s.docs) in
         (s, events, true))
 
-(* ---- transactions -------------------------------------------------------------------- *)
+(* ---- going back ---------------------------------------------------------------------- *)
 
 let tx_snapshot t = Atomic.get t.state
 
@@ -258,6 +267,66 @@ let tx_restore t before =
         | _ -> None
       in
       ({ before with version = now.version }, List.map snd (Docs.bindings (Docs.merge undo now.docs before.docs)), ()))
+
+(* ---- drafts --------------------------------------------------------------------------- *)
+
+(* [log] is what was written into it, the last first *)
+type draft = { original : t; view : t; since : snapshot; log : change list ref }
+
+let draft original =
+  let since = Atomic.get original.state and log = ref [] in
+  let view = holding since original.gen_id in
+  ignore (Fanout.subscribe view.fan ~ready:true (fun (_, change) -> log := change :: !log));
+  { original; view; since; log }
+
+let view d = d.view
+
+exception Conflict
+
+let same_rules a b = a.validator == b.validator && List.equal (fun (_, i) (_, j) -> i.spec == j.spec) a.indexes b.indexes
+
+(* One change once more, where others may have written meanwhile. [places] has the new ones of documents that are new. *)
+let again (s, places, events) change =
+  let at = Option.value ~default:change.place (Docs.find_opt change.place places) in
+  let is_there old = match Docs.find_opt at s.docs with Some doc -> doc == old | None -> false in
+  match (change.old_doc, change.new_doc) with
+  | None, Some doc when not (By_value.mem (id_of doc) s.ids) ->
+    (placing s s.next doc, Docs.add change.place s.next places, { change with place = s.next } :: events)
+  | Some old, Some doc when is_there old -> (replacing s at old doc, places, { change with place = at } :: events)
+  | Some old, None when is_there old -> (fst (removing (s, []) (at, old)), places, { change with place = at } :: events)
+  | _ -> raise Conflict
+
+(* what a draft makes of the collection as it is now, and the changes in their order *)
+let onto now d =
+  let mine = Atomic.get d.view.state and log = List.rev !(d.log) in
+  if now == d.since then (mine, log)
+  else if not (same_rules now d.since && same_rules mine d.since) then raise Conflict
+  else
+    let s, _, events = List.fold_left again (now, Docs.empty, []) log in
+    (s, List.rev events)
+
+let publish drafts =
+  let written = List.filter (fun d -> Atomic.get d.view.state != d.since) drafts in
+  let rec all = function
+    | [] -> ()
+    | d :: rest ->
+      Mutex.protect d.original.writing (fun () ->
+          let state, events = onto (Atomic.get d.original.state) d in
+          all rest;
+          become d.original state events)
+  in
+  (* one order for all, so that two who publish do not wait for each other *)
+  match all (List.sort (fun a b -> Int.compare a.original.number b.original.number) written) with
+  | () -> List.iter (fun d -> Fanout.pump d.original.fan) written; true
+  | exception (Conflict | Refused.Refused _) -> false
+
+let overwrite d =
+  let one = function
+    | { new_doc = Some doc; _ } -> put d.original doc
+    | { old_doc = Some old; _ } -> ignore (remove d.original (Bson.Document [ ("_id", id_of old) ]))
+    | _ -> ()
+  in
+  List.iter one (List.rev !(d.log))
 
 (* ---- observing ------------------------------------------------------------------------ *)
 
@@ -325,12 +394,16 @@ let aggregate ?others t stages =
       | Some other when o.db = None -> other o.into
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
-    let before = tx_snapshot target in
-    let ops =
+    let ops target =
       { Output.indexes = List.map (fun (_, i) -> i.spec) (Atomic.get target.state).indexes;
         insert = (fun d -> ignore (insert target d));
-        update = (fun selector change -> rewrite target ~upsert:false (Observer.query (one_or_all ~multi:false selector)) change <> []);
+        update = (fun selector change -> rewrite target (Observer.query (one_or_all ~multi:false selector)) change <> []);
         clear = (fun () -> ignore (remove target (Document []))) }
     in
-    (try Output.write o ops docs with e -> tx_restore target before; raise e);
+    let rec write () =
+      let d = draft target in
+      Output.write o (ops d.view) docs;
+      if not (publish [ d ]) then write ()
+    in
+    write ();
     []

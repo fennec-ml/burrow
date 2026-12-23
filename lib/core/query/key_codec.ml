@@ -60,7 +60,9 @@ and add_value b (v : Bson.t) =
   | String s | Symbol s | Code s -> add_text b s
   | Document d -> add_fields b d
   | Array l -> List.iter (add b) l; Buffer.add_char b '\000'
-  | Binary { subtype; data } -> add_int b (String.length data); Buffer.add_uint8 b (subtype land 255); Buffer.add_string b data
+  | Binary { subtype; data } ->
+    let data = Bson.payload ~subtype data in
+    add_int b (String.length data); Buffer.add_uint8 b (subtype land 255); Buffer.add_string b data
   | Object_id h -> Buffer.add_string b (Codec.object_id_bytes h)
   | Bool x -> Buffer.add_char b (if x then '\001' else '\000')
   | Date n -> add_signed b n

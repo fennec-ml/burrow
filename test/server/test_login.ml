@@ -42,8 +42,8 @@ let into other = [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$out", other) ] 
 let users =
   Burrow_server.
     [ user "ada" ~password:"love,lace=";
-      user "reader" ~password:"r" ~roles:[ Role.Read "shop" ];
-      user "writer" ~password:"w" ~roles:[ Role.Read_write "shop"; Role.Read "*" ] ]
+      user "reader" ~password:"r" ~roles:[ Role.read "shop" ];
+      user "writer" ~password:"w" ~roles:[ Role.read_write "shop"; Role.read "*" ] ]
 
 let%test_unit "who may do what" =
   with_server ~users (fun server ->
@@ -65,7 +65,7 @@ let%test_unit "who may do what" =
           [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$merge", s "d") ] ]); ("cursor", d []) ] ];
       may "write through a pipeline" writer (into (s "d"));
       may_not reader ~db:"admin" [ ("renameCollection", s "shop.c"); ("to", s "shop.x") ];
-      refused 72 (fun () -> run writer ~db:"admin" [ ("renameCollection", s "shop.c"); ("to", s "any.x") ]);
+      may_not writer ~db:"admin" [ ("renameCollection", s "shop.c"); ("to", s "any.x") ];
       may "rename there" writer ~db:"admin" [ ("renameCollection", s "shop.d"); ("to", s "shop.x") ];
       let names c = List.map (get "name") (match get "databases" (run c ~db:"admin" [ ("listDatabases", i 1) ]) with Array l -> l | _ -> []) in
       check "sees its databases alone" (names reader = [ s "shop" ] && names ada = [ s "any"; s "shop" ]);
@@ -76,7 +76,7 @@ let%test_unit "who may do what" =
       ignore (run ada insert);
       let id = cursor (run ada [ ("find", s "c"); ("batchSize", i 1) ]) in
       refused 43 (fun () -> run reader [ ("getMore", id); ("collection", s "c") ]);
-      let denied = List.filter_map (fun (e : Event.t) -> match e.what with Denied { command; _ } when e.user = Some "reader" -> Some command | _ -> None) !(server.events) in
+      let denied = List.filter_map (fun (e : Event.t) -> match e.what with Denied { command; _ } when e.user = Some "reader@admin" -> Some command | _ -> None) !(server.events) in
       check_eq "all that was refused is told" ~show:string_of_int ~expected:15 ~got:(List.length denied))
 
 let%test_unit "who has not logged in" =
@@ -84,10 +84,11 @@ let%test_unit "who has not logged in" =
       let stranger = server.connect () in
       let run = Client.run stranger ~db:"shop" in
       ignore (run ping);
-      List.iter (fun command -> refused 13 (fun () -> run command)) [ insert; count; [ ("serverStatus", i 1) ]; [ ("listDatabases", i 1) ]; [ ("nonsense", i 1) ] ];
+      List.iter (fun command -> refused 13 (fun () -> run command)) [ insert; count; [ ("serverStatus", i 1) ]; [ ("listDatabases", i 1) ] ];
+      refused 59 (fun () -> run [ ("nonsense", i 1) ]);
       List.iter (fun login -> refused 18 (fun () -> server.connect ~login ())) [ ("ada", "wrong"); ("nobody", "x"); ("", "") ];
       let failed = List.filter (fun (e : Event.t) -> e.what = Login_failed) !(server.events) in
-      check_eq "is told of" ~show:(String.concat " ") ~expected:[ ""; "nobody"; "ada" ] ~got:(List.map (fun (e : Event.t) -> Option.get e.user) failed);
+      check_eq "is told of" ~show:(String.concat " ") ~expected:[ "@admin"; "nobody@admin"; "ada@admin" ] ~got:(List.map (fun (e : Event.t) -> Option.get e.user) failed);
       let large = d [ ("x", s (String.make 100_000 'x')) ] in
       check "cannot send much" (Option.is_some (raised (fun () -> run [ ("ping", large) ]))))
 

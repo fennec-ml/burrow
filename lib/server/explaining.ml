@@ -9,12 +9,14 @@ let first_find ask found name cmd =
   let doc = Fields.object_ cmd and first name = match Fields.list cmd name with d :: _ -> d | [] -> Bson.Document [] in
   let find ?(sort = Bson.Document []) ?limit selector : Aggregate.find = { selector; sort; skip = 0; limit } in
   match name with
-  | "find" -> find (doc "filter") ~sort:(Hint.order (Bson.get cmd "hint") (doc "sort")) ?limit:(Fields.number cmd "limit")
+  | "find" -> find (doc "filter") ~sort:(Hint.order (Option.map snd found) (Bson.get cmd "hint") (doc "sort")) ?limit:(Fields.number cmd "limit")
   | "update" -> find (Fields.object_ (first "updates") "q")
   | "delete" -> find (Fields.object_ (first "deletes") "q")
-  | "aggregate" ->
+  | "aggregate" -> (
     let indexes = Option.map (fun (_, c) -> Engine.indexes c) found in
-    fst (Aggregate.split (Aggregate.compile ?vars:(Ask.vars ask cmd) ?indexes (Fields.list cmd "pipeline")))
+    match Fields.list cmd "pipeline" with
+    | Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 20 "Cannot explain a change stream"
+    | stages -> fst (Aggregate.split (Aggregate.compile ?vars:(Ask.vars ask cmd) ?indexes stages)))
   | _ -> find (doc "query") ~sort:(doc "sort")
 
 (* how much a command would give, without what it would write *)
