@@ -271,10 +271,12 @@ let child dir what =
                in
                go 0))
       | "restless" ->
-        for n = 1 to 1500 do
-          ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i (n * 7 mod 5000)) ]) (set [ ("n", i n) ]));
-          ignore (Engine.remove db c (d [ ("_id", i (4999 - n)) ]));
-          ignore (Engine.insert db c (d [ ("_id", i (5000 + n)); ("n", i n) ]))
+        let n = ref 0 in
+        while not (Sys.file_exists (Filename.concat dir "enough")) do
+          ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i (!n + (!n * 7 mod 5000))) ]) (set [ ("n", i !n) ]));
+          ignore (Engine.remove db c (d [ ("_id", i !n) ]));
+          ignore (Engine.insert db c (d [ ("_id", i (5000 + !n)); ("n", i !n) ]));
+          incr n
         done;
         Engine.close db
       | _ ->
@@ -318,24 +320,23 @@ let%test_unit "two processes write to one database" =
       check "and so are the collections" (Engine.collection_names db = [ "one"; "t"; "two" ]))
 
 let%test_unit "indexes are built while another process writes" =
-  let dir = directory () and built = ref 0 in
+  let dir = directory () and built = 12 in
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
       for n = 0 to 4999 do ignore (Engine.insert db c (d [ ("_id", i n); ("n", i 0) ])) done;
-      let pid = spawn dir "restless" and over = ref false in
+      let pid = spawn dir "restless" in
       Eio.Fiber.both
-        (fun () -> check "it ended well" (Eio_unix.run_in_systhread (fun () -> ended pid) = WEXITED 0); over := true)
+        (fun () -> check "it ended well" (Eio_unix.run_in_systhread (fun () -> ended pid) = WEXITED 0))
         (fun () ->
-          while not (!over || !built = 12) do
-            incr built;
-            index db c [ ("n", up); (Printf.sprintf "x%d" !built, up) ]
-          done));
-  check "several" (!built > 1);
+          let it_writes () = Engine.count db c (d [ ("_id", d [ ("$gte", i 5000) ]) ]) > 0 in
+          while not (it_writes ()) do Eio_unix.sleep 0.001 done;
+          for k = 1 to built do index db c [ ("n", up); (Printf.sprintf "x%d" k, up) ] done;
+          Out_channel.with_open_bin (Filename.concat dir "enough") ignore));
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync dir in
       let c = Catalog.collection (Catalog.open_ ~bell:(Bell.make ()) store) "t" and txn = Store.begin_read store in
       let docs = List.of_seq (Store.entries_of txn (Option.get c.records) Store.everything) in
-      count "all are there" !built (List.length c.indexes);
+      count "all are there" built (List.length c.indexes);
       List.iter
         (fun (index : Catalog.index) ->
           let entries (id, doc) = List.map (fun key -> (key ^ id, id)) (Index.entries index.spec (Codec.decode doc)).keys in

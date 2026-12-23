@@ -68,9 +68,22 @@
 => {"v":{"$numberLong":"25"},"t":"long"}
 {"$dateTrunc":{"date":{"$date":"2026-10-25T10:00:00Z"},"unit":"day","timezone":"Europe/Berlin"}}
 => {"v":{"$date":{"$numberLong":"1792879200000"}},"t":"date"}
+# which of the two it is depends on whether it was summer where one comes from; parts and texts come from 1970-01-01
+{"$dateAdd":{"startDate":{"$date":"2026-10-24T00:30:00Z"},"unit":"day","amount":1,"timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1792888200000"}},"t":"date"}
+{"$dateAdd":{"startDate":{"$date":"2026-10-26T01:30:00Z"},"unit":"day","amount":-1,"timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1792891800000"}},"t":"date"}
+{"$dateAdd":{"startDate":{"$date":"2014-10-25T21:30:00Z"},"unit":"day","amount":0,"timezone":"Europe/Moscow"}}
+=> {"v":{"$date":{"$numberLong":"1414272600000"}},"t":"date"}
+{"$dateFromParts":{"year":2026,"month":11,"day":1,"hour":1,"minute":30,"timezone":"America/New_York"}}
+=> {"v":{"$date":{"$numberLong":"1793514600000"}},"t":"date"}
+{"$dateFromParts":{"year":2026,"month":4,"day":4,"hour":23,"minute":30,"timezone":"America/Santiago"}}
+=> {"v":{"$date":{"$numberLong":"1775356200000"}},"t":"date"}
 # formats
 {"$dateToString":{"date":"$when","format":"%Y%m%d%%"}}
 => {"v":"20260304%","t":"string"}
+{"$dateToString":{"date":"$when","format":"%z %Z","timezone":"-9999"}}
+=> {"v":"-10039 -6039","t":"string"}
 {"$dateToString":{"date":"$when","format":"%y"}}
 => {"error":{"$numberInt":"18536"}}
 {"$dateToString":{"date":"$when","format":"100%"}}

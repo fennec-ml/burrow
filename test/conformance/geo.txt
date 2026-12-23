@@ -471,3 +471,49 @@
 => [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
 {"q":{"at":{"$geoWithin":{"$geometry":{"type":"GeometryCollection","geometries":[{"type":"MultiPolygon","coordinates":[[[[0,0],[2,0],[2,2],[0,2],[0,0]]]]},{"type":"Point","coordinates":[10,10]}]}}}}}
 => [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[19,19],[21,19],[21,21],[19,21],[19,19]]]}}}}}
+=> [{"$numberInt":"151"},{"$numberInt":"152"},{"$numberInt":"153"}]
+{"q":{"o":{"$geoIntersects":{"$geometry":{"type":"Polygon","coordinates":[[[19,19],[21,19],[21,21],[19,21],[19,19]]]}}}}}
+=> [{"$numberInt":"151"},{"$numberInt":"152"},{"$numberInt":"153"}]
+{"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[19.95,19.95],[20.05,19.95],[20.05,20.05],[19.95,20.05],[19.95,19.95]]]}}}}}
+=> [{"$numberInt":"151"},{"$numberInt":"152"}]
+{"q":{"o":{"$geoIntersects":{"$geometry":{"type":"Polygon","coordinates":[[[19.95,19.95],[20.05,19.95],[20.05,20.05],[19.95,20.05],[19.95,19.95]]]}}}}}
+=> [{"$numberInt":"151"},{"$numberInt":"152"},{"$numberInt":"153"}]
+{"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[29,29],[31,29],[31,31],[29,31],[29,29]]]}}}}}
+=> []
+{"q":{"o":{"$geoIntersects":{"$geometry":{"type":"Polygon","coordinates":[[[29,29],[31,29],[31,31],[29,31],[29,29]]]}}}}}
+=> []
+{"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[19.6,20.1],[20.4,20.1],[20.4,20.9],[19.6,20.9],[19.6,20.1]]]}}}}}
+=> []
+{"q":{"o":{"$geoIntersects":{"$geometry":{"type":"Polygon","coordinates":[[[19.6,20.1],[20.4,20.1],[20.4,20.9],[19.6,20.9],[19.6,20.1]]]}}}}}
+=> []
+{"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[19,19],[21,19],[21,21],[19,21],[19,19]],[[19.99,19.99],[20.01,19.99],[20.01,20.01],[19.99,20.01],[19.99,19.99]]]}}}}}
+=> []
+{"q":{"o":{"$geoIntersects":{"$geometry":{"type":"Polygon","coordinates":[[[19,19],[21,19],[21,21],[19,21],[19,19]],[[19.99,19.99],[20.01,19.99],[20.01,20.01],[19.99,20.01],[19.99,19.99]]]}}}}}
+=> [{"$numberInt":"153"}]
+{"q":{"o":{"$geoWithin":{"$centerSphere":[[20,20],0.001]}}}}
+=> [{"$numberInt":"151"},{"$numberInt":"152"}]
+{"q":{"o":{"$geoIntersects":{"$geometry":{"type":"LineString","coordinates":[[19,20],[21,20]]}}}}}
+=> []
+{"q":{"o":{"$geoIntersects":{"$geometry":{"type":"LineString","coordinates":[[19,21],[21,21]]}}}}}
+=> []
+{"q":{"at":{"$nearSphere":{"$geometry":{"type":"Point","coordinates":[5,0]},"$maxDistance":400000}}}}
+=> [{"$numberInt":"13"},{"$numberInt":"5"}]
+{"q":{"at":{"$nearSphere":{"$geometry":{"type":"Point","coordinates":[-3,0]},"$maxDistance":300000}}}}
+=> [{"$numberInt":"13"},{"$numberInt":"5"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[-145,-2],[-135,-2],[-135,55],[-145,55],[-145,-2]]]}}}}}
+=> []
+{"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[-145,-2],[-135,-2],[-135,55],[-145,55],[-145,-2]]]}}}}}
+=> []
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[45,30],[60,30],[60,40],[45,40],[45,30]]]}}}}}
+=> []
+{"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[45,30],[60,30],[60,40],[45,40],[45,30]]]}}}}}
+=> []
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[-60,-50],[-45,-50],[-45,-20],[-60,-20],[-60,-50]]]}}}}}
+=> []
+{"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[-60,-50],[-45,-50],[-45,-20],[-60,-20],[-60,-50]]]}}}}}
+=> []
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[125,-60],[135,-60],[135,70],[125,70],[125,-60]]]}}}}}
+=> []
+{"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[125,-60],[135,-60],[135,70],[125,70],[125,-60]]]}}}}}
+=> []

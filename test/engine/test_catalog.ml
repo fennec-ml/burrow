@@ -60,6 +60,20 @@ let%test_unit "one engine to a directory" =
       let one, other = Eio.Fiber.pair (fun () -> Databases.get dbs "new") (fun () -> Databases.get dbs "new") in
       check "one for two who ask at a time, while it waits for the disk" (one == other))
 
+let%test_unit "one that cannot be opened says why, and leaves the others alone" =
+  eio (fun sw ->
+      let dir = directory () in
+      Out_channel.with_open_bin (Filename.concat (Store.directory (Filename.concat dir "odd")) "data.mdb") (fun file -> output_string file "no database");
+      let dbs = Databases.at ~sw ~durability:No_sync dir in
+      let names all = List.map fst all in
+      ignore (Databases.get dbs "one");
+      List.iter (fun ask -> refused 38 (fun () -> ask dbs "odd")) [ (fun dbs name -> Some (Databases.get dbs name)); Databases.find ];
+      check "it is there" (Databases.names dbs = [ "odd"; "one" ]);
+      check "but not among those that can be read" (names (Databases.all dbs) = [ "one" ] && names (Databases.opened dbs) = [ "one" ]);
+      let anew = Databases.at ~sw ~durability:No_sync dir in
+      check "nobody has asked here yet" (Databases.opened anew = []);
+      check "all of them are asked for" (names (Databases.all anew) = [ "one" ] && names (Databases.opened anew) = [ "one" ]))
+
 let%test_unit "a database is removed" =
   eio (fun sw ->
       let dir = directory () in

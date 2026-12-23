@@ -59,8 +59,8 @@ let of_write (server : Server.t) cmd =
 (* With [Full] each write has waited already, and what is not to be on a disk is not waited for. *)
 let wait e = if Engine.durability e = Relaxed then Engine.sync e
 
-let satisfy (t : Write_concern.t) server dbs =
-  if t.durable then if dbs = [] then Server.each_database server wait else List.iter (fun db -> Option.iter wait (Server.find server db)) dbs;
+let satisfy (t : Write_concern.t) (server : Server.t) dbs =
+  if t.durable then List.iter wait (if dbs = [] then List.map snd (Databases.opened server.databases) else List.filter_map (Server.find server) dbs);
   match (Write_concern.unsatisfied t, t.w) with
   | Some (code, why), Some w ->
     let asked = Bson.doc [ ("w", w); ("wtimeout", Int t.wtimeout); ("provenance", String "clientSupplied") ] in

@@ -16,12 +16,15 @@ let cuts p e =
         add (o.u1 +. (t *. (o.u2 -. o.u1))) (o.v1 +. (t *. (o.v2 -. o.v1))));
   !found
 
-(* Between those the edge is inside, outside or along the border as a whole, and the middle of such a part tells which. *)
+(* Between those the edge is inside, outside or along the border as a whole, and the middle of such a part tells which. A part that is
+   as short as what a border is wide tells nothing, but an edge that is so short is somewhere, too. *)
 let see_parts p e see =
   let du = e.u2 -. e.u1 and dv = e.v2 -. e.v1 in
   let part from until =
     let t = 0.5 *. (from +. until) in
-    if (until -. from) *. (Float.abs du +. Float.abs dv) > 4. *. near then see (where p (e.u1 +. (t *. du)) (e.v1 +. (t *. dv)) ~du ~dv);
+    let at () = where p (e.u1 +. (t *. du)) (e.v1 +. (t *. dv)) ~du ~dv in
+    if (until -. from) *. (Float.abs du +. Float.abs dv) > 4. *. near then see (at ())
+    else if until -. from = 1. then ( match at () with (Inside | Outside) as where -> see where | Along | Against -> ());
     until
   in
   ignore (List.fold_left part 0. (List.sort Float.compare (1. :: cuts p e)))

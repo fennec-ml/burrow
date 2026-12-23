@@ -16,15 +16,15 @@ let id v =
 (* A key that was not cut can have just this length, which costs it nothing but the use of the order. *)
 let id_is_cut s = String.length s = longest_id
 
+(* Of a key as it is here, the bytes that are the values themselves for sure. One that has so many may have lost its end. *)
+let whole (type i) (source : i Plan.source) = (match source with Records -> longest_id | Entries _ -> longest) - hash
+
 type entries = { keys : string list; arrays : int list; cut : bool }
 
 let entries spec doc =
   let { Key.keys; arrays } = Key.entries spec doc in
-  let cut = List.exists (fun s -> String.length s > longest) keys in
+  let cut = List.exists (fun s -> String.length s >= whole (Entries ())) keys in
   { keys = (if cut then List.sort_uniq String.compare (List.map shorten keys) else keys); arrays; cut }
-
-(* of a key as it is here, the bytes that are the values themselves for sure *)
-let whole (type i) (source : i Plan.source) = (match source with Records -> longest_id | Entries _ -> longest) - hash
 
 (* The beginning of what was cut is all that a bound can speak of, and several bounds can begin alike. *)
 let fit (scan : _ Plan.scan) =

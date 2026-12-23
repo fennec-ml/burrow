@@ -7,7 +7,7 @@ type node =
   | Tree of tree
 
 (* [computes]: a field is made, and so can appear where there was none *)
-and tree = { nodes : (string * node) list; computes : bool }
+and tree = { nodes : (string * node) list; size : int; computes : bool }
 
 (* what becomes of an array once the fields are chosen *)
 type cut = Slice of { skip : int; most : int } | Matched
@@ -21,10 +21,10 @@ type t = {
 
 let missing = Expr.missing
 let computes = function Compute _ -> true | Tree t -> t.computes | Keep | Drop -> false
-let tree nodes = { nodes; computes = List.exists (fun (_, n) -> computes n) nodes }
+let tree nodes = { nodes; size = List.length nodes; computes = List.exists (fun (_, n) -> computes n) nodes }
 let empty = tree []
 let none = { others = true; tree = empty; cuts = []; reads = None }
-let rec find name = function [] -> None | (k, n) :: rest -> if String.equal k name then Some n else find name rest
+let rec find name = function [] -> None | (k, n) :: rest -> if Bson.same_name k name then Some n else find name rest
 
 (* [meets] gets what is left of the path where it runs into another *)
 let rec insert ~meets { nodes; _ } path node =
@@ -208,19 +208,25 @@ let add_fields ?vars ?late (spec : Bson.t) =
 
 (* ---- applying -------------------------------------------------------------------------------------------------------- *)
 
-(* What is kept stays where it was. What is made takes the place of what it replaces, or if the others go it follows what is kept. *)
+(* What is kept stays where it was. What is made takes the place of what it replaces, or if the others go it follows what is kept.
+   When all nodes have met their fields, only the others are left. *)
 let rec fields others tree root kvs =
-  let[@tail_mod_cons] rec go = function
-    | [] -> if tree.computes then (made [@tailcall false]) others tree root kvs else []
-    | ((k, v) as field) :: rest -> (
+  let[@tail_mod_cons] rec go left kvs' =
+    match kvs' with
+    | _ when left = 0 && others -> kvs'
+    | ((k, v) as field) :: rest when left > 0 -> (
       match find k tree.nodes with
-      | None -> if others then field :: go rest else go rest
-      | Some Keep -> field :: go rest
-      | Some Drop -> go rest
-      | Some (Compute _) when not others -> go rest
-      | Some node -> ( match value others node root v with w when w == missing -> go rest | w -> (if w == v then field else (k, w)) :: go rest))
+      | None -> if others then field :: go left rest else go left rest
+      | Some Keep -> field :: go (left - 1) rest
+      | Some Drop -> go (left - 1) rest
+      | Some (Compute _) when not others -> go (left - 1) rest
+      | Some node -> (
+        match value others node root v with
+        | w when w == missing -> go (left - 1) rest
+        | w -> (if w == v then field else (k, w)) :: go (left - 1) rest))
+    | _ -> if tree.computes then (made [@tailcall false]) others tree root (if left = tree.size then [] else kvs) else []
   in
-  go kvs
+  go tree.size kvs
 
 and made others tree root kvs =
   List.filter_map
@@ -305,6 +311,12 @@ let in_turn ts =
     fun doc -> closed (List.fold_left set doc trees)
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
+
+let position t selector =
+  if not (positional t) then Fun.const None
+  else if Matcher.is_of_fields (Lazy.force selector) then Matcher.position (Lazy.force selector)
+  else refuse 224 "$expr and $jsonSchema are not allowed with a positional projection"
+
 let fields t = t.reads
 let shows t name = match find name t.tree.nodes with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree.nodes with None -> t.others | Some Keep -> true | Some _ -> false

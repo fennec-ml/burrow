@@ -111,9 +111,35 @@ let known f v = if not (Fold.nothing v) then f v
 let some n all at : Bson.t = Array (List.init (Int.min n (Sorted.size all)) at)
 let min_n n = sorted ~each:known Bson.compare (fun all -> some n all (Sorted.get all))
 let max_n n = sorted ~each:known Bson.compare (fun all -> some n all (fun i -> Sorted.(get all (size all - 1 - i))))
-let alone slide () = let t = slide () in { t with result = (fun () -> match t.result () with Array (v :: _) -> v | _ -> Null) }
-let min = alone (min_n 1)
-let max = alone (max_n 1)
+
+(* Two stacks: the older ones wait as the best of each and of all that came after it, the newer ones as they came. When no older one
+   is left, the newer ones are turned around. *)
+let best better () =
+  let better older newer = if Fold.nothing older then newer else if Fold.nothing newer then older else better older newer in
+  let older = ref [] and newer = ref [] and best_of_newer = ref Bson.Null in
+  let add v =
+    newer := v :: !newer;
+    best_of_newer := better !best_of_newer v
+  in
+  let rec turn best = function
+    | [] -> ()
+    | v :: rest ->
+      let best = better v best in
+      older := best :: !older;
+      turn best rest
+  in
+  let remove _ =
+    if List.is_empty !older then begin
+      turn Bson.Null !newer;
+      newer := [];
+      best_of_newer := Null
+    end;
+    older := List.tl !older
+  in
+  { add = known add; remove = known remove; result = (fun () -> better (match !older with [] -> Bson.Null | best :: _ -> best) !best_of_newer) }
+
+let min = best (fun older newer -> if Bson.compare older newer <= 0 then older else newer)
+let max = best (fun older newer -> if Bson.compare older newer > 0 then older else newer)
 
 let in_turn _ _ = 0
 let itself f v = f v

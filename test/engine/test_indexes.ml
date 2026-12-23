@@ -220,6 +220,21 @@ let%test_unit "all of it is there when the database is opened again" =
       check "one document, once" (List.length (Engine.find db c (d [ ("tags", d [ ("$gt", i 0) ]) ])) = 1);
       check "by its long id" (Engine.count db c (d [ ("_id", s long) ]) = 1))
 
+let%test_unit "a document comes once, also if some of its keys were cut" =
+  let long c = String.make 1390 'm' ^ c in
+  let docs = [ doc 1 [ ("b", l [ i 2; s (long "x") ]) ]; doc 2 [ ("b", i 2) ]; doc 3 [ ("b", l [ s (long "x"); s (long "y"); i 5 ]) ] ] in
+  with_docs docs (fun db c ->
+      index ~sparse:true db c [ ("a", up); ("b", up) ];
+      let finds what b expected =
+        (* the index does not say all of it *)
+        let q = d [ ("b", b); ("c", Null) ] in
+        explained db c q "a_1_b_1";
+        check_ids what expected (Engine.find db c q);
+        check_eq what ~expected:(List.length expected) ~got:(Engine.count db c q)
+      in
+      finds "a short value beside a long one" (i 2) [ "1"; "2" ];
+      finds "one of several long ones" (s (long "y")) [ "3" ])
+
 let%test_unit "what a damaged file has wrong is found" =
   let dir = directory () in
   let damage f =

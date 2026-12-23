@@ -122,16 +122,22 @@ let elements op f (v : Bson.t) =
 let concat () = let all = push () in { all with add = elements "$concatArrays" all.add }
 let union () = let all = add_to_set () in { all with add = elements "$setUnion" all.add }
 
+(* a few names are found sooner one by one than in a table *)
+let few = 16
+
 let merge () =
   (* the first document as it is, then the names and values in the order in which they came *)
-  let first = ref [] and fields = ref [] and cells = Hashtbl.create 8 in
+  let first = ref [] and fields = ref [] and size = ref 0 in
+  let table = lazy (let all = Hashtbl.create 64 in List.iter (fun (name, cell) -> Hashtbl.add all name cell) !fields; all) in
+  let rec find name = function [] -> None | (k, cell) :: rest -> if Bson.same_name k name then Some cell else find name rest in
   let set (name, v) =
-    match Hashtbl.find_opt cells name with
+    match if !size <= few then find name !fields else Hashtbl.find_opt (Lazy.force table) name with
     | Some cell -> cell := v
     | None ->
       let cell = ref v in
-      Hashtbl.add cells name cell;
-      fields := (name, cell) :: !fields
+      if !size > few then Hashtbl.add (Lazy.force table) name cell;
+      fields := (name, cell) :: !fields;
+      incr size
   in
   let add (v : Bson.t) =
     match v with

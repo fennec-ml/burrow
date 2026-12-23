@@ -12,6 +12,7 @@
   test_log
   test_observe
   test_others
+  test_places
   test_plans
   test_random
   test_store
@@ -25,6 +26,6 @@
   (glob_files ../conformance/*.txt))
  (flags
   (:standard -open Burrow_core -open Burrow_raw -open Burrow__))
- (libraries answers burrow burrow_lmdb burrow_raw eio_main hunt.unit unix)
+ (libraries answers burrow burrow_lmdb burrow_raw eio_main hunt.unit random_places unix)
  (preprocess
   (pps hunt.ppx)))
