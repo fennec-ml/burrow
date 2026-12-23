@@ -206,6 +206,7 @@ let output t w (o : Output.t) docs =
     (match Catalog.kind w c with
      | Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" c.name
      | Ordinary | View _ | Clustered _ | Series _ -> ());
+    ignore (records t w c);
     ignore (remove t w c ~multi:true nothing)
   in
   let into : Output.target =

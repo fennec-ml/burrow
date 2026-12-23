@@ -237,7 +237,10 @@ let graph context spec =
     | Some v -> ( match Num.to_int64 v with Some n -> Num.clamp n | None -> refuse 40102 "maxDepth could not be represented as a long long: %s" (Bson.to_string v))
   in
   let restriction = Option.value ~default:everything (document ~wrong:40185 o "restrictSearchWithMatch") in
-  ignore (selector restriction);
+  let restricts = selector ~vars:context.vars restriction and is_bound = mentions (List.map fst context.vars) restriction in
+  (* a collection knows nothing of variables *)
+  let read (host : Pipeline.host) asked = if is_bound then Seq.filter (Matcher.matches restricts) (host.read from asked) else host.read from asked in
+  let asked () = if is_bound then everything else restriction in
   let found_at level doc = match depth_field with None -> doc | Some field -> Path.put field (Int64 (Int64.of_int level)) doc in
   let turns = ref 0 in
   let step finder level walk =
@@ -269,4 +272,4 @@ let graph context spec =
     go 0 walks;
     Seq.map (fun walk -> Path.put as_ (Array (List.rev walk.found)) walk.doc) (List.to_seq walks)
   in
-  fun (host : Pipeline.host) -> Flow.batches (fun docs -> from_all (finder ~values:ways_in (host.read from) (Fun.const restriction) into) docs)
+  fun host -> Flow.batches (fun docs -> from_all (finder ~values:ways_in (read host) asked into) docs)
