@@ -16,6 +16,7 @@ type condition =
   | Not of condition list
   | Element of { inner : inner; test : Bson.t -> bool }
   | Place of Geo.t
+  | Near of Geo.centre
   | Never
 
 and inner = Itself of condition list | Within of test
@@ -102,13 +103,13 @@ let rec holds_one condition v =
   | Not conditions -> not (holds conditions v)
   | Element { test; _ } -> ( match v with Array l -> List.exists test l | _ -> false)
   | Place p -> p.holds v
-  | Never -> false
+  | Near _ | Never -> false
 
 and holds conditions v = List.for_all (fun c -> holds_one c v) conditions
 
 (* a missing field is null to a comparison *)
 let holds_missing = function (Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In _) as c -> holds_one c Null | _ -> false
-let opens = function Exists | Size _ | Element _ | Place _ -> false | _ -> true
+let opens = function Exists | Size _ | Element _ | Place _ | Near _ -> false | _ -> true
 
 (* ---- what MongoDB makes of a selector before it asks ----------------------------
 
@@ -149,6 +150,10 @@ and foregone = function
   | Element { inner = Itself l; _ } when List.exists (fun c -> foregone c = Some false) l -> Some false
   | _ -> None
 
+(* [$near] is about all the documents together, and no part of another condition *)
+let misplaced () = refuse 2 "geo $near must be top-level expr"
+let rec has_near = function Field (_, Near _) -> true | And l | Or l | Nor l -> List.exists has_near l | _ -> false
+
 (* ---- reading a selector --------------------------------------------------------- *)
 
 let truthy : Bson.t -> bool = function
@@ -188,6 +193,10 @@ let comparison name make (v : Bson.t) = match v with Regex _ -> refuse 2 "Can't 
 
 let rec condition ?vars (v : Bson.t) =
   match v with
+  | Document (((("$near" | "$nearSphere") as name), v) :: all) ->
+    let known name = name = "$minDistance" || name = "$maxDistance" in
+    List.iter (fun (name, _) -> if not (known name) then refuse 34413 "invalid argument in geo near query: %s" name) all;
+    [ Near (Geo.centre ~all (name, v)) ]
   | Document operators when is_operators v -> List.concat_map (operator ?vars operators) operators
   | Regex { pattern; options } -> [ Regex (Pattern.compile ~options pattern) ]
   | v -> [ Eq v ]
@@ -205,8 +214,8 @@ and operator ?vars all (name, (v : Bson.t)) =
   | "$exists" -> if truthy v then [ Exists ] else [ Not [ Exists ] ]
   | "$not" -> (
     match v with
-    | Regex _ -> [ Not (condition ?vars v) ]
-    | Document (_ :: _) when is_operators v -> [ Not (condition ?vars v) ]
+    | Regex _ -> [ Not (of_value ?vars v) ]
+    | Document (_ :: _) when is_operators v -> [ Not (of_value ?vars v) ]
     | _ -> refuse 2 "$not needs a regex or a document")
   | "$regex" -> (
     let options = match List.assoc_opt "$options" all with None -> None | Some (String s) -> Some s | Some _ -> refuse 2 "$options has to be a string" in
@@ -252,17 +261,23 @@ and operator ?vars all (name, (v : Bson.t)) =
   | "$bitsAnySet" -> [ Bits { set = true; all = false; at = bits name v } ]
   | "$bitsAllClear" -> [ Bits { set = false; all = true; at = bits name v } ]
   | "$bitsAnyClear" -> [ Bits { set = false; all = false; at = bits name v } ]
+  | ("$geoWithin" | "$within" | "$geoIntersects") when List.compare_length_with all 1 > 0 -> refuse 2 "%s stands alone in the conditions of a field" name
   | "$geoWithin" | "$within" -> [ Place (Geo.within v) ]
   | "$geoIntersects" -> [ Place (Geo.intersects v) ]
-  | "$near" | "$nearSphere" -> [ Place (Geo.near (Geo.centre ~all (name, v))) ]
-  | "$maxDistance" | "$minDistance" when List.mem_assoc "$near" all || List.mem_assoc "$nearSphere" all -> []
+  | "$near" | "$nearSphere" -> refuse 2 "%s must come first in the conditions of a field" name
   | "$comment" -> []
   | _ -> refuse 2 "unknown operator: %s" name
 
+and of_value ?vars v = match condition ?vars v with [ Near _ ] -> misplaced () | conditions -> conditions
+
 and inner ?vars (v : Bson.t) =
   let logical = List.exists (fun k -> Bson.get v k <> None) [ "$and"; "$or"; "$nor"; "$expr" ] in
-  if is_operators v && not logical then Itself (condition ?vars v)
-  else match read ?vars v with node when simplify node = Or [] -> Itself [ Never ] | node -> Within (prepare node)
+  if is_operators v && not logical then Itself (of_value ?vars v)
+  else
+    match read ?vars v with
+    | node when has_near node -> misplaced ()
+    | node when simplify node = Or [] -> Itself [ Never ]
+    | node -> Within (prepare node)
 
 and inside = function
   | Itself conditions -> holds conditions
@@ -297,6 +312,7 @@ and clause ?vars (name, (v : Bson.t)) =
 (* everything about a condition and its path is found out once *)
 and prepare = function
   | Field (name, Not conditions) -> Not_all (List.map (fun c -> prepare (Field (name, c))) conditions)
+  | Field (name, Near centre) -> let path = Path.parse name in Whole (fun doc -> Geo.is_in_range centre (fst (Geo.nearest centre path doc)))
   | Field (name, condition) ->
     At { path = Path.parse name; opens = opens condition; missing = holds_missing condition; holds = holds_one condition; condition }
   | And l -> All (List.map prepare l)
@@ -316,17 +332,26 @@ and passes test doc =
 and passes_all l doc = match l with [] -> true | t :: rest -> passes t doc && passes_all rest doc
 and passes_any l doc = match l with [] -> false | t :: rest -> passes t doc || passes_any rest doc
 
-type t = { node : node; test : test; selector : Bson.t }
+type t = { node : node; test : test; selector : Bson.t; near : near option }
+and near = { field : string; centre : Geo.centre; others : t }
+
+let near_of selector node =
+  let conjuncts = match simplify node with And l -> l | node -> [ node ] in
+  let near, others = List.partition_map (function Field (name, Near centre) -> Left (name, centre) | n -> if has_near n then misplaced () else Right n) conjuncts in
+  match near with
+  | [ (field, centre) ] -> Some { field; centre; others = { node = And others; test = prepare (And others); selector; near = None } }
+  | _ -> refuse 2 "Too many geoNear expressions"
 
 let compile ?vars selector =
   let node = read ?vars selector in
-  { node; test = prepare node; selector }
+  { node; test = prepare node; selector; near = (if has_near node then near_of selector node else None) }
 
 let matches t doc = passes t.test doc
 let node t = t.node
 let simplified t = simplify t.node
 let test t = t.test
 let source t = t.selector
+let near t = t.near
 let condition v = condition v
 let element ?vars v = inside (inner ?vars v)
 let all = compile (Document [])
@@ -361,7 +386,7 @@ let turn = function
   | In _ -> 11
   | Bits { set; all; _ } -> 12 + (if all then 0 else 2) + if set then 0 else 1
   | Type _ -> 16
-  | Place _ | Not _ | Never -> 17
+  | Place _ | Near _ | Not _ | Never -> 17
 
 (* What is asked last tells the place. *)
 let position t =
@@ -378,14 +403,3 @@ let position t =
   let conditions = List.filter_map asked (match simplify t.node with And l -> l | node -> [ node ]) in
   let finds = List.map find (List.stable_sort (fun (a, _) (b, _) -> Stdlib.compare b a) (List.rev conditions)) in
   fun doc -> List.find_map (fun find -> match find doc with i when i >= 0 -> Some i | _ -> None) finds
-
-let nearest t =
-  let near = function
-    | path, (Bson.Document all as v) when is_operators v ->
-      List.find_opt (fun (k, _) -> k = "$near" || k = "$nearSphere") all
-      |> Option.map (fun o ->
-             let centre = Geo.centre ~all o in
-             fun doc -> match Path.get doc path with Some v -> Geo.distance centre v | None -> Float.infinity)
-    | _ -> None
-  in
-  List.find_map near (Bson.fields t.selector)

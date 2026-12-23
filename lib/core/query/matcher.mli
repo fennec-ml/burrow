@@ -8,7 +8,7 @@
       List.filter (Query.Matcher.matches adults) people
     ]}
 
-    Everything MongoDB has is here except [$where] and [$text]. [$near] keeps what is in range; {!nearest} has the order. *)
+    Everything MongoDB has is here except [$where] and [$text]. [$near] keeps what is in range; {!near} has the order. *)
 
 type t
 
@@ -32,8 +32,10 @@ val fields : t -> string list option
 val position : t -> Bson.t -> int option
 (** The element that made a matching document match: what [$] stands for in an update or a projection. *)
 
-val nearest : t -> (Bson.t -> float) option
-(** For a [$near] selector, how far a document is from the point. *)
+type near = { field : string; centre : Geo.centre; others : t  (** what else is asked *) }
+
+val near : t -> near option
+(** From where the documents are to come, from near to far, if the selector has a [$near]. *)
 
 (** {2 What a selector says}
 
@@ -56,6 +58,7 @@ type condition =
   | Not of condition list  (** not all of them *)
   | Element of { inner : inner; test : Bson.t -> bool }  (** an array with an element that passes [test], which is [inner] compiled *)
   | Place of Geo.t  (** where on earth *)
+  | Near of Geo.centre  (** asked of a document, for the nearest of its places counts *)
   | Never
 
 and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)

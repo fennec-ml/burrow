@@ -17,3 +17,6 @@ val read : ?big:bool -> Bson.t -> t
     earth. *)
 
 val pair : Bson.t -> float * float
+
+val point : Bson.t -> float * float
+(** That of a GeoJSON point. *)

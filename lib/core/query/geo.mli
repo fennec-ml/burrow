@@ -26,11 +26,7 @@ val centre : all:(string * Bson.t) list -> string * Bson.t -> centre
 (** From [$near] or [$nearSphere] and its operand; [all] are the operators beside it. A plain pair is on the plane with [$near]
     and on the sphere with [$nearSphere]. *)
 
-val nearest : centre -> Bson.t -> float * Bson.t
-(** How far the nearest place in a value is, and which it is; infinite if there is none. *)
+val nearest : centre -> Path.t -> Bson.t -> float * Bson.t
+(** How far the nearest place in a field of a document is, and which it is; infinite if there is none. *)
 
-val distance : centre -> Bson.t -> float
 val is_in_range : centre -> float -> bool
-
-val near : centre -> t
-(** Of several places in a value the nearest has to be in range. *)

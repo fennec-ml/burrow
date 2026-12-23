@@ -42,3 +42,432 @@
 => {"error":{"$numberInt":"2"}}
 {"q":{"at":{"$geoWithin":{"$geometry":{"type":"MultiPolygon","coordinates":[[[[0,0],[0,1],[1,1],[1,0],[0,0]]],[[[5,5],[5,7],[7,7],[7,5],[5,5]]]]}}}}}
 => [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"o":{"$geoWithin":{"$box":[[49,49],[51,51]]}}}}
+=> [{"$numberInt":"100"},{"$numberInt":"101"},{"$numberInt":"102"},{"$numberInt":"103"},{"$numberInt":"106"},{"$numberInt":"108"},{"$numberInt":"109"},{"$numberInt":"110"},{"$numberInt":"111"},{"$numberInt":"112"},{"$numberInt":"115"},{"$numberInt":"121"},{"$numberInt":"127"},{"$numberInt":"128"},{"$numberInt":"129"},{"$numberInt":"130"},{"$numberInt":"132"}]
+{"q":{"o":{"$geoWithin":{"$center":[[50,50],1]}}}}
+=> [{"$numberInt":"100"},{"$numberInt":"101"},{"$numberInt":"102"},{"$numberInt":"103"},{"$numberInt":"106"},{"$numberInt":"108"},{"$numberInt":"109"},{"$numberInt":"110"},{"$numberInt":"111"},{"$numberInt":"112"},{"$numberInt":"115"},{"$numberInt":"121"},{"$numberInt":"127"},{"$numberInt":"128"},{"$numberInt":"129"},{"$numberInt":"130"},{"$numberInt":"132"}]
+{"q":{"o":{"$geoWithin":{"$polygon":[[49,49],[49,51],[51,51],[51,49]]}}}}
+=> [{"$numberInt":"100"},{"$numberInt":"101"},{"$numberInt":"102"},{"$numberInt":"103"},{"$numberInt":"106"},{"$numberInt":"108"},{"$numberInt":"109"},{"$numberInt":"110"},{"$numberInt":"111"},{"$numberInt":"112"},{"$numberInt":"115"},{"$numberInt":"121"},{"$numberInt":"127"},{"$numberInt":"128"},{"$numberInt":"129"},{"$numberInt":"130"},{"$numberInt":"132"}]
+{"q":{"o":{"$geoWithin":{"$centerSphere":[[50,50],0.02]}}}}
+=> [{"$numberInt":"100"},{"$numberInt":"101"},{"$numberInt":"102"},{"$numberInt":"103"},{"$numberInt":"106"},{"$numberInt":"108"},{"$numberInt":"109"},{"$numberInt":"110"},{"$numberInt":"111"},{"$numberInt":"112"},{"$numberInt":"115"},{"$numberInt":"121"},{"$numberInt":"124"},{"$numberInt":"127"},{"$numberInt":"128"},{"$numberInt":"129"},{"$numberInt":"130"},{"$numberInt":"132"},{"$numberInt":"136"},{"$numberInt":"138"},{"$numberInt":"142"}]
+{"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[49,49],[51,49],[51,51],[49,51],[49,49]]]}}}}}
+=> [{"$numberInt":"100"},{"$numberInt":"101"},{"$numberInt":"102"},{"$numberInt":"103"},{"$numberInt":"106"},{"$numberInt":"108"},{"$numberInt":"109"},{"$numberInt":"110"},{"$numberInt":"111"},{"$numberInt":"112"},{"$numberInt":"115"},{"$numberInt":"121"},{"$numberInt":"124"},{"$numberInt":"127"},{"$numberInt":"128"},{"$numberInt":"129"},{"$numberInt":"130"},{"$numberInt":"132"},{"$numberInt":"136"},{"$numberInt":"138"},{"$numberInt":"142"}]
+{"q":{"o":{"$geoIntersects":{"$geometry":{"type":"Polygon","coordinates":[[[49,49],[51,49],[51,51],[49,51],[49,49]]]}}}}}
+=> [{"$numberInt":"100"},{"$numberInt":"101"},{"$numberInt":"102"},{"$numberInt":"103"},{"$numberInt":"106"},{"$numberInt":"108"},{"$numberInt":"109"},{"$numberInt":"110"},{"$numberInt":"111"},{"$numberInt":"112"},{"$numberInt":"115"},{"$numberInt":"121"},{"$numberInt":"124"},{"$numberInt":"127"},{"$numberInt":"128"},{"$numberInt":"129"},{"$numberInt":"130"},{"$numberInt":"132"},{"$numberInt":"136"},{"$numberInt":"138"},{"$numberInt":"142"}]
+{"q":{"o":{"$geoWithin":{"$box":[[199,49],[201,51]]}}}}
+=> [{"$numberInt":"113"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]],"crs":{"type":"name","properties":{"name":"urn:x-mongodb:crs:strictwinding:EPSG:4326"}}}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[0,1.9],[1.9,1.9],[1.9,0],[0,0]]],"crs":{"type":"name","properties":{"name":"urn:x-mongodb:crs:strictwinding:EPSG:4326"}}}}}}}
+=> [{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"7"},{"$numberInt":"10"},{"$numberInt":"11"},{"$numberInt":"13"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]],[[0.4,0.4],[1.2,0.4],[1.2,1.2],[0.4,1.2],[0.4,0.4]]],"crs":{"type":"name","properties":{"name":"urn:x-mongodb:crs:strictwinding:EPSG:4326"}}}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"MultiPolygon","coordinates":[[[[0,0],[2,0],[2,2],[0,2],[0,0]]]],"crs":{"type":"name","properties":{"name":"urn:x-mongodb:crs:strictwinding:EPSG:4326"}}}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]],"crs":{"type":"name","properties":{"name":"EPSG:4326"}}}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]],"crs":{"type":"name","properties":{"name":"EPSG:3857"}}}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]],"crs":{"type":"name"}}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]],"foo":1}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[0,2],[2,2],[2,0],[0,0]]]}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]],[[0.4,0.4],[1.2,0.4],[1.2,1.2],[0.4,1.2],[0.4,0.4]]]}}}}}
+=> [{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]],[[0.4,0.4],[0.4,1.2],[1.2,1.2],[1.2,0.4],[0.4,0.4]]]}}}}}
+=> [{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2]]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon"}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[1,1],[1,0],[0,1],[0,0]]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[200,0],[1,1],[0,0]]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]],[[3,3],[4,3],[4,4],[3,3]]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]],[[1,1],[4,1],[4,1.5],[1,1]]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]],[[0.4,0.4],[1.2,0.4],[1.2,1.2],[0.4,1.2],[0.4,0.4]],[[0.6,0.6],[1,0.6],[1,1],[0.6,0.6]]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]],[[0,0],[1,0.5],[0.5,1],[0,0]]]}}}}}
+=> [{"$numberInt":"2"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]],[[0,0],[2,2],[0.5,1],[0,0]]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[1,1],[2,2],[0,2],[1,1],[0,0]]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[0,0],[2,0],[2,2],[2,2],[0,2],[0,0]]]}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Point","coordinates":[1,1]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"LineString","coordinates":[[0,0],[1,1]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"MultiPolygon","coordinates":[]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"MultiPolygon","coordinates":[[[[0,0],[2,0],[2,2],[0,2],[0,0]]],[[[1,1],[3,1],[3,3],[1,3],[1,1]]]]}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"GeometryCollection","geometries":[{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]},{"type":"Polygon","coordinates":[[[5,5],[7,5],[7,7],[5,7],[5,5]]]}]}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"GeometryCollection","geometries":[{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]},{"type":"Point","coordinates":[1,1]}]}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":[1,1]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"x":1,"y":1}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":5}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":[]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"$geometry":[0.5,0.5]}}}}
+=> [{"$numberInt":"1"}]
+{"q":{"at":{"$geoIntersects":{"$geometry":{"x":0.5,"y":0.5}}}}}
+=> [{"$numberInt":"1"}]
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"Point","coordinates":[0.5,0.5]}}}}}
+=> [{"$numberInt":"1"}]
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"Point","coordinates":[200,0]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"LineString","coordinates":[[0,0.5],[0.7,0.5]]}}}}}
+=> []
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"LineString","coordinates":[[0,0]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"LineString","coordinates":[[0.2,0.2],[0.4,0.2]]}}}}}
+=> [{"$numberInt":"6"}]
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"LineString","coordinates":[[0.4,0.2],[0.2,0.2]]}}}}}
+=> []
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"MultiPoint","coordinates":[[1,0],[20,20]]}}}}}
+=> [{"$numberInt":"2"},{"$numberInt":"12"}]
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"MultiLineString","coordinates":[[[0,0.3],[1,0.3]],[[7,50],[7,52]]]}}}}}
+=> [{"$numberInt":"6"}]
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"Polygon","coordinates":[[[1,1],[1,2],[2,2],[2,1],[1,1]]]}}}}}
+=> []
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"Polygon","coordinates":[[[0.4,0.2],[0.6,0.2],[0.6,0.4],[0.4,0.4],[0.4,0.2]]]}}}}}
+=> []
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[1,0]},{"type":"LineString","coordinates":[[9,9],[11,11]]}]}}}}}
+=> [{"$numberInt":"2"}]
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[0,1.9],[1.9,1.9],[1.9,0],[0,0]]],"crs":{"type":"name","properties":{"name":"urn:x-mongodb:crs:strictwinding:EPSG:4326"}}}}}}}
+=> [{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"7"},{"$numberInt":"10"},{"$numberInt":"11"},{"$numberInt":"12"},{"$numberInt":"13"}]
+{"q":{"at":{"$geoIntersects":{"$geometry":5}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":5}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":5}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":[]}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":[]}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"$foo":1}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$box":[[0,0],[1,1]],"$center":[[0,0],1]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"$box":[[0,0],[1,1]],"$center":[[0,0],1]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]},"$maxDistance":1}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]},"$maxDistance":1}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"$box":[[0,0],[1,1]]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"$center":[[0,0],1]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"$polygon":[[0,0],[1,0],[1,1]]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoIntersects":{"$centerSphere":[[0,0],1]}}}}
+=> []
+{"q":{"p":{"$geoWithin":{"$box":[[2,2],[0,0]]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"}]
+{"q":{"p":{"$geoWithin":{"$box":[[0.5,0.5],[0.5,0.5]]}}}}
+=> [{"$numberInt":"1"}]
+{"q":{"p":{"$geoWithin":{"$box":[[0,0]]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$box":[0,0,2,2]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$box":[[0,0],[1,1],[5,5]]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"}]
+{"q":{"p":{"$geoWithin":{"$box":[{"x":0,"y":0},{"x":2,"y":2}]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"}]
+{"q":{"p":{"$geoWithin":{"$box":{"a":[0,0],"b":[2,2]}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"}]
+{"q":{"p":{"$geoWithin":{"$box":[{"type":"Point","coordinates":[0,0]},{"type":"Point","coordinates":[2,2]}]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$box":[["a",0],[2,2]]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$center":[[0,0],-1]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$center":[[0,0],0]}}}}
+=> []
+{"q":{"p":{"$geoWithin":{"$center":[[0.5,0.5],0]}}}}
+=> [{"$numberInt":"1"}]
+{"q":{"p":{"$geoWithin":{"$center":[[0,0]]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$center":[[0,0],1,5]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$center":[[0,0],"a"]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$center":{"a":[0,0],"b":1}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"}]
+{"q":{"p":{"$geoWithin":{"$center":[0,0,1]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$center":[[0,0],{"$numberDouble":"Infinity"}]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"9"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"p":{"$geoWithin":{"$center":[[0,0],{"$numberDouble":"NaN"}]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$polygon":[[0,0],[1,0]]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$polygon":[]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$polygon":"a"}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$polygon":[[0.5,0.5],[0.5,0.5],[0.5,0.5]]}}}}
+=> [{"$numberInt":"1"}]
+{"q":{"p":{"$geoWithin":{"$polygon":[[0,0],[1,1],[2,2]]}}}}
+=> []
+{"q":{"p":{"$geoWithin":{"$polygon":{"a":[0,0],"b":[0,2],"c":[2,2]}}}}}
+=> [{"$numberInt":"1"}]
+{"q":{"p":{"$geoWithin":{"$polygon":[[0,0],[0,2],[2,2],[0,0]]}}}}
+=> [{"$numberInt":"1"}]
+{"q":{"p":{"$geoWithin":{"$polygon":[[0,3],[1.7,-2.4],[-2.8,1],[2.8,1],[-1.7,-2.4]]}}}}
+=> [{"$numberInt":"2"}]
+{"q":{"p":{"$geoWithin":{"$centerSphere":[[0,0],-1]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$centerSphere":[[0,0],0]}}}}
+=> []
+{"q":{"p":{"$geoWithin":{"$centerSphere":[[0.5,0.5],0]}}}}
+=> [{"$numberInt":"1"}]
+{"q":{"p":{"$geoWithin":{"$centerSphere":[[0,0],4]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"9"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"p":{"$geoWithin":{"$centerSphere":[[180,0],2]}}}}
+=> [{"$numberInt":"9"}]
+{"q":{"p":{"$geoWithin":{"$centerSphere":[[0,0],{"$numberDouble":"Infinity"}]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"9"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"p":{"$geoWithin":{"$centerSphere":[[200,0],1]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$centerSphere":[{"type":"Point","coordinates":[0,0]},1]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$geoWithin":{"$centerSphere":[{"x":0,"y":0},0.02]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"}]
+{"q":{"at":{"$geoWithin":{"$centerSphere":[[0,0],0.02]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$centerSphere":[[0,0],0.07]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$centerSphere":[[180,0],3.1]}}}}
+=> [{"$numberInt":"3"},{"$numberInt":"7"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"at":{"$geoWithin":{"$box":[[-1,-1],[30,30]]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"}]
+{"q":{"at":{"$within":{"$centerSphere":[[0,0],0.02]}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$centerSphere":[[0,0],0.02]},"$exists":true}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$ne":3,"$geoWithin":{"$centerSphere":[[0,0],0.02]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$not":{"$geoWithin":{"$centerSphere":[[0,0],0.02]}}},"_id":{"$lt":14}}}
+=> [{"$numberInt":"3"},{"$numberInt":"5"},{"$numberInt":"7"},{"$numberInt":"8"},{"$numberInt":"9"},{"$numberInt":"10"},{"$numberInt":"11"},{"$numberInt":"12"},{"$numberInt":"13"}]
+{"q":{"$or":[{"at":{"$geoWithin":{"$centerSphere":[[0,0],0.01]}}},{"at":{"$geoWithin":{"$centerSphere":[[7,51],0.01]}}}]}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"$nor":[{"p":{"$geoWithin":{"$box":[[0,0],[2,2]]}}}],"_id":{"$lt":14}}}
+=> [{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"8"},{"$numberInt":"9"},{"$numberInt":"10"},{"$numberInt":"11"},{"$numberInt":"12"},{"$numberInt":"13"}]
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$minDistance":100000}}}}
+=> [{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$minDistance":100000,"$maxDistance":50000}}}}
+=> []
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$maxDistance":-1}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$minDistance":-1}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$maxDistance":"a"}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$foo":1}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}},"$maxDistance":1000}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}},"$exists":true}}}
+=> {"error":{"$numberInt":"34413"}}
+{"q":{"at":{"$exists":true,"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$maxDistance":1}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0]}}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0]},"$maxDistance":100000}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"}]
+{"q":{"at":{"$nearSphere":{"type":"Point","coordinates":[0,0]},"$minDistance":100000}}}
+=> [{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"at":{"$nearSphere":{"$geometry":{"type":"Point","coordinates":[0,0]}}}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"at":{"$nearSphere":[0,0]}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"at":{"$nearSphere":[0,0],"$maxDistance":0.02}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"}]
+{"q":{"at":{"$nearSphere":[0,0],"$minDistance":0.02,"$maxDistance":0.2}}}
+=> [{"$numberInt":"7"}]
+{"q":{"at":{"$nearSphere":{"x":0,"y":0},"$maxDistance":0.02}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"}]
+{"q":{"at":{"$near":{"$geometry":[0,0]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"x":0,"y":0}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[200,0]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$nearSphere":[200,0]}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":[]}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":5}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0],"crs":{"type":"name","properties":{"name":"urn:x-mongodb:crs:strictwinding:EPSG:4326"}}}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$near":[0,0],"$minDistance":1}}}
+=> [{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"},{"$numberInt":"9"}]
+{"q":{"p":{"$near":{"x":0,"y":0},"$maxDistance":2}}}
+=> [{"$numberInt":"4"},{"$numberInt":"1"},{"$numberInt":"2"}]
+{"q":{"p":{"$near":[0,0,1]}}}
+=> [{"$numberInt":"4"},{"$numberInt":"1"},{"$numberInt":"2"}]
+{"q":{"p":{"$near":[0,0],"$maxDistance":"a"}}}
+=> {"error":{"$numberInt":"16895"}}
+{"q":{"p":{"$near":[0,0],"$maxDistance":-1}}}
+=> {"error":{"$numberInt":"16896"}}
+{"q":{"p":{"$near":["a",0]}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$near":[0]}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$nearSphere":[0,0],"$minDistance":0.02}}}
+=> [{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"},{"$numberInt":"9"}]
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},"skip":2,"limit":3}
+=> [{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"}]
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},"sort":{"_id":-1}}
+=> [{"$numberInt":"13"},{"$numberInt":"12"},{"$numberInt":"11"},{"$numberInt":"10"},{"$numberInt":"7"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"4"},{"$numberInt":"3"},{"$numberInt":"2"},{"$numberInt":"1"}]
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},"limit":2,"fields":{"at":1}}
+=> [{"_id":{"$numberInt":"4"},"at":{"type":"Point","coordinates":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]}},{"_id":{"$numberInt":"6"},"at":{"type":"Polygon","coordinates":[[[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}]]]}}]
+{"q":{"$and":[{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},{"_id":{"$gt":3}}]}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"12"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"$and":[{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},{"at":{"$geoWithin":{"$centerSphere":[[0,0],0.02]}}}]}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"1"},{"$numberInt":"2"}]
+{"q":{"$or":[{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}}]}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"$or":[{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},{"_id":1}]}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"$nor":[{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}}]}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$not":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$elemMatch":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"$and":[{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}}]}}
+=> {"error":{"$numberInt":"2"}}
+
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0]},"$minDistance":"a"}}}
+=> {"error":{"$numberInt":"16893"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$minDistance":"a"}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$near":[0,0],"$minDistance":"a"}}}
+=> {"error":{"$numberInt":"16893"}}
+{"q":{"at":{"$nearSphere":[0,0],"$minDistance":"a"}}}
+=> {"error":{"$numberInt":"16893"}}
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0]},"$minDistance":-1}}}
+=> {"error":{"$numberInt":"16894"}}
+{"q":{"p":{"$near":[0,0],"$minDistance":-1}}}
+=> {"error":{"$numberInt":"16894"}}
+{"q":{"at":{"$nearSphere":[0,0],"$minDistance":-1}}}
+=> {"error":{"$numberInt":"16894"}}
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0]},"$minDistance":{"$numberDouble":"NaN"}}}}
+=> {"error":{"$numberInt":"16894"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$minDistance":{"$numberDouble":"NaN"}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$near":[0,0],"$minDistance":{"$numberDouble":"NaN"}}}}
+=> {"error":{"$numberInt":"16894"}}
+{"q":{"at":{"$nearSphere":[0,0],"$minDistance":{"$numberDouble":"NaN"}}}}
+=> {"error":{"$numberInt":"16894"}}
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0]},"$minDistance":{"$numberDouble":"Infinity"}}}}
+=> []
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$minDistance":{"$numberDouble":"Infinity"}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$near":[0,0],"$minDistance":{"$numberDouble":"Infinity"}}}}
+=> []
+{"q":{"at":{"$nearSphere":[0,0],"$minDistance":{"$numberDouble":"Infinity"}}}}
+=> []
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0]},"$maxDistance":"a"}}}
+=> {"error":{"$numberInt":"16895"}}
+{"q":{"at":{"$nearSphere":[0,0],"$maxDistance":"a"}}}
+=> {"error":{"$numberInt":"16895"}}
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0]},"$maxDistance":-1}}}
+=> {"error":{"$numberInt":"16896"}}
+{"q":{"at":{"$nearSphere":[0,0],"$maxDistance":-1}}}
+=> {"error":{"$numberInt":"16896"}}
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0]},"$maxDistance":{"$numberDouble":"NaN"}}}}
+=> {"error":{"$numberInt":"16896"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$maxDistance":{"$numberDouble":"NaN"}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$near":[0,0],"$maxDistance":{"$numberDouble":"NaN"}}}}
+=> {"error":{"$numberInt":"16896"}}
+{"q":{"at":{"$nearSphere":[0,0],"$maxDistance":{"$numberDouble":"NaN"}}}}
+=> {"error":{"$numberInt":"16896"}}
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0]},"$maxDistance":{"$numberDouble":"Infinity"}}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]},"$maxDistance":{"$numberDouble":"Infinity"}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$near":[0,0],"$maxDistance":{"$numberDouble":"Infinity"}}}}
+=> [{"$numberInt":"4"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"},{"$numberInt":"9"}]
+{"q":{"at":{"$nearSphere":[0,0],"$maxDistance":{"$numberDouble":"Infinity"}}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"p":{"$near":[0,0,-1]}}}
+=> {"error":{"$numberInt":"18522"}}
+{"q":{"p":{"$near":[0,0,"a"]}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$near":[0,0,1,2]}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"p":{"$near":{"x":0,"y":0,"z":1}}}}
+=> [{"$numberInt":"4"},{"$numberInt":"1"},{"$numberInt":"2"}]
+{"q":{"p":{"$near":[0,0,5],"$maxDistance":1}}}
+=> [{"$numberInt":"4"},{"$numberInt":"1"},{"$numberInt":"2"}]
+{"q":{"p":{"$near":[0,0,1],"$maxDistance":5}}}
+=> [{"$numberInt":"4"},{"$numberInt":"1"},{"$numberInt":"2"}]
+{"q":{"at":{"$near":{"$maxDistance":100000,"$geometry":{"type":"Point","coordinates":[0,0]}}}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"}]
+{"q":{"at":{"$near":{"$maxDistance":1}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point"}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"coordinates":[0,0]}}}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"at":{"$near":{"$geometry":{"type":"MultiPoint","coordinates":[[0,0]]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"coordinates":[0,0]}}}}
+=> [{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"},{"$numberInt":"2"},{"$numberInt":"13"},{"$numberInt":"7"},{"$numberInt":"3"},{"$numberInt":"10"},{"$numberInt":"11"}]
+{"q":{"at":{"$near":{"x":1,"y":1,"coordinates":[0,0]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"type":"Foo","coordinates":[0,0]}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"type":"Point","coordinates":[0,0],"crs":{"type":"name","properties":{"name":"EPSG:1"}}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":null}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":"a"}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[5,5]}]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"GeometryCollection","geometries":[{"type":"LineString","coordinates":[[5,5],[6,6]]}]}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"GeometryCollection","geometries":[{"type":"Polygon","coordinates":[[[0,0],[2,0],[2,2],[0,2],[0,0]]]},{"type":"LineString","coordinates":[[5,5],[6,6]]}]}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]
+{"q":{"at":{"$geoWithin":{"$geometry":{"type":"GeometryCollection","geometries":[{"type":"MultiPolygon","coordinates":[[[[0,0],[2,0],[2,2],[0,2],[0,0]]]]},{"type":"Point","coordinates":[10,10]}]}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"6"}]

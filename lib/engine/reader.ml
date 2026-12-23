@@ -89,8 +89,9 @@ let planned w c records (q : Observer.query) = told c q.selector (plan w c recor
 let follow ?most w records (q : Observer.query) (plan : Plan.t) =
   let limit = if q.limit = 0 then max_int else q.limit and any_order = Sorter.fields q.order = [] in
   limited_to most
-    (match Matcher.nearest q.selector with
-     | Some distance when any_order ->
+    (match Matcher.near q.selector with
+     | Some { field; centre; _ } when any_order ->
+       let distance doc = fst (Geo.nearest centre (Path.parse field) doc) in
        let all = Seq.concat_map List.to_seq (limited_to most (matching w records q.selector plan)) in
        let by_distance = List.stable_sort (fun (a, _) (b, _) -> Float.compare a b) (List.of_seq (Seq.map (fun raw -> (distance (Raw.decode raw), raw)) all)) in
        Seq.return (List.of_seq (Seq.take limit (Seq.drop q.skip (Seq.map snd (List.to_seq by_distance)))))
@@ -115,7 +116,7 @@ type rest = After of Plan.t * string | Keys of string list
 (* whether the documents come as they lie in the collection, so that their number does not matter *)
 let as_they_lie (q : Observer.query) (plan : Plan.t) =
   match plan.scans with
-  | [ { source = Records; runs = [ _ ]; _ } ] -> plan.sorted && q.skip = 0 && q.limit = 0 && Matcher.nearest q.selector = None
+  | [ { source = Records; runs = [ _ ]; _ } ] -> plan.sorted && q.skip = 0 && q.limit = 0 && Matcher.near q.selector = None
   | _ -> false
 
 let behind key (plan : Plan.t) =

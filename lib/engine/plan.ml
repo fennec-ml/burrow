@@ -75,7 +75,7 @@ let rec allowed (c : Matcher.condition) =
         [ { (point e) with lo = e ^ "\000" }; point (Key_codec.encode (Regex { pattern; options })) ])
       (Pattern.prefix p)
   | Never -> Some []
-  | Exists | Type _ | Size _ | Mod _ | Bits _ | Not _ | Element _ | Place _ -> None
+  | Exists | Type _ | Size _ | Mod _ | Bits _ | Not _ | Element _ | Place _ | Near _ -> None
 
 let says_all : Matcher.condition -> bool = function Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In (_, []) | Never -> true | _ -> false
 

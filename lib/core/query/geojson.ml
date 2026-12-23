@@ -80,14 +80,22 @@ let is_strict v =
     | v -> wrong "In CRS, \"properties.name\" must be a string, instead got type %s" (kind v))
   | Some v -> wrong "GeoJSON CRS must be an object, instead got type %s" (Schema.type_name v)
 
+(* the type of a point may be left out in a query *)
+let point v =
+  if is_strict v then wrong "Strict winding order CRS is only supported by polygon";
+  match (Bson.get v "type", Bson.get v "coordinates") with
+  | (None | Some (String "Point")), Some c -> position c
+  | (None | Some (String "Point")), None -> wrong "Point must be an array or object, instead got type missing"
+  | _ -> wrong "Expected geojson geometry with type Point: %s" (shown v)
+
 let rec figures ~big v =
   let coordinates = Bson.get v "coordinates" and is_strict = is_strict v in
-  let one f = match coordinates with Some c -> [ f c ] | None -> wrong "Point must be an array or object, instead got type missing" in
+  let one f = [ f (Option.value ~default:Bson.Null coordinates) ] in
   let several name f = parts (name ^ " coordinates") f coordinates in
   match Option.value ~default:"" (Bson.get_string v "type") with
   | "Polygon" when is_strict -> if big then one (polygon ~as_drawn:true) else wrong "can't index geometry with strict winding order: %s" (shown v)
   | _ when is_strict -> wrong "Strict winding order CRS is only supported by polygon"
-  | "Point" -> one (fun p -> Area.figure (Point (corner p)))
+  | "Point" -> let x, y = point v in [ Area.figure (Point (Globe.point x y)) ]
   | "LineString" -> one line
   | "Polygon" -> one polygon
   | "MultiPoint" -> several "MultiPoint" (fun p -> Area.figure (Point (corner p)))
@@ -107,7 +115,7 @@ let kinds = [ "Point"; "LineString"; "Polygon"; "MultiPoint"; "MultiLineString";
 let read ?(big = false) (v : Bson.t) =
   let is_number = Option.fold ~none:false ~some:Num.is_number and a, b = first_two v in
   match (v, Bson.get_string v "type") with
-  | Document _, Some "Point" when not (is_strict v) -> let x, y = position (Option.value ~default:Bson.Null (Bson.get v "coordinates")) in At (x, y)
+  | Document _, Some "Point" -> let x, y = point v in At (x, y)
   | Document _, Some kind when List.mem kind kinds -> Figures (figures ~big v)
   | Document _, _ when not (is_number a && is_number b) -> wrong "unknown GeoJSON type: %s" (shown v)
   | (Document _ | Array _), _ -> let x, y = pair v in At (x, y)

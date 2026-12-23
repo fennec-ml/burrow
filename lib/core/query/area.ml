@@ -122,15 +122,17 @@ let edges lines name points ~closed =
 (* the corner of a face from which one goes right and up *)
 let corners = Array.init Cube.faces (fun face -> Globe.unit (Cube.from face { x = -.reach; y = -.reach; z = 1. }))
 
-(* how many of the polygons have it inside; most are far away, as a cap around them says *)
+(* How many of the polygons have each corner inside. All that is outside of a cap around a polygon is on one side of it, and
+   that is most of the corners as a rule. *)
 let around polygons =
-  let far rings =
+  let corners_in rings =
     let middle = Globe.unit (List.fold_left (Array.fold_left Globe.plus) Globe.{ x = 0.; y = 0.; z = 0. } rings) in
     let least = List.fold_left (Array.fold_left (fun d p -> lesser d (Globe.dot middle p))) 1. rings in
-    fun p -> least > 0.01 && Globe.dot middle p < least -. 0.001
+    let far = lazy (Shape.holds rings (Globe.times (-1.) middle)) in
+    let holds corner = if least > 0.01 && Globe.dot middle corner < least -. 0.001 then Lazy.force far else Shape.holds rings corner in
+    Array.map (fun corner -> if holds corner then 1 else 0) corners
   in
-  let polygons = List.map (fun rings -> (far rings, rings)) polygons in
-  Array.map (fun corner -> List.length (List.filter (fun (far, rings) -> (not (far corner)) && Shape.holds rings corner) polygons)) corners
+  List.fold_left (fun sum rings -> Array.map2 ( + ) sum (corners_in rings)) (Array.make Cube.faces 0) polygons
 
 let pieces shapes =
   let polygons = List.filter_map (function Shape.Polygon rings -> Some rings | _ -> None) shapes in
@@ -146,8 +148,7 @@ let pieces shapes =
     let each face = if lines.(face).n = 0 && around.(face) = 0 then None else Some (piece ~face ~around:around.(face) ~counts ~near lines.(face)) in
     List.filter_map each (List.init Cube.faces Fun.id)
   in
-  let none = Array.make Cube.faces 0 in
-  on_faces filled (if polygons = [] then none else around polygons) (-1) @ on_faces others none 0
+  on_faces filled (around polygons) (-1) @ on_faces others (Array.make Cube.faces 0) 0
 
 let figure shape = { shape; pieces = lazy (pieces [ shape ]) }
 let round = function [ f ] -> Round (Lazy.force f.pieces) | l -> Round (pieces (List.map (fun f -> f.shape) l))
@@ -178,7 +179,10 @@ let look p u v ~du ~dv =
       let above = (right *. (v -. v1)) -. (up *. (u -. u1)) in
       if Float.abs above <= p.near *. (Float.abs right +. Float.abs up)
          && u >= lesser u1 u2 -. p.near && u <= greater u1 u2 +. p.near && v >= lesser v1 v2 -. p.near && v <= greater v1 v2 +. p.near
-      then on := !on lor if (du *. right) +. (dv *. up) >= 0. then 2 else 1
+      then
+        if p.near > 0. || right = 0. || up = 0. || (u = u1 && v = v1) || (u = u2 && v = v2) then on := !on lor if (du *. right) +. (dv *. up) >= 0. then 2 else 1
+        (* on the plane MongoDB gives a slanting border to what is to the left of it *)
+        else ( if right > 0. = (up > 0.) then around := !around + if right > 0. then 1 else -1)
       else if u1 <= u then ( if u < u2 && above > 0. then incr around)
       else if u2 <= u && above < 0. then decr around
     done

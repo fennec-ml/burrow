@@ -55,9 +55,10 @@ let within operand =
     let is_in (f : Area.figure) = r >= Float.pi || Shape.distance (Globe.times (-1.) centre) f.shape >= Float.pi -. r in
     any (Area.cap centre ~least:0. ~most:(Globe.chord_of r)) ~figures:(List.for_all is_in)
   | "$geometry", shape ->
-    let parts = figures_of (or_refuse (Geojson.read ~big:true) shape) in
-    if List.exists (fun (f : Area.figure) -> match f.shape with Polygon _ -> false | _ -> true) parts then
-      refuse "$within not supported with provided geometry: %s" (Bson.to_string operand);
+    (* the lines and points of a collection do not count *)
+    let is_polygon (f : Area.figure) = match f.shape with Polygon _ -> true | Line _ | Point _ -> false in
+    let parts = List.filter is_polygon (figures_of (or_refuse (Geojson.read ~big:true) shape)) in
+    if parts = [] then refuse "$within not supported with provided geometry: %s" (Bson.to_string operand);
     any (Area.round parts) ~figures:(List.for_all (fun f -> List.exists (fun part -> Overlap.within part f) parts))
   | name, v -> refuse "unknown geo specifier: %s: %s" name (Bson.to_string v)
 
@@ -75,37 +76,39 @@ let intersects operand =
 type centre = { around : Area.t; radian : float; is_geojson : bool; min : float; max : float }
 
 let centre ~all (name, (operand : Bson.t)) =
-  let bound options key default =
-    match Option.map (fun v -> (v, Bson.as_float v)) (List.assoc_opt key options) with
-    | None -> default
-    | Some (_, Some d) when d >= 0. -> d
-    | Some (v, _) -> refuse "%s must be a non-negative number, not %s" key (Bson.to_string v)
+  let limits ?(within = false) options =
+    let limit key (no_number, negative) default =
+      match Option.map (fun v -> (Bson.as_float v, v)) (List.assoc_opt key options) with
+      | None -> default
+      | Some (Some d, _) when d >= 0. && not (within && d = Float.infinity) -> d
+      | Some (d, v) -> Refused.refuse (if within then 2 else if d = None then no_number else negative) "%s must be a non-negative number, not %s" key (Bson.to_string v)
+    in
+    (limit "$minDistance" (16893, 16894) 0., limit "$maxDistance" (16895, 16896) Float.infinity)
   in
-  let geometry, options =
-    match operand with
-    | Document (("$geometry", g) :: options) ->
-      let known = [ "$minDistance"; "$maxDistance" ] in
-      (match List.find_opt (fun (option, _) -> not (List.mem option known)) options with Some (o, _) -> refuse "invalid argument in geo near query: %s" o | None -> ());
-      if List.exists (fun (o, _) -> List.mem o known) all then refuse "%s takes its distances beside $geometry" name;
-      (Some g, options)
-    | Document _ when Bson.get operand "coordinates" <> None -> (Some operand, all)
-    | _ -> (None, all)
+  let on_earth (x, y) ~radian ~is_geojson (min, max) =
+    let chord d = Globe.chord_of (d /. radian) in
+    { around = Area.cap (Globe.point x y) ~least:(chord min) ~most:(chord max); radian; is_geojson; min; max }
   in
-  match geometry with
-  | Some g -> (
-    match (or_refuse Geojson.read g, g) with
-    | At (x, y), Document _ when Bson.get g "coordinates" <> None ->
-      let min = bound options "$minDistance" 0. and max = bound options "$maxDistance" Float.max_float in
-      let chord d = Globe.chord_of (d /. Globe.earth) in
-      { around = Area.cap (Globe.point x y) ~least:(chord min) ~most:(chord max); radian = Globe.earth; is_geojson = true; min; max }
-    | _ -> refuse "invalid point in geo near query $geometry argument: %s" (Bson.to_string g))
-  | None ->
+  match operand with
+  | Document options when List.mem_assoc "$geometry" options ->
+    let known name = List.mem name [ "$geometry"; "$minDistance"; "$maxDistance" ] in
+    Option.iter (fun (o, _) -> refuse "invalid argument in geo near query: %s" o) (List.find_opt (fun (o, _) -> not (known o)) options);
+    if all <> [] then refuse "geo near accepts just one argument when querying for a GeoJSON point: the distances stand beside $geometry";
+    let shape = List.assoc "$geometry" options in
+    on_earth (or_refuse Geojson.point shape) ~radian:Globe.earth ~is_geojson:true (limits ~within:true options)
+  | Document ((_, first) :: _) when Bson.get operand "coordinates" <> None && not (Num.is_number first) -> on_earth (or_refuse Geojson.point operand) ~radian:Globe.earth ~is_geojson:true (limits all)
+  | _ ->
     let x, y = point operand in
-    let third = match operand with Array (_ :: _ :: v :: _) -> [ ("$maxDistance", v) ] | _ -> [] in
-    let min = bound options "$minDistance" 0. and max = bound (options @ third) "$maxDistance" Float.max_float in
+    let third =
+      match members operand with
+      | [ _; _ ] -> []
+      | [ _; _; v ] when Num.is_number v -> if Bson.compare v (Int 0) < 0 then Refused.refuse 18522 "max distance must be non-negative" else [ ("$maxDistance", v) ]
+      | _ -> refuse "invalid point provided to geo near query: %s" (Bson.to_string operand)
+    in
+    let (min, max) as limits = limits (all @ third) in
     if name <> "$nearSphere" then { around = Disc [| x; y; min; max |]; radian = 1.; is_geojson = false; min; max }
-    else if not (Globe.is_on x y) then refuse "%s: the point is out of bounds: %s" name (Bson.to_string operand)
-    else { around = Area.cap (Globe.point x y) ~least:(Globe.chord_of min) ~most:(Globe.chord_of max); radian = 1.; is_geojson = false; min; max }
+    else if Globe.is_on x y then on_earth (x, y) ~radian:1. ~is_geojson:false limits
+    else refuse "Legacy point is out of bounds for spherical query"
 
 let measure c (place : Geojson.t) =
   match (c.around, place) with
@@ -116,10 +119,10 @@ let measure c (place : Geojson.t) =
   | Disc a, At (x, y) -> Area.far x y a.(0) a.(1)
   | _ -> Float.infinity
 
-let nearest c v =
-  let nearer ((least, _) as best) (v, place) = let d = measure c place in if d < least then (d, v) else best in
-  List.fold_left nearer (Float.infinity, Bson.Null) (places v)
+let nearest c path doc =
+  let best = ref (Float.infinity, Bson.Null) in
+  let see (v, place) = let d = measure c place in if d < fst !best then best := (d, v) in
+  ignore (Path.exists path ~open_last:false ~missing:false (fun v -> List.iter see (places v); false) doc);
+  !best
 
-let distance c v = fst (nearest c v)
-let is_in_range c d = d >= c.min && d <= c.max
-let near c = { area = c.around; holds = (fun v -> is_in_range c (distance c v)) }
+let is_in_range c d = d >= c.min && d <= c.max && d < Float.infinity
