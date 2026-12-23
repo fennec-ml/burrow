@@ -155,18 +155,32 @@ let%test_unit "it hears at once, also of what another process writes" =
         (fun () -> Eio_unix.sleep 0.1; took := Unix.gettimeofday (); ignore (other (insert (i 1))));
       check (Printf.sprintf "it took %.3f s" !took) (!took < 5.))
 
-let%test_unit "what the log does not have any more" =
+(* streams of the database t without a server, and the writing of the documents that have these numbers *)
+let with_streams f =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
   let dbs = Burrow.Databases.at ~sw ~durability:No_sync (directory ()) in
   let e = Burrow.Databases.get dbs "t" in
   let c = Burrow.Engine.collection e "c" in
-  let write n = List.iter (fun n -> ignore (Burrow.Engine.insert e c (d [ ("_id", i n) ]))) (List.init n Fun.id) in
   let open_ more = Changes.open_ dbs (Change_options.read ~db:"t" ~collection:None (d more)) (Change_stages.compile []) in
-  write 1;
-  let first = Changes.token (open_ []) in
-  ignore (Burrow.Engine.remove e c (d []));
-  write 20;
-  check "it goes on while the log does" (List.length (Changes.next (open_ [ ("resumeAfter", first) ]) ~docs:100 ()) = 21)
+  f e c ~open_ ~write:(List.iter (fun n -> ignore (Burrow.Engine.insert e c (d [ ("_id", i n) ]))))
+
+let%test_unit "what the log does not have any more" =
+  with_streams (fun e c ~open_ ~write ->
+      write [ 0 ];
+      let first = Changes.token (open_ []) in
+      ignore (Burrow.Engine.remove e c (d []));
+      write (List.init 20 Fun.id);
+      check "it goes on while the log does" (List.length (Changes.next (open_ [ ("resumeAfter", first) ]) ~docs:100 ()) = 21))
+
+let%test_unit "a look ends, however fast others write" =
+  with_streams (fun _ _ ~open_ ~write ->
+      let stream = open_ [] and next = ref 2 in
+      write [ 0; 1 ];
+      (* something new is there whenever it has read something *)
+      let look () = List.length (Changes.next stream ~docs:1000 ~pace:(fun () -> write [ !next ]; incr next) ()) in
+      check_eq "with what there was when it began" ~show:string_of_int ~expected:2 ~got:(look ());
+      let written = !next in
+      check_eq "and the others the next time" ~show:string_of_int ~expected:(written - 2) ~got:(look ()))
 
 let () = exit (run ())

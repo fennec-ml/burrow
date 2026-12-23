@@ -38,8 +38,9 @@ let log_fields = Fields.[ ("after", Number); ("limit", Number) ]
 let log (ask : Ask.t) : Answer.t =
   let e = Ask.engine ask and number name = Fields.number ask.cmd name in
   if Engine.log e = None then Query.Refused.refuse 76 "the database '%s' keeps no log" ask.db;
-  match Engine.oplog_read e ~after:(Option.value ~default:0 (number "after")) ~bytes:Batches.most_bytes ~durable:true (Option.value ~default:1000 (number "limit")) with
-  | Some (entries, _) -> [ ("entries", Raws (List.map Oplog.encode entries)); Answer.value "last" (Bson.int (Engine.oplog_last e).lsn) ]
+  let last = Engine.oplog_last ~durable:true e in
+  match Engine.oplog_read e ~after:(Option.value ~default:0 (number "after")) ~upto:last ~bytes:Batches.most_bytes (Option.value ~default:1000 (number "limit")) with
+  | Some (entries, _) -> [ ("entries", Raws (List.map Oplog.encode entries)); Answer.value "last" (Bson.int last.lsn) ]
   | None -> Query.Refused.refuse 286 "the log does not go back so far any more: its first entry is number %d" (Engine.oplog_first e)
 
 (* ---- the table --------------------------------------------------------------------------------------------------- *)

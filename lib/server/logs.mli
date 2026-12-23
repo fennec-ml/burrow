@@ -18,7 +18,7 @@ type t
 
 val read : ?now:Clock.time -> ?of_:(source -> Engine.collection option) -> ?durable:bool -> docs:int -> source list -> t
 (** @param of_ gives only what is of this collection, and all that is of the catalog
-    @param durable waits until the entries are on the disk, as {!Engine.oplog_read} does. Change streams in MongoDB do, and who follows the
+    @param durable waits until the entries are on the disk, as {!Engine.oplog_last} does. Change streams in MongoDB do, and who follows the
     log itself does not
     @param docs so many are read at first, and more later *)
 
