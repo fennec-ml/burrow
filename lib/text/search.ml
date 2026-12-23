@@ -18,11 +18,11 @@ type written = { words : string list; quoted : string list; not_words : string l
 (* MongoDB does not count a tab among them. *)
 let is_blank = function ' ' | '\n' | '\011' | '\012' | '\r' -> true | _ -> false
 
+(* A zero byte is the end of the words, or of those that are excluded if it is among them. Phrases go on, and one that has it is in no text. *)
 let read (language : Language.t) text =
-  let text = Words.text_of text in
   let found = ref { words = []; quoted = []; not_words = []; not_quoted = [] } in
-  let excluded = ref false in
-  let quote = ref None in
+  let excluded = ref false and quote = ref None in
+  let words_end = ref false and not_words_end = ref false in
   let part first last = String.sub text first (last - first) in
   let after_blank at = if !quote = None && (at = 0 || is_blank text.[at - 1]) then excluded := false in
   let phrase first last =
@@ -38,6 +38,8 @@ let read (language : Language.t) text =
         phrase first at;
         quote := None
     | '-', None when starts -> excluded := true
+    | '\000', _ when not !excluded -> words_end := true
+    | '\000', None -> not_words_end := true
     | _ -> ()
   in
   let seen = ref 0 in
@@ -47,10 +49,18 @@ let read (language : Language.t) text =
     seen := last;
     after_blank first;
     let word = part first last in
-    if not !excluded then found := { !found with words = word :: !found.words }
-    else if !quote = None then found := { !found with not_words = word :: !found.not_words }
+    if not (!excluded || !words_end) then found := { !found with words = word :: !found.words }
+    else if !excluded && !quote = None && not !not_words_end then found := { !found with not_words = word :: !found.not_words }
   in
-  Words.iter ~apostrophe:language.apostrophe text word;
+  let words_of first last = Words.iter ~apostrophe:language.apostrophe (part first last) (fun a b -> word (first + a) (first + b)) in
+  let rec from first =
+    match String.index_from_opt text first '\000' with
+    | Some zero ->
+        words_of first zero;
+        from (zero + 1)
+    | None -> words_of first (String.length text)
+  in
+  from 0;
   signs_until (String.length text);
   !found
 
