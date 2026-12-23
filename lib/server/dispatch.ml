@@ -17,7 +17,7 @@ let part_of (c : Commands.t) cmd ~session =
   | None, _ -> Itself
   | Some _, None -> Refused.refuse 72 "Transaction number requires a session ID to also be specified"
   | Some number, _ when number < 0L -> Refused.refuse 72 "Transaction number cannot be negative"
-  | Some _, _ when c.transaction = Ends -> Itself
+  | Some _, _ when c.transaction = Ends && there "autocommit" -> Itself
   | Some number, Some session when there "autocommit" -> Statement { session; number; first = there "startTransaction" }
   | Some number, Some session when c.retryable -> Numbered (session, number)
   | Some _, _ ->

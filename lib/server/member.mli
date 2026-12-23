@@ -1,0 +1,15 @@
+(** What the only member of a replica set answers about the set: the [replSet…] commands. Without a set they are refused, as by
+    a mongod that was not begun with [--replSet]. *)
+
+val me : Ask.t -> Replica_set.t -> Bson.t
+
+val status : Ask.t -> Answer.t
+val config : Ask.t -> Answer.t
+val initiate : Ask.t -> Answer.t
+val configure : Ask.t -> Answer.t
+val step_down_fields : (string * Fields.kind) list
+val step_down : Ask.t -> Answer.t
+val rollback_id : Ask.t -> Answer.t
+
+val as_primary : string -> Ask.t -> Answer.t
+(** Refuses what only another member could do, with this text. *)
