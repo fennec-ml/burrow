@@ -37,3 +37,9 @@ val replay : t -> work -> Oplog.entry -> unit
 
 val fill : t -> work -> Catalog.collection -> Catalog.index -> from:string -> most:int -> string option
 (** Gives an index entries for documents that are there already, and says where to go on. *)
+
+val enter_again : t -> work -> Catalog.collection -> Catalog.index -> string -> unit
+(** The entries of the document with this key, some or all of which may be there. *)
+
+val has_twice : work -> Catalog.collection -> Catalog.index -> key:string -> id:string -> 'a
+(** @raise Query.Refused.Refused as the document that was there before does. *)

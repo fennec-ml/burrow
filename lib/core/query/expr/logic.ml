@@ -131,6 +131,7 @@ let meta c =
   | String
       ( "searchScoreDetails" | "searchHighlights" | "searchSequenceToken" | "indexKey" | "randVal" | "timeseriesBucketMinTime" | "timeseriesBucketMaxTime" ) ->
     Constant missing
+  | String "textScore" when Scored.is_known c.scope.vars -> Computed (fun env -> Scored.find env.root)
   | String
       (("textScore" | "searchScore" | "vectorSearchScore" | "score" | "scoreDetails" | "geoNearDistance" | "geoNearPoint" | "recordId") as name) ->
     refuse 40218 "%s: there is no '%s' here" c.op name
