@@ -159,6 +159,8 @@ let rec same a b =
   a == b
   ||
   match (a, b) with
+  | String x, String y -> String.equal x y
+  | Int x, Int y -> Int.equal x y
   | Document x, Document y -> List.equal (fun (k, v) (l, w) -> String.equal k l && same v w) x y
   | Array x, Array y -> List.equal same x y
   | Float x, Float y -> Int64.equal (Int64.bits_of_float x) (Int64.bits_of_float y) || (Float.is_nan x && Float.is_nan y)

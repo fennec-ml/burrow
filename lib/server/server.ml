@@ -1,29 +1,32 @@
 open Burrow
 open Query
 
-type login = { user : string; credential : Scram.credential; roles : Role.t list }
-
 type t = {
   sw : Eio.Switch.t;
   databases : Databases.t;
   read_only : bool;
   max_message_bytes : int;
   most_connections : int;
-  logins : login list;
+  accounts : Accounts.t;
+  tuning : Tuning.t;
   secret : string;
   replica_set : Replica_set.t option;
   failing : Failing.t option;
+  program : Program.t option;
   peers : (int, Peer.t) Hashtbl.t;
   cursors : Cursors.t;
   sessions : Session.all;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  ending : unit Eio.Promise.t;
+  end_ : unit Eio.Promise.u;
 }
 
-let make ~sw ~read_only ~max_message_bytes ~most_connections ~logins ?replica_set ~test_commands databases =
-  { sw; databases; read_only; max_message_bytes; most_connections; logins; secret = Mirage_crypto_rng.generate 32; replica_set;
+let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ?replica_set ?program ~test_commands databases =
+  let ending, end_ = Eio.Promise.create () in
+  { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; program;
     failing = (if test_commands then Some (Failing.make ()) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
-    ways = Hashtbl.create 8; counts = Counts.create () }
+    ways = Hashtbl.create 8; counts = Counts.create (); ending; end_ }
 
 (* asking for a database that does not exist does not make it *)
 let find t db =
@@ -49,19 +52,35 @@ let end_session t key =
   Cursors.end_session t.cursors key
 
 let tidy t =
-  Session.expire t.sessions;
-  Cursors.expire t.cursors ~known:(fun key -> Session.find t.sessions key <> None);
+  Session.expire t.sessions ~transactions_after:t.tuning.transaction_seconds;
+  Cursors.expire t.cursors ~known:(fun key -> Session.find t.sessions key <> None) ~unused_ms:t.tuning.cursor_ms;
   List.iter Peer.must_go_on (List.of_seq (Hashtbl.to_seq_values t.peers))
 
-let every = 10.
-let forget_retries = 60
+let in_each t f = each_database t (fun e -> try f e with Engine.Closed | Store.Full_disk -> ())
+let forget_retries = 600.
+
+(* what is to be done in so many seconds, which someone can change meanwhile *)
+let every t seconds f =
+  let rec go () =
+    Eio.Fiber.first (fun () -> Eio_unix.sleep (seconds ())) (fun () -> Eio.Condition.await_no_mutex t.tuning.changed);
+    f ();
+    go ()
+  in
+  Eio.Fiber.fork_daemon ~sw:t.sw go
 
 let look_after t =
-  let rec go round =
-    Eio_unix.sleep every;
-    tidy t;
-    if round mod forget_retries = 0 then each_database t (fun e -> try Retries.forget_old e with Engine.Closed | Store.Full_disk -> ());
-    go (round + 1)
-  in
-  Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> go 1);
+  every t (fun () -> Float.min 10. (float_of_int t.tuning.transaction_seconds)) (fun () -> tidy t);
+  every t (fun () -> forget_retries) (fun () -> in_each t Retries.forget_old);
+  every t (fun () -> float_of_int t.tuning.expire_seconds) (fun () -> if t.tuning.expire_seconds <> Tuning.usual_expire_seconds then in_each t Engine.expire);
   Eio.Switch.on_release t.sw (fun () -> Session.end_all t.sessions)
+
+(* ---- the end -------------------------------------------------------------------------------------------- *)
+
+let patience = 5.
+
+let finish t =
+  ignore (Eio.Promise.try_resolve t.end_ ());
+  let busy () = List.filter_map (fun (p : Peer.t) -> p.doing) (List.of_seq (Hashtbl.to_seq_values t.peers)) in
+  List.iter (fun (doing : Peer.doing) -> Running.end_ doing.running 11600 "interrupted at shutdown") (busy ());
+  let until = Unix.gettimeofday () +. patience in
+  while busy () <> [] && Unix.gettimeofday () < until do Eio_unix.sleep 0.005 done

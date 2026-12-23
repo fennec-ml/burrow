@@ -82,8 +82,8 @@ let index_stats ask name =
 (* What such a pipeline begins with, if it does. *)
 let source ask ?vars only : Bson.t list -> (Bson.t Seq.t * Bson.t list) option = function
   | Document [ ("$documents", docs) ] :: rest when only = None -> Some (Aggregate.documents ?vars docs, rest)
-  | Document [ ("$currentOp", _) ] :: rest when only = None -> Some (List.to_seq (Operations.in_progress ask), rest)
-  | Document [ (("$listLocalSessions" | "$listSessions"), _) ] :: rest -> Some (List.to_seq (Sessions.listed ask), rest)
+  | Document [ ("$currentOp", spec) ] :: rest when only = None -> Some (List.to_seq (Operations.in_progress ask ~all:(Fields.flag spec "allUsers")), rest)
+  | Document [ (("$listLocalSessions" | "$listSessions"), spec) ] :: rest -> Some (List.to_seq (Sessions.listed ask ~all:(Fields.flag spec "allUsers")), rest)
   | Document [ ("$collStats", spec) ] :: rest -> Option.map (fun name -> (Seq.return (collection_stats ask name spec), rest)) only
   | Document [ ("$indexStats", _) ] :: rest -> Option.map (fun name -> (List.to_seq (index_stats ask name), rest)) only
   | Document [ ("$planCacheStats", _) ] :: rest -> Option.map (fun _ -> (Seq.empty, rest)) only

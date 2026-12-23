@@ -209,6 +209,9 @@ val observe_changes :
 (** The documents of the query as [added], then what happens to them, until the result is called. A write returns after its
     observers were called, unless one of them waits for something. They may write. *)
 
+val watch : collection -> (Backend.change -> unit) -> unit -> unit
+(** Tells of each change from now on, until the result is called. *)
+
 val fence : collection -> (unit -> unit) -> unit
 (** Calls back when the observers have heard of everything written so far. *)
 

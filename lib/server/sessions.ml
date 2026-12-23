@@ -80,31 +80,34 @@ let abort (ask : Ask.t) =
 
 let user_fields = Fields.make ~needed:[ "user"; "db" ] [ ("user", Text); ("db", Text) ]
 
+let owner d = Session.owner (Option.map (Account.shown ~db:(Option.value ~default:"" (Fields.text d "db"))) (Fields.text d "user"))
+
 let kill_users (ask : Ask.t) =
-  let owners = List.map (fun d -> Session.owner (Fields.text d "user")) (Fields.list ask.cmd ask.name) in
+  let owners = List.map owner (Fields.list ask.cmd ask.name) in
   kill_all ask (fun key -> owners = [] || List.mem (Session.owner_of key) owners);
   []
 
-let pattern_fields = Fields.make [ ("lsid", Part (Fields.make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", List); ("roles", List) ]
+let pattern_fields = Fields.make [ ("lsid", Part (Fields.make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", Each user_fields); ("roles", List) ]
 
 let kill_patterns (ask : Ask.t) =
   let matches key p =
     match (Fields.object_opt p "lsid", Bson.get p "uid") with
     | Some lsid, _ -> Bson.get lsid "id" = Some (Session.id key)
     | None, Some (Binary { data; _ }) -> data = Session.owner_of key
-    | None, _ -> true
+    | None, _ -> ( match Fields.list p "users" with [] -> true | users -> List.exists (fun d -> owner d = Session.owner_of key) users)
   in
   let patterns = Fields.list ask.cmd ask.name in
+  if List.exists (fun p -> Fields.list p "roles" <> []) patterns then Ask.refuse_option "roles";
   kill_all ask (fun key -> patterns = [] || List.exists (matches key) patterns);
   []
 
-let listed (ask : Ask.t) =
-  let one key (s : Session.t) all =
-    if Session.owner_of key = ask.peer.owner || Peer.may ask.peer ~write:true ~db:"admin" then
+let listed (ask : Ask.t) ~all =
+  let one key (s : Session.t) found =
+    if all || Session.owner_of key = ask.peer.owner then
       Bson.doc
         [ ("_id", Bson.doc [ ("id", Session.id key); ("uid", Binary { subtype = 0; data = Session.owner_of key }) ]);
           ("lastUse", Date (Int64.of_float (s.used *. 1000.))) ]
-      :: all
-    else all
+      :: found
+    else found
   in
   Hashtbl.fold one (Session.table ask.server.sessions) []

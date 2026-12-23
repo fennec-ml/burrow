@@ -2,8 +2,8 @@
 
 type endpoint
 
-val endpoint : ?slow_ms:int -> Server.t -> endpoint
-(** @param slow_ms commands that take longer are told as {!Event.Slow} *)
+val endpoint : Server.t -> endpoint
 
-val serve : endpoint -> _ Eio.Flow.two_way -> reached:string Lazy.t -> hear:(Event.t -> unit) -> string -> unit
-(** Until the client goes. *)
+val serve : endpoint -> _ Eio.Flow.two_way -> local:bool -> reached:string Lazy.t -> hear:(Event.t -> unit) -> string -> unit
+(** Until the client goes, or the server ends.
+    @param local it comes from this machine *)

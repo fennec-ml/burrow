@@ -6,7 +6,7 @@ type t
 val start : Server.t -> Peer.t -> t
 
 val missing : t -> bool
-(** There are logins, and it has not used one. *)
+(** It has to log in, and has not done so. *)
 
 val begin_ : t -> Bson.t -> Answer.t
 val go_on : t -> Bson.t -> Answer.t

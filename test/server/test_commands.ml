@@ -67,7 +67,7 @@ let%test_unit "reading, in batches" =
       refused 72 (fun () -> run (find [ ("collation", d [ ("locale", s "de") ]) ]));
       refused 14 (fun () -> run (find [ ("filter", i 5) ]));
       refused 73 (fun () -> Client.run (server.connect ()) ~db:"../up" (find []));
-      refused 59 (fun () -> run [ ("shutdown", i 1) ]))
+      refused 59 (fun () -> run [ ("nonsense", i 1) ]))
 
 let%test_unit "large documents come in several replies" =
   with_client (fun _ run ->

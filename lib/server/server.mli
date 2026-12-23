@@ -2,28 +2,30 @@
 
 open Burrow
 
-type login = { user : string; credential : Scram.credential; roles : Role.t list }
-
 type t = {
   sw : Eio.Switch.t;
   databases : Databases.t;
   read_only : bool;
   max_message_bytes : int;
   most_connections : int;
-  logins : login list;  (** if there is none, everybody may do everything *)
+  accounts : Accounts.t;
+  tuning : Tuning.t;
   secret : string;  (** makes up an answer for a user that there is not *)
   replica_set : Replica_set.t option;
   failing : Failing.t option;  (** if clients may ask for errors *)
+  program : Program.t option;  (** if it is there to be a server and nothing else *)
   peers : (int, Peer.t) Hashtbl.t;  (** by their numbers *)
   cursors : Cursors.t;
   sessions : Session.all;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  ending : unit Eio.Promise.t;  (** once it is resolved nobody comes in any more, and connections end after their next answer *)
+  end_ : unit Eio.Promise.u;
 }
 
 val make :
-  sw:Eio.Switch.t -> read_only:bool -> max_message_bytes:int -> most_connections:int -> logins:login list -> ?replica_set:Replica_set.t ->
-  test_commands:bool -> Databases.t -> t
+  sw:Eio.Switch.t -> read_only:bool -> max_message_bytes:int -> most_connections:int -> accounts:Accounts.t -> tuning:Tuning.t ->
+  ?replica_set:Replica_set.t -> ?program:Program.t -> test_commands:bool -> Databases.t -> t
 
 (** {1 Databases} *)
 
@@ -43,3 +45,6 @@ val end_session : t -> string -> unit
 val look_after : t -> unit
 (** Ends sessions, transactions and cursors that nobody uses, and connections that do not take what they are sent, as long as
     the switch lives. *)
+
+val finish : t -> unit
+(** Ends what is being done for clients, and waits until they have their answers, but no longer than some seconds. *)

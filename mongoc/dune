@@ -1,7 +1,7 @@
 (library
  (name burrow_mongoc)
  (public_name burrow-mongoc)
- (private_modules driver live raw)
+ (private_modules driver inbox live raw)
  (flags
   (:standard -open Burrow_core))
  (foreign_stubs
