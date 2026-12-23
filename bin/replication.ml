@@ -3,7 +3,8 @@ open Bson
 (* Programs that start a mongod wait for some of these lines. *)
 
 let none log =
-  let error = [ ("code", Int 47); ("codeName", String "NoMatchingDocument"); ("errmsg", String "Did not find replica set configuration document in local.system.replset") ] in
+  let why = "Did not find replica set configuration document in local.system.replset" in
+  let error = [ ("code", Int 47); ("codeName", String "NoMatchingDocument"); ("errmsg", String why) ] in
   Log.say log "REPL" 21313 ~context:"initandlisten" "Did not find local replica set configuration document at startup" [ ("error", Document error) ]
 
 (* It has nobody to ask, and is the first among one at once. *)
