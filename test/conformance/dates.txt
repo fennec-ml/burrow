@@ -100,6 +100,11 @@
 => {"error":{"$numberInt":"16006"}}
 {"$dateToString":{"format":"%Y"}}
 => {"error":{"$numberInt":"18628"}}
+# the year 9999 is for ever in many programs
+{"$dateFromParts":{"year":9999,"month":12,"day":31,"hour":23,"minute":59,"second":59,"millisecond":999}}
+=> {"v":{"$date":{"$numberLong":"253402300799999"}},"t":"date"}
+{"$dateToString":{"date":{"$date":"9999-12-31T23:59:59.999Z"},"timezone":"-01:00"}}
+=> {"v":"9999-12-31T22:59:59.999","t":"string"}
 # parts that are too large go on in the next one
 {"$dateFromParts":{"year":2026,"month":14,"day":-1,"hour":25}}
 => {"v":{"$date":{"$numberLong":"1801357200000"}},"t":"date"}
