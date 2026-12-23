@@ -102,3 +102,11 @@
 => {"indexes":[true,true,true,{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"14"},true,true],"docs":[]}
 {"indexes":[{"key":{"p":"2d"},"bits":26,"min":-10,"max":10.5},{"key":{"p":"2d"},"bits":26,"min":-10,"max":10.5},{"key":{"p":"2d"},"bits":20},{"key":{"q":"2d"},"bits":33},{"key":{"q":"2d"},"bits":0},{"key":{"q":"2d"},"bits":"x"},{"key":{"q":"2d"},"min":10,"max":0},{"key":{"q":"2d"},"min":"a"},{"key":{"q":"2d"},"min":{"$numberDouble":"-Infinity"}},{"key":{"q":"2d"},"min":0},{"key":{"r":"2d"},"max":10},{"key":{"s":"2d"},"bits":26.7}]}
 => {"indexes":[true,true,{"$numberInt":"85"},{"$numberInt":"72"},{"$numberInt":"72"},{"$numberInt":"14"},{"$numberInt":"72"},{"$numberInt":"14"},{"$numberInt":"72"},true,true,true],"docs":[]}
+# The one on the _id is always there, and nothing more can be said of it than its name.
+{"indexes":[{"key":{"_id":1},"name":"mine"},{"key":{"_id":1},"unique":false},{"key":{"_id":1},"background":true},{"key":{"_id":1},"bits":26}]}
+=> {"indexes":[true,{"$numberInt":"197"},{"$numberInt":"197"},{"$numberInt":"197"}],"docs":[]}
+# Behind an array a number names an element for an index of places, and no field of one.
+{"indexes":[{"key":{"a.1":"2d"}}],"docs":[{"a":[{"1":{"b":"z"}}]},{"a":["x",{"1":{"1":5}}]},{"a":["x",[3,4]]},{"a":["x","y"]},{"a":{"1":{"b":"z"}}}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"13068"},true,true,{"$numberInt":"16804"}]}
+{"indexes":[{"key":{"a.1":"2dsphere"}}],"docs":[{"a":[{"1":{"b":"z"}}]},{"a":["x",{"b":"z"}]},{"a":["x",[3,4]]},{"a":["x","y"]},{"a":{"1":{"b":"z"}}}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"16755"},true,{"$numberInt":"16755"},{"$numberInt":"16755"}]}

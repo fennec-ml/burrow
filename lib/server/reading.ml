@@ -102,7 +102,7 @@ let count_limit cmd =
 (* of a command that gives no cursor *)
 let over_documents (ask : Ask.t) query f =
   let understood () = ignore (Matcher.compile query) in
-  Batches.during (Printf.sprintf "%s command on namespace: %s" ask.name (Ask.namespace ask (Ask.collection ask))) ~understood f
+  Batches.during (Batches.command ask.name (Ask.namespace ask (Ask.collection ask))) ~understood f
 
 let counting query ~skip ~limit = Aggregate.of_find ~skip ~limit query @ [ Bson.doc [ ("$count", Bson.str "n") ] ]
 let counted = function doc :: _ -> Option.value ~default:0 (Bson.get_int doc "n") | [] -> 0
@@ -134,7 +134,9 @@ let different_values (ask : Ask.t) =
   Ask.collation cmd;
   Hint.check hint;
   match Ask.existing ask (Ask.collection ask) with
-  | None -> ignore (Matcher.compile query); Distinct.values (Distinct.path key) (List.to_seq (Derived.all ask (Ask.collection ask) (Aggregate.of_find query)))
+  | None ->
+    ignore (Matcher.compile query);
+    Distinct.values (Distinct.path key) (List.to_seq (Derived.all ask (Ask.collection ask) (Aggregate.of_find query)))
   | Some (e, c) when Engine.is_view c ->
     Distinct.values (Distinct.path key) (List.to_seq (Staged.results ask e (Staged.make ask (e, c) ?hint (Aggregate.of_find query))))
   | Some (e, c) ->

@@ -152,7 +152,7 @@ let from_string c =
     | Some t -> reading_format t 40684 c.op Date_text.read_format
     | None -> fun _ -> Some Date_text.read
   in
-  let failed env v = match part "onError" parts with Some t -> value env t | None -> refuse 241 "this is no date: %s" (Bson.to_string v) in
+  let failed env v = match part "onError" parts with Some t -> value env t | None -> refuse 241 "this is no date: %s" (Bson.brief v) in
   combine c (List.map snd parts) (fun env ->
       let source = value env source in
       let read = read env in

@@ -136,17 +136,17 @@ let[@tail_mod_cons] rec put name v = function
 let merge () =
   (* The first document as it is, then the names and values in the order in which they came. Mostly there are two, and the second
      is small. A few names are found sooner one by one than in a table. *)
-  let first = ref [] and documents = ref 0 and fields = ref [] in
+  let first = ref [] and documents = ref 0 and fields = ref [] and size = ref 0 in
   let table = lazy (let all = Hashtbl.create 64 in List.iter (fun (name, cell) -> Hashtbl.add all name cell) !fields; all) in
   let rec find name = function [] -> None | (k, cell) :: rest -> if Bson.same_name k name then Some cell else find name rest in
   let set (name, v) =
-    let few = Wide.few !fields in
-    match if few then find name !fields else Hashtbl.find_opt (Lazy.force table) name with
+    match if !size <= Wide.narrow then find name !fields else Hashtbl.find_opt (Lazy.force table) name with
     | Some cell -> cell := v
     | None ->
       let cell = ref v in
-      if not few then Hashtbl.add (Lazy.force table) name cell;
-      fields := (name, cell) :: !fields
+      if !size > Wide.narrow then Hashtbl.add (Lazy.force table) name cell;
+      fields := (name, cell) :: !fields;
+      incr size
   in
   let add (v : Bson.t) =
     match v with
@@ -157,6 +157,6 @@ let merge () =
       first := [];
       List.iter set d
     | v when nothing v -> ()
-    | v -> refuse 40400 "$mergeObjects requires object inputs, but input %s is of type %s" (Bson.to_string v) (Schema.type_name v)
+    | v -> refuse 40400 "$mergeObjects requires object inputs, but input %s is of type %s" (Bson.brief v) (Schema.type_name v)
   in
   { add; result = (fun () -> Document (if List.is_empty !fields then !first else List.rev_map (fun (name, cell) -> (name, !cell)) !fields)) }

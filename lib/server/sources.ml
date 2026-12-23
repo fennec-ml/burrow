@@ -6,7 +6,10 @@ let refuse_place fmt = Refused.refuse 73 fmt
 (* ---- a collection --------------------------------------------------------------------------------------- *)
 
 let stats_fields =
-  Fields.(make [ ("latencyStats", Part (make [ ("histograms", Flag) ])); ("storageStats", Part (make ~others:true [ ("scale", Number) ])); ("count", Object); ("queryExecStats", Object) ])
+  Fields.(
+    make
+      [ ("latencyStats", Part (make [ ("histograms", Flag) ])); ("storageStats", Part (make ~others:true [ ("scale", Number) ])); ("count", Object);
+        ("queryExecStats", Object) ])
 
 let is_object name code = function
   | Bson.Document _ -> ()
@@ -15,7 +18,8 @@ let is_object name code = function
 let collection_stats (ask : Ask.t) name spec =
   is_object "$collStats" 5447000 spec;
   Fields.check_all stats_fields "$collStats" spec;
-  let ns = Ask.namespace ask name and size = lazy (Sizes.of_ ask name) in
+  let ns = Ask.namespace ask name in
+  let size = lazy (Batches.during (Batches.command "aggregate" ns) (fun () -> Sizes.of_ ask name)) in
   let part what of_ = match Fields.object_opt spec what with None -> [] | Some options -> [ (what, of_ options) ] in
   let of_size what of_ options =
     match Lazy.force size with

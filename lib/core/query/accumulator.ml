@@ -14,7 +14,7 @@ let size ?vars ~window e =
     let v = Expr.run e (match key with Document _ -> key | _ -> no_key) in
     match Num.to_long v with
     | None when Num.is_number v -> refuse 31109 "Can't coerce out of range value %s to long" (Bson.to_string v)
-    | None -> refuse 5787902 "Value for 'n' must be of integral type, but found %s" (Bson.to_string (Fold.or_null v))
+    | None -> refuse 5787902 "Value for 'n' must be of integral type, but found %s" (Bson.brief (Fold.or_null v))
     | Some _ when window && Num.to_int64 v = None -> refuse 5787903 "Value for 'n' must be of integral type, but found %s" (Bson.to_string v)
     | Some n when Int64.compare n 0L <= 0 -> refuse 5787908 "'n' must be greater than 0, found %s" (Bson.to_string v)
     | Some n -> Num.clamp n
@@ -63,8 +63,8 @@ let percentiles ?vars op arg =
   let share p =
     match Bson.as_float p with
     | Some f when f >= 0. && f <= 1. -> f
-    | Some _ -> refuse 7750303 "'p' must be numbers from 0 to 1, not %s" (Bson.to_string p)
-    | None -> refuse 7750302 "'p' must be numbers from 0 to 1, not %s" (Bson.to_string p)
+    | Some _ -> refuse 7750303 "'p' must be numbers from 0 to 1, not %s" (Bson.brief p)
+    | None -> refuse 7750302 "'p' must be numbers from 0 to 1, not %s" (Bson.brief p)
   in
   let ps, make =
     if median then ([ 0.5 ], List.hd)

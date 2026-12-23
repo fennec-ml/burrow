@@ -1,29 +1,11 @@
-/* BSON as it lies in the file: loading numbers and walking documents. No length is trusted. What leads out of its document
+/* BSON as it lies in the file: walking documents. No length is trusted. What leads out of its document
    makes that BROKEN, and is left to Codec, which says why. */
 
 #ifndef BURROW_RAW_H
 #define BURROW_RAW_H
 
-#include <stdint.h>
-#include <string.h>
-
 #include "bson.h"
-
-typedef const uint8_t *bytes;
-
-#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-#define little32(n) __builtin_bswap32(n)
-#define little64(n) __builtin_bswap64(n)
-#define big64(n) (n)
-#else
-#define little32(n) (n)
-#define little64(n) (n)
-#define big64(n) __builtin_bswap64(n)
-#endif
-
-static inline uint32_t load32(bytes p) { uint32_t n; memcpy(&n, p, 4); return little32(n); }
-static inline uint64_t load64(bytes p) { uint64_t n; memcpy(&n, p, 8); return little64(n); }
-static inline double load_double(bytes p) { uint64_t n = load64(p); double d; memcpy(&d, &n, 8); return d; }
+#include "bytes.h"
 
 enum type {
   DOUBLE = 0x01, STRING, DOCUMENT, ARRAY, BINARY, UNDEFINED, OBJECT_ID, BOOL, DATE, NOTHING, REGEX, POINTER, CODE, SYMBOL,
