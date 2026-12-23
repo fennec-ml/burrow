@@ -228,8 +228,8 @@ let check_place (w : _ Catalog.work) c records ~tail key =
       (Place.number key)
 
 (* From there on, and where that ends. One with a [tail] has no end: it goes on with what is written later. *)
-let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~docs ~take ~look place =
-  if index_of place.plan = None then check_place w c records ~tail place.key;
+let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~writing ~docs ~take ~look place =
+  if index_of place.plan = None && not writing then check_place w c records ~tail place.key;
   let at_once = if place.skip > 0 then at_once else Int.min docs at_once in
   let taken, more = take (matching w records q.selector { Way.plan = behind place.key place.plan; look } ~skip:place.skip ~limit:place.left ~at_once) in
   let left = if place.left = max_int then max_int else place.left - List.length taken in
@@ -265,7 +265,7 @@ let remaining w c records (q : Observer.query) { plan; key; left; _ } =
   let found = List.sort (fun (a, _) (b, _) -> if backwards then String.compare b a else String.compare a b) (List.concat_map (List.filter_map placed) (List.of_seq all)) in
   List.map snd (List.filteri (fun i _ -> i < left) found)
 
-let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from ~docs ~bytes ~give ~size =
+let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Observer.query) ~from ~docs ~bytes ~give ~size =
   let take batches = take ~docs ~bytes ~give ~size batches in
   let keys taken = function [] -> (taken, None) | keys -> (taken, Some (Keys keys)) in
   (* without those that are gone, or do not match any more *)
@@ -288,16 +288,17 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
         keys taken (match more with None -> [] | Some more -> List.concat_map (List.map Raw.key) (List.of_seq more))
       in
       match way.plan with
-      | { nearest = Some _; instead; _ } -> (
+      | { nearest = Some _; instead; _ } when not writing -> (
         match approaching w records q way ~skip:q.skip ~left ~docs ~most:(Option.fold ~none:max_int ~some:fst instead) ~take with
         | Some part -> part
         | None -> all (Way.instead w way (snd (Option.get instead))))
-      | plan when tail || as_they_lie q plan -> lying w c records q ~tail ~docs ~take ~look:way.look { plan; key = ""; skip = q.skip; left }
+      | plan when tail || (as_they_lie q plan && not (writing && index_of plan <> None)) ->
+        lying w c records q ~tail ~writing ~docs ~take ~look:way.look { plan; key = ""; skip = q.skip; left }
       | _ -> all way)
     | Some records, Some (Farther { index; behind; left }) ->
       Option.get (approaching w records q ~behind (Way.toward w c records ~index q.selector) ~skip:0 ~left ~docs ~most:max_int ~take)
     | Some records, Some (After place) when Option.fold ~none:true ~some:(is_there w c) (index_of place.plan) ->
-      lying w c records q ~tail ~docs ~take ~look:(Way.again w c place.plan).look place
+      lying w c records q ~tail ~writing ~docs ~take ~look:(Way.again w c place.plan).look place
     | Some records, Some (After place) -> these records (remaining w c records q place)
     | Some records, Some (Keys all) -> these records all
   in

@@ -174,3 +174,6 @@ val between : [ `R ] txn -> now:[ `R ] txn -> db -> (Between.t * (unit -> unit))
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)
+
+val briefly : _ txn -> (unit -> 'a) -> 'a
+(** Closes at its end what was opened in it, whether that was read to its own end or not. *)

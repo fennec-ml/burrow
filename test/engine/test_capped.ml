@@ -26,6 +26,14 @@ let%test_unit "the order is that of the inserts" =
       refused 11000 (fun () -> insert [ 1 ]);
       check_docs "in a pipeline" [ d [ ("_id", i 2) ] ] (Engine.aggregate db ~sort:backwards c [ d [ ("$limit", i 1) ]; d [ ("$project", d [ ("_id", i 1) ]) ] ]))
 
+let%test_unit "many are removed, a part at a time" =
+  with_log (fun db c insert ->
+      insert (List.init 1000 Fun.id);
+      check_eq "but the first ones" ~expected:990 ~got:(Engine.remove db c (d [ ("_id", d [ ("$gte", i 10) ]) ]));
+      insert [ 10 ];
+      check_ids "in order" (List.init 11 string_of_int) (Engine.find db c all);
+      check_eq "all of them" ~expected:11 ~got:(Engine.remove db c all))
+
 let%test_unit "no more documents than it may have" =
   with_log ~most:3 (fun db c insert ->
       index db c [ ("text", up) ];

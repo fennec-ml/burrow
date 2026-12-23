@@ -187,4 +187,13 @@ let%test_unit "what is nearest is changed, and a place has to be one" =
       refused 16755 (fun () -> Engine.insert db c (d [ ("p", s "here") ]));
       check_eq "nothing has changed" ~show:string_of_int ~expected:45 ~got:(List.length (Engine.find db c near)))
 
+let%test_unit "many are moved farther away, each once" =
+  let at n = point (7. +. (0.001 *. float_of_int n), 50.) in
+  with_docs (List.init 600 (fun n -> d [ ("_id", i n); ("p", at n) ])) (fun db c ->
+      index db c [ ("p", sphere) ];
+      let away = d [ ("$inc", d [ ("p.coordinates.0", Bson.Float 1.); ("moved", i 1) ]) ] in
+      let r = Engine.update db c ~multi:true ~upsert:false (d [ ("p", d [ ("$near", at 0) ]) ]) away in
+      check_eq "all of them" ~show:string_of_int ~expected:600 ~got:r.modified;
+      check_eq "once" ~show:string_of_int ~expected:600 ~got:(Engine.count db c (d [ ("moved", i 1) ])))
+
 let () = exit (run ())

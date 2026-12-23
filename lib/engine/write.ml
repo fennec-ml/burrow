@@ -142,8 +142,17 @@ let query ?(sort = nothing) ~multi selector : Observer.query =
   { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none; position = Fun.const None;
     scored = scored && Scored.is_asked sort; score = None }
 
-(* read to the end before the first of them is written *)
-let targets w c q = Reader.find w c q ~give:found
+let target w c q = match Reader.find w c { q with limit = 1 } ~give:found with [] -> None | it :: _ -> Some it
+
+(* No more than a batch of them is in memory at the same time, however many there are. *)
+let each_target (w : work) c (q : Observer.query) f =
+  let rec go from =
+    let batch () = Reader.next w c q ~writing:true ~from ~docs:256 ~bytes:Limits.largest ~give:found ~size:(fun it -> it.size) in
+    let found, rest = Store.briefly w.txn batch in
+    List.iter (fun it -> Catalog.keep_pace w; f it) found;
+    if rest <> None then go rest
+  in
+  if q.limit = 1 then Option.iter f (target w c q) else go None
 
 let modify t w c selector change (before : found) =
   let position = if Modifier.positional change then Matcher.position selector before.doc else None in
@@ -161,20 +170,19 @@ let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector ch
   let change = Modifier.compile ?vars ?filters ~verbatim:w.Catalog.verbatim change in
   let selector = Matcher.compile ?vars selector in
   if wanted then Modifier.check_upsert selector;
-  match targets w c (query ?sort ~multi selector) with
-  | [] when wanted -> snd (upsert t w c ?make_id selector change)
-  | found ->
-    let one n (before : found) = Catalog.keep_pace w; if modify t w c selector change before == before.doc then n else n + 1 in
-    let modified = List.fold_left one 0 found in
-    { matched = List.length found; modified; upserted = None }
+  let matched = ref 0 and modified = ref 0 in
+  each_target w c (query ?sort ~multi selector) (fun before ->
+      incr matched;
+      if modify t w c selector change before != before.doc then incr modified);
+  if !matched = 0 && wanted then snd (upsert t w c ?make_id selector change) else { matched = !matched; modified = !modified; upserted = None }
 
 let remove t w c ~multi ?vars selector =
-  let found = targets w c (query ~multi (Matcher.compile ?vars selector)) in
-  List.iter (fun it -> Catalog.keep_pace w; delete t w c it) found;
-  List.length found
+  let removed = ref 0 in
+  each_target w c (query ~multi (Matcher.compile ?vars selector)) (fun it -> delete t w c it; incr removed);
+  !removed
 
 let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?make_id what =
-  let found = match targets w c { q with limit = 1 } with [] -> None | d :: _ -> Some d in
+  let found = target w c q in
   match (what, found) with
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
   | `Remove, Some it -> delete t w c it; (Some it.doc, None, { matched = 1; modified = 1; upserted = None })
@@ -192,9 +200,9 @@ let output t w (o : Output.t) docs =
   if o.db <> None then Refused.refuse 40601 "a pipeline can only write into its own database here";
   let c = Catalog.collection t.catalog o.into in
   let update selector change =
-    match targets w c (query ~multi:false (Matcher.compile selector)) with
-    | before :: _ -> let after = change before.doc in if after != before.doc then replace t w c ~before after; true
-    | [] -> false
+    match target w c (query ~multi:false (Matcher.compile selector)) with
+    | Some before -> let after = change before.doc in if after != before.doc then replace t w c ~before after; true
+    | None -> false
   in
   let clear () =
     (match Catalog.kind w c with
