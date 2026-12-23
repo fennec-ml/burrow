@@ -8,8 +8,8 @@
 
 type 'a t
 
-val make : ?later:bool -> int -> ('a -> 'a -> int) -> 'a t
-(** Of equals the one that came first goes first, or with [later] the one that came last. *)
+val make : ?later:bool -> ?prefix:('a -> int) -> int -> ('a -> 'a -> int) -> 'a t
+(** Of equals the one that came first goes first, or with [later] the one that came last. [prefix] is for {!Merge_sort.by}. *)
 
 val add : 'a t -> 'a -> unit
 (** One comparison for what is not among them. No more than twice as many are held. *)

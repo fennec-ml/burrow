@@ -9,10 +9,14 @@ let name parts which usual =
     check_name name;
     name
 
-(* what [$map] and [$filter] go through, and what they compute for each element, of which the [body] knows the value and the place *)
-let input_and body c parts ~same =
+(* what [$map] and [$filter] call an element and its place *)
+let element_and_place c parts ~same =
   let item = name parts "as" "this" and index = name parts "arrayIndexAs" "IDX" in
   if item = index then refuse same "%s calls two things '%s'" c.op item;
+  (item, index)
+
+(* what they go through, and what they compute for each element *)
+let input_and body c parts (item, index) =
   let input = build c (get "input" parts) in
   let scope, item = bind c.scope item in
   let scope, index = bind scope index in
@@ -28,7 +32,7 @@ let input_and body c parts ~same =
 
 let map c =
   let parts = unread c ~needed:[ (16880, "input"); (16882, "in") ] ~not_object:16878 ~unknown:16879 [ "input"; "as"; "arrayIndexAs"; "in" ] in
-  let input, body = input_and "in" c parts ~same:9375801 in
+  let input, body = input_and "in" c parts (element_and_place c parts ~same:9375801) in
   let[@tail_mod_cons] rec go env i left = function
     | [] -> []
     | v :: rest -> let v = or_null (body env i v) in let left = spend c.op left v in v :: go env (i + 1) left rest
@@ -42,8 +46,9 @@ let limit op v =
 let filter c =
   let names = [ "input"; "as"; "arrayIndexAs"; "cond"; "limit" ] in
   let parts = unread c ~needed:[ (28648, "input"); (28650, "cond") ] ~not_object:28646 ~unknown:28647 names in
-  let input, test = input_and "cond" c parts ~same:9375802 in
+  let called = element_and_place c parts ~same:9375802 in
   let most = match part "limit" parts with None -> Constant Null | Some e -> build c e in
+  let input, test = input_and "cond" c parts called in
   let[@tail_mod_cons] rec kept env i left = function
     | v :: rest when left > 0 -> if truthy (test env i v) then v :: kept env (i + 1) (left - 1) rest else kept env (i + 1) left rest
     | _ -> []
