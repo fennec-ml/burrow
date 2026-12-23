@@ -213,9 +213,9 @@ let in_order ~fields ~fixed ~merged sort =
   in
   follow None sort fields
 
-let ordered ~multikey ~cut ~fields sort c =
+let ordered ~by_id ~multikey ~cut ~fields sort c =
   let fields = List.map (fun (f : Key.field) -> (f.name, f.down)) fields in
-  let fields = if List.mem_assoc "_id" fields then fields else fields @ [ ("_id", false) ] in
+  let fields = if List.mem_assoc "_id" fields || not by_id then fields else fields @ [ ("_id", false) ] in
   let turn_round scan = { scan with backwards = true; runs = List.rev_map (fun r -> { r with ranges = List.rev r.ranges }) scan.runs } in
   let result merged = function
     | None -> None
@@ -242,14 +242,16 @@ let usable nodes (i : Catalog.index) =
   && ((not i.spec.sparse) || List.exists (fun (f : Key.field) -> List.exists present (on f.name nodes)) i.spec.fields)
   && match i.spec.partial with None -> true | Some (_, m) -> implied nodes m
 
-let rec search (c : Catalog.collection) nodes sort ~limited ~count =
-  let of_records = (candidate nodes ~source:Records ~multikey:false ~cut:c.long_ids ~unique:true [ id_field ], false, c.long_ids, [ id_field ]) in
+let rec search (c : Catalog.collection) nodes sort ~by_id ~limited ~count =
+  let of_records () = (candidate nodes ~source:Records ~multikey:false ~cut:c.long_ids ~unique:true [ id_field ], false, c.long_ids, [ id_field ]) in
   let of_index (i : Catalog.index) =
     (candidate nodes ~source:(Entries i) ~multikey:i.multikey ~cut:i.cut ~unique:i.spec.unique i.spec.fields, i.multikey, i.cut || c.long_ids, i.spec.fields)
   in
-  let known_id = (fun (c, _, _, _) -> c.certain) of_records in
-  let all = of_records :: if known_id then [] else List.map of_index (List.filter (usable nodes) c.indexes) in
-  let in_order (c, multikey, cut, fields) = ordered ~multikey ~cut ~fields sort c in
+  let of_indexes () = List.map of_index (List.filter (usable nodes) c.indexes) in
+  let all =
+    if not by_id then of_indexes () else match of_records () with ({ certain = true; _ }, _, _, _) as it -> [ it ] | it -> it :: of_indexes ()
+  in
+  let in_order (c, multikey, cut, fields) = ordered ~by_id ~multikey ~cut ~fields sort c in
   let plan ?(sorted = false) c = Some { scans = [ c.scan ]; sorted; exact = c.complete; whole = c.bounded = 0 } in
   let bounded = List.filter (fun (c, _, _, _) -> c.bounded > 0) all in
   let more a b = if b.bounded > a.bounded then b else a in
@@ -263,7 +265,7 @@ let rec search (c : Catalog.collection) nodes sort ~limited ~count =
       let unbounded = if sort = [] then None else List.find_map in_order all in
       match (List.map (fun (c, _, _, _) -> flat c) bounded, unbounded) with
       | [], _ -> (
-        match (branches c nodes ~count, unbounded) with
+        match (branches c nodes ~by_id ~count, unbounded) with
         | Some scans, _ -> Some { scans; sorted = false; exact = false; whole = false }
         | None, Some c -> plan ~sorted:true c
         | None, None -> None)
@@ -282,9 +284,9 @@ let rec search (c : Catalog.collection) nodes sort ~limited ~count =
          | _ -> plan c)))
 
 (* an [$or] of which every branch has an index *)
-and branches c nodes ~count =
+and branches c nodes ~by_id ~count =
   let each branch =
-    match search c (conjuncts branch) [] ~limited:false ~count with Some { scans; whole = false; _ } -> Some scans | _ -> None
+    match search c (conjuncts branch) [] ~by_id ~limited:false ~count with Some { scans; whole = false; _ } -> Some scans | _ -> None
   in
   List.find_map
     (function
@@ -302,24 +304,25 @@ let one_id = function { source = Records; runs = [ { ranges = [ r ]; _ } ]; _ } 
 let single r = if is_id r then { r with hi = Some (r.lo ^ "\000") } else r
 
 (* the most frequent query of all, which needs no thought *)
-let by_id v =
+let with_id v =
   let key = Key_codec.encode v in
   if String.length key >= whole_id then None
   else Some { scans = [ { source = Records; runs = [ { prefix = 0; ranges = [ point key ] } ]; backwards = false } ]; sorted = true; exact = true; whole = false }
 
-let choose c selector order ~limited ~count =
+let choose c selector order ~by_id ~limited ~count =
   let nodes = conjuncts (Matcher.node selector) in
   let sort = Sorter.fields order in
+  let search nodes = search c nodes sort ~by_id ~limited ~count in
   let plan =
     match nodes with
-    | [ Field ("_id", Eq ((Object_id _ | String _ | Int _) as v)) ] -> ( match by_id v with None -> search c nodes sort ~limited ~count | plan -> plan)
-    | [] -> if sort = [] then None else search c [] sort ~limited ~count
-    | _ -> search c nodes sort ~limited ~count
+    | _ when Sorter.natural order -> None
+    | [ Field ("_id", Eq ((Object_id _ | String _ | Int _) as v)) ] when by_id -> ( match with_id v with None -> search nodes | plan -> plan)
+    | [] -> if sort = [] then None else search []
+    | _ -> search nodes
   in
   match plan with
-  | _ when Sorter.backwards order -> { scans = [ { everything with backwards = true } ]; sorted = true; exact = nodes = []; whole = nodes <> [] }
   | Some p -> { p with whole = p.whole && nodes <> [] }
-  | None -> { scans = [ everything ]; sorted = sort = []; exact = nodes = []; whole = nodes <> [] }
+  | None -> { scans = [ { everything with backwards = Sorter.backwards order } ]; sorted = sort = []; exact = nodes = []; whole = nodes <> [] }
 
 let explain t : Bson.t =
   let stage scan : Bson.t =

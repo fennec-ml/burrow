@@ -65,7 +65,9 @@ let commit t (w : Write.work) =
 
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
-  let child = { (Catalog.work (Store.child w.txn)) with created = w.created; built = w.built; pace = w.pace; unchecked = w.unchecked } in
+  let child =
+    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; unchecked = w.unchecked }
+  in
   match body child with
   | exception e -> w.clash <- child.clash; give_up child; raise e
   | v ->
@@ -73,6 +75,7 @@ let inside (w : Write.work) body =
      | () -> ()
      | exception e -> List.iter (fun undo -> undo ()) child.undo; raise e);
     w.created <- child.created;
+    w.kinds <- child.kinds;
     w.built <- child.built;
     w.changes <- child.changes @ w.changes;
     w.undo <- child.undo @ w.undo;

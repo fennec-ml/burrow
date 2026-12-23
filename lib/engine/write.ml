@@ -81,42 +81,47 @@ let with_id make_id doc =
     let id = make_id () in
     (id, Bson.Document (("_id", id) :: Bson.fields doc))
 
-let ids = Key.spec ~name:"_id_" (Bson.doc [ ("_id", Bson.Int 1) ])
+(* a document that is there: the key it lies under, and its bytes *)
+type found = { key : string; doc : Bson.t; size : int }
 
-let add t (w : work) c ?(make_id = new_id) doc =
-  let id, doc = with_id make_id doc in
-  let key = Index.id id in
-  validate w c doc;
-  let encoded = encode doc in
-  let moves = moves w c ~check:true ~id:key ~after:doc () in
-  let records = Catalog.create t.catalog w c in
-  if not (Store.add w.txn records key encoded) then duplicate w ids [ id ];
-  if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
-  move t w c ~id:key moves;
-  Oplog.append t.log w.txn Insert ~ns:c.name ~id (Some encoded);
-  changed w c ~after:doc ();
-  id
+let found (raw : Raw.t) = { key = Raw.key raw; doc = Raw.decode raw; size = raw.size }
 
-let insert t w c ?make_id doc = add t w c ?make_id (Calendar.stamp doc)
-
-let replace t (w : work) c ~before doc =
-  let id = id_of before in
-  let key = Index.id id in
+let replace t (w : work) c ~before:({ key; doc = before; size } : found) doc =
   validate w c ~before doc;
   let encoded = encode doc in
   let moves = moves w c ~check:true ~id:key ~before ~after:doc () in
   Store.put w.txn (Catalog.create t.catalog w c) key encoded;
   move t w c ~id:key moves;
-  Oplog.append t.log w.txn Update ~ns:c.name ~id (Some encoded);
+  Capped.grown t.catalog w c (String.length encoded - size);
+  Oplog.append t.log w.txn Update ~ns:c.name ~id:(id_of before) (Some encoded);
   changed w c ~before ~after:doc ()
 
-let delete t (w : work) c doc =
-  let id = id_of doc in
-  let key = Index.id id in
+let delete t (w : work) c { key; doc; size } =
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   move t w c ~id:key (moves w c ~check:false ~id:key ~before:doc ());
-  Oplog.append t.log w.txn Delete ~ns:c.name ~id None;
+  Capped.grown t.catalog w c (-size);
+  Oplog.append t.log w.txn Delete ~ns:c.name ~id:(id_of doc) None;
   changed w c ~before:doc ()
+
+let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
+
+let add t (w : work) c ?(make_id = new_id) doc =
+  let id, doc = with_id make_id doc in
+  let key = Place.next t.catalog w c id in
+  validate w c doc;
+  let encoded = encode doc in
+  let moves = moves w c ~check:true ~id:key ~after:doc () in
+  let records = Catalog.create t.catalog w c in
+  if not (Store.add w.txn records key encoded) then duplicate w Place.ids [ id ];
+  if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
+  move t w c ~id:key moves;
+  Capped.entered t.catalog w c (String.length encoded);
+  Oplog.append t.log w.txn Insert ~ns:c.name ~id (Some encoded);
+  changed w c ~after:doc ();
+  make_room t w c;
+  id
+
+let insert t w c ?make_id doc = add t w c ?make_id (Calendar.stamp doc)
 
 (* ---- by selector ------------------------------------------------------------------------------------------ *)
 
@@ -126,12 +131,12 @@ let query ?(sort = nothing) ~multi selector : Observer.query =
   { selector; order = Sorter.compile sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none }
 
 (* read to the end before the first of them is written *)
-let targets w c q = Reader.find w c q ~give:Raw.decode
+let targets w c q = Reader.find w c q ~give:found
 
-let modify t w c selector change before =
-  let position = if Modifier.positional change then Matcher.position selector before else None in
-  let after = Modifier.apply ?position change before in
-  if after != before then replace t w c ~before after;
+let modify t w c selector change (before : found) =
+  let position = if Modifier.positional change then Matcher.position selector before.doc else None in
+  let after = Modifier.apply ?position change before.doc in
+  if after != before.doc then replace t w c ~before after;
   after
 
 let upsert t w c ?make_id selector change =
@@ -146,27 +151,27 @@ let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector ch
   match targets w c (query ?sort ~multi selector) with
   | [] when wanted -> snd (upsert t w c ?make_id selector change)
   | found ->
-    let one n before = Catalog.keep_pace w; if modify t w c selector change before == before then n else n + 1 in
+    let one n (before : found) = Catalog.keep_pace w; if modify t w c selector change before == before.doc then n else n + 1 in
     let modified = List.fold_left one 0 found in
     { matched = List.length found; modified; upserted = None }
 
 let remove t w c ~multi ?vars selector =
   let found = targets w c (query ~multi (Matcher.compile ?vars selector)) in
-  List.iter (fun doc -> Catalog.keep_pace w; delete t w c doc) found;
+  List.iter (fun it -> Catalog.keep_pace w; delete t w c it) found;
   List.length found
 
 let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?make_id what =
   let found = match targets w c { q with limit = 1 } with [] -> None | d :: _ -> Some d in
   match (what, found) with
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
-  | `Remove, Some d -> delete t w c d; (Some d, None, { matched = 1; modified = 1; upserted = None })
+  | `Remove, Some it -> delete t w c it; (Some it.doc, None, { matched = 1; modified = 1; upserted = None })
   | `Update change, _ -> (
     let change = Modifier.compile ?vars ?filters change in
     if wanted then Modifier.check_upsert q.selector;
     match found with
     | Some before ->
       let after = modify t w c q.selector change before in
-      (Some before, Some after, { matched = 1; modified = (if after == before then 0 else 1); upserted = None })
+      (Some before.doc, Some after, { matched = 1; modified = (if after == before.doc then 0 else 1); upserted = None })
     | None when wanted -> let doc, updated = upsert t w c ?make_id q.selector change in (None, Some doc, updated)
     | None -> (None, None, { matched = 0; modified = 0; upserted = None }))
 
@@ -189,20 +194,24 @@ let output t w (o : Output.t) docs =
 
 (* ---- replay and filling --------------------------------------------------------------------------------------- *)
 
+(* As it was written elsewhere. A document has the same place there and here only where they lie by their ids. *)
 let replay t (w : work) (e : Oplog.entry) =
   let c = Catalog.collection t.catalog e.ns in
-  let key = Index.id e.id in
-  let before = Reader.get w c e.id in
+  let before = Reader.get w c e.id ~give:found in
+  let key = match before with Some it -> it.key | None -> Place.next t.catalog w c e.id in
+  let old = Option.map (fun it -> it.doc) before and size = Option.fold ~none:0 ~some:(fun it -> it.size) before in
+  let moves = moves w c ~check:false ~id:key ?before:old ?after:e.doc () in
   (match e.doc with
    | Some doc ->
-     let moves = moves w c ~check:false ~id:key ?before ~after:doc () in
-     Store.put w.txn (Catalog.create t.catalog w c) key (Codec.encode doc);
+     let encoded = Codec.encode doc in
+     Store.put w.txn (Catalog.create t.catalog w c) key encoded;
      if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
-     move t w c ~id:key moves
+     if before = None then Capped.entered t.catalog w c (String.length encoded) else Capped.grown t.catalog w c (String.length encoded - size)
    | None ->
      Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
-     move t w c ~id:key (moves w c ~check:false ~id:key ?before ()));
-  if before <> None || e.doc <> None then changed w c ?before ?after:e.doc ();
+     Capped.grown t.catalog w c (-size));
+  move t w c ~id:key moves;
+  if before <> None || e.doc <> None then changed w c ?before:old ?after:e.doc ();
   Oplog.record t.log w.txn e
 
 let fill t (w : work) c (index : Catalog.index) ~from ~most =

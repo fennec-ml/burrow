@@ -69,7 +69,8 @@ let counted txn records (scan : Plan.scan) ~most =
   let range n r = if n >= most then n else n + Store.count txn (table scan records) ~most:(most - n) r in
   List.fold_left (fun n (r : Plan.run) -> List.fold_left range n r.ranges) 0 scan.runs
 
-let plan (w : _ Catalog.work) c records selector order ~limited = Plan.choose c selector order ~limited ~count:(counted w.txn records)
+let plan (w : _ Catalog.work) c records selector order ~limited =
+  Plan.choose c selector order ~by_id:(Place.by_id w c) ~limited ~count:(counted w.txn records)
 
 let told (c : Catalog.collection) selector (plan : Plan.t) =
   if plan.whole then !on_scan c.name ~selector:(Matcher.source selector);
@@ -208,17 +209,27 @@ let distinct w c selector key =
     let batches = all_matching w c selector in
     Distinct.values path (Seq.concat_map (fun batch -> List.to_seq (List.map (Raw.decode ~only:[ path.name ]) batch)) batches)
 
-let get (w : _ Catalog.work) c id =
-  Option.bind (Catalog.table w c) (fun records -> Option.map Raw.decode (Store.find w.txn records (Index.id id)))
+let get (w : _ Catalog.work) c id ~give =
+  Option.bind (Catalog.table w c) (fun records -> Option.map give (Option.bind (Place.find w c id) (Store.find w.txn records)))
 
-let aggregate ?most ?vars (w : _ Catalog.work) catalog c pipeline =
+let indexes w (c : Catalog.collection) = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) c.indexes
+
+(* the first stages as a query of the collection *)
+let first ?vars ?(sort = Bson.Document []) (find : Aggregate.find) =
+  let sort = if find.sort = Bson.Document [] then sort else find.sort in
+  Observer.query ?vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
+
+let rec aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
   let read name selector =
-    match Catalog.existing ~within:w catalog name with
-    | Some c -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (all_matching w c (Matcher.compile selector))
+    match Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) with
     | None -> Seq.empty
+    | Some (c, []) -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (all_matching w c (Matcher.compile selector))
+    | Some (c, stages) ->
+      let pipeline = Aggregate.compile ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
+      List.to_seq (aggregate ?most w catalog c pipeline)
   in
-  let first, rest = Aggregate.split pipeline in
-  let q = Observer.query ?vars (Backend.query ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit ()) in
+  let find, rest = Aggregate.split pipeline in
+  let q = first ?vars ?sort find in
   let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (planned w c records q) in
   let run stages docs = Aggregate.run ?most ?pace:w.pace ~read stages docs in
   match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) found ~give:(run after)) with
