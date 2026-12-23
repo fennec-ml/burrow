@@ -239,4 +239,35 @@ let%test_unit "no index changes an answer" =
   done;
   check (Printf.sprintf "%d by an index" !by_index) (!by_index > 5 * rounds)
 
+(* Among many documents a group is found by jumps from one text to the next one that is not the same, and counted in the index. *)
+let%test_unit "nor one of each group" =
+  Random.init 3;
+  with_db (fun db ->
+      let c = Engine.collection db "t" and plain = Engine.collection db "plain" in
+      let names = [ "a"; "b" ] and jumps = ref 0 in
+      List.iter
+        (fun (keys, by) -> index ?by db c (List.map (fun (name, dir) -> (name, i dir)) keys))
+        [ ([ ("a", 1) ], Some any_case); ([ ("a", 1); ("n", -1) ], Some any_case); ([ ("b", -1); ("n", 1) ], Some (collation "en" 1)); ([ ("a", 1); ("b", 1) ], None) ];
+      let few () = pick [ s "ada"; s "Ada"; s "ADA"; s "\u{e4}da"; s "bob"; s "Bob"; s "carl"; i 1; Bson.Null; d [ ("k", s "X") ]; d [ ("k", s "x") ] ] in
+      for n = 1 to 2000 do
+        let doc = doc n (("n", i (Random.int 500)) :: some_of names (fun _ -> few ())) in
+        List.iter (fun c -> ignore (Engine.insert db c doc)) [ c; plain ]
+      done;
+      for _ = 1 to 300 do
+        let by = pick [ any_case; any_case; collation "en" 1; bytes ] and name = pick names and dir = pick [ 1; -1 ] in
+        let key = Query.Collation.value (vars by).collation and field = s ("$" ^ name) and stage name v = d [ (name, v) ] in
+        let first = ("x", stage (pick [ "$first"; "$last" ]) (s "$$ROOT")) and count = ("n", stage "$sum" (i 1)) in
+        let sort = stage "$sort" (d [ (name, i dir); ("n", i (pick [ 1; -1 ])); ("_id", i (pick [ 1; -1 ])) ]) in
+        let before, folds = pick [ ([], []); ([], [ count ]); ([ sort ], [ first ]); ([ sort ], [ first; count ]); ([], [ ("x", stage (pick [ "$min"; "$max" ]) (s "$n")); count ]) ] in
+        let before = if Random.bool () then before else stage "$match" (d [ (name, d [ (pick [ "$gte"; "$lt" ], few ()) ]) ]) :: before in
+        let stages = before @ [ stage "$group" (d (("_id", pick [ field; d [ ("k", field) ] ]) :: folds)) ] in
+        let effort = Effort.make () in
+        (* which of the same texts it is depends on the index *)
+        let ask ?effort c = l (List.sort Bson.compare (List.map (fun group -> l (key (Option.get (Bson.get group "_id")) :: List.tl (List.map snd (Bson.fields group)))) (Engine.aggregate db ?effort ~vars:(vars by) c stages))) in
+        let expected = ask plain and got = ask ~effort c in
+        if Effort.documents effort < 200 then incr jumps;
+        check_eq (Bson.to_string (l (by :: stages))) ~show:Bson.to_string ~equal:Bson.same ~expected ~got
+      done;
+      check (Printf.sprintf "%d by jumps" !jumps) (!jumps > 40))
+
 let () = run_or_be child
