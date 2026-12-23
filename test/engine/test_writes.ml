@@ -132,7 +132,7 @@ let%test_unit "one that fails halfway leaves those beside it alone" =
       let taken () = refused 11000 (fun () -> Engine.insert db c (doc 3 [])) in
       Eio.Fiber.all [ insert 10; insert 11; taken; halfway; insert 12; taken; insert 13 ];
       check_ids "all the others, and the old values" [ "0"; "1"; "2"; "3"; "4"; "10"; "11"; "12"; "13" ] (Engine.find db c ~sort:(d [ ("n", up) ]) all);
-      check "one entry in the log for each" (List.length (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int) = 10))
+      check "one entry in the log for each, behind that of the index" (List.length (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int) = 11))
 
 let%test_unit "after the end" =
   eio (fun sw ->

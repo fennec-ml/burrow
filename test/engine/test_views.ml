@@ -67,9 +67,9 @@ let%test_unit "what cannot be one" =
       refused 48 (fun () -> view "adults" ~on:"t" []);
       view "adults" ~on:"t" [ is_ "age" (d [ ("$gte", i 18) ]) ];
       refused 5 (fun () -> view "x" ~on:"x" []);
-      refused 5 (fun () -> Engine.change_kind db adults (d [ ("viewOn", s "names") ]));
-      refused 5 (fun () -> Engine.change_kind db adults (d [ ("pipeline", l [ d [ ("$unionWith", s "names") ] ]) ]));
-      Engine.change_kind db adults (d [ ("pipeline", l [ is_ "age" (d [ ("$gte", i 90) ]) ]) ]);
+      refused 5 (fun () -> Engine.modify db adults (d [ ("viewOn", s "names") ]));
+      refused 5 (fun () -> Engine.modify db adults (d [ ("pipeline", l [ d [ ("$unionWith", s "names") ] ]) ]));
+      Engine.modify db adults (d [ ("pipeline", l [ is_ "age" (d [ ("$gte", i 90) ]) ]) ]);
       check "another pipeline" (Engine.count db names all = 5);
       check "still of the collection" (Engine.kind adults = Kind.view ~on:"t" [ is_ "age" (d [ ("$gte", i 90) ]) ]);
       let deep n = "v" ^ string_of_int n in
@@ -101,7 +101,7 @@ let%test_unit "one that a transaction makes is its own until it is committed" =
       Engine.commit_txn db tx;
       check "then for all" (Engine.count db v all = 82);
       let tx = Engine.begin_txn db in
-      Engine.change_kind db ~tx v (d [ ("pipeline", l []) ]);
+      Engine.modify db ~tx v (d [ ("pipeline", l []) ]);
       check "changed inside" (Engine.count db ~tx v all = 100 && Engine.count db v all = 82);
       Engine.abort_txn db tx;
       check "and given up" (Engine.count db v all = 82))

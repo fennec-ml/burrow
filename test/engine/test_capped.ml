@@ -111,15 +111,15 @@ let%test_unit "who waits for more is woken by it" =
 let%test_unit "others limits, for what is written next" =
   with_log ~most:5 (fun db c insert ->
       insert [ 1; 2; 3; 4; 5 ];
-      Engine.change_kind db c (d [ ("cappedMax", i 2) ]);
+      Engine.modify db c (d [ ("cappedMax", i 2) ]);
       check "not yet" (Engine.count db c all = 5);
       insert [ 6 ];
       check_ids "now" [ "5"; "6" ] (Engine.find db c all);
-      Engine.change_kind db c (d [ ("cappedMax", i 0); ("cappedSize", i (3 * size)) ]);
+      Engine.modify db c (d [ ("cappedMax", i 0); ("cappedSize", i (3 * size)) ]);
       insert [ 7; 8; 9 ];
       check_ids "by bytes" [ "7"; "8"; "9" ] (Engine.find db c all);
-      refused 2 (fun () -> Engine.change_kind db c (d [ ("cappedSize", i 0) ]));
-      refused 72 (fun () -> Engine.change_kind db (Engine.collection db "other") (d [ ("cappedSize", i 10) ])))
+      refused 2 (fun () -> Engine.modify db c (d [ ("cappedSize", i 0) ]));
+      refused 72 (fun () -> Engine.modify db (Engine.collection db "other") (d [ ("cappedSize", i 10) ])))
 
 let%test_unit "made of an ordinary one" =
   with_db (fun db ->

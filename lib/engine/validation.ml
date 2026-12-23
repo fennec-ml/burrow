@@ -26,6 +26,21 @@ let make ?(level = Strict) rule =
 let options t = t.options
 let rule t = Option.map fst t.rule
 
+(* ---- changing them ------------------------------------------------------------------------------------ *)
+
+let usual = [ ("validator", empty); ("validationLevel", Bson.String "strict"); ("validationAction", String "error") ]
+
+let all t =
+  let was = Option.fold ~none:empty ~some:options t in
+  Bson.Document (List.map (fun (name, usual) -> (name, Option.value ~default:usual (Bson.get was name))) usual)
+
+let changed t d =
+  let given name = Bson.get d name in
+  if List.for_all (fun (name, _) -> given name = None) usual then t
+  else of_options (Document (List.map (fun (name, was) -> (name, Option.value ~default:was (given name))) (Bson.fields (all t))))
+
+(* ---- what it lets through ----------------------------------------------------------------------------- *)
+
 let takes t ?before doc =
   match t.rule with
   | None -> true

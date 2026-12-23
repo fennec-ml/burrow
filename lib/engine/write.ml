@@ -12,6 +12,12 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
 
 let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
 
+let command t (w : work) name what v = Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Document (Codec.encode (Bson.doc [ (what, v) ])))
+
+let records t w (c : Catalog.collection) =
+  if not c.listed && Catalog.table w c = None then command t w c.name "create" Null;
+  Catalog.create t.catalog w c
+
 (* MongoDB's limits, which its drivers rely on *)
 let largest = 16 * 1024 * 1024
 let deepest = 180
@@ -86,21 +92,21 @@ type found = { key : string; doc : Bson.t; size : int }
 
 let found (raw : Raw.t) = { key = Raw.key raw; doc = Raw.decode raw; size = raw.size }
 
-let replace t (w : work) c ~before:({ key; doc = before; size } : found) doc =
+let replace t (w : work) c ~before:({ key; doc = before; size } : found) ?delta doc =
   validate w c ~before doc;
   let encoded = encode doc in
   let moves = moves w c ~check:true ~id:key ~before ~after:doc () in
-  Store.put w.txn (Catalog.create t.catalog w c) key encoded;
+  Store.put w.txn (records t w c) key encoded;
   move t w c ~id:key moves;
   Capped.grown t.catalog w c (String.length encoded - size);
-  Oplog.append t.log w.txn Update ~ns:c.name ~id:(id_of before) (Some encoded);
+  Oplog.append t.log w.txn Update ~ns:c.name ~id:(id_of before) (match delta with Some delta -> Changed delta | None -> Document encoded);
   changed w c ~before ~after:doc ()
 
 let delete t (w : work) c { key; doc; size } =
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   move t w c ~id:key (moves w c ~check:false ~id:key ~before:doc ());
   Capped.grown t.catalog w c (-size);
-  Oplog.append t.log w.txn Delete ~ns:c.name ~id:(id_of doc) None;
+  Oplog.append t.log w.txn Delete ~ns:c.name ~id:(id_of doc) Nothing;
   changed w c ~before:doc ()
 
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
@@ -111,12 +117,12 @@ let add t (w : work) c ?(make_id = new_id) doc =
   validate w c doc;
   let encoded = encode doc in
   let moves = moves w c ~check:true ~id:key ~after:doc () in
-  let records = Catalog.create t.catalog w c in
+  let records = records t w c in
   if not (Store.add w.txn records key encoded) then duplicate w Place.ids [ id ];
   if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
   move t w c ~id:key moves;
   Capped.entered t.catalog w c (String.length encoded);
-  Oplog.append t.log w.txn Insert ~ns:c.name ~id (Some encoded);
+  Oplog.append t.log w.txn Insert ~ns:c.name ~id (Document encoded);
   changed w c ~after:doc ();
   make_room t w c;
   id
@@ -136,7 +142,8 @@ let targets w c q = Reader.find w c q ~give:found
 let modify t w c selector change (before : found) =
   let position = if Modifier.positional change then Matcher.position selector before.doc else None in
   let after = Modifier.apply ?position change before.doc in
-  if after != before.doc then replace t w c ~before after;
+  let delta () = if Oplog.kept t.log then Modifier.delta ?position change ~before:before.doc ~after else None in
+  if after != before.doc then replace t w c ~before ?delta:(delta ()) after;
   after
 
 let upsert t w c ?make_id selector change =
@@ -198,10 +205,17 @@ let output t w (o : Output.t) docs =
 let replay t (w : work) (e : Oplog.entry) =
   let c = Catalog.collection t.catalog e.ns in
   let before = Reader.get w c e.id ~give:found in
+  let after =
+    match (e.what, before) with
+    | Nothing, _ -> None
+    | Document doc, _ -> Some (Codec.decode doc)
+    | Changed delta, Some it -> Some (Delta.apply delta it.doc)
+    | Changed _, None -> Refused.refuse 47 "the log changes a document that is not here: %s in %s" (Bson.to_string e.id) e.ns
+  in
   let key = match before with Some it -> it.key | None -> Place.next t.catalog w c e.id in
   let old = Option.map (fun it -> it.doc) before and size = Option.fold ~none:0 ~some:(fun it -> it.size) before in
-  let moves = moves w c ~check:false ~id:key ?before:old ?after:e.doc () in
-  (match e.doc with
+  let moves = moves w c ~check:false ~id:key ?before:old ?after () in
+  (match after with
    | Some doc ->
      let encoded = Codec.encode doc in
      Store.put w.txn (Catalog.create t.catalog w c) key encoded;
@@ -211,7 +225,7 @@ let replay t (w : work) (e : Oplog.entry) =
      Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
      Capped.grown t.catalog w c (-size));
   move t w c ~id:key moves;
-  if before <> None || e.doc <> None then changed w c ?before:old ?after:e.doc ();
+  if before <> None || after <> None then changed w c ?before:old ?after ();
   Oplog.record t.log w.txn e
 
 let fill t (w : work) c (index : Catalog.index) ~from ~most =

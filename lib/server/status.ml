@@ -66,7 +66,7 @@ let connection_status (ask : Ask.t) =
 let parameters (ask : Ask.t) =
   [ ("featureCompatibilityVersion", Bson.doc [ ("version", String compatibility) ]); ("authenticationMechanisms", Array [ String "SCRAM-SHA-256" ]);
     ("maxBSONDepth", Int 200); ("cursorTimeoutMillis", Int64 600_000L); ("transactionLifetimeLimitSeconds", Int 60);
-    ("logicalSessionRefreshMillis", Int 300_000); ("localLogicalSessionTimeoutMinutes", Int 30); ("enableTestCommands", Bool false);
+    ("logicalSessionRefreshMillis", Int 300_000); ("localLogicalSessionTimeoutMinutes", Int 30); ("enableTestCommands", Bool (ask.server.failing <> None));
     ("readOnly", Bool ask.server.read_only) ]
 
 let get_parameter (ask : Ask.t) =
@@ -84,7 +84,15 @@ let set_parameter (ask : Ask.t) =
   | Some (name, _) when List.mem_assoc name (parameters ask) -> Refused.refuse 20 "not allowed to change [%s] at runtime" name
   | Some (name, _) -> Refused.refuse 72 "attempted to set unrecognized parameter [%s], use help:true to see options " name
 
-let command_line _ = Answer.values [ ("argv", Array []); ("parsed", Document []) ]
+(* what a program that opens an endpoint says to it is not said on a command line, but there it would look like this *)
+let command_line (ask : Ask.t) =
+  let set = if ask.server.failing = None then [] else [ ("setParameter", Bson.doc [ ("enableTestCommands", String "1") ]) ] in
+  Answer.values [ ("argv", Array []); ("parsed", Document set) ]
+
+let fail_point (ask : Ask.t) =
+  match ask.server.failing with
+  | Some failing -> Failing.configure failing ask.cmd
+  | None -> Refused.refuse 59 "no such command: '%s'" ask.name
 
 let log (ask : Ask.t) =
   match Bson.get ask.cmd "getLog" with

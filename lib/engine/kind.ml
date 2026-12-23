@@ -116,19 +116,24 @@ let new_span how was =
   | None, Some n when rounding <> Some n -> Refused.refuse 72 "Time-series 'bucketRoundingSeconds' must be equal to 'bucketMaxSpanSeconds'"
   | None, Some n -> Every n
 
+let of_collections = [ "validator"; "validationLevel"; "validationAction"; "changeStreamPreAndPostImages" ]
+
 let changed t d =
   let there name = Bson.get d name <> None in
   let only_for what = List.iter (fun name -> if there name then Refused.refuse 72 "option only supported on a %s: %s" what name) in
+  let not_for what = List.iter (fun name -> if there name then Refused.refuse 72 "option not supported on a %s: %s" what name) in
   let positive = function Some n when n < 1 -> Refused.refuse 2 "BSON field 'cappedSize' value must be >= 1, actual value '%d'" n | n -> n in
   let size = positive (whole d "cappedSize") in
   if not (match t with View _ -> true | _ -> false) then only_for "view" [ "pipeline"; "viewOn" ];
   if not (match t with Series _ -> true | _ -> false) then only_for "time-series collection" [ "timeseries" ];
   match t with
   | View was ->
+    not_for "view" (of_collections @ [ "index"; "expireAfterSeconds"; "cappedSize"; "cappedMax" ]);
     view ~on:(Option.value ~default:was.on (Bson.get_string d "viewOn")) (Option.value ~default:was.pipeline (Bson.get_list d "pipeline"))
   | Capped was -> capped ?most:(match whole d "cappedMax" with None -> was.most | most -> most) (Option.value ~default:was.size size)
   | Clustered was -> Clustered { was with expire_after = new_expiry d was.expire_after }
   | Series was ->
+    not_for "time-series collection" of_collections;
     let how = Option.value ~default:(Bson.Document []) (Bson.get d "timeseries") in
     Series { was with span = new_span how was.span; expire_after = new_expiry d was.expire_after }
   | Ordinary ->

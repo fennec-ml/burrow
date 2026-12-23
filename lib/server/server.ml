@@ -12,6 +12,7 @@ type t = {
   logins : login list;
   secret : string;
   replica_set : Replica_set.t option;
+  failing : Failing.t option;
   peers : (int, Peer.t) Hashtbl.t;
   cursors : Cursors.t;
   sessions : Session.all;
@@ -19,8 +20,9 @@ type t = {
   counts : Counts.t;
 }
 
-let make ~sw ~read_only ~max_message_bytes ~most_connections ~logins ?replica_set databases =
-  { sw; databases; read_only; max_message_bytes; most_connections; logins; secret = Mirage_crypto_rng.generate 32; replica_set; peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
+let make ~sw ~read_only ~max_message_bytes ~most_connections ~logins ?replica_set ~test_commands databases =
+  { sw; databases; read_only; max_message_bytes; most_connections; logins; secret = Mirage_crypto_rng.generate 32; replica_set;
+    failing = (if test_commands then Some (Failing.make ()) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
     ways = Hashtbl.create 8; counts = Counts.create () }
 
 (* asking for a database that does not exist does not make it *)

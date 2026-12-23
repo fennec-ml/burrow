@@ -1,5 +1,6 @@
 module Role = Role
 module Event = Event
+module Failing = Failing
 module Client = Client
 module Replication = Replication
 
@@ -32,9 +33,9 @@ let prepare flow =
         lazy (host_and_port here))
 
 let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?(users = []) ?(read_only = false) ?replica_set ?tls
-    ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000) ?(on_event = ignore) ?slow_ms databases =
+    ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000) ?(test_commands = false) ?(on_event = ignore) ?slow_ms databases =
   Lazy.force seeded;
-  let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~logins:(List.map login users) ?replica_set databases in
+  let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~logins:(List.map login users) ?replica_set ~test_commands databases in
   Server.look_after server;
   let endpoint = Connection.endpoint ?slow_ms server in
   let broken peer e = on_event { Event.at = Unix.gettimeofday (); peer; user = None; what = Broken e } in

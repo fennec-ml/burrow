@@ -6,6 +6,12 @@ type work = [ `W ] Catalog.work
 
 type updated = { matched : int; modified : int; upserted : Bson.t option  (** the id of a new document *) }
 
+val command : t -> work -> string -> string -> Bson.t -> unit
+(** What changes the catalog, by the name of the collection. It is in the log for replicas and change streams. *)
+
+val records : t -> work -> Catalog.collection -> Store.db
+(** Where its documents are. A collection begins with this. *)
+
 val insert : t -> work -> Catalog.collection -> ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t
 (** Its id, made here if it has none. *)
 

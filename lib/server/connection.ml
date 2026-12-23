@@ -83,20 +83,30 @@ let do_ t running ~size ~name (cmd : Bson.t) =
   | "hello" | "isMaster" | "ismaster" -> Dispatch.run t.endpoint.server t.peer running ~size cmd @ Login.with_hello t.login cmd
   | _ -> Dispatch.run t.endpoint.server t.peer running ~size cmd
 
+(* Who reads, and then watches for changes from the time of the answer on, is to miss none. *)
+let time name ~before = match Commands.find name with Some { reads = true; _ } -> before | _ -> Burrow.Clock.now ()
+
+let do_ t running ~size ~name ~db cmd =
+  match t.endpoint.server.failing with
+  | None -> do_ t running ~size ~name cmd
+  | Some failing ->
+    let names = match Commands.find name with Some c -> c.name :: c.also | None -> [ name ] in
+    Failing.command failing t.peer running ~names ~db cmd (fun () -> do_ t running ~size ~name cmd)
+
 let answer t ~size cmd =
   let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in
   let db = Option.value ~default:"" (Fields.text cmd "$db") in
-  let running = Running.start ~takes_long:(listen t) () in
+  let running = Running.start ~takes_long:(listen t) () and before = Burrow.Clock.now () in
   Peer.does t.peer (Some { running; db; command = cmd; session = None });
   let refused code why = Answer.refused { code; why; more = [] } in
   let answer =
-    match do_ t running ~size ~name cmd with
+    match do_ t running ~size ~name ~db cmd with
     | answer -> answer
     | exception Scram.Failed -> refused 18 "Authentication failed."
     | exception Dispatch.Denied ->
       Peer.tell t.peer (Denied { command = name; db });
       refused 13 (Printf.sprintf "not authorized on %s to execute command %s" db name)
-    | exception ((Eio.Cancel.Cancelled _ | Out_of_memory) as e) -> raise e
+    | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Failing.Closed) as e) -> raise e
     | exception e -> (
       match Answer.error e with
       | Some e -> Answer.refused e
@@ -108,7 +118,7 @@ let answer t ~size cmd =
    (* one that waits for changes is meant to *)
    | Some ms when name <> "getMore" && seconds *. 1000. >= float_of_int ms -> Peer.tell t.peer (Slow { command = name; db; seconds })
    | _ -> ());
-  answer @ Hello.times t.endpoint.server
+  answer @ Hello.times t.endpoint.server (time name ~before)
 
 let serve endpoint flow ~reached ~hear address =
   let server = endpoint.server in
@@ -125,6 +135,6 @@ let serve endpoint flow ~reached ~hear address =
         go ()
       in
       try go () with
-      | End_of_file | Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
+      | End_of_file | Failing.Closed | Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
       | Eio.Cancel.Cancelled _ as e -> raise e
       | e -> Peer.tell peer (Broken e))
