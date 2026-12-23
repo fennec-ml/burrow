@@ -3,6 +3,7 @@
 
 val me : Ask.t -> Replica_set.t -> Bson.t
 
+val state : Ask.t -> (string * Bson.t) list
 val status : Ask.t -> Answer.t
 val config : Ask.t -> Answer.t
 val initiate : Ask.t -> Answer.t

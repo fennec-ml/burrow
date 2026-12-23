@@ -184,6 +184,7 @@ let rules : (string * rule) list =
       ("create", Needs creates); ("cloneCollectionAsCapped", Needs copies); ("drop", on_collection "dropCollection"); ("renameCollection", Needs renames); ("listCollections", Needs lists);
       ("createIndexes", on_collection "createIndex"); ("dropIndexes", on_collection "dropIndex"); ("planCacheClear", on_collection "planCacheWrite");
       ("profile", Needs profiles); ("burrowOplog", Needs written);
+      ("getDiagnosticData", Needs (fun _ -> [ On_cluster "serverStatus"; On_cluster "replSetGetStatus" ]));
       ("killAllSessions", on_cluster "killAnySession"); ("killAllSessionsByPattern", on_cluster "killAnySession");
       ("currentOp", Needs (fun ask -> if Fields.flag ask.cmd "$ownOps" && ask.peer.account <> None then [] else [ On_cluster "inprog" ]));
       ("killOp", Needs (fun ask -> if Operations.is_own ask then [] else [ On_cluster "killop" ]));

@@ -54,6 +54,8 @@ let open_ t name =
   remember t name engine;
   engine
 
+let opened t = List.filter (fun (_, engine) -> not (Engine.is_closed engine)) (Names.bindings (Atomic.get t.asked))
+
 let get t name = match open_already t name with Some engine -> engine | None -> open_ t name
 let find t name = match open_already t name with None when exists t name -> Some (open_ t name) | found -> found
 

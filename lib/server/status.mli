@@ -17,7 +17,6 @@ val about : Ask.t -> Bson.t
 (** {1 Commands} *)
 
 val build_info : Ask.t -> Answer.t
-val server_status : Ask.t -> Answer.t
 
 val top : Ask.t -> Answer.t
 (** See {!Top}. *)

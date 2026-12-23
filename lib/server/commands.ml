@@ -51,7 +51,7 @@ let reading =
   [ command "find" Reads ~levels:All ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
     command "count" Reads ~levels:All_but_snapshot ~transaction:(Outside count_in_transaction) Reading.count_fields Reading.count;
     command "distinct" Reads ~levels:All ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
-    command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~levels:All ~transaction:Inside Pipelines.fields
+    command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~levels:All ~transaction:Inside ~counts:(Some Query) Pipelines.fields
       (Pipelines.aggregate ~explain:Explaining.pipeline);
     command "getMore" Reads ~about:none ~levels:All ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
     command "killCursors" Reads ~about:none ~transaction:Inside ~needed:[ "cursors" ] Batches.kill Batches.kill_cursors ]
@@ -101,7 +101,6 @@ let status =
     command "buildInfo" ~also:[ "buildinfo" ] Reads [] Status.build_info;
     command "whatsmyuri" Reads ~transaction:without_meaning_there [] (fun ask -> Answer.values [ ("you", String ask.peer.address) ]);
     command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Truth) ] Status.connection_status;
-    command "serverStatus" Reads ~others:true [] Status.server_status;
     command "hostInfo" Reads ~admin:true [] Status.host_info;
     command "top" Reads ~admin:true [] Status.top;
     command "setFeatureCompatibilityVersion" Reads ~admin:true [ ("setFeatureCompatibilityVersion", Text); ("confirm", Flag) ] Status.set_compatibility;
@@ -174,9 +173,14 @@ let known =
   let named c = List.map (fun name -> (name, c)) (c.name :: c.also) in
   let table = Named.of_list (List.concat_map (List.concat_map named) [ reading; writing; collections; sessions; status; replica_set; users ]) in
   let fields_of name = Option.map (fun c -> c.fields) (Named.find_opt table name) in
-  let listed _ = Answer.values [ ("commands", Document (List.map described (List.sort_uniq by_name (List.of_seq (Named.to_seq_values table))))) ] in
-  Named.replace table "listCommands" (command "listCommands" Reads [] listed);
-  Named.replace table "explain" (command "explain" Reads Explaining.fields (Explaining.run ~fields_of));
+  let all () = List.sort_uniq by_name (List.of_seq (Named.to_seq_values table)) in
+  let listed _ = Answer.values [ ("commands", Document (List.map described (all ()))) ] in
+  let commands () = List.sort String.compare (Login.commands @ List.map (fun c -> c.name) (all ())) in
+  let add c = Named.replace table c.name c in
+  add (command "listCommands" Reads [] listed);
+  add (command "explain" Reads Explaining.fields (Explaining.run ~fields_of));
+  add (command "serverStatus" Reads ~others:true [] (Server_status.run ~commands));
+  add (command "getDiagnosticData" Reads ~admin:true [] (Server_status.diagnostic ~commands));
   table
 
 let find name = Named.find_opt known name

@@ -67,9 +67,8 @@ let shown (cmd : Bson.t) =
   let text = Shown.value (Shown.for_others cmd) and most = 10_000 in
   if String.length text <= most then text else String.sub text 0 most ^ "..."
 
-(* These do not go the way of the others. *)
 let tell_of_login t ~name ~db cmd ~seconds =
-  if List.mem name [ "saslStart"; "saslContinue"; "logout" ] && Tuning.is_told t.server.tuning ~slow:(Tuning.is_slow t.server.tuning seconds) then
+  if List.mem name Login.commands && Tuning.is_told t.server.tuning ~slow:(Tuning.is_slow t.server.tuning seconds) then
     Peer.tell t.peer
       (Slow { command = name; db; seconds; asked = Shown.for_others cmd; origin = None; plan = None; keys = 0; documents = 0; returned = None; error = None })
 
@@ -79,8 +78,7 @@ let answer t ~size cmd =
   let running = Running.start ~takes_long:(fun _ -> if t.listening = None then listen t) () and before = Burrow.Clock.now () in
   Peer.does t.peer (Some { running; db; command = cmd; session = None });
   let server = t.server in
-  let refused e = Counts.refused server.counts; Answer.refused e in
-  let refuse code why = refused { code; why; more = [] } in
+  let refuse code why = Answer.refused { code; why; more = [] } in
   let answer =
     match do_ t running ~size ~name ~db cmd with
     | answer -> answer
@@ -91,12 +89,14 @@ let answer t ~size cmd =
     | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Failing.Closed) as e) -> raise e
     | exception e -> (
       match Answer.error e with
-      | Some e -> refused e
+      | Some e -> Answer.refused e
       | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refuse 1 (Printexc.to_string e))
   in
-  let seconds = Running.worked running in
-  let is_a_write = match Commands.find name with Some { kind = Writes; _ } -> true | _ -> false in
-  Option.iter (fun top -> Top.note top ~db cmd ~writes:is_a_write ~seconds) t.server.top;
+  let seconds = Running.worked running and command = Commands.find name in
+  let known = match command with Some c -> Some c.name | None -> if List.mem name Login.commands then Some name else None in
+  let is_a_write = match command with Some { kind = Writes; _ } -> true | _ -> false in
+  Metrics.answered server.metrics known answer ~seconds;
+  Option.iter (fun top -> Top.note top ~db cmd ~writes:is_a_write ~seconds) server.top;
   tell_of_login t ~name ~db cmd ~seconds;
   answer @ Hello.times t.server (time name ~before)
 

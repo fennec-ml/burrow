@@ -287,6 +287,11 @@ val set_validation : t -> ?tx:session -> collection -> Validation.t option -> un
 val expire : t -> unit
 (** Removes what has expired, as happens every minute by itself. *)
 
+type expired = { passes : int; documents : int }
+
+val expired : t -> expired
+(** How often that was done, and how many documents went, since the database was opened. *)
+
 (** {2 Notes}
 
     What a program keeps beside its documents: in no collection, in no log, and no live query hears of it. In a transaction

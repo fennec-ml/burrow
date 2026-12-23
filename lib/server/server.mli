@@ -22,6 +22,7 @@ type t = {
   snapshots : Snapshots.t;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  metrics : Metrics.t;
   uses : Index_uses.t;
   profiles : Profiles.t;
   mutable top : Top.t option;  (** once somebody has asked for it *)

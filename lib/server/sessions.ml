@@ -67,13 +67,18 @@ let commit (ask : Ask.t) =
   ends ask ~verb:"a commit" (fun key s number ->
       if not (was_committed ask key s number) then begin
         let note e tx = Retries.remember e tx ~session:key number Transaction in
-        Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number ask.cmd) ask.running ~note
+        let t = Session.open_transaction s number ask.cmd and metrics = ask.server.metrics in
+        match Transaction.commit ~sw:ask.server.sw t ask.running ~note with
+        | () -> Metrics.committed metrics ~since:(Transaction.began t)
+        | exception e -> Metrics.aborted metrics ~since:(Transaction.began t); raise e
       end;
       Session.ended s number Committed)
 
 let abort (ask : Ask.t) =
   ends ask ~verb:"an abort" (fun _ s number ->
-      Transaction.abort (Session.open_transaction s number ask.cmd) "the transaction has been aborted";
+      let t = Session.open_transaction s number ask.cmd in
+      Transaction.abort t "the transaction has been aborted";
+      Metrics.aborted ask.server.metrics ~since:(Transaction.began t);
       Session.ended s number Aborted)
 
 (* ---- those of others -------------------------------------------------------------------------------------- *)

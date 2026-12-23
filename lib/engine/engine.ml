@@ -30,6 +30,8 @@ type t = {
   looking : Eio.Mutex.t; (* whoever watches for what other processes write *)
   mutable held : (float * Write.work) option; (* a transaction that somebody has begun, and when *)
   mutable expiring : bool;
+  mutable passes : int; (* how often it was looked for what has expired *)
+  mutable expired : int;
 }
 
 (* ---- transactions ---------------------------------------------------------------------------------- *)
@@ -572,13 +574,18 @@ let expire t =
       let found = find t c ~limit:at_a_time ~fields:(Bson.doc [ ("_id", Bson.int 1) ]) (Bson.doc [ old ]) in
       if found <> [] then begin
         let these = Bson.doc [ ("_id", Bson.doc [ ("$in", Bson.array (List.filter_map (fun d -> Bson.get d "_id") found)) ]) ] in
-        ignore (remove t c (Bson.doc [ ("$and", Bson.array [ these; Bson.doc [ old ] ]) ]));
+        t.expired <- t.expired + remove t c (Bson.doc [ ("$and", Bson.array [ these; Bson.doc [ old ] ]) ]);
         if List.compare_length_with found at_a_time = 0 then (breathe (); go ())
       end
     in
     go ()
   in
+  t.passes <- t.passes + 1;
   List.iter (fun c -> List.iter (expire_by c) (expiring c)) (Catalog.all t.catalog)
+
+type expired = { passes : int; documents : int }
+
+let expired (t : t) = { passes = t.passes; documents = t.expired }
 
 (* begun by the first collection that needs it *)
 let watch_expiry t =
@@ -844,7 +851,8 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?(oplog_keep = 1_000_0
     let t =
       { store; catalog; log; notes; write = { catalog; log }; most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0;
         queue = Eio.Stream.create 4096; closed = Atomic.make false; ended; crowded = false; at_once = 0; seen = -1; turn = Atomic.make 0;
-        logged = Eio.Condition.create (); elsewhere = Eio.Condition.create (); looking = Eio.Mutex.create (); held = None; expiring = false }
+        logged = Eio.Condition.create (); elsewhere = Eio.Condition.create (); looking = Eio.Mutex.create (); held = None; expiring = false;
+        passes = 0; expired = 0 }
     in
     Eio.Fiber.fork_daemon ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending); `Stop_daemon);
     watch_expiry t;

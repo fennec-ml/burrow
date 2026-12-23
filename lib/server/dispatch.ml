@@ -54,10 +54,12 @@ let statement (ask : Ask.t) (c : Commands.t) ~writes ~key ~number ~first =
   let s = Session.get server.sessions key in
   Eio.Mutex.use_ro s.lock (fun () ->
       let t = (if first then Session.begin_transaction else Session.open_transaction) s number ask.cmd in
+      if first then Metrics.begun server.metrics;
       let again place = c.run { ask with place = Some place } in
+      let ends () = Metrics.aborted server.metrics ~since:(Transaction.began t); Cursors.end_transaction server.cursors key in
       Fun.protect
         (fun () -> Transaction.run ~sw:server.sw t (way t) ask.running ~writes ~size:ask.size again)
-        ~finally:(fun () -> if Transaction.is_over t then Cursors.end_transaction server.cursors key))
+        ~finally:(fun () -> if Transaction.is_over t then ends ()))
 
 let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
   let s = Session.get ask.server.sessions key in
@@ -133,16 +135,22 @@ let perform (ask : Ask.t) (c : Commands.t) =
   if writes && ask.db = Accounts.home && List.mem Accounts.home (c.about ask) then Accounts.all_changed server.accounts;
   answer
 
-let note_uses (ask : Ask.t) =
-  if ask.name <> "getMore" then List.iter (fun effort -> List.iter (Index_uses.note ask.server.uses) (Effort.looks effort)) (Seen.efforts ask.seen)
+(* a cursor goes on with what was counted when it began *)
+let note_what_it_read (ask : Ask.t) =
+  let server = ask.server and efforts = Seen.efforts ask.seen in
+  if ask.name = "getMore" then Metrics.went_on server.metrics efforts
+  else begin
+    Metrics.looked server.metrics ~tailable:(Fields.flag ask.cmd "tailable") efforts;
+    List.iter (fun effort -> List.iter (Index_uses.note server.uses) (Effort.looks effort)) efforts
+  end
 
 let run server peer running ~size cmd =
   let refused e =
     match Answer.error e with
-    | Some e -> Counts.refused server.Server.counts; Answer.labelled (Labels.of_error cmd e.code) e
+    | Some e -> Answer.labelled (Labels.of_error cmd e.code) e
     | None -> raise e
   in
-  let done_ ask c result = note_uses ask; Profiler.note ask ~about:c.Commands.about result in
+  let done_ ask c result = note_what_it_read ask; Profiler.note ask ~about:c.Commands.about result in
   match let c = find cmd in Access.check_login server peer ~name:c.name; (ask_of server peer running ~size cmd c, c) with
   | exception e -> Answer.refused (refused e)
   | ask, c -> (

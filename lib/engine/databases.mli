@@ -27,4 +27,7 @@ val get : t -> string -> Engine.t
 val find : t -> string -> Engine.t option
 (** The database if it exists. Creates nothing. *)
 
+val opened : t -> (string * Engine.t) list
+(** Those that were asked for already, by their names. *)
+
 val names : t -> string list

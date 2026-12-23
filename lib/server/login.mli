@@ -3,6 +3,7 @@
 type t
 (** Of one connection. *)
 
+val commands : string list
 val start : Server.t -> Peer.t -> t
 
 val missing : t -> bool

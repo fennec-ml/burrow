@@ -8,7 +8,7 @@ let begun ask =
   let s = set ask in
   match s.configuration with Some c -> (s, c) | None -> Refused.refuse 94 "no replset config has been received"
 
-let status ask =
+let state ask =
   let s, c = begun ask in
   let time = Bson.doc [ ("ts", Answer.time (Clock.now ())); ("t", Int64 (Int64.of_int Replica_set.term)) ] and now = Answer.now () in
   let up = Bson.Int (int_of_float (Unix.gettimeofday () -. s.began)) in
@@ -18,13 +18,14 @@ let status ask =
         ("optimeDate", now); ("syncSourceHost", String ""); ("syncSourceId", Int (-1)); ("infoMessage", String ""); ("configVersion", Int (Configuration.version c));
         ("configTerm", Int Replica_set.term); ("self", Bool true); ("lastHeartbeatMessage", String "") ]
   in
-  Answer.values
-    [ ("set", String s.name); ("date", now); ("myState", Int 1); ("term", Int64 (Int64.of_int Replica_set.term)); ("syncSourceHost", String "");
-      ("syncSourceId", Int (-1)); ("heartbeatIntervalMillis", Int64 2000L); ("majorityVoteCount", Int 1); ("writeMajorityCount", Int 1);
-      ("votingMembersCount", Int 1); ("writableVotingMembersCount", Int 1);
-      ("optimes", Bson.doc [ ("lastCommittedOpTime", time); ("lastCommittedWallTime", now); ("readConcernMajorityOpTime", time); ("appliedOpTime", time);
-                             ("durableOpTime", time); ("lastAppliedWallTime", now); ("lastDurableWallTime", now) ]);
-      ("members", Array [ member ]) ]
+  [ ("set", Bson.String s.name); ("date", now); ("myState", Int 1); ("term", Int64 (Int64.of_int Replica_set.term)); ("syncSourceHost", String "");
+    ("syncSourceId", Int (-1)); ("heartbeatIntervalMillis", Int64 2000L); ("majorityVoteCount", Int 1); ("writeMajorityCount", Int 1);
+    ("votingMembersCount", Int 1); ("writableVotingMembersCount", Int 1);
+    ("optimes", Bson.doc [ ("lastCommittedOpTime", time); ("lastCommittedWallTime", now); ("readConcernMajorityOpTime", time); ("appliedOpTime", time);
+                           ("durableOpTime", time); ("lastAppliedWallTime", now); ("lastDurableWallTime", now) ]);
+    ("members", Array [ member ]) ]
+
+let status ask = Answer.values (state ask)
 
 let config ask =
   let _, c = begun ask in

@@ -62,3 +62,6 @@ val end_transaction : t -> string -> unit
 val expire : t -> known:(string -> bool) -> unused_ms:int -> unit
 (** Those that nobody has used for so long, unless they were asked for without that; and those of sessions that are not
     [known] any more. *)
+
+val bson : t -> Bson.t
+(** How many there are and were, as [serverStatus] tells it. *)

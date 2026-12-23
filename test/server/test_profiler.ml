@@ -116,6 +116,22 @@ let%test_unit "$indexStats says how often each index was used" =
   ok "and there again" (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("a", i 1) ]); ("name", s "a_1") ] ]) ]);
   are "is another one" [ ("_id_", 1); ("a_1", 0) ]
 
+let%test_unit "serverStatus counts what was looked at and what came of it" =
+  with_client @@ fun _ run ->
+  hundred run;
+  let before = run [ ("serverStatus", i 1) ] in
+  let number path answer = match get ("metrics." ^ path) answer with Bson.Int64 n -> Int64.to_int n | _ -> fail (path ^ " is no number") in
+  ok "a scan" (run (find [ ("b", i 1) ]));
+  ok "by an index" (run (find [ ("a", i 1) ]));
+  ok "changed" (run [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("a", i 1) ]); ("u", d [ ("$set", d [ ("x", i 1) ]) ]); ("multi", yes) ] ]) ]);
+  ok "removed" (run [ ("delete", s "c"); ("deletes", l [ d [ ("q", d [ ("a", i 2) ]); ("limit", i 0) ] ]) ]);
+  let after = run [ ("serverStatus", i 1) ] in
+  let more path = number path after - number path before in
+  List.iter
+    (fun (path, n) -> check_eq path ~show:string_of_int ~expected:n ~got:(more path))
+    [ ("queryExecutor.scanned", 30); ("queryExecutor.scannedObjects", 130); ("queryExecutor.collectionScans.total", 1); ("document.returned", 11); ("document.inserted", 0);
+      ("document.updated", 10); ("document.deleted", 10); ("commands.find.total", 2); ("commands.find.failed", 0) ]
+
 let%test_unit "what is slow is told with its plan" =
   with_client @@ fun server run ->
   hundred run;

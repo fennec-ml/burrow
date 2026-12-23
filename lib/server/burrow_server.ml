@@ -97,7 +97,7 @@ let client t ?tls ~plain_too flow address =
   let tell what = t.hear { at = Unix.gettimeofday (); connection = 0; peer; user = None; what } in
   let serve flow = Connection.serve t.server flow ~local ~reached ~hear:t.hear peer in
   let encrypted config () = if not plain_too || speaks_tls flow ~tries:100 then Some (Tls_eio.server_of_flow config flow) else None in
-  if t.clients >= t.server.most_connections then tell Turned_away
+  if t.clients >= t.server.most_connections then begin Counts.turn_away t.server.counts; tell Turned_away end
   else begin
     t.clients <- t.clients + 1;
     Fun.protect ~finally:(fun () -> t.clients <- t.clients - 1) @@ fun () ->

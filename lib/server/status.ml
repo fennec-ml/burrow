@@ -29,33 +29,6 @@ let build_info _ =
       ("javascriptEngine", String "none"); ("versionArray", version_array); ("bits", Int 64); ("debug", Bool false); ("maxBsonObjectSize", Int largest_document);
       ("storageEngines", Array [ String "burrow" ]) ]
 
-(* ---- how it is doing ------------------------------------------------------------------------------------ *)
-
-let server_status (ask : Ask.t) =
-  let server = ask.server and usage = Usage.now () in
-  let up = Unix.gettimeofday () -. started in
-  let count which = Hashtbl.fold (fun _ (s : Session.t) n -> if which s.last then n + 1 else n) (Session.table server.sessions) 0 in
-  let opened = count (function Session.Open _ -> true | _ -> false) in
-  let active = Hashtbl.fold (fun _ (p : Peer.t) n -> if p.doing <> None then n + 1 else n) server.peers 0 in
-  let clients n = Bson.doc [ ("total", Int n); ("readers", Int n); ("writers", Int 0) ] and megabytes n = Bson.Int (n / 1024 / 1024) in
-  let in_a_set = if server.replica_set = None then [] else [ ("defaultRWConcern", Bson.Document (Defaults.shown server.defaults)) ] in
-  Answer.values
-    ([ ("host", Bson.String (host ask)); ("version", String version); ("process", String "mongod"); ("pid", Int64 (Int64.of_int (Unix.getpid ())));
-       ("uptime", Float (Float.round up)); ("uptimeMillis", Int64 (Int64.of_float (up *. 1000.))); ("uptimeEstimate", Int64 (Int64.of_float up));
-       ("localTime", Answer.now ()); ("asserts", Counts.asserts server.counts);
-       ("connections",
-        Bson.doc [ ("current", Int (Hashtbl.length server.peers)); ("available", Int (server.most_connections - Hashtbl.length server.peers));
-                   ("totalCreated", Int (Peer.ever ())); ("active", Int active) ]) ]
-    @ in_a_set
-    @ [ ("extra_info", Bson.doc [ ("note", String "fields vary by platform"); ("page_faults", Int usage.faults) ]);
-        ("globalLock", Bson.doc [ ("totalTime", Int64 (Int64.of_float (up *. 1_000_000.))); ("currentQueue", clients 0); ("activeClients", clients active) ]);
-        ("logicalSessionRecordCache", Bson.doc [ ("activeSessionsCount", Int (count (fun _ -> true))) ]);
-        ("network", Counts.traffic server.counts); ("opcounters", Counts.bson server.counts); ("opcountersRepl", Counts.bson (Counts.create ()));
-        ("storageEngine", Bson.doc [ ("name", String "burrow"); ("supportsCommittedReads", Bool true); ("persistent", Bool true) ]);
-        ("transactions", Bson.doc [ ("currentOpen", Int64 (Int64.of_int opened)) ]);
-        ("mem", Bson.doc [ ("bits", Int 64); ("resident", megabytes usage.resident); ("virtual", megabytes usage.virtual_); ("supported", Bool true) ]);
-        ("metrics", Bson.doc [ ("cursor", Bson.doc [ ("open", Bson.doc [ ("total", Int (Cursors.count server.cursors)) ]) ]) ]) ])
-
 let top (ask : Ask.t) =
   let server = ask.server in
   if server.top = None then server.top <- Some (Top.make ());
