@@ -30,7 +30,8 @@ type t = {
   end_ : unit Eio.Promise.u;
 }
 
-let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~profiling ?replica_set ?program ~test_commands databases =
+let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~profiling ?replica_set ?log ?program ~test_commands databases =
+  if replica_set <> None || log <> None then Databases.keep_logs databases ?reach:log ();
   let ending, end_ = Eio.Promise.create () in
   let topology = Bson.doc [ ("processId", Object_id (Id.object_id ())); ("counter", Int64 0L) ] in
   { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; topology; program;
@@ -59,7 +60,7 @@ let way t db =
 (* Its files go, and with them the room that they took, unless there is a log that somebody may want to read. A program that has
    other things to do may hold the engine. *)
 let dropped t db engine =
-  if t.program <> None && not (Engine.has_log engine) then begin
+  if t.program <> None && Engine.log engine = None then begin
     Hashtbl.remove t.ways db;
     ignore (Databases.remove t.databases db : bool)
   end
@@ -67,9 +68,6 @@ let dropped t db engine =
 let timed t =
   if t.top = None then t.top <- Some (Top.make ());
   Option.get t.top
-
-let engines t = List.filter_map (Databases.find t.databases) (Databases.names t.databases)
-let each_database t f = List.iter f (engines t)
 
 (* ---- what ends by itself ------------------------------------------------------------------------------ *)
 
@@ -84,8 +82,8 @@ let tidy t =
   List.iter Peer.must_go_on (List.of_seq (Hashtbl.to_seq_values t.peers))
 
 let in_each t f =
-  let one db = try Option.iter (f db) (Databases.find t.databases db) with Engine.Closed | Store.(Full_disk | Disk_failed _) -> () in
-  List.iter one (Databases.names t.databases)
+  let one (db, engine) = try f db engine with Engine.Closed | Store.(Full_disk | Disk_failed _) -> () in
+  List.iter one (Databases.all t.databases)
 
 (* a write that finds nothing makes a database as well *)
 let tidy_database t db engine =

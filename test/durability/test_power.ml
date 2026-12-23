@@ -40,7 +40,12 @@ let begin_run () =
   { dir; before = { data = None; sync = None }; system = 1; states = Hashtbl.create 256; promises = []; begun = 0 }
 
 let end_run run = Recorder.watch ""; remove run.dir
-let open_ ~sw run level = Recorder.run (string_of_int run.system); Engine.open_ ~sw ~durability:level run.dir
+
+let open_ ~sw run level =
+  Recorder.run (string_of_int run.system);
+  let db = Engine.open_ ~sw ~durability:level run.dir in
+  Engine.keep_log db (Some Oplog.usual);
+  db
 
 (* ---- a program that writes ---------------------------------------------------------------------------------------------- *)
 
@@ -65,7 +70,7 @@ let transaction db c =
   for _ = 0 to Random.int 6 do write ~tx db c done;
   if Random.int 4 = 0 then Engine.abort_txn db tx else Engine.commit_txn db tx
 
-let number db = Int64.to_int (Engine.oplog_lsn db)
+let number db = (Engine.oplog_last db).lsn
 let content ?tx db = Engine.find db ?tx (Engine.collection db "t") ~sort:(one 1) all
 let same = List.equal Bson.same
 

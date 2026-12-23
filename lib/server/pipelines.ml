@@ -135,11 +135,10 @@ let need_collection : Bson.t list -> 'a = function
   | stage :: _ -> Refused.refuse 73 "{aggregate: 1} is not valid for '%s'; a collection is required." (name_of stage)
 
 let watch (ask : Ask.t) only ?vars spec rest =
-  Option.iter (fun (_, c) -> Ask.no_view ask c) (Option.bind only (Ask.existing ask));
-  (match spec with
-   | Bson.Document _ -> ()
-   | v -> Refused.refuse 6188500 "$changeStream must take a nested object but found: $changeStream: %s" (Shown.value v));
-  Changes.open_ ask.server.databases (Changes.scope ~db:ask.db ~collection:only spec) ?vars spec rest
+  let asked = Change_options.read ~db:ask.db ~collection:only spec in
+  let is_told (e, c) = match Engine.kind c with View _ | Series _ -> Refused.refuse 166 "Namespace %s is a view, not a collection" (Ask.namespace ask (Engine.name c)) | _ -> ignore e in
+  Option.iter is_told (Option.bind only (Ask.existing ask));
+  Changes.open_ ask.server.databases asked (Change_stages.compile ?vars rest)
 
 let of_collection ask (e, c) ?vars ~ns ~docs stages =
   let hint = Bson.get ask.Ask.cmd "hint" in

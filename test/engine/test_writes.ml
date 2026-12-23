@@ -104,14 +104,14 @@ let%test_unit "a full disk refuses one write, not those beside it" =
       check_ids "and there they are" [ "0"; "2"; "3"; "4" ] (Engine.find db c all))
 
 let%test_unit "one that fails halfway leaves those beside it alone" =
-  with_docs (List.init 5 (fun n -> doc n [ ("n", i n) ])) (fun db c ->
+  with_docs ~log:logged (List.init 5 (fun n -> doc n [ ("n", i n) ])) (fun db c ->
       index ~unique:true db c [ ("n", up) ];
       let insert n () = ignore (Engine.insert db c (doc n [ ("n", i n) ])) in
       let halfway () = refused 11000 (fun () -> Engine.update db c ~multi:true ~upsert:false (d [ ("n", d [ ("$lt", i 5) ]) ]) (set [ ("n", i 50) ])) in
       let taken () = refused 11000 (fun () -> Engine.insert db c (doc 3 [])) in
       Eio.Fiber.all [ insert 10; insert 11; taken; halfway; insert 12; taken; insert 13 ];
       check_ids "all the others, and the old values" [ "0"; "1"; "2"; "3"; "4"; "10"; "11"; "12"; "13" ] (Engine.find db c ~sort:(d [ ("n", up) ]) all);
-      check "one entry in the log for each, behind that of the index" (List.length (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int) = 11))
+      check_eq "one entry in the log for each, behind that of the index" ~show:string_of_int ~expected:11 ~got:(List.length (tail db)))
 
 let%test_unit "after the end" =
   eio (fun sw ->

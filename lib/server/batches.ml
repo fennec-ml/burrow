@@ -53,9 +53,10 @@ let next ask (source : Cursors.source) ~docs ~wait =
     r.rest <- rest;
     (some, rest = [], [])
   | Changes c ->
-    let events = Running.waiting ask.running (Changes.next c ~pace:(Ask.pace ask) ~docs ~wait) in
+    let look () = match Changes.next c ~pace:(Ask.pace ask) ~docs () with [] when not (Changes.at_end c) -> None | some -> Some some in
+    let some = match look () with None when wait > 0. -> Running.waiting ask.running (fun () -> Changes.await c ~seconds:wait look) | some -> some in
     let over = Changes.at_end c in
-    (events, over, Answer.values (("postBatchResumeToken", Changes.resume_token c) :: if over then [ ("invalidated", Bool true) ] else []))
+    (Option.value ~default:[] some, over, Answer.values (("postBatchResumeToken", Changes.token c) :: if over then [ ("invalidated", Bool true) ] else []))
 
 (* ---- the first ---------------------------------------------------------------------------------------- *)
 

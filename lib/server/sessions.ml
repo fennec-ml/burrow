@@ -57,18 +57,18 @@ let was_committed (ask : Ask.t) key (s : Session.t) number =
   match s.last with
   | Committed -> s.number = number
   | Unknown ->
-    let committed = ref false in
-    Server.each_database ask.server (fun e ->
-        match Retries.look e ~session:key () with Some (n, Transaction) when n = number -> committed := true | _ -> ());
-    !committed
+    let in_there (_, engine) = match Retries.look engine ~session:key () with Some (n, Transaction) -> n = number | _ -> false in
+    List.exists in_there (Burrow.Databases.all ask.server.databases)
   | Written | Open _ | Aborted -> false
+
+let shown key = Bson.doc [ ("id", Session.id key); ("uid", Binary { subtype = 0; data = Session.owner_of key }) ]
 
 let commit (ask : Ask.t) =
   ends ask ~verb:"a commit" (fun key s number ->
       if not (was_committed ask key s number) then begin
-        let note e tx = Retries.remember e tx ~session:key number Transaction in
+        let by = Bson.doc [ ("txnNumber", Int64 number); ("lsid", shown key) ] and note e tx = Retries.remember e tx ~session:key number Transaction in
         let t = Session.open_transaction s number ask.cmd and metrics = ask.server.metrics in
-        match Transaction.commit ~sw:ask.server.sw t ask.running ~note with
+        match Transaction.commit ~sw:ask.server.sw t ask.running ~by ~note with
         | () -> Metrics.committed metrics ~since:(Transaction.began t)
         | exception e -> Metrics.aborted metrics ~since:(Transaction.began t); raise e
       end;
@@ -110,8 +110,7 @@ let listed (ask : Ask.t) ~all =
   let one key (s : Session.t) found =
     if all || Session.owner_of key = ask.peer.owner then
       Bson.doc
-        [ ("_id", Bson.doc [ ("id", Session.id key); ("uid", Binary { subtype = 0; data = Session.owner_of key }) ]);
-          ("lastUse", Date (Int64.of_float (s.used *. 1000.))) ]
+        [ ("_id", shown key); ("lastUse", Date (Int64.of_float (s.used *. 1000.))) ]
       :: found
     else found
   in

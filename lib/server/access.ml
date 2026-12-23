@@ -176,7 +176,7 @@ let rules : (string * rule) list =
       (fun name -> (name, on_cluster name))
       [ "serverStatus"; "hostInfo"; "getParameter"; "setParameter"; "getCmdLineOpts"; "getLog"; "logRotate"; "shutdown"; "top"; "connPoolStats"; "fsync";
         "getDefaultRWConcern"; "setDefaultRWConcern"; "replSetGetStatus"; "replSetGetConfig"; "invalidateUserCache"; "setFeatureCompatibilityVersion";
-        "shardingState"; "getShardMap"; "flushRouterConfig" ]
+        "shardingState"; "getShardMap"; "flushRouterConfig"; "replSetResizeOplog" ]
   @ several (fun name -> (name, on_collection name)) [ "collMod"; "collStats"; "validate"; "compact"; "listIndexes"; "convertToCapped"; "reIndex" ]
   @ several (fun name -> (name, on_database name)) [ "dropDatabase"; "dbStats"; "dbHash" ]
   @ [ ("find", on_collection "find"); ("count", on_collection "find"); ("distinct", on_collection "find"); ("aggregate", Needs pipeline); ("dataSize", Needs (of_named "find"));

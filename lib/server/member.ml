@@ -89,6 +89,27 @@ let set_defaults (ask : Ask.t) =
   server.defaults <- changed;
   show_defaults ask
 
+(* ---- how far the log goes back ------------------------------------------------------------------------------- *)
+
+let resize_fields = Fields.[ ("size", Number); ("minRetentionHours", Number) ]
+
+let resize_log (ask : Ask.t) =
+  match Databases.logs ask.server.databases with
+  | None -> Refused.refuse 26 "oplog does not exist"
+  | Some reach ->
+    let between name least most =
+      let check v =
+        if v < least then Refused.refuse 2 "BSON field '%s' value must be >= %g, actual value '%g'" name least v;
+        if v > most then Refused.refuse 2 "BSON field '%s' value must be <= %g, actual value '%g'" name most v
+      in
+      let given = Option.bind (Bson.get ask.cmd name) Bson.as_float in
+      Option.iter check given;
+      given
+    in
+    let megabytes = between "size" 990. 0x1p30 and hours = between "minRetentionHours" 0. infinity in
+    Databases.keep_logs ask.server.databases ~reach:(Oplog.resized ?megabytes ?hours reach) ();
+    []
+
 (* ---- what only others could do ------------------------------------------------------------------------------- *)
 
 let step_down_fields = Fields.[ ("secondaryCatchUpPeriodSecs", Number); ("force", Flag) ]

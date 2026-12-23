@@ -48,6 +48,8 @@ val seconds : span -> int
 val options : t -> (string * Bson.t) list
 (** Of [create], as [listCollections] gives them. *)
 
+val is_same : t -> t -> bool
+
 val of_options : Bson.t -> t
 (** From an object that may have other options too. *)
 

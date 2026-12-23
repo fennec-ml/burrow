@@ -37,7 +37,7 @@ val run : sw:Eio.Switch.t -> t -> way -> Running.t -> writes:bool -> size:int ->
     over.
     @param size the bytes that it holds *)
 
-val commit : sw:Eio.Switch.t -> t -> Running.t -> note:(Engine.t -> Engine.session -> unit) -> unit
+val commit : sw:Eio.Switch.t -> t -> Running.t -> by:Bson.t -> note:(Engine.t -> Engine.session -> unit) -> unit
 (** @param note may write something along with it. It is not called for a transaction that only read
     @raise Answer.Failed if others were faster, and then nothing of it is written *)
 

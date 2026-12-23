@@ -1,115 +1,286 @@
-type op = Insert | Update | Delete | Command
-type what = Nothing | Document of string | Changed of Query.Delta.t
-type entry = { lsn : int64; time : Clock.time; wall : float; op : op; ns : string; id : Bson.t; what : what }
-type place = { lsn : int64; time : Clock.time }
-type t = { table : Store.db; keep : int; mutable next : int64; mutable last : Clock.time }
+type what = Inserted of string | Replaced of string | Changed of Query.Delta.t | Deleted | Command of Bson.t
 
-let letter = function Insert -> "i" | Update -> "u" | Delete -> "d" | Command -> "c"
-let number = function Some (Bson.Int64 n) -> n | Some (Int n) -> Int64.of_int n | _ -> 0L
-let time = function Some (Bson.Timestamp { t; i }) -> (t, i) | _ -> (0, 0)
-let milliseconds seconds = Bson.Date (Int64.of_float (Float.round (seconds *. 1000.)))
+type entry = {
+  lsn : int;
+  index : int;
+  time : Clock.time;
+  session : Bson.t option;
+  ns : string;
+  uuid : string;
+  id : Bson.t;
+  before : string option;
+  what : what;
+}
 
-let assemble ~lsn ~time:(t, i) ~wall op ~ns ~id what =
+type place = { lsn : int; time : Clock.time }
+type reach = { bytes : int; seconds : float; at_least : float }
+
+let start = { lsn = 0; time = Clock.none }
+let usual = { bytes = 1 lsl 30; seconds = 3. *. 86_400.; at_least = 0. }
+
+let resized ?megabytes ?hours reach =
+  let reach = match megabytes with Some m -> { reach with bytes = int_of_float (m *. 0x1p20); seconds = infinity } | None -> reach in
+  match hours with
+  | Some h -> let at_least = 3600. *. h in { reach with at_least; seconds = Float.max reach.seconds at_least }
+  | None -> reach
+
+(* ---- in bytes ------------------------------------------------------------------------------------- *)
+
+let long n : Bson.t = Int64 (Int64.of_int n)
+let field d name = Option.value ~default:Bson.Null (Bson.get d name)
+let number d name = Option.value ~default:0 (Bson.get_int d name)
+let time d = match Bson.get d "t" with Some (Timestamp { t; i }) -> Clock.make t i | _ -> Clock.none
+
+(* The first entry of a transaction has its time and its session, and those after it say how many there are before them. *)
+let as_first ~time ?session fields =
+  let session = Option.fold ~none:[] ~some:(fun s -> [ ("s", Codec.Value s) ]) session in
+  (("t", Codec.Value (Clock.timestamp time)) :: session) @ fields
+
+let as_later ~index fields = ("i", Codec.Value (Bson.int index)) :: fields
+
+let fields ~ns ~uuid ~id ?before what =
   let v name v = (name, Codec.Value v) in
-  Codec.assemble
-    ([ v "lsn" (Int64 lsn); v "ts" (Timestamp { t; i }); v "wall" (milliseconds wall); v "op" (String (letter op)); v "ns" (String ns); v "id" id ]
-    @ match what with Nothing -> [] | Document doc -> [ ("o", Raw doc) ] | Changed delta -> [ v "d" delta ])
+  let uuid = if uuid = "" then [] else [ v "u" (Binary { subtype = 4; data = uuid }) ] in
+  let before = Option.fold ~none:[] ~some:(fun doc -> [ ("b", Codec.Raw doc) ]) before in
+  let what =
+    match what with
+    | Inserted doc -> [ ("insert", Codec.Raw doc) ]
+    | Replaced doc -> [ ("replace", Codec.Raw doc) ]
+    | Changed delta -> [ v "id" id; v "update" delta ]
+    | Deleted -> [ v "delete" id ]
+    | Command c -> [ v "command" c ]
+  in
+  (v "c" (String ns) :: uuid) @ before @ what
 
-let encode (e : entry) = assemble ~lsn:e.lsn ~time:e.time ~wall:e.wall e.op ~ns:e.ns ~id:e.id e.what
+let of_bytes bytes ~lsn ~index ~time ~session =
+  let d = Codec.decode_fields [ "c"; "u"; "id"; "update"; "delete"; "command" ] bytes in
+  let id_of doc = field (Codec.decode_fields [ "_id" ] doc) "_id" in
+  let id, what =
+    match (Codec.within "insert" bytes, Codec.within "replace" bytes, Bson.get d "update", Bson.get d "command") with
+    | Some doc, _, _, _ -> (id_of doc, Inserted doc)
+    | _, Some doc, _, _ -> (id_of doc, Replaced doc)
+    | _, _, Some delta, _ -> (field d "id", Changed delta)
+    | _, _, _, Some command -> (Bson.Null, Command command)
+    | None, None, None, None -> (field d "delete", Deleted)
+  in
+  let uuid = match field d "u" with Binary { data; _ } -> data | _ -> "" in
+  { lsn; index; time; session; ns = Option.value ~default:"" (Bson.get_string d "c"); uuid; id; before = Codec.within "b" bytes; what }
 
-let decode s : entry =
-  let d = Codec.decode_fields [ "lsn"; "ts"; "wall"; "op"; "ns"; "id"; "d" ] s in
-  { lsn = number (Bson.get d "lsn");
-    time = time (Bson.get d "ts");
-    wall = (match Bson.get d "wall" with Some (Date ms) -> Int64.to_float ms /. 1000. | _ -> 0.);
-    op = (match Bson.get_string d "op" with Some "i" -> Insert | Some "u" -> Update | Some "c" -> Command | _ -> Delete);
-    ns = Option.value ~default:"" (Bson.get_string d "ns");
-    id = Option.value ~default:Bson.Null (Bson.get d "id");
-    what = (match Bson.get d "d" with Some delta -> Changed delta | None -> ( match Codec.within "o" s with Some doc -> Document doc | None -> Nothing)) }
+let encode (e : entry) =
+  let own = as_later ~index:e.index (fields ~ns:e.ns ~uuid:e.uuid ~id:e.id ?before:e.before e.what) in
+  Codec.assemble (("lsn", Codec.Value (long e.lsn)) :: as_first ~time:e.time ?session:e.session own)
+
+let decode bytes =
+  let d = Codec.decode_fields [ "lsn"; "t"; "s"; "i" ] bytes in
+  of_bytes bytes ~lsn:(number d "lsn") ~index:(number d "i") ~time:(time d) ~session:(Bson.get d "s")
 
 (* ---- where they lie ------------------------------------------------------------------------------- *)
 
-let key lsn = let b = Bytes.create 8 in Bytes.set_int64_be b 0 lsn; Bytes.unsafe_to_string b
-let lsn_of raw = String.get_int64_be (Raw.key raw) 0
-let field name raw = Bson.get (Raw.decode ~only:[ name ] raw) name
+(* From [at] on it is for the one who writes. *)
+type t = {
+  store : Store.t;
+  meta : Store.db;
+  table : Store.db;
+  mutable reach : reach option;
+  mutable begun : place; (* it has all that was written behind this, but for what was dropped since *)
+  mutable at : int; (* the transaction after which what follows is right *)
+  mutable front : int; (* the first entry that is there *)
+  mutable last : place;
+  mutable old : int; (* those before it are older than they need to be *)
+  mutable spare : int; (* and those before it can go if there is no room *)
+  mutable look_again : Clock.time; (* for these two *)
+  mutable shrinks : bool; (* until there is some room again *)
+}
 
-let place raw = { lsn = lsn_of raw; time = time (field "ts" raw) }
-let start = { lsn = 0L; time = (0, 0) }
+let key lsn = let b = Bytes.create 8 in Bytes.set_int64_be b 0 (Int64.of_int lsn); Bytes.unsafe_to_string b
+let lsn_of raw = Int64.to_int (String.get_int64_be (Raw.key raw) 0)
+let entry t txn lsn = Store.find txn t.table (key lsn)
+let begins raw = lsn_of raw - number (Raw.decode ~only:[ "i" ] raw) "i"
+
+(* A transaction at the front may have lost its beginning, and with it its time. *)
+let time_of t txn raw = Option.fold ~none:Clock.none ~some:(fun raw -> time (Raw.decode ~only:[ "t" ] raw)) (entry t txn (begins raw))
+
+let first t txn = Option.fold ~none:(t.begun.lsn + 1) ~some:lsn_of (Store.first txn t.table)
+let place t txn raw = { lsn = lsn_of raw; time = time_of t txn raw }
+let last t txn = Option.fold ~none:t.begun ~some:(place t txn) (Store.first ~rev:true txn t.table)
+
+(* the first number from [low] on for which this is true, as it is for all after that one *)
+let rec search low high is =
+  if low >= high then high
+  else let middle = (low + high) / 2 in if is middle then search low middle is else search (middle + 1) high is
+
+(* The last one that is not later. *)
+let up_to t txn moment =
+  let later lsn = Option.fold ~none:false ~some:(fun raw -> time_of t txn raw > moment) (entry t txn lsn) in
+  entry t txn (search (first t txn) ((last t txn).lsn + 1) later - 1)
+
+let at t txn moment =
+  match Option.map (place t txn) (up_to t txn moment) with
+  | Some place -> if place.time > Clock.none then Some place else None
+  | None -> if first t txn = t.begun.lsn + 1 && moment >= t.begun.time then Some t.begun else None
+
+let transaction t txn moment = Option.bind (up_to t txn moment) (fun raw -> if time_of t txn raw = moment then Some (begins raw) else None)
+
+(* ---- reading ---------------------------------------------------------------------------------------- *)
 
 (* An entry can be large, and is copied only by who needs it. *)
 let rec batches scan ~most () =
   if Scan.at_end scan then Seq.Nil
   else let found = Scan.next scan None ~most in Seq.append (List.to_seq found) (batches scan ~most:(min 64 (4 * most))) ()
 
-let using t txn ?(rev = false) range f =
-  let scan, close = Store.walk txn t.table ~at_once:64 ~rev range in
+let using t txn ~after ~upto f =
+  let scan, close = Store.walk txn t.table ~at_once:64 { lo = key (after + 1); hi = (if upto = max_int then None else Some (key (upto + 1))) } in
   Fun.protect ~finally:close (fun () -> f (batches scan ~most:1))
 
-let edge t txn ~rev = Store.first ~rev txn t.table
-let behind t txn lsn = using t txn { lo = key lsn; hi = None } (fun raws -> match raws () with Cons (raw, _) -> Some (place raw) | Nil -> None)
-let last t txn = match edge t txn ~rev:true with Some raw -> place raw | None -> start
-let first t txn = match edge t txn ~rev:false with Some raw -> lsn_of raw | None -> 0L
+(* what the first entry says for all of its transaction *)
+type heading = { from : int; time : Clock.time; session : Bson.t option }
 
-let resume t txn =
-  match edge t txn ~rev:true with
-  | None -> t.next <- 1L; t.last <- (0, 0)
-  | Some raw -> t.next <- Int64.succ (lsn_of raw); t.last <- (place raw).time
+let heading raw = let d = Raw.decode ~only:[ "t"; "s" ] raw in { from = lsn_of raw; time = time d; session = Bson.get d "s" }
 
-let at t txn time =
-  let not_later (place : place) = compare place.time time <= 0 in
-  (* between one that is not later, and a number behind all of those *)
-  let rec go (low : place) high =
-    if Int64.compare (Int64.sub high low.lsn) 1L <= 0 then low
-    else
-      let middle = Int64.add low.lsn (Int64.div (Int64.sub high low.lsn) 2L) in
-      match behind t txn middle with Some there when Int64.compare there.lsn high < 0 && not_later there -> go there high | _ -> go low middle
+let gather heading_ ~after ~ns ~bytes most raws =
+  let rec go n bytes all h last raws =
+    match if n = 0 || bytes <= 0 then Seq.Nil else raws () with
+    | Seq.Nil -> (List.rev all, { lsn = last; time = h.time })
+    | Cons (raw, raws) ->
+      let own = Raw.decode ~only:[ "i"; "c"; "command" ] raw and lsn = lsn_of raw in
+      let h = if Bson.get own "i" = None then heading raw else h in
+      let wanted = match ns with Some ns -> field own "c" = String ns || Bson.get own "command" <> None | None -> true in
+      if wanted then
+        let entry = of_bytes (Raw.document raw) ~lsn ~index:(lsn - h.from) ~time:h.time ~session:h.session in
+        go (n - 1) (bytes - raw.size) (entry :: all) h lsn raws
+      else go (n - 1) bytes all h lsn raws
   in
-  match edge t txn ~rev:false with
-  | None -> Some start
-  | Some raw when not_later (place raw) -> Some (go (place raw) (Int64.succ (last t txn).lsn))
-  | Some raw -> if lsn_of raw = 1L then Some start else None
+  go most bytes [] heading_ after raws
+
+let read t txn ~after ?(upto = max_int) ?ns ?(bytes = max_int) most =
+  match entry t txn (after + 1) with
+  | None -> if after + 1 < first t txn then None else Some ([], last t txn)
+  | Some next -> Option.map (fun first -> using t txn ~after ~upto (gather (heading first) ~after ~ns ~bytes most)) (entry t txn (begins next))
+
+let many = 10_000
+
+let collections t txn ~after =
+  let names raw =
+    let d = Raw.decode ~only:[ "c"; "command" ] raw in
+    List.filter_map (function Some (Bson.String name) when name <> "" -> Some name | _ -> None) [ Bson.get d "c"; Bson.get (field d "command") "rename" ]
+  in
+  if (last t txn).lsn - after > many then None
+  else Some (using t txn ~after ~upto:max_int (fun raws -> List.sort_uniq String.compare (List.concat_map names (List.of_seq raws))))
+
+(* ---- whether it is kept ------------------------------------------------------------------------------ *)
+
+let setting = "log"
+let written { lsn; time } = [ ("lsn", long lsn); ("t", Clock.timestamp time) ]
+
+let reload t txn =
+  let given = Option.fold ~none:Bson.Null ~some:Codec.decode (Store.get txn t.meta setting) in
+  t.begun <- { lsn = number given "lsn"; time = time given };
+  t.reach <-
+    (match (Bson.get_int given "bytes", Bson.get_float given "seconds") with
+     | Some bytes, Some seconds -> Some { bytes; seconds; at_least = Option.value ~default:0. (Bson.get_float given "atLeast") }
+     | _ -> None);
+  t.look_again <- Clock.none;
+  t.at <- -1
+
+let reach t = t.reach
+let kept t = t.reach <> None
 
 (* ---- writing ------------------------------------------------------------------------------------------ *)
 
-let open_ ~keep store =
+(* The first entry is written last, when it can have its time. *)
+type added = { from : int; next : int; head : (string * Codec.part) list; copied : Clock.time }
+
+let behind { lsn; time = _ } = { from = lsn + 1; next = lsn + 1; head = []; copied = Clock.none }
+let nothing = behind start
+
+let added t txn =
+  if not (kept t) then nothing
+  else begin
+    if Store.id txn <> t.at + 1 then begin
+      t.last <- last t txn;
+      t.front <- first t txn;
+      t.at <- Store.id txn - 1
+    end;
+    behind t.last
+  end
+
+let append t txn added ~ns ~uuid ~id ?before what =
+  let fields = fields ~ns ~uuid ~id ?before what in
+  if added.next = added.from then { added with next = added.next + 1; head = fields }
+  else begin
+    Store.put txn t.table (key added.next) (Codec.assemble (as_later ~index:(added.next - added.from) fields));
+    { added with next = added.next + 1 }
+  end
+
+let copy t txn (e : entry) =
+  let own = fields ~ns:e.ns ~uuid:e.uuid ~id:e.id ?before:e.before e.what in
+  let own = if e.index = 0 then as_first ~time:e.time ?session:e.session own else as_later ~index:e.index own in
+  Store.put txn t.table (key e.lsn) (Codec.assemble own);
+  { from = e.lsn + 1; next = e.lsn + 1; head = []; copied = e.time }
+
+(* No number and no time is given twice. Whoever was at the end of an old log has missed what came after it, and so there is a gap in
+   the numbers. *)
+let keep t txn reach ~empty =
+  let { reach = was; begun; _ } = t in
+  let last = if was = None then begun else last t txn in
+  let more =
+    match reach with
+    | None -> Store.clear txn t.table; t.begun <- last; []
+    | Some { bytes; seconds; at_least } ->
+      if was = None && not (empty && last = start) then t.begun <- { lsn = last.lsn + 1; time = Clock.next ~after:last.time };
+      [ ("bytes", long bytes); ("seconds", Bson.Float seconds); ("atLeast", Bson.Float at_least) ]
+  in
+  Store.put txn t.meta setting (Codec.encode (Bson.doc (written t.begun @ more)));
+  t.reach <- reach;
+  t.look_again <- Clock.none;
+  t.at <- -1;
+  (added t txn, fun () -> t.reach <- was; t.begun <- begun)
+
+let open_ ?new_with store =
   let txn = Store.begin_write store in
-  let table = Store.db txn "_oplog" in
-  let t = { table; keep; next = 1L; last = (0, 0) } in
-  resume t txn;
+  let t =
+    { store; meta = Store.db txn "meta"; table = Store.db txn "_oplog"; reach = None; begun = start; at = -1; front = 0; last = start; old = 0;
+      spare = 0; look_again = Clock.none; shrinks = false }
+  in
+  reload t txn;
+  let nothing_but_its_format = Store.entries txn t.meta <= 1 in
+  if new_with <> None && nothing_but_its_format then ignore (keep t txn new_with ~empty:true);
   ignore (Store.commit txn);
   t
 
-let kept t = t.keep > 0
+(* ---- dropping old ones -------------------------------------------------------------------------------- *)
 
-let append t txn op ~ns ~id what =
-  if kept t && ns <> Kind.profile then begin
-    let lsn = t.next in
-    t.next <- Int64.succ lsn;
-    t.last <- Clock.next ~after:t.last;
-    Store.put txn t.table (key lsn) (assemble ~lsn ~time:t.last ~wall:(Unix.gettimeofday ()) op ~ns ~id what)
-  end
+let at_once = 64
 
-let record t txn (e : entry) =
-  t.next <- Int64.succ e.lsn;
-  Store.put txn t.table (key e.lsn) (encode e)
-
-let trim t txn =
-  let from = Int64.sub t.next (Int64.of_int (max 1 t.keep)) in
-  if Int64.compare from 1L > 0 then
-    let old = using t txn { lo = ""; hi = Some (key from) } (fun raws -> List.of_seq (Seq.map Raw.key raws)) in
-    List.iter (fun key -> ignore (Store.del txn t.table key)) old
-
-(* ---- reading --------------------------------------------------------------------------------------------- *)
-
-let goes_on t txn ~after:(after : place) = Int64.compare (first t txn) (Int64.succ after.lsn) <= 0
-
-let read t txn ~after ?ns ?(bytes = max_int) most =
-  let is_about name raw = field "ns" raw = Some (String name) || field "op" raw = Some (String (letter Command)) in
-  let wanted raw = match ns with Some ns -> is_about ns raw | None -> true in
-  let rec go n bytes all last raws =
-    match if n = 0 || bytes <= 0 then Seq.Nil else raws () with
-    | Seq.Nil -> (List.rev all, Option.fold ~none:after ~some:place last)
-    | Cons (raw, raws) when wanted raw -> go (n - 1) (bytes - raw.Raw.size) (decode (Raw.document raw) :: all) (Some raw) raws
-    | Cons (raw, raws) -> go (n - 1) bytes all (Some raw) raws
+(* Some of what is too much goes with each transaction, and then there is some room for a while. *)
+let trim t txn { bytes; seconds; at_least } ~time ~added =
+  if time > t.look_again then begin
+    let older_than seconds = Option.fold ~none:0 ~some:begins (up_to t txn (Clock.shift time (-.seconds))) in
+    t.old <- older_than seconds;
+    t.spare <- (if at_least > 0. then older_than at_least else max_int);
+    t.look_again <- Clock.shift time ((if at_least > 0. then Float.min at_least seconds else seconds) /. 32.)
+  end;
+  let size () = Store.bytes txn t.table in
+  if size () > bytes then t.shrinks <- true;
+  let rec go n =
+    if t.shrinks && size () <= bytes / 32 * 31 then t.shrinks <- false;
+    if n > 0 && t.front <= t.last.lsn && (t.front < t.old || (t.shrinks && t.front < t.spare)) then begin
+      ignore (Store.del txn t.table (key t.front));
+      t.front <- t.front + 1;
+      go (n - 1)
+    end
   in
-  using t txn { lo = key (Int64.succ after.lsn); hi = None } (go most bytes [] None)
+  go (at_once + (2 * added))
+
+let close t txn ?session { from; next; head; copied } =
+  match t.reach with
+  | None -> start
+  | Some _ when next = from && copied = Clock.none -> t.last
+  | Some reach ->
+    let time = if next > from then Clock.next ~after:(max t.last.time (Store.give_time t.store)) else copied in
+    if next > from then Store.put txn t.table (key from) (Codec.assemble (as_first ~time ?session head));
+    t.at <- -1;
+    trim t txn reach ~time ~added:(next - 1 - t.last.lsn);
+    { lsn = next - 1; time }
+
+let committed t ~id last = if kept t then begin t.at <- id; t.last <- last end

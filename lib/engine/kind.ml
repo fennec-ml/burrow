@@ -94,6 +94,8 @@ let options = function
     let fields = ("timeField", Bson.String time) :: given "metaField" (Option.map Bson.str meta) in
     expiry (Option.map long expire_after) @ [ ("timeseries", Bson.Document (fields @ how)) ]
 
+let is_same a b = Bson.same (Document (options a)) (Document (options b))
+
 let whole d name = Option.map int_of_float (Option.bind (Bson.get d name) Bson.as_float)
 
 let of_options d =

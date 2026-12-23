@@ -7,5 +7,5 @@ val of_member : Ask.t -> Replica_set.t -> primary:string * Bson.t -> (string * B
 (** What the only member of a set says of itself and of the set.
     @param primary the field that says that it can be written to, which has had several names *)
 
-val times : Server.t -> Burrow.Clock.time -> Answer.t
+val times : operation:Burrow.Clock.time -> Answer.t
 (** What a member of a replica set adds to every answer, with the time that it is of. Nothing without one. *)

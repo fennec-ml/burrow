@@ -32,7 +32,7 @@ RUN apk add --no-cache tzdata \
 FROM node:24-alpine AS mongosh
 # 2.14.4 lacks a package that it needs
 ARG MONGOSH=2.14.3
-RUN apk add --no-cache bash tzdata && npm install --global --no-fund --no-audit mongosh@$MONGOSH && npm cache clean --force \
+RUN apk add --no-cache bash openssl tzdata && npm install --global --no-fund --no-audit mongosh@$MONGOSH && npm cache clean --force \
  && ln -s "$(command -v mongosh)" /usr/local/bin/mongo && ln -sf /usr/local/bin/burrow /usr/local/bin/docker-entrypoint.sh \
  && ln -s /usr/local/bin/burrow /usr/bin/mongod && mkdir /docker-entrypoint-initdb.d
 COPY --from=around /image/data /data

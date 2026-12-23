@@ -2,6 +2,7 @@ open Burrow
 open Query
 
 let validation_fields = Fields.[ ("validator", Object); ("validationLevel", Text); ("validationAction", Text) ]
+let images_fields = Fields.(make ~needed:[ "enabled" ] [ ("enabled", Flag) ])
 let clustered_fields = Fields.(make ~needed:[ "key"; "unique" ] [ ("key", Object); ("unique", Flag); ("name", Text); ("v", Number) ])
 
 let series_fields =
@@ -12,7 +13,7 @@ let fields =
   validation_fields
   @ Fields.[ ("capped", Truth); ("size", Number); ("max", Number); ("viewOn", Text); ("pipeline", Each Object); ("collation", Object); ("timeseries", Part series_fields);
              ("clusteredIndex", Any); ("expireAfterSeconds", Number); ("storageEngine", Object); ("indexOptionDefaults", Object); ("idIndex", Object);
-             ("changeStreamPreAndPostImages", Object); ("encryptedFields", Object); ("flags", Number); ("temp", Truth) ]
+             ("changeStreamPreAndPostImages", Part images_fields); ("encryptedFields", Object); ("flags", Number); ("temp", Truth) ]
 
 (* ---- what documents have to be ------------------------------------------------------------------------ *)
 
@@ -25,8 +26,12 @@ let check_levels (ask : Ask.t) =
   one "validationLevel" [ "off"; "strict"; "moderate" ];
   one "validationAction" [ "error"; "warn"; "errorAndLog" ]
 
-let without_images cmd =
-  if Fields.flag (Fields.object_ cmd "changeStreamPreAndPostImages") "enabled" then Ask.refuse_option "changeStreamPreAndPostImages"
+(* whether the documents are kept as they were before each change *)
+let images (ask : Ask.t) =
+  let images = "changeStreamPreAndPostImages" in
+  if Fields.there ask.cmd images && List.mem ask.db Change_options.internal then
+    Refused.refuse 72 "%s collection option is not supported on the %s database" images ask.db;
+  Fields.flag (Fields.object_ ask.cmd images) "enabled"
 
 (* ---- the kinds ------------------------------------------------------------------------------------------ *)
 
@@ -135,11 +140,14 @@ let create (ask : Ask.t) =
   let kind = kind ask name cmd in
   Ask.collation cmd;
   if Fields.there cmd "encryptedFields" then Ask.refuse_option "encryptedFields";
-  without_images cmd;
+  let images = images ask in
   check_levels ask;
   let validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
   let has_these_options there =
-    match validation () with rule -> Bson.same (Engine.options there) (Validation.beside kind rule) | exception Refused.Refused _ -> false
+    let same a b = Option.equal Bson.same (Option.map Validation.options a) (Option.map Validation.options b) in
+    match validation () with
+    | rule -> Kind.is_same kind (Engine.kind there) && Engine.has_images there = images && same rule (Engine.validation there)
+    | exception Refused.Refused _ -> false
   in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;
@@ -147,5 +155,5 @@ let create (ask : Ask.t) =
    | Some _, _ when ask.place <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
    | Some there, _ -> if not (has_these_options there) then refuse_another ask there ~wanted:kind
    | None, View view -> check_view ask name view; Engine.create_collection e (Engine.collection e name) ~kind ()
-   | None, _ -> Engine.create_collection e ?tx (Engine.collection e name) ?validation:(validation ()) ~kind ());
+   | None, _ -> Engine.create_collection e ?tx (Engine.collection e name) ?validation:(validation ()) ~images ~kind ());
   []

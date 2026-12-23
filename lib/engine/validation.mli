@@ -25,9 +25,6 @@ val of_options : Bson.t -> t option
 val options : t -> Bson.t
 (** As {!of_options} takes them, those that were given. *)
 
-val beside : Kind.t -> t option -> Bson.t
-(** All options of a collection: these and those of its kind, in MongoDB's order. *)
-
 val all : t option -> Bson.t
 (** All three, with MongoDB's usual ones for those that were not given. *)
 

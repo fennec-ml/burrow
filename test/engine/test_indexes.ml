@@ -105,8 +105,8 @@ let%test_unit "gathered and sorted, or one after the other" =
   and fields depth = d (List.filter_map (fun name -> if Random.bool () then Some (name, value depth) else None) [ "a"; "b" ]) in
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync (directory ()) in
-      let catalog = Catalog.open_ store in
-      let write = { Write.catalog; log = Oplog.open_ ~keep:0 store } in
+      let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
+      let write = { Write.catalog; log = Oplog.open_ store } in
       for round = 1 to 30 do
         let w = Catalog.work (Store.begin_write store) in
         let c = Catalog.collection catalog (string_of_int round) in
@@ -142,7 +142,7 @@ let%test_unit "a build that was interrupted is done when the database is opened"
   with_db ~dir (fun db -> let c = Engine.collection db "t" in for n = 1 to 50 do ignore (Engine.insert db c (doc n [ ("n", i n) ])) done);
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync dir in
-      let catalog = Catalog.open_ store in
+      let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
       let work = Catalog.work (Store.begin_write store) in
       ignore (Catalog.add_index catalog work (Catalog.collection catalog "t") (Query.Key.spec ~name:"n_1" (d [ ("n", up) ])) ~ready:false);
       ignore (Store.commit work.txn);
@@ -220,6 +220,21 @@ let%test_unit "all of it is there when the database is opened again" =
       check "one document, once" (List.length (Engine.find db c (d [ ("tags", d [ ("$gt", i 0) ]) ])) = 1);
       check "by its long id" (Engine.count db c (d [ ("_id", s long) ]) = 1))
 
+let%test_unit "a document comes once, also if some of its keys were cut" =
+  let long c = String.make 1390 'm' ^ c in
+  let docs = [ doc 1 [ ("b", l [ i 2; s (long "x") ]) ]; doc 2 [ ("b", i 2) ]; doc 3 [ ("b", l [ s (long "x"); s (long "y"); i 5 ]) ] ] in
+  with_docs docs (fun db c ->
+      index ~sparse:true db c [ ("a", up); ("b", up) ];
+      let finds what b expected =
+        (* the index does not say all of it *)
+        let q = d [ ("b", b); ("c", Null) ] in
+        explained db c q "a_1_b_1";
+        check_ids what expected (Engine.find db c q);
+        check_eq what ~expected:(List.length expected) ~got:(Engine.count db c q)
+      in
+      finds "a short value beside a long one" (i 2) [ "1"; "2" ];
+      finds "one of several long ones" (s (long "y")) [ "3" ])
+
 (* behind the back of the engine *)
 let damage dir f =
   let store = Store.open_ ~durability:No_sync dir in
@@ -258,7 +273,7 @@ let%test_unit "indexes are made anew from the documents" =
   let dir = directory () in
   let wrong db = List.filter_map (fun (i : Check.index) -> if i.wrong = [] then None else Some i.spec.name) (Engine.check db (Engine.collection db "t")).indexes in
   let are_wrong what expected db = check_eq what ~show:(String.concat ", ") ~expected ~got:(wrong db) in
-  with_db ~dir (fun db ->
+  with_db ~log:Oplog.usual ~dir (fun db ->
       let c = Engine.collection db "t" in
       List.iter (fun name -> index db c [ (name, up) ]) [ "a"; "b" ];
       index ~unique:true db c [ ("u", up) ];
@@ -268,13 +283,13 @@ let%test_unit "indexes are made anew from the documents" =
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
       are_wrong "damaged" [ "a_1"; "b_1" ] db;
-      let last = Engine.oplog_lsn db in
+      let last = Engine.oplog_last db in
       Engine.rebuild_indexes db c (fun spec -> spec.name = "b_1");
       are_wrong "but for that one" [ "a_1" ] db;
       Engine.rebuild_indexes db c (fun _ -> true);
       are_wrong "none" [] db;
       check_docs "found by it again" [ doc 1 [ ("a", i 1); ("b", l [ i 1; i 7 ]); ("u", i 1) ] ] (Engine.find db c (d [ ("a", i 1) ]));
-      check "a copy has nothing to do for it" (Engine.oplog_lsn db = last));
+      check "a copy has nothing to do for it" (Engine.oplog_last db = last));
   let twin = doc 4 [ ("a", i 4); ("b", i 4); ("u", i 1) ] in
   damage dir (fun table txn -> Store.put txn (table "rec:t") (Query.Key_codec.encode (i 4)) (Codec.encode twin));
   with_db ~dir (fun db ->

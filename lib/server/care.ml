@@ -121,8 +121,9 @@ let locks (ask : Ask.t) = ("lockCount", Bson.Int64 (Int64.of_int (Frozen.count a
 
 let sync (ask : Ask.t) =
   let server = ask.server and locks_it = Fields.flag ask.cmd "lock" in
-  if locks_it then Frozen.lock server.frozen (Server.engines server);
-  List.iter Engine.sync (Server.engines server);
+  let engines = List.map snd (Databases.all server.databases) in
+  if locks_it then Frozen.lock server.frozen engines;
+  List.iter Engine.sync engines;
   if not locks_it then Answer.values [ ("numFiles", Int 1) ]
   else
     Answer.values

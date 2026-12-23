@@ -58,9 +58,6 @@ let make ?(level = Strict) ?(action = Error) rule =
 
 let options t = t.options
 
-let beside kind rule =
-  let rule = Option.fold ~none:[] ~some:(fun t -> Bson.fields t.options) rule and own = Kind.options kind in
-  Bson.Document (match kind with Capped _ -> own @ rule | Ordinary | View _ | Clustered _ | Series _ -> rule @ own)
 let rule t = Option.map fst t.rule
 let is_told t = t.action <> Error
 let takes_all t = t.action = Warn || t.level = Off
