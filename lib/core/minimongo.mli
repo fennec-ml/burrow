@@ -54,6 +54,7 @@ val find : t -> ?selector:doc -> ?sort:doc -> ?skip:int -> ?limit:int -> ?fields
 (** Without a [sort] they come in the order in which they were inserted. *)
 
 val of_query : t -> Backend.query -> cursor
+val query : cursor -> Observer.query
 val fetch : cursor -> doc list
 val first : cursor -> doc option
 val for_each : cursor -> (doc -> unit) -> unit
@@ -115,6 +116,7 @@ val ensure_index : ?partial:doc -> ?expire_after:float -> t -> name:string -> ke
 
 val drop_index : t -> name:string -> unit
 val index_names : t -> string list
+val indexes : t -> Query.Key.spec list
 
 val set_validator : t -> doc option -> unit
 (** Refuses what does not match this, usually a [{$jsonSchema: …}]. A document that did not match before can still be changed. *)

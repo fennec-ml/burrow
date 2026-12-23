@@ -73,6 +73,7 @@ let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
 
 let drop_index t ~name = changing t (fun s -> { s with indexes = List.remove_assoc name s.indexes })
 let index_names t = List.map fst (Atomic.get t.state).indexes
+let indexes t = List.map (fun (_, i) -> i.spec) (Atomic.get t.state).indexes
 
 (* ---- reading --------------------------------------------------------------------- *)
 
@@ -132,6 +133,7 @@ let placed s (q : Observer.query) =
   if q.limit = 0 then found else Seq.take q.limit found
 
 let window s cur = Seq.map snd (placed s cur.query)
+let query cur = cur.query
 let project cur doc = Observer.project cur.query doc
 let state cur = Atomic.get cur.coll.state
 let rows cur = List.of_seq (placed (state cur) cur.query)
