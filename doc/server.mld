@@ -33,7 +33,8 @@ mongodump    --uri mongodb://old --out dump
 mongorestore --uri mongodb://new dump
 v}
 
-From a replica set, [--oplog] and then [--oplogReplay] take along what others write meanwhile.
+From a replica set, [--oplog] and then [--oplogReplay] take along what others write meanwhile. If they write into a time series of a [mongod], the replay
+ends there, and what was written after it is missing.
 
 {1 Users}
 
