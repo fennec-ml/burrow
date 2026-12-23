@@ -124,8 +124,8 @@ let database action db = On_database { db; action }
 let of_roles action ask = List.map (fun (r : Role.t) -> database action r.db) (Users.roles_named ask)
 
 let of_privileges action (ask : Ask.t) =
-  let one (p : Privilege.t) = match p.resource with Collections { db; _ } -> database action db | Cluster | Everything -> database action Accounts.home in
-  List.map one (List.map Privilege.of_bson (Fields.list ask.cmd "privileges"))
+  let one (p : Privilege.t) = match p.resource with Collections { db; _ } | Buckets { db; _ } -> database action db | Cluster | Everything -> database action Accounts.home in
+  List.map one (List.map Privilege.given (Fields.list ask.cmd "privileges"))
 
 let there (ask : Ask.t) name action = if Fields.there ask.cmd name then [ action ] else []
 

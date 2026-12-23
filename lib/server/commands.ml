@@ -129,7 +129,7 @@ let replica_set =
     command "replSetGetRBID" Reads ~admin:true [] Member.rollback_id ]
 
 let users =
-  let some_roles name = [ (name, Fields.Text); ("roles", List) ] and some_privileges name = Fields.[ (name, Text); ("privileges", List) ] in
+  let some_roles name = [ (name, Fields.Text); ("roles", List) ] and some_privileges name = Fields.[ (name, Text); ("privileges", Each Privilege.fields) ] in
   [ command "createUser" Writes ~needed:[ "roles" ] Users.create_fields Users.create;
     command "updateUser" Writes Users.update_fields Users.update;
     command "dropUser" Writes [ ("dropUser", Text) ] Users.drop;
