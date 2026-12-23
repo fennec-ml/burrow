@@ -144,6 +144,11 @@ let%test_unit "pipelines" =
       is "which has them" "n" (i 3) (run [ ("count", s "made") ]);
       check "in the place of others" (batch (aggregate ~from:(i 1) [ made 2; [ ("$out", s "made") ] ]) = []);
       is "which are gone" "n" (i 2) (run [ ("count", s "made") ]);
+      let with_variable = [ ("$merge", d [ ("into", s "made"); ("whenMatched", l [ d [ ("$set", d [ ("x", s "$$v") ]) ] ]) ]) ] in
+      ignore (run [ ("aggregate", s "c"); ("pipeline", l [ d with_variable ]); ("cursor", d []); ("let", d [ ("v", i 7) ]) ]);
+      is "with a variable of the command" "cursor.firstBatch.0.x" (i 7) (run [ ("find", s "made"); ("filter", d [ ("_id", i 1) ]) ]);
+      check "nothing" (batch (aggregate [ [ ("$match", d [ ("_id", s "none") ]) ]; [ ("$out", s "empty") ] ]) = []);
+      is "leaves an empty collection" "cursor.firstBatch.0.name" (s "empty") (run [ ("listCollections", i 1); ("filter", d [ ("name", s "empty") ]) ]);
       is "of a collection that is not there" "cursor.firstBatch" (l []) (aggregate ~from:(s "none") [ [ ("$match", d []) ] ]);
       is "counted there" "cursor.firstBatch" (l []) (aggregate ~from:(s "none") [ [ ("$count", s "n") ] ]);
       is "its size" "cursor.firstBatch.0.storageStats.count" (i 30) (aggregate [ [ ("$collStats", d [ ("storageStats", d []) ]) ] ]);
@@ -164,6 +169,27 @@ let%test_unit "a pipeline that writes into another database" =
       refused 31321 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "admin"); ("coll", s "a") ]) ] ]);
       refused 31320 (fun () -> aggregate (s "c") [ [ ("$merge", d [ ("into", d [ ("db", s "local"); ("coll", s "a") ]) ]) ] ]);
       refused 73 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "a.b"); ("coll", s "a") ]) ] ]))
+
+let%test_unit "a pipeline that makes a time series" =
+  with_client (fun _ run ->
+      let measured n = d [ ("_id", i n); ("at", Bson.Date (Int64.of_int (n * 1000))); ("of", s "door") ] in
+      ignore (run (insert (List.init 3 measured)));
+      let aggregate stages = ignore (run [ ("aggregate", s "c"); ("pipeline", l (List.map d stages)); ("cursor", d []) ]) in
+      let into ?(name = "series") how = [ ("$out", d [ ("db", s "t"); ("coll", s name); ("timeseries", d how) ]) ] in
+      let of_doors = [ ("timeField", s "at"); ("metaField", s "of") ] in
+      aggregate [ into of_doors ];
+      let made = run [ ("listCollections", i 1); ("filter", d [ ("name", s "series") ]) ] in
+      is "is made" "cursor.firstBatch.0.type" (s "timeseries") made;
+      is "as it is said" "cursor.firstBatch.0.options.timeseries.metaField" (s "of") made;
+      aggregate [ [ ("$limit", i 2) ]; into (of_doors @ [ ("granularity", s "seconds") ]) ];
+      is "or is one already" "n" (i 2) (run [ ("count", s "series") ]);
+      let refused code stages = refused code (fun () -> aggregate stages) in
+      refused 7406103 [ into [ ("timeField", s "at") ] ];
+      refused 7268700 [ into ~name:"c" of_doors ];
+      refused 2 [ into ~name:"timeless" [ ("timeField", s "of") ] ];
+      refused 40414 [ into ~name:"timeless" [] ];
+      refused 1074330 [ [ ("$merge", s "series") ] ];
+      is "and nothing is left of what was refused" "cursor.firstBatch" (l []) (run [ ("listCollections", i 1); ("filter", d [ ("name", s "timeless") ]) ]))
 
 let%test_unit "collections and indexes" =
   with_client (fun server run ->
