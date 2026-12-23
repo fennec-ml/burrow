@@ -70,4 +70,4 @@ let inspect fields table : Query.Text_index.inspection =
   in
   match sums table with
   | sums -> { terms = terms sums; others = (fun () -> Documents.count table - !asked) }
-  | exception Codec.Malformed _ -> { terms = Fun.const None; others = Fun.const 0 }
+  | exception (Codec.Malformed _ | Query.Refused.Refused _) -> { terms = Fun.const None; others = Fun.const 0 }

@@ -7,6 +7,8 @@
 type t
 
 val read : Table.t -> t
+(** @raise Query.Refused.Refused for an index that another version wrote *)
+
 val save : Table.t -> t -> unit
 val parts : t -> Segment.t list
 (** From the first documents to the last. *)

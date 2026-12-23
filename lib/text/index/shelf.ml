@@ -16,6 +16,9 @@ let languages t = t.languages
 
 let key = "a"
 
+(* Of all records, and of how words are cut, folded and stemmed: an index with another number cannot be asked any more. *)
+let format = 1
+
 let save (table : Table.t) t =
   let bytes = Buffer.create 256 in
   let number = Varint.add bytes in
@@ -23,6 +26,7 @@ let save (table : Table.t) t =
     number (List.length l);
     List.iter f l
   in
+  number format;
   number t.next;
   number t.next_part;
   list (fun (p : Segment.t) -> List.iter number [ p.id; p.first; p.next; p.documents; p.removed ]) t.parts;
@@ -42,6 +46,7 @@ let read (table : Table.t) =
       let reader = { Varint.text; at = 0 } in
       let number () = Varint.read reader in
       let list f = List.init (number ()) (fun _ -> f ()) in
+      if number () <> format then Query.Refused.refuse 38 "another version of Burrow wrote this text index: drop it and create it again, or let validate repair it";
       let next = number () in
       let next_part = number () in
       let part () : Segment.t =

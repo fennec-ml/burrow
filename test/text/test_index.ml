@@ -135,4 +135,13 @@ let%test_unit "it is right until something of it is lost" =
     check (Printf.sprintf "seed %d: not without %S" seed key) (inspected s <> right)
   done
 
+let%test_unit "one that another version wrote is not asked, and seen as wrong" =
+  let s = state () in
+  write s ~gone:[] ~come:[ ("one", ("x", Bson.doc [ ("a", Bson.str "house") ])) ];
+  let head = Option.get (s.memory.table.find "a") in
+  edit s (fun table -> table.put "a" ("\127" ^ String.sub head 1 (String.length head - 1)));
+  let search = s.index.search (Text_index.asked (Bson.doc [ ("$search", Bson.str "house") ])) in
+  check "refused" (match search.count ~prefix:"x" (lookup s search) with _ -> false | exception Query.Refused.Refused (38, _) -> true);
+  check "wrong" (inspected s = ([ None ], 0))
+
 let () = exit (run ())
