@@ -30,8 +30,6 @@
    (>= 1.2))
   (mirage-crypto-rng
    (>= 1.2.0))
-  (re
-   (>= 1.14.0))
   (tls
    (>= 2.1.5))
   (tls-eio
@@ -48,7 +46,7 @@
     :with-test))
   (js_of_ocaml-compiler
    (and
-    (>= 6.1.0)
+    (>= 6.3.2)
     :with-test))))
 
 (package

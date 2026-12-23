@@ -6,10 +6,13 @@
       Engine.find db people ~sort:(Bson.doc [ ("name", Bson.int 1) ]) (Bson.doc [])
     ]}
 
-    Reading takes no lock and sees the state of one moment, from any domain. Writes go through one fiber, which gives all that
-    wait to the disk together: a write that has returned survives a power failure, and hundreds at a time cost little more
-    than one. What MongoDB refuses raises {!Query.Refused.Refused}, and a full disk {!Store.Full_disk}; nothing of such a
-    write remains.
+    Reading takes no lock and sees the state of one moment, from any domain. Writes are done one after the other, and those that
+    come at a time are one transaction of the file, and wait for the disk together. What a write that has returned is safe from
+    is said by the [durability] that the database was opened with, see {!Url.durability}; {!sync} waits for the disk whatever
+    that is. Others can read a write a moment before it is on the disk.
+
+    What MongoDB refuses raises {!Query.Refused.Refused}, and a full disk {!Store.Full_disk}; nothing of such a write remains.
+    After {!Store.Disk_failed} the database can only be read.
 
     Several processes can have one database open. An observer hears only of what its own process writes. *)
 
@@ -26,6 +29,7 @@ val open_ :
   string ->
   t
 (** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}.
+    @param durability [Full] unless given
     @param map_size the most bytes the file can grow to, a terabyte; it takes address space only
     @param max_dbs how many collections and indexes there can be, 4096
     @param query_limit the documents that one query may give or sort; beyond it is refused (292)
@@ -35,7 +39,8 @@ val open_ :
 exception Other_format of string
 
 val close : t -> unit
-(** After what is waiting has been written. The end of [sw] does it as well. Using it afterwards raises {!Closed}. *)
+(** After what is waiting has been written and, unless it is [No_sync], is on the disk. The end of [sw] does it as well. Using it
+    afterwards raises {!Closed}. *)
 
 exception Closed
 
@@ -48,8 +53,8 @@ type session
 
 val begin_txn : ?snapshot:bool -> t -> session
 (** A [snapshot] is the state of this moment, to be read from for a while. It stops no one from writing, and a write in it is
-    refused; so is any use of it (246, SnapshotUnavailable) once a collection or an index has come or gone. The file grows
-    meanwhile by all that is written. *)
+    refused; so is any use of it (246, SnapshotUnavailable) once a collection or an index has come or gone. What it sees is
+    kept meanwhile, in the file, also if it was changed or removed since. *)
 
 val commit_txn : t -> session -> unit
 val abort_txn : t -> session -> unit
@@ -92,11 +97,36 @@ val collection_opt : t -> ?tx:session -> string -> collection option
 val collection_names : t -> string list
 val name : collection -> string
 
-val create_collection : t -> ?tx:session -> collection -> ?validation:Validation.t -> unit -> unit
-(** Without a document, for who wants to see it listed. *)
+val create_collection : t -> ?tx:session -> collection -> ?validation:Validation.t -> ?kind:Kind.t -> unit -> unit
+(** Without a document: for who wants to see it listed, or another {!Kind} of collection than an ordinary one. Nothing happens if it is
+    there already.
+    @raise Query.Refused.Refused (48) if that is of another kind *)
+
+val kind : collection -> Kind.t
+val is_view : collection -> bool
+
+val options : collection -> Bson.t
+(** As [listCollections] shows them. *)
+
+val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
+(** Whether the view with this name can be this one, which {!create_collection} and {!modify} look at as well.
+    @param shown how to name collections if it cannot
+    @raise Query.Refused.Refused *)
+
+val modify : t -> ?tx:session -> collection -> Bson.t -> unit
+(** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}. *)
+
+val cap : t -> ?tx:session -> collection -> size:int -> unit
+(** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
+
+val uuid : collection -> string
+(** 16 bytes. Another one if it is dropped and comes back. *)
 
 val drop_collection : t -> string -> unit
 (** With its indexes and validation. The {!type-collection} can still be used, and is then new. *)
+
+val drop_all : t -> unit
+(** Every collection. Change streams hear of the end of the database. *)
 
 val rename_collection : t -> ?replace:bool -> string -> into:string -> unit
 (** With its indexes and validation, which takes a copy of it all. An observer sees the documents go from one and come to the
@@ -141,8 +171,15 @@ val find_one : t -> ?tx:session -> ?sort:Bson.t -> ?skip:int -> ?fields:Bson.t -
 val count : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Bson.t -> int
 val distinct : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string -> Bson.t -> Bson.t list
 
-val aggregate : t -> ?tx:session -> ?pace:(unit -> unit) -> ?vars:Query.Expr.vars -> collection -> Bson.t list -> Bson.t list
-(** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing. *)
+val aggregate :
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> collection -> Bson.t list -> Bson.t list
+(** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing.
+    @param sort [{$natural: -1}], for documents that the pipeline does not begin to sort *)
+
+val below : t -> ?tx:session -> collection -> collection * Bson.t list
+(** What a view shows: the collection at the bottom, and the stages over it. All that reads does this by itself. A collection that is
+    no view is its own bottom.
+    @raise Query.Refused.Refused (165) if there are too many above each other *)
 
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** Which index a query uses: [stage] is [COLLSCAN], [IXSCAN], [IDHACK] or [OR]. *)
@@ -154,7 +191,10 @@ val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 
 type cursor
 
-val cursor : t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t -> cursor
+val cursor :
+  t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool -> collection -> Bson.t -> cursor
+(** @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}. *)
+
 val next : ?tx:session -> ?pace:(unit -> unit) -> cursor -> int -> Bson.t list
 
 val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> cursor -> docs:int -> bytes:int -> string list
@@ -162,6 +202,13 @@ val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> cursor -> docs:int -> 
 
 val at_end : cursor -> bool
 (** That there may be more does not mean that there is. *)
+
+val await : t -> collection -> seconds:float -> (unit -> 'a option) -> 'a option
+(** Looks, and again after each write to the collection until there is something, or so much time has passed.
+    {[
+      let log = Engine.cursor db ~sort:(Bson.doc [ ("$natural", Bson.int 1) ]) ~tail:true c (Bson.doc []) in
+      Engine.await db c ~seconds:1. (fun () -> match Engine.next log 100 with [] -> None | some -> Some some)
+    ]} *)
 
 val on_scan : (string -> selector:Bson.t -> unit) ref
 (** Told of each query that reads a whole collection to find some of it, for want of an index. For tests; a query with an
@@ -180,6 +227,9 @@ val observe_changes :
   unit
 (** The documents of the query as [added], then what happens to them, until the result is called. A write returns after its
     observers were called, unless one of them waits for something. They may write. *)
+
+val watch : collection -> (Backend.change -> unit) -> unit -> unit
+(** Tells of each change from now on, until the result is called. *)
 
 val fence : collection -> (unit -> unit) -> unit
 (** Calls back when the observers have heard of everything written so far. *)
@@ -225,20 +275,51 @@ val backup : t -> ?compact:bool -> string -> unit
 (** The state of this moment, into a new directory that can be opened as a database. Others go on writing. *)
 
 val usage : t -> Store.usage
-type sizes = { documents : int; bytes : int; index_bytes : (string * int) list }
 
-val sizes : t -> collection -> sizes
-(** What it takes in the file. *)
+type sizes = {
+  documents : int;
+  weight : int;  (** the bytes of the documents by themselves *)
+  exact : bool;  (** a large collection is weighed by the first hundred thousand of them *)
+  bytes : int;  (** what they take in the file *)
+  index_bytes : (string * int) list;
+}
+
+val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 
 val sync : t -> unit
-(** Writes out what [No_sync] has not. *)
+(** Waits until all that was written is on the disk, by whomever: at any level, this is what [Full] does for each write. All who
+    wait at a time wait for the same.
+
+    {[
+      let id = Engine.insert db orders order in
+      Engine.sync db;
+      confirm id
+    ]}
+
+    @raise Store.Disk_failed *)
+
+val has_log : t -> bool
+(** Unless it was opened with [oplog_keep] zero. *)
 
 val oplog_lsn : t -> int64
 val oplog_floor : t -> int64
 (** The newest and the oldest entry; 0 without any. *)
 
-val oplog_tail : t -> from_lsn:int64 -> limit:int -> Oplog.entry list
-(** What comes after [from_lsn]. *)
+val oplog_last : t -> Oplog.place
+
+val oplog_at : t -> Clock.time -> Oplog.place option
+(** Behind all that is not later than this time; [None] if the log does not go back so far. *)
+
+val oplog_read : t -> after:Oplog.place -> ?ns:string -> ?bytes:int -> int -> (Oplog.entry list * Oplog.place) option
+(** Looks at so many of the next entries, or until those that it gives have so many bytes, and says how far it got; [None] if
+    some of what came after that place is not kept any more.
+    @param ns gives only those of this collection, and all that are of the catalog *)
+
+val oplog_await : t -> after:int64 -> unit
+(** Returns as soon as there is an entry behind that one, whichever process writes it. *)
+
+val oplog_tail : ?bytes:int -> t -> from_lsn:int64 -> limit:int -> Oplog.entry list
+(** What there is after [from_lsn]. {!oplog_floor} tells whether that is all. *)
 
 val oplog_apply : t -> Oplog.entry list -> unit
 (** What was written elsewhere. The entries become part of the log here with their numbers, in the same transaction, so

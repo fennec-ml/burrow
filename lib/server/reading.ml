@@ -13,30 +13,70 @@ let find_fields =
         ("returnKey", Flag); ("showRecordId", Flag); ("tailable", Flag); ("awaitData", Flag); ("noCursorTimeout", Flag); ("allowPartialResults", Flag);
         ("allowDiskUse", Flag); ("oplogReplay", Flag); ("mirrored", Flag) ])
 
-let refuse_what_there_is_not cmd =
-  let flag name = Fields.flag cmd name in
-  if flag "awaitData" && not (flag "tailable") then Refused.refuse 9 "Cannot set 'awaitData' without also setting 'tailable'";
-  if flag "tailable" then Refused.refuse 2 "error processing query: tailable cursor requested on non capped collection";
-  List.iter (fun name -> if flag name then Ask.refuse_option name) [ "returnKey"; "showRecordId" ];
+let not_there cmd =
+  List.iter (fun name -> if Fields.flag cmd name then Ask.refuse_option name) [ "returnKey"; "showRecordId" ];
   List.iter (fun name -> if Fields.object_ cmd name <> Document [] then Ask.refuse_option name) [ "min"; "max" ]
+
+(* which a pipeline cannot do, and so not what is made by one *)
+let not_on_a_view cmd =
+  let refuse name = Refused.refuse 168 "Option %s not supported in aggregation." name in
+  (match Fields.text (Fields.object_ cmd "collation") "locale" with
+   | Some locale when locale <> "simple" -> Refused.refuse 167 "Cannot override a view's default collation"
+   | _ -> ());
+  if Fields.flag cmd "tailable" then Refused.refuse 168 "Tailable cursors are not supported in aggregation.";
+  List.iter (fun name -> if Fields.there cmd name && Fields.object_ cmd name <> Document [] then refuse name) [ "min"; "max" ];
+  List.iter (fun name -> if Fields.flag cmd name then refuse name) [ "returnKey"; "showRecordId"; "noCursorTimeout"; "allowPartialResults" ]
+
+(* the documents as they are written, for as long as the client wants *)
+let tail (ask : Ask.t) (e, c) from : Cursors.source =
+  let cmd = ask.cmd in
+  (match Engine.kind c with
+   | Capped _ -> ()
+   | _ ->
+     Refused.refuse 2 "error processing query: ns=%sTree: %s\nSort: {}\nProj: %s\n tailable cursor requested on non capped collection"
+       (Ask.namespace ask (Engine.name c)) (match Fields.object_ cmd "filter" with Document [] -> "$and" | filter -> Shown.value filter)
+       (Shown.value (Fields.object_ cmd "projection")));
+  let is_natural = function Bson.Document [ ("$natural", v) ] -> Bson.as_float v = Some 1. | _ -> false in
+  let backwards = Hint.is_natural (Fields.object_ cmd "hint") && not (is_natural (Fields.object_ cmd "hint")) in
+  if backwards || not (Fields.object_ cmd "sort" = Document [] || is_natural (Fields.object_ cmd "sort")) then
+    Refused.refuse 2 "cannot use tailable option with a sort other than {$natural: 1}";
+  if Fields.flag cmd "singleBatch" then Refused.refuse 2 "cannot use tailable option with the 'singleBatch' option";
+  if ask.place <> None then Refused.refuse 72 "It is illegal to open a tailable cursor in a transaction";
+  Tail { from; look_again = (fun ~seconds look -> Engine.await e c ~seconds look); waits = Fields.flag cmd "awaitData" }
 
 let find (ask : Ask.t) =
   let cmd = ask.cmd in
   let name = Ask.collection ask in
   let ns = Ask.namespace ask name and hint = Bson.get cmd "hint" in
-  refuse_what_there_is_not cmd;
-  Ask.collation cmd;
+  let tailable = Fields.flag cmd "tailable" in
+  if Fields.flag cmd "awaitData" && not tailable then Refused.refuse 9 "Cannot set 'awaitData' without also setting 'tailable'";
   Hint.check hint;
-  let sort = Hint.order hint (Fields.object_ cmd "sort") and vars = Ask.vars ask cmd in
-  let filter = Fields.object_ cmd "filter" and fields = Fields.object_ cmd "projection" in
-  match Ask.existing ask name with
-  | None ->
-    ignore (Observer.query ?vars (Backend.query ~selector:filter ~sort ~fields ()));
-    Batches.none ns
-  | Some (e, c) ->
-    let cursor = Engine.cursor e ?vars ~sort ?skip:(Fields.number cmd "skip") ?limit:(Fields.number cmd "limit") ~fields c (Hint.within ?tx:(Ask.tx ask) c hint filter) in
+  let found = Ask.existing ask name and vars = Ask.vars ask cmd in
+  Option.iter (fun (_, c) -> if Engine.is_view c then not_on_a_view cmd) found;
+  Ask.collation cmd;
+  let sort = Fields.object_ cmd "sort" and filter = Fields.object_ cmd "filter" and fields = Fields.object_ cmd "projection" in
+  let skip = Fields.number cmd "skip" and limit = Fields.number cmd "limit" in
+  let first source =
     let docs = Option.value ~default:Batches.usual (Fields.number cmd "batchSize") in
-    Batches.first ask ~ns ~only:(Fields.flag cmd "singleBatch") ~no_timeout:(Fields.flag cmd "noCursorTimeout") ~docs (Found cursor)
+    Batches.first ask ~ns ~only:(Fields.flag cmd "singleBatch") ~no_timeout:(Fields.flag cmd "noCursorTimeout") ~docs source
+  in
+  match found with
+  | None ->
+    not_there cmd;
+    let sort = Hint.order None hint sort in
+    ignore (Observer.query ?vars (Backend.query ~selector:filter ~sort ~fields ()));
+    let derived = Derived.find ask ?vars name (Aggregate.of_find ~sort ?skip ?limit ~fields filter) in
+    first (Ready { rest = List.map Codec.encode (Option.value ~default:[] derived) })
+  | Some (e, c) when Engine.is_view c ->
+    let natural = if Hint.is_natural sort then Some sort else None in
+    let source = Staged.make ask (e, c) ?hint ?sort:natural (Aggregate.of_find ~sort ?skip ?limit ~fields filter) in
+    first (Staged.cursor ask e ?vars source)
+  | Some (e, c) ->
+    not_there cmd;
+    let tx = Ask.tx ask in
+    let sort = if tailable then Bson.doc [ ("$natural", Int 1) ] else Hint.order ?tx (Some c) hint sort in
+    let cursor = Engine.cursor e ?vars ~sort ?skip ?limit ~fields ~tail:tailable c (Hint.within ?tx c hint filter) in
+    first (if tailable then tail ask (e, c) cursor else Found cursor)
 
 (* ---- count and distinct --------------------------------------------------------------------------------- *)
 
@@ -56,15 +96,19 @@ let count_within ask e c selector ~skip ~limit =
   in
   go 0
 
+let counting query ~skip ~limit = Aggregate.of_find ~skip ~limit query @ [ Bson.doc [ ("$count", Bson.str "n") ] ]
+let counted = function doc :: _ -> Option.value ~default:0 (Bson.get_int doc "n") | [] -> 0
+
 let count (ask : Ask.t) =
   let cmd = ask.cmd in
   let query = Fields.object_ cmd "query" and hint = Bson.get cmd "hint" in
   Ask.collation cmd;
   Hint.check hint;
-  let skip = Option.value ~default:0 (Fields.number cmd "skip") and limit = count_limit cmd in
+  let skip = Option.value ~default:0 (Fields.number cmd "skip") and limit = count_limit cmd and name = Ask.collection ask in
   let n =
-    match Ask.existing ask (Ask.collection ask) with
-    | None -> ignore (Matcher.compile query); 0
+    match Ask.existing ask name with
+    | None -> ignore (Matcher.compile query); Option.fold ~none:0 ~some:counted (Derived.find ask name (counting query ~skip ~limit))
+    | Some (e, c) when Engine.is_view c -> counted (Staged.all ask e (Staged.make ask (e, c) ?hint (counting query ~skip ~limit)))
     | Some (e, c) ->
       let selector = Hint.within ?tx:(Ask.tx ask) c hint query in
       if limit > 0 && selector <> Document [] then count_within ask e c selector ~skip ~limit
@@ -85,6 +129,8 @@ let distinct (ask : Ask.t) =
   let values =
     match Ask.existing ask (Ask.collection ask) with
     | None -> ignore (Matcher.compile query); []
+    | Some (e, c) when Engine.is_view c ->
+      Distinct.values (Path.parse key) (List.to_seq (Staged.all ask e (Staged.make ask (e, c) ?hint (Aggregate.of_find query))))
     | Some (e, c) -> Engine.distinct e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c key (Hint.within ?tx:(Ask.tx ask) c hint query)
   in
   let answer = [ ("values", Bson.Array values) ] in

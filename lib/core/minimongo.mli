@@ -70,6 +70,10 @@ val count : cursor -> int
 val is_empty : cursor -> bool
 (** Whether none does. *)
 
+val explain : cursor -> doc
+(** How it is run: the [stage] is [IDHACK] for a look at the [_id], [IXSCAN] with the [indexName], [OR] with several
+    [inputStages], or [COLLSCAN] for one at every document. *)
+
 val find_one : t -> ?selector:doc -> ?sort:doc -> ?skip:int -> ?fields:doc -> unit -> doc option
 
 val aggregate : ?others:(string -> t) -> t -> doc list -> doc list
@@ -109,9 +113,10 @@ val on_drained : t -> (unit -> unit) -> unit
 (** {2 Indexes and rules} *)
 
 val ensure_index : ?partial:doc -> ?expire_after:float -> t -> name:string -> keys:doc -> unique:bool -> sparse:bool -> unit
-(** Over fields, dotted paths and arrays included. It answers equality and [$in] on its first field, and a [unique] one refuses a
-    second document with the same key. [partial] is a selector: other documents are not in the index. [expire_after] is only
-    remembered; nothing expires here.
+(** Over fields, dotted paths and arrays included. It serves what one of a MongoDB server does: equality, ranges, [$in] and the
+    branches of an [$or], on its first fields, and a sort by them; {!explain} tells. A [unique] one refuses a second document with
+    the same key. [partial] is a selector: other documents are not in the index. [expire_after] is only remembered; nothing expires
+    here.
     @raise Query.Refused.Refused if [unique] and there are such documents already, or for another index of that name *)
 
 val drop_index : t -> name:string -> unit
@@ -130,3 +135,27 @@ val tx_snapshot : t -> snapshot
 
 val tx_restore : t -> snapshot -> unit
 (** Makes everything as it was. Observers hear of that as of any other change. *)
+
+(** {2 Several changes as one}
+
+    {[
+      let d = Minimongo.draft tasks in
+      ignore (Minimongo.insert (Minimongo.view d) task);
+      ignore (Minimongo.remove (Minimongo.view d) done_ones);
+      if not (Minimongo.publish [ d ]) then try_again ()
+    ]} *)
+
+type draft
+
+val draft : t -> draft
+(** Costs nothing, however much there is. *)
+
+val view : draft -> t
+(** The collection as it was when the draft was made, with what is written here, which nobody else sees yet. *)
+
+val publish : draft list -> bool
+(** Does all of it at once. Nothing happens, and it is [false], if somebody else has changed one of the same documents since, taken
+    a key that has to be unique, or changed the indexes or the validator. *)
+
+val overwrite : draft -> unit
+(** Does it document by document, whatever others have done to them. *)

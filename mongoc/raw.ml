@@ -1,21 +1,43 @@
-(* The binding to libmongoc. Everything but [open_] and [begin_] waits for the network. *)
+(* The binding to libmongoc. Nothing here waits: a job is done by the thread of a connection, and its ticket comes into the inbox
+   that was given with it. Then [answer] has what there is to know, once. All raise [Failure] once the pool is closed. *)
 
 type pool
-type line
+type inbox
+type transaction
+type cursor
+type job
 
-type outcome = { whose : int; code : int; why : string; answer : string }
-(* 0 for no error, 1 for the server's, 2 for one on the way there *)
+type place =
+  | Anywhere
+  | More of cursor  (** which comes back with the answer, if there is still more *)
+  | Within of transaction
 
-type kind = Plain | Read | Write
-(* what libmongoc may send again, if the connection broke *)
+type kind =
+  | Plain  (** to the primary, as it is *)
+  | Read  (** to where the address says that reads go, and again if the connection broke *)
+  | Write  (** with the write concern of the address *)
+  | Once  (** the same, and again if the connection broke: the server does it once, however often it comes *)
+
+(* 0 for no error, 1 for the server's, 2 for one on the way there, and 3 if it was sent and the server may have done it *)
+type outcome = { whose : int; code : int; why : string; answer : string; cursor : cursor option }
 
 external init : unit -> unit = "burrow_mongoc_init"
 external open_ : string -> pool = "burrow_mongoc_open"
-external close : pool -> unit = "burrow_mongoc_close"
-external command : pool -> kind -> string -> string -> outcome = "burrow_mongoc_command"
-external line : pool -> line = "burrow_mongoc_line"
-external hang_up : pool -> line -> unit = "burrow_mongoc_hang_up"
-external line_command : line -> kind -> string -> string -> outcome = "burrow_mongoc_line_command"
-external begin_ : line -> unit = "burrow_mongoc_begin"
-external commit : line -> outcome = "burrow_mongoc_commit"
-external abort : line -> unit = "burrow_mongoc_abort"
+external close : pool -> inbox -> int -> job = "burrow_mongoc_close"
+
+external command : pool -> place -> kind -> string -> string -> inbox -> int -> job
+  = "burrow_mongoc_command_bytecode" "burrow_mongoc_command"
+
+external forget : pool -> cursor -> unit = "burrow_mongoc_forget" [@@noalloc]
+(* that nobody reads to its end *)
+
+external begin_ : pool -> transaction = "burrow_mongoc_begin"
+external commit : transaction -> inbox -> int -> job = "burrow_mongoc_commit"
+external abort : transaction -> unit = "burrow_mongoc_abort" [@@noalloc]
+external waits : job -> bool = "burrow_mongoc_waits" [@@noalloc]
+external answer : job -> outcome = "burrow_mongoc_answer"
+external drop : job -> unit = "burrow_mongoc_drop" [@@noalloc]
+external inbox : unit -> inbox = "burrow_mongoc_inbox"
+external descriptor : inbox -> Unix.file_descr = "burrow_mongoc_descriptor" [@@noalloc]
+external heard : inbox -> unit = "burrow_mongoc_heard" [@@noalloc]
+external next : inbox -> int = "burrow_mongoc_next" [@@noalloc]

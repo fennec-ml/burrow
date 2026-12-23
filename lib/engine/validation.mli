@@ -20,6 +20,12 @@ val of_options : Bson.t -> t option
 val options : t -> Bson.t
 (** As {!of_options} takes them, those that were given. *)
 
+val all : t option -> Bson.t
+(** All three, with MongoDB's usual ones for those that were not given. *)
+
+val changed : t option -> Bson.t -> t option
+(** With those that are given in the place of the former ones. From then on none goes without saying. *)
+
 val rule : t -> Bson.t option
 
 val takes : t -> ?before:Bson.t -> Bson.t -> bool

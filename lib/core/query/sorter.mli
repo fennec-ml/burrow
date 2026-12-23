@@ -21,11 +21,17 @@ val of_find : Bson.t -> t
 val of_top : Bson.t -> t
 (** The order of [$topN] and the like, where the [_id] is no exception and a number in a path nothing but the name of a field. *)
 
+val none : t
+(** No order: everything stays as it comes. *)
+
 val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)
 
+val natural : t -> bool
+(** For [{$natural: 1}] and [{$natural: -1}]. There are no fields then, and the functions below leave everything as it comes. *)
+
 val backwards : t -> bool
-(** For [{$natural: -1}]. There are no fields then, and the functions below leave everything as it comes. *)
+(** For [{$natural: -1}]. *)
 
 val compare : t -> Bson.t -> Bson.t -> int
 (** @raise Refused.Refused for a document that has two arrays among the fields, as {!Path.tuples} *)

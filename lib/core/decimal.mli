@@ -23,8 +23,7 @@ val to_string : t -> string
 val of_int64 : int64 -> t
 
 val of_float : ?digits:int -> float -> t
-(** To 15 significant digits, zeros included, which is how MongoDB mixes a double into decimal arithmetic; [~digits:34] when
-    comparing. *)
+(** To 15 significant digits, zeros included, which is how MongoDB mixes a double into decimal arithmetic. *)
 
 val to_float : t -> float
 
@@ -35,6 +34,9 @@ val make : ?precision:int -> neg:bool -> digits:string -> exp:int -> unit -> t
 
 val compare : t -> t -> int
 (** By value, so [1.10] equals [1.1]; NaN comes first. *)
+
+val compare_float : t -> float -> int
+(** The same with all the digits of the double, so [0.1] is less than the double [0.1]. *)
 
 (** {2 Arithmetic}
 

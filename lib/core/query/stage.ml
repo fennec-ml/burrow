@@ -188,18 +188,12 @@ let geo_near ?vars ?(indexes = []) spec =
   let key = string o "key" in
   if key = Some "" then refuse 2 "$geoNear parameter 'key' cannot be the empty string";
   Option.iter (fun key -> ignore (Path.names key)) key;
-  let nearest at doc =
-    let best = ref (Float.infinity, Bson.Null) in
-    let see v = let found = Geo.nearest centre v in if fst found < fst !best then best := found; false in
-    ignore (Path.exists at ~open_last:false ~missing:false see doc);
-    !best
-  in
   let set field v doc = match field with None -> doc | Some names -> Path.put names v doc in
   let sorted limit =
-    let nearest = nearest (Path.parse (match key with Some key -> key | None -> place indexes)) in
+    let at = Path.parse (match key with Some key -> key | None -> place indexes) in
     Flow.gather (fun () ->
         let found = Best.make (Option.value ~default:max_int limit) (fun (a, _, _) (b, _, _) -> Float.compare a b) in
-        let add doc = let d, place = nearest doc in if Geo.is_in_range centre d then Best.add found (d, place, doc) in
+        let add doc = let d, place = Geo.nearest centre at doc in if Geo.is_in_range centre d then Best.add found (d, place, doc) in
         let result () = Seq.map (fun (d, place, doc) -> set place_field place (set distance_field (Float (d *. times)) doc)) (List.to_seq (Best.list found)) in
         { Flow.add; result })
   in

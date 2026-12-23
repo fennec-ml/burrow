@@ -109,9 +109,10 @@ let of_float ?digits:(wanted = 15) f =
     if not (Float.is_finite f) then Infinity { neg }
     else if f = 0. then Finite { neg; digits = "0"; exp = 0 }
     else
-      let s = Printf.sprintf "%.*e" (digits_kept - 1) (Float.abs f) in
-      let digits = String.sub s 0 1 ^ String.sub s 2 (digits_kept - 1) in
-      let exp = int_of_string (String.sub s (digits_kept + 2) (String.length s - digits_kept - 2)) - digits_kept + 1 in
+      let shown = Int.max wanted digits_kept in
+      let s = Printf.sprintf "%.*e" (shown - 1) (Float.abs f) in
+      let digits = String.sub s 0 1 ^ String.sub s 2 (shown - 1) in
+      let exp = int_of_string (String.sub s (shown + 2) (String.length s - shown - 2)) - shown + 1 in
       if wanted < digits_kept then make ~precision:wanted ~neg ~digits ~exp () else let digits, exp = trim_zeros digits exp in Finite { neg; digits; exp }
 
 let to_float = function
@@ -155,6 +156,10 @@ let compare a b =
       in
       if a.neg then -c else c
   | _ -> Int.compare (class_of a) (class_of b)
+
+(* Rounding keeps the order, so all of the double has to be seen only where the decimal rounds to it. Sixty digits tell it from any
+   number of 34. *)
+let compare_float d f = match Float.compare (to_float d) f with 0 -> compare d (of_float ~digits:60 f) | c -> c
 
 (* ---- arithmetic ------------------------------------------------------------------ *)
 
