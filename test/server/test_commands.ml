@@ -182,6 +182,9 @@ let%test_unit "collections and indexes" =
       is "at so many bytes" "maxSize" (i 4) stats;
       is "at so many documents" "max" (i 5) stats;
       ignore (run [ ("drop", s "log") ]);
+      ignore (run [ ("create", s "measured"); ("timeseries", d [ ("timeField", s "at"); ("metaField", s "of") ]) ]);
+      is "a time series, which has no name of its own" "cursor.firstBatch.0.info" (d [ ("readOnly", no) ]) (run [ ("listCollections", i 1); ("filter", d [ ("type", s "timeseries") ]) ]);
+      is "has one index" "nIndexesWas" (i 1) (run [ ("drop", s "measured") ]);
       is "databases" "databases.0.name" (s "t") (admin [ ("listDatabases", i 1) ]);
       ignore (run [ ("dropDatabase", i 1) ]);
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
