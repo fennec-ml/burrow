@@ -7,7 +7,7 @@ type +'m txn constraint 'm = [< `R | `W ]
 type db = Burrow_lmdb.dbi
 (** One of the named tables in the file. *)
 
-type durability = Full | Relaxed | No_sync
+type durability = Url.durability = Full | Relaxed | No_sync
 
 exception Full_disk
 (** Neither the disk nor the map has room. Nothing of the write remains, and reading and deleting go on. *)

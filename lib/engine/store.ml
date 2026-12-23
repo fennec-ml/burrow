@@ -1,6 +1,6 @@
 module L = Burrow_lmdb
 
-type durability = Full | Relaxed | No_sync
+type durability = Url.durability = Full | Relaxed | No_sync
 
 type t = {
   env : L.env;
