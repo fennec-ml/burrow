@@ -1,18 +1,32 @@
-(** Change streams, read from the log. *)
+(** Change streams, read from the logs.
+
+    {[
+      let changes = Changes.open_ databases (Collection ("shop", "orders")) spec stages in
+      Changes.next changes ~docs:100 ~wait:1.
+    ]} *)
 
 type t
 
-val open_ : Burrow.Engine.t -> db:string -> only:string option -> Bson.t -> Bson.t list -> t
-(** What [$changeStream] says, for one collection [only] or all, and the stages after it.
+(** Of all databases, of one, or of a collection in one. None of them need be there. *)
+type scope = Everything | Database of string | Collection of string * string
+
+val scope : db:string -> collection:string option -> Bson.t -> scope
+(** What [$changeStream] is about, by its options and by where it is asked.
     @raise Query.Refused.Refused *)
 
-val next : t -> docs:int -> wait:float -> Bson.t list
-(** Waits so many seconds for the first one. An update comes with its whole document, and names all of its fields as updated,
-    for that is what the log has. *)
+val open_ : Burrow.Databases.t -> scope -> ?vars:Query.Expr.vars -> Bson.t -> Bson.t list -> t
+(** With the options of [$changeStream] and the stages after it. It begins with what is written from now on, unless they say
+    otherwise.
+    @raise Query.Refused.Refused *)
+
+val next : t -> ?pace:(unit -> unit) -> docs:int -> wait:float -> unit -> string list
+(** Up to so many events, encoded. If there are none it waits so many seconds for the first one. *)
 
 val close : t -> unit
-(** Who waits for the next one is refused then. *)
+(** Nobody reads it any more. *)
 
 val resume_token : t -> Bson.t
+(** Of the last event that was given, or behind all that it has looked at. *)
+
 val at_end : t -> bool
-(** The collection it was for was dropped or renamed. *)
+(** What it was about is gone, and it has said so. *)

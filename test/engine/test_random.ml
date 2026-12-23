@@ -145,7 +145,12 @@ let run_one name indexes seed ~arrays =
             (try_ (fun () -> Engine.find db c ~sort ~skip ~limit q))
             (try_ (fun () -> Minimongo.fetch (Minimongo.find m ~selector:q ~sort ~skip ~limit ())))
         end
-      done)
+      done;
+      Eio.Switch.run (fun sw ->
+          using ~sw (fun copy ->
+              Engine.oplog_apply copy (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int);
+              let contents db = Ok (by_id (Engine.find db (Engine.collection db "t") all)) in
+              compare_both "the log, done again elsewhere," "" (contents copy) (contents db))))
 
 (* more of them with BURROW_ROUNDS=1000 *)
 let rounds = Option.value ~default:12 (Option.bind (Sys.getenv_opt "BURROW_ROUNDS") int_of_string_opt)

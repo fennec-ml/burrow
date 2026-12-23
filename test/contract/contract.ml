@@ -52,6 +52,105 @@ let updates c =
   refused "an id twice" 11000 (fun () -> insert c id);
   refused "a mistake in the query" 2 (fun () -> find c (query ~selector:(doc [ ("a", doc [ ("$no", int 1) ]) ]) ()))
 
+let id v = doc [ ("_id", str v) ]
+let ids c = List.sort compare (List.filter_map (fun d -> Bson.get_string d "_id") (all c))
+let is_string = function Some (Bson.String _) -> true | _ -> false
+
+let many c =
+  equal "their ids" [ "a"; "b" ] (insert_many c [ id "a"; id "b" ]);
+  equal "none" [] (insert_many c []);
+  let made = insert_many c [ doc [ ("n", int 1) ]; doc [ ("n", int 2) ] ] in
+  equal "found by the ids that were made" [ Some 1; Some 2 ]
+    (List.map (fun i -> Option.bind (find_one c (query ~selector:(id i) ())) (fun d -> Bson.get_int d "n")) made);
+  ignore (remove c (doc [ ("n", doc [ ("$gt", int 0) ]) ]));
+  refused "one that is there" 11000 (fun () -> insert_many c [ id "c"; id "a"; id "d" ]);
+  equal "those before it are there" [ "a"; "b"; "c" ] (ids c)
+
+let one ?(multi = false) ?(upsert = false) ?(filters = []) selector change = Backend.Update { selector; change; multi; upsert; filters }
+
+let several c =
+  let n v = doc [ ("n", int v) ] and at n = Option.bind (find_one c (query ~selector:(id n) ())) (fun d -> Bson.get_int d "n") in
+  let w =
+    write c
+      [ Insert (doc [ ("_id", str "a"); ("n", int 1) ]); Insert (doc [ ("_id", str "b"); ("n", int 2) ]); one (id "a") (set [ ("n", int 5) ]);
+        one (id "b") (set [ ("n", int 2) ]); one ~upsert:true (id "c") (set [ ("n", int 7) ]); one ~multi:true (doc []) (doc [ ("$inc", n 1) ]);
+        Replace { selector = id "b"; document = n 0; upsert = false }; Remove { selector = id "a"; multi = false };
+        Remove { selector = n 99; multi = true } ]
+  in
+  equal "what came of them" (2, 6, 5, 1) (w.inserted, w.matched, w.modified, w.removed);
+  equal "which one made a document" [ (4, Bson.str "c") ] w.upserted;
+  equal "each saw what those before it did" [ None; Some 0; Some 8 ] (List.map at [ "a"; "b"; "c" ]);
+  equal "none" 0 (write c []).matched;
+  refused "the third is refused" 11000 (fun () -> write c [ one (id "b") (set [ ("n", int 1) ]); Insert (id "d"); Insert (id "b"); Insert (id "e") ]);
+  equal "those before it are done" ([ "b"; "c"; "d" ], Some 1) (ids c, at "b");
+  let w = write c ~ordered:false [ Insert (id "b"); Insert (id "f"); one (id "c") (doc [ ("$inc", doc [ ("_id", int 1) ]) ]); Remove { selector = id "d"; multi = false } ] in
+  equal "all others are done" ((1, 1), [ "b"; "c"; "f" ]) ((w.inserted, w.removed), ids c);
+  equal "and it says why" [ (0, Some 11000); (2, Some 14) ]
+    (List.map (fun (i, e) -> (i, match e with Query.Refused.Refused (code, _) -> Some code | _ -> None)) w.refused);
+  refused "a whole document is no change" 9 (fun () -> write c [ Insert (id "x"); one (id "b") (n 1) ]);
+  refused "and operators are no document" 9 (fun () -> write c [ Insert (id "x"); Replace { selector = id "b"; document = set []; upsert = false } ]);
+  equal "nothing was done then" [ "b"; "c"; "f" ] (ids c)
+
+(* the id is a string, as that of an insert, unless something else is said *)
+let upserts c =
+  let marks l = Bson.array (List.map int l) in
+  let made change selector =
+    match change with
+    | `Replace document -> (write c [ Replace { selector; document; upsert = true } ]).upserted
+    | `Update change -> (write c [ one ~upsert:true selector change ]).upserted
+  in
+  let by_string what change selector =
+    match made change selector with
+    | [ (0, (Bson.String s as given)) ] -> equal what (Some given) (Option.bind (find_one c (query ~selector:(id s) ())) (fun d -> Bson.get d "_id"))
+    | _ -> Hunt_unit.fail (what ^ ": the id is no string")
+  in
+  by_string "operators" (`Update (set [ ("x", int 1) ])) (person "a");
+  by_string "$setOnInsert" (`Update (doc [ ("$setOnInsert", doc [ ("x", int 1) ]) ])) (person "b");
+  by_string "a pipeline" (`Update (Bson.array [ set [ ("x", doc [ ("$add", Bson.array [ int 1; int 1 ]) ]) ] ])) (person "c");
+  by_string "a document" (`Replace (person "d")) (person "d");
+  equal "which is there as it was given" [ Some "$d" ]
+    (ignore (made (`Replace (doc [ ("name", str "e"); ("x", str "$d") ])) (person "e")); List.map (fun d -> Bson.get_string d "x") (find c (query ~selector:(person "e") ())));
+  equal "a second time it matches" [] (made (`Replace (doc [ ("name", str "d"); ("x", int 3) ])) (person "d"));
+  equal "the selector says it" [ (0, int 7) ] (made (`Update (set [ ("x", int 1) ])) (doc [ ("_id", int 7) ]));
+  equal "the change says it" [ (0, int 8) ] (made (`Update (doc [ ("$setOnInsert", doc [ ("_id", int 8) ]) ])) (person "f"));
+  equal "the document says it" [ (0, int 9) ] (made (`Replace (doc [ ("_id", int 9) ])) (person "g"));
+  ignore (update c ~multi:false ~upsert:true (person "h") (set [ ("x", int 1) ]));
+  equal "by update" true (is_string (Option.bind (find_one c (query ~selector:(person "h") ())) (fun d -> Bson.get d "_id")));
+  let after = find_and_update c ~upsert:true ~after:true (person "i") (set [ ("x", marks [ 1 ]) ]) in
+  equal "by find_and_update" true (is_string (Option.bind after (fun d -> Bson.get d "_id")))
+
+let one_found c =
+  let job n state = doc [ ("_id", str (string_of_int n)); ("since", int n); ("state", str state) ] in
+  ignore (insert_many c [ job 3 "waiting"; job 1 "taken"; job 2 "waiting"; job 4 "waiting" ]);
+  let since order = doc [ ("since", int order) ] and waiting = doc [ ("state", str "waiting") ] and taken = set [ ("state", str "taken") ] in
+  let told d = Option.map (fun d -> (Bson.get_string d "_id", Bson.get_string d "state")) d in
+  equal "as it was" (Some (Some "2", Some "waiting")) (told (find_and_update c waiting taken ~sort:(since 1)));
+  equal "as it is" (Some (Some "3", Some "taken")) (told (find_and_update c waiting taken ~sort:(since 1) ~after:true));
+  equal "some fields" (Some [ "since" ])
+    (Option.map (fun d -> List.map fst (Bson.fields d)) (find_and_update c waiting taken ~fields:(doc [ ("since", int 1); ("_id", int 0) ])));
+  equal "nobody waits" None (find_and_update c waiting taken);
+  equal "nothing was there before" None (find_and_update c waiting (set [ ("since", int 9) ]) ~upsert:true);
+  equal "it is there now" 1 (count c waiting);
+  equal "a mistake in the projection" None
+    (match find_and_remove c waiting ~fields:(doc [ ("a", int 1); ("b", int 0) ]) with d -> d | exception Query.Refused.Refused _ -> None);
+  equal "changed nothing" 1 (count c waiting);
+  equal "the last one goes" (Some (Some "4", Some "taken")) (told (find_and_remove c (doc [ ("state", str "taken") ]) ~sort:(since (-1))));
+  equal "and is gone" 0 (count c (id "4"));
+  equal "no such one" None (find_and_remove c (id "4"));
+  let marks = doc [ ("_id", str "m"); ("marks", Bson.array [ int 1; int 5; int 9 ]) ] in
+  ignore (insert c marks);
+  equal "array filters" (Some [ int 1; int 0; int 0 ])
+    (Option.bind
+       (find_and_update c (id "m") ~after:true ~filters:[ doc [ ("m", doc [ ("$gt", int 4) ]) ] ] (set [ ("marks.$[m]", int 0) ]))
+       (fun d -> Bson.get_list d "marks"));
+  equal "the one that matched" (Some [ int 1 ])
+    (Option.bind (find_one c (query ~selector:(doc [ ("marks", int 1) ]) ~fields:(doc [ ("marks.$", int 1) ]) ())) (fun d -> Bson.get_list d "marks"))
+
+let counting c =
+  equal "nothing" 0 (estimated_count c);
+  ignore (insert_many c (List.init 30 (fun i -> doc [ ("n", int i) ])));
+  equal "all of them" 30 (estimated_count c)
+
 let parts c =
   for i = 1 to 250 do ignore (insert c (doc [ ("_id", int i); ("even", Bson.bool (i mod 2 = 0)) ])) done;
   let ids ?size q = let got = ref [] in iter ?size c q (fun d -> got := Option.get (Bson.get_int d "_id") :: !got); List.rev !got in
@@ -67,7 +166,13 @@ let parts c =
   equal "all of it was seen" 250 (count c (doc [ ("seen", Bson.bool true) ]));
   let stopped = ref 0 in
   (try iter ~size:10 c (query ()) (fun _ -> incr stopped; if !stopped = 15 then raise Boom) with Boom -> ());
-  equal "it can stop" 15 !stopped
+  equal "it can stop" 15 !stopped;
+  let run ?size stages = let got = ref [] in iter_aggregate ?size c stages (fun d -> got := Bson.get_int d "n" :: !got); List.rev !got in
+  let last = doc [ ("$match", doc [ ("_id", doc [ ("$gt", int 240) ]) ]) ] and in_order = doc [ ("$sort", sort) ] in
+  let doubled = doc [ ("$project", doc [ ("n", doc [ ("$multiply", Bson.array [ str "$_id"; int 2 ]) ]) ]) ] in
+  equal "a pipeline" (List.init 10 (fun i -> Some (482 + (2 * i)))) (run ~size:3 [ last; in_order; doubled ]);
+  equal "one that needs all of them" [ Some 250 ] (run [ doc [ ("$group", doc [ ("_id", Bson.Null); ("n", doc [ ("$sum", int 1) ]) ]) ] ]);
+  equal "and one that finds nothing" [] (run [ doc [ ("$match", person "x") ] ])
 
 (* a result of more than the 16 MB that a server puts into one answer *)
 let large c =
@@ -215,6 +320,28 @@ let undone db =
   ignore (insert c (person "bob"));
   refused "the index is back" 11000 (fun () -> ignore (insert c (person "bob")))
 
+(* a server gives the transaction up, whatever the function makes of it *)
+let refused_inside c =
+  ignore (insert c (id "a"));
+  let within what code f =
+    refused what code (fun () ->
+        transaction (fun () ->
+            ignore (insert c (id "b"));
+            (try f () with Query.Refused.Refused _ -> ());
+            ignore (insert c (id "c"))));
+    equal "nothing of it is there" [ "a" ] (ids c)
+  in
+  within "a write that is refused is the end of it, even if that is caught" 11000 (fun () -> ignore (insert c (id "a")));
+  within "one of several" 11000 (fun () -> ignore (write c ~ordered:false [ Insert (id "a"); Insert (id "d") ]));
+  within "or a query" 2 (fun () -> ignore (count c (doc [ ("a", doc [ ("$no", int 1) ]) ])));
+  transaction (fun () ->
+      ignore (insert_many c [ id "b"; id "c" ]);
+      ignore (write c [ one (id "b") (set [ ("n", int 1) ]); Remove { selector = id "c"; multi = false } ]);
+      equal "found inside" (Some 2) (Option.bind (find_and_update c (id "b") (doc [ ("$inc", doc [ ("n", int 1) ]) ]) ~after:true) (fun d -> Bson.get_int d "n"));
+      equal "counted inside" 2 (estimated_count c);
+      ignore (find_and_remove c (id "a")));
+  equal "all of it is there" [ "b" ] (ids c)
+
 let transactions c =
   transaction (fun () ->
       ignore (insert c (person "ada"));
@@ -283,6 +410,35 @@ let live c ~settle =
   add "after" 70;
   equal "nothing after stop" [ "kid"; "last" ] (adults ())
 
+let each_change c ~settle =
+  let told = ref [] in
+  let name what d = (what, Option.value ~default:"" (Bson.get_string d "_id")) in
+  let hear : Backend.change -> unit = function
+    | Inserted d -> told := name "inserted" d :: !told
+    | Updated d -> told := name "updated" d :: !told
+    | Removed (String v) -> told := ("removed", v) :: !told
+    | Removed _ | Unknown -> told := ("?", "") :: !told
+  in
+  let sees what expected =
+    settle (fun () -> List.length !told >= List.length expected);
+    equal what expected (List.rev !told);
+    told := []
+  in
+  ignore (insert c (id "before"));
+  let h = watch c hear in
+  ignore (insert_many c [ id "a"; id "b" ]);
+  sees "documents that are new, and none from before" [ ("inserted", "a"); ("inserted", "b") ];
+  ignore (update c ~multi:false ~upsert:false (id "a") (set [ ("n", int 1) ]));
+  ignore (update c ~multi:false ~upsert:false (id "a") (set [ ("n", int 1) ]));
+  ignore (remove c (id "b"));
+  sees "a change, but not where nothing changed" [ ("updated", "a"); ("removed", "b") ];
+  failing (fun () -> ignore (insert c (id "ghost")));
+  transaction (fun () -> ignore (insert c (id "c")); ignore (remove c (id "before")); equal "not before the end" [] !told);
+  sees "a transaction" [ ("inserted", "c"); ("removed", "before") ];
+  h.stop ();
+  ignore (insert c (id "d"));
+  equal "nothing after stop" [] !told
+
 let window c ~settle =
   let seen = Hashtbl.create 8 in
   let ranks () = List.sort compare (Hashtbl.fold (fun _ d acc -> Option.get (Bson.get_int d "n") :: acc) seen []) in
@@ -310,6 +466,11 @@ let without_transactions db ~settle =
   let on name check = check (collection db name) in
   on "crud" crud;
   on "updates" updates;
+  on "many" many;
+  on "several" several;
+  on "upserts" upserts;
+  on "one_found" one_found;
+  on "counting" counting;
   on "parts" parts;
   on "large" large;
   pipelines db;
@@ -326,4 +487,6 @@ let run ?(settle = fun _ -> ()) db =
   creating db;
   indexes_in_transactions db;
   on "transactions" transactions;
-  on "live" (live ~settle)
+  on "refused_inside" refused_inside;
+  on "live" (live ~settle);
+  on "each_change" (each_change ~settle)

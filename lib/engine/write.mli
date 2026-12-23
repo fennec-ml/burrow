@@ -6,17 +6,24 @@ type work = [ `W ] Catalog.work
 
 type updated = { matched : int; modified : int; upserted : Bson.t option  (** the id of a new document *) }
 
-val insert : t -> work -> Catalog.collection -> Bson.t -> Bson.t
+val command : t -> work -> string -> string -> Bson.t -> unit
+(** What changes the catalog, by the name of the collection. It is in the log for replicas and change streams. *)
+
+val records : t -> work -> Catalog.collection -> Store.db
+(** Where its documents are. A collection begins with this. *)
+
+val insert : t -> work -> Catalog.collection -> ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t
 (** Its id, made here if it has none. *)
 
 val update :
-  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?filters:Bson.t list -> Bson.t -> Bson.t -> updated
+  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated
 
-val remove : t -> work -> Catalog.collection -> multi:bool -> Bson.t -> int
+val remove : t -> work -> Catalog.collection -> multi:bool -> ?vars:Query.Expr.vars -> Bson.t -> int
 
 val find_and_modify :
-  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> [ `Remove | `Update of Bson.t ] ->
-  Bson.t option * Bson.t option * updated
+  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  ?make_id:(unit -> Bson.t) -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
 (** The first document of the query, before and after. *)
 
 val output : t -> work -> Query.Output.t -> Bson.t list -> unit

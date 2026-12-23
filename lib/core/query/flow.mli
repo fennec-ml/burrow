@@ -1,0 +1,39 @@
+(** How documents go through a pipeline. A stage is handed one document after the other and hands on what becomes of it, so
+    that nothing is held but what a stage must remember.
+
+    {[
+      let doubled = Flow.map (fun doc -> Bson.doc [ ("twice", Bson.array [ doc; doc ]) ]) in
+      Flow.run (Flow.compose [ Flow.skip 10; doubled; Flow.limit 5 ]) (List.to_seq docs)
+    ]} *)
+
+type sink = {
+  push : Bson.t -> bool;  (** Takes a document, and says whether it wants more. If it does not, it must not get another. *)
+  finish : unit -> unit;  (** Comes once, after the last document. *)
+}
+
+type stage = sink -> sink
+(** From what takes the documents after it to what takes those before it. What a stage remembers is made here, for one run. *)
+
+val run : ?most:int -> stage -> Bson.t Seq.t -> Bson.t list
+(** Reads no further than the stage wants.
+    @raise Refused.Refused for more than [most] documents in the end *)
+
+val feed : Bson.t Seq.t -> sink -> unit
+(** The documents, or as many of them as are wanted, and the end. *)
+
+val compose : stage list -> stage
+val map : (Bson.t -> Bson.t) -> stage
+val filter : (Bson.t -> bool) -> stage
+val filter_map : (Bson.t -> Bson.t option) -> stage
+val skip : int -> stage
+
+val limit : int -> stage
+(** At least 1. *)
+
+type gathering = { add : Bson.t -> unit; result : unit -> Bson.t Seq.t }
+
+val gather : (unit -> gathering) -> stage
+(** What has nothing to give before it has seen everything. *)
+
+val batches : (Bson.t list -> Bson.t Seq.t) -> stage
+(** For what is cheaper for many at once: the batches grow, from few documents to a few thousand. *)

@@ -18,3 +18,6 @@ exception Impostor
 val run : t -> db:string -> (string * Bson.t) list -> Bson.t
 (** The answer to a command. From several fibers they go one after another.
     @raise Query.Refused.Refused if it is an error *)
+
+val ask : t -> db:string -> (string * Bson.t) list -> Bson.t
+(** The answer, even if it is an error: with its [code], and the [errorLabels] that say what to do about it. *)

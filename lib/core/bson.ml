@@ -167,7 +167,18 @@ and compare_fields a b =
     | c -> c)
 
 let equal a b = a == b || compare a b = 0
-let same (a : t) b = Stdlib.compare a b = 0
+
+let rec same a b =
+  a == b
+  ||
+  match (a, b) with
+  | String x, String y -> String.equal x y
+  | Int x, Int y -> Int.equal x y
+  | Document x, Document y -> List.equal (fun (k, v) (l, w) -> String.equal k l && same v w) x y
+  | Array x, Array y -> List.equal same x y
+  | Float x, Float y -> Int64.equal (Int64.bits_of_float x) (Int64.bits_of_float y) || (Float.is_nan x && Float.is_nan y)
+  | (Int n, Int64 l | Int64 l, Int n) -> (not (is_int32 n)) && Int64.equal (Int64.of_int n) l
+  | _ -> Stdlib.compare a b = 0
 
 let rec hash v =
   match v with

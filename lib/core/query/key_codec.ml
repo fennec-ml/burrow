@@ -76,7 +76,7 @@ and add_fields b d =
   Buffer.add_char b '\000'
 
 let encode v =
-  if v == Query.Path.empty then "\002"
+  if v == Path.empty then "\002"
   else begin
     let b = Buffer.create 32 in
     add b v;

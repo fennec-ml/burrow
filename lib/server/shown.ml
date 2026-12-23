@@ -1,0 +1,36 @@
+(* the fewest digits that are read as the same number *)
+let float f =
+  if Float.is_nan f then "nan"
+  else if Float.is_integer f && Float.abs f < 1e15 then Printf.sprintf "%.1f" f
+  else
+    let exact digits = let s = Printf.sprintf "%.*g" digits f in if float_of_string s = f then Some s else None in
+    Option.get (List.find_map exact [ 15; 16; 17 ])
+
+let hex data = String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c)) (List.of_seq (String.to_seq data)))
+
+let uuid data =
+  let hex = hex data in
+  String.concat "-" (List.map (fun (from, n) -> String.sub hex from n) [ (0, 8); (8, 4); (12, 4); (16, 4); (20, 12) ])
+
+let rec value : Bson.t -> string = function
+  | Null -> "null"
+  | Bool b -> string_of_bool b
+  | Int n -> string_of_int n
+  | Int64 n -> Int64.to_string n
+  | Float f -> float f
+  | Decimal128 s -> s
+  | String s | Symbol s -> "\"" ^ s ^ "\""
+  | Object_id s -> "ObjectId('" ^ s ^ "')"
+  | Date d -> Printf.sprintf "new Date(%Ld)" d
+  | Timestamp { t; i } -> Printf.sprintf "Timestamp(%d, %d)" t i
+  | Binary { subtype = 4; data } when String.length data = 16 -> Printf.sprintf "UUID(\"%s\")" (uuid data)
+  | Binary { subtype; data } -> Printf.sprintf "BinData(%d, %s)" subtype (String.uppercase_ascii (hex data))
+  | Regex { pattern; options } -> "/" ^ pattern ^ "/" ^ options
+  | Code s -> s
+  | Code_with_scope (s, scope) -> Printf.sprintf "CodeWScope(%s, %s)" s (value (Document scope))
+  | Min_key -> "MinKey"
+  | Max_key -> "MaxKey"
+  | Document [] -> "{}"
+  | Array [] -> "[]"
+  | Document fields -> "{ " ^ String.concat ", " (List.map (fun (name, v) -> name ^ ": " ^ value v) fields) ^ " }"
+  | Array l -> "[ " ^ String.concat ", " (List.map value l) ^ " ]"

@@ -9,8 +9,11 @@ val outside : t -> string -> (unit -> unit) -> unit
 val on_commit : (unit -> unit) -> unit
 val current : unit -> t option
 
-val touch : t -> Minimongo.t -> unit
-(* before the first write to a collection in memory, so that it can go back *)
+val step : t -> (unit -> 'a) -> 'a
+(* One operation in it. If that is refused, all later ones are, and so is the transaction. *)
+
+val in_memory : t -> Minimongo.t -> Minimongo.t
+(* the collection as the transaction sees it, for all that reads or writes *)
 
 val in_engine : t -> Burrow.Engine.t -> Burrow.Engine.session
 val in_remote : t -> Driver.database -> Driver.raw

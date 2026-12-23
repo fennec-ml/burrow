@@ -328,9 +328,12 @@ let rec go r step i =
 
 (* ---- patterns ---------------------------------------------------------------------- *)
 
+type plain = { text : string; at_start : bool }
+
 type t = {
   pattern : string;
   options : string;
+  plain : plain option;  (* lib/raw reads this and what is before it from C *)
   regex : Regex.t;
   once : bool;  (* whether there is only one place where it can begin *)
   steps : step array;
@@ -346,6 +349,17 @@ let rec once : Regex.node -> bool = function
   | Alt nodes -> List.for_all once nodes
   | _ -> false
 
+(* a pattern without anything special is a text to look for *)
+let plain_of (node : Regex.node) =
+  let at_start, rest = match node with Seq (At Start :: rest) -> (true, rest) | Seq l -> (false, l) | node -> (false, [ node ]) in
+  match rest with [] -> Some { text = ""; at_start } | [ Text text ] -> Some { text; at_start } | _ -> None
+
+let found { text; at_start } s =
+  let n = String.length text in
+  let last = if at_start then min 0 (String.length s - n) else String.length s - n in
+  let rec from i = i <= last && (stands text n 0 s i || from (i + 1)) in
+  from 0
+
 let compile ?(options = "") pattern =
   String.iter (function 'i' | 'm' | 's' | 'x' | 'u' -> () | c -> Refused.refuse 51108 "invalid flag in regex options: %c" c) options;
   if String.contains pattern '\000' then Refused.refuse 51109 "Regular expression cannot contain a null byte";
@@ -353,7 +367,7 @@ let compile ?(options = "") pattern =
   let b = { regex; steps = [||]; firsts = [||]; count = 0; numbers = 3 * regex.groups; memos = 0 } in
   let matched = add b all Matched in
   let first = build b ~free:(not regex.refers) regex.node matched in
-  { pattern; options; regex; once = once regex.node; steps = b.steps; first; leads = leads b.firsts.(first); numbers = b.numbers; memos = b.memos }
+  { pattern; options; plain = plain_of regex.node; regex; once = once regex.node; steps = b.steps; first; leads = leads b.firsts.(first); numbers = b.numbers; memos = b.memos }
 
 let categories = Letters.categories
 let source t = (t.pattern, t.options)
@@ -374,7 +388,7 @@ let search t r =
   in
   from r.from
 
-let matches t text = search t (run t ~from:0 text) >= 0
+let matches t text = match t.plain with Some plain -> found plain text | None -> search t (run t ~from:0 text) >= 0
 
 let exec t ~from text =
   let r = run t ~from text in

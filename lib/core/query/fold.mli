@@ -1,22 +1,32 @@
-(** What [$sum], [$push] and the others gather, one value at a time. *)
+(** What [$sum], [$push] and the others gather, one value at a time.
+
+    {[
+      let total = Query.Fold.sum () in
+      List.iter total.add prices;
+      total.result ()
+    ]} *)
 
 val missing : Bson.t
 (** Stands for the absence of a value. Compare with [==]. *)
 
+val or_null : Bson.t -> Bson.t
+(** Null for {!missing}. *)
+
 module Table : Hashtbl.S with type key = Bson.t
 
-type t = { add : Bson.t -> unit; result : unit -> Bson.t }
+type t = { add : Bson.t -> unit; result : unit -> Bson.t  (** of all so far; more can be added after it *) }
 
 val sum : unit -> t
 val average : unit -> t
 val min : unit -> t
 val max : unit -> t
 val deviation : sample:bool -> unit -> t
-val first : unit -> t
 val last : unit -> t
 val count : unit -> t
 val push : unit -> t
 val add_to_set : unit -> t
+val concat : unit -> t
+val union : unit -> t
 val merge : unit -> t
 val first_n : int -> unit -> t
 val last_n : int -> unit -> t
@@ -25,3 +35,14 @@ val max_n : int -> unit -> t
 
 val percentiles : float list -> (Bson.t list -> Bson.t) -> unit -> t
 (** The result is made from the value at each percentile. *)
+
+(** {2 Parts of these} *)
+
+val nothing : Bson.t -> bool
+(** Null or {!missing}. *)
+
+val elements : string -> (Bson.t -> unit) -> Bson.t -> unit
+(** The elements of an array for the operator of this name, which takes nothing else. *)
+
+val at_percentiles : float list -> (Bson.t list -> Bson.t) -> int -> (int -> float) -> Bson.t
+(** From so many numbers in order. *)
