@@ -223,6 +223,9 @@ let%test_unit "a client that wants only what is stable" =
           [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
       List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
         [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
+      let more = [ ("getMore", cursor (run (find (("batchSize", i 1) :: strict)))); ("collection", s "c") ] in
+      refused 347 (fun () -> run more);
+      check "a cursor goes on for who says the same" (List.length (batch (run (more @ strict))) = 2);
       let admin = Client.run (server.connect ()) ~db:"admin" in
       ignore (admin [ ("setParameter", i 1); ("requireApiVersion", yes) ]);
       refused 498870 (fun () -> run [ ("ping", i 1) ]);
