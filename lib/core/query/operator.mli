@@ -1,0 +1,29 @@
+(** What the operators of an update do to the value at their path. Where that is, {!Modifier} knows. *)
+
+type context = { doc : Bson.t;  (** as it was before the update *) insert : bool;  (** an upsert is making it *) matched : int option  (** what [$] stands for *) }
+
+type kind =
+  | Puts  (** a value *)
+  | Takes  (** elements out of an array *)
+  | Pushes of (int -> bool)  (** elements into an array: whether one of so many gets them all at its end *)
+
+type t = {
+  change : context -> Bson.t -> Bson.t;
+      (** From the value, or {!Fold.missing}, to the new one. It is the very same, by [==], when there is nothing to do. *)
+  kind : kind;
+}
+
+val compile : string -> Bson.t -> t
+(** From the name of the operator, which is refused if there is none, and its operand for one path. Without [$rename], which
+    has two.
+    @raise Refused.Refused *)
+
+val rename : from:string -> into:string -> t
+(** What happens at the new name. The old one is for [$unset]. *)
+
+val index : string -> int
+(** The element of an array that a name in a path means, or -1. More digits than MongoDB takes for a number are a name. *)
+
+val selector : Bson.t -> Matcher.t
+(** For the elements of an array, which cannot ask about the document around them.
+    @raise Refused.Refused *)

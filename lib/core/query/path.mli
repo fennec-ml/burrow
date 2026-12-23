@@ -19,9 +19,18 @@ val exists : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -
 (** [exists path ~open_last ~missing test doc]: whether [test] holds for some value at the path. [open_last] also offers the
     elements of an array found there. [missing] answers for a document without the field. *)
 
-val position : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -> int
-(** For a document that satisfies {!exists}: which element of the first array on the way does, or -1 without one. An array
-    that the path goes into by a number does not count. *)
+val position : t -> missing:int -> at_end:(opened:bool -> Bson.t -> int) -> Bson.t -> int
+(** Which element of the first array on the way leads to what is asked for, where {!exists} says only whether one does. An
+    array that the path goes into by a number does not count. [at_end] says it of the value at the end, [opened] unless a
+    number led there, and [missing] of a document without the field. *)
+
+val alone : int
+(** It is there, but not in an array. *)
+
+val nowhere : int
+
+val first : (Bson.t -> bool) -> Bson.t list -> int
+(** The number of the first that passes, or {!nowhere}. *)
 
 val get : Bson.t -> string -> Bson.t option
 (** Through documents only; [None] when an array is in the way. *)

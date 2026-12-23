@@ -1,6 +1,6 @@
 open Refused
 
-type matched = Replace | Keep | Merge | Fail | Pipeline of (string * Expr.t * Bson.t ref) list * (Bson.t -> Bson.t)
+type matched = Replace | Keep | Merge | Fail | Pipeline of (string * Expr.t * Bson.t ref) list * Modifier.t
 type how = Out | Into of { on : string list; matched : matched; unmatched : [ `Insert | `Discard | `Fail ] }
 type t = { db : string option; into : string; how : how }
 
@@ -39,7 +39,7 @@ let merge (spec : Bson.t) =
       let incoming = [ ("new", Bson.String "$$ROOT") ] in
       let given = match part "let" with Some v -> List.filter (fun (k, _) -> k <> "new") (Bson.fields v) @ incoming | None -> incoming in
       let lets = List.map (fun (name, e) -> (name, Expr.compile e, ref Bson.Null)) given in
-      Pipeline (lets, Aggregate.update ~vars:(List.map (fun (name, _, cell) -> (name, cell)) lets) stages)
+      Pipeline (lets, Modifier.compile ~vars:(List.map (fun (name, _, cell) -> (name, cell)) lets) (Array stages))
     | Some v -> refuse (match v with String _ -> 2 | _ -> 14) "%s is not a value for $merge.whenMatched" (Bson.to_string v)
   in
   (match (matched, part "let") with Pipeline _, _ | _, None -> () | _ -> refuse 51199 "Cannot use 'let' variables with 'whenMatched' mode that is not a pipeline");
@@ -59,52 +59,58 @@ let rec split = function
   | stage :: rest -> let rest, output = split rest in (stage :: rest, output)
 
 type target = {
-  find : Bson.t -> Bson.t option;
+  indexes : Key.spec list;
   insert : Bson.t -> unit;
-  replace : Bson.t -> Bson.t -> unit;
+  update : Bson.t -> Modifier.t -> bool;
   clear : unit -> unit;
-  unique : string list -> bool;
 }
+
+(* What tells which document of the target is meant. *)
+let key on ~sparse doc =
+  let value path =
+    let rec at (v : Bson.t) names =
+      match (v, names) with
+      | Array _, _ -> refuse 51185 "$merge write error: 'on' field '%s' is an array" path
+      | _, [] -> v
+      | _, name :: rest -> at (Option.value ~default:Bson.Null (Bson.get v name)) rest
+    in
+    match at doc (String.split_on_char '.' path) with
+    | Null when sparse -> refuse 51132 "$merge write error: 'on' field '%s' cannot be missing or null, as the index on it is sparse" path
+    | v -> (path, v)
+  in
+  Bson.Document (List.map value on)
+
+(* Each document becomes an update of the one that is there. If none is, it is inserted as it is. *)
+let merge_into target ~on ~matched ~unmatched docs =
+  let supports (i : Key.spec) =
+    i.unique && i.partial = None && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.fields) = List.sort compare on
+  in
+  let sparse =
+    on <> [ "_id" ]
+    && match List.find_opt supports target.indexes with Some i -> i.sparse | None -> refuse 51183 "Cannot find index to verify that join fields will be unique"
+  in
+  let nothing = Modifier.compile (Array []) in
+  let change doc =
+    match matched with
+    | Fail | Keep -> nothing
+    | Replace -> Modifier.compile doc
+    | Merge -> Modifier.compile (Document [ ("$set", doc) ])
+    | Pipeline (lets, change) ->
+      let give (name, e, cell) = match Expr.run e doc with v when v == Expr.missing -> refuse 17276 "Use of undefined variable: %s" name | v -> cell := v in
+      List.iter give lets;
+      change
+  in
+  let one (key, doc) =
+    let is_new = matched = Fail || (List.mem "_id" on && Bson.get doc "_id" = None) in
+    let found = (not is_new) && target.update key (change doc) in
+    if (not found) && unmatched = `Insert then target.insert doc;
+    found
+  in
+  let found = List.map one (List.map (fun doc -> (key on ~sparse doc, doc)) docs) in
+  if unmatched = `Fail && List.mem false found then
+    refuse 13113 "$merge could not find a matching document in the target collection for at least one document in the source collection"
 
 let write t target docs =
   match t.how with
   | Out -> target.clear (); List.iter target.insert docs
-  | Into { on; matched; unmatched } ->
-    if on <> [ "_id" ] && not (target.unique on) then refuse 51183 "Cannot find index to verify that join fields will be unique";
-    let one doc =
-      let value name =
-        match Bson.get doc name with
-        | Some Null | None -> refuse 51132 "$merge write error: 'on' field '%s' cannot be missing, null or undefined" name
-        | Some (Array _) -> refuse 51185 "$merge write error: 'on' field '%s' cannot be an array" name
-        | Some v -> (name, Bson.Document [ ("$eq", v) ])
-      in
-      if on = [ "_id" ] && Bson.get doc "_id" = None then target.insert doc
-      else begin
-        let selector = Bson.Document (List.map value on) in
-        let put old now =
-          let id d = Bson.get d "_id" in
-          match (id old, id now) with
-          | Some a, Some b when not (Bson.same a b) ->
-            refuse 66 "$merge failed to update the matching document, did you attempt to modify the _id or the shard key?"
-          | Some a, None -> target.replace selector (Document (("_id", a) :: Bson.fields now))
-          | _ -> if not (Bson.same old now) then target.replace selector now
-        in
-        match (target.find selector, matched) with
-        | None, _ -> (
-          match unmatched with
-          | `Insert -> target.insert doc
-          | `Discard -> ()
-          | `Fail -> refuse 13113 "$merge could not find a matching document in the target collection for at least one document in the source collection")
-        | Some _, Keep -> ()
-        | Some _, Fail -> refuse 11000 "$merge found a matching document, which whenMatched: fail does not allow"
-        | Some old, Replace -> put old doc
-        | Some old, Merge ->
-          let both = Fold.merge () in
-          List.iter both.add [ old; doc ];
-          put old (both.result ())
-        | Some old, Pipeline (lets, change) ->
-          List.iter (fun (_, e, cell) -> cell := Expr.run e doc) lets;
-          put old (change old)
-      end
-    in
-    List.iter one docs
+  | Into { on; matched; unmatched } -> merge_into target ~on ~matched ~unmatched docs

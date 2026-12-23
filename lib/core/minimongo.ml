@@ -163,7 +163,7 @@ let event op place ?new_doc ?old_doc doc = { op; id = Diff.id_to_string (id_of d
 
 let with_id t doc =
   match Bson.get doc "_id" with
-  | Some id -> Id.check id; doc
+  | Some id -> Id.check id; Id.first doc
   | None -> Bson.Document (("_id", String (t.gen_id ())) :: Bson.fields doc)
 
 let store s at doc = { s with docs = Docs.add at doc s.docs; indexes = List.map (remember ~check:true at doc) s.indexes }
@@ -179,7 +179,7 @@ let adding s doc =
 
 let insert t doc =
   commit t (fun s ->
-      let doc = with_id t doc in
+      let doc = Calendar.stamp (with_id t doc) in
       (adding s doc, [ event Insert s.next ~new_doc:doc doc ], Diff.id_to_string (id_of doc)))
 
 let put t doc =
@@ -192,8 +192,8 @@ let put t doc =
         if Bson.same old doc then (s, [], ())
         else (replacing s at old doc, [ event Update at ~new_doc:doc ~old_doc:old doc ], ()))
 
-let modify t ?(upsert = false) ?filters query change =
-  let q = Observer.query query and change = Modifier.compile ?filters change in
+(* the documents a query finds, changed: each as it was, if it was there, and as it is *)
+let rewrite t ~upsert (q : Observer.query) change =
   let positional = Modifier.positional change in
   commit t (fun s ->
       match List.of_seq (placed s q) with
@@ -214,8 +214,14 @@ let modify t ?(upsert = false) ?filters query change =
         let s, events, changed = List.fold_left one (s, [], []) found in
         (s, List.rev events, List.rev changed))
 
-let update t ?(multi = false) ?upsert ?filters selector change =
-  List.length (modify t ?upsert ?filters (Backend.query ~selector ~limit:(if multi then 0 else 1) ()) change)
+let modify t ?(upsert = false) ?filters query change =
+  let change = Modifier.compile ?filters change in
+  let q = Observer.query query in
+  if upsert then Modifier.check_upsert q.selector;
+  rewrite t ~upsert q change
+
+let one_or_all ~multi selector = Backend.query ~selector ~limit:(if multi then 0 else 1) ()
+let update t ?(multi = false) ?upsert ?filters selector change = List.length (modify t ?upsert ?filters (one_or_all ~multi selector) change)
 
 let removing (s, events) (at, old) =
   ( { s with docs = Docs.remove at s.docs; ids = By_value.remove (id_of old) s.ids; indexes = List.map (forget at old) s.indexes },
@@ -321,16 +327,11 @@ let aggregate ?others t stages =
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
     let before = tx_snapshot target in
-    let unique fields =
-      let same (_, i) = i.spec.unique && i.spec.partial = None && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.spec.fields) = List.sort compare fields in
-      List.exists same (state (find target ())).indexes
-    in
     let ops =
-      { Output.find = (fun selector -> find_one target ~selector ());
+      { Output.indexes = List.map (fun (_, i) -> i.spec) (Atomic.get target.state).indexes;
         insert = (fun d -> ignore (insert target d));
-        replace = (fun selector d -> ignore (update target selector d));
-        clear = (fun () -> ignore (remove target (Document [])));
-        unique }
+        update = (fun selector change -> rewrite target ~upsert:false (Observer.query (one_or_all ~multi:false selector)) change <> []);
+        clear = (fun () -> ignore (remove target (Document []))) }
     in
     (try Output.write o ops docs with e -> tx_restore target before; raise e);
     []

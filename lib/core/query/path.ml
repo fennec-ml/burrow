@@ -53,26 +53,36 @@ and element path ~open_last ~missing test i (v : Bson.t) =
      | Some rest, (Document _ | Array _) -> exists rest ~open_last ~missing test v
      | Some _, _ -> false
 
+let alone = -1 and nowhere = -2
+
+let first test l =
+  let rec go i = function [] -> nowhere | v :: more -> if test v then i else go (i + 1) more in
+  go 0 l
+
 (* An element that a number in the path leads to was named, not found; the search goes on inside of it. *)
-let rec position path ~open_last ~missing test (v : Bson.t) =
-  let rec first i = function
-    | [] -> -1
-    | (v : Bson.t) :: more -> (
-      match (v, path.rest) with
-      | Document fields, _ when in_fields path ~open_last ~missing test fields -> i
-      | (Document _ | Array _), Some rest when i = path.index && exists rest ~open_last ~missing test v -> position rest ~open_last ~missing test v
-      | _, None when i = path.index && test v -> -1
-      | _ -> first (i + 1) more)
-  in
-  let rec first_value i = function [] -> -1 | v :: more -> if test v then i else first_value (i + 1) more in
+let rec position path ~missing ~at_end (v : Bson.t) =
   match v with
-  | Array elements -> first 0 elements
   | Document fields -> (
     match (Bson.field path.name fields, path.rest) with
-    | Some v, Some rest -> position rest ~open_last ~missing test v
-    | Some (Array elements), None when open_last -> first_value 0 elements
-    | _ -> -1)
-  | _ -> -1
+    | None, _ -> missing
+    | Some v, None -> at_end ~opened:true v
+    | Some v, Some rest -> position rest ~missing ~at_end v)
+  | Array elements ->
+    let named i (e : Bson.t) =
+      match (path.rest, e) with
+      | _ when i <> path.index -> nowhere
+      | None, _ -> at_end ~opened:false e
+      | Some rest, (Document _ | Array _) -> position rest ~missing ~at_end e
+      | Some _, _ -> nowhere
+    in
+    let rec go i = function
+      | [] -> nowhere
+      | e :: more ->
+        if (match e with Bson.Document _ -> position path ~missing ~at_end e | _ -> nowhere) <> nowhere then i
+        else ( match named i e with found when found <> nowhere -> found | _ -> go (i + 1) more)
+    in
+    go 0 elements
+  | _ -> missing
 
 let rec get_from path (v : Bson.t) =
   match v with
