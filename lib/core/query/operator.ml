@@ -181,10 +181,17 @@ let add_to_set (operand : Bson.t) =
     | Document (("$each", _) :: _) -> refuse 2 "Found unexpected fields after $each in $addToSet: %s" (Bson.to_string operand)
     | v -> [ v ]
   in
+  let new_in l =
+    if Wide.few values then
+      let add added v = if List.exists (Bson.equal v) l || List.exists (Bson.equal v) added then added else v :: added in
+      List.rev (List.fold_left add [] values)
+    else
+      let there = Fold.table l in
+      List.filter (fun v -> (not (Fold.Table.mem there v)) && (Fold.Table.add there v (); true)) values
+  in
   let change v =
     let l = elements "$addToSet" v in
-    let add added v = if List.exists (Bson.equal v) l || List.exists (Bson.equal v) added then added else v :: added in
-    match List.fold_left add [] values with [] when v != missing -> None | added -> Some (Bson.Array (l @ List.rev added))
+    match new_in l with [] when v != missing -> None | added -> Some (Bson.Array (l @ added))
   in
   { change = (fun _ v -> change v); kind = Pushes (fun _ -> true) }
 
@@ -207,7 +214,7 @@ let pull (operand : Bson.t) =
      | _ -> Bson.equal operand)
 
 let pull_all : Bson.t -> t = function
-  | Array l -> without "$pullAll" (fun e -> List.exists (Bson.equal e) l)
+  | Array l -> without "$pullAll" (if Wide.few l then fun e -> List.exists (Bson.equal e) l else Fold.Table.mem (Fold.table l))
   | v -> refuse 2 "$pullAll requires an array argument but was given a %s" (type_name v)
 
 let pop (operand : Bson.t) =

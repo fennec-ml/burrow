@@ -103,6 +103,8 @@ let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   if server.Server.tuning.needs_version && not (Fields.there cmd "apiVersion") then
     Refused.refuse 498870 "The apiVersion parameter is required, please configure your MongoClient's API version";
   let db = match Fields.text cmd "$db" with Some db -> db | None -> Fields.missing c.name "$db" in
+  if db = "" then Refused.refuse 73 "Invalid database name: ''";
+  if String.contains db '.' then Refused.refuse 73 "'.' is an invalid character in a db name: %s" db;
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.sessions) session;

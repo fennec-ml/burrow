@@ -3,12 +3,6 @@ open Term
 
 let a_name = "a string as the name of the field"
 
-(* in the place of the field of that name, or behind the others *)
-let[@tail_mod_cons] rec put name v = function
-  | [] -> [ (name, v) ]
-  | (k, _) :: rest when String.equal k name -> (name, v) :: rest
-  | field :: rest -> field :: put name v rest
-
 let without name = List.filter (fun (k, _) -> not (String.equal k name))
 
 (* where a name comes more than once, its last value in the place of the first *)
@@ -60,7 +54,7 @@ let set c =
   Computed
     (fun env ->
       match value env input with
-      | Document d -> ( match value env v with v when v == missing -> Document (without name d) | v -> Document (put name v d))
+      | Document d -> ( match value env v with v when v == missing -> Document (without name d) | v -> Document (Fold.put name v d))
       | v when nothing v -> Null
       | v -> needs 4161105 c.op "an object" v)
 

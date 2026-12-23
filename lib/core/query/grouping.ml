@@ -34,8 +34,11 @@ let by (id : Bson.t) =
     Option.map (fun paths -> (paths, id)) (all (fun (_, v) -> field v) parts)
   | _ -> None
 
+(* one with very many fields is made where others can go on in between *)
+let few = Wide.few
+
 let of_group : Bson.t -> t option = function
-  | Document (("_id", id) :: outputs) -> (
+  | Document (("_id", id) :: outputs) when few outputs && few (Bson.fields id) -> (
     match (by id, all (fun (_, spec) -> fold spec) outputs) with
     | Some (by, id), Some folds -> Some { by; folds; id; names = List.map fst outputs }
     | _ -> None)

@@ -68,7 +68,9 @@ let path scope s =
 
 let[@tail_mod_cons] rec present env = function
   | [] -> []
-  | (name, t) :: rest -> ( match value env t with v when v == missing -> present env rest | v -> (name, v) :: present env rest)
+  | (name, t) :: rest -> (
+    turn env;
+    match value env t with v when v == missing -> present env rest | v -> (name, v) :: present env rest)
 
 let document fields =
   if List.for_all (fun (_, t) -> is_constant t) fields then Constant (Document (present nowhere fields))
@@ -95,10 +97,12 @@ and term scope (e : Bson.t) =
     match operator op with Some f -> f { op; arg; scope } | None -> refuse 168 "there is no operator '%s'" op)
   | Document ((op, _) :: _) when Bson.is_operator_key op -> refuse 15983 "nothing can stand beside an operator: %s" (Bson.to_string e)
   | Document fields ->
+    let seen = Hashtbl.create 8 in
     let add read (name, e) =
       Path.check_name name;
       if String.contains name '.' then refuse 16412 "'%s' is a path, and no name for a field" name;
-      if List.mem_assoc name read then refuse 16406 "there are two fields '%s'" name;
+      if Hashtbl.mem seen name then refuse 16406 "there are two fields '%s'" name;
+      Hashtbl.add seen name ();
       (name, build scope e) :: read
     in
     document (List.rev (List.fold_left add [] fields))
@@ -120,7 +124,7 @@ let truthy = truthy
 (* It is enough to look at the text of an expression: what is no path is a constant, or the name of something. *)
 let fields e =
   let exception Whole in
-  let add name found = let top = Path.top name in if List.mem top found then found else top :: found in
+  let add name found = Path.top name :: found in
   let rec go found (e : Bson.t) =
     match e with
     | String s when String.starts_with ~prefix:"$$ROOT" s || String.starts_with ~prefix:"$$CURRENT" s -> raise Whole
@@ -137,4 +141,4 @@ let fields e =
         found d
     | _ -> found
   in
-  match go [] e with found -> Some found | exception Whole -> None
+  match go [] e with found -> Some (List.sort_uniq String.compare found) | exception Whole -> None

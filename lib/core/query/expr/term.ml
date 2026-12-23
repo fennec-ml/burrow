@@ -67,7 +67,13 @@ let rec spend op left (v : Bson.t) =
   if left < 0 then refuse 146 "%s would use too much memory and cannot spill" op;
   left
 
-and spend_elements op left = function [] -> left | v :: rest -> spend_elements op (spend op left v) rest
+(* others go on after some thousand elements *)
+and spend_elements op left = function
+  | [] -> left
+  | v :: rest ->
+    if left land 0xffff < 16 then Pace.now ();
+    spend_elements op (spend op left v) rest
+
 and spend_fields op left = function [] -> left | (name, v) :: rest -> spend_fields op (spend op (left - String.length name) v) rest
 
 let check_text n = if n >= Limits.largest then refuse 10334 "text too large: %d bytes" n

@@ -14,6 +14,12 @@ val or_null : Bson.t -> Bson.t
 
 module Table : Hashtbl.S with type key = Bson.t
 
+val put : string -> 'a -> (string * 'a) list -> (string * 'a) list
+(** In the place of the field with this name, or behind the others. *)
+
+val table : Bson.t list -> unit Table.t
+(** To ask whether a value is one of these. *)
+
 type t = { add : Bson.t -> unit; result : unit -> Bson.t  (** of all so far; more can be added after it *) }
 
 val sum : unit -> t
