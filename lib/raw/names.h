@@ -37,16 +37,18 @@
 #define point_of burrow_point_of
 /* polygon.h */
 #define polygon_has burrow_polygon_has
+/* found.h */
+#define check burrow_check
+#define raw_list burrow_raw_list
 /* key.h */
 #define behind burrow_behind
 #define encode burrow_encode
 #define encode_for_sort burrow_encode_for_sort
-#define has_number burrow_has_number
+#define put burrow_put_bytes
+#define turn_around burrow_turn_around
+/* path.h */
 #define values_at burrow_values_at
 /* scan.h */
 #define batch_of burrow_batch_of
-#define check burrow_check
-#define item_of burrow_item_of
-#define raw_list burrow_raw_list
 
 #endif
