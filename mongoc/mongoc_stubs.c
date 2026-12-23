@@ -12,8 +12,8 @@
 #include <stdatomic.h>
 #include <string.h>
 #include <unistd.h>
-#ifdef __linux__
-#include <sys/eventfd.h>
+#ifdef MONGOC_ENABLE_SSL_OPENSSL
+#include <openssl/crypto.h>
 #endif
 
 #include <caml/mlvalues.h>
@@ -111,8 +111,7 @@ static void hand_in(job *j) {
   job *newest = atomic_load(&j->home->done);
   int bell = j->home->bell;
   do j->next = newest; while (!atomic_compare_exchange_weak(&j->home->done, &newest, j));
-  uint64_t one = 1;
-  if (!newest) (void)!write(bell, &one, sizeof one);
+  if (!newest) (void)!write(bell, "", 1);
 }
 
 /* ---- connections --------------------------------------------------------------------------------------------------- */
@@ -655,6 +654,10 @@ static struct custom_operations pool_ops = {"burrow.mongoc.pool", forget_pool, c
   custom_serialize_default, custom_deserialize_default, custom_compare_ext_default, custom_fixed_length_default};
 
 value burrow_mongoc_init(value unit) {
+#ifdef OPENSSL_INIT_NO_ATEXIT
+  /* When a program ends it does not wait for our threads, and OpenSSL would take away what they are using. */
+  OPENSSL_init_crypto(OPENSSL_INIT_NO_ATEXIT, NULL);
+#endif
   /* what goes wrong is in the exception, and a library does not write to stderr */
   mongoc_log_set_handler(NULL, NULL);
   mongoc_init();
@@ -892,16 +895,11 @@ value burrow_mongoc_drop(value v) {
 value burrow_mongoc_inbox(value unit) {
   (void)unit;
   int ends[2];
-#ifdef __linux__
-  ends[0] = ends[1] = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-  if (ends[0] < 0) caml_failwith(strerror(errno));
-#else
   if (pipe(ends)) caml_failwith(strerror(errno));
   for (int i = 0; i < 2; i++) {
     fcntl(ends[i], F_SETFL, O_NONBLOCK);
     fcntl(ends[i], F_SETFD, FD_CLOEXEC);
   }
-#endif
   inbox *in = bson_malloc0(sizeof *in);
   in->readable = ends[0];
   in->bell = ends[1];

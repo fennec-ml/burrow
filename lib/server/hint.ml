@@ -28,6 +28,13 @@ let index ?tx c (hint : Bson.t option) =
 
 let name ?tx c hint = Option.map (fun (spec : Key.spec) -> spec.name) (index ?tx c hint)
 
+let keys cmd =
+  let given name = match Bson.get cmd name with Some (Bson.Document (_ :: _) as key) -> Some key | _ -> None in
+  let min = given "min" and max = given "max" in
+  let names key = List.map fst (Bson.fields key) in
+  if min <> None && max <> None && Option.map names min <> Option.map names max then Refused.refuse 51176 "min and max must have the same field names";
+  (min, max)
+
 let within ?tx c hint selector =
   match index ?tx c hint with
   | Some { partial = Some (only, _); _ } -> both selector only

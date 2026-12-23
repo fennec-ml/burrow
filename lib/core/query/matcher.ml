@@ -381,6 +381,7 @@ let compile ?vars selector =
 
 let matches t doc = passes t.test doc
 let node t = t.node
+let id t = match t.node with Field ("_id", Eq (Null | Array _)) -> None | Field ("_id", Eq v) -> Some v | _ -> None
 let simplified t = simplify t.node
 let test t = t.test
 let rec missing = function Not l -> not (List.for_all missing l) | c -> holds_missing c

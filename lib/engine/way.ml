@@ -35,12 +35,31 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     estimate = estimate w.txn records;
     costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
 
-let insisting (w : _ Catalog.work) (c : Catalog.collection) name (all : _ Plan.collection) =
+let from_key_to_key (source : unit Plan.source) (spec : Key.spec) ~min ~max : Plan.range =
+  let key v =
+    if List.map fst (Bson.fields v) <> List.map (fun (f : Key.field) -> f.name) spec.fields then
+      Refused.refuse 51174 "The index chosen is not compatible with min/max";
+    let key = Key.key spec (List.map snd (Bson.fields v)) and most = Index.whole source in
+    if String.length key > most then Refused.refuse 72 "min and max can have no more than %d bytes in Burrow" most;
+    key
+  in
+  let lo = Option.fold ~none:"" ~some:key min and hi = Option.map key max in
+  if Option.fold ~none:false ~some:(fun hi -> String.compare hi lo <= 0) hi then
+    Refused.refuse 51175 "The value provided for min() does not come before the value provided for max() in the hinted index";
+  { lo; hi }
+
+(* with the index that somebody has named, and there from one key to another if that was said, too *)
+let insisting (w : _ Catalog.work) (c : Catalog.collection) ({ index; min; max; _ } : Catalog.hint) (all : _ Plan.collection) selector order ~reading ~wanted =
   let id_index = match Catalog.kind w c with Clustered { name; _ } -> name | _ -> Key.id.name in
-  let indexes = List.filter (fun (i : Catalog.index) -> String.equal i.spec.name name && not i.spec.hidden) all.indexes in
-  let by_id = all.by_id && String.equal name id_index in
+  let indexes = List.filter (fun (i : Catalog.index) -> String.equal i.spec.name index && not i.spec.hidden) all.indexes in
+  let by_id = all.by_id && String.equal index id_index in
   if indexes = [] && not by_id then Refused.refuse 2 "hint provided does not correspond to an existing index";
-  { all with indexes; by_id; insisted = indexes <> [] }
+  if Sorter.natural order then Refused.refuse 2 "index hint not allowed with $natural sort order";
+  let plan = Plan.choose { all with indexes; by_id; insisted = indexes <> [] } selector order ~reading ~wanted in
+  if min = None && max = None then plan
+  else
+    let range = match indexes with i :: _ -> from_key_to_key (Entries ()) i.spec ~min ~max | [] -> from_key_to_key Records Key.id ~min ~max in
+    { (Plan.within (fun _ -> range) plan) with whole = false }
 
 let shown plan = Plan.map about plan
 let again (w : _ Catalog.work) (c : Catalog.collection) plan = { plan; look = Option.map (fun effort -> Effort.look effort c.name (shown plan)) w.effort }
@@ -51,9 +70,8 @@ let instead (w : _ Catalog.work) way plan =
   | _ -> { plan; look = None }
 
 let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~reading ~wanted =
-  let all = collection w c records in
-  let all = match w.hint with Some (name, index) when String.equal name c.name -> insisting w c index all | _ -> all in
-  Index.fitting (Plan.choose all selector order ~reading ~wanted)
+  let choose = match w.hint with Some hint when String.equal hint.on c.name -> insisting w c hint | _ -> Plan.choose in
+  Index.fitting (choose (collection w c records) selector order ~reading ~wanted)
 
 let choose w (c : Catalog.collection) records selector order ~reading ~wanted =
   let plan = plan w c records selector order ~reading ~wanted in

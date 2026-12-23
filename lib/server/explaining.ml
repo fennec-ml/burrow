@@ -9,8 +9,8 @@ type verbosity = Planner | Stats | All_plans
 
 (* how many documents come out *)
 let found (ask : Ask.t) (asked : Asked.t) e c =
-  let { Stages.sort; skip; limit; hint; _ } = asked.looks_for in
-  let cursor = Engine.cursor e ?hint ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit ~fields:(Bson.doc [ ("_id", Int 1) ]) c asked.selector in
+  let { Stages.sort; skip; limit; hint; min; max; _ } = asked.looks_for in
+  let cursor = Engine.cursor e ?hint ?min ?max ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit ~fields:(Bson.doc [ ("_id", Int 1) ]) c asked.selector in
   let next () = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) cursor ~docs:1000 ~bytes:max_int in
   let rec go n = if Engine.at_end cursor then n else go (n + List.length (next ())) in
   go 0
@@ -34,6 +34,9 @@ let ran ask asked =
 
 (* ---- what is told ------------------------------------------------------------------------------------------------- *)
 
+(* whether nothing is done with what is found *)
+let is_a_find (asked : Asked.t) = asked.rest = [] && asked.output = None && not asked.near
+
 (* MongoDB says nothing of a query for which it needs no plan *)
 let needs_a_plan (ask : Ask.t) (asked : Asked.t) stages =
   (asked.base <> None || List.mem ask.name [ "find"; "aggregate"; "distinct" ])
@@ -45,7 +48,7 @@ let planner (ask : Ask.t) (asked : Asked.t) stages =
     (("namespace", Bson.String asked.looks_for.ns)
      :: (if needs_a_plan ask asked stages then [ ("parsedQuery", Parsed.selector asked.looks_for.selector) ] else [])
     @ [ no "indexFilterSet" ]
-    @ (if ask.name = "aggregate" && asked.rest = [] && asked.output = None then [ ("optimizedPipeline", Bson.Bool true) ] else [])
+    @ (if ask.name = "aggregate" && is_a_find asked then [ ("optimizedPipeline", Bson.Bool true) ] else [])
     @ [ no "maxIndexedOrSolutionsReached"; no "maxIndexedAndSolutionsReached"; no "maxScansToExplodeReached"; no "prunedSimilarIndexes";
         ("winningPlan", Stages.planned stages); ("rejectedPlans", Array []) ])
 
@@ -88,21 +91,23 @@ let whole (ask : Ask.t) parts =
   Answer.values ((("explainVersion", Bson.str "1") :: parts) @ [ ("command", command); ("serverInfo", Status.about ask) ])
 
 let tell (ask : Ask.t) (asked : Asked.t) ~verbosity shown =
-  let plan = Asked.plan ask asked in
   let ran = if verbosity = Planner then None else Some (ran ask asked) in
   let look = List.nth_opt (Effort.looks (Ask.effort ask)) 0 in
+  (* if it was done, then in the way in which it was *)
+  let plan = match look with Some look -> Some look.plan | None -> Asked.plan ask asked in
   let stages = shown ?work:(Option.map (fun ran : Stages.work -> { look; given = ran.given }) ran) plan in
   let found =
     ("queryPlanner", planner ask asked stages)
     :: match ran with Some ran -> [ ("executionStats", stats ask ran stages ~verbosity) ] | None -> []
   in
-  if asked.rest = [] && asked.output = None then whole ask found
+  if is_a_find asked then whole ask found
   else
     (* a projection that is shown as a part of the find was run as the first stage behind it *)
     let arrived = List.map snd (Effort.stages (Ask.effort ask)) in
     let arrived = List.drop (List.length arrived - List.length asked.rest) arrived in
     let work = Option.map (fun ran -> (arrived, ran.given)) ran in
-    whole ask [ ("stages", in_stages ask ("$cursor", Bson.Document found) asked.rest ?output:asked.output work) ]
+    let cursor = if asked.near then "$geoNearCursor" else "$cursor" in
+    whole ask [ ("stages", in_stages ask (cursor, Bson.Document found) asked.rest ?output:asked.output work) ]
 
 (* ---- each command ----------------------------------------------------------------------------------------------------- *)
 

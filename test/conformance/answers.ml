@@ -31,7 +31,7 @@ let rec plain : B.t -> B.t = function
 let show v = Ejson.to_string (plain v)
 
 (* of these it has the types of the numbers too *)
-let shown topic = if List.mem topic [ "update"; "changes"; "output" ] then Ejson.to_string else show
+let shown topic = if List.mem topic [ "update"; "changes"; "output"; "stages" ] then Ejson.to_string else show
 
 let said show f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
 let expected show v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v
@@ -102,6 +102,7 @@ let indexes kind ~fresh q =
 
 let stages = function B.Array l -> l | _ -> failwith "a pipeline is an array"
 let aggregate kind c q = B.array (kind.aggregate c (stages q))
+let aggregate_of kind collection q = aggregate kind (collection (Option.get (B.get_string q "from"))) (field q "ask")
 
 let update kind c q =
   kind.clear c;
@@ -155,10 +156,12 @@ let memory =
       (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after ~options:s.options);
     clear = (fun c -> ignore (Minimongo.remove c (B.doc []))) }
 
-let filled ?(indexes = []) name =
+let filled ?(indexes = []) ?(places = []) name =
   let c = Minimongo.create () in
   List.iter (fun d -> ignore (Minimongo.insert c d)) (docs name);
-  List.iter (fun f -> Minimongo.ensure_index c ~name:f ~keys:(B.doc [ (f, B.int 1) ]) ~unique:false ~sparse:false) indexes;
+  let index of_ f = Minimongo.ensure_index c ~name:f ~keys:(B.doc [ (f, of_) ]) ~unique:false ~sparse:false in
+  List.iter (index (B.int 1)) indexes;
+  List.iter (fun (f, kind) -> index (B.str kind) f) places;
   c
 
 (* an index must not change an answer *)
@@ -176,10 +179,17 @@ let topics =
     ("distinct", both "docs" [ "age"; "tags"; "a.b" ] "distinct" distinct);
     ("what an index refuses", fun () -> ask "indexes" (indexes memory ~fresh:Minimongo.create));
     ("places", found "places" [] "geo");
+    ("from near to far",
+     fun () ->
+       let c = filled "places" ~places:[ ("at", "2dsphere"); ("p", "2d") ] in
+       List.iter (fun (name, c) -> Hashtbl.replace others name c) [ ("places", c); ("docs", filled "docs") ];
+       (* in memory nothing needs an index, and every collection is there *)
+       List.filter (fun r -> not (List.mem r.mongod [ "refused with 291"; "refused with 26" ])) (ask "nearby" (aggregate memory c)));
     ("matching", fun () -> ask "matching" (matching memory (filled "values")) @ ask "matching" (matching memory (filled "values" ~indexes:[ "a" ])));
     ("update", fun () -> ask "update" (update memory (Minimongo.create ())));
     ("change streams", fun () -> ask "changes" changes);
     ("aggregate", fun () -> Hashtbl.replace others "others" (filled "others"); ask "aggregate" (aggregate memory (filled "docs")));
+    ("stages", fun () -> Hashtbl.replace others "others" (filled "others"); ask "stages" (aggregate_of memory filled));
     ("$out and $merge",
      fun () ->
        let target = Minimongo.create () in
