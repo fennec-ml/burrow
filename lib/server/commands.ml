@@ -48,7 +48,8 @@ let reading =
   [ command "find" Reads ~reads:true ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
     command "count" Reads ~reads:true ~transaction:(Outside count_in_transaction) Reading.count_fields Reading.count;
     command "distinct" Reads ~reads:true ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
-    command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~reads:true ~transaction:Inside Pipelines.fields Pipelines.aggregate;
+    command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~reads:true ~transaction:Inside Pipelines.fields
+      (Pipelines.aggregate ~explain:Explaining.pipeline);
     command "getMore" Reads ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
     command "killCursors" Reads ~transaction:Inside ~needed:[ "cursors" ] Batches.kill Batches.kill_cursors ]
 

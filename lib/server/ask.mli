@@ -16,10 +16,14 @@ type t = {
   session : string option;  (** see {!Session.key} *)
   place : Transaction.place option;  (** in the transaction of a client *)
   retry : retry option;
+  seen : Seen.t;
 }
 
 val pace : t -> unit -> unit
 (** For everything in the engine that may take long. *)
+
+val effort : t -> Effort.t
+(** Likewise, to be told what was read. *)
 
 val tx : t -> Engine.session option
 

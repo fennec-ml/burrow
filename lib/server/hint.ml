@@ -26,6 +26,8 @@ let index ?tx c (hint : Bson.t option) =
   | Some (String name) -> find (fun spec -> spec.name = name)
   | Some keys -> find (same keys)
 
+let name ?tx c hint = Option.map (fun (spec : Key.spec) -> spec.name) (index ?tx c hint)
+
 let within ?tx c hint selector =
   match index ?tx c hint with
   | Some { partial = Some (only, _); _ } -> both selector only
@@ -40,7 +42,7 @@ let backwards what (v : Bson.t) =
 
 let is_natural = function Bson.Document (("$natural", _) :: _) -> true | _ -> false
 
-let order ?tx c (hint : Bson.t option) sort : Bson.t =
+let order (hint : Bson.t option) sort : Bson.t =
   let natural backwards = Bson.doc [ ("$natural", Int (if backwards then -1 else 1)) ] in
   match (sort, hint) with
   | Bson.Document [ ("$natural", v) ], (None | Some (Document [])) -> natural (backwards "sort" v)
@@ -48,7 +50,6 @@ let order ?tx c (hint : Bson.t option) sort : Bson.t =
   | Document [ ("$natural", _) ], Some _ -> Refused.refuse 2 "index hint not allowed with $natural sort order"
   | Document (("$natural", _) :: _), _ -> Refused.refuse 2 "$natural sort cannot be set to a value other than -1 or 1."
   | Document [], Some (Document (("$natural", v) :: _)) -> natural (backwards "hint" v)
-  | Document [], hint -> ( match Option.bind c (fun c -> index ?tx c hint) with Some { kind = Ordered; keys; _ } -> keys | _ -> sort)
   | sort, _ -> sort
 
 let check (hint : Bson.t option) =

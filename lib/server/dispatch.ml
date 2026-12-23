@@ -86,7 +86,8 @@ let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.Server.sessions) session;
-  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; retry = None }
+  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; retry = None;
+    seen = Seen.start ~each:false () }
 
 let run server peer running ~size cmd =
   match

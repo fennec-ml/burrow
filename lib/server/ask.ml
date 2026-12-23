@@ -14,9 +14,11 @@ type t = {
   session : string option;
   place : Transaction.place option;
   retry : retry option;
+  seen : Seen.t;
 }
 
 let pace ask () = Running.step ask.running
+let effort ask = Seen.effort ask.seen
 let tx ask = Option.map (fun (p : Transaction.place) -> p.tx) ask.place
 let made ask f = match ask.place with Some p -> Made.value p.made f | None -> f ()
 

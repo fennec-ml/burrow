@@ -1,0 +1,15 @@
+(** A selector as MongoDB shows it once it has read it, in [explain] and to a profiler: every condition with its operator, all in one
+    [$and], and in the same order however they were written.
+
+    {[
+      Parsed.selector (Bson.doc [ ("name", Bson.str "Ada"); ("age", Bson.doc [ ("$ne", Bson.int 5) ]) ])
+      (* { $and: [ { name: { $eq: "Ada" } }, { age: { $not: { $eq: 5 } } } ] } *)
+    ]} *)
+
+open Burrow
+
+val conditions : Bson.t -> Bson.t list
+(** All of which have to hold. *)
+
+val together : Bson.t list -> Bson.t
+val selector : Bson.t -> Bson.t

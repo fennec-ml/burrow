@@ -24,7 +24,7 @@ let through ask from stages ~docs over =
   let rec go n used made =
     if n >= docs || used > most_bytes || Engine.at_end from then over @ List.rev made
     else
-      let some = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) from (min at_a_time (docs - n)) in
+      let some = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) from (min at_a_time (docs - n)) in
       let some = encode (Aggregate.run stages (List.to_seq some)) in
       go (n + List.length some) (used + size some) (List.rev_append some made)
   in
@@ -35,11 +35,11 @@ let next ask (source : Cursors.source) ~docs ~wait =
   match source with
   | Found _ | Piped _ | Tail _ | Ready _ when docs = 0 -> ([], false, [])
   | Found cursor ->
-    let some = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) cursor ~docs ~bytes:most_bytes in
+    let some = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) cursor ~docs ~bytes:most_bytes in
     (some, Engine.at_end cursor, [])
   | Tail t ->
     let look () =
-      match Engine.next_encoded ~pace:(Ask.pace ask) t.from ~docs ~bytes:most_bytes with [] when not (Engine.at_end t.from) -> None | some -> Some some
+      match Engine.next_encoded ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) t.from ~docs ~bytes:most_bytes with [] when not (Engine.at_end t.from) -> None | some -> Some some
     in
     let some = match look () with None when wait > 0. -> Running.waiting ask.running (fun () -> t.look_again ~seconds:wait look) | some -> some in
     (Option.value ~default:[] some, Engine.at_end t.from, [])

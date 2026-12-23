@@ -98,7 +98,7 @@ let of_collection ask (e, c) ?vars ~ns ~docs stages =
   match Aggregate.output (Staged.compile ask ?vars source) with
   | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e ?vars source)
   | Some output ->
-    write ask ~ns output (fun tx -> ignore (Engine.aggregate e ~tx ~pace:(Ask.pace ask) ?vars ?sort:source.sort source.base source.stages));
+    write ask ~ns output (fun tx -> ignore (Staged.all ask e ~tx ?vars source));
     Batches.none ns
 
 let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
@@ -124,10 +124,10 @@ let run (ask : Ask.t) only stages =
         | Some output, _ ->
           let e = Ask.engine ask in
           let empty = Engine.collection e name in
-          write ask ~ns output (fun tx -> ignore (Engine.aggregate e ~tx ~pace:(Ask.pace ask) ?vars empty stages));
+          write ask ~ns output (fun tx -> ignore (Engine.aggregate e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars empty stages));
           Batches.none ns)))
 
-let aggregate (ask : Ask.t) =
+let aggregate ~explain (ask : Ask.t) =
   let only =
     match Bson.get ask.cmd ask.name with
     | Some v when Fields.whole v = Some 1 -> None
@@ -138,4 +138,4 @@ let aggregate (ask : Ask.t) =
   check_cursor ask;
   Ask.collation ask.cmd;
   if ask.place <> None then refuse_in_transaction stages;
-  if explains ask then Explaining.explain ask ask.cmd ~verbosity:"queryPlanner" else run ask only stages
+  if explains ask then explain ask else run ask only stages
