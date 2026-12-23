@@ -13,6 +13,7 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
+#include "bytes.h"
 #include "env.h"
 
 static ssize_t write_pages(MDB_env *, const struct iovec *parts, int n, off_t at);
@@ -26,20 +27,11 @@ static ssize_t write_page(MDB_env *env, const void *data, size_t size, off_t at)
 
 static int take(burrow_lock *l) { return (errno = burrow_lock_take(l, !in_a_hurry)) ? -1 : 0; }
 
-static uint64_t first_eight(const void *at) {
-  uint64_t x;
-  memcpy(&x, at, sizeof x);
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-  x = __builtin_bswap64(x);
-#endif
-  return x;
-}
-
 /* as memcmp, but keys are short, and to look for one takes a dozen of these */
 static inline int compare_bytes(const void *a, const void *b, size_t n) {
   const unsigned char *x = a, *y = b;
   for (; n >= 8; x += 8, y += 8, n -= 8) {
-    const uint64_t p = first_eight(x), q = first_eight(y);
+    const uint64_t p = load_big(x), q = load_big(y);
     if (p != q) return p < q ? -1 : 1;
   }
   for (; n; x++, y++, n--) if (*x != *y) return *x < *y ? -1 : 1;

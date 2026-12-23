@@ -7,7 +7,7 @@
   (:standard -open Burrow_core))
  (foreign_stubs
   (language c)
-  (names apart area asked between compare decode filling filter group key near place scan sort)
+  (names apart area asked between compare decode filling filter found group key near path place scan sort)
   (include_dirs ../lmdb)
   (flags
    (:standard -O2)))

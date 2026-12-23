@@ -10,6 +10,7 @@
 
 #include "arena.h"
 #include "compare.h"
+#include "found.h"
 #include "hash.h"
 #include "heap.h"
 #include "key.h"
@@ -66,51 +67,36 @@ static enum outcome add_number(total *t, raw v) {
 /* ---- one document --------------------------------------------------------------------------------------- */
 
 /* As an expression has a path: through documents only, for an array on the way makes an array of values. */
-static enum outcome at_path(value path, raw v, raw *found) {
-  raw x;
-  for (;;) {
-    if (v.type == ARRAY || v.type == POINTER) return GIVEN_UP;
-    int there = v.type == DOCUMENT ? lookup(inside(v), Field(path, 0), &x) : END;
-    if (there == BROKEN) return GIVEN_UP;
-    if (there == END) x = (raw){ v.at, 0, ABSENT };
-    if (there == END || !Is_some(Field(path, 2))) {
-      *found = x;
-      return DONE;
-    }
-    path = Some_val(Field(path, 2));
-    v = x;
-  }
-}
+static inline int at_path(value path, raw *v) { return follow(&path, v) && !path; }
 
 /* less than 0 if a comes first; the common types without a detour */
-static enum outcome compare_raws(table *t, raw a, raw b, int *c) {
+static int compare_raws(table *t, raw a, raw b, int *c) {
   if (a.type == b.type) switch (a.type) {
-    case INT32: *c = compare_long((int32_t)load32(a.at), (int32_t)load32(b.at)); return DONE;
-    case INT64: case DATE: *c = compare_long(load64(a.at), load64(b.at)); return DONE;
-    case DOUBLE: *c = compare_double(load_double(a.at), load_double(b.at)); return DONE;
-    case STRING: *c = compare_text(text(a), text_size(a), text(b), text_size(b)); return DONE;
+    case INT32: *c = compare_long((int32_t)load32(a.at), (int32_t)load32(b.at)); return 1;
+    case INT64: case DATE: *c = compare_long(load64(a.at), load64(b.at)); return 1;
+    case DOUBLE: *c = compare_double(load_double(a.at), load_double(b.at)); return 1;
+    case STRING: *c = compare_text(text(a), text_size(a), text(b), text_size(b)); return 1;
   }
   t->key.size = 0;
-  if (!encode(&t->key, a)) return GIVEN_UP;
+  if (!encode(&t->key, a)) return 0;
   size_t middle = t->key.size;
-  if (!encode(&t->key, b)) return GIVEN_UP;
+  if (!encode(&t->key, b)) return 0;
   *c = compare_text(t->key.at, middle, t->key.at + middle, t->key.size - middle);
-  return DONE;
+  return 1;
 }
 
 static enum outcome step(table *t, state *s, value fold, raw doc) {
-  raw v;
-  enum outcome o;
+  raw v = doc;
   int kind = Tag_val(fold), c;
   if (kind == COUNT) { s->total.sum += Long_val(Field(fold, 0)); s->total.ints++; return DONE; }
-  if ((o = at_path(Field(fold, 0), doc, &v)) != DONE) return o;
+  if (!at_path(Field(fold, 0), &v)) return GIVEN_UP;
   if (v.type == ABSENT) v.type = NOTHING;
   switch (kind) {
     case SUM: case AVERAGE: return add_number(&s->total, v);
     case MIN: case MAX:
       if (v.type == NOTHING || v.type == UNDEFINED) return DONE;
       if (s->value.type) {
-        if ((o = compare_raws(t, v, s->value, &c)) != DONE) return o;
+        if (!compare_raws(t, v, s->value, &c)) return GIVEN_UP;
         if (kind == MIN ? c >= 0 : c <= 0) return DONE;
       }
       s->value = v;
@@ -134,8 +120,8 @@ static int more_slots(table *t) {
   return 1;
 }
 
-/* the group with the key that was made, which can be a new one with the values that were found */
-static group *place(table *t) {
+/* the group with the key that was made, which can be a new one with the values that were found; NULL without memory */
+static group *its_group(table *t) {
   if (2 * t->count >= t->slots_room && !more_slots(t)) return NULL;
   uint32_t h = (uint32_t)hash(t->key.at, t->key.size), at = h & (t->slots_room - 1);
   for (; t->slots[at]; at = (at + 1) & (t->slots_room - 1)) {
@@ -162,12 +148,13 @@ static enum outcome add(table *t, value by, value folds, raw doc) {
   enum outcome o;
   t->key.size = 0;
   for (raw *v = t->found; by != Val_emptylist; by = Field(by, 1), v++) {
-    if ((o = at_path(Field(by, 0), doc, v)) != DONE) return o;
+    *v = doc;
+    if (!at_path(Field(by, 0), v)) return GIVEN_UP;
     raw key = *v;
     if (t->by > 1 && key.type == ABSENT) key.type = EMPTY; /* not the same as null: a key that no other value has */
     if (!encode(&t->key, key)) return GIVEN_UP;
   }
-  group *g = place(t);
+  group *g = its_group(t);
   if (!g) return NO_MEMORY;
   for (state *s = states_of(t, g); folds != Val_emptylist; folds = Field(folds, 1), s++)
     if ((o = step(t, s, Field(folds, 0), doc)) != DONE) return o;
@@ -204,7 +191,7 @@ value burrow_group_close(value v) {
   return Val_unit;
 }
 
-static raw document_of(value r) { return (raw){ (bytes)Long_val(Field(r, 2)), (uint32_t)Long_val(Field(r, 3)), DOCUMENT }; }
+static raw document_of(value r) { item found = item_of(r); return document(&found); }
 
 /* Other domains may have to wait for this one, so a call goes through no more than about so many bytes. */
 enum { WORK = 1 << 22 };
@@ -228,7 +215,7 @@ static int add_value(void *context, raw v) {
   if (v.type == ABSENT || v.type == EMPTY) return 1;
   t->key.size = 0;
   t->found[0] = v;
-  return encode(&t->key, v) && place(t);
+  return encode(&t->key, v) && its_group(t);
 }
 
 /* each value at the path is a group: a distinct */
@@ -243,7 +230,7 @@ value burrow_group_add_values(value v, value path, value raws) {
 
 value burrow_group_ended(value v) { return Val_bool(Table_val(v)->given == Table_val(v)->count); }
 
-enum { AT_ONCE = 256, PLACE = 3, TOTAL = 4, FLOATS = 3, LINK = 3, PAIR = 3 };
+enum { PLACE = 3, TOTAL = 4, FLOATS = 3, LINK = 3, PAIR = 3 };
 enum { OF_VALUE = LINK + PLACE + 1, OF_STATE = LINK + TOTAL + 1 + FLOATS + 1, OF_GROUP = LINK + PAIR };
 
 static value place_of(heap *h, raw v) {
@@ -273,7 +260,7 @@ value burrow_group_next(value v) {
   CAMLlocal3(list, values, states);
   table *t = Table_val(v);
   size_t words = OF_GROUP + (size_t)t->by * OF_VALUE + (size_t)t->folds * OF_STATE;
-  uint32_t n = t->count - t->given < AT_ONCE ? t->count - t->given : AT_ONCE;
+  uint32_t n = t->count - t->given < GIVEN ? t->count - t->given : GIVEN;
   size_t left = n * words;
   heap h = { NULL, NULL };
   list = Val_emptylist;

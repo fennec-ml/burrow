@@ -1,5 +1,6 @@
 /* a part of lmdb.c */
 
+#include "bytes.h"
 #include "leaves.h"
 
 _Static_assert(sizeof(MDB_cursor) <= sizeof(((walk *)0)->cursor) && sizeof(MDB_cursor) <= sizeof(((finder *)0)->cursor), "there is room for a cursor");
@@ -9,27 +10,16 @@ static int usable(MDB_txn *txn, MDB_dbi table) {
   return txn->mt_flags & MDB_TXN_BLOCKED ? MDB_BAD_TXN : MDB_SUCCESS;
 }
 
-static uint64_t first_bytes(const char *p) {
-  uint64_t n;
-  memcpy(&n, p, 8);
-#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-  return n;
-#else
-  return __builtin_bswap64(n);
-#endif
-}
-
 /* As LMDB compares them. Few keys are longer than 16 bytes, and those are looked at by eight. */
 static inline int compare(const MDB_val *key, const MDB_node *node) {
   size_t n = key->mv_size, m = NODEKSZ(node);
-  const char *a = key->mv_data, *b = NODEKEY(node);
+  bytes a = key->mv_data, b = NODEKEY(node);
   if (n >= 8 && m >= 8) {
-    uint64_t x = first_bytes(a), y = first_bytes(b);
-    if (x == y && n == m && n <= 16) x = first_bytes(a + n - 8), y = first_bytes(b + n - 8);
+    uint64_t x = load_big(a), y = load_big(b);
+    if (x == y && n == m && n <= 16) x = load_big(a + n - 8), y = load_big(b + n - 8);
     if (x != y || (n == m && n <= 16)) return (x > y) - (x < y);
   }
-  int c = memcmp(a, b, n < m ? n : m);
-  return c ? c : (n > m) - (n < m);
+  return compare_text(a, n, b, m);
 }
 
 static int read_node(MDB_cursor *c, MDB_node *node, entry *e) {
@@ -43,7 +33,7 @@ static int read_node(MDB_cursor *c, MDB_node *node, entry *e) {
 
 #define Cursor(w) ((MDB_cursor *)(w)->cursor)
 
-static uint32_t place(MDB_cursor *c, MDB_val *key) {
+static uint32_t position(MDB_cursor *c, MDB_val *key) {
   mdb_node_search(c, key, NULL);
   return c->mc_ki[c->mc_top];
 }
@@ -56,8 +46,8 @@ static void enter(walk *w, int first) {
   w->at = 0;
   w->end = n;
   if (n == 0) return;
-  if (w->lo.mv_size && (w->backwards || first) && compare(&w->lo, NODEPTR(leaf, 0)) > 0) w->at = place(c, &w->lo);
-  if (w->hi.mv_data && (!w->backwards || first) && compare(&w->hi, NODEPTR(leaf, n - 1)) <= 0) w->end = place(c, &w->hi);
+  if (w->lo.mv_size && (w->backwards || first) && compare(&w->lo, NODEPTR(leaf, 0)) > 0) w->at = position(c, &w->lo);
+  if (w->hi.mv_data && (!w->backwards || first) && compare(&w->hi, NODEPTR(leaf, n - 1)) <= 0) w->end = position(c, &w->hi);
   w->more = w->backwards ? w->at == 0 : w->end == n;
 }
 
@@ -126,7 +116,7 @@ int walk_to(walk *w, MDB_val key, int *far) {
   if (w->at < w->end) {
     int here = w->backwards ? compare(&key, NODEPTR(leaf, w->at)) > 0 : compare(&key, NODEPTR(leaf, w->end - 1)) <= 0;
     if (here) {
-      uint32_t to = place(c, &key);
+      uint32_t to = position(c, &key);
       if (w->backwards && to < w->end) w->end = to;
       if (!w->backwards && to > w->at) w->at = to;
       *far = left - (w->end - w->at) >= 8;
@@ -149,7 +139,7 @@ int walk_around(const walk *w, entry *first, entry *last) {
 static int descend(MDB_cursor *c, MDB_val *key, int end) {
   int rc = mdb_page_search(c, key, end);
   if (rc != MDB_SUCCESS) return rc;
-  if (end == 0) place(c, key);
+  if (end == 0) position(c, key);
   else c->mc_ki[c->mc_top] = end == MDB_PS_LAST ? NUMKEYS(c->mc_pg[c->mc_top]) : 0;
   return MDB_SUCCESS;
 }
@@ -183,9 +173,8 @@ int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n
 
 /* ---- many at once --------------------------------------------------------------------------- */
 
-/* Looking up one key is waiting for memory, a few times over, and nothing else can go on meanwhile. So as many keys as this
-   take each step together: what the next step needs of all of them is on its way when the first one comes to it. */
-enum { TOGETHER = 32 };
+/* Looking up one key is waiting for memory, a few times over, and nothing else can go on meanwhile. So TOGETHER keys take each
+   step at the same time: what the next step needs of all of them is on its way when the first one comes to it. */
 
 /* The entry looked for is among the [among] from [at] on. [first] and [last] are the ends of the key, eight bytes each. */
 typedef struct { MDB_page *page; uint32_t at, among; uint64_t first, last; } search;
@@ -200,7 +189,7 @@ static void await(const void *p) {
 static inline uint32_t reached(const search *s, const MDB_val *key, const MDB_node *node) {
   size_t n = key->mv_size;
   if (n != NODEKSZ(node) || n < 8 || n > 16) return compare(key, node) >= 0;
-  uint64_t first = first_bytes(NODEKEY(node)), last = first_bytes((char *)NODEKEY(node) + n - 8);
+  uint64_t first = load_big(NODEKEY(node)), last = load_big((bytes)NODEKEY(node) + n - 8);
   return (s->first > first) | ((s->first == first) & (s->last >= last));
 }
 
@@ -230,7 +219,7 @@ static int look_up(finder *f, entry *wanted, uint32_t n) {
   for (uint32_t i = 0; i < n; i++) {
     const MDB_val *key = &wanted[i].key;
     s[i].page = c->mc_pg[0];
-    if (key->mv_size >= 8) s[i].first = first_bytes(key->mv_data), s[i].last = first_bytes((char *)key->mv_data + key->mv_size - 8);
+    if (key->mv_size >= 8) s[i].first = load_big(key->mv_data), s[i].last = load_big((bytes)key->mv_data + key->mv_size - 8);
   }
   while (IS_BRANCH(s[0].page)) { /* all leaves are equally deep; the first entry of a branch has no key, and is before all */
     in_page(s, wanted, n);

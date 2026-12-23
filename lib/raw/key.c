@@ -9,22 +9,21 @@
 
 /* ---- bytes ---------------------------------------------------------------------------------- */
 
-static uint8_t *more(buffer *b, size_t n) {
+int put(buffer *b, const void *p, size_t n) {
   if (b->size + n > b->room) {
     size_t room = 2 * (b->size + n) + 64;
     uint8_t *at = realloc(b->at, room);
-    if (!at) return NULL;
+    if (!at) return 0;
     b->at = at;
     b->room = room;
   }
+  memcpy(b->at + b->size, p, n);
   b->size += n;
-  return b->at + b->size - n;
+  return 1;
 }
 
-static int put(buffer *b, const void *p, size_t n) {
-  uint8_t *to = more(b, n);
-  if (to) memcpy(to, p, n);
-  return to != NULL;
+void turn_around(buffer *b, size_t from) {
+  for (size_t i = from; i < b->size; i++) b->at[i] = ~b->at[i];
 }
 
 static int put_byte(buffer *b, uint8_t byte) { return put(b, &byte, 1); }
@@ -164,42 +163,7 @@ static bytes behind_tag(int tag, bytes p, bytes end, uint8_t turn) {
 
 bytes behind(bytes p, bytes end, uint8_t turn) { return p < end ? behind_tag(*p ^ turn, p + 1, end, turn) : NULL; }
 
-/* ---- at a path ------------------------------------------------------------------------------------- */
-
-/* Along a path through documents: to its end, to nothing, or to an array in which the rest of the path goes on. That is 0 at
-   the end. */
-static int follow(value *path, raw *v) {
-  while (*path && v->type == DOCUMENT) {
-    value more = Field(*path, 2);
-    int found = lookup(inside(*v), Field(*path, 0), v);
-    if (found == BROKEN) return 0;
-    if (found == END) v->type = ABSENT;
-    *path = found == FOUND && Is_some(more) ? Some_val(more) : 0;
-  }
-  if (v->type == POINTER && *path) return 0;
-  if (v->type != ARRAY && *path) v->type = ABSENT;
-  return 1;
-}
-
-int values_at(value path, raw v, int (*visit)(void *, raw), void *context) {
-  if (!follow(&path, &v)) return 0;
-  if (v.type != ARRAY) return visit(context, v);
-  const raw nothing = { v.at, 0, path ? ABSENT : EMPTY };
-  rest r = inside(v);
-  field f;
-  int found, any = 0;
-  if (path && Long_val(Field(path, 1)) >= 0) {
-    value more = Field(path, 2);
-    for (intnat left = Long_val(Field(path, 1)); (found = next(&r, &f)) == FOUND && left > 0; left--);
-    if (found == FOUND) return values_at(Is_some(more) ? Some_val(more) : 0, f.value, visit, context);
-    return found == END && visit(context, nothing);
-  }
-  for (; (found = next(&r, &f)) == FOUND; any = 1) {
-    if (path && f.value.type == ARRAY) f.value = nothing; /* only documents are looked into */
-    if (!(path ? values_at(path, f.value, visit, context) : visit(context, f.value))) return 0;
-  }
-  return found == END && (any || visit(context, nothing));
-}
+/* ---- for a sort ------------------------------------------------------------------------------------ */
 
 /* the best so far is at the end of the buffer, from [start] on */
 typedef struct { buffer *b; size_t start; int down; } best;
@@ -218,11 +182,6 @@ static int better(void *context, raw v) {
   return 1;
 }
 
-static int has_number(value path) {
-  while (path && Long_val(Field(path, 1)) < 0) path = Is_some(Field(path, 2)) ? Some_val(Field(path, 2)) : 0;
-  return path != 0;
-}
-
 int encode_for_sort(buffer *b, value fields, raw doc) {
   for (int arrays = 0; fields != Val_emptylist; fields = Field(fields, 1)) {
     value path = Field(Field(fields, 0), 1);
@@ -231,7 +190,7 @@ int encode_for_sort(buffer *b, value fields, raw doc) {
     if (!follow(&path, &v)) return 0;
     if (v.type == ARRAY && (arrays++ || has_number(path))) return 0;
     if (!values_at(path, v, better, &s)) return 0;
-    if (s.down) for (size_t i = s.start; i < b->size; i++) b->at[i] = ~b->at[i];
+    if (s.down) turn_around(b, s.start);
   }
   return 1;
 }

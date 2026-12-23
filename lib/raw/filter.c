@@ -4,6 +4,7 @@
 
 #include "area.h"
 #include "compare.h"
+#include "path.h"
 
 /* Matcher.condition */
 enum { Is, Lt, Lte, Gt, Gte, In, Pattern, Type, Size, Mod, Bits, Not, Element, Place };
@@ -191,11 +192,11 @@ static answer array_at_end(raw v, value at) {
 }
 
 static answer in_document(raw doc, value path, value at) {
-  value name = Field(path, 0), more = Field(path, 2);
+  value more = rest_of(path);
   raw v;
-  switch (lookup(inside(doc), name, &v)) {
+  switch (lookup(inside(doc), name_in(path), &v)) {
     case FOUND:
-      if (Is_some(more)) return on_path(v, Some_val(more), at);
+      if (more) return on_path(v, more, at);
       return v.type == ARRAY ? array_at_end(v, at) : holds(v, Field(at, CONDITION));
     case END: return yes(Bool_val(Field(at, MISSING)));
     default: return MAYBE;
@@ -204,9 +205,9 @@ static answer in_document(raw doc, value path, value at) {
 
 /* A number in the path means that element as well. A path that ends with a dot, Path.is_over, leads here and no further. */
 static answer in_array(raw array, value path, value at) {
-  value more = Field(path, 2);
-  if (Is_none(more) && string_size(Field(path, 0)) == 0) return array_at_end(array, at);
-  intnat index = Long_val(Field(path, 1)), i = 0;
+  value more = rest_of(path);
+  if (!more && string_size(name_in(path)) == 0) return array_at_end(array, at);
+  intnat index = number_in(path), i = 0;
   rest r = inside(array);
   field f;
   int found;
@@ -216,8 +217,8 @@ static answer in_array(raw array, value path, value at) {
     if (v.type == DOCUMENT) a = either(a, in_document(v, path, at));
     else if (v.type == POINTER) a = MAYBE;
     if (i == index && a != YES) {
-      if (Is_none(more)) a = either(a, holds(v, Field(at, CONDITION)));
-      else if (v.type == DOCUMENT || v.type == ARRAY) a = either(a, on_path(v, Some_val(more), at));
+      if (!more) a = either(a, holds(v, Field(at, CONDITION)));
+      else if (v.type == DOCUMENT || v.type == ARRAY) a = either(a, on_path(v, more, at));
     }
   }
   return a != YES && found == BROKEN ? MAYBE : a;
