@@ -9,7 +9,8 @@
   test_replication
   test_refusals
   test_strange
-  test_transactions)
+  test_transactions
+  test_wire)
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow_server__))

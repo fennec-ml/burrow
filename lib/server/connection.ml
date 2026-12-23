@@ -96,7 +96,11 @@ let serve (server : Server.t) flow ~local ~reached ~hear address =
       Eio.Switch.on_release sw (fun () -> Hashtbl.remove server.peers peer.number; Peer.tell peer Went);
       let rec go () =
         let message = receive t in
-        let answer = answer t ~size:message.size message.command in
+        let answer =
+          match message.command with
+          | Ok command -> answer t ~size:message.size command
+          | Error (code, why) -> Answer.refused { code; why; more = [] }
+        in
         if not message.no_reply then send t (Frame.reply message answer);
         Peer.does t.peer None;
         if not (Eio.Promise.is_resolved server.ending) then go ()
