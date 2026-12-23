@@ -43,9 +43,19 @@ let collection_name ask (v : Bson.t option) =
 
 let collection ask = match ask.cmd with Document ((_, v) :: _) -> collection_name ask (Some v) | _ -> collection_name ask None
 
+(* Some of the system's own collections can be written as any other, for whom has the right to: a dump of users is restored so. *)
 let not_system ask name =
-  if String.starts_with ~prefix:"system." name && name <> "system.js" then
-    Refused.refuse 73 "Invalid system namespace: %s" (namespace ask name);
+  let known = function
+    | "system.js" | "system.users" -> true
+    | "system.roles" | "system.version" | "system.backup_users" -> ask.db = "admin"
+    | "system.sessions" -> ask.db = "config"
+    | "system.replset" -> ask.db = "local"
+    | _ -> false
+  in
+  if String.starts_with ~prefix:"system." name && not (known name) then begin
+    if name = "system.views" || name = "system.profile" then Refused.refuse 73 "cannot write to %s" (namespace ask name);
+    Refused.refuse 73 "Invalid system namespace: %s" (namespace ask name)
+  end;
   name
 
 (* ---- where ------------------------------------------------------------------------------------------ *)

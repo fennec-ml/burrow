@@ -107,11 +107,16 @@ let run server peer running ~size cmd =
     if ask.name <> "getMore" then Option.iter (Running.limit running) (Options.time_limit cmd);
     Concerns.check_read server cmd ~name:c.name ~reads:c.reads ~in_transaction:(match part with Statement _ -> true | Itself | Numbered _ -> false);
     Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
-    with_concern ask c ~writes (fun () ->
-        match part with
-        | Itself -> c.run ask
-        | Numbered (key, number) -> numbered ask c ~key ~number
-        | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
+    let answer =
+      with_concern ask c ~writes (fun () ->
+          match part with
+          | Itself -> c.run ask
+          | Numbered (key, number) -> numbered ask c ~key ~number
+          | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
+    in
+    (* the documents of users and roles can be written as any other, which is how a dump is restored *)
+    if writes && ask.db = Accounts.home && List.mem Accounts.home (c.about ask) then Accounts.all_changed server.accounts;
+    answer
   with
   | answer -> answer @ Answer.values [ ("ok", Float 1.) ]
   | exception e -> ( match Answer.error e with Some e -> Answer.refused ~labels:(labels cmd e) e | None -> raise e)

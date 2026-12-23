@@ -28,12 +28,8 @@ let validation (ask : Ask.t) options =
 let without_images cmd =
   if Fields.flag (Fields.object_ cmd "changeStreamPreAndPostImages") "enabled" then Ask.refuse_option "changeStreamPreAndPostImages"
 
-let not_of_the_system ask name =
-  if String.starts_with ~prefix:"system." name then Refused.refuse 73 "Invalid system namespace: %s" (Ask.namespace ask name)
-
 let create (ask : Ask.t) =
-  let cmd = ask.cmd and name = Ask.collection ask in
-  not_of_the_system ask name;
+  let cmd = ask.cmd and name = Ask.not_system ask (Ask.collection ask) in
   let there = Fields.there cmd in
   if Fields.flag cmd "capped" then
     if not (there "size") then Refused.refuse 72 "the 'size' field is required when 'capped' is true" else Ask.refuse_option "capped";
@@ -81,6 +77,8 @@ let change (ask : Ask.t) =
 
 let drop ask =
   let name = Ask.collection ask in
+  if List.mem name [ "system.users"; "system.roles"; "system.version"; "system.replset"; "system.backup_users" ] then
+    Refused.refuse 20 "cannot drop system collection %s" (Ask.namespace ask name);
   match Ask.existing ask name with
   | None -> []
   | Some (e, c) ->
@@ -113,7 +111,7 @@ let rename (ask : Ask.t) =
   if name = into then Refused.refuse 20 "Can't rename a collection to itself";
   let of_db = { ask with db } in
   ignore (Ask.collection_name of_db (Some (String into)));
-  not_of_the_system of_db into;
+  (try ignore (Ask.not_system of_db into) with Refused.Refused (_, why) -> Refused.refuse 20 "error with target namespace: %s" why);
   match Ask.existing of_db name with
   | None -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
   | Some (e, _) -> Engine.rename_collection e ~replace:(Fields.flag ask.cmd "dropTarget") name ~into; []

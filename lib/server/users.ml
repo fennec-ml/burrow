@@ -57,7 +57,7 @@ let credentials (ask : Ask.t) ~user ~mechanisms password =
   if List.mem Scram.Sha256 mechanisms then
     if digested then Refused.refuse 2 "Use of SCRAM-SHA-256 requires undigested passwords" else Password.check password;
   let tuning = ask.server.tuning in
-  Account.with_password ~mechanisms ~digested ~rounds:(function Sha1 -> tuning.sha1_rounds | Sha256 -> tuning.sha256_rounds) ~user password
+  Account.with_password ~mechanisms ~digested ~pace:(fun () -> Running.step ask.running) ~rounds:(function Sha1 -> tuning.sha1_rounds | Sha256 -> tuning.sha256_rounds) ~user password
 
 (* ---- making and changing ---------------------------------------------------------------------------------------- *)
 
