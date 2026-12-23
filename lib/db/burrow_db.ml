@@ -34,7 +34,7 @@ let connect_to ~sw ?net (url : Url.t) =
     Embedded engine
 
 let connect ~sw ?net address =
-  match Url.parse address with Ok url -> connect_to ~sw ?net url | Error why -> invalid_arg (address ^ ": " ^ why)
+  match Url.parse address with Ok url -> connect_to ~sw ?net url | Error why -> invalid_arg ("Burrow_db.connect: " ^ why)
 
 let from_env ~sw ?net () =
   match Option.map String.trim (Sys.getenv_opt "MONGO_URL") with

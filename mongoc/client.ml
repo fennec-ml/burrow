@@ -20,6 +20,7 @@ let in_time limit job wait =
       Eio.Fiber.await_cancel ())
 
 let connect ~sw address =
+  Result.iter_error invalid_arg (Url.parse address);
   Raw.init ();
   let pool = try Eio_unix.run_in_systhread ~label:"mongodb" (fun () -> Raw.open_ address) with Failure why -> unreachable why in
   let ask = match Raw.queue_time pool with 0 -> Inbox.ask ?around:None | ms -> Inbox.ask ~around:(in_time (float ms /. 1000.)) in
