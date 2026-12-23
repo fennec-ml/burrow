@@ -15,7 +15,7 @@ let look (w : _ Catalog.work) ~place doc counted =
     let there, missing = List.partition (fun key -> Store.get w.txn table (key ^ place) = Some place) keys in
     counted.right <- counted.right + List.length there;
     counted.missing <- counted.missing + List.length missing;
-    if not (Catalog.is_noted counted.index ~arrays ~cut) then counted.unnoted <- counted.unnoted + 1
+    if not (Catalog.knows counted.index ~arrays ~cut) then counted.unnoted <- counted.unnoted + 1
   | exception Refused.Refused _ -> counted.missing <- counted.missing + 1
 
 (* what no document has asked for is of none *)

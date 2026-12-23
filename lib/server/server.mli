@@ -12,6 +12,7 @@ type t = {
   tuning : Tuning.t;
   secret : string;  (** makes up an answer for a user that there is not *)
   replica_set : Replica_set.t option;
+  mutable defaults : Defaults.t;
   topology : Bson.t;  (** the [topologyVersion], by which drivers know that nothing has changed here *)
   failing : Failing.t option;  (** if clients may ask for errors *)
   program : Program.t option;  (** if it is there to be a server and nothing else *)
@@ -21,6 +22,7 @@ type t = {
   snapshots : Snapshots.t;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  mutable top : Top.t option;  (** once somebody has asked for it *)
   ending : unit Eio.Promise.t;  (** once it is resolved nobody comes in any more, and connections end after their next answer *)
   end_ : unit Eio.Promise.u;
 }

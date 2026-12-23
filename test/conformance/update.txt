@@ -444,8 +444,10 @@
 # What an upsert takes from the selector.
 {"q":{"a":1,"_id":7},"u":{"$set":{"b":2}},"upsert":true}
 => {"docs":[{"_id":{"$numberInt":"7"},"a":{"$numberInt":"1"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
-{"q":{"_id":7,"a":{"$all":[4]},"b":{"$gt":1},"c":null,"d.e":1,"f":{"$in":[1,2]}},"u":{"$set":{"d.a":2}},"upsert":true}
-=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"$numberInt":"4"},"c":null,"d":{"e":{"$numberInt":"1"},"a":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":{"$all":[4]},"b":{"$gt":1},"f":{"$in":[1,2]}},"u":{"$set":{"d.a":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"$numberInt":"4"},"d":{"a":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"d.e":null},"u":{"$set":{"d.a":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"d":{"e":null,"a":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
 {"q":{"_id":7,"a":1,"a.b":2},"u":{"$set":{"c":1}},"upsert":true}
 => {"error":{"$numberInt":"54"}}
 {"q":{"_id":7,"$and":[{"a":1},{"a":1}]},"u":{"$set":{"c":1}},"upsert":true}
@@ -464,3 +466,5 @@
 => {"error":{"$numberInt":"53"}}
 {"q":{"_id":7,"$expr":{"$eq":["$a",1]}},"u":{"$set":{"b":1}},"upsert":true}
 => {"error":{"$numberInt":"224"}}
+{"d":{"$id":1},"u":{"$set":{"$db":"x"}}}
+=> {"error":{"$numberInt":"55"}}

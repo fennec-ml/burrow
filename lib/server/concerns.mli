@@ -15,11 +15,10 @@ val is_of_snapshot : Bson.t -> bool
 val time_of : Bson.t -> Burrow.Clock.time option
 (** The moment, if the command says it. *)
 
-type write
+val of_write : Server.t -> Bson.t -> Write_concern.t option
+(** What the command says, or else what counts for all.
+    @raise Query.Refused.Refused before anything is written, for what this server can never do *)
 
-val of_write : Server.t -> Bson.t -> write option
-(** @raise Query.Refused.Refused before anything is written, for what this server can never do *)
-
-val satisfy : write -> Server.t -> string list -> (string * Bson.t) list
+val satisfy : Write_concern.t -> Server.t -> string list -> (string * Bson.t) list
 (** After a write to these databases, or to any if the list is empty. A [writeConcernError] if there would have to be more
     members. *)

@@ -2,12 +2,16 @@ open Burrow_core.Url
 
 let is expected address = Hunt_unit.check_eq address ~expected ~got:(parse address)
 let refused address = Result.is_error (parse address)
-let on_disk ?endpoint ?(sync = true) dir db = Ok (Burrow { dir; db; endpoint; sync })
+let on_disk ?endpoint ?(durability = Full) dir db = Ok (Burrow { dir; db; endpoint; durability })
 let endpoint ?(host = "127.0.0.1") ?(port = 27017) ?login ?tls ?(read_only = false) () = { host; port; login; tls; read_only }
 
 let%test_unit "memory" = is (Ok Memory) " :memory: "
 let%test_unit "a path alone is a database on disk, with no endpoint" = is (on_disk "/var/lib" "app") "burrow:///var/lib/app"
-let%test_unit "nosync" = is (on_disk ~sync:false "/tmp" "x") "burrow:///tmp/x?nosync"
+
+let%test_unit "what a write waits for" =
+  List.iter
+    (fun (option, durability) -> is (on_disk ~durability "/tmp" "x") ("burrow:///tmp/x?" ^ option))
+    [ ("sync=full", Full); ("sync=relaxed", Relaxed); ("sync=none", No_sync); ("nosync", No_sync); ("nosync=false", Full); ("nosync&sync=none", No_sync) ]
 
 let%test_unit "a host and port open an endpoint" =
   is (on_disk "/srv" "main" ~endpoint:(endpoint ~host:"0.0.0.0" ~port:4000 ())) "burrow://0.0.0.0:4000/srv/main"
@@ -33,7 +37,8 @@ let%test_unit "a mistake is refused, not guessed at" =
   List.iter
     (fun a -> if not (refused a) then failwith a)
     [ ""; "/var/lib/app"; "burow:///x"; "burrow://"; "burrow:///"; "burrow://host"; "burrow://h:port/x"; "burrow://h:99999/x";
-      "burrow://user@h/x"; "burrow:///x?readnoly"; "burrow:///x?nosync=maybe"; "burrow://h/x?tls"; "burrow:///x?readonly" ]
+      "burrow://user@h/x"; "burrow:///x?readnoly"; "burrow:///x?nosync=maybe"; "burrow:///x?sync"; "burrow:///x?sync=often"; "burrow:///x?sync=full&nosync";
+      "burrow://h/x?tls"; "burrow:///x?readonly" ]
 
 let%test_unit "a server's database is in its address, or it is test" =
   is (Ok (Mongo { uri = "mongodb://a:b@h1,h2/shop?w=1"; db = "shop" })) "mongodb://a:b@h1,h2/shop?w=1";

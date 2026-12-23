@@ -18,6 +18,11 @@ val about : Ask.t -> Bson.t
 
 val build_info : Ask.t -> Answer.t
 val server_status : Ask.t -> Answer.t
+
+val top : Ask.t -> Answer.t
+(** See {!Top}. *)
+
+val set_compatibility : Ask.t -> Answer.t
 val host_info : Ask.t -> Answer.t
 val connection_status : Ask.t -> Answer.t
 
@@ -26,4 +31,3 @@ val fail_point : Ask.t -> Answer.t
 
 val profile_fields : (string * Fields.kind) list
 val profile : Ask.t -> Answer.t
-val default_concerns : Ask.t -> Answer.t

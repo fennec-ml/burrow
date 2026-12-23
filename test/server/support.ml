@@ -35,7 +35,7 @@ let start ~env ~sw ?(dir = directory ()) ?users ?read_only ?max_message_bytes ?m
   let addr = `Unix (Filename.concat dir "s") and events = ref [] in
   let on_event e = events := e :: !events in
   let server = Burrow_server.make ~sw ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?test_commands ~slow_ms:10_000 ~on_event databases in
-  Burrow_server.listen server ~net addr;
+  ignore (Burrow_server.listen server ~net addr);
   { databases; connect = (fun ?login () -> Client.connect ~sw ~net ?login addr); flow = (fun () -> Eio.Net.connect ~sw net addr); events; env;
     finish = (fun () -> Burrow_server.finish server) }
 

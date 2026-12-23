@@ -339,7 +339,7 @@ let explain t { scans; merged; _ } : Bson.t =
       let { spec; arrays; _ } = t.about i in
       Document
         [ ("stage", String "IXSCAN"); ("keyPattern", spec.keys); ("indexName", String spec.name); ("isMultiKey", Bool (List.exists (( <> ) 0) arrays));
-          ("direction", direction) ]
+          ("isUnique", Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse); ("isPartial", Bool (spec.partial <> None)); ("direction", direction) ]
   in
   match scans with
   | [ s ] -> stage s

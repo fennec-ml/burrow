@@ -1,4 +1,4 @@
-#include "mdb.c"
+/* a part of lmdb.c */
 
 #include "leaves.h"
 
