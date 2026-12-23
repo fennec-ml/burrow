@@ -38,8 +38,6 @@ let finish t = Server.finish t.server
 
 (* ---- connections ------------------------------------------------------------------------------------- *)
 
-let shown address = Format.asprintf "%a" Eio.Net.Sockaddr.pp address
-
 (* [host:port], as an address of MongoDB has it *)
 let host_and_port = function
   | Unix.ADDR_INET (ip, port) ->
@@ -74,7 +72,7 @@ let rec speaks_tls flow ~tries =
     else begin Eio_unix.sleep 0.05; speaks_tls flow ~tries:(tries - 1) end
 
 let client t ?tls ~plain_too flow address =
-  let peer = shown address and reached = prepare flow and local = is_local address in
+  let peer = host_and_port (Eio_unix.Net.sockaddr_to_unix address) and reached = prepare flow and local = is_local address in
   let tell what = t.hear { at = Unix.gettimeofday (); connection = 0; peer; user = None; what } in
   let serve flow = Connection.serve t.endpoint flow ~local ~reached ~hear:t.hear peer in
   if Hashtbl.length t.server.peers >= t.server.most_connections then tell Turned_away

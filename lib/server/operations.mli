@@ -1,8 +1,9 @@
 (** What all connections are doing at this moment, and ending some of it. *)
 
-val in_progress : Ask.t -> all:bool -> Bson.t list
+val in_progress : Ask.t -> all:bool -> idle:bool -> Bson.t list
 (** For [$currentOp].
-    @param all those of others too *)
+    @param all those of others too
+    @param idle connections as well that are doing nothing *)
 
 val current : Ask.t -> Answer.t
 (** [currentOp] *)

@@ -13,17 +13,14 @@ let create_fields =
              ("clusteredIndex", Any); ("expireAfterSeconds", Any); ("storageEngine", Object); ("indexOptionDefaults", Object); ("idIndex", Object);
              ("changeStreamPreAndPostImages", Object); ("encryptedFields", Object); ("flags", Number); ("temp", Truth) ]
 
-let validation (ask : Ask.t) options =
+let check_validation (ask : Ask.t) =
   let one name known =
     match Fields.text ask.cmd name with
     | Some v when not (List.mem v known) -> Refused.refuse 2 "Enumeration value '%s' for field '%s.%s' is not a valid value." v ask.name name
     | _ -> ()
   in
   one "validationLevel" [ "off"; "strict"; "moderate" ];
-  one "validationAction" [ "error"; "warn"; "errorAndLog" ];
-  match Validation.of_options options with
-  | v -> v
-  | exception Refused.Refused (code, why) -> Refused.refuse code "Parsing of collection validator failed :: caused by :: %s" why
+  one "validationAction" [ "error"; "warn"; "errorAndLog" ]
 
 let without_images cmd =
   if Fields.flag (Fields.object_ cmd "changeStreamPreAndPostImages") "enabled" then Ask.refuse_option "changeStreamPreAndPostImages"
@@ -44,7 +41,8 @@ let create (ask : Ask.t) =
   refuse_options cmd [ "viewOn"; "timeseries"; "clusteredIndex"; "expireAfterSeconds"; "encryptedFields" ];
   Ask.collation cmd;
   without_images cmd;
-  let validation = validation ask cmd in
+  check_validation ask;
+  let validation = Validation.of_options cmd in
   let options = Option.map Validation.options in
   let e = Ask.engine ask in
   let c = Engine.collection e name in
@@ -62,7 +60,10 @@ let changed_validation c cmd =
     let given = if Fields.there cmd name then Bson.get cmd name else Bson.get was name in
     Option.map (fun v -> (name, v)) (if given = None then usual else given)
   in
-  Bson.Document (List.filter_map one [ ("validator", None); ("validationLevel", Some (String "strict")); ("validationAction", Some (String "error")) ])
+  let options = List.filter_map one [ ("validator", None); ("validationLevel", Some (String "strict")); ("validationAction", Some (String "error")) ] in
+  match Validation.of_options (Document options) with
+  | v -> v
+  | exception Refused.Refused (code, why) -> Refused.refuse code "Parsing of collection validator failed :: caused by :: %s" why
 
 let change_fields =
   validation_fields
@@ -74,7 +75,8 @@ let change (ask : Ask.t) =
   let e, c = match Ask.existing ask (Ask.collection ask) with Some there -> there | None -> Refused.refuse 26 "ns does not exist" in
   refuse_options cmd [ "viewOn"; "pipeline"; "expireAfterSeconds"; "cappedSize"; "cappedMax"; "timeseries"; "dryRun" ];
   without_images cmd;
-  if List.exists (fun (name, _) -> Fields.there cmd name) validation_fields then Engine.set_validation e c (validation ask (changed_validation c cmd));
+  check_validation ask;
+  if List.exists (fun (name, _) -> Fields.there cmd name) validation_fields then Engine.set_validation e c (changed_validation c cmd);
   match Fields.object_opt cmd "index" with None -> [] | Some d -> Answer.values (Indexes.change ask e c d)
 
 (* ---- their end, and other names -------------------------------------------------------------------------------- *)
@@ -159,4 +161,4 @@ let databases (ask : Ask.t) =
   let shown = selected ask (List.map snd all) in
   let total = List.fold_left (fun n (used, doc) -> if List.memq doc shown then n + used else n) 0 all in
   Answer.values
-    (("databases", Bson.Array shown) :: if only_names then [] else [ ("totalSize", Bson.Int total); ("totalSizeMb", Int (total / 1_000_000)) ])
+    (("databases", Bson.Array shown) :: if only_names then [] else [ ("totalSize", Bson.Int64 (Int64.of_int total)); ("totalSizeMb", Int64 (Int64.of_int (total / 1_000_000))) ])
