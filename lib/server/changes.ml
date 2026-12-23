@@ -166,9 +166,10 @@ let read t batch sources ~now ~pace ~docs =
       tell t batch (check_found t e (events t source e));
       if batch.room > 0 && t.rest = [] && not t.over then go ()
     | None ->
-      (* what has been looked at since the last event was not for this stream *)
-      let last = List.fold_left (fun last (source : Logs.source) -> max last source.at.time) Clock.none sources in
-      if last > t.token.time || (last = t.token.time && t.token.event = None) then t.token <- { time = last + 1; event = None }
+      (* All that came behind the last event was not for this stream. So who waits for something that has not happened after all finds
+         out, too: he knows a time of the server, and this is later at some time. *)
+      let until = Logs.told logs in
+      if until > t.token.time then t.token <- { time = until; event = None }
   in
   go ()
 
@@ -182,11 +183,15 @@ let next t ?(pace = ignore) ~docs () =
   end;
   List.rev batch.events
 
-(* Of several logs one can hold up the others, and a database that is still to come tells nobody. *)
+(* Of several logs one can hold up the others, and a database that is still to come tells nobody. When the time is over it looks once more,
+   for the token is to say until when nothing has happened. *)
 let await t ~seconds look =
-  match (t.asked.scope, t.sources) with
-  | (Database _ | Collection _), Some [ _ ] -> Listeners.await t.listener ~seconds look
-  | _ -> Databases.await t.databases ~seconds look
+  let found =
+    match (t.asked.scope, t.sources) with
+    | (Database _ | Collection _), Some [ _ ] -> Listeners.await t.listener ~seconds look
+    | _ -> Databases.await t.databases ~seconds look
+  in
+  if Option.is_none found then look () else found
 
 let token t = Resume_token.to_bson t.token
 let at_end t = t.over

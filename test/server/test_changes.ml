@@ -133,6 +133,22 @@ let%test_unit "it waits for something to happen" =
           refused 143 (fun () -> next other id);
           ignore (other (insert (i 1)))))
 
+let%test_unit "an answer says until when nothing has happened" =
+  with_client ~log:Burrow.Oplog.usual (fun _ run ->
+      ignore (run (insert (i 0)));
+      let one = watch run and all = watch run ~from:(i 1) in
+      let until answer = (Resume_token.of_bson (get "cursor.postBatchResumeToken" answer)).time in
+      let now = Burrow.Clock.now () in
+      let nothing = next run (cursor one) ~wait:5 in
+      check "also if it waited" (kinds nothing = [] && until nothing >= now);
+      ignore (run (insert ~into:"other" (i 1)));
+      let other = next run (cursor all) ~from:"$cmd.aggregate" in
+      check "and behind an event" (List.length (batch other) = 1 && until other > until nothing);
+      ignore (run (insert (i 2)));
+      let from answer = kinds (watch run ~from:(i 1) ~more:[ ("resumeAfter", get "cursor.postBatchResumeToken" answer) ]) in
+      same "from where all that comes later is told" [ "insert 1"; "insert 2" ] (from nothing);
+      same "and nothing else" [ "insert 2" ] (from other))
+
 let%test_unit "nothing is lost, however short it waits" =
   with_server (fun server ->
       let one = Client.run (server.connect ()) ~db:"t" and other = Client.run (server.connect ()) ~db:"t" in

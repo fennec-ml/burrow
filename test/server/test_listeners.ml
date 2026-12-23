@@ -123,6 +123,28 @@ let%test_unit "nothing is told before the disk has it, and who only looks does n
       let heard = Changes.await stream ~seconds:10. (fun () -> match look () with 0 -> None | n -> Some n) in
       same "nobody else has to ask the disk for it" 1 (Option.value ~default:0 heard))
 
+let%test_unit "what comes after a token is not earlier than that" =
+  with_databases (fun dbs listeners ->
+      let engines = List.map (Databases.get dbs) [ "t"; "u" ] in
+      List.iter (fun e -> Engine.keep_log e (Some Burrow.Oplog.usual)) engines;
+      let write e over () = let c = Engine.collection e "c" in while not (Atomic.get over) do ignore (Engine.insert e c (d [])) done in
+      let follow asked =
+        let stream = open_ dbs listeners asked and over = Atomic.make false and heard = ref 0 in
+        let writers = List.map (fun e -> Domain.spawn (write e over)) engines in
+        let time token = (Resume_token.of_bson token).time in
+        let look () =
+          let until = time (Changes.token stream) in
+          let is_later event = check "it is" (time (get "_id" (Codec.decode event)) >= until); incr heard in
+          List.iter is_later (Changes.next stream ~docs:1000 ());
+          Eio.Fiber.yield ()
+        in
+        let finally () = Atomic.set over true; Eio_unix.run_in_systhread (fun () -> List.iter Domain.join writers) in
+        Fun.protect ~finally (fun () -> for _ = 1 to 5000 do look () done);
+        check "there was something" (!heard > 0);
+        Changes.close stream
+      in
+      List.iter follow [ ask ~db:"admin" ~options:whole [ matching [ ("ns.db", s "u") ] ]; ask ~db:"u" [] ])
+
 (* The disk has the gap already, and not yet what comes behind it, when the one who reads for all finds both. *)
 let%test_unit "who listens while the log is put away and begun again hears that something is missing" =
   with_databases ~durability:Relaxed (fun dbs listeners ->
@@ -159,6 +181,7 @@ let%test_unit "only those wake up that something is for" =
       in
       List.iter (fun (stream, _) -> ignore (Changes.next stream ~docs:10 ())) streams;
       Eio.Fiber.all (write :: List.map hear streams);
-      check (Printf.sprintf "%d looks" (looks ())) (looks () < 110))
+      (* and each once more when its time is over *)
+      check (Printf.sprintf "%d looks" (looks ())) (looks () < 210))
 
 let () = exit (run ())
