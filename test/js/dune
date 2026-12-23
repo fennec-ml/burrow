@@ -54,7 +54,8 @@
  (action
   (progn
    (run node %{dep:collection.mjs})
-   (run node %{dep:live.mjs}))))
+   (run node %{dep:live.mjs})
+   (run node --stack-size=80 %{dep:wide.mjs}))))
 
 (rule
  (alias runtest)

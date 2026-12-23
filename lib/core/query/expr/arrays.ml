@@ -50,11 +50,11 @@ let index_of c =
 (* ---- all of them -------------------------------------------------------------------------- *)
 
 let concat op env terms =
-  let rec all = function
+  let[@tail_mod_cons] rec all = function
     | [] -> []
     | t :: rest -> ( match value env t with v when nothing v -> raise_notrace Exit | v -> let l = elements 28664 op v in l :: all rest)
   in
-  match all terms with [ l ] -> Bson.Array l | l -> Array (List.concat l) | exception Exit -> Null
+  match all terms with [ l ] -> Bson.Array l | l -> Array (List.concat_map Fun.id l) | exception Exit -> Null
 
 let is_in op v l = bool (List.exists (fun x -> compare v x = 0) (elements 40081 op l))
 
@@ -98,13 +98,13 @@ let zip c =
       let row = List.map2 (fun l other -> match l with v :: _ -> v | [] -> value env other) lists others in
       Bson.Array (List.filter (fun v -> v != missing) row) :: go env (List.map (drop 1) lists)
   in
-  let rec read env = function
+  let[@tail_mod_cons] rec read env = function
     | [] -> []
     | t :: rest -> (
       match value env t with
       | Bson.Array l -> l :: read env rest
       | v when nothing v -> raise_notrace Exit
-      | v -> needs 34468 c.op "arrays" v)
+      | v -> (needs [@tailcall false]) 34468 c.op "arrays" v)
   in
   Computed
     (fun env ->
