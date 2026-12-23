@@ -10,6 +10,8 @@ type asked = {
   limit : int option;
   fields : Bson.t;
   hint : string option;
+  min : Bson.t option;
+  max : Bson.t option;
 }
 
 type plan = Plan.facts Plan.t
@@ -54,6 +56,10 @@ let described (spec : Key.spec) ~multikey =
   @ (if is_id spec || spec.kind = Hashed then [] else [ ("multiKeyPaths", Bson.Document (List.map array spec.fields)) ])
   @ [ ("isUnique", Bson.Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse); ("isPartial", Bool (spec.partial <> None)); ("indexVersion", Int 2) ]
 
+(* MongoDB shows no bounds of a scan between two keys that were given *)
+let has_keys asked = asked.min <> None || asked.max <> None
+let bounds asked spec selector scan = if has_keys asked then Bounds.none else Bounds.of_scan spec selector scan
+
 (* a document that has several entries is given once *)
 let index_scan asked (facts : Plan.facts) bounds ~backwards ~read ~given =
   let spec = facts.spec in
@@ -79,7 +85,8 @@ let said (facts : Plan.facts) bounds (condition : Bson.t) =
     plan.exact && ((not facts.multikey) || is_the_one ())
   | _ -> false
 
-let rest_of (facts : Plan.facts) selector bounds = Parsed.together (List.filter (fun c -> not (said facts bounds c)) (Parsed.conditions selector))
+let rest_of asked (plan : plan) (facts : Plan.facts) bounds =
+  if plan.exact && not (has_keys asked) then nothing else Parsed.together (List.filter (fun c -> not (said facts bounds c)) (Parsed.conditions asked.selector))
 
 type read = { entries : int array; looked_at : int; matched : int }
 
@@ -117,15 +124,14 @@ let records bounds =
 
 let of_records asked (plan : plan) (scan : _ Plan.scan) read =
   let facts = id_index asked and backwards = scan.backwards in
-  let bounds = Bounds.of_scan facts.spec (Matcher.compile asked.selector) scan in
+  let bounds = bounds asked facts.spec (Matcher.compile asked.selector) scan in
   let selected = Parsed.selector asked.selector in
   if is_clustered asked then
     if Plan.is_everything scan then whole_collection asked ~filter:selected ~backwards ~bounds:[] read
     else whole_collection asked ~clustered:true ~filter:(if plan.exact then nothing else selected) ~backwards ~bounds:(records bounds) read
   else if Plan.is_everything scan && not (by_id asked plan) then whole_collection asked ~filter:selected ~backwards ~bounds:[] read
   else
-    let filter = if plan.exact then nothing else rest_of facts asked.selector bounds in
-    fetched asked ~filter read (index_scan asked facts bounds ~backwards ~read:read.entries.(0) ~given:read.entries.(0))
+    fetched asked ~filter:(rest_of asked plan facts bounds) read (index_scan asked facts bounds ~backwards ~read:read.entries.(0) ~given:read.entries.(0))
 
 let is_or = function Bson.Document [ ("$or", _) ] -> true | _ -> false
 let either_way input = above "SUBPLAN" [] input ~given:input.given
@@ -134,7 +140,7 @@ let scanned asked (plan : plan) read =
   let selector = Matcher.compile asked.selector in
   let of_index i (scan : _ Plan.scan) =
     let facts = match scan.source with Entries facts -> facts | Records -> id_index asked in
-    let bounds = Bounds.of_scan facts.spec selector scan and entries = read.entries.(i) in
+    let bounds = bounds asked facts.spec selector scan and entries = read.entries.(i) in
     let given = if facts.multikey && List.length plan.scans = 1 then min entries read.looked_at else entries in
     (facts, bounds, index_scan asked facts bounds ~backwards:scan.backwards ~read:entries ~given)
   in
@@ -144,7 +150,7 @@ let scanned asked (plan : plan) read =
     if t.stage = "COLLSCAN" && is_or t.filter then either_way t else t
   | [ scan ] ->
     let facts, bounds, input = of_index 0 scan in
-    fetched asked ~filter:(if plan.exact then nothing else rest_of facts asked.selector bounds) read input
+    fetched asked ~filter:(rest_of asked plan facts bounds) read input
   | scans ->
     let inputs = List.mapi (fun i scan -> let _, _, input = of_index i scan in input) scans in
     let together = List.fold_left (fun n input -> n + input.given) 0 inputs in

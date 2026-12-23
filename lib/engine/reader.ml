@@ -28,25 +28,58 @@ let choice (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collec
   in
   { indexes = List.filter (Catalog.usable w) c.indexes; facts; long_ids = c.long_ids; by_id; by_insertion = not by_id; count = counted }
 
-(* with one index only, if somebody has said so *)
-let hinted (w : _ Catalog.work) (c : Catalog.collection) (all : _ Plan.collection) =
-  match w.hint with
-  | Some (name, index) when String.equal name c.name ->
-    let id_index = match Catalog.kind w c with Clustered { name; _ } -> name | _ -> Key.id.name in
-    let indexes = List.filter (fun (i : Catalog.index) -> String.equal i.spec.name index) all.indexes in
-    let by_id = all.by_id && String.equal index id_index in
-    if indexes = [] && not by_id then Refused.refuse 2 "hint provided does not correspond to an existing index";
-    (Some indexes, { all with indexes; by_id })
-  | _ -> (None, all)
+(* what of it lies in this range as well *)
+let within (range : _ Plan.scan -> Plan.range) (plan : plan) =
+  let scan s =
+    let { Plan.lo; hi } = range s in
+    let both (r : Plan.range) : Plan.range option =
+      let lo = max r.lo lo and hi = match (r.hi, hi) with Some a, Some b -> Some (min a b) | None, one | one, None -> one in
+      match hi with Some hi when String.compare hi lo <= 0 -> None | _ -> Some { lo; hi }
+    in
+    { s with Plan.runs = List.map (fun (r : Plan.run) -> { r with ranges = List.filter_map both r.ranges }) s.runs }
+  in
+  { plan with scans = List.map scan plan.scans }
+
+(* ---- an index that somebody insists on *)
 
 let whole_index i order : plan =
   let scan : _ Plan.scan = { source = Entries i; runs = [ { prefix = 0; ranges = [ Plan.everything ] } ]; backwards = false } in
   { scans = [ scan ]; sorted = Sorter.fields order = []; loose = false; exact = false; whole = true }
 
-let choose w c records selector order ~wanted =
-  let hint, choice = hinted w c (choice w c records) in
-  let plan = Plan.choose choice selector order ~wanted in
-  match (hint, plan.scans) with Some [ i ], [ { source = Records; _ } ] when not (Sorter.natural order) -> whole_index i order | _ -> plan
+(* of a longer key only the beginning is known *)
+let longest = Index.(longest_id - hash)
+
+let from_key_to_key (spec : Key.spec) ~min ~max : Plan.range =
+  let key v =
+    if List.map fst (Bson.fields v) <> List.map (fun (f : Key.field) -> f.name) spec.fields then
+      Refused.refuse 51174 "The index chosen is not compatible with min/max";
+    let key = Key.key spec (List.map snd (Bson.fields v)) in
+    if String.length key > longest then Refused.refuse 72 "min and max can have no more than %d bytes in Burrow" longest;
+    key
+  in
+  let lo = Option.fold ~none:"" ~some:key min and hi = Option.map key max in
+  if Option.fold ~none:false ~some:(fun hi -> String.compare hi lo <= 0) hi then
+    Refused.refuse 51175 "The value provided for min() does not come before the value provided for max() in the hinted index";
+  { lo; hi }
+
+let insisted w (c : Catalog.collection) ({ index; min; max; _ } : Catalog.hint) (all : _ Plan.collection) selector order ~wanted =
+  let id_index = match Catalog.kind w c with Clustered { name; _ } -> name | _ -> Key.id.name in
+  let indexes = List.filter (fun (i : Catalog.index) -> String.equal i.spec.name index) all.indexes in
+  let by_id = all.by_id && String.equal index id_index in
+  if indexes = [] && not by_id then Refused.refuse 2 "hint provided does not correspond to an existing index";
+  if Sorter.natural order then Refused.refuse 2 "index hint not allowed with $natural sort order";
+  let plan = Plan.choose { all with indexes; by_id } selector order ~wanted in
+  let plan = match (indexes, plan.scans) with [ i ], [ { source = Records; runs = _ :: _; _ } ] -> whole_index i order | _ -> plan in
+  if min = None && max = None then plan
+  else
+    let range = from_key_to_key (match indexes with i :: _ -> i.spec | [] -> Key.id) ~min ~max in
+    within (fun _ -> range) plan
+
+let choose (w : _ Catalog.work) (c : Catalog.collection) records selector order ~wanted =
+  let all = choice w c records in
+  match w.hint with
+  | Some hint when String.equal hint.on c.name -> insisted w c hint all selector order ~wanted
+  | _ -> Plan.choose all selector order ~wanted
 
 let plan w c records selector order ~wanted : plan =
   let plan = choose w c records selector order ~wanted in
@@ -178,14 +211,9 @@ let as_they_lie (q : Observer.query) (plan : plan) =
   | [ { source = Records; runs = [ _ ]; _ } ] -> plan.sorted && q.skip = 0 && q.limit = 0 && Matcher.nearest q.selector = None
   | _ -> false
 
-let behind key (plan : plan) =
-  let next = key ^ "\000" in
-  let clip backwards (r : Store.range) =
-    if backwards then if String.compare r.lo key >= 0 then None else Some { r with hi = Some (match r.hi with Some hi when hi < key -> hi | _ -> key) }
-    else match r.hi with Some hi when String.compare hi next <= 0 -> None | _ -> Some { r with lo = max r.lo next }
-  in
-  let scan (s : _ Plan.scan) = { s with runs = List.map (fun (r : Plan.run) -> { r with ranges = List.filter_map (clip s.backwards) r.ranges }) s.runs } in
-  if key = "" then plan else { plan with scans = List.map scan plan.scans }
+let behind key plan =
+  let there (s : _ Plan.scan) : Plan.range = if s.backwards then { lo = ""; hi = Some key } else { lo = key ^ "\000"; hi = None } in
+  if key = "" then plan else within there plan
 
 let take ~docs ~bytes ~give ~size batches =
   let rec go n used taken batch batches =

@@ -164,7 +164,7 @@ let tuples (spec : spec) doc =
   | { kind = Hashed; _ } when opens spec doc -> Refused.refuse 16766 "hashed indexes do not currently support array values"
   | { sparse; fields; _ } -> Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc
 
-let encode (spec : spec) values =
+let key (spec : spec) values =
   let one (f : field) v = let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
   match (spec.fields, values) with [ f ], [ v ] -> one f v | fields, _ -> String.concat "" (List.map2 one fields values)
 
@@ -175,8 +175,8 @@ let none = { keys = []; opened = false }
 let entries spec doc =
   match tuples spec doc with
   | [] -> none
-  | [ values ] -> { keys = [ encode spec values ]; opened = opens spec doc }
-  | several -> { keys = List.sort_uniq String.compare (List.map (encode spec) several); opened = true }
+  | [ values ] -> { keys = [ key spec values ]; opened = opens spec doc }
+  | several -> { keys = List.sort_uniq String.compare (List.map (key spec) several); opened = true }
 
 let rec minus a b =
   match (a, b) with
@@ -184,7 +184,7 @@ let rec minus a b =
   | l, [] -> l
   | x :: a', y :: b' -> ( match String.compare x y with 0 -> minus a' b' | c when c < 0 -> x :: minus a' b | _ -> minus a b')
 
-let values spec doc ~of_key = List.find (fun values -> of_key (encode spec values)) (tuples spec doc)
+let values spec doc ~of_key = List.find (fun values -> of_key (key spec values)) (tuples spec doc)
 
 let untouched (spec : spec) before after =
   let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in

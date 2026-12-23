@@ -1,10 +1,17 @@
 (** [find], [count] and [distinct], and what they can say. *)
 
+open Burrow
+
 val shared : (string * Fields.kind) list
 (** What all that look for documents have. *)
 
 val find_fields : (string * Fields.kind) list
 val find : Ask.t -> Answer.t
+
+val check_find : Ask.t -> (Engine.t * Engine.collection) option -> unit
+(** What it says that cannot be done in this collection, or in none; [explain] asks the same.
+    @raise Query.Refused.Refused *)
+
 val count_fields : (string * Fields.kind) list
 val count : Ask.t -> Answer.t
 

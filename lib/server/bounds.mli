@@ -14,6 +14,8 @@ type t
 
 val of_scan : Query.Key.spec -> Query.Matcher.t -> 'i Query.Plan.scan -> t
 
+val none : t
+
 val narrows : t -> string -> bool
 (** Whether not all values of this field are read. *)
 

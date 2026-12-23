@@ -20,6 +20,8 @@ type asked = {
   limit : int option;
   fields : Bson.t;
   hint : string option;  (** the index that was asked for *)
+  min : Bson.t option;  (** and from where to where *)
+  max : Bson.t option;
 }
 
 type plan = Query.Plan.facts Query.Plan.t
