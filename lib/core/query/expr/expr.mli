@@ -1,12 +1,3 @@
-(** Expressions: what [$project], [$group] and [$expr] compute with.
-
-    {[
-      let total = Query.Expr.compile (Bson.doc [ ("$multiply", Bson.array [ Bson.str "$price"; Bson.str "$count" ]) ]) in
-      Query.Expr.run total order
-    ]}
-
-    Everything MongoDB has is here except [$function], [$accumulator] and [$meta]. *)
-
 type t
 
 type vars = (string * Bson.t ref) list
@@ -27,6 +18,3 @@ val missing : Bson.t
 
 val truthy : Bson.t -> bool
 (** Everything but false, zero, null and {!missing}. *)
-
-val convert : string -> Bson.t -> Bson.t
-(** [$convert] to a type by its name. *)
