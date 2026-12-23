@@ -19,9 +19,9 @@ let measured ~runs f =
   (best, float !words *. 8. /. 1e6)
 
 let load side (name, make, many) =
-  let batch n = let docs = List.init 1000 (fun k -> make ((n * 1000) + k)) in clock (fun () -> side.insert name docs) in
-  let batches = many / 1000 in
-  ("load 1000 " ^ name, measured ~runs:1 (fun _ -> List.fold_left ( +. ) 0. (List.init batches batch) /. float batches))
+  let batch from = let docs = List.init (min 1000 (many - from)) (fun k -> make (from + k)) in clock (fun () -> side.insert name docs) in
+  let all _ = List.fold_left (fun sum n -> sum +. batch (1000 * n)) 0. (List.init ((many + 999) / 1000) Fun.id) in
+  ("load 1000 " ^ name, measured ~runs:1 (fun run -> all run *. 1000. /. float many))
 
 let index side (c, name, keys, unique) =
   let build () = Burrow_db.ensure_index (Burrow_db.collection side.db c) ~name ~keys:(Bson.doc keys) ~unique ~sparse:false in

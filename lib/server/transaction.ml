@@ -181,7 +181,7 @@ let run ~sw t way running ~writes ~size again =
     answer
   | exception e -> t.busy <- None; finish t; raise e
 
-let commit ~sw t running ~note =
+let commit ~sw t running ~by ~note =
   t.busy <- Some running;
   Fun.protect
     ~finally:(fun () -> t.busy <- None; finish t)
@@ -191,7 +191,7 @@ let commit ~sw t running ~note =
         let tx = ground ~sw t way running in
         note way.engine tx;
         t.ground <- Nowhere;
-        Fun.protect (fun () -> Engine.commit_txn way.engine tx) ~finally:(fun () -> Eio.Mutex.unlock way.gate)
+        Fun.protect (fun () -> Engine.commit_txn way.engine ~by tx) ~finally:(fun () -> Eio.Mutex.unlock way.gate)
       | _ -> ())
 
 let abort t why =

@@ -83,7 +83,7 @@ let run (ask : Ask.t) =
   let did = if Fields.flag ask.cmd "errorsOnly" then [] else List.map (of_done kinds) outcome.did in
   let entries = List.sort (fun (a, _) (b, _) -> Int.compare a b) (did @ List.map (of_error kinds) outcome.errors) in
   let is_upsert (did : Writing.did) = did.upserted <> None in
-  Batches.all ask ~ns:(Ask.namespace ask "$cmd.bulkWrite") (List.map snd entries)
+  Batches.listed ask ~ns:(Ask.namespace ask "$cmd.bulkWrite") (List.map snd entries)
   @ Answer.values
       ([ ("nErrors", Bson.Int (List.length outcome.errors)); ("nInserted", Int (total Insert (fun did -> did.n)));
          ("nMatched", Int (total Update (fun did -> if is_upsert did then 0 else did.n))); ("nModified", Int (total Update (fun did -> did.modified)));

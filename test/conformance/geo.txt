@@ -356,6 +356,10 @@
 => [{"$numberInt":"5"},{"$numberInt":"1"},{"$numberInt":"12"}]
 {"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},"sort":{"_id":-1}}
 => [{"$numberInt":"13"},{"$numberInt":"12"},{"$numberInt":"11"},{"$numberInt":"10"},{"$numberInt":"7"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"4"},{"$numberInt":"3"},{"$numberInt":"2"},{"$numberInt":"1"}]
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},"sort":{"$natural":1}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},"sort":{"$natural":-1}}
+=> {"error":{"$numberInt":"2"}}
 {"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},"limit":2,"fields":{"at":1}}
 => [{"_id":{"$numberInt":"4"},"at":{"type":"Point","coordinates":[{"$numberDouble":"-0.1"},{"$numberDouble":"-0.1"}]}},{"_id":{"$numberInt":"6"},"at":{"type":"Polygon","coordinates":[[[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.4"}],[{"$numberDouble":"0.4"},{"$numberDouble":"0.2"}],[{"$numberDouble":"0.2"},{"$numberDouble":"0.2"}]]]}}]
 {"q":{"$and":[{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}}},{"_id":{"$gt":3}}]}}

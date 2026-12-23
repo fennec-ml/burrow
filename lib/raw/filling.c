@@ -18,12 +18,13 @@
 #include "env.h"
 #include "hash.h"
 #include "key.h"
+#include "place.h"
 #include "scan.h"
 
-enum { MOST_FIELDS = 32, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */, AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
+enum { MOST_FIELDS = 32, BITS = 30 /* as in Path */, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */, AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
 
 /* An entry is a key and, behind it, the id of its document, from [at] on in all of them. [start]: eight bytes, from a depth on. */
-typedef struct { uint64_t start; uint32_t at; uint16_t size, id_size; } made;
+typedef struct { uint64_t start; uint32_t at; uint16_t size, id_size : 15, gone : 1; } made;
 
 typedef struct { const uint8_t *at; uint32_t size, id_size; } pair; /* the same, wherever it is */
 
@@ -46,6 +47,8 @@ typedef struct {
   uint8_t last[LONGEST_ID];
   size_t last_size;
   uint32_t arrays[MOST_FIELDS]; /* of each field, as Path.arrays */
+  size_t count_before; /* and these two before the last document */
+  uint32_t arrays_before[MOST_FIELDS];
   left *left; /* a table by hash, at most half full */
   size_t left_count, left_room;
   arena *left_ids;
@@ -129,27 +132,33 @@ static int add(filling *f, size_t from, const void *id, size_t id_size) {
   }
   if (!append(&f->keys, id, id_size) || f->keys.size > UINT32_MAX) return 0;
   size_t size = f->keys.size - from;
-  f->all[f->count++] = (made){ eight(f->keys.at + from, size, 0), from, size, id_size };
+  f->all[f->count++] = (made){ eight(f->keys.at + from, size, 0), from, size, id_size, 0 };
   return 1;
 }
 
-enum place { VALUE, OPENS, UNKNOWN_PLACE };
+enum way { ENDS, OPENS, UNKNOWN_WAY };
 
-/* the value at a path, unless an array is on the way or there */
-static enum place at_path(value path, raw v, raw *found, int *there) {
+/* the value at the end of a path, unless an array is on the way */
+static enum way follow(value path, raw v, raw *found, int *there) {
   for (;;) {
     raw x;
-    if (v.type == ARRAY) return Long_val(Field(path, 1)) >= 0 ? UNKNOWN_PLACE : OPENS;
+    if (v.type == ARRAY) return has_number(path) ? UNKNOWN_WAY : OPENS;
     int is = v.type == DOCUMENT ? lookup(inside(v), Field(path, 0), &x) : END;
-    if (is == BROKEN) return UNKNOWN_PLACE;
-    if (is == END) { *found = (raw){ v.at, 0, NOTHING }; return VALUE; }
-    if (!Is_some(Field(path, 2))) { *found = x; *there = 1; return x.type == ARRAY ? OPENS : VALUE; }
+    if (is == BROKEN) return UNKNOWN_WAY;
+    if (is == END) { *found = (raw){ v.at, 0, NOTHING }; return ENDS; }
+    if (!Is_some(Field(path, 2))) { *found = x; *there = 1; return ENDS; }
     path = Some_val(Field(path, 2));
     v = x;
   }
 }
 
-/* Path.arrays, but for a number in the path */
+static int has_bits(value path) {
+  int names = 1;
+  while (Is_some(Field(path, 2))) path = Some_val(Field(path, 2)), names++;
+  return names <= BITS;
+}
+
+/* Path.arrays, but for a number in the path, and one of more names than have a bit */
 static uint32_t arrays_at(value path, raw v, uint32_t bit) {
   raw x;
   if (v.type != DOCUMENT || lookup(inside(v), Field(path, 0), &x) != FOUND) return 0;
@@ -170,7 +179,8 @@ static int put_down(buffer *b, raw v, int down) {
   return 1;
 }
 
-typedef struct { filling *f; raw *values; int *down; uint32_t fields, open; int may_be_empty; const item *found; } product;
+/* [cell]: of the place in field [place], already as it is in the key */
+typedef struct { filling *f; raw *values; int *down; uint32_t fields, open, place; uint64_t cell; int may_be_empty; const item *found; } product;
 
 /* one entry, for this value of the field that has several */
 static int entry_with(void *context, raw v) {
@@ -179,27 +189,40 @@ static int entry_with(void *context, raw v) {
   size_t from = keys->size;
   if (v.type == ABSENT && !p->may_be_empty) return 1;
   for (uint32_t i = 0; i < p->fields; i++)
-    if (!put_down(keys, i == p->open ? v : p->values[i], p->down[i])) return 0;
+    if (!(i == p->place ? append(keys, &p->cell, CELL) : put_down(keys, i == p->open ? v : p->values[i], p->down[i]))) return 0;
   return keys->size - from < WHOLE && add(p->f, from, p->found->key.mv_data, p->found->key.mv_size);
 }
 
-/* whether this can be done here: two arrays, long keys and what [encode] does not know are for Index.entries */
-static int take_one(filling *f, value fields, int sparse, const item *found) {
+/* what the entries of an index are made of, as in filling.ml */
+typedef struct { value fields; int sparse; frame frame; } kind;
+static kind kind_of(value v) { return (kind){ Field(v, 0), Bool_val(Field(v, 1)), frame_of(Field(v, 2)) }; }
+
+/* whether this can be done here: two arrays, long keys, what [encode] does not know, and places that are more than a point are for
+   Index.entries */
+static int take_one(filling *f, const kind *kind, const item *found) {
   raw values[MOST_FIELDS], doc = document(found);
   int down[MOST_FIELDS], there = 0;
-  uint32_t n = 0, open = MOST_FIELDS;
+  uint32_t n = 0, open = MOST_FIELDS, place = MOST_FIELDS;
+  uint64_t cell = 0;
   value open_path = Val_unit;
-  for (value l = fields; l != Val_emptylist; l = Field(l, 1), n++) {
+  for (value l = kind->fields; l != Val_emptylist; l = Field(l, 1), n++) {
     value field = Field(l, 0);
     if (n == MOST_FIELDS) return 0;
     down[n] = Bool_val(Field(field, 2));
-    switch (at_path(Field(field, 1), doc, &values[n], &there)) {
-      case UNKNOWN_PLACE: return 0;
-      case OPENS: if (open < MOST_FIELDS) return 0; open = n; open_path = Field(field, 1); break;
-      case VALUE: break;
+    enum way way = follow(Field(field, 1), doc, &values[n], &there);
+    if (way == UNKNOWN_WAY) return 0;
+    if (Bool_val(Field(field, 3))) {
+      if (way == OPENS || place < MOST_FIELDS) return 0;
+      if (values[n].type != NOTHING && !cell_of(&kind->frame, values[n], &cell)) return 0;
+      place = n;
+    } else if (way == OPENS || values[n].type == ARRAY) {
+      open_path = Field(field, 1);
+      if (open < MOST_FIELDS || kind->frame.on_plane || !has_bits(open_path)) return 0;
+      open = n;
     }
   }
-  product p = { f, values, down, n, open, !sparse || there, found };
+  if (place < MOST_FIELDS && !cell) return 1;
+  product p = { f, values, down, n, open, place, big64(cell), !kind->sparse || there, found };
   size_t before = f->count;
   if (open == MOST_FIELDS) return !p.may_be_empty || entry_with(&p, values[0]);
   if (!values_at(open_path, doc, entry_with, &p)) return 0;
@@ -208,8 +231,9 @@ static int take_one(filling *f, value fields, int sparse, const item *found) {
 }
 
 /* the batch of a scan; what is not decided stays in it */
-value burrow_filling_take(value v, value from, value fields, value sparse) {
+value burrow_filling_take(value v, value from, value of) {
   filling *f = Filling_val(v);
+  const kind kind = kind_of(of);
   batch *all = batch_of(from);
   if (all->count > 0) {
     const MDB_val *key = &all->items[all->count - 1].key;
@@ -220,12 +244,32 @@ value burrow_filling_take(value v, value from, value fields, value sparse) {
   for (uint32_t i = 0; i < all->count; i++) {
     const item *found = &all->items[i];
     size_t before = f->count;
-    if (fields != Val_emptylist && found->sure && take_one(f, fields, Bool_val(sparse), found)) continue;
+    if (kind.fields != Val_emptylist && found->sure && take_one(f, &kind, found)) continue;
     go_back(f, before);
     all->items[left++] = *found;
   }
   all->count = left;
   return Val_unit;
+}
+
+value burrow_filling_taken(value v) { return Val_long(Filling_val(v)->count - Filling_val(v)->count_before); }
+
+value burrow_filling_back(value v) {
+  filling *f = Filling_val(v);
+  go_back(f, f->count_before);
+  memcpy(f->arrays, f->arrays_before, sizeof f->arrays);
+  return Val_unit;
+}
+
+value burrow_filling_take_new(value v, value of, value id, value encoded) {
+  filling *f = Filling_val(v);
+  const kind kind = kind_of(of);
+  const item found = { { string_size(id), (void *)String_val(id) }, { string_size(encoded), (void *)String_val(encoded) }, 1 };
+  f->count_before = f->count;
+  memcpy(f->arrays_before, f->arrays, sizeof f->arrays);
+  if (kind.fields != Val_emptylist && take_one(f, &kind, &found)) return Val_true;
+  burrow_filling_back(v);
+  return Val_false;
 }
 
 value burrow_filling_last(value v) {
@@ -239,6 +283,12 @@ value burrow_filling_add(value v, value key, value id) {
   filling *f = Filling_val(v);
   size_t from = f->keys.size;
   if (!append(&f->keys, String_val(key), string_size(key)) || !add(f, from, String_val(id), string_size(id))) caml_raise_out_of_memory();
+  return Val_unit;
+}
+
+value burrow_filling_lose(value v, value key, value id) {
+  burrow_filling_add(v, key, id);
+  Filling_val(v)->all[Filling_val(v)->count - 1].gone = 1;
   return Val_unit;
 }
 
@@ -509,6 +559,48 @@ value burrow_filling_put(value v, value txn, value table, value unique) {
   caml_leave_blocking_section();
   check(rc);
   CAMLreturn(Val_int(what));
+}
+
+/* Of several that say something of the same entry the one that was the last to come in. */
+static const made *last_word(const filling *f, size_t *i) {
+  const uint8_t *keys = f->keys.at;
+  const made *last = &f->all[*i];
+  for (; *i + 1 < f->count; ++*i) {
+    const made *next = &f->all[*i + 1];
+    if (next->size != last->size || memcmp(keys + next->at, keys + last->at, last->size) != 0) break;
+    if (next->at > last->at) last = next;
+  }
+  return last;
+}
+
+static int settle_one(MDB_cursor *c, const uint8_t *entry, const made *m) {
+  MDB_val key = { m->size, (void *)entry }, id = { m->id_size, (void *)(entry + m->size - m->id_size) };
+  if (!m->gone) return mdb_cursor_put(c, &key, &id, 0);
+  const int rc = mdb_cursor_get(c, &key, &id, MDB_SET);
+  return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc ? rc : mdb_cursor_del(c, 0);
+}
+
+value burrow_filling_put_down(value v, value txn, value table) {
+  CAMLparam1(v);
+  filling *f = Filling_val(v);
+  MDB_txn *t = (MDB_txn *)Nativeint_val(txn);
+  MDB_dbi dbi = Int_val(table);
+  MDB_cursor *c;
+  caml_enter_blocking_section();
+  burrow_make_room(t, f->keys.size);
+  int rc = mdb_cursor_open(t, dbi, &c);
+  if (rc == MDB_SUCCESS) {
+    sort(f->keys.at, f->all, f->count, 0);
+    for (size_t i = 0; i < f->count && rc == MDB_SUCCESS; i++) {
+      const made *m = last_word(f, &i);
+      rc = settle_one(c, f->keys.at + m->at, m);
+    }
+    mdb_cursor_close(c);
+    clear(f);
+  }
+  caml_leave_blocking_section();
+  check(rc);
+  CAMLreturn(Val_unit);
 }
 
 /* the key of the last one, and the id of its document */

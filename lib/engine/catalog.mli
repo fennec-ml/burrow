@@ -1,8 +1,11 @@
 (** Which collections and indexes there are, on disk and in memory, and the transaction that everything else works in. *)
 
+type table
+
 type index = {
   spec : Query.Key.spec;
-  table : Store.db;  (** the encoded key and the document's id, to that id *)
+  table : table;  (** the encoded key and the document's id, to that id; see {!to_read} *)
+  number : int;  (** of the table *)
   mutable arrays : int list;
       (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
           several entries. *)
@@ -13,15 +16,19 @@ type index = {
 
 type collection = {
   name : string;
-  mutable records : Store.db option;  (** the encoded [_id] to the document, once there has been one *)
+  mutable records : Store.db option;  (** the encoded [_id] to the document, as long as it is listed *)
+  mutable number : int;  (** of this table *)
   mutable listed : bool;
   mutable life : int;  (** goes up when it is dropped, for who still holds on to what it was *)
   mutable long_ids : bool;  (** as [cut], for the ids *)
   mutable indexes : index list;
   mutable validation : Validation.t option;
   mutable kind : Kind.t;  (** see {!val:kind} *)
+  mutable images : bool;  (** the log has its documents as they were, too, for change streams that ask for that *)
   mutable uuid : string;  (** 16 bytes, others each time it is made *)
   live : Live.t;  (** who observes it *)
+  bell : Bell.t;  (** is rung when something was written into it *)
+  mutable logged : int;  (** no later entry of the log is about it. See {!Commits.nothing_since} *)
 }
 
 type t
@@ -29,7 +36,8 @@ type t
 exception Other_format of string
 (** The files are of another version of Burrow, or not Burrow's. *)
 
-val open_ : Store.t -> t
+val open_ : bell:Bell.t -> Store.t -> t
+(** @param bell is rung for all collections *)
 
 (** {2 Working in a transaction} *)
 
@@ -45,7 +53,11 @@ type +'m work = {
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
   mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
   mutable built : index list;  (** as [created] *)
-  mutable changes : (collection * Live.written) list;  (** the latest first *)
+  mutable log : Oplog.added;
+  mutable touched : (collection * Live.written list option) list;
+      (** the collections that it writes to; and what it writes, the latest first, if somebody has observed it from the
+          beginning and it is not too much *)
+  mutable kept : int;  (** how many changes these are *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
@@ -53,21 +65,51 @@ type +'m work = {
   mutable hint : hint option;
   mutable clash : (Query.Key.spec * Bson.t list) option;  (** what the last duplicate was one of: the index and its key *)
   mutable invalid : Bson.t option;  (** the last document that the validation did not take *)
+  mutable misfit : (Bson.t -> unit) option;  (** who wants to know of those that it took all the same *)
   mutable unchecked : bool;  (** documents are written without validation *)
   mutable verbatim : bool;  (** empty timestamps in them stay empty *)
+  mutable written : int;  (** documents, since somebody has read *)
+  mutable gathered : (index * Filling.t) list;  (** see {!val:gathered} *)
 }
   constraint 'm = [< `R | `W ]
 
-val work : 'm Store.txn -> 'm work
+val work : ?log:Oplog.added -> 'm Store.txn -> 'm work
 val keep_pace : _ work -> unit
 (** For each document that is written, and each batch that is read. *)
 
 val changed : [ `W ] work -> collection -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
-(** For those who observe it, who hear of it when it is committed. *)
+(** For those who observe the collection or wait for something in it. They hear of it when it is committed. *)
+
+val is_about : [ `W ] work -> collection -> unit
+(** Something else than its documents: whoever reads the log has to look. *)
+
+val is_there : _ work -> collection -> bool
+(** Also if it is this transaction that has made it. *)
+
+val changed_much : [ `W ] work -> collection -> unit
+(** In a way that would take long to say here. {!Commits} finds it out if somebody wants to know. *)
 
 val table : _ work -> collection -> Store.db option
 val kind : _ work -> collection -> Kind.t
 val usable : _ work -> index -> bool
+
+(** {2 Entries of indexes that wait}
+
+    Where many documents are written one after the other, their entries are not put into the index one by one, where each would
+    look for its place from the root. They wait until somebody reads or the transaction ends, and go there in the order of their
+    keys. *)
+
+val gathered : [ `W ] work -> index -> Filling.t
+(** Where they wait. *)
+
+val settle : _ work -> unit
+(** Now they are there. This writes, so it comes before a scan is opened and not while one goes on. *)
+
+val to_read : _ work -> index -> Store.db
+(** @raise Invalid_argument if some still wait *)
+
+val to_write : index -> Store.db
+(** For whoever puts entries there himself. None may be waiting. *)
 
 val fresh : t -> _ Store.txn -> bool
 (** Whether the catalog is still as this one, or another process has changed it. *)
@@ -75,16 +117,25 @@ val fresh : t -> _ Store.txn -> bool
 val reload : t -> [ `W ] Store.txn -> unit
 (** The transaction has to be committed: the tables are opened in it. *)
 
+val announce : t -> [ `W ] work -> unit
+(** Has the other processes do that. All here that changes the catalog does it. *)
+
 (** {2 Collections} *)
 
 val collection : t -> string -> collection
 (** Nothing is written for a new one before its first document. *)
+
+val passing : t -> string -> collection
+(** One that nobody else will ever ask for: when the transaction that makes it is over, it is dropped or has another name. *)
 
 val existing : ?within:_ work -> t -> string -> collection option
 (** A listed one, or one that this transaction has made. *)
 
 val all : t -> collection list
 (** The listed ones, by name. *)
+
+val named : t -> collection list
+(** Also those that are not there, but that somebody has asked for. *)
 
 val create : t -> [ `W ] work -> collection -> Store.db
 (** Its table, made now if it is not listed. It is once the transaction is committed. *)
@@ -93,10 +144,18 @@ val drop : t -> [ `W ] work -> collection -> unit
 (** The [collection] stays usable, and comes back with the next document. *)
 
 val rename : t -> [ `W ] work -> collection -> collection -> unit
-(** Copies it all into the other, which is not there or was just dropped, and drops it. *)
+(** The other, which is not there or was just dropped, takes its tables, and this one is not there any more. Nothing is copied. *)
+
+val lies : t -> _ Store.txn -> collection -> Store.db option
+(** Where its documents were in a state that this catalog has gone through. *)
 
 val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> unit
+val set_images : t -> [ `W ] work -> collection -> bool -> unit
 val set_kind : t -> [ `W ] work -> collection -> Kind.t -> unit
+
+val set_uuid : [ `W ] work -> collection -> string -> unit
+(** Before it is made. *)
+
 val note_long_ids : t -> [ `W ] work -> collection -> unit
 
 type tally = { next : int;  (** the number for the next document *) bytes : int  (** of all documents *) }
@@ -109,6 +168,9 @@ val set_tally : t -> [ `W ] work -> collection -> tally -> unit
 
 val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -> index
 (** Empty. What is written from now on goes into it. If it is to be [ready], it is so for others once the transaction is on disk. *)
+
+val empty_index : t -> [ `W ] work -> collection -> index -> index
+(** The same one with nothing in it, to be filled again before the transaction ends. *)
 
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit

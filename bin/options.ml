@@ -13,6 +13,8 @@ let general =
     used "storage.engine" [ "storageEngine" ] Text "inMemory keeps everything in memory, as --memory does; wiredTiger is taken for Burrow's own";
     used "replication.replSetName" [ "replSetName" ] Text "clients see a replica set of one with this name, and can use transactions";
     used "replication.replSet" [ "replSet" ] Text "the same";
+    used "replication.oplogSizeMB" [ "oplogSize" ] Whole "how large the log of all changes may become, which change streams read: 1024 if not given";
+    used "storage.oplogMinRetentionHours" [ "oplogMinRetentionHours" ] Number "changes of the last hours stay in it, however large it becomes";
     used "security.authorization" [] Text "enabled: everybody has to log in, as --auth says";
     used "security.keyFile" [ "keyFile" ] Text "implies --auth; there are no other members that it could be for";
     used "operationProfiling.slowOpThresholdMs" [ "slowms" ] Whole "commands that take so many milliseconds go to the log, 100 if not given";
@@ -38,7 +40,8 @@ let encryption =
     used "net.tls.certificateKeyFile" [ "tlsCertificateKeyFile"; "sslPEMKeyFile" ] Text "a certificate and its key in one file, in PEM";
     used "net.tls.CAFile" [ "tlsCAFile"; "sslCAFile" ] Text "clients have to show a certificate that one of these has signed";
     used "net.tls.clusterCAFile" [ "tlsClusterCAFile"; "sslClusterCAFile" ] Text "these instead, if given";
-    used "net.tls.allowConnectionsWithoutCertificates" [ "tlsAllowConnectionsWithoutCertificates"; "sslAllowConnectionsWithoutCertificates" ] Flag "clients without a certificate are let in too";
+    used "net.tls.allowConnectionsWithoutCertificates" [ "tlsAllowConnectionsWithoutCertificates"; "sslAllowConnectionsWithoutCertificates" ] Flag
+      "clients without a certificate are let in too";
     used "net.tls.allowInvalidCertificates" [ "tlsAllowInvalidCertificates"; "sslAllowInvalidCertificates" ] Flag "so are those with any";
     used "net.tls.disabledProtocols" [ "tlsDisabledProtocols"; "sslDisabledProtocols" ] Text "of TLS1_2 and TLS1_3 those that are not to be spoken" ]
 
@@ -80,8 +83,6 @@ let without_effect =
     idle saves_often "storage.syncPeriodSecs" [ "syncdelay" ] Number;
     idle saves_often "storage.journal.commitIntervalMs" [ "journalCommitInterval" ] Whole;
     idle saves_often "storage.journal.enabled" [] Flag;
-    idle "Burrow's log keeps as many entries as it needs to" "replication.oplogSizeMB" [ "oplogSize" ] Whole;
-    idle "Burrow's log keeps as many entries as it needs to" "storage.oplogMinRetentionHours" [ "oplogMinRetentionHours" ] Number;
     idle "what is read was committed" "replication.enableMajorityReadConcern" [ "enableMajorityReadConcern" ] Flag;
     idle "files of an older Burrow are read as they are" "storage.upgrade" [ "upgrade" ] Flag;
     idle one_server "security.clusterAuthMode" [ "clusterAuthMode" ] Text;
@@ -110,7 +111,8 @@ let not_here =
     refused "Burrow does not refuse queries for which there is no index" "notablescan" [ "notablescan" ] Flag;
     refused "Burrow writes its log to a file or to the standard output" "systemLog.syslogFacility" [ "syslogFacility" ] Text;
     refused "Burrow cannot let clients in who failed to log in" "security.transitionToAuth" [ "transitionToAuth" ] Flag;
-    refused "Burrow does not read a key that is locked with a password" "net.tls.certificateKeyFilePassword" [ "tlsCertificateKeyFilePassword"; "sslPEMKeyPassword" ] Text;
+    refused "Burrow does not read a key that is locked with a password" "net.tls.certificateKeyFilePassword"
+      [ "tlsCertificateKeyFilePassword"; "sslPEMKeyPassword" ] Text;
     refused "Burrow does not know which certificates were revoked" "net.tls.CRLFile" [ "tlsCRLFile"; "sslCRLFile" ] Text;
     refused "Burrow reads its certificate from a file" "net.tls.certificateSelector" [ "tlsCertificateSelector"; "sslCertificateSelector" ] Text;
     refused "Burrow's TLS is not certified" "net.tls.FIPSMode" [ "tlsFIPSMode"; "sslFIPSMode" ] Flag;

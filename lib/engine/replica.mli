@@ -1,17 +1,23 @@
 (** A copy of a database that follows its log: another machine's, or a directory beside it.
 
-    Begin with a {!Engine.backup}, opened as a database, and call {!step} again and again. *)
+    Begin with a {!Engine.backup} of a database that keeps a log, opened as a database, or with an empty one if the log goes back to
+    the beginning. Then call {!step} again and again.
+    {[
+      let copy = Replica.create (Engine.open_ ~sw "/backup/today") in
+      Replica.step copy ~pull:(fun ~after -> Option.map fst (Engine.oplog_read source ~after ~durable:true 1000))
+    ]} *)
 
 type t
 
 val create : Engine.t -> t
-val last_applied : t -> int64
+(** @raise Invalid_argument for a database with collections and no log: nobody knows how far that is a copy *)
 
-val step : t -> pull:(from_lsn:int64 -> Oplog.entry list) -> int
-(** Applies what [pull] has, which is {!Engine.oplog_tail} of the source or the same over the network, and says how many
-    entries that were. *)
+val last_applied : t -> int
+(** The number of the entry in the log of the source. *)
 
-val lag : t -> source_lsn:int64 -> int64
-
-val too_stale : t -> source_floor:int64 -> bool
+exception Too_stale
 (** The source has dropped entries that are missing here: only a new backup helps. *)
+
+val step : t -> pull:(after:int -> Oplog.entry list option) -> int
+(** Applies what [pull] has behind this entry, or [None] if that is not there any more, and says how many entries that were.
+    @raise Too_stale *)

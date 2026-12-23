@@ -10,12 +10,16 @@ type filter = { identifier : string; test : Bson.t -> bool; mutable used : bool 
 type tree =
   | Leaf of Operator.t
   | Fields of { named : t; matched : tree option  (** at [$] *) }  (** also of the elements of an array by their numbers *)
-  | Elements of { array : string;  (** the path to it *) picked : (filter * tree) list  (** what is to be done to those that pass *) }
+  | Elements of (filter * tree) list  (** what is to be done to those that pass *)
 
 and t = (string * tree) list
 (** In the order in which the fields are taken. *)
 
 type step = Field of string | Matched  (** [$] *) | Filtered of string  (** [$[x]], and [$[]] with nothing for [x] *)
+
+val in_reverse : (string * 'a) list -> (string * 'a) list
+(** Paths from the last one to the first. One that comes before all others needs no way through them, so with very many this is the
+    order to {!add} them in. *)
 
 val add : filter:(string -> filter) -> conflict:(string -> exn) -> Operator.t -> string -> step list -> t -> t
 (** One operator more, at a path that begins with the name of a field. [filter] finds the filter with an identifier, and

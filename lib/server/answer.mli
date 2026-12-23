@@ -10,6 +10,19 @@ type t = (string * Codec.part) list
 val value : string -> Bson.t -> string * Codec.part
 val values : (string * Bson.t) list -> t
 
+(** {1 What it says} *)
+
+val found : string -> t -> Bson.t option
+(** What stands under this name, unless it is encoded already. *)
+
+val number : string -> t -> int
+(** 0 if there is none. *)
+
+val is_refused : t -> bool
+
+val returned : name:string -> t -> int option
+(** How many documents or values the command with this name was answered with, if it is one that gives some. *)
+
 (** {1 Errors} *)
 
 type error = { code : int; why : string; more : (string * Bson.t) list  (** as [keyPattern] and [keyValue] of a duplicate *) }

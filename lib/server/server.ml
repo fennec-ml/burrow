@@ -21,21 +21,24 @@ type t = {
   snapshots : Snapshots.t;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  metrics : Metrics.t;
   uses : Index_uses.t;
   profiles : Profiles.t;
+  frozen : Frozen.t;
   mutable top : Top.t option;
   ending : unit Eio.Promise.t;
   end_ : unit Eio.Promise.u;
 }
 
-let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~profiling ?replica_set ?program ~test_commands databases =
+let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~profiling ?replica_set ?log ?program ~test_commands databases =
+  if replica_set <> None || log <> None then Databases.keep_logs databases ?reach:log ();
   let ending, end_ = Eio.Promise.create () in
   let topology = Bson.doc [ ("processId", Object_id (Id.object_id ())); ("counter", Int64 0L) ] in
   { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; topology; program;
     defaults = (if replica_set = None then Defaults.none else Defaults.usual);
     failing = (if test_commands then Some (Failing.make ~topology) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
-    snapshots = Snapshots.none (); ways = Hashtbl.create 8; counts = Counts.create (); uses = Index_uses.none ();
-    profiles = Profiles.make ~sw ~usual:profiling databases; top = None; ending; end_ }
+    snapshots = Snapshots.none (); ways = Hashtbl.create 8; counts = Counts.create (); metrics = Metrics.none (); uses = Index_uses.none ();
+    profiles = Profiles.make ~sw ~usual:profiling databases; frozen = Frozen.none (); top = None; ending; end_ }
 
 (* asking for a database that does not exist does not make it *)
 let find t db =
@@ -57,10 +60,14 @@ let way t db =
 (* Its files go, and with them the room that they took, unless there is a log that somebody may want to read. A program that has
    other things to do may hold the engine. *)
 let dropped t db engine =
-  if t.program <> None && not (Engine.has_log engine) then begin
+  if t.program <> None && Engine.log engine = None then begin
     Hashtbl.remove t.ways db;
     ignore (Databases.remove t.databases db : bool)
   end
+
+let timed t =
+  if t.top = None then t.top <- Some (Top.make ());
+  Option.get t.top
 
 (* ---- what ends by itself ------------------------------------------------------------------------------ *)
 
@@ -98,7 +105,7 @@ let look_after t =
   every t (fun () -> Float.min 10. (float_of_int t.tuning.transaction_seconds)) (fun () -> tidy t);
   every t (fun () -> now_and_then) (fun () -> in_each t (tidy_database t));
   every t (fun () -> float_of_int t.tuning.expire_seconds) (fun () -> if t.tuning.expire_seconds <> Tuning.usual_expire_seconds then in_each t (fun _ -> Engine.expire));
-  Eio.Switch.on_release t.sw (fun () -> Session.end_all t.sessions; Snapshots.end_all t.snapshots)
+  Eio.Switch.on_release t.sw (fun () -> Session.end_all t.sessions; Snapshots.end_all t.snapshots; Frozen.end_ t.frozen)
 
 (* ---- the end -------------------------------------------------------------------------------------------- *)
 
@@ -106,6 +113,7 @@ let patience = 5.
 
 let finish t =
   ignore (Eio.Promise.try_resolve t.end_ ());
+  Frozen.end_ t.frozen;
   let busy () = List.filter_map (fun (p : Peer.t) -> p.doing) (List.of_seq (Hashtbl.to_seq_values t.peers)) in
   List.iter (fun (doing : Peer.doing) -> Running.end_ doing.running 11600 "interrupted at shutdown") (busy ());
   let until = Unix.gettimeofday () +. patience in

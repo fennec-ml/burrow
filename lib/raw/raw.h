@@ -32,6 +32,10 @@ enum type {
 
 typedef struct { bytes at; uint32_t size; uint8_t type; } raw;
 
+/* No document that is kept is nested more deeply. What is has been damaged, and is left to Codec as well: whoever calls itself for
+   what is inside counts, for a thread can have a small stack. */
+enum { LEVELS = 200 };
+
 /* ---- fields ------------------------------------------------------------------------------ */
 
 typedef struct { bytes at, end; } rest;

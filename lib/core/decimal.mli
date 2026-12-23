@@ -13,9 +13,9 @@ type t = private
 
 val zero : t
 
-val of_string : string -> t option
+val of_string : ?exact:bool -> string -> t option
 (** Reads ["1.10"], ["-3E+5"], ["Infinity"], ["NaN"]. [None] also for a number too large or too small to be one, but digits
-    past the 34th are dropped, as MongoDB does. *)
+    past the 34th are dropped, as MongoDB does; with [exact] it is [None] then too. *)
 
 val to_string : t -> string
 (** The canonical form: ["1.10"] keeps its zero, and far exponents print as ["1E+40"]. *)

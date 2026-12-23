@@ -3,13 +3,23 @@
 exception Malformed of string
 (** For bytes that are no BSON. Nothing is read beyond them, whatever lengths they claim. *)
 
+val deepest : int
+(** 200 levels of documents and arrays, the outermost included: no document that can be read has more, but for a message. *)
+
+val most_bytes : int
+(** 64 MB: nothing that is written has more. *)
+
+val too_deep : unit -> 'a
+(** @raise Refused.Refused with 15 *)
+
 val encode : ?deepest:int -> Bson.t -> string
-(** @param deepest how many levels of documents and arrays there may be, and it is {!Refused.Refused} if there are more
+(** @param deepest how many levels there may be, {!val:deepest} if it is not given
+    @raise Refused.Refused if there are more of them (15), or more bytes than {!most_bytes} (10334)
     @raise Invalid_argument for anything but a document, a field name with a zero byte or an ObjectId that is none *)
 
 val length : ?deepest:int -> Bson.t -> int
-(** How many bytes {!encode} makes, without making them. Of another value it is what it takes in a document, beside its name and
-    the byte for its type. *)
+(** How many bytes {!encode} makes, without making them, and however deep it is if [deepest] is not given. Of another value it is
+    what it takes in a document, beside its name and the byte for its type. *)
 
 type part = Value of Bson.t | Raw of string  (** an encoded document *) | Raws of string list | Parts of (string * part) list
 
@@ -20,9 +30,10 @@ val assemble_after : int -> (string * part) list -> bytes * int
 (** The same after so many bytes, which are left for a header, and where it ends. What is behind that has no meaning. *)
 
 val decode : string -> Bson.t
+(** @raise Refused.Refused if more than 200 levels are in the outermost one (15) *)
 
 val decode_at : string -> int -> Bson.t * int
-(** The document that starts there, and where it ends. *)
+(** The document that starts there, and where it ends. If it is nested too deeply, what is refused names the way to that place. *)
 
 val decode_fields : string list -> string -> Bson.t
 (** Only these top-level fields, in the order of the document. The others are stepped over, which is much faster. *)
@@ -32,6 +43,9 @@ val within : string -> string -> string option
 
 val length_at : string -> int -> int
 (** How long the document that starts there says it is. *)
+
+val in_order : string -> string
+(** The options of a pattern as BSON has them: by the alphabet. *)
 
 val decimal_bytes : Decimal.t -> string
 (** The 16 bytes of a Decimal128. *)

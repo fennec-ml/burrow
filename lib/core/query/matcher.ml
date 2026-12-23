@@ -228,6 +228,8 @@ let is_condition : Bson.t -> bool = function
 
 let of_document = [ "$and"; "$or"; "$nor"; "$expr"; "$jsonSchema"; "$comment"; "$where"; "$text"; "$sampleRate"; "$alwaysTrue"; "$alwaysFalse" ]
 
+let many = 100
+
 let rec condition (v : Bson.t) =
   match v with
   | Document (((("$near" | "$nearSphere") as name), v) :: all) ->
@@ -286,7 +288,7 @@ and operator all (name, (v : Bson.t)) =
   | "$bitsAllClear" -> [ Bits { set = false; all = true; at = bits name v } ]
   | "$bitsAnyClear" -> [ Bits { set = false; all = false; at = bits name v } ]
   | ("$geoWithin" | "$within" | "$geoIntersects") when List.compare_length_with all 1 > 0 -> refuse 2 "%s stands alone in the conditions of a field" name
-  | "$geoWithin" | "$within" -> [ Place (Geo.within v) ]
+  | "$geoWithin" | "$within" -> [ Place (Geo.within name v) ]
   | "$geoIntersects" -> [ Place (Geo.intersects v) ]
   | "$near" | "$nearSphere" -> refuse 2 "%s must come first in the conditions of a field" name
   | _ -> refuse 2 "unknown operator: %s" name
@@ -323,7 +325,10 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
     | Array [] -> refuse 2 "%s argument must be a non-empty array" name
     | _ -> refuse 2 "%s argument must be an array" name
   in
-  let field () = match condition v with [ c ] -> Field (name, c) | cs -> And (List.map (fun c -> Field (name, c)) cs) in
+  let field () =
+    if Path.is_longer name ~than:180 then refuse 5729100 "FieldPath is too long";
+    match condition v with [ c ] -> Field (name, c) | cs -> And (List.map (fun c -> Field (name, c)) cs)
+  in
   match name with
   | "$and" -> And (list ())
   | "$or" -> Or (list ())
@@ -333,7 +338,7 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
     (* it may ask for a score, but gets none *)
     let e = Expr.compile ~vars:(Scored.known (Option.value ~default:[] vars)) v in
     Doc { reads = Expr.fields v; holds = (fun doc -> Expr.truthy (Expr.run e doc)) }
-  | "$jsonSchema" -> Doc { reads = None; holds = Schema.compile v }
+  | "$jsonSchema" -> Doc { reads = None; holds = Json_schema.compile v }
   | "$comment" -> And []
   | "$alwaysTrue" | "$alwaysFalse" ->
     if Schema.natural name v <> 1L then refuse 9 "%s must be an integer value of 1" name;
@@ -349,15 +354,25 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
     refuse 2 "unknown top level operator: %s. If you have a field name that starts with a '$' symbol, consider using $getField or $setField." name
   | _ -> field ()
 
+(* Where there are many of them others go on in between: each may have to go through all of a large document. *)
+and prepare_all answer l =
+  let tests = List.map prepare l in
+  if List.compare_length_with tests many < 0 then tests
+  else
+    let make_room = Whole (fun _ -> Pace.now (); answer) in
+    List.concat_map Fun.id (List.mapi (fun i test -> if i land 15 = 15 then [ make_room; test ] else [ test ]) tests)
+
 (* everything about a condition and its path is found out once *)
 and prepare = function
-  | Field (name, Not conditions) -> Not_all (List.map (fun c -> prepare (Field (name, c))) conditions)
+  | Field (name, Not conditions) -> Not_all (prepare_all true (List.map (fun c -> Field (name, c)) conditions))
   | Field (name, Near centre) -> let path = Path.parse name in Whole (fun doc -> Geo.is_in_range centre (fst (Geo.nearest centre path doc)))
   | Field (name, condition) ->
     At { path = Path.parse name; opens = opens condition; missing = holds_missing condition; holds = meets condition; condition }
-  | And l -> All (List.map prepare l)
-  | Or l -> Any (List.map prepare l)
-  | Nor l -> None_of (List.map prepare l)
+  | And l -> All (prepare_all true l)
+  | Or l as node -> (
+    (* many values of one field are found faster as an [$in] *)
+    match if Wide.few l then node else simplify node with Field _ as one -> prepare one | _ -> Any (prepare_all false l))
+  | Nor l -> None_of (prepare_all false l)
   | Text _ -> Whole (fun _ -> refuse 27 "text index required for $text query")
   | Doc { holds; _ } -> Whole holds
 
@@ -396,6 +411,7 @@ let text_of node asked =
   | _ -> refuse 2 "Too many text expressions"
 
 let compile ?vars selector =
+  Limits.check_asked selector;
   let node = read ?vars selector in
   let near = if has_near node then near_of selector node else None and text = match texts node with [] -> None | asked -> Some (text_of node asked) in
   { node; test = prepare node; selector; near; text }
@@ -405,11 +421,33 @@ let with_text t node =
   let node = put t.node in
   { t with node; test = prepare node; text = None }
 
+(* what an [$elemMatch] asks is not looked for *)
+let vouched names t =
+  let rec go = function
+    | At ({ path; condition = Place p; _ } as at) when List.mem (Path.to_string path) names -> At { at with condition = Place { p with vouched = true } }
+    | All l -> All (List.map go l)
+    | Any l -> Any (List.map go l)
+    | Not_all l -> Not_all (List.map go l)
+    | None_of l -> None_of (List.map go l)
+    | test -> test
+  in
+  if names = [] then t else { t with test = go t.test }
+
 let matches t doc = passes t.test doc
 let node t = t.node
 let simplified t = simplify t.node
 let id t = match simplified t with Field ("_id", Eq (Null | Array _)) -> None | Field ("_id", Eq v) -> Some v | _ -> None
-let test t = t.test
+
+(* whether there are so many conditions that others have to go on in between *)
+let is_long test =
+  let exception Long in
+  let rec count n = function
+    | At _ | Whole _ -> if n >= many then raise_notrace Long else n + 1
+    | All l | Any l | Not_all l | None_of l -> List.fold_left count n l
+  in
+  match count 0 test with _ -> false | exception Long -> true
+
+let test t = if is_long t.test then Whole (passes t.test) else t.test
 let rec missing = function Not l -> not (List.for_all missing l) | c -> holds_missing c
 let source t = t.selector
 let near t = t.near
@@ -419,23 +457,27 @@ let condition v = condition v
 let element v = inside (inner v)
 let all = compile (Document [])
 let is_all t = match t.node with And [] -> true | _ -> false
-let schema = Schema.compile
+let schema = Json_schema.compile
 
 let fields t =
   let exception Whole in
-  let add found name = if List.mem name found then found else name :: found in
   let rec go found = function
     | Field (_, (Never | Not [ Never ])) -> found
-    | Field (name, _) -> add found (Path.top name)
+    | Field (name, _) -> Path.top name :: found
     | And l | Or l | Nor l -> List.fold_left go found l
-    | Doc { reads = Some names; _ } -> List.fold_left add found names
+    | Doc { reads = Some names; _ } -> List.rev_append names found
     | Text _ | Doc { reads = None; _ } -> raise Whole
   in
-  match go [] t.node with names -> Some names | exception Whole -> None
+  match go [] t.node with names -> Some (List.sort_uniq String.compare names) | exception Whole -> None
 
-let is_of_fields t =
-  let rec go = function Field _ | Text _ -> true | And l | Or l | Nor l -> List.for_all go l | Doc { reads; _ } -> reads = Some [] in
-  go t.node
+let check_positional t =
+  let rec check = function
+    | Field _ | Doc { reads = Some []; _ } -> ()
+    | And l | Or l | Nor l -> List.iter check l
+    | Text _ -> refuse 2 "$text is not allowed in this context"
+    | Doc _ -> refuse 224 "$expr and $jsonSchema are not allowed in this context"
+  in
+  check t.node
 
 (* MongoDB asks the conditions of a selector in this order, and those of a kind by their path, however they are written. *)
 let turn = function
@@ -457,8 +499,7 @@ let turn = function
 
 (* What is asked last tells the place. *)
 let position t =
-  let at_end c =
-    let test = meets c in
+  let at_end c test =
     let itself v = if test v then Path.alone else Path.nowhere in
     fun ~opened (v : Bson.t) ->
       match (c, v) with
@@ -467,7 +508,11 @@ let position t =
       | _, Array l when opened -> ( match Path.first test l with i when i = Path.nowhere -> itself v | i -> i)
       | _ -> itself v
   in
-  let find ((_, path), c) = Path.position (Path.parse path) ~missing:(if holds_missing c then Path.alone else Path.nowhere) ~at_end:(at_end c) in
+  let find ((_, path), c) =
+    let test = meets c and missing = holds_missing c in
+    let holds path = Path.exists path ~open_last:(opens c) ~missing test in
+    Path.position (Path.parse path) ~holds ~missing:(if missing then Path.alone else Path.nowhere) ~at_end:(at_end c test)
+  in
   let asked = function Field (_, Not _) -> None | Field (path, c) -> Some ((turn c, path), c) | _ -> None in
   let conditions = List.filter_map asked (match simplify t.node with And l -> l | node -> [ node ]) in
   let finds = List.map find (List.stable_sort (fun (a, _) (b, _) -> Stdlib.compare b a) (List.rev conditions)) in

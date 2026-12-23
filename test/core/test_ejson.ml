@@ -46,16 +46,50 @@ let%test "emits canonical wrapped forms exactly" =
   && BJ.to_string (B.Object_id "abc") = {|{"$oid":"abc"}|}
   && BJ.to_string (B.str "hi") = {|"hi"|}
 
-let%test "parses relaxed forms (bare numbers, bare $numberInt, bare $date)" =
-  (match BJ.of_string "42" with B.Int 42 -> true | _ -> false)
-  && (match BJ.of_string "4.5" with B.Float f -> f = 4.5 | _ -> false)
-  && (match BJ.of_string {|{"$numberInt":42}|} with B.Int 42 -> true | _ -> false)
-  && match BJ.of_string {|{"$date":1700000000000}|} with B.Date d -> d = 1700000000000L | _ -> false
+let%test "reads JSON's own numbers, and a date as Meteor has it" =
+  BJ.of_string "42" = B.Int 42 && BJ.of_string "4.5" = B.Float 4.5 && BJ.of_string {|{"$date":1700000000000}|} = B.Date 1700000000000L
+
+let%test "a date is text of ISO 8601" =
+  let date s = match BJ.of_string (Printf.sprintf {|{"$date":"%s"}|} s) with B.Date ms -> Some ms | _ | (exception Json.Parse_error _) -> None in
+  List.for_all (fun s -> date s = Some 1772600767089L)
+    [ "2026-03-04T05:06:07.089Z"; "2026-03-04T05:06:07.0899Z"; "2026-03-04T05:06:07.089"; "2026-03-04T06:06:07.089+01:00"; "2026-03-03T23:36:07.089-0530";
+      "2026-03-04T06:06:07.089+01" ]
+  && List.map date [ "2026-03-04T05:06:07Z"; "2026-03-04T05:06Z"; "2026-03-04"; "1969-12-31T23:59:59.9Z"; "0001-01-01T00:00:00Z" ]
+     = [ Some 1772600767000L; Some 1772600760000L; Some 1772582400000L; Some (-100L); Some (-62135596800000L) ]
+  && List.for_all (fun s -> date s = None)
+       [ ""; "2026"; "March 4, 2026"; "2026-3-4"; "2026-02-29"; "2026-03-04 05:06:07Z"; "2026-03-04T05"; "2026-03-04T24:00Z"; "2026-03-04T05:06:07.Z";
+         "2026-03-04T05:06:07ZZ"; "2026-03-04T05:06+1"; "2026-03-04T05:06+25:00" ]
+
+let%test "the order of the names inside does not matter, and older forms are known" =
+  List.for_all (fun (text, v) -> BJ.of_string text = v)
+    [ ({|{"$binary":{"subType":"04","base64":"AAEC"}}|}, B.Binary { subtype = 4; data = "\000\001\002" });
+      ({|{"$binary":"AAEC","$type":"0"}|}, B.Binary { subtype = 0; data = "\000\001\002" });
+      ({|{"$uuid":"73ffd264-44b3-4c69-90e8-e7d1dfc035d4"}|}, B.Binary { subtype = 4; data = "s\255\210dD\179Li\144\232\231\209\223\1925\212" });
+      ({|{"$regularExpression":{"options":"mi","pattern":"^a"}}|}, B.Regex { pattern = "^a"; options = "im" });
+      ({|{"$regex":"^a","$options":"i"}|}, B.Regex { pattern = "^a"; options = "i" });
+      ({|{"$timestamp":{"i":3,"t":5}}|}, B.Timestamp { t = 5; i = 3 });
+      ({|{"$scope":{"n":1},"$code":"f"}|}, B.Code_with_scope ("f", [ ("n", B.int 1) ]));
+      ({|{"$undefined":true}|}, B.Null);
+      ({|{"$dbPointer":{"$ref":"a.b","$id":{"$oid":"507f1f77bcf86cd799439011"}}}|},
+       B.doc [ ("$ref", B.str "a.b"); ("$id", B.Object_id "507f1f77bcf86cd799439011") ]) ]
+
+let%test "what is misshapen is refused, for it would become another value without a word" =
+  List.for_all (fun text -> BJ.of_string_opt text = None)
+    [ {|{"$numberInt":42}|}; {|{"$numberInt":"2147483648"}|}; {|{"$numberInt":"4.5"}|}; {|{"$numberInt":""}|}; {|{"$numberInt":"0x1f"}|};
+      {|{"$numberInt":"42","also":1}|}; {|{"$numberLong":"9223372036854775808"}|}; {|{"$numberLong":"1_000"}|}; {|{"$numberDouble":"five"}|};
+      {|{"$numberDouble":"0x1p3"}|}; {|{"$numberDouble":"inf"}|}; {|{"$numberDecimal":"1.5.1"}|};
+      {|{"$numberDecimal":"1.2345678901234567890123456789012345"}|}; {|{"$oid":"507f"}|}; {|{"$date":"soon"}|}; {|{"$date":true}|};
+      {|{"$binary":{"base64":"AAEC"}}|}; {|{"$binary":{"base64":"A*EC","subType":"00"}}|}; {|{"$binary":{"base64":"AAEC","subType":"100"}}|};
+      {|{"$uuid":"73ffd264"}|}; {|{"$regularExpression":{"pattern":"a"}}|}; {|{"$regularExpression":{"pattern":"a\u0000","options":""}}|};
+      {|{"$timestamp":{"t":"5","i":3}}|}; {|{"$timestamp":{"t":-1,"i":3}}|}; {|{"$timestamp":{"t":4294967296,"i":3}}|}; {|{"$code":5}|};
+      {|{"$code":"f","$scope":5}|}; {|{"$minKey":0}|}; {|{"$maxKey":true}|}; {|{"a\u0000b":1}|} ]
+
+let%test "a name of a selector's is left alone" =
+  List.for_all (fun v -> eq v && BJ.of_string (BJ.to_relaxed_string v) = v)
+    [ B.doc [ ("$type", B.str "int") ]; B.doc [ ("$regex", B.str "^a") ]; B.doc [ ("$ref", B.str "users"); ("$id", B.int 1) ] ]
 
 let%test "list_of_string reads a find-style array of documents" =
-  match BJ.list_of_string {|[{"$oid":"a"},{"x":{"$numberInt":"1"}}]|} with
-  | [ B.Object_id "a"; B.Document [ ("x", B.Int 1) ] ] -> true
-  | _ -> false
+  BJ.list_of_string {|[{"_id":"a"},{"x":{"$numberInt":"1"}}]|} = [ B.doc [ ("_id", B.str "a") ]; B.doc [ ("x", B.int 1) ] ]
 
 let%test "of_string_opt returns None on malformed input, Some on valid" =
   BJ.of_string_opt "{bad" = None

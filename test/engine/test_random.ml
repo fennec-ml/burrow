@@ -111,11 +111,18 @@ let index_sets : (string * (Engine.t -> Engine.collection -> unit)) list =
 let same_docs = List.equal Bson.same
 let by_id = List.sort (fun a b -> Bson.compare (Option.get (Bson.get a "_id")) (Option.get (Bson.get b "_id")))
 
-let run_one name indexes seed ~arrays =
-  with_db (fun db ->
+(* [together]: many writes in one transaction, where the entries of the indexes wait for each other until somebody reads *)
+let run_one name indexes seed ~arrays ~together =
+  with_db ~log:logged (fun db ->
       Random.init seed;
+      next := 0;
       let c = Engine.collection db "t" and m = Minimongo.create () in
       indexes db c;
+      let tx = ref (if together then Some (Engine.begin_txn db) else None) in
+      let end_txn how = Option.iter how !tx; tx := None in
+      (* all of it is done or nothing, in a transaction as well *)
+      let whole f = match !tx with Some tx -> Engine.part tx (fun tx -> f (Some tx)) | None -> f None in
+      let one_of_them () = i (Random.int (!next + 1)) in
       let rec plain : Bson.t -> Bson.t = function
         | Array (x :: _) -> plain x
         | Array [] -> Null
@@ -132,20 +139,24 @@ let run_one name indexes seed ~arrays =
           fail
             (Printf.sprintf "%s, seed %d: %s\n%s\nengine:\n%s\nmemory:\n%s\n" name seed what q (show ours) (show theirs))
       in
+      Fun.protect ~finally:(fun () -> end_txn (Engine.abort_txn db)) @@ fun () ->
       for n = 1 to 400 do
+        if together && Random.int 100 = 0 then begin end_txn (Engine.commit_txn db); tx := Some (Engine.begin_txn db) end;
         (match Random.int 10 with
          | 0 | 1 | 2 | 3 | 4 ->
            let doc = fit (document ()) in
-           let a = try_ (fun () -> Engine.insert db c doc) and b = try_ (fun () -> Minimongo.insert m doc) in
+           let doc = if together && Random.bool () then d (("_id", one_of_them ()) :: List.tl (Bson.fields doc)) else doc in
+           let a = try_ (fun () -> Engine.insert db ?tx:!tx c doc) and b = try_ (fun () -> Minimongo.insert m doc) in
            (* two arrays in one index are refused by the one that has it *)
-           if a = Error 171 then ignore (Minimongo.remove m (d [ ("_id", Option.get (Bson.get doc "_id")) ])) else if Result.is_error a <> Result.is_error b then fail "one refuses the insert"
+           if a = Error 171 then Result.iter (fun _ -> ignore (Minimongo.remove m (d [ ("_id", Option.get (Bson.get doc "_id")) ]))) b
+           else if Result.is_error a <> Result.is_error b then fail "one refuses the insert"
          | 5 | 6 -> (
            let q = selector 1 and u = fit (change ()) and multi = Random.bool () in
-           let one = Engine.find db c ~sort:(d [ ("_id", up) ]) q in
+           let one = Minimongo.fetch (Minimongo.find m ~selector:q ~sort:(d [ ("_id", up) ]) ()) in
            let multi = multi && not (List.exists (fun (k, _) -> k.[0] <> '$') (Bson.fields u)) in
            (* which one is changed is up to the index, so it is named *)
            let q = if multi then q else match one with x :: _ -> d [ ("_id", Option.get (Bson.get x "_id")) ] | [] -> q in
-           match try_ (fun () -> Engine.update db c ~multi ~upsert:false q u) with
+           match try_ (fun () -> whole (fun tx -> Engine.update db ?tx c ~multi ~upsert:false q u)) with
            | Ok (a : Engine.updated) -> (
              match try_ (fun () -> Minimongo.update m ~multi q u) with
              | Ok n -> if a.matched <> n then fail (Printf.sprintf "seed %d: %s %s: %d and %d" seed (Bson.to_string q) (Bson.to_string u) a.matched n)
@@ -153,17 +164,17 @@ let run_one name indexes seed ~arrays =
            | Error 171 -> ()
            | Error n -> if try_ (fun () -> Minimongo.update m ~multi q u) <> Error n then fail (Printf.sprintf "seed %d: the engine alone refuses %s with %d" seed (Bson.to_string u) n))
          | 7 ->
-           if Random.int 3 = 0 then begin
-             let q = selector 1 in
-             let a = Engine.remove db c q and b = Minimongo.remove m q in
+           if together || Random.int 3 = 0 then begin
+             let q = if together && Random.int 10 > 0 then d [ ("_id", one_of_them ()) ] else selector 1 in
+             let a = Engine.remove db ?tx:!tx c q and b = Minimongo.remove m q in
              if a <> b then fail (Printf.sprintf "seed %d: %d and %d removed by %s" seed a b (Bson.to_string q))
            end
          | _ -> ());
-        if n mod 4 = 0 then begin
+        if n mod (if together then 40 else 4) = 0 then begin
           let q = selector 2 in
           let text = Bson.to_string q in
-          compare_both "find" text (try_ (fun () -> by_id (Engine.find db c q))) (try_ (fun () -> by_id (Minimongo.fetch (Minimongo.find m ~selector:q ()))));
-          let count = try_ (fun () -> [ d [ ("n", i (Engine.count db c q)) ] ]) in
+          compare_both "find" text (try_ (fun () -> by_id (Engine.find db ?tx:!tx c q))) (try_ (fun () -> by_id (Minimongo.fetch (Minimongo.find m ~selector:q ()))));
+          let count = try_ (fun () -> [ d [ ("n", i (Engine.count db ?tx:!tx c q)) ] ]) in
           compare_both "count" text count (try_ (fun () -> [ d [ ("n", i (Minimongo.count (Minimongo.find m ~selector:q ()))) ] ]));
           let sort = sort () and skip = Random.int 4 and limit = Random.int 6 in
           let q =
@@ -175,14 +186,15 @@ let run_one name indexes seed ~arrays =
           in
           compare_both "sorted"
             (Printf.sprintf "%s sort %s skip %d limit %d: %s" (Bson.to_string q) (Bson.to_string sort) skip limit (Bson.to_string (Engine.explain db ~sort ~limit c q)))
-            (try_ (fun () -> Engine.find db c ~sort ~skip ~limit q))
+            (try_ (fun () -> Engine.find db ?tx:!tx c ~sort ~skip ~limit q))
             (try_ (fun () -> Minimongo.fetch (Minimongo.find m ~selector:q ~sort ~skip ~limit ())))
         end
       done;
+      end_txn (Engine.commit_txn db);
       List.iter (fun (i : Check.index) -> if i.wrong <> [] then fail (Printf.sprintf "%s, seed %d: %s: %s" name seed i.spec.name (String.concat ", " i.wrong))) (Engine.check db c).indexes;
       Eio.Switch.run (fun sw ->
-          using ~sw (fun copy ->
-              Engine.oplog_apply copy (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int);
+          using ~sw ~log:logged (fun copy ->
+              Engine.oplog_apply copy (tail db);
               let contents db = Ok (by_id (Engine.find db (Engine.collection db "t") all)) in
               compare_both "the log, done again elsewhere," "" (contents copy) (contents db))))
 
@@ -193,7 +205,7 @@ let () =
   List.iter
     (fun (name, indexes) ->
       test_unit (name ^ " indexes") (fun () ->
-          for seed = 1 to rounds do run_one name indexes seed ~arrays:(seed mod 2 = 0) done))
+          for seed = 1 to rounds do List.iter (fun together -> run_one name indexes seed ~arrays:(seed mod 2 = 0) ~together) [ false; true ] done))
     index_sets
 
 let () = exit (run ())

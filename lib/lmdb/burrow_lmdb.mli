@@ -32,11 +32,29 @@ external wait : env -> int -> unit = "burrow_env_wait"
 external env_copy : env -> string -> compact:bool -> unit = "burrow_env_copy"
 (** Into an existing directory, without holding up a writer. *)
 
-external env_usage : env -> int64 * int64 = "burrow_env_usage"
-(** The bytes in use and the most there can be. *)
+external env_usage : env -> int64 * int64 * int64 * int64 = "burrow_env_usage"
+(** The bytes in use and the most there can be, and of the disk all and those that are free. *)
 
 external sync_names : string -> unit = "burrow_sync_names"
 (** Until the names of the files in a directory are on the disk. *)
+
+external bell : env -> Unix.file_descr = "burrow_bell_queue"
+(** Can be read from once another process has written something, after this one said that it would {!listen}. To be closed. *)
+
+external heard : Unix.file_descr -> unit = "burrow_bell_empty" [@@noalloc]
+
+external listen : env -> unit = "burrow_bell_await" [@@noalloc]
+(** For the next time only. What is new already is to be looked for after this. *)
+
+external ring : env -> unit = "burrow_bell_sound" [@@noalloc]
+(** After a commit. It costs nothing if no other process listens. *)
+
+external give_time : env -> int = "burrow_time_begin" [@@noalloc]
+(** Shortly before a commit: the time of what is written has to be later than the result. *)
+
+external settle : env -> int -> bool = "burrow_time_seen" [@@noalloc]
+(** What is written from now on, by any process, has a later time than this. [false] if a time was given already, perhaps an
+    earlier one, to something that is not committed yet. *)
 
 external read : env -> txn = "burrow_txn_read"
 
@@ -67,6 +85,10 @@ external dbi_open : txn -> string -> create:bool -> dbi option = "burrow_dbi_ope
 external clear : txn -> dbi -> unit = "burrow_clear"
 external entries : txn -> dbi -> int = "burrow_entries"
 external bytes : txn -> dbi -> int = "burrow_bytes"
+
+external free_bytes : txn -> int = "burrow_free_bytes"
+(** Of the file, as far as this transaction knows, which has to be one that reads. *)
+
 external put : txn -> dbi -> string -> string -> unit = "burrow_put"
 
 external add : txn -> dbi -> string -> string -> bool = "burrow_add"

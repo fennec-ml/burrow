@@ -13,12 +13,12 @@ type finder = {
   read : Bson.t -> Bson.t Seq.t;
   selector : unit -> Bson.t;
   field : string;
-  values : (Bson.t -> unit) -> Bson.t -> unit;  (** what a document can be found by *)
+  values : Bson.t list -> (Bson.t -> unit) -> Bson.t -> unit;  (** which of the values that are asked for a document can be found by *)
   known : (int * Bson.t) list Table.t;  (** what there is for each value that was asked for, in the order of the collection *)
 }
 
 (* All that an equality can meet at a path, and null for a document without it. *)
-let equalities path f doc =
+let equalities path _ f doc =
   ignore (Path.exists path ~open_last:true ~missing:false (fun v -> f v; false) doc);
   if Path.exists path ~open_last:true ~missing:true (fun _ -> false) doc then f Bson.Null
 
@@ -35,6 +35,7 @@ let ask t keys =
   let asked = Table.create 64 in
   List.iter (fun key -> if not (Table.mem t.known key) then Table.replace asked key (ref [])) keys;
   let keys = Table.fold (fun key _ l -> key :: l) asked [] in
+  let values = t.values keys in
   let put place doc =
     let under v =
       match Table.find_opt asked v with
@@ -42,7 +43,7 @@ let ask t keys =
       | Some found -> found := (place, doc) :: !found
       | None -> ()
     in
-    t.values under doc
+    values under doc
   in
   if keys <> [] then Seq.iteri put (t.read (having t.field keys (t.selector ())));
   Table.iter (fun key found -> Table.replace t.known key (List.rev !found)) asked
@@ -190,7 +191,7 @@ let lookup context spec =
     fun host -> let flow = Pipeline.flow stages host in Flow.map (fun doc -> bind doc; put doc (Flow.run flow (near host)))
   | _, _, Some (field, value, e) ->
     let values f doc = f (Fold.or_null (Expr.run value doc)) in
-    join (fun host -> finder ~values:(fun _ -> values) host field) (fun _ -> [ now e ])
+    join (fun host -> finder ~values:(fun _ _ -> values) host field) (fun _ -> [ now e ])
   | _ ->
     let rec split fixed = function
       | (stage : Pipeline.stage) :: rest when not (varies stage.spec) -> split (stage :: fixed) rest
@@ -209,8 +210,15 @@ type walk = { doc : Bson.t; seen : unit Table.t; asked : unit Table.t; mutable f
 
 let is_new table key = (not (Table.mem table key)) && (Table.add table key (); true)
 
-(* No key leads to a document without the field, not even null. *)
-let ways_in path f doc = if Path.exists path ~open_last:false ~missing:false (Fun.const true) doc then equalities path f doc
+(* No key leads to a document without the field, not even null. A pattern leads to the texts that it matches, as in [$in]. *)
+let ways_in path keys =
+  let pattern : Bson.t -> _ = function Regex _ as key -> Some (key, Matcher.compile (Document [ (Path.to_string path, key) ])) | _ -> None in
+  let patterns = List.filter_map pattern keys in
+  fun f doc ->
+    if Path.exists path ~open_last:false ~missing:false (Fun.const true) doc then begin
+      equalities path keys f doc;
+      List.iter (fun (key, matcher) -> if Matcher.matches matcher doc then f key) patterns
+    end
 
 let graph context spec =
   let name = "$graphLookup" in
@@ -229,10 +237,16 @@ let graph context spec =
     | Some v -> ( match Num.to_int64 v with Some n -> Num.clamp n | None -> refuse 40102 "maxDepth could not be represented as a long long: %s" (Bson.to_string v))
   in
   let restriction = Option.value ~default:everything (document ~wrong:40185 o "restrictSearchWithMatch") in
-  ignore (selector restriction);
+  let restricts = selector ~vars:context.vars restriction and is_bound = mentions (List.map fst context.vars) restriction in
+  (* a collection knows nothing of variables *)
+  let read (host : Pipeline.host) asked = if is_bound then Seq.filter (Matcher.matches restricts) (host.read from asked) else host.read from asked in
+  let asked () = if is_bound then everything else restriction in
   let found_at level doc = match depth_field with None -> doc | Some field -> Path.put field (Int64 (Int64.of_int level)) doc in
+  let turns = ref 0 in
   let step finder level walk =
     let take keys (_, doc) =
+      incr turns;
+      Pace.at !turns;
       if is_new walk.seen (Option.value ~default:doc (Bson.get doc "_id")) then begin
         walk.found <- found_at level doc :: walk.found;
         List.rev_append (List.filter (is_new walk.asked) (looks_for out doc)) keys
@@ -258,4 +272,4 @@ let graph context spec =
     go 0 walks;
     Seq.map (fun walk -> Path.put as_ (Array (List.rev walk.found)) walk.doc) (List.to_seq walks)
   in
-  fun (host : Pipeline.host) -> Flow.batches (fun docs -> from_all (finder ~values:ways_in (host.read from) (Fun.const restriction) into) docs)
+  fun host -> Flow.batches (fun docs -> from_all (finder ~values:ways_in (read host) asked into) docs)

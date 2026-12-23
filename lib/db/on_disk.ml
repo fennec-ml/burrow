@@ -22,9 +22,9 @@ let write ((e, c) as place) ?tx ~ordered writes =
 
 let find_and_modify (e, c) ?tx ~sort ~fields ?filters ?upsert ~after selector what =
   (* a projection that is none is refused before anything is changed *)
-  let shown = Observer.query (Backend.query ~selector ~fields ()) in
+  let show = Observer.(project_changed ~after (query (Backend.query ~selector ~fields ()))) in
   let was, is, _ = Engine.find_and_modify e ?tx ~sort ?upsert ?filters ~make_id:Ids.make c selector what in
-  Option.map (Observer.project shown) (if after then is else was)
+  Option.map show (if after then is else was)
 
 let find_and_update place ?tx ~sort ~fields ~filters ~upsert ~after selector change =
   find_and_modify place ?tx ~sort ~fields ~filters ~upsert ~after selector (`Update change)

@@ -19,7 +19,7 @@ and group = Nth of int | Named of string
 type t = { node : node; groups : int; names : (string * int) list; refers : bool }
 
 let unlimited = max_int
-let refuse fmt = Refused.refuse 51091 ("Regular expression is invalid: " ^^ fmt)
+let refuse fmt = Printf.ksprintf (Refused.refuse 51091 "Regular expression is invalid: %s") fmt
 
 (* how many characters it takes, which has to be the same always for what looks behind *)
 let rec width = function
