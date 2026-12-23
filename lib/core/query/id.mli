@@ -1,4 +1,6 @@
-(** Identifiers. *)
+(** Identifiers.
+
+    {[ Id.first (Bson.doc [ ("name", Bson.str "Ada"); ("_id", Bson.str (Id.random_id ())) ]) (* {_id: "FzhkS…", name: "Ada"} *) ]} *)
 
 val random_id : ?n:int -> ?rng:(int -> int) -> unit -> string
 (** Meteor's: 17 letters and digits that no one mistakes for another. [rng n] gives a number below [n]; the one used

@@ -1,7 +1,7 @@
 (** Selectors: which documents a query is about.
 
-    A selector is read once, by {!compile}, and what MongoDB would refuse is refused there. {!matches} then allocates
-    nothing.
+    A selector is read once, by {!compile}, and what MongoDB would refuse is refused there. {!matches} then does little for each
+    document, and for most conditions it allocates nothing.
 
     {[
       let adults = Query.Matcher.compile (Bson.doc [ ("age", Bson.doc [ ("$gte", Bson.int 18) ]) ]) in
@@ -137,6 +137,3 @@ val missing : condition -> bool
 
 val element : Bson.t -> Bson.t -> bool
 (** The test that [{$elemMatch: _}] puts to each element. *)
-
-val schema : Bson.t -> Bson.t -> bool
-(** [schema s] is the test that [{$jsonSchema: s}] makes. *)
