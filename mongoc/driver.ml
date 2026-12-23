@@ -78,18 +78,18 @@ let ensure_validator run name schema =
     try set "collMod" schema
     with Query.Refused.Refused (26, _) -> ( try set "create" schema with Query.Refused.Refused (48, _) -> set "collMod" schema))
 
-let ensure_index run coll ?partial ?expire_after ~name ~keys ~unique ~sparse () =
+let ensure_index run coll ?partial ?expire_after ?(options = []) ~name ~keys ~unique ~sparse () =
   let on flag b = if b then [ (flag, Bool true) ] else [] in
   let some field = Option.fold ~none:[] ~some:(fun v -> [ (field, v) ]) in
   let index =
     [ ("key", keys); ("name", String name) ] @ on "unique" unique @ on "sparse" sparse @ some "partialFilterExpression" partial
-    @ some "expireAfterSeconds" (Option.map (fun s -> Float s) expire_after)
+    @ some "expireAfterSeconds" (Option.map (fun s -> Float s) expire_after) @ options
   in
   ignore (run [ ("createIndexes", String coll); ("indexes", Array [ Document index ]) ])
 
 let index_names client ~db name =
   unless_missing [] (fun () ->
-      List.filter_map (fun d -> get_string d "name") (Client.all (Client.any client) Plain ~db [ ("listIndexes", String name) ]))
+      List.filter_map (fun d -> get_string d "name") (Client.all (Client.any client) Primary ~db [ ("listIndexes", String name) ]))
 
 (* ------------------------------------------------------------------------------------------------------------ *)
 

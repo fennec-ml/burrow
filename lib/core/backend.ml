@@ -132,9 +132,11 @@ module type S = sig
   (** {2 Indexes and rules} *)
 
   val ensure_index :
-    ?partial:Bson.t -> ?expire_after:float -> collection -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
+    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> collection -> name:string -> keys:Bson.t -> unique:bool ->
+    sparse:bool -> unit
   (** Nothing happens if there is the same one already. A [partial] index has only the documents that match, and
-      [expire_after] removes a document that many seconds after the date in its field; in memory they stay. *)
+      [expire_after] removes a document that many seconds after the date in its field; in memory they stay. [options] are for places on
+      a plane, a key with ["2d"]: [min] and [max] of both coordinates, unless they are degrees. *)
 
   val drop_index : collection -> name:string -> unit
   val index_names : collection -> string list

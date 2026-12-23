@@ -5,6 +5,7 @@ let day_ms = 86_400_000L
 let fdiv a b = if a >= 0 then a / b else ((a + 1) / b) - 1
 let fmod a b = a - (b * fdiv a b)
 let fdiv64 a b = if a >= 0L then Int64.div a b else Int64.pred (Int64.div (Int64.succ a) b)
+let fmod64 a b = let n = Int64.rem a b in if n < 0L then Int64.add n b else n
 
 (* days since 1970-01-01, by the 400-year cycle that begins on a 1 March *)
 let days_of year month day =
@@ -44,66 +45,82 @@ let stamp doc =
   | Document fields when List.exists empty fields -> Bson.Document (List.map (fun ((name, _) as f) -> if empty f then (name, timestamp ()) else f) fields)
   | _ -> doc
 
+(* [+02], [+0230] or [+02:30] *)
+let offset name =
+  let part at n = String.sub name at n in
+  let digits = match String.length name with 3 -> part 1 2 ^ "00" | 5 -> part 1 4 | 6 when name.[3] = ':' -> part 1 2 ^ part 4 2 | _ -> "" in
+  if digits = "" || not (String.for_all (fun c -> c >= '0' && c <= '9') digits) then None
+  else
+    let n = int_of_string digits in
+    let minutes = (n / 100 * 60) + (n mod 100) in
+    let ms = Int64.of_int ((if name.[0] = '-' then -minutes else minutes) * 60_000) in
+    Some (if ms = 0L then utc else fun _ -> ms)
+
 let zone name =
-  let digits s = String.for_all (fun c -> c >= '0' && c <= '9') s in
-  let offset sign h m =
-    if digits h && digits m then
-      let ms = Int64.of_int (sign * ((int_of_string h * 60) + int_of_string m) * 60_000) in
-      Some (fun _ -> ms)
-    else None
-  in
-  let n = String.length name in
-  let fixed =
+  let found =
     match name with
-    | "UTC" | "GMT" | "Z" | "Etc/UTC" -> Some utc
-    | _ when n > 0 && (name.[0] = '+' || name.[0] = '-') -> (
-      let sign = if name.[0] = '-' then -1 else 1 in
-      match n with
-      | 3 -> offset sign (String.sub name 1 2) "00"
-      | 5 -> offset sign (String.sub name 1 2) (String.sub name 3 2)
-      | 6 when name.[3] = ':' -> offset sign (String.sub name 1 2) (String.sub name 4 2)
-      | _ -> None)
+    | "UTC" -> Some utc
+    | "GMT" | "Etc/UTC" -> Some (fun _ -> 0L)
+    | _ when name <> "" && (name.[0] = '+' || name.[0] = '-') -> offset name
     | _ -> !zones name
   in
-  match fixed with Some z -> z | None -> Refused.refuse 40485 "unrecognized time zone identifier: \"%s\"" name
+  match found with Some z -> z | None -> Refused.refuse 40485 "there is no time zone '%s'" name
 
-let local zone ms = Int64.add ms (zone ms)
+(* Where clocks are put back a time is shown twice, and the second is meant; where they are put forward it is never shown, and what
+   they would have shown without that is meant. In both cases the smaller offset counts. *)
+let global zone local =
+  let before = zone (Int64.sub local day_ms) and after = zone (Int64.add local day_ms) in
+  if Int64.equal before after then Int64.sub local before
+  else
+    let less, more = if Int64.compare before after < 0 then (before, after) else (after, before) in
+    let shown offset = Int64.equal (zone (Int64.sub local offset)) offset in
+    Int64.sub local (if shown more && not (shown less) then more else less)
 
-(* the offset at the time itself, which is only known once the offset is *)
-let global zone ms = Int64.sub ms (zone (Int64.sub ms (zone ms)))
+(* the day that it is in the zone, and the milliseconds since it began there *)
+let split zone ms =
+  let time = Int64.to_int (fmod64 ms day_ms) + Int64.to_int (zone ms) in
+  (Int64.to_int (fdiv64 ms day_ms) + fdiv time 86_400_000, fmod time 86_400_000)
 
-let split ms =
-  let days = fdiv64 ms day_ms in
-  (Int64.to_int days, Int64.to_int (Int64.sub ms (Int64.mul days day_ms)))
+let start_of days = Int64.mul (Int64.of_int days) day_ms
 
-let local_parts ms =
-  let days, t = split ms in
+let parts zone ms =
+  let days, t = split zone ms in
   let year, month, day = civil days in
   { year; month; day; hour = t / 3_600_000; minute = t / 60_000 mod 60; second = t / 1000 mod 60; millisecond = t mod 1000 }
 
-let local_ms p =
-  let ( + ) = Int64.add and ( * ) = Int64.mul and i = Int64.of_int in
-  (i (days_of p.year p.month p.day) * day_ms) + (i p.hour * 3_600_000L) + (i p.minute * 60_000L) + (i p.second * 1000L)
-  + i p.millisecond
+let of_parts zone p =
+  let ( + ) = Int64.add and ( * ) n size = Int64.mul (Int64.of_int n) size in
+  global zone (start_of (days_of p.year p.month p.day) + (p.hour * 3_600_000L) + (p.minute * 60_000L) + (p.second * 1000L) + (p.millisecond * 1L))
 
-let parts zone ms = local_parts (local zone ms)
-let of_parts zone p = global zone (local_ms p)
+(* ---- weeks ------------------------------------------------------------------------------- *)
+
+let day zone ms = fst (split zone ms)
+
+(* from 0, Sunday *)
 let weekday days = fmod (days + 4) 7
-let day_of_week zone ms = weekday (fst (split (local zone ms))) + 1
+let iso_weekday days = fmod (weekday days - 1) 7 + 1
+let day_of_week zone ms = weekday (day zone ms) + 1
+let iso_day_of_week zone ms = iso_weekday (day zone ms)
 
 let day_of_year zone ms =
-  let days = fst (split (local zone ms)) in
+  let days = day zone ms in
   let year, _, _ = civil days in
   days - days_of year 1 1 + 1
 
-let week zone ms = (day_of_year zone ms + 6 - (day_of_week zone ms - 1)) / 7
+let week zone ms = (day_of_year zone ms + 7 - day_of_week zone ms) / 7
 
 let iso_week zone ms =
-  let days = fst (split (local zone ms)) in
-  (* the Thursday of the week decides the year *)
-  let thursday = days - fmod (weekday days + 6) 7 + 3 in
+  let days = day zone ms in
+  (* the Thursday of a week decides its year *)
+  let thursday = days - iso_weekday days + 4 in
   let year, _, _ = civil thursday in
   (((thursday - days_of year 1 1) / 7) + 1, year)
+
+let days_of_iso year week day =
+  let fourth = days_of year 1 4 in
+  fourth - iso_weekday fourth + (7 * (week - 1)) + day
+
+(* ---- units of time ------------------------------------------------------------------------- *)
 
 type unit_ = Year | Quarter | Month | Week | Day | Hour | Minute | Second | Millisecond
 
@@ -117,191 +134,98 @@ let unit_ = function
   | "minute" -> Minute
   | "second" -> Second
   | "millisecond" -> Millisecond
-  | s -> Refused.refuse 9 "unknown time unit value: %s" s
+  | s -> Refused.refuse 9 "there is no unit '%s'" s
 
-let fixed = function Hour -> 3_600_000L | Minute -> 60_000L | Second -> 1000L | _ -> 1L
+(* in months, in days or in milliseconds *)
+let size = function
+  | Year -> 12L
+  | Quarter -> 3L
+  | Week -> 7L
+  | Hour -> 3_600_000L
+  | Minute -> 60_000L
+  | Second -> 1000L
+  | Month | Day | Millisecond -> 1L
 
-let add zone unit_ amount ms =
-  let months n =
-    let p = parts zone ms in
-    let first = days_of p.year (p.month + n) 1 in
-    let length = days_of p.year (p.month + n + 1) 1 - first in
-    of_parts zone { p with month = p.month + n; day = min p.day length }
+(* more of them than this MongoDB does not even try to add *)
+let most = function
+  | Year -> 584_942_417L
+  | Quarter -> 2_339_769_671L
+  | Month -> 7_019_309_015L
+  | Week -> 30_500_568_904L
+  | Day -> 213_503_982_334L
+  | Hour -> 5_124_095_576_039L
+  | Minute -> 307_445_734_562_399L
+  | Second -> 18_446_744_073_743_999L
+  | Millisecond -> Int64.max_int
+
+(* It counts seconds there: a date has to be in one that is whole. *)
+let earliest = -9_223_372_036_854_775_000L
+
+let sum ~overflow a b =
+  let n = Int64.add a b in
+  if Int64.logand (Int64.logxor a n) (Int64.logxor b n) < 0L then overflow () else n
+
+let product ~overflow a b = if Int64.abs a > Int64.div Int64.max_int b then overflow () else Int64.mul a b
+let unrepresentable code () = Refused.refuse code "the date is out of range"
+
+let add zone unit amount ms =
+  let overflow = unrepresentable 5166406 in
+  let checked ms = if ms < earliest then overflow () else ms in
+  let size = size unit in
+  if unit <> Millisecond && (amount > most unit || amount < Int64.neg (most unit)) then
+    Refused.refuse 5976500 "%Ld is too much to add" amount;
+  let on_another_day move =
+    let days, time = split zone ms and offset = zone ms in
+    (* a time that is shown twice is the one with the offset of the date we come from *)
+    let same = sum ~overflow (product ~overflow (move days) day_ms) (Int64.sub (Int64.of_int time) offset) in
+    checked (if Int64.equal (zone same) offset then same else global zone (Int64.add same offset))
   in
-  let days n = global zone (Int64.add (local zone ms) (Int64.mul n day_ms)) in
-  match unit_ with
-  | Year -> months (12 * Int64.to_int amount)
-  | Quarter -> months (3 * Int64.to_int amount)
-  | Month -> months (Int64.to_int amount)
-  | Week -> days (Int64.mul 7L amount)
-  | Day -> days amount
-  | u -> Int64.add ms (Int64.mul amount (fixed u))
+  match unit with
+  | Millisecond -> sum ~overflow:(unrepresentable 159) ms amount
+  | Hour | Minute | Second -> checked (sum ~overflow ms (product ~overflow amount size))
+  | Week | Day -> on_another_day (fun days -> Int64.add (Int64.of_int days) (Int64.mul amount size))
+  | Year | Quarter | Month ->
+    on_another_day (fun days ->
+        let year, month, day = civil days in
+        let months = Int64.add (Int64.mul amount size) (Int64.of_int ((12 * year) + month - 1)) in
+        let year = Int64.to_int (fdiv64 months 12L) and month = Int64.to_int (fmod64 months 12L) + 1 in
+        (* a day that the month does not have is its last one *)
+        Int64.of_int (min (days_of year month day) (days_of year (month + 1) 1 - 1)))
 
-(* which year, week or hour a local time falls in, counted from 2000 *)
-let index unit_ ~week_start ms =
-  let days, _ = split ms in
-  let since = days - days_of 2000 1 1 in
-  let months () = let y, m, _ = civil days in ((y - 2000) * 12) + m - 1 in
-  match unit_ with
-  | Year -> Int64.of_int (fdiv (months ()) 12)
-  | Quarter -> Int64.of_int (fdiv (months ()) 3)
-  | Month -> Int64.of_int (months ())
-  | Week ->
-    let first = fmod (week_start - weekday (days_of 2000 1 1)) 7 in
-    Int64.of_int (fdiv (since - first) 7)
-  | Day -> Int64.of_int since
-  | u -> fdiv64 (Int64.sub ms (Int64.mul (Int64.of_int (days_of 2000 1 1)) day_ms)) (fixed u)
+(* ---- since 2000 ------------------------------------------------------------------------------ *)
 
-let diff zone unit_ ~week_start a b =
-  Int64.sub (index unit_ ~week_start (local zone b)) (index unit_ ~week_start (local zone a))
+(* Units are counted from the beginning of 2000, and weeks from the first that begins in it. *)
+let origin unit ~week_start =
+  let first = days_of 2000 1 1 in
+  match unit with Week -> first + fmod (week_start - weekday first) 7 | _ -> first
 
-let trunc zone unit_ ~bin ~week_start ms =
-  let bin64 = Int64.of_int bin in
-  let i = Int64.mul (fdiv64 (index unit_ ~week_start (local zone ms)) bin64) bin64 in
-  let start = days_of 2000 1 1 in
-  let day days = Int64.mul (Int64.of_int days) day_ms in
-  let n = Int64.to_int i in
-  global zone
-    (match unit_ with
-     | Year -> day (days_of (2000 + n) 1 1)
-     | Quarter -> day (days_of 2000 ((3 * n) + 1) 1)
-     | Month -> day (days_of 2000 (n + 1) 1)
-     | Week -> day (start + fmod (week_start - weekday start) 7 + (7 * n))
-     | Day -> day (start + n)
-     | u -> Int64.add (day start) (Int64.mul i (fixed u)))
+(* the year, the quarter, the month, the week or the day *)
+let index unit ~week_start days =
+  let n = match unit with Year | Quarter | Month -> let year, month, _ = civil days in (12 * (year - 2000)) + month - 1 | _ -> days - origin unit ~week_start in
+  fdiv64 (Int64.of_int n) (size unit)
 
-let months =
-  [| "January"; "February"; "March"; "April"; "May"; "June"; "July"; "August"; "September"; "October"; "November"; "December" |]
+let is_clock = function Hour | Minute | Second | Millisecond -> true | _ -> false
 
-let format zone spec ms =
-  let p = parts zone ms in
-  let b = Buffer.create 32 in
-  let add fmt = Printf.bprintf b fmt in
-  let n = String.length spec in
-  let rec go i =
-    if i < n then
-      if spec.[i] <> '%' then (Buffer.add_char b spec.[i]; go (i + 1))
-      else if i + 1 >= n then Refused.refuse 18535 "Unmatched '%%' at end of format string"
-      else begin
-        (match spec.[i + 1] with
-         | 'Y' -> add "%04d" p.year
-         | 'm' -> add "%02d" p.month
-         | 'd' -> add "%02d" p.day
-         | 'H' -> add "%02d" p.hour
-         | 'M' -> add "%02d" p.minute
-         | 'S' -> add "%02d" p.second
-         | 'L' -> add "%03d" p.millisecond
-         | 'j' -> add "%03d" (day_of_year zone ms)
-         | 'w' -> add "%d" (day_of_week zone ms)
-         | 'u' -> add "%d" (fmod (day_of_week zone ms + 5) 7 + 1)
-         | 'U' -> add "%02d" (week zone ms)
-         | 'V' -> add "%02d" (fst (iso_week zone ms))
-         | 'G' -> add "%04d" (snd (iso_week zone ms))
-         | 'b' -> add "%s" (String.sub months.(p.month - 1) 0 3)
-         | 'B' -> add "%s" months.(p.month - 1)
-         | 'z' ->
-           let m = Int64.to_int (Int64.div (zone ms) 60_000L) in
-           add "%c%02d%02d" (if m < 0 then '-' else '+') (abs m / 60) (abs m mod 60)
-         | 'Z' -> add "%Ld" (Int64.div (zone ms) 60_000L)
-         | '%' -> add "%%"
-         | c -> Refused.refuse 18536 "Invalid format character '%%%c' in format string" c);
-        go (i + 2)
-      end
-  in
-  go 0;
-  Buffer.contents b
+let diff zone unit ~week_start a b =
+  if not (is_clock unit) then Int64.sub (index unit ~week_start (day zone b)) (index unit ~week_start (day zone a))
+  else
+    let size = size unit and offset_a = zone a and offset_b = zone b in
+    let apart a b = Int64.sub (fdiv64 b size) (fdiv64 a size) in
+    let n = apart a b in
+    if Int64.logand (Int64.logxor a b) (Int64.logxor b n) < 0L then unrepresentable 5166308 ();
+    (* units begin where clocks in the zone show that, but clocks that were put forward make no hour more *)
+    let local ms offset = Int64.add (fmod64 ms size) offset in
+    Int64.sub (Int64.add n (apart (local a offset_a) (local b offset_b))) (Int64.div (Int64.sub offset_b offset_a) size)
 
-let iso = format utc "%Y-%m-%dT%H:%M:%S.%LZ"
-
-exception No
-
-let read ?format zone_ s =
-  let n = String.length s in
-  let pos = ref 0 in
-  let peek () = if !pos < n then s.[!pos] else '\000' in
-  let accept c = peek () = c && (incr pos; true) in
-  let digits ?(least = 1) most =
-    let start = !pos in
-    while !pos - start < most && (match peek () with '0' .. '9' -> true | _ -> false) do incr pos done;
-    if !pos - start < least then raise No;
-    int_of_string (String.sub s start (!pos - start))
-  in
-  let fraction () =
-    let start = !pos in
-    let v = digits 9 in
-    let len = !pos - start in
-    int_of_float (float_of_int v /. (10. ** float_of_int (len - 3)))
-  in
-  let offset () =
-    match peek () with
-    | '+' | '-' ->
-      let start = !pos in
-      incr pos;
-      ignore (digits ~least:2 2);
-      if accept ':' || (match peek () with '0' .. '9' -> true | _ -> false) then ignore (digits ~least:2 2);
-      zone (String.sub s start (!pos - start))
-    | 'Z' -> incr pos; utc
-    | _ -> zone_
-  in
-  let month () =
-    let start = !pos in
-    while (match peek () with 'a' .. 'z' | 'A' .. 'Z' -> true | _ -> false) do incr pos done;
-    let name = String.lowercase_ascii (String.sub s start (!pos - start)) in
-    let rec find i =
-      if i = 12 then raise No
-      else
-        let m = String.lowercase_ascii months.(i) in
-        if name = m || name = String.sub m 0 3 then i + 1 else find (i + 1)
-    in
-    find 0
-  in
-  let zero = { year = 1970; month = 1; day = 1; hour = 0; minute = 0; second = 0; millisecond = 0 } in
-  let valid p = p.month >= 1 && p.month <= 12 && p.day >= 1 && p.day <= 31 && p.hour < 24 && p.minute < 60 && p.second < 61 in
-  try
-    let p, zone =
-      match format with
-      | None ->
-        let year = digits ~least:4 4 in
-        if not (accept '-') then raise No;
-        let month = digits 2 in
-        let day = if accept '-' then digits 2 else 1 in
-        let p = { zero with year; month; day } in
-        if accept 'T' || accept ' ' then begin
-          let hour = digits 2 in
-          let minute = if accept ':' then digits 2 else 0 in
-          let second = if accept ':' then digits 2 else 0 in
-          let millisecond = if accept '.' then fraction () else 0 in
-          ignore (accept ' ');
-          let zone = offset () in
-          ({ p with hour; minute; second; millisecond }, zone)
-        end
-        else (p, zone_)
-      | Some spec ->
-        let p = ref zero and zone = ref zone_ in
-        let m = String.length spec in
-        let rec go i =
-          if i < m then
-            if spec.[i] = '%' && i + 1 < m then begin
-              (match spec.[i + 1] with
-               | 'Y' -> p := { !p with year = digits ~least:4 4 }
-               | 'm' -> p := { !p with month = digits 2 }
-               | 'b' | 'B' -> p := { !p with month = month () }
-               | 'd' -> p := { !p with day = digits 2 }
-               | 'j' -> p := { !p with month = 1; day = digits 3 }
-               | 'H' -> p := { !p with hour = digits 2 }
-               | 'M' -> p := { !p with minute = digits 2 }
-               | 'S' -> p := { !p with second = digits 2 }
-               | 'L' -> p := { !p with millisecond = digits 3 }
-               | 'z' | 'Z' -> zone := offset ()
-               | '%' -> if not (accept '%') then raise No
-               | c -> Refused.refuse 18536 "Invalid format character '%%%c' in format string" c);
-              go (i + 2)
-            end
-            else if accept spec.[i] then go (i + 1)
-            else raise No
-        in
-        go 0;
-        (!p, !zone)
-    in
-    if !pos < n || not (valid { p with day = min p.day 31 }) then None else Some (of_parts zone p)
-  with No -> None
+let trunc zone unit ~bin ~week_start =
+  let start = global zone (start_of (origin unit ~week_start)) in
+  if is_clock unit then
+    let overflow = unrepresentable 5439002 in
+    let bin = product ~overflow bin (size unit) in
+    fun ms ->
+      let since = sum ~overflow:(unrepresentable 5439000) ms (Int64.neg start) in
+      sum ~overflow ms (Int64.neg (fmod64 since bin))
+  else begin
+    if bin > 100_000_000_000L then Refused.refuse 5439006 "%Ld is too much for one bin" bin;
+    fun ms -> add zone unit (Int64.mul (fdiv64 (index unit ~week_start (day zone ms)) bin) bin) start
+  end

@@ -53,7 +53,7 @@ val first : ?vars:Query.Expr.vars -> ?sort:Bson.t -> Query.Aggregate.find -> Obs
 val aggregate_over : ?most:int -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
 (** The same over documents that are in no collection. *)
 
-val planned_as : _ Catalog.work -> Catalog.collection -> Observer.query -> Query.Plan.facts Query.Plan.t
+val planned_as : _ Catalog.work -> Catalog.collection -> Observer.query -> Query.Plan.about Query.Plan.t
 (** How a query would be followed, with no scans at all in a collection that has no documents yet. *)
 
 val explain : _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t

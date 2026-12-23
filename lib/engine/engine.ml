@@ -28,7 +28,7 @@ type t = {
   logged : Eio.Condition.t; (* when there is more in the log *)
   elsewhere : Eio.Condition.t; (* when another process has written *)
   looking : Eio.Mutex.t; (* whoever watches for what other processes write *)
-  mutable held : (Write.work * float) option; (* the transaction of [begin_txn], and since when *)
+  mutable held : (float * Write.work) option; (* a transaction that somebody has begun, and when *)
   mutable expiring : bool;
 }
 
@@ -57,17 +57,18 @@ let commit t (w : Write.work) =
   let id =
     match if w.changes <> [] then Oplog.trim t.log w.txn; Store.commit w.txn with
     | id -> id
-    | exception e -> List.iter (fun undo -> undo ()) w.undo; raise e
+    | exception e -> give_up w; raise e
   in
   if w.after <> [] then begin
     Atomic.incr t.turn;
     List.iter (fun after -> after ()) (List.rev w.after);
     Atomic.incr t.turn
   end;
-  if id > 0 then begin t.seen <- id; Eio.Condition.broadcast t.logged end;
+  (* one that wrote nothing leaves its number to the next one, whose catalog may be another *)
+  if Store.writes w.txn > 0 then begin t.seen <- id; Eio.Condition.broadcast t.logged end;
   let tell fans ((c : collection), written) =
     let fan = Live.fan c.live in
-    if Fanout.count fan = 0 then fans
+    if not (Live.is_observed c.live) then fans
     else begin
       Fanout.enqueue fan (Written { written with at = id });
       if List.memq fan fans then fans else fan :: fans
@@ -78,14 +79,15 @@ let commit t (w : Write.work) =
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
   let child =
-    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; effort = w.effort; hint = w.hint; unchecked = w.unchecked }
+    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; effort = w.effort; hint = w.hint;
+      unchecked = w.unchecked; verbatim = w.verbatim }
   in
   match body child with
   | exception e -> w.clash <- child.clash; give_up child; raise e
   | v ->
     (match Store.commit_child child.txn ~into:w.txn with
      | () -> ()
-     | exception e -> List.iter (fun undo -> undo ()) child.undo; raise e);
+     | exception e -> give_up child; raise e);
     w.created <- child.created;
     w.kinds <- child.kinds;
     w.built <- child.built;
@@ -169,7 +171,13 @@ let rec write_all t =
     if t.crowded then Eio.Fiber.yield ();
     if not last then write_all t
 
-exception Closed
+exception Closed = Store.Closed
+
+(* what comes when nobody takes it any more *)
+let rec refuse_rest t =
+  match Eio.Stream.take_nonblocking t.queue with
+  | Some job -> Option.iter (fun (Job { reply; _ }) -> reply (Error Closed)) job; refuse_rest t
+  | None -> ()
 
 (* Whoever finds nobody else writing does it at once, which saves the way through the queue. Where many write they all go
    through it, and so do those who come while somebody waits for the disk: they will wait for it together. *)
@@ -189,16 +197,19 @@ let submit t ~alone body =
     else begin
       let promise, resolver = Eio.Promise.create () in
       Eio.Stream.add t.queue (Some (Job { alone; body; reply = Eio.Promise.resolve resolver }));
+      if Atomic.get t.closed then begin Waiting.await t.ended; refuse_rest t end;
       Waiting.await promise
     end
   in
   match result with Ok v -> v | Error e -> raise e
 
 (* [turn] says whether the catalog is still the one of that moment. *)
-type session = Writing of t * Write.work | Reading of { at : [ `R ] Store.txn; turn : int }
+type session = Writing of Write.work | Reading of { at : [ `R ] Store.txn; turn : int }
+
+let going_on txn = if Store.is_over txn then invalid_arg "Engine: this transaction is over"
 
 let to_write = function
-  | Writing (t, w) -> if Atomic.get t.closed then raise Closed else w
+  | Writing w -> going_on w.txn; w
   | Reading _ -> Query.Refused.refuse 20 "nothing can be written into a snapshot"
 
 let accompanied (w : _ Catalog.work) ?pace ?effort ?hint f =
@@ -219,8 +230,8 @@ let writing t ?tx ?pace ?effort ?hint (c : collection) body =
   let body w = Views.refuse w c; accompanied w ?pace ?effort ?hint body in
   match tx with Some tx -> body (to_write tx) | None -> submit t ~alone:(c.records = None) body
 
-let together t ?(alone = false) f = submit t ~alone (fun w -> f (Writing (t, w)))
-let part tx f = inside (to_write tx) (fun w -> f (match tx with Writing (t, _) -> Writing (t, w) | Reading _ -> tx))
+let together t ?(alone = false) f = submit t ~alone (fun w -> f (Writing w))
+let part tx f = inside (to_write tx) (fun w -> f (Writing w))
 let clash tx = (to_write tx).clash
 let invalid tx = (to_write tx).invalid
 
@@ -230,10 +241,16 @@ let unchecked tx f =
   w.unchecked <- true;
   Fun.protect (fun () -> f tx) ~finally:(fun () -> w.unchecked <- before)
 
+let verbatim tx f =
+  let w = to_write tx in
+  let before = w.verbatim in
+  w.verbatim <- true;
+  Fun.protect (fun () -> f tx) ~finally:(fun () -> w.verbatim <- before)
+
 let begin_writing t =
   lock t;
   match begin_ t with
-  | w -> t.held <- Some (w, Unix.gettimeofday ()); Writing (t, w)
+  | w -> t.held <- Some (Unix.gettimeofday (), w); Writing w
   | exception e -> Eio.Mutex.unlock t.lock; raise e
 
 (* The catalog in memory has to be the one on disk, as in [reading]. *)
@@ -255,19 +272,19 @@ let end_txn t f =
   Fun.protect f ~finally:(fun () -> t.held <- None; Eio.Mutex.unlock t.lock)
 
 let commit_txn t = function
-  | Writing _ as tx ->
-    let { id; fans } = end_txn t (fun () -> Eio.Cancel.protect (fun () -> commit t (to_write tx))) in
+  | Writing w ->
+    going_on w.txn;
+    let { id; fans } = end_txn t (fun () -> Eio.Cancel.protect (fun () -> commit t w)) in
     Eio.Cancel.protect (fun () -> Store.confirm t.store id);
     List.iter Fanout.pump fans
   | Reading { at; _ } -> Store.end_read t.store at
 
-(* one that is open when the database is closed has been given up then *)
 let abort_txn t = function
-  | Writing (_, w) -> end_txn t (fun () -> if not (Atomic.get t.closed) then give_up w)
+  | Writing w -> if not (Store.is_over w.txn) then end_txn t (fun () -> give_up w)
   | Reading { at; _ } -> Store.end_read t.store at
 
-let moment = function Writing _ as tx -> Store.id (to_write tx).txn - 1 | Reading { at; _ } -> Store.id at
-let transaction_held_for t = Option.map (fun (_, since) -> Unix.gettimeofday () -. since) t.held
+let moment = function Writing w -> Store.id w.txn - 1 | Reading { at; _ } -> Store.id at
+let transaction_held_for t = Option.map (fun (since, _) -> Unix.gettimeofday () -. since) t.held
 let others_wait t = Atomic.get t.waiting > 0 || Eio.Stream.length t.queue > 0
 
 (* What a reader finds in memory has to fit the state that it sees on disk. Its number tells whether the catalog there is
@@ -276,10 +293,11 @@ let rec reading t ?tx ?pace ?effort ?hint (f : [ `R | `W ] Catalog.work -> 'a) :
   if Atomic.get t.closed then raise Closed;
   let f w = accompanied w ?pace ?effort ?hint f in
   match tx with
-  | Some (Writing (_, w)) -> f (w :> [ `R | `W ] Catalog.work)
+  | Some (Writing w) -> going_on w.txn; f (w :> [ `R | `W ] Catalog.work)
   | Some (Reading { at; turn }) -> (
+    going_on at;
     let as_it_was () = Atomic.get t.turn = turn in
-    match if as_it_was () then Some (f (Catalog.work (at :> [ `R | `W ] Store.txn))) else None with
+    match if as_it_was () then Some (Store.go_on t.store at (fun txn -> f (Catalog.work (txn :> [ `R | `W ] Store.txn)))) else None with
     | Some x when as_it_was () -> x
     | exception e when as_it_was () -> raise e
     | _ -> Query.Refused.refuse 246 "a collection or an index has changed since the snapshot was made")
@@ -306,7 +324,7 @@ let collection t name =
   Catalog.collection t.catalog name
 
 let collection_opt t ?tx name =
-  match tx with Some (Writing (_, w)) -> Catalog.existing ~within:w t.catalog name | Some (Reading _) | None -> Catalog.existing t.catalog name
+  match tx with Some (Writing w) -> Catalog.existing ~within:w t.catalog name | Some (Reading _) | None -> Catalog.existing t.catalog name
 
 let collection_names t = List.map (fun (c : collection) -> c.name) (Catalog.all t.catalog)
 let name (c : collection) = c.name
@@ -377,7 +395,7 @@ let distinct t ?tx ?pace ?effort ?hint c key selector =
 
 let indexes ?tx (c : collection) =
   match tx with
-  | Some (Writing (_, w)) -> Reader.indexes w c
+  | Some (Writing w) -> Reader.indexes w c
   | Some (Reading _) | None -> List.filter_map (fun (i : Catalog.index) -> if i.ready && i.spec.name <> Query.Key.id.name then Some i.spec else None) c.indexes
 
 let write_out t ?tx ?pace ?effort ?hint (o : Query.Output.t) run =
@@ -477,7 +495,7 @@ let observe t (c : collection) q tell =
 
 let watch (c : collection) f = Live.watch c.live f
 let fence (c : collection) k = Fanout.on_drained (Live.fan c.live) k
-let observed (c : collection) = Fanout.count (Live.fan c.live) > 0
+let observed (c : collection) = Live.is_observed c.live
 
 (* Another process says nothing when it writes, and one of those who wait here looks for all of them. *)
 let look_for_others t =
@@ -599,8 +617,8 @@ let build t ?tx ?pace c spec ~logged =
 
 let create_index t ?tx ?pace c spec = build t ?tx ?pace c spec ~logged:true
 
-let ensure_index ?partial ?expire_after t ?tx c ~name ~keys ~unique ~sparse =
-  create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after keys)
+let ensure_index ?partial ?expire_after ?options t ?tx c ~name ~keys ~unique ~sparse =
+  create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options keys)
 
 let drop_index t ?tx c ~name =
   Option.iter
@@ -611,7 +629,7 @@ let drop_in t (w : Write.work) name =
   match Catalog.existing ~within:w t.catalog name with
   | None -> false
   | Some c ->
-    if observed c then List.iter (fun doc -> Catalog.changed w c ~id:(Write.id_of doc) ~before:doc ()) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
+    if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
     Catalog.drop t.catalog w c;
     true
 
@@ -634,8 +652,8 @@ let rename_in t (w : Write.work) name into =
     let target = Catalog.collection t.catalog into in
     let docs = if observed c || observed target then Reader.find w c (query (Bson.doc [])) ~give:Raw.decode else [] in
     Catalog.rename t.catalog w c target;
-    if observed c then List.iter (fun doc -> Catalog.changed w c ~id:(Write.id_of doc) ~before:doc ()) docs;
-    if observed target then List.iter (fun doc -> Catalog.changed w target ~id:(Write.id_of doc) ~after:doc ()) docs
+    if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) docs;
+    if observed target then List.iter (fun doc -> Catalog.changed w target ~after:doc ()) docs
 
 let rename_collection t ?(replace = false) name ~into =
   let c = collection t into in
@@ -822,7 +840,7 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?(oplog_keep = 1_000_0
         queue = Eio.Stream.create 4096; closed = Atomic.make false; ended; crowded = false; at_once = 0; seen = -1; turn = Atomic.make 0;
         logged = Eio.Condition.create (); elsewhere = Eio.Condition.create (); looking = Eio.Mutex.create (); held = None; expiring = false }
     in
-    Eio.Fiber.fork_daemon ~sw (fun () -> write_all t; Eio.Promise.resolve ending (); `Stop_daemon);
+    Eio.Fiber.fork_daemon ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending); `Stop_daemon);
     watch_expiry t;
     (* indexes that were being built when the process ended *)
     List.iter
@@ -833,11 +851,8 @@ let open_ ~sw ?durability ?map_size ?max_dbs ?query_limit ?(oplog_keep = 1_000_0
               Eio.Fiber.fork_daemon ~sw (fun () -> (try fill t c i with Closed | Query.Refused.Refused _ | Store.Full_disk | Store.Disk_failed _ -> ()); `Stop_daemon))
           c.indexes)
       (Catalog.all catalog);
-    Eio.Switch.on_release sw (fun () ->
-        if not (Atomic.exchange t.closed true) then begin
-          Option.iter (fun (w, _) -> give_up w) t.held;
-          Store.close t.store
-        end);
+    (* a transaction that is still there then has nobody any more who would end it *)
+    Eio.Switch.on_release sw (fun () -> if not (Atomic.exchange t.closed true) then begin Option.iter (fun (_, w) -> give_up w) t.held; Store.close t.store end);
     t
 
 let is_closed t = Atomic.get t.closed
@@ -846,9 +861,11 @@ let close t =
   if not (Atomic.exchange t.closed true) then begin
     Eio.Stream.add t.queue None;
     Eio.Promise.await t.ended;
+    refuse_rest t;
     Eio.Mutex.use_rw ~protect:true t.lock (fun () -> Store.close t.store)
   end
 
 let backup t ?(compact = true) dir = Store.backup t.store ~dir ~compact
 let usage t = Store.usage t.store
 let sync t = Store.sync t.store
+let durability t = Store.durability t.store

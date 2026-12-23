@@ -13,7 +13,7 @@ let of_doing ({ running; db; command; session } : Peer.doing) =
 let one (ask : Ask.t) (peer : Peer.t) =
   let program = match peer.program with Some program -> [ ("clientMetadata", program) ] | None -> [] in
   let users = match peer.account with Some a -> [ ("effectiveUsers", Bson.Array [ Account.bson a ]) ] | None -> [] in
-  let now = Calendar.iso (Int64.of_float (Unix.gettimeofday () *. 1000.)) in
+  let now = Query.Date_text.iso (Int64.of_float (Unix.gettimeofday () *. 1000.)) in
   Bson.Document
     ([ ("type", Bson.str "op"); ("host", String (Status.host ask)); ("desc", String (Printf.sprintf "conn%d" peer.number)); ("connectionId", Int peer.number);
        ("client", String peer.address) ]

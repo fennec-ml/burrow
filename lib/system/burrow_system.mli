@@ -1,7 +1,11 @@
-(** What the date expressions need of the machine: its clock, and time zones by name from its [zoneinfo] files. *)
+(** What a browser has of its own, and a program does not: the clock, time zones by name, which come from the [zoneinfo] files of the
+    machine, and the categories of Unicode for [\p{L}] in a regular expression. *)
 
 val install : unit -> unit
 (** [burrow] and [burrow.db] do this when they are linked. *)
+
+val look_in : string -> unit
+(** A folder with time zones that is asked before those where a system usually has them. To be named before the first query. *)
 
 val now : unit -> int64
 (** Milliseconds since 1970. *)

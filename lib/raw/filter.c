@@ -92,7 +92,7 @@ static answer integer(raw v, int cut, int64_t *n) {
     case DECIMAL: return MAYBE;
     case DOUBLE: {
       double f = load_double(v.at);
-      if (!(fabs(f) < 9e18) || (!cut && f != trunc(f))) return NO;
+      if (!(f >= -0x1p63 && f < 0x1p63) || (!cut && f != trunc(f))) return NO;
       *n = (int64_t)f;
       return YES;
     }
@@ -112,7 +112,6 @@ static answer has_bits(raw v, int set, int all, value at) {
   int64_t n = 0;
   if (v.type == BINARY) {
     data = v.at + 5, size = v.size - 5;
-    if (v.at[4] == 2 && size >= 4) data += 4, size -= 4;
   } else {
     answer a = integer(v, 0, &n);
     if (a != YES) return a;
@@ -155,8 +154,11 @@ static answer holds(raw v, value c) {
       answer a = NO;
       while (a != YES && (found = next(&r, &f)) == FOUND) {
         if (Tag_val(x) == Itself) a = either(a, holds_all(f.value, Argument(x)));
-        else if (f.value.type == DOCUMENT || f.value.type == ARRAY) a = either(a, passes(Argument(x), f.value));
-        else if (f.value.type == POINTER) a = MAYBE;
+        else if (f.value.type == DOCUMENT || f.value.type == ARRAY) {
+          /* as a document, an array has numbers for names */
+          f.value.type = DOCUMENT;
+          a = either(a, passes(Argument(x), f.value));
+        } else if (f.value.type == POINTER) a = MAYBE;
       }
       return a != YES && found == BROKEN ? MAYBE : a;
     }

@@ -9,7 +9,10 @@
 open Burrow
 
 val conditions : Bson.t -> Bson.t list
-(** All of which have to hold. *)
+(** All of which have to hold: none for a selector that every document meets. *)
+
+val is_never : Bson.t list -> bool
+(** Whether these are the conditions that no document meets, [{$alwaysFalse: 1}]. *)
 
 val together : Bson.t list -> Bson.t
 val selector : Bson.t -> Bson.t

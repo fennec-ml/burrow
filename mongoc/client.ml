@@ -3,8 +3,8 @@ exception Unreachable = Burrow_db.Driver.Unreachable
 let unreachable why = raise (Unreachable { why; maybe_done = false })
 
 type time = int
-type t = { pool : Raw.pool; time : time Atomic.t }
-type kind = Raw.kind = Plain | Read | Write | Once
+type t = { pool : Raw.pool; ask : (Raw.inbox -> int -> Raw.job) -> Raw.outcome; time : time Atomic.t }
+type kind = Raw.kind = Plain | Read | Primary | Write | Once | News
 type fields = (string * Bson.t) list
 
 let never = 0
@@ -12,10 +12,18 @@ let never = 0
 (* a program that ends does not wait for a server that does not answer *)
 let patience = 2.
 
+(* For [waitQueueTimeoutMS]. *)
+let in_time limit job wait =
+  Eio.Fiber.first wait (fun () ->
+      Eio_unix.sleep limit;
+      if Raw.waits job then unreachable "all connections were busy for too long";
+      Eio.Fiber.await_cancel ())
+
 let connect ~sw address =
   Raw.init ();
   let pool = try Eio_unix.run_in_systhread ~label:"mongodb" (fun () -> Raw.open_ address) with Failure why -> unreachable why in
-  let t = { pool; time = Atomic.make never } in
+  let ask = match Raw.queue_time pool with 0 -> Inbox.ask ?around:None | ms -> Inbox.ask ~around:(in_time (float ms /. 1000.)) in
+  let t = { pool; ask; time = Atomic.make never } in
   Eio.Switch.on_release sw (fun () ->
       Eio.Fiber.first (fun () -> ignore (Inbox.ask (Raw.close t.pool))) (fun () -> Eio_unix.sleep patience));
   t
@@ -63,7 +71,7 @@ let sent way f = if !(way.over) then unreachable "the transaction is over" else 
 let leave way = match way.place with More cursor -> Raw.forget way.t.pool cursor | Anywhere | Within _ -> ()
 
 let send way kind ~db bson =
-  let o = sent way (fun place -> Inbox.ask (Raw.command way.t.pool place kind db bson)) in
+  let o = sent way (fun place -> way.t.ask (Raw.command way.t.pool place kind db bson)) in
   let rest = Option.map (fun cursor -> { way with place = More cursor }) o.cursor in
   match understood way.t o with
   | answer -> (answer, rest)

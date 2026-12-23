@@ -1,0 +1,54 @@
+type t = { name : string; condition : Matcher.condition; elements : (int * int) list }
+
+let rec conjuncts (node : Matcher.node) = match node with And l -> List.concat_map conjuncts l | n -> [ n ]
+
+let of_nodes nodes =
+  let made = ref 0 and all = ref true in
+  let rec fact name elements (c : Matcher.condition) =
+    match c with
+    | Element { inner; _ } -> (
+      incr made;
+      all := false;
+      let elements = (List.length (String.split_on_char '.' name), !made) :: elements in
+      match inner with Itself l -> List.concat_map (fact name elements) l | Within test -> within name elements test)
+    | condition -> [ { name; condition; elements } ]
+  (* a number there means another element *)
+  and within name elements (test : Matcher.test) =
+    match test with
+    | At { path; condition; _ } when path.index < 0 -> fact (name ^ "." ^ Path.to_string path) elements condition
+    | Not_all [ At { path; condition; _ } ] when path.index < 0 -> [ { name = name ^ "." ^ Path.to_string path; condition = Not [ condition ]; elements } ]
+    | All l -> List.concat_map (within name elements) l
+    | _ -> []
+  in
+  let of_node (node : Matcher.node) =
+    match node with
+    | Field (name, c) -> fact name [] c
+    | Nor [ Field (name, c) ] -> [ { name; condition = Not [ c ]; elements = [] } ]
+    | _ -> all := false; []
+  in
+  let facts = List.concat_map of_node nodes in
+  (facts, !all)
+
+(* Where a path ends in an array, before its last name, the field is neither there nor missing, and whatever is said not to be
+   there is not. *)
+let ends_early { name; elements; _ } = List.length (String.split_on_char '.' name) > 1 + List.fold_left (fun n (names, _) -> max n names) 0 elements
+
+let implies ({ condition = given; _ } as fact) (wanted : Matcher.condition) =
+  let is_met v = v <> Bson.Null && Matcher.holds [ wanted ] v in
+  match (given, wanted) with
+  | Not _, Exists when ends_early fact -> false
+  | _, Exists -> not (Matcher.missing given)
+  | Eq v, _ -> is_met v
+  | In (values, []), _ when Array.for_all is_met values -> true
+  | Type given, Type wanted -> List.for_all (fun code -> List.mem code wanted) given
+  | _ -> (
+    match (Bounds.of_condition ~arrays:true given, Bounds.of_condition ~arrays:true wanted) with
+    | Some (inner, _), Some (outer, true) -> Bounds.is_within inner outer
+    | _ -> false)
+
+let rec implied facts (node : Matcher.node) =
+  match node with
+  | And l -> List.for_all (implied facts) l
+  | Or l -> List.exists (implied facts) l
+  | Field (name, wanted) -> List.exists (fun f -> String.equal f.name name && implies f wanted) facts
+  | Nor _ | Doc _ -> false

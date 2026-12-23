@@ -8,6 +8,7 @@
   test_live
   test_routes
   test_minimongo
+  test_places
   test_ejson
   test_url
   test_gridfs

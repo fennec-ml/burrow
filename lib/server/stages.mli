@@ -24,7 +24,7 @@ type asked = {
   max : Bson.t option;
 }
 
-type plan = Query.Plan.facts Query.Plan.t
+type plan = Query.Plan.about Query.Plan.t
 
 type work = { look : Effort.look option; given : int }
 (** What was read, and how many documents came out in the end. *)

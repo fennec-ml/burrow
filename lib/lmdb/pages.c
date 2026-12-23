@@ -350,7 +350,7 @@ static int open_with(burrow_env *b, size_t map_size, unsigned max_dbs, unsigned 
   if (rc) return rc;
   MDB_env *env = b->lmdb;
   if ((rc = mdb_env_set_userctx(env, b)) || (rc = mdb_env_set_mapsize(env, map_size)) || (rc = mdb_env_set_maxdbs(env, max_dbs))
-      || (rc = mdb_env_set_maxreaders(env, max_readers)) || (rc = mdb_env_open(env, b->dir, MDB_NOSYNC | MDB_NOTLS, 0600)))
+      || (rc = mdb_env_set_maxreaders(env, max_readers)) || (rc = mdb_env_open(env, b->dir, MDB_NOSYNC | MDB_NOTLS | MDB_NOMEMINIT, 0600)))
     return rc;
   burrow_lock_disown(&b->readers);
   burrow_lock_disown(&b->writer);

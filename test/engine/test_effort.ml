@@ -20,8 +20,9 @@ let%test_unit "what was read" =
       costs "all of one value" (100, 100) (find [ ("a", i 3) ]);
       costs "the first of them" (5, 5) (find ~sort:[ ("c", up) ] ~limit:5 [ ("a", i 3) ]);
       costs "not the first of them" (8, 5) (find ~skip:3 ~limit:5 [ ("a", i 3) ]);
-      costs "in another order" (100, 100) (find ~sort:[ ("t", up) ] ~limit:5 [ ("a", i 3) ]);
-      costs "once for two entries" (1001, 501) (find [ ("t", gt 499) ]);
+      costs "in another order" (100, 100) (find ~sort:[ ("x", up) ] ~limit:5 [ ("a", i 3) ]);
+      costs "some values but one" (200, 200) (find [ ("a", d [ ("$gt", i 6); ("$ne", i 8) ]) ]);
+      costs "once for two entries" (201, 101) (find [ ("t", gt 899) ]);
       costs "of two indexes" (102, 102) (find [ ("$or", l [ d [ ("a", i 3) ]; d [ ("t", i 5) ] ]) ]);
       costs "without an index" (0, 1000) (find [ ("x", i 1) ]);
       costs "what nothing can match" (0, 0) (find [ ("x", d [ ("$in", l []) ]) ]);
@@ -98,7 +99,7 @@ let%test_unit "from one of its keys to another" =
       refuses 51174 ~hint:"c_1" ~min:[ ("a", i 1) ] ();
       refuses 51174 ~hint:"a_1_c_-1" ~max:[ ("c", i 1); ("a", i 1) ] ();
       refuses 51175 ~hint:"c_1" ~min:[ ("c", i 1) ] ~max:[ ("c", i 1) ] ();
-      refuses 72 ~hint:"c_1" ~min:[ ("c", s (String.make 500 'x')) ] ())
+      refuses 72 ~hint:"c_1" ~min:[ ("c", s (String.make 2000 'x')) ] ())
 
 let%test_unit "a plan without doing it" =
   with_docs docs (fun db c ->

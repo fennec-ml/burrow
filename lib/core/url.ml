@@ -1,3 +1,5 @@
+type durability = Full | Relaxed | No_sync
+
 type endpoint = {
   host : string;
   port : int;
@@ -8,7 +10,7 @@ type endpoint = {
 
 type t =
   | Memory
-  | Burrow of { dir : string; db : string; endpoint : endpoint option; sync : bool }
+  | Burrow of { dir : string; db : string; endpoint : endpoint option; durability : durability }
   | Mongo of { uri : string; db : string }
 
 let default_port = 27017
@@ -69,9 +71,14 @@ let parse_host s =
     let* port = parse_port port in
     Ok ((if host = "" then "127.0.0.1" else host), port)
 
-type params = { tls_ : bool; cert : string option; key : string option; read_only_ : bool; nosync : bool }
+type params = { tls_ : bool; cert : string option; key : string option; read_only_ : bool; sync : durability option }
 
 let parse_params query =
+  let sync params level =
+    match params.sync with
+    | Some other when other <> level -> Error "the address says twice what a write waits for, and not the same"
+    | _ -> Ok { params with sync = Some level }
+  in
   let flag name = function
     | None | Some "" | Some "1" | Some "true" -> Ok true
     | Some "0" | Some "false" -> Ok false
@@ -88,9 +95,15 @@ let parse_params query =
       | "cert" -> Ok { acc with cert = value }
       | "key" -> Ok { acc with key = value }
       | "readonly" -> Result.map (fun read_only_ -> { acc with read_only_ }) (flag name value)
-      | "nosync" -> Result.map (fun nosync -> { acc with nosync }) (flag name value)
-      | other -> Error (Printf.sprintf "there is no option %S; the options are tls, cert, key, readonly and nosync" other))
-    (Ok { tls_ = false; cert = None; key = None; read_only_ = false; nosync = false })
+      | "sync" -> (
+        match value with
+        | Some "full" -> sync acc Full
+        | Some "relaxed" -> sync acc Relaxed
+        | Some "none" -> sync acc No_sync
+        | v -> Error (Printf.sprintf "sync is full, relaxed or none, not %S" (Option.value ~default:"" v)))
+      | "nosync" -> Result.bind (flag name value) (fun yes -> if yes then sync acc No_sync else Ok acc)
+      | other -> Error (Printf.sprintf "there is no option %S; the options are sync, nosync, readonly, tls, cert and key" other))
+    (Ok { tls_ = false; cert = None; key = None; read_only_ = false; sync = None })
     (String.split_on_char '&' query)
 
 let parse_burrow rest =
@@ -133,7 +146,7 @@ let parse_burrow rest =
       let* host, port = parse_host host in
       Ok (Some { host; port; login; tls; read_only = p.read_only_ })
   in
-  Ok (Burrow { dir = Filename.dirname path; db; endpoint; sync = not p.nosync })
+  Ok (Burrow { dir = Filename.dirname path; db; endpoint; durability = Option.value ~default:Full p.sync })
 
 let mongo_db rest =
   match cut '/' (fst (cut '?' rest)) with _, Some db when db <> "" -> decode db | _ -> default_db

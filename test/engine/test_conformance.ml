@@ -57,6 +57,7 @@ let%test_unit "what an index refuses" =
       compare (Answers.ask "indexes" (Answers.indexes (kind db) ~fresh)))
 
 let%test_unit "places" = everywhere "places" [] "geo" ~only:(fun kind -> kind = "without an index") Answers.find
+let%test_unit "matching" = everywhere "values" [ "a" ] "matching" Answers.matching
 let%test_unit "update" = with_db (fun db -> compare (Answers.ask "update" (Answers.update (kind db) (Engine.collection db "u"))))
 
 let%test_unit "aggregate" =

@@ -21,7 +21,7 @@ let sees what seen n =
 let connections t = match Bson.get (t.admin [ ("serverStatus", i 1) ]) "connections" with Some c -> Option.get (Bson.get_int c "current") | None -> 0
 
 let%test_unit "many collections share one stream [budget 30s: it starts a mongod]" =
-  on_server (fun t ->
+  on_both (fun t ->
       let all = List.init 40 (fun n -> Burrow_db.collection t.db (Printf.sprintf "c%d" n)) in
       let watched = List.map (fun c -> add c 0; let _, seen, _ = watch c in (c, seen)) all in
       let before = connections t in
@@ -30,7 +30,7 @@ let%test_unit "many collections share one stream [budget 30s: it starts a mongod
       check "with a few connections" (before < 30))
 
 let%test_unit "a document is never told of as it was before [budget 30s: it starts a mongod]" =
-  on_server (fun t ->
+  on_both (fun t ->
       let c = Burrow_db.collection t.db "c" and one = d [ ("_id", s "a") ] in
       (* the stream is there, and what is written now is still to come when the next one observes *)
       let first, _, _ = watch c in
@@ -48,7 +48,7 @@ let%test_unit "a document is never told of as it was before [budget 30s: it star
       first.stop ())
 
 let%test_unit "a fence waits for what this program wrote, and for nothing else [budget 30s: it starts a mongod]" =
-  on_server (fun t ->
+  on_both (fun t ->
       let c = Burrow_db.collection t.db "c" in
       let at_once () = let opened = ref false in Burrow_db.fence c (fun () -> opened := true); !opened in
       check "nobody observes" (at_once ());
@@ -81,7 +81,7 @@ let cut_off t =
   !killed
 
 let%test_unit "a stream that breaks is opened again, and nothing is missed [budget 30s: it starts a mongod]" =
-  on_server (fun t ->
+  on_both (fun t ->
       let c = Burrow_db.collection t.db "c" in
       let h, seen, _ = watch c in
       add c 1;
@@ -92,7 +92,7 @@ let%test_unit "a stream that breaks is opened again, and nothing is missed [budg
       h.stop ())
 
 let%test_unit "a collection that is dropped, and a database [budget 30s: it starts a mongod]" =
-  on_server (fun t ->
+  on_both (fun t ->
       let c = Burrow_db.collection t.db "c" and other = Burrow_db.collection t.db "other" in
       let run = Client.run (Client.connect ~sw:t.sw t.uri) ~db:t.name in
       let a, seen, _ = watch c and b, others, _ = watch other in
@@ -122,12 +122,12 @@ let%test_unit "a collection that takes the place of another [budget 30s: it star
       sees "and what comes to them" seen 4;
       h.stop ())
 
-(* 3 000 documents of a transaction are one point in time, and more than one answer. *)
+(* The documents of a transaction are one point in time, and these are more than the 16 MB of one answer. *)
 let%test_unit "a fence waits for all of a large transaction [budget 30s: it starts a mongod]" =
   on_server (fun t ->
       let c = Burrow_db.collection t.db "c" in
       let h, seen, _ = watch c in
-      let long = String.make 10_000 'x' in
+      let long = String.make 6_000 'x' in
       Burrow_db.transaction (fun () -> ignore (Burrow_db.insert_many c (List.init 3000 (fun n -> d [ ("n", i n); ("long", s long) ]))));
       let there = ref (-1) in
       Burrow_db.fence c (fun () -> there := Hashtbl.length seen);
@@ -136,7 +136,7 @@ let%test_unit "a fence waits for all of a large transaction [budget 30s: it star
       h.stop ())
 
 let%test_unit "from several domains at once [budget 30s: it starts a mongod]" =
-  on_server (fun t ->
+  on_both (fun t ->
       let domains = Eio.Stdenv.domain_mgr t.env in
       Eio.Fiber.List.iter
         (fun n ->

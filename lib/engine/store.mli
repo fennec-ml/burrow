@@ -7,7 +7,7 @@ type +'m txn constraint 'm = [< `R | `W ]
 type db = Burrow_lmdb.dbi
 (** One of the named tables in the file. *)
 
-type durability = Full | Relaxed | No_sync
+type durability = Url.durability = Full | Relaxed | No_sync
 
 exception Full_disk
 (** Neither the disk nor the map has room. Nothing of the write remains, and reading and deleting go on. *)
@@ -23,8 +23,11 @@ val directory : ?sync:bool -> string -> string
 val open_ : ?map_size:int -> ?max_dbs:int -> ?durability:durability -> string -> t
 (** [map_size], in bytes, is the most the file can grow to: address space, not memory or disk. A terabyte unless given. *)
 
+exception Closed
+
 val close : t -> unit
-(** Unless it is [No_sync], after all that was written has come to the disk.
+(** Waits for those who are reading, in whatever domain. What {!begin_read} began ends. After it all raise {!Closed}.
+    Unless it is [No_sync], what was written comes to the disk first.
     @raise Disk_failed if it did not; it is closed all the same *)
 
 val sync : t -> unit
@@ -33,6 +36,8 @@ val sync : t -> unit
 val confirm : t -> int -> unit
 (** What the transaction with this number has to wait for once it is committed: for the disk if this is [Full], and else for
     nothing. All who wait at a time wait for the same. *)
+
+val durability : t -> durability
 
 val saving : t -> bool
 (** Whether somebody waits for the disk. *)
@@ -51,7 +56,14 @@ val read : t -> ([ `R ] txn -> 'a) -> 'a
 val begin_read : t -> [ `R ] txn
 (** One that goes on until {!end_read}. The pages that it sees are not used again before. *)
 
+val go_on : t -> [ `R ] txn -> ([ `R ] txn -> 'a) -> 'a
+(** To read in it, which {!close} waits for. *)
+
 val end_read : t -> [ `R ] txn -> unit
+(** Of one that is over already, it is nothing. *)
+
+val is_over : _ txn -> bool
+(** It must not be used any more: what it is made of can be another one by now. *)
 
 val id : _ txn -> int
 (** The number of a write transaction, or of the last one a reader sees. *)
@@ -70,6 +82,7 @@ val commit : [ `W ] txn -> int
 (** From now on everybody sees it, but see {!confirm}. Gives its number, or 0 if it wrote nothing and leaves it to the next. *)
 
 val abort : [ `W ] txn -> unit
+(** As {!end_read}. *)
 
 (** {2 Tables} *)
 
@@ -96,11 +109,9 @@ type range = Scan.range = { lo : string; hi : string option }
 
 val everything : range
 
-val count : _ txn -> db -> ?most:int -> range -> int
-
 val entries_of : _ txn -> db -> ?rev:bool -> ?most:int -> range -> (string * string) Seq.t
-(** In the order of the keys, or backwards. To be consumed once, while the transaction lasts, and to its end if many are begun: only
-    there it closes its cursor. *)
+(** In the order of the keys, or backwards, and to be consumed while the transaction lasts. What is written meanwhile is found if
+    it comes later. *)
 
 (** {2 Documents where they lie}
 
@@ -111,8 +122,14 @@ val find : _ txn -> db -> string -> Raw.t option
 val first : ?rev:bool -> _ txn -> db -> Raw.t option
 (** By its key, or with [rev] the last. *)
 
-val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> ?ending:(Scan.t -> unit) -> Scan.part list -> Scan.t * (unit -> unit)
+val estimate : _ txn -> db -> range -> int
+(** See {!Scan.estimate}. *)
+
+val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> ?ending:(Scan.t -> unit) -> Scan.part list -> Scan.t * (unit -> unit)
 (** See {!Scan.open_}. It is closed with the transaction, or before that with the function; [ending] may look at it once more then. *)
+
+val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> range -> Scan.t * (unit -> unit)
+(** One range of one table. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)

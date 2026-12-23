@@ -5,6 +5,7 @@ module Refused = Query.Refused
 module Json = Json
 module Ejson = Ejson
 module Codec = Codec
+module Limits = Limits
 module Query = Query
 module Minimongo = Minimongo
 module Fanout = Fanout

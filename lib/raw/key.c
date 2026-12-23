@@ -85,12 +85,7 @@ static int put_value(buffer *b, raw v) {
     case BOOL: return put_byte(b, *v.at != 0);
     case DATE: return put64(b, load64(v.at) ^ 1ull << 63);
     case TIMESTAMP: return put32(b, load32(v.at + 4)) && put32(b, load32(v.at));
-    case BINARY: {
-      bytes at = v.at + 5;
-      uint32_t size = v.size - 5;
-      if (v.at[4] == 2 && size >= 4) at += 4, size -= 4;
-      return put32(b, size) && put_byte(b, v.at[4]) && put(b, at, size);
-    }
+    case BINARY: return put32(b, v.size - 5) && put_byte(b, v.at[4]) && put(b, v.at + 5, v.size - 5);
     case REGEX: {
       size_t pattern = strlen((const char *)v.at);
       return put_text(b, v.at, pattern) && put_text(b, v.at + pattern + 1, v.size - pattern - 2);
@@ -109,6 +104,63 @@ int encode(buffer *b, raw v) {
   if (v.type == ABSENT) v.type = NOTHING;
   return put_byte(b, tag(v.type)) && put_value(b, v);
 }
+
+/* ---- passing over one --------------------------------------------------------------------------------- */
+
+static bytes behind_byte(bytes p, bytes end, uint8_t byte) {
+  p = p < end ? memchr(p, byte, end - p) : NULL;
+  return p ? p + 1 : NULL;
+}
+
+static bytes behind_text(bytes p, bytes end, uint8_t turn) {
+  while ((p = behind_byte(p, end, turn)) && p < end)
+    if (*p++ == turn) return p;
+  return NULL;
+}
+
+static bytes behind_tag(int tag, bytes p, bytes end, uint8_t turn) {
+  size_t size = 0;
+  switch (tag) {
+    case 1: case 2: case 3: case 16: break; /* all there is of its type */
+    case 4: {
+      if (end - p < 12 && !(end - p >= 9 && p[8] == turn)) return NULL;
+      size = 9;
+      /* the digits of a number that is no double are turned around if it is negative */
+      if (p[8] != turn) return behind_byte(p + 11, end, (p[0] ^ turn) & 0x80 ? turn : ~turn);
+      break;
+    }
+    case 5: case 14: return behind_text(p, end, turn);
+    case 13: return (p = behind_text(p, end, turn)) ? behind_text(p, end, turn) : NULL;
+    case 15:
+      if (!(p = behind_text(p, end, turn))) return NULL; /* fall through */
+    case 6:
+      while (p && p < end) {
+        int inner = *p++ ^ turn;
+        if (inner == 0) return p;
+        if ((p = behind_byte(p, end, turn))) p = behind_tag(inner, p, end, turn);
+      }
+      return NULL;
+    case 7:
+      while (p && p < end) {
+        int inner = *p++ ^ turn;
+        if (inner == 0) return p;
+        p = behind_tag(inner, p, end, turn);
+      }
+      return NULL;
+    case 8:
+      if (end - p < 5) return NULL;
+      for (int i = 0; i < 4; i++) size = size << 8 | (p[i] ^ turn);
+      size += 5;
+      break;
+    case 9: size = 12; break;
+    case 10: size = 1; break;
+    case 11: case 12: size = 8; break;
+    default: return NULL;
+  }
+  return (size_t)(end - p) >= size ? p + size : NULL;
+}
+
+bytes behind(bytes p, bytes end, uint8_t turn) { return p < end ? behind_tag(*p ^ turn, p + 1, end, turn) : NULL; }
 
 /* ---- at a path ------------------------------------------------------------------------------------- */
 
