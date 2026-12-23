@@ -9,7 +9,7 @@ type t = {
   mutable requests : int;
   mutable bytes_in : int;
   mutable bytes_out : int;
-  mutable refusals : int;
+  mutable turned_away : int;
 }
 
 type kind = Insert | Query | Update | Delete | Getmore | Command
@@ -17,7 +17,7 @@ type kind = Insert | Query | Update | Delete | Getmore | Command
 let create () =
   let zero () = Atomic.make 0 in
   { insert = zero (); query = zero (); update = zero (); delete = zero (); getmore = zero (); command = zero (); requests = 0; bytes_in = 0; bytes_out = 0;
-    refusals = 0 }
+    turned_away = 0 }
 
 let add t kind n =
   let of_kind =
@@ -30,7 +30,8 @@ let received t bytes =
   t.bytes_in <- t.bytes_in + bytes
 
 let sent t bytes = t.bytes_out <- t.bytes_out + bytes
-let refused t = t.refusals <- t.refusals + 1
+let turn_away t = t.turned_away <- t.turned_away + 1
+let turned_away t = t.turned_away
 
 let bson t =
   let n name a = (name, Bson.Int (Atomic.get a)) in
@@ -42,5 +43,3 @@ let traffic t =
   Bson.doc
     [ ("bytesIn", long t.bytes_in); ("bytesOut", long t.bytes_out); ("physicalBytesIn", long t.bytes_in); ("physicalBytesOut", long t.bytes_out);
       ("numRequests", long t.requests) ]
-
-let asserts t = Bson.doc (List.map (fun name -> (name, Bson.Int (if name = "user" then t.refusals else 0))) [ "regular"; "warning"; "msg"; "user"; "tripwire"; "rollovers" ])

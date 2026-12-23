@@ -95,6 +95,9 @@ val clash : session -> (Query.Key.spec * Bson.t list) option
 val invalid : session -> Bson.t option
 (** The last document in it that the validation of its collection did not take (121). *)
 
+val on_misfit : session -> (Bson.t -> unit) -> (session -> 'a) -> 'a
+(** Hears of each document that is written although it does not fit, for that is what {!Validation.Warn} asks for. Others wait meanwhile. *)
+
 val unchecked : session -> (session -> 'a) -> 'a
 (** What the function writes is not validated. *)
 
@@ -124,6 +127,9 @@ val is_view : collection -> bool
 val options : collection -> Bson.t
 (** As [listCollections] shows them. *)
 
+val is_made_with : collection -> images:bool -> Validation.t option -> Kind.t -> bool
+(** Whether [create] with these options would make one like that. *)
+
 val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
 (** Whether the view with this name can be this one, which {!create_collection} and {!modify} look at as well.
     @param shown how to name collections if it cannot
@@ -131,10 +137,10 @@ val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
 
 val modify : t -> ?tx:session -> collection -> Bson.t -> unit
 (** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}, [changeStreamPreAndPostImages], and
-    [{index: {name, expireAfterSeconds, hidden}}]. The index stays as it is, however large: only from when on a document
-    expires is another time, or it is not used for queries any more.
+    [{index: {name, expireAfterSeconds, hidden, prepareUnique, unique, forceNonUnique}}]. The index stays as it is, however large: only
+    from when on a document expires is another time, or it is not used for queries any more, or refuses other documents.
     {[ Engine.modify db sessions (doc [ ("index", doc [ ("name", str "at_1"); ("expireAfterSeconds", int 600) ]) ]) ]}
-    @raise Query.Refused.Refused *)
+    @raise Query.Refused.Refused (359) for one that cannot be unique, because some documents are {!alike} *)
 
 val cap : t -> ?tx:session -> collection -> size:int -> unit
 (** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
@@ -304,6 +310,11 @@ val indexes : ?tx:session -> collection -> Query.Key.spec list
 (** Those that can be used, which in a transaction are its own as well. *)
 
 val index_names : collection -> string list
+
+val alike : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string -> bytes:int -> Bson.t list list * bool
+(** The [_id]s of documents that have a key of the index with this name together, key by key, until they take so many bytes; and whether
+    these are all. *)
+
 val validation : collection -> Validation.t option
 
 val set_validation : t -> ?tx:session -> collection -> Validation.t option -> unit
@@ -311,6 +322,11 @@ val set_validation : t -> ?tx:session -> collection -> Validation.t option -> un
 
 val expire : t -> unit
 (** Removes what has expired, as happens every minute by itself. *)
+
+type expired = { passes : int; documents : int }
+
+val expired : t -> expired
+(** How often that was done, and how many documents went, since the database was opened. *)
 
 (** {2 Notes}
 
@@ -343,6 +359,11 @@ val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 
 val check : t -> ?pace:(unit -> unit) -> collection -> Check.t
 (** Reads all of it, as it is at this moment, while others go on. *)
+
+val rebuild_indexes : t -> ?pace:(unit -> unit) -> collection -> (Query.Key.spec -> bool) -> unit
+(** Makes those that this is true of anew from the documents, at once, while all who want to write wait. It is only for one that
+    {!check} found wrong, or to have its entries in order again; the log says nothing of it.
+    @raise Query.Refused.Refused (11000) if a unique one cannot be, and then nothing is changed *)
 
 val sync : t -> unit
 (** Waits until all that was written is on the disk, by whomever: at any level, this is what [Full] does for each write. All who

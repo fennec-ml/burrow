@@ -1,6 +1,8 @@
 open Term
 module Table = Fold.Table
 
+let table = Fold.table
+
 (* of equal numbers of different types the first, as in MongoDB. Which one [List.sort_uniq] keeps depends on OCaml's version *)
 let unique l =
   let[@tail_mod_cons] rec once = function
@@ -9,11 +11,6 @@ let unique l =
     | [] -> []
   in
   once (Pace.sort Bson.compare l)
-
-let table l =
-  let t = Table.create 16 in
-  List.iteri (fun i v -> Pace.at i; Table.replace t v ()) l;
-  t
 
 let union op env terms =
   let[@tail_mod_cons] rec all = function

@@ -2,10 +2,11 @@ open Burrow
 open Query
 
 type source =
-  | Found of Engine.cursor
+  | Found of { from : Engine.cursor; mutable most : int }
   | Piped of { from : Engine.cursor; through : Aggregate.t; mutable over : string list }
   | Tail of { from : Engine.cursor; look_again : seconds:float -> (unit -> string list option) -> string list option; waits : bool }
   | Ready of { mutable rest : string list }
+  | Listed of { mutable rest : string list }
   | Changes of Changes.t
 
 type cursor = {
@@ -24,9 +25,13 @@ type cursor = {
   mutable busy : Running.t option;
 }
 
-type t = { table : (int64, cursor) Hashtbl.t; mutable bytes : int }
+let found from ~limit (selector : Bson.t) =
+  let is_one_id = match selector with Document [ ("_id", v) ] -> not (Matcher.is_condition v) | _ -> false in
+  Found { from; most = (match limit with _ when is_one_id -> 1 | Some 0 | None -> max_int | Some limit -> limit) }
 
-let create () = { table = Hashtbl.create 16; bytes = 0 }
+type t = { table : (int64, cursor) Hashtbl.t; mutable bytes : int; mutable opened : int; mutable timed_out : int }
+
+let create () = { table = Hashtbl.create 16; bytes = 0; opened = 0; timed_out = 0 }
 let count t = Hashtbl.length t.table
 let to_list t = List.of_seq (Hashtbl.to_seq_values t.table)
 
@@ -51,12 +56,13 @@ let kill t c =
   remove t c
 
 let add t ~id ~ns ~owner ?session ?transaction ?snapshot ~asked ?(no_timeout = false) ?(left = infinity) source =
-  let bytes = match source with Ready { rest } -> List.fold_left (fun n doc -> n + String.length doc) 0 rest | Found _ | Piped _ | Tail _ | Changes _ -> 0 in
+  let bytes = match source with Ready { rest } | Listed { rest } -> List.fold_left (fun n doc -> n + String.length doc) 0 rest | Found _ | Piped _ | Tail _ | Changes _ -> 0 in
   (* a statement that is done again has the cursor that it had *)
   Option.iter (remove t) (Hashtbl.find_opt t.table id);
   if count t >= most then Refused.refuse 146 "there are %d open cursors, and no more are possible" most;
   if t.bytes + bytes > most_bytes then Refused.refuse 146 "the results that open cursors keep are too large in all";
   t.bytes <- t.bytes + bytes;
+  t.opened <- t.opened + 1;
   Hashtbl.replace t.table id
     { id; ns; owner; session; transaction; snapshot; asked; source; bytes; no_timeout; left; used = Unix.gettimeofday (); busy = None }
 
@@ -86,4 +92,14 @@ let expire t ~known ~unused_ms =
   let ended c =
     c.busy = None && match c.session with Some key -> not (known key) | None -> (not c.no_timeout) && now -. c.used > float_of_int unused_ms /. 1000.
   in
-  List.iter (remove t) (those t ended)
+  let ended = those t ended in
+  t.timed_out <- t.timed_out + List.length ended;
+  List.iter (remove t) ended
+
+(* ---- in numbers -------------------------------------------------------------------------------------------- *)
+
+let bson t =
+  let long n = Bson.Int64 (Int64.of_int n) in
+  let those which = long (List.length (those t which)) in
+  let now = Bson.doc [ ("noTimeout", those (fun c -> c.no_timeout)); ("pinned", those (fun c -> c.busy <> None)); ("total", long (count t)) ] in
+  Bson.doc [ ("open", now); ("timedOut", long t.timed_out); ("totalOpened", long t.opened) ]

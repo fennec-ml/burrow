@@ -11,11 +11,16 @@ type level =
   | Moderate  (** what did not match before may stay so *)
   | Strict
 
-val make : ?level:level -> Bson.t -> t option
-(** By default strict. An empty selector demands nothing. *)
+type action =
+  | Error
+  | Warn  (** every document is taken *)
+  | Error_and_log
+
+val make : ?level:level -> ?action:action -> Bson.t -> t option
+(** By default strict, and what does not fit is refused. An empty selector demands nothing. *)
 
 val of_options : Bson.t -> t option
-(** From [{validator, validationLevel, validationAction}]. With the action [warn] every document is taken. *)
+(** From [{validator, validationLevel, validationAction}]. *)
 
 val options : t -> Bson.t
 (** As {!of_options} takes them, those that were given. *)
@@ -28,6 +33,17 @@ val changed : t option -> Bson.t -> t option
 
 val rule : t -> Bson.t option
 
-val takes : t -> ?before:Bson.t -> Bson.t -> bool
-(** Whether a document may be written.
+val is_told : t -> bool
+(** Whether somebody is to hear of what does not fit: with {!Warn} and {!Error_and_log}. See {!Engine.on_misfit}. *)
+
+val takes_all : t -> bool
+(** With {!Warn} and {!Off}. *)
+
+type verdict =
+  | Fits
+  | Taken  (** though it does not fit *)
+  | Not_taken
+
+val judge : t -> ?before:Bson.t -> Bson.t -> verdict
+(** Of a document that is to be written.
     @param before what it was, if it is not new *)

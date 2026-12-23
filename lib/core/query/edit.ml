@@ -54,6 +54,10 @@ let rec plant ~filter ~conflict operator above steps there =
     Elements { array = path_of above; picked = alter compare_filters (filter id) (below ("$[" ^ id ^ "]") rest) picked }
   | _ -> conflicts ()
 
+let in_reverse paths =
+  let rec compare_paths a b = match (a, b) with x :: a, y :: b -> ( match compare_names y x with 0 -> compare_paths a b | c -> c) | _ -> List.compare_lengths b a in
+  List.map (fun ((path, _) as one) -> (String.split_on_char '.' path, one)) paths |> Pace.sort (fun (a, _) (b, _) -> compare_paths a b) |> List.map snd
+
 let add ~filter ~conflict operator name steps t = alter compare_names name (plant ~filter ~conflict operator [ name ] steps) t
 
 let rec apart = function
@@ -71,7 +75,14 @@ let rec positional t =
 
 (* ---- changing a value ------------------------------------------------------------------------------ *)
 
-let rec field_of name = function [] -> None | ((k, _) as field) :: rest -> if String.equal k name then Some field else field_of name rest
+(* What a field has changed to, asked for each once. Only the first of two that are named alike is one that changes. *)
+let taker changed =
+  if Wide.few changed then fun field -> List.assq_opt field changed
+  else begin
+    let table = Hashtbl.create 256 in
+    List.iter (fun ((name, _), v) -> Hashtbl.replace table name v) changed;
+    fun (name, _) -> let v = Hashtbl.find_opt table name in Hashtbl.remove table name; v
+  end
 
 (* The fields, of which some have [changed] to another value or to none, and behind them those that were [added], last to first.
    So many of the changed ones are [to_come]. *)
@@ -80,7 +91,7 @@ let[@tail_mod_cons] rec with_fields changed ~to_come added fields =
   | 0, [], _ -> fields
   | _, _, [] -> List.rev added
   | _, _, ((name, _) as field) :: rest -> (
-    match if to_come = 0 then None else List.assq_opt field changed with
+    match if to_come = 0 then None else changed field with
     | None -> field :: with_fields changed ~to_come added rest
     | Some v ->
       let to_come = to_come - 1 in
@@ -130,10 +141,11 @@ let rec change c place tree (v : Bson.t) : Bson.t =
   | Elements _, _ -> refuse 2 "Cannot apply array updates to non-array element %s: %s" place (Bson.to_string v)
 
 and apply c t fields =
+  let find = Wide.finder ~asked:(List.length t) fields in
   let rec ask changed added = function
-    | [] -> with_fields changed ~to_come:(List.length changed) added fields
+    | [] -> with_fields (taker changed) ~to_come:(List.length changed) added fields
     | (name, tree) :: rest -> (
-      match field_of name fields with
+      match find name with
       | Some ((_, old) as field) -> ( match change c name tree old with v when v == old -> ask changed added rest | v -> ask ((field, v) :: changed) added rest)
       | None -> ( match create c tree with v when v == missing -> ask changed added rest | v -> ask changed ((name, v) :: added) rest))
   in
@@ -204,5 +216,7 @@ and between c tree before after =
   | Some v, Some w -> if stayed c tree v w then None else Some (below c tree v w)
 
 and delta c t ~before ~after =
-  let field (name, tree) = Option.map (fun change -> (name, change)) (between c tree (Bson.field name before) (Bson.field name after)) in
+  let asked = List.length t in
+  let before = Wide.finder ~asked before and after = Wide.finder ~asked after in
+  let field (name, tree) = Option.map (fun change -> (name, change)) (between c tree (Option.map snd (before name)) (Option.map snd (after name))) in
   Delta.fields (List.filter_map field t)

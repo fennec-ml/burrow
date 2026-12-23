@@ -157,6 +157,7 @@ struct pool {
   bson_t reading;       /* that of reads which do not say another */
   bool acknowledged;
   atomic_bool numbered; /* the server knows a write by its number */
+  bool repeats;         /* reads that a broken connection was in the way of */
   int64_t patience;     /* ms to look for a server */
   int32_t queue_time;   /* ms to wait for a connection, or 0. OCaml looks after that */
   int32_t answer;       /* ms to wait for an answer */
@@ -322,6 +323,9 @@ static const char silent[] = "the server does not answer any more";
 /* What only reads never waits for the end of a transaction, as a write can that meets one. The connection of a transaction must not
    do that, for then its commit waits for the write, and so for itself. */
 static bool suits(const connection *c, const job *j) { return !c->listens && (only_reads(j) || !c->transactions); }
+
+/* Whether it is done again, if need be through another connection, instead of failing. */
+static bool may_repeat(const job *j) { return only_reads(j) && !j->on && j->pool->repeats; }
 
 /* To the connection that it needs, or to one that rests. Otherwise it waits for the first that is free, which may be a new one. */
 static void post(pool *p, job *j) {
@@ -497,7 +501,7 @@ static void run_command(connection *c, const job *j, outcome *o) {
   if (writes) bson_concat(&options, &p->concern);
   if (j->task == READ && !j->within && !bson_has_field(&command, "readConcern")) bson_concat(&options, &p->reading);
   bool numbered = writes && j->task == ONCE && session && atomic_load(&p->numbered);
-  bool again = numbered || (only_reads(j) && !j->on);
+  bool again = numbered || may_repeat(j);
   bson_iter_t limit;
   if (!again && !j->on && c->used + 1000000 < bson_get_monotonic_time()) greet(c);
   if (numbered) {
@@ -642,7 +646,7 @@ static void give_up(connection *c) {
   stop_listening(c);
   if (j->home) {
     atomic_fetch_add(&j->users, 1);
-    if (only_reads(j) && !j->on) post(p, j); else refuse(j, silent, true);
+    if (may_repeat(j)) post(p, j); else refuse(j, silent, true);
   }
   while ((j = take(&mail))) post(p, j);
   if (p->reads.first || p->others.first) grow(p);
@@ -708,6 +712,7 @@ static void read_address(pool *p, const mongoc_uri_t *address) {
   p->queue_time = mongoc_uri_get_option_as_int32(address, MONGOC_URI_WAITQUEUETIMEOUTMS, 0);
   p->acknowledged = mongoc_write_concern_is_acknowledged(concern);
   atomic_init(&p->numbered, mongoc_uri_get_option_as_bool(address, MONGOC_URI_RETRYWRITES, true));
+  p->repeats = mongoc_uri_get_option_as_bool(address, MONGOC_URI_RETRYREADS, true);
   mongoc_write_concern_append((mongoc_write_concern_t *)concern, &p->concern);
   mongoc_read_concern_append((mongoc_read_concern_t *)mongoc_uri_get_read_concern(address), &p->reading);
   p->primary = mongoc_read_prefs_new(MONGOC_READ_PRIMARY);

@@ -28,6 +28,6 @@ let is_easy (spec : Query.Key.spec) = spec.kind = Ordered && spec.partial = None
 let take_new t (spec : Query.Key.spec) ~id encoded = is_easy spec && take_new t spec.fields ~sparse:spec.sparse ~id encoded
 
 let take t scan (spec : Query.Key.spec) =
-  Scan.fill scan (Option.map (fun (_, selector) -> Query.Matcher.test selector) spec.partial);
+  Scan.fill scan (Option.map (fun (_, selector) -> Raw.test selector) spec.partial);
   take t scan (if spec.kind = Ordered then spec.fields else []) ~sparse:spec.sparse;
   Scan.items scan

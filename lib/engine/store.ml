@@ -123,10 +123,6 @@ let backup t ~dir ~compact =
       (* who goes on from the copy with the log must not have what a power failure takes away here *)
       if t.durability <> No_sync then save t (L.newest t.env))
 
-type usage = { used_bytes : int64; map_bytes : int64 }
-
-let usage t = within t (fun () -> let used_bytes, map_bytes = L.env_usage t.env in { used_bytes; map_bytes })
-
 (* ---- transactions ---------------------------------------------------------------- *)
 
 let rec pop idle =
@@ -152,6 +148,13 @@ let recycle t txn = end_ txn; L.reset txn.raw; push t.idle txn.raw
 let read t f =
   let txn = fresh (reading t) in
   match f txn with x -> recycle t txn; x | exception e -> recycle t txn; raise e
+
+type usage = { used_bytes : int64; free_bytes : int64; map_bytes : int64; disk_bytes : int64; disk_free_bytes : int64 }
+
+let usage t =
+  read t (fun txn ->
+      let used_bytes, map_bytes, disk_bytes, disk_free_bytes = L.env_usage t.env in
+      { used_bytes; free_bytes = Int64.of_int (L.free_bytes txn.raw); map_bytes; disk_bytes; disk_free_bytes })
 
 let begin_read t = let txn = fresh (reading t) in push t.kept txn.raw; txn
 let go_on t txn f = within t (fun () -> f txn)
