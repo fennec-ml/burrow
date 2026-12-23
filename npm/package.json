@@ -1,0 +1,23 @@
+{
+  "name": "@fennec-ml/burrow",
+  "version": "0.1.0",
+  "description": "MongoDB in memory for browsers and every other JavaScript: queries, updates, pipelines and live queries that answer exactly as MongoDB does",
+  "keywords": ["mongodb", "minimongo", "mingo", "in-memory", "database", "query", "aggregation", "live-query", "reactive", "browser"],
+  "license": "MIT",
+  "author": "Anonyfox",
+  "homepage": "https://github.com/fennec-ml/burrow/tree/main/npm#readme",
+  "bugs": "https://github.com/fennec-ml/burrow/issues",
+  "repository": { "type": "git", "url": "git+https://github.com/fennec-ml/burrow.git", "directory": "npm" },
+  "type": "module",
+  "sideEffects": false,
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./lite": { "types": "./lite/index.d.ts", "default": "./lite/index.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["*.js", "*.d.ts", "lite/*.js", "lite/*.d.ts"],
+  "engines": { "node": ">=18" },
+  "publishConfig": { "access": "public" }
+}

@@ -1,0 +1,29 @@
+; The same without expressions and pipelines, which are a third of it: what is here is instead of what has the same name there.
+
+(copy_files#
+ (mode fallback)
+ (files ../../engine/*.{ml,mli}))
+
+(executable
+ (name engine)
+ (modules :standard \ key_codec)
+ (modes js)
+ (flags
+  (:standard -no-alias-deps -w -49))
+ (js_of_ocaml
+  (enabled_if %{bin-available:js_of_ocaml})
+  (compilation_mode whole_program)
+  (sourcemap no)
+  (flags
+   (:include ../../engine/flags))
+  (javascript_files ../../engine/runtime.js)))
+
+(rule
+ (enabled_if %{bin-available:js_of_ocaml})
+ (action
+  (with-stdout-to
+   engine.js
+   (progn
+    (echo "const module = undefined;\n")
+    (cat engine.bc.js)
+    (echo "\nexport default burrow;\n")))))
