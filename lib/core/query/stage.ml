@@ -15,7 +15,7 @@ let root ?vars ?late e =
   let apply doc =
     match Expr.run value doc with
     | Document _ as doc -> doc
-    | v -> refuse 40228 "'newRoot' expression must evaluate to an object, but resulting value was: %s" (Bson.to_string (Fold.or_null v))
+    | v -> refuse 40228 "'newRoot' expression must evaluate to an object, but resulting value was: %s" (Bson.brief (Fold.or_null v))
   in
   { apply; keeps = Fun.const false; reads = Expr.fields e }
 
@@ -107,6 +107,7 @@ let redact ?(vars = Vars.none) e : Flow.stage =
   let constant name = (name, ref (Bson.String (String.lowercase_ascii name))) in
   let decide = Expr.compile ~vars:(Vars.and_ [ ("ROOT", root); constant "KEEP"; constant "PRUNE"; constant "DESCEND" ] vars) e in
   let rec visible (v : Bson.t) =
+    Pace.step ();
     match v with
     | Document fields -> (
       match Expr.run decide v with

@@ -165,15 +165,15 @@ let count ?collation t selector =
 let estimated_count t =
   match t with Rem (db, c, _) -> within (fun tx -> (rem tx db c).estimated_count ()) | Mem _ | Emb _ -> count t none
 
-(* as a server does it *)
-let refuse_output stages =
-  match List.rev stages with
+(* a pipeline that writes is refused in a transaction, as a server does it *)
+let refuse_output tx stages =
+  match if Option.is_none tx then [] else List.rev stages with
   | Bson.Document [ ((("$out" | "$merge") as name), _) ] :: _ -> Query.Refused.refuse 263 "%s cannot be used in a transaction" name
   | _ -> ()
 
 let aggregate ?collation t stages =
   within @@ fun tx ->
-  if Option.is_some tx then refuse_output stages;
+  refuse_output tx stages;
   match t with
   | Mem m -> Minimongo.aggregate ~others:(fun name -> mem tx (m.others name)) ?collation (mem tx m.it) stages
   | Rem (db, c, _) -> (rem tx db c).all (Pipeline { stages; collation })
@@ -183,7 +183,7 @@ let iter_aggregate ?(size = 1000) ?collation t stages f =
   match t with
   | Mem _ -> List.iter f (aggregate ?collation t stages)
   | Rem (db, c, _) -> within (fun tx -> (rem tx db c).iter (Pipeline { stages; collation }) ~size f)
-  | Emb (e, c) -> within (fun tx -> On_disk.iter_aggregate (e, c) ?tx:(session tx e) ~size ?collation stages f)
+  | Emb (e, c) -> within (fun tx -> refuse_output tx stages; On_disk.iter_aggregate (e, c) ?tx:(session tx e) ~size ?collation stages f)
 
 let distinct ?collation t key selector =
   within @@ fun tx ->

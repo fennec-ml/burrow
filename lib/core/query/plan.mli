@@ -100,6 +100,9 @@ val choose_near : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> want
 (** The same for a collection that can go through an index from near to far, see {!nearest}.
     @raise Refused.Refused with 291 for a [$near] that no index is for, as MongoDB does *)
 
+val nothing_near : unit -> 'a
+(** @raise Refused.Refused (291) for there is no index to look for what is near *)
+
 val towards : 'i collection -> Matcher.t -> 'i -> 'i t option
 (** By this index from near to far, if it can do that: for who has begun with it and wants more. *)
 

@@ -411,7 +411,8 @@ let changed (ask : Ask.t) into tx =
   in
   doing "findAndModify" ~read @@ fun () ->
   let before, after, r =
-    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ~vars ~make_id:(made_id ask) c selector what
+    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ~vars
+      ~make_id:(made_id ask) c selector what
   in
   let value = Option.fold ~none:Bson.Null ~some:show (if flag "new" then after else before) in
   let last =

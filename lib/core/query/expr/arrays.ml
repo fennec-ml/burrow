@@ -49,12 +49,7 @@ let index_of c =
 
 (* ---- all of them -------------------------------------------------------------------------- *)
 
-let concat op env terms =
-  let[@tail_mod_cons] rec all = function
-    | [] -> []
-    | t :: rest -> ( match value env t with v when nothing v -> raise_notrace Exit | v -> let l = elements 28664 op v in l :: all rest)
-  in
-  match all terms with [ l ] -> Bson.Array l | l -> let l = List.concat_map Fun.id l in Pace.after (List.length l); Array l | exception Exit -> Null
+let concat op env terms = match joined 28664 op env terms with l -> Pace.after (List.length l); Bson.Array l | exception Exit -> Null
 
 let is_in op v l = bool (List.exists (fun x -> compare v x = 0) (elements 40081 op l))
 
@@ -94,28 +89,24 @@ let zip c =
   if inputs = [] then refuse 34465 "%s has no arrays" c.op;
   if defaults <> [] && not longest then refuse 34466 "%s has 'defaults' only with 'useLongestLength'" c.op;
   if defaults <> [] && List.compare_lengths defaults inputs <> 0 then refuse 34467 "%s needs as many 'defaults' as 'inputs'" c.op;
-  let is_empty l = l = [] in
   let others = if defaults = [] then List.map (fun _ -> Constant Bson.Null) inputs else defaults in
-  let[@tail_mod_cons] rec go env lists =
-    if if longest then List.for_all is_empty lists else List.exists is_empty lists then []
+  let[@tail_mod_cons] rec row env lists others =
+    match (lists, others) with
+    | l :: lists, other :: others ->
+      let v = match l with v :: _ -> v | [] -> value env other in
+      if v == missing then row env lists others else v :: row env lists others
+    | _ -> []
+  in
+  let is_over = if longest then List.for_all List.is_empty else List.exists List.is_empty in
+  let[@tail_mod_cons] rec rows env lists =
+    if is_over lists then []
     else
       let () = turn env in
-      let row = List.map2 (fun l other -> match l with v :: _ -> v | [] -> value env other) lists others in
-      Bson.Array (List.filter (fun v -> v != missing) row) :: go env (List.map (drop 1) lists)
+      let first = row env lists others in
+      Bson.Array first :: rows env (List.map (function _ :: l -> l | [] -> []) lists)
   in
-  let[@tail_mod_cons] rec read env = function
-    | [] -> []
-    | t :: rest -> (
-      match value env t with
-      | Bson.Array l -> l :: read env rest
-      | v when nothing v -> raise_notrace Exit
-      | v -> (needs [@tailcall false]) 34468 c.op "arrays" v)
-  in
-  Computed
-    (fun env ->
-      match read env inputs with
-      | lists -> Array (go env lists)
-      | exception Exit -> Null)
+  let list env t = match value env t with v when nothing v -> raise_notrace Exit | v -> elements 34468 c.op v in
+  Computed (fun env -> match List.map (list env) inputs with lists -> Array (rows env lists) | exception Exit -> Null)
 
 (* ---- in order ------------------------------------------------------------------------------ *)
 

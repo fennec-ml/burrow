@@ -236,13 +236,15 @@ let by_scans asked (plan : plan) read =
   | [ (({ source = Records; _ } as scan), _) ] -> of_records asked plan scan read
   | [ (scan, _) ] when plan.each > 0 ->
     let index = index_of asked scan in
-    distinct_scan index (Index_bounds.of_scan index.spec selector scan) ~backwards:scan.backwards ~entries:(all_entries read) ~documents:read.looked_at ~given:read.matched
+    let bounds = Index_bounds.of_scan index.spec selector scan in
+    distinct_scan index bounds ~backwards:scan.backwards ~entries:(all_entries read) ~documents:read.looked_at ~given:read.matched
   | [ share ] when not plan.merged ->
     let index, bounds, input = of_index share in
     fetched asked ~filter:(filter (fun () -> rest_of asked index bounds conditions)) read input
   | shares ->
     let scans = List.map of_index shares in
-    let input = if plan.merged then several "SORT_MERGE" [ ("sortPattern", asked.sort) ] (List.map of_index (List.concat_map each_run shares)) else several "OR" [] scans in
+    let merged () = several "SORT_MERGE" [ ("sortPattern", asked.sort) ] (List.map of_index (List.concat_map each_run shares)) in
+    let input = if plan.merged then merged () else several "OR" [] scans in
     let rest () = match scans with [ (index, bounds, _) ] -> rest_of asked index bounds conditions | _ -> rest_of_either asked conditions scans in
     fetched asked ~filter:(filter rest) read input
 
@@ -254,7 +256,9 @@ let planned_apart asked input =
 
 (* ---- the express way --------------------------------------------------------------------------------------- *)
 
-let plain_fields fields = List.for_all (fun (name, v) -> (not (String.contains name '.')) && match v with Bson.Bool _ | Int _ | Int64 _ | Float _ -> true | _ -> false) (Bson.fields fields)
+let plain_fields fields =
+  let is_plain (name, (v : Bson.t)) = (not (String.contains name '.')) && match v with Bool _ | Int _ | Int64 _ | Float _ -> true | _ -> false in
+  List.for_all is_plain (Bson.fields fields)
 
 (* one value of a field, which is one entry of an index at most *)
 let one_value asked =

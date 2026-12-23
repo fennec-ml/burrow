@@ -315,6 +315,28 @@ let%test_unit "what tools ask of a server" =
       is "without a login" "commands.ping.requiresAuth" (Bool false) commands;
       refused 7369100 (fun () -> admin [ ("setFeatureCompatibilityVersion", s Status.compatibility) ]);
       refused 4926900 (fun () -> admin [ ("setFeatureCompatibilityVersion", s "9.0"); ("confirm", yes) ]))
+(* what mongod 8.3.3 says of the same chunks *)
+let%test_unit "the hash of a file in GridFS" =
+  with_client (fun _ run ->
+      let id = Bson.Object_id "6754ed8e584bc9ceaae3c072" in
+      let binary data = Bson.Binary { subtype = 0; data } in
+      let chunk ?(data = binary "hello") n = [ ("n", n); ("data", data) ] in
+      let store file chunks = ignore (run (insert ~into:"fs.chunks" (List.map (fun chunk -> d (("files_id", file) :: chunk)) chunks))) in
+      let hash ?(more = []) file = run (("filemd5", file) :: more) in
+      is "a file that is not there" "numChunks" (i 0) (hash id);
+      is "has the hash of nothing" "md5" (s "d41d8cd98f00b204e9800998ecf8427e") (hash id);
+      store id [ chunk (Bson.Int64 1L) ~data:(binary " world"); chunk (i 0) ];
+      refused 291 (fun () -> hash id);
+      ignore (run [ ("createIndexes", s "fs.chunks"); ("indexes", l [ d [ ("key", d [ ("files_id", i 1); ("n", i 1) ]); ("name", s "chunks") ] ]) ]);
+      is "in the order of its chunks" "md5" (s "5eb63bbbe01eeed093cb22bb8f5acdc3") (hash id);
+      is "of two" "numChunks" (i 2) (hash id ~more:[ ("root", s "") ]);
+      is "of another bucket" "numChunks" (i 0) (hash id ~more:[ ("root", s "photos") ]);
+      let broken = [ (10040, chunk (i 1)); (10040, chunk (Float 0.5)); (50849, chunk (i 0) ~data:(s "hello")); (50848, [ ("n", i 0) ]) ] in
+      List.iteri (fun file (code, chunk) -> store (i file) [ chunk ]; refused code (fun () -> hash (i file))) broken;
+      refused 73 (fun () -> hash id ~more:[ ("root", i 1) ]);
+      ignore (run [ ("create", s "view.chunks"); ("viewOn", s "fs.chunks"); ("pipeline", l []) ]);
+      refused 166 (fun () -> hash id ~more:[ ("root", s "view") ]))
+
 let%test_unit "a client that wants only what is stable" =
   with_client (fun server run ->
       let strict = [ ("apiVersion", s "1"); ("apiStrict", yes) ] in

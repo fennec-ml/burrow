@@ -15,3 +15,6 @@ val stages : vars:Vars.t -> indexes:(Pipeline.host -> Key.spec list) -> Bson.t -
 
 val not_first : unit -> 'a
 (** @raise Refused.Refused for one behind other stages, where there is no index any more *)
+
+val no_collection : string -> 'a
+(** @raise Refused.Refused for one over a collection that is not there *)

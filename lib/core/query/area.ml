@@ -13,7 +13,7 @@ type piece = {
 }
 
 type t = Box of float array | Disc of float array | Flat of piece | Cap of float array | Round of piece list
-type figure = { shape : Shape.t; pieces : piece list Lazy.t }
+type figure = { shape : Shape.t; circle : Globe.circle; pieces : piece list Lazy.t }
 
 (* The width of the largest {!Leaf} on a face of the cube, and a little more: a border that is farther away does not touch the square
    that a point is in. *)
@@ -26,12 +26,14 @@ let greater (a : float) b = if a > b then a else b
 
 type lines = { mutable n : int; mutable ends : float array; mutable owners : int array }
 
-let no_lines () = { n = 0; ends = Array.make 32 0.; owners = Array.make 8 0 }
+let few = 8
+let no_lines () = { n = 0; ends = [||]; owners = [||] }
 
 let[@inline] add l name u1 v1 u2 v2 =
   if l.n = Array.length l.owners then begin
-    l.ends <- Array.append l.ends l.ends;
-    l.owners <- Array.append l.owners l.owners
+    let more = Int.max few l.n in
+    l.ends <- Array.append l.ends (Array.make (4 * more) 0.);
+    l.owners <- Array.append l.owners (Array.make more 0)
   end;
   let at = 4 * l.n in
   l.ends.(at) <- u1;
@@ -40,8 +42,6 @@ let[@inline] add l name u1 v1 u2 v2 =
   l.ends.(at + 3) <- v2;
   l.owners.(l.n) <- name;
   l.n <- l.n + 1
-
-let few = 8
 
 (* The edges are put into bands from left to right, about as many as there are edges, so that a point is only held against
    the few of its band. *)
@@ -129,14 +129,16 @@ let is_within (p : Globe.t) = Float.abs p.x < 0.99999 *. p.z && Float.abs p.y < 
 (* [turned]: from the end of each edge to its start *)
 let edges ?(turned = false) lines name points ~closed =
   let n = Array.length points in
-  let seen = Array.map (fun p -> let face = Cube.face p in (face, Cube.toward face p)) points in
+  let see p = let face = Cube.face p in (face, Cube.toward face p) in
+  let last = ref (see points.(0)) in
   for i = 0 to if closed then n - 1 else n - 2 do
     let j = if i + 1 = n then 0 else i + 1 in
-    let i', j' = if turned then (j, i) else (i, j) in
-    let f, a = seen.(i') and g, b = seen.(j') in
+    let before = !last in
+    last := see points.(j);
+    let (f, a), (g, b) = if turned then (!last, before) else (before, !last) in
     if f = g && is_within a && is_within b then add lines.(f) (name + i) (a.x /. a.z) (a.y /. a.z) (b.x /. b.z) (b.y /. b.z)
     else
-      let a = points.(i') and b = points.(j') in
+      let a, b = if turned then (points.(j), points.(i)) else (points.(i), points.(j)) in
       let between a b = Array.iteri (fun face lines -> clip lines face (name + i) a b) lines in
       (* The way between two points is seen as the straight line between them, but not well if that leads through the middle of the
          earth. Between opposite points it goes where {!Side} moves them to. *)
@@ -177,10 +179,10 @@ let pieces shapes =
   on_faces filled around (-1) @ on_faces others (Array.make Cube.faces 0) 0
 
 let figure (shape : Shape.t) =
-  { shape; pieces = lazy (pieces [ (match shape with Drawn { border; _ } -> Polygon [ border ] | Point _ | Line _ | Polygon _ -> shape) ]) }
+  { shape; circle = Shape.circle shape; pieces = lazy (pieces [ (match shape with Drawn { border; _ } -> Polygon [ border ] | Point _ | Line _ | Polygon _ -> shape) ]) }
 
 let round = function
-  | [ { shape = Point _ | Line _ | Polygon _; pieces } ] -> Round (Lazy.force pieces)
+  | [ { shape = Point _ | Line _ | Polygon _; pieces; _ } ] -> Round (Lazy.force pieces)
   | figures -> Round (pieces (List.map (fun f -> f.shape) figures))
 
 let flat corners =
@@ -303,18 +305,29 @@ let pairs a b f =
   in
   List.iter (fun q -> List.iter (fun p -> if p.face = q.face then on_face p q) (Lazy.force a.pieces)) (Lazy.force b.pieces)
 
+(* Those whose rectangles touch, with some room around them. Where there are many in a band, they are taken from below to above: then
+   nothing touches an edge that begins higher than it ends. *)
 let own_pairs a f =
-  let in_band edges =
-    (* from below to above, where there are many: then nothing touches an edge that begins higher than it ends *)
-    let n = Array.length edges in
-    if n > few then Array.sort (fun e e' -> Float.compare e.low e'.low) edges;
-    for i = 0 to n - 1 do
-      let e = edges.(i) and next = ref (i + 1) in
+  let in_band { edges = e; names; starts; near; _ } k =
+    let first = starts.(k) and n = starts.(k + 1) - starts.(k) and room = 2. *. near in
+    let low i = lesser e.((4 * i) + 1) e.((4 * i) + 3) in
+    let is_sorted = n > 4 * few in
+    let order = if is_sorted then Array.init n (fun i -> first + i) else [||] in
+    if is_sorted then Array.sort (fun i j -> Float.compare (low i) (low j)) order;
+    let nth i = if is_sorted then order.(i) else first + i in
+    for i = 0 to n - 2 do
+      let edge = nth i and next = ref (i + 1) in
+      let u1 = e.(4 * edge) and v1 = e.((4 * edge) + 1) and u2 = e.((4 * edge) + 2) and v2 = e.((4 * edge) + 3) in
+      let left = lesser u1 u2 -. room and right = greater u1 u2 +. room and low = lesser v1 v2 -. room and high = greater v1 v2 +. room in
       while !next < n do
-        let e' = edges.(!next) in
-        if e'.low <= e.high then (if e'.high >= e.low && e.name >= 0 && e'.name >= 0 then f e.name e'.name) else if n > few then next := n;
+        let other = nth !next in
+        let v1 = e.((4 * other) + 1) and v2 = e.((4 * other) + 3) in
+        (if lesser v1 v2 > high then (if is_sorted then next := n)
+         else if greater v1 v2 >= low then
+           let u1 = e.(4 * other) and u2 = e.((4 * other) + 2) in
+           if lesser u1 u2 <= right && greater u1 u2 >= left && names.(edge) >= 0 && names.(other) >= 0 then f names.(edge) names.(other));
         incr next
       done
     done
   in
-  List.iter (fun p -> for k = 0 to bands p - 1 do in_band (Array.init (p.starts.(k + 1) - p.starts.(k)) (fun i -> edge p (p.starts.(k) + i))) done) (Lazy.force a.pieces)
+  List.iter (fun p -> for k = 0 to bands p - 1 do in_band p k done) (Lazy.force a.pieces)

@@ -72,7 +72,7 @@ let field ?wrong : string reader = fun o at ->
 let documents ?vars e =
   if e = everything then refuse 51270 "$documents: an empty object is no array";
   let e = Expr.compile ?vars e in
-  let check = function Bson.Document _ as doc -> doc | v -> refuse 40228 "$documents must have only objects, not %s" (Bson.to_string v) in
+  let check = function Bson.Document _ as doc -> doc | v -> refuse 40228 "$documents must have only objects, not %s" (Bson.brief v) in
   fun () -> match Expr.run e everything with Array l -> Seq.map check (List.to_seq l) | _ -> refuse 5858203 "$documents: an array is expected"
 
 (* The collection of a stage, which is looked for before all other options are. *)

@@ -35,6 +35,15 @@ several places are what a MongoDB server is for.
 `Query` is used by both the memory and the disk, so there is one implementation of what a query means. `burrow.system` gives it what a system
 knows and a browser does not: the time and the time zones.
 
+## In memory
+
+A collection is one value that never changes: the documents by their places in the order of insertion (`Docs`), and these places by the `_id` and
+by the keys of each index (`Entries`, a balanced tree). A write makes the next value, which shares nearly all of it. So a reader takes what is there
+and needs no lock, and a transaction keeps the old one, to go back to it or to see what others have written meanwhile.
+
+The indexes are asked by the planner of the engine, see below. `Minimongo` does not name it: an index brings the functions that do, so a page that
+makes none does not load any of this.
+
 ## On disk
 
 One LMDB file for a database. Each collection is a table from the encoded `_id` to the BSON of the document, exactly as it goes over the wire.
@@ -82,9 +91,34 @@ or by its thread where there is no scheduler.
 It takes a transaction from the pool, which is the state of a moment, and the catalog. If another domain or process has changed the catalog since,
 the transaction's number shows it, and the catalog is read again.
 
-`Plan` turns the selector into ranges for each index and takes the one with the fewest entries, preferring one that gives the order that was asked
-for. `Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only
-the fields they name.
+`Facts` takes from the selector what it says of single fields, `Bounds` makes ranges of keys of that, and `Plan` puts them together for each index and
+takes the way that costs least: so much for a step from one entry to the next, for a document that is fetched, and for one that has to be sorted. Where
+several would do, the entries in their ranges are counted, or on disk estimated from the pages. An order can also come from several ranges that are merged,
+and an `$or` from an index for each of its branches. If the documents come in the order that was asked for but it cannot be known how soon enough of them
+match, the plan has a second one, for when that takes too long.
+
+`Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only the
+fields they name. Those that are equal in an order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
+
+## Places
+
+An index of places is like all others, with the number of a square as its key. The earth is put on the faces of a cube, each face is divided into four
+squares, each of these into four again, and so on 28 times, down to some centimetres. `Cell` numbers them so that all that is in a square has numbers
+next to each other: a square is a range of keys. A `2d` index is the same with a single face, which counts in degrees or in whatever a program measures
+in. A point is one entry, that of the smallest square it is in. What is no point has an entry for each of a few squares that cover it, which also says
+whether it has all of that square.
+
+- **Inside of an area.** `Area` is a circle, a box or a polygon, prepared for many questions. `Cover` divides squares until they fit it well, and
+  `Covered` makes ranges of them, more of them if the first few have many entries. What is in a square that is wholly inside is not looked at any more,
+  so a count of many places reads hardly a document. The others are tested one by one.
+- **From near to far.** `lib/raw/near.c` has a heap of squares, entries and documents, each with the least distance that anything in it can have. The
+  nearest is taken out again and again: for a square come its parts or its entries, for an entry its document, and a document is the next one of the
+  answer. So the first twenty cost about as much among a million as among a thousand. With `{category: 1, place: "2dsphere"}` a search begins at each
+  category that is asked for, all in one heap. A cursor needs the last distance and key and nothing else to go on behind them.
+
+What is on a border is decided as MongoDB does it, which was found out by asking it. A point counts as a square of a centimetre there, edges are great
+circles, and on which side of an edge a point is never stays open (`Side`, `Ring`, `Leaf`). C decides about what is clearly away from every border, and
+leaves the rest to `Geo`. Distances are rounded alike on every machine and in JavaScript (`Globe.products`), or two places could change their order.
 
 ## In C
 
@@ -101,11 +135,34 @@ not sure, and OCaml decides about that document, or does the whole of it. So a n
 - No call works on more than some thousand documents, since the other domains wait for it when they collect garbage.
 - No length that is read from a document is trusted.
 
+## For MongoDB's clients
+
+`lib/server` is a mongod to whoever connects, but it is the program itself that answers: each connection is a fiber beside its own. `Commands` is the one
+table of all commands, with their fields, whether they write, and what they are in a transaction; `Access` says what right each takes. The other files are
+called after what they are about. They only turn a question into one to the engine, and its answer into MongoDB's: what a query means is not decided here.
+
+- Documents go from the map of the file to the socket as the bytes that they are, unless a projection or a stage makes others of them.
+- A transaction of the program holds the writer until it ends. Clients take their time between two statements, so theirs are set aside when somebody waits:
+  what was written is taken back and done again before the next statement (`Transaction`). If the answers would not be the same then, the client begins
+  again, as after a conflict in MongoDB.
+- A write that has a number is written down with its answer in the commit that does it (`Retries`), so what is sent twice is done once, also after a crash.
+- One command can work for long inside a single document, or grow without end. `Pace` in `lib/core` counts such steps and calls back now and then. For a
+  command that is where others go on, and where it ends when its time is over, it has taken too much memory, somebody kills it, or its client has gone
+  (`Running`). `Turns` in the engine says in whose name a fiber works just then, since one often writes for others and must not end with them.
+- Every length that comes from a client is checked before anything is made for it, and there is a most of whatever a client can leave behind: cursors,
+  sessions, statements of a transaction, answers that nobody fetches.
+
+A mongod is asked for each answer first, for the documentation does not say which mistake is told first, nor with which number.
+
 ## On a MongoDB server
 
 libmongoc waits for the network in the thread that calls it, and OCaml must not wait with it. So every connection is a thread that OCaml does
 not know. A command is a job: a fiber gives it to the pool, the thread of a connection does it, and puts it into the inbox of the domain that asked.
 One of the fibers that wait there reads the inbox for all. The answer is decoded where libmongoc has it, by the C of `lib/raw`.
+
+From sixteen fibers on a small command takes as long as in C, and a large answer as long as it takes to make OCaml's values of it. With one fiber alone a
+Mac is slower than it has to be, and that is not ours: before `eio_posix` runs a fiber whose file is ready it polls once more, and on macOS a poll that
+finds nothing takes 14 µs. Each request that comes to our own server pays for that as well.
 
 - Whatever belongs together goes through one connection: a transaction with all that is in it, and a cursor. Others stay away from that connection
   while there is room, and only reads go there if there is none: a write could wait for the transaction, and its commit for the write.
@@ -126,9 +183,16 @@ makes the index, and begins again.
 
 ## Live queries
 
-`Observer` keeps what a query has told so far. It is given each change, says whether the document came, changed or went, and only reads the window
-again if the change can have moved it. Memory and disk give it their own commits, `burrow-mongoc` the documents of a change stream, of which
-there is one for each database however many queries are observed.
+Whoever has a collection tells `Live` what a commit has written, each document as it was and as it is. Memory and disk know that, and `burrow-mongoc`
+gets the documents of a change stream, of which there is one for each database however many queries are observed.
+
+- Queries that are the same are one, however many observe them.
+- `Routes` finds those that a document can concern by the values that they ask for. One for a room stands under this room, and only those that ask for no
+  value, like a range, are asked about every document. So 10 000 people who each watch their own room make a write no slower.
+- `Observer` says what the change means for a query: which document came, changed or went. For that it keeps nothing, except on a server, whose change
+  stream does not say how a document was, and where there is a `skip` or a `limit`. Of such a window it keeps the documents up to its end and as many
+  behind it, and reads again only when more than those have left.
+- A commit is told at once, with what came of it, and not what went in and out again meanwhile.
 
 `fence` answers the question that comes up after a write: have my observers heard of it?
 

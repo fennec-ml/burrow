@@ -9,7 +9,7 @@ type found = int * (int * Bson.t) list
 
 module Numbers = Map.Make (Int)
 
-module Ids = Hashtbl.Make (struct type t = Bson.t let equal = Bson.equal let hash = Bson.hash end)
+module Ids = Hashtbl.Make (Bson)
 
 module Queries = Hashtbl.Make (struct
   type t = Backend.query

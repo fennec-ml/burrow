@@ -6,7 +6,10 @@ let refuse_place fmt = Refused.refuse 73 fmt
 (* ---- a collection --------------------------------------------------------------------------------------- *)
 
 let stats_fields =
-  Fields.(make [ ("latencyStats", Part (make [ ("histograms", Flag) ])); ("storageStats", Part (make ~others:true [ ("scale", Number) ])); ("count", Object); ("queryExecStats", Object) ])
+  Fields.(
+    make
+      [ ("latencyStats", Part (make [ ("histograms", Flag) ])); ("storageStats", Part (make ~others:true [ ("scale", Number) ])); ("count", Object);
+        ("queryExecStats", Object) ])
 
 let is_object name code = function
   | Bson.Document _ -> ()

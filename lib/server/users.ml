@@ -26,7 +26,9 @@ let change (ask : Ask.t) collection id f =
       | None -> false
       | Some doc -> ignore (Engine.update e ~tx c ~multi:false ~upsert:false (by_id id) (f doc)); true)
 
-let with_field doc name v = Bson.Document (List.map (fun (n, old) -> (n, if n = name then v else old)) (Bson.fields doc) @ if Bson.get doc name = None then [ (name, v) ] else [])
+let with_field doc name v =
+  let changed = List.map (fun (n, old) -> (n, if n = name then v else old)) (Bson.fields doc) in
+  Bson.Document (if Bson.get doc name = None then changed @ [ (name, v) ] else changed)
 
 (* ---- what a command says ------------------------------------------------------------------------------------ *)
 
@@ -43,7 +45,8 @@ let some_roles (ask : Ask.t) =
   match roles_named ask with [] -> Refused.refuse 2 "%s command requires a non-empty \"roles\" array" ask.name | roles -> roles
 
 let unless_given (ask : Ask.t) name =
-  if Accounts.is_given ask.server.accounts name then Refused.refuse 20 "User %s was named when this server was started, and is not changed by a client" name
+  if Accounts.is_given ask.server.accounts ~db:ask.db name then
+    Refused.refuse 20 "User %s was named when this server was started, and is not changed by a client" name
 
 let no_restrictions (ask : Ask.t) = if Fields.list ask.cmd "authenticationRestrictions" <> [] then Ask.refuse_option "authenticationRestrictions"
 
@@ -63,8 +66,8 @@ let credentials (ask : Ask.t) ~user ~mechanisms password =
   let digested = not (Fields.flag ~default:true ask.cmd "digestPassword") in
   if List.mem Scram.Sha256 mechanisms then
     if digested then Refused.refuse 2 "Use of SCRAM-SHA-256 requires undigested passwords" else Password.check password;
-  let tuning = ask.server.tuning in
-  Account.with_password ~mechanisms ~digested ~pace:(fun () -> Running.step ask.running) ~rounds:(function Sha1 -> tuning.sha1_rounds | Sha256 -> tuning.sha256_rounds) ~user password
+  let rounds : Scram.mechanism -> int = function Sha1 -> ask.server.tuning.sha1_rounds | Sha256 -> ask.server.tuning.sha256_rounds in
+  Account.with_password ~mechanisms ~digested ~pace:(fun () -> Running.step ask.running) ~rounds ~user password
 
 (* ---- making and changing ---------------------------------------------------------------------------------------- *)
 
@@ -86,7 +89,7 @@ let create (ask : Ask.t) =
   let credentials = credentials ask ~user ~mechanisms password in
   check_roles ask roles;
   let exists () = Refused.refuse 51003 "User \"%s\" already exists" (Account.shown ~db user) in
-  if Accounts.is_given ask.server.accounts user then exists ();
+  if Accounts.is_given ask.server.accounts ~db user then exists ();
   let doc =
     Bson.Document
       ([ ("_id", Bson.str (Accounts.id ~db user)); ("userId", Binary { subtype = 4; data = Sessions.uuid () }); ("user", String user); ("db", String db);

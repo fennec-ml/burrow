@@ -11,8 +11,9 @@ type query = {
   collation : Bson.t option;  (** as [{locale: "en", strength: 2}]; the default one of the collection if there is none *)
 }
 
+(** A negative [limit] counts as its opposite, as in MongoDB's drivers, and a negative [skip] as none. *)
 let query ?(selector = Bson.Document []) ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) ?collation () =
-  { selector; sort; skip; limit; fields; collation }
+  { selector; sort; skip = Int.max 0 skip; limit = abs (Int.max limit (-max_int)); fields; collation }
 
 (** One of several writes, see {!S.write}. *)
 type write =

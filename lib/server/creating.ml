@@ -11,9 +11,10 @@ let series_fields =
 
 let fields =
   validation_fields
-  @ Fields.[ ("capped", Truth); ("size", Number); ("max", Number); ("viewOn", Text); ("pipeline", Each Object); ("collation", Object); ("timeseries", Part series_fields);
-             ("clusteredIndex", Any); ("expireAfterSeconds", Number); ("storageEngine", Object); ("indexOptionDefaults", Part (make [ ("storageEngine", Object) ])); ("idIndex", Object);
-             ("changeStreamPreAndPostImages", Part images_fields); ("encryptedFields", Object); ("flags", Number); ("temp", Truth) ]
+  @ Fields.[ ("capped", Truth); ("size", Number); ("max", Number); ("viewOn", Text); ("pipeline", Each Object); ("collation", Object);
+             ("timeseries", Part series_fields); ("clusteredIndex", Any); ("expireAfterSeconds", Number); ("storageEngine", Object);
+             ("indexOptionDefaults", Part (make [ ("storageEngine", Object) ])); ("idIndex", Object); ("changeStreamPreAndPostImages", Part images_fields);
+             ("encryptedFields", Object); ("flags", Number); ("temp", Truth) ]
 
 (* ---- what documents have to be ------------------------------------------------------------------------ *)
 
@@ -73,7 +74,8 @@ let series ask name cmd how =
   let ns = Ask.namespace ask name in
   not_with cmd (Printf.sprintf "%s: 'timeseries' is not allowed with '%s'" ns)
     [ "capped"; "viewOn"; "validator"; "validationLevel"; "validationAction"; "clusteredIndex"; "idIndex"; images ];
-  let span = Kind.span ?granularity:(Fields.text how "granularity") ?every:(Fields.number how "bucketMaxSpanSeconds") ?rounding:(Fields.number how "bucketRoundingSeconds") () in
+  let number = Fields.number how in
+  let span = Kind.span ?granularity:(Fields.text how "granularity") ?every:(number "bucketMaxSpanSeconds") ?rounding:(number "bucketRoundingSeconds") () in
   match Kind.series ?meta:(Fields.text how "metaField") ~span ?expire_after:(Fields.number cmd "expireAfterSeconds") (Option.get (Fields.text how "timeField")) with
   | kind -> kind
   | exception Refused.Refused (72, why) when String.ends_with ~suffix:"contain a '.'" why -> Refused.refuse 72 "%s: %s" ns why

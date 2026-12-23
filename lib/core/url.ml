@@ -6,6 +6,7 @@ type endpoint = {
   login : (string * string) option;
   tls : (string * string) option;
   read_only : bool;
+  replica_set : string option;
 }
 
 type t =
@@ -71,7 +72,7 @@ let parse_host s =
     let* port = parse_port port in
     Ok ((if host = "" then "127.0.0.1" else host), port)
 
-type params = { tls_ : bool; cert : string option; key : string option; read_only_ : bool; sync : durability option }
+type params = { tls_ : bool; cert : string option; key : string option; read_only_ : bool; set : string option; sync : durability option }
 
 let parse_params query =
   let sync params level =
@@ -89,12 +90,14 @@ let parse_params query =
       let* acc = acc in
       let name, value = cut '=' param in
       let value = Option.map decode value in
-      match name with
+      match String.lowercase_ascii name with
       | "" -> Ok acc
       | "tls" -> Result.map (fun tls_ -> { acc with tls_ }) (flag name value)
       | "cert" -> Ok { acc with cert = value }
       | "key" -> Ok { acc with key = value }
       | "readonly" -> Result.map (fun read_only_ -> { acc with read_only_ }) (flag name value)
+      | "replicaset" when Option.value ~default:"" value <> "" -> Ok { acc with set = value }
+      | "replicaset" -> Error "replicaset is the name of one: replicaset=main"
       | "sync" -> (
         match value with
         | Some "full" -> sync acc Full
@@ -102,8 +105,8 @@ let parse_params query =
         | Some "none" -> sync acc No_sync
         | v -> Error (Printf.sprintf "sync is full, relaxed or none, not %S" (Option.value ~default:"" v)))
       | "nosync" -> Result.bind (flag name value) (fun yes -> if yes then sync acc No_sync else Ok acc)
-      | other -> Error (Printf.sprintf "there is no option %S; the options are sync, nosync, readonly, tls, cert and key" other))
-    (Ok { tls_ = false; cert = None; key = None; read_only_ = false; sync = None })
+      | other -> Error (Printf.sprintf "there is no option %S; the options are sync, nosync, readonly, replicaset, tls, cert and key" other))
+    (Ok { tls_ = false; cert = None; key = None; read_only_ = false; set = None; sync = None })
     (String.split_on_char '&' query)
 
 let parse_burrow rest =
@@ -129,7 +132,8 @@ let parse_burrow rest =
   in
   let* endpoint =
     if authority = "" then
-      if tls <> None || p.read_only_ then Error "tls and readonly are for the endpoint, and this address names no host and port"
+      if tls <> None || p.read_only_ || p.set <> None then
+        Error "tls, readonly and replicaset are for the endpoint, and this address names no host and port"
       else Ok None
     else
       let login, host =
@@ -144,7 +148,7 @@ let parse_burrow rest =
         | Some _ -> Error "a login is a user and a password: burrow://user:password@host:port/path"
       in
       let* host, port = parse_host host in
-      Ok (Some { host; port; login; tls; read_only = p.read_only_ })
+      Ok (Some { host; port; login; tls; read_only = p.read_only_; replica_set = p.set })
   in
   Ok (Burrow { dir = Filename.dirname path; db; endpoint; durability = Option.value ~default:Full p.sync })
 

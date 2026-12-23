@@ -34,19 +34,23 @@ let on_server ?seconds f =
   let name = Printf.sprintf "t%d" !databases in
   within ?seconds @@ fun env -> connected env (Mongod.uri ~db:name server) name f
 
-(* a Burrow with an endpoint, on the port that this returns *)
-let serve ~env ~sw ?users ?tls ?replica_set ?test_commands () =
-  let port = ref 0 in
-  let net = Eio.Stdenv.net env in
-  Eio.Switch.run (fun sw ->
-      match Eio.Net.listening_addr (Eio.Net.listen ~sw ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))) with
-      | `Tcp (_, p) -> port := p
-      | `Unix _ -> ());
+let free_port env =
+  Eio.Switch.run @@ fun sw ->
+  match Eio.Net.listening_addr (Eio.Net.listen ~sw ~backlog:1 (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))) with
+  | `Tcp (_, port) -> port
+  | `Unix _ -> 0
+
+let directory ~sw =
   let dir = Filename.temp_dir "burrow" "" in
   Eio.Switch.on_release sw (fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)));
-  Burrow_server.serve ~sw ~net ~addr:(`Tcp (Eio.Net.Ipaddr.V4.loopback, !port)) ?users ?tls ?replica_set ?test_commands
-    (Burrow.Databases.at ~sw ~durability:No_sync dir);
-  !port
+  dir
+
+(* a Burrow with an endpoint, on the port that this returns *)
+let serve ~env ~sw ?users ?tls ?replica_set ?test_commands () =
+  let port = free_port env in
+  Burrow_server.serve ~sw ~net:(Eio.Stdenv.net env) ~addr:(`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) ?users ?tls ?replica_set ?test_commands
+    (Burrow.Databases.at ~sw ~durability:No_sync (directory ~sw));
+  port
 
 (* what a program goes through is the same with a server of ours and with MongoDB's, where there is one *)
 let on_both ?seconds f =

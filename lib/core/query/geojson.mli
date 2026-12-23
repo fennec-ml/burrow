@@ -13,8 +13,13 @@ exception No_place of string
 (** Why it is none: MongoDB's words, or most of them. *)
 
 val read : ?asked:bool -> Bson.t -> t
-(** [asked]: it is in a question, not in a document. There a polygon may say with its coordinate system that it is to the left of its
-    border, even if that is most of the earth, and a pair is on the earth and has nothing behind it. *)
+(** What is in a document can still have a {!flaw}. [asked]: it is in a question, and has none. There a polygon may say with its
+    coordinate system that it is to the left of its border, even if that is most of the earth, and a pair is on the earth and has
+    nothing behind it. *)
+
+val flaw : t -> string option
+(** What is wrong with the border of a polygon, if anything is: see {!Flaw}. Then it is no place. To know it takes longer than to
+    know what is far away, so it is asked last. *)
 
 val pair : ?alone:bool -> Bson.t -> float * float
 (** [alone]: with nothing behind it. *)

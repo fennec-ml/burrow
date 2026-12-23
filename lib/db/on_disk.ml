@@ -66,8 +66,11 @@ let iter (e, c) ?tx ~size (q : Backend.query) f =
 
 let iter_aggregate (e, c) ?tx ~size ?collation stages f =
   let vars = Engine.vars e ?tx c (collated collation) in
-  let first, rest = Aggregate.split (Aggregate.compile ~vars ~indexes:(Engine.indexes c) stages) in
-  if Aggregate.goes_one_by_one rest then
+  let pipeline = Aggregate.compile ~vars ~indexes:(Engine.indexes c) stages in
+  let first, rest = Aggregate.split pipeline in
+  (* what is near is only looked for in a collection that is there *)
+  let is_refused = Aggregate.is_near pipeline && Engine.collection_opt e ?tx (Engine.name c) = None in
+  if Aggregate.goes_one_by_one rest && not is_refused then
     parts ?tx (Engine.cursor e ~vars ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
         List.iter f (Aggregate.run rest (List.to_seq docs)))
   else List.iter f (Engine.aggregate e ?tx ?pace:(pace tx) ~vars c stages)

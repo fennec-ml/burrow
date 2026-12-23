@@ -84,7 +84,7 @@ let rec read (v : Bson.t) : Bson.t =
   | Null | Bool _ | Int _ | Int64 _ | Float _ | String _ -> v
   | Array l -> Array (List.map read l)
   | Document d when List.exists (fun (name, _) -> List.mem name names) d -> meant d
-  | Document d -> Document (Objects.last_of_each (List.map (fun (name, v) -> (name, read v)) d))
+  | Document d -> Document (Latest.of_list (List.map (fun (name, v) -> (name, read v)) d))
   | _ -> unfit ()
 
 and meant : (string * Bson.t) list -> Bson.t = function

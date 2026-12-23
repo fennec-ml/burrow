@@ -20,16 +20,16 @@ let check_asked v = ignore (Codec.length ~deepest:Codec.deepest v)
 let check way doc =
   match Codec.length ~deepest doc with
   | n -> if n > largest then too_large way n
-  | exception Refused.Refused (code, _) -> refuse way code
+  | exception Refused.Refused (((15 | 10334) as code), _) -> refuse way code
 
 let encode way doc =
   match Codec.encode ~deepest doc with
   | s -> if String.length s > largest then too_large way (String.length s) else s
-  | exception Refused.Refused (code, _) -> refuse way code
+  | exception Refused.Refused (((15 | 10334) as code), _) -> refuse way code
 
 let encode_made doc =
   let too_large n = Refused.refuse 10334 "Serializing Document failed :: caused by :: Size %d exceeds maximum %d" n largest_made in
   match Codec.encode doc with
   | s -> if String.length s > largest_made then too_large (String.length s) else s
   | exception Refused.Refused (15, _) -> Refused.refuse 15 "cannot convert document to BSON because it exceeds the limit of %d levels of nesting" Codec.deepest
-  | exception Refused.Refused _ -> too_large Codec.most_bytes
+  | exception Refused.Refused (10334, _) -> too_large Codec.most_bytes

@@ -16,7 +16,7 @@ let collated = Option.fold ~none:[] ~some:(fun collation -> [ ("collation", coll
 
 let find_command name (q : Backend.query) =
   let positive field n = if n > 0 then [ (field, Int n) ] else [] in
-  (("find", String name) :: some "filter" q.selector) @ some "sort" q.sort @ positive "skip" q.skip @ positive "limit" (abs q.limit)
+  (("find", String name) :: some "filter" q.selector) @ some "sort" q.sort @ positive "skip" q.skip @ positive "limit" q.limit
   @ some "projection" q.fields @ collated q.collation
 
 let aggregate_command name ?collation stages = [ ("aggregate", String name); ("pipeline", Array stages) ] @ collated collation

@@ -76,7 +76,9 @@ let of_command (ask : Ask.t) =
     match found with
     | Some there -> in_pipeline ask there ~vars ?hint stages
     | None ->
-      let first = fst (Aggregate.split (Aggregate.compile ~vars stages)) in
+      let pipeline = Aggregate.compile ~vars stages in
+      if Aggregate.is_near pipeline then Nearby.no_collection (Ask.namespace ask name);
+      let first = fst (Aggregate.split pipeline) in
       in_collection ask name None ~vars ~sort:first.sort ~skip:first.skip ?limit:first.limit first.selector)
   | "find" ->
     Reading.check_find ask found;

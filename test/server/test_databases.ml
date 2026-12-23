@@ -37,6 +37,16 @@ let%test_unit "from one database into another" =
   refused 26 (fun () -> rename run "shop.c" "other.c");
   refused 26 (fun () -> rename run "nowhere.c" "other.d")
 
+let%test_unit "names that none can have" =
+  with_databases @@ fun run ->
+  insert run "shop" "c" [ 1 ];
+  let may_not code names = List.iter (fun name -> refused code (fun () -> rename run "shop.c" name)) names in
+  may_not 73 [ ""; "shop"; "shop."; ".c"; "shop..c"; "a b.c" ];
+  may_not 20 [ "shop.a$b"; "shop.system.x"; "shop.system.js"; "shop.c"; "shop." ^ String.make 251 'x' ];
+  ignore (rename run "shop.c" ("shop." ^ String.make 250 'x'));
+  refused 73 (fun () -> insert run "shop" (String.make 251 'x') [ 1 ]);
+  refused 73 (fun () -> run "shop" [ ("create", s (String.make 251 'x')) ])
+
 let%test_unit "in the place of one that is there" =
   with_databases @@ fun run ->
   insert run "shop" "c" [ 1 ];

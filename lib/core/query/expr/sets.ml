@@ -16,12 +16,7 @@ let unique collation l =
   if Option.is_none collation then sorted Bson.compare l
   else List.map snd (sorted (fun (a, _) (b, _) -> Bson.compare a b) (List.map (fun v -> (Collation.value collation v, v)) l))
 
-let union collation op env terms =
-  let[@tail_mod_cons] rec all = function
-    | [] -> []
-    | t :: rest -> ( match value env t with v when nothing v -> raise_notrace Exit | v -> let l = elements 17043 op v in l :: all rest)
-  in
-  match all terms with l -> Bson.Array (unique collation (List.concat_map Fun.id l)) | exception Exit -> Null
+let union collation op env terms = match joined 17043 op env terms with l -> Bson.Array (unique collation l) | exception Exit -> Null
 
 (* equal numbers can have different types: the ones of the smaller set stay *)
 let intersection collation op env terms =

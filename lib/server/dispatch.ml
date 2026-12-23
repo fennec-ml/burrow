@@ -171,6 +171,6 @@ let run server peer running ~size cmd =
   match let c = find cmd in Access.check_login server peer ~name:c.name; (ask_of server peer running ~size cmd c, c) with
   | exception e -> Answer.refused (refused e)
   | ask, c -> (
-    match perform ask c with
+    match Running.work running (fun () -> perform ask c) with
     | answer -> let answer = answer @ Answer.values [ ("ok", Float 1.) ] in done_ ask c (Ok answer); answer
     | exception e -> let e = refused e in done_ ask c (Error e); Answer.refused e)

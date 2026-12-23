@@ -223,4 +223,42 @@ let%test_unit "in the order of an index, between two parts others can write" =
         [ ("all", all); ("some", d [ ("n", d [ ("$gte", i 5); ("$lt", i 45) ]) ]) ])
     [ ("forwards", d [ ("n", up); ("m", down) ]); ("backwards", d [ ("n", down); ("m", up) ]) ]
 
+(* A document has several entries there, of which such a query reads one. *)
+let%test_unit "in the order of an index with arrays, each document comes once" =
+  let with_tags n = d [ ("_id", i n); ("tags", l [ s "a"; s (Printf.sprintf "b%d" (n mod 3)); s "c" ]); ("state", i (n mod 2)); ("n", i (n * 7 mod 50)) ] in
+  let nothing _ _ _ _ = () and the_index_goes _ name db c = Engine.drop_index db c ~name in
+  let another_has_its_name keys name db c =
+    Engine.drop_index db c ~name;
+    Engine.ensure_index db c ~name ~keys:(d keys) ~unique:false ~sparse:false ~partial:(d [ ("n", i 3) ])
+  in
+  let more_arrays _ _ db c = ignore (Engine.insert db c (d [ ("_id", i 1000); ("tags", s "z"); ("state", l [ i 5; i 6 ]); ("n", i 1) ])) in
+  List.iter
+    (fun (keys, name) ->
+      List.iter
+        (fun (what, disturb) ->
+          List.iter
+            (fun (sort, selector) ->
+              with_docs (List.init 100 with_tags) (fun db c ->
+                  index db c keys;
+                  let expected = Engine.find db c ~sort selector in
+                  check_docs (Printf.sprintf "%s, %s: %s by %s" name what (Bson.to_string selector) (Bson.to_string sort)) expected
+                    (to_its_end ~most:101 ~between:(fun turn -> if turn = 2 then disturb keys name db c) (Engine.cursor db c ~sort selector) 7)))
+            [ (all, d [ ("tags", s "a"); ("state", i 1) ]); (all, d [ ("tags", s "b1") ]); (all, d [ ("tags", s "c"); ("n", d [ ("$gte", i 3) ]) ]);
+              (d [ ("state", up); ("n", up) ], d [ ("tags", s "a") ]); (d [ ("state", down); ("n", down) ], d [ ("tags", s "b0") ]) ])
+        [ ("undisturbed", nothing); ("the index goes", the_index_goes); ("another has its name", another_has_its_name); ("another field gets arrays", more_arrays) ])
+    [ ([ ("tags", up); ("state", up); ("n", up) ], "tags_1_state_1_n_1"); ([ ("tags", down); ("state", down); ("n", down) ], "tags_-1_state_-1_n_-1") ]
+
+let%test_unit "what has come already does not come again when it gets an array" =
+  List.iter
+    (fun (way, came, more) ->
+      with_docs (List.init 50 (fun n -> d [ ("_id", i n); ("n", i n) ])) (fun db c ->
+          index db c [ ("n", up) ];
+          let cursor = Engine.cursor db c ~sort:(d [ ("n", way) ]) (d [ ("n", d [ ("$gte", i 0) ]) ]) in
+          let first = Engine.next cursor 10 in
+          ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i came) ]) (set [ ("n", l [ i came; i more ]) ]));
+          let others = Engine.next cursor 100 in
+          check_eq (Printf.sprintf "%d, now %d as well" came more) ~expected:(List.init 50 Fun.id)
+            ~got:(List.sort Int.compare (List.filter_map (fun doc -> Bson.get_int doc "_id") (first @ others)))))
+    [ (up, 3, 30); (down, 46, 20) ]
+
 let () = exit (run ())

@@ -17,6 +17,8 @@ let compile op (regex : Bson.t) (options : Bson.t) =
       try Pattern.compile ~options pattern with Refused (51091, why) -> refuse 51111 "%s: %s" op why)
     regex
 
+let check_input op s = if not (Text.is_valid s) then Text.broken 51156 op
+
 (* Each match begins where the one before it ends, or a character later if that one was empty. *)
 let all_matches ~at_end pattern s =
   let n = String.length s in
@@ -52,7 +54,7 @@ let search answer c =
     (fun env ->
       let input = value env input in
       match (input, pattern env) with
-      | String s, Some pattern -> answer (Some (pattern, s))
+      | String s, Some pattern -> check_input c.op s; answer (Some (pattern, s))
       | String _, None -> answer None
       | v, _ when nothing v -> answer None
       | v, _ -> needs 51104 c.op "a string as 'input'" v)
