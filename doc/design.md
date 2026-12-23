@@ -35,6 +35,15 @@ several places are what a MongoDB server is for.
 `Query` is used by both the memory and the disk, so there is one implementation of what a query means. `burrow.system` gives it what a system
 knows and a browser does not: the time and the time zones.
 
+## In memory
+
+A collection is one value that never changes: the documents by their places in the order of insertion (`Docs`), and these places by the `_id` and
+by the keys of each index (`Entries`, a balanced tree). A write makes the next value, which shares nearly all of it. So a reader takes what is there
+and needs no lock, and a transaction keeps the old one, to go back to it or to see what others have written meanwhile.
+
+The indexes are asked by the planner of the engine, see below. `Minimongo` does not name it: an index brings the functions that do, so a page that
+makes none does not load any of this.
+
 ## On disk
 
 One LMDB file for a database. Each collection is a table from the encoded `_id` to the BSON of the document, exactly as it goes over the wire.
@@ -82,9 +91,14 @@ or by its thread where there is no scheduler.
 It takes a transaction from the pool, which is the state of a moment, and the catalog. If another domain or process has changed the catalog since,
 the transaction's number shows it, and the catalog is read again.
 
-`Plan` turns the selector into ranges for each index and takes the one with the fewest entries, preferring one that gives the order that was asked
-for. `Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only
-the fields they name.
+`Facts` takes from the selector what it says of single fields, `Bounds` makes ranges of keys of that, and `Plan` puts them together for each index and
+takes the way that costs least: so much for a step from one entry to the next, for a document that is fetched, and for one that has to be sorted. Where
+several would do, the entries in their ranges are counted, or on disk estimated from the pages. An order can also come from several ranges that are merged,
+and an `$or` from an index for each of its branches. If the documents come in the order that was asked for but it cannot be known how soon enough of them
+match, the plan has a second one, for when that takes too long.
+
+`Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only the
+fields they name. Those that are equal in an order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
 
 ## In C
 
@@ -149,9 +163,16 @@ makes the index, and begins again.
 
 ## Live queries
 
-`Observer` keeps what a query has told so far. It is given each change, says whether the document came, changed or went, and only reads the window
-again if the change can have moved it. Memory and disk give it their own commits, `burrow-mongoc` the documents of a change stream, of which
-there is one for each database however many queries are observed.
+Whoever has a collection tells `Live` what a commit has written, each document as it was and as it is. Memory and disk know that, and `burrow-mongoc`
+gets the documents of a change stream, of which there is one for each database however many queries are observed.
+
+- Queries that are the same are one, however many observe them.
+- `Routes` finds those that a document can concern by the values that they ask for. One for a room stands under this room, and only those that ask for no
+  value, like a range, are asked about every document. So 10 000 people who each watch their own room make a write no slower.
+- `Observer` says what the change means for a query: which document came, changed or went. For that it keeps nothing, except on a server, whose change
+  stream does not say how a document was, and where there is a `skip` or a `limit`. Of such a window it keeps the documents up to its end and as many
+  behind it, and reads again only when more than those have left.
+- A commit is told at once, with what came of it, and not what went in and out again meanwhile.
 
 `fence` answers the question that comes up after a write: have my observers heard of it?
 

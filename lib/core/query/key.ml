@@ -99,6 +99,11 @@ let about_texts given =
   if List.mem_assoc "weights" given then no_index "the field 'weights' can only be specified with text indexes";
   List.filter (fun (name, _) -> name = "default_language" || name = "language_override") given
 
+(* The one on the _id is always there, and nothing can be said of it, not even that it is not sparse. *)
+let id_goes_up (keys : Bson.t) = match keys with Document [ ("_id", v) ] -> List.assoc_opt (Bson.as_float v) [ (Some 1., true); (Some (-1.), false) ] | _ -> None
+let says_nothing (name, _) = List.mem name [ "key"; "name"; "v"; "ns"; "collation" ]
+let no_option = "The option is not valid for an _id index specification"
+
 (* ---- which fields a wildcard stands for ------------------------------------------------------------------------- *)
 
 let projection = "wildcardProjection"
@@ -148,7 +153,7 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
   let partial = Option.map filter partial in
   let number kind = List.length (List.filter (( = ) kind) kinds) and compound = List.compare_length_with given 1 > 0 && fields <> [] in
   let plugins = List.sort_uniq compare (List.filter (( <> ) Ordered) kinds @ if Option.is_some text then [ Text ] else []) in
-  let on_id = match given with [ ("_id", v) ] -> List.assoc_opt (Bson.as_float v) [ (Some 1., true); (Some (-1.), false) ] | _ -> None in
+  let on_id = id_goes_up keys in
   let special = unique || sparse || expire_after <> None in
   let whole s = Float.trunc s >= 0. && s < 2147483648. in
   List.iter
@@ -157,7 +162,7 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
       (name = "" || String.contains name '\000', 67, "index name cannot be empty, nor contain NUL bytes");
       (name = "*", 2, "The index name '*' is not valid.");
       (name = "_id_" && on_id <> Some true, 2, "The index name '_id_' is reserved for the _id index, which must have key pattern {_id: 1}");
-      (on_id <> None && (special || hidden || partial <> None), 197, "The option is not valid for an _id index specification");
+      (on_id <> None && (special || hidden || partial <> None), 197, no_option);
       (on_id = Some false, 2, "The field 'key' for an _id index must be {_id: 1}");
       (not (Option.fold ~none:true ~some:whole expire_after), 67, "TTL index 'expireAfterSeconds' must be within the range of a 32-bit integer");
       (List.length plugins > 1, 67, "Can't use more than one index plugin for a single index.");
@@ -210,6 +215,7 @@ let of_description ?stored d =
   let keys = Option.value ~default:Bson.Null (Bson.get d "key") in
   let default (name, v) = name ^ "_" ^ match (v : Bson.t) with String s -> s | v -> ( match Bson.as_float v with Some f -> Printf.sprintf "%g" f | None -> "") in
   let name = match Bson.get_string d "name" with Some n -> n | None -> String.concat "_" (List.map default (Bson.fields keys)) in
+  if id_goes_up keys = Some true && not (List.for_all says_nothing (Bson.fields d)) then Refused.refuse 197 "%s" no_option;
   spec ?stored ~name keys ~unique:(truth d "unique") ~prepare_unique:(truth d "prepareUnique") ~sparse:(truth d "sparse")
     ?partial:(Bson.get d "partialFilterExpression")
     ?expire_after:(Option.bind (Bson.get d "expireAfterSeconds") Bson.as_float)

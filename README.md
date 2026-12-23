@@ -60,7 +60,8 @@ when the program starts. MongoDB's C driver is built in: nothing has to be there
 - **Reads that never wait.** Each sees the state of one moment, from any domain, while others write.
 - **Indexes** on several fields, into arrays, unique, sparse, partial and expiring, built while others write. The planner uses them for ranges,
   sorting, `$or` and `$in`, and `explain` says how.
-- **Live queries** on every kind of database, also with `sort` and `limit`: what is there now, and then what changes.
+- **Live queries** on every kind of database, also with `sort` and `limit`: what is there now, and then what changes. With 10 000 of them on
+  one collection, a write asks only those whose value it has.
 - **Transactions** as a plain function: `Burrow_db.transaction (fun () -> …)`.
 - **Files** of any size, as GridFS, streamed in and out.
 - **`$jsonSchema`** validators.
@@ -92,14 +93,12 @@ same machine:
 |---|--:|--:|--:|
 | find by `_id` | 0.7 | 1.6 | 137 |
 | find 10 by an index | 1.9 | 9 | 174 |
-| 20 of a sorted feed | 3350 | 15 | 139 |
-| count 4000 by an index | 2180 | 44 | 706 |
+| 20 of a sorted feed | 3.6 | 15 | 139 |
+| count 4000 by an index | 2 | 44 | 706 |
 | look at all of them | 1150 | 4330 | 4570 |
 | group all of them | 2730 | 4680 | 5030 |
 | insert | 4 | 50 | 96 |
-| update by `_id` | 12 | 35 | 114 |
-
-In memory, an index answers equality only, so ranges and sorting look at everything.
+| update by `_id` | 4 | 35 | 114 |
 
 The writes here do not wait for the disk. One that does takes as long as the disk, 8 ms on this one, and with 1000 writers at once it is
 14 µs for each. `dune exec --release bench/databases.exe` and `bench/engine.exe` measure your machine.
