@@ -24,16 +24,18 @@
 
 /* ---- the record ------------------------------------------------------------------------------------------------------ */
 
-/* as in recorder.ml, but for the first */
-enum { NOTHING, WRITTEN, ORDER_BEGUN, ORDER_DONE, SYNC_BEGUN, SYNC_DONE, NAMES_DONE, SAFE };
+/* as in recorder.ml */
+enum { WRITTEN, ORDER_BEGUN, ORDER_DONE, SYNC_BEGUN, SYNC_DONE, NAMES_DONE, SAFE };
 enum { DATA, NEW, SYNC, OTHER };
 
-/* This process has the record in common with those that it forks. Each takes a place in it for what it has just done, and if it
-   is killed meanwhile, nothing is there. */
-typedef struct { _Atomic int what; int file; off_t at; size_t size, from; } event;
+/* This process has the record in common with those that it forks. What is done and that it is noted is one thing: only one thread
+   of one process is at it, and nobody is killed meanwhile. */
+typedef struct { int what, file; off_t at; size_t size, from; } event;
 typedef struct {
-  _Atomic size_t number, used;
-  _Atomic int killer; /* who does this next, to that file, is killed when he has */
+  _Atomic int busy;
+  _Atomic int killer; /* who comes to this moment next is killed then */
+  _Atomic size_t number;
+  size_t used;
   event events[1 << 22];
   char data[(size_t)1 << 32];
 } record;
@@ -67,17 +69,35 @@ static void begin(void) {
   if (all == MAP_FAILED) { perror("the record"); abort(); }
 }
 
+static void enter(void) {
+  pthread_mutex_lock(&mutex);
+  for (int nobody = 0; !atomic_compare_exchange_strong(&all->busy, &nobody, 1); nobody = 0) usleep(5);
+}
+
+static void leave(void) {
+  atomic_store(&all->busy, 0);
+  pthread_mutex_unlock(&mutex);
+}
+
+/* On macOS a process goes on for a moment after it has killed itself. Nothing of what it does then would be noted, but others could
+   find it. */
+static void die(void) {
+  atomic_store(&all->busy, 0);
+  kill(getpid(), SIGKILL);
+  for (;;) pause();
+}
+
+static int moment(int what, int file) { return 1 + 4 * what + file; }
+
 static void note(int what, int file, off_t at, const void *data, size_t size) {
   if (file == OTHER) return;
-  event *e = all->events + atomic_fetch_add(&all->number, 1);
-  e->file = file;
-  e->at = at;
-  e->size = size;
-  e->from = atomic_fetch_add(&all->used, size);
-  if (size) memcpy(all->data + e->from, data, size);
-  atomic_store(&e->what, what);
-  int killer = 4 * what + file;
-  if (atomic_compare_exchange_strong(&all->killer, &killer, 0)) kill(getpid(), SIGKILL);
+  const size_t number = atomic_load(&all->number);
+  all->events[number] = (event){ what, file, at, size, all->used };
+  if (size) memcpy(all->data + all->used, data, size);
+  all->used += size;
+  atomic_store(&all->number, number + 1);
+  int killer = moment(what, file);
+  if (atomic_compare_exchange_strong(&all->killer, &killer, 0)) die();
 }
 
 static int put(int fd, int file, const void *data, size_t size, off_t at) {
@@ -99,9 +119,9 @@ burrow_disk *burrow_disk_open(int fd) {
 void burrow_disk_close(burrow_disk *d) { free(d); }
 
 int burrow_disk_put(int fd, const void *data, size_t size, off_t at) {
-  pthread_mutex_lock(&mutex);
+  enter();
   const int rc = put(fd, file_of(fd), data, size, at);
-  pthread_mutex_unlock(&mutex);
+  leave();
   return rc;
 }
 
@@ -109,10 +129,10 @@ void *burrow_disk_place(burrow_disk *d, size_t size, off_t at) { (void)d; (void)
 
 int burrow_disk_write(burrow_disk *d, const struct iovec *parts, int n, size_t size, off_t at) {
   int rc = 0;
-  pthread_mutex_lock(&mutex);
+  enter();
   const int file = file_of(d->fd);
   for (int k = 0; k < n && !rc; at += (off_t)parts[k++].iov_len) rc = put(d->fd, file, parts[k].iov_base, parts[k].iov_len, at);
-  pthread_mutex_unlock(&mutex);
+  leave();
   (void)size;
   return rc;
 }
@@ -126,19 +146,20 @@ int burrow_disk_publish(burrow_disk *d, const void *meta, size_t size, off_t at)
   return rc ? rc : burrow_disk_put(d->fd, from + rest, sizeof none, at + (off_t)rest);
 }
 
+/* Several processes may be at it at the same time, and each has its own beginning and end. */
 static int take_time(int fd, int begun, int done) {
-  pthread_mutex_lock(&mutex);
+  enter();
   const int file = file_of(fd), change = changes;
-  note(begun, file, 0, NULL, 0);
+  note(begun, file, getpid(), NULL, 0);
   if (begun == SYNC_BEGUN && file == SYNC) saving = 1;
-  const unsigned pause = slow ? (unsigned)rand() % slow : 0;
-  pthread_mutex_unlock(&mutex);
-  usleep(pause);
-  pthread_mutex_lock(&mutex);
+  const unsigned time = slow ? (unsigned)rand() % slow : 0;
+  leave();
+  usleep(time);
+  enter();
   const int rc = broken ? EIO : 0;
-  if (!rc && change == changes) note(done, file, 0, NULL, 0);
+  if (!rc && change == changes) note(done, file, getpid(), NULL, 0);
   if (change == changes) saving = 0;
-  pthread_mutex_unlock(&mutex);
+  leave();
   return rc;
 }
 
@@ -146,9 +167,9 @@ int burrow_disk_order(int fd) { return take_time(fd, ORDER_BEGUN, ORDER_DONE); }
 int burrow_disk_sync(int fd) { return take_time(fd, SYNC_BEGUN, SYNC_DONE); }
 
 int burrow_disk_sync_names(const char *dir) {
-  pthread_mutex_lock(&mutex);
+  enter();
   if (strcmp(dir, watched) == 0) note(NAMES_DONE, DATA, 0, NULL, 0);
-  pthread_mutex_unlock(&mutex);
+  leave();
   return 0;
 }
 
@@ -177,43 +198,43 @@ value power_watch(value dir) {
 
 value power_stop(value unit) {
   caml_enter_blocking_section();
-  pthread_mutex_lock(&mutex);
+  enter();
   caml_leave_blocking_section();
   return unit;
 }
 
-value power_go_on(value unit) { pthread_mutex_unlock(&mutex); return unit; }
+value power_go_on(value unit) { leave(); return unit; }
 value power_saving(value unit) { (void)unit; return Val_bool(saving); }
 value power_position(value unit) { (void)unit; return Val_long(atomic_load(&all->number)); }
-value power_kill(value what, value file) { atomic_store(&all->killer, 4 * (Int_val(what) + 1) + Int_val(file)); return Val_unit; }
+value power_kill(value what, value file) { atomic_store(&all->killer, moment(Int_val(what), Int_val(file))); return Val_unit; }
 value power_killed(value unit) { (void)unit; return Val_bool(!atomic_load(&all->killer)); }
-value power_safe(value change) { note(SAFE, DATA, Long_val(change), NULL, 0); return Val_unit; }
+value power_safe(value change) {
+  enter();
+  note(SAFE, DATA, Long_val(change), NULL, 0);
+  leave();
+  return Val_unit;
+}
 
-/* whoever writes in this process waits meanwhile */
+/* those that are there by now */
 value power_events(value unit) {
   CAMLparam1(unit);
   CAMLlocal3(found, one, data);
-  pthread_mutex_lock(&mutex);
   const size_t number = atomic_load(&all->number);
-  size_t there = 0;
-  for (size_t k = 0; k < number; k++) there += atomic_load(&all->events[k].what) != NOTHING;
-  found = caml_alloc(there, 0);
-  for (size_t k = 0, n = 0; n < there; k++) {
+  found = caml_alloc(number, 0);
+  for (size_t k = 0; k < number; k++) {
     const event *e = all->events + k;
-    const int what = atomic_load(&e->what);
-    if (what == NOTHING) continue;
     data = caml_alloc_initialized_string(e->size, all->data + e->from);
     one = caml_alloc_tuple(4);
-    Store_field(one, 0, Val_int(what - 1));
+    Store_field(one, 0, Val_int(e->what));
     Store_field(one, 1, Val_int(e->file));
     Store_field(one, 2, Val_long(e->at));
     Store_field(one, 3, data);
-    Store_field(found, n++, one);
+    Store_field(found, k, one);
   }
-  pthread_mutex_unlock(&mutex);
   CAMLreturn(found);
 }
 
+/* nobody else has the record yet */
 value power_forget(value unit) {
   pthread_mutex_lock(&mutex);
   begin();
