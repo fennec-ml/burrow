@@ -7,6 +7,8 @@ type query = { selector : Matcher.t; order : Sorter.t; skip : int; limit : int; 
 let query ?vars (q : Backend.query) =
   let selector = Matcher.compile ?vars q.selector in
   let projection = Projection.compile ?vars q.fields in
+  if Projection.positional projection && not (Matcher.is_of_fields selector) then
+    Refused.refuse 224 "$expr and $jsonSchema are not allowed with a positional projection";
   let order = Sorter.of_find q.sort in
   let order = if Matcher.id selector = None || Sorter.natural order then order else Sorter.none in
   { selector; projection; order; skip = Int.max 0 q.skip; limit = abs q.limit }
