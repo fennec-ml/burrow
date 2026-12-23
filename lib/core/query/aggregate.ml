@@ -114,7 +114,10 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$count" -> [ gives_others (Some []) (Fun.const (Stage.count spec)) ]
     | "$group" -> [ gives_others (Expr.paths spec) (Fun.const (Group.group ~vars spec)) ]
     | "$sortByCount" -> read place "$group" (Group.by_count spec) @ read place "$sort" (Bson.doc [ ("count", Int (-1)) ])
-    | "$bucket" -> [ gives_others (Expr.paths spec) (Fun.const (Group.bucket ~vars spec)) ]
+    | "$bucket" ->
+      (* a mongod groups by one of two engines, with a number each, and in these it is always the older one *)
+      let without = if List.mem "$facet" place.inside || List.mem "$lookup" place.inside then 40066 else 7158303 in
+      [ gives_others (Expr.paths spec) (Fun.const (Group.bucket ~vars ~without spec)) ]
     | "$bucketAuto" -> [ gives_others (Expr.paths spec) (Fun.const (Group.bucket_auto ~vars spec)) ]
     | "$setWindowFields" ->
       let flow = Window.set_fields ~vars spec in

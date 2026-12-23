@@ -100,7 +100,7 @@ let ascending collation bounds =
   in
   Array.iteri check bounds
 
-let bucket ?vars spec =
+let bucket ?vars ~without spec =
   let o = read "$bucket" [ "groupBy"; "boundaries"; "default"; "output" ] spec ~wrong:40201 ~unknown:40197 in
   let by_ = need ~missing:40198 any o "groupBy" in
   if not (is_computed by_ || by_ = String "$") then refuse 40202 "The $bucket 'groupBy' field must be defined as a $-prefixed path or an expression";
@@ -126,7 +126,7 @@ let bucket ?vars spec =
   let key doc =
     let v = seen (Fold.or_null (Expr.run value doc)) in
     if within v then below v 0 last
-    else match default with Some key -> key | None -> refuse 7158303 "$bucket could not find a matching bucket for an input, and no default was specified"
+    else match default with Some key -> key | None -> refuse without "$bucket could not find a matching bucket for an input, and no default was specified"
   in
   by ~sorted:true ?collation key outputs
 
