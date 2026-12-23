@@ -66,19 +66,21 @@ static ssize_t write_pages(MDB_env *env, const struct iovec *parts, int n, off_t
 enum { A_FEW = 100, A_LOT = 10000 /* pages, that one transaction freed */ };
 
 /* Notes who reads, and the states that a power failure may lead back to. There can be new readers any time, but only of the
-   newest state. */
+   newest state. Who saves a state reads it until it is recorded, so the readers come first here: this process may be held up
+   between the two, and would find him in neither. */
 static void who_reads(burrow_env *b, uint64_t newest) {
   const MDB_txninfo *info = b->lmdb->me_txns;
   const uint64_t synced = atomic_load(&b->shared->synced);
   b->older.n = 0;
   atomic_thread_fence(memory_order_seq_cst); /* as in [late] */
-  for (int k = 0; k < 2; k++) {
-    const uint64_t at = atomic_load(&b->shared->recorded[k]);
-    if (at && at >= synced && at < newest) b->older.at[b->older.n++] = at;
-  }
   for (unsigned k = 0, slots = info->mti_numreaders; k < slots; k++) {
     const uint64_t at = info->mti_readers[k].mr_txnid;
     if (info->mti_readers[k].mr_pid && at < newest) b->older.at[b->older.n++] = at;
+  }
+  atomic_thread_fence(memory_order_seq_cst);
+  for (int k = 0; k < 2; k++) {
+    const uint64_t at = atomic_load(&b->shared->recorded[k]);
+    if (at && at >= synced && at < newest) b->older.at[b->older.n++] = at;
   }
 }
 
