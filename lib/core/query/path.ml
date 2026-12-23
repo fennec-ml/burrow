@@ -5,6 +5,19 @@ let index_of s =
   if n = 0 || n > 9 || (n > 1 && s.[0] = '0') || not (String.for_all (fun c -> c >= '0' && c <= '9') s) then -1
   else int_of_string s
 
+let is_reference name = name = "$ref" || name = "$id" || name = "$db"
+
+let names path =
+  if path = "" then Refused.refuse 40352 "FieldPath cannot be constructed with empty string";
+  if String.ends_with ~suffix:"." path then Refused.refuse 40353 "FieldPath must not end with a '.'";
+  let names = String.split_on_char '.' path in
+  let check name =
+    if name = "" then Refused.refuse 15998 "FieldPath field names may not be empty strings: '%s'" path;
+    if Bson.is_operator_key name && not (is_reference name) then Refused.refuse 16410 "FieldPath field names may not start with '$': '%s'" path
+  in
+  List.iter check names;
+  names
+
 let parse path =
   let rec go = function
     | [] -> None
@@ -40,19 +53,36 @@ and element path ~open_last ~missing test i (v : Bson.t) =
      | Some rest, (Document _ | Array _) -> exists rest ~open_last ~missing test v
      | Some _, _ -> false
 
-let find_index f l =
-  let rec go i = function [] -> -1 | x :: rest -> if f i x then i else go (i + 1) rest in
+let alone = -1 and nowhere = -2
+
+let first test l =
+  let rec go i = function [] -> nowhere | v :: more -> if test v then i else go (i + 1) more in
   go 0 l
 
-let rec position path ~open_last ~missing test (v : Bson.t) =
+(* An element that a number in the path leads to was named, not found; the search goes on inside of it. *)
+let rec position path ~missing ~at_end (v : Bson.t) =
   match v with
-  | Array elements -> find_index (element path ~open_last ~missing test) elements
   | Document fields -> (
     match (Bson.field path.name fields, path.rest) with
-    | Some v, Some rest -> position rest ~open_last ~missing test v
-    | Some (Array elements), None when open_last -> find_index (fun _ v -> test v) elements
-    | _ -> -1)
-  | _ -> -1
+    | None, _ -> missing
+    | Some v, None -> at_end ~opened:true v
+    | Some v, Some rest -> position rest ~missing ~at_end v)
+  | Array elements ->
+    let named i (e : Bson.t) =
+      match (path.rest, e) with
+      | _ when i <> path.index -> nowhere
+      | None, _ -> at_end ~opened:false e
+      | Some rest, (Document _ | Array _) -> position rest ~missing ~at_end e
+      | Some _, _ -> nowhere
+    in
+    let rec go i = function
+      | [] -> nowhere
+      | e :: more ->
+        if (match e with Bson.Document _ -> position path ~missing ~at_end e | _ -> nowhere) <> nowhere then i
+        else ( match named i e with found when found <> nowhere -> found | _ -> go (i + 1) more)
+    in
+    go 0 elements
+  | _ -> missing
 
 let rec get_from path (v : Bson.t) =
   match v with

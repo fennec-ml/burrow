@@ -34,6 +34,8 @@ let key path dir doc =
       match !best with Some b when dir * compare_keys v b >= 0 -> () | _ -> best := Some v);
   Option.value ~default:Bson.Null !best
 
+let keys t doc = List.map (fun (_, path, dir) -> (key path dir doc, dir < 0)) t
+
 let rec compare t a b =
   match t with
   | [] -> 0

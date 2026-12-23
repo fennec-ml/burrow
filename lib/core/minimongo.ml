@@ -166,7 +166,7 @@ let event op place ?new_doc ?old_doc doc = { op; id = Diff.id_to_string (id_of d
 
 let with_id t doc =
   match Bson.get doc "_id" with
-  | Some id -> Id.check id; doc
+  | Some id -> Id.check id; Id.first doc
   | None -> Bson.Document (("_id", String (t.gen_id ())) :: Bson.fields doc)
 
 let store s at doc = { s with docs = Docs.add at doc s.docs; indexes = List.map (remember ~check:true at doc) s.indexes }
@@ -182,7 +182,7 @@ let adding s doc =
 
 let insert t doc =
   commit t (fun s ->
-      let doc = with_id t doc in
+      let doc = Calendar.stamp (with_id t doc) in
       (adding s doc, [ event Insert s.next ~new_doc:doc doc ], Diff.id_to_string (id_of doc)))
 
 let put t doc =
@@ -195,8 +195,8 @@ let put t doc =
         if Bson.same old doc then (s, [], ())
         else (replacing s at old doc, [ event Update at ~new_doc:doc ~old_doc:old doc ], ()))
 
-let modify t ?(upsert = false) ?filters query change =
-  let q = Observer.query query and change = Modifier.compile ?filters change in
+let changing t ~upsert (q : Observer.query) change =
+  if upsert then Modifier.check_upsert q.selector;
   let positional = Modifier.positional change in
   commit t (fun s ->
       match List.of_seq (placed s q) with
@@ -216,6 +216,8 @@ let modify t ?(upsert = false) ?filters query change =
         in
         let s, events, changed = List.fold_left one (s, [], []) found in
         (s, List.rev events, List.rev changed))
+
+let modify t ?(upsert = false) ?filters query change = changing t ~upsert (Observer.query query) (Modifier.compile ?filters change)
 
 let update t ?(multi = false) ?upsert ?filters selector change =
   List.length (modify t ?upsert ?filters (Backend.query ~selector ~limit:(if multi then 0 else 1) ()) change)
@@ -391,16 +393,11 @@ let aggregate ?others t stages =
       | Some other when o.db = None -> other o.into
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
-    let unique fields =
-      let same (_, i) = i.spec.unique && i.spec.partial = None && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.spec.fields) = List.sort compare fields in
-      List.exists same (Atomic.get target.state).indexes
-    in
     let ops target =
-      { Output.find = (fun selector -> find_one target ~selector ());
+      { Output.indexes = List.map (fun (_, i) -> i.spec) (Atomic.get target.state).indexes;
         insert = (fun d -> ignore (insert target d));
-        replace = (fun selector d -> ignore (update target selector d));
-        clear = (fun () -> ignore (remove target (Document [])));
-        unique }
+        update = (fun selector change -> changing target ~upsert:false (Observer.query (Backend.query ~selector ~limit:1 ())) change <> []);
+        clear = (fun () -> ignore (remove target (Document []))) }
     in
     let rec write () =
       let d = draft target in

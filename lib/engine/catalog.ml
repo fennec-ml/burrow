@@ -10,9 +10,10 @@ type collection = {
   name : string;
   mutable records : Store.db option;
   mutable listed : bool;
+  mutable life : int;
   mutable long_ids : bool;
   mutable indexes : index list;
-  mutable validator : (Bson.t * Query.Matcher.t) option;
+  mutable validation : Validation.t option;
   fan : (int * change) Fanout.t;
 }
 
@@ -32,10 +33,12 @@ type +'m work = {
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
   mutable clash : (Query.Key.spec * Bson.t list) option;
+  mutable invalid : Bson.t option;
+  mutable unchecked : bool;
 }
   constraint 'm = [< `R | `W ]
 
-let work txn = { txn; created = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None }
+let work txn = { txn; created = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false }
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
 let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
@@ -63,9 +66,9 @@ let touch t w =
   Store.put w.txn t.meta "generation" next;
   w.after <- (fun () -> t.generation <- next) :: w.after
 
-let save_collection t w c ~long_ids ~validator =
-  let fields = [ ("longIds", Bson.Bool long_ids) ] @ match validator with Some (v, _) -> [ ("validator", v) ] | None -> [] in
-  Store.put w.txn t.meta (collection_key c.name) (Codec.encode (Bson.doc fields));
+let save_collection t w c ~long_ids ~validation =
+  let options = match validation with Some v -> Bson.fields (Validation.options v) | None -> [] in
+  Store.put w.txn t.meta (collection_key c.name) (Codec.encode (Bson.doc (("longIds", Bson.Bool long_ids) :: options)));
   touch t w
 
 let save_index t w c spec ~multikey ~cut ~ready =
@@ -77,7 +80,7 @@ let save_index t w c spec ~multikey ~cut ~ready =
 (* ---- collections ----------------------------------------------------------------------------------- *)
 
 let nothing name =
-  { name; records = None; listed = false; long_ids = false; indexes = []; validator = None; fan = Fanout.create () }
+  { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; fan = Fanout.create () }
 
 let existing t name = match Names.find_opt name (Atomic.get t.collections) with Some c when c.listed -> Some c | _ -> None
 
@@ -91,12 +94,17 @@ let rec collection t name =
 
 let all t = List.filter (fun c -> c.listed) (List.map snd (Names.bindings (Atomic.get t.collections)))
 
-let forget c = c.listed <- false; c.indexes <- []; c.validator <- None; c.long_ids <- false
+let forget c =
+  if c.listed then c.life <- c.life + 1;
+  c.listed <- false;
+  c.indexes <- [];
+  c.validation <- None;
+  c.long_ids <- false
 
 let load t txn =
   t.generation <- generation t.meta txn;
   let flag doc name = Bson.get_bool doc name = Some true in
-  let entries prefix = Store.scan txn t.meta { lo = prefix ^ "\000"; hi = Some (prefix ^ "\001") } in
+  let entries prefix = Store.entries_of txn t.meta { lo = prefix ^ "\000"; hi = Some (prefix ^ "\001") } in
   let after n s = String.sub s n (String.length s - n) in
   let listed =
     Seq.map
@@ -104,7 +112,7 @@ let load t txn =
         let c = collection t (after 2 key) and doc = Codec.decode data in
         c.records <- Store.existing txn (records_table c.name);
         c.long_ids <- flag doc "longIds";
-        c.validator <- Option.map (fun v -> (v, Query.Matcher.compile v)) (Bson.get doc "validator");
+        c.validation <- Validation.of_options doc;
         (c, ref []))
       (entries "c")
     |> List.of_seq
@@ -123,11 +131,7 @@ let load t txn =
         indexes := { spec; table; multikey = flag flags "multikey"; cut = flag flags "cut"; ready = flag flags "ready" } :: !indexes)
     (entries "i");
   List.iter (fun (c, indexes) -> c.indexes <- List.rev !indexes) listed;
-  Names.iter
-    (fun _ c ->
-      c.listed <- List.exists (fun (l, _) -> l == c) listed;
-      if not c.listed then forget c)
-    (Atomic.get t.collections)
+  Names.iter (fun _ c -> if List.exists (fun (l, _) -> l == c) listed then c.listed <- true else forget c) (Atomic.get t.collections)
 
 let reload = load
 
@@ -158,7 +162,7 @@ let create t w c =
       db
   in
   if not c.listed then begin
-    save_collection t w c ~long_ids:c.long_ids ~validator:c.validator;
+    save_collection t w c ~long_ids:c.long_ids ~validation:c.validation;
     c.listed <- true;
     w.undo <- (fun () -> c.listed <- false) :: w.undo
   end;
@@ -177,14 +181,14 @@ let drop t w c =
 
 let copy (w : [ `W ] work) from into =
   Store.clear w.txn into;
-  Seq.iter (fun (key, data) -> Store.put w.txn into key data) (Store.scan w.txn from Store.everything)
+  Seq.iter (fun (key, data) -> Store.put w.txn into key data) (Store.entries_of w.txn from Store.everything)
 
 (* [into] is not listed, or dropped in the same transaction *)
 let rename t w c into =
   let records = Store.db w.txn (records_table into.name) in
   Option.iter (fun from -> copy w from records) (table w c);
-  let long_ids = c.long_ids and validator = c.validator in
-  save_collection t w into ~long_ids ~validator;
+  let long_ids = c.long_ids and validation = c.validation in
+  save_collection t w into ~long_ids ~validation;
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
@@ -196,25 +200,24 @@ let rename t w c into =
   let after () =
     into.records <- Some records;
     into.long_ids <- long_ids;
-    into.validator <- validator;
+    into.validation <- validation;
     into.indexes <- indexes;
     into.listed <- true
   in
   w.after <- after :: w.after
 
-let set_validator t w c v =
-  let v = Option.map (fun v -> (v, Query.Matcher.compile v)) v in
+let set_validation t w c v =
   ignore (create t w c);
-  save_collection t w c ~long_ids:c.long_ids ~validator:v;
-  let was = c.validator in
-  c.validator <- v;
-  w.undo <- (fun () -> c.validator <- was) :: w.undo
+  save_collection t w c ~long_ids:c.long_ids ~validation:v;
+  let was = c.validation in
+  c.validation <- v;
+  w.undo <- (fun () -> c.validation <- was) :: w.undo
 
 let note_long_ids t w c =
   if not c.long_ids then begin
     c.long_ids <- true;
     w.undo <- (fun () -> c.long_ids <- false) :: w.undo;
-    save_collection t w c ~long_ids:true ~validator:c.validator
+    save_collection t w c ~long_ids:true ~validation:c.validation
   end
 
 (* ---- indexes ------------------------------------------------------------------------------------------ *)

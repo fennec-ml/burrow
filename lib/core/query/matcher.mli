@@ -37,7 +37,8 @@ val nearest : t -> (Bson.t -> float) option
 
 (** {2 What a selector says}
 
-    The planner and upserts read these. *)
+    The planner and upserts read these, and lib/raw reads them from C: it knows the order of the constructors and of their
+    fields. *)
 
 type condition =
   | Eq of Bson.t
@@ -57,9 +58,24 @@ type condition =
   | Place of (Bson.t -> bool)  (** where on earth *)
   | Never
 
-and inner = Itself of condition list | Within of node  (** what [$elemMatch] asks of an element, or of its fields *)
+and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)
 
-and node =
+(** A selector as it is run: every path is parsed, and what a missing field means is known. *)
+and test =
+  | At of {
+      path : Path.t;
+      opens : bool;  (** the elements of an array are asked too *)
+      missing : bool;  (** the answer when there is no such field *)
+      holds : Bson.t -> bool;  (** [condition], compiled *)
+      condition : condition;  (** never a [Not] *)
+    }
+  | All of test list
+  | Any of test list
+  | Not_all of test list
+  | None_of of test list
+  | Whole of (Bson.t -> bool)
+
+type node =
   | Field of string * condition
   | And of node list
   | Or of node list
@@ -67,6 +83,11 @@ and node =
   | Doc of (Bson.t -> bool)
 
 val node : t -> node
+val test : t -> test
+
+val simplified : t -> node
+(** As MongoDB simplifies it: without the parts that do not matter, and [{$or: [{a: 1}, {a: 2}]}] is an [$in]. Every document
+    meets [And []] and none [Or []]. *)
 
 val condition : Bson.t -> condition list
 (** What the operand of a field asks: [{$gt: 1}], a pattern, or a value to equal.  *)

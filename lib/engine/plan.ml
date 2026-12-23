@@ -1,7 +1,7 @@
 open Query
 
 type source = Records | Entries of Catalog.index
-type run = { prefix : int; ranges : Store.range list }
+type run = Scan.run = { prefix : int; ranges : Store.range list }
 type scan = { source : source; runs : run list; backwards : bool }
 type t = { scans : scan list; sorted : bool; exact : bool; whole : bool }
 
@@ -22,7 +22,10 @@ let union (ranges : Store.range list) =
     | a :: rest -> a :: join rest
     | [] -> []
   in
-  join (List.sort_uniq compare ranges)
+  let in_order (a : Store.range) (b : Store.range) =
+    match String.compare a.lo b.lo with 0 -> if a.hi = b.hi then 0 else if before a.hi b.hi then -1 else 1 | c -> c
+  in
+  join (List.sort_uniq in_order ranges)
 
 let intersect a b =
   List.concat_map
@@ -293,9 +296,9 @@ and branches c nodes ~count =
 (* the bytes of a point that was not cut are the key itself *)
 let whole_id = Index.longest_id - Index.hash
 
-let one_id = function
-  | { source = Records; runs = [ { ranges = [ r ]; _ } ]; _ } when String.length r.lo < whole_id && is_point r -> Some r.lo
-  | _ -> None
+let is_id (r : Store.range) = String.length r.lo < whole_id && is_point r
+let one_id = function { source = Records; runs = [ { ranges = [ r ]; _ } ]; _ } when is_id r -> Some r.lo | _ -> None
+let single r = if is_id r then { r with hi = Some (r.lo ^ "\000") } else r
 
 (* the most frequent query of all, which needs no thought *)
 let by_id v =

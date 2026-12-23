@@ -1,0 +1,116 @@
+open Burrow
+open Query
+
+exception Denied
+
+(* ---- what a command belongs to ------------------------------------------------------------------------- *)
+
+type part = Itself | Numbered of string * int64 | Statement of { session : string; number : int64; first : bool }
+
+let part_of (c : Commands.t) cmd ~session =
+  let number = Fields.long cmd "txnNumber" and there = Fields.there cmd in
+  if Fields.flag cmd "autocommit" then Refused.refuse 72 "Specifying autocommit=true is not allowed.";
+  if there "startTransaction" then begin
+    if not (there "autocommit") then Refused.refuse 72 "'startTransaction' field requires 'autocommit' field to also be specified";
+    if not (Fields.flag cmd "startTransaction") then Refused.refuse 72 "Specifying startTransaction=false is not allowed."
+  end;
+  match (number, session) with
+  | None, _ when there "autocommit" -> Refused.refuse 72 "'autocommit' field requires a transaction number to also be specified"
+  | None, _ -> Itself
+  | Some _, None -> Refused.refuse 72 "Transaction number requires a session ID to also be specified"
+  | Some number, _ when number < 0L -> Refused.refuse 72 "Transaction number cannot be negative"
+  | Some _, _ when c.transaction = Ends -> Itself
+  | Some number, Some session when there "autocommit" -> Statement { session; number; first = there "startTransaction" }
+  | Some number, Some session when c.retryable -> Numbered (session, number)
+  | Some _, _ ->
+    Refused.refuse 50768
+      "txnNumber may only be provided for multi-document transactions and retryable write commands. autocommit:false was not provided, and %s is not a retryable write command."
+      c.name
+
+(* ---- who may ----------------------------------------------------------------------------------------------- *)
+
+(* and whether it writes *)
+let admit (ask : Ask.t) (c : Commands.t) =
+  let writes = match c.access with Of_writer -> true | Of_either writes -> writes ask | Anyone | Of_reader -> false in
+  if c.access <> Anyone && not (List.for_all (fun db -> Peer.may ask.peer ~write:writes ~db) (c.about ask)) then raise Denied;
+  if writes && ask.server.read_only then Refused.refuse 13 "this endpoint is read only";
+  if c.admin && ask.db <> "admin" then Refused.refuse 13 "%s may only be run against the admin database." c.name;
+  writes
+
+(* ---- in a transaction ------------------------------------------------------------------------------------------ *)
+
+let statement (ask : Ask.t) (c : Commands.t) ~writes ~key ~number ~first =
+  (match c.transaction with Outside why -> Refused.refuse 263 "%s" why | Inside | Ends -> ());
+  if Fields.there ask.cmd "writeConcern" then Refused.refuse 72 "writeConcern is not allowed within a multi-statement transaction";
+  if Fields.there ask.cmd "readConcern" && not first then
+    Refused.refuse 72 "Only the first command in a transaction may specify a readConcern";
+  let server = ask.server in
+  let db =
+    match c.about ask with
+    | [ db ] when db = "local" || db = "config" -> Refused.refuse 263 "Cannot run command against the '%s' database in a transaction." db
+    | [ db ] -> db
+    | _ -> Refused.refuse 263 "a transaction of Burrow stays within one database"
+  in
+  let s = Session.get server.sessions key in
+  Eio.Mutex.use_ro s.lock (fun () ->
+      let t = if first then Session.begin_transaction s number else Session.open_transaction s number in
+      let again place = c.run { ask with place = Some place } in
+      Fun.protect
+        (fun () -> Transaction.run ~sw:server.sw t (Server.way server db) ask.running ~writes ~size:ask.size again)
+        ~finally:(fun () -> if Transaction.is_over t then Cursors.end_transaction server.cursors key))
+
+let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
+  let s = Session.get ask.server.sessions key in
+  Eio.Mutex.use_ro s.lock (fun () ->
+      let perhaps = Session.begin_write s number in
+      c.run { ask with retry = Some { number; perhaps } })
+
+(* ---- all of it ---------------------------------------------------------------------------------------------------- *)
+
+let find cmd =
+  let name = match cmd with Bson.Document ((name, _) :: _) -> name | _ -> "" in
+  match Commands.find name with Some c -> c | None -> Refused.refuse 59 "no such command: '%s'" name
+
+let with_concern (ask : Ask.t) (c : Commands.t) ~writes f =
+  match Concerns.of_write ask.server ask.cmd with
+  | None -> f ()
+  | Some _ when not (writes || c.transaction = Ends || match c.access with Of_either _ -> true | _ -> false) ->
+    Refused.refuse 72 "Command does not support writeConcern"
+  | Some concern ->
+    let answer = f () in
+    answer @ Concerns.satisfy concern ask.server (c.about ask)
+
+let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
+  Fields.check c.fields c.name cmd;
+  Options.check cmd;
+  let db = match Fields.text cmd "$db" with Some db -> db | None -> Fields.missing c.name "$db" in
+  let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
+  Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
+  Option.iter (Session.use server.Server.sessions) session;
+  { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; retry = None }
+
+(* With these a driver does by itself what is to be done: the transaction again, or the write. *)
+let labels cmd (e : Answer.error) =
+  let ends = match cmd with Bson.Document ((("commitTransaction" | "abortTransaction"), _) :: _) -> true | _ -> false in
+  if not (Fields.there cmd "txnNumber") then []
+  else if e.code = 91 && (ends || not (Fields.there cmd "autocommit")) then [ "RetryableWriteError" ]
+  else if Answer.passes e && Fields.there cmd "autocommit" then [ Answer.transient ]
+  else []
+
+let run server peer running ~size cmd =
+  match
+    let c = find cmd in
+    let ask = ask_of server peer running ~size cmd c in
+    let part = part_of c cmd ~session:ask.session in
+    let writes = admit ask c in
+    if ask.name <> "getMore" then Option.iter (Running.limit running) (Options.time_limit cmd);
+    Concerns.check_read server cmd ~name:c.name ~reads:c.reads ~in_transaction:(match part with Statement _ -> true | Itself | Numbered _ -> false);
+    Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
+    with_concern ask c ~writes (fun () ->
+        match part with
+        | Itself -> c.run ask
+        | Numbered (key, number) -> numbered ask c ~key ~number
+        | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
+  with
+  | answer -> answer @ Answer.values [ ("ok", Float 1.) ]
+  | exception e -> ( match Answer.error e with Some e -> Answer.refused ~labels:(labels cmd e) e | None -> raise e)

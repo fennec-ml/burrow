@@ -14,7 +14,7 @@ let%test_unit "dropped, and used again through the same value" =
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
       index ~unique:true db c [ ("u", up) ];
-      Engine.set_validator db c (Some (d [ ("u", d [ ("$exists", Bool true) ]) ]));
+      Engine.set_validation db c (Validation.make (d [ ("u", d [ ("$exists", Bool true) ]) ]));
       ignore (Engine.insert db c (d [ ("_id", i 1); ("u", i 1) ]));
       Engine.drop_collection db "t";
       check "gone" (Engine.collection_names db = [] && Engine.index_names c = [] && Engine.find db c all = []);
@@ -64,7 +64,7 @@ let%test_unit "a collection under another name" =
       ignore (Engine.insert_many db a [ d [ ("_id", i 1); ("n", i 1) ]; d [ ("_id", i 2); ("n", l [ i 2; i 3 ]) ] ]);
       ignore (Engine.insert db b (d [ ("_id", i 9) ]));
       index ~unique:true db a [ ("n", up) ];
-      Engine.set_validator db a (Some (d [ ("n", d [ ("$exists", Bson.bool true) ]) ]));
+      Engine.set_validation db a (Validation.make (d [ ("n", d [ ("$exists", Bson.bool true) ]) ]));
       let observe c what =
         let _stop : unit -> unit =
           Engine.observe_changes db c (Backend.query ()) ~added:(hear (what ^ "+")) ~changed:(fun _ _ _ -> ()) ~removed:(fun id -> hear (what ^ "-") id ())

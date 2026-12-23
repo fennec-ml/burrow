@@ -1,5 +1,7 @@
 (* Encoded values sort as the values do. *)
-open Support
+open Burrow_core
+open Query
+open Hunt_unit
 
 let oid = String.make 24
 
@@ -46,7 +48,7 @@ let%test_unit "any two values, and what follows them" =
   done
 
 let%test "an empty array's inside is between MinKey and null" =
-  let e = Key_codec.encode Query.Path.empty in
+  let e = Key_codec.encode Path.empty in
   Key_codec.encode Min_key < e && e < Key_codec.encode Null
 
 let () = exit (run ())

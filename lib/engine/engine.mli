@@ -54,6 +54,10 @@ val begin_txn : ?snapshot:bool -> t -> session
 val commit_txn : t -> session -> unit
 val abort_txn : t -> session -> unit
 
+val moment : session -> int
+(** The number of the last commit before it, which grows by one with each: if that of another one is the same, both began from
+    the same state. *)
+
 val transaction_held_for : t -> float option
 (** The seconds since the open one began. *)
 
@@ -71,23 +75,29 @@ val part : session -> (session -> 'a) -> 'a
 val clash : session -> (Query.Key.spec * Bson.t list) option
 (** What the last refusal of a duplicate (11000) in it was about: the index, and the key that is taken. *)
 
+val invalid : session -> Bson.t option
+(** The last document in it that the validation of its collection did not take (121). *)
+
+val unchecked : session -> (session -> 'a) -> 'a
+(** What the function writes is not validated. *)
+
 (** {2 Collections} *)
 
 val collection : t -> string -> collection
-(** Always the same for a name. It is made with its first document, index or validator. *)
+(** Always the same for a name. It is made with its first document, index or validation. *)
 
 val collection_opt : t -> string -> collection option
 val collection_names : t -> string list
 val name : collection -> string
 
-val create_collection : t -> ?tx:session -> collection -> ?validator:Bson.t -> unit -> unit
+val create_collection : t -> ?tx:session -> collection -> ?validation:Validation.t -> unit -> unit
 (** Without a document, for who wants to see it listed. *)
 
 val drop_collection : t -> string -> unit
-(** With its indexes and validator. The {!type-collection} can still be used, and is then new. *)
+(** With its indexes and validation. The {!type-collection} can still be used, and is then new. *)
 
 val rename_collection : t -> ?replace:bool -> string -> into:string -> unit
-(** With its indexes and validator, which takes a copy of it all. An observer sees the documents go from one and come to the
+(** With its indexes and validation, which takes a copy of it all. An observer sees the documents go from one and come to the
     other.
     @param replace drops the collection that has the name. Without, that is refused (48) *)
 
@@ -99,7 +109,8 @@ type updated = Write.updated = { matched : int; modified : int; upserted : Bson.
     - [tx], the transaction to work in;
     - [vars], what [$$name] stands for in a selector, a projection and a pipeline;
     - [make_id], for a document that comes without an [_id];
-    - [pace], called for each document that is looked at or written. It may let other fibers run, or raise to end it all. *)
+    - [pace], called again and again while documents are looked at, and for each that is written. It may let other fibers run,
+      or raise to end it all. *)
 
 val insert : t -> ?tx:session -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
 (** Gives back the [_id], an ObjectId made here if there was none. *)
@@ -137,12 +148,12 @@ val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** {3 In parts}
 
     For a result that should not be in memory all at once. In between nothing is held, others write, and what comes next is
-    as it is then: without what is gone meanwhile. *)
+    as it is then: without what is gone meanwhile. If the whole collection is, that is refused (175). *)
 
 type cursor
 
 val cursor : t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t -> cursor
-val next : ?tx:session -> cursor -> int -> Bson.t list
+val next : ?tx:session -> ?pace:(unit -> unit) -> cursor -> int -> Bson.t list
 
 val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> cursor -> docs:int -> bytes:int -> string list
 (** For who sends them on: without a projection they go from the disk as they are. *)
@@ -171,7 +182,7 @@ val observe_changes :
 val fence : collection -> (unit -> unit) -> unit
 (** Calls back when the observers have heard of everything written so far. *)
 
-(** {2 Indexes and validators} *)
+(** {2 Indexes and validation} *)
 
 val ensure_index :
   ?partial:Bson.t -> ?expire_after:float -> t -> ?tx:session -> collection -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
@@ -180,14 +191,14 @@ val ensure_index :
     @param partial only documents that match are in it
     @param expire_after documents are removed so many seconds after the date in the field *)
 
-val create_index : t -> ?tx:session -> collection -> Query.Key.spec -> unit
+val create_index : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec -> unit
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
 val indexes : collection -> Query.Key.spec list
 val index_names : collection -> string list
-val validator : collection -> Bson.t option
+val validation : collection -> Validation.t option
 
-val set_validator : t -> ?tx:session -> collection -> Bson.t option -> unit
-(** A selector that every document has to match, as [{$jsonSchema: …}]. One that did not match before may stay so. *)
+val set_validation : t -> ?tx:session -> collection -> Validation.t option -> unit
+(** What is there already stays. *)
 
 val expire : t -> unit
 (** Removes what has expired, as happens every minute by itself. *)
@@ -201,7 +212,8 @@ val note : t -> ?tx:session -> string -> string option -> unit
 (** Under a key of up to 500 bytes; [None] removes it. *)
 
 val noted : t -> ?tx:session -> string -> string option
-val notes : t -> (string * string) list
+val notes : t -> (string -> string -> 'a option) -> 'a list
+(** What a function makes of each key and what stands under it. *)
 
 (** {2 Operation} *)
 

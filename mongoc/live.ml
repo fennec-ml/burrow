@@ -218,12 +218,15 @@ let feed t name =
 (* What was committed until that time and nothing later: so what a change stream tells of is in it, or not, by its time. Nor can it
    be rolled back when another server takes over. One that does not read like this, such as ours, reads what there is by now. *)
 let rec documents t command ~at =
-  let level, field = if t.exact then ("snapshot", "atClusterTime") else ("majority", "afterClusterTime") in
-  let concern = Bson.Document [ ("level", str level); (field, Client.timestamp at) ] in
-  try Client.all (Client.any t.client) Read ~db:t.db (command @ [ ("readConcern", concern) ])
-  with Query.Refused.Refused (72, _) when t.exact ->
-    t.exact <- false;
-    documents t command ~at
+  let concern level field = [ ("readConcern", Bson.Document [ ("level", str level); (field, Client.timestamp at) ]) ] in
+  let find concern = Client.all (Client.any t.client) Read ~db:t.db (command @ concern) in
+  if at = Client.never then find []
+  else if not t.exact then find (concern "majority" "afterClusterTime")
+  else
+    try find (concern "snapshot" "atClusterTime")
+    with Query.Refused.Refused (72, _) ->
+      t.exact <- false;
+      documents t command ~at
 
 let too_old = function Query.Refused.Refused ((239 | 246), _) -> true | _ -> false
 
