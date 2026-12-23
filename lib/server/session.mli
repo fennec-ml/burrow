@@ -57,8 +57,8 @@ val end_all : all -> unit
 val lifetime : float
 (** The seconds that a session lasts without being used, as drivers know it from [hello]. *)
 
-val expire : all -> unit
-(** Ends sessions that were not used for half an hour, and aborts transactions older than a minute. *)
+val expire : all -> transactions_after:int -> unit
+(** Ends sessions that were not used for half an hour, and aborts transactions that are older than so many seconds. *)
 
 (** {1 What a number says}
 

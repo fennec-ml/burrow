@@ -196,16 +196,15 @@ let put t doc =
         else (replacing s at old doc, [ event Update at ~new_doc:doc ~old_doc:old doc ], ()))
 
 (* the documents a query finds, changed: each as it was, if it was there, and as it is *)
-let rewrite t ~upsert (q : Observer.query) change =
-  let positional = Modifier.positional change in
+let rewrite t ?insert (q : Observer.query) change =
   commit t (fun s ->
-      match List.of_seq (placed s q) with
-      | [] when upsert ->
-        let doc = with_id t (Modifier.insert change q.selector) in
+      match (List.of_seq (placed s q), insert) with
+      | [], Some insert ->
+        let doc = with_id t (insert ()) in
         (adding s doc, [ event Insert s.next ~new_doc:doc doc ], [ (None, doc) ])
-      | found ->
+      | found, _ ->
         let one (s, events, changed) (at, old) =
-          let doc = Modifier.apply ?position:(if positional then Matcher.position q.selector old else None) change old in
+          let doc = change old in
           let changed = (Some old, doc) :: changed in
           if doc == old then (s, events, changed)
           else begin
@@ -221,7 +220,9 @@ let modify t ?(upsert = false) ?filters query change =
   let change = Modifier.compile ?filters change in
   let q = Observer.query query in
   if upsert then Modifier.check_upsert q.selector;
-  rewrite t ~upsert q change
+  let position = if Modifier.positional change then Matcher.position q.selector else fun _ -> None in
+  let insert = if upsert then Some (fun () -> Modifier.insert change q.selector) else None in
+  rewrite t ?insert q (fun old -> Modifier.apply ?position:(position old) change old)
 
 let one_or_all ~multi selector = Backend.query ~selector ~limit:(if multi then 0 else 1) ()
 let update t ?(multi = false) ?upsert ?filters selector change = List.length (modify t ?upsert ?filters (one_or_all ~multi selector) change)
@@ -392,7 +393,7 @@ let aggregate ?others t stages =
     let ops target =
       { Output.indexes = List.map (fun (_, i) -> i.spec) (Atomic.get target.state).indexes;
         insert = (fun d -> ignore (insert target d));
-        update = (fun selector change -> rewrite target ~upsert:false (Observer.query (one_or_all ~multi:false selector)) change <> []);
+        update = (fun selector change -> rewrite target (Observer.query (one_or_all ~multi:false selector)) change <> []);
         clear = (fun () -> ignore (remove target (Document []))) }
     in
     let rec write () =

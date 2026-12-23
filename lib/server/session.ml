@@ -46,14 +46,11 @@ let end_ (all : all) key =
   Option.iter (fun s -> abort s "the session has ended") (find all key);
   Hashtbl.remove all key
 
-(* a transaction may not take longer *)
-let longest = 60.
-
-let expire (all : all) =
+let expire (all : all) ~transactions_after =
   let now = Unix.gettimeofday () in
-  let late s = match s.last with Open t -> now -. Transaction.began t > longest | _ -> false in
+  let late s = match s.last with Open t -> now -. Transaction.began t > float_of_int transactions_after | _ -> false in
   let sessions = List.of_seq (Hashtbl.to_seq_values all) in
-  List.iter (fun s -> if late s then abort s "the transaction has taken longer than 60 seconds") sessions;
+  List.iter (fun s -> if late s then abort s (Printf.sprintf "the transaction has taken longer than %d seconds" transactions_after)) sessions;
   let ended = List.filter (fun s -> now -. s.used > lifetime) sessions in
   List.iter (fun s -> end_ all s.key) ended
 

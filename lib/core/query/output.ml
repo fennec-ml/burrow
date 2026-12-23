@@ -5,10 +5,11 @@ type matched = Replace | Keep | Merge | Fail | Pipeline of lets * Modifier.t
 type how = Out | Into of { on : string list; matched : matched; unmatched : [ `Insert | `Discard | `Fail ] }
 type t = { db : string option; into : string; how : how }
 
-let check_name into =
+let check_name name into =
+  let code, special = if name = "$out" then (20, 17385) else (73, 31319) in
   if into = "" then refuse 73 "the name of a collection must not be empty";
-  if String.contains into '$' then refuse 20 "cannot write to the collection %s" into;
-  if String.starts_with ~prefix:"system." into then refuse 17385 "Can't $out to special collection: %s" into
+  if String.contains into '$' then refuse code "Invalid collection name: %s" into;
+  if String.starts_with ~prefix:"system." into then refuse special "Cannot %s to special collection: %s" name into
 
 let out (spec : Bson.t) =
   let name = "$out" in
@@ -48,7 +49,7 @@ let merge ?vars (spec : Bson.t) =
   let name = "$merge" in
   let o =
     match spec with
-    | String into -> check_name into; read name [ "into" ] (Document [ ("into", spec) ])
+    | String into -> check_name name into; read name [ "into" ] (Document [ ("into", spec) ])
     | _ -> read name [ "into"; "on"; "let"; "whenMatched"; "whenNotMatched" ] spec
   in
   let db, into = place name (need any o "into") in
@@ -85,13 +86,13 @@ let merge ?vars (spec : Bson.t) =
 
 let read ?vars name spec =
   let t = if name = "$out" then out spec else merge ?vars spec in
-  check_name t.into;
+  check_name name t.into;
   t
 
 type target = {
   indexes : Key.spec list;
   insert : Bson.t -> unit;
-  update : Bson.t -> Modifier.t -> bool;
+  update : Bson.t -> (Bson.t -> Bson.t) -> bool;
   clear : unit -> unit;
 }
 
@@ -123,13 +124,15 @@ let merge_into target ~on ~matched ~unmatched docs =
   let change doc =
     match matched with
     | Fail | Keep -> nothing
-    | Replace -> Modifier.compile doc
+    | Replace -> Modifier.replace doc
     | Merge -> Modifier.compile (Document [ ("$set", doc) ])
     | Pipeline (lets, change) ->
       lets.bind doc;
       List.iter (fun (name, value) -> if !value == Expr.missing then refuse 17276 "Use of undefined variable: %s" name) lets.vars;
       change
   in
+  (* names that cannot be paths do no harm to a document that is inserted *)
+  let change doc = if unmatched = `Insert then fun before -> Modifier.apply (change doc) before else Modifier.apply (change doc) in
   let one (key, doc) =
     let is_new = matched = Fail || (List.mem "_id" on && Bson.get doc "_id" = None) in
     let found = (not is_new) && target.update key (change doc) in

@@ -2,11 +2,15 @@
  (names
   test_changes
   test_commands
+  test_failing
   test_frame
   test_login
   test_mongosh
   test_replication
-  test_transactions)
+  test_refusals
+  test_strange
+  test_transactions
+  test_wire)
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow_server__))

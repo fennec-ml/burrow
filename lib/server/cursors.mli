@@ -54,6 +54,6 @@ val to_list : t -> cursor list
 val end_session : t -> string -> unit
 val end_transaction : t -> string -> unit
 
-val expire : t -> known:(string -> bool) -> unit
-(** Those that nobody has used for ten minutes, unless they were asked for without that; and those of sessions that are not
+val expire : t -> known:(string -> bool) -> unused_ms:int -> unit
+(** Those that nobody has used for so long, unless they were asked for without that; and those of sessions that are not
     [known] any more. *)

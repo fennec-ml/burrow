@@ -1,18 +1,42 @@
 module Role = Role
 module Event = Event
+module Failing = Failing
+module Program = Program
 module Client = Client
 module Replication = Replication
 
 type user = { name : string; password : string; roles : Role.t list }
 
-let user ?(roles = [ Role.Root ]) name ~password = { name; password; roles }
+let user ?(roles = [ Role.root ]) name ~password =
+  (try Password.check password with Query.Refused.Refused (_, why) -> invalid_arg why);
+  { name; password; roles }
 
 type replica_set = Replica_set.t
 
 let replica_set ?host name = Replica_set.make ?host name
+
+type t = { server : Server.t; hear : Event.t -> unit; mutable clients : int }
+
 let seeded = lazy (Mirage_crypto_rng_unix.use_default ())
-let login u : Server.login = { user = u.name; credential = Scram.credential ~salt:(Mirage_crypto_rng.generate Scram.salt_length) u.password; roles = u.roles }
-let shown address = Format.asprintf "%a" Eio.Net.Sockaddr.pp address
+
+let account (tuning : Tuning.t) u =
+  let account = Account.make u.name ~db:Accounts.home in
+  Account.can_log_in account (Account.with_password ~mechanisms:[ Sha256 ] ~rounds:(fun _ -> tuning.sha256_rounds) ~user:u.name u.password);
+  (account, u.roles)
+
+let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica_set ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000)
+    ?(test_commands = false) ?(on_event = ignore) ?slow_ms ?program databases =
+  Lazy.force seeded;
+  let tuning = Tuning.usual ?slow_ms () in
+  let accounts = Accounts.make databases ~given:(List.map (account tuning) users) ~required:login_needed in
+  let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ?replica_set ?program ~test_commands databases in
+  Server.look_after server;
+  { server; hear = on_event; clients = 0 }
+
+let set_parameter t name text = Parameters.start t.server name text
+let finish t = Server.finish t.server
+
+(* ---- connections ------------------------------------------------------------------------------------- *)
 
 (* [host:port], as an address of MongoDB has it *)
 let host_and_port = function
@@ -31,28 +55,79 @@ let prepare flow =
         let here = Unix.getsockname fd in
         lazy (host_and_port here))
 
-let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?(users = []) ?(read_only = false) ?replica_set ?tls
-    ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000) ?(on_event = ignore) ?slow_ms databases =
-  Lazy.force seeded;
-  let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~logins:(List.map login users) ?replica_set databases in
-  Server.look_after server;
-  let endpoint = Connection.endpoint ?slow_ms server in
-  let broken peer e = on_event { Event.at = Unix.gettimeofday (); peer; user = None; what = Broken e } in
-  let client flow address =
-    let peer = shown address and reached = prepare flow in
-    match tls with
-    | None -> Connection.serve endpoint flow ~reached ~hear:on_event peer
-    | Some config -> (
-      match Tls_eio.server_of_flow config flow with
-      | flow -> Connection.serve endpoint flow ~reached ~hear:on_event peer
-      | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-      | exception e -> broken peer e)
-  in
+let is_local : Eio.Net.Sockaddr.stream -> bool = function
+  | `Unix _ -> true
+  | `Tcp (ip, _) ->
+    let ip = Unix.string_of_inet_addr (Eio_unix.Net.Ipaddr.to_unix ip) in
+    ip = "::1" || List.exists (fun prefix -> String.starts_with ~prefix ip) [ "127."; "::ffff:127." ]
+
+(* The first bytes of TLS say what it is. As the length of a message they would be far more than a client begins with. *)
+let rec speaks_tls flow ~tries =
+  match Eio_unix.Resource.fd_opt flow with
+  | None -> true
+  | Some fd ->
+    let first = Bytes.create 3 in
+    let n = Eio_unix.Fd.use_exn "peek" fd (fun fd -> Eio_unix.await_readable fd; Unix.recv fd first 0 3 [ MSG_PEEK ]) in
+    if n = 3 || n = 0 || tries = 0 then n = 3 && Bytes.get first 0 = '\022' && Bytes.get first 1 = '\003' && Bytes.get first 2 <> '\000'
+    else begin Eio_unix.sleep 0.05; speaks_tls flow ~tries:(tries - 1) end
+
+exception Silent
+
+(* who has not begun to speak TLS by then does not mean to *)
+let patience = 30.
+
+let in_time f = Eio.Fiber.first f (fun () -> Eio_unix.sleep patience; raise Silent)
+
+let client t ?tls ~plain_too flow address =
+  let peer = host_and_port (Eio_unix.Net.sockaddr_to_unix address) and reached = prepare flow and local = is_local address in
+  let tell what = t.hear { at = Unix.gettimeofday (); connection = 0; peer; user = None; what } in
+  let serve flow = Connection.serve t.server flow ~local ~reached ~hear:t.hear peer in
+  let encrypted config () = if not plain_too || speaks_tls flow ~tries:100 then Some (Tls_eio.server_of_flow config flow) else None in
+  if t.clients >= t.server.most_connections then tell Turned_away
+  else begin
+    t.clients <- t.clients + 1;
+    Fun.protect ~finally:(fun () -> t.clients <- t.clients - 1) @@ fun () ->
+    match Option.bind tls (fun config -> in_time (encrypted config)) with
+    | Some flow -> serve flow
+    | None -> serve flow
+    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+    | exception e -> tell (Broken e)
+  end
+
+(* A process that has as many files open as it may is no reason to end: some of them will be closed. *)
+let moment = 0.1
+
+let listen t ~net ?tls ?(plain_too = false) addr =
+  let sw = t.server.sw in
+  let broken e = t.hear { at = Unix.gettimeofday (); connection = 0; peer = ""; user = None; what = Broken e } in
   let socket = Eio.Net.listen ~sw ~backlog:1024 ~reuse_addr:true net addr in
-  Eio.Fiber.fork_daemon ~sw (fun () -> Eio.Net.run_server ~max_connections ~on_error:(broken "") socket client)
+  let rec accept ~sw =
+    (match Eio.Net.accept_fork ~sw socket ~on_error:broken (client t ?tls ~plain_too) with
+     | () -> ()
+     | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+     | exception e -> broken e; Eio_unix.sleep moment);
+    accept ~sw
+  in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+      Eio.Switch.run ~name:"clients" (fun sw ->
+          Eio.Fiber.first (fun () -> accept ~sw) (fun () -> Eio.Promise.await t.server.ending);
+          Eio.Resource.close socket);
+      `Stop_daemon)
+
+let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?users ?read_only ?replica_set ?tls ?max_message_bytes ?max_connections
+    ?test_commands ?on_event ?slow_ms databases =
+  listen (make ~sw ?users ?read_only ?replica_set ?max_message_bytes ?max_connections ?test_commands ?on_event ?slow_ms databases) ~net ?tls addr
+
+(* ---- by an address -------------------------------------------------------------------------------------- *)
+
+(* This machine by its own name needs no one to look it up, and there can be no one. *)
+let addresses net host ~port : Eio.Net.Sockaddr.stream list =
+  match Unix.inet_addr_of_string (if host = "localhost" then "127.0.0.1" else host) with
+  | ip -> [ `Tcp (Eio_unix.Net.Ipaddr.of_unix ip, port) ]
+  | exception Failure _ -> Eio.Net.getaddrinfo_stream net host ~service:(string_of_int port)
 
 let address_of net (e : Url.endpoint) =
-  match Eio.Net.getaddrinfo_stream net e.host ~service:(string_of_int e.port) with
+  match addresses net e.host ~port:e.port with
   | address :: _ -> address
   | [] -> failwith (Printf.sprintf "%S is not the name or address of this machine" e.host)
 

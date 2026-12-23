@@ -17,10 +17,11 @@ type kind =
   | Number  (** of any kind; what stands behind the point is cut off *)
   | Count  (** a number that is not negative *)
   | Long  (** a 64-bit integer and nothing else *)
+  | Bytes
   | Object
   | List
   | Part of t  (** an object with fields of its own *)
-  | Each of t  (** a list of such objects *)
+  | Each of kind  (** a list of such *)
   | Not_null of kind  (** where null is refused *)
 
 and t
@@ -29,7 +30,6 @@ val make : ?needed:string list -> ?others:bool -> (string * kind) list -> t
 (** @param needed these have to be there
     @param others fields that are not in the list are allowed *)
 
-val anything : t
 val not_null : (string * kind) list -> (string * kind) list
 
 val check : t -> string -> Bson.t -> unit
@@ -57,4 +57,12 @@ val text : Bson.t -> string -> string option
 val number : Bson.t -> string -> int option
 val long : Bson.t -> string -> int64 option
 val flag : ?default:bool -> Bson.t -> string -> bool
+
+val is_number : Bson.t -> bool
+
 val whole : Bson.t -> int option
+(** Cut to a whole number, and to one that an [int] can hold. *)
+
+val exact : string -> Bson.t -> int option
+(** For the field of this name, where a number has to be a whole one.
+    @raise Query.Refused.Refused if it is another; if it is no number at all there is [None] *)

@@ -5,7 +5,7 @@ let preference = Fields.(make ~others:true ~needed:[ "mode" ] [ ("mode", Text) ]
 let read_concern = Fields.(make [ ("level", Text); ("afterClusterTime", Any); ("atClusterTime", Any); ("afterOpTime", Any); ("provenance", Text) ])
 
 let fields =
-  Fields.[ ("$db", Text); ("lsid", Part (make ~needed:[ "id" ] [ ("id", Any); ("uid", Any) ])); ("txnNumber", Long); ("autocommit", Flag); ("startTransaction", Flag);
+  Fields.[ ("$db", Text); ("lsid", Part (make ~needed:[ "id" ] [ ("id", Bytes); ("uid", Bytes) ])); ("txnNumber", Long); ("autocommit", Flag); ("startTransaction", Flag);
            ("$clusterTime", Part time); ("$configTime", Any); ("$topologyTime", Any); ("$readPreference", Part preference); ("readConcern", Part read_concern);
            ("writeConcern", Object); ("maxTimeMS", Any); ("comment", Any); ("apiVersion", Text); ("apiStrict", Flag); ("apiDeprecationErrors", Flag); ("$client", Any);
            ("$audit", Any); ("mayBypassWriteBlocking", Flag); ("rawData", Flag); ("maxTimeMSOpOnly", Any); ("ok", Any) ]
@@ -13,15 +13,19 @@ let fields =
 let modes = [ "primary"; "primaryPreferred"; "secondary"; "secondaryPreferred"; "nearest" ]
 
 let check cmd =
-  (match Fields.text cmd "apiVersion" with
-   | Some "1" -> ()
-   | Some v -> Refused.refuse 322 "API version must be \"1\", not \"%s\"" v
-   | None ->
-     if Fields.there cmd "apiStrict" || Fields.there cmd "apiDeprecationErrors" then
-       Refused.refuse 4886600 "Provided apiStrict and/or apiDeprecationErrors without passing apiVersion");
-  match Fields.text (Fields.object_ cmd "$readPreference") "mode" with
-  | Some mode when not (List.mem mode modes) -> Refused.refuse 2 "Enumeration value '%s' for field '$readPreference.mode' is not a valid value." mode
-  | _ -> ()
+  let one (name, v) =
+    match (name, (v : Bson.t)) with
+    | "apiVersion", String v when v <> "1" -> Refused.refuse 322 "API version must be \"1\", not \"%s\"" v
+    | ("apiStrict" | "apiDeprecationErrors"), Bool _ when not (Fields.there cmd "apiVersion") ->
+      Refused.refuse 4886600 "Provided apiStrict and/or apiDeprecationErrors without passing apiVersion"
+    | "$readPreference", _ -> (
+      match Fields.text v "mode" with
+      | Some mode when not (List.mem mode modes) ->
+        Refused.refuse 2 "Enumeration value '%s' for field '$readPreference.mode' is not a valid value." mode
+      | _ -> ())
+    | _ -> ()
+  in
+  List.iter one (Bson.fields cmd)
 
 let longest = 0x7fffffff
 

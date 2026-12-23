@@ -14,11 +14,15 @@ let find_fields =
         ("allowDiskUse", Flag); ("oplogReplay", Flag); ("mirrored", Flag) ])
 
 let refuse_what_there_is_not cmd =
-  let flag name = Fields.flag cmd name in
-  if flag "awaitData" && not (flag "tailable") then Refused.refuse 9 "Cannot set 'awaitData' without also setting 'tailable'";
-  if flag "tailable" then Refused.refuse 2 "error processing query: tailable cursor requested on non capped collection";
-  List.iter (fun name -> if flag name then Ask.refuse_option name) [ "returnKey"; "showRecordId" ];
-  List.iter (fun name -> if Fields.object_ cmd name <> Document [] then Ask.refuse_option name) [ "min"; "max" ]
+  let set (name, v) =
+    match (name, v) with
+    | ("returnKey" | "showRecordId"), _ when Expr.truthy v -> Ask.refuse_option name
+    | ("min" | "max"), Bson.Document (_ :: _) -> Ask.refuse_option name
+    | "awaitData", _ when Expr.truthy v && not (Fields.flag cmd "tailable") -> Refused.refuse 9 "Cannot set 'awaitData' without also setting 'tailable'"
+    | "tailable", _ when Expr.truthy v -> Refused.refuse 2 "error processing query: tailable cursor requested on non capped collection"
+    | _ -> ()
+  in
+  List.iter set (Bson.fields cmd)
 
 let find (ask : Ask.t) =
   let cmd = ask.cmd in
@@ -27,9 +31,10 @@ let find (ask : Ask.t) =
   refuse_what_there_is_not cmd;
   Ask.collation cmd;
   Hint.check hint;
-  let sort = Hint.order hint (Fields.object_ cmd "sort") and vars = Ask.vars ask cmd in
+  let found = Ask.existing ask name and vars = Ask.vars ask cmd in
+  let sort = Hint.order ?tx:(Ask.tx ask) (Option.map snd found) hint (Fields.object_ cmd "sort") in
   let filter = Fields.object_ cmd "filter" and fields = Fields.object_ cmd "projection" in
-  match Ask.existing ask name with
+  match found with
   | None ->
     ignore (Observer.query ?vars (Backend.query ~selector:filter ~sort ~fields ()));
     Batches.none ns
@@ -46,7 +51,8 @@ let count_fields = shared @ Fields.[ ("query", Object); ("skip", Count); ("limit
 let count_limit cmd =
   match Bson.get cmd "limit" with
   | None -> 0
-  | Some v -> ( match Fields.whole v with Some n -> abs n | None -> Refused.refuse 2 "limit value is not a valid number")
+  | Some (Int64 n) when n = Int64.min_int -> Refused.refuse 2 "limit value for count cannot be min long"
+  | Some v -> ( match Fields.exact "limit" v with Some n -> abs n | None -> Refused.refuse 2 "limit value is not a valid number")
 
 (* one that ends early reads no further *)
 let count_within ask e c selector ~skip ~limit =
@@ -80,6 +86,7 @@ let distinct (ask : Ask.t) =
   let cmd = ask.cmd in
   let key = Option.get (Fields.text cmd "key") and query = Fields.object_ cmd "query" and hint = Bson.get cmd "hint" in
   if String.contains key '\000' then Refused.refuse 9527900 "Key field cannot contain an embedded null byte";
+  ignore (Path.names key);
   Ask.collation cmd;
   Hint.check hint;
   let values =

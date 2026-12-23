@@ -15,17 +15,17 @@ let open_ txn records ?at_once (plan : Plan.t) =
   let once = match plan.scans with [ { source = Records; _ } ] -> false | [ { source = Entries i; _ } ] -> i.multikey | _ -> true in
   Store.scan txn ~records ~once ?at_once (List.map (part records) plan.scans)
 
-(* what C is not sure about *)
-let matches selector =
+(* what C is not sure about; a document can take long, so others go on after each *)
+let matches w selector =
   let only = Matcher.fields selector in
-  fun (raw : Raw.t) -> raw.sure || Matcher.matches selector (Raw.decode ?only raw)
+  fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Raw.decode ?only raw) end
 
 let test selector (plan : Plan.t) = if plan.exact then None else Some (Matcher.test selector)
 let at_once = 256
 
 (* The documents that match, [limit] of them but for the first [skip], in batches. *)
 let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int) (plan : Plan.t) : Raw.t list Seq.t =
-  let matches = matches selector and test = test selector plan in
+  let matches = matches w selector and test = test selector plan in
   match plan.scans with
   | [ s ] when Plan.one_id s <> None ->
     let found = Option.bind (Plan.one_id s) (Store.find w.txn records) in
@@ -47,7 +47,7 @@ let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int
 (* the same, in another order *)
 let sorted (w : _ Catalog.work) records selector order ~skip ~limit (plan : Plan.t) : Raw.t list Seq.t =
  fun () ->
-  let matches = matches selector and test = test selector plan in
+  let matches = matches w selector and test = test selector plan in
   let only = List.map (fun (name, _) -> Path.top name) (Sorter.fields order) in
   let encoded (v, down) = let e = Key_codec.encode v in if down then Key_codec.complement e else e in
   let key raw = String.concat "" (List.map encoded (Sorter.keys order (Raw.decode ~only raw))) in
@@ -161,7 +161,7 @@ let next ?most (w : _ Catalog.work) c (q : Observer.query) ~from ~docs ~bytes ~g
       let plan = behind key plan in
       lying plan (take (matching w records q.selector plan))
     | Some records, Some (Keys all) ->
-      let matches = matches q.selector in
+      let matches = matches w q.selector in
       let still key = match Store.find w.txn records key with Some raw when matches { raw with sure = false } -> [ raw ] | _ -> [] in
       let taken, more = take (Seq.map still (List.to_seq all)) in
       keys taken (if more = None then [] else after (last taken) all)
@@ -176,7 +176,7 @@ let count (w : _ Catalog.work) c selector =
   | Some records when Matcher.is_all selector -> Store.entries w.txn records
   | Some records ->
     let plan = told c selector (plan w c records selector no_order ~limited:false) in
-    let scan, close = open_ w.txn records plan and test = test selector plan and matches = matches selector in
+    let scan, close = open_ w.txn records plan and test = test selector plan and matches = matches w selector in
     let rec go n =
       Catalog.keep_pace w;
       if Scan.at_end scan then (close (); n)
@@ -187,10 +187,10 @@ let count (w : _ Catalog.work) c selector =
     in
     go 0
 
-let all_matching (w : _ Catalog.work) c selector =
+let all_matching (w : _ Catalog.work) c ?limit selector =
   match Catalog.table w c with
   | None -> Seq.empty
-  | Some records -> matching w records selector (told c selector (plan w c records selector no_order ~limited:false))
+  | Some records -> matching w records selector ?limit (told c selector (plan w c records selector no_order ~limited:(limit <> None)))
 
 (* where the documents lie; [None] if one of them has something that only OCaml knows *)
 let grouped (w : _ Catalog.work) by batches ~give =
@@ -207,6 +207,14 @@ let distinct w c selector key =
   | None ->
     let batches = all_matching w c selector in
     Distinct.values path (Seq.concat_map (fun batch -> List.to_seq (List.map (Raw.decode ~only:[ path.name ]) batch)) batches)
+
+let weighed = 100_000
+
+let weight (w : _ Catalog.work) c =
+  let of_batch = List.fold_left (fun n (raw : Raw.t) -> n + raw.size) in
+  let of_some = Seq.fold_left of_batch 0 (all_matching w c ~limit:weighed Matcher.all) in
+  let all = Option.fold ~none:0 ~some:(Store.entries w.txn) (Catalog.table w c) in
+  if all <= weighed then (of_some, true) else (int_of_float (float_of_int of_some /. float_of_int weighed *. float_of_int all), false)
 
 let get (w : _ Catalog.work) c id =
   Option.bind (Catalog.table w c) (fun records -> Option.map Raw.decode (Store.find w.txn records (Index.id id)))

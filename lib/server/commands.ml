@@ -1,12 +1,12 @@
 open Burrow
 
-type access = Anyone | Of_reader | Of_writer | Of_either of (Ask.t -> bool)
+type kind = Reads | Writes | Perhaps_writes of (Ask.t -> bool)
 type transaction = Inside | Ends | Outside of string
 
 type t = {
   name : string;
   also : string list;
-  access : access;
+  kind : kind;
   about : Ask.t -> string list;
   admin : bool;
   reads : bool;
@@ -21,9 +21,9 @@ let its_database (ask : Ask.t) = [ ask.db ]
 let outside name = Outside (Printf.sprintf "Cannot run '%s' in a multi-document transaction." name)
 
 let command ?(also = []) ?(about = its_database) ?(admin = false) ?(reads = false) ?transaction ?(retryable = false) ?(counts = Some Counts.Command)
-    ?(needed = []) ?(others = false) name access fields run =
+    ?(needed = []) ?(others = false) name kind fields run =
   let transaction = Option.value ~default:(outside name) transaction in
-  { name; also; access; about; admin; reads; transaction; retryable; counts; fields = Fields.make ~needed ~others (Options.fields @ fields); run }
+  { name; also; kind; about; admin; reads; transaction; retryable; counts; fields = Fields.make ~needed ~others (Options.fields @ fields); run }
 
 let nothing _ = []
 
@@ -34,8 +34,8 @@ let log_fields = Fields.[ ("fromLsn", Any); ("limit", Number) ]
 let log (ask : Ask.t) : Answer.t =
   let e = Ask.engine ask in
   let from_lsn = Option.value ~default:0L (Fields.long ask.cmd "fromLsn") and limit = Option.value ~default:1000 (Fields.number ask.cmd "limit") in
-  let entries = List.map (fun entry -> Codec.encode (Oplog.bson_of_entry entry)) (Engine.oplog_tail e ~from_lsn ~limit) in
-  [ ("entries", Raws (fst (Batches.cut ~docs:limit entries))); Answer.value "floor" (Int64 (Engine.oplog_floor e)); Answer.value "last" (Int64 (Engine.oplog_lsn e)) ]
+  let entries = Engine.oplog_tail e ~bytes:Batches.most_bytes ~from_lsn ~limit in
+  [ ("entries", Raws (List.map Oplog.encode entries)); Answer.value "floor" (Int64 (Engine.oplog_floor e)); Answer.value "last" (Int64 (Engine.oplog_lsn e)) ]
 
 (* ---- the table --------------------------------------------------------------------------------------------------- *)
 
@@ -45,82 +45,110 @@ let count_in_transaction =
 let without_meaning_there = Outside "This command is not supported in transactions"
 
 let reading =
-  [ command "find" Of_reader ~reads:true ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
-    command "count" Of_reader ~reads:true ~transaction:(Outside count_in_transaction) Reading.count_fields Reading.count;
-    command "distinct" Of_reader ~reads:true ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
-    command "aggregate" (Of_either Pipelines.writes) ~reads:true ~transaction:Inside Pipelines.fields Pipelines.aggregate;
-    command "getMore" Anyone ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
-    command "killCursors" Anyone ~transaction:Inside ~needed:[ "cursors" ] Batches.kill Batches.kill_cursors ]
+  [ command "find" Reads ~reads:true ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
+    command "count" Reads ~reads:true ~transaction:(Outside count_in_transaction) Reading.count_fields Reading.count;
+    command "distinct" Reads ~reads:true ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
+    command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~reads:true ~transaction:Inside Pipelines.fields Pipelines.aggregate;
+    command "getMore" Reads ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
+    command "killCursors" Reads ~transaction:Inside ~needed:[ "cursors" ] Batches.kill Batches.kill_cursors ]
 
 let writing =
-  [ command "insert" Of_writer ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "documents" ] Writing.insert_fields Writing.insert_all;
-    command "update" Of_writer ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "updates" ] Writing.update_fields Writing.update_all;
-    command "delete" Of_writer ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "deletes" ] Writing.delete_fields Writing.delete_all;
-    command "findAndModify" ~also:[ "findandmodify" ] Of_writer ~transaction:Inside ~retryable:true Writing.find_and_modify_fields Writing.find_and_modify;
-    command "bulkWrite" Of_writer ~admin:true ~about:Bulk.databases ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "ops"; "nsInfo" ] Bulk.fields Bulk.run ]
+  [ command "insert" Writes ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "documents" ] Writing.insert_fields Writing.insert_all;
+    command "update" Writes ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "updates" ] Writing.update_fields Writing.update_all;
+    command "delete" Writes ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "deletes" ] Writing.delete_fields Writing.delete_all;
+    command "findAndModify" ~also:[ "findandmodify" ] Writes ~transaction:Inside ~retryable:true Writing.find_and_modify_fields Writing.find_and_modify;
+    command "bulkWrite" Writes ~admin:true ~about:Bulk.databases ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "ops"; "nsInfo" ] Bulk.fields Bulk.run ]
 
 let collections =
-  [ command "create" Of_writer ~transaction:Inside Collections.create_fields Collections.create;
-    command "collMod" Of_writer Collections.change_fields Collections.change;
-    command "drop" Of_writer [] Collections.drop;
-    command "dropDatabase" Of_writer Collections.drop_database_fields Collections.drop_database;
-    command "renameCollection" Of_writer ~admin:true ~about:(fun ask -> [ fst (Collections.renamed ask) ]) ~needed:[ "to" ] Collections.rename_fields Collections.rename;
-    command "listCollections" Of_reader Collections.list_fields Collections.list;
-    command "listDatabases" Anyone ~admin:true Collections.databases_fields Collections.databases;
-    command "createIndexes" Of_writer ~transaction:Inside ~needed:[ "indexes" ] Indexes.create_fields Indexes.create;
-    command "listIndexes" Of_reader Indexes.list_fields Indexes.list;
-    command "dropIndexes" ~also:[ "deleteIndexes" ] Of_writer ~needed:[ "index" ] Indexes.drop_fields Indexes.drop;
-    command "collStats" ~also:[ "collstats" ] Of_reader Sizes.collection_fields Sizes.collection;
-    command "dbStats" ~also:[ "dbstats" ] Of_reader Sizes.database_fields Sizes.database;
-    command "dataSize" ~also:[ "datasize" ] Of_reader Sizes.data_fields Sizes.data;
-    command "validate" Of_writer Care.validate_fields Care.validate;
-    command "compact" Of_writer Care.compact_fields Care.compact;
-    command "planCacheClear" Of_writer Care.plan_fields nothing;
-    command "fsync" Of_writer ~admin:true Care.sync_fields Care.sync ]
+  [ command "create" Writes ~transaction:Inside Collections.create_fields Collections.create;
+    command "collMod" Writes Collections.change_fields Collections.change;
+    command "drop" Writes [] Collections.drop;
+    command "dropDatabase" Writes Collections.drop_database_fields Collections.drop_database;
+    command "renameCollection" Writes ~admin:true ~about:(fun ask -> [ fst (Collections.renamed ask) ]) ~needed:[ "to" ] Collections.rename_fields Collections.rename;
+    command "listCollections" Reads Collections.list_fields Collections.list;
+    command "listDatabases" Reads ~admin:true Collections.databases_fields Collections.databases;
+    command "createIndexes" Writes ~transaction:Inside ~needed:[ "indexes" ] Indexes.create_fields Indexes.create;
+    command "listIndexes" Reads Indexes.list_fields Indexes.list;
+    command "dropIndexes" ~also:[ "deleteIndexes" ] Writes ~needed:[ "index" ] Indexes.drop_fields Indexes.drop;
+    command "collStats" ~also:[ "collstats" ] Reads Sizes.collection_fields Sizes.collection;
+    command "dbStats" ~also:[ "dbstats" ] Reads Sizes.database_fields Sizes.database;
+    command "dataSize" ~also:[ "datasize" ] Reads Sizes.data_fields Sizes.data;
+    command "validate" Writes Care.validate_fields Care.validate;
+    command "compact" Writes Care.compact_fields Care.compact;
+    command "planCacheClear" Writes Care.plan_fields nothing;
+    command "fsync" Writes ~admin:true Care.sync_fields Care.sync ]
 
 let sessions =
   let ends = Fields.[ ("recoveryToken", Any) ] and anywhere _ = [] in
-  [ command "startSession" Anyone ~transaction:without_meaning_there [] Sessions.start;
-    command "endSessions" Anyone ~transaction:without_meaning_there [ ("endSessions", Each Sessions.id_fields) ] Sessions.end_;
-    command "refreshSessions" Anyone [ ("refreshSessions", Each Sessions.id_fields) ] Sessions.refresh;
-    command "killSessions" Anyone [ ("killSessions", Each Sessions.id_fields) ] Sessions.kill;
-    command "killAllSessions" Of_writer [ ("killAllSessions", Each Sessions.user_fields) ] Sessions.kill_users;
-    command "killAllSessionsByPattern" Of_writer [ ("killAllSessionsByPattern", Each Sessions.pattern_fields) ] Sessions.kill_patterns;
-    command "commitTransaction" Anyone ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.commit;
-    command "abortTransaction" Anyone ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.abort ]
+  [ command "startSession" Reads ~transaction:without_meaning_there [] Sessions.start;
+    command "endSessions" Reads ~transaction:without_meaning_there [ ("endSessions", Each (Part Sessions.id_fields)) ] Sessions.end_;
+    command "refreshSessions" Reads [ ("refreshSessions", Each (Part Sessions.id_fields)) ] Sessions.refresh;
+    command "killSessions" Reads [ ("killSessions", Each (Part Sessions.id_fields)) ] Sessions.kill;
+    command "killAllSessions" Writes [ ("killAllSessions", Each (Part Sessions.user_fields)) ] Sessions.kill_users;
+    command "killAllSessionsByPattern" Writes [ ("killAllSessionsByPattern", Each (Part Sessions.pattern_fields)) ] Sessions.kill_patterns;
+    command "commitTransaction" Reads ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.commit;
+    command "abortTransaction" Reads ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.abort ]
 
 let status =
-  [ command "hello" ~also:[ "isMaster"; "ismaster" ] Anyone ~transaction:without_meaning_there Hello.fields Hello.run;
-    command "ping" Anyone ~transaction:without_meaning_there [] nothing;
-    command "buildInfo" ~also:[ "buildinfo" ] Anyone [] Status.build_info;
-    command "whatsmyuri" Anyone ~transaction:without_meaning_there [] (fun ask -> Answer.values [ ("you", String ask.peer.address) ]);
-    command "connectionStatus" Anyone ~transaction:without_meaning_there [ ("showPrivileges", Flag) ] Status.connection_status;
-    command "serverStatus" Anyone ~others:true [] Status.server_status;
-    command "hostInfo" Anyone ~admin:true [] Status.host_info;
-    command "getParameter" Anyone ~admin:true ~others:true [] Status.get_parameter;
-    command "setParameter" Of_writer ~admin:true ~others:true [] Status.set_parameter;
-    command "getCmdLineOpts" Anyone ~admin:true [] Status.command_line;
-    command "getLog" Anyone ~admin:true [] Status.log;
-    command "profile" Of_reader Status.profile_fields Status.profile;
-    command "getDefaultRWConcern" Anyone ~admin:true [ ("inMemory", Flag) ] Status.default_concerns;
-    command "currentOp" Anyone ~admin:true ~others:true [] Operations.current;
-    command "killOp" Anyone ~admin:true Operations.kill_fields Operations.kill;
-    command "usersInfo" Anyone Users.info_fields Users.info;
-    command "rolesInfo" Anyone Users.roles_fields Users.roles;
-    command "burrowOplog" Of_reader log_fields log ]
+  [ command "hello" ~also:[ "isMaster"; "ismaster" ] Reads ~transaction:without_meaning_there Hello.fields Hello.run;
+    command "ping" Reads ~transaction:without_meaning_there [] nothing;
+    command "buildInfo" ~also:[ "buildinfo" ] Reads [] Status.build_info;
+    command "whatsmyuri" Reads ~transaction:without_meaning_there [] (fun ask -> Answer.values [ ("you", String ask.peer.address) ]);
+    command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Truth) ] Status.connection_status;
+    command "serverStatus" Reads ~others:true [] Status.server_status;
+    command "hostInfo" Reads ~admin:true [] Status.host_info;
+    command "getParameter" Reads ~admin:true ~others:true [] Parameters.get;
+    command "setParameter" Reads ~admin:true ~others:true [] Parameters.set;
+    command "configureFailPoint" Reads ~admin:true ~others:true [] Status.fail_point;
+    command "getCmdLineOpts" Reads ~admin:true [] Administration.command_line;
+    command "getLog" Reads ~admin:true Administration.log_fields Administration.log;
+    command "logRotate" Reads ~admin:true [] Administration.rotate;
+    command "shutdown" Reads ~admin:true Administration.shutdown_fields Administration.shutdown;
+    command "profile" Reads Status.profile_fields Status.profile;
+    command "getDefaultRWConcern" Reads ~admin:true [ ("inMemory", Flag) ] Status.default_concerns;
+    command "currentOp" Reads ~admin:true ~others:true [] Operations.current;
+    command "killOp" Reads ~admin:true Operations.kill_fields Operations.kill;
+    command "burrowOplog" Reads log_fields log ]
 
 let replica_set =
-  [ command "replSetGetStatus" Anyone ~admin:true [ ("initialSync", Any) ] Hello.status;
-    command "replSetGetConfig" Anyone ~admin:true [ ("commitmentStatus", Flag); ("includeNewlyAdded", Flag) ] Hello.config;
-    command "replSetInitiate" Of_writer ~admin:true [] Hello.initiate;
-    command "replSetStepDown" Of_writer ~admin:true [ ("secondaryCatchUpPeriodSecs", Any); ("force", Flag) ] Hello.step_down;
-    command "replSetGetRBID" Anyone ~admin:true [] Hello.rollback_id ]
+  let still_primary = Member.as_primary "primaries can't modify maintenance mode" and no_source = Member.as_primary "primaries don't sync" in
+  let frozen = Member.as_primary "Cannot freeze node when primary or running for election, state: Primary" in
+  [ command "replSetGetStatus" Reads ~admin:true [ ("initialSync", Any) ] Member.status;
+    command "replSetGetConfig" Reads ~admin:true [ ("commitmentStatus", Flag); ("includeNewlyAdded", Flag) ] Member.config;
+    command "replSetInitiate" Reads ~admin:true [] Member.initiate;
+    command "replSetReconfig" Reads ~admin:true [ ("replSetReconfig", Object); ("force", Flag); ("maxTimeMS", Any) ] Member.configure;
+    command "replSetStepDown" Reads ~admin:true Member.step_down_fields Member.step_down;
+    command "replSetFreeze" Reads ~admin:true [] frozen;
+    command "replSetMaintenance" Reads ~admin:true [] still_primary;
+    command "replSetSyncFrom" Reads ~admin:true [] no_source;
+    command "replSetGetRBID" Reads ~admin:true [] Member.rollback_id ]
+
+let users =
+  let some_roles name = [ (name, Fields.Text); ("roles", List) ] and some_privileges name = Fields.[ (name, Text); ("privileges", List) ] in
+  [ command "createUser" Writes ~needed:[ "roles" ] Users.create_fields Users.create;
+    command "updateUser" Writes Users.update_fields Users.update;
+    command "dropUser" Writes [ ("dropUser", Text) ] Users.drop;
+    command "dropAllUsersFromDatabase" Writes [] Users.drop_all;
+    command "grantRolesToUser" Writes ~needed:[ "roles" ] (some_roles "grantRolesToUser") Users.grant;
+    command "revokeRolesFromUser" Writes ~needed:[ "roles" ] (some_roles "revokeRolesFromUser") Users.revoke;
+    command "usersInfo" Reads Users.info_fields Users.info;
+    command "createRole" Writes ~needed:[ "privileges"; "roles" ] Roles.create_fields Roles.create;
+    command "updateRole" Writes Roles.update_fields Roles.update;
+    command "dropRole" Writes [ ("dropRole", Text) ] Roles.drop;
+    command "dropAllRolesFromDatabase" Writes [] Roles.drop_all;
+    command "grantRolesToRole" Writes ~needed:[ "roles" ] (some_roles "grantRolesToRole") Roles.grant_roles;
+    command "revokeRolesFromRole" Writes ~needed:[ "roles" ] (some_roles "revokeRolesFromRole") Roles.revoke_roles;
+    command "grantPrivilegesToRole" Writes ~needed:[ "privileges" ] (some_privileges "grantPrivilegesToRole") Roles.grant_privileges;
+    command "revokePrivilegesFromRole" Writes ~needed:[ "privileges" ] (some_privileges "revokePrivilegesFromRole") Roles.revoke_privileges;
+    command "rolesInfo" Reads Roles.info_fields Roles.info;
+    command "invalidateUserCache" Reads ~admin:true [] (fun ask -> Accounts.all_changed ask.server.accounts; []) ]
 
 let known =
-  let all = Hashtbl.create 128 in
-  let enter c = List.iter (fun name -> Hashtbl.replace all name c) (c.name :: c.also) in
-  List.iter (List.iter enter) [ reading; writing; collections; sessions; status; replica_set ];
-  enter (command "explain" Of_reader Explaining.fields (Explaining.run ~fields_of:(fun name -> Option.map (fun c -> c.fields) (Hashtbl.find_opt all name))));
-  all
+  let named c = List.map (fun name -> (name, c)) (c.name :: c.also) in
+  let table = Named.of_list (List.concat_map (List.concat_map named) [ reading; writing; collections; sessions; status; replica_set; users ]) in
+  let fields_of name = Option.map (fun c -> c.fields) (Named.find_opt table name) in
+  Named.replace table "explain" (command "explain" Reads Explaining.fields (Explaining.run ~fields_of));
+  table
 
-let find name = Hashtbl.find_opt known name
+let find name = Named.find_opt known name
+let all () = List.sort_uniq (fun a b -> String.compare a.name b.name) (List.of_seq (Named.to_seq_values known))

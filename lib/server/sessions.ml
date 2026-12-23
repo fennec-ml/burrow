@@ -13,7 +13,7 @@ let start (ask : Ask.t) =
   ignore (Session.get ask.server.sessions (Session.key ~owner:ask.peer.owner id));
   Answer.values [ ("id", Bson.doc [ ("id", id) ]); ("timeoutMinutes", Int (int_of_float Session.lifetime / 60)) ]
 
-let id_fields = Fields.make ~needed:[ "id" ] [ ("id", Any); ("uid", Any) ]
+let id_fields = Fields.make ~needed:[ "id" ] [ ("id", Bytes); ("uid", Any) ]
 
 (* the sessions that a command lists, all of which are of who asks *)
 let keys (ask : Ask.t) =
@@ -42,10 +42,10 @@ let kill (ask : Ask.t) =
 
 (* ---- the end of a transaction --------------------------------------------------------------------------------- *)
 
-let ends (ask : Ask.t) f =
+let ends (ask : Ask.t) ~verb f =
   match (ask.session, Fields.long ask.cmd "txnNumber") with
   | Some key, Some number when Fields.there ask.cmd "autocommit" ->
-    if Fields.there ask.cmd "startTransaction" then Refused.refuse 263 "Cannot start a transaction with a %s" ask.name;
+    if Fields.there ask.cmd "startTransaction" then Refused.refuse 263 "Cannot start a transaction with %s" verb;
     let s = Session.get ask.server.sessions key in
     Eio.Mutex.use_ro s.lock (fun () -> f key s number);
     Cursors.end_transaction ask.server.cursors key;
@@ -64,7 +64,7 @@ let was_committed (ask : Ask.t) key (s : Session.t) number =
   | Written | Open _ | Aborted -> false
 
 let commit (ask : Ask.t) =
-  ends ask (fun key s number ->
+  ends ask ~verb:"a commit" (fun key s number ->
       if not (was_committed ask key s number) then begin
         let note e tx = Retries.remember e tx ~session:key number Transaction in
         Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number) ask.running ~note
@@ -72,7 +72,7 @@ let commit (ask : Ask.t) =
       Session.ended s number Committed)
 
 let abort (ask : Ask.t) =
-  ends ask (fun _ s number ->
+  ends ask ~verb:"an abort" (fun _ s number ->
       Transaction.abort (Session.open_transaction s number) "the transaction has been aborted";
       Session.ended s number Aborted)
 
@@ -80,31 +80,34 @@ let abort (ask : Ask.t) =
 
 let user_fields = Fields.make ~needed:[ "user"; "db" ] [ ("user", Text); ("db", Text) ]
 
+let owner d = Session.owner (Option.map (Account.shown ~db:(Option.value ~default:"" (Fields.text d "db"))) (Fields.text d "user"))
+
 let kill_users (ask : Ask.t) =
-  let owners = List.map (fun d -> Session.owner (Fields.text d "user")) (Fields.list ask.cmd ask.name) in
+  let owners = List.map owner (Fields.list ask.cmd ask.name) in
   kill_all ask (fun key -> owners = [] || List.mem (Session.owner_of key) owners);
   []
 
-let pattern_fields = Fields.make [ ("lsid", Part (Fields.make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", List); ("roles", List) ]
+let pattern_fields = Fields.make [ ("lsid", Part (Fields.make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", Each (Part user_fields)); ("roles", List) ]
 
 let kill_patterns (ask : Ask.t) =
   let matches key p =
     match (Fields.object_opt p "lsid", Bson.get p "uid") with
     | Some lsid, _ -> Bson.get lsid "id" = Some (Session.id key)
     | None, Some (Binary { data; _ }) -> data = Session.owner_of key
-    | None, _ -> true
+    | None, _ -> ( match Fields.list p "users" with [] -> true | users -> List.exists (fun d -> owner d = Session.owner_of key) users)
   in
   let patterns = Fields.list ask.cmd ask.name in
+  if List.exists (fun p -> Fields.list p "roles" <> []) patterns then Ask.refuse_option "roles";
   kill_all ask (fun key -> patterns = [] || List.exists (matches key) patterns);
   []
 
-let listed (ask : Ask.t) =
-  let one key (s : Session.t) all =
-    if Session.owner_of key = ask.peer.owner || Peer.may ask.peer ~write:true ~db:"admin" then
+let listed (ask : Ask.t) ~all =
+  let one key (s : Session.t) found =
+    if all || Session.owner_of key = ask.peer.owner then
       Bson.doc
         [ ("_id", Bson.doc [ ("id", Session.id key); ("uid", Binary { subtype = 0; data = Session.owner_of key }) ]);
           ("lastUse", Date (Int64.of_float (s.used *. 1000.))) ]
-      :: all
-    else all
+      :: found
+    else found
   in
   Hashtbl.fold one (Session.table ask.server.sessions) []

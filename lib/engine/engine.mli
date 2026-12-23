@@ -98,6 +98,9 @@ val create_collection : t -> ?tx:session -> collection -> ?validation:Validation
 val drop_collection : t -> string -> unit
 (** With its indexes and validation. The {!type-collection} can still be used, and is then new. *)
 
+val drop_all : t -> unit
+(** Every collection. Change streams hear of the end of the database. *)
+
 val rename_collection : t -> ?replace:bool -> string -> into:string -> unit
 (** With its indexes and validation, which takes a copy of it all. An observer sees the documents go from one and come to the
     other.
@@ -198,6 +201,11 @@ val ensure_index :
 
 val create_index : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec -> unit
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
+
+val set_expiry : t -> collection -> name:string -> float -> unit
+(** From now on what an index finds expires so many seconds after its date. The index stays as it is, however large.
+    @raise Query.Refused.Refused if there is none of this name *)
+
 val indexes : ?tx:session -> collection -> Query.Key.spec list
 (** Those that can be used, which in a transaction are its own as well. *)
 
@@ -228,20 +236,42 @@ val backup : t -> ?compact:bool -> string -> unit
 (** The state of this moment, into a new directory that can be opened as a database. Others go on writing. *)
 
 val usage : t -> Store.usage
-type sizes = { documents : int; bytes : int; index_bytes : (string * int) list }
 
-val sizes : t -> collection -> sizes
-(** What it takes in the file. *)
+type sizes = {
+  documents : int;
+  weight : int;  (** the bytes of the documents by themselves *)
+  exact : bool;  (** a large collection is weighed by the first hundred thousand of them *)
+  bytes : int;  (** what they take in the file *)
+  index_bytes : (string * int) list;
+}
+
+val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 
 val sync : t -> unit
 (** Writes out what [No_sync] has not. *)
+
+val has_log : t -> bool
+(** Unless it was opened with [oplog_keep] zero. *)
 
 val oplog_lsn : t -> int64
 val oplog_floor : t -> int64
 (** The newest and the oldest entry; 0 without any. *)
 
-val oplog_tail : t -> from_lsn:int64 -> limit:int -> Oplog.entry list
-(** What comes after [from_lsn]. *)
+val oplog_last : t -> Oplog.place
+
+val oplog_at : t -> Clock.time -> Oplog.place option
+(** Behind all that is not later than this time; [None] if the log does not go back so far. *)
+
+val oplog_read : t -> after:Oplog.place -> ?ns:string -> ?bytes:int -> int -> (Oplog.entry list * Oplog.place) option
+(** Looks at so many of the next entries, or until those that it gives have so many bytes, and says how far it got; [None] if
+    some of what came after that place is not kept any more.
+    @param ns gives only those of this collection, and all that are of the catalog *)
+
+val oplog_await : t -> after:int64 -> unit
+(** Returns as soon as there is an entry behind that one, whichever process writes it. *)
+
+val oplog_tail : ?bytes:int -> t -> from_lsn:int64 -> limit:int -> Oplog.entry list
+(** What there is after [from_lsn]. {!oplog_floor} tells whether that is all. *)
 
 val oplog_apply : t -> Oplog.entry list -> unit
 (** What was written elsewhere. The entries become part of the log here with their numbers, in the same transaction, so

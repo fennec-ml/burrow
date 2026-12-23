@@ -10,7 +10,7 @@ let nothing = { did = []; errors = []; again = [] }
 
 let into ask name =
   let engine = Ask.engine ask in
-  { engine; collection = Engine.collection engine (Ask.not_system ask name); ns = Ask.namespace ask name }
+  { engine; collection = Engine.collection engine (Ask.to_write ask name); ns = Ask.namespace ask name }
 
 (* ---- what goes wrong ---------------------------------------------------------------------------------- *)
 
@@ -155,8 +155,10 @@ type change = {
   constants : Bson.t;
 }
 
-(* an index of a collection that is not there may be named *)
-let hinted into tx hint selector = if hint = None || is_new ~tx into then selector else Hint.within ~tx into.collection hint selector
+(* what to look for and in which order; an index of a collection that is not there may be named *)
+let hinted into tx hint selector sort =
+  if hint = None || is_new ~tx into then (selector, sort)
+  else (Hint.within ~tx into.collection hint selector, Hint.order ~tx (Some into.collection) hint sort)
 
 let before_that check s = { s with run = (fun tx -> check (); s.run tx) }
 let is_pipeline = function Bson.Array _ -> true | _ -> false
@@ -180,10 +182,10 @@ let update (ask : Ask.t) into ~vars index u =
       Refused.refuse 9 "multi update is not supported for replacement-style update";
     if u.filters <> [] && is_pipeline u.change then Refused.refuse 9 "arrayFilters may not be specified for pipeline-style updates";
     let vars = with_constants vars u and filters = if u.filters = [] then None else Some u.filters in
-    let within = hinted into tx u.hint u.selector in
+    let within, sort = hinted into tx u.hint u.selector u.sort in
     let selector = if u.upsert then u.selector else within in
     let r =
-      Engine.update into.engine ~tx ~pace:(Ask.pace ask) into.collection ~multi:u.multi ~upsert:u.upsert ~sort:u.sort ?filters ?vars ~make_id selector u.change
+      Engine.update into.engine ~tx ~pace:(Ask.pace ask) into.collection ~multi:u.multi ~upsert:u.upsert ~sort ?filters ?vars ~make_id selector u.change
     in
     { n = (if r.upserted = None then r.matched else 1); modified = r.modified; upserted = r.upserted }
   in
@@ -193,7 +195,8 @@ let delete (ask : Ask.t) into ~vars index ~selector ~multi ~hint =
   Counts.add ask.server.counts Delete 1;
   let run tx =
     if multi then not_again ask "limit=0";
-    let n = Engine.remove into.engine ~tx ~pace:(Ask.pace ask) ~multi ?vars into.collection (hinted into tx hint selector) in
+    let selector, _ = hinted into tx hint selector (Document []) in
+    let n = Engine.remove into.engine ~tx ~pace:(Ask.pace ask) ~multi ?vars into.collection selector in
     { n; modified = 0; upserted = None }
   in
   { index; into; several = false; run }
@@ -224,7 +227,7 @@ let errors (outcome : outcome) =
 let again outcome = match List.rev outcome.again with [] -> [] | l -> [ ("retriedStmtIds", Bson.Array (List.map (fun i -> Bson.Int i) l)) ]
 let total outcome f = Bson.Int (List.fold_left (fun n (_, did) -> n + f did) 0 outcome.did)
 
-let insert_fields = shared @ Fields.[ ("documents", Each Fields.anything) ]
+let insert_fields = shared @ Fields.[ ("documents", Each Object) ]
 
 let insert_all (ask : Ask.t) =
   let into = into ask (Ask.collection ask) in
@@ -233,13 +236,16 @@ let insert_all (ask : Ask.t) =
 
 let update_statement =
   Fields.(make ~needed:[ "q"; "u" ]
-    [ ("q", Object); ("u", Any); ("c", Object); ("arrayFilters", List); ("multi", Flag); ("upsert", Flag); ("upsertSupplied", Flag); ("collation", Object);
+    [ ("q", Object); ("u", Any); ("c", Object); ("arrayFilters", Each Object); ("multi", Flag); ("upsert", Flag); ("upsertSupplied", Flag); ("collation", Object);
       ("sort", Object); ("hint", Any) ])
 
-let update_fields = shared @ Fields.[ ("updates", Each update_statement); ("let", Object) ]
+let update_fields = shared @ Fields.[ ("updates", Each (Part update_statement)); ("let", Object) ]
 
 let changes_of what = function
-  | Some ((Bson.Document _ | Array _) as change) -> change
+  | Some (Bson.Document _ as change) -> change
+  | Some (Array stages as change) ->
+    let is_stage = function Bson.Document _ -> true | _ -> false in
+    if List.for_all is_stage stages then change else Refused.refuse 14 "Each element of the 'pipeline' array must be an object"
   | _ -> Refused.refuse 9 "%s argument must be either an object or an array" what
 
 let in_updates = [ "$set"; "$unset"; "$addFields"; "$project"; "$replaceRoot"; "$replaceWith" ]
@@ -248,8 +254,7 @@ let in_updates = [ "$set"; "$unset"; "$addFields"; "$project"; "$replaceRoot"; "
 let check_stage : Bson.t -> unit = function
   | Document [ (name, _) ] when List.mem name in_updates -> ()
   | Document [ _ ] as stage -> ( match Aggregate.compile [ stage ] with _ -> () | exception Refused.Refused (code, _) when code <> 40324 -> ())
-  | Document _ -> Refused.refuse 40323 "A pipeline stage specification object must contain exactly one field."
-  | _ -> Refused.refuse 14 "Each element of the 'pipeline' array must be an object"
+  | _ -> Refused.refuse 40323 "A pipeline stage specification object must contain exactly one field."
 
 let check_change u =
   Hint.check u.hint;
@@ -271,12 +276,12 @@ let update_all (ask : Ask.t) =
   let upserted (index, did) = Option.map (fun id -> Bson.doc [ ("index", Int index); ("_id", id) ]) did.upserted in
   let upserted = match List.filter_map upserted (List.rev outcome.did) with [] -> [] | l -> [ ("upserted", Bson.Array l) ] in
   Answer.values
-    ([ ("n", total outcome (fun did -> did.n)) ] @ again outcome @ [ ("nModified", total outcome (fun did -> did.modified)) ] @ upserted @ errors outcome)
+    ([ ("n", total outcome (fun did -> did.n)) ] @ errors outcome @ again outcome @ upserted @ [ ("nModified", total outcome (fun did -> did.modified)) ])
 
 let delete_statement =
   Fields.(make ~needed:[ "q"; "limit" ] [ ("q", Object); ("limit", Any); ("collation", Object); ("hint", Any) ])
 
-let delete_fields = shared @ Fields.[ ("deletes", Each delete_statement); ("let", Object) ]
+let delete_fields = shared @ Fields.[ ("deletes", Each (Part delete_statement)); ("let", Object) ]
 
 let delete_all (ask : Ask.t) =
   let into = into ask (Ask.collection ask) and vars = Ask.vars ask ask.cmd in
@@ -293,7 +298,7 @@ let delete_all (ask : Ask.t) =
     delete ask into ~vars index ~selector:(Fields.object_ s "q") ~multi ~hint
   in
   let outcome = run ask ~ordered:(is_ordered ask) (List.mapi statement (batch ask "deletes")) in
-  Answer.values ([ ("n", total outcome (fun did -> did.n)) ] @ again outcome @ errors outcome)
+  Answer.values ([ ("n", total outcome (fun did -> did.n)) ] @ errors outcome @ again outcome)
 
 (* ---- one document, and what it was -------------------------------------------------------------------------------- *)
 
@@ -306,10 +311,10 @@ let changed (ask : Ask.t) into vars tx =
   let flag = Fields.flag cmd and c = into.collection in
   let filters = match Fields.list cmd "arrayFilters" with [] -> None | l -> Some l in
   let query = Fields.object_ cmd "query" and projection = Projection.compile (Fields.object_ cmd "fields") in
-  let selector = hinted into tx (Bson.get cmd "hint") query in
+  let selector, sort = hinted into tx (Bson.get cmd "hint") query (Fields.object_ cmd "sort") in
   let what = if flag "remove" then `Remove else `Update (changes_of "Update" (Bson.get cmd "update")) in
   let before, after, r =
-    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~sort:(Fields.object_ cmd "sort") ~upsert:(flag "upsert") ?filters ?vars ~make_id:(made_id ask) c selector what
+    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~sort ~upsert:(flag "upsert") ?filters ?vars ~make_id:(made_id ask) c selector what
   in
   let shown doc =
     let position = if Projection.positional projection then Matcher.position (Matcher.compile ?vars query) doc else None in
