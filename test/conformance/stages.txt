@@ -132,3 +132,11 @@
 => [{"d":{"$date":{"$numberLong":"1706659200000"}},"v":{"$numberInt":"1"}},{"d":{"$date":{"$numberLong":"1709164800000"}},"v":{"$numberInt":"2"}},{"d":{"$date":{"$numberLong":"1711670400000"}}},{"d":{"$date":{"$numberLong":"1711756800000"}},"v":{"$numberInt":"4"}},{"d":{"$date":{"$numberLong":"1711843200000"}},"v":{"$numberInt":"8"}},{"d":{"$date":{"$numberLong":"1711886400000"}},"v":{"$numberInt":"16"}}]
 {"from":"days","ask":[{"$densify":{"field":"d","range":{"step":45,"unit":"day","bounds":[{"$date":"2024-01-01T00:00:00Z"},{"$date":"2024-04-01T00:00:00Z"}]}}},{"$project":{"_id":0}}]}
 => [{"d":{"$date":{"$numberLong":"1704067200000"}}},{"d":{"$date":{"$numberLong":"1706659200000"}},"v":{"$numberInt":"1"}},{"d":{"$date":{"$numberLong":"1707955200000"}}},{"d":{"$date":{"$numberLong":"1709164800000"}},"v":{"$numberInt":"2"}},{"d":{"$date":{"$numberLong":"1711756800000"}},"v":{"$numberInt":"4"}},{"d":{"$date":{"$numberLong":"1711843200000"}},"v":{"$numberInt":"8"}},{"d":{"$date":{"$numberLong":"1711886400000"}},"v":{"$numberInt":"16"}}]
+
+# A pattern leads to the texts that it matches.
+{"from":"links","ask":[{"$match":{"_id":1}},{"$graphLookup":{"from":"others","startWith":{"$literal":{"$regularExpression":{"pattern":"^c","options":""}}},"connectFromField":"tag","connectToField":"tag","as":"o"}},{"$project":{"o":{"$sortArray":{"input":"$o._id","sortBy":1}}}}]}
+=> [{"_id":{"$numberInt":"1"},"o":[{"$numberInt":"101"},{"$numberInt":"103"}]}]
+
+# Its restriction knows the variables around it.
+{"from":"links","ask":[{"$match":{"_id":{"$lte":2}}},{"$sort":{"_id":1}},{"$lookup":{"from":"others","let":{"n":"$_id"},"pipeline":[{"$match":{"_id":101}},{"$graphLookup":{"from":"others","startWith":[1,2],"connectFromField":"next","connectToField":"owner","as":"o","restrictSearchWithMatch":{"$expr":{"$ne":["$owner","$$n"]}}}},{"$project":{"o":{"$sortArray":{"input":"$o._id","sortBy":1}}}}],"as":"l"}}]}
+=> [{"_id":{"$numberInt":"1"},"k":[{"$numberInt":"1"},{"$numberInt":"5"}],"l":[{"_id":{"$numberInt":"101"},"o":[{"$numberInt":"102"},{"$numberInt":"103"},{"$numberInt":"104"}]}]},{"_id":{"$numberInt":"2"},"l":[{"_id":{"$numberInt":"101"},"o":[{"$numberInt":"101"},{"$numberInt":"104"}]}]}]

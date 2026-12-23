@@ -29,9 +29,9 @@ let found from ~limit (selector : Bson.t) =
   let is_one_id = match selector with Document [ ("_id", v) ] -> not (Matcher.is_condition v) | _ -> false in
   Found { from; most = (match limit with _ when is_one_id -> 1 | Some 0 | None -> max_int | Some limit -> limit) }
 
-type t = { table : (int64, cursor) Hashtbl.t; mutable bytes : int }
+type t = { table : (int64, cursor) Hashtbl.t; mutable bytes : int; mutable opened : int; mutable timed_out : int }
 
-let create () = { table = Hashtbl.create 16; bytes = 0 }
+let create () = { table = Hashtbl.create 16; bytes = 0; opened = 0; timed_out = 0 }
 let count t = Hashtbl.length t.table
 let to_list t = List.of_seq (Hashtbl.to_seq_values t.table)
 
@@ -62,6 +62,7 @@ let add t ~id ~ns ~owner ?session ?transaction ?snapshot ~asked ?(no_timeout = f
   if count t >= most then Refused.refuse 146 "there are %d open cursors, and no more are possible" most;
   if t.bytes + bytes > most_bytes then Refused.refuse 146 "the results that open cursors keep are too large in all";
   t.bytes <- t.bytes + bytes;
+  t.opened <- t.opened + 1;
   Hashtbl.replace t.table id
     { id; ns; owner; session; transaction; snapshot; asked; source; bytes; no_timeout; left; used = Unix.gettimeofday (); busy = None }
 
@@ -91,4 +92,14 @@ let expire t ~known ~unused_ms =
   let ended c =
     c.busy = None && match c.session with Some key -> not (known key) | None -> (not c.no_timeout) && now -. c.used > float_of_int unused_ms /. 1000.
   in
-  List.iter (remove t) (those t ended)
+  let ended = those t ended in
+  t.timed_out <- t.timed_out + List.length ended;
+  List.iter (remove t) ended
+
+(* ---- in numbers -------------------------------------------------------------------------------------------- *)
+
+let bson t =
+  let long n = Bson.Int64 (Int64.of_int n) in
+  let those which = long (List.length (those t which)) in
+  let now = Bson.doc [ ("noTimeout", those (fun c -> c.no_timeout)); ("pinned", those (fun c -> c.busy <> None)); ("total", long (count t)) ] in
+  Bson.doc [ ("open", now); ("timedOut", long t.timed_out); ("totalOpened", long t.opened) ]

@@ -6,7 +6,6 @@ type query = {
   skip : int;
   limit : int;
   projection : Projection.t;
-  position : Bson.t -> int option;
   scored : bool;
   score : (Bson.t -> float option) option;
 }
@@ -19,7 +18,7 @@ let query ?vars ?text (q : Backend.query) =
   let can_be_scored = Option.is_some asked in
   let vars = if can_be_scored then Some (Scored.known (Option.value ~default:[] vars)) else vars in
   let projection = Projection.compile ?vars q.fields in
-  let position = Projection.position projection (lazy selector) in
+  if Projection.positional projection then Matcher.check_positional selector;
   let order = Sorter.of_find ~scored:can_be_scored q.sort in
   if can_be_scored && Sorter.natural order then Refused.refuse 2 "text expression not allowed with $natural sort order";
   let order = if Matcher.id selector = None || Sorter.natural order then order else Sorter.none in
@@ -31,16 +30,20 @@ let query ?vars ?text (q : Backend.query) =
       (Matcher.with_text selector (Doc { reads = None; holds = (fun doc -> Option.is_some (score doc)) }), Some score)
     | _ -> (selector, None)
   in
-  { selector; projection; position; order; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
+  { selector; projection; order; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
 
 let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 
 let with_score q doc = match Option.bind q.score (fun score -> score doc) with Some score -> Scored.put score doc | None -> doc
 
-let project q doc =
-  let doc = with_score q doc in
-  let shown = Projection.apply ?position:(q.position doc) q.projection doc in
-  if q.scored then Scored.bare shown else shown
+let project q =
+  let position = if Projection.positional q.projection then Matcher.position q.selector else Fun.const None in
+  let show doc = Projection.apply ?position:(position doc) q.projection doc in
+  if q.scored then fun doc -> Scored.bare (show (with_score q doc)) else if q.projection == Projection.none then Fun.id else show
+
+let project_changed ~after q =
+  if after && Projection.positional q.projection then Refused.refuse 2 "cannot use a positional projection and return the new document";
+  project q
 
 (* ---- moves -------------------------------------------------------------------------------------------- *)
 
@@ -83,7 +86,11 @@ type shown =
   | First of { first : row array; more : bool } (* of a window, in order. There are [more] behind them *)
 
 let nowhere = -1
-let row q (place, doc) = { id = Diff.doc_id doc; doc = project q doc; key = Sorter.key q.order (with_score q doc); place }
+
+let row q =
+  let project = project q in
+  fun (place, doc) -> { id = Diff.doc_id doc; doc = project doc; key = Sorter.key q.order (with_score q doc); place }
+
 let added r = come r.id r.doc
 
 (* none for documents of which only the collection knows which comes first *)

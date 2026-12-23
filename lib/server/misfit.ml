@@ -3,6 +3,8 @@ open Query
 let empty = Bson.Document []
 let matches selector doc = Matcher.matches (Matcher.compile selector) doc
 let because why = ("reason", Bson.str why)
+let never_met = because "expression always evaluates to false"
+let error code why = Bson.doc [ ("code", Int code); ("codeName", String (Codes.name code)); ("errmsg", String why) ]
 let numbered l = List.mapi (fun i x -> (i, x)) l
 let entry name ?(told = []) (index, details) = Bson.Document ((("index", Bson.Int index) :: told) @ [ (name, details) ])
 
@@ -24,7 +26,7 @@ let order s =
   let of_types (types, rules) = match wanted with Some t when not (List.mem t types) -> [] | _ -> rules in
   List.concat_map of_types for_types @ for_all
 
-let told s = List.filter (fun (k, _) -> k = "title" || k = "description") (Bson.fields s)
+let told s = List.filter_map (fun name -> Option.map (fun v -> (name, v)) (Bson.get s name)) [ "title"; "description" ]
 let texts l = Bson.Array (List.map Bson.str l)
 let names = function Bson.Array l -> List.filter_map (function Bson.String s -> Some s | _ -> None) l | _ -> []
 let items = function Bson.Array l -> l | _ -> []
@@ -97,7 +99,7 @@ and broken name arg v ~rules =
     let one (i, s) =
       match Option.map (schema s) (List.nth_opt elements i) with
       | None | Some [] -> None
-      | Some l -> Some (Bson.doc [ ("itemIndex", Int i); ("details", Array l) ])
+      | Some l -> Some (Bson.doc [ ("itemIndex", Int64 (Int64.of_int i)); ("details", Array l) ])
     in
     [ ("details", Array (List.filter_map one (numbered (items arg)))) ]
   | "minProperties" | "maxProperties" ->
@@ -137,6 +139,7 @@ and broken name arg v ~rules =
 let clauses selector =
   let of_field (name, v) =
     match v with
+    | _ when name = "$comment" -> []
     | Bson.Document ((op, _) :: _ :: _ as ops) when Bson.is_operator_key op && not (Bson.is_operator_key name || List.mem_assoc "$regex" ops) ->
       List.map (fun op -> Bson.Document [ (name, Bson.Document [ op ]) ]) ops
     | _ -> [ Bson.Document [ (name, v) ] ]
@@ -197,6 +200,20 @@ let reason op arg ~holds =
 
 let say op fields = Bson.Document (("operatorName", Bson.str op) :: fields)
 
+let expression ~holds specified e doc =
+  let why =
+    match Expr.run (Expr.compile e) doc with
+    | exception Refused.Refused (code, why) -> [ because "failed to evaluate aggregation expression"; ("details", error code why) ]
+    | v ->
+      because (if holds then "expression did match" else "expression did not match") :: (if v == Expr.missing then [] else [ ("expressionResult", v) ])
+  in
+  say "$expr" (specified :: why)
+
+(* No document can be an array. *)
+let is_never_met s =
+  let wanted name = match Bson.get s name with None -> true | Some (String t) -> t = "object" | Some types -> List.mem "object" (names types) in
+  not (wanted "bsonType" && wanted "type")
+
 (* [holds] if that it matches is what is wrong, as below [$not] *)
 let rec details ~holds selector doc =
   match clauses selector with
@@ -204,7 +221,9 @@ let rec details ~holds selector doc =
   | several -> say "$and" [ (if holds then "clausesSatisfied" else "clausesNotSatisfied"), those ~holds several doc ]
 
 and those ~holds selectors doc =
-  let one (i, s) = if matches s doc = holds then Some (entry "details" (i, details ~holds s doc)) else None in
+  let is_wrong s = match matches s doc with met -> met = holds | exception Refused.Refused _ -> true in
+  let title : Bson.t -> _ = function Document [ ("$jsonSchema", s) ] -> told s | _ -> [] in
+  let one (i, s) = if is_wrong s then Some (entry "details" ~told:(title s) (i, details ~holds s doc)) else None in
   Bson.Array (List.filter_map one (numbered selectors))
 
 and clause ~holds selector doc =
@@ -212,10 +231,11 @@ and clause ~holds selector doc =
   match selector with
   | Document [ (("$and" | "$or") as op, Array l) ] -> say op [ ((if holds then "clausesSatisfied" else "clausesNotSatisfied"), those ~holds l doc) ]
   | Document [ ("$nor", Array l) ] -> say "$nor" [ ((if holds then "clausesNotSatisfied" else "clausesSatisfied"), those ~holds:(not holds) l doc) ]
-  | Document [ ("$jsonSchema", _) ] when holds -> say "$jsonSchema" [ specified; because "schema matched" ]
+  | Document [ ("$jsonSchema", _) ] when holds -> say "$jsonSchema" [ because "schema matched" ]
+  | Document [ ("$jsonSchema", s) ] when is_never_met s -> say "$jsonSchema" [ specified; never_met ]
   | Document [ ("$jsonSchema", s) ] -> say "$jsonSchema" (told s @ [ ("schemaRulesNotSatisfied", Array (schema s doc)) ])
-  | Document [ ("$expr", _) ] ->
-    say "$expr" [ specified; because (if holds then "expression did match" else "expression did not match"); ("expressionResult", Bool holds) ]
+  | Document [ ("$expr", e) ] -> expression ~holds specified e doc
+  | Document [ (_, Document [ (("$all" as op), Array []) ]) ] -> say op [ specified; never_met ]
   | Document [ (path, Document [ ("$not", condition) ]) ] -> say "$not" [ ("details", details ~holds:(not holds) (Document [ (path, condition) ]) doc) ]
   | Document [ (path, condition) ] -> (
     let op, arg =
@@ -238,5 +258,21 @@ and clause ~holds selector doc =
         say op ([ specified; because why; shown values ] @ if op = "$type" then one_or_more "consideredType" types else []))
   | _ -> empty
 
+(* what MongoDB finds no words for *)
+let rec constant selector =
+  let of_clause : Bson.t -> _ = function
+    | Document [ (("$alwaysTrue" | "$alwaysFalse"), _) ] as clause -> Some clause
+    | Document [ (("$and" | "$or" | "$nor"), Array l) ] -> List.find_map constant l
+    | _ -> None
+  in
+  List.find_map of_clause (clauses selector)
+
 let info ~rule doc =
-  Bson.doc [ ("failingDocumentId", Option.value ~default:Bson.Null (Bson.get doc "_id")); ("details", details ~holds:false rule doc) ]
+  let why =
+    match constant rule with
+    | None -> [ ("details", details ~holds:false rule doc) ]
+    | Some clause ->
+      [ ("note", Bson.str "failed to generate document validation error");
+        ("details", error 4994600 ("Cannot generate validation error details: no annotation found for expression " ^ Shown.value clause)) ]
+  in
+  Bson.Document (("failingDocumentId", Option.value ~default:Bson.Null (Bson.get doc "_id")) :: why)

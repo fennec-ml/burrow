@@ -31,7 +31,7 @@ let rec to_json : t -> J.t = function
   | Binary { subtype; data } ->
       J.Obj [ ("$binary", J.Obj [ ("base64", J.String (Base64.encode data)); ("subType", J.String (Printf.sprintf "%02x" subtype)) ]) ]
   | Regex { pattern; options } ->
-      J.Obj [ ("$regularExpression", J.Obj [ ("pattern", J.String pattern); ("options", J.String options) ]) ]
+      J.Obj [ ("$regularExpression", J.Obj [ ("pattern", J.String pattern); ("options", J.String (Codec.in_order options)) ]) ]
   | Decimal128 s -> J.Obj [ ("$numberDecimal", J.String s) ]
   | Code c -> J.Obj [ ("$code", J.String c) ]
   | Code_with_scope (c, kvs) ->
@@ -42,72 +42,89 @@ let rec to_json : t -> J.t = function
 
 (* ---- extended-JSON AST -> Bson.t (canonical or relaxed) ------------------ *)
 
-let int64_of_json = function
-  | J.String s -> ( match Int64.of_string_opt s with Some n -> n | None -> 0L)
-  | J.Number f -> Int64.of_float f
-  | _ -> 0L
+(* An object with one of these names is what the name says, and nothing else can be in it. *)
+let names =
+  [ "$oid"; "$date"; "$numberInt"; "$numberLong"; "$numberDouble"; "$numberDecimal"; "$binary"; "$uuid"; "$regularExpression"; "$timestamp"; "$code";
+    "$symbol"; "$minKey"; "$maxKey"; "$undefined"; "$dbPointer" ]
 
-let int_of_json = function
-  | J.String s -> ( match int_of_string_opt s with Some n -> n | None -> 0)
-  | J.Number f -> int_of_float f
-  | _ -> 0
+let consists_of chars s = String.for_all (String.contains chars) s
+let whole s = if consists_of "-0123456789" s then Int64.of_string_opt s else None
 
-let float_of_ejson_string = function
-  | "Infinity" -> Float.infinity
-  | "-Infinity" -> Float.neg_infinity
-  | "NaN" -> Float.nan
-  | s -> ( match float_of_string_opt s with Some f -> f | None -> 0.)
+let double = function
+  | "Infinity" -> Some Float.infinity
+  | "-Infinity" -> Some Float.neg_infinity
+  | "NaN" -> Some Float.nan
+  | s -> if consists_of "+-.0123456789eE" s then float_of_string_opt s else None
 
-let float_of_json = function
-  | J.String s -> float_of_ejson_string s
-  | J.Number f -> f
-  | _ -> 0.
+let int32 f = if Float.is_integer f && f >= 0. && f < 4294967296. then Some (Int64.to_int (Int64.of_float f)) else None
 
-let whole f =
-  let n = Int64.of_float f in
-  if Int64.equal (Int64.of_int (Int64.to_int n)) n then Int (Int64.to_int n) else Int64 n
+let binary base64 kind =
+  match (Base64.decode base64, if consists_of "0123456789abcdefABCDEF" kind then int_of_string_opt ("0x" ^ kind) else None) with
+  | Some data, Some subtype when subtype < 256 -> Some (Binary { subtype; data })
+  | _ -> None
 
-let binary base64 subtype =
-  Binary
-    { data = Option.value ~default:"" (Base64.decode base64);
-      subtype = Option.value ~default:0 (int_of_string_opt ("0x" ^ subtype)) }
+let uuid s = match Notation.of_uuid s with data -> Some (Binary { subtype = 4; data }) | exception Notation.Unfit -> None
+let regex pattern options = if String.contains (pattern ^ options) '\000' then None else Some (Regex { pattern; options = Codec.in_order options })
+
+(* what an object says by these two names, in whatever order *)
+let both a b = function
+  | [ (x, v); (y, w) ] when x = a && y = b -> Some (v, w)
+  | [ (y, w); (x, v) ] when x = a && y = b -> Some (v, w)
+  | _ -> None
+
+let of_number f =
+  if Float.is_integer f && Float.abs f < J.int_cutoff then
+    let n = Int64.of_float f in
+    if Int64.equal (Int64.of_int (Int64.to_int n)) n then Int (Int64.to_int n) else Int64 n
+  else Float f
 
 let rec of_json : J.t -> t = function
   | J.Null -> Null
   | J.Bool b -> Bool b
-  | J.Number f -> if Float.is_integer f && Float.abs f < J.int_cutoff then whole f else Float f
+  | J.Number f -> of_number f
   | J.String s -> String s
   | J.List xs -> Array (List.map of_json xs)
-  | J.Obj kvs -> of_assoc kvs
+  | J.Obj fields -> (
+    match List.find_opt (fun (name, _) -> String.starts_with ~prefix:"$" name && List.mem name names) fields with
+    | Some (name, _) -> ( match meant fields with Some v -> v | None -> raise (J.Parse_error ("malformed " ^ name ^ " in extended JSON")))
+    | None -> (
+      (* as it was written before there was $regularExpression; in a selector it means the same *)
+      match both "$regex" "$options" fields with
+      | Some (String pattern, String options) -> Regex { pattern; options }
+      | _ -> of_fields fields))
 
-and of_assoc kvs =
-  match kvs with
-  | [ ("$oid", J.String s) ] -> oid s
-  | [ ("$date", J.Obj [ ("$numberLong", n) ]) ] -> Date (int64_of_json n)
-  | [ ("$date", J.Number ms) ] -> Date (Int64.of_float ms)
-  | [ ("$date", J.String s) ] when Option.is_some (Date_text.read Calendar.utc s) -> Date (Option.get (Date_text.read Calendar.utc s))
-  | [ ("$numberLong", n) ] -> Int64 (int64_of_json n)
-  | [ ("$numberInt", n) ] -> Int (int_of_json n)
-  | [ ("$numberDouble", n) ] -> Float (float_of_json n)
-  | [ ("$numberDecimal", J.String s) ] -> Decimal128 (Option.fold ~none:s ~some:Decimal.to_string (Decimal.of_string s))
-  | [ ("$symbol", J.String s) ] -> Symbol s
-  | [ ("$timestamp", J.Obj ts) ] ->
-      let g k = match List.assoc_opt k ts with Some v -> int_of_json v | None -> 0 in
-      Timestamp { t = g "t"; i = g "i" }
-  | [ ("$minKey", _) ] -> Min_key
-  | [ ("$maxKey", _) ] -> Max_key
-  | [ ("$binary", J.Obj b) ] ->
-      let g k = match List.assoc_opt k b with Some (J.String s) -> s | _ -> "" in
-      binary (g "base64") (g "subType")
-  | [ ("$binary", J.String data); ("$type", J.String st) ] -> binary data st
-  | [ ("$regularExpression", J.Obj r) ] ->
-      let g k = match List.assoc_opt k r with Some (J.String s) -> s | _ -> "" in
-      Regex { pattern = g "pattern"; options = g "options" }
-  | [ ("$regex", J.String p); ("$options", J.String o) ] -> Regex { pattern = p; options = o }
-  | [ ("$code", J.String c) ] -> Code c
-  | [ ("$code", J.String c); ("$scope", J.Obj s) ] ->
-      Code_with_scope (c, List.map (fun (k, v) -> (k, of_json v)) s)
-  | _ -> Document (List.map (fun (k, v) -> (k, of_json v)) kvs)
+and of_fields fields =
+  let field (name, v) = if String.contains name '\000' then raise (J.Parse_error "a name with a zero byte") else (name, of_json v) in
+  Document (List.map field fields)
+
+and meant : (string * J.t) list -> t option = function
+  | [ ("$oid", String s) ] -> object_id_of_string s
+  | [ ("$date", String s) ] -> Option.map (fun ms -> Date ms) (Date_text.read_iso s)
+  | [ ("$date", Obj [ ("$numberLong", String s) ]) ] -> Option.map (fun ms -> Date ms) (whole s)
+  (* as Meteor has it, and MongoDB's tools of long ago *)
+  | [ ("$date", Number ms) ] when Float.abs ms < 9e18 -> Some (Date (Int64.of_float ms))
+  | [ ("$numberInt", String s) ] -> (
+    match whole s with Some n when Int64.equal n (Int64.of_int32 (Int64.to_int32 n)) -> Some (Int (Int64.to_int n)) | _ -> None)
+  | [ ("$numberLong", String s) ] -> Option.map (fun n -> Int64 n) (whole s)
+  | [ ("$numberDouble", String s) ] -> Option.map (fun f -> Float f) (double s)
+  | [ ("$numberDecimal", String s) ] -> Option.map (fun d -> Decimal128 (Decimal.to_string d)) (Decimal.of_string ~exact:true s)
+  | [ ("$binary", Obj d) ] -> ( match both "base64" "subType" d with Some (String data, String kind) -> binary data kind | _ -> None)
+  | [ ("$uuid", String s) ] -> uuid s
+  | [ ("$regularExpression", Obj d) ] -> ( match both "pattern" "options" d with Some (String pattern, String options) -> regex pattern options | _ -> None)
+  | [ ("$timestamp", Obj d) ] -> (
+    match both "t" "i" d with
+    | Some (Number t, Number i) -> ( match (int32 t, int32 i) with Some t, Some i -> Some (Timestamp { t; i }) | _ -> None)
+    | _ -> None)
+  | [ ("$code", String s) ] -> Some (Code s)
+  | [ ("$symbol", String s) ] -> Some (Symbol s)
+  | [ ("$minKey", Number 1.) ] -> Some Min_key
+  | [ ("$maxKey", Number 1.) ] -> Some Max_key
+  | [ ("$undefined", Bool true) ] -> Some Null
+  | [ ("$dbPointer", Obj d) ] -> ( match both "$ref" "$id" d with Some ((String _ as name), id) -> Some (of_fields [ ("$ref", name); ("$id", id) ]) | _ -> None)
+  | d -> (
+    match both "$code" "$scope" d with
+    | Some (String s, (Obj _ as scope)) -> Some (Code_with_scope (s, fields (of_json scope)))
+    | _ -> ( match both "$binary" "$type" d with Some (String data, String kind) -> binary data kind | _ -> None))
 
 (* ---- Bson.t -> relaxed extended-JSON AST ---------------------------------
    What an HTTP API answers with: a number is JSON's, and a date can be read. What JSON's numbers cannot hold exactly, integers
@@ -137,5 +154,5 @@ let rec to_relaxed_json : t -> J.t = function
 let to_string b = J.to_string (to_json b)
 let to_relaxed_string b = J.to_string (to_relaxed_json b)
 let of_string s = of_json (J.parse s)
-let of_string_opt s = match J.parse_opt s with Some j -> Some (of_json j) | None -> None
+let of_string_opt s = match of_string s with v -> Some v | exception J.Parse_error _ -> None
 let list_of_string s = match J.parse s with J.List xs -> List.map of_json xs | other -> [ of_json other ]

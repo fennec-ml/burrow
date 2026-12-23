@@ -8,6 +8,7 @@ module Aggregate = Aggregate
 module Nearby = Nearby
 module Output = Output
 module Schema = Schema
+module Json_schema = Json_schema
 module Geo = Geo
 module Geojson = Geojson
 module Area = Area
