@@ -682,15 +682,15 @@ let cap_in t (w : Write.work) (c : collection) size =
 
 let cap t ?tx c ~size = change t ?tx (fun w -> cap_in t w c size; command t w c.Catalog.name "cap" (Bson.int size))
 
-type sizes = { documents : int; bytes : int; index_bytes : (string * int) list }
+type sizes = { documents : int; weight : int; exact : bool; bytes : int; index_bytes : (string * int) list }
 
-let sizes t c =
-  reading t (fun w ->
+let sizes t ?tx ?pace c =
+  reading t ?tx ?pace (fun w ->
       match Catalog.table w c with
-      | None -> { documents = 0; bytes = 0; index_bytes = [] }
+      | None -> { documents = 0; weight = 0; exact = true; bytes = 0; index_bytes = [] }
       | Some records ->
-        { documents = Store.entries w.txn records;
-          bytes = Store.bytes w.txn records;
+        let weight, exact = Reader.weight w c in
+        { documents = Store.entries w.txn records; weight; exact; bytes = Store.bytes w.txn records;
           index_bytes = List.map (fun (i : Catalog.index) -> (i.spec.name, Store.bytes w.txn i.table)) c.indexes })
 
 (* ---- notes -------------------------------------------------------------------------------------------------------- *)

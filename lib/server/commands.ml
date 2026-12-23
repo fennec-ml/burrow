@@ -113,11 +113,17 @@ let status =
     command "burrowOplog" Reads log_fields log ]
 
 let replica_set =
-  [ command "replSetGetStatus" Reads ~admin:true [ ("initialSync", Any) ] Hello.status;
-    command "replSetGetConfig" Reads ~admin:true [ ("commitmentStatus", Flag); ("includeNewlyAdded", Flag) ] Hello.config;
-    command "replSetInitiate" Writes ~admin:true [] Hello.initiate;
-    command "replSetStepDown" Writes ~admin:true [ ("secondaryCatchUpPeriodSecs", Any); ("force", Flag) ] Hello.step_down;
-    command "replSetGetRBID" Reads ~admin:true [] Hello.rollback_id ]
+  let still_primary = Member.as_primary "primaries can't modify maintenance mode" and no_source = Member.as_primary "primaries don't sync" in
+  let frozen = Member.as_primary "Cannot freeze node when primary or running for election, state: Primary" in
+  [ command "replSetGetStatus" Reads ~admin:true [ ("initialSync", Any) ] Member.status;
+    command "replSetGetConfig" Reads ~admin:true [ ("commitmentStatus", Flag); ("includeNewlyAdded", Flag) ] Member.config;
+    command "replSetInitiate" Reads ~admin:true [] Member.initiate;
+    command "replSetReconfig" Reads ~admin:true [ ("replSetReconfig", Object); ("force", Flag); ("maxTimeMS", Any) ] Member.configure;
+    command "replSetStepDown" Reads ~admin:true Member.step_down_fields Member.step_down;
+    command "replSetFreeze" Reads ~admin:true [] frozen;
+    command "replSetMaintenance" Reads ~admin:true [] still_primary;
+    command "replSetSyncFrom" Reads ~admin:true [] no_source;
+    command "replSetGetRBID" Reads ~admin:true [] Member.rollback_id ]
 
 let users =
   let some_roles name = [ (name, Fields.Text); ("roles", List) ] and some_privileges name = Fields.[ (name, Text); ("privileges", List) ] in

@@ -90,4 +90,4 @@ let databases (ask : Ask.t) =
   let shown = selected ask (List.map snd all) in
   let total = List.fold_left (fun n (used, doc) -> if List.memq doc shown then n + used else n) 0 all in
   Answer.values
-    (("databases", Bson.Array shown) :: if only_names then [] else [ ("totalSize", Bson.Int total); ("totalSizeMb", Int (total / 1_000_000)) ])
+    (("databases", Bson.Array shown) :: if only_names then [] else [ ("totalSize", Bson.Int64 (Int64.of_int total)); ("totalSizeMb", Int64 (Int64.of_int (total / 1_000_000))) ])

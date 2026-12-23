@@ -188,7 +188,8 @@ let rules : (string * rule) list =
       ("currentOp", Needs (fun ask -> if Fields.flag ask.cmd "$ownOps" then [] else [ On_cluster "inprog" ]));
       ("killOp", Needs (fun ask -> if Operations.is_own ask then [] else [ On_cluster "killop" ]));
       ("replSetInitiate", on_cluster "replSetConfigure"); ("replSetReconfig", on_cluster "replSetConfigure"); ("replSetStepDown", on_cluster "replSetStateChange");
-      ("replSetFreeze", on_cluster "replSetStateChange"); ("replSetGetRBID", on_cluster "internal");
+      ("replSetFreeze", on_cluster "replSetStateChange"); ("replSetMaintenance", on_cluster "replSetStateChange");
+      ("replSetSyncFrom", on_cluster "replSetStateChange"); ("replSetGetRBID", on_cluster "internal");
       ("createUser", Needs creates_user); ("updateUser", Needs changes_user); ("dropUser", on_database "dropUser"); ("dropAllUsersFromDatabase", on_database "dropUser");
       ("grantRolesToUser", Needs (of_roles "grantRole")); ("revokeRolesFromUser", Needs (of_roles "revokeRole")); ("usersInfo", Needs sees_users);
       ("createRole", Needs (fun ask -> (database "createRole" ask.db :: of_roles "grantRole" ask) @ of_privileges "grantRole" ask));

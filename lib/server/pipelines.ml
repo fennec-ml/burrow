@@ -32,6 +32,7 @@ let stages (ask : Ask.t) =
   | None -> Fields.missing ask.name "pipeline"
 
 let name_of = function Bson.Document [ (name, _) ] -> name | _ -> Refused.refuse 40323 "A pipeline stage specification object must contain exactly one field."
+
 (* a stream of what happens in all databases is about all of them *)
 let databases (ask : Ask.t) =
   match Bson.get ask.cmd "pipeline" with
@@ -52,43 +53,12 @@ let check_cursor (ask : Ask.t) =
   | Some _ -> Refused.refuse 14 "cursor field must be missing or an object"
   | None -> if not (explains ask) then Refused.refuse 9 "The 'cursor' option is required, except for aggregate with the explain argument"
 
-(* ---- sources that are no documents of a collection ------------------------------------------------------- *)
-
+(* over documents that are of no collection *)
 let over (ask : Ask.t) ?vars docs stages =
   let read name selector =
     match Ask.existing ask name with Some (e, c) -> List.to_seq (Engine.find e ?tx:(Ask.tx ask) c selector) | None -> Seq.empty
   in
   Aggregate.run ~pace:(Ask.pace ask) ~read (Aggregate.compile ?vars stages) docs
-
-let collection_stats ask name spec =
-  let e, c = Ask.there ask name in
-  let t = Sizes.of_ e c in
-  let part name fields = if Bson.get spec name = None then [] else fields in
-  Bson.Document
-    ([ ("ns", Bson.str (Ask.namespace ask name)); ("host", String (Status.host ask)); ("localTime", Answer.now ()) ]
-    @ part "latencyStats" [ ("latencyStats", Bson.doc []) ]
-    @ part "storageStats" [ ("storageStats", Bson.Document (Sizes.of_collection t)) ]
-    @ part "count" [ ("count", Bson.Int t.documents) ])
-
-let index_stats ask name =
-  let _, c = Ask.there ask name in
-  let one spec =
-    Bson.doc
-      [ ("name", Option.get (Bson.get spec "name")); ("key", Option.get (Bson.get spec "key")); ("host", String (Status.host ask));
-        ("accesses", Bson.doc [ ("ops", Int64 0L); ("since", Answer.now ()) ]); ("spec", spec) ]
-  in
-  List.map one (Indexes.described c)
-
-(* What such a pipeline begins with, if it does. *)
-let source ask ?vars only : Bson.t list -> (Bson.t Seq.t * Bson.t list) option = function
-  | Document [ ("$documents", docs) ] :: rest when only = None -> Some (Aggregate.documents ?vars docs, rest)
-  | Document [ ("$currentOp", spec) ] :: rest when only = None -> Some (List.to_seq (Operations.in_progress ask ~all:(Fields.flag spec "allUsers")), rest)
-  | Document [ (("$listLocalSessions" | "$listSessions"), spec) ] :: rest -> Some (List.to_seq (Sessions.listed ask ~all:(Fields.flag spec "allUsers")), rest)
-  | Document [ ("$collStats", spec) ] :: rest -> Option.map (fun name -> (Seq.return (collection_stats ask name spec), rest)) only
-  | Document [ ("$indexStats", _) ] :: rest -> Option.map (fun name -> (List.to_seq (index_stats ask name), rest)) only
-  | Document [ ("$planCacheStats", _) ] :: rest -> Option.map (fun _ -> (Seq.empty, rest)) only
-  | Document [ ("$listSearchIndexes", _) ] :: _ -> Refused.refuse 31082 "Burrow has no search indexes"
-  | _ -> None
 
 (* ---- in a transaction --------------------------------------------------------------------------------------- *)
 
@@ -141,7 +111,7 @@ let run (ask : Ask.t) only stages =
   match (stages, only) with
   | Bson.Document [ ("$changeStream", spec) ] :: rest, _ -> Batches.first ask ~ns ~docs (Changes (watch ask only ?vars spec rest))
   | _ -> (
-    match (source ask ?vars only stages, only) with
+    match (Sources.of_ ask ?vars only stages, only) with
     | Some (docs, rest), _ -> Batches.all ask ~ns (over ask ?vars docs rest)
     | None, None -> need_collection stages
     | None, Some name -> (

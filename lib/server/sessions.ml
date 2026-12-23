@@ -42,10 +42,10 @@ let kill (ask : Ask.t) =
 
 (* ---- the end of a transaction --------------------------------------------------------------------------------- *)
 
-let ends (ask : Ask.t) f =
+let ends (ask : Ask.t) ~verb f =
   match (ask.session, Fields.long ask.cmd "txnNumber") with
   | Some key, Some number when Fields.there ask.cmd "autocommit" ->
-    if Fields.there ask.cmd "startTransaction" then Refused.refuse 263 "Cannot start a transaction with a %s" ask.name;
+    if Fields.there ask.cmd "startTransaction" then Refused.refuse 263 "Cannot start a transaction with %s" verb;
     let s = Session.get ask.server.sessions key in
     Eio.Mutex.use_ro s.lock (fun () -> f key s number);
     Cursors.end_transaction ask.server.cursors key;
@@ -64,7 +64,7 @@ let was_committed (ask : Ask.t) key (s : Session.t) number =
   | Written | Open _ | Aborted -> false
 
 let commit (ask : Ask.t) =
-  ends ask (fun key s number ->
+  ends ask ~verb:"a commit" (fun key s number ->
       if not (was_committed ask key s number) then begin
         let note e tx = Retries.remember e tx ~session:key number Transaction in
         Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number) ask.running ~note
@@ -72,7 +72,7 @@ let commit (ask : Ask.t) =
       Session.ended s number Committed)
 
 let abort (ask : Ask.t) =
-  ends ask (fun _ s number ->
+  ends ask ~verb:"an abort" (fun _ s number ->
       Transaction.abort (Session.open_transaction s number) "the transaction has been aborted";
       Session.ended s number Aborted)
 

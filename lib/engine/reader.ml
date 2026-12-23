@@ -204,10 +204,10 @@ let count (w : _ Catalog.work) c selector =
     in
     go 0
 
-let all_matching (w : _ Catalog.work) c selector =
+let all_matching (w : _ Catalog.work) c ?limit selector =
   match Catalog.table w c with
   | None -> Seq.empty
-  | Some records -> matching w records selector (told c selector (plan w c records selector no_order ~limited:false))
+  | Some records -> matching w records selector ?limit (told c selector (plan w c records selector no_order ~limited:(limit <> None)))
 
 (* where the documents lie; [None] if one of them has something that only OCaml knows *)
 let grouped (w : _ Catalog.work) by batches ~give =
@@ -224,6 +224,14 @@ let distinct w c selector key =
   | None ->
     let batches = all_matching w c selector in
     Distinct.values path (Seq.concat_map (fun batch -> List.to_seq (List.map (Raw.decode ~only:[ path.name ]) batch)) batches)
+
+let weighed = 100_000
+
+let weight (w : _ Catalog.work) c =
+  let of_batch = List.fold_left (fun n (raw : Raw.t) -> n + raw.size) in
+  let of_some = Seq.fold_left of_batch 0 (all_matching w c ~limit:weighed Matcher.all) in
+  let all = Option.fold ~none:0 ~some:(Store.entries w.txn) (Catalog.table w c) in
+  if all <= weighed then (of_some, true) else (int_of_float (float_of_int of_some /. float_of_int weighed *. float_of_int all), false)
 
 let get (w : _ Catalog.work) c id ~give =
   Option.bind (Catalog.table w c) (fun records -> Option.map give (Option.bind (Place.find w c id) (Store.find w.txn records)))

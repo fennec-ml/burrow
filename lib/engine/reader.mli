@@ -28,6 +28,10 @@ val project : Observer.query -> Raw.t -> Bson.t
 val count : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> int
 val distinct : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> string -> Bson.t list
 
+val weight : _ Catalog.work -> Catalog.collection -> int * bool
+(** The bytes of all documents by themselves, and whether that is exact: of more than a hundred thousand the first are weighed,
+    and the others taken to be like them. *)
+
 val get : _ Catalog.work -> Catalog.collection -> Bson.t -> give:(Raw.t -> 'a) -> 'a option
 (** The document with this [_id]. *)
 
