@@ -838,3 +838,29 @@
 => {"error":{"$numberInt":"17313"}}
 {"aggregate": "marks", "pipeline": [{"$limit": 1}, {"$unionWith": {"coll": "series", "pipeline": [{"$match": {"$text": {"$search": "xyz"}}}]}}], "cursor": {}}
 => {"error":{"$numberInt":"17313"}}
+
+# ---- $meta where no stage has found out anything: in the pipeline of an update, and in the $expr of a selector
+{"update": "marks", "updates": [{"q": {"$text": {"$search": "xyz"}}, "u": [{"$set": {"b": 1}}, {"$set": {"b": {"$meta": "textScore"}, "c": {"$ifNull": [{"$meta": "textScore"}, "none"]}}}], "multi": true}]}
+=> {"n":{"$numberInt":"4"},"nModified":{"$numberInt":"4"}}
+{"find": "marks", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x﻿yz","c":"none"},{"_id":{"$numberInt":"2"},"a":"xyz","c":"none"},{"_id":{"$numberInt":"3"},"a":"x́yz","c":"none"},{"_id":{"$numberInt":"4"},"a":"x^yz"},{"_id":{"$numberInt":"5"},"a":"﻿xyz x","c":"none"}]}}
+{"update": "marks", "updates": [{"q": {"_id": 1}, "u": [{"$set": {"c": [{"$type": {"$meta": "textScore"}}, {"$type": {"$meta": "score"}}, {"$type": {"$meta": "searchScore"}}, {"$type": {"$meta": "vectorSearchScore"}}, {"$type": {"$meta": "scoreDetails"}}, {"$type": {"$meta": "searchHighlights"}}, {"$type": {"$meta": "geoNearDistance"}}, {"$type": {"$meta": "geoNearPoint"}}, {"$type": {"$meta": "recordId"}}, {"$type": {"$meta": "sortKey"}}, {"$type": {"$meta": "indexKey"}}]}}]}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "marks", "filter": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x﻿yz","c":["missing","missing","missing","missing","missing","missing","missing","missing","missing","missing","missing"]}]}}
+{"findAndModify": "marks", "query": {"$text": {"$search": "xyz"}}, "sort": {"score": {"$meta": "textScore"}, "_id": 1}, "update": [{"$replaceWith": {"root": "$$ROOT", "d": {"$meta": "textScore"}}}], "fields": {"s": {"$meta": "textScore"}}, "new": true}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"2"},"root":{"_id":{"$numberInt":"2"},"a":"xyz","c":"none"},"s":{"$numberDouble":"1.1"}}}
+{"aggregate": "marks", "pipeline": [{"$match": {"$text": {"$search": "xyz"}}}, {"$merge": {"into": "marks", "whenMatched": [{"$set": {"c": {"$ifNull": [{"$meta": "textScore"}, "merged"]}}}]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "marks", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x﻿yz","c":"merged"},{"_id":{"$numberInt":"2"},"root":{"_id":{"$numberInt":"2"},"a":"xyz","c":"none"}},{"_id":{"$numberInt":"3"},"a":"x́yz","c":"merged"},{"_id":{"$numberInt":"4"},"a":"x^yz"},{"_id":{"$numberInt":"5"},"a":"﻿xyz x","c":"merged"}]}}
+{"find": "marks", "filter": {"$expr": {"$and": [{"$eq": [{"$type": {"$meta": "geoNearDistance"}}, "missing"]}, {"$eq": [{"$type": {"$meta": "sortKey"}}, "missing"]}]}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "marks", "filter": {"$expr": {"$eq": [{"$meta": "stream"}, 1]}}}
+=> {"error":{"$numberInt":"9692105"}}
+{"update": "marks", "updates": [{"q": {}, "u": [{"$set": {"c": {"$meta": "nothing"}}}]}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"17308"}}],"nModified":{"$numberInt":"0"}}
+{"aggregate": "marks", "pipeline": [{"$set": {"c": {"$meta": "geoNearDistance"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40218"}}
+{"aggregate": "marks", "pipeline": [{"$match": {"$text": {"$search": "xyz"}}}, {"$set": {"c": {"$meta": "searchScore"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40218"}}

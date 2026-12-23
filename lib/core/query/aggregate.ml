@@ -84,7 +84,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
   let vars = place.vars in
   let compile ~vars ~inside ?from stages =
     let indexes (host : host) = Option.fold ~none:[] ~some:host.indexes from in
-    compile { place with vars = (if inside = "$facet" then vars else { vars with scored = false }); inside = inside :: place.inside; indexes } stages
+    compile { place with vars = (if inside = "$facet" then vars else { vars with meta = Unknown }); inside = inside :: place.inside; indexes } stages
   in
   (* what sets a field inside of another needs that one *)
   let stage ?(kind = Other) ?(sets = []) reads flow =
@@ -169,7 +169,7 @@ and compile place specs =
   if List.compare_length_with (List.filter (( <> ) "$facet") place.inside) 20 > 0 then
     refuse 232 "Maximum number of nested sub-pipelines exceeded. Limit is 20";
   let scored = begins_with_text specs in
-  let place = if scored then { place with vars = { place.vars with scored = true }; asked = asked_first specs } else place in
+  let place = if scored then { place with vars = { place.vars with meta = Scores }; asked = asked_first specs } else place in
   let stages = List.concat_map (fun (name, spec) -> read place name spec) specs in
   List.iteri (check place ~last:(List.length specs - 1)) specs;
   let does_something = function { kind = Match [] | Skip 0; _ } -> false | _ -> true in
