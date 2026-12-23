@@ -1,6 +1,7 @@
-/* LMDB as Burrow uses it. mdb.c is not changed. It is taken in here as a whole, for it keeps most functions to itself, and
-   leaves.c and pages.c need some of them. A part of what it asks the system for is answered in another way: its pages are
-   written by disk.c, and its two locks among processes are those of lock.c, in the place of named semaphores. */
+/* LMDB as Burrow uses it. mdb.c is as it was released, but for one line, see dune. It is taken in here as a whole, for it keeps
+   most functions to itself, and leaves.c and pages.c need some of them. A part of what it asks the system for is answered in
+   another way: its pages are written by disk.c, and its two locks among processes are those of lock.c, in the place of named
+   semaphores. */
 
 #define _GNU_SOURCE 1
 
@@ -38,7 +39,7 @@ static int take(burrow_lock *l) { return (errno = burrow_lock_take(l, !in_a_hurr
 #define sem_wait(lock) take(lock)
 #define sem_post(lock) burrow_lock_give(lock)
 
-#include "mdb.c"
+#include "mdb_padded.c"
 
 #undef pwrite
 #undef writev

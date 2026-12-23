@@ -46,6 +46,17 @@ let%test_unit "a table of many entries, to its end" =
       check "backwards" (read ~rev:true () = List.rev all);
       check "the first of them" (read ~most:777 () = List.filteri (fun i _ -> i < 777) all))
 
+let%test_unit "records of any size, at any place" =
+  with_store (fun store ->
+      for seed = 1 to 12 do
+        Random.init seed;
+        write store (fun txn ->
+            let t = Store.db txn (string_of_int seed) in
+            (* now and then what is put into a page fills it to the last byte *)
+            let size () = if Random.int 10 = 0 then Random.int 8000 else Random.int 60 in
+            for _ = 1 to 3000 do Store.put txn t (Printf.sprintf "%05d" (Random.int 5000)) (String.make (size ()) 'x') done)
+      done)
+
 let%test_unit "a reader keeps its state, and is used again" =
   with_store (fun store ->
       let t = filled store in
