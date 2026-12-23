@@ -57,7 +57,9 @@ An address with a port lets [mongosh] and drivers in. By default only programs o
 {- A database has at most 4096 collections and indexes, and 64 terabytes. [max_dbs] and [map_size] of {!Burrow.Engine.open_} change that.}
 {- One write happens at a time. Hundreds of small ones that wait share a trip to the disk, but one that changes a million documents makes the others wait.}
 {- A read that lasts keeps the space of all that is deleted meanwhile from being used again. Cursors and {!Burrow_db.iter} read in parts for that reason.}
-{- A result has to fit into memory unless it is read in parts. [query_limit] refuses what is larger.}}
+{- A result has to fit into memory unless it is read in parts. [query_limit] refuses what is larger.}
+{- A sort that no index gives, and the groups of a pipeline, are in memory while it runs: one or two hundred bytes for each document or group.}
+{- What takes long lets the other fibers of the program go on every few milliseconds, but not in a transaction, and not inside of one document.}}
 
 {1 Finding what is slow}
 
