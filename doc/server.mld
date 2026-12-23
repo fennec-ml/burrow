@@ -69,6 +69,9 @@ by itself. Without them it is three days, and no more than a gigabyte. Pre- and 
 {- Encrypted fields are not there, nor is what only Atlas has, such as [$search] and [$vectorSearch].}
 {- A database lets one write happen at a time. They are short, and a read never waits for them. A unique index of a large collection takes long, and nobody
    else writes to its database until it is there.}
+{- A transaction stays within one database: what it asks of a second one is refused (263). Two that change the same document can both succeed, one after the
+   other, where a [mongod] refuses the second at once. If something that a transaction has read is different by then, its next command or its commit fails with
+   a write conflict (112), and drivers begin it again by themselves.}
 {- A command may take a gigabyte of memory, and is refused then (146). A single stage has no limit of its own, and [allowDiskUse] makes no difference, for nothing
    is sorted or grouped in files.}
 {- A database has at most 4096 collections and indexes.}
