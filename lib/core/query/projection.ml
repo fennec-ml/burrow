@@ -62,6 +62,7 @@ let rec grown t = of_nodes (List.rev_map (fun name -> (name, match Names.find na
 type reading = {
   stage : bool;  (* of $project, which has neither [$elemMatch] nor [a.$], and no [$slice] of its own *)
   compute : Bson.t -> Bson.t -> Bson.t;
+  collation : Collation.t option;
   mutable chosen : growing;
   mutable stay : bool option;  (* the other fields, once a field has told *)
   mutable cut : (string list * cut) list;
@@ -113,7 +114,7 @@ let element r path (v : Bson.t) =
   (match v with Document _ -> () | _ -> refuse 31274 "elemMatch: Invalid argument, object required, but got %s" (Schema.type_name v));
   if has_matched r then refuse 31255 "Cannot specify positional operator and $elemMatch";
   let name = match path with [ name ] -> name | _ -> refuse 31275 "Cannot use $elemMatch projection on a nested field" in
-  let test = Matcher.element v in
+  let test = Matcher.element ?collation:r.collation v in
   let found doc =
     match Option.map (List.find_opt test) (Bson.get_list doc name) with Some (Some e) -> Bson.Array [ e ] | _ -> missing
   in
@@ -167,7 +168,7 @@ let rec field r before (name, (v : Bson.t)) =
     tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
 (* What is constant is computed when all has been read, so a mistake in it is told only if there is no other. *)
-let computing ?(vars = []) ?(late = false) read =
+let computing ~vars ?(late = false) read =
   let vars = Expr.at_one_time vars in
   let read ~late =
     let made = ref 0 in
@@ -191,8 +192,8 @@ let rec paths_in tree =
   in
   List.concat_map paths tree.nodes
 
-let read ~stage compute fields =
-  let r = { stage; compute; chosen = seed; stay = None; cut = []; id = false; meta = false; element = false } in
+let read ~stage ?collation compute fields =
+  let r = { stage; compute; collation; chosen = seed; stay = None; cut = []; id = false; meta = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || r.meta || (r.element && r.cut = [])) in
   let chosen = grown r.chosen in
@@ -200,7 +201,7 @@ let read ~stage compute fields =
   let reads = if others then None else Option.map (List.append (paths_in tree)) (Expr.paths (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
-let read_all ~stage ?vars ?late fields = computing ?vars ?late (fun compute -> read ~stage compute fields)
+let read_all ~stage ?(vars = Vars.none) ?late fields = computing ~vars ?late (fun compute -> read ~stage ?collation:vars.collation compute fields)
 
 let compile ?vars (spec : Bson.t) =
   Limits.check_asked spec;
@@ -252,11 +253,11 @@ let leaves fields =
 let rec longest there rest growth =
   match (there, rest) with Fork _, [] -> there | _, [] -> growth | _ -> Fork (insert ~meets:longest seed rest growth)
 
-let add_fields ?vars ?late (spec : Bson.t) =
+let add_fields ?(vars = Vars.none) ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
     let leaves = leaves fields in
-    computing ?vars ?late @@ fun compute ->
+    computing ~vars ?late @@ fun compute ->
     { none with tree = grown (List.fold_left (fun all (path, v) -> insert ~meets:longest all path (Leaf (Compute (compute v)))) seed leaves) }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
 

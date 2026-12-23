@@ -21,9 +21,3 @@ let rec is_asked (v : Bson.t) =
   | Document fields -> List.exists (fun (_, v) -> is_asked v) fields
   | Array l -> List.exists is_asked l
   | _ -> false
-
-type vars = (string * Bson.t ref) list
-
-let unknown vars = List.filter (fun (name, _) -> name != field) vars
-let known vars = (field, ref Bson.Null) :: unknown vars
-let is_known vars = List.exists (fun (name, _) -> name == field) vars

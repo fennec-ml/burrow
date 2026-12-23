@@ -3,9 +3,9 @@ open Query
 
 type end_ = Bson.t * bool
 type interval = { from : end_; upto : end_ }
-type t = (string * interval list) list
+type t = { fields : (string * interval list) list; collated : bool }
 
-let none = []
+let none = { fields = []; collated = false }
 
 (* ---- the values that a selector names --------------------------------------------------------------------- *)
 
@@ -45,6 +45,7 @@ let rec of_condition : Matcher.condition -> Bson.t list = function
     Regex { pattern; options } :: prefix
   | Not conditions | Element { inner = Itself conditions; _ } -> List.concat_map of_condition conditions
   | Element { inner = Within test; _ } -> of_test test
+  | Collated { keys; _ } -> of_condition keys
   | Size _ | Place _ | Near _ | Never -> []
 
 and of_test : Matcher.test -> Bson.t list = function
@@ -164,27 +165,32 @@ let of_scan (spec : Key.spec) selector (scan : _ Plan.scan) =
     | Some { within = _ :: _ as within; _ } -> (if scan.backwards then List.rev else Fun.id) (List.map (interval places ~down:f.down) within)
     | _ -> List.map (fun row -> List.nth row i) rows
   in
-  List.mapi (fun i (f : Key.field) -> (f.name, distinct (List.filter not_empty (List.map turn (read i f))))) spec.fields
+  let fields = List.mapi (fun i (f : Key.field) -> (f.name, distinct (List.filter not_empty (List.map turn (read i f))))) spec.fields in
+  { fields; collated = Option.is_some spec.collation }
 
 (* the keys may have more than the fields, which are those of texts *)
 let whole (spec : Key.spec) =
   let is_down v = Option.fold ~none:false ~some:(fun n -> n < 0.) (Bson.as_float v) in
-  List.map (fun (name, v) -> (name, [ everything (is_down v) ])) (Bson.fields spec.keys)
+  { none with fields = List.map (fun (name, v) -> (name, [ everything (is_down v) ])) (Bson.fields spec.keys) }
 
 let is_everything i = match (i.from, i.upto) with ((Bson.Min_key, _), (Max_key, _)) | ((Max_key, _), (Min_key, _)) -> true | _ -> false
-let narrows t field = match List.assoc_opt field t with Some [ i ] -> not (is_everything i) | Some _ -> true | None -> false
+let narrows t field = match List.assoc_opt field t.fields with Some [ i ] -> not (is_everything i) | Some _ -> true | None -> false
 
-let same field a b = List.assoc_opt field a = List.assoc_opt field b
+let same field a b = List.assoc_opt field a.fields = List.assoc_opt field b.fields
 
 let ends t =
   let of_field (field, intervals) =
     match intervals with [] -> None | first :: _ -> Some (field, first.from, (List.nth intervals (List.length intervals - 1)).upto)
   in
-  List.filter_map of_field t
+  List.filter_map of_field t.fields
 
 let shown t =
-  let value v = if v == Path.empty then "undefined" else Shown.value v in
+  let value : Bson.t -> string = function
+    | v when v == Path.empty -> "undefined"
+    | String key when t.collated -> Shown.sort_key key
+    | v -> Shown.value v
+  in
   let text { from = from, first; upto = upto, last } =
     Bson.String (Printf.sprintf "%s%s, %s%s" (if first then "[" else "(") (value from) (value upto) (if last then "]" else ")"))
   in
-  Bson.Document (List.map (fun (field, l) -> (field, Bson.Array (List.map text l))) t)
+  Bson.Document (List.map (fun (field, l) -> (field, Bson.Array (List.map text l))) t.fields)

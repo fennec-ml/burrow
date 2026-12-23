@@ -10,13 +10,10 @@
 
 type t
 
-type vars = (string * Bson.t ref) list
-(** Variables from outside, as [$lookup] gives its pipeline. *)
-
-val at_one_time : vars -> vars
+val at_one_time : Vars.t -> Vars.t
 (** For what is read with several expressions: [$$NOW] is the same time in all of them. *)
 
-val compile : ?vars:vars -> ?late:bool -> Bson.t -> t
+val compile : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
 (** What is constant is computed at once, and what fails there is refused before there is a document.
     @param late everything is left until there is one, as in an update
     @raise Refused.Refused for an operator that does not exist or arguments it does not take *)

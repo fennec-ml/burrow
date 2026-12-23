@@ -1,23 +1,12 @@
 open Burrow
 open Query
 
-(* a document that has none of the fields is not in a sparse index *)
-let in_sparse (spec : Key.spec) : Bson.t =
-  match List.map (fun (f : Key.field) -> Bson.doc [ (f.name, Bson.doc [ ("$exists", Bson.bool true) ]) ]) spec.fields with
-  | [ only ] -> only
-  | several -> Bson.doc [ ("$or", Array several) ]
-
 let both a b : Bson.t = if a = Bson.Document [] then b else Bson.doc [ ("$and", Array [ a; b ]) ]
 let same keys (spec : Key.spec) = Bson.equal spec.keys keys
 
-let on_id =
-  let named name = Key.spec ~name (Bson.doc [ ("_id", Int 1) ]) in
-  let usual = named "_id_" in
-  fun c -> match Engine.kind c with Clustered { name; _ } -> [ named name ] | Series _ -> [] | Ordinary | Capped _ | View _ -> [ usual ]
-
 let index ?tx c (hint : Bson.t option) =
   let find is =
-    match List.filter (fun (spec : Key.spec) -> is spec && not spec.hidden) (on_id c @ Engine.indexes ?tx c) with
+    match List.filter (fun (spec : Key.spec) -> is spec && not spec.hidden) (Option.to_list (Engine.on_id c) @ Engine.indexes ?tx c) with
     | [ spec ] -> Some spec
     | [] -> Refused.refuse 2 "hint provided does not correspond to an existing index"
     | several ->
@@ -40,12 +29,7 @@ let keys cmd =
 
 let within ?tx c hint selector =
   if Option.is_some hint && Text_index.is_asked_in selector then Refused.refuse 2 "text and hint not allowed in same query";
-  match index ?tx c hint with
-  (* one of texts tells by itself what is in it *)
-  | Some { kind = Text; _ } -> selector
-  | Some { partial = Some (only, _); _ } -> both selector only
-  | Some ({ sparse = true; _ } as spec) -> both selector (in_sparse spec)
-  | Some _ | None -> selector
+  match index ?tx c hint with Some { kind = Wildcard; partial = Some (only, _); _ } -> both selector only | Some _ | None -> selector
 
 let backwards what (v : Bson.t) =
   match Option.map Float.to_int (Bson.as_float v) with

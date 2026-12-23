@@ -8,7 +8,7 @@
 
 open Burrow
 
-val conditions : Bson.t -> Bson.t list
+val conditions : ?collation:Query.Collation.t -> Bson.t -> Bson.t list
 (** All of which have to hold: none for a selector that every document meets. *)
 
 val is_never : Bson.t list -> bool
@@ -27,7 +27,7 @@ val apart : Bson.t -> Bson.t list
 (** The parts of one that asks for several at once. *)
 
 val together : Bson.t list -> Bson.t
-val selector : Bson.t -> Bson.t
+val selector : ?collation:Query.Collation.t -> Bson.t -> Bson.t
 
 val by_path : Bson.t -> Bson.t
 (** One like that, with its conditions in the order of their fields. So MongoDB has them once it has looked for indexes that know the fields. *)

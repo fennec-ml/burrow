@@ -8,11 +8,12 @@ type query = {
   skip : int;
   limit : int;  (** 0 for none *)
   fields : Bson.t;  (** the projection *)
+  collation : Bson.t option;  (** as [{locale: "en", strength: 2}]; the default one of the collection if there is none *)
 }
 
 (** A negative [limit] counts as its opposite, as in MongoDB's drivers, and a negative [skip] as none. *)
-let query ?(selector = Bson.Document []) ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) () =
-  { selector; sort; skip = Int.max 0 skip; limit = abs (Int.max limit (-max_int)); fields }
+let query ?(selector = Bson.Document []) ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) ?collation () =
+  { selector; sort; skip = Int.max 0 skip; limit = abs (Int.max limit (-max_int)); fields; collation }
 
 (** One of several writes, see {!S.write}. *)
 type write =
@@ -41,7 +42,11 @@ type change =
       (** anything can have changed. Only a server says that, when a collection was dropped or renamed there, or was out of reach for
           longer than the server remembers *)
 
-(** Whatever MongoDB refuses raises {!Query.Refused.Refused} with its number. *)
+(** Whatever MongoDB refuses raises {!Query.Refused.Refused} with its number.
+
+    A [collation] says how texts are compared: [{locale: "en", strength: 2}] takes ["Ada"] and ["ada"] for the same, and
+    [{locale: "sv"}] sorts as they do in Sweden. Without one it is the default of the collection, see {!S.ensure_collation}, or their
+    bytes. [{locale: "simple"}] means the bytes, whatever the default is. *)
 module type S = sig
   type collection
 
@@ -54,14 +59,14 @@ module type S = sig
   (** In one go, which is much faster than one by one. If one of them is refused, that is raised; those before it are there then, and
       those after it are not. *)
 
-  val update : collection -> multi:bool -> upsert:bool -> ?filters:Bson.t list -> Bson.t -> Bson.t -> int
+  val update : collection -> multi:bool -> upsert:bool -> ?filters:Bson.t list -> ?collation:Bson.t -> Bson.t -> Bson.t -> int
   (** [update c ~multi ~upsert selector change], and how many matched. The change is [{$set: …}] and its like, a whole document,
       or an [Array] with a pipeline. [filters] are the [arrayFilters]. *)
 
-  val remove : collection -> Bson.t -> int
+  val remove : ?collation:Bson.t -> collection -> Bson.t -> int
   (** All that match, and how many they were. *)
 
-  val write : ?ordered:bool -> collection -> write list -> written
+  val write : ?ordered:bool -> ?collation:Bson.t -> collection -> write list -> written
   (** Any writes in one go, and all there is to know of what came of them.
       {[
         write stock
@@ -72,12 +77,13 @@ module type S = sig
       the others are done all the same, and [refused] says which were not. *)
 
   val find_and_update :
-    ?sort:Bson.t -> ?fields:Bson.t -> ?filters:Bson.t list -> ?upsert:bool -> ?after:bool -> collection -> Bson.t -> Bson.t -> Bson.t option
+    ?sort:Bson.t -> ?fields:Bson.t -> ?filters:Bson.t list -> ?upsert:bool -> ?after:bool -> ?collation:Bson.t -> collection -> Bson.t -> Bson.t ->
+    Bson.t option
   (** Changes the first document that matches as {!update} does, and gives it back as it was, or as it is [after] that. Of several
       who ask at the same time each gets another one, which makes a queue of a collection:
       {[ find_and_update jobs (doc [ ("state", str "waiting") ]) taken ~sort:(doc [ ("since", int 1) ]) ~after:true ]} *)
 
-  val find_and_remove : ?sort:Bson.t -> ?fields:Bson.t -> collection -> Bson.t -> Bson.t option
+  val find_and_remove : ?sort:Bson.t -> ?fields:Bson.t -> ?collation:Bson.t -> collection -> Bson.t -> Bson.t option
   (** Removes the first document that matches, and gives it back. *)
 
   (** {2 Reading} *)
@@ -89,18 +95,18 @@ module type S = sig
   (** For more documents than fit into memory: reads [size] at a time (1000), and others write meanwhile. What they write may or
       may not be among it. No document comes twice. *)
 
-  val count : collection -> Bson.t -> int
+  val count : ?collation:Bson.t -> collection -> Bson.t -> int
 
   val estimated_count : collection -> int
   (** Of all documents, at once however many there are. A server that was not shut down as it should be can be a little wrong. *)
 
-  val aggregate : collection -> Bson.t list -> Bson.t list
+  val aggregate : ?collation:Bson.t -> collection -> Bson.t list -> Bson.t list
   (** Can read the other collections of the database, and write to them with [$out] and [$merge], which a transaction cannot (263). *)
 
-  val iter_aggregate : ?size:int -> collection -> Bson.t list -> (Bson.t -> unit) -> unit
+  val iter_aggregate : ?size:int -> ?collation:Bson.t -> collection -> Bson.t list -> (Bson.t -> unit) -> unit
   (** For a result that should not be in memory all at once, as {!iter}. *)
 
-  val distinct : collection -> string -> Bson.t -> Bson.t list
+  val distinct : ?collation:Bson.t -> collection -> string -> Bson.t -> Bson.t list
 
   (** {2 Live queries} *)
 
@@ -133,14 +139,22 @@ module type S = sig
   (** {2 Indexes and rules} *)
 
   val ensure_index :
-    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> collection -> name:string -> keys:Bson.t -> unique:bool ->
-    sparse:bool -> unit
+    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?collation:Bson.t -> collection -> name:string -> keys:Bson.t ->
+    unique:bool -> sparse:bool -> unit
   (** Nothing happens if there is the same one already. A [partial] index has only the documents that match, and
       [expire_after] removes a document that many seconds after the date in its field; in memory they stay. [options] are for places on
-      a plane, a key with ["2d"]: [min] and [max] of both coordinates, unless they are degrees. *)
+      a plane, a key with ["2d"]: [min] and [max] of both coordinates, unless they are degrees.
+
+      With a [collation] a [unique] index refuses what is the same to it, and it finds texts for the queries that have the same one:
+      {[ ensure_index users ~name:"email" ~keys:(doc [ ("email", int 1) ]) ~unique:true ~sparse:false ~collation:but_for_case ]} *)
 
   val drop_index : collection -> name:string -> unit
   val index_names : collection -> string list
+
+  val ensure_collation : collection -> Bson.t -> unit
+  (** The one that all its queries and indexes have which say none, and its [_id]s too. It belongs to a collection from its beginning:
+      this makes one that is not there yet, and refuses (48) one that is there with another or without any. So it comes before
+      everything else that is said of the collection. *)
 
   val ensure_validator : collection -> Bson.t option -> unit
   (** A document that does not match this, usually a [{$jsonSchema: …}], is refused. One that did not match before it was there

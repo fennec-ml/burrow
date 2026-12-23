@@ -11,7 +11,8 @@ type found = { docs : (int * Bson.t) Seq.t; sorted : bool; exact : bool; count :
 type t = {
   all : index list;
   move : at:int -> before:Bson.t option -> after:Bson.t option -> t;
-  find : ids:Entries.t -> docs:Docs.t -> ?scored:bool -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> found option;
+  find :
+    collation:Collation.t option -> ids:Entries.t -> docs:Docs.t -> ?scored:bool -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> found option;
 }
 
 let specs t = List.map (fun i -> i.spec) t.all
@@ -79,11 +80,12 @@ exception Too_many
 let rec no_more_than most docs () =
   match docs () with Seq.Cons _ when most = 0 -> raise Too_many | Cons (one, rest) -> Seq.Cons (one, no_more_than (most - 1) rest) | Nil -> Nil
 
-let rec find all ~ids ~docs ?scored selector order ~reading ~wanted =
+let rec find all ~collation ~ids ~docs ?scored selector order ~reading ~wanted =
   let table (scan : _ Plan.scan) = match scan.source with Records -> ids | Entries i -> i.entries in
   let count scan = Entries.count (table scan) scan in
   let choice : _ Plan.collection =
-    { indexes = all;
+    { collation;
+      indexes = all;
       insisted = false;
       about = (fun i -> { spec = i.spec; arrays = i.arrays; cut = false });
       by_id = true;
@@ -125,7 +127,7 @@ let rec find all ~ids ~docs ?scored selector order ~reading ~wanted =
     let { Plan.words; others } = Option.get text in
     let of_branches (selector, _) =
       let matches (_, doc) = Matcher.matches selector doc in
-      match find all ~ids ~docs selector Sorter.none ~reading ~wanted with
+      match find all ~collation ~ids ~docs selector Sorter.none ~reading ~wanted with
       | Some found -> Seq.filter matches found.docs
       | None -> Docs.to_seq (Matcher.matches selector) docs
     in

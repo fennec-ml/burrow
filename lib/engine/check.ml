@@ -35,7 +35,7 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) =
     incr documents;
     match Codec.decode bytes with
     | doc ->
-      if by_id && Index.id (Option.value ~default:Bson.Null (Bson.get doc "_id")) <> place then incr misplaced;
+      if by_id && Index.id ?collation:c.collation (Option.value ~default:Bson.Null (Bson.get doc "_id")) <> place then incr misplaced;
       if not (fits doc) then incr invalid;
       List.iter (look w ~place doc) counted
     | exception Codec.Malformed _ -> incr unreadable

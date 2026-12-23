@@ -92,11 +92,11 @@ let of_the_collection ask stage name =
   | Some (_, c) when Engine.is_view c -> Refused.refuse 40602 "%s is only valid as the first stage in a pipeline" stage
   | _ -> ()
 
-let of_ (ask : Ask.t) ?vars collection stages =
+let of_ (ask : Ask.t) ~vars collection stages =
   match (stages, collection) with
   | Bson.Document [ ("$documents", _) ] :: _, Some _ ->
     refuse_place "'$documents' can only be run with database or cluster-level aggregation {aggregate: 1}"
-  | Document [ ("$documents", docs) ] :: rest, None -> Some (Aggregate.documents ?vars docs, rest)
+  | Document [ ("$documents", docs) ] :: rest, None -> Some (Aggregate.documents ~vars docs, rest)
   | Document [ ("$currentOp", _) ] :: _, Some _ -> refuse_place "$currentOp must be run against the 'admin' database with {aggregate: 1}"
   | Document [ ("$currentOp", spec) ] :: rest, None -> Some (List.to_seq (operations ask spec), rest)
   | Document [ ("$listLocalSessions", _) ] :: _, Some _ -> refuse_place "$listLocalSessions must be run against the database with {aggregate: 1}, not a collection"

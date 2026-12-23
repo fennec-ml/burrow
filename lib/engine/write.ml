@@ -78,13 +78,13 @@ let delete t (w : work) c { key; doc; size; _ } =
 
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
 
-let add t (w : work) c way ?(make_id = new_id) doc =
+let add t (w : work) (c : Catalog.collection) way ?(make_id = new_id) doc =
   let id, doc = if Place.has_ids c then with_id make_id doc else (Bson.Null, doc) in
   let key = Place.next t.catalog w c id in
   let encoded = Limits.encode way doc in
   validate w c doc;
   let there () = Option.is_some (Reader.get w c id ~give:ignore) in
-  let twice () = Entries.duplicate w Key.id [ id ] in
+  let twice () = Entries.duplicate w (Key.id_in c.collation) [ id ] in
   let entries = try Entries.of_new w c ~id:key doc ~encoded with Refused.Refused (11000, _) when there () -> twice () in
   let records = records t w c in
   if not (Store.add w.txn records key encoded) then begin Entries.forget entries; twice () end;
@@ -102,13 +102,16 @@ let insert t w c ?make_id doc = add t w c Insert ?make_id (if w.Catalog.verbatim
 
 let nothing = Bson.Document []
 
-let query ?(sort = nothing) ~multi selector =
+let within (c : Catalog.collection) vars = Vars.within c.collation (Option.value ~default:Vars.none vars)
+
+let query ?(sort = nothing) ~(vars : Vars.t) ~multi selector : Observer.query =
   let scored = Option.is_some (Matcher.text selector) in
-  { (Observer.matching ~limit:(if multi then 0 else 1) selector) with order = Sorter.compile ~scored sort; scored = scored && Scored.is_asked sort }
+  { (Observer.matching ~limit:(if multi then 0 else 1) selector) with
+    order = Sorter.compile ~vars:{ vars with scored } sort; collation = vars.collation; scored = scored && Scored.is_asked sort }
 
 (* One that is asked for by its id is found without an index. *)
 let settle (w : work) c (q : Observer.query) =
-  if w.gathered <> [] && not (Place.by_id w c && Matcher.id q.selector <> None) then Catalog.settle w
+  if w.gathered <> [] && not (Place.by_id w c && Matcher.id ?collation:c.collation q.selector <> None) then Catalog.settle w
 
 let target w c q =
   settle w c q;
@@ -139,18 +142,19 @@ let upsert t w c ?make_id selector change =
   (Bson.Document (("_id", id) :: List.remove_assoc "_id" (Bson.fields doc)), { matched = 0; modified = 0; upserted = Some id })
 
 let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector change =
-  let change = Modifier.compile ?vars ?filters ~verbatim:w.Catalog.verbatim change in
-  let selector = Matcher.compile ?vars selector in
+  let vars = within c vars in
+  let change = Modifier.compile ~vars ?filters ~verbatim:w.Catalog.verbatim change in
+  let selector = Matcher.compile ~vars selector in
   if wanted then Modifier.check_upsert selector;
   let matched = ref 0 and modified = ref 0 in
-  each_target w c (query ?sort ~multi selector) (fun before ->
+  each_target w c (query ?sort ~vars ~multi selector) (fun before ->
       incr matched;
       if modify t w c selector change before != before.doc then incr modified);
   if !matched = 0 && wanted then snd (upsert t w c ?make_id selector change) else { matched = !matched; modified = !modified; upserted = None }
 
 let remove t w c ~multi ?vars selector =
-  let removed = ref 0 in
-  each_target w c (query ~multi (Matcher.compile ?vars selector)) (fun it -> delete t w c it; incr removed);
+  let vars = within c vars and removed = ref 0 in
+  each_target w c (query ~vars ~multi (Matcher.compile ~vars selector)) (fun it -> delete t w c it; incr removed);
   !removed
 
 let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?make_id what =
@@ -159,7 +163,7 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
   | `Remove, Some it -> delete t w c it; (Some (Scored.put it.score it.doc), None, { matched = 1; modified = 1; upserted = None })
   | `Update change, _ -> (
-    let change = Modifier.compile ?vars ?filters ~verbatim:w.Catalog.verbatim change in
+    let change = Modifier.compile ~vars:(within c vars) ?filters ~verbatim:w.Catalog.verbatim change in
     if wanted then Modifier.check_upsert q.selector;
     match found with
     | Some before ->
@@ -171,12 +175,11 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
 
 let merge t w c merging =
   let update selector change =
-    let matcher = Matcher.compile selector in
-    match target w c (query ~multi:false matcher) with
-    | Some before -> Option.iter (fun change -> ignore (modify t w c matcher (Lazy.force change) before)) change; true
+    match target w c (query ~vars:Vars.none ~multi:false selector) with
+    | Some before -> Option.iter (fun change -> ignore (modify t w c selector (Lazy.force change) before)) change; true
     | None -> false
   in
-  Output.merge_into { indexes = Reader.indexes w c; insert = (fun d -> ignore (insert t w c d)); update } merging
+  Output.merge_into { collation = c.collation; indexes = Reader.indexes w c; insert = (fun d -> ignore (insert t w c d)); update } merging
 
 (* ---- replay --------------------------------------------------------------------------------------- *)
 

@@ -6,8 +6,11 @@ type t
 val create : sw:Eio.Switch.t -> Client.t -> db:string -> t
 (** Costs nothing until something is observed. *)
 
-val observe : t -> string -> command:(Backend.query -> (string * Bson.t) list) -> Backend.query -> (Observer.move -> unit) -> unit -> unit
-(** [command] is the one that finds what a query asks for. What fails later is tried again until it succeeds.
+val observe :
+  t -> string -> collation:(unit -> Query.Collation.t option) -> command:(Backend.query -> (string * Bson.t) list) -> Backend.query ->
+  (Observer.move -> unit) -> unit -> unit
+(** [command] is the one that finds what a query asks for, and [collation] asks for the default one of the collection, which a query
+    has that says none. What fails later is tried again until it succeeds.
     @raise Client.Unreachable
     @raise Query.Refused.Refused also if the server is not in a replica set *)
 

@@ -113,7 +113,6 @@ let%test_unit "reading, in batches" =
       is "distinct" "values" (l (List.init 10 i)) (run [ ("distinct", s "c"); ("key", s "n") ]);
       check "nowhere" (batch (run (find ~from:"none" [])) = [] && batch (Client.run (server.connect ()) ~db:"none" (find [])) = []);
       check_eq "and asking made nothing" ~show:(String.concat " ") ~expected:[ "t" ] ~got:(Burrow.Databases.names server.databases);
-      refused 72 (fun () -> run (find [ ("collation", d [ ("locale", s "de") ]) ]));
       refused 14 (fun () -> run (find [ ("filter", i 5) ]));
       refused 73 (fun () -> Client.run (server.connect ()) ~db:"../up" (find []));
       refused 59 (fun () -> run [ ("nonsense", i 1) ]))

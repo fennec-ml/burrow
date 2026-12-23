@@ -59,7 +59,8 @@ let query selector options : Backend.query =
     sort = sort (given options "sort");
     skip = count options "skip";
     limit = count options "limit";
-    fields = projection options }
+    fields = projection options;
+    collation = None }
 
 let find = [ "sort"; "skip"; "limit"; "projection"; "fields"; "reactive" ]
 let change = [ "sort"; "limit"; "upsert"; "arrayFilters" ]

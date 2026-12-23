@@ -12,13 +12,14 @@ let unless_missing otherwise f = try f () with Query.Refused.Refused ((26 | 27),
 (* ---- documents -------------------------------------------------------------------------------------- *)
 
 let some field = function Document [] -> [] | v -> [ (field, v) ]
+let collated = Option.fold ~none:[] ~some:(fun collation -> [ ("collation", collation) ])
 
 let find_command name (q : Backend.query) =
   let positive field n = if n > 0 then [ (field, Int n) ] else [] in
   (("find", String name) :: some "filter" q.selector) @ some "sort" q.sort @ positive "skip" q.skip @ positive "limit" q.limit
-  @ some "projection" q.fields
+  @ some "projection" q.fields @ collated q.collation
 
-let aggregate_command name stages = [ ("aggregate", String name); ("pipeline", Array stages) ]
+let aggregate_command name ?collation stages = [ ("aggregate", String name); ("pipeline", Array stages) ] @ collated collation
 
 (* the collection that a pipeline writes to *)
 let target stages =
@@ -37,37 +38,61 @@ let ops ~db ~name ~mixes way ~(reads : Client.kind) ~wrote : Burrow_db.Driver.op
   in
   let from ?parts : Burrow_db.Driver.source -> Bson.t list = function
     | Find q -> read (find_command name q) parts
-    | Pipeline stages -> (
-      let command = aggregate_command name stages in
+    | Pipeline { stages; collation } -> (
+      let command = aggregate_command name ?collation stages in
       match target stages with
       | None -> read command parts
       | Some into -> wrote into (Client.ask way Write ~db (command @ [ ("cursor", Document []) ])); [])
   in
   (* and not the command count, which a transaction does not have *)
-  let count q =
+  let count ?collation q =
     let counted = [ Document [ ("$match", q) ]; Document [ ("$count", String "n") ] ] in
-    match read (aggregate_command name counted) None with r :: _ -> Client.number r "n" | [] -> 0
+    match read (aggregate_command name ?collation counted) None with r :: _ -> Client.number r "n" | [] -> 0
   in
-  let find_and_modify ~sort ~fields selector what =
-    let command = [ ("findAndModify", String name); ("query", selector) ] @ some "sort" sort @ some "fields" fields @ what in
+  let find_and_modify ~sort ~fields ?collation selector what =
+    let command = [ ("findAndModify", String name); ("query", selector) ] @ some "sort" sort @ some "fields" fields @ collated collation @ what in
     let answer = Client.ask way Once ~db command in
     if Option.fold ~none:0 ~some:(fun d -> Client.number d "n") (get answer "lastErrorObject") > 0 then wrote name answer;
     match get answer "value" with Some (Document _ as d) -> Some d | _ -> None
   in
   { write = Batch.write { way; db; name; mixes; wrote = wrote name };
     find_and_update =
-      (fun ~sort ~fields ~filters ~upsert ~after selector change ->
-        find_and_modify ~sort ~fields selector
+      (fun ~sort ~fields ~filters ~upsert ~after ?collation selector change ->
+        find_and_modify ~sort ~fields ?collation selector
           ([ ("update", change); ("upsert", Bool upsert); ("new", Bool after) ] @ if filters = [] then [] else [ ("arrayFilters", Array filters) ]));
-    find_and_remove = (fun ~sort ~fields selector -> find_and_modify ~sort ~fields selector [ ("remove", Bool true) ]);
+    find_and_remove = (fun ~sort ~fields ?collation selector -> find_and_modify ~sort ~fields ?collation selector [ ("remove", Bool true) ]);
     all = (fun source -> from source);
     iter = (fun source ~size f -> ignore (from ~parts:(size, f) source));
     count;
     estimated_count =
       (fun () -> if reads = Plain then count (Document []) else Client.number (Client.ask way reads ~db [ ("count", String name) ]) "n");
-    distinct = (fun key q -> Client.list (Client.ask way reads ~db [ ("distinct", String name); ("key", String key); ("query", q) ]) "values") }
+    distinct =
+      (fun ?collation key q ->
+        Client.list (Client.ask way reads ~db ([ ("distinct", String name); ("key", String key); ("query", q) ] @ collated collation)) "values") }
 
 (* ---- indexes and rules --------------------------------------------------------------------------------- *)
+
+(* what the server says of a collection that is there *)
+let described client ~db name =
+  match Client.all (Client.any client) Primary ~db [ ("listCollections", Int 1); ("filter", Document [ ("name", String name) ]) ] with
+  | collection :: _ -> Some collection
+  | [] -> None
+
+let option field collection = Option.bind (get collection "options") (fun options -> get options field)
+
+let collation client ~db name = Option.bind (Option.bind (described client ~db name) (option "collation")) Query.Collation.of_bson
+
+let ensure_collation client ~db name wanted =
+  let said = Query.Collation.of_bson wanted in
+  let rec ensure ~again =
+    match described client ~db name with
+    | Some there when Query.Collation.same said (Option.bind (option "collation" there) Query.Collation.of_bson) -> ()
+    | Some _ -> Query.Refused.refuse 48 "Collection %s is there already, with another collation" name
+    | None -> (
+      try ignore (Client.ask (Client.any client) Write ~db (("create", String name) :: collated (Option.map (fun _ -> wanted) said)))
+      with Query.Refused.Refused (48, _) when again -> ensure ~again:false (* somebody else was faster *))
+  in
+  ensure ~again:true
 
 (* A [collMod] waits for all who are in the collection, and takes more rights than a program usually has. So it is not sent if the
    validator is there already. With [moderate], documents from before it can still be changed. *)
@@ -75,20 +100,20 @@ let ensure_validator client ~db name schema =
   let wanted = Option.value ~default:(Document []) schema in
   let set verb = ignore (Client.ask (Client.any client) Write ~db [ (verb, String name); ("validator", wanted); ("validationLevel", String "moderate") ]) in
   let is_there collection =
-    let option field = Option.bind (get collection "options") (fun options -> get options field) in
-    Option.value ~default:(Document []) (option "validator") = wanted && (schema = None || option "validationLevel" = Some (String "moderate"))
+    Option.value ~default:(Document []) (option "validator" collection) = wanted
+    && (schema = None || option "validationLevel" collection = Some (String "moderate"))
   in
-  match Client.all (Client.any client) Primary ~db [ ("listCollections", Int 1); ("filter", Document [ ("name", String name) ]) ] with
-  | collection :: _ -> if not (is_there collection) then set "collMod"
-  | [] when schema = None -> ()
-  | [] -> ( try set "create" with Query.Refused.Refused (48, _) -> set "collMod")
+  match described client ~db name with
+  | Some collection -> if not (is_there collection) then set "collMod"
+  | None when schema = None -> ()
+  | None -> ( try set "create" with Query.Refused.Refused (48, _) -> set "collMod")
 
-let ensure_index run coll ?partial ?expire_after ?(options = []) ~name ~keys ~unique ~sparse () =
+let ensure_index run coll ?partial ?expire_after ?(options = []) ?collation ~name ~keys ~unique ~sparse () =
   let on flag b = if b then [ (flag, Bool true) ] else [] in
   let some field = Option.fold ~none:[] ~some:(fun v -> [ (field, v) ]) in
   let index =
     [ ("key", keys); ("name", String name) ] @ on "unique" unique @ on "sparse" sparse @ some "partialFilterExpression" partial
-    @ some "expireAfterSeconds" (Option.map (fun s -> Float s) expire_after) @ options
+    @ some "expireAfterSeconds" (Option.map (fun s -> Float s) expire_after) @ options @ collated collation
   in
   ignore (run [ ("createIndexes", String coll); ("indexes", Array [ Document index ]) ])
 
@@ -108,12 +133,13 @@ let collection client live ~db ~mixes name : Burrow_db.Driver.collection =
          let wrote name _ = if not (List.mem name t.changed) then t.changed <- name :: t.changed in
          ops ~db ~name ~mixes (Client.within t.tx) ~reads:Plain ~wrote
        | _ -> invalid_arg "Burrow_mongoc: a transaction of another driver");
-    observe = Changes.observe live name ~command:(find_command name);
+    observe = Changes.observe live name ~collation:(fun () -> collation client ~db name) ~command:(find_command name);
     watch = Changes.watch live name;
     fence = Changes.fence live name;
     ensure_index = ensure_index run name;
     drop_index = (fun ~name:index -> unless_missing () (fun () -> ignore (run [ ("dropIndexes", String name); ("index", String index) ])));
     index_names = (fun () -> index_names client ~db name);
+    ensure_collation = ensure_collation client ~db name;
     ensure_validator = ensure_validator client ~db name }
 
 let connect ~sw ~uri ~db : Burrow_db.Driver.database =

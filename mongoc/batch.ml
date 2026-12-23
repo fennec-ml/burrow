@@ -34,13 +34,14 @@ let once part : Client.kind = if List.exists changes_several part.first then Wri
 (* ---- of one kind --------------------------------------------------------------------------------------------- *)
 
 let filters = function [] -> [] | l -> [ ("arrayFilters", Array l) ]
+let collated = Option.fold ~none:[] ~some:(fun collation -> [ ("collation", collation) ])
 
-let statement : Backend.write -> Bson.t = function
+let statement ?collation : Backend.write -> Bson.t = function
   | Insert d -> d
   | Update { selector; change; multi; upsert; filters = f } ->
-    Document ([ ("q", selector); ("u", change); ("multi", Bool multi); ("upsert", Bool upsert) ] @ filters f)
-  | Replace { selector; document; upsert } -> Document [ ("q", selector); ("u", document); ("upsert", Bool upsert) ]
-  | Remove { selector; multi } -> Document [ ("q", selector); ("limit", Int (if multi then 0 else 1)) ]
+    Document ([ ("q", selector); ("u", change); ("multi", Bool multi); ("upsert", Bool upsert) ] @ filters f @ collated collation)
+  | Replace { selector; document; upsert } -> Document ([ ("q", selector); ("u", document); ("upsert", Bool upsert) ] @ collated collation)
+  | Remove { selector; multi } -> Document ([ ("q", selector); ("limit", Int (if multi then 0 else 1)) ] @ collated collation)
 
 let of_kind t ~ordered kind part : Backend.written =
   let verb, list = match kind with Inserts -> ("insert", "documents") | Updates -> ("update", "updates") | Deletes -> ("delete", "deletes") in
@@ -58,25 +59,27 @@ let of_kind t ~ordered kind part : Backend.written =
     if modified > 0 || upserted <> [] then t.wrote answer;
     { some with matched = n - List.length upserted; modified; upserted }
 
-let by_kind t ~ordered = function
+let by_kind t ~ordered ?collation = function
   | [] -> (Writes.nothing, 0, [])
   | w :: _ as writes ->
-    let part = cut ~encode:statement ~goes_along:(fun other -> kind other = kind w) writes in
+    let part = cut ~encode:(statement ?collation) ~goes_along:(fun other -> kind other = kind w) writes in
     (of_kind t ~ordered (kind w) part, List.length part.first, part.others)
 
 (* ---- of any kind, since MongoDB 8 ------------------------------------------------------------------------------ *)
 
 let here = Int 0 (* the first of the collections that the command names *)
 
-let operation : Backend.write -> Bson.t = function
+let operation ?collation : Backend.write -> Bson.t = function
   | Insert d -> Document [ ("insert", here); ("document", d) ]
   | Update { selector; change; multi; upsert; filters = f } ->
-    Document ([ ("update", here); ("filter", selector); ("updateMods", change); ("multi", Bool multi); ("upsert", Bool upsert) ] @ filters f)
-  | Replace { selector; document; upsert } -> Document [ ("update", here); ("filter", selector); ("updateMods", document); ("upsert", Bool upsert) ]
-  | Remove { selector; multi } -> Document [ ("delete", here); ("filter", selector); ("multi", Bool multi) ]
+    Document
+      ([ ("update", here); ("filter", selector); ("updateMods", change); ("multi", Bool multi); ("upsert", Bool upsert) ] @ filters f @ collated collation)
+  | Replace { selector; document; upsert } ->
+    Document ([ ("update", here); ("filter", selector); ("updateMods", document); ("upsert", Bool upsert) ] @ collated collation)
+  | Remove { selector; multi } -> Document ([ ("delete", here); ("filter", selector); ("multi", Bool multi) ] @ collated collation)
 
-let mixed t ~ordered writes =
-  let part = cut ~encode:operation ~goes_along:(fun _ -> true) writes in
+let mixed t ~ordered ?collation writes =
+  let part = cut ~encode:(operation ?collation) ~goes_along:(fun _ -> true) writes in
   let command =
     Codec.assemble
       [ ("bulkWrite", Value (Int 1)); ("ops", Raws part.encoded); ("nsInfo", Value (Array [ Document [ ("ns", String (t.db ^ "." ^ t.name)) ] ]));
@@ -100,10 +103,10 @@ let mixed t ~ordered writes =
 
 (* ------------------------------------------------------------------------------------------------------------------ *)
 
-let write t ~ordered writes =
+let write t ~ordered ?collation writes =
   let alike = match writes with [] -> true | w :: others -> List.for_all (fun other -> kind other = kind w) others in
-  let one_kind_after_another () = Writes.in_parts ~ordered (by_kind t ~ordered) writes in
+  let one_kind_after_another () = Writes.in_parts ~ordered (by_kind t ~ordered ?collation) writes in
   if alike || not (Atomic.get t.mixes) then one_kind_after_another ()
   else
-    try Writes.in_parts ~ordered (mixed t ~ordered) writes
+    try Writes.in_parts ~ordered (mixed t ~ordered ?collation) writes
     with Query.Refused.Refused (59, _) -> Atomic.set t.mixes false; one_kind_after_another ()

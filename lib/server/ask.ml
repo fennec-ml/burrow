@@ -116,23 +116,7 @@ let no_view ask c =
 
 let refuse_option name = Refused.refuse 72 "Burrow does not have the option '%s'" name
 
-let collation_fields =
-  Fields.(make ~needed:[ "locale" ]
-    [ ("locale", Text); ("caseLevel", Flag); ("caseFirst", Text); ("strength", Number); ("numericOrdering", Flag); ("alternate", Text); ("maxVariable", Text);
-      ("normalization", Flag); ("backwards", Flag); ("version", Text) ])
-
-let collation t =
-  match Fields.object_opt t "collation" with
-  | None | Some (Document []) -> ()
-  | Some c -> (
-    Fields.check_all collation_fields "collation" c;
-    match Fields.text c "locale" with
-    | Some "simple" -> ()
-    | Some "" -> Refused.refuse 2 "Field 'locale' cannot be the empty string in: %s" (Shown.value c)
-    | locale -> Refused.refuse 72 "Burrow compares text byte for byte, and has no collation '%s'" (Option.value ~default:"" locale))
-
-let vars ask t =
-  match (Variables.of_let (Fields.object_ t "let"), ask.place) with
-  | [], None -> None
-  | vars, None -> Some vars
-  | vars, Some p -> Some (("NOW", ref p.now) :: vars)
+let vars ask ?tx:within ?of_ t =
+  let now = match ask.place with Some p -> [ ("NOW", ref p.now) ] | None -> [] in
+  let said = Vars.make ?collation:(Fields.object_opt t "collation") now and tx = match within with None -> tx ask | tx -> tx in
+  Variables.of_let (match of_ with Some (e, c) -> Engine.vars e ?tx c said | None -> said) (Fields.object_ ask.cmd "let")

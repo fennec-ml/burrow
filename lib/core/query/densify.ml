@@ -55,7 +55,7 @@ type partition = { mutable next : Bson.t; key : Bson.t }
 
 let most = 500_000
 
-let densify spec : Flow.stage =
+let densify ?(vars = Vars.none) spec : Flow.stage =
   let o = read "$densify" [ "field"; "partitionByFields"; "range" ] spec ~wrong:9 in
   let field = need path o "field" in
   let range = range_of (need document o "range") in
@@ -69,14 +69,15 @@ let densify spec : Flow.stage =
   in
   List.iter check_path by;
   let name = String.concat "." field in
-  let sorter = Sorter.compile (Document (List.map (fun path -> (path, Bson.Int 1)) ((if range.bounds = Full then [] else by) @ [ name ]))) in
+  let sorter = Sorter.compile ~vars (Document (List.map (fun path -> (path, Bson.Int 1)) ((if range.bounds = Full then [] else by) @ [ name ]))) in
   let value doc = Option.value ~default:Bson.Null (Path.get doc name) in
   let between docs =
     let docs = Sorter.sort sorter docs in
     let partitions = Table.create 16 and in_order = ref [] and made = ref 0 in
+    let seen = Collation.value vars.collation in
     let start key next =
       let p = { key; next } in
-      Table.add partitions key p;
+      Table.add partitions (seen key) p;
       in_order := p :: !in_order;
       p
     in
@@ -107,8 +108,9 @@ let densify spec : Flow.stage =
       | v ->
         check range v;
         let key = Expr.run key doc in
-        let is_first = not (Table.mem partitions key) in
-        let p = if is_first then start key (if range.bounds = Partition then v else Lazy.force first) else Table.find partitions key in
+        let known = Table.find_opt partitions (seen key) in
+        let is_first = Option.is_none known in
+        let p = match known with Some p -> p | None -> start key (if range.bounds = Partition then v else Lazy.force first) in
         (* what is missing before a document that is no more than a step behind the first value comes after it *)
         let is_near = is_first && range.bounds = Full && Bson.compare v (after range p.next) <= 0 in
         if p.next == Lazy.force first && Bson.compare p.next v < 0 && not is_near then p.next <- made_first p.next;

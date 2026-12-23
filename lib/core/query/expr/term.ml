@@ -6,9 +6,8 @@ let or_null = Fold.or_null
 
 type env = { root : Bson.t; slots : Bson.t array; mutable turns : int }
 type t = Constant of Bson.t | Computed of (env -> Bson.t)
-type vars = (string * Bson.t ref) list
 type frame = { mutable size : int; mutable failed : exn option; mutable used : t list }
-type scope = { vars : vars; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }
+type scope = { vars : Vars.t; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }
 type call = { op : string; arg : Bson.t; scope : scope }
 
 let kind v = if v == missing then "missing" else Schema.type_name v
@@ -171,13 +170,16 @@ let as_long (v : Bson.t) =
 let unary f c = map c (f c.op) (one c)
 let unary_or_null f = unary (fun op v -> if nothing v then Bson.Null else f op v)
 
-let binary f c =
-  let f = f c.op in
-  match two c with
+let of_two c f = function
   | Computed a, Constant b -> Computed (fun env -> f (a env) b)
   | a, b -> combine c [ a; b ] (fun env -> let a = value env a in f a (value env b))
 
+let binary f c = of_two c (f c.op) (two c)
 let binary_or_null f = binary (fun op a b -> if nothing a || nothing b then Bson.Null else f op a b)
+
+let collation c = c.scope.vars.collation
+let seen c a = if Option.is_none (collation c) then a else map c (Fold.seen (collation c)) a
+let compared f c = let a, b = two c in of_two c (f c.op) (seen c a, seen c b)
 
 type order = As_written | From_the_left | In_order | In_any_order
 

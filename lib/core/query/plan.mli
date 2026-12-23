@@ -85,6 +85,7 @@ type costs = {
 
 (** What there is to choose from. *)
 type 'i collection = {
+  collation : Collation.t option;  (** the one of the [_id]s, by which {!Records} are ordered *)
   indexes : 'i list;
   insisted : bool;  (** one of them has to be used, whether it helps or not, and even if it leaves some documents out *)
   about : 'i -> about;
@@ -112,7 +113,7 @@ val nothing_near : unit -> 'a
 val towards : 'i collection -> Matcher.t -> 'i -> 'i t option
 (** By this index from near to far, if it can do that: for who has begun with it and wants more. *)
 
-val one_of_each : 'i collection -> Matcher.t -> string -> 'i t option
+val one_of_each : 'i collection -> ?collation:Collation.t -> Matcher.t -> string -> 'i t option
 (** One document for each value that the documents that match have in this field, if there is an index in which one can jump from one value to
     the next; [instead] is how to look at all of them if those are too many values for that. Only a null has to be looked for by itself, since
     an entry does not tell it from nothing. *)

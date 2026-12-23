@@ -27,8 +27,10 @@ let change (ask : Ask.t) =
   let cmd = ask.cmd and name = Ask.collection ask in
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns does not exist" in
   let given = List.filter (fun (name, _) -> List.mem_assoc name fields && Fields.there cmd name) (Bson.fields cmd) in
-  (match Kind.changed (Engine.kind c) (Document given) with View view when given <> [] -> Creating.check_view ask name view | _ -> ());
-  ignore (Creating.images ask);
+  (match Kind.changed (Engine.kind c) (Document given) with
+   | View view when given <> [] -> Creating.check_view ask ?collation:(Engine.collation c) name view
+   | _ -> ());
+  Creating.check_images ask;
   Creating.check_levels ask;
   let index = Fields.object_opt cmd "index" in
   if name = Kind.profile && Fields.there cmd "validator" then
@@ -80,8 +82,9 @@ let copy ask =
       (Ask.namespace ask name);
   let most = match Engine.kind c with Capped { most; _ } -> most | _ -> None in
   let kind = Kind.capped ?most (size ask.cmd) in
-  Writing.as_one ask (Writing.into ask into) (fun tx ->
-      let copied = Engine.collection e into in
-      Engine.create_collection e ~tx copied ?validation:(Engine.validation c) ~kind ();
-      List.iter (fun doc -> ignore (Engine.insert e ~tx copied doc)) (Engine.find e ~tx c ~sort:(Bson.doc [ ("$natural", Int 1) ]) (Document [])));
+  let fill tx =
+    let copy = Creating.copy e ~tx c ~kind into in
+    List.iter (fun doc -> ignore (Engine.insert e ~tx copy doc)) (Engine.find e ~tx c ~sort:(Bson.doc [ ("$natural", Int 1) ]) (Document []))
+  in
+  Writing.as_one ask (Writing.into ask into) (fun tx -> Engine.unchecked tx (fun tx -> Engine.verbatim tx fill));
   []

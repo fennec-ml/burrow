@@ -1,7 +1,7 @@
 (** How well a document answers a [$text], on its way through a query.
 
     What reads it, a [{$meta: "textScore"}], can stand behind several stages. So it goes along in the document itself: as its first field, under a name that no
-    other can have. It is there only if something asks for it, and nobody outside sees it.
+    other can have. It is there only if something asks for it, and nobody outside sees it. {!Vars.t} says whether there can be one.
 
     {[
       let doc = Scored.put (Some 1.5) (Bson.doc [ ("a", Bson.int 1) ]) in
@@ -32,16 +32,6 @@ val is_name : string -> bool
 val is_asked : Bson.t -> bool
 (** Whether a projection, a sort or a stage has the [$meta] in it. *)
 
-(** {2 Whether there can be one}
-
-    Those who read an expression find it among its variables, where a program cannot put it. *)
-
-type vars = (string * Bson.t ref) list
-
-val known : vars -> vars
-val unknown : vars -> vars
-val is_known : vars -> bool
-
 val refuse : string -> 'a
-(** For who asks for it by this name where there can be none.
+(** For who asks for it by this name where there can be none, which its {!Vars.t} say.
     @raise Refused.Refused (40218) *)

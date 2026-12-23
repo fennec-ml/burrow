@@ -8,4 +8,4 @@
 
     Where partitions go on after their last document, they do it after all the documents. *)
 
-val densify : Bson.t -> Flow.stage
+val densify : ?vars:Vars.t -> Bson.t -> Flow.stage

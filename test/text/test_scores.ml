@@ -11,7 +11,7 @@ let found = List.map (fun n -> Scored.put (Some (float_of_int n +. 0.5)) (of_jso
 
 let gives what stages expected =
   let find, rest = Aggregate.split (Aggregate.compile (List.map of_json ({|{"$match": {"$text": {"$search": "tea"}}}|} :: stages))) in
-  let sorted = Sorter.sort (Sorter.compile ~scored:true find.sort) found in
+  let sorted = Sorter.sort (Sorter.compile ~vars:{ Vars.none with scored = true } find.sort) found in
   let got = Bson.Array (Aggregate.run rest (Seq.take (Option.value ~default:max_int find.limit) (List.to_seq sorted))) in
   check_eq ~show:Bson.to_string ~equal:Bson.equal what ~expected:(Bson.get (of_json (Printf.sprintf {|{"l": %s}|} expected)) "l" |> Option.get) ~got
 

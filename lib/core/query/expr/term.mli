@@ -74,14 +74,11 @@ type env = { root : Bson.t; slots : Bson.t array; mutable turns : int }
 
 type t = Constant of Bson.t | Computed of (env -> Bson.t)
 
-type vars = (string * Bson.t ref) list
-(** Variables from outside. *)
-
 type frame = { mutable size : int; mutable failed : exn option; mutable used : t list }
 (** What is found out about an expression while it is read: how many slots it needs, the first constant part that MongoDB refuses, and
     the variables that occur. *)
 
-type scope = { vars : vars; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }
+type scope = { vars : Vars.t; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }
 type call = { op : string; arg : Bson.t; scope : scope }
 
 val value : env -> t -> Bson.t
@@ -155,6 +152,14 @@ val unary_or_null : (string -> Bson.t -> Bson.t) -> call -> t
 
 val binary : (string -> Bson.t -> Bson.t -> Bson.t) -> call -> t
 val binary_or_null : (string -> Bson.t -> Bson.t -> Bson.t) -> call -> t
+
+val collation : call -> Collation.t option
+
+val seen : call -> t -> t
+(** What the collation sees of it, for who compares it and does not give it away. *)
+
+val compared : (string -> Bson.t -> Bson.t -> Bson.t) -> call -> t
+(** {!binary} of what is {!seen} of both. *)
 
 (** What MongoDB makes of many arguments beforehand, which the last digit of a sum shows, or the type of the smallest number. It
     computes some of the constants: those at the beginning, each run of them, or all, which then come last. The last two also take
