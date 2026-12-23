@@ -86,7 +86,7 @@ type node =
   | And of node list
   | Or of node list
   | Nor of node list
-  | Doc of (Bson.t -> bool)
+  | Doc of { reads : string list option; holds : Bson.t -> bool }
 
 val node : t -> node
 val test : t -> test

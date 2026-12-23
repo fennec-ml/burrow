@@ -34,7 +34,7 @@ type node =
   | And of node list
   | Or of node list
   | Nor of node list
-  | Doc of (Bson.t -> bool)
+  | Doc of { reads : string list option; holds : Bson.t -> bool }
 
 (* ---- a value against a condition --------------------------------------------- *)
 
@@ -321,8 +321,8 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
   | "$expr" | "$where" | "$text" | "$sampleRate" when nested -> refuse 2 "%s can only be applied to the top-level document" name
   | "$expr" ->
     let e = Expr.compile ?vars v in
-    Doc (fun doc -> Expr.truthy (Expr.run e doc))
-  | "$jsonSchema" -> Doc (Schema.compile v)
+    Doc { reads = Expr.fields v; holds = (fun doc -> Expr.truthy (Expr.run e doc)) }
+  | "$jsonSchema" -> Doc { reads = None; holds = Schema.compile v }
   | "$comment" -> And []
   | "$alwaysTrue" | "$alwaysFalse" ->
     if Schema.natural name v <> 1L then refuse 9 "%s must be an integer value of 1" name;
@@ -346,7 +346,7 @@ and prepare = function
   | And l -> All (List.map prepare l)
   | Or l -> Any (List.map prepare l)
   | Nor l -> None_of (List.map prepare l)
-  | Doc test -> Whole test
+  | Doc { holds; _ } -> Whole holds
 
 and passes test doc =
   match test with
@@ -390,13 +390,13 @@ let schema = Schema.compile
 
 let fields t =
   let exception Whole in
-  let rec go acc = function
-    | Field (_, (Never | Not [ Never ])) -> acc
-    | Field (name, _) ->
-      let top = Path.top name in
-      if List.mem top acc then acc else top :: acc
-    | And l | Or l | Nor l -> List.fold_left go acc l
-    | Doc _ -> raise Whole
+  let add found name = if List.mem name found then found else name :: found in
+  let rec go found = function
+    | Field (_, (Never | Not [ Never ])) -> found
+    | Field (name, _) -> add found (Path.top name)
+    | And l | Or l | Nor l -> List.fold_left go found l
+    | Doc { reads = Some names; _ } -> List.fold_left add found names
+    | Doc { reads = None; _ } -> raise Whole
   in
   match go [] t.node with names -> Some names | exception Whole -> None
 
