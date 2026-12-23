@@ -26,9 +26,8 @@ let parse path =
   in
   Option.get (go (String.split_on_char '.' path))
 
-let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
-
 let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
+let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
 
 let rec exists path ~open_last ~missing test (v : Bson.t) =
   match v with

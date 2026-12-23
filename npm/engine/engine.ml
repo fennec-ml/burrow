@@ -27,7 +27,7 @@ let with_id new_id doc =
 
 let insert c doc new_id =
   let doc = with_id new_id (Value.document doc) in
-  ignore (Live.write c (fun data -> Minimongo.insert data doc));
+  ignore (Lists.write c (fun data -> Minimongo.insert data doc));
   id_of doc
 
 (* The first document as it was and as it is, for who asks for it. *)
@@ -45,23 +45,23 @@ let modify c selector change options new_id =
   let q = Choices.query selector options and change = Value.of_js change and filters = Choices.filters options in
   let upsert = Choices.flag options "upsert" and selected = lazy (Query.Matcher.compile q.selector) in
   if upsert then Query.Modifier.check_upsert (Lazy.force selected);
-  match Live.write c (fun data -> Minimongo.modify data ?filters q change) with
+  match Lists.write c (fun data -> Minimongo.modify data ?filters q change) with
   | [] when upsert ->
     let doc = with_id new_id Query.Modifier.(insert (compile ?filters change) (Lazy.force selected)) in
-    ignore (Live.write c (fun data -> Minimongo.insert data doc));
+    ignore (Lists.write c (fun data -> Minimongo.insert data doc));
     outcome ~upserted:doc [ (None, doc) ]
   | changed -> outcome changed
 
 let take c selector options =
   Choices.(only take) options;
-  let taken = Live.write c (fun data -> Minimongo.take data (Choices.query selector options)) in
+  let taken = Lists.write c (fun data -> Minimongo.take data (Choices.query selector options)) in
   obj [| ("count", int (List.length taken)); ("was", match taken with [] -> null | doc :: _ -> any doc) |]
 
 (* ---- reading ---------------------------------------------------------------------------------- *)
 
 let cursor c selector options =
   Choices.(only find) options;
-  any (Minimongo.of_query (Live.data c) (Choices.query selector options))
+  any (Minimongo.of_query (Lists.data c) (Choices.query selector options))
 
 let show doc selector options big = value (Observer.project (Observer.query (Choices.query selector options)) doc) big
 let fetch cursor big = values big (Minimongo.fetch cursor)
@@ -72,7 +72,7 @@ let how_many cursor =
   int (if limit = 0 then n else min n limit)
 
 let distinct c key selector big =
-  values big (Minimongo.distinct (Live.data c) ~key:(to_text key) ~selector:(Value.selector selector) ())
+  values big (Minimongo.distinct (Lists.data c) ~key:(to_text key) ~selector:(Value.selector selector) ())
 
 (* [other] knows the collections by name. A pipeline can write to every one that it can read. *)
 let aggregate c stages other big =
@@ -80,50 +80,30 @@ let aggregate c stages other big =
   let find name =
     let c = own (call other [| text name |]) in
     if not (List.memq c !seen) then seen := c :: !seen;
-    Live.data c
+    Lists.data c
   in
-  let docs = match Minimongo.aggregate ~others:find (Live.data c) (Choices.documents stages) with docs -> Ok docs | exception e -> Error e in
-  List.iter Live.let_know !seen;
+  let docs = match Minimongo.aggregate ~others:find (Lists.data c) (Choices.documents stages) with docs -> Ok docs | exception e -> Error e in
+  List.iter Lists.let_know !seen;
   match docs with Ok docs -> values big docs | Error e -> raise e
 
-(* ---- indexes and rules --------------------------------------------------------------------------- *)
-
-let id_index = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ]
-
-let create_index c keys options =
-  Choices.only [ "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds" ] options;
-  let keys = if is keys "string" || is_array keys then Choices.sort keys else Value.document keys in
-  let spec = Query.Key.of_description (Document (("key", keys) :: Bson.fields (Choices.shape options))) in
-  Minimongo.ensure_index (Live.data c) ~name:spec.name ~keys:spec.keys ~unique:spec.unique ~sparse:spec.sparse
-    ?partial:(Option.map fst spec.partial) ?expire_after:spec.expire_after;
-  text spec.name
-
-let drop_index c name =
-  if String.equal (to_text name) "_id_" then Refused.refuse 72 "cannot drop _id index";
-  Minimongo.drop_index (Live.data c) ~name:(to_text name);
-  undefined
-
-let indexes c =
-  values undefined (id_index :: List.map (fun spec -> Bson.Document (Query.Key.description spec)) (Minimongo.indexes (Live.data c)))
-
-let set_validator c v = Minimongo.set_validator (Live.data c) (if nothing v then None else Some (Value.document v)); undefined
+let set_validator c v = Minimongo.set_validator (Lists.data c) (if nothing v then None else Some (Value.document v)); undefined
 
 (* ---- live lists ------------------------------------------------------------------------------------ *)
 
 let follow c cursor listener =
-  let shown (row : Live.row) = any row.shown and id (row : Live.row) = id_of row.doc in
+  let shown (row : Lists.row) = any row.shown and id (row : Lists.row) = id_of row.doc in
   let next = function Some row -> id row | None -> null in
   let tell name values = ignore (meth listener name values) in
-  let listener : Live.listener =
+  let listener : Lists.listener =
     { added = (fun row i ~before -> tell "added" [| shown row; id row; int i; next before |]);
       changed = (fun now ~was i -> tell "changed" [| shown now; id now; shown was; int i |]);
       moved = (fun row i j ~before -> tell "moved" [| shown row; id row; int i; int j; next before |]);
       removed = (fun row i -> tell "removed" [| shown row; id row; int i |]);
       settled = (fun () -> tell "settled" [||]) }
   in
-  any (Live.follow c cursor listener)
+  any (Lists.follow c cursor listener)
 
-let stop c l = Live.stop c l; undefined
+let stop c l = Lists.stop c l; undefined
 
 (* The fields that changed, and those that are gone as undefined. *)
 let difference now was big =
@@ -205,13 +185,16 @@ let of_ejson v big = value (Ejson.of_json (to_json v)) big
 
 (* ---- all of it ------------------------------------------------------------------------------------------- *)
 
+external category : string -> (int * int) list option = "burrow_category"
+
 let () =
   Query.Calendar.now := (fun () -> Int64.of_float (to_float (meth (expr "Date") "now" [||])));
   Query.Calendar.zones := Zone.find;
+  Query.Pattern.categories := category;
   Array.iter
     (fun (name, f) -> set (expr "jsoo_exports") (text name) f)
     [| ("classes", Value.classes);
-       ("collection", one (fun _ -> any (Live.create ())));
+       ("collection", one (fun _ -> any (Lists.create ())));
        ("insert", three insert);
        ("modify", five modify);
        ("take", three take);
@@ -223,16 +206,16 @@ let () =
        ("count", one how_many);
        ("distinct", four distinct);
        ("aggregate", four aggregate);
-       ("createIndex", three create_index);
-       ("dropIndex", two drop_index);
-       ("indexes", one indexes);
+       ("createIndex", three (fun c keys options -> text (Index.create c keys options)));
+       ("dropIndex", two (fun c name -> Index.drop c (to_text name); undefined));
+       ("indexes", one (fun c -> values undefined (Index.all c)));
        ("setValidator", two set_validator);
        ("follow", three follow);
        ("stop", two stop);
        ("difference", three difference);
-       ("start", one (fun c -> any (Live.start c)));
-       ("commit", two (fun c t -> Live.commit c t; undefined));
-       ("rollBack", two (fun c t -> Live.roll_back c t; undefined));
+       ("start", one (fun c -> any (Lists.start c)));
+       ("commit", two (fun c t -> Lists.commit c t; undefined));
+       ("rollBack", two (fun c t -> Lists.roll_back c t; undefined));
        ("only", two (fun known options -> Choices.only (List.map to_text (to_list known)) options; undefined));
        ("matcher", one matcher);
        ("updater", two updater);

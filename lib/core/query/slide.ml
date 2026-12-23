@@ -61,7 +61,8 @@ let deviation ~sample () =
 (* An infinity or NaN is no part of the means, and counts only for as long as it is there: {!Total} takes it away again. *)
 let covariance ~sample () =
   let xs = Total.make () and ys = Total.make () and products = Total.make () and n = ref 0 in
-  let mean t : Bson.t = if !n = 0 then Int 0 else Num.over (Total.sum t) (Int !n) in
+  let share t by = Num.over (Total.sum t) (Float (float_of_int by)) in
+  let mean t : Bson.t = if !n = 0 then Int 0 else share t !n in
   let is_finite v = match Bson.as_float v with Some f -> Float.is_finite f | None -> false in
   let plain v = match Bson.as_float v with Some f when Float.is_nan f -> Bson.Float f | _ -> v in
   let pair change wild = function
@@ -85,7 +86,7 @@ let covariance ~sample () =
   in
   let result () : Bson.t =
     let by = if sample then !n - 1 else !n in
-    if by <= 0 then Null else if !n = 1 then Float 0. else Num.over (Total.sum products) (Int by)
+    if by <= 0 then Null else if !n = 1 then Float 0. else share products by
   in
   { add = pair add Total.add; remove = pair remove Total.remove; result }
 
@@ -146,11 +147,12 @@ let x_of op ~unit ~(codes : int * int * int) (x : Bson.t) : Bson.t =
 
 let derivative ~unit () =
   let points = Sorted.make in_turn in
-  let y_of (y : Bson.t) : Bson.t =
-    match y with
-    | Date ms -> Int64 ms
-    | y when Fold.nothing y -> refuse 5624903 "$derivative input must not be null or missing"
-    | y -> if Num.is_number y then y else refuse 14 "$derivative cannot subtract values of type %s" (Schema.type_name y)
+  let change (y1 : Bson.t) (y2 : Bson.t) =
+    match (y1, y2) with
+    | _ when Fold.nothing y1 || Fold.nothing y2 -> refuse 5624903 "$derivative input must not be null or missing"
+    | Date y1, Date y2 -> Num.minus (Int64 y2) (Int64 y1)
+    | _ when Num.is_number y1 && Num.is_number y2 -> Num.minus y2 y1
+    | _ -> refuse 14 "$derivative takes numbers or dates, not %s and %s" (Schema.type_name y1) (Schema.type_name y2)
   in
   let result () : Bson.t =
     let size = Sorted.size points in
@@ -158,15 +160,15 @@ let derivative ~unit () =
     else begin
       let x1, y1 = Sorted.get points 0 and x2, y2 = Sorted.get points (size - 1) in
       let x = x_of "$derivative" ~unit ~codes:(5624900, 5624901, 5624902) in
-      let dx = Num.minus (x x2) (x x1) and dy = Num.minus (y_of y2) (y_of y1) in
-      if Bson.compare dx (Int 0) = 0 then Null else match unit with None -> Num.over dy dx | Some unit -> Num.(times (over dy dx) (Float unit))
+      let dx = Num.minus (x x2) (x x1) and dy = change y1 y2 in
+      if Bson.compare dx (Int 0) = 0 then Null else match unit with None -> Num.over dy dx | Some unit -> Num.(times (over dy dx) unit)
     end
   in
   { add = (fun v -> Sorted.add points (point v)); remove = (fun v -> Sorted.remove points (point v)); result }
 
 let integral ~unit () =
   let points = Sorted.make in_turn and sum = Total.make () in
-  let area (x1, y1) (x2, y2) = Num.(over (times (minus x2 x1) (plus y1 y2)) (Int 2)) in
+  let area (x1, y1) (x2, y2) = Num.(over (times (minus x2 x1) (plus y1 y2)) (Float 2.)) in
   let read v =
     let x, y = point v in
     let x = x_of "$integral" ~unit ~codes:(5423901, 5423902, 5423902) x in
@@ -184,6 +186,6 @@ let integral ~unit () =
   in
   let result () : Bson.t =
     let area = match Sorted.size points with 0 -> Fold.missing | 1 -> Int 0 | _ -> Total.sum sum in
-    match unit with _ when area == Fold.missing -> Null | None -> area | Some unit -> Num.over area (Float unit)
+    match unit with _ when area == Fold.missing -> Null | None -> area | Some unit -> Num.over area unit
   in
   { add; remove; result }

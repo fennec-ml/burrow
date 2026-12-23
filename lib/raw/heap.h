@@ -13,6 +13,9 @@
 
 typedef struct { value *at, *end; } heap;
 
+/* the words of the largest piece: nobody can have more at once */
+enum { PIECE = Max_young_wosize + 1 };
+
 /* so many words, with the headers, or as many as one piece has */
 static inline void begin(heap *h, size_t words) {
   if (words > Max_young_wosize) words = Max_young_wosize;
@@ -22,7 +25,9 @@ static inline void begin(heap *h, size_t words) {
 
 /* [words] are what is needed now, [all] what is known to follow */
 static inline void room(heap *h, size_t words, size_t all) {
-  if ((size_t)(h->end - h->at) < words) begin(h, all < words ? words : all);
+  if (h->end - h->at >= (ptrdiff_t)words) return;
+  if (words > PIECE) caml_fatal_error("burrow: a piece of %zu words", words);
+  begin(h, all < words ? words : all);
 }
 
 static inline value block(heap *h, size_t words, int tag) {

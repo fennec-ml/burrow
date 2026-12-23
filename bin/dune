@@ -1,0 +1,53 @@
+; the program is a library with one line around it, so that its parts can be tested
+
+(library
+ (name burrow_program)
+ (modules :standard \ main)
+ (flags
+  (:standard -open Burrow_core))
+ (foreign_stubs
+  (language c)
+  (names open_files))
+ (libraries burrow burrow.server burrow.system eio eio.unix eio_main ptime re tls unix x509))
+
+(rule
+ (with-stdout-to
+  version.ml
+  (echo
+   "let text = match \"%{version:burrow}\" with \"\" -> \"dev\" | version -> version\nlet architecture = \"%{architecture}\"\n")))
+
+; dune build --profile static bin/main.exe: a program that needs nothing but the system. On Linux that takes a C library that can be
+; linked so, which musl is and glibc is not (see the Dockerfile); macOS has no other libraries of its own than shared ones.
+
+(rule
+ (enabled_if
+  (<> %{profile} static))
+ (action
+  (write-file static.sexp "()")))
+
+(rule
+ (enabled_if
+  (and
+   (= %{profile} static)
+   (<> %{system} macosx)))
+ (action
+  (write-file static.sexp "(-ccopt -static -ccopt -no-pie)")))
+
+(rule
+ (enabled_if
+  (and
+   (= %{profile} static)
+   (= %{system} macosx)))
+ (action
+  (with-stdout-to
+   static.sexp
+   (run sh %{dep:static-gmp.sh}))))
+
+(executable
+ (name main)
+ (modules main)
+ (public_name burrow)
+ (package burrow)
+ (link_flags
+  (:include static.sexp))
+ (libraries burrow_program))

@@ -13,7 +13,7 @@ let of_doing ({ running; db; command; session } : Peer.doing) =
 let one (ask : Ask.t) (peer : Peer.t) =
   let program = match peer.program with Some program -> [ ("clientMetadata", program) ] | None -> [] in
   let users = match peer.account with Some a -> [ ("effectiveUsers", Bson.Array [ Account.bson a ]) ] | None -> [] in
-  let now = Date_text.iso (Int64.of_float (Unix.gettimeofday () *. 1000.)) in
+  let now = Query.Date_text.iso (Int64.of_float (Unix.gettimeofday () *. 1000.)) in
   Bson.Document
     ([ ("type", Bson.str "op"); ("host", String (Status.host ask)); ("desc", String (Printf.sprintf "conn%d" peer.number)); ("connectionId", Int peer.number);
        ("client", String peer.address) ]
@@ -40,7 +40,13 @@ let named (ask : Ask.t) =
   let id =
     match Bson.get ask.cmd "op" with
     | None -> Refused.refuse 4 "Did not provide \"op\" field"
-    | Some v -> ( match Fields.whole v with Some id -> id | None -> Refused.refuse 14 "Expected \"op\" to be a number")
+    | Some v -> (
+      match (Fields.whole v, Bson.as_float v) with
+      | None, _ | _, None -> Refused.refuse 14 "Expected \"op\" to be a number"
+      | Some id, Some f when Float.is_integer f || f = float_of_int id ->
+        if id < -0x80000000 || id > 0xffffffff then Refused.refuse 26823 "invalid op : %d. Op ID cannot be represented with 32 bits" id;
+        id
+      | _ -> Refused.refuse 2 "Expected field \"op\" to have a value exactly representable as a 64-bit integer, but found op: %s" (Bson.to_string v))
   in
   let one _ (peer : Peer.t) found = match peer.doing with Some doing when Running.id doing.running = id -> Some (peer, doing) | _ -> found in
   Hashtbl.fold one ask.server.peers None

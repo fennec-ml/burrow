@@ -18,11 +18,11 @@ val compile : ?alone:bool -> Bson.t -> t
 val of_find : Bson.t -> t
 (** The [sort] of a query, which may also be [{$natural: 1}], as the documents lie in the collection, or [{$natural: -1}]. *)
 
-val of_top : Bson.t -> t
-(** The order of [$topN] and the like, where the [_id] is no exception and a number in a path nothing but the name of a field. *)
-
 val none : t
 (** No order: everything stays as it comes. *)
+
+val of_top : Bson.t -> t
+(** The order of [$topN] and the like, where the [_id] is no exception and a number in a path nothing but the name of a field. *)
 
 val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)

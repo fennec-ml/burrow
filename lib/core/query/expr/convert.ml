@@ -199,7 +199,7 @@ let to_type ?(how = plainly) name c =
 let target to_ =
   let v = match to_ with Bson.Document d -> Option.value ~default:missing (Bson.field "type" d) | v -> v in
   let wrong code = needs code "$convert" "the name or the number of a type as 'to'" v in
-  let known code test = match List.find_opt test (("missing", 0) :: Schema.types_by_name) with Some (name, _) -> name | None -> wrong code in
+  let known code test = match List.find_opt test (("missing", 0) :: Schema.types) with Some (name, _) -> name | None -> wrong code in
   match (v, Num.to_int32 v) with
   | String name, _ -> known 2 (fun (n, _) -> n = name)
   | _, Some number -> known 9 (fun (_, n) -> n = number)

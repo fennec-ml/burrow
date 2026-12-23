@@ -11,9 +11,9 @@ type t = private {
   name : string;
   also : string list;  (** other names that it has *)
   kind : kind;
-  about : Ask.t -> string list;  (** the databases that it is about *)
+  about : Ask.t -> string list;  (** the databases that it is about; none if it goes on with a cursor or a transaction, which know theirs *)
   admin : bool;  (** is only asked of the database [admin] *)
-  reads : bool;  (** can have every [readConcern] *)
+  levels : Concerns.levels;
   transaction : transaction;
   retryable : bool;  (** is done once, however often it comes with the same number *)
   counts : Counts.kind option;  (** for {!Counts}; none if it counts by itself *)

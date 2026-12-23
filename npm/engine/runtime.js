@@ -34,6 +34,37 @@ function burrow_pattern(regex) {
   });
 }
 
+// From which character to which a category of Unicode goes. JavaScript has tables of them for its own patterns, but only answers
+// for one character after the other. Behind the third plane nearly all blocks are the same throughout.
+
+//Provides: burrow_categories
+var burrow_categories = {};
+
+//Provides: burrow_category
+//Requires: burrow_categories
+function burrow_category(name) {
+  if (!/^[A-Z][a-z]?$/.test(name)) return 0;
+  if (name in burrow_categories) return burrow_categories[name];
+  try {
+    var inside = new RegExp("\\p{" + name + "}", "u");
+  } catch (_) {
+    return 0;
+  }
+  var ranges = 0;
+  var end = -1;
+  for (var c = 0x110000; c > 0; ) {
+    var block = (c - 1) >> 12;
+    var size = block < 0x40 || block === 0xe0 || block === 0xff || block === 0x10f ? 1 : 0x1000;
+    c -= size;
+    if (!inside.test(String.fromCodePoint(c))) {
+      if (end >= 0) ranges = [0, [0, c + size, end], ranges];
+      end = -1;
+    } else if (end < 0) end = c + size - 1;
+  }
+  if (end >= 0) ranges = [0, [0, 0, end], ranges];
+  return (burrow_categories[name] = [0, ranges]);
+}
+
 // An OCaml string is UTF-8 with a byte to each unit. The encoders of the platform are good at long texts, and take most of their
 // time only to begin, which a name or a word is not worth.
 

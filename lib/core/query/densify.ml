@@ -39,6 +39,8 @@ let after { step; unit; _ } (v : Bson.t) =
   | Date ms, Some unit -> Bson.Date (Calendar.add Calendar.utc unit (Option.get (Num.to_int64 step)) ms)
   | _ -> Num.plus v step
 
+let before range = after { range with step = Num.times range.step (Int (-1)) }
+
 let check { unit; _ } v =
   if not (is_date v || Num.is_number v) then refuse 5733201 "Densify field type must be numeric or a date";
   if is_date v <> (unit <> None) then refuse 6053600 "Dates are densified with a unit, and numbers without"
@@ -86,8 +88,14 @@ let densify spec : Flow.stage =
         Seq.Cons (doc, missing p key bound)
       end
     in
-    let least = lazy (List.find (fun doc -> value doc <> Bson.Null) docs |> value) in
-    let first v = match range.bounds with Partition -> v | Between (low, _) -> low | Full -> Lazy.force least in
+    (* where partitions begin that do not begin with their own first value *)
+    let first = lazy (match range.bounds with Between (low, _) -> low | _ -> List.find (fun doc -> value doc <> Bson.Null) docs |> value) in
+    (* Before a document MongoDB makes this value as well, by a step from what is a step before it. That can be another double, and
+       of dates another day of the month, but nothing below a bound that was given. *)
+    let made_first v =
+      let made = after range (before range v) in
+      match range.bounds with Between _ when Bson.compare made v < 0 -> v | _ -> made
+    in
     let is_below bound v = Bson.compare v bound < 0 in
     let inside = match range.bounds with Between (_, high) -> is_below high | _ -> Fun.const true in
     let one doc =
@@ -97,11 +105,10 @@ let densify spec : Flow.stage =
         check range v;
         let key = Expr.run key doc in
         let is_first = not (Table.mem partitions key) in
-        let p = if is_first then start key (first v) else Table.find partitions key in
-        (* what is missing before a document that is no more than a step behind the least comes after it *)
+        let p = if is_first then start key (if range.bounds = Partition then v else Lazy.force first) else Table.find partitions key in
+        (* what is missing before a document that is no more than a step behind the first value comes after it *)
         let is_near = is_first && range.bounds = Full && Bson.compare v (after range p.next) <= 0 in
-        (* before a document the least is the kind of number that a sum with the step is, and at the end what it was *)
-        if p.next == Lazy.force least && not (is_near || is_date v) then p.next <- Num.(plus p.next (minus range.step range.step));
+        if p.next == Lazy.force first && Bson.compare p.next v < 0 && not is_near then p.next <- made_first p.next;
         let and_itself () =
           if Bson.compare p.next v = 0 then p.next <- after range v;
           Seq.Cons (doc, Seq.empty)

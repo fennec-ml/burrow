@@ -16,6 +16,7 @@ val is_on : float -> float -> bool
 val point : float -> float -> t
 (** From longitude and latitude in degrees. *)
 
+val same : t -> t -> bool
 val dot : t -> t -> float
 val cross : t -> t -> t
 val plus : t -> t -> t

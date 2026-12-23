@@ -40,7 +40,7 @@ let parts name f v = match elements name v with [] -> wrong "%s must have at lea
 
 (* a corner that is given twice in a row is one *)
 let corners name v =
-  let add l v = let p = corner v in match l with q :: _ when p = q -> l | _ -> p :: l in
+  let add l v = let p = corner v in match l with q :: _ when Globe.same p q -> l | _ -> p :: l in
   Array.of_list (List.rev (List.fold_left add [] (elements name (Some v))))
 
 let line v =
@@ -52,7 +52,7 @@ let ring v =
   let l = corners "Polygon coordinates" v in
   let last = Array.length l - 1 in
   if last < 0 then wrong "Loop has no vertices: %s" (shown v);
-  if last > 0 && l.(0) <> l.(last) then wrong "Loop is not closed, first vertex does not equal last vertex: %s" (shown v);
+  if last > 0 && not (Globe.same l.(0) l.(last)) then wrong "Loop is not closed, first vertex does not equal last vertex: %s" (shown v);
   if last < 3 then wrong "Loop must have at least 3 different vertices, %d unique vertices were provided: %s" (max 1 last) (shown v);
   Array.sub l 0 last
 

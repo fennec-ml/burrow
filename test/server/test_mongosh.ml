@@ -13,7 +13,7 @@ say("estimate", db.n.estimatedDocumentCount());
 say("first", db.n.find().sort({v:-1}).limit(1).toArray()[0].v);
 say("index", db.n.createIndex({v:1},{unique:true}));
 say("indexes", db.n.getIndexes().map((x) => x.name));
-say("plan", db.n.find({v:2}).explain().queryPlanner.winningPlan.stage);
+say("plan", db.n.find({v:{$gt:2}}).explain().queryPlanner.winningPlan.inputStage.indexName);
 try { db.n.insertOne({v:1}); } catch (e) { say("duplicate", e.code); }
 say("modified", db.n.updateMany({}, {$set:{z:1}}).modifiedCount);
 say("value", db.n.findOneAndUpdate({v:4}, {$inc:{v:10}}, {returnDocument:"after"}).v);
@@ -39,9 +39,9 @@ say("version", db.version());
 |}
 
 let expected =
-  [ "sum=10"; "count=2"; "estimate=4"; "first=4"; "index=\"v_1\""; "indexes=[\"_id_\",\"v_1\"]"; "plan=\"IXSCAN\""; "duplicate=11000"; "modified=4";
+  [ "sum=10"; "count=2"; "estimate=4"; "first=4"; "index=\"v_1\""; "indexes=[\"_id_\",\"v_1\"]"; "plan=\"v_1\""; "duplicate=11000"; "modified=4";
     "value=14"; "upserted=1"; "deleted=1"; "decimal=\"0.1\""; "bulk=1"; "all=1000"; "stats=1000"; "dbstats=2"; "names=[\"big\",\"n\"]"; "renamed=1";
-    "change=\"insert\""; "dropped=true"; "dbs=[\"lab\"]"; "gone=\"lab\""; "version=\"8.0.0\"" ]
+    "change=\"insert\""; "dropped=true"; "dbs=[\"lab\"]"; "gone=\"lab\""; "version=\"8.3.0\"" ]
 
 let on_path name = List.exists (fun dir -> Sys.file_exists (Filename.concat dir name)) (String.split_on_char ':' (Sys.getenv "PATH"))
 

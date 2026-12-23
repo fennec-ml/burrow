@@ -455,6 +455,78 @@ let each_change c ~settle =
   ignore (insert c (id "d"));
   equal "nothing after stop" [] !told
 
+let whole_documents c ~settle =
+  let told = ref [] in
+  let hear what d = told := (what, Bson.to_string d) :: !told in
+  let sees what expected =
+    settle (fun () -> List.length !told >= List.length expected);
+    equal what expected (List.rev !told);
+    told := []
+  in
+  let person name age = doc [ ("_id", str name); ("age", int age); ("secret", int 7) ] in
+  let age name n = ignore (update c ~multi:false ~upsert:false (id name) (set [ ("age", int n) ])) in
+  ignore (insert c (person "ada" 36));
+  let grown_up = doc [ ("age", doc [ ("$gte", int 18) ]) ] in
+  let h =
+    observe c
+      (query ~selector:grown_up ~fields:(doc [ ("secret", int 0) ]) ())
+      ~added:(hear "added")
+      ~changed:(fun now before -> hear "changed" before; hear "to" now)
+      ~removed:(hear "removed")
+  in
+  equal "what is there comes first, before it returns" [ ("added", "{_id: \"ada\", age: 36}") ] !told;
+  told := [];
+  age "ada" 37;
+  sees "a change" [ ("changed", "{_id: \"ada\", age: 36}"); ("to", "{_id: \"ada\", age: 37}") ];
+  ignore (update c ~multi:false ~upsert:false (id "ada") (set [ ("secret", int 8) ]));
+  age "ada" 3;
+  sees "nothing of what is not shown" [ ("removed", "{_id: \"ada\", age: 37}") ];
+  h.stop ()
+
+(* Many queries, some of them the same, some that begin and end meanwhile: each shows what it finds. *)
+let any_queries c ~settle =
+  let random = Random.State.make [| 7 |] in
+  let any n = Random.State.int random n in
+  let n order = doc [ ("n", int order); ("_id", int 1) ] in
+  let queries =
+    [| query (); query ~selector:(doc [ ("room", int 1) ]) (); query ~selector:(doc [ ("room", int 2); ("n", doc [ ("$gt", int 4) ]) ]) ();
+       query ~selector:(doc [ ("room", doc [ ("$in", Bson.array [ int 0; int 2 ]) ]) ]) ~sort:(n 1) ~limit:3 ();
+       query ~sort:(n (-1)) ~skip:2 ~limit:2 ~fields:(doc [ ("room", int 0) ]) ();
+       query ~selector:(doc [ ("$or", Bson.array [ doc [ ("room", int 1) ]; doc [ ("n", int 3) ] ]) ]) ~sort:(n 1) ~skip:1 () |]
+  in
+  let names = Array.init 15 (fun n -> str (Printf.sprintf "%02d" n)) in
+  let one () = doc [ ("_id", names.(any 15)) ] in
+  let write () =
+    match any 5 with
+    | 0 -> ignore (remove c (one ()))
+    | 1 -> ignore (update c ~multi:true ~upsert:false (doc [ ("room", int (any 3)) ]) (doc [ ("$inc", doc [ ("n", int (any 3 - 1)) ]) ]))
+    | _ -> ignore (update c ~multi:false ~upsert:true (one ()) (set [ ("room", int (any 3)); ("n", int (any 8)) ]))
+  in
+  let view q =
+    let seen = Hashtbl.create 16 in
+    let put d = Hashtbl.replace seen (Query.Diff.doc_id d) (Bson.to_string d) in
+    let h = observe c q ~added:put ~changed:(fun now _ -> put now) ~removed:(fun d -> Hashtbl.remove seen (Query.Diff.doc_id d)) in
+    (q, seen, h)
+  in
+  let shown seen = List.sort compare (List.of_seq (Hashtbl.to_seq_values seen)) in
+  let found q = List.sort compare (List.map Bson.to_string (find c q)) in
+  let views = Array.init 8 (fun _ -> view queries.(any 6)) in
+  for round = 1 to 60 do
+    for _ = 0 to any 4 do write () done;
+    if any 3 = 0 then begin
+      let at = any 8 in
+      let _, _, (h : Backend.handle) = views.(at) in
+      h.stop ();
+      views.(at) <- view queries.(any 6)
+    end;
+    Array.iter
+      (fun (q, seen, _) ->
+        settle (fun () -> shown seen = found q);
+        equal (Printf.sprintf "round %d" round) (found q) (shown seen))
+      views
+  done;
+  Array.iter (fun (_, _, (h : Backend.handle)) -> h.stop ()) views
+
 let window c ~settle =
   let seen = Hashtbl.create 8 in
   let ranks () = List.sort compare (Hashtbl.fold (fun _ d acc -> Option.get (Bson.get_int d "n") :: acc) seen []) in
@@ -506,4 +578,6 @@ let run ?(settle = fun _ -> ()) db =
   on "transactions" transactions;
   on "refused_inside" refused_inside;
   on "live" (live ~settle);
+  on "whole_documents" (whole_documents ~settle);
+  on "any_queries" (any_queries ~settle);
   on "each_change" (each_change ~settle)

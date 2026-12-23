@@ -25,10 +25,14 @@ val run : t -> db:string -> (string * Bson.t) list -> Bson.t
 type kind = Raw.kind =
   | Plain  (** to the primary, as it is *)
   | Read  (** to where the address says that reads go. Sent again, if the connection broke *)
+  | Primary  (** the same, but to the primary *)
   | Write  (** with the write concern of the address *)
   | Once
       (** the same, for what the server does once however often it comes: a write to one document each. Sent again, if the
           connection broke *)
+  | News
+      (** to open a change stream, and to read from it. It waits for its answer most of the time, and so has a connection of its own, one
+          more than [maxPoolSize] *)
 
 type way
 (** Where a command goes: through any connection, or the one of a transaction or a cursor. *)
@@ -82,8 +86,8 @@ val commit : transaction -> Bson.t
 
 val abort : transaction -> unit
 
-type time = int * int
-(** Of the server: seconds, and a number within them. *)
+type time = int
+(** Of the server. What happens later has a higher one. *)
 
 val never : time
 (** Before all others. A server that is not in a replica set says no other. *)
@@ -96,3 +100,5 @@ val stamp : Bson.t -> string -> time
 (** From a field with a [Timestamp]. For a write it is [operationTime] in the answer. *)
 
 val timestamp : time -> Bson.t
+val moment : int -> int -> time
+(** Of these seconds, and which one it was in that second. *)

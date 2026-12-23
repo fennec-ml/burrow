@@ -4,27 +4,36 @@ let start server peer = { server; peer; trying = None }
 let missing t = not (Need.is_free t.server) && Need.rights t.server t.peer = None
 let nonce () = Base64.encode (Mirage_crypto_rng.generate 24)
 
-let payload cmd =
-  match Bson.get cmd "payload" with Some (Binary { data; _ }) -> data | Some (String s) -> s | _ -> raise Scram.Failed
+let payload name cmd =
+  match Bson.get cmd "payload" with
+  | None -> Fields.missing name "payload"
+  | Some (Binary { data; _ }) -> data
+  | Some (String s) -> ( match Base64.decode s with Some data -> data | None -> Query.Refused.refuse 10270 "Failed decoding SASL payload: invalid base64")
+  | Some v -> Query.Refused.refuse 2 "Invalid SASLPayload type. Expected Base64 or BinData, got: %s" (Query.Schema.type_name v)
 
 let step ~over payload =
   Answer.values [ ("conversationId", Int 1); ("done", Bool over); ("payload", Binary { subtype = 0; data = payload }) ]
 
 let mechanism cmd =
-  let name = Option.value ~default:"" (Fields.text cmd "mechanism") in
+  let name =
+    match Bson.get cmd "mechanism" with
+    | Some (String name) -> name
+    | None | Some Null -> Fields.missing "saslStart" "mechanism"
+    | Some v -> Fields.wrong "saslStart.mechanism" v " 'string'"
+  in
   match List.find_opt (fun m -> Scram.name m = name) Scram.mechanisms with
   | Some mechanism -> mechanism
   | None -> Query.Refused.refuse 334 "Received authentication for mechanism %s which is not enabled" name
 
 (* A user that there is not is let go on like the others, and fails like them at the end. *)
 let begin_ t cmd =
-  let mechanism = mechanism cmd and first = payload cmd in
+  let mechanism = mechanism cmd and first = payload "saslStart" cmd in
   let db = match Fields.text cmd "db" with Some db -> db | None -> Option.value ~default:Accounts.home (Fields.text cmd "$db") in
   let user = Scram.user first in
   let account = Accounts.find t.server.accounts ~db user in
   let credential =
     match account with
-    | None -> Scram.nobody ~mechanism ~secret:t.server.secret (Account.shown ~db user)
+    | None | Some { credentials = []; _ } -> Scram.nobody ~mechanism ~secret:t.server.secret (Account.shown ~db user)
     | Some a -> (
       match List.find_opt (fun (c : Scram.credential) -> c.mechanism = mechanism) a.credentials with
       | Some credential -> credential
@@ -37,11 +46,13 @@ let begin_ t cmd =
   step ~over:false answer
 
 let go_on t cmd =
+  let last = payload "saslContinue" cmd in
+  if not (Fields.there cmd "conversationId") then Fields.missing "saslContinue" "conversationId";
   match t.trying with
   | None -> Query.Refused.refuse 17 "No SASL session state found"
   | Some (user, account, state) -> (
     t.trying <- None;
-    match (Scram.verify state (payload cmd), account) with
+    match (Scram.verify state last, account) with
     | answer, Some account when account.there ->
       Peer.is t.peer (Some account);
       Peer.tell t.peer Logged_in;

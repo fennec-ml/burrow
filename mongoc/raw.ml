@@ -15,8 +15,10 @@ type place =
 type kind =
   | Plain  (** to the primary, as it is *)
   | Read  (** to where the address says that reads go, and again if the connection broke *)
+  | Primary  (** the same, but to the primary *)
   | Write  (** with the write concern of the address *)
   | Once  (** the same, and again if the connection broke: the server does it once, however often it comes *)
+  | News  (** to open a change stream and to read from it: like a read, through a connection of its own, one more than [maxPoolSize] *)
 
 (* 0 for no error, 1 for the server's, 2 for one on the way there, and 3 if it was sent and the server may have done it *)
 type outcome = { whose : int; code : int; why : string; answer : string; cursor : cursor option }
@@ -34,7 +36,13 @@ external forget : pool -> cursor -> unit = "burrow_mongoc_forget" [@@noalloc]
 external begin_ : pool -> transaction = "burrow_mongoc_begin"
 external commit : transaction -> inbox -> int -> job = "burrow_mongoc_commit"
 external abort : transaction -> unit = "burrow_mongoc_abort" [@@noalloc]
+
+external queue_time : pool -> int = "burrow_mongoc_queue_time" [@@noalloc]
+(* how many ms a job may wait for a connection, 0 for as long as it takes *)
+
 external waits : job -> bool = "burrow_mongoc_waits" [@@noalloc]
+(* it has none yet *)
+
 external answer : job -> outcome = "burrow_mongoc_answer"
 external drop : job -> unit = "burrow_mongoc_drop" [@@noalloc]
 external inbox : unit -> inbox = "burrow_mongoc_inbox"

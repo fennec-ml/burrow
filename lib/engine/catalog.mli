@@ -20,10 +20,8 @@ type collection = {
   mutable validation : Validation.t option;
   mutable kind : Kind.t;  (** see {!val:kind} *)
   mutable uuid : string;  (** 16 bytes, others each time it is made *)
-  fan : (int * change) Fanout.t;  (** what was written, with the number of the transaction *)
+  live : Live.t;  (** who observes it *)
 }
-
-and change = { before : Bson.t option; after : Bson.t option }
 
 type t
 
@@ -39,19 +37,25 @@ type +'m work = {
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
   mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
   mutable built : index list;  (** as [created] *)
-  mutable changes : (collection * change) list;  (** the latest first *)
+  mutable changes : (collection * Live.written) list;  (** the latest first. [at] is known when they are committed *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
+  mutable effort : Effort.t option;  (** who wants to know what was read *)
+  mutable hint : (string * string) option;  (** a collection, and the index that is to be used there *)
   mutable clash : (Query.Key.spec * Bson.t list) option;  (** what the last duplicate was one of: the index and its key *)
   mutable invalid : Bson.t option;  (** the last document that the validation did not take *)
   mutable unchecked : bool;  (** documents are written without validation *)
+  mutable verbatim : bool;  (** empty timestamps in them stay empty *)
 }
   constraint 'm = [< `R | `W ]
 
 val work : 'm Store.txn -> 'm work
 val keep_pace : _ work -> unit
 (** For each document that is written, and each batch that is read. *)
+
+val changed : [ `W ] work -> collection -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
+(** For those who observe it, who hear of it when it is committed. *)
 
 val table : _ work -> collection -> Store.db option
 val kind : _ work -> collection -> Kind.t
@@ -100,6 +104,12 @@ val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -
 
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit
+
+val set_spec : t -> [ `W ] work -> collection -> index -> Query.Key.spec -> unit
+(** For an index that is ready, and a description that wants the same entries. *)
+
+val knows : index -> arrays:int list -> cut:bool -> bool
+(** Whether a document with such entries is nothing new to it. *)
 
 val note : [ `W ] work -> t -> collection -> index -> arrays:int list -> cut:bool -> unit
 (** Remembers those that hold and were not known. *)

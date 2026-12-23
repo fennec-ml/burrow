@@ -6,9 +6,9 @@ open Query
    A database has one writer, which the program needs too. The transactions of clients queue at a gate of their own, so that
    never more than one of them is before the program. *)
 
-type way = { name : string; engine : Engine.t; gate : Eio.Mutex.t; at_gate : int Atomic.t }
+type way = { name : string; engine : Engine.t; patience : unit -> float; gate : Eio.Mutex.t; at_gate : int Atomic.t }
 
-let way name engine = { name; engine; gate = Eio.Mutex.create (); at_gate = Atomic.make 0 }
+let way ~patience name engine = { name; engine; patience; gate = Eio.Mutex.create (); at_gate = Atomic.make 0 }
 let wanted way = Atomic.get way.at_gate > 0 || Engine.others_wait way.engine
 
 let enter way =
@@ -97,11 +97,9 @@ let rec watch t way tx =
     if t.busy = None && wanted way && (idle || now -. t.since > share t) then make_room t else watch t way tx
   | _ -> ()
 
-let patience = 5.
-
 (* [ground] says whether it was got, however the race between the two fibers ended *)
 let take_writer ~sw t way =
-  Eio.Fiber.first (fun () -> t.ground <- Writer (enter way)) (fun () -> Eio_unix.sleep patience);
+  Eio.Fiber.first (fun () -> t.ground <- Writer (enter way)) (fun () -> Eio_unix.sleep (way.patience ()));
   match t.ground with
   | Writer tx ->
     t.since <- Unix.gettimeofday ();
@@ -201,4 +199,4 @@ let abort t why =
   | Some running -> Running.end_ running 290 why
   | None -> finish t
 
-let engine t = Option.map (fun way -> way.engine) t.way
+let where t = t.way

@@ -18,7 +18,7 @@ let direction name (v : Bson.t) =
     | _ -> refuse 15975 "$sort key ordering must be 1 (for ascending) or -1 (for descending)")
 
 (* In a collection an _id is no array. Where a stage makes one of it, an order by nothing else does not look into it. *)
-let make ?(alone = true) ?(backwards = false) ?(natural = false) fields =
+let make ?(alone = true) ?(natural = false) ?(backwards = false) fields =
   let whole = alone && match fields with [ { name; _ } ] -> name = "_id" | _ -> false in
   { fields; paths = List.map (fun f -> f.path) fields; backwards; natural; whole }
 
