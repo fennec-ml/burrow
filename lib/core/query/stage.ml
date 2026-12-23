@@ -34,12 +34,16 @@ let change ?vars name spec =
   | "$replaceWith" -> Some (root ?vars spec)
   | _ -> None
 
+let names =
+  [ "$match"; "$project"; "$addFields"; "$set"; "$unset"; "$replaceRoot"; "$replaceWith"; "$sort"; "$skip"; "$limit"; "$sample"; "$count"; "$group"; "$sortByCount";
+    "$bucket"; "$bucketAuto"; "$unwind"; "$redact"; "$lookup"; "$graphLookup"; "$unionWith"; "$facet"; "$setWindowFields"; "$fill"; "$densify"; "$geoNear";
+    "$documents"; "$out"; "$merge"; "$collStats"; "$indexStats"; "$planCacheStats"; "$currentOp"; "$listSessions"; "$listLocalSessions"; "$queryStats";
+    "$querySettings"; "$changeStream"; "$search"; "$searchMeta"; "$vectorSearch"; "$listSearchIndexes" ]
+
 let of_spec : Bson.t -> string * Bson.t = function
-  | Document [ stage ] -> stage
+  | Document [ ((name, _) as stage) ] -> if List.mem name names then stage else refuse 40324 "Unrecognized pipeline stage name: '%s'" name
   | Document _ -> refuse 40323 "A pipeline stage specification object must contain exactly one field."
   | _ -> refuse 14 "Each element of the 'pipeline' array must be an object"
-
-let unknown name = refuse 40324 "Unrecognized pipeline stage name: '%s'" name
 
 (* ---- more of them, or fewer --------------------------------------------------------------------- *)
 
@@ -156,8 +160,6 @@ let place (indexes : Key.spec list) =
   | [], [] -> refuse 27 "$geoNear requires a 2d or 2dsphere index, but none were found"
   | _ -> refuse 27 "There is more than one 2d or 2dsphere index; unsure which to use for $geoNear"
 
-type nearest = { query : Bson.t; key : string; sorted : int option -> Flow.stage }
-
 let geo_near ?vars ?(indexes = []) spec =
   let name = "$geoNear" in
   let retired = [ ("limit", 50858); ("num", 50857); ("start", 50856) ] in
@@ -183,44 +185,30 @@ let geo_near ?vars ?(indexes = []) spec =
     | Some _ -> refuse 2 "distanceMultiplier must be nonnegative"
   in
   let distance_field = path ~wrong:16606 o "distanceField" and place_field = path ~wrong:16607 o "includeLocs" in
-  let key =
-    match string o "key" with
-    | None -> place indexes
-    | Some "" -> refuse 2 "$geoNear parameter 'key' cannot be the empty string"
-    | Some key -> String.concat "." (Path.names key)
-  in
-  let at = Path.parse key in
-  let nearest doc =
-    let best = ref (Float.infinity, Bson.Null) in
-    let see v = let found = Geo.nearest centre v in if fst found < fst !best then best := found; false in
-    ignore (Path.exists at ~open_last:false ~missing:false see doc);
-    !best
-  in
+  let key = string o "key" in
+  if key = Some "" then refuse 2 "$geoNear parameter 'key' cannot be the empty string";
+  let key = Option.map (fun key -> String.concat "." (Path.names key)) key in
   let set field v doc = match field with None -> doc | Some names -> Path.put names v doc in
   let sorted limit =
+    let at = Path.parse (match key with Some key -> key | None -> place indexes) in
     Flow.gather (fun () ->
         let found = Best.make (Option.value ~default:max_int limit) (fun (a, _, _) (b, _, _) -> Float.compare a b) in
-        let add doc = let d, place = nearest doc in if Geo.is_in_range centre d then Best.add found (d, place, doc) in
+        let add doc = let d, place = Geo.nearest centre at doc in if Geo.is_in_range centre d then Best.add found (d, place, doc) in
         let result () = Seq.map (fun (d, place, doc) -> set place_field place (set distance_field (Float (d *. times)) doc)) (List.to_seq (Best.list found)) in
         { Flow.add; result })
   in
   let query = Option.value ~default:(Bson.Document []) (document o "query") in
   ignore (selector ?vars query);
-  { query; key; sorted }
+  (query, sorted)
 
 (* ---- updates --------------------------------------------------------------------------------------------- *)
-
-let not_in_update =
-  "$match $sort $skip $limit $sample $count $group $sortByCount $bucket $bucketAuto $unwind $redact $lookup $graphLookup $unionWith $facet \
-   $setWindowFields $fill $densify $geoNear $documents $out $merge $collStats $indexStats $changeStream"
 
 let update ?vars stages =
   let read spec =
     let name, spec = of_spec spec in
     match change ?vars name spec with
     | Some change -> change.apply
-    | None when List.mem name (String.split_on_char ' ' not_in_update) -> refuse 72 "%s is not allowed to be used within an update" name
-    | None -> unknown name
+    | None -> refuse 72 "%s is not allowed to be used within an update" name
   in
   let changes = List.map read stages in
   fun doc -> List.fold_left (fun doc change -> change doc) doc changes

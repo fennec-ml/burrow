@@ -1,13 +1,13 @@
 (** What an index is, and the keys it has for a document. Both the collections in memory and those on disk use this. *)
 
-type field = { name : string; path : Path.t; down : bool }
+type field = { name : string; path : Path.t; down : bool; is_place : bool }
 
 type kind =
   | Ordered
   | Hashed  (** ordered like the others here, but it takes no arrays, as in MongoDB *)
-  | Sphere  (** [2dsphere], which can be declared; places are found by looking at every document *)
+  | Sphere  (** [2dsphere]: it has the cells in which the places of a document are, as {!Placed} says *)
   | Plane  (** [2d], likewise *)
-  | Wildcard  (** [$**], likewise: it helps no query *)
+  | Wildcard  (** [$**], which can be declared and helps no query *)
 
 type spec = private {
   name : string;
@@ -18,10 +18,17 @@ type spec = private {
   sparse : bool;  (** says nothing of a document without any of the fields *)
   partial : (Bson.t * Matcher.t) option;  (** speaks only of documents that match *)
   expire_after : float option;  (** a document goes so many whole seconds after the date in its field *)
+  hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
+  background : bool option;  (** means nothing any more, and is listed as it was given *)
+  frame : Cell.frame;  (** what its places are on *)
+  options : (string * Bson.t) list;  (** what was said of them *)
 }
 
-val spec : ?unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> name:string -> Bson.t -> spec
-(** @raise Refused.Refused for all that MongoDB does not take, and for [text], which Burrow does not have *)
+val spec :
+  ?unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?hidden:bool -> ?background:bool -> ?options:(string * Bson.t) list -> name:string ->
+  Bson.t -> spec
+(** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max].
+    @raise Refused.Refused for all that MongoDB does not take, and for [text], which Burrow does not have *)
 
 val description : spec -> (string * Bson.t) list
 (** As [listIndexes] gives it, and [createIndexes] takes it. *)
@@ -44,7 +51,8 @@ type entries = {
   keys : string list;
       (** the values of the fields one behind the other, as {!Key_codec.encode} has them, turned around where a field goes down.
           Distinct, in order; none for a document that the index says nothing of *)
-  opened : bool;  (** there is an array at one of the fields or on the way, of which the index knows the elements and not the whole *)
+  arrays : int list;
+      (** {!Path.arrays} of each field, or nothing if there are none. Of an array the index knows the elements and not the whole. *)
 }
 
 val entries : spec -> Bson.t -> entries

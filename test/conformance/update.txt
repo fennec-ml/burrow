@@ -288,3 +288,183 @@
 => {"error":{"$numberInt":"2"}}
 {"d":{"a":[{"b":1},{"b":2}]},"q":{"$or":[{"a.b":2},{"a.b":3}]},"u":{"$set":{"a.$.b":0}}}
 => {"docs":[{"_id":{"$numberInt":"1"},"a":[{"b":{"$numberInt":"1"}},{"b":{"$numberInt":"0"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+
+# The order of the fields: what is there keeps its place, and new ones come by their names.
+{"d":{"z":1,"a":{"x":1}},"u":{"$set":{"b":1,"a.y":1,"a.b":1,"01":1,"B":1,"z":2},"$inc":{"a.c":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"z":{"$numberInt":"2"},"a":{"x":{"$numberInt":"1"},"b":{"$numberInt":"1"},"c":{"$numberInt":"1"},"y":{"$numberInt":"1"}},"01":{"$numberInt":"1"},"B":{"$numberInt":"1"},"b":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":{"x":1,"y":2}},"u":{"$set":{"a":{"y":2,"x":1}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"y":{"$numberInt":"2"},"x":{"$numberInt":"1"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1,"b":{"c":2},"d":3},"u":{"$rename":{"a":"b.a","b.c":"d"}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"b":{"a":{"$numberInt":"1"}},"d":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a.b":1},"u":{"$set":{"a.b":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a.b":{"$numberInt":"1"},"a":{"b":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+
+# The types of numbers, and what counts as a change.
+{"d":{"a":1,"b":{"$numberLong":"1"},"c":2147483647,"e":{"$numberDouble":"1.0"}},"u":{"$inc":{"a":{"$numberDouble":"1.0"},"b":1,"c":1,"e":{"$numberLong":"1"},"f":{"$numberLong":"1"}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberDouble":"2.0"},"b":{"$numberLong":"2"},"c":{"$numberLong":"2147483648"},"e":{"$numberDouble":"2.0"},"f":{"$numberLong":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{},"u":{"$mul":{"a":{"$numberLong":"5"},"b":2.5,"c":{"$numberDecimal":"1.5"}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberLong":"0"},"b":{"$numberDouble":"0.0"},"c":{"$numberDecimal":"0.0"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1,"b":1,"c":1},"u":{"$set":{"a":{"$numberDouble":"1.0"}},"$min":{"b":{"$numberDouble":"1.0"}},"$inc":{"c":{"$numberLong":"0"}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberDouble":"1.0"},"b":{"$numberInt":"1"},"c":{"$numberLong":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":{"$numberDouble":"NaN"}},"u":{"$inc":{"a":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberDouble":"NaN"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":{"$numberDouble":"0.0"}},"u":{"$mul":{"a":-1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberDouble":"0.0"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":5},"u":{"$bit":{"a":{"and":{"$numberLong":"4"},"or":1}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberLong":"5"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$currentDate":{"a":{"$type":"day"}}}}
+=> {"error":{"$numberInt":"2"}}
+
+# $push, $addToSet, $pull and $pop.
+{"d":{"a":[1,2,3]},"u":{"$push":{"a":{"$each":[9],"$position":-5,"$slice":3}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"9"},{"$numberInt":"1"},{"$numberInt":"2"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,3]},"u":{"$push":{"a":{"$each":[],"$sort":1}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,3]},"u":{"$push":{"a":{"$each":[],"$slice":5}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":[{"b":2},5,{"b":{"c":1}},{},{"b.c":0}]},"u":{"$push":{"a":{"$each":[],"$sort":{"b.c":-1}}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"b":{"c":{"$numberInt":"1"}}},{"b":{"$numberInt":"2"}},{"$numberInt":"5"},{},{"b.c":{"$numberInt":"0"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1]},"u":{"$push":{"a":{"$each":[2],"$position":1.5}}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1]},"u":{"$push":{"a":{"$each":[2],"$sort":{}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1]},"u":{"$push":{"a":{"x":1,"$position":0}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"x":{"$numberInt":"1"},"$position":{"$numberInt":"0"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1]},"u":{"$addToSet":{"a":{"$each":[2],"x":1}}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[{"x":1,"y":2}]},"u":{"$addToSet":{"a":{"x":{"$numberDouble":"1.0"},"y":2}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"x":{"$numberInt":"1"},"y":{"$numberInt":"2"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":[1,{"x":1,"y":2}]},"u":{"$pullAll":{"a":[{"$numberDouble":"1.0"},{"y":2,"x":1}]}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"x":{"$numberInt":"1"},"y":{"$numberInt":"2"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"b":1},5,[5],"x"]},"u":{"$pull":{"a":{"$gt":4}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"b":{"$numberInt":"1"}},"x"]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"b":1},5,[5],"x"]},"u":{"$pull":{"a":{}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"5"},[{"$numberInt":"5"}],"x"]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"b":[1,2]},{"b":3},{"c":1}]},"u":{"$pull":{"a":{"$or":[{"b":{"$gt":2}},{"c":{"$exists":true}}]}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"b":[{"$numberInt":"1"},{"$numberInt":"2"}]}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,5,9]},"u":{"$pull":{"a":{"$not":{"$gt":4}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1,5,9]},"u":{"$pull":{"a":{"$gt":4,"b":1}}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1,2]},"u":{"$pop":{"a":{"$numberDouble":"-1.0"}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"2"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2]},"u":{"$pop":{"a":"1"}}}
+=> {"error":{"$numberInt":"9"}}
+
+# Paths: what is an index, what is a name, and who complains.
+{"d":{"a":[1,2]},"u":{"$set":{"a.01":5}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"5"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2]},"u":{"$set":{"a.-1":5}}}
+=> {"error":{"$numberInt":"28"}}
+{"d":{"a":[1,2]},"u":{"$set":{"a.2000000":5}}}
+=> {"error":{"$numberInt":"34"}}
+{"d":{"a":5,"b":[1]},"u":{"$unset":{"a.b":1,"b.x":1,"b.5":1},"$setOnInsert":{"a.c":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"5"},"b":[{"$numberInt":"1"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":5},"u":{"$pull":{"a.b":1}}}
+=> {"error":{"$numberInt":"28"}}
+{"d":{"a":{}},"u":{"$set":{"a.$x":1,"a.$[x":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$[x":{"$numberInt":"2"},"$x":{"$numberInt":"1"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$set":{"$x.y":1}}}
+=> {"error":{"$numberInt":"52"}}
+{"d":{"a":1},"u":{"$unset":{"$x":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":1},"u":{"$set":{"$.a":1}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[[1]]},"u":{"$set":{"a.$.$":1}}}
+=> {"error":{"$numberInt":"2"}}
+
+# Several operators at one place, which some only find to be the same when they are there.
+{"d":{"a":[1,2]},"q":{"a":2},"u":{"$set":{"a.$":5},"$inc":{"a.0":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"2"},{"$numberInt":"5"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2]},"q":{"a":2},"u":{"$set":{"a.$":5},"$inc":{"a.1":1}}}
+=> {"error":{"$numberInt":"40"}}
+{"d":{"a":[1,2]},"u":{"$set":{"a.$[]":5},"$inc":{"a.0":1}}}
+=> {"error":{"$numberInt":"40"}}
+{"d":{"a":[{"b":1,"c":1},{"b":1,"c":2}]},"u":{"$set":{"a.$[x].b":2},"$inc":{"a.$[y].c":1}},"filters":[{"x.b":1},{"y.c":1}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"b":{"$numberInt":"2"},"c":{"$numberInt":"2"}},{"b":{"$numberInt":"2"},"c":{"$numberInt":"2"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1,"b":2},"u":{"$rename":{"a":"b","b":"a"}}}
+=> {"error":{"$numberInt":"40"}}
+{"d":{"a":{"b":1}},"u":{"$rename":{"a.b":"a"}}}
+=> {"error":{"$numberInt":"2"}}
+
+# $[] and $[x].
+{"d":{"a":5},"u":{"$set":{"a.$[]":1}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{},"u":{"$set":{"a.$[]":1}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[[1,2],[3]]},"u":{"$inc":{"a.$[].$[]":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[[{"$numberInt":"2"},{"$numberInt":"3"}],[{"$numberInt":"4"}]]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,null,{"b":1}]},"u":{"$set":{"a.$[].b":2}}}
+=> {"error":{"$numberInt":"28"}}
+{"d":{"a":[1,2,3]},"u":{"$unset":{"a.$[x]":1}},"filters":[{"$or":[{"x":1},{"x":3}]}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[null,{"$numberInt":"2"},null]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1]},"u":{"$set":{"a.$[X]":0}},"filters":[{"X":1}]}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1]},"u":{"$set":{"a.$[x]":0}},"filters":[{"x":1},{"x":2}]}
+=> {"error":{"$numberInt":"9"}}
+{"d":{"a":[1]},"u":{"$set":{"a.$[x]":0}},"filters":[{"x":1,"y":2}]}
+=> {"error":{"$numberInt":"9"}}
+{"d":{"a":[1]},"u":[{"$set":{"a":0}}],"filters":[{"x":1}]}
+=> {"error":{"$numberInt":"9"}}
+
+# What $ stands for.
+{"d":{"a":[5,1,7]},"q":{"a":{"$gt":4,"$lt":3}},"u":{"$set":{"a.$":0}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"7"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"b":1},{"b":2}],"c":[5,3]},"q":{"c":3,"a":{"$elemMatch":{"b":1}}},"u":{"$set":{"a.$.b":0}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"b":{"$numberInt":"1"}},{"b":{"$numberInt":"0"}}],"c":[{"$numberInt":"5"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2,3]},"q":{"$or":[{"a":3},{"a":2}]},"u":{"$set":{"a.$":0}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"0"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2,3]},"q":{"a":{"$ne":5}},"u":{"$set":{"a.$":0}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[{"b":[1,2]},{"b":[3,4]}]},"q":{"a.b":4},"u":{"$set":{"a.$.b":0}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"b":[{"$numberInt":"1"},{"$numberInt":"2"}]},{"b":{"$numberInt":"0"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+
+# The _id, and documents that take the place of another.
+{"d":{"a":1},"u":{"$set":{"_id":{"$numberDouble":"1.0"}}}}
+=> {"error":{"$numberInt":"66"}}
+{"d":{"a":1},"u":{"b":2,"_id":{"$numberDouble":"1.0"}}}
+=> {"docs":[{"_id":{"$numberDouble":"1.0"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$rename":{"a":"_id"}}}
+=> {"error":{"$numberInt":"66"}}
+{"d":{"a":1},"u":[{"$unset":"_id"},{"$set":{"b":"$$ROOT"}}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"},"b":{"a":{"$numberInt":"1"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":[{"$set":{"_id":2}}]}
+=> {"error":{"$numberInt":"66"}}
+{"d":{"a":1},"u":[]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":1},"u":{"a.b":1,"c":{"$x":1,"d.e":1},"f":{"$ref":"x","$id":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a.b":{"$numberInt":"1"},"c":{"$x":{"$numberInt":"1"},"d.e":{"$numberInt":"1"}},"f":{"$ref":"x","$id":{"$numberInt":"1"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"a":1,"$x":1}}
+=> {"error":{"$numberInt":"52"}}
+{"d":{"a":1},"u":{"$ref":"x","$id":1}}
+=> {"error":{"$numberInt":"9"}}
+{"d":{"a":1},"u":{"a":1,"$id":1}}
+=> {"error":{"$numberInt":"55"}}
+
+# What an upsert takes from the selector.
+{"q":{"a":1,"_id":7},"u":{"$set":{"b":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"$numberInt":"1"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":{"$all":[4]},"b":{"$gt":1},"f":{"$in":[1,2]}},"u":{"$set":{"d.a":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"$numberInt":"4"},"d":{"a":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"d.e":null},"u":{"$set":{"d.a":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"d":{"e":null,"a":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":1,"a.b":2},"u":{"$set":{"c":1}},"upsert":true}
+=> {"error":{"$numberInt":"54"}}
+{"q":{"_id":7,"$and":[{"a":1},{"a":1}]},"u":{"$set":{"c":1}},"upsert":true}
+=> {"error":{"$numberInt":"54"}}
+{"q":{"_id":7,"a":{"$in":[]}},"u":{"$set":{"_id":8}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"8"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id.x":7},"u":{"$set":{"_id.y":8}},"upsert":true}
+=> {"error":{"$numberInt":"66"}}
+{"q":{"_id.x":7},"u":{"b":1},"upsert":true}
+=> {"error":{"$numberInt":"111"}}
+{"q":{"_id":7,"a":[1,5]},"u":{"$set":{"a.$[x]":0}},"filters":[{"x":5}],"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":[{"$numberInt":"1"},{"$numberInt":"0"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":[1,5]},"u":[{"$set":{"b":{"$size":"$a"}}}],"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":[{"$numberInt":"1"},{"$numberInt":"5"}],"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":[1]},"u":{"$set":{"b":1}},"upsert":true}
+=> {"error":{"$numberInt":"53"}}
+{"q":{"_id":7,"$expr":{"$eq":["$a",1]}},"u":{"$set":{"b":1}},"upsert":true}
+=> {"error":{"$numberInt":"224"}}
+{"d":{"$id":1},"u":{"$set":{"$db":"x"}}}
+=> {"error":{"$numberInt":"55"}}

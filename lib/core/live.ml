@@ -1,5 +1,10 @@
 type written = { at : int; id : Bson.t; place : int; is_new : bool; before : Bson.t option; after : Bson.t option }
 type news = Written of written | Many of written Seq.t | Again of int
+
+let written ?(place = Observer.nowhere) ?before ?after () =
+  let id = match after with Some _ -> after | None -> before in
+  { at = 0; id = Option.value ~default:Bson.Null (Option.bind id (fun doc -> Bson.get doc "_id")); place; is_new = before = None; before; after }
+
 type found = int * (int * Bson.t) list
 
 module Numbers = Map.Make (Int)
@@ -57,6 +62,7 @@ let create ?(remember = false) ?(each = List.iter (fun f -> f ())) ?(failed = fu
     tardy = Numbers.empty; next = 0; visits = 0; heard = min_int; sub = None }
 
 let fan t = t.fan
+let is_observed t = Fanout.count t.fan > 0
 let locked t f = Mutex.protect t.lock f
 
 (* ---- who shows a document ----------------------------------------------------------------------------- *)

@@ -25,8 +25,8 @@ let connect_to ~sw ?net (url : Url.t) =
   | Burrow { endpoint = Some _; _ } when Option.is_none net -> invalid_arg "Burrow_db.connect: this address opens a port, which takes ~net"
   | Memory -> in_memory ()
   | Mongo { uri; db } -> Remote (Driver.connect ~sw ~uri ~db)
-  | Burrow { dir; db; endpoint; sync } ->
-    let databases = Burrow.Databases.at ~sw ~durability:(if sync then Full else No_sync) dir in
+  | Burrow { dir; db; endpoint; durability } ->
+    let databases = Burrow.Databases.at ~sw ~durability dir in
     let engine = Burrow.Databases.get databases db in
     (match (endpoint, net) with
      | Some e, Some net -> Burrow_server.serve_endpoint ~sw ~net e databases
@@ -201,14 +201,14 @@ let fence t k = match t with Mem m -> Memory.fence m.it k | Rem (_, c, _) -> c.f
 
 let on_server what f = match Tx.current () with Some tx -> Tx.outside tx what f | None -> f ()
 
-let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
+let ensure_index ?partial ?expire_after ?options t ~name ~keys ~unique ~sparse =
   within @@ fun tx ->
   match t with
-  | Mem m -> Memory.ensure_index ?partial ?expire_after (mem tx m.it) ~name ~keys ~unique ~sparse
+  | Mem m -> Memory.ensure_index ?partial ?expire_after ?options (mem tx m.it) ~name ~keys ~unique ~sparse
   | Rem (_, c, coll) ->
-    let ensure = c.ensure_index ?partial ?expire_after ~name ~keys ~unique ~sparse in
+    let ensure = c.ensure_index ?partial ?expire_after ?options ~name ~keys ~unique ~sparse in
     if Option.is_some tx && List.mem name (c.index_names ()) then ensure () else on_server (Printf.sprintf "index %s of %s" name coll) ensure
-  | Emb (e, c) -> Engine.ensure_index ?partial ?expire_after e ?tx:(session tx e) c ~name ~keys ~unique ~sparse
+  | Emb (e, c) -> Engine.ensure_index ?partial ?expire_after ?options e ?tx:(session tx e) c ~name ~keys ~unique ~sparse
 
 let drop_index t ~name =
   within @@ fun tx ->

@@ -22,6 +22,9 @@ type written = {
   after : Bson.t option;  (** [None] if it is gone *)
 }
 
+val written : ?place:int -> ?before:Bson.t -> ?after:Bson.t -> unit -> written
+(** Of the document that is given. [at] is to be set when all is written. *)
+
 type news =
   | Written of written
   | Many of written Seq.t  (** read while they are told, once *)
@@ -39,6 +42,8 @@ val create : ?remember:bool -> ?each:((unit -> unit) list -> unit) -> ?failed:(e
 
 val fan : t -> news Fanout.t
 (** Nobody listens to it as long as nothing is observed. *)
+
+val is_observed : t -> bool
 
 type found = int * (int * Bson.t) list
 (** As of when, and the documents in the order of the query, each with its place. *)

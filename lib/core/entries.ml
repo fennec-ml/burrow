@@ -4,16 +4,21 @@ module Places = Set.Make (Int)
 (* balanced as the maps of OCaml's library are *)
 type t =
   | Empty
-  | Node of { left : t; key : string; places : Places.t; right : t; height : int; count : int  (** of all entries in it *) }
+  | Node of {
+      left : t;
+      key : string;
+      first : int;  (* most keys have this place alone *)
+      more : Places.t;
+      right : t;
+      height : int;
+      count : int;  (* of all entries in it *)
+    }
 
 let empty = Empty
 let height = function Empty -> 0 | Node n -> n.height
 let size = function Empty -> 0 | Node n -> n.count
 
 (* ---- changing ------------------------------------------------------------------------------- *)
-
-let node left key places right ~own =
-  Node { left; key; places; right; height = 1 + Int.max (height left) (height right); count = own + size left + size right }
 
 (* the entries of a node between other children, of which one may be higher than it should *)
 let rec around t left right =
@@ -26,15 +31,17 @@ let rec around t left right =
     match r.left with
     | Node middle when middle.height > height r.right -> around r.left (around t left middle.left) (around right middle.right r.right)
     | _ -> around right (around t left r.left) r.right)
-  | Node n, _, _ -> node left n.key n.places right ~own:(n.count - size n.left - size n.right)
+  | Node n, _, _ ->
+    let own = n.count - size n.left - size n.right in
+    Node { n with left; right; height = 1 + Int.max (height left) (height right); count = own + size left + size right }
   | Empty, _, _ -> Empty
 
 let rec add key at t =
   match t with
-  | Empty -> node Empty key (Places.singleton at) Empty ~own:1
+  | Empty -> Node { left = Empty; key; first = at; more = Places.empty; right = Empty; height = 1; count = 1 }
   | Node n -> (
     match String.compare key n.key with
-    | 0 -> Node { n with places = Places.add at n.places; count = n.count + 1 }
+    | 0 -> Node { n with first = Int.min at n.first; more = Places.add (Int.max at n.first) n.more; count = n.count + 1 }
     | c when c < 0 -> around t (add key at n.left) n.right
     | _ -> around t n.left (add key at n.right))
 
@@ -46,11 +53,10 @@ let rec remove key at t =
   | Empty -> Empty
   | Node n -> (
     match String.compare key n.key with
+    | 0 when Places.is_empty n.more -> if n.right == Empty then n.left else around (first n.right) n.left (without_first n.right)
     | 0 ->
-      let places = Places.remove at n.places in
-      if not (Places.is_empty places) then Node { n with places; count = n.count - 1 }
-      else if n.right = Empty then n.left
-      else around (first n.right) n.left (without_first n.right)
+      let first = if at = n.first then Places.min_elt n.more else n.first in
+      Node { n with first; more = Places.remove (Int.max at first) n.more; count = n.count - 1 }
     | c when c < 0 -> around t (remove key at n.left) n.right
     | _ -> around t n.left (remove key at n.right))
 
@@ -58,7 +64,7 @@ let rec remove key at t =
 
 let rec find key = function
   | Empty -> None
-  | Node n -> ( match String.compare key n.key with 0 -> Places.min_elt_opt n.places | c -> find key (if c < 0 then n.left else n.right))
+  | Node n -> ( match String.compare key n.key with 0 -> Some n.first | c -> find key (if c < 0 then n.left else n.right))
 
 let rec before key = function
   | Empty -> 0
@@ -68,34 +74,54 @@ let count t (scan : _ Plan.scan) =
   let range n (r : Plan.range) = n + (match r.hi with None -> size t | Some hi -> before hi t) - before r.lo t in
   List.fold_left (fun n (r : Plan.run) -> List.fold_left range n r.ranges) 0 scan.runs
 
-(* The way down to where a range begins: the nodes that come next, and behind each its far side. *)
-let walk t ~backwards (r : Plan.range) =
+let iter f t (scan : _ Plan.scan) =
+  let range (r : Plan.range) =
+    (* [from] and [upto]: it is known already that all in here are behind the one end or before the other *)
+    let rec go t ~from ~upto =
+      match t with
+      | Empty -> ()
+      | Node n ->
+        let behind = from || String.compare n.key r.lo >= 0 and before = upto || match r.hi with None -> true | Some hi -> String.compare n.key hi < 0 in
+        if behind then go n.left ~from ~upto:before;
+        if behind && before then (f n.first; Places.iter f n.more);
+        if before then go n.right ~from:behind ~upto
+    in
+    go t ~from:false ~upto:false
+  in
+  List.iter (fun (r : Plan.run) -> List.iter range r.ranges) scan.runs
+
+(* [entry] of what is in the range, and then the [next]. The way down to where it begins is kept as the nodes that follow, with
+   the far side of each. *)
+let walk t ~backwards entry (r : Plan.range) next =
   let above key = String.compare key r.lo >= 0 and below key = match r.hi with None -> true | Some hi -> String.compare key hi < 0 in
   let begins, goes_on = if backwards then (below, above) else (above, below) in
-  let rec down inside t next =
+  let rec begin_in t behind =
     match t with
-    | Empty -> next
-    | Node { left; right; key; _ } ->
-      let near, far = if backwards then (right, left) else (left, right) in
-      if inside key then down inside near (t :: next) else down inside far next
+    | Empty -> behind
+    | Node n when begins n.key -> begin_in (if backwards then n.right else n.left) (t :: behind)
+    | Node n -> begin_in (if backwards then n.left else n.right) behind
   in
-  let rec go next () =
-    match next with
-    | Node n :: next when goes_on n.key -> Seq.Cons ((n.key, n.places), go (down (fun _ -> true) (if backwards then n.left else n.right) next))
-    | _ -> Seq.Nil
+  let rec down t behind = match t with Empty -> behind | Node n -> down (if backwards then n.right else n.left) (t :: behind) in
+  let rec others key places rest () =
+    match places () with Seq.Nil -> rest () | Cons (at, places) -> Seq.Cons (entry key at, others key places rest)
   in
-  fun () -> go (down begins t []) ()
+  let rec go behind () =
+    match behind with
+    | Node n :: behind when goes_on n.key ->
+      let rest () = go (down (if backwards then n.left else n.right) behind) () in
+      Seq.Cons (entry n.key n.first, if Places.is_empty n.more then rest else others n.key (Places.to_seq n.more) rest)
+    | _ -> next ()
+  in
+  fun () -> go (begin_in t []) ()
 
-let read t ({ runs; backwards; _ } : _ Plan.scan) =
-  let entries (r : Plan.run) = Seq.concat_map (walk t ~backwards) (List.to_seq r.ranges) in
-  match runs with
-  | [ run ] -> Seq.concat_map (fun (_, places) -> Places.to_seq places) (entries run)
-  | _ ->
-    let behind_prefix (r : Plan.run) =
-      let one (key, places) = let rest = String.sub key r.prefix (String.length key - r.prefix) in Seq.map (fun at -> (rest, at)) (Places.to_seq places) in
-      Seq.concat_map one (entries r)
-    in
+let read scans of_place =
+  let backwards = List.exists (fun (_, (s : _ Plan.scan)) -> s.backwards) scans in
+  let entries entry (t, (r : Plan.run)) = List.fold_right (walk t ~backwards entry) r.ranges Seq.empty in
+  match List.concat_map (fun (t, (s : _ Plan.scan)) -> List.map (fun run -> (t, run)) s.runs) scans with
+  | [ run ] -> entries (fun _ at -> of_place at) run
+  | runs ->
     let compare (k, at) (l, other) = match String.compare k l with 0 -> Int.compare at other | c -> if backwards then -c else c in
     let rec pairs = function a :: b :: more -> Seq.sorted_merge compare a b :: pairs more | l -> l in
     let rec merged = function [] -> Seq.empty | [ one ] -> one | several -> merged (pairs several) in
-    Seq.map snd (merged (List.map behind_prefix runs))
+    let behind_prefix ((_, (r : Plan.run)) as run) = entries (fun key at -> (String.sub key r.prefix (String.length key - r.prefix), at)) run in
+    Seq.map (fun (_, at) -> of_place at) (merged (List.map behind_prefix runs))

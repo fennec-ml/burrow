@@ -57,12 +57,16 @@ let power_of_two direction v : Bson.t =
   | Decimal128 _ -> Decimal128 (Decimal.to_string (Decimal.of_float ~digits:34 power))
   | _ -> if n >= 0 && n <= 62 then Num.of_int64 (Int64.of_float power) else Float power
 
+let check v =
+  match Bson.as_float v with
+  | None -> refuse 40258 "$bucketAuto can specify a 'granularity' with numeric boundaries only, but found a value with type: %s" (Schema.type_name v)
+  | Some f when Float.is_nan f -> refuse 40259 "$bucketAuto can specify a 'granularity' with numeric boundaries only, but found a NaN"
+  | Some f -> if f < 0. then refuse 40260 "$bucketAuto can specify a 'granularity' with non-negative numbers only, but found a negative number: %s" (Bson.to_string v)
+
 let find name =
   let round = if name = "POWERSOF2" then power_of_two else beyond (series name) in
   fun direction v ->
     match Bson.as_float v with
-    | None -> refuse 40258 "$bucketAuto can specify a 'granularity' with numeric boundaries only, but found a value with type: %s" (Schema.type_name v)
-    | Some f when Float.is_nan f -> refuse 40259 "$bucketAuto can specify a 'granularity' with numeric boundaries only, but found a NaN"
-    | Some f when f < 0. -> refuse 40260 "$bucketAuto can specify a 'granularity' with non-negative numbers only, but found a negative number: %s" (Bson.to_string v)
     | Some f when f = Float.infinity -> refuse 11785400 "A granularity rounder can only round finite numbers"
-    | Some f -> if f = 0. then v else round direction v
+    | Some f when f <> 0. -> round direction v
+    | _ -> v

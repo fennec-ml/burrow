@@ -122,12 +122,12 @@ let%test_unit "a collection that takes the place of another [budget 30s: it star
       sees "and what comes to them" seen 4;
       h.stop ())
 
-(* 3 000 documents of a transaction are one point in time, and more than one answer. *)
+(* The documents of a transaction are one point in time, and these are more than the 16 MB of one answer. *)
 let%test_unit "a fence waits for all of a large transaction [budget 30s: it starts a mongod]" =
   on_server (fun t ->
       let c = Burrow_db.collection t.db "c" in
       let h, seen, _ = watch c in
-      let long = String.make 10_000 'x' in
+      let long = String.make 6_000 'x' in
       Burrow_db.transaction (fun () -> ignore (Burrow_db.insert_many c (List.init 3000 (fun n -> d [ ("n", i n); ("long", s long) ]))));
       let there = ref (-1) in
       Burrow_db.fence c (fun () -> there := Hashtbl.length seen);

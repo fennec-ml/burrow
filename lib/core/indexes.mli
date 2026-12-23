@@ -3,9 +3,9 @@
 
 type index
 
-(** The documents where a query has to look, by their places in the order of insertion. *)
+(** Where a query has to look. *)
 type found = {
-  places : int Seq.t option;  (** each once; [None] for all of the collection, which are as they were inserted *)
+  docs : (int * Bson.t) Seq.t;  (** each once, with its place in the order of insertion *)
   sorted : bool;  (** they come in the order that was asked for, those that are equal in it as they were inserted; otherwise all do *)
   exact : bool;  (** all of them match *)
   count : unit -> int;  (** if they are [exact], how many there are *)
@@ -18,8 +18,9 @@ type t = private {
   move : at:int -> before:Bson.t option -> after:Bson.t option -> t;
       (** A document was, or is now, at this place.
           @raise Query.Refused.Refused if another has a key of a unique index, or no index can hold it *)
-  find : ids:Entries.t -> doc:(int -> Bson.t) -> Query.Matcher.t -> Query.Sorter.t -> wanted:int -> found;
-      (** [ids] has the places by the [_id], and [doc] what is there. *)
+  find : ids:Entries.t -> docs:Docs.t -> Query.Matcher.t -> Query.Sorter.t -> reading:bool -> wanted:int -> found option;
+      (** [ids] has the places by the [_id], and the rest is as {!Query.Plan.choose} has it. [None] if it is best to look at all
+          documents as they were inserted. *)
 }
 
 val specs : t -> Query.Key.spec list

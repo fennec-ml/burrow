@@ -40,7 +40,9 @@ let%test_unit "commands are refused, as often as asked, with the labels that go 
       is "the next does not, by whatever name" "code" (i 112) (answer modify);
       is "the labels can be given" "errorLabels" (label "mine") (answer modify);
       ignore (point (s "off"));
-      is "over" "ok" (Bson.Float 1.) (answer modify))
+      is "over" "ok" (Bson.Float 1.) (answer modify);
+      ignore (point once ~data:[ commands [ "count" ]; ("errorCode", i 10107) ]);
+      is "a driver sees that it is the primary all the same" "topologyVersion" (get "topologyVersion" (answer [ ("hello", i 1) ])) (answer count))
 
 let%test_unit "a connection is lost before a command, or after a write" =
   with_failing (fun _ ~ask ~answer ~point ->
@@ -63,18 +65,43 @@ let%test_unit "a command waits, or is done with a write concern error" =
       let a = answer (insert 1) in
       is "done" "n" (i 1) a;
       is "not surely" "writeConcernError" error a;
+      let passing = ("writeConcernError", d [ ("code", i 91); ("errmsg", s "going down") ]) in
+      ignore (point (d [ ("times", i 2) ]) ~data:[ commands [ "insert" ]; passing ]);
+      is "a numbered one can be sent again" "errorLabels" (label "RetryableWriteError") (answer (insert 2 @ numbered 1));
+      is "but not alone out of a transaction" "errorLabels" Null
+        (answer (insert 3 @ numbered 2 @ [ ("startTransaction", yes); ("autocommit", Bson.bool false) ]));
       let wait = [ ("blockConnection", yes); ("blockTimeMS", i 30) ] in
       ignore (point once ~data:(commands [ "count" ] :: wait));
       let began = Unix.gettimeofday () in
-      is "answered" "n" (i 1) (answer count);
+      is "answered" "n" (i 2) (answer count);
       check "later" (Unix.gettimeofday () -. began >= 0.03);
       ignore (point once ~data:(commands [ "count" ] :: wait));
-      is "out of time meanwhile" "code" (i 50) (answer (count @ [ ("maxTimeMS", i 5) ])))
+      is "out of time meanwhile" "code" (i 50) (answer (count @ [ ("maxTimeMS", i 5) ]));
+      let limited = answer [ ("find", s "c"); ("batchSize", i 0); ("maxTimeMS", i 60_000) ] in
+      ignore (point (s "alwaysOn") ~name:"maxTimeAlwaysTimeOut");
+      is "and so is the rest of a query" "code" (i 50) (answer [ ("getMore", cursor limited); ("collection", s "c") ]);
+      is "but not what has no limit" "n" (i 2) (answer count))
+
+let%test_unit "a change stream is told whether it can go on" =
+  with_failing (fun _ ~ask:_ ~answer ~point ->
+      ignore (answer (insert 1));
+      let stream = [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$changeStream", d []) ] ]); ("cursor", d []) ] in
+      let refused_next first code =
+        ignore (point once ~name:"failGetMoreAfterCursorCheckout" ~data:[ ("errorCode", i code) ]);
+        answer [ ("getMore", cursor first); ("collection", s "c") ]
+      in
+      is "it can" "errorLabels" (label "ResumableChangeStreamError") (refused_next (answer stream) 234);
+      is "it cannot" "errorLabels" (label "NonResumableChangeStreamError") (refused_next (answer stream) 286);
+      is "not said of an error of its own" "errorLabels" Null (refused_next (answer stream) 2);
+      is "nor to other cursors" "errorLabels" Null (refused_next (answer [ ("find", s "c"); ("batchSize", i 0) ]) 234);
+      ignore (point once ~data:[ commands [ "aggregate" ]; ("errorCode", i 91) ]);
+      is "it can begin again" "errorLabels" (label "ResumableChangeStreamError") (answer stream))
 
 let%test_unit "one program is meant, or one collection" =
   with_failing (fun server ~ask:_ ~answer ~point ->
       let other = server.connect () in
-      let hello = [ ("hello", i 1); ("client", d [ ("application", d [ ("name", s "shop") ]) ]) ] in
+      let of_itself = [ ("driver", d [ ("name", s "ours"); ("version", s "1") ]); ("os", d [ ("type", s "any") ]) ] in
+      let hello = [ ("hello", i 1); ("client", d (("application", d [ ("name", s "shop") ]) :: of_itself)) ] in
       ignore (point (s "alwaysOn") ~data:[ commands [ "hello"; "count" ]; ("appName", s "shop"); ("namespace", s "t.c"); ("errorCode", i 91) ]);
       is "not this one" "n" (i 0) (answer count);
       ignore (Client.run other ~db:"admin" hello);

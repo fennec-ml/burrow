@@ -5,7 +5,17 @@ type mechanism = Sha1 | Sha256
 let mechanisms = [ Sha1; Sha256 ]
 let name = function Sha1 -> "SCRAM-SHA-1" | Sha256 -> "SCRAM-SHA-256"
 let digest = function Sha1 -> fun s -> Digestif.SHA1.(to_raw_string (digest_string s)) | Sha256 -> fun s -> Digestif.SHA256.(to_raw_string (digest_string s))
-let hmac = function Sha1 -> fun key s -> Digestif.SHA1.(to_raw_string (hmac_string ~key s)) | Sha256 -> fun key s -> Digestif.SHA256.(to_raw_string (hmac_string ~key s))
+
+(* HMAC, whose work on the key is done once for all that is signed with it: that is half of it for what is short *)
+let signer (module H : Digestif.S) =
+  let block = 64 in
+  fun key ->
+    let key = if String.length key > block then H.(to_raw_string (digest_string key)) else key in
+    let padded sign = H.feed_string H.empty (String.init block (fun i -> Char.chr (sign lxor if i < String.length key then Char.code key.[i] else 0))) in
+    let inner = padded 0x36 and outer = padded 0x5c in
+    fun s -> H.(to_raw_string (get (feed_string outer (to_raw_string (get (feed_string inner s))))))
+
+let hmac = function Sha1 -> signer (module Digestif.SHA1) | Sha256 -> signer (module Digestif.SHA256)
 
 (* in the same time wherever they differ *)
 let same a b = String.length a = String.length b && Digestif.SHA256.(equal (digest_string a) (digest_string b))
@@ -13,12 +23,14 @@ let same a b = String.length a = String.length b && Digestif.SHA256.(equal (dige
 let xor a b = String.init (String.length a) (fun i -> Char.unsafe_chr (Char.code a.[i] lxor Char.code b.[i]))
 
 (* PBKDF2, of which SCRAM takes the first block alone *)
-let salted ~hmac ~salt ~iterations password =
-  let first = hmac password (salt ^ "\000\000\000\001") in
+let salted ?(pace = ignore) ~hmac ~salt ~iterations password =
+  let sign = hmac password in
+  let first = sign (salt ^ "\000\000\000\001") in
   let sum = Bytes.of_string first in
   let rec go n last =
     if n < iterations then begin
-      let next = hmac password last in
+      pace ();
+      let next = sign last in
       String.iteri (fun i c -> Bytes.unsafe_set sum i (Char.unsafe_chr (Char.code (Bytes.unsafe_get sum i) lxor Char.code c))) next;
       go (n + 1) next
     end
@@ -33,9 +45,9 @@ let usual = function Sha1 -> 10_000 | Sha256 -> 15_000
 let client_key hmac salted = hmac salted "Client Key"
 let server_key hmac salted = hmac salted "Server Key"
 
-let credential ?(mechanism = Sha256) ?iterations ~salt password =
+let credential ?(mechanism = Sha256) ?iterations ?pace ~salt password =
   let iterations = Option.value ~default:(usual mechanism) iterations and hmac = hmac mechanism in
-  let salted = salted ~hmac ~salt ~iterations password in
+  let salted = salted ?pace ~hmac ~salt ~iterations password in
   { mechanism; salt; iterations; stored_key = digest mechanism (client_key hmac salted); server_key = server_key hmac salted }
 
 (* what MongoDB took for a password before it had SHA-256 *)

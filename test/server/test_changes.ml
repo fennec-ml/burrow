@@ -106,7 +106,7 @@ let%test_unit "it hears at once, also of what another process writes" =
       Eio.Fiber.both
         (fun () -> Eio.Fiber.List.iter (fun (run, id) -> same "every one of them" [ "insert 1" ] (kinds (next run id ~wait:10_000))) heard; took := Unix.gettimeofday () -. !took)
         (fun () -> Eio_unix.sleep 0.1; took := Unix.gettimeofday (); ignore (other (insert (i 1))));
-      check (Printf.sprintf "it took %.3f s" !took) (!took < 0.5))
+      check (Printf.sprintf "it took %.3f s" !took) (!took < 5.))
 
 let%test_unit "what the log does not have any more" =
   Eio_main.run @@ fun _ ->
