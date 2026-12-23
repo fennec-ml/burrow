@@ -50,6 +50,15 @@ let%test_unit "it can be killed, and a writer after it is none the worse" =
           (fun () -> is "one that waited for the writer" "n" (i 1) (Client.run third ~db:"t" (within 60_000 [ ("insert", s "one"); ("documents", l [ d [ ("_id", i 2) ] ]) ])));
           kill ])
 
+let%test_unit "what ends for two reasons in the same moment has one error" =
+  Eio_main.run @@ fun _ ->
+  let killed = Running.start () and bell, ring = Eio.Promise.create () in
+  let wait () = Running.waiting killed (fun () -> Eio.Promise.await bell; Running.check killed) in
+  refused 237 (fun () -> Eio.Fiber.both wait (fun () -> Eio.Promise.resolve ring (); Running.end_ killed 237 "away"));
+  let late = Running.start () in
+  Running.limit late 0.01;
+  refused 50 (fun () -> Running.in_turn late (fun come -> (try Eio.Fiber.await_cancel () with Eio.Cancel.Cancelled _ -> ()); come ()))
+
 let%test_unit "a value that doubles is refused before it is large" =
   with_one (fun _ run ->
       let doubled first inside = of_one (d [ ("$reduce", d [ ("input", range 60); ("initialValue", first); ("in", inside) ]) ]) in

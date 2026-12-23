@@ -84,6 +84,8 @@ let step t =
   t.steps <- t.steps - 1;
   if t.steps <= 0 then look_and_adapt t
 
+(* What is waited for and the reason to wait no longer can come in the same moment. If both raised there would be two errors at once. *)
+
 let in_turn t f =
   if t.deadline = infinity then f (fun () -> check t)
   else begin
@@ -93,14 +95,14 @@ let in_turn t f =
       Eio_unix.sleep (Float.max 0. (t.deadline -. Unix.gettimeofday ()));
       if !turn = `Come then Eio.Fiber.await_cancel ();
       turn := `Missed;
-      late ()
+      None
     in
-    Eio.Fiber.first (fun () -> f come) watch
+    match Eio.Fiber.first (fun () -> Some (f come)) watch with Some v -> v | None -> late ()
   end
 
 let waiting t f =
   announce t;
   let began = Unix.gettimeofday () in
   Fun.protect
-    (fun () -> Eio.Fiber.first f (fun () -> end_with (Eio.Promise.await t.ended)))
+    (fun () -> match Eio.Fiber.first (fun () -> Ok (f ())) (fun () -> Error (Eio.Promise.await t.ended)) with Ok v -> v | Error why -> end_with why)
     ~finally:(fun () -> t.waited <- t.waited +. Unix.gettimeofday () -. began)
