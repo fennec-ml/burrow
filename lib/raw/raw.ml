@@ -13,8 +13,10 @@ external decode : string array -> int -> int -> string list option -> Bson.t = "
 let names = Array.make 2048 ""
 let () = seed (Random.State.bits (Random.State.make_self_init ()))
 
-(* C answers with null, which no document is, if it does not know better than Codec *)
+(* C answers with null, which no document is, if it does not know better than Codec. To look for each of very many names takes
+   longer than to read everything. *)
 let decode ?only t =
+  let only = match only with Some names when List.compare_length_with names 64 > 0 -> None | _ -> only in
   match (decode names t.at t.size only, only) with
   | Null, None -> Codec.decode (document t)
   | Null, Some only -> Codec.decode_fields only (document t)

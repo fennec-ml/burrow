@@ -41,6 +41,15 @@ An address with a port lets [mongosh] and drivers in. By default only programs o
 - {!Burrow_server.Role} has roles for whoever should only read, or only one database. [readonly] in the address lets nobody write.
 - [on_event] hears of logins, refusals and slow commands, for your own log.
 
+{1 On a MongoDB server}
+
+- Transactions and live queries need a replica set. One server alone can be one: [mongod --replSet main], and once [rs.initiate()] in [mongosh].
+- When the primary fails the others have a new one after about ten seconds. What the program asks meanwhile waits for that, live queries go on where they
+  were, and a write that has returned is not lost, unless the address says [w=1].
+- {!Burrow_db.Unreachable} is for what lasts longer, and says whether the write may be done.
+- The user of the program needs the role [readWrite] on its database, and [dbAdmin] as well if it is to change validators.
+- {{:https://ocaml.org/p/burrow-mongoc/latest/doc} burrow-mongoc} says what the options of an address do.
+
 {1 Limits}
 
 {ul

@@ -6,6 +6,7 @@
 include module type of struct include Burrow_core end
 
 module Check = Check
+module Bell = Bell
 module Clock = Clock
 module Engine = Engine
 module Databases = Databases

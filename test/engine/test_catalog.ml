@@ -121,11 +121,33 @@ let%test_unit "a database that another process has open is not removed" =
       check "until the other one has ended" (Databases.remove dbs "t" && Databases.names dbs = []);
       List.iter Unix.close [ its_out; out; into; its_in ])
 
+let%test_unit "one that ends, or gets another name, in a transaction" =
+  with_db (fun db ->
+      let there () = List.map (fun name -> (name, Engine.count db (Engine.collection db name) all)) (Engine.collection_names db) in
+      let show l = String.concat " " (List.map (fun (name, n) -> Printf.sprintf "%s:%d" name n) l) in
+      ignore (Engine.insert db (Engine.collection db "a") (d []));
+      let transaction over =
+        let tx = Engine.begin_txn db in
+        let made = Engine.collection db "made" in
+        ignore (Engine.insert_many db ~tx made [ d []; d [] ]);
+        Engine.ensure_index db ~tx made ~name:"n_1" ~keys:(d [ ("n", up) ]) ~unique:false ~sparse:false;
+        Engine.modify db ~tx made (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 1000) ]) ]);
+        refused 48 (fun () -> Engine.rename_collection db ~tx "a" ~into:"made");
+        Engine.rename_collection db ~tx "made" ~into:"b";
+        Engine.drop_collection db ~tx "a";
+        over db tx
+      in
+      transaction Engine.abort_txn;
+      check_eq "nothing has happened" ~show ~expected:[ ("a", 1) ] ~got:(there ());
+      transaction (fun db tx -> Engine.commit_txn db tx);
+      check_eq "all at once" ~show ~expected:[ ("b", 2) ] ~got:(there ());
+      check "with the index" (Bson.get (Engine.explain db (Engine.collection db "b") (d [ ("n", i 1) ])) "stage" = Some (s "IXSCAN")))
+
 let%test_unit "a collection under another name" =
   let dir = directory () in
   let heard = ref [] in
   let hear what = fun id _ -> heard := (what ^ id) :: !heard in
-  with_db ~dir (fun db ->
+  with_db ~log:logged ~dir (fun db ->
       let a = Engine.collection db "a" and b = Engine.collection db "b" in
       ignore (Engine.insert_many db a [ d [ ("_id", i 1); ("n", i 1) ]; d [ ("_id", i 2); ("n", l [ i 2; i 3 ]) ] ]);
       ignore (Engine.insert db b (d [ ("_id", i 9) ]));
@@ -155,9 +177,9 @@ let%test_unit "a collection under another name" =
       refused 11000 (fun () -> Engine.insert db b (d [ ("n", i 1) ]));
       refused 121 (fun () -> Engine.insert db b all);
       check "sizes" (let z = Engine.sizes db b in z.documents = 2 && z.bytes > 0 && List.map fst z.index_bytes = Engine.index_names b);
-      with_db (fun copy ->
+      with_db ~log:logged (fun copy ->
           let r = Replica.create copy in
-          ignore (Replica.step r ~pull:(fun ~from_lsn -> Engine.oplog_tail db ~from_lsn ~limit:1000));
+          ignore (Replica.step r ~pull:(fun ~after -> Some (tail db ~after)));
           check_eq "a replica follows" ~show:(String.concat " ") ~expected:[ "b"; "c" ] ~got:(Engine.collection_names copy);
           check_docs "with all" (Engine.find db b all) (Engine.find copy (Engine.collection copy "b") all)))
 

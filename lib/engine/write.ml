@@ -15,10 +15,26 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
   | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
   | _ -> ()
 
-let command t (w : work) name what v = Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Document (Codec.encode (Bson.doc [ (what, v) ])))
+(* Of views and time series change streams tell little, and nothing by their UUID. *)
+let uuid w (c : Catalog.collection) = match Catalog.kind w c with View _ | Series _ -> "" | Ordinary | Capped _ | Clustered _ -> c.uuid
+
+(* what has no _id cannot be told of *)
+let is_logged t c = Oplog.kept t.log && Place.has_ids c
+
+let log t (w : work) (c : Catalog.collection) ~id ?was what =
+  if is_logged t c then
+    let before = match was with Some doc when c.images -> Some (Codec.encode doc) | _ -> None in
+    w.log <- Oplog.append t.log w.txn w.log ~ns:c.name ~uuid:(uuid w c) ~id ?before what
+
+let command t w c what =
+  log t w c ~id:Bson.Null (Command (Bson.doc what));
+  Catalog.is_about w c
+
+let command_for_all t (w : work) what =
+  if Oplog.kept t.log then w.log <- Oplog.append t.log w.txn w.log ~ns:"" ~uuid:"" ~id:Bson.Null (Command (Bson.doc what))
 
 let records t w (c : Catalog.collection) =
-  if not c.listed && Catalog.table w c = None then command t w c.name "create" Null;
+  if not (Catalog.is_there w c) then command t w c [ ("create", Document []) ];
   Catalog.create t.catalog w c
 
 (* ---- index entries -------------------------------------------------------------------------------- *)
@@ -29,14 +45,11 @@ let duplicate (w : work) (spec : Key.spec) key =
   w.clash <- Some (spec, key);
   Refused.duplicate ~index:spec.name key
 
-let check_unique (w : work) (index : Catalog.index) ~id doc keys =
-  if Key.is_unique index.spec then
-    List.iter
-      (fun key ->
-        let same = Store.entries_of w.txn index.table (Plan.point key) in
-        if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
-          duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
-      keys
+let check_unique (w : work) (index : Catalog.index) ~id doc =
+  List.iter (fun key ->
+      let same = Store.entries_of w.txn index.table (Plan.point key) in
+      if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
+        duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
 
 let enter (w : work) (index : Catalog.index) ~id key = Store.put w.txn index.table (key ^ id) id
 let leave (w : work) (index : Catalog.index) ~id key = ignore (Store.del w.txn index.table (key ^ id))
@@ -51,7 +64,7 @@ let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
       | _ ->
         let old = keys index before and now = keys index after in
         let gained = Key.minus now.keys old.keys in
-        if check then Option.iter (fun doc -> check_unique w index ~id doc gained) after;
+        if check && Key.guards index.spec then Option.iter (fun doc -> check_unique w index ~id doc gained) after;
         Some (index, now, Key.minus old.keys now.keys, gained))
     c.indexes
 
@@ -89,14 +102,14 @@ let replace t (w : work) c ~before:({ key; doc = before; size } : found) ?delta 
   Store.put w.txn (records t w c) key encoded;
   move t w c ~id:key moves;
   Capped.grown t.catalog w c (String.length encoded - size);
-  Oplog.append t.log w.txn Update ~ns:c.name ~id:(id_of before) (match delta with Some delta -> Changed delta | None -> Document encoded);
+  log t w c ~id:(id_of before) ~was:before (match delta with Some delta -> Changed delta | None -> Replaced encoded);
   Catalog.changed w c ~before ~after:doc ()
 
 let delete t (w : work) c { key; doc; size } =
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   move t w c ~id:key (moves w c ~check:false ~id:key ~before:doc ());
   Capped.grown t.catalog w c (-size);
-  Oplog.append t.log w.txn Delete ~ns:c.name ~id:(id_of doc) Nothing;
+  log t w c ~id:(id_of doc) ~was:doc Deleted;
   Catalog.changed w c ~before:doc ()
 
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
@@ -113,7 +126,7 @@ let add t (w : work) c way ?(make_id = new_id) doc =
   if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
   move t w c ~id:key moves;
   Capped.entered t.catalog w c (String.length encoded);
-  Oplog.append t.log w.txn Insert ~ns:c.name ~id (Document encoded);
+  log t w c ~id (Inserted encoded);
   Catalog.changed w c ~after:doc ();
   make_room t w c;
   id
@@ -205,8 +218,8 @@ let replay t (w : work) (e : Oplog.entry) =
   let before = Reader.get w c e.id ~give:found in
   let after =
     match (e.what, before) with
-    | Nothing, _ -> None
-    | Document doc, _ -> Some (Codec.decode doc)
+    | (Deleted | Command _), _ -> None
+    | (Inserted doc | Replaced doc), _ -> Some (Codec.decode doc)
     | Changed delta, Some it -> Some (Delta.apply delta it.doc)
     | Changed _, None -> Refused.refuse 47 "the log changes a document that is not here: %s in %s" (Bson.to_string e.id) e.ns
   in
@@ -224,11 +237,11 @@ let replay t (w : work) (e : Oplog.entry) =
      Capped.grown t.catalog w c (-size));
   move t w c ~id:key moves;
   if before <> None || after <> None then Catalog.changed w c ?before:old ?after ();
-  Oplog.record t.log w.txn e
+  w.log <- Oplog.copy t.log w.txn e
 
 let enter_all t (w : work) c (index : Catalog.index) ~id doc =
   let e = Index.entries index.spec doc in
-  check_unique w index ~id doc e.keys;
+  if Key.is_unique index.spec then check_unique w index ~id doc e.keys;
   note t w c index e;
   List.iter (enter w index ~id) e.keys
 
