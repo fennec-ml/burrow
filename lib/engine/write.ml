@@ -220,5 +220,5 @@ let fill t (w : work) c (index : Catalog.index) ~from ~most =
         List.iter (enter w index ~id) e.keys;
         incr n;
         last := id)
-      (Seq.take most (Store.entries_of w.txn records { lo = from; hi = None }));
+      (Store.entries_of w.txn records ~most { lo = from; hi = None });
     if !n < most then None else Some (!last ^ "\000")
