@@ -93,9 +93,8 @@ let together ((x : Facts.t), a) ((y : Facts.t), b) =
 (* A number in a path can lead to an element that is an array, which is one value in an index and several in a selector. And
    where only some elements have the field, the others have no entry, neither then nor in a sparse index. *)
 let doubtful ~sparse column ranges =
-  let rec numbered (p : Path.t) = p.index >= 0 || Option.fold ~none:false ~some:numbered p.rest in
   let rec last (p : Path.t) = match p.rest with None -> 1 | Some rest -> 2 * last rest in
-  let numbered = numbered column.field.path in
+  let numbered = Path.has_number column.field.path in
   column.arrays <> 0 && ((numbered && column.arrays land last column.field.path <> 0) || ((numbered || sparse) && Bounds.includes ranges Null))
 
 (* What is asked of the places in a column, if anything is. *)

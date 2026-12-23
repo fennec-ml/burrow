@@ -35,6 +35,7 @@ let of_name name = { name; index = -1; rest = None }
 
 let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
 let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
+let rec has_number path = path.index >= 0 || Option.fold ~none:false ~some:has_number path.rest
 
 (* A path that ends with a dot has no name behind it. So it leads to an array, but not into it. *)
 let is_over path = path.name = "" && path.rest = None
