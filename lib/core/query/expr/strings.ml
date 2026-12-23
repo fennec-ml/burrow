@@ -19,13 +19,13 @@ let text op = function
   | v -> needs 16007 op "a string" v
 
 let concat op env terms =
-  let rec texts = function
+  let[@tail_mod_cons] rec texts = function
     | [] -> []
     | t :: rest -> (
       match value env t with
       | Bson.String s -> s :: texts rest
       | v when nothing v -> raise_notrace Exit
-      | v -> needs 16702 op "strings" v)
+      | v -> (needs [@tailcall false]) 16702 op "strings" v)
   in
   match texts terms with
   | [ s ] -> str s

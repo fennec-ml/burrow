@@ -89,4 +89,5 @@ static void *clean(size_t size) {
 #undef sem_post
 
 #include "leaves.c"
+#include "map.c"
 #include "pages.c"

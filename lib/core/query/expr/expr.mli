@@ -1,7 +1,20 @@
+(** Expressions: what [$project], [$group] and [$expr] compute with.
+
+    {[
+      let total = Query.Expr.compile (Bson.doc [ ("$multiply", Bson.array [ Bson.str "$price"; Bson.str "$count" ]) ]) in
+      Query.Expr.run total order
+    ]}
+
+    Every operator of MongoDB 8 is here, each in the file of its kind, but [$function], which runs JavaScript. [$meta] is refused
+    where it asks for what a document does not carry here: the score of a search, the key of a sort, the distance of a place. *)
+
 type t
 
 type vars = (string * Bson.t ref) list
 (** Variables from outside, as [$lookup] gives its pipeline. *)
+
+val at_one_time : vars -> vars
+(** For what is read with several expressions: [$$NOW] is the same time in all of them. *)
 
 val compile : ?vars:vars -> ?late:bool -> Bson.t -> t
 (** What is constant is computed at once, and what fails there is refused before there is a document.

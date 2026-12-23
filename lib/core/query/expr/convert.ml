@@ -6,17 +6,6 @@ type how = { base : int option; big_endian : bool; format : string option; subty
 
 let plainly = { base = None; big_endian = false; format = None; subtype = (fun () -> 0) }
 
-(* a double that is as good as the decimal: not infinite, and not smaller than [least] *)
-let nearest ~least d f =
-  match (d : Decimal.t) with
-  | Finite _ when Float.is_finite f && (Float.abs f >= least || Decimal.(compare d zero) = 0) -> f
-  | Finite _ -> unfit ()
-  | Infinity _ | Nan -> f
-
-let float_of_text s =
-  let d = or_unfit (Decimal.of_string s) in
-  nearest ~least:(Float.succ 0.) d (float_of_string s)
-
 let text_of_bytes format subtype data =
   match format with
   | "base64" -> Base64.encode data
@@ -105,6 +94,7 @@ let rec of_json : Json.t -> Bson.t = function
 let of_text s =
   let mark = "\u{feff}" in
   let s = if String.starts_with ~prefix:mark s then String.sub s 3 (String.length s - 3) else s in
+  if not (String.is_valid_utf_8 s) then unfit ();
   match Json.parse ~number ~half:unfit s with j -> of_json j | exception Json.Parse_error _ -> unfit ()
 
 (* ---- to each type ------------------------------------------------------------------------------ *)
@@ -130,7 +120,7 @@ let to_int how (v : Bson.t) =
   | Date _ -> unfit ()
   | Float f when not (f >= -2147483648. && f <= 2147483647.) -> unfit ()
   | Binary { subtype; data } when String.length (stored subtype data) = 8 -> unfit ()
-  | v -> let n = to_long how v in if n < -2147483648L || n > 2147483647L then unfit () else int (Int64.to_int n)
+  | v -> ( match Num.of_int64 (to_long how v) with Int _ as n -> n | _ -> unfit ())
 
 let to_double how (v : Bson.t) =
   match v with

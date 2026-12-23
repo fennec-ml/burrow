@@ -220,7 +220,10 @@ let accompanied (w : _ Catalog.work) ?pace ?effort ?hint f =
     Fun.protect (fun () -> f w) ~finally:(fun () -> set pace_before effort_before hint_before)
   end
 
-let index_of (c : collection) hint = Option.map (fun index -> (c.name, index)) hint
+let index_of ?min ?max (c : collection) hint =
+  if hint = None && not (min = None && max = None) then
+    Query.Refused.refuse 291 "When using min()/max() a hint of which index to use must be provided";
+  Option.map (fun index -> { Catalog.on = c.name; index; min; max }) hint
 
 let writing t ?tx ?pace ?effort ?hint (c : collection) body =
   let body w = Views.refuse w c; accompanied w ?pace ?effort ?hint body in
@@ -365,7 +368,7 @@ let unfolded t w ?vars c stages =
 let from_view t w ?vars ?sort c stages =
   let c, pipeline = unfolded t w ?vars c stages in
   (* an index that was named is one of the collection below *)
-  w.hint <- Option.map (fun (_, index) -> (c.name, index)) w.hint;
+  w.hint <- Option.map (fun hint -> { hint with Catalog.on = c.name }) w.hint;
   Reader.aggregate ?most:t.most ?vars ?sort w t.catalog c pipeline
 
 let find t ?tx ?effort ?hint ?sort ?skip ?limit ?fields c selector =
@@ -408,9 +411,9 @@ let aggregate_over t ?tx ?pace ?effort ?vars docs stages =
   let run w = Reader.aggregate_over ?most:t.most w t.catalog docs pipeline in
   match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace ?effort run | Some o -> write_out t ?tx ?pace ?effort o run
 
-let plan t ?tx ?hint ?vars ?sort ?skip ?limit c selector =
+let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit c selector =
   let q = query ?vars ?sort ?skip ?limit selector in
-  reading t ?tx ?hint:(index_of c hint) (fun w -> Views.refuse w c; Reader.plan w c q)
+  reading t ?tx ?hint:(index_of ?min ?max c hint) (fun w -> Views.refuse w c; Reader.plan w c q)
 
 let explain t ?sort ?limit c selector =
   reading t (fun w ->
@@ -429,14 +432,14 @@ type cursor = {
   life : int;
   q : Observer.query;
   tail : bool;
-  hint : string option;
+  hint : Catalog.hint option;
   from_view : [ `R | `W ] Catalog.work -> Bson.t list;
   mutable rest : rest;
 }
 
-let cursor engine ?hint ?vars ?sort ?skip ?limit ?fields ?(tail = false) c selector =
+let cursor engine ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?(tail = false) c selector =
   let from_view w = from_view engine w ?vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector) in
-  { engine; of_ = c; life = c.life; q = query ?vars ?sort ?skip ?limit ?fields selector; tail; hint; from_view; rest = All }
+  { engine; of_ = c; life = c.life; q = query ?vars ?sort ?skip ?limit ?fields selector; tail; hint = index_of ?min ?max c hint; from_view; rest = All }
 
 let at_end cursor = cursor.rest = Nothing
 
@@ -455,7 +458,7 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~size =
   in
   let reading f =
     if of_.life <> life then Query.Refused.refuse 175 "the collection was dropped while a cursor was reading it: %s" of_.name;
-    reading engine ?tx ?pace ?effort ?hint:(index_of of_ hint) f
+    reading engine ?tx ?pace ?effort ?hint f
   in
   let taken, rest =
     match rest with
@@ -554,7 +557,12 @@ let fill t c index =
 (* the fields whose dates say when a document is over, and after how many seconds *)
 let expiring (c : collection) =
   let by_index (i : Catalog.index) = match (i.spec.expire_after, i.spec.fields) with Some seconds, [ field ] when i.ready -> Some (field.name, seconds) | _ -> None in
-  let by_kind = match c.kind with Clustered { expire_after = Some seconds; _ } -> [ ("_id", float_of_int seconds) ] | _ -> [] in
+  let by_kind =
+    match c.kind with
+    | Clustered { expire_after = Some seconds; _ } -> [ ("_id", float_of_int seconds) ]
+    | Series { time; expire_after = Some seconds; _ } -> [ (time, float_of_int seconds) ]
+    | _ -> []
+  in
   by_kind @ List.filter_map by_index c.indexes
 
 let expire t =
@@ -671,7 +679,11 @@ let create_in t (w : Write.work) (c : collection) validation kind =
   check_if_view t w c kind;
   Catalog.set_validation t.catalog w c validation;
   if kind <> Kind.ordinary then Catalog.set_kind t.catalog w c kind;
-  match kind with Capped _ -> ignore (Catalog.add_index t.catalog w c Query.Key.id ~ready:true) | _ -> ()
+  let index spec = ignore (Catalog.add_index t.catalog w c spec ~ready:true) in
+  match kind with
+  | Capped _ -> index Query.Key.id
+  | Series { time; meta = Some meta; _ } -> index (Query.Key.spec ~name:(meta ^ "_1_" ^ time ^ "_1") (Bson.doc [ (meta, Int 1); (time, Int 1) ]))
+  | Ordinary | View _ | Clustered _ | Series _ -> ()
 
 (* and what was said of it before *)
 let modify_index t (w : Write.work) (c : collection) given =
