@@ -21,17 +21,17 @@ let directory () =
 
 type server = { databases : Burrow.Databases.t; connect : ?login:string * string -> unit -> Client.t; events : Event.t list ref; env : Eio_unix.Stdenv.base }
 
-let start ~env ~sw ?(dir = directory ()) ?users ?read_only ?max_message_bytes ?replica_set () =
+let start ~env ~sw ?(dir = directory ()) ?users ?read_only ?max_message_bytes ?replica_set ?test_commands () =
   let net = Eio.Stdenv.net env in
   let databases = Burrow.Databases.at ~sw ~durability:No_sync (Filename.concat dir "data") in
   let addr = `Unix (Filename.concat dir "s") and events = ref [] in
-  Burrow_server.serve ~sw ~net ~addr ?users ?read_only ?max_message_bytes ?replica_set ~slow_ms:10_000 ~on_event:(fun e -> events := e :: !events) databases;
+  Burrow_server.serve ~sw ~net ~addr ?users ?read_only ?max_message_bytes ?replica_set ?test_commands ~slow_ms:10_000 ~on_event:(fun e -> events := e :: !events) databases;
   { databases; connect = (fun ?login () -> Client.connect ~sw ~net ?login addr); events; env }
 
-let with_server ?dir ?users ?read_only ?max_message_bytes ?replica_set f =
+let with_server ?dir ?users ?read_only ?max_message_bytes ?replica_set ?test_commands f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 20. @@ fun () ->
-  Eio.Switch.run @@ fun sw -> f (start ~env ~sw ?dir ?users ?read_only ?max_message_bytes ?replica_set ())
+  Eio.Switch.run @@ fun sw -> f (start ~env ~sw ?dir ?users ?read_only ?max_message_bytes ?replica_set ?test_commands ())
 
 (* the commands of one client, in the database t *)
 let with_client f = with_server (fun server -> let c = server.connect () in f server (fun command -> Client.run c ~db:"t" command))

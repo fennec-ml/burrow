@@ -90,7 +90,8 @@ let sessions =
     command "abortTransaction" Anyone ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.abort ]
 
 let status =
-  [ command "hello" ~also:[ "isMaster"; "ismaster" ] Anyone ~transaction:without_meaning_there Hello.fields Hello.run;
+  [ command "hello" Anyone ~transaction:without_meaning_there Hello.fields Hello.run;
+    command "isMaster" ~also:[ "ismaster" ] Anyone ~transaction:without_meaning_there Hello.fields Hello.run;
     command "ping" Anyone ~transaction:without_meaning_there [] nothing;
     command "buildInfo" ~also:[ "buildinfo" ] Anyone [] Status.build_info;
     command "whatsmyuri" Anyone ~transaction:without_meaning_there [] (fun ask -> Answer.values [ ("you", String ask.peer.address) ]);
@@ -99,6 +100,7 @@ let status =
     command "hostInfo" Anyone ~admin:true [] Status.host_info;
     command "getParameter" Anyone ~admin:true ~others:true [] Status.get_parameter;
     command "setParameter" Of_writer ~admin:true ~others:true [] Status.set_parameter;
+    command "configureFailPoint" Of_writer ~admin:true ~others:true [] Status.fail_point;
     command "getCmdLineOpts" Anyone ~admin:true [] Status.command_line;
     command "getLog" Anyone ~admin:true [] Status.log;
     command "profile" Of_reader Status.profile_fields Status.profile;
