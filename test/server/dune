@@ -3,6 +3,7 @@
   test_changes
   test_commands
   test_databases
+  test_events
   test_explain
   test_failing
   test_frame
@@ -20,8 +21,10 @@
   test_users
   test_wire)
  (package burrow)
+ (deps
+  (glob_files ../conformance/*.txt))
  (flags
   (:standard -open Burrow_core -open Burrow_server__))
- (libraries burrow burrow.server eio_main hunt.unit unix)
+ (libraries answers burrow burrow.server eio_main hunt.unit unix)
  (preprocess
   (pps hunt.ppx)))
