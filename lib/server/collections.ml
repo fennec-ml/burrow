@@ -34,7 +34,7 @@ let drop_database (ask : Ask.t) =
   Profiles.over ask.server.profiles ask.db;
   []
 
-let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag) ]
+let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag); Meant.field ]
 
 let split what ns =
   match String.index_opt ns '.' with
@@ -49,6 +49,7 @@ let rename (ask : Ask.t) =
   let db, name = renamed ask and into_db, into = renamed_to ask in
   let here = { ask with db } and there = { ask with db = into_db } in
   if db = into_db && name = into then Refused.refuse 20 "Can't rename a collection to itself";
+  if db <> into_db && Fields.there ask.cmd Meant.name then Refused.refuse 72 "Cannot provide an expected collection UUID when renaming across databases";
   if not (Databases.valid_name into_db) then Refused.refuse 73 "Invalid target namespace: %s.%s" into_db into;
   let check what (ask : Ask.t) name =
     try ignore (Ask.to_write ask (Ask.collection_name ask (Some (String name)))) with
@@ -56,6 +57,7 @@ let rename (ask : Ask.t) =
   in
   check "source" here name;
   check "target" there into;
+  Meant.check here name ask.cmd;
   let is_view (_, c) = Engine.is_view c and replace = Fields.flag ask.cmd "dropTarget" in
   match Ask.existing here name with
   | None when db = into_db -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
@@ -88,7 +90,7 @@ let list (ask : Ask.t) =
   let one (name, type_, more) = Bson.Document ([ ("name", Bson.str name); ("type", Bson.str type_) ] @ if Fields.flag ask.cmd "nameOnly" then [] else more ()) in
   let may_see (name, _, _) = (not (Fields.flag ask.cmd "authorizedCollections")) || Need.is_met ask (Anything_on { db = ask.db; name }) in
   let of_engine e = List.map (fun name -> let c = Engine.collection e name in (name, type_of c, fun () -> described ask c)) (Engine.collection_names e) in
-  let derived = List.map (fun name -> (name, "collection", fun () -> Derived.described ask)) (Derived.names ask) in
+  let derived = List.map (fun name -> (name, "collection", fun () -> Derived.described ask name)) (Derived.names ask) in
   let all = List.sort compare_names (Option.fold ~none:[] ~some:of_engine (Ask.engine_opt ask) @ derived) in
   Batches.listed ask ~ns:(Ask.namespace ask "$cmd.listCollections") (selected ask (List.map one (List.filter may_see all)))
 

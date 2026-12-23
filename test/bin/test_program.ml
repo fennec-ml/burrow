@@ -16,7 +16,10 @@ let%test_unit "it starts, answers, ends, and has kept everything" =
       check_eq "its number" ~expected:(string_of_int t.pid ^ "\n") ~got:(read pid_file);
       with_client port (fun ask ->
           is "written" (i 2) (get "n" (insert ask "shop" some_docs));
-          is "it has its options" (s dir) (get "parsed.storage.dbPath" (ask "admin" [ ("getCmdLineOpts", i 1) ])));
+          is "it has its options" (s dir) (get "parsed.storage.dbPath" (ask "admin" [ ("getCmdLineOpts", i 1) ]));
+          (* which is a library that not every program has *)
+          let by_text = d [ ("key", d [ ("a", s "text") ]); ("name", s "text") ] in
+          is "it can search texts" (i 2) (get "numIndexesAfter" (ask "shop" [ ("createIndexes", s "c"); ("indexes", Array [ by_text ]) ])));
       ends_well t;
       List.iter (fun (id, what) -> check what (logged (said t) id <> None)) [ (23377, "the signal"); (20565, "the end"); (23138, "the exit code") ]);
   check_eq "nobody has the directory" ~expected:"" ~got:(read (Filename.concat dir "mongod.lock"));

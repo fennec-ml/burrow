@@ -4,18 +4,32 @@ What to know before a [burrow://] database holds data that matters.
 
 {1 What a returned write means}
 
-It is on the disk. [fsync] can be a lie that disks tell; on macOS Burrow asks for [F_FULLFSYNC], which is not. After a crash or a power failure the
-database opens at once, as it was after the last commit: there is nothing to repair.
+The end of the program loses nothing of it, be it killed in the middle of everything. What a power failure or a crash of the system can take is said in the
+address, or to {!Burrow.Engine.open_}:
 
-[?nosync] in the address leaves out the wait. A process that is killed still loses nothing, but a power failure can leave a file that no longer opens. It is
-for tests, and for data that can be made again.
+- [sync=full]: nothing. A write returns when it is on the disk, which takes some milliseconds; all who wait at a time share them. This is what you get if
+  you say nothing.
+- [sync=relaxed]: the last tenth of a second. A write returns at once, and ten times a second all that is new is brought to the disk. After a power
+  failure the database is as it was at some moment of that time, with all that was written before it and nothing of what came later. A MongoDB server
+  promises the same.
+- [sync=none]: all of it. A write returns at once, and the system brings it to the disk when and in which order it likes, so the file may not open any more.
+  It is for tests, and for data that can be made again.
+
+With [relaxed] a write that must not be lost waits by itself: {!Burrow.Engine.sync} returns when all that was written until then is on the disk. Clients of
+the port ask for that with [j: true] or [w: "majority"].
+
+There is nothing to repair, so a database opens at once, whatever has happened. On the disk means that the disk has it: on macOS an [fsync] leaves it in the
+memory of the disk, and Burrow asks with [F_FULLFSYNC].
 
 {1 The files}
 
-A database is a directory with [data.mdb] and [lock.mdb]. Several processes on one machine can have it open; a network file system cannot hold it. The
-file grows as needed and is not made smaller: space of what was deleted is used again. A copy with [~compact:true] is as small as can be.
+A database is a directory with [data.mdb], [lock.mdb] and [sync.mdb], which says what of the first one is safely on the disk. They belong together. Several
+processes on one machine can have it open, and if one of them wants to be safe from a power failure, all of them help. A network file system cannot hold it.
 
-A disk that is full refuses writes with {!Burrow.Store.Full_disk}. Reading and deleting go on.
+[data.mdb] grows as needed and is not made smaller: space of what was deleted is used again. A copy with [~compact:true] is as small as can be.
+
+A disk that is full refuses writes with {!Burrow.Store.Full_disk}. Reading and deleting go on. If a disk fails to save something, nobody knows what it has of
+it, and all writing ends with {!Burrow.Store.Disk_failed}. Reading goes on. Opened anew, the database is as it was when it was last saved.
 
 {1 Copies}
 
@@ -25,16 +39,20 @@ Do not copy the files while the database is open. {!Burrow.Engine.backup} makes 
   Engine.backup db ~compact:true "/backup/2026-12-23"
 ]}
 
+A snapshot of the volume, taken of all three files at one moment, is what a power failure at that moment would have left. So it is good, unless it is one of a
+database with [sync=none].
+
 {1 Back to a moment}
 
-Every write is in the log, the last million of them unless [oplog_keep] says otherwise. Opened, a copy says with {!Burrow.Engine.oplog_lsn} how far it goes.
-What came after is in the log of the original, and {!Burrow.Engine.oplog_apply} brings the copy forward as far as you like, entry by entry, each with its
-time. {!Burrow.Replica} does this again and again, which makes a second machine that follows the first. {!Burrow_server.Replication} is the way there over the
-network.
+A database keeps a log of what is written if you ask it to, with {!Burrow.Engine.keep_log}, which also says how far back. A copy that is opened says with
+{!Burrow.Engine.oplog_last} how far it goes. What came after is in the log of the original, and {!Burrow.Engine.oplog_apply} brings the copy forward as far as you
+like, entry by entry, each with its time. {!Burrow.Replica} does this again and again, which makes a second machine that follows the first.
+{!Burrow_server.Replication} is the way there over the network.
 
 {1 Letting others in}
 
-An address with a port lets [mongosh] and drivers in. By default only programs on the same machine reach it.
+An address with a port lets [mongosh] and drivers in. By default only programs on the same machine reach it. {!page-server} is about the server that is a
+program of its own.
 
 - Give it a user. Without one, whoever reaches the port may do everything.
 - For another machine to connect, name the address to listen on, and use [tls], since a password is safe on the way but the documents are not.
@@ -56,7 +74,8 @@ An address with a port lets [mongosh] and drivers in. By default only programs o
 {- A document has at most 16 MB, as in MongoDB. {!Burrow_db.Files} is for more.}
 {- A database has at most 4096 collections and indexes, and 64 terabytes. [max_dbs] and [map_size] of {!Burrow.Engine.open_} change that.}
 {- One write happens at a time. Hundreds of small ones that wait share a trip to the disk, but one that changes a million documents makes the others wait.}
-{- A read that lasts keeps the space of all that is deleted meanwhile from being used again. Cursors and {!Burrow_db.iter} read in parts for that reason.}
+{- A read that lasts keeps what it sees, so the file grows by all that is changed or deleted meanwhile. Cursors and {!Burrow_db.iter} read in parts for that
+   reason.}
 {- A result has to fit into memory unless it is read in parts. [query_limit] refuses what is larger.}}
 
 {1 Finding what is slow}

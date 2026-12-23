@@ -4,6 +4,7 @@
   test_changes
   test_commands
   test_databases
+  test_events
   test_explain
   test_failing
   test_frame
@@ -12,6 +13,7 @@
   test_long
   test_mongosh
   test_numbers
+  test_oplog
   test_profiler
   test_replication
   test_refusals
@@ -24,8 +26,10 @@
   test_validation
   test_wire)
  (package burrow)
+ (deps
+  (glob_files ../conformance/*.txt))
  (flags
   (:standard -open Burrow_core -open Burrow_server__))
- (libraries burrow burrow.server eio_main hunt.unit unix)
+ (libraries answers burrow burrow.server burrow.text eio_main hunt.unit unix)
  (preprocess
   (pps hunt.ppx)))

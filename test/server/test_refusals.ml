@@ -31,7 +31,12 @@ let%test_unit "the time of a set, as somebody else says it is" =
   all_refused
     [ (14, time (i 5)); (40414, time (d [])); (14, time (d [ ("clusterTime", d []) ])); (0, time (d [ ("clusterTime", at 5); ("more", i 1) ]));
       (0, time (d [ ("clusterTime", at (now + (300 * a_day))); signature [ hash; ("keyId", long 0L) ] ])); (205, time (d [ ("clusterTime", at (now + (400 * a_day))) ]));
-      (40414, time (d [ ("clusterTime", at 5); signature [ hash ] ])); (14, time (d [ ("clusterTime", at 5); signature [ ("hash", s "x"); ("keyId", long 0L) ] ])) ]
+      (40414, time (d [ ("clusterTime", at 5); signature [ hash ] ])); (14, time (d [ ("clusterTime", at 5); signature [ ("hash", s "x"); ("keyId", long 0L) ] ])) ];
+  let after t more = ("readConcern", d (("afterClusterTime", at t) :: more)) and level name = ("level", s name) in
+  all_refused
+    [ (0, find [ after 5 [] ]); (0, find [ after now [ level "majority" ] ]); (72, find [ after 5 [ level "available" ] ]); (72, find [ after 5 [ level "linearizable" ] ]);
+      (72, find [ ("readConcern", d [ ("afterClusterTime", Timestamp { t = 0; i = 0 }) ]) ]); (72, find [ after (now + 60) [] ]);
+      (0, find [ after (now + 60) []; ("$clusterTime", d [ ("clusterTime", at (now + 60)) ]) ]) ]
 
 let%test_unit "numbers out of their range" =
   all_refused
@@ -106,6 +111,11 @@ let%test_unit "what there is not" =
        [ find [ ("collation", d [ ("locale", s "de") ]) ]; [ ("create", s "x"); ("capped", yes) ]; find [ ("returnKey", yes) ];
          find [ ("showRecordId", yes) ] ])
 
+let%test_unit "near a place, where there is no collection or no index" =
+  let near name = [ ("find", s name); ("filter", d [ ("p", d [ ("$near", l [ i 1; i 1 ]) ]) ]) ] in
+  let geo_near name = [ ("aggregate", s name); ("pipeline", l [ d [ ("$geoNear", d [ ("near", l [ i 1; i 1 ]); ("distanceField", s "far") ]) ] ]); ("cursor", d []) ] in
+  all_refused [ (0, near "none"); (291, near "c"); (26, geo_near "none"); (27, geo_near "c") ]
+
 let%test_unit "how sure a write is to be" =
   let with_ w = [ ("delete", s "c"); ("deletes", l [ d [ ("q", d [ ("a", i 9) ]); ("limit", i 0) ] ]); ("writeConcern", d [ ("w", w) ]) ] in
   all_refused [ (9, with_ nan); (9, with_ (i 51)); (9, with_ (d [])); (9, with_ (d [ ("a", s "x") ])); (9, with_ (s "a\000")); (9, with_ yes); (0, with_ Null); (0, with_ (s "majority")) ]
@@ -151,9 +161,29 @@ let%test_unit "what was being done when a document got in the way is told" =
   let all_at_once = l [ d [ ("$group", d [ ("_id", Null); ("x", d [ ("$sum", quotient) ]) ]) ] ] in
   says ("Executor error during aggregate command on namespace: t.c :: caused by :: " ^ wrong) [ ("aggregate", s "c"); ("pipeline", all_at_once); ("cursor", d []) ];
   let unknown = d [ ("$nope", i 1) ] in
-  let is_plain = function Query.Refused.Refused (2, why) -> not (String.starts_with ~prefix:"Executor" why) | _ -> false in
+  let is_plain = function Query.Refused.Refused ((2 | 27), why) -> not (String.starts_with ~prefix:"Executor" why) | _ -> false in
+  let without_an_index = d [ ("$text", d [ ("$search", s "tea") ]) ] in
   List.iter
     (fun command -> check_raises "nothing was being done yet" is_plain (fun () -> run command))
-    [ [ ("count", s "c"); ("query", unknown) ]; [ ("find", s "c"); ("filter", unknown) ]; [ ("count", s "v"); ("query", unknown) ] ]
+    [ [ ("count", s "c"); ("query", unknown) ]; [ ("find", s "c"); ("filter", unknown) ]; [ ("count", s "v"); ("query", unknown) ]; [ ("find", s "c"); ("filter", without_an_index) ] ]
+
+let%test_unit "why a document could not be merged" =
+  with_client @@ fun _ run ->
+  let doc id a = d [ ("_id", i id); ("a", i a) ] in
+  ignore (run [ ("insert", s "from"); ("documents", l [ doc 1 1 ]) ]);
+  ignore (run [ ("insert", s "into"); ("documents", l [ doc 1 5; doc 2 1 ]) ]);
+  ignore (run [ ("createIndexes", s "into"); ("indexes", l [ d [ ("key", d [ ("a", i 1) ]); ("name", s "a_1"); ("unique", Bool true) ] ]) ]);
+  let says code expected ?(before = []) how =
+    let merge = d [ ("$merge", d (("into", s "into") :: how)) ] in
+    let expected = "Executor error during aggregate command on namespace: t.from :: caused by :: $merge " ^ expected in
+    check_raises expected
+      (function Query.Refused.Refused (c, why) -> (c = code && String.starts_with ~prefix:expected why) || fail why | _ -> false)
+      (fun () -> run [ ("aggregate", s "from"); ("pipeline", l (before @ [ merge ])); ("cursor", d []) ])
+  in
+  says 11000 "with whenMatched: fail found an existing document with the same values for the 'on' fields :: caused by :: E11000" [ ("whenMatched", s "fail") ];
+  let new_id = [ d [ ("$set", d [ ("_id", i 9) ]) ] ] in
+  says 11000 "failed due to a DuplicateKey error :: caused by :: E11000" ~before:new_id [ ("whenMatched", s "fail") ];
+  says 11000 "failed due to a DuplicateKey error :: caused by :: Plan executor error during update :: caused by :: E11000" [];
+  says 66 "failed to update the matching document, did you attempt to modify the _id or the shard key?" [ ("on", s "a") ]
 
 let () = exit (run ())

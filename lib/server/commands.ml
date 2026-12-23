@@ -24,8 +24,9 @@ let none _ = []
 let outside name = Outside (Printf.sprintf "Cannot run '%s' in a multi-document transaction." name)
 
 let command ?(also = []) ?(about = its_database) ?(admin = false) ?(levels = Concerns.Only_local) ?transaction ?(retryable = false) ?(counts = Some Counts.Command)
-    ?(needed = []) ?(others = false) name kind fields run =
+    ?(needed = []) ?(others = false) ?(meant = false) name kind fields run =
   let transaction = Option.value ~default:(outside name) transaction in
+  let fields, run = if meant then (Meant.field :: fields, Meant.first run) else (fields, run) in
   { name; also; kind; about; admin; levels; transaction; retryable; counts; fields = Fields.make ~needed ~others (Options.fields @ fields); run }
 
 let nothing _ = []
@@ -37,7 +38,7 @@ let log_fields = Fields.[ ("after", Number); ("limit", Number) ]
 let log (ask : Ask.t) : Answer.t =
   let e = Ask.engine ask and number name = Fields.number ask.cmd name in
   if Engine.log e = None then Query.Refused.refuse 76 "the database '%s' keeps no log" ask.db;
-  match Engine.oplog_read e ~after:(Option.value ~default:0 (number "after")) ~bytes:Batches.most_bytes (Option.value ~default:1000 (number "limit")) with
+  match Engine.oplog_read e ~after:(Option.value ~default:0 (number "after")) ~bytes:Batches.most_bytes ~durable:true (Option.value ~default:1000 (number "limit")) with
   | Some (entries, _) -> [ ("entries", Raws (List.map Oplog.encode entries)); Answer.value "last" (Bson.int (Engine.oplog_last e).lsn) ]
   | None -> Query.Refused.refuse 286 "the log does not go back so far any more: its first entry is number %d" (Engine.oplog_first e)
 
@@ -49,7 +50,7 @@ let count_in_transaction =
 let without_meaning_there = Outside "This command is not supported in transactions"
 
 let reading =
-  [ command "find" Reads ~levels:All ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
+  [ command "find" Reads ~meant:true ~levels:All ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
     command "count" Reads ~levels:All_but_snapshot ~transaction:(Outside count_in_transaction) Reading.count_fields Reading.count;
     command "distinct" Reads ~levels:All ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
     command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~levels:All ~transaction:Inside ~counts:(Some Query) Pipelines.fields
@@ -66,17 +67,17 @@ let writing =
 
 let collections =
   [ command "create" Writes ~transaction:Inside Creating.fields Creating.create;
-    command "collMod" Writes Altering.fields Altering.change;
+    command "collMod" Writes ~meant:true Altering.fields Altering.change;
     command "convertToCapped" Writes Altering.cap_fields Altering.cap;
     command "cloneCollectionAsCapped" Writes Altering.copy_fields Altering.copy;
-    command "drop" Writes [] Collections.drop;
+    command "drop" Writes ~meant:true [] Collections.drop;
     command "dropDatabase" Writes Collections.drop_database_fields Collections.drop_database;
     command "renameCollection" Writes ~admin:true ~about:(fun ask -> [ fst (Collections.renamed ask) ]) ~needed:[ "to" ] Collections.rename_fields Collections.rename;
     command "listCollections" Reads Collections.list_fields Collections.list;
     command "listDatabases" Reads ~admin:true Collections.databases_fields Collections.databases;
-    command "createIndexes" Writes ~transaction:Inside ~needed:[ "indexes" ] Indexes.create_fields Indexes.create;
+    command "createIndexes" Writes ~meant:true ~transaction:Inside ~needed:[ "indexes" ] Indexes.create_fields Indexes.create;
     command "listIndexes" Reads Indexes.list_fields Indexes.list;
-    command "dropIndexes" ~also:[ "deleteIndexes" ] Writes ~needed:[ "index" ] Indexes.drop_fields Indexes.drop;
+    command "dropIndexes" ~also:[ "deleteIndexes" ] Writes ~meant:true ~needed:[ "index" ] Indexes.drop_fields Indexes.drop;
     command "createSearchIndexes" Reads ~others:true [] Indexes.search;
     command "updateSearchIndex" Reads ~others:true [] Indexes.search;
     command "dropSearchIndex" Reads ~others:true [] Indexes.search;
@@ -90,7 +91,8 @@ let collections =
     command "compact" Writes Care.compact_fields Care.compact;
     command "planCacheClear" Writes Care.plan_fields Care.forget_plans;
     command "fsync" Reads ~admin:true Care.sync_fields Care.sync;
-    command "fsyncUnlock" Reads ~admin:true [] Care.unlock ]
+    command "fsyncUnlock" Reads ~admin:true [] Care.unlock;
+    command "applyOps" Writes ~about:Applying.databases [ ("applyOps", List); ("allowAtomic", Flag); ("bypassDocumentValidation", Truth) ] Applying.run ]
 
 let sessions =
   let ends = Fields.[ ("recoveryToken", Any) ] in

@@ -43,8 +43,24 @@ sorts values, across all types, which makes every range of values a range of byt
 remembers that, because such an index still finds, but no longer sorts. The catalog and the log are tables too, so whatever changes them commits
 with the documents, or not at all.
 
-Vendored LMDB is 1.0, with a named semaphore for the writer: its default on Linux is a mutex that only the thread that took it can release, and a
-commit here waits for the disk in another thread than the one that began it.
+Vendored LMDB is 1.0, as it was released but for one line, which `lib/lmdb/dune` explains. `lmdb.c` takes it in as a whole and gives other answers to some
+of what it asks the system for: `disk.c` writes its pages, and its locks among processes are those of `lock.c`, which are free again when their holder is
+killed, and can be given back by another thread than the one that took them.
+
+## What a power failure leaves
+
+A commit gives all that it writes to the system, so the end of the process loses nothing. But the disk gets it from there in any order, and could have
+a meta page by the time the power fails, and not the pages that it leads to. LMDB would wait for the disk twice in each commit, first for the pages and then
+for the meta page. Here it never does, and `syncer.c` saves a state of the database now and then: all that was written goes to the disk, then the meta page
+of that state goes into another file, `sync.mdb`, and that to the disk, too. No page of it is used again before a later one is saved. Whoever opens the
+database first after the system was started anew puts that meta page back.
+
+So the three levels differ only in who waits. With `Full` a write returns when a state is saved that has it, and all that wait at a time wait for the same
+one. With `Relaxed` a thread saves one ten times a second, as long as there is something to save. With `No_sync` nobody does.
+
+LMDB does not use a page again as long as somebody reads a state that is older than the page's end, and the state that is saved is always being read. But a
+tenth of a second of small writes writes the same few pages thousands of times. So `pages.c` knows when a page was written as well, and those that came
+and went after the last one who reads are used again at once.
 
 ## A write
 
@@ -54,7 +70,12 @@ commits them together with one wait for the disk. A single writer pays for one w
 If nobody else is writing and nothing would wait, the caller does this itself and saves the way through the queue. Then the observers hear of it, and
 then the write returns.
 
-A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context.
+Where one transaction writes many documents, what they have in the indexes waits in memory (`Entries`) until one of these indexes is read or the transaction
+ends. Then it goes down in the order of the index: each page is written once, and gets full. An index that lets a key be there once cannot wait, for the next
+document has to know.
+
+A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context,
+or by its thread where there is no scheduler.
 
 ## A read
 
@@ -111,6 +132,19 @@ there is one for each database however many queries are observed.
 
 `fence` answers the question that comes up after a write: have my observers heard of it?
 
+## The npm package
+
+`npm` makes a package for JavaScript, which is the directory `_build/default/npm`. Its `engine.js` is `lib/core`, compiled once more next to a small
+runtime and to modules that do with what JavaScript has what OCaml brings along itself: `printf`, tables, the time zones, the capital letters.
+That makes it a quarter smaller than a page of OCaml with the same.
+
+- `Value` turns JavaScript's values into those of BSON and back. That is most of what a read costs, so it asks of a document only the
+  fields that a selector or a pipeline names, and gives each out once.
+- `Lists` keeps the live lists. `Live` does not know at which place in the list something came, which an `observe` of Meteor is told.
+- The lite edition is the same with other modules in `npm/lite/engine` for expressions, pipelines, indexes, schemas and places, which refuse. Whoever
+  adds to the interface of one of them adds it there too, or the compiler says so.
+- JavaScript has room for some ten thousand calls, and not for one for each element of an array. `test/js/wide.mjs` runs with less.
+
 ## Tests
 
 | | |
@@ -118,8 +152,9 @@ there is one for each database however many queries are observed.
 | `test/conformance` | The `*.txt` files have questions, and below each what a real `mongod` said. Memory has to give the same answers, with and without indexes; so do the engine, with five kinds of index, and JavaScript. `record.sh` asks again. |
 | `test/contract` | What every kind of database can do, as one program that runs on all of them: memory, disk, `mongod`, and the driver against our own server. |
 | `test/raw` | C against OCaml. |
+| `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. And processes are killed while they write. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |
-| `test/js` | The browser. |
+| `test/js` | The browser: a page of OCaml, and the npm package with its types. `@test/js/registry` installs it beside TypeScript, a bundler and `bson`, for which it needs the network, and `@test/js/speed` compares it with mingo. |
 
 What needs a `mongod`, `mongosh` or Node.js is skipped where there is none.

@@ -169,8 +169,9 @@ if (!lite) {
   });
 }
 
-// a selector and an update alone say nothing of what a change stream would tell
+// a selector and an update alone say nothing of what a change stream would tell, and only a server has those
 topics.delete("changes");
+topics.delete("events");
 if (lite) for (const topic of ["indexes", "expr", "numbers", "arrays", "strings", "dates", "aggregate", "stages", "nearby", "output"]) topics.delete(topic);
 if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 

@@ -353,15 +353,15 @@ let check_paths paths =
   go (List.map Path.names paths)
 
 (* the partition of a document, unless there is only one *)
-let partition ?vars by =
+let partition ?(vars = []) by =
   let check : Bson.t -> Bson.t = function
     | Array _ -> refuse 14 "An expression used to partition cannot evaluate to value of type array"
     | key -> Fold.or_null key
   in
   match by with
   | None -> None
-  | Some e when Expr.fields e = Some [] -> ignore (check (constant ?vars 14 e)); None
-  | Some e -> let e = Expr.compile ?vars e in Some (fun doc -> check (Expr.run e doc))
+  | Some e when Expr.fields e = Some [] && not (mentions (List.map fst vars) e) -> ignore (check (constant ~vars 14 e)); None
+  | Some e -> let e = Expr.compile ~vars e in Some (fun doc -> check (Expr.run e doc))
 
 let set_fields ?vars spec : Flow.stage =
   let o = read "$setWindowFields" [ "partitionBy"; "sortBy"; "output" ] spec ~wrong:9 in

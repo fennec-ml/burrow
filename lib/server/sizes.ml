@@ -3,18 +3,12 @@ open Query
 
 type t = { kind : Kind.t; sizes : Engine.sizes }
 
-let nothing : Engine.sizes = { documents = 0; weight = 0; exact = true; bytes = 0; index_bytes = [] }
-
-let of_documents documents =
-  { kind = Kind.ordinary; sizes = { nothing with documents = List.length documents; weight = List.fold_left (fun n doc -> n + Codec.length doc) 0 documents } }
-
 let of_ ask name =
-  match (Ask.existing ask name, Derived.documents ask name) with
-  | Some (e, c), _ ->
+  match Ask.existing ask name with
+  | Some (e, c) ->
     Ask.no_view ask c;
     Some { kind = Engine.kind c; sizes = Engine.sizes e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c }
-  | None, Some documents -> Some (of_documents documents)
-  | None, None -> None
+  | None -> Option.map (fun (kind, sizes) -> { kind; sizes }) (Derived.sizes ask name)
 
 let sum of_ = List.fold_left (fun n v -> n + of_ v) 0
 let in_indexes t = sum snd t.sizes.index_bytes

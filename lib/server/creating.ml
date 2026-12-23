@@ -12,7 +12,7 @@ let series_fields =
 let fields =
   validation_fields
   @ Fields.[ ("capped", Truth); ("size", Number); ("max", Number); ("viewOn", Text); ("pipeline", Each Object); ("collation", Object); ("timeseries", Part series_fields);
-             ("clusteredIndex", Any); ("expireAfterSeconds", Number); ("storageEngine", Object); ("indexOptionDefaults", Object); ("idIndex", Object);
+             ("clusteredIndex", Any); ("expireAfterSeconds", Number); ("storageEngine", Object); ("indexOptionDefaults", Part (make [ ("storageEngine", Object) ])); ("idIndex", Object);
              ("changeStreamPreAndPostImages", Part images_fields); ("encryptedFields", Object); ("flags", Number); ("temp", Truth) ]
 
 (* ---- what documents have to be ------------------------------------------------------------------------ *)
@@ -140,6 +140,8 @@ let create (ask : Ask.t) =
   let kind = kind ask name cmd in
   Ask.collation cmd;
   if Fields.there cmd "encryptedFields" then Ask.refuse_option "encryptedFields";
+  List.iter (fun d -> Indexes.check_storage (Fields.object_ d "storageEngine")) [ cmd; Fields.object_ cmd "indexOptionDefaults" ];
+  Option.iter (Indexes.check_on_id cmd) (Fields.object_opt cmd "idIndex");
   let images = images ask in
   check_levels ask;
   let validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
@@ -148,9 +150,11 @@ let create (ask : Ask.t) =
   in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;
+  (* no client can say one, but {!Applying} does *)
+  let uuid = match Bson.get cmd "uuid" with Some (Binary { data; _ }) when String.length data = 16 -> Some data | _ -> None in
   (match (Engine.collection_opt e ?tx name, kind) with
    | Some _, _ when ask.place <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
    | Some there, _ -> if not (has_these_options there) then refuse_another ask there ~wanted:kind
    | None, View view -> check_view ask name view; Engine.create_collection e (Engine.collection e name) ~kind ()
-   | None, _ -> Engine.create_collection e ?tx (Engine.collection e name) ?validation:(validation ()) ~images ~kind ());
+   | None, _ -> Engine.create_collection e ?tx ?uuid (Engine.collection e name) ?validation:(validation ()) ~images ~kind ());
   []
