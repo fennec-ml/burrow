@@ -5,7 +5,12 @@
       Query.Output.write totals target docs
     ]} *)
 
-type t = private { db : string option; into : string; how : how }
+type t = private {
+  db : string option;
+  into : string;
+  series : Bson.t option;  (** the options of a time series, if [$out] is to write into one *)
+  how : how;
+}
 
 and how
 (** For {!write}. *)
@@ -13,6 +18,9 @@ and how
 val read : ?vars:Expr.vars -> string -> Bson.t -> t
 (** Of the stage with this name, what it is given.
     @raise Refused.Refused *)
+
+val replaces : t -> bool
+(** Whether the documents take the place of all that are there, as those of [$out] do. *)
 
 (** What the collection it writes to has, and has to do. *)
 type target = {

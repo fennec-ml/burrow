@@ -47,5 +47,29 @@ val fill : t -> work -> Catalog.collection -> Catalog.index -> from:string -> mo
 val enter_again : t -> work -> Catalog.collection -> Catalog.index -> string -> unit
 (** The entries of the document with this key, some or all of which may be there. *)
 
+(** {2 Piece by piece}
+
+    For {!Packing}, which writes the buckets of a time series. *)
+
+type found = { key : string;  (** it lies under this one *) doc : Bson.t; size : int }
+(** A document that is there. *)
+
+val found : Raw.t -> found
+val delete : t -> work -> Catalog.collection -> found -> unit
+
+type moves
+(** What the indexes lose and gain by one document. *)
+
+val moves : work -> Catalog.collection -> check:bool -> id:string -> ?before:Bson.t -> ?after:Bson.t -> unit -> moves
+(** Writes nothing, and refuses what an index does not take. [id] is the key that the document lies under.
+    @param check whether it may be a duplicate *)
+
+val move : t -> work -> Catalog.collection -> id:string -> moves -> unit
+
+val is_logged : t -> Catalog.collection -> bool
+val log : t -> work -> Catalog.collection -> id:Bson.t -> ?was:Bson.t -> Oplog.what -> unit
+
+(** {2 For indexes} *)
+
 val has_twice : work -> Catalog.collection -> Catalog.index -> key:string -> id:string -> 'a
 (** @raise Query.Refused.Refused as the document that was there before does. *)

@@ -9,24 +9,6 @@
 
 /* ---- bytes ---------------------------------------------------------------------------------- */
 
-static uint8_t *more(buffer *b, size_t n) {
-  if (b->size + n > b->room) {
-    size_t room = 2 * (b->size + n) + 64;
-    uint8_t *at = realloc(b->at, room);
-    if (!at) return NULL;
-    b->at = at;
-    b->room = room;
-  }
-  b->size += n;
-  return b->at + b->size - n;
-}
-
-static int put(buffer *b, const void *p, size_t n) {
-  uint8_t *to = more(b, n);
-  if (to) memcpy(to, p, n);
-  return to != NULL;
-}
-
 static int put_byte(buffer *b, uint8_t byte) { return put(b, &byte, 1); }
 static int put64(buffer *b, uint64_t n) { n = big64(n); return put(b, &n, 8); }
 static int put32(buffer *b, uint32_t n) { uint64_t big = big64((uint64_t)n << 32); return put(b, &big, 4); }

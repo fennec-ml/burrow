@@ -1,5 +1,6 @@
 type index = {
   spec : Query.Key.spec;
+  shown : Query.Key.spec;
   table : Store.db;
   mutable arrays : int list;
   mutable cut : bool;
@@ -29,12 +30,14 @@ module Names = Map.Make (String)
 type t = { meta : Store.db; bell : Bell.t; collections : collection Names.t Atomic.t; mutable generation : string }
 
 type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option }
+type late = { enter : Bson.t -> unit; settle : unit -> unit }
 
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;
   mutable kinds : (collection * Kind.t) list;
   mutable built : index list;
+  mutable late : (collection * late) list;
   mutable log : Oplog.added;
   mutable touched : (collection * Live.written list option) list;
   mutable kept : int;
@@ -52,7 +55,7 @@ type +'m work = {
   constraint 'm = [< `R | `W ]
 
 let work ?(log = Oplog.nothing) txn =
-  { txn; created = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None; clash = None;
+  { txn; created = []; kinds = []; built = []; late = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None; clash = None;
     invalid = None; misfit = None; unchecked = false; verbatim = false }
 
 (* ---- what has changed -------------------------------------------------------------------------------- *)
@@ -65,10 +68,16 @@ let touch w c changes =
 
 let nothing_yet c = if Live.is_observed c.live then Some [] else None
 let is_about w c = if not (List.mem_assq c w.touched) then touch w c (nothing_yet c)
+let changed_much w c = touch w c None
 
+let kind w c = match w.kinds with [] -> c.kind | changed -> Option.value ~default:c.kind (List.assq_opt c changed)
+let series w c = match kind w c with Series series -> Some series | Ordinary | View _ | Capped _ | Clustered _ -> None
+
+(* Of a time series these are its buckets, which are nothing to those who observe it. *)
 let changed w c ?before ?after () =
   match w.touched with
   | (last, None) :: _ when last == c -> ()
+  | _ when series w c <> None -> changed_much w c
   | all -> (
     match Option.value ~default:(nothing_yet c) (List.assq_opt c all) with
     | Some changes when w.kept < most_kept ->
@@ -77,12 +86,27 @@ let changed w c ?before ?after () =
     | _ -> touch w c None)
 
 let is_there w c = c.listed || List.mem_assq c w.created
-let changed_much w c = touch w c None
 
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
-let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
-let kind w c = match w.kinds with [] -> c.kind | changed -> Option.value ~default:c.kind (List.assq_opt c changed)
+
+let accompanied w ?pace ?effort ?hint f =
+  let set pace effort hint = w.pace <- pace; w.effort <- effort; w.hint <- hint in
+  let { pace = pace_before; effort = effort_before; hint = hint_before; _ } = w in
+  set pace effort hint;
+  Fun.protect (fun () -> f w) ~finally:(fun () -> set pace_before effort_before hint_before)
+
+(* what it reads and writes for that is nothing that anybody has asked for *)
+let settle w c =
+  match List.assq_opt c w.late with
+  | None -> ()
+  | Some late -> w.late <- List.remove_assq c w.late; accompanied w (fun _ -> late.settle ())
+
+let settle_all w = List.iter (fun (c, _) -> settle w c) w.late
+
+let table w c =
+  (match w.late with [] -> () | _ -> settle w c);
+  match c.records with Some _ as r -> r | None -> List.assq_opt c w.created
 
 exception Other_format of string
 
@@ -115,10 +139,10 @@ let save_collection t w ?name c =
   Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options)));
   announce t w
 
-let save_index t w c spec ~arrays ~cut ~ready =
+let save_index t w c shown ~arrays ~cut ~ready =
   let flags = [ ("arrays", Bson.Array (List.map Bson.int arrays)); ("cut", Bson.Bool cut); ("ready", Bson.Bool ready) ] in
-  let doc = Bson.doc [ ("spec", Bson.doc (Query.Key.description spec)); ("flags", Bson.doc flags) ] in
-  Store.put w.txn t.meta (index_key c.name spec.name) (Codec.encode doc);
+  let doc = Bson.doc [ ("spec", Bson.doc (Query.Key.description shown)); ("flags", Bson.doc flags) ] in
+  Store.put w.txn t.meta (index_key c.name shown.name) (Codec.encode doc);
   announce t w
 
 (* ---- collections ----------------------------------------------------------------------------------- *)
@@ -161,6 +185,9 @@ let forget c =
   c.uuid <- new_uuid ();
   c.long_ids <- false
 
+(* those of a time series are indexes of its buckets *)
+let laid_out kind shown = match kind with Kind.Series series -> Bucket_query.index series shown | Ordinary | View _ | Capped _ | Clustered _ -> shown
+
 let filling ~ready = if ready then None else Some (Filling.create ())
 
 let load t txn =
@@ -190,12 +217,12 @@ let load t txn =
       let coll = String.sub coll 0 (String.index coll '\000') in
       match List.find_opt (fun (c, _) -> c.name = coll) listed with
       | None -> ()
-      | Some (_, indexes) ->
-        let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
-        let table = Option.get (Store.existing txn (index_table coll spec.name)) in
+      | Some (c, indexes) ->
+        let shown = Query.Key.of_description (part "spec") and flags = part "flags" in
+        let table = Option.get (Store.existing txn (index_table coll shown.name)) in
         let arrays = List.map (function Bson.Int n -> n | _ -> -1) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
         let ready = flag flags "ready" in
-        indexes := { spec; table; arrays; cut = flag flags "cut"; ready; building = filling ~ready } :: !indexes)
+        indexes := { spec = laid_out c.kind shown; shown; table; arrays; cut = flag flags "cut"; ready; building = filling ~ready } :: !indexes)
     (entries "i");
   List.iter (fun (c, indexes) -> c.indexes <- List.rev !indexes) listed;
   Names.iter (fun _ c -> if List.exists (fun (l, _) -> l == c) listed then c.listed <- true else forget c) (Atomic.get t.collections)
@@ -259,7 +286,7 @@ let rename t w c into =
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
-    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:true;
+    save_index t w into i.shown ~arrays:i.arrays ~cut:i.cut ~ready:true;
     { i with table; ready = true }
   in
   let indexes = List.map index c.indexes in
@@ -337,11 +364,12 @@ let usable_here w index =
   w.built <- index :: w.built;
   w.after <- (fun () -> index.ready <- true) :: w.after
 
-let begin_index t w c (spec : Query.Key.spec) table ~ready =
+let begin_index t w c shown table ~ready =
   Store.clear w.txn table;
+  let spec = laid_out (kind w c) shown in
   let arrays = List.map (fun _ -> 0) spec.fields in
-  save_index t w c spec ~arrays ~cut:false ~ready;
-  let index = { spec; table; arrays; cut = false; ready = false; building = filling ~ready } in
+  save_index t w c shown ~arrays ~cut:false ~ready;
+  let index = { spec; shown; table; arrays; cut = false; ready = false; building = filling ~ready } in
   if ready then usable_here w index;
   index
 
@@ -353,7 +381,7 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   index
 
 let empty_index t w c index =
-  let empty = begin_index t w c index.spec index.table ~ready:true in
+  let empty = begin_index t w c index.shown index.table ~ready:true in
   set_indexes w c (List.map (fun i -> if i == index then empty else i) c.indexes);
   empty
 
@@ -364,14 +392,14 @@ let drop_index t w c index =
   set_indexes w c (List.filter (fun i -> i != index) c.indexes)
 
 (* Its entries stay: this is for what they do not depend on. *)
-let set_spec t w c index spec =
-  save_index t w c spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index);
-  let changed = { index with spec } in
+let set_spec t w c index shown =
+  save_index t w c shown ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index);
+  let changed = { index with spec = laid_out (kind w c) shown; shown } in
   if List.memq index w.built then usable_here w changed;
   set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)
 
 let set_ready t w c index =
-  save_index t w c index.spec ~arrays:index.arrays ~cut:index.cut ~ready:true;
+  save_index t w c index.shown ~arrays:index.arrays ~cut:index.cut ~ready:true;
   w.after <- (fun () -> index.ready <- true) :: w.after
 
 let knows index ~arrays ~cut = (index.cut || not cut) && (arrays = [] || List.for_all2 (fun now known -> now land lnot known = 0) arrays index.arrays)
@@ -382,5 +410,5 @@ let note w t c index ~arrays ~cut =
     if arrays <> [] then index.arrays <- List.map2 ( lor ) index.arrays arrays;
     index.cut <- index.cut || cut;
     w.undo <- (fun () -> index.arrays <- fst was; index.cut <- snd was) :: w.undo;
-    save_index t w c index.spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index)
+    save_index t w c index.shown ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index)
   end

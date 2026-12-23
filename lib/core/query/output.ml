@@ -3,24 +3,33 @@ open Options
 
 type matched = Replace | Keep | Merge | Fail | Pipeline of { lets : lets; change : Expr.vars -> Modifier.t; usual : Modifier.t Lazy.t }
 type how = Out | Into of { on : string list; matched : matched; unmatched : [ `Insert | `Discard | `Fail ] }
-type t = { db : string option; into : string; how : how }
+type t = { db : string option; into : string; series : Bson.t option; how : how }
 
 let check_name stage into ~reserved ~special =
   check_collection stage into;
   if String.contains into '$' then refuse reserved "%s cannot write to the collection '%s'" stage into;
   if String.starts_with ~prefix:"system." into then refuse special "%s cannot write to the special collection '%s'" stage into
 
+let series o =
+  let series = document o "timeseries" in
+  let known = [ "timeField"; "metaField"; "granularity"; "bucketMaxSpanSeconds"; "bucketRoundingSeconds" ] in
+  let check how =
+    let o = read "$out.timeseries" known how in
+    ignore (need string o "timeField", string o "metaField", string o "granularity", number o "bucketMaxSpanSeconds", number o "bucketRoundingSeconds")
+  in
+  Option.iter check series;
+  series
+
 let out (spec : Bson.t) =
   let name = "$out" in
   match spec with
-  | String into -> { db = None; into; how = Out }
+  | String into -> { db = None; into; series = None; how = Out }
   | Document _ ->
     let o = read name [ "coll"; "db"; "timeseries" ] spec in
     let into = need string o "coll" in
     let db = need string o "db" in
     if db = "" then refuse 73 "%s: the name of a database must not be empty" name;
-    if document o "timeseries" <> None then refuse 72 "%s: there are no time series here" name;
-    { db = Some db; into; how = Out }
+    { db = Some db; into; series = series o; how = Out }
   | _ -> refuse 16990 "%s only supports a string or object argument, but found %s" name (Schema.type_name spec)
 
 let place name (v : Bson.t) =
@@ -84,13 +93,15 @@ let merge ?vars (spec : Bson.t) =
   (match (matched, unmatched) with
    | (Fail | Keep), (`Fail | `Discard) -> refuse 51181 "Combination of $merge modes 'whenMatched' and 'whenNotMatched' is not supported"
    | _ -> ());
-  { db; into; how = Into { on; matched; unmatched } }
+  { db; into; series = None; how = Into { on; matched; unmatched } }
 
 let read ?vars name spec =
   let is_out = name = "$out" in
   let t = if is_out then out spec else merge ?vars spec in
   if is_out then check_name name t.into ~reserved:20 ~special:17385 else check_name name t.into ~reserved:73 ~special:31319;
   t
+
+let replaces t = match t.how with Out -> true | Into _ -> false
 
 type target = {
   indexes : Key.spec list;

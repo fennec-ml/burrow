@@ -1,7 +1,8 @@
 (** Which collections and indexes there are, on disk and in memory, and the transaction that everything else works in. *)
 
 type index = {
-  spec : Query.Key.spec;
+  spec : Query.Key.spec;  (** what its entries are, which in a time series are of the buckets *)
+  shown : Query.Key.spec;  (** as it was asked for *)
   table : Store.db;  (** the encoded key and the document's id, to that id *)
   mutable arrays : int list;
       (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
@@ -44,11 +45,16 @@ type hint = {
   max : Bson.t option;  (** up to and without this one *)
 }
 
+type late = { enter : Bson.t -> unit; settle : unit -> unit }
+(** Measurements of a time series that wait for their buckets, for each time a bucket is written it is written as a whole: one more of
+    them, and all of them to their places. *)
+
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
   mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
   mutable built : index list;  (** as [created] *)
+  mutable late : (collection * late) list;  (** see {!val:table} *)
   mutable log : Oplog.added;
   mutable touched : (collection * Live.written list option) list;
       (** the collections that it writes to; and what it writes, the latest first, if somebody has observed it from the
@@ -84,7 +90,19 @@ val changed_much : [ `W ] work -> collection -> unit
 (** In a way that would take long to say here. {!Commits} finds it out if somebody wants to know. *)
 
 val table : _ work -> collection -> Store.db option
+(** What is late is in it then. *)
+
+val settle_all : _ work -> unit
+(** Before the transaction ends, or another one begins within it. *)
+
+val accompanied : 'm work -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:hint -> ('m work -> 'a) -> 'a
+(** With these and no others as long as it takes. *)
+
 val kind : _ work -> collection -> Kind.t
+
+val series : _ work -> collection -> Kind.series option
+(** If it is one, its documents are buckets, and those that are asked of it are {!Unpacked}. *)
+
 val usable : _ work -> index -> bool
 
 val fresh : t -> _ Store.txn -> bool
@@ -146,7 +164,7 @@ val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit
 
 val set_spec : t -> [ `W ] work -> collection -> index -> Query.Key.spec -> unit
-(** For an index that is ready, and a description that wants the same entries. *)
+(** For an index that is ready, and a description that wants the same entries. As in {!add_index} it is the one that is shown. *)
 
 val knows : index -> arrays:int list -> cut:bool -> bool
 (** Whether a document with such entries is nothing new to it. *)

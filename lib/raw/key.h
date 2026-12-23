@@ -4,9 +4,8 @@
 #define BURROW_KEY_H
 
 #include "bson.h"
+#include "buffer.h"
 #include "raw.h"
-
-typedef struct { uint8_t *at; size_t size, room; } buffer;
 
 /* What these answer is whether they could: not for decimals, in broken documents or too deep in one, and without memory. */
 

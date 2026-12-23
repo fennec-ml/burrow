@@ -365,6 +365,7 @@ let aggregate ?others t stages =
   match Aggregate.output pipeline with
   | None -> docs
   | Some o ->
+    if o.series <> None then Refused.refuse 72 "there are no time series here";
     let target =
       match others with
       | Some other when o.db = None -> other o.into

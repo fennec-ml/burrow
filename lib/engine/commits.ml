@@ -59,9 +59,12 @@ let the_rest t (c : Catalog.collection) () =
     Store.confirm t.store (Snapshot.id now);
     Option.value ~default:Seq.empty (difference t ~was ~now c) ()
 
+(* What is written to a time series are buckets, and nobody has asked for these: it was something else when he began. *)
+let is_heard (c : Catalog.collection) = Live.is_observed c.live && match c.kind with Series _ -> false | Ordinary | View _ | Capped _ | Clustered _ -> true
+
 let for_observers t ~was ~now ((c : Catalog.collection), changes) =
   let fan = Live.fan c.live and at = Snapshot.id now in
-  if Fanout.count fan = 0 || List.mem_assq c t.slow then None
+  if (not (is_heard c)) || List.mem_assq c t.slow then None
   else if Fanout.waiting fan >= most_waiting then begin
     t.slow <- (c, Snapshot.share was) :: t.slow;
     Some { of_ = c; what = the_rest t c; states = [] }

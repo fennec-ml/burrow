@@ -1,0 +1,145 @@
+open Query
+
+type measurement = { time : int64; fields : (string * Bson.t) list; encoded : string }
+type range = { mutable least : Bson.t; mutable greatest : Bson.t }
+type t = { id : Bson.t; meta : Bson.t option; count : int; ranges : (string * range) list; columns : string }
+
+let most = 1000
+let most_bytes = 32 * 1024
+
+(* ---- its id --------------------------------------------------------------------------------------- *)
+
+(* The time as bytes that sort as it does, and something of its own. *)
+let id_with time own : Bson.t =
+  let data = Bytes.create 16 in
+  Bytes.set_int64_be data 0 (Int64.logxor time Int64.min_int);
+  Bytes.set_int64_be data 8 own;
+  Binary { subtype = 0; data = Bytes.unsafe_to_string data }
+
+let first_id time = id_with time 0L
+let new_id time = id_with time (Int64.of_string ("0x" ^ String.sub (Id.object_id ()) 8 16))
+let time_of = function Bson.Binary { data; _ } when String.length data = 16 -> Int64.logxor (String.get_int64_be data 0) Int64.min_int | _ -> 0L
+
+let earlier time n = let t = Int64.sub time n in if t > time then Int64.min_int else t
+let later time n = let t = Int64.add time n in if t < time then Int64.max_int else t
+
+let rounded (series : Kind.series) time =
+  let every = Int64.of_int (1000 * Kind.rounding series.span) in
+  let over = Int64.rem time every in
+  earlier time (if over < 0L then Int64.add over every else over)
+
+let span (series : Kind.series) = Int64.of_int (1000 * Kind.seconds series.span)
+
+(* Two dates can be further apart than a number says. *)
+let has_time_for series t time =
+  let from = time_of t.id in
+  let far = Int64.sub time from in
+  from <= time && far >= 0L && far < span series
+
+(* ---- measurements ------------------------------------------------------------------------------------ *)
+
+(* What says the same is the same, in whatever order it says it. *)
+let rec by_name : Bson.t -> Bson.t = function
+  | Document fields -> Document (List.stable_sort (fun (a, _) (b, _) -> String.compare a b) (List.map (fun (name, v) -> (name, by_name v)) fields))
+  | Array l -> Array (List.map by_name l)
+  | v -> v
+
+let meta_of (series : Kind.series) doc = Option.map by_name (Option.bind series.meta (Bson.get doc))
+
+let measurement (series : Kind.series) doc =
+  match Bson.get doc series.time with
+  | Some (Date time as date) ->
+    let is_own (name, _) = name <> series.time && Some name <> series.meta in
+    let fields = (series.time, date) :: List.filter is_own (Bson.fields doc) in
+    { time; fields; encoded = Limits.encode Insert (Document fields) }
+  | _ -> Refused.refuse 2 "'%s' must be present and contain a valid BSON UTC datetime value" series.time
+
+(* ---- what is in it ---------------------------------------------------------------------------------- *)
+
+type kind = Number | Date | Id | Other
+
+let kind_of : Bson.t -> kind = function
+  | Int _ | Int64 _ -> Number
+  | Float f -> if Float.is_nan f then Other else Number
+  | Date _ -> Date
+  | Object_id _ -> Id
+  | _ -> Other
+
+let can_be_compared v = kind_of v <> Other
+let is_full t = t.count >= most
+let has_room t m = t.count = 0 || ((not (is_full t)) && String.length t.columns + String.length m.encoded <= most_bytes)
+let takes series t m = has_time_for series t m.time && has_room t m
+
+let widen range v =
+  let kind = kind_of v in
+  if kind = Other || kind <> kind_of range.least then begin range.least <- Null; range.greatest <- Null end
+  else begin
+    if Bson.compare v range.least < 0 then range.least <- v;
+    if Bson.compare v range.greatest > 0 then range.greatest <- v
+  end
+
+(* The fields come in the same order in nearly all of them. *)
+let widen_all table measurement =
+  let rec go likely fields =
+    match (fields, likely) with
+    | [], _ -> ()
+    | (name, v) :: fields, (known, range) :: likely when String.equal known name -> widen range v; go likely fields
+    | (name, v) :: fields, _ ->
+      (match List.assoc_opt name !table with
+       | Some range -> widen range v
+       | None -> let v = if can_be_compared v then v else Bson.Null in table := !table @ [ (name, { least = v; greatest = v }) ]);
+      go likely fields
+  in
+  go !table measurement
+
+let begun ~id meta = { id; meta; count = 0; ranges = []; columns = "" }
+
+let add t measurements =
+  let table = ref (List.map (fun (name, { least; greatest }) -> (name, { least; greatest })) t.ranges) in
+  List.iter (fun m -> widen_all table m.fields) measurements;
+  let columns = Burrow_raw.Columns.append t.columns ~rows:t.count (List.map (fun m -> m.encoded) measurements) in
+  { t with count = t.count + List.length measurements; ranges = !table; columns }
+
+(* In columns they take far less than by themselves, so there is room for more after each time. *)
+let rec fill series t measurements =
+  let rec take n bytes taken = function
+    | m :: rest when has_time_for series t m.time && (n = 0 || (n < most && bytes + String.length m.encoded <= most_bytes)) ->
+      take (n + 1) (bytes + String.length m.encoded) (m :: taken) rest
+    | rest -> (List.rev taken, rest)
+  in
+  match take t.count (String.length t.columns) [] measurements with [], rest -> (t, rest) | taken, rest -> fill series (add t taken) rest
+
+(* ---- in the log ---------------------------------------------------------------------------------------- *)
+
+let rows meta measurements =
+  let given = Option.fold ~none:[] ~some:(fun meta -> [ ("meta", meta) ]) meta in
+  Bson.Document (given @ [ ("rows", Bson.Array (List.map (fun m -> Bson.Document m.fields) measurements)) ])
+
+(* ---- on disk ----------------------------------------------------------------------------------------- *)
+
+let user_defined = 0x80
+
+let document t =
+  let all of_ = Bson.Document (List.map (fun (name, range) -> (name, of_ range)) t.ranges) in
+  let control = Bson.doc [ ("count", Int t.count); ("min", all (fun r -> r.least)); ("max", all (fun r -> r.greatest)) ] in
+  let meta = Option.fold ~none:[] ~some:(fun meta -> [ ("meta", meta) ]) t.meta in
+  Bson.Document ([ ("_id", t.id); ("control", control) ] @ meta @ [ ("data", Binary { subtype = user_defined; data = t.columns }) ])
+
+let part of_ name = Option.value ~default:Bson.Null (Bson.get of_ name)
+let count_in doc = Option.value ~default:0 (Bson.get_int (part doc "control") "count")
+
+let of_document doc =
+  let control = part doc "control" in
+  let greatest = part control "max" in
+  { id = part doc "_id";
+    meta = Bson.get doc "meta";
+    count = count_in doc;
+    ranges = List.map (fun (name, least) -> (name, { least; greatest = part greatest name })) (match part control "min" with Document l -> l | _ -> []);
+    columns = (match part doc "data" with Binary { data; _ } -> data | _ -> "") }
+
+let with_rows series id before rows =
+  let t = match before with Some doc -> of_document doc | None -> begun ~id (Bson.get rows "meta") in
+  document (add t (List.map (measurement series) (Option.value ~default:[] (Bson.get_list rows "rows"))))
+
+let packed (series : Kind.series) ~rows : Burrow_raw.Columns.packed =
+  { rows; columns = "data"; common = Option.map (fun name -> ("meta", name)) series.meta }

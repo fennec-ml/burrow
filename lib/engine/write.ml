@@ -5,12 +5,8 @@ type work = [ `W ] Catalog.work
 type updated = { matched : int; modified : int; upserted : Bson.t option }
 
 let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
-let is_date = function Some (Bson.Date _) -> true | _ -> false
 
 let validate (w : work) (c : Catalog.collection) ?before doc =
-  (match Catalog.kind w c with
-   | Series { time; _ } when not (is_date (Bson.get doc time)) -> Refused.refuse 2 "'%s' must be present and contain a valid BSON UTC datetime value" time
-   | _ -> ());
   match c.validation with
   | None -> ()
   | Some _ when w.unchecked -> ()
@@ -57,11 +53,13 @@ let check_unique (w : work) (index : Catalog.index) ~id doc =
       if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
         duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
 
+type moves = (Catalog.index * Index.entries * string list * string list) list
+
 let enter (w : work) (index : Catalog.index) ~id key = Store.put w.txn index.table (key ^ id) id
 let leave (w : work) (index : Catalog.index) ~id key = ignore (Store.del w.txn index.table (key ^ id))
 
 (* what each index loses and gains, checked before anything is written *)
-let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
+let moves w (c : Catalog.collection) ~check ~id ?before ?after () : moves =
   let keys (index : Catalog.index) = function Some doc -> Index.entries index.spec doc | None -> { keys = []; arrays = []; cut = false } in
   List.filter_map
     (fun (index : Catalog.index) ->
@@ -74,7 +72,7 @@ let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
         Some (index, now, Key.minus old.keys now.keys, gained))
     c.indexes
 
-let move t w c ~id moves =
+let move t w c ~id (moves : moves) =
   List.iter
     (fun ((index : Catalog.index), now, lost, gained) ->
       Option.iter (fun filling -> Filling.leave_out filling id) index.building;
@@ -218,6 +216,11 @@ let output t w (o : Output.t) docs =
 
 (* ---- replay and filling --------------------------------------------------------------------------------------- *)
 
+let measured w (c : Catalog.collection) id before rows =
+  match Catalog.series w c with
+  | Some series -> Bucket.with_rows series id before (Codec.decode rows)
+  | None -> Refused.refuse 47 "the log has measurements for what is no time series: %s" c.name
+
 (* As it was written elsewhere. A document has the same place there and here only where they lie by their ids. *)
 let replay t (w : work) (e : Oplog.entry) =
   let c = Catalog.collection t.catalog e.ns in
@@ -226,6 +229,7 @@ let replay t (w : work) (e : Oplog.entry) =
     match (e.what, before) with
     | (Deleted | Command _), _ -> None
     | (Inserted doc | Replaced doc), _ -> Some (Codec.decode doc)
+    | Measured rows, _ -> Some (measured w c e.id (Option.map (fun it -> it.doc) before) rows)
     | Changed delta, Some it -> Some (Delta.apply delta it.doc)
     | Changed _, None -> Refused.refuse 47 "the log changes a document that is not here: %s in %s" (Bson.to_string e.id) e.ns
   in
