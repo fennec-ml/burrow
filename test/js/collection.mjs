@@ -175,7 +175,7 @@ await test("an unknown option", () => {
   refused(72, () => c.find({}, { srot: { age: 1 } }));
   refused(72, () => c.updateOne({}, { $set: { a: 1 } }, { hint: "a_1" }));
   refused(72, () => c.insertMany([], { session: {} }));
-  refused(72, () => c.createIndex("a", { background: true }));
+  refused(72, () => c.createIndex("a", { weights: { a: 1 } }));
   refused(72, () => new Collection("c", { idGeneration: "MONGO" }));
   equal(c.find({}, { sort: undefined, projection: null, limit: 0 }).count(), 3);
   refused(2, () => c.find({}, { limit: -1 }));
@@ -204,6 +204,19 @@ await test("indexes", () => {
   c.insert({ name: "Ada" });
   refused(11000, () => c.createIndex("name", { unique: true }));
   refused(72, () => c.dropIndex("_id_"));
+});
+
+await test("what an index is used for", () => {
+  const c = new Collection();
+  for (let i = 0; i < 100; i++) c.insert({ _id: i, n: (i * 37) % 100 });
+  const plan = (...query) => c.find(...query).explain().queryPlanner.winningPlan;
+  equal(plan({ n: 5 }).stage, "COLLSCAN");
+  equal(plan({ _id: 5 }).stage, "IDHACK");
+  c.createIndex("n", { background: true });
+  const uses = (index, ...query) => ok(JSON.stringify(plan(...query)).includes(`"indexName":"${index}"`), JSON.stringify(plan(...query)));
+  uses("n_1", { n: { $gte: 5, $lt: 8 } });
+  uses("n_1", {}, { sort: { n: -1 }, limit: 3 });
+  same(c.find({ n: { $gte: 5, $lt: 8 } }, { sort: { n: 1 }, projection: { _id: 0, n: 1 } }).fetch(), [{ n: 5 }, { n: 6 }, { n: 7 }]);
 });
 
 // ---- several collections
