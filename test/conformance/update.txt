@@ -468,3 +468,7 @@
 => {"error":{"$numberInt":"224"}}
 {"d":{"$id":1},"u":{"$set":{"$db":"x"}}}
 => {"error":{"$numberInt":"55"}}
+{"d":{"a":[1,{"b":1},[2]]},"u":{"$pull":{"a":{"$alwaysTrue":1}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},[{"$numberInt":"2"}]]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1]},"u":{"$pull":{"a":{"$text":{"$search":"x"}}}}}
+=> {"error":{"$numberInt":"2"}}
