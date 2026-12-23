@@ -147,6 +147,15 @@ let no_collection = 6100900
 let explained d f =
   try f d with Refused.Refused (code, why) when code <> no_collection -> Refused.refuse code "Error in specification %s :: caused by :: %s" (Shown.value d) why
 
+(* of a time series it is about the buckets *)
+let check_buckets c (spec : Key.spec) =
+  match Engine.kind c with
+  | Series series when spec.kind = Wildcard ->
+    let name = ("name", Bson.String spec.name) in
+    let shown = Bson.doc [ name; ("key", Bucket_query.keys series spec); ("originalSpec", Bson.doc [ ("key", spec.keys); name ]) ] in
+    explained shown (fun _ -> ignore (Bucket_query.index series spec))
+  | _ -> ()
+
 (* One that is there already is no mistake, but one that is asked for twice is. If there are more than a collection can have, it is enough
    to say that, as [build] does. *)
 let check_alike (wanted : Key.spec list) ~there =
@@ -201,6 +210,7 @@ let create (ask : Ask.t) =
     | [] -> Refused.refuse 2 "Must specify at least one index to create"
     | specs -> List.filter_map (fun d -> Pace.step (); explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd ~usual d)) specs
   in
+  List.iter (check_buckets c) wanted;
   check_alike wanted ~there:(Engine.indexes ?tx ~unfinished:true c);
   let made = Engine.collection_opt e name = None and before = Engine.number_of_indexes ?tx ~unfinished:true c in
   if made && wanted = [] then Engine.create_collection e ?tx c ();

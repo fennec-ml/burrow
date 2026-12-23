@@ -7,7 +7,7 @@ let within (w : Write.work) = { read = (fun f -> f (w :> [ `R | `W ] Catalog.wor
 (* Documents in one transaction: pages that others give up are free only once nobody reads as of before. *)
 let at_a_time = 4000
 
-type gathered = { entries : Filling.t; mutable arrays : int list; mutable cut : bool }
+type gathered = { entries : Filling.t; mutable arrays : int list; paths : (string, int) Hashtbl.t; mutable cut : bool }
 
 let join a b = match (a, b) with [], c | c, [] -> c | _ -> List.map2 ( lor ) a b
 
@@ -15,6 +15,7 @@ let add g (spec : Key.spec) decode raw =
   let e = Index.entries spec (decode raw) in
   g.arrays <- join e.arrays g.arrays;
   g.cut <- g.cut || e.cut;
+  List.iter (fun (path, what) -> Hashtbl.replace g.paths path (what lor Option.value ~default:0 (Hashtbl.find_opt g.paths path))) e.paths;
   List.iter (fun key -> Filling.add g.entries ~key ~id:(Raw.key raw)) e.keys
 
 (* the entries of the next documents, and where to go on *)
@@ -31,6 +32,7 @@ let gather (w : _ Catalog.work) c (spec : Key.spec) g ~from ~share =
 
 let put t (w : Write.work) c (index : Catalog.index) g =
   Catalog.note w t.Write.catalog c index ~arrays:(join g.arrays (Filling.arrays g.entries (List.length index.spec.fields))) ~cut:g.cut;
+  Hashtbl.iter (fun path what -> Catalog.note_path w index (path, what)) g.paths;
   match Store.fill w.txn (Catalog.to_write index) g.entries ~unique:(Key.is_unique index.spec) with
   | Done -> false
   | More -> true
@@ -46,7 +48,7 @@ let enter_again (t : Write.t) { write; pause; _ } c index ids =
 
 let fill_sorted ~share (t : Write.t) ({ read; write; pause } as way) c (index : Catalog.index) =
   let entries = match index.building with Some filling -> filling | None -> Filling.create () in
-  let g = { entries; arrays = []; cut = false } in
+  let g = { entries; arrays = []; paths = Hashtbl.create 8; cut = false } in
   let rec gather_all from =
     let before = Filling.count entries in
     (* a reading is done again if the catalog has changed meanwhile *)

@@ -58,6 +58,10 @@ let is_id (spec : Key.spec) = Bson.equal spec.keys Key.id.keys
 let is_text (index : Plan.about) = Option.is_some index.spec.text
 let is_multikey (index : Plan.about) = is_text index || List.exists (( <> ) 0) index.arrays
 
+(* of an index on [$**] a document has an entry for each of its paths *)
+let has_several (index : Plan.about) =
+  is_multikey index || match Key.part index.spec with Some { view = Below _ | Beginning; _ } | Some { at = _ :: _ :: _; _ } -> true | _ -> false
+
 (* the paths that lead to an array: [arrays] has a bit for each of the names *)
 let paths_of (f : Key.field) arrays =
   let rec go before bit = function
@@ -96,7 +100,7 @@ let filter asked (plan : plan) rest =
 let index_scan asked (index : Plan.about) bounds ~backwards ~read ~given =
   let spec = index.spec in
   let counts =
-    [ ("keysExamined", number read); ("seeks", number 1); ("dupsTested", number (if is_multikey index then read else 0)); ("dupsDropped", number (read - given));
+    [ ("keysExamined", number read); ("seeks", number 1); ("dupsTested", number (if has_several index then read else 0)); ("dupsDropped", number (read - given));
       ("peakTrackedMemBytes", number 0) ]
   in
   stage "IXSCAN" ~counts ~steps:read ~given ~keys:read ~uses:(spec.name, spec.keys)
@@ -109,16 +113,25 @@ let distinct_scan (index : Plan.about) bounds ~backwards ~entries ~documents ~gi
     ~counts:[ ("keysExamined", number entries); ("docsExamined", number documents) ]
     (described index @ [ ("isFetching", Bson.Bool true); direction backwards; ("indexBounds", Index_bounds.shown bounds) ])
 
+(* whether all that is read of an index on [$**] is of this path, or some of it, for a number in it can be a name or lead into an array *)
+let has_path (index : Plan.about) field =
+  match Key.part index.spec with Some { view = Values path | Below path; at = [ _ ]; _ } -> String.equal path field | _ -> false
+
+let is_one_of_several (index : Plan.about) field =
+  match Key.part index.spec with Some { view = Values path | Below path; at = _ :: _ :: _; _ } -> String.equal path field | _ -> false
+
 (* Whether the entries of an index say all that a condition asks, so that nobody has to look at the document for it. Those of a time series do not say it
    of each measurement. *)
 let said asked (index : Plan.about) bounds (condition : Bson.t) =
   match (asked.kind, condition) with
   | Series _, _ -> false
+  | _, Document [ (field, Document [ ("$exists", yes) ]) ] when Expr.truthy yes && Key.part index.spec <> None -> has_path index field
+  | _, Document [ (field, _) ] when is_one_of_several index field -> false
   | _, Document [ (field, _) ] when Index_bounds.narrows bounds field ->
     let spec = Key.spec ~name:field ?collation:index.spec.collation (Bson.doc [ (field, Int 1) ]) and matcher = Matcher.compile ~vars:asked.vars condition in
     let alone : _ Plan.collection =
       { collation = None; indexes = [ spec ]; about = (fun spec -> { spec; arrays = [ 0 ]; cut = false }); insisted = false; by_id = false; long_ids = false; ties_by_id = false;
-        as_inserted = false; documents = 0; estimate = (fun _ -> 1); tried = (fun _ ~entries:_ ~steps:_ -> { read = 1; fit = 1 });
+        as_inserted = false; on_path = (fun _ _ -> None); documents = 0; estimate = (fun _ -> 1); tried = (fun _ ~entries:_ ~steps:_ -> { read = 1; fit = 1 });
         costs = { lying = 1; tested = 1; fetched = 1; placed = 1; compared = 1; sorted = 1 } }
     in
     let plan = Plan.choose alone matcher Sorter.none ~reading:true ~wanted:max_int in
@@ -254,7 +267,7 @@ let by_scans asked (plan : plan) read =
   let of_index ((scan : _ Plan.scan), passed) =
     let index = index_of asked scan and entries = List.fold_left ( + ) 0 passed in
     let bounds = bounds_of asked index selector scan in
-    let given = if is_multikey index && is_alone then min entries read.looked_at else entries in
+    let given = if has_several index && is_alone then min entries read.looked_at else entries in
     (index, bounds, index_scan asked index bounds ~backwards:scan.backwards ~read:entries ~given)
   in
   let several name about scans =
@@ -466,11 +479,14 @@ let count ?work asked plan =
   | Some plan when is_never asked plan -> counted (eof "predicateEvalsToFalse")
   | Some plan -> (
     let read = read_of plan work in
+    (* how many the entries alone have found is not known of the documents, for there were none *)
+    let found = if read.looked_at = 0 then { read with matched = given + asked.skip; looked_at = given + asked.skip } else read in
     match on_express { asked with fields = nothing } plan with
     | Some spec when is_id spec && not (is_clustered asked) -> counted (id_hack asked read)
     | _ -> (
-      match (scanned asked plan work read, plan.scans) with
-      | { stage = "FETCH"; filter; inputs = [ { stage = "IXSCAN"; _ } ]; _ }, [ scan ] when filter = nothing && read.looked_at = 0 && one_range plan ->
+      match (scanned asked plan work found, plan.scans) with
+      | { stage = "FETCH"; filter; inputs = [ { stage = "IXSCAN"; _ } ]; _ }, [ scan ]
+        when filter = nothing && read.looked_at = 0 && one_range plan && (is_multikey (index_of asked scan) || not (has_several (index_of asked scan))) ->
         let index = index_of asked scan in
         counted (count_scan asked index (Index_bounds.of_scan index.spec (matcher asked) scan) ~read:(all_entries read) ~given:(given + asked.skip))
       | { stage = "FETCH"; filter; inputs = [ found ]; _ }, _ when filter = nothing && read.looked_at = 0 -> counted (planned_apart asked found)

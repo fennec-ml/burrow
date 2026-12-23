@@ -1,5 +1,6 @@
 type field = { name : string; path : Path.t; down : bool; is_place : bool }
 type kind = Ordered | Hashed | Sphere | Plane | Wildcard | Text
+type view = Values of string | Below of string | Beginning
 
 type spec = {
   name : string;
@@ -17,17 +18,17 @@ type spec = {
   hidden : bool;
   listed : (string * bool) list;
   collation : Collation.t option;
+  wildcard : wildcard option;
 }
+
+and wildcard = { paths : Wildcard.t; before : int; part : part option }
+and part = { whole : spec; view : view; at : string list }
 
 let no_index format = Refused.refuse 67 format
 
 (* ---- what an index may be ------------------------------------------------------ *)
 
-(* [$**] stands for every field, or behind a path for every one below it *)
-let split name =
-  match List.rev (String.split_on_char '.' name) with
-  | "$**" :: above -> (List.rev above, true)
-  | parts -> (List.rev parts, false)
+let split = Wildcard.split
 
 let check_name name =
   Path.check_length name;
@@ -105,46 +106,7 @@ let id_goes_up (keys : Bson.t) = match keys with Document [ ("_id", v) ] -> List
 let says_nothing (name, _) = List.mem name [ "key"; "name"; "v"; "ns"; "collation" ]
 let no_option = "The option is not valid for an _id index specification"
 
-(* ---- which fields a wildcard stands for ------------------------------------------------------------------------- *)
-
-let projection = "wildcardProjection"
-
-(* the paths that are named, and whether they stay *)
-let rec named above (v : Bson.t) =
-  match v with Document fields -> List.concat_map (fun (name, v) -> named (above @ Path.names name) v) fields | v -> [ (above, Expr.truthy v) ]
-
-(* The same for all that mean the same. The [_id] does not stay unless it is asked for. *)
-let chosen v = List.sort compare (List.filter (( <> ) ([ "_id" ], false)) (named [] v))
-
-let rec is_in above path = match (above, path) with [], _ -> true | a :: above, b :: path -> a = b && is_in above path | _, [] -> false
-
-(* An ordinary field has a place of its own in the index, and is not among those of the wildcard. *)
-let check_apart ordinary paths =
-  let keeps = List.exists snd (match List.filter (fun (path, _) -> path <> [ "_id" ]) paths with [] -> paths | others -> others) in
-  let one name =
-    match List.find_opt (fun (path, keep) -> keep = keeps && is_in path (String.split_on_char '.' name)) paths with
-    | Some (path, _) when keeps ->
-      Refused.refuse 7246208 "Index Key and Wildcard Projection cannot contain overlapping fields, however '%s' index field is overlapping with '%s' wildcardProjection path" name
-        (String.concat "." path)
-    | None when not keeps -> Refused.refuse 7246210 "wildcardProjection paths must exclude all regular index fields, however '%s' is not excluded" name
-    | _ -> ()
-  in
-  List.iter one ordinary
-
-let about_wildcard fields given =
-  let ordinary, wildcards = List.partition (fun (name, _) -> not (snd (split name))) fields in
-  match (List.assoc_opt projection given : Bson.t option) with
-  | None -> []
-  | Some (Document (_ :: _) as v) ->
-    if wildcards = [] then Refused.refuse 2 "The field '%s' is only allowed in 'wildcard' indexes" projection;
-    if not (List.mem_assoc "$**" wildcards) then Refused.refuse 9 "The field '%s' is only allowed when 'key' is {\"$**\": 1}" projection;
-    (try ignore (Projection.choose v) with Refused.Refused (code, why) -> Refused.refuse code "Failed to parse projection: %s :: caused by :: %s" projection why);
-    check_apart (List.map fst ordinary) (named [] v);
-    [ (projection, v) ]
-  | Some (Document []) -> Refused.refuse 9 "The '%s' field can't be an empty object" projection
-  | Some v -> Refused.refuse 14 "The field '%s' must be a non-empty object, but got %s" projection (Schema.type_name v)
-
-let option_names = [ projection; "2dsphereIndexVersion"; "bits"; "min"; "max" ] @ Text_index.option_names
+let option_names = [ Wildcard.projection; "2dsphereIndexVersion"; "bits"; "min"; "max" ] @ Text_index.option_names
 
 let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?(listed = []) ?collation ?stored ~name keys =
   let given = match (keys : Bson.t) with Document l -> l | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v) in
@@ -176,7 +138,9 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
       (not (Option.fold ~none:true ~some:(fun (_, m) -> is_filter (Matcher.node m)) partial), 67, "Expression not supported in partial index");
       (number Hashed > 0 && unique, 16764, "Currently hashed indexes cannot guarantee uniqueness. Use a regular index.");
       (several && expire_after <> None, 67, "TTL indexes are single-field indexes, compound indexes do not support TTL");
-      (compound && List.mem_assoc "$**" fields && not (List.mem_assoc projection options), 67, "Compound wildcard indexes on all fields must also specify 'wildcardProjection' option");
+      ( compound && List.mem_assoc "$**" fields && not (List.mem_assoc Wildcard.projection options),
+        67,
+        "Compound wildcard indexes on all fields must also specify 'wildcardProjection' option" );
       (number Hashed > 1, 31303, "A maximum of one index field is allowed to be hashed");
       (number Plane > 1, 16800, "can't have 2 geo fields");
       (number Plane = 1 && List.hd kinds <> Plane, 16801, "2d has to be first in index");
@@ -184,8 +148,9 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
   let kind = match plugins with [] -> Ordered | kind :: _ -> kind in
   let without_collation name = Option.iter (fun c -> no_index "Index type '%s' does not support collation: %s" name (Bson.to_string (Collation.to_bson c))) collation in
   (match kind with Text -> without_collation "text" | Plane -> without_collation "2d" | _ -> ());
-  let frame, about_places = about_places kind options and about_wildcard = about_wildcard fields options in
+  let frame, about_places = about_places kind options and about_wildcard = Wildcard.check fields options in
   let field (name, v) kind = { name; path = Path.parse name; down = Option.fold ~none:false ~some:(fun d -> d < 0.) (Bson.as_float v); is_place = kind = Sphere || kind = Plane } in
+  let wildcard before = let name, _ = List.nth fields before in { paths = Wildcard.make name about_wildcard; before; part = None } in
   { name;
     keys = (match text with Some text -> text.keys | None -> keys);
     kind;
@@ -200,14 +165,15 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
     options = (match text with Some text -> text.options | None -> about_wildcard @ about_places @ about_texts options);
     hidden;
     listed;
-    collation }
+    collation;
+    wildcard = Option.map wildcard (List.find_index (( = ) Wildcard) kinds) }
 
 (* ---- as MongoDB writes it ------------------------------------------------------- *)
 
 let description t : (string * Bson.t) list =
   let given name = function None -> [] | Some v -> [ (name, v) ] in
   let flag name on = given name (if on then Some (Bson.Bool true) else None) and listed name = given name (Option.map Bson.bool (List.assoc_opt name t.listed)) in
-  let last, options = List.partition (fun (name, _) -> name = projection) t.options in
+  let last, options = List.partition (fun (name, _) -> name = Wildcard.projection) t.options in
   [ ("v", Bson.Int 2); ("key", t.keys); ("name", String t.name) ]
   @ listed "background" @ flag "unique" t.unique @ flag "hidden" t.hidden
   @ given "partialFilterExpression" (Option.map fst t.partial)
@@ -236,23 +202,31 @@ let of_description ?stored d =
 let id =
   { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
     unique = false; prepare_unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; text = None; options = [];
-    hidden = false; listed = []; collation = None }
+    hidden = false; listed = []; collation = None; wildcard = None }
 
 let id_in ?name collation = if name = None && collation = None then id else { id with name = Option.value ~default:id.name name; collation }
 
 let is_unique t = t.unique || t.name = id.name
-let guards t = is_unique t || t.prepare_unique
+
+(* a mongod takes it for one on [$**], and does nothing about it *)
+let guards t = is_unique t || (t.prepare_unique && t.kind <> Wildcard)
 
 let leads_to ?collation field = function
   | { kind = Ordered | Hashed; partial = None; sparse = false; hidden = false; fields = first :: _; collation = its; _ } ->
     String.equal first.name field && Collation.same its collation
   | _ -> false
 
+let has_path ?collation path = function
+  | { wildcard = Some { paths; before = 0; part = None }; partial = None; hidden = false; collation = its; _ } ->
+    Option.is_some (Wildcard.place paths path ~known:(Fun.const 0)) && Collation.same its collation
+  | _ -> false
+
 let known t all =
   let written t = Bson.Document (description { t with listed = List.remove_assoc "background" t.listed }) in
-  let paths (t : spec) = Option.map chosen (List.assoc_opt projection t.options) in
+  let paths (t : spec) = Option.map Wildcard.chosen (List.assoc_opt Wildcard.projection t.options) in
   (* the version of an index says how MongoDB has its keys, and the same paths can be written in many ways *)
-  let others t = Bson.Document (List.filter (fun (name, _) -> name <> "2dsphereIndexVersion" && name <> projection) (description { t with listed = [] })) in
+  let is_compared (name, _) = name <> "2dsphereIndexVersion" && name <> Wildcard.projection in
+  let others t = Bson.Document (List.filter is_compared (description { t with listed = [] })) in
   let same a b = paths a = paths b && Bson.equal (others a) (others b) in
   (* two may have the same fields if they hold other documents, refuse others, stand for others or have another order *)
   let alike (a : spec) (b : spec) =
@@ -303,6 +277,7 @@ let of_terms spec (text : Text_index.t) doc =
   let before, after = around_texts spec text doc in
   List.map (fun (term, score) -> before @ (Bson.String term :: Float score :: after)) (text.terms doc)
 
+(* One on [$**] has entries of another make, and no two documents are ever kept apart by it. *)
 let tuples (spec : spec) doc =
   match spec with
   | { kind = Wildcard; _ } -> []
@@ -315,27 +290,89 @@ let tuples (spec : spec) doc =
 
 let key_of_term = "u"
 
+let path_name = "$_path"
+
+let encoded (spec : spec) (f : field) v =
+  if f.is_place then Placed.encode v
+  else
+    let e = Key_codec.encode (if f.name == path_name then v else Collation.entry spec.collation v) in
+    if f.down then Key_codec.complement e else e
+
 let key (spec : spec) values =
-  let one (f : field) v =
-    if f.is_place then Placed.encode v
-    else let e = Key_codec.encode (Collation.entry spec.collation v) in if f.down then Key_codec.complement e else e
-  in
   match (spec.fields, values) with
   | _ when spec.kind = Text -> String.concat "" (key_of_term :: List.map Key_codec.encode values)
-  | [ f ], [ v ] -> one f v
-  | fields, _ -> String.concat "" (List.map2 one (List.filteri (fun n _ -> List.compare_length_with values n > 0) fields) values)
+  | [ f ], [ v ] -> encoded spec f v
+  | fields, _ -> String.concat "" (List.map2 (encoded spec) (List.filteri (fun n _ -> List.compare_length_with values n > 0) fields) values)
 
-type entries = { keys : string list; arrays : int list }
+type entries = { keys : string list; arrays : int list; paths : (string * int) list }
 
-let none = { keys = []; arrays = [] }
+let none = { keys = []; arrays = []; paths = [] }
 
-let entries spec doc =
-  match tuples spec doc with
-  | [] -> none
-  | several when spec.kind = Sphere || spec.kind = Plane ->
-    { keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = Placed.arrays spec.frame (placed spec) several doc }
-  | [ values ] -> { keys = [ key spec values ]; arrays = arrays spec doc }
-  | several -> { keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = arrays spec doc }
+let part (spec : spec) = Option.bind spec.wildcard (fun (w : wildcard) -> w.part)
+let declared spec = match part spec with Some { whole; _ } -> whole | None -> spec
+
+(* An array has no place in the ordinary fields of an index on [$**]. *)
+let beside (f : field) doc =
+  if Path.arrays f.path doc <> 0 then begin
+    let is_at_end = Path.find f.path doc <> None in
+    let name = if is_at_end then List.hd (List.rev (String.split_on_char '.' f.name)) else f.name in
+    Refused.refuse 7246301 "field %s cannot be indexed as an array (multikey)" name
+  end;
+  Path.find f.path doc
+
+(* Each path with its value, and what the ordinary fields have. A document that has only these is there for them. *)
+let read_paths (spec : spec) { paths; before; _ } doc =
+  let values, noted = Wildcard.values paths doc and ordinary = List.filteri (fun n _ -> n <> before) spec.fields in
+  let there = List.map (fun f -> (f, beside f doc)) ordinary in
+  let is_empty = List.is_empty values && List.for_all (fun (_, v) -> Option.is_none v) there in
+  (values, noted, List.map (fun (f, v) -> (f, Option.value ~default:Bson.Null v)) there, is_empty)
+
+let by_paths ~whole (spec : spec) ({ before; _ } as paths) doc =
+  let values, noted, there, is_empty = read_paths spec paths doc and wildcard = List.nth spec.fields before in
+  if is_empty then none
+  else
+    let encodings = List.map (fun (f, v) -> encoded spec f v) there in
+    let part is_in = String.concat "" (List.filteri (fun n _ -> is_in n) encodings) in
+    let start = part (fun n -> n < before) and rest = part (fun n -> n >= before) in
+    let noted = ref noted and last = ref ("", "") in
+    (* the elements of an array have the same path *)
+    let begun path =
+      if path != fst !last then last := (path, start ^ Key_codec.encode (String path));
+      snd !last
+    in
+    let key ~path ~begun v =
+      let key = String.concat "" [ begun; encoded spec wildcard v; rest ] in
+      if String.length key >= whole then noted := Wildcard.note (if String.length begun >= whole then "" else path) Wildcard.long !noted;
+      key
+    in
+    let keys =
+      match values with
+      | [] -> [ key ~path:"" ~begun:(start ^ Key_codec.encode Min_key) Min_key ]
+      | _ -> List.sort_uniq String.compare (List.map (fun (path, v) -> key ~path ~begun:(begun path) v) values)
+    in
+    { keys; arrays = []; paths = !noted }
+
+let rows (spec : spec) doc =
+  match (declared spec, part spec) with
+  | { wildcard = Some ({ before; _ } as paths); _ } as whole, part ->
+    let values, _, there, is_empty = read_paths whole paths doc in
+    let first, beyond = List.partition_map Fun.id (List.mapi (fun n (_, v) -> if n < before then Either.Left v else Right v) there) in
+    let row (path, v) = first @ (path :: (match part with Some { view = Beginning; _ } -> [] | _ -> [ v ])) @ beyond in
+    if is_empty then [] else if List.is_empty values then [ row (Min_key, Min_key) ] else List.map (fun (path, v) -> row (Bson.String path, v)) values
+  | spec, _ -> tuples spec doc
+
+let rec entries ?(whole = max_int) (spec : spec) doc =
+  match spec with
+  | { wildcard = Some { part = Some part; _ }; _ } -> entries ~whole part.whole doc
+  | { partial = Some (_, m); wildcard = Some _; _ } when not (Matcher.matches m doc) -> none
+  | { wildcard = Some wildcard; _ } -> by_paths ~whole spec wildcard doc
+  | _ -> (
+    match tuples spec doc with
+    | [] -> none
+    | several when spec.kind = Sphere || spec.kind = Plane ->
+      { none with keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = Placed.arrays spec.frame (placed spec) several doc }
+    | [ values ] -> { none with keys = [ key spec values ]; arrays = arrays spec doc }
+    | several -> { none with keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = arrays spec doc })
 
 let rec minus a b =
   match (a, b) with
@@ -347,11 +384,21 @@ let values spec doc ~of_key = List.find (fun values -> of_key (key spec values))
 let named (spec : spec) values = List.map2 (fun (name, _) v -> (name, v)) (Bson.fields spec.keys) values
 let duplicate (spec : spec) values = Refused.duplicate ~index:spec.name (named spec values)
 
+(* the fields that have a place of their own, which [$**] has not *)
+let own_fields (spec : spec) =
+  match spec.wildcard with
+  | None -> spec.fields
+  | Some { before; part = None; _ } -> List.filteri (fun n _ -> n <> before) spec.fields
+  | Some { part = Some _; _ } -> List.filter (fun (f : field) -> f.name != path_name) spec.fields
+
+let tops_of = function { part = Some { view = Values _ | Below _; _ }; _ } -> Some [] | { paths; _ } -> Wildcard.tops paths
+
 let reads (spec : spec) =
-  let own = List.map (fun (f : field) -> f.path.name) spec.fields in
+  let own = List.map (fun (f : field) -> f.path.name) (own_fields spec) in
   let texts = Option.fold ~none:(Some []) ~some:(fun (text : Text_index.t) -> text.reads) spec.text in
   let filter = Option.fold ~none:(Some []) ~some:(fun (_, filter) -> Matcher.fields filter) spec.partial in
-  match (texts, filter) with Some texts, Some filter -> Some (own @ texts @ filter) | _ -> None
+  let paths = Option.fold ~none:(Some []) ~some:tops_of spec.wildcard in
+  match (texts, filter, paths) with Some texts, Some filter, Some paths -> Some (own @ texts @ filter @ paths) | _ -> None
 
 (* ---- what a text index has for one -------------------------------------------------- *)
 
@@ -370,6 +417,51 @@ let text_change (spec : spec) (text : Text_index.t) ~id ?before ?after () =
 
 let untouched (spec : spec) before after =
   let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in
+  let same_paths wildcard = match tops_of wildcard with Some tops -> List.for_all same tops | None -> Wildcard.differing before after = ([], []) in
   spec.partial = None
-  && List.for_all (fun (f : field) -> same f.path.name) spec.fields
+  && List.for_all (fun (f : field) -> same f.path.name) (own_fields spec)
   && Option.fold ~none:true ~some:(fun (text : Text_index.t) -> text.same before after) spec.text
+  && Option.fold ~none:true ~some:same_paths spec.wildcard
+
+(* Where every path has its entries for itself, those of a field that has stayed as it was are not even looked at. *)
+let change ?whole (spec : spec) before after =
+  match (spec, before, after) with
+  | { kind = Wildcard; partial = None; fields = [ _ ]; _ }, Some a, Some b ->
+    let a, b = Wildcard.differing a b in
+    (entries ?whole spec (Document a), entries ?whole spec (Document b))
+  | _ -> let of_doc = Option.fold ~none ~some:(entries ?whole spec) in (of_doc before, of_doc after)
+
+(* ---- one path of an index on [$**] ------------------------------------------------- *)
+
+(* the encoding of a value begins with a 1 or more, and turned around with 255 or less *)
+let note path = "\000" ^ path
+let first_key = "\001"
+
+(* It is an index of its own to who looks for something there: that of the documents that have this path, by the values they have. A mongod shows it so. *)
+let on_path (spec : spec) ~known view =
+  let of_wildcard { paths; before; _ } =
+    let named = Bson.fields spec.keys and is_long path = known path land Wildcard.long <> 0 in
+    let first l = List.filteri (fun n _ -> n < before) l and beyond l = List.filteri (fun n _ -> n > before) l and way = snd (List.nth named before) in
+    let field name path = { name; path; down = false; is_place = false } in
+    let seen ~at ~arrays ~cut own keys =
+      let fields = first spec.fields @ (field path_name (Path.of_name path_name) :: own) @ beyond spec.fields in
+      let keys = first named @ ((path_name, Bson.Int 1) :: keys) @ beyond named and is_own (f : field) = List.memq f own in
+      ( { spec with fields; keys = Document keys; wildcard = Some { paths; before; part = Some { whole = spec; view; at } } },
+        List.map (fun f -> if is_own f then arrays else 0) fields,
+        cut || is_long "" )
+    in
+    match view with
+    | Beginning -> Some (seen ~at:[] ~arrays:0 ~cut:false [] [])
+    | Values path | Below path ->
+      let own = { (field path (Path.unnumbered (Path.parse path))) with down = (List.nth spec.fields before).down } in
+      Option.map (fun ({ at; arrays; cut } : Wildcard.place) -> seen ~at ~arrays ~cut [ own ] [ (path, way) ]) (Wildcard.place paths path ~known)
+  in
+  Option.bind spec.wildcard of_wildcard
+
+let beginning (spec : spec) n doc =
+  let value (f : field) =
+    match spec.wildcard with
+    | Some { part = Some { at = [ path ]; _ }; _ } when f.name == path_name -> Bson.String path
+    | _ -> Option.value ~default:Bson.Null (Path.get doc f.name)
+  in
+  key spec (List.map value (List.filteri (fun at _ -> at < n) spec.fields))

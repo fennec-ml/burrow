@@ -81,6 +81,7 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     indexes = List.filter (Catalog.usable w) c.indexes;
     insisted = false;
     about;
+    on_path = Catalog.on_path w;
     by_id;
     long_ids = c.long_ids;
     ties_by_id = by_id;
@@ -99,14 +100,8 @@ let named (w : _ Catalog.work) (c : Catalog.collection) (all : _ Plan.collection
   | None when not (all.by_id && String.equal name id_index) -> Refused.refuse 2 "hint provided does not correspond to an existing index"
   | found -> found
 
-let insisting (index : Catalog.index option) selector (all : _ Plan.collection) =
-  match index with
-  | None -> { all with indexes = [] }
-  | Some { spec = { kind = Wildcard; _ }; _ } ->
-    (* It has no entries here. What it could find in MongoDB is found among all documents. *)
-    if Option.fold ~none:false ~some:(List.for_all (String.equal "_id")) (Matcher.fields selector) then Refused.refuse 291 "No query solutions";
-    { all with indexes = []; by_id = false }
-  | Some i -> { all with indexes = [ i ]; by_id = false; insisted = true }
+let insisting (index : Catalog.index option) (all : _ Plan.collection) =
+  match index with None -> { all with indexes = [] } | Some i -> { all with indexes = [ i ]; by_id = false; insisted = true }
 
 let from_key_to_key (c : Catalog.collection) (index : Catalog.index option) { Catalog.min; max; collation; _ } : Plan.range =
   let spec, longest = match index with Some i -> (i.spec, Index.whole (Entries i)) | None -> (Key.id_in c.collation, Index.whole Records) in
@@ -141,15 +136,15 @@ let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~r
     if Sorter.natural order then Refused.refuse 2 "index hint not allowed with $natural sort order";
     if Matcher.has_text selector then Refused.refuse 2 "text and hint not allowed in same query";
     let index = named w c all index in
-    if min = None && max = None then choose (insisting index selector all)
+    if min = None && max = None then choose (insisting index all)
     else
       let range = from_key_to_key c index hint in
-      { (Plan.within (fun _ -> range) (choose (insisting index selector all))) with whole = false }
+      { (Plan.within (fun _ -> range) (choose (insisting index all))) with whole = false }
   | _ -> choose all
 
 let one_of_each (w : _ Catalog.work) (c : Catalog.collection) records ?collation selector one ~other =
   let all = collection w c records in
-  let all = match w.hint with Some { on; index; _ } when String.equal on c.name -> insisting (named w c all index) selector all | _ -> all in
+  let all = match w.hint with Some { on; index; _ } when String.equal on c.name -> insisting (named w c all index) all | _ -> all in
   Option.map Index.fitting (Plan.one_of_each all ?collation selector one ~other)
 
 let followed w (c : Catalog.collection) selector (plan : plan) =

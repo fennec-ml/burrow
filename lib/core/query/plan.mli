@@ -96,6 +96,8 @@ type 'i collection = {
   indexes : 'i list;
   insisted : bool;  (** one of them has to be used, whether it helps or not, and even if it leaves some documents out *)
   about : 'i -> about;
+  on_path : 'i -> Key.view -> 'i option;
+      (** of an index on [$**], what {!Key.on_path} makes of it. Only these are used, as many as there are paths of which something is asked *)
   by_id : bool;  (** {!Records} are in the order of their [_id], and are found by it *)
   long_ids : bool;  (** as [cut], for the records *)
   ties_by_id : bool;  (** and so are those that have the same key in an index; otherwise they come as they were inserted *)
@@ -110,7 +112,8 @@ type 'i collection = {
 val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
 (** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all. A [$near]
     is one more condition here.
-    @raise Refused.Refused for a [$text], as {!Text_way.choose}, and with 291 if another branch of its [$or] has no index *)
+    @raise Refused.Refused for a [$text], as {!Text_way.choose}, with 291 if another branch of its [$or] has no index, and as a mongod if one on
+      [$**] is [insisted] on that cannot tell what is asked *)
 
 val choose_near : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
 (** The same for a collection that can go through an index from near to far, see {!type-nearest}.

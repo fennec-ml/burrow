@@ -19,12 +19,22 @@ let id_is_cut s = String.length s = longest_id
 (* Of a key as it is here, the bytes that are the values themselves for sure. One that has so many may have lost its end. *)
 let whole (type i) (source : i Plan.source) = (match source with Records -> longest_id | Entries _ -> longest) - hash
 
-type entries = { keys : string list; arrays : int list; cut : bool }
+type entries = { keys : string list; arrays : int list; paths : (string * int) list; cut : bool }
 
-let entries spec doc =
-  let { Key.keys; arrays } = Key.entries spec doc in
-  let cut = List.exists (fun s -> String.length s >= whole (Entries ())) keys in
-  { keys = (if cut then List.sort_uniq String.compare (List.map shorten keys) else keys); arrays; cut }
+let nothing = { keys = []; arrays = []; paths = []; cut = false }
+
+let shortened (spec : Key.spec) ({ keys; arrays; paths } : Key.entries) =
+  if keys == [] then nothing
+  else
+    let cut = List.exists (fun s -> String.length s >= whole (Entries ())) keys in
+    (* one on [$**] has it noted of the path, and the others are as good as before *)
+    { keys = (if cut then List.sort_uniq String.compare (List.map shorten keys) else keys); arrays; paths; cut = cut && spec.kind <> Wildcard }
+
+let entries spec doc = shortened spec (Key.entries ~whole:(whole (Entries ())) spec doc)
+
+let change spec before after =
+  let was, is = Key.change ~whole:(whole (Entries ())) spec before after in
+  (shortened spec was, shortened spec is)
 
 (* The beginning of what was cut is all that a bound can speak of, and several bounds can begin alike. *)
 let fit (scan : _ Plan.scan) =

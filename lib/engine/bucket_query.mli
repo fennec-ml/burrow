@@ -34,6 +34,10 @@ val told : Bson.t -> Bson.t
 val past : Kind.series -> int64 -> Matcher.t option -> Matcher.t
 (** Those of which all measurements are before this time, and match. *)
 
+val keys : Kind.series -> Key.spec -> Bson.t
+(** Those of an index as a mongod has them for the buckets: of a field the least and the greatest. *)
+
 val index : Kind.series -> Key.spec -> Key.spec
 (** An index of the buckets for the one that was asked for: on [meta], on their beginning, and on the least and the greatest that they
-    have of a field. *)
+    have of a field.
+    @raise Refused.Refused (72) for one of texts, and (7246201) for one on [$**] but below [meta], which would be two *)

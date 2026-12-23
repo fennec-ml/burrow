@@ -125,6 +125,12 @@ if that has few values, the scan jumps from one of them to the next. An order ca
 for each of its branches. If the documents come in the order that was asked for but it cannot be known how soon enough of them match, the plan has a second
 one, for when that takes too long.
 
+An index on `$**` has an entry for each path of a document with its value, where the others have one for the values of their fields: the path is encoded as one
+more value before it. So all that is known of one path lies together, and the planner sees such an index as many (`Key.on_path`): one on `$_path` and the
+path for each path that a query names, which goes through `Facts`, `Bounds` and `Reader` like any other. What is not there has no entry. So it helps only
+where a query wants something to be there, and not for `null`, for `$ne`, or for an order alone. Which paths lead into arrays or have values that are too long
+is noted among the entries (`Wildcard.note`), for the catalog would grow with each new path.
+
 `Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only the
 fields they name. Those that are equal in an order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
 

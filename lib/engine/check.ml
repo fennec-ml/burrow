@@ -11,20 +11,23 @@ type inspector = { look : place:string -> Bson.t -> unit; result : all:bool -> i
 
 let of_keys (w : _ Catalog.work) (index : Catalog.index) =
   let table = Catalog.to_read w index and right = ref 0 and missing = ref 0 and unnoted = ref 0 in
+  let is_noted (path, what) = what land lnot (Catalog.noted w index path) = 0 in
   let look ~place doc =
     match Index.entries index.spec doc with
-    | { keys; arrays; cut } ->
+    | { keys; arrays; paths; cut } ->
       let there, gone = List.partition (fun key -> Store.get w.txn table (key ^ place) = Some place) keys in
       right := !right + List.length there;
       missing := !missing + List.length gone;
-      if not (Catalog.knows index ~arrays ~cut) then incr unnoted
+      if not (Catalog.knows index ~arrays ~cut && List.for_all is_noted paths) then incr unnoted
     | exception Refused.Refused _ -> incr missing
   in
   let result ~all =
-    let entries = Store.entries w.txn table in
+    let noted = if index.spec.kind = Wildcard then List.of_seq (Catalog.all_noted w index) else [] in
+    let entries = Store.entries w.txn table - List.length noted and of_arrays = List.length (List.filter (fun what -> what land Wildcard.array <> 0) noted) in
     { spec = index.spec;
-      entries;
-      multikey = List.exists (( <> ) 0) index.arrays;
+      (* a mongod has one for each path with arrays, too *)
+      entries = entries + of_arrays;
+      multikey = of_arrays > 0 || List.exists (( <> ) 0) index.arrays;
       wrong =
         say "missing entries" !missing
         @ say "entries of no document" (if all then entries - !right else 0)

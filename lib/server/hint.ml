@@ -1,7 +1,6 @@
 open Burrow
 open Query
 
-let both a b : Bson.t = if a = Bson.Document [] then b else Bson.doc [ ("$and", Array [ a; b ]) ]
 let same keys (spec : Key.spec) = Bson.equal spec.keys keys
 
 let index ?tx c (hint : Bson.t option) =
@@ -27,9 +26,7 @@ let keys cmd =
   if min <> None && max <> None && Option.map names min <> Option.map names max then Refused.refuse 51176 "min and max must have the same field names";
   (min, max)
 
-let within ?tx c hint selector =
-  if Option.is_some hint && Text_index.is_asked_in selector then Refused.refuse 2 "text and hint not allowed in same query";
-  match index ?tx c hint with Some { kind = Wildcard; partial = Some (only, _); _ } -> both selector only | Some _ | None -> selector
+let check_for hint selector = if Option.is_some hint && Text_index.is_asked_in selector then Refused.refuse 2 "text and hint not allowed in same query"
 
 let backwards what (v : Bson.t) =
   match Option.map Float.to_int (Bson.as_float v) with

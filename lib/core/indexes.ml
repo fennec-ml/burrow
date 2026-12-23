@@ -1,9 +1,11 @@
 open Query
+module Paths = Map.Make (String)
 
 type index = {
   spec : Key.spec;
   entries : Entries.t;
   arrays : int list;  (** as {!Plan.about} has it; what was there once stays *)
+  noted : int Paths.t;  (** and of an index on [$**] what is known of its paths, see {!Wildcard.note} *)
   words : Text_entries.t option;
 }
 type found = { docs : (int * Bson.t) Seq.t; sorted : bool; exact : bool; count : unit -> int; stages : unit -> Bson.t }
@@ -20,20 +22,20 @@ let text t = List.find_map (fun i -> i.spec.text) t.all
 
 (* ---- writing ---------------------------------------------------------------------------------- *)
 
-let moved ~at ~before ~after ({ spec; entries; arrays; words } as index) =
+let moved ~at ~before ~after ({ spec; entries; arrays; noted; words } as index) =
   match (before, after) with
   | Some a, Some b when Key.untouched spec a b -> index
   | _ ->
-    let of_doc = Option.fold ~none:Key.none ~some:(Key.entries spec) in
-    let was = of_doc before and is = of_doc after in
+    let was, is = Key.change spec before after in
     let gained = Key.minus is.keys was.keys in
     let rest = List.fold_left (fun all key -> Entries.remove key at all) entries (Key.minus was.keys is.keys) in
     let add all key =
       try Entries.add ~alone:spec.unique key at all with
       | Entries.Taken -> Key.duplicate spec (Option.fold ~none:[] ~some:(Key.values spec ~of_key:(String.equal key)) after)
     in
+    let note noted (path, what) = Paths.update path (fun known -> Some (what lor Option.value ~default:0 known)) noted in
     { spec; entries = List.fold_left add rest gained; arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays);
-      words = Option.map (fun words -> Text_entries.moved spec words ~at ~before ~after) words }
+      noted = List.fold_left note noted is.paths; words = Option.map (fun words -> Text_entries.moved spec words ~at ~before ~after) words }
 
 (* ---- reading ---------------------------------------------------------------------------------- *)
 
@@ -76,6 +78,11 @@ let as_inserted doc each ~many ~next =
     down next []
   end
 
+(* one path of an index on [$**] *)
+let on_path i view =
+  let known path = Option.value ~default:0 (Paths.find_opt path i.noted) in
+  Option.map (fun (spec, arrays, _) -> { i with spec; arrays }) (Key.on_path i.spec ~known view)
+
 exception Too_many
 
 let rec no_more_than most docs () =
@@ -89,6 +96,7 @@ let rec find all ~collation ~ids ~docs ?scored selector order ~reading ~wanted =
       indexes = all;
       insisted = false;
       about = (fun i -> { spec = i.spec; arrays = i.arrays; cut = false });
+      on_path;
       by_id = true;
       long_ids = false;
       ties_by_id = false;
@@ -150,7 +158,7 @@ let rec make all = { all; move = (fun ~at ~before ~after -> make (List.map (move
 
 let add t (spec : Key.spec) docs =
   let words = Text_entries.none spec in
-  let empty = { spec; entries = Entries.empty; arrays = List.map (fun _ -> 0) spec.fields; words } in
+  let empty = { spec; entries = Entries.empty; arrays = List.map (fun _ -> 0) spec.fields; noted = Paths.empty; words } in
   let enter index (at, doc) = moved ~at ~before:None ~after:(Some doc) index in
   (* many texts at once are less work, but where none may come twice each is looked at by itself *)
   let filled =

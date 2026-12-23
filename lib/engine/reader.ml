@@ -235,9 +235,18 @@ let place_in (plan : Way.plan) =
 
 (* With as many arrays as there were. Another one can have its number and its name by now. *)
 let is_there w (c : Catalog.collection) (index : Catalog.index) ~arrays =
-  let what (i : Catalog.index) = Bson.doc (Key.description i.spec) in
-  let same (other : Catalog.index) = other.number = index.number && (other.spec == index.spec || Bson.equal (what other) (what index)) in
-  List.exists (fun (other : Catalog.index) -> same other && Catalog.usable w other && List.equal Int.equal other.arrays arrays) c.indexes
+  let what spec = Bson.doc (Key.description spec) and declared = Key.declared index.spec in
+  let same (other : Catalog.index) = other.number = index.number && (other.spec == declared || Bson.equal (what other.spec) (what declared)) in
+  let has_these (other : Catalog.index) = List.equal Int.equal other.arrays arrays in
+  let is_so (other : Catalog.index) =
+    match Key.part index.spec with
+    | None -> has_these other
+    | Some part -> (
+      match Catalog.on_path w other part.view with
+      | Some ({ spec = { wildcard = Some { part = Some now; _ }; _ }; _ } as other) -> now.at = part.at && has_these other
+      | _ -> false)
+  in
+  List.exists (fun (other : Catalog.index) -> same other && Catalog.usable w other && is_so other) c.indexes
 
 let behind key plan =
   let there (s : _ Plan.scan) : Plan.range = if s.backwards then { lo = ""; hi = Some key } else { lo = key ^ "\000"; hi = None } in
@@ -539,7 +548,7 @@ let standing (w : _ Catalog.work) records selector (way : Way.t) (single : Group
     let value name = Option.value ~default:Bson.Null (Path.get doc name) in
     if List.exists (fun name -> List.mem name single.apart && value name = Null) single.by then 1
     else
-      let start = Key.key spec (List.map value names) in
+      let start = Key.beginning spec way.plan.each doc in
       if String.equal start !last then 0
       else begin
         last := start;

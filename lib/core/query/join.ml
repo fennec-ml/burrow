@@ -227,8 +227,20 @@ let lookup context spec =
     in
     let indexes = Option.fold ~none:[] ~some:host.indexes from and is_the_same = are_steady view && not source_varies in
     let is_led by = List.exists (Key.leads_to ?collation:vars.collation by.field) indexes in
+    let has_path by = (not by.is_said) && List.exists (Key.has_path ?collation:vars.collation by.field) indexes in
+    (* what an index on [$**] does not find is looked for once for all of them *)
+    let by_path by =
+      let together = together by and alone = alone ~by () in
+      let is_found doc = match by.keys doc with Some keys -> List.for_all Wildcard.is_found keys | None -> false in
+      fun docs ->
+        let docs = List.map (fun doc -> (doc, is_found doc)) docs in
+        let others = ref (together (List.filter_map (fun (doc, is_found) -> if is_found then None else Some doc) docs)) in
+        let next () = match !others with doc :: rest -> others := rest; doc | [] -> assert false in
+        List.map (fun (doc, is_found) -> if is_found then alone doc else next ()) docs
+    in
     match joined with
-    | by :: _ when is_the_same && not (List.exists is_led joined) -> fun out -> Flow.batches ~most:4096 (together by) out
+    | by :: _ when is_the_same && not (List.exists is_led joined) ->
+      fun out -> Flow.batches ~most:4096 (if has_path by then by_path by else together by) out
     | [] when is_the_same && not (compared <> [] || (is_near && varies (Array pipeline))) -> fun out -> Flow.map (once ()) out
     | _ -> fun out -> Flow.map (alone ?by:(List.find_opt (fun by -> not by.is_said) joined) ()) out
 
@@ -306,5 +318,6 @@ let graph context spec =
     let run = host.Pipeline.run ~vars:(now context.vars) from and ways = [ "_id"; Path.top into; Path.top (Path.to_string out) ] in
     let run conditions = run ?asked:(Option.map (List.append ways) asked) (conditions @ Pipeline.conditions restriction) [] in
     let finder () = { run; field = into; is_plain = is_value; values = ways_in (Path.parse into); collation; known = Table.create 64 } in
-    let most = if List.exists (Key.leads_to ?collation into) (host.indexes from) then 256 else 4096 in
+    let is_led index = Key.leads_to ?collation into index || Key.has_path ?collation into index in
+    let most = if List.exists is_led (host.indexes from) then 256 else 4096 in
     Flow.batches ~most (fun docs -> from_all (finder ()) docs)

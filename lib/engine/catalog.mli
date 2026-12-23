@@ -219,3 +219,16 @@ val knows : index -> arrays:int list -> cut:bool -> bool
 
 val note : [ `W ] work -> t -> collection -> index -> arrays:int list -> cut:bool -> unit
 (** Remembers those that hold and were not known. *)
+
+(** {2 What is known of paths}
+
+    An index on [$**] has too many of them to say it here. It is with its entries, see {!Query.Key.note}. *)
+
+val noted : 'm work -> index -> string -> int
+(** What {!Query.Wildcard.note} has said of a path in any document so far. *)
+
+val all_noted : 'm work -> index -> int Seq.t
+val note_path : [ `W ] work -> index -> string * int -> unit
+
+val on_path : 'm work -> index -> Query.Key.view -> index option
+(** Of an index on [$**] what {!Query.Key.on_path} makes of it: to read it, and not to be written or kept. *)

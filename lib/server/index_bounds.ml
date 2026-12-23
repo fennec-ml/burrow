@@ -150,8 +150,15 @@ let rec intervals places (fields : Key.field list) (r : Plan.range) =
       { from = (v, true); upto = (v, true) } :: intervals places others { lo = behind n r.lo; hi }
     | _ -> interval places ~down r :: List.map (fun (f : Key.field) -> everything f.down) others)
 
+(* in an index on [$**] the paths are values: one, and all that go on behind its dot, which end where the next sign would come *)
+let paths (spec : Key.spec) =
+  match Key.part spec with
+  | Some { view = Below _; at; _ } -> List.concat_map (fun path -> List.map Bson.str [ path; path ^ "."; path ^ "/" ]) at
+  | Some { at; _ } -> List.map Bson.str at
+  | None -> []
+
 let of_scan ?(told = Fun.id) (spec : Key.spec) selector (scan : _ Plan.scan) =
-  let places = places ~told (named (Matcher.node selector)) in
+  let places = places ~told (paths spec @ named (Matcher.node selector)) in
   let rows = List.map (intervals places spec.fields) (List.concat_map Plan.all_ranges scan.runs) in
   let distinct l =
     let key { from = v, first; upto = w, last } = (Key_codec.encode v, first, Key_codec.encode w, last) and known = Hashtbl.create 16 in

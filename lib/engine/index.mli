@@ -16,9 +16,17 @@ val id_is_cut : string -> bool
 val shorten : string -> string
 (** Itself, if it is no longer than {!longest}. *)
 
-type entries = { keys : string list;  (** sorted; to be followed by the id *) arrays : int list; cut : bool }
+type entries = {
+  keys : string list;  (** sorted; to be followed by the id *)
+  arrays : int list;
+  paths : (string * int) list;  (** see {!Query.Key.entries} *)
+  cut : bool;  (** whether some have lost their end, if that is not said of their paths *)
+}
 
 val entries : Query.Key.spec -> Bson.t -> entries
+
+val change : Query.Key.spec -> Bson.t option -> Bson.t option -> entries * entries
+(** Those of a document as it was and as it is, see {!Query.Key.change}. *)
 
 val whole : 'i Query.Plan.source -> int
 (** Of a key as it is here, the bytes that are the values themselves for sure. *)

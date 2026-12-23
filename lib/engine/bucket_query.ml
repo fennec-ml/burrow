@@ -126,17 +126,24 @@ let rec about_meta series filter =
       | path, c -> ( match field series path with Meta path -> [ Bson.doc [ (path, c) ] ] | Time | Own _ -> []))
     (Bson.fields filter)
 
+let both name way =
+  match Bson.as_float way with Some up when up < 0. -> [ (greatest name, way); (least name, way) ] | _ -> [ (least name, way); (greatest name, way) ]
+
+let keys (series : Kind.series) (spec : Key.spec) =
+  let named (path, way) = match field series path with Meta path -> [ (path, way) ] | Time -> both series.time way | Own name -> both name way in
+  Bson.Document (List.concat_map named (Bson.fields spec.keys))
+
 (* Where nothing can be said of the buckets it has all of them, by the time. *)
 let index (series : Kind.series) (spec : Key.spec) =
   if Option.is_some spec.text then Refused.refuse 72 "Text indexes are not supported on time-series collections";
+  (match List.filter (fun (path, _) -> snd (Wildcard.split path)) (Bson.fields (keys series spec)) with
+   | [] | [ _ ] -> ()
+   | _ -> Refused.refuse 7246201 "Index Key can contain only one wildcard index field");
   let key (path, way) =
     match field series path with
     | Meta path -> [ (path, way) ]
     | Time -> [ ("_id", way) ]
-    | Own name -> (
-      match Bson.as_float way with
-      | Some up when not (String.contains name '.') -> if up > 0. then [ (least name, way); (greatest name, way) ] else [ (greatest name, way); (least name, way) ]
-      | _ -> [])
+    | Own name -> ( match Bson.as_float way with Some _ when not (String.contains name '.') -> both name way | _ -> [])
   in
   let keys = match List.concat_map key (Bson.fields spec.keys) with [] -> [ (least series.time, Bson.Int 1) ] | [ ("_id", way) ] -> [ (least series.time, way) ] | keys -> keys in
   let partial = Option.bind spec.partial (fun (filter, _) -> match about_meta series filter with [] -> None | l -> Some (Bson.doc [ ("$and", Bson.array l) ])) in

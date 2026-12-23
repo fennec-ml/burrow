@@ -12,7 +12,10 @@ let check_alone (w : work) (index : Catalog.index) ~id doc =
       if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
         duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
 
-let note catalog (w : work) c index (e : Index.entries) = Catalog.note w catalog c index ~arrays:e.arrays ~cut:e.cut
+let note catalog (w : work) c index (e : Index.entries) =
+  Catalog.note w catalog c index ~arrays:e.arrays ~cut:e.cut;
+  List.iter (Catalog.note_path w index) e.paths
+
 let enter (w : work) index ~id key = Store.put w.txn (Catalog.to_write index) (key ^ id) id
 let leave (w : work) index ~id key = ignore (Store.del w.txn (Catalog.to_write index) (key ^ id))
 
@@ -49,13 +52,12 @@ let of_new (w : work) (c : Catalog.collection) ~id doc ~encoded =
   List.fold_left one [] c.indexes
 
 let of_change (w : work) (c : Catalog.collection) ~check ~id ?before ?after () =
-  let keys (index : Catalog.index) = function Some doc -> Index.entries index.spec doc | None -> { keys = []; arrays = []; cut = false } in
   List.filter_map
     (fun (index : Catalog.index) ->
       match (before, after) with
       | Some a, Some b when Key.untouched index.spec a b -> None
       | _ ->
-        let old = keys index before and now = keys index after in
+        let old, now = Index.change index.spec before after in
         let gained = Key.minus now.keys old.keys in
         if check && Key.guards index.spec then Option.iter (fun doc -> check_alone w index ~id doc gained) after;
         Some (Found { index; now; lost = Key.minus old.keys now.keys; gained; texts = Texts.of_change index ~id ?before ?after () }))

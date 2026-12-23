@@ -125,7 +125,13 @@ let index_sets : (string * (Engine.t -> Engine.collection -> unit)) list =
     set "sparse" [ on ~sparse:true [ ("a", up) ]; on ~sparse:true [ ("b", up); ("c", up) ]; on ~sparse:true [ ("b.k", up) ] ];
     set "dotted" [ on [ ("a.k", up) ]; on [ ("b.k", up); ("b.m", down) ]; on [ ("a.0", up) ] ];
     set "partial"
-      [ on ~partial:(d [ ("b", d [ ("$gte", i 2) ]) ]) [ ("a", up) ]; on ~partial:(d [ ("c", d [ ("$exists", Bool true) ]) ]) [ ("c", up); ("a", up) ] ] ]
+      [ on ~partial:(d [ ("b", d [ ("$gte", i 2) ]) ]) [ ("a", up) ]; on ~partial:(d [ ("c", d [ ("$exists", Bool true) ]) ]) [ ("c", up); ("a", up) ] ];
+    set "every path" [ on [ ("$**", up) ] ];
+    set "some paths" [ on [ ("a.$**", down) ]; on [ ("b.k.$**", up) ]; on ~partial:(d [ ("b", d [ ("$gte", i 2) ]) ]) [ ("$**", down) ] ];
+    set "fields and paths" [ on [ ("c", up); ("a.$**", up) ]; on [ ("b.$**", down); ("c", down) ] ] ]
+
+(* two arrays in one index, or one beside [$**] *)
+let is_of_index = function Error (171 | 7246301) -> true | _ -> false
 
 let same_docs = List.equal Bson.same
 let by_id = List.sort (fun a b -> Bson.compare (Option.get (Bson.get a "_id")) (Option.get (Bson.get b "_id")))
@@ -173,8 +179,8 @@ let run_one name indexes seed ~arrays ~long ~together =
            let doc = fit (document ()) in
            let doc = if together && Random.bool () then d (("_id", one_of_them ()) :: List.tl (Bson.fields doc)) else doc in
            let a = try_ (fun () -> Engine.insert db ?tx:!tx c doc) and b = try_ (fun () -> Minimongo.insert m doc) in
-           (* two arrays in one index are refused by the one that has it *)
-           if a = Error 171 then Result.iter (fun _ -> ignore (Minimongo.remove m (d [ ("_id", Option.get (Bson.get doc "_id")) ]))) b
+           (* which is refused by the one that has the index *)
+           if is_of_index a then Result.iter (fun _ -> ignore (Minimongo.remove m (d [ ("_id", Option.get (Bson.get doc "_id")) ]))) b
            else if Result.is_error a <> Result.is_error b then fail "one refuses the insert"
          | 5 | 6 -> (
            let q = selector 1 and u = fit (change ()) and multi = Random.bool () in
@@ -187,8 +193,13 @@ let run_one name indexes seed ~arrays ~long ~together =
              match try_ (fun () -> Minimongo.update m ~multi q u) with
              | Ok n -> if a.matched <> n then fail (Printf.sprintf "seed %d: %s %s: %d and %d" seed (Bson.to_string q) (Bson.to_string u) a.matched n)
              | Error e -> fail (Printf.sprintf "memory alone refuses %s with %d" (Bson.to_string u) e))
-           | Error 171 -> ()
-           | Error n -> if try_ (fun () -> Minimongo.update m ~multi q u) <> Error n then fail (Printf.sprintf "seed %d: the engine alone refuses %s with %d" seed (Bson.to_string u) n))
+           | Error _ as refused when is_of_index refused -> ()
+           | Error n ->
+             let there = Minimongo.fetch (Minimongo.find m ~selector:q ()) and theirs = try_ (fun () -> Minimongo.update m ~multi q u) in
+             let what = match theirs with Ok n -> Printf.sprintf "changes %d" n | Error n -> Printf.sprintf "refuses it with %d" n in
+             if theirs <> Error n then
+               fail
+                 (Printf.sprintf "seed %d: the engine refuses %s %s with %d, and memory %s\n%s" seed (Bson.to_string q) (Bson.to_string u) n what (show_docs there)))
          | 7 ->
            if together || Random.int 3 = 0 then begin
              let q = if together && Random.int 10 > 0 then d [ ("_id", one_of_them ()) ] else selector 1 in
@@ -245,6 +256,8 @@ let different_values name indexes seed =
       let arrays = pick ("" :: fields) in
       let of_field name = (name, if name = arrays && Random.int 3 = 0 then l [ value (); value () ] else value ()) in
       let docs = List.init 600 (fun n -> d (("_id", i n) :: List.map of_field (List.filter (fun _ -> Random.int 4 > 0) fields))) in
+      let fits doc = not (List.exists (fun spec -> is_of_index (try_ (fun () -> Query.Key.entries spec doc))) (Engine.indexes c)) in
+      let docs = List.filter fits docs in
       ignore (Engine.insert_many db c docs);
       List.iter (fun doc -> ignore (Minimongo.insert m doc)) docs;
       let condition () = match Random.int 4 with 0 -> value () | 1 -> d [ ("$in", l [ value (); value (); value () ]) ] | 2 -> d [ ("$gte", value ()) ] | _ -> d [ ("$ne", value ()) ] in
@@ -345,12 +358,14 @@ let groups indexes ~arrays =
 let () =
   List.iter
     (fun (name, indexes) ->
+      (* a path is looked for only if something is asked of it *)
+      let enough = if String.ends_with ~suffix:"path" name || String.ends_with ~suffix:"paths" name then 2 else 10 in
       test_unit ("one of each group, " ^ name) (fun () ->
           let jumps = groups indexes ~arrays:false + groups indexes ~arrays:true in
-          check (Printf.sprintf "%d by jumps" jumps) (jumps >= 10));
+          check (Printf.sprintf "%d by jumps" jumps) (jumps >= enough));
       test_unit ("values of fields, " ^ name) (fun () ->
           let jumps = values_of_fields indexes ~arrays:false + values_of_fields indexes ~arrays:true in
-          check (Printf.sprintf "%d by jumps" jumps) (jumps >= 10));
+          check (Printf.sprintf "%d by jumps" jumps) (jumps >= enough));
       test_unit (name ^ " indexes") (fun () ->
           for seed = 1 to rounds do
             List.iter (fun together -> run_one name indexes seed ~arrays:(seed mod 2 = 0) ~long:(seed mod 4 < 2) ~together) [ false; true ]

@@ -27,15 +27,22 @@ let scalar () : Bson.t =
 let rec value depth : Bson.t =
   match if depth = 0 then 9 else Random.int 9 with
   | 0 | 1 -> l (some 3 (fun () -> value (depth - 1)))
-  | 2 | 3 -> fields_of (fun () -> value (depth - 1)) (some 2 (fun () -> pick [ "k"; "m"; "0" ]))
+  | 2 | 3 -> fields_of (fun () -> value (depth - 1)) (some 2 (fun () -> pick [ "k"; "m"; "0"; "k.m" ]))
   | _ -> scalar ()
 
 let names = [ "a"; "b"; "c" ]
-let paths = [ "a"; "b"; "c"; "a.k"; "a.m"; "b.k"; "a.0"; "b.k.m"; "_id" ]
-let document id = d (("_id", id) :: Bson.fields (fields_of (fun () -> value 2) (List.filter (fun _ -> Random.int 4 > 0) names)))
+let paths = [ "a"; "b"; "c"; "a.k"; "a.m"; "b.k"; "a.0"; "a.0.k"; "b.k.m"; "n"; "_id" ]
+
+(* and one field that is never an array *)
+let document id =
+  let n = if Random.int 4 > 0 then [ ("n", scalar ()) ] else [] in
+  d ((("_id", id) :: Bson.fields (fields_of (fun () -> value 2) (List.filter (fun _ -> Random.int 4 > 0) names))) @ n)
 
 let rec condition () : Bson.t =
-  match Random.int 14 with
+  match Random.int 15 with
+  | 14 ->
+    pick
+      [ d []; l []; d [ ("$exists", Bool true); ("$ne", scalar ()) ]; d [ ("$ne", Null) ]; d [ ("$type", l [ s "object"; i 16 ]) ]; d [ ("$gt", Min_key) ] ]
   | 0 -> d [ (pick [ "$gt"; "$gte"; "$lt"; "$lte"; "$ne" ], scalar ()) ]
   | 1 -> d [ ("$gte", scalar ()); ("$lt", scalar ()) ]
   | 2 | 3 | 4 -> d [ (pick [ "$in"; "$in"; "$nin" ], l (some 4 (fun () -> value 1))) ]
@@ -59,14 +66,24 @@ let query () =
   let number most = if Random.int 3 = 0 then Random.int most else 0 in
   Backend.query ~selector:(selector 2) ~sort:(order ()) ~skip:(number 6) ~limit:(number 9) ()
 
-let index ?(unique = false) ?(sparse = false) ?partial keys c =
-  C.ensure_index c ~name:(Bson.to_string (d keys)) ~keys:(d keys) ~unique ~sparse ?partial
+let index ?(unique = false) ?(sparse = false) ?partial ?options keys c =
+  C.ensure_index c ~name:(Bson.to_string (d keys)) ~keys:(d keys) ~unique ~sparse ?partial ?options
 
 let sets =
   [ [ index [ ("a", up) ]; index [ ("b", down) ]; index [ ("c", up) ] ]; [ index [ ("a", up); ("b", down) ]; index [ ("c", up); ("a", up); ("b", up) ] ];
     [ index [ ("a.k", up); ("a.m", down) ]; index [ ("b.k", up); ("c", up) ] ]; [ index [ ("a.0", up) ]; index [ ("b.k.m", up); ("_id", down) ] ];
     [ index ~sparse:true [ ("a", up) ]; index ~sparse:true [ ("b", up); ("c", down) ] ]; [ index ~sparse:true [ ("a.k", up) ]; index ~sparse:true [ ("b.k", down) ] ];
     [ index ~partial:(d [ ("b", d [ ("$gte", i 2) ]) ]) [ ("a", up) ]; index ~partial:(d [ ("c", d [ ("$exists", Bool true) ]) ]) [ ("c", up); ("a.k", up) ] ] ]
+
+(* the same for an index of every path, or of some *)
+let only fields = [ ("wildcardProjection", d fields) ]
+
+let wildcards =
+  [ [ index [ ("$**", up) ] ]; [ index [ ("$**", down) ]; index [ ("a", up) ] ]; [ index [ ("a.$**", up) ]; index [ ("b.k.$**", down) ] ];
+    [ index [ ("$**", up) ] ~options:(only [ ("a.k", i 0); ("c", i 0) ]) ];
+    [ index [ ("$**", up) ] ~options:(only [ ("a.k", i 1); ("b", i 1); ("_id", i 1) ]) ];
+    [ index [ ("n", up); ("a.$**", up) ]; index [ ("b.$**", down); ("n", down) ] ]; [ index [ ("n", down); ("$**", up) ] ~options:(only [ ("n", i 0) ]) ];
+    [ index [ ("a.0.$**", up) ]; index [ ("$**", up) ] ~partial:(d [ ("b", d [ ("$exists", Bool true) ]) ]) ] ]
 
 let attempt f = match f () with x -> Ok x | exception Query.Refused.Refused _ -> Error ()
 
@@ -109,7 +126,7 @@ let%test_unit "no index changes an answer, nor its order" =
             let bare = filled C.(fetch (find c ())) in
             for _ = 1 to questions do same_answer c bare (query ()) done
           done)
-        sets)
+        (sets @ wildcards))
     [ (8, 20, 60); (60, 10, 100); (1500, 1, 60) ]
 
 let%test_unit "and where random questions seldom get to" =

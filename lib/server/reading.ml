@@ -114,11 +114,13 @@ let find (ask : Ask.t) =
       let next ~pace ~effort ~docs = Engine.next_encoded ~pace ~effort from ~docs ~bytes:Batches.most_bytes in
       let again = if Fields.flag cmd "awaitData" then Some (fun ~seconds look -> Engine.await e ~of_:c ~seconds look) else None in
       first (Tail { next; at_end = (fun () -> Engine.at_end from); again })
-    else
-      let selector = Hint.within ?tx c hint filter and sort = Hint.order hint sort and hint = Hint.name ?tx c hint in
-      let from fields = Engine.cursor e ?hint ?min ?max ~vars ~sort ?skip ?limit ~fields c selector in
-      if wants_keys then first (keys ask c (from (Document [])) ~sort ~hint (Engine.plan e ?tx ?hint ?min ?max ~vars ~sort ?skip ?limit c selector))
+    else begin
+      Hint.check_for hint filter;
+      let sort = Hint.order hint sort and hint = Hint.name ?tx c hint in
+      let from fields = Engine.cursor e ?hint ?min ?max ~vars ~sort ?skip ?limit ~fields c filter in
+      if wants_keys then first (keys ask c (from (Document [])) ~sort ~hint (Engine.plan e ?tx ?hint ?min ?max ~vars ~sort ?skip ?limit c filter))
       else first (Cursors.found (from fields) ~limit filter)
+    end
 
 (* ---- count and distinct --------------------------------------------------------------------------------- *)
 
@@ -151,9 +153,9 @@ let all_of (ask : Ask.t) =
   | Some (e, c) when Staged.is_made ask c -> counted (Staged.results ask e (Staged.make ask (e, c) ~vars ?hint (counting query ~skip ~limit)))
   | Some (e, c) ->
     let tx = Ask.tx ask in
-    let selector = Hint.within ?tx c hint query and hint = Hint.name ?tx c hint in
-    let most = if limit > 0 then Some (Num.sum skip limit) else None in
-    max 0 (over_documents ask ~vars selector (fun () -> Engine.count e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ?most ~vars c selector) - skip)
+    Hint.check_for hint query;
+    let hint = Hint.name ?tx c hint and most = if limit > 0 then Some (Num.sum skip limit) else None in
+    max 0 (over_documents ask ~vars query (fun () -> Engine.count e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ?most ~vars c query) - skip)
 
 let count ask = Answer.values [ ("n", Int (all_of ask)) ]
 
@@ -179,7 +181,8 @@ let different_values (ask : Ask.t) =
     Distinct.values ?collation:vars.collation (Distinct.path key) there
   | Some (e, c) ->
     let tx = Ask.tx ask in
-    let query = Hint.within ?tx c hint query and hint = Hint.name ?tx c hint in
+    Hint.check_for hint query;
+    let hint = Hint.name ?tx c hint in
     over_documents ask ~vars query (fun () -> Engine.distinct e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~vars c key query)
 
 let distinct ask =

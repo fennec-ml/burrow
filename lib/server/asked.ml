@@ -29,9 +29,10 @@ let in_collection (ask : Ask.t) name found ~vars ?(purpose = Find) ?hint ?min ?m
     if purpose = Find then Reading.no_texts ask name selector;
     { purpose; base = None; looks_for = looks_for Kind.ordinary Key.id None; selector; staged = None; near = false; rest = []; output = None; single = None }
   | Some (_, c) ->
-    let selector_there = Hint.within ?tx c hint selector and looks_for = looks_for (Engine.kind c) (on_id c) (Hint.name ?tx c hint) in
+    Hint.check_for hint selector;
+    let looks_for = looks_for (Engine.kind c) (on_id c) (Hint.name ?tx c hint) in
     let single = match purpose with Distinct key -> Some (Grouping.of_values key) | Find | Count | Change _ -> None in
-    { purpose; base = found; looks_for; selector = selector_there; staged = None; near = false; rest = []; output = None; single }
+    { purpose; base = found; looks_for; selector; staged = None; near = false; rest = []; output = None; single }
 
 (* MongoDB shows what is in the documents, and not how that was said *)
 let shown_fields (fields : Bson.t) : Bson.t =

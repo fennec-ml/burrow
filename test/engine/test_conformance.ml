@@ -6,7 +6,8 @@ let kind db : Engine.collection Answers.kind =
       (fun c (q : Backend.query) ->
         let found = Engine.find db c ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields q.selector in
         (* counting takes other ways *)
-        if q.skip = 0 && q.limit = 0 && Engine.count db c q.selector <> List.length found then failwith "find and count differ";
+        let counted = if q.skip = 0 && q.limit = 0 then Engine.count db c q.selector else List.length found in
+        if counted <> List.length found then fail (Printf.sprintf "%s finds %d, and counts %d" (Bson.to_string q.selector) (List.length found) counted);
         found);
     insert = (fun c d -> ignore (Engine.insert db c d));
     update = (fun c ~upsert ?filters q u -> let r = Engine.update db c ~multi:false ~upsert ?filters q u in ((if r.upserted = None then r.matched else 1), r.modified));
@@ -23,7 +24,9 @@ let kinds fields =
     ("with an index", each (fun f -> (false, [ (f, up) ])));
     ("with one downwards", each (fun f -> (false, [ (f, down) ])));
     ("with a sparse one", each (fun f -> (true, [ (f, up) ])));
-    ("with wide ones", each (fun f -> (false, (f, up) :: List.map (fun g -> (g, down)) (others f)))) ]
+    ("with wide ones", each (fun f -> (false, (f, up) :: List.map (fun g -> (g, down)) (others f))));
+    ("with one of every path", [ (false, [ ("$**", up) ]) ]);
+    ("with those of some paths", each (fun f -> (false, [ (f ^ ".$**", down) ]))) ]
 
 let filled ?(indexes = []) db name =
   let c = Engine.collection db name in

@@ -139,7 +139,11 @@ let settle w =
   put_down w
 
 let to_write index = index.table
-let to_read w index = if List.mem_assq index w.gathered then invalid_arg "Catalog: an index is read that is not settled"; index.table
+
+let to_read w (index : index) =
+  if List.exists (fun ((other : index), _) -> other.number = index.number) w.gathered then invalid_arg "Catalog: an index is read that is not settled";
+  index.table
+
 let index_named c name = List.find_opt (fun i -> String.equal i.spec.name name) c.indexes
 
 (* what it is in memory is still what it was before this transaction, which has to be so for the readers *)
@@ -477,6 +481,20 @@ let set_spec t w c index shown =
 let set_ready t w c index =
   save_index t w c index ~ready:true;
   w.after <- (fun () -> index.ready <- true) :: w.after
+
+(* What is noted of a path lies in the table of the index. So it is there or not as the entries are, whatever becomes of the transaction. *)
+let key_of_path path = Index.shorten (Query.Key.note path)
+let noted w index path = match Store.get w.txn index.table (key_of_path path) with Some s when s <> "" -> Char.code s.[0] | _ -> 0
+let all_noted w index =
+  let markers = Store.entries_of w.txn index.table { lo = ""; hi = Some Query.Key.first_key } in
+  Seq.map (fun (_, s) -> if s = "" then 0 else Char.code s.[0]) markers
+
+let note_path w index (path, what) =
+  let known = noted w index path in
+  if known lor what <> known then Store.put w.txn index.table (key_of_path path) (String.make 1 (Char.chr (known lor what)))
+
+let on_path w index view =
+  Option.map (fun (spec, arrays, cut) -> { index with spec; arrays; cut }) (Query.Key.on_path index.spec ~known:(noted w index) view)
 
 let knows index ~arrays ~cut = (index.cut || not cut) && (arrays = [] || List.for_all2 (fun now known -> now land lnot known = 0) arrays index.arrays)
 

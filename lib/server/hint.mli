@@ -15,9 +15,8 @@ val keys : Bson.t -> Bson.t option * Bson.t option
 (** The [min] and [max] of a command, between which it looks in that index.
     @raise Query.Refused.Refused (51176) if they have different fields *)
 
-val within : ?tx:Engine.session -> Engine.collection -> Bson.t option -> Bson.t -> Bson.t
-(** The selector, with what a wildcard index asks of a document besides: that has no entries here, which would say it.
-    @raise Query.Refused.Refused (2) if there is no such index *)
+val check_for : Bson.t option -> Bson.t -> unit
+(** @raise Query.Refused.Refused (2) for a hint with a selector that has a [$text] *)
 
 val order : Bson.t option -> Bson.t -> Bson.t
 (** The sort, which is [{$natural: 1}] if there is none and that is the hint.

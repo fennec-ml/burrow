@@ -230,7 +230,10 @@ type change = {
 (* what to look for and in which order; an index of a collection that is not there may be named *)
 let hinted into tx hint selector sort =
   if hint = None || is_new ~tx into then (None, selector, sort)
-  else (Hint.name ~tx into.collection hint, Hint.within ~tx into.collection hint selector, Hint.order hint sort)
+  else begin
+    Hint.check_for hint selector;
+    (Hint.name ~tx into.collection hint, selector, Hint.order hint sort)
+  end
 
 let before_that check s = { s with run = (fun tx -> check (); s.run tx) }
 let if_meant ask name said s = if Fields.there said Meant.name then before_that (fun () -> Meant.check ask name said) s else s

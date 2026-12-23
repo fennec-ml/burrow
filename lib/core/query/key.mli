@@ -7,8 +7,14 @@ type kind =
   | Hashed  (** ordered like the others here, but it takes no arrays, as in MongoDB *)
   | Sphere  (** [2dsphere]: it has the cells in which the places of a document are, as {!Placed} says *)
   | Plane  (** [2d], likewise *)
-  | Wildcard  (** [$**], which can be declared and helps no query *)
+  | Wildcard  (** [$**], an entry for each path that a document has, see {!Wildcard} *)
   | Text  (** the texts of a document, see {!Text_index} *)
+
+(** What of an index on [$**] is looked at. *)
+type view =
+  | Values of string  (** the values at this path *)
+  | Below of string  (** and all that is below it: there is an entry if the path leads to anything *)
+  | Beginning  (** the fields that come before the paths, whatever these are *)
 
 type spec = private {
   name : string;
@@ -26,6 +32,19 @@ type spec = private {
   hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
   listed : (string * bool) list;  (** what means nothing and is listed as it was given: [background], and that it is not [sparse] *)
   collation : Collation.t option;  (** its keys have the sort keys of texts, and its [partial] compares by it *)
+  wildcard : wildcard option;  (** if it is one, or a part of one *)
+}
+
+and wildcard = private {
+  paths : Wildcard.t;
+  before : int;  (** so many ordinary fields come before the paths *)
+  part : part option;  (** if this is {!on_path}, and not the index as it was declared *)
+}
+
+and part = private {
+  whole : spec;  (** the index itself *)
+  view : view;
+  at : string list;  (** the paths under which its entries have what is looked for, see {!Wildcard.place} *)
 }
 
 val spec :
@@ -69,6 +88,9 @@ val guards : spec -> bool
 val leads_to : ?collation:Collation.t -> string -> spec -> bool
 (** Whether this field is the first one, and each value that a document has there leads to it, as the collation has them. *)
 
+val has_path : ?collation:Collation.t -> string -> spec -> bool
+(** Whether it is an index on [$**] that leads from this path to the documents by all values that {!Wildcard.is_found} lets through. *)
+
 (** {2 What an index has for a document} *)
 
 val key : spec -> Bson.t list -> string
@@ -79,10 +101,18 @@ type entries = {
   keys : string list;  (** distinct, in order; none for a document that the index says nothing of *)
   arrays : int list;
       (** {!Path.arrays} of each field, or nothing if there are none. Of an array the index knows the elements and not the whole. *)
+  paths : (string * int) list;  (** what is to be noted of paths instead, if the index is one on [$**], see {!Wildcard.note} *)
 }
 
-val entries : spec -> Bson.t -> entries
-(** @raise Refused.Refused for two arrays side by side, which no index can hold *)
+val entries : ?whole:int -> spec -> Bson.t -> entries
+(** @param whole a key that has so many bytes is going to lose its end, which is noted of its path
+    @raise Refused.Refused for two arrays side by side, which no index can hold *)
+
+val rows : spec -> Bson.t -> Bson.t list list
+(** The values of each entry, in the order of the fields. For an index on [$**] or {!on_path} the path is one of them. *)
+
+val change : ?whole:int -> spec -> Bson.t option -> Bson.t option -> entries * entries
+(** Those of a document as it was and as it is, but for some that are the same in both. *)
 
 val none : entries
 
@@ -111,6 +141,31 @@ val text_document : spec -> Text_index.t -> id:string -> Bson.t -> Text_index.do
 
 val text_change : spec -> Text_index.t -> id:string -> ?before:Bson.t -> ?after:Bson.t -> unit -> Text_index.document option option
 (** What it has to have of a document from now on, if that is something else than before. *)
+
+(** {2 One path of an index on [$**]}
+
+    To who looks for something at a path, such an index is one of its own: that of all documents that have this path. A mongod shows it so:
+    [{ $_path: 1, "a.b": 1 }]. The planner makes these, and nobody else knows of them. *)
+
+val on_path : spec -> known:(string -> int) -> view -> (spec * int list * bool) option
+(** The same with a field for the path before that of the value, {!Path.arrays} of each field, and whether some keys have lost their end. [known] is what
+    was noted of a path. [None] if {!Wildcard.place} finds none. *)
+
+val part : spec -> part option
+val declared : spec -> spec
+(** The index of which it is a part, or itself. *)
+
+val note : string -> string
+(** Where an index keeps what it has noted of a path: a key of its own among its entries, before all of them. *)
+
+val first_key : string
+(** No entry comes before this, and every note does. *)
+
+val path_name : string
+(** The name of that field, [$_path]. Its values are paths, for which no collation counts. *)
+
+val beginning : spec -> int -> Bson.t -> string
+(** What the key of a document begins with: its values in the first fields, so many, if there are no arrays. *)
 
 val untouched : spec -> Bson.t -> Bson.t -> bool
 (** Whether an update left alone all that the index looks at. Says no when in doubt. *)

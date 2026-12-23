@@ -27,6 +27,7 @@ module Diff = Diff
 module Delta = Delta
 module Distinct = Distinct
 module Path = Path
+module Wildcard = Wildcard
 module Key = Key
 module Key_codec = Key_codec
 module Placed = Placed

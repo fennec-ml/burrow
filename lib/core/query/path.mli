@@ -95,6 +95,9 @@ val arrays : t -> Bson.t -> int
 val bits : int
 (** So many names have one. *)
 
+val next : int -> int
+(** From the bit for one name to that for the name behind it. *)
+
 val last : t -> int
 (** The bit for the value at the end of the path. *)
 

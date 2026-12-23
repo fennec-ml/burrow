@@ -17,13 +17,13 @@ let admits spec key values (asked : Plan.value list) =
   go 0 [] values asked
 
 let in_index (scan : _ Plan.scan) (spec : Key.spec) =
-  let ranges = List.concat_map Plan.all_ranges scan.runs and paths = List.map (fun (f : Key.field) -> f.path) spec.fields in
+  let ranges = List.concat_map Plan.all_ranges scan.runs in
   (* a mongod asks nothing of the later fields where nothing is asked of the first one *)
   let asked = if Plan.is_everything scan then [] else scan.values and entry values = (Key.key spec values, values) in
   let is_read (key, values) = List.exists (fun range -> is_in range key) ranges && admits spec key values asked in
   let compare (a, _) (b, _) = if scan.backwards then String.compare b a else String.compare a b in
   fun doc ->
-    match List.sort compare (List.filter is_read (List.map entry (Path.tuples ~parallel:171 paths doc))) with
+    match List.sort compare (List.filter is_read (List.map entry (Key.rows spec doc))) with
     | [] -> None
     | (_, values) :: _ -> Some (Bson.Document (List.map2 (fun (f : Key.field) v -> (f.name, v)) spec.fields values))
 
@@ -33,7 +33,7 @@ let of_scan ~by_id (scan : Plan.about Plan.scan) =
   match scan.source with
   | Records when Plan.is_everything scan && not by_id -> fun _ -> Some nothing
   | Records -> in_index scan Key.id
-  | Entries { spec = { kind = Ordered; collation = None; _ } as spec; _ } -> in_index scan spec
+  | Entries { spec = { kind = Ordered | Wildcard; collation = None; _ } as spec; _ } -> in_index scan spec
   | Entries _ -> refuse ()
 
 let of_plan ~by_id (plan : Plan.about Plan.t) =
