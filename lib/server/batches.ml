@@ -8,39 +8,40 @@ let reply ~id ~ns ~first ?(more = []) ?(as_of = []) batch : Answer.t =
   let batch = ((if first then "firstBatch" else "nextBatch"), batch) in
   [ ("cursor", Parts ((batch :: more) @ Answer.values ([ ("id", Bson.Int64 id); ("ns", String ns) ] @ as_of))) ]
 
-(* as many as fit, but one at least *)
-let cut ~docs rest =
-  let rec go n used taken = function
-    | doc :: rest when n > 0 && (taken = [] || used + String.length doc <= most_bytes) -> go (n - 1) (used + String.length doc) (doc :: taken) rest
-    | rest -> (List.rev taken, rest)
-  in
-  go docs 0 [] rest
+let filled fill =
+  let all = Gathered.create () in
+  match fill all with
+  | left -> (Gathered.array all, left)
+  | exception e -> Gathered.drop all; raise e
+
+(* as many as fit, but one at least: how many there are then, and what is left *)
+let rec put all n ~docs = function
+  | doc :: rest when n < docs && Gathered.put_text all doc ~bytes:most_bytes -> put all (n + 1) ~docs rest
+  | left -> (n, left)
 
 let encode docs = List.map Limits.encode_made docs
-let size = List.fold_left (fun n doc -> n + String.length doc) 0
 let at_a_time = 100
 
 (* what the stages make of so many documents, until there are enough or no more *)
 let through ask from stages ~docs over =
-  let rec go n used made =
-    if n >= docs || used > most_bytes || Engine.at_end from then over @ List.rev made
-    else
-      let some = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) from (min at_a_time (docs - n)) in
-      let some = encode (Aggregate.run stages (List.to_seq some)) in
-      go (n + List.length some) (used + size some) (List.rev_append some made)
-  in
-  cut ~docs (go (List.length over) (size over) [])
+  let some n = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) from (min at_a_time (docs - n)) in
+  filled (fun all ->
+      let rec go (n, left) =
+        if n >= docs || left <> [] || Engine.at_end from then left else go (put all n ~docs (encode (Aggregate.run stages (List.to_seq (some n)))))
+      in
+      go (put all 0 ~docs over))
 
 (* What comes next, and whether that was the last of it. If there are as many as were asked for MongoDB does not look for more behind
    them: so the cursor goes on, and the batch after it can be empty. *)
 let next ask (source : Cursors.source) ~docs ~wait : Codec.part * bool * _ =
-  let is_last some at_end = at_end && List.compare_length_with some docs < 0 in
+  let is_last (some : Codec.apart) at_end = at_end && some.documents < docs in
+  let of_these rest = filled (fun all -> snd (put all 0 ~docs rest)) in
   match source with
   | Found _ | Piped _ | Tail _ | Ready _ | Listed _ when docs = 0 -> (Raws [], false, [])
   | Found f ->
     let some = Engine.next_gathered ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) f.from ~docs ~bytes:most_bytes in
     f.most <- f.most - some.documents;
-    (Apart some, f.most <= 0 || (Engine.at_end f.from && some.documents < docs), [])
+    (Apart some, f.most <= 0 || is_last some (Engine.at_end f.from), [])
   | Tail t ->
     let look () = match t.next ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~docs with [] when not (t.at_end ()) -> None | some -> Some some in
     let some = match (look (), t.again) with None, Some again when wait > 0. -> Running.waiting ask.running (fun () -> again ~seconds:wait look) | some, _ -> some in
@@ -48,15 +49,15 @@ let next ask (source : Cursors.source) ~docs ~wait : Codec.part * bool * _ =
   | Piped p ->
     let some, over = through ask p.from p.through ~docs p.over in
     p.over <- over;
-    (Raws some, is_last some (over = [] && Engine.at_end p.from), [])
+    (Apart some, is_last some (over = [] && Engine.at_end p.from), [])
   | Ready r ->
-    let some, rest = cut ~docs r.rest in
+    let some, rest = of_these r.rest in
     r.rest <- rest;
-    (Raws some, is_last some (rest = []), [])
+    (Apart some, is_last some (rest = []), [])
   | Listed l ->
-    let some, rest = cut ~docs l.rest in
+    let some, rest = of_these l.rest in
     l.rest <- rest;
-    (Raws some, rest = [], [])
+    (Apart some, rest = [], [])
   | Changes c ->
     let look () = match Changes.next c ~pace:(Ask.pace ask) ~docs () with [] when not (Changes.at_end c) -> None | some -> Some some in
     let some = match look () with None when wait > 0. -> Running.waiting ask.running (fun () -> Changes.await c ~seconds:wait look) | some -> some in

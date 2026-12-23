@@ -29,7 +29,6 @@ val usual : int
 
 val of_cursor_option : Ask.t -> int
 val most_bytes : int
-val cut : docs:int -> string list -> string list * string list
 
 (** {1 Commands} *)
 
