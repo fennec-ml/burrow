@@ -1,0 +1,273 @@
+# Dates, asked like expr.txt.
+
+# before 1970 the parts of a date are counted from its beginning, too
+{"$dateToParts":{"date":{"$date":{"$numberLong":"-1"}}}}
+=> {"v":{"year":{"$numberInt":"1969"},"month":{"$numberInt":"12"},"day":{"$numberInt":"31"},"hour":{"$numberInt":"23"},"minute":{"$numberInt":"59"},"second":{"$numberInt":"59"},"millisecond":{"$numberInt":"999"}},"t":"object"}
+{"$year":{"$date":{"$numberLong":"-62135596800001"}}}
+=> {"v":{"$numberInt":"0"},"t":"int"}
+{"$dayOfYear":{"$date":{"$numberLong":"-62135596800001"}}}
+=> {"v":{"$numberInt":"366"},"t":"int"}
+{"$year":{"$date":{"$numberLong":"253402300800000"}}}
+=> {"v":{"$numberInt":"10000"},"t":"int"}
+{"$year":"$oid"}
+=> {"v":{"$numberInt":"2012"},"t":"int"}
+{"$hour":{"$timestamp":{"t":3600,"i":1}}}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$year":"$one"}
+=> {"error":{"$numberInt":"16006"}}
+{"$year":{"date":"$when","other":1}}
+=> {"error":{"$numberInt":"40535"}}
+# the first days of a year can be in the last week of the one before
+{"$dateToString":{"date":{"$date":"2027-01-01T00:00:00Z"},"format":"%G-W%V-%u %Y %j %U %w %b %B"}}
+=> {"v":"2026-W53-5 2027 001 00 6 Jan January","t":"string"}
+{"$dateToString":{"date":{"$date":"2024-12-30T00:00:00Z"},"format":"%G-W%V-%u %Y %j %U"}}
+=> {"v":"2025-W01-1 2024 365 52","t":"string"}
+{"$dateToParts":{"date":{"$date":"2027-01-01T00:00:00Z"},"iso8601":true}}
+=> {"v":{"isoWeekYear":{"$numberInt":"2026"},"isoWeek":{"$numberInt":"53"},"isoDayOfWeek":{"$numberInt":"5"},"hour":{"$numberInt":"0"},"minute":{"$numberInt":"0"},"second":{"$numberInt":"0"},"millisecond":{"$numberInt":"0"}},"t":"object"}
+{"$week":{"$date":"2026-01-03T00:00:00Z"}}
+=> {"v":{"$numberInt":"0"},"t":"int"}
+{"$week":{"$date":"2026-01-04T00:00:00Z"}}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$isoWeek":{"$date":"2021-01-03T00:00:00Z"}}
+=> {"v":{"$numberInt":"53"},"t":"int"}
+# zones: by their offset, by their name, and what is wrong with one is said first
+{"$hour":{"date":"$when","timezone":"+05"}}
+=> {"v":{"$numberInt":"10"},"t":"int"}
+{"$minute":{"date":"$when","timezone":"-05:45"}}
+=> {"v":{"$numberInt":"21"},"t":"int"}
+{"$hour":{"date":"$when","timezone":"UTC"}}
+=> {"v":{"$numberInt":"5"},"t":"int"}
+{"$hour":{"date":"$when","timezone":"+5"}}
+=> {"error":{"$numberInt":"40485"}}
+{"$hour":{"date":"$when","timezone":null}}
+=> {"v":null,"t":"null"}
+{"$hour":{"date":"$nope","timezone":"nowhere"}}
+=> {"error":{"$numberInt":"40485"}}
+{"$hour":{"date":"$nope","timezone":1}}
+=> {"error":{"$numberInt":"40517"}}
+{"$dateToString":{"date":{"$date":"2026-03-29T00:59:59Z"},"format":"%H:%M %z %Z","timezone":"Europe/Berlin"}}
+=> {"v":"01:59 +0100 60","t":"string"}
+{"$dateToString":{"date":{"$date":"2026-03-29T01:00:00Z"},"format":"%H:%M %z %Z","timezone":"Europe/Berlin"}}
+=> {"v":"03:00 +0200 120","t":"string"}
+{"$dateToString":{"date":"$when","timezone":"-05:30"}}
+=> {"v":"2026-03-03T23:36:07.089","t":"string"}
+{"$hour":{"date":"$when","timezone":"Europe/berlin"}}
+=> {"error":{"$numberInt":"40485"}}
+# an hour that a day does not have, and one that it has twice
+{"$dateFromParts":{"year":2026,"month":3,"day":29,"hour":2,"minute":30,"timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1774747800000"}},"t":"date"}
+{"$dateFromParts":{"year":2026,"month":10,"day":25,"hour":2,"minute":30,"timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1792891800000"}},"t":"date"}
+{"$dateAdd":{"startDate":{"$date":"2026-10-24T12:00:00Z"},"unit":"day","amount":1,"timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1792933200000"}},"t":"date"}
+{"$dateAdd":{"startDate":{"$date":"2026-10-24T12:00:00Z"},"unit":"hour","amount":24,"timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1792929600000"}},"t":"date"}
+{"$dateDiff":{"startDate":{"$date":"2026-10-24T22:00:00Z"},"endDate":{"$date":"2026-10-25T23:00:00Z"},"unit":"day","timezone":"Europe/Berlin"}}
+=> {"v":{"$numberLong":"1"},"t":"long"}
+{"$dateDiff":{"startDate":{"$date":"2026-10-24T22:00:00Z"},"endDate":{"$date":"2026-10-25T23:00:00Z"},"unit":"hour","timezone":"Europe/Berlin"}}
+=> {"v":{"$numberLong":"25"},"t":"long"}
+{"$dateTrunc":{"date":{"$date":"2026-10-25T10:00:00Z"},"unit":"day","timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1792879200000"}},"t":"date"}
+# which of the two it is depends on whether it was summer where one comes from; parts and texts come from 1970-01-01
+{"$dateAdd":{"startDate":{"$date":"2026-10-24T00:30:00Z"},"unit":"day","amount":1,"timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1792888200000"}},"t":"date"}
+{"$dateAdd":{"startDate":{"$date":"2026-10-26T01:30:00Z"},"unit":"day","amount":-1,"timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1792891800000"}},"t":"date"}
+{"$dateAdd":{"startDate":{"$date":"2014-10-25T21:30:00Z"},"unit":"day","amount":0,"timezone":"Europe/Moscow"}}
+=> {"v":{"$date":{"$numberLong":"1414272600000"}},"t":"date"}
+{"$dateFromParts":{"year":2026,"month":11,"day":1,"hour":1,"minute":30,"timezone":"America/New_York"}}
+=> {"v":{"$date":{"$numberLong":"1793514600000"}},"t":"date"}
+{"$dateFromParts":{"year":2026,"month":4,"day":4,"hour":23,"minute":30,"timezone":"America/Santiago"}}
+=> {"v":{"$date":{"$numberLong":"1775356200000"}},"t":"date"}
+# formats
+{"$dateToString":{"date":"$when","format":"%Y%m%d%%"}}
+=> {"v":"20260304%","t":"string"}
+{"$dateToString":{"date":"$when","format":"%z %Z","timezone":"-9999"}}
+=> {"v":"-10039 -6039","t":"string"}
+{"$dateToString":{"date":"$when","format":"%y"}}
+=> {"error":{"$numberInt":"18536"}}
+{"$dateToString":{"date":"$when","format":"100%"}}
+=> {"error":{"$numberInt":"18535"}}
+{"$dateToString":{"date":"$when","format":1}}
+=> {"error":{"$numberInt":"18533"}}
+{"$dateToString":{"date":"$when","format":null}}
+=> {"v":null,"t":"null"}
+{"$dateToString":{"date":"$nope","format":"%y"}}
+=> {"error":{"$numberInt":"18536"}}
+{"$dateToString":{"date":{"$date":{"$numberLong":"253402300800000"}}}}
+=> {"error":{"$numberInt":"18537"}}
+{"$dateToString":{"date":"$word"}}
+=> {"error":{"$numberInt":"16006"}}
+{"$dateToString":{"format":"%Y"}}
+=> {"error":{"$numberInt":"18628"}}
+# parts that are too large go on in the next one
+{"$dateFromParts":{"year":2026,"month":14,"day":-1,"hour":25}}
+=> {"v":{"$date":{"$numberLong":"1801357200000"}},"t":"date"}
+{"$dateFromParts":{"year":2026,"millisecond":-1}}
+=> {"v":{"$date":{"$numberLong":"1767225599999"}},"t":"date"}
+{"$dateFromParts":{"year":1}}
+=> {"v":{"$date":{"$numberLong":"-62135596800000"}},"t":"date"}
+{"$dateFromParts":{"year":0}}
+=> {"error":{"$numberInt":"40523"}}
+{"$dateFromParts":{"year":2026,"month":40000}}
+=> {"error":{"$numberInt":"31034"}}
+{"$dateFromParts":{"year":2026,"day":1.5}}
+=> {"error":{"$numberInt":"40515"}}
+{"$dateFromParts":{"year":2026,"day":"$nope"}}
+=> {"v":null,"t":"null"}
+{"$dateFromParts":{"isoWeekYear":2026,"isoWeek":53,"isoDayOfWeek":7}}
+=> {"v":{"$date":{"$numberLong":"1798934400000"}},"t":"date"}
+{"$dateFromParts":{"isoWeekYear":2026,"month":1}}
+=> {"error":{"$numberInt":"40525"}}
+{"$dateFromParts":{"month":1}}
+=> {"error":{"$numberInt":"40516"}}
+# the end of a month
+{"$dateAdd":{"startDate":{"$date":"2024-02-29T00:00:00Z"},"unit":"year","amount":1}}
+=> {"v":{"$date":{"$numberLong":"1740700800000"}},"t":"date"}
+{"$dateSubtract":{"startDate":{"$date":"2026-05-31T00:00:00Z"},"unit":"quarter","amount":1}}
+=> {"v":{"$date":{"$numberLong":"1772236800000"}},"t":"date"}
+{"$dateAdd":{"startDate":"$when","unit":"week","amount":-1}}
+=> {"v":{"$date":{"$numberLong":"1771995967089"}},"t":"date"}
+{"$dateAdd":{"startDate":"$when","unit":"day","amount":{"$numberLong":"1"}}}
+=> {"v":{"$date":{"$numberLong":"1772687167089"}},"t":"date"}
+{"$dateAdd":{"startDate":"$when","unit":"day","amount":1.5}}
+=> {"error":{"$numberInt":"5166405"}}
+{"$dateAdd":{"startDate":"$when","unit":"days","amount":1}}
+=> {"error":{"$numberInt":"9"}}
+{"$dateAdd":{"startDate":"$nope","unit":"days","amount":1}}
+=> {"error":{"$numberInt":"9"}}
+{"$dateAdd":{"startDate":"$when","unit":"day","amount":"$nope"}}
+=> {"v":null,"t":"null"}
+{"$dateAdd":{"startDate":"$word","unit":"day","amount":1}}
+=> {"error":{"$numberInt":"5166403"}}
+{"$dateAdd":{"startDate":"$when","unit":"year","amount":{"$numberLong":"3000000000"}}}
+=> {"error":{"$numberInt":"5976500"}}
+{"$dateAdd":{"startDate":"$when","unit":"day"}}
+=> {"error":{"$numberInt":"5166402"}}
+# how often a unit begins between two dates
+{"$dateDiff":{"startDate":{"$date":"2026-03-04T23:59:59Z"},"endDate":{"$date":"2026-03-05T00:00:00Z"},"unit":"day"}}
+=> {"v":{"$numberLong":"1"},"t":"long"}
+{"$dateDiff":{"startDate":{"$date":"2026-03-05T00:00:00Z"},"endDate":{"$date":"2026-03-04T23:59:59Z"},"unit":"minute"}}
+=> {"v":{"$numberLong":"-1"},"t":"long"}
+{"$dateDiff":{"startDate":{"$date":"2026-03-01T00:00:00Z"},"endDate":{"$date":"2026-03-05T00:00:00Z"},"unit":"week","startOfWeek":"wed"}}
+=> {"v":{"$numberLong":"1"},"t":"long"}
+{"$dateDiff":{"startDate":"$epoch","endDate":"$when","unit":"quarter"}}
+=> {"v":{"$numberLong":"224"},"t":"long"}
+{"$dateDiff":{"startDate":"$epoch","endDate":"$when","unit":"week","startOfWeek":"x"}}
+=> {"error":{"$numberInt":"5439016"}}
+{"$dateDiff":{"startDate":"$epoch","endDate":"$when","unit":"day","startOfWeek":"x"}}
+=> {"error":{"$numberInt":"5439016"}}
+{"$dateDiff":{"startDate":"$epoch","endDate":"$nope","unit":"day"}}
+=> {"v":null,"t":"null"}
+# several units are counted from 2000 on
+{"$dateTrunc":{"date":"$when","unit":"day","binSize":7}}
+=> {"v":{"$date":{"$numberLong":"1772236800000"}},"t":"date"}
+{"$dateTrunc":{"date":{"$date":"1999-12-31T23:00:00Z"},"unit":"day","binSize":7}}
+=> {"v":{"$date":{"$numberLong":"946080000000"}},"t":"date"}
+{"$dateTrunc":{"date":"$when","unit":"week","binSize":2,"startOfWeek":"friday"}}
+=> {"v":{"$date":{"$numberLong":"1772150400000"}},"t":"date"}
+{"$dateTrunc":{"date":"$when","unit":"year","binSize":5}}
+=> {"v":{"$date":{"$numberLong":"1735689600000"}},"t":"date"}
+{"$dateTrunc":{"date":"$when","unit":"minute","binSize":45,"timezone":"+05:30"}}
+=> {"v":{"$date":{"$numberLong":"1772600400000"}},"t":"date"}
+{"$dateTrunc":{"date":"$when","unit":"day","binSize":0}}
+=> {"error":{"$numberInt":"5439018"}}
+{"$dateTrunc":{"date":"$when","unit":"day","binSize":"$nope"}}
+=> {"v":null,"t":"null"}
+{"$dateTrunc":{"date":"$one","unit":"day"}}
+=> {"error":{"$numberInt":"5166307"}}
+# dates in text: the forms in which they are usually written
+{"$toDate":"2026-03-04"}
+=> {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
+{"$toDate":"2026-03-04T05:06"}
+=> {"v":{"$date":{"$numberLong":"1772600760000"}},"t":"date"}
+{"$toDate":"2026-03-04 05:06:07.089123+01:00"}
+=> {"v":{"$date":{"$numberLong":"1772597167089"}},"t":"date"}
+{"$toDate":"20260304T050607Z"}
+=> {"v":{"$date":{"$numberLong":"1772600767000"}},"t":"date"}
+{"$toDate":"2026-W10-3"}
+=> {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
+{"$toDate":"Wed, 04 Mar 2026 05:06:07 +0100"}
+=> {"v":{"$date":{"$numberLong":"1772597167000"}},"t":"date"}
+{"$toDate":"Wed Mar 04 2026 05:06:07 GMT+0100 (CET)"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"04/Mar/2026:05:06:07 +0100"}
+=> {"v":{"$date":{"$numberLong":"1772597167000"}},"t":"date"}
+{"$toDate":"3/4/2026, 5:06:07 PM"}
+=> {"v":{"$date":{"$numberLong":"1772643967000"}},"t":"date"}
+{"$toDate":"3/4/2026, 5:06:07\u202fPM"}
+=> {"v":{"$date":{"$numberLong":"1772643967000"}},"t":"date"}
+{"$toDate":"4.3.2026"}
+=> {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
+{"$toDate":"March 4th, 2026 5:06 pm"}
+=> {"v":{"$date":{"$numberLong":"1772643960000"}},"t":"date"}
+{"$toDate":"4 March 2026"}
+=> {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
+{"$toDate":"Friday 4 March 2026"}
+=> {"v":{"$date":{"$numberLong":"1772755200000"}},"t":"date"}
+{"$toDate":"2026-03-04 0506"}
+=> {"v":{"$date":{"$numberLong":"1772600750000"}},"t":"date"}
+{"$toDate":"Wed Mar 4 2026 0506"}
+=> {"v":{"$date":{"$numberLong":"1772600760000"}},"t":"date"}
+{"$toDate":"2026-03-04 2 Fri"}
+=> {"v":{"$date":{"$numberLong":"1773360000000"}},"t":"date"}
+{"$toDate":"2026-02-29"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"2026-03-04 24:00"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"13/4/2026"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"March 2026 nonsense"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"05:06"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":""}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"$oid"}
+=> {"v":{"$date":{"$numberLong":"1350508407000"}},"t":"date"}
+{"$toDate":5}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":-1.9}
+=> {"v":{"$date":{"$numberLong":"-1"}},"t":"date"}
+{"$dateFromString":{"dateString":"2026-03-04 05:06","timezone":"-0500"}}
+=> {"v":{"$date":{"$numberLong":"1772618760000"}},"t":"date"}
+{"$dateFromString":{"dateString":"2026-03-04 05:06Z","timezone":"-0500"}}
+=> {"error":{"$numberInt":"241"}}
+{"$dateFromString":{"dateString":"2026-03-04 05:06","timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1772597160000"}},"t":"date"}
+# and in a form of one's own
+{"$dateFromString":{"dateString":"04.03.2026 5h6","format":"%d.%m.%Y %Hh%M"}}
+=> {"error":{"$numberInt":"241"}}
+{"$dateFromString":{"dateString":"04.03.2026 5h06","format":"%d.%m.%Y %Hh%M"}}
+=> {"v":{"$date":{"$numberLong":"1772600760000"}},"t":"date"}
+{"$dateFromString":{"dateString":"2026-W10-3","format":"%G-W%V-%u"}}
+=> {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
+{"$dateFromString":{"dateString":"Mar 4 26","format":"%b %d %Y"}}
+=> {"v":{"$date":{"$numberLong":"-61341321600000"}},"t":"date"}
+{"$dateFromString":{"dateString":"2026-060","format":"%Y-%j"}}
+=> {"v":{"$date":{"$numberLong":"1772409600000"}},"t":"date"}
+{"$dateFromString":{"dateString":"2026-03-04+0130","format":"%Y-%m-%d%z"}}
+=> {"v":{"$date":{"$numberLong":"1772577000000"}},"t":"date"}
+{"$dateFromString":{"dateString":"2026-03-04 x","format":"%Y-%m-%d"}}
+=> {"error":{"$numberInt":"241"}}
+{"$dateFromString":{"dateString":"2026-03","format":"%Y-%m"}}
+=> {"error":{"$numberInt":"241"}}
+{"$dateFromString":{"dateString":"2026-03-04","format":"%Y-%m-%d%w"}}
+=> {"error":{"$numberInt":"18536"}}
+{"$dateFromString":{"dateString":"x","onError":"$word"}}
+=> {"v":"w","t":"string"}
+{"$dateFromString":{"dateString":"$one","onError":"$word"}}
+=> {"v":"w","t":"string"}
+{"$dateFromString":{"dateString":"$nope","onNull":"$word"}}
+=> {"v":"w","t":"string"}
+{"$dateFromString":{"dateString":"$nope"}}
+=> {"v":null,"t":"null"}
+{"$dateFromString":{"dateString":"$one"}}
+=> {"error":{"$numberInt":"241"}}
+{"$dateFromString":{"dateString":"x","format":1,"onError":"$word"}}
+=> {"error":{"$numberInt":"40684"}}
+# what MongoDB takes for the time in an ObjectId and a timestamp
+{"$tsSecond":"$when"}
+=> {"error":{"$numberInt":"5687301"}}
+{"$tsIncrement":null}
+=> {"v":null,"t":"null"}

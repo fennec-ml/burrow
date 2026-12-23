@@ -56,10 +56,12 @@ const beyondLite = ({ q, u, fields = {} }) =>
 
 let asked = 0;
 const wrong = [];
-const ask = (what, topic, answer, part = (v) => v) => {
+const ask = (what, topic, answer, part = (v) => v, suits = () => true) => {
   for (const [question, answered] of questions(topic).filter(([, answer]) => topic !== "nearby" || !onlyOnDisk(answer))) {
+    const parsed = JSON.parse(question);
+    if (!suits(parsed)) continue;
     asked++;
-    const parsed = JSON.parse(question), burrow = said(() => answer(typed(parsed))), mongod = expected(answered, part);
+    const burrow = said(() => answer(typed(parsed))), mongod = expected(answered, part);
     const missing = lite && burrow === "refused with 224" && beyondLite(parsed);
     if (burrow !== mongod && !missing) wrong.push(`${what}: ${question}\n    mongod ${mongod}\n    burrow ${burrow}`);
   }
@@ -102,8 +104,12 @@ ask("places", "geo", (q) => found(q, db.collection("places").find(...query(q)).f
 
 // the documents come with the question
 const numbered = ({ docs }) => docs.map((doc, _id) => ({ _id, ...doc }));
-for (const fields of [[], ["a"]]) ask(`matching, indexes on [${fields}]`, "matching", (q) => found(q, indexed(numbered(q), fields).find(...query(q)).fetch()));
-ask("matching, plain objects", "matching", (q) => found(q, find(numbered(q), ...query(q))));
+for (const fields of [[], ["a"]])
+  ask(`matching, indexes on [${fields}]`, "matching", (q) => {
+    const c = indexed(numbered(q), fields);
+    return q.key ? c.distinct(q.key, q.q ?? {}) : found(q, c.find(...query(q)).fetch());
+  });
+ask("matching, plain objects", "matching", (q) => found(q, find(numbered(q), ...query(q))), (v) => v, (q) => !q.key);
 
 for (const c of [db.collection("docs"), indexed(documents.docs, ["age", "tags", "a.b"])]) ask("distinct", "distinct", ({ key, q = {} }) => c.distinct(key, q));
 
@@ -142,7 +148,7 @@ ask("update of plain objects", "update", ({ d, q = {}, u, filters, upsert }) => 
 // ---- computing
 
 if (!lite) {
-  ask("expressions", "expr", (e) => project(documents.one[0], { _id: 0, v: e, t: { $type: e } }, { useBigInt64: true }));
+  for (const topic of ["expr", "numbers", "arrays", "strings", "dates"]) ask(topic, topic, (e) => project(documents.one[0], { _id: 0, v: e, t: { $type: e } }, { useBigInt64: true }));
   ask("pipelines", "aggregate", (stages) => db.collection("docs").aggregate(stages).fetch());
   const over = (from, stages) => aggregate(documents[from], stages, { collections: documents, useBigInt64: true });
   ask("pipelines, plain objects", "aggregate", (stages) => over("docs", stages));
@@ -165,7 +171,7 @@ if (!lite) {
 
 // a selector and an update alone say nothing of what a change stream would tell
 topics.delete("changes");
-if (lite) for (const topic of ["indexes", "expr", "aggregate", "stages", "nearby", "output"]) topics.delete(topic);
+if (lite) for (const topic of ["indexes", "expr", "numbers", "arrays", "strings", "dates", "aggregate", "stages", "nearby", "output"]) topics.delete(topic);
 if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 
 if (wrong.length) {

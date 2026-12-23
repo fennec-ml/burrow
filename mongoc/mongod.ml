@@ -68,7 +68,7 @@ let make_primary ~temporary ~port ~running ~listening =
       [ ("_id", String "burrow"); ("members", Array [ Document [ ("_id", Int 0); ("host", host) ] ]);
         ("writeConcernMajorityJournalDefault", Bool (not temporary)) ]
   in
-  let answer fields = let o = command pool fields in if o.whose = 0 then Some (Codec.decode o.answer) else None in
+  let answer fields = let o = command pool fields in if o.whose = 0 then Some o.answer else None in
   (* data from before, when it perhaps had another port *)
   let move () =
     match Option.bind (answer [ ("replSetGetConfig", Int 1) ]) (fun a -> Bson.get a "config") with

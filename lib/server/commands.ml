@@ -112,7 +112,7 @@ let status =
     command "getLog" Reads ~admin:true Administration.log_fields Administration.log;
     command "logRotate" Reads ~admin:true [] Administration.rotate;
     command "shutdown" Reads ~admin:true Administration.shutdown_fields Administration.shutdown;
-    command "profile" Reads Status.profile_fields Status.profile;
+    command "profile" (Perhaps_writes Profiler.sets_level) Profiler.fields Profiler.run;
     command "getDefaultRWConcern" Reads ~admin:true [ ("inMemory", Flag) ] Member.show_defaults;
     command "setDefaultRWConcern" Writes ~admin:true Member.default_fields Member.set_defaults;
     command "currentOp" Reads ~admin:true ~others:true [] Operations.current;

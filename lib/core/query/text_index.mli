@@ -1,0 +1,107 @@
+(** Indexes of texts, and the [$text] that asks them, as far as everybody has to know of them.
+
+    What knows the words of fifteen languages and finds them again is a library of its own, [burrow.text], so that a program that searches no texts does not
+    carry it. One that does says so at its beginning:
+
+    {[
+      let () = Burrow_text.install () in
+      Memory.ensure_index mails ~name:"words" ~keys:(Bson.doc [ ("subject", Bson.str "text"); ("body", Bson.str "text") ]) ~unique:false ~sparse:false
+    ]} *)
+
+type asked = {
+  search : string;
+  language : string option;  (** if it is not the one of the index *)
+  case : bool;  (** whether it counts *)
+  diacritics : bool;
+}
+
+val asked : Bson.t -> asked
+(** What [$text] is given.
+    @raise Refused.Refused *)
+
+val is_asked_in : Bson.t -> bool
+(** Whether a selector has a [$text] where it may have one. *)
+
+(** {2 Where an index lies} *)
+
+(** A table of strings in the order of their bytes. One on disk has it from the transaction that it is asked in, one in memory from a map. *)
+type table = {
+  find : string -> string option;
+  from : string -> (string * string) Seq.t;  (** the entries from this key on *)
+  put : string -> string -> unit;
+  remove : string -> unit;
+}
+
+(** One in memory, a value that never changes. *)
+type memory = {
+  table : table;  (** to read *)
+  edited : (table -> unit) -> memory;  (** what it is once this has written into it *)
+}
+
+(** {2 What finds something} *)
+
+type lookup = {
+  table : table;
+  document : string -> Bson.t option;  (** by its id, for what the index cannot tell *)
+  mutable passed : int;  (** goes up by one for each entry of the index that is looked at: a word of a document *)
+}
+
+type found = {
+  id : string;
+  number : int;  (** which a document keeps as long as its texts stay the same, see {!type-t} *)
+  score : float;  (** zero if nobody asked for it *)
+}
+
+type reading = { next : lookup -> (found * reading) option }
+(** What is found, one after the other. With another lookup it goes on where it was, so that a cursor can wait while others write: what has come meanwhile is not
+    found, and nothing twice. *)
+
+type search = {
+  score : Bson.t -> float option;  (** how well a document answers, if it does: this looks at the document and at no index *)
+  count : prefix:string -> lookup -> int;
+  all : prefix:string -> scored:bool -> reading;  (** in the order in which they were written *)
+  best : prefix:string -> reading;  (** the best first *)
+  explained : Bson.t;  (** as MongoDB shows how it understood it *)
+}
+(** A [$text] as one index understands it. The prefix is the one of {!type-document}. *)
+
+(** {2 An index} *)
+
+type document = {
+  id : string;
+  prefix : string;  (** the values of the ordinary fields before the texts, which only a search with the same finds *)
+  value : Bson.t;
+}
+
+val prefix : Bson.t list -> string * bool
+(** Of these values, and whether that is all of them: of very long ones it is the beginning. *)
+
+type t = {
+  keys : Bson.t;  (** as MongoDB lists them, with [_fts] and [_ftsx] in the place of the texts *)
+  ordinary : (string * Bson.t) list;  (** the other fields *)
+  before : int;  (** so many of them stand before the texts *)
+  options : (string * Bson.t) list;  (** all that can be said of it, also what was not *)
+  reads : string list option;  (** the fields, by their first names, that the texts are in, or all *)
+  check : Bson.t -> unit;
+      (** @raise Refused.Refused for a document that no index can hold, since it says it is in a language that there is not *)
+  same : Bson.t -> Bson.t -> bool;  (** whether two documents have the same texts *)
+  number : table -> string -> int option;  (** of the document with this id, if it is in it: one without any words is not *)
+  write : table -> gone:string list -> come:document list -> unit;
+      (** One that has changed goes and comes. Several at once are much less work than one by one. *)
+  tidy : table -> bool;  (** after many have come: a part of what makes searching faster, until it says that nothing is left to do *)
+  search : asked -> search;  (** @raise Refused.Refused for a language that there is not *)
+  memory : memory;  (** an empty one *)
+}
+
+val is_one : (string * Bson.t) list -> bool
+(** Whether these keys are those of a text index. *)
+
+val library : ((string * Bson.t) list -> options:(string * Bson.t) list -> t) option ref
+(** What [Burrow_text.install] puts here. *)
+
+val make : ?stored:bool -> (string * Bson.t) list -> options:(string * Bson.t) list -> t
+(** Of its keys, and what was said of it.
+    @param stored it is there already. Without the library everything but this index can be used then
+    @raise Refused.Refused for what MongoDB does not take, and without the library *)
+
+val option_names : string list

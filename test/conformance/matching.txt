@@ -228,3 +228,11 @@
 => [{"$numberInt":"5"}]
 {"docs":[{"a":"é"},{"a":"é1"},{"a":"٣"},{"a":"-é"},{"a":"_"}],"q":{"a":{"$regex":"(*UCP)^\\w+\\b$"}}}
 => [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"}]
+{"docs":[{"a":"漢"},{"a":"。"},{"a":"я"},{"a":"😀"},{"a":"1"},{"a":"a"}],"q":{"a":{"$regex":"^\\p{Han}|\\p{script_extensions=cyrl}"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"2"}]
+{"docs":[{"a":"漢"},{"a":"。"},{"a":"я"},{"a":"😀"},{"a":"1"},{"a":"a"}],"q":{"a":{"$regex":"[\\p{Script=Han}\\p{Emoji}]"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"3"},{"$numberInt":"4"}]
+{"docs":[{"a":"A"}],"q":{"a":{"$regex":"\\p{Letter}"}}}
+=> {"error":{"$numberInt":"51091"}}
+{"docs":[{"a":"ẞ"},{"a":"a"},{"a":"A"},{"a":"É"},{"a":"漢"},{"a":""}],"q":{"a":{"$regex":"[^[:^upper:]\\p{C}]"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"2"},{"$numberInt":"4"}]

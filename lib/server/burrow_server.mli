@@ -39,6 +39,7 @@ val serve :
   ?tls:Tls.Config.server ->
   ?max_message_bytes:int ->
   ?max_connections:int ->
+  ?max_command_memory:int ->
   ?test_commands:bool ->
   ?on_event:(Event.t -> unit) ->
   ?slow_ms:int ->
@@ -50,6 +51,8 @@ val serve :
     [createUser], which stay.
     @param tls encrypts every connection. Clients have to connect by a host name: some drivers send an address as the name they
     expect, which is not allowed in TLS and refused, and so is a name with an underscore.
+    @param max_command_memory the bytes that one command may make the heap of this process grow by, as a group with millions of keys
+    does, before it is refused with MongoDB's number for that (146). 1 GB, if it is not given
     @param test_commands clients can make commands fail with [configureFailPoint], as with [enableTestCommands] of a mongod: to
     see how a program bears it, see {!Failing}. Nothing for an endpoint that others use
     @param on_event hears of connections, logins, refusals, and commands that took [slow_ms] or longer
@@ -72,6 +75,14 @@ val error_name : int -> string
 
 module Program = Program
 
+type profiling
+
+val profiling : ?sample_rate:float -> ?filter:Bson.t -> [ `Nothing | `Slow | `All ] -> profiling
+(** What goes into the [system.profile] of each database, until somebody says something else with the command [profile].
+    @param sample_rate how many of the slow ones are recorded and told as {!Event.Slow}, from 0 to 1
+    @param filter those that match are, and not those that are slow
+    @raise Burrow_core.Query.Refused.Refused for a filter that is none *)
+
 type t
 
 val make :
@@ -82,9 +93,11 @@ val make :
   ?replica_set:replica_set ->
   ?max_message_bytes:int ->
   ?max_connections:int ->
+  ?max_command_memory:int ->
   ?test_commands:bool ->
   ?on_event:(Event.t -> unit) ->
   ?slow_ms:int ->
+  ?profiling:profiling ->
   ?program:Program.t ->
   Burrow.Databases.t ->
   t

@@ -19,7 +19,7 @@ type t =
   | Timestamp of { t : int; i : int }  (** BSON timestamp: seconds [t] + ordinal [i] *)
   | Binary of { subtype : int; data : string }  (** [data] is the bytes themselves *)
   | Regex of { pattern : string; options : string }
-  | Decimal128 of string  (** in its decimal form, which {!Decimal} computes with *)
+  | Decimal128 of string  (** as {!Decimal.to_string} writes it, and MongoDB *)
   | Code of string  (** JavaScript code without scope *)
   | Code_with_scope of string * (string * t) list
   | Symbol of string

@@ -165,7 +165,13 @@ and compare_fields a b =
     | 0 -> ( match String.compare k l with 0 -> ( match compare x y with 0 -> compare_fields a b | c -> c) | c -> c)
     | c -> c)
 
-let equal a b = a == b || compare a b = 0
+let equal a b =
+  a == b
+  ||
+  match (a, b) with
+  | Int x, Int y -> Int.equal x y
+  | (String x | Symbol x), (String y | Symbol y) -> String.equal x y
+  | _ -> compare a b = 0
 
 let rec same a b =
   a == b
@@ -197,7 +203,7 @@ let rec to_string = function
   | Int64 n -> Int64.to_string n ^ "L"
   | Float f -> Printf.sprintf "%g" f
   | String s -> "\"" ^ s ^ "\""
-  | Object_id s -> "ObjectId(" ^ s ^ ")"
+  | Object_id s -> "ObjectId('" ^ s ^ "')"
   | Date d -> "Date(" ^ Int64.to_string d ^ ")"
   | Timestamp { t; i } -> Printf.sprintf "Timestamp(%d,%d)" t i
   | Binary { subtype; data } -> Printf.sprintf "Binary(%d,%S)" subtype data

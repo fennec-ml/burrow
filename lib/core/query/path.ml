@@ -31,34 +31,35 @@ let parse ?(digits = false) path =
   in
   Option.get (go (String.split_on_char '.' path))
 
+let of_name name = { name; index = -1; rest = None }
+
 let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
 let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
 
 (* A path that ends with a dot has no name behind it. So it leads to an array, but not into it. *)
 let is_over path = path.name = "" && path.rest = None
 
+(* the fields from the one called [name] on *)
+let rec from name = function (k, _) :: more when not (String.equal k name) -> from name more | rest -> rest
+
 let rec exists path ~open_last ~missing test (v : Bson.t) =
   match v with
-  | Document fields -> in_fields path ~open_last ~missing test fields
+  | Document fields -> (
+    match (from path.name fields, path.rest) with
+    | [], _ -> missing
+    | (_, v) :: _, Some rest -> exists rest ~open_last ~missing test v
+    | (_, (Array elements as v)) :: _, None when open_last -> List.exists test elements || test v
+    | (_, v) :: _, None -> test v)
   | Array elements when is_over path -> (open_last && List.exists test elements) || test v
   | Array elements -> in_elements path ~open_last ~missing test 0 elements
   | _ -> missing
-
-and in_fields path ~open_last ~missing test = function
-  | [] -> missing
-  | (k, v) :: more ->
-    if not (String.equal k path.name) then in_fields path ~open_last ~missing test more
-    else (
-      match path.rest with
-      | Some rest -> exists rest ~open_last ~missing test v
-      | None -> ( match v with Array elements when open_last -> List.exists test elements || test v | _ -> test v))
 
 and in_elements path ~open_last ~missing test i = function
   | [] -> false
   | v :: more -> element path ~open_last ~missing test i v || in_elements path ~open_last ~missing test (i + 1) more
 
 and element path ~open_last ~missing test i (v : Bson.t) =
-  (match v with Document fields -> in_fields path ~open_last ~missing test fields | _ -> false)
+  (match v with Document _ -> exists path ~open_last ~missing test v | _ -> false)
   || i = path.index
      &&
      match (path.rest, v) with
