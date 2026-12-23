@@ -273,6 +273,12 @@ let known t all =
       Option.iter (fun (o : spec) -> no_index "only one text index per collection allowed, found existing text index \"%s\"" o.name) other;
       false)
 
+let most = 64
+
+let check_number ~of_ ~before more =
+  let one_too_many = List.nth_opt more (max 0 (most - before)) in
+  Option.iter (fun (t : spec) -> no_index "add index fails, too many indexes for %s key:%s" of_ (Bson.to_string t.keys)) one_too_many
+
 (* ---- what it has for a document --------------------------------------------------- *)
 
 let arrays (spec : spec) doc =

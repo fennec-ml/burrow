@@ -51,7 +51,14 @@ let index_of c =
 
 let concat op env terms = match joined 28664 op env terms with l -> Pace.after (List.length l); Bson.Array l | exception Exit -> Null
 
-let is_in op v l = bool (List.exists (fun x -> compare v x = 0) (elements 40081 op l))
+let is_in c =
+  let v, l = two c in
+  let v = seen c v and l = seen c l in
+  let all env = elements 40081 c.op (value env l) in
+  if is_constant l then
+    let is_one = prepared [ l ] (fun env -> Fold.among (all env)) in
+    map c (fun v -> let is_one = is_one nowhere in bool (v != missing && is_one v)) v
+  else combine c [ v; l ] (fun env -> let v = value env v in bool (List.exists (fun x -> compare v x = 0) (all env)))
 
 (* the bytes that so many numbers take in MongoDB *)
 let of_numbers n = (16. *. n) +. 40.
@@ -89,7 +96,7 @@ let zip c =
   if inputs = [] then refuse 34465 "%s has no arrays" c.op;
   if defaults <> [] && not longest then refuse 34466 "%s has 'defaults' only with 'useLongestLength'" c.op;
   if defaults <> [] && List.compare_lengths defaults inputs <> 0 then refuse 34467 "%s needs as many 'defaults' as 'inputs'" c.op;
-  let others = if defaults = [] then List.map (fun _ -> Constant Bson.Null) inputs else defaults in
+  let others = if defaults = [] then List.map (fun _ -> Constant Bson.Null) inputs else many defaults and inputs = many inputs in
   let[@tail_mod_cons] rec row env lists others =
     match (lists, others) with
     | l :: lists, other :: others ->
@@ -161,7 +168,7 @@ let find : string -> (call -> t) option = function
   | "$indexOfArray" -> Some index_of
   | "$concatArrays" -> Some (nary In_order concat)
   | "$reverseArray" -> Some (unary_or_null (fun op v -> Array (List.rev (elements 34435 op v))))
-  | "$in" -> Some (compared is_in)
+  | "$in" -> Some is_in
   | "$range" -> Some range
   | "$zip" -> Some zip
   | "$sortArray" -> Some sort

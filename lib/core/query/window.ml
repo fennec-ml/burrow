@@ -342,15 +342,16 @@ let put paths =
     List.iter2 (fun (_, (_, cell)) v -> cell := v) cells values;
     Projection.apply t doc
 
+(* one that is or leads to another; in this order the two are neighbours *)
 let check_paths paths =
-  let rec conflict a b = match (a, b) with x :: a, y :: b -> x = y && conflict a b | _ -> true in
+  let rec leads_to a b = match (a, b) with x :: a, y :: b -> String.equal x y && leads_to a b | rest, _ -> rest = [] in
   let rec go = function
-    | [] -> ()
-    | path :: rest ->
-      if List.exists (conflict path) rest then refuse 6307900 "$setWindowFields 'output' specification contains two conflicting paths";
+    | a :: (b :: _ as rest) ->
+      if leads_to a b then refuse 6307900 "$setWindowFields 'output' specification contains two conflicting paths";
       go rest
+    | _ -> ()
   in
-  go (List.map Path.names paths)
+  go (Pace.sort (List.compare String.compare) (List.map Path.names paths))
 
 (* the partition of a document, unless there is only one *)
 let partition ~(vars : Vars.t) by =
@@ -360,7 +361,7 @@ let partition ~(vars : Vars.t) by =
   in
   match by with
   | None -> None
-  | Some e when Expr.fields e = Some [] && not (mentions (List.map fst vars.named) e) -> ignore (check (constant ~vars 14 e)); None
+  | Some e when Expr.fields e = Some [] && not (mentions vars e) -> ignore (check (constant ~vars 14 e)); None
   | Some e -> let e = Expr.compile ~vars e in Some (fun doc -> check (Expr.run e doc))
 
 let set_fields ?(vars = Vars.none) spec : Flow.stage =

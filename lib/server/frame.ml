@@ -23,6 +23,7 @@ let docs s first last =
   let rec go n docs at =
     if at = last || n = most_beside then List.rev docs
     else
+      let () = Query.Pace.at n in
       let doc, next = Codec.decode_at s at in
       if next > last then refuse invalid "a document that leads out of its sequence";
       go (n + 1) (doc :: docs) next
@@ -32,6 +33,10 @@ let docs s first last =
 let add fields (name, docs) =
   if List.mem_assoc name fields then refuse 40433 "Duplicate field between body and document sequence %s" name;
   fields @ [ (name, docs) ]
+
+(* The bytes of a command, without what stands beside it, and how much can stand there: twice at the most, or a mongod closes the connection. *)
+let largest = 33_619_968
+let most_sequences = 2
 
 let has_checksum = 1
 let more_to_come = 2
@@ -48,9 +53,12 @@ let msg s flags =
       match s.[at] with
       | '\000' ->
         if body <> None then refuse 40430 "Multiple body sections in message";
+        let size = int32 s (at + 1) in
+        if size > largest && at + 1 + size <= end_ then refuse 10334 "Parsing opMsg body failed :: caused by :: Size %d exceeds maximum %d" size largest;
         let doc, next = Codec.decode_at s (at + 1) in
         sections next (Some doc) beside
       | '\001' ->
+        if List.compare_length_with beside most_sequences = 0 then malformed "documents beside a command for the third time";
         let last = at + 1 + int32 s (at + 1) in
         if last <= at + 5 || last > end_ then refuse 15 "a sequence of documents that leads out of the message";
         let name, first = text s (at + 5) in

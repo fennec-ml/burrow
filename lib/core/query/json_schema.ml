@@ -7,14 +7,16 @@ let length s =
   go 0 0
 
 (* here the order of fields does not count *)
-let rec ordered : Bson.t -> Bson.t = function
+let rec ordered (v : Bson.t) : Bson.t =
+  Pace.step ();
+  match v with
   | Document d -> Document (List.sort (fun (a, _) (b, _) -> String.compare a b) (List.map (fun (k, v) -> (k, ordered v)) d))
   | Array l -> Array (List.map ordered l)
   | v -> v
 
 let unique l =
   let rec apart = function a :: (b :: _ as rest) -> (not (Bson.equal a b)) && apart rest | _ -> true in
-  apart (List.sort Bson.compare (List.map ordered l))
+  apart (Pace.sort Bson.compare (List.map ordered l))
 
 let multiple_of (by : Bson.t) (v : Bson.t) =
   match (v, by) with
@@ -72,12 +74,13 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
   in
   let schema_or_bool () = match arg with Bool b -> fun _ -> b | Document _ -> compile arg | _ -> wrong "an object or a boolean" in
   let strings ?(none = "cannot be an empty array") (v : Bson.t) =
-    let add seen (v : Bson.t) =
+    let seen = Hashtbl.create 8 in
+    let read (v : Bson.t) =
       match v with
-      | String s -> if List.mem s seen then invalid ("has a duplicate: " ^ s) else s :: seen
+      | String s -> if Hashtbl.mem seen s then invalid ("has a duplicate: " ^ s) else Hashtbl.add seen s (); s
       | _ -> wrong "an array of strings"
     in
-    match v with Array [] -> invalid none | Array l -> List.fold_left add [] l | _ -> wrong "an array of strings"
+    match v with Array [] -> invalid none | Array l -> List.map read l | _ -> wrong "an array of strings"
   in
   let names (v : Bson.t) =
     match v with String s -> [ s ] | Array _ -> strings ~none:"must name at least one type" v | _ -> wrong "either a string or an array of strings"
@@ -85,14 +88,22 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
   let aliases v = List.concat_map (fun s -> type_codes (String s)) (names v) in
   let one_of codes = Some (at ~open_last:false (fun v -> List.memq (type_code v) codes)) in
   let has name = let path = Path.parse name in fun v -> Path.exists path ~open_last:false ~missing:false anything v in
-  let all_there names = all (List.map has names) in
+  (* Thousands of names can be asked for in a document of thousands of fields, so they are looked up together. Paths go their own way. *)
+  let together tests =
+    let names, paths = List.partition_map Fun.id tests in
+    let paths = all paths in
+    fun v ->
+      let fields = Wide.of_fields (Bson.fields v) in
+      List.for_all (fun (name, test) -> test (Wide.find fields name) v) names && paths v
+  in
+  let is_path name = Text.has name '.' and is_there = function Wide.At _ -> true | Nowhere -> false in
+  let there name = if is_path name then Either.Right (has name) else Left (name, fun found _ -> is_there found) in
   let property (name, schema) =
-    let path = Path.parse name in
-    if path.rest = None then let test = compile schema in fun v -> Path.exists path ~open_last:false ~missing:true test v
-    else
-      let at ~open_last test v = Path.exists path ~open_last ~missing:false test v in
-      let there = has name and test = compile ~at schema in
-      fun v -> test v || not (there v)
+    if is_path name then
+      let path = Path.parse name and there = has name in
+      let test = compile ~at:(fun ~open_last test v -> Path.exists path ~open_last ~missing:false test v) schema in
+      Either.Right (fun v -> test v || not (there v))
+    else let test = compile schema in Left (name, fun found _ -> match found with Wide.At (_, v) -> test v | Nowhere -> true)
   in
   let bound exclusive holds =
     number ();
@@ -136,12 +147,12 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
       let tests = List.map compile l in
       let rec go tests l = match (tests, l) with t :: tests, v :: l -> t v && go tests l | _ -> true in
       on_array (fun l -> go tests l)
-    | Document _ -> let test = compile arg in on_array (fun l -> List.for_all test l)
+    | Document _ -> let test = compile arg in on_array (List.for_all (fun v -> Pace.step (); test v))
     | _ -> wrong "an array or an object")
   | "additionalItems" -> (
     let test = schema_or_bool () in
     match List.assoc_opt "items" given with
-    | Some (Array known) -> on_array (fun l -> List.for_all test (List.filteri (fun i _ -> i >= List.length known) l))
+    | Some (Array known) -> let known = List.length known in on_array (fun l -> List.for_all test (List.filteri (fun i _ -> i >= known) l))
     | _ -> None)
   | "encrypt" ->
     if List.mem_assoc "type" given || List.mem_assoc "bsonType" given then invalid "implies a type and cannot stand beside another";
@@ -153,25 +164,28 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
     in
     Some (at ~open_last:false (function Binary { subtype = 6; data } -> fits data | _ -> false))
   | "encryptMetadata" -> if named () = [] then invalid "cannot be an empty object" else None
-  | "required" -> on_object (all_there (strings arg))
-  | "properties" -> on_object (all (List.map property (named ())))
+  | "required" -> on_object (together (List.map there (strings arg)))
+  | "properties" -> on_object (together (List.map property (named ())))
   | "patternProperties" ->
     let tests = List.map (fun (k, s) -> (name_pattern k, compile s)) (named ()) in
-    on_fields (fun d -> List.for_all (fun (k, v) -> List.for_all (fun (p, test) -> (not (Pattern.matches p k)) || test v) tests) d)
+    on_fields (List.for_all (fun (k, v) -> List.for_all (fun (p, test) -> Pace.step (); (not (Pattern.matches p k)) || test v) tests))
   | "additionalProperties" ->
     let test = schema_or_bool () in
-    let of_ key = match List.assoc_opt key given with Some (Bson.Document d) -> List.map fst d | _ -> [] in
-    let known = of_ "properties" and patterns = List.map name_pattern (of_ "patternProperties") in
-    let allowed (k, v) = List.exists (fun name -> String.equal name k) known || List.exists (fun p -> Pattern.matches p k) patterns || test v in
-    on_fields (fun d -> List.for_all allowed d)
+    let of_ key = match List.assoc_opt key given with Some (Bson.Document d) -> d | _ -> [] in
+    let known = Wide.of_fields (of_ "properties") and patterns = List.map (fun (k, _) -> name_pattern k) (of_ "patternProperties") in
+    let is_known k = is_there (Wide.find known k) || List.exists (fun p -> Pace.step (); Pattern.matches p k) patterns in
+    on_fields (List.for_all (fun (k, v) -> is_known k || test v))
   | "minProperties" -> let n = count () in on_fields (fun l -> List.compare_length_with l n >= 0)
   | "maxProperties" -> let n = count () in on_fields (fun l -> List.compare_length_with l n <= 0)
   | "dependencies" ->
     let then_ (v : Bson.t) =
-      match v with Array _ -> all_there (strings v) | Document _ -> compile v | _ -> wrong "made of objects and arrays"
+      match v with Array _ -> together (List.map there (strings v)) | Document _ -> compile v | _ -> wrong "made of objects and arrays"
     in
-    let one (k, v) = let there = has k and test = then_ v in fun v -> (not (there v)) || test v in
-    on_object (all (List.map one (named ())))
+    let one (k, v) =
+      let test = then_ v in
+      if is_path k then let there = has k in Either.Right (fun v -> (not (there v)) || test v) else Left (k, fun found v -> (not (is_there found)) || test v)
+    in
+    on_object (together (List.map one (named ())))
   | "allOf" -> Some (all (schemas ~at ()))
   | "anyOf" -> let l = schemas ~at () in Some (fun v -> List.exists (fun test -> test v) l)
   | "oneOf" -> let l = schemas ~at () in Some (fun v -> List.compare_length_with (List.filter (fun test -> test v) l) 1 = 0)
@@ -181,8 +195,8 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
     | Array [] -> invalid "cannot be an empty array"
     | Array l ->
       if not (unique l) then invalid "cannot contain duplicate values";
-      let l = List.map ordered l in
-      Some (at ~open_last:false (fun v -> let v = ordered v in List.exists (Bson.equal v) l))
+      let is_one = Fold.among (List.map ordered l) in
+      Some (at ~open_last:false (fun v -> is_one (ordered v)))
     | _ -> wrong "an array")
 
 (* MongoDB has another number for these *)

@@ -24,6 +24,24 @@ let%test_unit "what can be said of one" =
       refused 2 (fun () -> first "a");
       ignore (first "_id"))
 
+let%test_unit "so many and no more" =
+  with_client (fun _ run ->
+      let some ?(on = "c") ?(each = 1) from last =
+        let one k = let name = Printf.sprintf "f%d" (k / each) in d [ ("key", d [ (name, i 1) ]); ("name", s name) ] in
+        run [ ("createIndexes", s on); ("indexes", l (List.init (last - from + 1) (fun k -> one (k + from)))) ]
+      in
+      refused 67 (fun () -> some 1 64);
+      check "nothing is made then" (batch (run [ ("listCollections", i 1) ]) = []);
+      is "one is there already" "numIndexesAfter" (i 64) (some 1 63);
+      is "those that are there are no more" "note" (s "all indexes already exist") (some 1 63);
+      let too_many = ( = ) (Query.Refused.Refused (67, "add index fails, too many indexes for t.c key:{f64: 1}")) in
+      check_raises "one more" too_many (fun () -> some 64 64);
+      check_raises "or very many" too_many (fun () -> some 1 50_000);
+      refused 68 (fun () -> some ~on:"others" ~each:2 2 50_000);
+      ignore (run [ ("create", s "clustered"); ("clusteredIndex", d [ ("key", d [ ("_id", i 1) ]); ("unique", yes) ]) ]);
+      is "in a clustered one the documents are not counted" "numIndexesAfter" (i 64) (some ~on:"clustered" 1 64);
+      refused 67 (fun () -> some ~on:"clustered" 65 65))
+
 let%test_unit "which fields a wildcard stands for" =
   with_client (fun _ run ->
       let make ?(name = "w") key fields = run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d key); ("name", s name); ("wildcardProjection", fields) ] ]) ] in

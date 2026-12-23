@@ -52,8 +52,8 @@ val timed : t -> Top.t
 
 (** {1 What ends} *)
 
-val end_session : t -> string -> unit
-(** With its transaction and its cursors. *)
+val end_sessions : t -> string list -> unit
+(** With their transactions and their cursors. *)
 
 val look_after : t -> unit
 (** Ends sessions, transactions, cursors and snapshots that nobody uses, and connections that do not take what they are sent, as long as

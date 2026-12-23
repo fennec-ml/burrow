@@ -31,10 +31,10 @@ let along names = function
     | _ -> Computed (fun env -> at env names (f env)))
 
 (* The clock is asked once, when the time is first wanted. *)
-let at_one_time (vars : Vars.t) = if List.mem_assoc "NOW" vars.named then vars else Vars.and_ [ ("NOW", ref missing) ] vars
+let at_one_time vars = if Option.is_some (Vars.find vars "NOW") then vars else Vars.and_ [ ("NOW", ref missing) ] vars
 
 let now scope =
-  let time = List.assoc "NOW" scope.vars.named in
+  let time = Option.get (Vars.find scope.vars "NOW") in
   match !time with
   | Date ms -> ms
   | _ -> let ms = !Calendar.now () in time := Date ms; ms
@@ -45,7 +45,7 @@ let variable scope name =
     scope.frame.used <- t :: scope.frame.used;
     t
   | None -> (
-    match (name, List.assoc_opt name scope.vars.named) with
+    match (name, Vars.find scope.vars name) with
     | "NOW", _ -> Constant (Date (now scope))
     | _, Some cell -> if scope.vars.fixed then Constant !cell else Computed (fun _ -> !cell)
     | ("ROOT" | "CURRENT"), None -> if scope.vars.scored then Computed (fun env -> Scored.bare env.root) else Computed (fun env -> env.root)
@@ -65,7 +65,8 @@ let path scope s =
   else if s = "$" then refuse 16872 "'$' is no path"
   else
     (* CURRENT is one of its names *)
-    match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars.named) with
+    let is_another = List.mem_assoc "CURRENT" scope.locals || Option.is_some (Vars.find scope.vars "CURRENT") in
+    match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), is_another) with
     | [ name ], false -> Computed (fun env -> match env.root with Document d -> field name d | _ -> missing)
     | names, _ -> along names (variable scope "CURRENT")
 
@@ -82,7 +83,8 @@ let document fields =
   else Computed (fun env -> Document (present env fields))
 
 let array terms =
-  let values env = Bson.Array (List.map (fun t -> or_null (value env t)) terms) in
+  let all = many terms in
+  let values env = Bson.Array (List.map (fun t -> or_null (value env t)) all) in
   if List.for_all is_constant terms then Constant (values nowhere) else Computed values
 
 (* ---- operators -------------------------------------------------------------------------- *)
@@ -93,7 +95,9 @@ let operator op =
     [ Arithmetic.find; Logic.find; Strings.find; Regexes.find; Types.find; Convert.find; Extended.find; Objects.find; Arrays.find; Loops.find;
       Sets.find; Gather.find; Dates.find; Hashes.find; Vectors.find; Fresh.find ]
 
-let rec build scope e = match term scope e with Constant v when scope.late -> Computed (fun _ -> v) | t -> t
+let rec build scope e =
+  Pace.step ();
+  match term scope e with Constant v when scope.late -> Computed (fun _ -> v) | t -> t
 
 and term scope (e : Bson.t) =
   match e with
@@ -104,7 +108,6 @@ and term scope (e : Bson.t) =
   | Document fields ->
     let seen = Hashtbl.create 8 in
     let add read (name, e) =
-      Pace.step ();
       Path.check_name name;
       if String.contains name '.' then refuse 16412 "'%s' is a path, and no name for a field" name;
       if Hashtbl.mem seen name then refuse 16406 "there are two fields '%s'" name;

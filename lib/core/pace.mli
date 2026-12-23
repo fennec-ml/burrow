@@ -11,10 +11,14 @@ val now : unit -> unit
 (** @raise e whatever ends the work that this is a part of *)
 
 val at : int -> unit
-(** {!now}, for every 256th turn of a loop. *)
+(** {!now}, once in so many {!turns} of a loop. *)
+
+val turns : int ref
+(** How many that are, which is a power of two. A turn can compare two numbers or go through a million, and who measures how long it is from
+    one {!now} to the next can have more of them. *)
 
 val step : unit -> unit
-(** {!now}, for every 256th call: where a function calls itself for what is inside, as with the arrays in an array, and so has no turns
+(** The same, for so many calls: where a function calls itself for what is inside, as with the arrays in an array, and so has no turns
     to count. A value can have another one in it twice, which has another one in it twice: it is small, and goes on for ever. *)
 
 val after : int -> unit

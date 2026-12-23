@@ -110,4 +110,36 @@ let%test_unit "what is wide takes no longer for each of its fields" =
       update "$pullAll" (d [ ("$pullAll", d [ ("l", values) ]) ]);
       first "an empty array" "l" (l []) [ ("find", s "wide") ])
 
+(* a mark of the clock at each 16th, and then as it takes: at each one here *)
+let%test_unit "a loop asks as often as its turns are long" =
+  Eio_main.run @@ fun _ ->
+  let running = Running.start () and looks = ref 0 in
+  Burrow.Turns.taking (fun () -> incr looks; Running.look running) (fun () -> for k = 0 to 99 do Unix.sleepf 0.001; Query.Pace.at k done);
+  check (Printf.sprintf "%d times" !looks) (!looks > 50)
+
+(* {ping: 1, comment: {"": null, "": null, ...}}, where two bytes become six words *)
+let of_nulls n =
+  let nulls = "\003comment\000" ^ int32 (5 + (2 * n)) ^ String.concat "" (List.init n (fun _ -> "\010\000")) ^ "\000" in
+  let fields = "\016ping\000" ^ int32 1 ^ nulls ^ "\002$db\000" ^ int32 2 ^ "t\000" in
+  let body = int32 0 ^ "\000" ^ int32 (5 + String.length fields) ^ fields ^ "\000" in
+  int32 (16 + String.length body) ^ int32 7 ^ int32 0 ^ int32 2013 ^ body
+
+let%test_unit "others go on while a long message is read, and it takes no more memory than a command" =
+  let answered ?max_command_memory n =
+    (* what counts is how much the heap grows *)
+    Gc.compact ();
+    with_server ?max_command_memory (fun server ->
+        let client = socket server and answer = ref "" and long = of_nulls n in
+        let had = turns server (fun () -> client.write long; answer := message client) in
+        let first = Result.get_ok (Frame.parse !answer).command in
+        client.write (of_nulls 1);
+        is "the next one" "ok" (i 1) (Result.get_ok (Frame.parse (message client)).command);
+        (first, had))
+  in
+  let answer, had = answered 1_500_000 in
+  is "read" "ok" (i 1) answer;
+  check (Printf.sprintf "others had only %d turns" had) (had > 3);
+  let answer, _ = answered ~max_command_memory:30_000_000 1_500_000 in
+  is "too large" "code" (i 146) answer
+
 let () = exit (run ())
