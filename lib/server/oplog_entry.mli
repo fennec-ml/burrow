@@ -2,7 +2,7 @@
 
     {[
       Oplog_entry.documents ~db:"shop" ~of_:2 [ inserted; changed ]
-      (* [{op: "c", ns: "admin.$cmd", o: {applyOps: [{op: "i", ns: "shop.orders", ...}, {op: "u", ...}]}, ts: ..., t: 1, v: 2, wall: ...}] *)
+      (* {op: "c", ns: "admin.$cmd", o: {applyOps: [ {op: "i", ns: "shop.orders", ...}, {op: "u", ...} ]}, ts: ..., t: 1, v: 2, wall: ...} *)
     ]} *)
 
 open Burrow

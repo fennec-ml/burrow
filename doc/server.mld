@@ -1,0 +1,94 @@
+{0 A server of its own}
+
+[burrow] is a program that takes the place of a [mongod]. It has the options, the configuration file, the log and the exit codes of one, so scripts, drivers and
+tools stay as they are.
+
+{1 Start it}
+
+It is one file, for Linux and macOS, that needs nothing else on the machine. The releases have it, and [opam install burrow] builds it.
+
+{v
+burrow --dbpath /var/lib/burrow
+burrow --memory                      keeps nothing, for tests
+docker run -d -p 27017:27017 -v data:/data/db ghcr.io/fennec-ml/burrow
+v}
+
+Then [mongosh] and every driver find it on [localhost:27017]. [burrow --help] has the options, and [burrow ping] says whether it answers.
+
+{1 In the place of a mongod}
+
+{ul
+{- {b A script, a unit, a configuration file}: write [burrow] instead of [mongod].}
+{- {b Docker}: the image takes the environment, the volumes and the scripts in [/docker-entrypoint-initdb.d] that the image [mongo] takes, and
+   [MONGO_INITDB_ROOT_USERNAME] makes the first user. It has no shell. With the tag [mongosh] it has one, and [mongosh] as well, for scripts and health checks
+   that call them.}
+{- {b Testcontainers}: that same tag, as in [new MongoDBContainer("ghcr.io/fennec-ml/burrow:mongosh")].}
+{- {b mongodb-memory-server}: [MONGOMS_SYSTEM_BINARY=/usr/local/bin/burrow].}
+{- {b Meteor}: [MONGO_URL], with [--replSet] for live queries. Those with a [limit] hear at once if [MONGO_OPLOG_URL] is there as well.}}
+
+Burrow does not read the files of a [mongod]. The data comes over with MongoDB's own tools, with its indexes, views and users, and goes back in the same way:
+
+{v
+mongodump    --uri mongodb://old --out dump
+mongorestore --uri mongodb://new dump
+v}
+
+From a replica set, [--oplog] and then [--oplogReplay] take along what others write meanwhile.
+
+{1 Users}
+
+Without [--auth] whoever reaches the port may do everything, and only programs on the same machine reach it. For others, name an address with [--bind_ip], ask for a
+login with [--auth], and use [--tlsMode requireTLS]. As long as there is no user, the first one can be made from the same machine:
+
+{v
+use admin
+db.createUser({ user: "root", pwd: passwordPrompt(), roles: ["root"] })
+v}
+
+All commands about users and roles are there, with MongoDB's built-in roles. Of a password only what SCRAM-SHA-256 and SCRAM-SHA-1 need is kept.
+
+{1 Transactions and change streams}
+
+They need a replica set, as with a [mongod]: [--replSet main], and once [rs.initiate()] in [mongosh]. It has one member. [local.oplog.rs] is there for programs that
+follow it.
+
+{1 What is different}
+
+{ul
+{- It is one server. There are no other members, no elections and no shards.}
+{- It runs no JavaScript: [$where], [$function], [$accumulator] and [mapReduce] are refused.}
+{- Texts are compared byte for byte. A collation other than [simple] is refused.}
+{- Encrypted fields are not there, nor is what only Atlas has, such as [$search] and [$vectorSearch].}
+{- A database lets one write happen at a time. They are short, and a read never waits for them.}
+{- A database has at most 4096 collections and indexes.}
+{- [serverStatus] and its like tell what there is to tell, and that is nothing of WiredTiger.}
+{- With TLS, a client that uses MongoDB's C driver has to name the server and not its address.}}
+
+What is not there is refused with MongoDB's number for it. An option that only tunes a [mongod] is taken, and the log says that it makes no difference.
+
+What a power failure can take is the same: the last tenth of a second, unless a write asks for [j: true] or [w: "majority"], which is what clients of a
+replica set do if they say nothing.
+
+{1 How large, how fast}
+
+On an Apple M5 with other programs running, against [mongod] 8.3.3:
+
+{t
+|                                            | [burrow] | [mongod] |
+|--------------------------------------------|---------:|---------:|
+| the program                                |    11 MB |   167 MB |
+| from its start to the first answer         |    14 ms |  1700 ms |
+| memory, idle                               |    14 MB |   102 MB |
+| processor time of a [find] by [_id]        |    41 µs |    87 µs |
+| of the first 20 in a sorted feed           |    70 µs |   167 µs |
+| of counting 4000 by an index               |    48 µs |   770 µs |
+| of grouping 20 000                         |   5.8 ms |  12.2 ms |
+| of an [insertOne], with four indexes       |    71 µs |   105 µs |
+| of an [updateOne] by [_id]                 |    46 µs |    96 µs |
+}
+
+{1 The log and signals}
+
+The log has the lines of a [mongod], in JSON, with the same numbers for the same events: 23016 says that it waits for connections, 51803 that a command was slow.
+[SIGUSR1] begins a new file. [SIGTERM], [SIGINT] and the command [shutdown] end it as soon as all clients have their answers, and a second signal at once. After a
+crash it goes on where it was, with nothing to repair.
