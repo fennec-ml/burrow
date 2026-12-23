@@ -44,7 +44,7 @@ let variable scope name =
     match (name, List.assoc_opt name scope.vars) with
     | "NOW", _ -> Constant (Date (now scope))
     | _, Some cell -> Computed (fun _ -> !cell)
-    | ("ROOT" | "CURRENT"), None -> Computed (fun env -> env.root)
+    | ("ROOT" | "CURRENT"), None -> if Scored.is_known scope.vars then Computed (fun env -> Scored.bare env.root) else Computed (fun env -> env.root)
     | "REMOVE", None -> Constant missing
     | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
     | "USER_ROLES", None -> Constant (Array [])

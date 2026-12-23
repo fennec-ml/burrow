@@ -3,7 +3,8 @@
 type t = {
   mutable log_level : int;  (** from 1 on, every command is told as if it was slow *)
   mutable quiet : bool;  (** connections that come and go are not told *)
-  mutable slow_ms : int option;  (** commands that take longer are told as {!Event.Slow} *)
+  mutable slow_ms : int option;  (** commands that take longer are told as {!Event.Slow}, and none if there is no such time *)
+  mutable sample_rate : float;  (** how many of them, from 0 to 1 *)
   mutable transaction_seconds : int;  (** a transaction that is open longer is aborted *)
   mutable lock_ms : int;  (** how long a transaction waits for others that write *)
   mutable cursor_ms : int;  (** a cursor that nobody uses for longer is closed *)
@@ -18,8 +19,16 @@ type t = {
 
 val usual_expire_seconds : int
 
+val usual_slow_ms : int
+
 val is_slow : t -> float -> bool
-(** Whether a command that took so many seconds is to be told. *)
+(** Whether so many seconds are many. *)
+
+val is_in_sample : t -> bool
+(** Whether one of the slow ones is among those that count, as chance has it. *)
+
+val is_told : t -> slow:bool -> bool
+(** Whether the one who opened the endpoint hears of such a command. *)
 
 val usual : ?slow_ms:int -> ?command_memory:int -> unit -> t
 (** As MongoDB has them. It has no limit for a whole command, but one for each part of it; here that is 1 GB. *)

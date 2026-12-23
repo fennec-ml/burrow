@@ -72,9 +72,9 @@ let check_pages file =
   and table ~key ~flags ~data = if flags land 2 = 2 then walk key (tree file data) (fun ~key:_ ~flags:_ ~data:_ -> ()) in
   walk "the tables" m.main table;
   walk "the free ones" m.free (fun ~key ~flags:_ ~data ->
-      let by = u64 key 0 in
-      if by > m.id then failwith (Printf.sprintf "transaction %d freed something, after %d" by m.id);
-      for k = 1 to u64 file data do take (Printf.sprintf "the list of %d" by) (u64 file (data + (8 * k))) done);
+      let by = String.get_int64_le key 0 and pages = u64 file data in
+      if Int64.to_int by > m.id || (by = -1L && pages > 0) then failwith (Printf.sprintf "transaction %Ld freed something, after %d" by m.id);
+      for k = 1 to pages do take (Printf.sprintf "the list of %Ld" by) (u64 file (data + (8 * k))) done);
   Array.iteri (fun page what -> if page > 1 && what = "" then failwith (Printf.sprintf "page %d is lost" page)) seen
 
 (* ---- documents, indexes and the log --------------------------------------------------------------------------------------- *)

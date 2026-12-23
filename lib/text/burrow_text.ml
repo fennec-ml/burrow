@@ -1,0 +1,38 @@
+open Query
+
+let explained (search : Search.t) =
+  let strings l = Bson.Array (List.map Bson.str l) and phrases l = List.map (fun (phrase : Search.phrase) -> phrase.text) l in
+  Bson.doc
+    [ ("terms", strings (Option.value ~default:search.terms search.exact));
+      ("negatedTerms", strings search.not_terms);
+      ("phrases", strings (phrases search.phrases));
+      ("negatedPhrases", strings (phrases search.not_phrases)) ]
+
+let search (fields : Fields.t) ({ search; language; case; diacritics } : Text_index.asked) : Text_index.search =
+  let known name =
+    match Language.of_name name with Some language -> language | None -> Refused.refuse 2 "unsupported language: \"%s\" for text index version 3" name
+  in
+  let search = Search.make ~case ~diacritics ~language:(Option.fold ~none:fields.language ~some:known language) search in
+  let query prefix = { Finding.fields; search; prefix } in
+  { score = One.score fields search;
+    count = (fun ~prefix lookup -> Finding.count (query prefix) lookup);
+    all = (fun ~prefix ~scored -> Finding.all (query prefix) ~scored);
+    best = (fun ~prefix -> Finding.best (query prefix));
+    explained = explained search }
+
+let make keys ~options : Text_index.t =
+  let { Options.keys; ordinary; before; options; fields } = Options.read keys ~options in
+  { keys;
+    ordinary;
+    before;
+    options;
+    reads = Fields.first_names fields;
+    check = (fun doc -> Fields.iter fields doc (fun _ ~weight:_ _ -> ()));
+    same = Fields.same fields;
+    number = Index.number;
+    write = Index.write fields;
+    tidy = Index.tidy;
+    search = search fields;
+    memory = Table.in_memory }
+
+let install () = Text_index.library := Some make

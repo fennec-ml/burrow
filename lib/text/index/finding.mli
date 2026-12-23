@@ -1,0 +1,15 @@
+(** The documents of an index that a search is about. *)
+
+type query = {
+  fields : Fields.t;
+  search : Search.t;
+  prefix : string;  (** what every word of the index begins with that counts here *)
+}
+
+val all : query -> scored:bool -> Query.Text_index.reading
+(** In the order in which they came. *)
+
+val best : query -> Query.Text_index.reading
+(** The best first. *)
+
+val count : query -> Query.Text_index.lookup -> int

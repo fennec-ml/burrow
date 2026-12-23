@@ -34,6 +34,7 @@ type node =
   | And of node list
   | Or of node list
   | Nor of node list
+  | Text of Text_index.asked
   | Doc of { reads : string list option; holds : Bson.t -> bool }
 
 (* ---- a value against a condition: what the condition alone says is found out once ----------- *)
@@ -134,7 +135,7 @@ let rec simplify node =
       simplify (Field (path, In (Array.of_list (List.sort_uniq Bson.compare values), patterns)))
     | l -> if List.exists (function And [] -> true | _ -> false) l then And [] else Or l)
   | Nor l -> ( match simplify (Or l) with And [] -> Or [] | Or [] -> And [] | _ -> node)
-  | Doc _ -> node
+  | Text _ | Doc _ -> node
 
 (* the answer of a condition that has the same one for every value *)
 and foregone = function
@@ -148,6 +149,8 @@ and foregone = function
 (* [$near] is about all the documents together, and no part of another condition *)
 let misplaced () = refuse 2 "geo $near must be top-level expr"
 let rec has_near = function Field (_, Near _) -> true | And l | Or l | Nor l -> List.exists has_near l | _ -> false
+
+let rec texts = function Text asked -> [ asked ] | And l | Or l -> List.concat_map texts l | Field _ | Nor _ | Doc _ -> []
 
 (* ---- reading a selector --------------------------------------------------------- *)
 
@@ -254,7 +257,8 @@ and operator all (name, (v : Bson.t)) =
     | Regex _ -> [ Not (condition v) ]
     | Document ((("$near" | "$nearSphere"), _) :: _) -> misplaced ()
     | Document (_ :: _ as operators) -> [ Not (List.concat_map (operator operators) operators) ]
-    | _ -> refuse 2 "$not needs a regex or a document of operators")
+    | Document [] -> refuse 2 "$not argument must be a non-empty object"
+    | _ -> refuse 2 "$not argument must be a regex or an object")
   | "$regex" -> [ Regex (regex all) ]
   | "$options" -> if List.mem_assoc "$regex" all then [] else refuse 2 "$options needs a $regex"
   | "$type" -> [ Type (Schema.type_codes v) ]
@@ -318,16 +322,18 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
     match v with
     | Array (_ :: _ as l) ->
       List.map (function Bson.Document _ as s -> read ~nested ?vars s | _ -> refuse 2 "%s argument's entries must be objects" name) l
-    | _ -> refuse 2 "%s argument must be a non-empty array" name
+    | Array [] -> refuse 2 "%s argument must be a non-empty array" name
+    | _ -> refuse 2 "%s argument must be an array" name
   in
   let field () = match condition v with [ c ] -> Field (name, c) | cs -> And (List.map (fun c -> Field (name, c)) cs) in
   match name with
   | "$and" -> And (list ())
   | "$or" -> Or (list ())
-  | "$nor" -> Nor (list ())
+  | "$nor" -> let l = list () in if List.exists (fun node -> texts node <> []) l then refuse 2 "text expression not allowed in nor" else Nor l
   | "$expr" | "$where" | "$text" | "$sampleRate" when nested -> refuse 2 "%s can only be applied to the top-level document" name
   | "$expr" ->
-    let e = Expr.compile ?vars v in
+    (* it may ask for a score, but gets none *)
+    let e = Expr.compile ~vars:(Scored.known (Option.value ~default:[] vars)) v in
     Doc { reads = Expr.fields v; holds = (fun doc -> Expr.truthy (Expr.run e doc)) }
   | "$jsonSchema" -> Doc { reads = None; holds = Schema.compile v }
   | "$comment" -> And []
@@ -339,9 +345,10 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
     | Some rate when rate >= 0. && rate <= 1. -> Doc { reads = Some []; holds = (fun _ -> Id.random () < rate) }
     | _ -> refuse 2 "$sampleRate needs a number from 0 to 1")
   | "$where" -> refuse 2 "$where runs JavaScript, which is not supported; $expr does most of what it is for"
-  | "$text" -> refuse 27 "text index required for $text query"
+  | "$text" -> Text (Text_index.asked v)
   | "$ref" | "$id" | "$db" -> Field (name, Eq v)
-  | _ when Bson.is_operator_key name -> refuse 2 "unknown top level operator: %s" name
+  | _ when Bson.is_operator_key name ->
+    refuse 2 "unknown top level operator: %s. If you have a field name that starts with a '$' symbol, consider using $getField or $setField." name
   | _ -> field ()
 
 (* Where there are many of them others go on in between: each may have to go through all of a large document. *)
@@ -363,6 +370,7 @@ and prepare = function
     (* many values of one field are found faster as an [$in] *)
     match if Wide.few l then node else simplify node with Field _ as one -> prepare one | _ -> Any (prepare_all false l))
   | Nor l -> None_of (prepare_all false l)
+  | Text _ -> Whole (fun _ -> refuse 27 "text index required for $text query")
   | Doc { holds; _ } -> Whole holds
 
 and passes test doc =
@@ -377,19 +385,37 @@ and passes test doc =
 and passes_all l doc = match l with [] -> true | t :: rest -> passes t doc && passes_all rest doc
 and passes_any l doc = match l with [] -> false | t :: rest -> passes t doc || passes_any rest doc
 
-type t = { node : node; test : test; selector : Bson.t; near : near option }
+type t = { node : node; test : test; selector : Bson.t; near : near option; text : text option }
 and near = { field : string; centre : Geo.centre; others : t }
+and text = { asked : Text_index.asked; beside : node list option }
+
+let of_nodes selector nodes = { node = And nodes; test = prepare (And nodes); selector; near = None; text = None }
 
 let near_of selector node =
   let conjuncts = match simplify node with And l -> l | node -> [ node ] in
   let near, others = List.partition_map (function Field (name, Near centre) -> Left (name, centre) | n -> if has_near n then misplaced () else Right n) conjuncts in
   match near with
-  | [ (field, centre) ] -> Some { field; centre; others = { node = And others; test = prepare (And others); selector; near = None } }
+  | [ (field, centre) ] -> Some { field; centre; others = of_nodes selector others }
   | _ -> refuse 2 "Too many geoNear expressions"
+
+let text_of node asked =
+  if has_near node then refuse 2 "text and geoNear not allowed in same query";
+  match asked with
+  | [ asked ] ->
+    let conjuncts = match simplify node with And l -> l | node -> [ node ] in
+    let itself, beside = List.partition (function Text _ -> true | _ -> false) conjuncts in
+    { asked; beside = (if itself = [] then None else Some beside) }
+  | _ -> refuse 2 "Too many text expressions"
 
 let compile ?vars selector =
   let node = read ?vars selector in
-  { node; test = prepare node; selector; near = (if has_near node then near_of selector node else None) }
+  let near = if has_near node then near_of selector node else None and text = match texts node with [] -> None | asked -> Some (text_of node asked) in
+  { node; test = prepare node; selector; near; text }
+
+let with_text t node =
+  let rec put = function Text _ -> node | And l -> And (List.map put l) | Or l -> Or (List.map put l) | other -> other in
+  let node = put t.node in
+  { t with node; test = prepare node; text = None }
 
 let matches t doc = passes t.test doc
 let node t = t.node
@@ -409,6 +435,7 @@ let test t = if is_long t.test then Whole (passes t.test) else t.test
 let rec missing = function Not l -> not (List.for_all missing l) | c -> holds_missing c
 let source t = t.selector
 let near t = t.near
+let text t = t.text
 let distance { field; centre; _ } = let path = Path.parse field in fun doc -> fst (Geo.nearest centre path doc)
 let condition v = condition v
 let element v = inside (inner v)
@@ -423,7 +450,7 @@ let fields t =
     | Field (name, _) -> Path.top name :: found
     | And l | Or l | Nor l -> List.fold_left go found l
     | Doc { reads = Some names; _ } -> List.rev_append names found
-    | Doc { reads = None; _ } -> raise Whole
+    | Text _ | Doc { reads = None; _ } -> raise Whole
   in
   match go [] t.node with names -> Some (List.sort_uniq String.compare names) | exception Whole -> None
 

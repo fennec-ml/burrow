@@ -3,6 +3,9 @@ open Burrow_core.Query
 (* ---- the rule for all years after the last known change: CET-1CEST,M3.5.0,M10.5.0/3 ------------ *)
 
 type day = Month_week of int * int * int | Julian of int | Zero_based of int
+
+type clocks = { ahead : int; is_summer : bool }  (** in seconds *)
+
 type rule = { standard : int; summer : (int * (day * int) * (day * int)) option }
 
 exception No
@@ -84,16 +87,16 @@ let moment year (day, time) =
 
 let by_rule rule at =
   match rule.summer with
-  | None -> rule.standard
+  | None -> { ahead = rule.standard; is_summer = false }
   | Some (ahead, from, until) ->
     let year = (Calendar.parts Calendar.utc (Int64.mul (Int64.of_int (at + rule.standard)) 1000L)).year in
     let a = moment year from - rule.standard and b = moment year until - ahead in
-    let summer = if a < b then at >= a && at < b else at >= a || at < b in
-    if summer then ahead else rule.standard
+    let is_summer = if a < b then at >= a && at < b else at >= a || at < b in
+    { ahead = (if is_summer then ahead else rule.standard); is_summer }
 
 (* ---- the file ------------------------------------------------------------------------------------- *)
 
-type file = { changes : int array; offsets : int array; first : int; rule : rule option }
+type file = { changes : int array; clocks : clocks array; first : clocks; rule : rule option }
 
 let parse s =
   let int32 at = Int32.to_int (String.get_int32_be s at) in
@@ -106,12 +109,13 @@ let parse s =
   let at, width = if s.[4] >= '2' then (size (header 0) 4, 8) else (0, 4) in
   let ((_, _, _, times, types, _) as counts) = header at in
   let data = at + 44 in
-  let offset i =
+  let clocks i =
     if i >= types then raise No;
-    int32 (data + (times * (width + 1)) + (6 * i))
+    let at = data + (times * (width + 1)) + (6 * i) in
+    { ahead = int32 at; is_summer = s.[at + 4] <> '\000' }
   in
   let changes = Array.init times (fun i -> if width = 8 then Int64.to_int (String.get_int64_be s (data + (8 * i))) else int32 (data + (4 * i))) in
-  let offsets = Array.init times (fun i -> offset (Char.code s.[data + (times * width) + i])) in
+  let after = Array.init times (fun i -> clocks (Char.code s.[data + (times * width) + i])) in
   let rule =
     if width = 4 then None
     else
@@ -120,15 +124,15 @@ let parse s =
       | Some until when until > from -> ( try Some (parse_rule (String.sub s from (until - from))) with No -> None)
       | _ -> None
   in
-  { changes; offsets; first = offset 0; rule }
+  { changes; clocks = after; first = clocks 0; rule }
 
-let offset z at =
+let clocks z at =
   let n = Array.length z.changes in
   if n = 0 || at >= z.changes.(n - 1) then
-    match z.rule with Some rule -> by_rule rule at | None -> if n = 0 then z.first else z.offsets.(n - 1)
+    match z.rule with Some rule -> by_rule rule at | None -> if n = 0 then z.first else z.clocks.(n - 1)
   else if at < z.changes.(0) then z.first
   else
-    let rec go lo hi = if hi - lo <= 1 then z.offsets.(lo) else let mid = (lo + hi) / 2 in if at >= z.changes.(mid) then go mid hi else go lo mid in
+    let rec go lo hi = if hi - lo <= 1 then z.clocks.(lo) else let mid = (lo + hi) / 2 in if at >= z.changes.(mid) then go mid hi else go lo mid in
     go 0 n
 
 let folders = ref [ "/usr/share/zoneinfo"; "/usr/lib/zoneinfo"; "/usr/share/lib/zoneinfo"; "/etc/zoneinfo" ]
@@ -165,9 +169,9 @@ let zone name =
       z
   in
   Option.map
-    (fun z ms ->
-      let seconds = Int64.to_int (if ms < 0L then Int64.pred (Int64.div (Int64.succ ms) 1000L) else Int64.div ms 1000L) in
-      Int64.of_int (1000 * offset z seconds))
+    (fun z ->
+      let clocks ms = clocks z (Int64.to_int (if ms < 0L then Int64.pred (Int64.div (Int64.succ ms) 1000L) else Int64.div ms 1000L)) in
+      { Calendar.ahead = (fun ms -> 1000 * (clocks ms).ahead); is_summer = (fun ms -> (clocks ms).is_summer) })
     zone
 
 let now () = Int64.of_float (Unix.gettimeofday () *. 1000.)

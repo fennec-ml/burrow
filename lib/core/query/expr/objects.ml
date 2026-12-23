@@ -48,7 +48,7 @@ let set c =
     | String s when Bson.is_operator_key s ->
       refuse 4161108 "%s takes a name and no path: write {$literal: '%s'} if this is one" c.op s
     | Document [ (("$literal" | "$const"), v) ] -> written v
-    | (Document _ | Array _) as v -> needs 4161106 c.op a_name v
+    | (Document (_ :: _) | Array _) as v -> needs 4161106 c.op a_name v
     | v -> written v
   in
   Computed

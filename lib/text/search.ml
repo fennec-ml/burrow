@@ -1,0 +1,77 @@
+type phrase = { text : string; folded : string; turkish : string }
+
+type t = {
+  language : Language.t;
+  case : bool;
+  diacritics : bool;
+  terms : string list;
+  phrases : phrase list;
+  not_terms : string list;
+  not_phrases : phrase list;
+  exact : string list option;
+}
+
+(* ---- what is written there ----------------------------------------------------------------------------- *)
+
+type written = { words : string list; quoted : string list; not_words : string list; not_quoted : string list }
+
+(* MongoDB does not count a tab among them. *)
+let is_blank = function ' ' | '\n' | '\011' | '\012' | '\r' -> true | _ -> false
+
+let read (language : Language.t) text =
+  let text = Words.text_of text in
+  let found = ref { words = []; quoted = []; not_words = []; not_quoted = [] } in
+  let excluded = ref false in
+  let quote = ref None in
+  let part first last = String.sub text first (last - first) in
+  let after_blank at = if !quote = None && (at = 0 || is_blank text.[at - 1]) then excluded := false in
+  let phrase first last =
+    let text = part first last in
+    found := if !excluded then { !found with not_quoted = text :: !found.not_quoted } else { !found with quoted = text :: !found.quoted }
+  in
+  let sign at =
+    let starts = at = 0 || is_blank text.[at - 1] in
+    after_blank at;
+    match (text.[at], !quote) with
+    | '"', None -> quote := Some (at + 1)
+    | '"', Some first ->
+        phrase first at;
+        quote := None
+    | '-', None when starts -> excluded := true
+    | _ -> ()
+  in
+  let seen = ref 0 in
+  let signs_until at = for at = !seen to at - 1 do sign at done in
+  let word first last =
+    signs_until first;
+    seen := last;
+    after_blank first;
+    let word = part first last in
+    if not !excluded then found := { !found with words = word :: !found.words }
+    else if !quote = None then found := { !found with not_words = word :: !found.not_words }
+  in
+  Words.iter ~apostrophe:language.apostrophe text word;
+  signs_until (String.length text);
+  !found
+
+(* ---- what it asks for ------------------------------------------------------------------------------------- *)
+
+(* To MongoDB the case of a phrase never counts in a Turkish text. *)
+let folded ~turkish ~case ~diacritics text = Letters.fold ~turkish ~case:(case && not turkish) ~diacritics text
+
+let make ?(case = false) ?(diacritics = false) ~language text =
+  let { words; quoted; not_words; not_quoted } = read language text in
+  let that_count = List.filter (fun word -> not (Language.leaves_out language word)) in
+  let terms ~case ~diacritics words = List.sort_uniq String.compare (List.map (Language.stem ~case ~diacritics language) (that_count words)) in
+  let phrase text = { text; folded = folded ~turkish:false ~case ~diacritics text; turkish = folded ~turkish:true ~case ~diacritics text } in
+  { language;
+    case;
+    diacritics;
+    terms = terms ~case:false ~diacritics:false words;
+    phrases = List.rev_map phrase quoted;
+    not_terms = terms ~case ~diacritics not_words;
+    not_phrases = List.rev_map phrase not_quoted;
+    exact = (if case || diacritics then Some (terms ~case ~diacritics words) else None) }
+
+let fold { case; diacritics; _ } (language : Language.t) text = folded ~turkish:language.turkish ~case ~diacritics text
+let in_language (language : Language.t) phrase = if language.turkish then phrase.turkish else phrase.folded

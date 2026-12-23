@@ -359,7 +359,7 @@ let has_all facts (spec : Key.spec) =
       | Ordered | Hashed -> (not spec.sparse) || asked (fun field _ -> Facts.implied facts (Field (field.name, Exists)))
       (* without a place a document is not in it *)
       | Sphere | Plane -> asked (fun field at -> field.is_place && List.exists (fun f -> at f && Covered.asked spec.frame f.condition <> None) facts)
-      | Wildcard -> false)
+      | Wildcard | Text -> false)
   && match spec.partial with None -> true | Some (_, filter) -> Facts.implied facts (Matcher.node filter)
 
 (* what is said of each document in it, so that nobody has to ask again *)

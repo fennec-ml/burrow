@@ -17,6 +17,9 @@ typedef struct burrow_disk burrow_disk;
 burrow_disk *burrow_disk_open(int fd);
 void burrow_disk_close(burrow_disk *);
 
+/* Where in memory this part of the file is to be written, or NULL if it has to be written by the call that follows. */
+void *burrow_disk_place(burrow_disk *, size_t size, off_t at);
+
 /* [size] is that of all parts together. */
 int burrow_disk_write(burrow_disk *, const struct iovec *parts, int n, size_t size, off_t at);
 
