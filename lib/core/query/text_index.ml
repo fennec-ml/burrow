@@ -46,6 +46,8 @@ let prefix values =
   let all = String.concat "" (List.map Key_codec.encode values) in
   if String.length all < longest then (all, true) else (String.sub all 0 longest, false)
 
+type inspection = { terms : document -> int option; others : unit -> int }
+
 type t = {
   keys : Bson.t;
   ordinary : (string * Bson.t) list;
@@ -58,7 +60,9 @@ type t = {
   number : table -> string -> int option;
   write : table -> gone:string list -> come:document list -> unit;
   tidy : table -> bool;
+  inspect : table -> inspection;
   search : asked -> search;
+  everything : unit -> search;
   memory : memory;
 }
 
@@ -82,7 +86,9 @@ let unusable keys options =
     number = missing;
     write = missing;
     tidy = missing;
+    inspect = missing;
     search = missing;
+    everything = missing;
     memory = ({ table; edited = missing } : memory) }
 
 let make ?(stored = false) keys ~options =

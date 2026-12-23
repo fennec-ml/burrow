@@ -35,7 +35,8 @@ let entries (table : Table.t) t ~from =
 let starting table t prefix =
   List.of_seq (Seq.take_while (fun entry -> String.starts_with ~prefix entry.word) (entries table t ~from:prefix))
 
-let list_page (table : Table.t) id number = Option.value ~default:"" (table.find (lists_of id ^ Table.number number))
+let list_page (table : Table.t) id number =
+  match table.find (lists_of id ^ Table.number number) with Some page -> page | None -> Varint.malformed ()
 
 (* The lists of words that follow each other mostly lie in one page. *)
 let postings table (t : t) =

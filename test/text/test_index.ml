@@ -116,4 +116,23 @@ let%test_unit "others write while somebody reads" =
     check "nothing twice, and nothing else" (List.for_all (fun f -> List.mem f before) found && List.length (List.sort_uniq compare found) = List.length found)
   done
 
+(* how many terms each document has in it, and how many documents it has besides *)
+let inspected s =
+  let there = s.index.inspect s.memory.table in
+  let terms = List.map (fun (id, (prefix, value)) -> there.terms { Text_index.id; prefix; value; size = 0 }) (Map.bindings s.living) in
+  (terms, there.others ())
+
+let%test_unit "it is right until something of it is lost" =
+  for seed = 1 to 60 do
+    Random.init seed;
+    let s = state () in
+    for _ = 1 to 8 do change s [ "x"; "y" ] done;
+    write s ~gone:[] ~come:[ ("one more", ("x", Bson.doc [ ("a", Bson.str "house") ])) ];
+    let right = (List.map (fun (_, (_, doc)) -> Some (List.length (s.index.terms doc))) (Map.bindings s.living), 0) in
+    check "right" (inspected s = right);
+    let key, _ = pick (List.of_seq (s.memory.table.from "")) in
+    edit s (fun table -> table.remove key);
+    check (Printf.sprintf "seed %d: not without %S" seed key) (inspected s <> right)
+  done
+
 let () = exit (run ())

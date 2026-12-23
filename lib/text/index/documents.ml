@@ -32,6 +32,12 @@ let of_text first text =
 let around (table : Table.t) number = of_text (number / at_once * at_once) (Option.value ~default:"" (table.find (record_key number)))
 let first t = t.first
 
+let near table =
+  let last = ref (around table 0) in
+  fun number ->
+    if number / at_once <> !last.first / at_once then last := around table number;
+    !last
+
 (* at what follows the length *)
 let reader t number =
   let slot = number - t.first in
@@ -64,6 +70,7 @@ let strings t number =
 (* ---- changing them ------------------------------------------------------------------------------------------------------------- *)
 
 let number (table : Table.t) id = Option.map (fun text -> Varint.read { text; at = 0 }) (table.find (id_key id))
+let count table = Seq.length (Table.starting table (id_key ""))
 
 let encoded_number n =
   let bytes = Buffer.create 4 in

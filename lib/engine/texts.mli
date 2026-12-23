@@ -17,3 +17,7 @@ val enter : [ `W ] Catalog.work -> Catalog.index -> id:string -> Bson.t -> unit
 
 val tidy : [ `W ] Catalog.work -> Catalog.index -> bool
 (** A part of what makes a new one faster, and whether that was all of it. *)
+
+(** {2 Whether it is right} *)
+
+val inspect : _ Catalog.work -> Catalog.index -> Query.Text_index.t -> Query.Text_index.inspection

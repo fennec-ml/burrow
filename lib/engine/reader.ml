@@ -148,12 +148,10 @@ let is_text (q : Observer.query) = Option.is_some (Matcher.text q.selector)
 let without_texts name = Refused.refuse 27 "text index required for $text query (no such collection '%s')" name
 
 (* The documents, if there are any. For a [$text] there has to be an index, and what this transaction has written of texts in it. *)
-let table w (c : Catalog.collection) q =
+let table (w : _ Catalog.work) (c : Catalog.collection) q =
   let table = Catalog.table w c in
-  if is_text q then begin
-    if table = None then without_texts c.name;
-    Catalog.write_texts w
-  end;
+  if is_text q && table = None then without_texts c.name;
+  if is_text q || Option.is_some w.hint then Catalog.write_texts w;
   table
 
 let texts w c records q way = Text_reader.find w records way q ~others:(fun selector plan -> matching w records selector (Way.again w c plan))
@@ -163,7 +161,7 @@ let rec follow ?most w c records (q : Observer.query) (way : Way.t) =
   let limit = if q.limit = 0 then max_int else q.limit and any_order = Sorter.fields q.order = [] in
   limited_to most
     (match Matcher.near q.selector with
-     | _ when is_text q -> one_by_one (Seq.map (fun (found : Text_reader.found) -> found.raw) (texts w c records q way))
+     | _ when Option.is_some way.plan.text -> one_by_one (Seq.map (fun (found : Text_reader.found) -> found.raw) (texts w c records q way))
      | Some near when any_order && Option.is_none way.plan.nearest -> by_distance ?most w records q near way
      | _ when any_order || way.plan.sorted -> (
        match way.plan.instead with
@@ -318,7 +316,6 @@ let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Ob
     match (table w c q, from) with
     | None, _ -> ([], None)
     | Some records, Some (Texts rest) -> texts_of (Text_reader.go_on w c records rest)
-    | Some records, None when is_text q -> texts_of (texts w c records q (way w c records q))
     | Some records, None -> (
       let left = if q.limit = 0 then max_int else q.limit in
       let way = way w c records q ~now:(if Matcher.near q.selector = None then max_int else Num.sum q.skip docs) in
@@ -328,6 +325,7 @@ let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Ob
         keys taken (match more with None -> [] | Some more -> List.concat_map (List.map Raw.key) (List.of_seq more))
       in
       match way.plan with
+      | { text = Some _; _ } -> texts_of (texts w c records q way)
       | { nearest = Some _; instead; _ } when not writing -> (
         match approaching w records q way ~skip:q.skip ~left ~docs ~most:(Option.fold ~none:max_int ~some:fst instead) ~take with
         | Some part -> part
@@ -372,6 +370,18 @@ let all ?most w c (q : Observer.query) =
 
 (* ---- counting and grouping ---------------------------------------------------------------------------------- *)
 
+let counted (w : _ Catalog.work) records selector (way : Way.t) ~most =
+  let scan, close = Way.scan w records way and test = Way.test way selector and matches = matches w selector in
+  let rec go n =
+    Catalog.keep_pace w;
+    if n >= most || Scan.at_end scan then (close (); Way.matched way n; min n most)
+    else if way.plan.exact then go (n + Scan.skip scan ~most:(most - n))
+    else
+      let sure, others = Scan.count scan test in
+      go (n + sure + List.length (List.filter matches others))
+  in
+  go 0
+
 let count (w : _ Catalog.work) c ?(most = max_int) selector =
   let all = Observer.matching selector in
   match (table w c all, Catalog.series w c) with
@@ -380,22 +390,13 @@ let count (w : _ Catalog.work) c ?(most = max_int) selector =
     let asked = Unpacked.ask series all in
     Unpacked.count w asked ~most (found w c (Unpacked.of_buckets asked))
   | Some records, None when Matcher.is_all selector && w.hint = None -> min most (Store.entries w.txn records)
-  | Some records, None when is_text all ->
-    let way = way w c records all in
-    let by_reading () = Seq.length (Seq.take most (texts w c records all way)) in
-    Option.fold ~none:by_reading ~some:(fun n () -> min n most) (Text_reader.count w records way) ()
-  | Some records, None ->
-    let way = Way.choose w c records selector Sorter.none ~reading:false ~wanted:most in
-    let scan, close = Way.scan w records way and test = Way.test way selector and matches = matches w selector in
-    let rec go n =
-      Catalog.keep_pace w;
-      if n >= most || Scan.at_end scan then (close (); Way.matched way n; min n most)
-      else if way.plan.exact then go (n + Scan.skip scan ~most:(most - n))
-      else
-        let sure, others = Scan.count scan test in
-        go (n + sure + List.length (List.filter matches others))
-    in
-    go 0
+  | Some records, None -> (
+    match Way.choose w c records selector Sorter.none ~reading:(is_text all) ~wanted:most with
+    | { plan = { text = Some _; _ }; _ } as way -> (
+      match Text_reader.count w records way with
+      | Some n -> min n most
+      | None -> Seq.length (Seq.take most (texts w c records all way)))
+    | way -> counted w records selector way ~most)
 
 (* The entries of one key lie side by side, and each has the key first and then where its document lies. *)
 let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =

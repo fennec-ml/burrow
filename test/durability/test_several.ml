@@ -153,21 +153,23 @@ let simulate seed ~sessions ~times ~images =
 
 let%test_unit "some are killed, then the power fails" = List.iter (fun seed -> ignore (simulate seed ~sessions:3 ~times:6 ~images:30)) [ 1; 2 ]
 
-(* after the first record from there on, the next one, and when that is on the disk *)
-let another_record events ~from =
-  let next what after =
-    let rec go k = if k = Array.length events then None else if (events.(k) : Recorder.event).what = what && events.(k).file = Sync then Some k else go (k + 1) in
-    go (after + 1)
-  in
-  let another = Option.bind (next Written (from - 1)) (next Written) in
-  Option.bind another (fun it -> Option.map (fun done_ -> (it, done_)) (next Sync_done it))
+let next events ~after what file =
+  Array.find_mapi (fun k (e : Recorder.event) -> if k > after && e.what = what && e.file = file then Some k else None) events
+
+(* where the record begins that follows on the one of the dead process, and where it is on the disk *)
+let next_record events ~after =
+  let ( let* ) = Option.bind in
+  let* dead = next events ~after Written Sync in
+  let* from = next events ~after:dead Written Sync in
+  let* until = next events ~after:from Sync_done Sync in
+  Some (from, until)
 
 (* The disk may have the record of the dead one, or not, when the next state is recorded. Only what is written just then can do harm. *)
 let one_leaves_a_record () =
   let dir = begin_record nothing ~number:0 in
   Recorder.slow 50_000;
   let from = ref 0 in
-  let another () = another_record (Recorder.events ()) ~from:!from in
+  let another () = next_record (Recorder.events ()) ~after:(!from - 1) in
   kept_open dir (fun () ->
       let pids = List.init 2 (fun _ -> fork (fun () -> writes dir ~pause:0.1 Store.Relaxed)) in
       Fun.protect ~finally:(fun () -> List.iter kill pids) (fun () ->

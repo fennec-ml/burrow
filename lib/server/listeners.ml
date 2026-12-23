@@ -79,6 +79,7 @@ let news log (e : Oplog.entry) =
   let add ear = found := (ear, place) :: !found in
   (match e.what with
    | Command _ -> everybody log add
+   | Measured _ -> () (* a stream cannot be about a time series *)
    | Inserted _ | Replaced _ | Changed _ | Deleted -> List.iter (fun audience -> find log e audience add) (audiences log (Some e.ns) @ audiences log None));
   !found
 
