@@ -28,6 +28,6 @@ let of_let vars (t : Bson.t) =
     if reads_document v then
       Refused.refuse 4890500
         "Command let Expression tried to access a field, but this is not allowed because command let expressions run before the query examines any documents.";
-    Vars.and_ [ (name, ref (Expr.run (Expr.compile ~vars v) (Document []))) ] vars
+    Vars.and_ ~fixed:true [ (name, ref (Expr.run (Expr.compile ~vars v) (Document []))) ] vars
   in
   List.fold_left add vars (Bson.fields t)

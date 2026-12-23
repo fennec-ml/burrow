@@ -62,7 +62,7 @@ type 'i t = {
   nulls : int;  (** bit by bit, the values of an entry that must not be null for that: otherwise the next one counts as well *)
   exact : bool;  (** and only documents that match *)
   whole : bool;  (** all there is is looked at, to find some of it *)
-  instead : (int * 'i t) option;  (** what to do if the first documents, so many, were not enough *)
+  instead : (int * 'i t Lazy.t) option;  (** what to do if the first documents, so many, were not enough *)
 }
 
 and 'i searched = {
@@ -79,10 +79,15 @@ type about = {
 (** What there is to do for one document, where the step from one entry of an index to the next costs 1. *)
 type costs = {
   lying : int;  (** to look at it where it lies among all of them *)
+  tested : int;  (** to read an entry and look at its later values, which are asked for something *)
   fetched : int;  (** to go to it from an entry *)
   placed : int;  (** to bring it into the order of insertion, where that is wanted *)
-  sorted : int;  (** and into any other *)
+  compared : int;  (** into any other, if it is not among the first ones that are wanted *)
+  sorted : int;  (** and what more it is if it may be one of them *)
 }
+
+(** How many entries a scan reads, and how many of them are what it asks for. *)
+type reads = { read : int; fit : int }
 
 (** What there is to choose from. *)
 type 'i collection = {
@@ -96,6 +101,8 @@ type 'i collection = {
   as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
   documents : int;
   estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
+  tried : 'i scan -> entries:int -> steps:int -> reads;
+      (** what comes of so many, with what is asked of later values, as far as some steps can tell; it is asked where much depends on it *)
   costs : costs;
 }
 

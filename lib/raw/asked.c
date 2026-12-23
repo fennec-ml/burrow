@@ -93,15 +93,17 @@ static answer is_there(const located *l, bytes p, bytes end) {
   return all;
 }
 
-answer fits(const questions *q, uint32_t first, uint32_t last, const entry *e, int backwards, miss *m) {
+answer fits(const questions *q, uint32_t first, uint32_t last, const entry *e, int backwards, border *to) {
   bytes start = e->key.mv_data, end = start + e->key.mv_size - e->data.mv_size, p = start, next;
   answer all = YES;
+  int cells = 0;
+  *to = (border){ 0, NULL, 1 };
   if ((size_t)(end - start) >= q->whole) return MAYBE;
   for (const asked *a = &q->values[first]; a < &q->values[last]; a++, p = next) {
     if (!(next = behind(p, end, a->turn))) return MAYBE;
     if (a->place) {
       answer b = is_there(a->place, p, next);
-      m->unknown = 1;
+      cells = 1;
       if (b == NO) return NO;
       if (b == MAYBE) all = MAYBE;
     }
@@ -113,11 +115,13 @@ answer fits(const questions *q, uint32_t first, uint32_t last, const entry *e, i
       if (hi->mv_data && is_before(hi, p, next - p)) in += n / 2 + 1, n -= n / 2 + 1;
       else n /= 2;
     }
-    if (in < a->end && is_before(&q->ranges[in].lo, p, next - p)) continue;
-    *m = (miss){ p - start, NULL, 0 };
-    if (backwards) m->bound = in > a->at ? &q->ranges[in - 1].hi : NULL;
-    else m->bound = in < a->end ? &q->ranges[in].lo : NULL;
-    return NO;
+    const range *r = &q->ranges[in];
+    int is_in = in < a->end && is_before(&r->lo, p, next - p);
+    *to = (border){ p - start, NULL, is_in && cells };
+    if (is_in) to->bound = backwards ? &r->lo : r->hi.mv_data ? &r->hi : NULL;
+    else if (backwards) to->bound = in > a->at ? &r[-1].hi : NULL;
+    else to->bound = in < a->end ? &r->lo : NULL;
+    if (!is_in) return NO;
   }
   return all;
 }

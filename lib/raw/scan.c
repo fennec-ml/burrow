@@ -41,6 +41,7 @@ typedef struct {
   uint32_t nulls; /* bit by bit, the values that must not be null for that */
   int once, ended;
   size_t steps, documents; /* what was looked at */
+  size_t until;            /* so many steps, and what is asked now comes to an end */
   set seen;
   MDB_val group; /* the key of the last entry, if [each] */
   uint8_t ahead[LONGEST_KEY]; /* the key that a run goes on to */
@@ -81,22 +82,28 @@ static int go_to(scan *s, run *r, const MDB_val *key, size_t shared, const MDB_v
   return walk_to(&r->walk, (MDB_val){ n, to }, far);
 }
 
-/* Of the entries that were read, those that fit. If the last one does not, the next that does can be far, and is looked for.
-   Where that was not worth it more are read before the next time. */
+/* a jump takes as long as so many steps */
+enum { JUMPED = 5 };
+
+/* Where it was not worth it to jump more are read before the next time. */
+static uint32_t next_stride(const run *r, int far) { return far ? 1 : r->stride < TOGETHER ? 2 * r->stride : TOGETHER; }
+
+/* Of the entries that were read, those that fit. If the last one does not, the next that does can be far, and is looked for. */
 static int fitting(scan *s, run *r, entry *read, uint32_t *n) {
   uint32_t all = *n, kept = 0;
   int far = 0, rc = MDB_SUCCESS;
   enum answer fit = YES;
-  miss m;
+  border to;
   MDB_val last = read[all - 1].key;
   for (uint32_t i = 0; i < all; i++) {
-    if ((fit = fits(&s->asked, r->ask, r->asked_end, &read[i], r->backwards, &m)) == NO) continue;
+    if ((fit = fits(&s->asked, r->ask, r->asked_end, &read[i], r->backwards, &to)) == NO) continue;
     if (fit == MAYBE) read[i].sure = 0;
     read[kept++] = read[i];
   }
   *n = kept;
-  if (fit == NO && !m.unknown) rc = go_to(s, r, &last, m.shared, m.bound, &far);
-  r->stride = far ? 1 : r->stride < 32 ? 2 * r->stride : 32;
+  if (fit == NO && !to.unknown) rc = go_to(s, r, &last, to.shared, to.bound, &far);
+  if (far) s->steps += JUMPED;
+  r->stride = next_stride(r, far);
   return rc;
 }
 
@@ -136,7 +143,7 @@ static int read_single(scan *s, run *r, entry *into, uint32_t most, uint32_t *n)
 /* some entries, or MDB_NOTFOUND at the end; none if there were too many that do not fit */
 static int read_on(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
   *n = 0;
-  for (size_t until = s->steps + STEPS / 4; *n < most && s->steps < until;) {
+  while (*n < most && s->steps < s->until) {
     uint32_t m = most - *n;
     entry *to = into + *n;
     if (r->ask < r->asked_end && m > r->stride) m = r->stride;
@@ -285,6 +292,9 @@ static int pass_over(scan *s, size_t most, size_t *n) {
   return MDB_SUCCESS;
 }
 
+/* no more than so many steps at once, since others may have to wait meanwhile */
+static void begin_with(scan *s, size_t steps) { s->until = s->steps + (steps < STEPS ? steps : STEPS); }
+
 /* What is found goes into the batch, which has at most [wanted]. Those it is sure about are only counted if [counting]. Nothing here
    allocates, so what the selector is made of does not move. */
 static long go_on(scan *s, value test, uint32_t wanted, int counting) {
@@ -293,7 +303,7 @@ static long go_on(scan *s, value test, uint32_t wanted, int counting) {
   uint32_t n;
   batch *b = s->found;
   b->count = 0;
-  for (size_t until = s->steps + STEPS; s->steps < until && b->count < wanted && !s->ended;) {
+  while (s->steps < s->until && b->count < wanted && !s->ended) {
     if (counting && s->part->certain && by_the_leaf(s)) {
       size_t passed;
       check(pass_over(s, PASSED * STEPS, &passed));
@@ -316,18 +326,23 @@ static long go_on(scan *s, value test, uint32_t wanted, int counting) {
   return (long)sure;
 }
 
-value burrow_scan_next(value v, value test, value most) {
+value burrow_scan_next(value v, value test, value most, value steps) {
   batch *b = batch_of(v);
+  begin_with(Scan_val(v), Long_val(steps));
   go_on(Scan_val(v), test, Long_val(most) < b->room ? (uint32_t)Long_val(most) : b->room, 0);
   return Val_long(b->count);
 }
 
-value burrow_scan_count(value v, value test) { return Val_long(go_on(Scan_val(v), test, batch_of(v)->room, 1)); }
+value burrow_scan_count(value v, value test) {
+  begin_with(Scan_val(v), STEPS);
+  return Val_long(go_on(Scan_val(v), test, batch_of(v)->room, 1));
+}
 
 value burrow_scan_skip(value v, value most) {
   scan *s = Scan_val(v);
   size_t all = Long_val(most) < PASSED * STEPS ? Long_val(most) : PASSED * STEPS, passed = 0;
-  for (size_t until = s->steps + STEPS; s->steps < until && passed < all && !s->ended;) {
+  begin_with(s, STEPS);
+  while (s->steps < s->until && passed < all && !s->ended) {
     size_t left = all - passed, n;
     if (by_the_leaf(s)) check(pass_over(s, left, &n));
     else {
@@ -347,6 +362,12 @@ value burrow_scan_items(value v) { return raw_list(batch_of(v)->items, batch_of(
 value burrow_scan_ended(value v) { return Val_bool(Scan_val(v)->ended); }
 value burrow_scan_documents(value v) { return Val_long(Scan_val(v)->documents); }
 
+/* There is a step for each document. Five others take as long as one. */
+value burrow_scan_spent(value v) {
+  const scan *s = Scan_val(v);
+  return Val_long(s->documents + (s->steps - s->documents) / 5);
+}
+
 value burrow_scan_passed(value v) {
   scan *s = Scan_val(v);
   size_t runs = (size_t)(s->runs_end - s->runs);
@@ -361,6 +382,72 @@ value burrow_scan_estimate(value txn, value table, value lo, value hi) {
   if (Is_some(hi)) to = (MDB_val){ string_size(Some_val(hi)), (void *)String_val(Some_val(hi)) };
   check(walk_estimate((MDB_txn *)Nativeint_val(txn), Int_val(table), from, to, &n));
   return Val_long(n);
+}
+
+/* What so many steps come to: how many entries lie there, how many of them have to be read, where a jump is as much as a few of them, and how many fit. Those that are
+   jumped over fit all or not at all, for it goes to the next of which the answer is another one. */
+typedef struct { size_t gone, read, fit; } trial;
+
+static trial tried(scan *s, run *r, size_t most, size_t left) {
+  trial t = { 0 };
+  r->stride = 1;
+  for (const size_t until = s->steps + most; !walk_is_over(&r->walk) && t.gone < left && s->steps < until;) {
+    entry next[TOGETHER];
+    border to;
+    uint32_t n;
+    int far = 0, fit = 0;
+    check(walk_next(&r->walk, next, r->stride, &n));
+    if (n == 0) break;
+    for (uint32_t i = 0; i < n; i++) t.fit += fit = fits(&s->asked, r->ask, r->asked_end, &next[i], r->backwards, &to) != NO;
+    t.gone += n;
+    t.read += n;
+    s->steps += n;
+    if (!to.unknown) {
+      const walk here = r->walk;
+      check(go_to(s, r, &next[n - 1].key, to.shared, to.bound, &far));
+      const size_t jumped = !walk_is_over(&r->walk) ? walk_between(&here, &r->walk) : !walk_is_over(&here) && t.gone < left ? left - t.gone : 0;
+      t.gone += jumped;
+      t.fit += fit ? jumped : 0;
+      t.read += fit || jumped < JUMPED ? jumped : JUMPED;
+      if (far) s->steps += JUMPED;
+    }
+    r->stride = next_stride(r, far);
+  }
+  return t;
+}
+
+static value found_out(size_t all, double read, double fit) {
+  value v = caml_alloc_small(3, 0);
+  Field(v, 0) = Val_long((long)(read + 0.5));
+  Field(v, 1) = Val_long((long)(fit + 0.5));
+  Field(v, 2) = Val_long(all);
+  return v;
+}
+
+/* Some steps through the only range of the scan, at a few places all over it: a Scan.trial. */
+value burrow_scan_try(value v, value most) {
+  enum { PLACES = 4 };
+  scan *s = Scan_val(v);
+  run *r = s->runs;
+  const range *in = &s->asked.ranges[r->at];
+  walk ways[PLACES];
+  size_t all, seen = 0;
+  check(walk_spread(s->txn, r->table, in->lo, in->hi, r->backwards, ways, PLACES, &all));
+  if (all == 0) return found_out(0, 0, 0);
+  double read = 0, fit = 0;
+  for (size_t i = 0, n = 0; i < PLACES; i++) {
+    r->walk = ways[i];
+    const trial t = tried(s, r, Long_val(most) / PLACES, all - all / PLACES * i);
+    if (i == 0 && (walk_is_over(&r->walk) || t.gone >= all)) return found_out(t.gone, t.read, t.fit);
+    if (t.gone == 0) continue;
+    /* how it is at each place counts as much as at the others, however far it goes there */
+    n++;
+    read += ((double)t.read / t.gone - read) / n;
+    fit += ((double)t.fit / t.gone - fit) / n;
+    seen += t.read;
+  }
+  /* of a few that were looked at nobody knows that none fits, or that all do */
+  return found_out(all, read * all, (fit * seen + 1) / (seen + 2) * all);
 }
 
 value burrow_scan_close(value v) {
@@ -382,8 +469,8 @@ value burrow_scan_admits(value values, value whole, value key, value id) {
   copy_values(&q, values);
   q.whole = Long_val(whole);
   entry e = { { string_size(key), (void *)String_val(key) }, { string_size(id), (void *)String_val(id) }, 1 };
-  miss m;
-  enum answer fit = fits(&q, 0, q.n_values, &e, 0, &m);
+  border to;
+  enum answer fit = fits(&q, 0, q.n_values, &e, 0, &to);
   let_go(&q);
   free(at);
   return Val_bool(fit != NO);

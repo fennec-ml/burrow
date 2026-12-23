@@ -17,7 +17,7 @@ let need_mongod () = if Mongod.find () = None then skip "needs mongod" else need
 let server = lazy (Mongod.start ~arguments:[ "--setParameter"; "enableTestCommands=1" ] ())
 let databases = ref 0
 
-type here = { env : Eio_unix.Stdenv.base; sw : Eio.Switch.t; uri : string; name : string; db : Burrow_db.t; admin : (string * Bson.t) list -> Bson.t }
+type here = { env : Eio_unix.Stdenv.base; sw : Eio.Switch.t; uri : string; name : string; db : Burrow_db.t; client : Client.t; admin : (string * Bson.t) list -> Bson.t }
 
 let within ?(seconds = 30.) f =
   Eio_main.run @@ fun env ->
@@ -25,7 +25,8 @@ let within ?(seconds = 30.) f =
 
 let connected env uri name f =
   Eio.Switch.run @@ fun sw ->
-  f { env; sw; uri; name; db = Burrow_db.connect ~sw uri; admin = Client.run (Client.connect ~sw uri) ~db:"admin" }
+  let client = Client.connect ~sw uri in
+  f { env; sw; uri; name; db = Burrow_db.connect ~sw uri; client; admin = Client.run client ~db:"admin" }
 
 let on_server ?seconds f =
   need_mongod ();

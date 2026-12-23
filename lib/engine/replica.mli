@@ -10,7 +10,8 @@
 type t
 
 val create : Engine.t -> t
-(** @raise Invalid_argument for a database with collections and no log: nobody knows how far that is a copy *)
+(** It is one until something else is written into it: to take the place of the other it needs nothing but that.
+    @raise Invalid_argument for a database with collections and no log: nobody knows how far that is a copy *)
 
 val last_applied : t -> int
 (** The number of the entry in the log of the source. *)

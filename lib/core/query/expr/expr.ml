@@ -31,7 +31,7 @@ let along names = function
     | _ -> Computed (fun env -> at env names (f env)))
 
 (* The clock is asked once, when the time is first wanted. *)
-let at_one_time vars = if Option.is_some (Vars.find vars "NOW") then vars else Vars.and_ [ ("NOW", ref missing) ] vars
+let at_one_time (vars : Vars.t) = if Option.is_some (Vars.find vars "NOW") then vars else Vars.and_ ~fixed:vars.fixed [ ("NOW", ref missing) ] vars
 
 let now scope =
   let time = Option.get (Vars.find scope.vars "NOW") in
@@ -136,11 +136,13 @@ let truthy = truthy
 (* It is enough to look at the text of an expression: what is no path is a constant, or the name of something. *)
 let paths e =
   let exception Whole in
-  (* [$redact] descends into all of it *)
-  let is_whole s = List.exists (fun variable -> String.starts_with ~prefix:variable s) [ "$$ROOT"; "$$CURRENT"; "$$DESCEND" ] in
   let path s =
-    if is_whole s then raise Whole;
-    if Bson.is_operator_key s && not (String.starts_with ~prefix:"$$" s) then [ String.sub s 1 (String.length s - 1) ] else []
+    let from i = [ String.sub s i (String.length s - i) ] in
+    match (Path.top s, String.index_opt s '.') with
+    | ("$$ROOT" | "$$CURRENT"), Some dot -> from (dot + 1)
+    (* [$redact] descends into all of it *)
+    | ("$$ROOT" | "$$CURRENT" | "$$DESCEND"), _ -> raise Whole
+    | _ -> if Bson.is_operator_key s && not (String.starts_with ~prefix:"$$" s) then from 1 else []
   in
   let rec go found (e : Bson.t) =
     match e with

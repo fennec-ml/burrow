@@ -6,7 +6,7 @@ type part = { first : int; mutable last : Oplog.place }
 
 (* what a listener hears of one log *)
 type ear = {
-  selector : Matcher.t;
+  stages : Change_stages.t;
   bell : Bell.t;
   since : Oplog.place; (* up to there he has to look by himself *)
   told : part Queue.t;
@@ -36,7 +36,7 @@ type listener = {
   all : t;
   collection : string option;
   options : Change_event.options;
-  selector : Matcher.t;
+  stages : Change_stages.t;
   bell : Bell.t;
   mutable places : place list; (* one in each log *)
 }
@@ -59,15 +59,18 @@ let audiences log collection = Option.value ~default:[] (Hashtbl.find_opt log.au
 let everybody log f = Hashtbl.iter (fun _ -> List.iter (fun { routes; _ } -> Routes.iter f routes)) log.audiences
 
 (* What goes wrong here goes wrong again where the stream reads it, which has to say so. *)
-let lets_pass event (ear : ear) = match Matcher.matches ear.selector event with is -> is | exception Refused.Refused _ -> true
+let lets_pass event ~unknown (ear : ear) = match Change_stages.can_pass ear.stages ~unknown event with is -> is | exception Refused.Refused _ -> true
 
 let find log e { options; routes } f =
   match Option.map (fun options -> Change_event.of_entry options ~about:Database ~db:log.db log.engine e) options with
   | None | (exception Refused.Refused _) -> Routes.iter f routes
   | Some events ->
-    let ask ({ fields; _ } : Change_event.t) =
+    let ask ({ fields; lacks; _ } : Change_event.t) =
       let event = Codec.decode (Codec.assemble fields) in
-      Routes.find routes [ event ] (fun ear -> if lets_pass event ear then f ear)
+      match lacks with
+      | None -> Routes.find routes [ event ] (fun ear -> if lets_pass event ~unknown:[] ear then f ear)
+      (* those who ask for what is not known are not found by it *)
+      | Some { unknown; _ } -> Routes.iter (fun ear -> if lets_pass event ~unknown ear then f ear) routes
     in
     List.iter ask events
 
@@ -108,10 +111,11 @@ let read_until log (last : Oplog.place) =
     Fun.protect (fun () -> Turns.alone (fun () -> read_on log last)) ~finally:(fun () -> Eio.Mutex.unlock log.turn)
   end
 
+(* Nobody goes on into the middle of a part before he is told of it. *)
 let rec tell_until log (saved : Oplog.place) =
   match Queue.peek_opt log.news with
   | Some (_, { last; _ }) when last.lsn <= saved.lsn -> tell (Queue.pop log.news); tell_until log saved
-  | Some _ -> if log.at.lsn < saved.lsn then log.at <- saved
+  | Some (_, { first; _ }) -> if log.at.lsn < saved.lsn && saved.lsn < first then log.at <- saved
   | None -> log.at <- log.reached
 
 (* what the disk has by now *)
@@ -146,7 +150,7 @@ let watch log =
 
 (* ---- coming and going --------------------------------------------------------------------------------------------- *)
 
-let join all ~collection options selector = { all; collection; options; selector; bell = Bell.make (); places = [] }
+let join all ~collection options stages = { all; collection; options; stages; bell = Bell.make (); places = [] }
 let await l ~seconds look = Bell.wait l.bell ~seconds look
 
 let log_of t ~db engine =
@@ -211,9 +215,10 @@ let read log ear ~of_ ~after ~upto ~bytes most =
 
 let hear l ~db engine ~(behind : Oplog.place) : Logs.way =
   let log = log_of l.all ~db engine in
-  let ear = { selector = l.selector; bell = l.bell; since = log.reached; told = Queue.create (); newest = None } in
-  let audience = audience_of log l.collection (if Matcher.is_all l.selector then None else Some l.options) in
-  l.places <- { log; audience; route = Routes.add audience.routes l.selector ear } :: l.places;
+  let ear = { stages = l.stages; bell = l.bell; since = log.reached; told = Queue.create (); newest = None } in
+  let selector = Change_stages.selector l.stages in
+  let audience = audience_of log l.collection (if Matcher.is_all selector then None else Some l.options) in
+  l.places <- { log; audience; route = Routes.add audience.routes selector ear } :: l.places;
   if behind.lsn < ear.since.lsn then ignore (Engine.oplog_saved engine ~least:ear.since);
   (* some of the names that one can ask for no collection can have *)
   let of_ = Option.bind l.collection (fun name -> match Engine.collection engine name with c -> Some c | exception Refused.Refused _ -> None) in

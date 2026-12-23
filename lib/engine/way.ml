@@ -19,6 +19,32 @@ let estimate (w : _ Catalog.work) records scan =
     let some = List.filteri (fun i _ -> i mod (all / most) = 0) ranges in
     count some * all / List.length some
 
+let run w records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
+  let index = match s.source with Records -> false | Entries _ -> true in
+  (* in the range of an id there is room for one key *)
+  let only (r : Plan.range) = { r with hi = Some (r.lo ^ "\000") } in
+  { table = table w records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values }
+
+let part w records scans : Scan.part =
+  { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans;
+    runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run w records s) s.runs) scans;
+    certain = List.for_all (fun (s : _ Plan.scan) -> s.certain) scans }
+
+(* A few steps through the first of its ranges that has anything stand for all of them. *)
+let tried (w : _ Catalog.work) records scan ~entries ~steps : Plan.reads =
+  let table = table w records scan and runs = List.concat_map (fun (r : Plan.run) -> List.map (fun range -> (r, range)) (Plan.all_ranges r)) (Index.fit scan).runs in
+  let has_some (_, range) = Store.estimate w.txn table range > 0 in
+  match if List.compare_length_with runs 1 = 0 then runs else List.filter has_some (List.filteri (fun i _ -> i < 8) runs) with
+  | [] -> { read = entries; fit = entries }
+  | (run, range) :: _ ->
+    let how = { Scan.once = false; each = 0; nulls = 0; whole = Index.whole (Entries ()) } in
+    let only = { scan with runs = [ { run with ranges = [ range ]; inside = [] } ] } in
+    let trial, close = Store.scan w.txn ~records ~how ~at_once:0 [ part w records [ only ] ] in
+    let { Scan.read; fit; all } = Scan.try_ trial ~steps in
+    close ();
+    let of_all n = Int.min entries (n * entries / Int.max 1 all) in
+    { read = of_all read; fit = of_all fit }
+
 let about (i : Catalog.index) : Plan.about = { spec = i.spec; arrays = i.arrays; cut = i.cut }
 
 let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collection =
@@ -33,7 +59,8 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     as_inserted = false;
     documents = Store.entries w.txn records;
     estimate = estimate w records;
-    costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
+    tried = tried w records;
+    costs = { lying = 5; tested = 4; fetched = 20; placed = 0; compared = 3; sorted = 40 } }
 
 (* ---- an index that somebody insists on ---------------------------------------------------------------- *)
 
@@ -116,17 +143,6 @@ let expected w records (plan : plan) = List.fold_left (fun n scan -> n + estimat
 
 let one_id way =
   match way.plan.scans with [ { source = Records; points = true; runs = [ { ranges = [ { lo; _ } ]; _ } ]; _ } ] -> Some lo | _ -> None
-
-let run w records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
-  let index = match s.source with Records -> false | Entries _ -> true in
-  (* in the range of an id there is room for one key *)
-  let only (r : Plan.range) = { r with hi = Some (r.lo ^ "\000") } in
-  { table = table w records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values }
-
-let part w records scans : Scan.part =
-  { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans;
-    runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run w records s) s.runs) scans;
-    certain = List.for_all (fun (s : _ Plan.scan) -> s.certain) scans }
 
 (* What was read of each run, scan by scan. If there are two parts of one scan, both have all of its runs. *)
 let passed (plan : plan) counts =

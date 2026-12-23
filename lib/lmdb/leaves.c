@@ -39,6 +39,13 @@ static void enter(walk *w, int first) {
   w->more = w->backwards ? w->at == 0 : w->end == n;
 }
 
+/* the page that a node of this level leads to */
+static int page_below(MDB_cursor *c, int level, uint32_t node, MDB_page **below) {
+  const int rc = page_of_tree(c, NODEPGNO(NODEPTR(c->mc_pg[level], node)), below);
+  if (rc != MDB_SUCCESS) return rc;
+  return IS_LEAF(*below) == (level + 1 == c->mc_db->md_depth - 1) ? MDB_SUCCESS : MDB_CORRUPTED;
+}
+
 /* to the leaf beside this one */
 static int step(walk *w) {
   MDB_cursor *c = Cursor(w);
@@ -50,8 +57,7 @@ static int step(walk *w) {
   c->mc_ki[level] += w->backwards ? -1 : 1;
   for (int rc; level < leaf; level++) {
     MDB_page *below;
-    if ((rc = page_of_tree(c, NODEPGNO(NODEPTR(c->mc_pg[level], c->mc_ki[level])), &below)) != MDB_SUCCESS) return rc;
-    if (IS_LEAF(below) != (level + 1 == leaf)) return MDB_CORRUPTED;
+    if ((rc = page_below(c, level, c->mc_ki[level], &below)) != MDB_SUCCESS) return rc;
     c->mc_pg[level + 1] = below;
     c->mc_ki[level + 1] = w->backwards ? NUMKEYS(below) - 1 : 0;
   }
@@ -170,29 +176,108 @@ static int descend(MDB_cursor *c, MDB_val *key, int end) {
 
 /* Two ways down the tree, and on each level how far they are from one another. The pages between them are not looked at: they are
    taken for the average of their level, which is known. So it is exact as long as there are none between them. */
-int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n) {
-  MDB_cursor from, to;
-  int rc = usable(txn, table);
-  *n = 0;
-  if (rc != MDB_SUCCESS) return rc;
-  mdb_cursor_init(&from, txn, table, NULL);
-  mdb_cursor_init(&to, txn, table, NULL);
-  if ((rc = descend(&from, &lo, lo.mv_size ? 0 : MDB_PS_FIRST)) == MDB_SUCCESS) rc = descend(&to, &hi, hi.mv_data ? 0 : MDB_PS_LAST);
-  if (rc != MDB_SUCCESS) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
-  MDB_db *all = &txn->mt_dbs[table];
+static size_t distance(const MDB_cursor *from, const MDB_cursor *to) {
+  const MDB_db *all = from->mc_db;
   double pages = 1, above = 0, far = 0; /* pages of this level, and of those above it */
-  for (int i = 0, leaf = from.mc_top; i <= leaf; i++) {
-    MDB_page *a = from.mc_pg[i], *b = to.mc_pg[i];
+  for (int i = 0, leaf = from->mc_top; i <= leaf; i++) {
+    const MDB_page *a = from->mc_pg[i], *b = to->mc_pg[i];
     above += pages;
     double below = i == leaf ? all->md_entries : i == leaf - 1 ? all->md_leaf_pages : i == leaf - 2 ? all->md_branch_pages - above
                  : pages * (NUMKEYS(a) + NUMKEYS(b)) / 2;
-    double between = far > 1 && pages > 2 ? (far - 1) * (below - NUMKEYS(a) - NUMKEYS(b)) / (pages - 2) : 0;
-    far = a == b ? (double)to.mc_ki[i] - from.mc_ki[i] : NUMKEYS(a) - from.mc_ki[i] + between + to.mc_ki[i];
-    if (far < 0) return MDB_SUCCESS;
+    double inside = far > 1 && pages > 2 ? (far - 1) * (below - NUMKEYS(a) - NUMKEYS(b)) / (pages - 2) : 0;
+    far = a == b ? (double)to->mc_ki[i] - from->mc_ki[i] : NUMKEYS(a) - from->mc_ki[i] + inside + to->mc_ki[i];
+    if (far < 0) return 0;
     pages = below;
   }
-  *n = (size_t)(far + 0.5);
+  return (size_t)(far + 0.5);
+}
+
+static int ends(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, MDB_cursor *from, MDB_cursor *to) {
+  int rc = usable(txn, table);
+  if (rc != MDB_SUCCESS) return rc;
+  mdb_cursor_init(from, txn, table, NULL);
+  mdb_cursor_init(to, txn, table, NULL);
+  rc = descend(from, &lo, lo.mv_size ? 0 : MDB_PS_FIRST);
+  return rc == MDB_SUCCESS ? descend(to, &hi, hi.mv_data ? 0 : MDB_PS_LAST) : rc;
+}
+
+int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n) {
+  MDB_cursor from, to;
+  int rc = ends(txn, table, lo, hi, &from, &to);
+  *n = rc == MDB_SUCCESS ? distance(&from, &to) : 0;
+  return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
+}
+
+/* To about this part of the entries between two places. What is below a few nodes is as much as their pages have, and below many it is taken for
+   the same. */
+static int go_between(MDB_cursor *c, const MDB_cursor *from, const MDB_cursor *to, double part) {
+  enum { FEW = 8 };
+  const int leaf = from->mc_top;
+  int first = 1, last = 1, rc; /* whether the page is that of the one place, or of the other */
+  *c = *from;
+  for (int i = 0;; i++) {
+    c->mc_top = i;
+    c->mc_snum = i + 1;
+    MDB_page *below;
+    const uint32_t a = first ? from->mc_ki[i] : 0, b = last ? to->mc_ki[i] + (i < leaf) : NUMKEYS(c->mc_pg[i]), n = b > a ? b - a : 1;
+    double sizes[FEW], all = 0;
+    const int is_weighed = i < leaf && n <= FEW;
+    for (uint32_t k = 0; is_weighed && k < n; k++) {
+      if ((rc = page_below(c, i, a + k, &below)) != MDB_SUCCESS) return rc;
+      const double end = last && k == n - 1 ? to->mc_ki[i + 1] + (i + 1 < leaf) : NUMKEYS(below), at = first && k == 0 ? from->mc_ki[i + 1] : 0;
+      all += sizes[k] = end > at ? end - at : 0;
+    }
+    uint32_t k = 0;
+    if (is_weighed) {
+      for (part *= all; k + 1 < n && part >= sizes[k]; k++) part -= sizes[k];
+      part = sizes[k] > part ? part / sizes[k] : 0;
+    } else {
+      part *= n;
+      k = part < n ? (uint32_t)part : n - 1;
+      part -= k;
+    }
+    c->mc_ki[i] = a + k;
+    if (i == leaf) return MDB_SUCCESS;
+    first = first && k == 0;
+    last = last && a + k == to->mc_ki[i];
+    if ((rc = page_below(c, i, a + k, &below)) != MDB_SUCCESS) return rc;
+    c->mc_pg[i + 1] = below;
+  }
+}
+
+int walk_spread(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards, walk *ways, uint32_t n, size_t *all) {
+  MDB_cursor from, to;
+  int rc = ends(txn, table, lo, hi, &from, &to);
+  *all = rc == MDB_SUCCESS ? distance(&from, &to) : 0;
+  if (rc != MDB_SUCCESS || *all == 0) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
+  if ((rc = walk_start(&ways[0], txn, table, lo, hi, backwards)) != MDB_SUCCESS) return rc;
+  for (uint32_t i = 1; i < n; i++) {
+    walk *w = &ways[i];
+    MDB_cursor *c = Cursor(w);
+    w->more = 0;
+    if ((rc = go_between(c, &from, &to, (double)(backwards ? n - i : i) / n)) != MDB_SUCCESS) return rc;
+    const uint32_t here = c->mc_ki[c->mc_top];
+    w->lo = lo;
+    w->hi = hi;
+    w->backwards = backwards;
+    w->left = ways[0].left;
+    enter(w, 1);
+    if (backwards && here + 1 < w->end) w->end = here + 1;
+    if (!backwards && here > w->at) w->at = here;
+  }
   return MDB_SUCCESS;
+}
+
+int walk_is_over(const walk *w) { return w->at >= w->end && !w->more; }
+
+size_t walk_between(const walk *start, const walk *w) {
+  const MDB_cursor *c = Cursor(start), *d = Cursor(w);
+  const uint32_t was = w->backwards ? start->end : start->at, is = w->backwards ? w->end : w->at;
+  if (c->mc_pg[c->mc_top] == d->mc_pg[d->mc_top]) return w->backwards ? was - is : is - was;
+  MDB_cursor from = *c, to = *d;
+  from.mc_ki[from.mc_top] = was;
+  to.mc_ki[to.mc_top] = is;
+  return w->backwards ? distance(&to, &from) : distance(&from, &to);
 }
 
 /* ---- many at once --------------------------------------------------------------------------- */

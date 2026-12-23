@@ -71,7 +71,9 @@ let%test_unit "a find" =
         (explained run [ ("find", s "c"); filter [ ("$or", l branches) ] ]);
       is "which collection" "queryPlanner.namespace" (s "t.c") answer;
       is "how many" "executionStats.nReturned" (i 28) answer;
-      is "of how many" "executionStats.totalDocsExamined" (i 28) answer)
+      is "of how many" "executionStats.totalDocsExamined" (i 28) answer;
+      let by_variable = explained run [ ("find", s "c"); filter [ ("$expr", d [ ("$eq", l [ s "$n"; s "$$x" ]) ]) ]; ("let", d [ ("x", i 3) ]) ] in
+      is "a variable of the command is a constant, by which an index finds it" "executionStats.totalKeysExamined" (i 4) by_variable)
 
 let%test_unit "other commands" =
   with_client (fun _ run ->

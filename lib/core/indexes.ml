@@ -95,7 +95,8 @@ let rec find all ~collation ~ids ~docs ?scored selector order ~reading ~wanted =
       as_inserted = true;
       documents = Entries.size ids;
       estimate = count;
-      costs = { lying = 10; fetched = 25; placed = 8; sorted = 60 } }
+      tried = (fun _ ~entries ~steps:_ -> { read = entries; fit = entries });
+      costs = { lying = 10; tested = 1; fetched = 25; placed = 8; compared = 6; sorted = 40 } }
   in
   let { Plan.scans; text; sorted; loose; instead; _ } as plan = Plan.choose choice selector order ~reading ~wanted in
   let doc at = (at, Docs.find docs at) and next = Docs.next docs in
@@ -139,7 +140,7 @@ let rec find all ~collation ~ids ~docs ?scored selector order ~reading ~wanted =
   | _ when is_all scans && not (sorted && Sorter.fields order <> []) -> None
   | Some (most, other) ->
     let first () = List.of_seq (Seq.take wanted (in_order ~most)) in
-    let others () = Sorter.sort_by ~limit:wanted order snd (matching (as_inserted other.scans)) in
+    let others () = Sorter.sort_by ~limit:wanted order snd (matching (as_inserted (Lazy.force other).scans)) in
     found ~sorted:true ~asked:true (fun () -> List.to_seq (try first () with Too_many -> others ()) ())
   | None -> if sorted then found ~sorted ~asked:true (in_order ~most:max_int) else found ~sorted ~asked:exact (as_inserted scans)
 

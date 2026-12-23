@@ -126,6 +126,10 @@ let%test_unit "near a place, where there is no collection or no index" =
   let geo_near name = [ ("aggregate", s name); ("pipeline", l [ d [ ("$geoNear", d [ ("near", l [ i 1; i 1 ]); ("distanceField", s "far") ]) ] ]); ("cursor", d []) ] in
   all_refused [ (0, near "none"); (291, near "c"); (26, geo_near "none"); (27, geo_near "c") ]
 
+let%test_unit "what cannot be worked out with the variables of a command, before there is a document" =
+  let find name e = [ ("find", s name); ("filter", d [ ("$expr", e) ]); ("let", d [ ("zero", i 0) ]) ] and by v = d [ ("$divide", l [ i 1; s v ]) ] in
+  all_refused [ (2, find "none" (by "$$zero")); (2, find "c" (d [ ("$cond", l [ no; by "$$zero"; i 1 ]) ])); (0, find "none" (by "$zero")) ]
+
 let%test_unit "how sure a write is to be" =
   let with_ w = [ ("delete", s "c"); ("deletes", l [ d [ ("q", d [ ("a", i 9) ]); ("limit", i 0) ] ]); ("writeConcern", d [ ("w", w) ]) ] in
   all_refused [ (9, with_ nan); (9, with_ (i 51)); (9, with_ (d [])); (9, with_ (d [ ("a", s "x") ])); (9, with_ (s "a\000")); (9, with_ yes); (0, with_ Null); (0, with_ (s "majority")) ]
