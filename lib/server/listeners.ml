@@ -21,6 +21,7 @@ type log = {
   engine : Engine.t;
   audiences : (string option, audience list) Hashtbl.t; (* by the collection, or none if they hear of all *)
   turn : Eio.Mutex.t; (* of the one who reads *)
+  news : (ear * part) Queue.t; (* what was found and not told yet, for the disk does not have it *)
   mutable reached : Oplog.place; (* up to there it was read *)
   mutable at : Oplog.place; (* and up to there everybody has been told *)
   deserted : unit Eio.Promise.t;
@@ -47,14 +48,11 @@ let make ~sw = { sw; logs = Hashtbl.create 8 }
 let most_parts = 100
 
 (* One who is slow is not to need more and more room. So what is too much for him gets into the last part, with all that is before it. *)
-let tell ear ~first (last : Oplog.place) =
+let tell ((ear : ear), news) =
   (match ear.newest with
-   | Some part when last.lsn <= part.last.lsn -> ()
-   | Some part when first = part.last.lsn + 1 || Queue.length ear.told = most_parts -> part.last <- last
-   | _ ->
-     let part = { first; last } in
-     Queue.add part ear.told;
-     ear.newest <- Some part);
+   | Some part when news.last.lsn <= part.last.lsn -> ()
+   | Some part when news.first = part.last.lsn + 1 || Queue.length ear.told = most_parts -> part.last <- news.last
+   | _ -> Queue.add news ear.told; ear.newest <- Some news);
   Bell.ring ear.bell
 
 let audiences log collection = Option.value ~default:[] (Hashtbl.find_opt log.audiences collection)
@@ -74,50 +72,71 @@ let find log e { options; routes } f =
     List.iter ask events
 
 (* Who has to hear of an entry. What happens to a collection as such, or to all of them, is rare enough to tell everybody. *)
-let news log (e : Oplog.entry) =
-  let place = { Oplog.lsn = e.lsn; time = e.time } and found = ref [] in
-  let add ear = found := (ear, place) :: !found in
-  (match e.what with
-   | Command _ -> everybody log add
-   | Inserted _ | Replaced _ | Changed _ | Deleted -> List.iter (fun audience -> find log e audience add) (audiences log (Some e.ns) @ audiences log None));
-  !found
+let find_out log (e : Oplog.entry) =
+  let add ear = Queue.add (ear, { first = e.lsn; last = { lsn = e.lsn; time = e.time } }) log.news in
+  match e.what with
+  | Command _ -> everybody log add
+  | Inserted _ | Replaced _ | Changed _ | Deleted -> List.iter (fun audience -> find log e audience add) (audiences log (Some e.ns) @ audiences log None)
 
 (* ---- reading for all of them ----------------------------------------------------------------------------------- *)
 
 let at_once = 64
 let most_bytes = 1024 * 1024
+let most_news = 10_000
 
-(* Nobody is told what is not on the disk, and if it is for nobody the disk need not hurry. It is waited for once, and what was
-   written until then is read, too. *)
-let rec read_on log ~saved (last : Oplog.place) =
-  if log.at.lsn < last.lsn then
-    match Engine.oplog_read log.engine ~after:log.at.lsn ~upto:last ~bytes:most_bytes at_once with
-    | Some (entries, upto) ->
-      log.reached <- upto;
-      let news = List.concat_map (news log) entries in
-      let last = if saved || news = [] then last else Engine.oplog_last ~durable:true log.engine in
-      List.iter (fun (ear, (place : Oplog.place)) -> tell ear ~first:place.lsn place) news;
-      log.at <- upto;
-      Eio.Fiber.yield ();
-      read_on log ~saved:(saved || news <> []) last
-    | None ->
-      (* it is not kept any more, which everybody finds out when he reads it *)
-      log.reached <- last;
-      everybody log (fun ear -> tell ear ~first:(log.at.lsn + 1) last);
-      log.at <- last
+(* A transaction can have written millions: before there is too much to tell, some of it has to be told. *)
+let rec read_on log (last : Oplog.place) =
+  if log.reached.lsn < last.lsn && Queue.length log.news < most_news then begin
+    (match Engine.oplog_read log.engine ~after:log.reached.lsn ~upto:last ~bytes:most_bytes at_once with
+     | Some (entries, upto) ->
+       List.iter (find_out log) entries;
+       log.reached <- upto
+     | None ->
+       (* it is not kept any more, which everybody finds out when he reads it *)
+       let first = log.reached.lsn + 1 in
+       everybody log (fun ear -> Queue.add (ear, { first; last }) log.news);
+       log.reached <- last);
+    Eio.Fiber.yield ();
+    read_on log last
+  end
 
-(* Whoever comes while another one reads waits, and then most of it is done. *)
-let catch_up log =
-  let last = Engine.oplog_last log.engine in
-  if log.at.lsn < last.lsn then begin
+(* one at a time, and for those who come meanwhile most of it is done then *)
+let read_until log (last : Oplog.place) =
+  if log.reached.lsn < last.lsn then begin
     Eio.Mutex.lock log.turn;
-    Fun.protect (fun () -> Turns.alone (fun () -> read_on log ~saved:false last)) ~finally:(fun () -> Eio.Mutex.unlock log.turn)
+    Fun.protect (fun () -> Turns.alone (fun () -> read_on log last)) ~finally:(fun () -> Eio.Mutex.unlock log.turn)
+  end
+
+let rec tell_until log (saved : Oplog.place) =
+  match Queue.peek_opt log.news with
+  | Some (_, { last; _ }) when last.lsn <= saved.lsn -> tell (Queue.pop log.news); tell_until log saved
+  | Some _ -> if log.at.lsn < saved.lsn then log.at <- saved
+  | None -> log.at <- log.reached
+
+(* what the disk has by now *)
+let take_saved log =
+  let saved = Engine.oplog_saved log.engine in
+  let rec go () =
+    read_until log saved;
+    tell_until log saved;
+    if log.reached.lsn < saved.lsn then go ()
+  in
+  go ()
+
+(* All that was written, or until that time at least. The disk need not hurry if it is for nobody. *)
+let rec catch_up log ~until =
+  let last = Engine.oplog_last log.engine in
+  read_until log last;
+  take_saved log;
+  if log.at.lsn < last.lsn && log.at.time < until then begin
+    Option.iter (fun (_, first) -> ignore (Engine.oplog_saved log.engine ~least:first.last); take_saved log) (Queue.peek_opt log.news);
+    catch_up log ~until
   end
 
 (* What is wrong everybody finds out by himself, and can say so. *)
 let watch log =
   let rec go () =
-    match Engine.await log.engine ~seconds:infinity (fun () -> catch_up log; None) with
+    match Engine.await log.engine ~seconds:infinity (fun () -> catch_up log ~until:max_int; None) with
     | None | Some () -> go ()
     | exception (Eio.Cancel.Cancelled _ as e) -> raise e
     | exception _ -> everybody log (fun ear -> Bell.ring ear.bell); Eio_unix.sleep 1.; go ()
@@ -134,7 +153,7 @@ let log_of t ~db engine =
   | Some log when log.engine == engine -> log
   | _ ->
     let at = Engine.oplog_last engine and deserted, desert = Eio.Promise.create () in
-    let log = { db; engine; audiences = Hashtbl.create 8; turn = Eio.Mutex.create (); reached = at; at; deserted; desert } in
+    let log = { db; engine; audiences = Hashtbl.create 8; turn = Eio.Mutex.create (); news = Queue.create (); reached = at; at; deserted; desert } in
     Hashtbl.replace t.logs db log;
     Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> watch log; `Stop_daemon));
     log
@@ -174,9 +193,11 @@ let rec next_part ear ~after =
 
 let earlier (a : Oplog.place) (b : Oplog.place) = if a.lsn <= b.lsn then a else b
 
+(* This waits for the disk only if another log has something that is later than what is not told yet. *)
 let last log ear ~after ~until =
   let has_something = after < ear.since.lsn || Option.is_some (next_part ear ~after) in
-  if (not has_something) || log.at.time < until then catch_up log;
+  if not has_something then take_saved log;
+  if log.at.time < until then catch_up log ~until;
   log.at
 
 let read log ear ~of_ ~after ~upto ~bytes most =
@@ -192,7 +213,7 @@ let hear l ~db engine ~(behind : Oplog.place) : Logs.way =
   let ear = { selector = l.selector; bell = l.bell; since = log.reached; told = Queue.create (); newest = None } in
   let audience = audience_of log l.collection (if Matcher.is_all l.selector then None else Some l.options) in
   l.places <- { log; audience; route = Routes.add audience.routes l.selector ear } :: l.places;
-  if behind.lsn < ear.since.lsn then ignore (Engine.oplog_last ~durable:true engine);
+  if behind.lsn < ear.since.lsn then ignore (Engine.oplog_saved engine ~least:ear.since);
   (* some of the names that one can ask for no collection can have *)
   let of_ = Option.bind l.collection (fun name -> match Engine.collection engine name with c -> Some c | exception Refused.Refused _ -> None) in
   { last = last log ear; read = read log ear ~of_ }

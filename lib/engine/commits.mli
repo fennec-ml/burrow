@@ -40,6 +40,20 @@ val sure : t -> state
 val nothing_since : t -> Catalog.collection -> int -> bool
 (** Whether the log has nothing about this collection behind this entry, as far as it is {!sure}. *)
 
+(** {2 The disk}
+
+    With [Relaxed] it gets what is {!sure} some time later, or when somebody waits for it. *)
+
+val sync : t -> unit
+(** Waits until it has all that was written. *)
+
+val on_disk : t -> Oplog.place
+(** As far as somebody has waited for it. Without a wait of its own, so that it can be asked at any time. *)
+
+val wait_for_disk : t -> Oplog.place -> unit
+(** Until it has this one. If somebody has waited just now, this gives it 20 milliseconds before it does so again: it is for whoever
+    only reads what others write, and with many of them the disk has several times as much to take otherwise. *)
+
 (** {2 Observing} *)
 
 val observe : t -> refresh:(unit -> unit) -> news

@@ -18,11 +18,15 @@ type t = {
   mutable observers : int;
   mutable base : Snapshot.t option; (* the last state, while there are any *)
   mutable slow : (Catalog.collection * Snapshot.t) list; (* where observers hold up others, and the state that they will have heard of *)
+  mutable saved : Oplog.place; (* the disk has it for certain *)
+  mutable asked : float; (* when somebody waited for that last *)
+  saves : Bell.t; (* after each time *)
 }
 
 let make ~bell store catalog log =
   let none = { id = 0; place = Oplog.start } in
-  { store; catalog; log; bell; lock = Mutex.create (); last = none; sure = Atomic.make none; steps = Queue.create (); since = 0; observers = 0; base = None; slow = [] }
+  { store; catalog; log; bell; lock = Mutex.create (); last = none; sure = Atomic.make none; steps = Queue.create (); since = 0; observers = 0; base = None; slow = [];
+    saved = Oplog.start; asked = 0.; saves = Bell.make () }
 
 let locked t f = Mutex.protect t.lock f
 let sure t = Atomic.get t.sure
@@ -152,6 +156,25 @@ let rec catch_up t ~refresh =
     | Some news -> if needs_base t then news @ catch_up t ~refresh else news
     | None -> refresh (); catch_up t ~refresh
   end
+
+(* ---- the disk --------------------------------------------------------------------------------------------------- *)
+
+let on_disk t = let { id; place } = sure t in if Store.is_saved t.store id then place else t.saved
+
+let sync t =
+  let { place; _ } = sure t in
+  t.asked <- Unix.gettimeofday ();
+  Store.sync t.store;
+  if place.lsn > t.saved.lsn then t.saved <- place;
+  Bell.ring t.saves
+
+(* Each time the disk takes all pages that were changed since, and some of them are always the same. So it gets a moment of rest, in
+   which often somebody else asks for it. *)
+let rest = 0.02
+
+let wait_for_disk t (place : Oplog.place) =
+  let has_it () = if (on_disk t).lsn >= place.lsn then Some () else None in
+  if Bell.wait t.saves ~seconds:(t.asked +. rest -. Unix.gettimeofday ()) has_it = None then sync t
 
 (* ---- observing ------------------------------------------------------------------------------------------------ *)
 
