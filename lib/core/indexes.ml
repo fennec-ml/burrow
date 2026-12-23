@@ -80,6 +80,7 @@ let find all ~ids ~docs selector order ~reading ~wanted =
   let count scan = Entries.count (table scan) scan in
   let choice : _ Plan.collection =
     { indexes = all;
+      insisted = false;
       about = (fun i -> { spec = i.spec; arrays = i.arrays; cut = false });
       by_id = true;
       long_ids = false;

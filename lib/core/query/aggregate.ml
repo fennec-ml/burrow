@@ -148,6 +148,7 @@ and compile place specs =
 type t = { stages : Pipeline.t; output : Output.t option }
 
 let compile ?(vars = []) ?(indexes = []) specs =
+  let vars = Expr.at_one_time vars in
   let stages = compile { vars; inside = []; indexes = Fun.const indexes } specs in
   let written name = Bson.field name (List.concat_map Bson.fields specs) in
   let output = List.find_map (fun name -> Option.map (Output.read ~vars name) (written name)) [ "$out"; "$merge" ] in
@@ -163,6 +164,18 @@ let is_near t = match t.stages with { kind = Near _; _ } :: _ -> true | _ -> fal
 let grouping t =
   match t.stages with
   | { name = "$group"; spec; _ } :: rest -> Option.map (fun grouping -> (grouping, { t with stages = rest })) (Grouping.of_group spec)
+  | _ -> None
+
+(* This is how drivers count: one group of all documents, and nobody has to look at them for that. *)
+let counting t =
+  let from make rest = Some ((fun n -> if n = 0 then [] else [ make n ]), { t with stages = rest }) in
+  match t.stages with
+  | { name = "$count"; spec = String name; _ } :: rest -> from (fun n -> Bson.doc [ (name, Bson.int n) ]) rest
+  | { name = "$group"; spec; _ } :: rest ->
+    Option.bind (Grouping.of_group spec) (fun (g : Grouping.t) ->
+        let each = List.filter_map (function Grouping.Count k -> Some k | _ -> None) g.folds in
+        if g.by <> [] || List.compare_lengths each g.folds <> 0 then None
+        else from (fun n -> Grouping.document g ~by:[] (List.map (fun k -> Bson.int (k * n)) each)) rest)
   | _ -> None
 
 let documents ?vars e = Join.documents ?vars e ()

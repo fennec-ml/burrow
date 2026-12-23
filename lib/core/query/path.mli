@@ -3,7 +3,10 @@
 
 type t = private { name : string; index : int;  (** -1 unless [name] is a number *) rest : t option }
 
-val parse : string -> t
+val parse : ?digits:bool -> string -> t
+(** [digits] makes a number of whatever consists of them: then [01] does not name a field where there is an array, but an element
+    that none has. *)
+
 val to_string : t -> string
 
 val unnumbered : t -> t
@@ -12,6 +15,9 @@ val unnumbered : t -> t
 val names : string -> string list
 (** The parts of a path that a projection, a sort or a stage names.
     @raise Refused.Refused for the names MongoDB does not allow there: empty ones, and those that begin with [$] *)
+
+val check_name : string -> unit
+(** The same for one name. *)
 
 val is_reference : string -> bool
 (** [$ref], [$id] or [$db], the fields of a DBRef, which are allowed everywhere. *)

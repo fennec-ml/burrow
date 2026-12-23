@@ -20,6 +20,8 @@ type asked = {
   limit : int option;
   fields : Bson.t;
   hint : string option;  (** the index that was asked for *)
+  min : Bson.t option;  (** and from where to where *)
+  max : Bson.t option;
 }
 
 type plan = Query.Plan.about Query.Plan.t
@@ -47,8 +49,9 @@ val change : ?work:work -> ?returns:bool -> asked -> change -> plan option -> t
 
 val planned : t -> Bson.t
 
-val executed : t -> Bson.t
-(** With the counts. *)
+val executed : ?named:bool -> t -> Bson.t
+(** With the counts.
+    @param named whether each says which collection it reads, yes if not given *)
 
 val summary : t -> string
 (** The scans in one line, as a profiler and a log have them. *)
@@ -59,14 +62,8 @@ val name : t -> string
 val given : t -> int
 (** How many documents come out, which are none where they are only counted or changed. *)
 
-val keys : t -> int
-(** How many entries of indexes were read. *)
+val examined : t -> Effort.t -> int * int
+(** How many entries of indexes and documents were read in all: a [$lookup] reads other collections as well, which is not in the plan. *)
 
-val documents : t -> int
 val sorts : t -> bool
-
-val indexes : t -> string list
-(** The names of those that are read. *)
-
-val express : t -> bool
-(** Whether MongoDB does it on its express way, and then tells less about it. *)
+(** Whether one of them puts documents in order. *)

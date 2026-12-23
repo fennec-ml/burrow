@@ -18,6 +18,9 @@ type t = {
 }
 
 let its_database (ask : Ask.t) = [ ask.db ]
+
+(* of a cursor or a transaction, whatever database it is asked in *)
+let none _ = []
 let outside name = Outside (Printf.sprintf "Cannot run '%s' in a multi-document transaction." name)
 
 let command ?(also = []) ?(about = its_database) ?(admin = false) ?(levels = Concerns.Only_local) ?transaction ?(retryable = false) ?(counts = Some Counts.Command)
@@ -50,8 +53,8 @@ let reading =
     command "distinct" Reads ~levels:All ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
     command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~levels:All ~transaction:Inside Pipelines.fields
       (Pipelines.aggregate ~explain:Explaining.pipeline);
-    command "getMore" Reads ~levels:All ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
-    command "killCursors" Reads ~transaction:Inside ~needed:[ "cursors" ] Batches.kill Batches.kill_cursors ]
+    command "getMore" Reads ~about:none ~levels:All ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
+    command "killCursors" Reads ~about:none ~transaction:Inside ~needed:[ "cursors" ] Batches.kill Batches.kill_cursors ]
 
 let writing =
   [ command "insert" Writes ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "documents" ] Writing.insert_fields Writing.insert_all;
@@ -82,15 +85,15 @@ let collections =
     command "fsync" Writes ~admin:true Care.sync_fields Care.sync ]
 
 let sessions =
-  let ends = Fields.[ ("recoveryToken", Any) ] and anywhere _ = [] in
+  let ends = Fields.[ ("recoveryToken", Any) ] in
   [ command "startSession" Reads ~transaction:without_meaning_there [] Sessions.start;
     command "endSessions" Reads ~transaction:without_meaning_there [ ("endSessions", Each (Part Sessions.id_fields)) ] Sessions.end_;
     command "refreshSessions" Reads [ ("refreshSessions", Each (Part Sessions.id_fields)) ] Sessions.refresh;
     command "killSessions" Reads [ ("killSessions", Each (Part Sessions.id_fields)) ] Sessions.kill;
     command "killAllSessions" Writes [ ("killAllSessions", Each (Part Sessions.user_fields)) ] Sessions.kill_users;
     command "killAllSessionsByPattern" Writes [ ("killAllSessionsByPattern", Each (Part Sessions.pattern_fields)) ] Sessions.kill_patterns;
-    command "commitTransaction" Reads ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.commit;
-    command "abortTransaction" Reads ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.abort ]
+    command "commitTransaction" Reads ~admin:true ~about:none ~transaction:Ends ends Sessions.commit;
+    command "abortTransaction" Reads ~admin:true ~about:none ~transaction:Ends ends Sessions.abort ]
 
 let status =
   [ command "hello" ~also:[ "isMaster"; "ismaster" ] Reads ~transaction:without_meaning_there Hello.fields Hello.run;
@@ -109,7 +112,7 @@ let status =
     command "getLog" Reads ~admin:true Administration.log_fields Administration.log;
     command "logRotate" Reads ~admin:true [] Administration.rotate;
     command "shutdown" Reads ~admin:true Administration.shutdown_fields Administration.shutdown;
-    command "profile" Reads Status.profile_fields Status.profile;
+    command "profile" (Perhaps_writes Profiler.sets_level) Profiler.fields Profiler.run;
     command "getDefaultRWConcern" Reads ~admin:true [ ("inMemory", Flag) ] Member.show_defaults;
     command "setDefaultRWConcern" Writes ~admin:true Member.default_fields Member.set_defaults;
     command "currentOp" Reads ~admin:true ~others:true [] Operations.current;

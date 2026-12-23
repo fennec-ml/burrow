@@ -5,6 +5,8 @@ type end_ = Bson.t * bool
 type interval = { from : end_; upto : end_ }
 type t = (string * interval list) list
 
+let none = []
+
 (* ---- the values that a selector names --------------------------------------------------------------------- *)
 
 (* one of each kind, for where all of them are read *)

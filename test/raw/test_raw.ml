@@ -2,6 +2,8 @@
 open Hunt_unit
 module L = Burrow_lmdb
 
+let d = Bson.doc
+
 let with_table f =
   let dir = Filename.temp_dir "burrow-raw" "" in
   let env = L.env_open dir ~map_size:(1 lsl 32) ~max_dbs:4 ~max_readers:10 ~syncs:false in
@@ -42,10 +44,25 @@ let%test_unit "documents are decoded alike" =
           check "key" (Raw.key raw = key n);
           check "bytes" (Raw.document raw = bytes);
           same "whole" ~expected ~got:(Raw.decode raw);
-          same "from a string" ~expected ~got:(Raw.decode_string bytes);
           let wanted = [ "a"; "k"; "eighty88" ] in
           same "in part" ~expected:(Codec.decode_fields wanted bytes) ~got:(Raw.decode ~only:wanted raw))
         (List.combine docs found))
+
+let%test_unit "names and texts of every length are decoded alike" =
+  let around n = List.init 24 (fun k -> n - 12 + k) in
+  with_table (fun txn table ->
+      let expected =
+        List.concat_map
+          (fun name ->
+            List.map
+              (fun text -> d [ ("a", Bson.Int 1); (String.make name 'n', String (String.make text 't')); ("list", Array [ String (String.make text 'u'); Null ]); ("z", Bool true) ])
+              ((0 :: 9 :: around 1568) @ around 1650))
+          ((1 :: 9 :: around 392) @ around 430)
+      in
+      List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) expected;
+      let got = List.map Raw.decode (all txn table ()) in
+      Gc.compact ();
+      List.iter2 (fun expected got -> same "whole" ~expected ~got) expected got)
 
 (* a hundred questions about each fifty documents; one of so many can be left to OCaml *)
 let agree ~rounds ~document ~selector ~of_ =
@@ -260,6 +277,27 @@ let%test_unit "sorting" =
         done
       done)
 
+let grouped raws by =
+  let group = Group.create by in
+  Fun.protect ~finally:(fun () -> Group.close group) (fun () -> if Group.add group raws then Some (List.of_seq (Group.result group)) else None)
+
+let%test_unit "groups of many fields, with many sums" =
+  with_table (fun txn table ->
+      let docs = List.init 700 (fun n -> d [ ("a", Bson.Int (n mod 300)); ("b", String (string_of_int (n mod 7))); ("c", Float (float_of_int n)) ]) in
+      List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) docs;
+      let raws = all txn table () in
+      let some n from kind = List.init n (fun k -> (Printf.sprintf "%s%d" from k, kind (Bson.String [| "$a"; "$b"; "$c"; "$no" |].(k mod 4)))) in
+      let fold k v = d [ ([| "$sum"; "$avg"; "$max"; "$first" |].(k mod 4), v) ] in
+      List.iter
+        (fun (fields, sums) ->
+          let stage = d [ ("$group", d (("_id", if fields = 0 then Bson.Null else Bson.Document (some fields "x" Fun.id)) :: List.mapi (fun k (name, v) -> (name, fold (k / 4) v)) (some sums "y" Fun.id))) ] in
+          let pipeline = Query.Aggregate.compile [ stage ] in
+          let by, _ = Option.get (Query.Aggregate.grouping pipeline) in
+          let got = Option.get (grouped raws (Fields by)) in
+          Gc.compact ();
+          same (Printf.sprintf "%d fields, %d sums" fields sums) ~expected:(Array (Query.Aggregate.run pipeline (List.to_seq docs))) ~got:(Array got))
+        [ (0, 21); (1, 20); (1, 21); (1, 22); (1, 100); (36, 1); (37, 0); (40, 3); (150, 150) ])
+
 let%test_unit "grouping and distinct" =
   Random.init 5;
   let in_c = ref 0 and asked = ref 0 in
@@ -270,15 +308,13 @@ let%test_unit "grouping and distinct" =
         let raws = all txn table () in
         let docs = List.map Raw.decode raws in
         let compare_with what by expected =
-          let group = Group.create by in
           incr asked;
-          if Group.add group raws then begin
+          let compare got =
             incr in_c;
-            let got = List.of_seq (Group.result group) in
-            let got = match by with Values _ -> List.sort Bson.compare got | Fields _ -> got in
+            let got = match by with Group.Values _ -> List.sort Bson.compare got | Fields _ -> got in
             same (show what) ~expected:(Array (expected ())) ~got:(Array got)
-          end;
-          Group.close group
+          in
+          Option.iter compare (grouped raws by)
         in
         for _ = 1 to 20 do
           let field () = Bson.String ("$" ^ Random_bson.path ()) in

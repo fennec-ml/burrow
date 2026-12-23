@@ -10,6 +10,8 @@ type asked = {
   limit : int option;
   fields : Bson.t;
   hint : string option;
+  min : Bson.t option;
+  max : Bson.t option;
 }
 
 type plan = Plan.about Plan.t
@@ -62,8 +64,13 @@ let paths_of (f : Key.field) arrays =
 
 let described ({ spec; arrays; _ } as index : Plan.about) =
   [ ("keyPattern", spec.keys); ("indexName", Bson.String spec.name); ("isMultiKey", Bson.Bool (is_multikey index)) ]
-  @ (if is_id spec || spec.kind = Hashed then [] else [ ("multiKeyPaths", Bson.Document (List.map2 paths_of spec.fields arrays)) ])
+  @ (if is_id spec || spec.kind = Hashed || spec.kind = Plane then [] else [ ("multiKeyPaths", Bson.Document (List.map2 paths_of spec.fields arrays)) ])
   @ [ ("isUnique", Bson.Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse); ("isPartial", Bool (spec.partial <> None)); ("indexVersion", Int 2) ]
+
+(* MongoDB shows no bounds of a scan from one key to another, and asks all of each document then. *)
+let has_keys asked = asked.min <> None || asked.max <> None
+let bounds_of asked (index : Plan.about) selector scan = if has_keys asked then Index_bounds.none else Index_bounds.of_scan index.spec selector scan
+let filter asked (plan : plan) rest = if plan.exact && not (has_keys asked) then nothing else rest ()
 
 (* a document that has several entries is given once *)
 let index_scan asked (index : Plan.about) bounds ~backwards ~read ~given =
@@ -81,8 +88,8 @@ let said (index : Plan.about) bounds (condition : Bson.t) =
   | Document [ (field, _) ] when Index_bounds.narrows bounds field ->
     let spec = Key.spec ~name:field (Bson.doc [ (field, Int 1) ]) and matcher = Matcher.compile condition in
     let alone : _ Plan.collection =
-      { indexes = [ spec ]; about = (fun spec -> { spec; arrays = [ 0 ]; cut = false }); by_id = false; long_ids = false; ties_by_id = false; as_inserted = false;
-        by_distance = false; documents = 0; estimate = (fun _ -> 1); costs = { lying = 1; fetched = 0; placed = 0; sorted = 0 } }
+      { indexes = [ spec ]; about = (fun spec -> { spec; arrays = [ 0 ]; cut = false }); insisted = false; by_id = false; long_ids = false; ties_by_id = false;
+        as_inserted = false; by_distance = false; documents = 0; estimate = (fun _ -> 1); costs = { lying = 1; fetched = 1; placed = 1; sorted = 1 } }
     in
     let plan = Plan.choose alone matcher Sorter.none ~reading:true ~wanted:max_int in
     (* of an array each entry is another element, and only one of the conditions is met by those that are read *)
@@ -132,15 +139,15 @@ let records bounds =
 
 let of_records asked (plan : plan) (scan : _ Plan.scan) read =
   let index = id_index asked and backwards = scan.backwards in
-  let bounds = Index_bounds.of_scan index.spec (Matcher.compile asked.selector) scan in
+  let bounds = bounds_of asked index (Matcher.compile asked.selector) scan in
   let selected = Parsed.selector asked.selector in
   if is_clustered asked then
     if Plan.is_everything scan then whole_collection asked ~filter:selected ~backwards ~bounds:[] read
     else whole_collection asked ~clustered:true ~filter:(if plan.exact then nothing else selected) ~backwards ~bounds:(records bounds) read
   else if Plan.is_everything scan && not (by_id asked plan) then whole_collection asked ~filter:selected ~backwards ~bounds:[] read
   else
-    let filter = if plan.exact then nothing else rest_of index asked.selector bounds in
-    fetched asked ~filter read (index_scan asked index bounds ~backwards ~read:(all_entries read) ~given:(all_entries read))
+    let filter = filter asked plan (fun () -> rest_of index asked.selector bounds) and entries = all_entries read in
+    fetched asked ~filter read (index_scan asked index bounds ~backwards ~read:entries ~given:entries)
 
 (* ---- from near to far ------------------------------------------------------------------------------------ *)
 
@@ -201,7 +208,7 @@ let by_scans asked (plan : plan) read =
   let is_alone = List.compare_length_with shares 1 = 0 in
   let of_index ((scan : _ Plan.scan), passed) =
     let index = index_of asked scan and entries = List.fold_left ( + ) 0 passed in
-    let bounds = Index_bounds.of_scan index.spec selector scan in
+    let bounds = bounds_of asked index selector scan in
     let given = if is_multikey index && is_alone then min entries read.looked_at else entries in
     (index, bounds, index_scan asked index bounds ~backwards:scan.backwards ~read:entries ~given)
   in
@@ -211,7 +218,7 @@ let by_scans asked (plan : plan) read =
     let tested, dropped = if is_alone then (0, 0) else (together, together - given) in
     stage name about ~given ~steps:together ~counts:[ ("dupsTested", number tested); ("dupsDropped", number dropped) ] ~inputs
   in
-  let filter rest = if plan.exact then nothing else rest () in
+  let filter = filter asked plan in
   match if plan.merged || List.exists is_or conditions then shares else as_one shares with
   | [ (({ source = Records; _ } as scan), _) ] -> of_records asked plan scan read
   | [ share ] when not plan.merged ->
@@ -399,7 +406,7 @@ let named_stage t = ("stage", Bson.String t.stage) :: if t.filter = nothing then
 
 let rec shown t = named_stage t @ t.about @ inputs shown t
 
-let rec worked t =
+let rec worked ~named t =
   let n = number in
   let steps =
     if t.express then []
@@ -407,26 +414,31 @@ let rec worked t =
       [ ("nReturned", n t.given); ("executionTimeMillisEstimate", n 0); ("works", n (t.steps + 1)); ("advanced", n t.given); ("needTime", n (max 0 (t.steps - t.given)));
         ("needYield", n 0); ("saveState", n 0); ("restoreState", n 0); ("isEOF", n (if t.ended then 1 else 0)) ]
   in
-  named_stage t @ steps @ t.first @ t.about @ t.counts @ inputs worked t
+  let about = if named then t.about else List.remove_assoc "nss" t.about in
+  named_stage t @ steps @ t.first @ about @ t.counts @ inputs (worked ~named) t
 
 let top fields = Bson.Document (("isCached", Bson.Bool false) :: fields)
 let planned t = top (shown t)
-let executed t = top (worked t)
+let executed ?(named = true) t = top (worked ~named t)
 let rec fold f acc t = List.fold_left (fold f) (f acc t) t.inputs
 let name t = t.stage
 let given (t : t) = t.given
 let keys t = fold (fun n (t : t) -> n + t.keys) 0 t
 let documents t = fold (fun n (t : t) -> n + t.documents) 0 t
-let sorts t = fold (fun sorts t -> sorts || t.stage = "SORT") false t
-let indexes t = List.sort_uniq String.compare (fold (fun names t -> match t.uses with Some (name, _) -> name :: names | None -> names) [] t)
-let express t = t.express
 
-let summary t =
-  let scan (t : t) =
-    match (t.inputs, t.uses) with
-    | [], _ when t.stage = "IDHACK" || t.stage = "EXPRESS_CLUSTERED_IXSCAN" -> [ t.stage ]
-    | [], Some (_, keys) -> [ t.stage ^ " " ^ Shown.value keys ]
-    | [], None -> [ t.stage ]
-    | _ -> []
-  in
-  String.concat ", " (List.rev (fold (fun scans t -> scan t @ scans) [] t))
+let examined t effort =
+  match Effort.looks effort with
+  | first :: _ -> (keys t + Effort.keys effort - Effort.keys_of first, documents t + Effort.documents effort - first.documents)
+  | [] -> (keys t, documents t + Effort.documents effort)
+
+let sorts t = fold (fun sorts t -> sorts || t.stage = "SORT") false t
+
+let rec scans_of t =
+  match (t.uses, t.inputs) with
+  | _ when t.stage = "IDHACK" || t.stage = "EXPRESS_CLUSTERED_IXSCAN" -> [ t.stage ]
+  | Some (_, keys), _ when t.stage = "EXPRESS_UPDATE" || t.stage = "EXPRESS_DELETE" -> [ Printf.sprintf "EXPRESS_IXSCAN %s,%s" (Shown.value keys) t.stage ]
+  | Some (_, keys), _ -> [ t.stage ^ " " ^ Shown.value keys ]
+  | None, [] -> [ t.stage ]
+  | None, inputs -> List.concat_map scans_of inputs
+
+let summary t = String.concat ", " (scans_of t)

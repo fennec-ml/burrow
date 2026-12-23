@@ -30,7 +30,7 @@ val open_ :
   t
 (** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}.
     @param durability [Full] unless given
-    @param map_size the most bytes the file can grow to, a terabyte; it takes address space only
+    @param map_size the most bytes the file can grow to, 64 terabytes
     @param max_dbs how many collections and indexes there can be, 4096
     @param query_limit the documents that one query may give or sort; beyond it is refused (292)
     @param oplog_keep the entries of the log to keep, a million; with 0 there is no log, and about half as much is written
@@ -47,6 +47,10 @@ exception Closed
 
 val is_closed : t -> bool
 
+val destroy : t -> bool
+(** Closes a database without collections, and deletes its files. [false], and they stay, if there is a collection, or another
+    process has the database open. *)
+
 (** {2 Transactions} *)
 
 type session
@@ -61,7 +65,7 @@ val commit_txn : t -> session -> unit
 (** Whether it succeeds or fails, the session is over then, and using it raises [Invalid_argument]. *)
 
 val abort_txn : t -> session -> unit
-(** Nothing happens to one that is over already, as one is that was open when its database was closed. *)
+(** Nothing happens to one that is over already. *)
 
 val moment : session -> int
 (** The number of the last commit before it, which grows by one with each: if that of another one is the same, both began from
@@ -132,13 +136,14 @@ val cap : t -> ?tx:session -> collection -> size:int -> unit
 val uuid : collection -> string
 (** 16 bytes. Another one if it is dropped and comes back. *)
 
-val drop_collection : t -> string -> unit
-(** With its indexes and validation. The {!type-collection} can still be used, and is then new. *)
+val drop_collection : t -> ?tx:session -> string -> unit
+(** With its indexes and validation. The {!type-collection} can still be used, and is then new: in a transaction once that is
+    committed, and what is written into it before is gone as well. *)
 
 val drop_all : t -> unit
 (** Every collection. Change streams hear of the end of the database. *)
 
-val rename_collection : t -> ?replace:bool -> string -> into:string -> unit
+val rename_collection : t -> ?tx:session -> ?replace:bool -> string -> into:string -> unit
 (** With its indexes and validation, which takes a copy of it all. An observer sees the documents go from one and come to the
     other.
     @param replace drops the collection that has the name. Without, that is refused (48) *)
@@ -156,7 +161,7 @@ type updated = Write.updated = { matched : int; modified : int; upserted : Bson.
     - [effort], which is told what was read for it;
     - [hint], the name of the one index that it is to use, whether another would be better or not. *)
 
-val insert : t -> ?tx:session -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
+val insert : t -> ?tx:session -> ?effort:Effort.t -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
 (** Gives back the [_id], an ObjectId made here if there was none. *)
 
 val insert_many : t -> ?tx:session -> ?ordered:bool -> collection -> Bson.t list -> (Bson.t, exn) result list
@@ -208,9 +213,9 @@ val aggregate_over :
 (** The same over documents that are in no collection, as those of [$documents]. *)
 
 val plan :
-  t -> ?tx:session -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> collection -> Bson.t ->
-  Query.Plan.about Query.Plan.t
-(** How a query would be answered: which indexes it reads, from where to where. There is nothing in it if the collection is not there.
+  t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> collection -> Bson.t ->
+  Query.Plan.about Query.Plan.t option
+(** How a query would be answered: which indexes it reads, from where to where. [None] if the collection is not there.
     @raise Query.Refused.Refused (166) for a view: ask with its pipeline, see {!below} *)
 
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
@@ -224,9 +229,11 @@ val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 type cursor
 
 val cursor :
-  t -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool -> collection ->
-  Bson.t -> cursor
-(** @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}. *)
+  t -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool ->
+  collection -> Bson.t -> cursor
+(** @param min only what lies in the index of the [hint] from this key on: [{a: 1, b: 5}], with a value for each of its fields
+    @param max up to and without this one
+    @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}. *)
 
 val next : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> int -> Bson.t list
 

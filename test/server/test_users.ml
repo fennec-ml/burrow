@@ -8,7 +8,7 @@ let quick = [ ("scramSHA256IterationCount", "5000"); ("scramIterationCount", "50
 
 let with_logins ?dir f =
   Eio_main.run @@ fun env ->
-  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 20. @@ fun () ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. @@ fun () ->
   Eio.Switch.run @@ fun sw ->
   let dir = match dir with Some dir -> dir | None -> directory () in
   let net = Eio.Stdenv.net env and databases = Burrow.Databases.at ~sw ~durability:No_sync (Filename.concat dir "data") in

@@ -15,8 +15,8 @@
 #include "seen.h"
 
 /* The ranges at..end one after the other, and what ask..asked_end say of the values in their keys. Of the entries that were read
-   first..last are still to come; [stride] is how many are read before the next look at whether they fit, and [passed] how many were
-   read at all. */
+   first..last are still to come; [stride] is how many are read before the next look at whether they fit, and [passed] how many
+   were read at all. */
 typedef struct {
   walk walk;
   entry *entries;

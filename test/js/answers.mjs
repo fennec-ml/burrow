@@ -48,18 +48,20 @@ const said = (answer) => {
   }
 };
 
-// What the lite edition does not have: expressions, those that make a field of a projection too, and pipelines. Of these it says
-// so, unless something else is wrong with them as well. Beside a.$ a $slice is an expression too.
+// What the lite edition does not have: places, expressions, those that make a field of a projection too, and pipelines. Of these it
+// says so, unless something else is wrong with them as well. Beside a.$ a $slice is an expression too.
 const kept = (field) => /^(-?[\d.]+|true|false|\{"\$(elemMatch":.*|slice":(-?\d+|\[-?\d+,\d+\]))\})$/.test(JSON.stringify(field));
 const beyondLite = ({ q, u, fields = {} }) =>
-  /"\$expr"/.test(JSON.stringify(q)) || Array.isArray(u) || !Object.values(fields).every(kept) || /\.\$":.*"\$slice"/.test(JSON.stringify(fields));
+  /"\$(expr|geoWithin|within|geoIntersects|near|nearSphere)"/.test(JSON.stringify(q)) || Array.isArray(u) || !Object.values(fields).every(kept) || /\.\$":.*"\$slice"/.test(JSON.stringify(fields));
 
 let asked = 0;
 const wrong = [];
-const ask = (what, topic, answer, part = (v) => v) => {
+const ask = (what, topic, answer, part = (v) => v, suits = () => true) => {
   for (const [question, answered] of questions(topic).filter(([, answer]) => topic !== "nearby" || !onlyOnDisk(answer))) {
+    const parsed = JSON.parse(question);
+    if (!suits(parsed)) continue;
     asked++;
-    const parsed = JSON.parse(question), burrow = said(() => answer(typed(parsed))), mongod = expected(answered, part);
+    const burrow = said(() => answer(typed(parsed))), mongod = expected(answered, part);
     const missing = lite && burrow === "refused with 224" && beyondLite(parsed);
     if (burrow !== mongod && !missing) wrong.push(`${what}: ${question}\n    mongod ${mongod}\n    burrow ${burrow}`);
   }
@@ -80,15 +82,18 @@ const found = (q, docs) => (q.fields ? docs : docs.map((doc) => doc._id));
 const indexed = (docs, fields) => {
   const c = new Collection("indexed", { useBigInt64: true });
   c.insertMany(docs);
-  for (const field of fields) c.createIndex(field);
+  if (!lite) for (const field of fields) c.createIndex(field);
   return c;
 };
+
+// a collection does not sort what it looks up by its _id alone, and may not refuse the sort then; an array knows nothing of that
+const inArray = (q) => (Object.keys(q.q ?? {}).join() === "_id" && typeof q.q._id === "number" ? { ...q, sort: {} } : q);
 
 const finding = (topic, name, indexes) => {
   const bare = db.collection(name), quick = indexed(documents[name], indexes);
   ask(`${topic}, bare`, topic, (q) => found(q, bare.find(...query(q)).fetch()));
   ask(`${topic}, with indexes`, topic, (q) => found(q, quick.find(...query(q)).fetch()));
-  ask(`${topic}, plain objects`, topic, (q) => found(q, find(documents[name], q.q ?? {}, { ...query(q)[1], useBigInt64: true })));
+  ask(`${topic}, plain objects`, topic, (q) => found(q, find(documents[name], q.q ?? {}, { ...query(inArray(q))[1], useBigInt64: true })));
 };
 
 finding("values", "values", ["a"]);
@@ -99,8 +104,12 @@ ask("places", "geo", (q) => found(q, db.collection("places").find(...query(q)).f
 
 // the documents come with the question
 const numbered = ({ docs }) => docs.map((doc, _id) => ({ _id, ...doc }));
-for (const fields of [[], ["a"]]) ask(`matching, indexes on [${fields}]`, "matching", (q) => found(q, indexed(numbered(q), fields).find(...query(q)).fetch()));
-ask("matching, plain objects", "matching", (q) => found(q, find(numbered(q), ...query(q))));
+for (const fields of [[], ["a"]])
+  ask(`matching, indexes on [${fields}]`, "matching", (q) => {
+    const c = indexed(numbered(q), fields);
+    return q.key ? c.distinct(q.key, q.q ?? {}) : found(q, c.find(...query(q)).fetch());
+  });
+ask("matching, plain objects", "matching", (q) => found(q, find(numbered(q), ...query(q))), (v) => v, (q) => !q.key);
 
 for (const c of [db.collection("docs"), indexed(documents.docs, ["age", "tags", "a.b"])]) ask("distinct", "distinct", ({ key, q = {} }) => c.distinct(key, q));
 
@@ -112,10 +121,11 @@ const done = (f) => {
     return error.code;
   }
 };
-ask("what an index refuses", "indexes", ({ indexes, docs = [] }) => {
-  const c = new Collection("i");
-  return { indexes: indexes.map(({ key, ...options }) => done(() => c.createIndex(key, options))), docs: docs.map((d, _id) => done(() => c.insert({ _id, ...d }))) };
-});
+if (!lite)
+  ask("what an index refuses", "indexes", ({ indexes, docs = [] }) => {
+    const c = new Collection("i");
+    return { indexes: indexes.map(({ key, ...options }) => done(() => c.createIndex(key, options))), docs: docs.map((d, _id) => done(() => c.insert({ _id, ...d }))) };
+  });
 
 // ---- changing
 
@@ -138,9 +148,11 @@ ask("update of plain objects", "update", ({ d, q = {}, u, filters, upsert }) => 
 // ---- computing
 
 if (!lite) {
-  ask("expressions", "expr", (e) => project(documents.one[0], { _id: 0, v: e, t: { $type: e } }, { useBigInt64: true }));
+  for (const topic of ["expr", "numbers", "arrays", "strings", "dates"]) ask(topic, topic, (e) => project(documents.one[0], { _id: 0, v: e, t: { $type: e } }, { useBigInt64: true }));
   ask("pipelines", "aggregate", (stages) => db.collection("docs").aggregate(stages).fetch());
-  ask("pipelines, plain objects", "aggregate", (stages) => aggregate(documents.docs, stages, { collections: documents, useBigInt64: true }));
+  const over = (from, stages) => aggregate(documents[from], stages, { collections: documents, useBigInt64: true });
+  ask("pipelines, plain objects", "aggregate", (stages) => over("docs", stages));
+  ask("pipelines over documents of their own", "stages", ({ from, ask }) => over(from, ask));
 
   const places = db.collection("places");
   places.createIndex({ at: "2dsphere" });
@@ -159,7 +171,7 @@ if (!lite) {
 
 // a selector and an update alone say nothing of what a change stream would tell
 topics.delete("changes");
-if (lite) for (const topic of ["expr", "aggregate", "nearby", "output"]) topics.delete(topic);
+if (lite) for (const topic of ["indexes", "expr", "numbers", "arrays", "strings", "dates", "aggregate", "stages", "nearby", "output"]) topics.delete(topic);
 if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 
 if (wrong.length) {

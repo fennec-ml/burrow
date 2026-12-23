@@ -79,6 +79,7 @@ type costs = {
 (** What there is to choose from. *)
 type 'i collection = {
   indexes : 'i list;
+  insisted : bool;  (** one of them has to be used, whether it helps or not, and even if it leaves some documents out *)
   about : 'i -> about;
   by_id : bool;  (** {!Records} are in the order of their [_id], and are found by it *)
   long_ids : bool;  (** as [cut], for the records *)
@@ -97,8 +98,15 @@ val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:in
 val towards : 'i collection -> Matcher.t -> 'i -> 'i t option
 (** By this index from near to far, if it can do that: for who has begun with it and wants more. *)
 
+val map : ('i -> 'j) -> 'i t -> 'j t
+(** The same with something else for each index. *)
+
+val within : ('i scan -> range) -> 'i t -> 'i t
+(** What of its scans lies in a range as well, which can be another for each. *)
+
 val parts : 'i scan -> 'i scan list
-(** One for what is inside of an area, where nobody has to ask, and one for the rest, each with all the runs of the scan. *)
+(** One for what is inside of an area, where nobody has to ask, and one for the rest, each with all runs. Mostly there is only the
+    latter. *)
 
 val all_ranges : run -> range list
 

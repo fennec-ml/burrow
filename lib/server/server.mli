@@ -12,8 +12,8 @@ type t = {
   tuning : Tuning.t;
   secret : string;  (** makes up an answer for a user that there is not *)
   replica_set : Replica_set.t option;
-  topology : Bson.t;  (** the [topologyVersion], by which drivers know that nothing has changed here *)
   mutable defaults : Defaults.t;
+  topology : Bson.t;  (** the [topologyVersion], by which drivers know that nothing has changed here *)
   failing : Failing.t option;  (** if clients may ask for errors *)
   program : Program.t option;  (** if it is there to be a server and nothing else *)
   peers : (int, Peer.t) Hashtbl.t;  (** by their numbers *)
@@ -22,6 +22,8 @@ type t = {
   snapshots : Snapshots.t;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  uses : Index_uses.t;
+  profiles : Profiles.t;
   mutable top : Top.t option;  (** once somebody has asked for it *)
   ending : unit Eio.Promise.t;  (** once it is resolved nobody comes in any more, and connections end after their next answer *)
   end_ : unit Eio.Promise.u;
@@ -29,7 +31,7 @@ type t = {
 
 val make :
   sw:Eio.Switch.t -> read_only:bool -> max_message_bytes:int -> most_connections:int -> accounts:Accounts.t -> tuning:Tuning.t ->
-  ?replica_set:Replica_set.t -> ?program:Program.t -> test_commands:bool -> Databases.t -> t
+  profiling:Profiles.settings -> ?replica_set:Replica_set.t -> ?program:Program.t -> test_commands:bool -> Databases.t -> t
 
 (** {1 Databases} *)
 
@@ -39,6 +41,9 @@ val find : t -> string -> Engine.t option
 
 val get : t -> string -> Engine.t
 val way : t -> string -> Transaction.way
+val dropped : t -> string -> Engine.t -> unit
+(** To be called once there are no collections in it any more. *)
+
 val each_database : t -> (Engine.t -> unit) -> unit
 
 (** {1 What ends} *)

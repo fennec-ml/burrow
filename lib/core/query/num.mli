@@ -6,6 +6,7 @@
     ]} *)
 
 val is_number : Bson.t -> bool
+val is_nan : Bson.t -> bool
 
 val is_whole : Bson.t -> bool
 (** Whether it is an int or a long; a double without a fraction is not. *)
@@ -34,11 +35,11 @@ val mul : Bson.t -> Bson.t -> Bson.t option
 val of_int64 : int64 -> Bson.t
 (** An int if it fits, else a long. *)
 
-val to_int64 : Bson.t -> int64 option
-(** The whole number the value is, if it is one and fits. *)
-
 val long : Bson.t -> int64
 (** Of an int or a long. *)
+
+val to_int64 : Bson.t -> int64 option
+(** The whole number the value is, if it is one and fits. *)
 
 val to_int32 : Bson.t -> int option
 (** The same for 32 bits. *)

@@ -24,6 +24,8 @@ module Names = Map.Make (String)
 (* Looking up a collection takes no lock: the map is replaced, never changed. *)
 type t = { meta : Store.db; collections : collection Names.t Atomic.t; mutable generation : string }
 
+type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option }
+
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;
@@ -34,7 +36,7 @@ type +'m work = {
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
   mutable effort : Effort.t option;
-  mutable hint : (string * string) option;
+  mutable hint : hint option;
   mutable clash : (Query.Key.spec * Bson.t list) option;
   mutable invalid : Bson.t option;
   mutable unchecked : bool;
@@ -212,7 +214,7 @@ let copy (w : [ `W ] work) from into =
   Store.clear w.txn into;
   Seq.iter (fun (key, data) -> Store.put w.txn into key data) (Store.entries_of w.txn from Store.everything)
 
-(* [into] is not listed, or dropped in the same transaction *)
+(* The indexes are usable, and [into] is not listed, or dropped in the same transaction. *)
 let rename t w c into =
   let records = Store.db w.txn (records_table into.name) in
   Option.iter (fun from -> copy w from records) (table w c);
@@ -222,8 +224,8 @@ let rename t w c into =
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
-    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:i.ready;
-    { i with table }
+    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:true;
+    { i with table; ready = true }
   in
   let indexes = List.map index c.indexes in
   drop t w c;

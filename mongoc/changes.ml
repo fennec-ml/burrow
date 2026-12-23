@@ -44,13 +44,14 @@ let stages names : Bson.t list =
 
 let open_stream t names ~after =
   let options = ("fullDocument", str "updateLookup") :: (match after with Some token -> [ ("startAfter", token) ] | None -> []) in
-  Client.ask_there (Client.any t.client) Read ~db:t.db
-    [ ("aggregate", Int 1); ("pipeline", Array (Document [ ("$changeStream", Document options) ] :: stages names)); ("cursor", Document []) ]
+  Client.ask_there (Client.any t.client) News ~db:t.db
+    [ ("aggregate", Int 1); ("pipeline", Array (Document [ ("$changeStream", Document options) ] :: stages names)); ("cursor", Document []);
+      ("readConcern", Document [ ("level", str "majority") ]) ]
 
 (* What it means for the collection, if anything: when a document is gone by the time it is looked up, that is what comes next. *)
 let news event ~at =
   let id = Option.bind (Bson.get event "documentKey") (fun key -> Bson.get key "_id") in
-  let written is_new after = Option.map (fun id -> Live.Written { at; id; place = Observer.nowhere; is_new; before = None; after }) id in
+  let written is_new after = Option.map (fun id -> Live.Written (at, [ { id; place = Observer.nowhere; is_new; before = None; after } ])) id in
   match (Bson.get_string event "operationType", Bson.get event "fullDocument") with
   | Some "insert", (Some (Document _) as doc) -> written true doc
   | Some ("update" | "replace"), (Some (Document _) as doc) -> written false doc
@@ -116,15 +117,15 @@ let move place token =
     place.moved <- true
   end
 
-(* A token begins with a time, and says then whether it is that of an event. *)
+(* A token begins with its time. *)
 let time_of_token token =
   match Option.bind token (fun token -> Bson.get_string token "_data") with
-  | Some data when String.length data >= 24 && String.starts_with ~prefix:"82" data -> (
+  | Some data when String.length data >= 18 && String.starts_with ~prefix:"82" data -> (
     let number from = int_of_string_opt ("0x" ^ String.sub data from 8) in
-    match (number 2, number 10) with
-    | Some seconds, Some i -> (Client.moment seconds i, String.sub data 18 6 = "2B042C")
-    | _ -> (Client.never, false))
-  | _ -> (Client.never, false)
+    match (number 2, number 10) with Some seconds, Some i -> Client.moment seconds i | _ -> Client.never)
+  | _ -> Client.never
+
+let rec last = function [] -> None | [ event ] -> Some event | _ :: events -> last events
 
 (* Reads until there are more collections to watch, or fewer. *)
 let follow t ~sw place first =
@@ -133,16 +134,17 @@ let follow t ~sw place first =
     deliver t ~sw events;
     let token = Option.bind (Bson.get answer "cursor") (fun c -> Bson.get c "postBatchResumeToken") in
     if token <> None then move place token;
-    let at, of_event = time_of_token token in
-    (* All changes of a transaction have one time, and need not come in one answer. So it is asked at once whether that was all. *)
-    let is_all = List.is_empty events || not of_event in
+    (* All changes of a transaction have one time, and need not come in one answer. If this one ends with an event and not behind it,
+       it is asked at once whether that was all. *)
+    let is_all = match last events with Some event -> Bson.get event "_id" <> token | None -> true in
+    let at = time_of_token token in
     come_to t (if is_all then at else at - 1);
     Option.iter (more id coll ~patience:(if is_all then patience else 1)) rest
   and more id coll ~patience rest =
     let command = [ ("getMore", Bson.Int64 id); ("collection", str coll); ("maxTimeMS", Int patience) ] in
     if forget_unused t then Client.leave rest
     else
-      match Eio.Fiber.first (fun () -> Some (Client.ask_there rest Plain ~db:t.db command)) (fun () -> Eio.Stream.take t.bell; None) with
+      match Eio.Fiber.first (fun () -> Some (Client.ask_there rest News ~db:t.db command)) (fun () -> Eio.Stream.take t.bell; None) with
       | Some next -> go "nextBatch" next
       | None -> ()
   in

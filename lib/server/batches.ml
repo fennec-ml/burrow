@@ -71,15 +71,19 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
   | Int64 id ->
     Option.iter (fun key -> ignore (Session.get ask.server.sessions key)) ask.session;
     let transaction = Option.bind ask.place (fun _ -> Fields.long ask.cmd "txnNumber") in
-    Cursors.add cursors ~id ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~no_timeout ~left:(left ask source) source;
+    Cursors.add cursors ~id ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~asked:ask.cmd ~no_timeout
+      ~left:(left ask source) source;
     id
   | _ -> invalid_arg "Batches: a cursor without a number"
 
-(* It was understood, and went wrong when it was done. That a cursor has lost its place is not about what it does. *)
+(* a cursor has lost its place, or found no way to begin *)
+let before_it = [ 136; 175; 291; 51174; 51175 ]
+
+(* It was understood, and went wrong when it was done. *)
 let during what f =
   let told why = Printf.sprintf "Executor error during %s :: caused by :: %s" what why in
   try f () with
-  | Refused.Refused (code, why) when code <> 175 && code <> 136 -> Refused.refuse code "%s" (told why)
+  | Refused.Refused (code, why) when not (List.mem code before_it) -> Refused.refuse code "%s" (told why)
   | Answer.Failed e -> raise (Answer.Failed { e with why = told e.why })
 
 let first (ask : Ask.t) ~ns ?(only = false) ?(no_timeout = false) ~docs source =
@@ -136,6 +140,8 @@ let get_more (ask : Ask.t) =
   let docs = match Fields.number ask.cmd "batchSize" with None | Some 0 -> max_int | Some n -> n in
   Cursors.using ask.server.cursors ~owner:ask.peer.owner ~running:ask.running id (fun c ->
       same_place ask name c;
+      Stable.check_same ask.cmd ~by:"the cursor-creating command" (Stable.asked c.asked);
+      Seen.goes_on ask.seen c.asked;
       Running.limit ask.running c.left;
       let waits = match c.source with Changes _ | Tail { waits = true; _ } -> true | Found _ | Piped _ | Tail _ | Ready _ -> false in
       let wait =

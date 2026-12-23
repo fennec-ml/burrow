@@ -79,9 +79,12 @@ let holds = function
 
 (* ---- distances ------------------------------------------------------------------------------------------ *)
 
-let to_ring p ring = let least = ref Float.infinity in Array.iteri (fun i a -> least := Float.min !least (Globe.to_arc p a (next ring i))) ring; !least
+let to_edges p corners n =
+  let least = ref Float.infinity in
+  for i = 0 to n - 1 do least := Float.min !least (Globe.to_arc p corners.(i) (next corners i)) done;
+  !least
 
 let distance p = function
   | Point q -> Globe.angle p q
-  | Line l -> let least = ref Float.infinity in for i = 0 to Array.length l - 2 do least := Float.min !least (Globe.to_arc p l.(i) l.(i + 1)) done; !least
-  | Polygon rings -> if holds rings p then 0. else List.fold_left (fun d ring -> Float.min d (to_ring p ring)) Float.infinity rings
+  | Line l -> to_edges p l (Array.length l - 1)
+  | Polygon rings -> if holds rings p then 0. else List.fold_left (fun d ring -> Float.min d (to_edges p ring (Array.length ring))) Float.infinity rings
