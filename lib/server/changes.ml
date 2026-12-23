@@ -43,11 +43,11 @@ let about : scope -> Change_event.about = function Everything -> Everything | Da
 (* ---- its databases ------------------------------------------------------------------------------------ *)
 
 let new_ones t =
-  let source db = Option.map (fun engine -> (db, engine)) (Databases.find t.databases db) in
   let known db = List.exists (fun s -> s.db = db) t.sources in
   match t.scope with
-  | Everything -> List.filter_map (fun db -> if known db || List.mem db internal then None else source db) (Databases.names t.databases)
-  | Database db | Collection (db, _) -> if t.sources = [] then Option.to_list (source db) else []
+  | Everything -> List.filter (fun (db, _) -> not (known db || List.mem db internal)) (Databases.all t.databases)
+  | Database db | Collection (db, _) when t.sources = [] -> Option.to_list (Option.map (fun engine -> (db, engine)) (Databases.find t.databases db))
+  | Database _ | Collection _ -> []
 
 (* How far each of them is. One database is where its token is. *)
 let places t = match t.scope with Everything -> List.map (fun s -> (s.db, s.at.time)) t.sources | Database _ | Collection _ -> []

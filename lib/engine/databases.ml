@@ -24,6 +24,7 @@ let is_there t name =
   && match Unix.realpath (path t name) with dir -> not (differ_in_case name (Filename.basename dir)) | exception Unix.Unix_error (ENOENT, _, _) -> false
 
 let exists t name = Option.is_some (open_already t name) || is_there t name
+let opened t = List.filter (fun (_, engine) -> not (Engine.is_closed engine)) (Names.bindings (Atomic.get t.asked))
 
 let names t =
   match Sys.readdir t.dir with
@@ -70,7 +71,12 @@ let change t name dir f =
   remember t name engine;
   engine
 
-let open_in t dir = Engine.open_ ~sw:t.sw ~durability:t.durability dir
+(* damaged, written by another version, or not ours to read *)
+let open_in t name dir =
+  let refuse why = Query.Refused.refuse 38 "the database %s cannot be opened: %s" name why in
+  match Engine.open_ ~sw:t.sw ~durability:t.durability dir with
+  | engine -> engine
+  | exception (Burrow_lmdb.Error (_, why) | Engine.Other_format why | Query.Refused.Refused (_, why)) -> refuse why
 
 let get t name =
   match open_already t name with
@@ -78,7 +84,7 @@ let get t name =
   | None ->
     check_case t name;
     let dir = Store.directory (path t name) in
-    Option.get (change t name dir (function None -> Some (open_in t dir) | found -> found))
+    Option.get (change t name dir (function None -> Some (open_in t name dir) | found -> found))
 
 (* with the directory of a database that is there *)
 let at_its_place t name f = match Unix.realpath (path t name) with dir -> change t name dir f | exception Unix.Unix_error (ENOENT, _, _) -> None
@@ -86,8 +92,16 @@ let at_its_place t name f = match Unix.realpath (path t name) with dir -> change
 let find t name =
   match open_already t name with
   | None when exists t name ->
-    at_its_place t name (function None when exists t name -> Some (open_in t (Store.directory (path t name))) | found -> found)
+    at_its_place t name (function None when exists t name -> Some (open_in t name (Store.directory (path t name))) | found -> found)
   | found -> found
+
+let all t =
+  let one name =
+    match find t name with
+    | found -> Option.map (fun engine -> (name, engine)) found
+    | exception (Query.Refused.Refused _ | Store.Full_disk | Store.Disk_failed _) -> None
+  in
+  List.filter_map one (names t)
 
 let remove t name =
   match find t name with
