@@ -8,18 +8,18 @@
 #include <caml/memory.h>
 #include <stdlib.h>
 
+#include "arena.h"
 #include "compare.h"
 #include "key.h"
 #include "scan.h"
 
 typedef struct { uint64_t start; const uint8_t *key; size_t size; item found; } keyed; /* start: the first bytes of the key */
-typedef struct chunk { struct chunk *next; size_t used, room; uint8_t at[]; } chunk;
 typedef struct { keyed *all, *at, *end; size_t room; } run; /* those before [at] were given */
 
 typedef struct {
   size_t skip, wanted, most; /* wanted: with those to skip; most: in a run */
   buffer key;
-  chunk *keys;
+  arena *keys;
   run *runs; /* the last one is being filled */
   size_t count, runs_room;
   int merging, bounded; /* bounded: nothing after [worst] counts */
@@ -28,32 +28,13 @@ typedef struct {
 
 #define Sort_val(v) ((sort *)Nativeint_val(v))
 
-enum { RUN = 4096, MOST_CUT = 32768, CHUNK = 1 << 16, AT_ONCE = 256 };
+enum { RUN = 4096, MOST_CUT = 32768, AT_ONCE = 256 };
 
 static int compare_entries(const void *a, const void *b) {
   const keyed *x = a, *y = b;
   if (x->start != y->start) return x->start < y->start ? -1 : 1;
   int c = compare_text(x->key, x->size, y->key, y->size);
   return c ? c : compare_text(x->found.key.mv_data, x->found.key.mv_size, y->found.key.mv_data, y->found.key.mv_size);
-}
-
-static const uint8_t *keep(sort *s, const uint8_t *key, size_t size) {
-  if (!s->keys || s->keys->used + size > s->keys->room) {
-    size_t room = !s->keys ? 1024 : s->keys->room < CHUNK ? 4 * s->keys->room : CHUNK;
-    if (room < size) room = size;
-    chunk *c = malloc(sizeof(chunk) + room);
-    if (!c) return NULL;
-    *c = (chunk){ s->keys, 0, room };
-    s->keys = c;
-  }
-  uint8_t *to = s->keys->at + s->keys->used;
-  memcpy(to, key, size);
-  s->keys->used += size;
-  return to;
-}
-
-static void forget(chunk *c) {
-  while (c) { chunk *next = c->next; free(c); c = next; }
 }
 
 /* sorts the last run, and leaves the wanted ones if there are fewer: their keys move together */
@@ -63,10 +44,10 @@ static int finish_run(sort *s, int cut) {
   if ((size_t)(r->end - r->at) <= s->wanted) return 1;
   r->end = r->at + s->wanted;
   if (!cut) return 1;
-  chunk *old = s->keys;
+  arena *old = s->keys;
   s->keys = NULL;
   for (keyed *e = r->at; e < r->end; e++)
-    if (!(e->key = keep(s, e->key, e->size))) { forget(old); return 0; }
+    if (!(e->key = keep(&s->keys, e->key, e->size))) { forget(old); return 0; }
   forget(old);
   s->bounded = 1;
   s->worst = r->end[-1];
@@ -113,7 +94,7 @@ static int add(sort *s, const uint8_t *key, size_t size, const item *found) {
   e.start = big64(e.start);
   if (s->bounded && compare_entries(&e, &s->worst) > 0) return 1;
   keyed *to = place(s);
-  if (!to || !(e.key = keep(s, key, size))) return 0;
+  if (!to || !(e.key = keep(&s->keys, key, size))) return 0;
   *to = e;
   return 1;
 }

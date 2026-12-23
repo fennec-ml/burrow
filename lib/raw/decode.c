@@ -167,17 +167,20 @@ static value make(notes *n, value names, value source, size_t size) {
     if (e->named) x = block2(&h, 0, name(&h, names, n->base + e->name, e->name_size, n->base + size), x);
     lists[e->depth] = block2(&h, 0, x, lists[e->depth]);
   }
-  room(&h, 2, 2);
-  CAMLreturn(block1(&h, Document, lists[0]));
+  CAMLreturn(lists[0]);
 }
 
 /* Null if Codec has to do it */
 static value decode(value names, value source, bytes at, size_t size, value wanted) {
   notes n = { .base = at, .count = 0, .room = FEW, .words = 0, .deepest = 0, .all = n.few };
   raw doc = { at, (uint32_t)size, DOCUMENT };
-  value v = look(&n, doc, 0, wanted) ? make(&n, names, source, size) : Null;
+  value fields = look(&n, doc, 0, wanted) ? make(&n, names, source, size) : Val_unit;
   if (n.all != n.few) free(n.all);
-  return v;
+  if (fields == Val_unit) return Null;
+  CAMLparam1(fields);
+  value v = caml_alloc_small(1, Document);
+  Argument(v) = fields;
+  CAMLreturn(v);
 }
 
 value burrow_raw_decode(value names, value at, value size, value wanted) {
@@ -186,4 +189,19 @@ value burrow_raw_decode(value names, value at, value size, value wanted) {
 
 value burrow_raw_decode_string(value names, value s, value wanted) {
   return decode(names, s, (bytes)String_val(s), string_size(s), wanted);
+}
+
+/* one value; Null, which it can be, also if Codec has to do it */
+value burrow_raw_decode_value(value names, value at, value size, value type) {
+  raw v = { (bytes)Long_val(at), (uint32_t)Long_val(size), (uint8_t)Long_val(type) };
+  notes n = { .base = v.at, .count = 0, .room = FEW, .words = 0, .deepest = 0, .all = n.few };
+  field f = { v.at, 0, v };
+  size_t words = needs(&v);
+  value one = Val_emptylist;
+  if (words > 0) {
+    note(&n, &f, 0, 0, words + 3);
+    if ((v.type != DOCUMENT && v.type != ARRAY) || look(&n, v, 1, Val_none)) one = make(&n, names, Val_unit, v.size);
+  }
+  if (n.all != n.few) free(n.all);
+  return one == Val_emptylist ? Null : Field(one, 0);
 }

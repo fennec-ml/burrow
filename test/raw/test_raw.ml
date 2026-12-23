@@ -77,16 +77,22 @@ let%test_unit "selectors say the same [budget 10s: it asks a million times]" =
 let%test_unit "scans" =
   Random.init 3;
   with_table (fun txn table ->
-      let index = Option.get (L.dbi_open txn "i" ~create:true) in
       let keys = List.init 700 key in
+      let there = Hashtbl.of_seq (Seq.map (fun k -> (k, ())) (List.to_seq keys)) in
       List.iter (fun k -> L.put txn table k (Codec.encode (Bson.doc [ ("k", Bson.str k) ]))) keys;
-      (* an entry of the index: a letter, a number, and the key of a document, which may be gone *)
-      let entries = List.sort_uniq compare (List.init 900 (fun _ -> Printf.sprintf "%c%02d%s" (Random_bson.pick [ 'a'; 'b'; 'c' ]) (Random.int 30) (key (Random.int 750)))) in
+      (* an entry is a letter, a number, and the key of a document *)
       let id e = String.sub e 3 6 in
-      List.iter (fun e -> L.put txn index e (id e)) entries;
+      let index name ids =
+        let table = Option.get (L.dbi_open txn name ~create:true) in
+        let entries = List.sort_uniq compare (List.init 900 (fun _ -> Printf.sprintf "%c%02d%s" (Random_bson.pick [ 'a'; 'b'; 'c' ]) (Random.int 30) (key (Random.int ids)))) in
+        List.iter (fun e -> L.put txn table e (id e)) entries;
+        (table, entries)
+      in
+      let good = index "good" 700 and with_some_gone = index "bad" 750 in
       let without_first_letter e = String.sub e 1 (String.length e - 1) in
       for _ = 1 to 3000 do
         let backwards = Random.bool () and once = Random.bool () in
+        let index, entries = if Random.bool () then good else with_some_gone in
         let turned l = if backwards then List.rev l else l in
         let run letter : Scan.run =
           let bound () = Printf.sprintf "%c%02d" letter (Random.int 32) in
@@ -100,29 +106,29 @@ let%test_unit "scans" =
         (* records by their keys, of which some are gone *)
         let wanted = turned (List.sort_uniq compare (List.init (Random.int 90) (fun _ -> key (Random.int 800)))) in
         let single = { (everything table) with backwards; runs = [ { prefix = 0; ranges = List.map (fun k : Scan.range -> { lo = k; hi = Some (k ^ "\000") }) wanted } ] } in
-        let parts = part :: (match Random.int 6 with 0 -> [ everything table ] | 1 | 2 -> [ single ] | _ -> []) in
+        let parts = part :: (match Random.int 6 with 0 -> [ { (everything table) with backwards } ] | 1 | 2 -> [ single ] | _ -> []) in
         let inside (r : Scan.range) e = e >= r.lo && match r.hi with None -> true | Some hi -> e < hi in
         let ids_of (p : Scan.part) =
-          if p == single then List.filter (fun k -> List.mem k keys) wanted
-          else if not p.entries then keys
+          if p == single then List.filter (Hashtbl.mem there) wanted
+          else if not p.entries then turned keys
           else
             List.concat_map (fun (r : Scan.run) -> List.concat_map (fun range -> List.filter (inside range) entries) r.ranges) p.runs
             |> List.sort (fun a b -> compare (without_first_letter a, a) (without_first_letter b, b))
             |> turned |> List.map id
-            |> List.filter (fun id -> List.mem id keys)
+            |> List.filter (Hashtbl.mem there)
         in
         let expected = List.concat_map ids_of parts in
-        let expected = if once then List.rev (List.fold_left (fun l id -> if List.mem id l then l else id :: l) [] expected) else expected in
-        let skip = if Random.bool () then 0 else Random.int 40 in
+        let seen = Hashtbl.create 1000 in
+        let expected = if once then List.filter (fun id -> (not (Hashtbl.mem seen id)) && (Hashtbl.add seen id (); true)) expected else expected in
+        (* what is passed over is not looked up, so it would count even if it is gone *)
+        let skip = if index == fst good && not (List.memq single parts) then Random_bson.pick [ 0; 1; 40; 500 ] else 0 in
         let scan = Scan.open_ txn ~records:table ~once ~at_once:(1 + Random.int 70) parts in
         let rec pass n = if n > 0 && not (Scan.at_end scan) then pass (n - Scan.skip scan ~most:n) in
         let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (Scan.next scan None ~most:(1 + Random.int 100) :: found) in
-        (* what is passed over is not looked up, so it can be one that is gone *)
-        if skip = 0 || List.for_all (fun e -> List.mem (id e) keys) entries then pass skip;
+        pass skip;
         let found = List.map Raw.key (go []) in
         Scan.close scan;
-        let sorted l = if List.length letters > 1 then List.sort compare l else l in
-        if sorted found <> sorted expected then
+        if found <> List.of_seq (Seq.drop skip (List.to_seq expected)) then
           fail (Printf.sprintf "%d found, %d expected (%s, %s)" (List.length found) (List.length expected) (if backwards then "backwards" else "forwards") (if once then "once" else "all"))
       done)
 
@@ -155,5 +161,40 @@ let%test_unit "sorting" =
             if found <> expected then fail (Printf.sprintf "%d documents by %s, skip %d limit %d" n (show (Bson.Document fields)) skip limit)
         done
       done)
+
+let%test_unit "grouping and distinct" =
+  Random.init 5;
+  let in_c = ref 0 and asked = ref 0 in
+  with_table (fun txn table ->
+      for _ = 1 to 600 do
+        L.clear txn table;
+        List.iteri (fun n d -> L.put txn table (key n) (Codec.encode d)) (List.init (Random.int 10) (fun _ -> Random_bson.document 2));
+        let raws = all txn table () in
+        let docs = List.map Raw.decode raws in
+        let compare_with what by expected =
+          let group = Group.create by in
+          incr asked;
+          if Group.add group raws then begin
+            incr in_c;
+            same (show what) ~expected:(Array (expected ())) ~got:(Array (List.of_seq (Group.result group)))
+          end;
+          Group.close group
+        in
+        for _ = 1 to 20 do
+          let field () = Bson.String ("$" ^ Random_bson.path ()) in
+          let id = match Random.int 5 with 0 -> Bson.Null | 1 -> Bson.doc [ ("x", field ()); ("y", field ()) ] | _ -> field () in
+          let fold n = (Printf.sprintf "f%d" n, Bson.doc [ (Random_bson.pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], field ()) ]) in
+          let stage = Bson.doc [ ("$group", Bson.doc (("_id", id) :: ("n", Bson.doc [ ("$sum", Int 2) ]) :: List.init (Random.int 4) fold)) ] in
+          (match Query.Grouping.of_stages [ stage ] with
+           | Some (by, []) -> compare_with stage (Fields by) (fun () -> List.of_seq (Query.Aggregate.run (Query.Aggregate.compile [ stage ]) (List.to_seq docs)))
+           | _ -> ());
+          let path = Random_bson.path () in
+          compare_with (String path) (Values (Query.Path.parse path)) (fun () ->
+              let values = Query.Fold.add_to_set () in
+              List.iter (fun doc -> Query.Path.keys (Query.Path.parse path) doc (function Some v when v != Query.Path.empty -> values.add v | _ -> ())) docs;
+              match values.result () with Array l -> l | _ -> [])
+        done
+      done);
+  check (Printf.sprintf "C did %d of %d" !in_c !asked) (2 * !in_c > !asked)
 
 let () = exit (run ())

@@ -187,14 +187,25 @@ let count (w : _ Catalog.work) c selector =
 let all_matching (w : _ Catalog.work) c selector =
   match Catalog.table w c with
   | None -> Seq.empty
-  | Some records -> Seq.concat_map List.to_seq (matching w records selector (told c selector (plan w c records selector no_order ~limited:false)))
+  | Some records -> matching w records selector (told c selector (plan w c records selector no_order ~limited:false))
+
+(* where the documents lie; [None] if one of them has something that only OCaml knows *)
+let grouped (w : _ Catalog.work) by batches ~give =
+  let group = Group.create by in
+  let close = Store.hold w.txn (fun () -> Group.close group) in
+  let found = if Seq.for_all (Group.add group) batches then Some (give (Group.result group)) else None in
+  close ();
+  found
 
 let distinct w c selector key =
-  let path = Path.parse key and values = Fold.add_to_set () in
-  Seq.iter
-    (fun raw -> Path.keys path (Raw.decode ~only:[ path.name ] raw) (function Some v when v != Path.empty -> values.add v | _ -> ()))
-    (all_matching w c selector);
-  match values.result () with Array l -> l | _ -> []
+  let path = Path.parse key in
+  match grouped w (Values path) (all_matching w c selector) ~give:List.of_seq with
+  | Some values -> values
+  | None -> (
+    let values = Fold.add_to_set () in
+    let add raw = Path.keys path (Raw.decode ~only:[ path.name ] raw) (function Some v when v != Path.empty -> values.add v | _ -> ()) in
+    Seq.iter (List.iter add) (all_matching w c selector);
+    match values.result () with Array l -> l | _ -> [])
 
 let get (w : _ Catalog.work) c id =
   Option.bind (Catalog.table w c) (fun records -> Option.map Raw.decode (Store.find w.txn records (Index.id id)))
@@ -202,15 +213,22 @@ let get (w : _ Catalog.work) c id =
 let aggregate ?most w catalog c stages =
   let read name selector =
     match Catalog.existing catalog name with
-    | Some c -> Seq.map Raw.decode (all_matching w c (Matcher.compile selector))
+    | Some c -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (all_matching w c (Matcher.compile selector))
     | None -> Seq.empty
   in
   let head = Aggregate.split stages in
   let rest = Aggregate.compile ~read head.rest in
   let q = Observer.query (Backend.query ~selector:head.selector ~sort:head.sort ~skip:head.skip ?limit:head.limit ()) in
-  let only = Aggregate.fields head.rest in
   let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (planned w c records q) in
-  List.concat (List.of_seq (limited_to most (Seq.map (fun d -> [ d ]) (Aggregate.run rest (Seq.map (Raw.decode ?only) (Seq.concat_map List.to_seq found))))))
+  let results stages docs = List.concat (List.of_seq (limited_to most (Seq.map (fun d -> [ d ]) (Aggregate.run stages docs)))) in
+  let in_place =
+    Option.bind (Grouping.of_stages head.rest) (fun (by, after) -> grouped w (Fields by) found ~give:(results (Aggregate.compile ~read after)))
+  in
+  match in_place with
+  | Some docs -> docs
+  | None ->
+    let only = Aggregate.fields head.rest in
+    results rest (Seq.concat_map (fun batch -> List.to_seq (List.map (Raw.decode ?only) batch)) found)
 
 let explain w c (q : Observer.query) =
   match Catalog.table w c with

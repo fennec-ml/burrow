@@ -18,6 +18,9 @@ val find : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> t option
 val decode : ?only:string list -> t -> Bson.t
 (** As {!Burrow_core.Codec.decode}, or with these of its fields only. *)
 
+val value : at:int -> size:int -> kind:int -> Bson.t
+(** Some value inside of one, by its type in BSON; 0 for none is null. *)
+
 val decode_string : string -> Bson.t
 (** The same for a document in a string. *)
 

@@ -21,4 +21,22 @@ let decode ?only t =
   | Null, Some only -> Codec.decode_fields only (document t)
   | doc, _ -> doc
 
+external decode_value : string array -> int -> int -> int -> Bson.t = "burrow_raw_decode_value"
+
+(* Codec knows documents only *)
+let as_field kind bytes =
+  let n = String.length bytes + 7 in
+  let b = Buffer.create n in
+  Buffer.add_int32_le b (Int32.of_int n);
+  Buffer.add_uint8 b kind;
+  Buffer.add_char b '\000';
+  Buffer.add_string b bytes;
+  Buffer.add_char b '\000';
+  Buffer.contents b
+
+let value ~at ~size ~kind =
+  match decode_value names at size kind with
+  | Null when kind <> 0 -> ( match Codec.decode (as_field kind (copy at size)) with Document [ (_, v) ] -> v | _ -> Null)
+  | v -> v
+
 let decode_string s = match decode_string names s None with Null -> Codec.decode s | doc -> doc
