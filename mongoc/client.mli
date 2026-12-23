@@ -8,12 +8,13 @@
 
 type t
 
-exception Unreachable of string
-(** There is no server, the way there broke, or it does not let us in. *)
+exception Unreachable of { why : string; maybe_done : bool }
+(** The same as {!Burrow_db.Unreachable}. *)
 
 val connect : sw:Eio.Switch.t -> string -> t
-(** Returns before there is a connection, which the first command waits for.
-    @raise Invalid_argument for an address with a mistake *)
+(** Returns before there is a connection, which the first command waits for. For an address with [+srv] it asks which servers that is.
+    @raise Invalid_argument for an address with a mistake
+    @raise Unreachable if nobody knows an address with [+srv] *)
 
 val run : t -> db:string -> (string * Bson.t) list -> Bson.t
 (** The answer to one command. The first field is its name.
