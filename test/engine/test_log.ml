@@ -165,23 +165,29 @@ let%test_unit "up to when all is there" =
 
 let%test_unit "who waits for one that is just ending does not wait for the next" =
   with_db ~log:logged (fun db ->
-      let c = Engine.collection db "t" and over = ref false in
-      let large () = ignore (Engine.insert_many db c (List.init 5000 (fun n -> doc n [ ("text", s (String.make 1000 'x')) ]))) in
+      let c = Engine.collection db "t" and has_ended = ref false and late = ref false in
+      let seen, tell = Eio.Promise.create () in
+      let large () =
+        ignore (Engine.insert_many db c (List.init 5000 (fun n -> doc n [ ("text", s (String.make 1000 'x')) ])));
+        has_ended := true
+      in
+      (* it goes on until the other one has seen what it waits for *)
       let long () =
         let tx = Engine.begin_txn db in
         ignore (Engine.insert db ~tx c (doc 5000 []));
-        Eio_unix.sleep 0.5;
-        Engine.commit_txn db tx;
-        over := true
+        Eio.Fiber.first (fun () -> Eio.Promise.await seen) (fun () -> Eio_unix.sleep 10.; late := true);
+        Engine.commit_txn db tx
       in
       let wait () =
         let is_ending () = let now = Clock.now () in Engine.oplog_known db ~upto:(Engine.oplog_last db) ~now < now in
-        while not (is_ending () || !over) do Eio.Fiber.yield () done;
-        if not !over then begin
+        while not (is_ending () || !has_ended) do Eio.Fiber.yield () done;
+        (* on a busy machine its end can pass unseen *)
+        if not !has_ended then begin
           Engine.settle db (Clock.now ());
           check "it is there" (Engine.count db c (d []) = 5000);
-          check "and the next one goes on" (not !over)
-        end
+          check "and the next one goes on" (not !late)
+        end;
+        Eio.Promise.resolve tell ()
       in
       Eio.Fiber.all [ large; long; wait ])
 
