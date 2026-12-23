@@ -180,9 +180,10 @@ let read t ~docs =
   end;
   moved
 
+(* Behind an end that is as long as nothing else has happened. *)
 let behind_all t : Resume_token.t =
   let time = List.fold_left (fun last s -> max last s.at.time) t.token.time t.sources in
-  { time; after_end = t.over; places = places t }
+  { time; after_end = t.over || (t.token.after_end && time = t.token.time); places = places t }
 
 (* until something is written, or perhaps a database is there that was not *)
 let await t seconds =
