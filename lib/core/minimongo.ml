@@ -189,8 +189,20 @@ let put t doc =
         if Bson.same old doc then (s, [], ())
         else (replacing s at old doc, [ event Update ~new_doc:doc ~old_doc:old doc ], ()))
 
-let modify t ~multi ~upsert selector change =
-  let positional = Modifier.positional change in
+let altering change (s, events) (at, old) =
+  let doc = change old in
+  if doc == old then (s, events)
+  else begin
+    (* what was not valid before may stay so *)
+    if valid s old && not (valid s doc) then Refused.invalid doc;
+    (replacing s at old doc, event Update ~new_doc:doc ~old_doc:old doc :: events)
+  end
+
+let update t ?(multi = false) ?(upsert = false) ?filters selector change =
+  let change = Modifier.compile ?filters change in
+  let selector = Matcher.compile selector in
+  if upsert then Modifier.check_upsert selector;
+  let position = if Modifier.positional change then Matcher.position selector else fun _ -> None in
   commit t (fun s ->
       let found = matching s selector in
       let found = List.of_seq (if multi then found else Seq.take 1 found) in
@@ -198,23 +210,8 @@ let modify t ~multi ~upsert selector change =
         let doc = with_id t (Modifier.insert change selector) in
         (adding s doc, [ event Insert ~new_doc:doc doc ], 1)
       else
-        let one (s, events) (at, old) =
-          let doc = Modifier.apply ?position:(if positional then Matcher.position selector old else None) change old in
-          if doc == old then (s, events)
-          else begin
-            (* what was not valid before may stay so *)
-            if valid s old && not (valid s doc) then Refused.invalid doc;
-            (replacing s at old doc, event Update ~new_doc:doc ~old_doc:old doc :: events)
-          end
-        in
-        let s, events = List.fold_left one (s, []) found in
+        let s, events = List.fold_left (altering (fun old -> Modifier.apply ?position:(position old) change old)) (s, []) found in
         (s, List.rev events, List.length found))
-
-let update t ?(multi = false) ?(upsert = false) ?filters selector change =
-  let change = Modifier.compile ?filters change in
-  let selector = Matcher.compile selector in
-  if upsert then Modifier.check_upsert selector;
-  modify t ~multi ~upsert selector change
 
 let removing (s, events) (at, old) =
   ( { s with docs = Docs.remove at s.docs; ids = By_value.remove (id_of old) s.ids; indexes = List.map (forget at old) s.indexes },
@@ -321,7 +318,12 @@ let aggregate ?others t stages =
     let ops =
       { Output.indexes = List.map (fun (_, i) -> i.spec) (Atomic.get target.state).indexes;
         insert = (fun d -> ignore (insert target d));
-        update = (fun selector change -> modify target ~multi:false ~upsert:false (Matcher.compile selector) change > 0);
+        update =
+          (fun selector change ->
+            commit target (fun s ->
+                let found = List.of_seq (Seq.take 1 (matching s (Matcher.compile selector))) in
+                let s, events = List.fold_left (altering change) (s, []) found in
+                (s, events, found <> [])));
         clear = (fun () -> ignore (remove target (Document []))) }
     in
     (try Output.write o ops docs with e -> tx_restore target before; raise e);

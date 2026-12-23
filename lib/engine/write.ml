@@ -163,9 +163,8 @@ let output t w (o : Output.t) docs =
   if o.db <> None then Refused.refuse 40601 "a pipeline can only write into its own database here";
   let c = Catalog.collection t.catalog o.into in
   let update selector change =
-    let selector = Matcher.compile selector in
-    match targets w c (query ~multi:false selector) with
-    | before :: _ -> ignore (modify t w c selector change before); true
+    match targets w c (query ~multi:false (Matcher.compile selector)) with
+    | before :: _ -> let after = change before in if after != before then replace t w c ~before after; true
     | [] -> false
   in
   let into : Output.target =

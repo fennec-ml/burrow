@@ -61,7 +61,7 @@ let rec split = function
 type target = {
   indexes : Key.spec list;
   insert : Bson.t -> unit;
-  update : Bson.t -> Modifier.t -> bool;
+  update : Bson.t -> (Bson.t -> Bson.t) -> bool;
   clear : unit -> unit;
 }
 
@@ -93,13 +93,15 @@ let merge_into target ~on ~matched ~unmatched docs =
   let change doc =
     match matched with
     | Fail | Keep -> nothing
-    | Replace -> Modifier.compile doc
+    | Replace -> Modifier.replace doc
     | Merge -> Modifier.compile (Document [ ("$set", doc) ])
     | Pipeline (lets, change) ->
       let give (name, e, cell) = match Expr.run e doc with v when v == Expr.missing -> refuse 17276 "Use of undefined variable: %s" name | v -> cell := v in
       List.iter give lets;
       change
   in
+  (* names that cannot be paths do no harm to a document that is inserted *)
+  let change doc = if unmatched = `Insert then fun before -> Modifier.apply (change doc) before else Modifier.apply (change doc) in
   let one (key, doc) =
     let is_new = matched = Fail || (List.mem "_id" on && Bson.get doc "_id" = None) in
     let found = (not is_new) && target.update key (change doc) in
