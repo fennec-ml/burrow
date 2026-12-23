@@ -2,7 +2,7 @@ type t = nativeint
 type range = Query.Plan.range = { lo : string; hi : string option }
 type place = Query.Plan.place = { frame : Query.Cell.frame; areas : Query.Area.t list }
 type value = Query.Plan.value = { turned : bool; within : range list; place : place option }
-type run = { table : Burrow_lmdb.dbi; index : bool; prefix : int; ranges : range list; values : value list }
+type run = { table : Burrow_lmdb.dbi; index : bool; prefix : int; ranges : (range * bool) list; values : value list; inside : value list }
 type part = { backwards : bool; runs : run list; certain : bool }
 type how = { once : bool; each : int; nulls : int; whole : int }
 

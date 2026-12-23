@@ -152,9 +152,7 @@ let rec intervals places (fields : Key.field list) (r : Plan.range) =
 
 let of_scan ?(told = Fun.id) (spec : Key.spec) selector (scan : _ Plan.scan) =
   let places = places ~told (named (Matcher.node selector)) in
-  let in_order (a : Plan.range) (b : Plan.range) = String.compare a.lo b.lo in
-  let ranges = List.concat_map (fun (run : Plan.run) -> if run.inside = [] then run.ranges else List.merge in_order run.ranges run.inside) scan.runs in
-  let rows = List.map (intervals places spec.fields) ranges in
+  let rows = List.map (intervals places spec.fields) (List.concat_map Plan.all_ranges scan.runs) in
   let distinct l =
     let key { from = v, first; upto = w, last } = (Key_codec.encode v, first, Key_codec.encode w, last) and known = Hashtbl.create 16 in
     List.filter (fun i -> let key = key i in if Hashtbl.mem known key then false else (Hashtbl.add known key (); true)) l

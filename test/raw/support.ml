@@ -30,7 +30,9 @@ let with_table f =
 
 let key n = Printf.sprintf "%06d" n
 let how ?(each = 0) once : Scan.how = { once; each; nulls = 0; whole = max_int }
-let records ?(backwards = false) table ranges : Scan.part = { backwards; runs = [ { table; index = false; prefix = 0; ranges; values = [] } ]; certain = false }
+let nowhere_inside = List.map (fun range -> (range, false))
+let records ?(backwards = false) table ranges : Scan.part =
+  { backwards; runs = [ { table; index = false; prefix = 0; ranges = nowhere_inside ranges; values = []; inside = [] } ]; certain = false }
 let everything = { Scan.lo = ""; hi = None }
 
 let all txn table ?test () =
@@ -42,7 +44,7 @@ let all txn table ?test () =
 
 (* what some steps through these entries of an index say of them *)
 let trial txn index ?(backwards = false) ~steps range values =
-  let run : Scan.run = { table = index; index = true; prefix = 0; ranges = [ range ]; values } in
+  let run : Scan.run = { table = index; index = true; prefix = 0; ranges = [ (range, false) ]; values; inside = [] } in
   let scan = Scan.open_ txn ~records:index (how false) ~at_once:0 [ { backwards; runs = [ run ]; certain = true } ] in
   let found = Scan.try_ scan ~steps in
   Scan.close scan;

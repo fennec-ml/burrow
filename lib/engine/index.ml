@@ -38,15 +38,14 @@ let fit (scan : _ Plan.scan) =
   let is_long (r : Plan.range) = long r.lo || Option.fold ~none:false ~some:long r.hi in
   if List.exists (fun run -> List.exists is_long (Plan.all_ranges run)) scan.runs then
     let ranges = Bounds.union (List.concat_map (fun run -> List.map cut (Plan.all_ranges run)) scan.runs) in
-    { scan with points = false; backwards = false; once = true; certain = false; runs = [ { prefix = 0; ranges = List.map Plan.range ranges; inside = [] } ] }
+    { scan with points = false; backwards = false; once = true; certain = false; runs = [ Plan.run (List.map Plan.range ranges) ] }
   else scan
 
 (* In a key that was cut the place can be missing, and then all that begin alike have to be looked at. *)
 let without_places (n : _ Plan.nearest) =
   let is_long (r : Plan.range) = String.length r.lo + Cell.size > whole (Entries n.index) in
   if List.exists is_long n.begins then
-    let runs = [ { Plan.prefix = 0; ranges = n.begins; inside = [] } ] in
-    Some { Plan.source = Entries n.index; runs; points = false; values = []; backwards = false; once = true; certain = false; expected = None }
+    Some { Plan.source = Entries n.index; runs = [ Plan.run n.begins ]; points = false; values = []; backwards = false; once = true; certain = false; expected = None }
   else None
 
 let rec fitting (plan : _ Plan.t) =

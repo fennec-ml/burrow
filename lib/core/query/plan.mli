@@ -12,8 +12,9 @@ type range = { lo : string; hi : string option }
 
 type run = {
   prefix : int;  (** the bytes that all its keys share *)
-  ranges : range list;  (** one after the other *)
-  inside : range list;  (** more of them, whose places are inside of what is asked for, see {!parts} *)
+  ranges : (range * bool) list;
+      (** apart, in the order of the scan, and of each whether the places in its keys are inside of what is asked for, so that nobody has to
+          look, see {!asked_inside} *)
 }
 
 type place = { frame : Cell.frame; areas : Area.t list }
@@ -136,9 +137,12 @@ val map : ('i -> 'j) -> 'i t -> 'j t
 val within : ('i scan -> range) -> 'i t -> 'i t
 (** What of its scans lies in a range as well, which can be another for each. *)
 
-val parts : 'i scan -> 'i scan list
-(** One for what is inside of an area, where nobody has to ask, and one for the rest, each with all runs. Mostly there is only the
-    latter. *)
+val asked_inside : run -> value list -> value list
+(** What of all that is asked of the values is still to be asked in those of its ranges that are inside: not where the place is. Nothing if it
+    has none of them. *)
+
+val run : ?prefix:int -> range list -> run
+(** Of which none is inside of anything. *)
 
 val all_ranges : run -> range list
 

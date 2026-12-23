@@ -1,5 +1,5 @@
 type range = { lo : string; hi : string option }
-type run = { prefix : int; ranges : range list; inside : range list }
+type run = { prefix : int; ranges : (range * bool) list }
 type place = { frame : Cell.frame; areas : Area.t list }
 type value = { turned : bool; within : range list; place : place option }
 type 'i source = Records | Entries of 'i
@@ -59,10 +59,11 @@ type 'i collection = {
 
 let successor = Key_codec.successor
 let everything = { lo = ""; hi = None }
-let is_everything scan = match scan.runs with [ { ranges = [ { lo = ""; hi = None } ]; _ } ] -> true | _ -> false
+let is_everything scan = match scan.runs with [ { ranges = [ ({ lo = ""; hi = None }, _) ]; _ } ] -> true | _ -> false
 let point e = { lo = e; hi = successor e }
 let range r = { lo = Bounds.lo r; hi = Bounds.hi r }
-let all_ranges run = run.inside @ run.ranges
+let run ?(prefix = 0) ranges = { prefix; ranges = List.map (fun range -> (range, false)) ranges }
+let all_ranges run = List.map fst run.ranges
 
 let rec map f plan =
   let scan s = { s with source = (match s.source with Records -> Records | Entries i -> Entries (f i)) } in
@@ -73,25 +74,21 @@ let rec map f plan =
 let rec within range plan =
   let scan s =
     let { lo; hi } = range s in
-    let both r =
+    let both (r, inside) =
       let lo = max r.lo lo and hi = match (r.hi, hi) with Some a, Some b -> Some (min a b) | None, one | one, None -> one in
-      match hi with Some hi when String.compare hi lo <= 0 -> None | _ -> Some { lo; hi }
+      match hi with Some hi when String.compare hi lo <= 0 -> None | _ -> Some ({ lo; hi }, inside)
     in
-    { s with runs = List.map (fun r -> { r with ranges = List.filter_map both r.ranges; inside = List.filter_map both r.inside }) s.runs }
+    { s with runs = List.map (fun r -> { r with ranges = List.filter_map both r.ranges }) s.runs }
   in
   { plan with scans = List.map scan plan.scans; instead = Option.map (fun (most, other) -> (most, lazy (within range (Lazy.force other)))) plan.instead }
 
 let asks v = v.within <> [] || v.place <> None
 let if_asked values = if List.exists asks values then values else []
 
-(* What is inside of an area need not be asked about its place. That is the value where the runs end, of which nothing else is asked. *)
-let parts scan =
+(* The place is the value where the runs end, of which nothing else is asked. *)
+let asked_inside run values =
   let rec without = function { within = []; place = Some _; _ } as v :: rest -> { v with place = None } :: rest | v :: rest -> v :: without rest | [] -> [] in
-  let values = without scan.values in
-  if List.for_all (fun r -> r.inside = []) scan.runs then [ scan ]
-  else
-    let inside = List.map (fun r -> { r with ranges = r.inside; inside = [] }) scan.runs and border = List.map (fun r -> { r with inside = [] }) scan.runs in
-    [ { scan with runs = inside; values = if_asked values }; { scan with runs = border } ]
+  if List.exists snd run.ranges then if_asked (without values) else []
 
 let whole_group start plan =
   let plan = within (fun _ -> point start) plan in
@@ -197,9 +194,9 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
   in
   let bounds = bounds [] columns in
   let oriented (column, _) ranges = if column.field.down then Bounds.turned ranges else ranges in
-  let inside prefix r = { lo = prefix ^ Bounds.lo r; hi = (match Bounds.hi r with Some hi -> Some (prefix ^ hi) | None -> successor prefix) } in
-  let run ?(sure = []) ranges prefix = { prefix = String.length prefix; ranges = List.map (inside prefix) ranges; inside = List.map (inside prefix) sure } in
-  let run_in (c : Covered.t) = run c.border ~sure:c.inside in
+  let behind prefix r = { lo = prefix ^ Bounds.lo r; hi = (match Bounds.hi r with Some hi -> Some (prefix ^ hi) | None -> successor prefix) } in
+  let run_in (c : Covered.t) prefix = { prefix = String.length prefix; ranges = List.map (fun (r, inside) -> (behind prefix r, inside)) c.ranges } in
+  let run ranges prefix = run ~prefix:(String.length prefix) (List.map (behind prefix) ranges) in
   (* where the runs begin, with the ends of the values that are there, and how many columns say it *)
   let rec lead prefixes n = function
     | ((_, Some (ranges, _)) as bound) :: rest when Bounds.points ranges && (n = 0 || List.length ranges * List.length prefixes <= most_points) ->
@@ -216,7 +213,7 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
       match place column with
       | Some (covered, _) -> (leading + 1, Some covered, run_in covered)
       | None -> (leading + 1, None, run (oriented bound ranges)))
-    | _ -> (leading, None, fun p -> { prefix = String.length p; ranges = [ point p ]; inside = [] })
+    | _ -> (leading, None, fun p -> { prefix = String.length p; ranges = [ (point p, false) ] })
   in
   let value i ((column, found) as bound) =
     let ranges = match found with Some (ranges, _) when i >= led -> oriented bound ranges | _ -> [] in
@@ -308,9 +305,7 @@ type 'i way = {
 }
 
 (* runs that need not be merged are one *)
-let joined c =
-  let all f = List.concat_map f c.scan.runs in
-  { c.scan with runs = [ { prefix = c.ones; ranges = all (fun r -> r.ranges); inside = all (fun r -> r.inside) } ] }
+let joined c = { c.scan with runs = [ { prefix = c.ones; ranges = List.concat_map (fun r -> r.ranges) c.scan.runs } ] }
 
 let way t sort (c : _ candidate) =
   let one_place = match c.scan.source with Records -> not c.narrow | Entries _ -> List.for_all (function _, One _ -> true | _ -> false) c.columns in
@@ -321,7 +316,7 @@ let way t sort (c : _ candidate) =
 
 let ordered t ~cut ~in_or (sort : order) c =
   let turned scan = function
-    | true -> { scan with backwards = true; runs = List.rev_map (fun r -> { r with ranges = List.rev r.ranges; inside = List.rev r.inside }) scan.runs }
+    | true -> { scan with backwards = true; runs = List.rev_map (fun r -> { r with ranges = List.rev r.ranges }) scan.runs }
     | false -> scan
   in
   let has_id = List.exists (fun (col, _) -> col.field.name = "_id") c.columns and in_order = c.in_order sort.collation in
@@ -550,7 +545,7 @@ let searched words others sort =
 
 let rec choose t selector order ~reading ~wanted =
   let of_records ranges ~points ~backwards ~exact ~whole =
-    { scans = [ { source = Records; runs = [ { prefix = 0; ranges; inside = [] } ]; points; values = []; backwards; once = false; certain = exact; expected = None } ];
+    { scans = [ { source = Records; runs = [ run ranges ]; points; values = []; backwards; once = false; certain = exact; expected = None } ];
       nearest = None; text = None; merged = false; sorted = true; loose = false; each = 0; nulls = 0; exact; whole; instead = None }
   in
   if Matcher.has_text selector then ignore (Text_way.index_of (fun i -> (t.about i).spec) t.indexes);
@@ -668,7 +663,7 @@ let toward t nodes (near : Matcher.near) i =
     else
       let begins = List.for_all (function One _ | Points { leads = true } -> true | _ -> false) before in
       let points = spec.frame.on_plane || List.nth about.arrays at = 0 in
-      let ranges = List.concat_map (fun r -> r.ranges) c.scan.runs in
+      let ranges = List.concat_map all_ranges c.scan.runs in
       let known = List.length (List.filter (( <> ) Anything) (List.map snd c.columns)) in
       Some ((c.exact, begins, at, known), { index = i; begins = ranges; beside = c.scan.values; frame = spec.frame; points; again = c.scan.once; certain = c.exact })
   | _ -> None

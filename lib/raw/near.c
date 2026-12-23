@@ -313,7 +313,7 @@ static void begin(near *s, uint32_t run) {
 value burrow_near_open(value txn, value records, value way, value from, value at_once) {
   value begins = Field(way, 1), values = Field(way, 2), behind = Field(way, 7);
   counted asked = { 0 };
-  count_ranges(&asked, begins);
+  for_each(r, begins) count_range(&asked, r);
   uint32_t runs = (uint32_t)asked.ranges, room = (uint32_t)Long_val(at_once);
   count_values(&asked, values);
   size_t key = Is_some(behind) ? string_size(Field(Some_val(behind), 1)) : 0;
@@ -337,7 +337,7 @@ value burrow_near_open(value txn, value records, value way, value from, value at
   s->doubts->room = TOGETHER;
   s->found->count = s->doubts->count = 0;
   begin_copy(&s->asked, &asked, &s->doubts->items[TOGETHER]);
-  copy_ranges(&s->asked, begins);
+  for_each(r, begins) copy_range(&s->asked, r);
   copy_values(&s->asked, values);
   s->runs = runs;
   if (Is_some(behind)) {

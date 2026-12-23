@@ -78,21 +78,24 @@ let place ?(points = false) at =
 
 let of_ operator name v = doc [ (operator, doc [ (name, v) ]) ]
 
-let on_earth at =
-  let far = any_size (-3.) 1.5 in
+(* so many degrees large, or from very small to very large *)
+let radius = function Some far -> far *. Float.pi /. 180. | None -> any_size (-7.) 0.5
+
+let on_earth ?far at =
+  let circle = radius far and far = Option.value far ~default:(any_size (-3.) 1.5) in
   match Random.int 5 with
-  | 0 | 1 -> of_ "$geoWithin" "$centerSphere" (array [ pair at; float (any_size (-7.) 0.5) ])
+  | 0 | 1 -> of_ "$geoWithin" "$centerSphere" (array [ pair at; float circle ])
   | 2 | 3 -> of_ "$geoWithin" "$geometry" (with_inside at far)
   | _ -> of_ "$geoIntersects" "$geometry" (shape at far)
 
-let on_map_only at =
-  let far = any_size (-3.) 1.5 in
+let on_map_only ?far at =
+  let circle = radius far and far = Option.value far ~default:(any_size (-3.) 1.5) in
   let x, y = at in
   match Random.int 4 with
   | 0 -> of_ "$geoWithin" "$box" (array [ pair at; pair (x +. far, y +. far) ])
   | 1 -> of_ "$geoWithin" "$center" (array [ pair at; float far ])
   | 2 -> of_ "$geoWithin" "$polygon" (array (List.init (3 + Random.int 6) (fun _ -> pair (x +. between (-.far) far, y +. between (-.far) far))))
-  | _ -> of_ "$geoWithin" "$centerSphere" (array [ pair at; float (any_size (-7.) 0.5) ])
+  | _ -> of_ "$geoWithin" "$centerSphere" (array [ pair at; float circle ])
 
 (* no farther and no nearer than that, with the whole of what is measured *)
 let limits whole =

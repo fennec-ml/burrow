@@ -7,7 +7,7 @@
 #include "filter.h"
 #include "leaves.h"
 
-typedef struct { MDB_val lo, hi; } range; /* no hi.mv_data: to the end */
+typedef struct { MDB_val lo, hi; int inside; } range; /* no hi.mv_data: to the end; [inside] of all areas, so that nobody asks for the place */
 
 /* The places that an index has, and an Area.t list: a cell has to be in all of them. */
 typedef struct { frame frame; value areas; } located;
@@ -30,11 +30,11 @@ typedef struct {
 
 typedef struct { size_t ranges, values, places, text; } counted;
 
-void count_ranges(counted *n, value ranges);
+void count_range(counted *n, value range);
 void count_values(counted *n, value values);
 size_t size_of(const counted *n);
 void begin_copy(questions *q, const counted *n, void *at);
-void copy_ranges(questions *q, value ranges);
+range *copy_range(questions *q, value range);
 void copy_values(questions *q, value values);
 
 /* The areas stay where they are, for they can be large: they are roots until this. */

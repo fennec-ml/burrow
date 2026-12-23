@@ -22,23 +22,27 @@ let estimate (w : _ Catalog.work) records scan =
 let run w records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
   let index = match s.source with Records -> false | Entries _ -> true in
   (* in the range of an id there is room for one key *)
-  let only (r : Plan.range) = { r with hi = Some (r.lo ^ "\000") } in
-  { table = table w records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values }
+  let only ((r : Plan.range), inside) = ({ r with hi = Some (r.lo ^ "\000") }, inside) in
+  { table = table w records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values;
+    inside = Plan.asked_inside r s.values }
 
 let part w records scans : Scan.part =
   { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans;
     runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run w records s) s.runs) scans;
     certain = List.for_all (fun (s : _ Plan.scan) -> s.certain) scans }
 
-(* A few steps through the first of its ranges that has anything stand for all of them. *)
+(* A few steps through the first of its ranges that has anything stand for all of them. One inside of an area comes first: at the border of it few may be
+   in it. *)
 let tried (w : _ Catalog.work) records scan ~entries ~steps : Plan.reads =
-  let table = table w records scan and runs = List.concat_map (fun (r : Plan.run) -> List.map (fun range -> (r, range)) (Plan.all_ranges r)) (Index.fit scan).runs in
-  let has_some (_, range) = Store.estimate w.txn table range > 0 in
+  let all = List.concat_map (fun (r : Plan.run) -> List.map (fun range -> (r, range)) r.ranges) (Index.fit scan).runs in
+  let inside, others = List.partition (fun (_, (_, inside)) -> inside) all in
+  let table = table w records scan and runs = inside @ others in
+  let has_some (_, (range, _)) = Store.estimate w.txn table range > 0 in
   match if List.compare_length_with runs 1 = 0 then runs else List.filter has_some (List.filteri (fun i _ -> i < 8) runs) with
   | [] -> { read = entries; fit = entries }
   | (run, range) :: _ ->
     let how = { Scan.once = false; each = 0; nulls = 0; whole = Index.whole (Entries ()) } in
-    let only = { scan with runs = [ { run with ranges = [ range ]; inside = [] } ] } in
+    let only = { scan with runs = [ { run with ranges = [ range ] } ] } in
     let trial, close = Store.scan w.txn ~records ~how ~at_once:0 [ part w records [ only ] ] in
     let { Scan.read; fit; all } = Scan.try_ trial ~steps in
     close ();
@@ -142,27 +146,15 @@ let expected w records (plan : plan) = List.fold_left (fun n scan -> n + estimat
 (* ---- following ---------------------------------------------------------------------------------------- *)
 
 let one_id way =
-  match way.plan.scans with [ { source = Records; points = true; runs = [ { ranges = [ { lo; _ } ]; _ } ]; _ } ] -> Some lo | _ -> None
-
-(* What was read of each run, scan by scan. If there are two parts of one scan, both have all of its runs. *)
-let passed (plan : plan) counts =
-  let at = ref 0 in
-  let of_scan (s : _ Plan.scan) =
-    let runs = List.length s.runs and parts = if plan.merged then 1 else List.length (Plan.parts s) in
-    let sum = Array.make runs 0 in
-    Array.iteri (fun i n -> sum.(i mod runs) <- sum.(i mod runs) + n) (Array.sub counts !at (runs * parts));
-    at := !at + (runs * parts);
-    sum
-  in
-  Array.concat (List.map of_scan plan.scans)
+  match way.plan.scans with [ { source = Records; points = true; runs = [ { ranges = [ ({ lo; _ }, _) ]; _ } ]; _ } ] -> Some lo | _ -> None
 
 (* where there is nothing to look at the documents for, no key was cut *)
 let whole (plan : plan) = if plan.exact then max_int else Index.whole (Entries ())
 
 let scan (w : _ Catalog.work) records ?at_once ({ plan; look } : t) =
-  let parts = if plan.merged then [ plan.scans ] else List.map (fun s -> [ s ]) (List.concat_map Plan.parts plan.scans) in
+  let parts = if plan.merged then [ plan.scans ] else List.map (fun s -> [ s ]) plan.scans in
   let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
-  let tell look scan = Effort.read look (passed plan (Scan.passed scan)) ~documents:(Scan.documents scan) in
+  let tell look scan = Effort.read look (Scan.passed scan) ~documents:(Scan.documents scan) in
   Store.scan w.txn ~records ~how:{ once; each = plan.each; nulls = plan.nulls; whole = whole plan } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
 
 let nearest (w : _ Catalog.work) records ~at_once ?behind { look; _ } (n : Catalog.index Plan.nearest) centre =

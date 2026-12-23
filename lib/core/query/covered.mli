@@ -2,14 +2,13 @@
 
     {[
       let c = Query.Covered.make Query.Cell.sphere [ around_berlin ] ~points:true in
-      c.inside, c.border (* only places that are in it; and some that are and some that are not *)
+      List.partition snd c.ranges (* only places that are in it, and some that are and some that are not *)
     ]} *)
 
 type t = private {
   areas : Area.t list;  (** what all of them have in common *)
   cells : (Cell.t * bool) list;
-  inside : Bounds.t;
-  border : Bounds.t;
+  ranges : (Bounds.range * bool) list;  (** in their order and apart, and of each whether all in it are inside of the areas *)
 }
 
 val asked : Cell.frame -> Selector.condition -> (Area.t * bool) option

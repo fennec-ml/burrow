@@ -138,7 +138,8 @@ whether it has all of that square.
 
 - **Inside of an area.** `Area` is a circle, a box or a polygon, prepared for many questions. `Cover` divides squares until they fit it well, and
   `Covered` makes ranges of them, more of them if the first few have many entries. What is in a square that is wholly inside is not looked at any more,
-  so a count of many places reads hardly a document. The others are tested one by one.
+  so a count of many places reads hardly a document. The others are tested one by one. Both kinds are one list in the order of the keys, so whoever wants
+  an order, or goes on behind a key, need not know of areas.
 - **From near to far.** `lib/raw/near.c` has a heap of squares, entries and documents, each with the least distance that anything in it can have. The
   nearest is taken out again and again: for a square come its parts or its entries, for an entry its document, and a document is the next one of the
   answer. So the first twenty cost about as much among a million as among a thousand. With `{category: 1, place: "2dsphere"}` a search begins at each

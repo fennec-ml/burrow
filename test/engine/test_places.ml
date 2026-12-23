@@ -31,8 +31,8 @@ let on_plane ~points at =
   | 11 -> l (some 3 pair)
   | _ -> pair ()
 
-let documents n ~points towns =
-  let at () = somewhere towns in
+let documents ?at n ~points towns =
+  let at = Option.value at ~default:(fun () -> somewhere towns) in
   let several f = if Random.int 6 = 0 then l (some 3 (fun () -> d [ ("p", f ()) ])) else d [ ("p", f ()) ] in
   List.init n (fun n ->
       d
@@ -95,6 +95,96 @@ let%test_unit "what has moved is where it is now" =
       let found = Engine.check db c in
       check "the indexes are whole" (Check.is_sound found && List.length found.indexes > 1);
       compare_areas 20 towns both)
+
+(* ---- in parts and in order ----------------------------------------------------------------------------- *)
+
+(* One town, and areas that have a good part of it, so that some ranges of an index are inside of them and those between at their borders. Fields can be
+   before the place in an index, or behind it. *)
+let in_a_town f =
+  let c = ("c", up) and r = ("r", up) and p = ("a.p", sphere) and m = ("m", plane) in
+  let indexes = [ [ [ c; p ]; [ m; c ] ]; [ [ p; ("c", down) ]; [ m ] ]; [ [ ("c", down); r; p ]; [ m; r; c ] ] ] in
+  List.iteri
+    (fun kind indexes ->
+      List.iter
+        (fun points ->
+          Random.init (kind + if points then 30 else 40);
+          let town = beside (0., 0.) 40. in
+          with_both (documents 1500 ~points ~at:(fun () -> beside town 1.) [ town ]) (List.map (fun keys -> (keys, None)) indexes) (f town))
+        [ true; false ])
+    indexes
+
+let of_areas town =
+  let area () =
+    let at = beside town 0.5 and far = between 0.2 1. in
+    if Random.bool () then ("a.p", on_earth ~far at) else ("m", on_map_only ~far at)
+  in
+  let beside_it () =
+    match Random.int 7 with
+    | 0 -> []
+    | 1 -> [ ("c", i (Random.int 6)) ]
+    | 2 -> [ ("c", d [ ("$gte", i 2) ]) ]
+    | 3 -> [ ("c", i (Random.int 6)); ("r", d [ ("$in", l [ i 3; i 30; i 31; i 60; i 70 ]) ]) ]
+    | 4 -> [ ("c", d [ ("$in", l [ i 1; i 4; i 5 ]) ]); ("r", d [ ("$lt", i 60) ]) ]
+    | _ -> [ ("c", d [ ("$in", l [ i (Random.int 3); i (3 + Random.int 3) ]) ]) ]
+  in
+  match Random.int 6 with
+  | 0 -> d (beside_it () @ [ ("$and", l [ d [ area () ]; d [ area () ] ]) ])
+  | 1 | 2 -> d [ ("$or", l (List.init 2 (fun _ -> d (beside_it () @ [ area () ])))) ]
+  | _ -> d (beside_it () @ [ area () ])
+
+let orders = [ []; [ ("c", up) ]; [ ("c", down) ]; [ ("c", up) ]; [ ("c", down) ]; [ ("c", up); ("r", up) ]; [ ("c", down); ("r", up) ]; [ ("r", down) ] ]
+let field name x = Bson.to_string (Option.get (Bson.get x name))
+let by order docs = List.map (fun x -> String.concat " " (List.map (fun (name, _) -> field name x) order)) docs
+let show = String.concat ","
+
+let%test_unit "what is in an area, in parts and in an order" =
+  in_a_town (fun town { db; c; plain } ->
+      let indexed = Minimongo.create () in
+      List.iter (fun x -> ignore (Minimongo.insert indexed x)) (Minimongo.fetch (Minimongo.find plain ()));
+      List.iter
+        (fun (spec : Query.Key.spec) -> if spec.name <> "_id_" then Minimongo.ensure_index indexed ~name:spec.name ~keys:spec.keys ~unique:false ~sparse:false)
+        (Engine.indexes c);
+      for _ = 1 to 40 do
+        let q = of_areas town and order = one_of orders and skip = one_of [ 0; 0; 0; 7 ] and limit = one_of [ 0; 0; 0; 50 ] and size = one_of [ 1; 2; 10; 101; 1000 ] in
+        let what = Printf.sprintf "%s by %s, skip %d, limit %d, %d at a time" (Bson.to_string q) (Bson.to_string (d order)) skip limit size in
+        let all = Minimongo.fetch (Minimongo.find plain ~selector:q ~sort:(d order) ()) in
+        let expected = drop skip all in
+        let expected = if limit > 0 then take limit expected else expected in
+        let got = to_its_end (Engine.cursor db c q ~sort:(d order) ~skip ~limit) size in
+        (* which of those that are equal in the order come first is nobody's promise *)
+        if skip = 0 && limit = 0 then check_eq what ~show ~expected:(List.sort compare (ids all)) ~got:(List.sort compare (ids got))
+        else begin
+          check_eq (what ^ ": how many") ~show:string_of_int ~expected:(List.length expected) ~got:(List.length (List.sort_uniq compare (ids got)));
+          check (what ^ ": they are some of all") (List.for_all (fun id -> List.mem id (ids all)) (ids got))
+        end;
+        if order <> [] then check_eq (what ^ ": the order") ~show ~expected:(by order expected) ~got:(by order got);
+        check_ids (what ^ ": in memory, with the same indexes") (ids expected) (Minimongo.fetch (Minimongo.find indexed ~selector:q ~sort:(d order) ~skip ~limit ()));
+        check_eq (what ^ ": the values of a field") ~show ~expected:(List.sort_uniq compare (List.map (field "c") all))
+          ~got:(List.sort compare (List.map Bson.to_string (Engine.distinct db c "c" q)))
+      done)
+
+let%test_unit "what is in an area, in parts, while some of it goes away" =
+  in_a_town (fun town { db; c; plain } ->
+      for _ = 1 to 25 do
+        let q = of_areas town and order = one_of orders and size = one_of [ 1; 2; 10; 101 ] in
+        let all = Minimongo.fetch (Minimongo.find plain ~selector:q ()) in
+        let cursor = Engine.cursor db c q ~sort:(d order) in
+        let rec go given gone =
+          if Engine.at_end cursor then (List.concat (List.rev given), gone)
+          else
+            let part = Engine.next cursor size in
+            (* the last one, behind which it goes on, and another one that was given or is still to come *)
+            let away = (match List.rev part with last :: _ when Random.bool () -> [ last ] | _ -> []) @ if all <> [] && Random.int 4 = 0 then [ one_of all ] else [] in
+            List.iter (fun x -> ignore (Engine.remove db c (d [ ("_id", Option.get (Bson.get x "_id")) ]))) away;
+            go (part :: given) (away @ gone)
+        in
+        let given, gone = go [] [] in
+        let what = Printf.sprintf "%s by %s, %d at a time" (Bson.to_string q) (Bson.to_string (d order)) size in
+        check (what ^ ": none of them twice") (List.length (List.sort_uniq compare (ids given)) = List.length given);
+        let left docs = List.sort compare (List.filter (fun id -> not (List.mem id (ids gone))) (ids docs)) in
+        check_eq (what ^ ": all that were there all the time") ~show ~expected:(left all) ~got:(left given);
+        List.iter (fun x -> ignore (Engine.insert db c x)) (List.sort_uniq (fun a b -> compare (ids [ a ]) (ids [ b ])) gone)
+      done)
 
 (* those that are as far away as another come in any order *)
 let distances selector docs = List.map (Query.Matcher.distance (Option.get (Query.Matcher.near (Query.Matcher.compile selector)))) docs

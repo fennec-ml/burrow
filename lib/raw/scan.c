@@ -12,15 +12,16 @@
 #include "queue.h"
 #include "seen.h"
 
-/* The ranges at..end one after the other, and what ask..asked_end say of the values in their keys. Of the entries that were read
-   first..last are still to come; [stride] is how many are read before the next look at whether they fit, and [passed] how many
-   were read at all. */
+/* The ranges at..end one after the other. The first [ask] is of the values in their keys, and the second one of those in a range that is inside of the
+   areas, as [inside] says of the one that is being read. Of the entries that were read first..last are still to come; [stride] is how many are read
+   before the next look at whether they fit, and [passed] how many were read at all. */
 typedef struct {
   walk walk;
   entry *entries;
   MDB_dbi table;
-  int index, backwards;
-  uint32_t prefix, at, end, first, last, ask, asked_end, stride;
+  int index, backwards, inside;
+  uint32_t prefix, at, end, first, last, stride;
+  struct { uint32_t at, end; } ask[2];
   size_t passed;
 } run;
 
@@ -62,6 +63,12 @@ static size_t successor(uint8_t *at, size_t n) {
   return n;
 }
 
+static int is_asked(const run *r) { return r->ask[r->inside].at < r->ask[r->inside].end; }
+
+static enum answer fits_in(const scan *s, const run *r, const entry *e, border *to) {
+  return fits(&s->asked, r->ask[r->inside].at, r->ask[r->inside].end, e, r->backwards, to);
+}
+
 /* On from the key to what is behind [shared] bytes of it and the bound, or behind all that begins so. */
 static int go_to(scan *s, run *r, const MDB_val *key, size_t shared, const MDB_val *bound, int *far) {
   size_t n = shared, more = bound ? bound->mv_size : 0;
@@ -97,7 +104,7 @@ static int fitting(scan *s, run *r, entry *read, uint32_t *n) {
   border to;
   MDB_val last = read[all - 1].key;
   for (uint32_t i = 0; i < all; i++) {
-    if ((fit = fits(&s->asked, r->ask, r->asked_end, &read[i], r->backwards, &to)) == NO) continue;
+    if ((fit = fits_in(s, r, &read[i], &to)) == NO) continue;
     if (fit == MAYBE) read[i].sure = 0;
     read[kept++] = read[i];
   }
@@ -114,6 +121,7 @@ static int fitting(scan *s, run *r, entry *read, uint32_t *n) {
 static int next_range(scan *s, run *r) {
   if (r->at >= r->end) return MDB_NOTFOUND;
   range *in = &s->asked.ranges[r->at++];
+  r->inside = in->inside;
   s->steps++;
   return walk_start(&r->walk, s->txn, r->table, in->lo, in->hi, r->backwards);
 }
@@ -147,13 +155,13 @@ static int read_on(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
   while (*n < most && s->steps < s->until) {
     uint32_t m = most - *n;
     entry *to = into + *n;
-    if (r->ask < r->asked_end && m > r->stride) m = r->stride;
+    if (is_asked(r) && m > r->stride) m = r->stride;
     int rc = walk_next(&r->walk, to, m, &m);
     s->steps += m;
     r->passed += m;
     for (uint32_t i = 0; i < m; i++) to[i].sure = s->part->certain;
     if (rc == MDB_SUCCESS) {
-      if (m > 0) rc = r->ask < r->asked_end ? fitting(s, r, to, &m) : MDB_SUCCESS;
+      if (m > 0) rc = is_asked(r) ? fitting(s, r, to, &m) : MDB_SUCCESS;
       else if (r->at < r->end && is_one(&s->asked.ranges[r->at])) rc = read_single(s, r, to, most - *n, &m);
       else rc = next_range(s, r);
     }
@@ -264,7 +272,7 @@ static int leave_group(scan *s) {
   size_t shared = 0;
   int far;
   for (uint32_t i = 0; i < s->each || s->nulls >> i; i++) {
-    uint8_t turn = s->asked.values[r->ask + i].turn;
+    uint8_t turn = s->asked.values[r->ask[0].at + i].turn;
     if (s->nulls >> i & 1 && p < end && is_null(*p, turn)) return MDB_SUCCESS;
     if (!(p = behind(p, end, turn))) return MDB_SUCCESS;
     if (i + 1 == s->each) shared = p - start;
@@ -273,10 +281,7 @@ static int leave_group(scan *s) {
 }
 
 /* whole leaves of them, unless each has to be looked at */
-static int by_the_leaf(const scan *s) {
-  const run *r = &s->runs[s->part->at];
-  return !s->once && s->part->end - s->part->at == 1 && r->ask == r->asked_end;
-}
+static int by_the_leaf(const scan *s) { return !s->once && s->part->end - s->part->at == 1 && !is_asked(&s->runs[s->part->at]); }
 
 /* so many are passed over in the time of one step */
 enum { PASSED = 16 };
@@ -403,7 +408,7 @@ static trial tried(scan *s, run *r, size_t most, size_t left) {
     int far = 0, fit = 0;
     check(walk_next(&r->walk, next, r->stride, &n));
     if (n == 0) break;
-    for (uint32_t i = 0; i < n; i++) t.fit += fit = fits(&s->asked, r->ask, r->asked_end, &next[i], r->backwards, &to) != NO;
+    for (uint32_t i = 0; i < n; i++) t.fit += fit = fits_in(s, r, &next[i], &to) != NO;
     t.gone += n;
     t.read += n;
     s->steps += n;
@@ -435,6 +440,7 @@ value burrow_scan_try(value v, value most) {
   scan *s = Scan_val(v);
   run *r = s->runs;
   const range *in = &s->asked.ranges[r->at];
+  r->inside = in->inside;
   walk ways[PLACES];
   size_t all, seen = 0;
   check(walk_spread(s->txn, r->table, in->lo, in->hi, r->backwards, ways, PLACES, &all));
@@ -496,10 +502,11 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
     n_parts++;
     for_each(r, Field(p, 1)) {
       runs++;
-      count_ranges(&asked, Field(r, 3));
+      for_each(in, Field(r, 3)) count_range(&asked, Field(in, 0));
       size_t before = asked.values;
       count_values(&asked, Field(r, 4));
       if (asked.values - before < compared) caml_invalid_argument("Scan.open_: each");
+      count_values(&asked, Field(r, 5));
     }
     n_runs += runs;
     if (runs > 1 && runs > merging) merging = runs;
@@ -544,11 +551,13 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
       entries += room;
       to->index |= of->index;
       of->at = s->asked.n_ranges;
-      copy_ranges(&s->asked, Field(r, 3));
+      for_each(in, Field(r, 3)) copy_range(&s->asked, Field(in, 0))->inside = Bool_val(Field(in, 1));
       of->end = s->asked.n_ranges;
-      of->ask = s->asked.n_values;
-      copy_values(&s->asked, Field(r, 4));
-      of->asked_end = s->asked.n_values;
+      for (int k = 0; k < 2; k++) {
+        of->ask[k].at = s->asked.n_values;
+        copy_values(&s->asked, Field(r, 4 + k));
+        of->ask[k].end = s->asked.n_values;
+      }
     }
     to->end = n;
   }

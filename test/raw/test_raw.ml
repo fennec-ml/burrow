@@ -216,7 +216,7 @@ let%test_unit "scans" =
           let points = List.sort_uniq compare (List.init (2 * (1 + Random.int 3)) (fun _ -> bound ())) in
           let rec ranges : string list -> Scan.range list = function lo :: hi :: rest -> { lo; hi = Some hi } :: ranges rest | _ -> [] in
           let whole : Scan.range = { lo = String.make 1 letter; hi = Some (String.make 1 (Char.chr (Char.code letter + 1))) } in
-          { table = index; index = true; prefix = 1; ranges = turned (if Random.int 3 = 0 then [ whole ] else ranges points); values = [] }
+          { table = index; index = true; prefix = 1; ranges = nowhere_inside (turned (if Random.int 3 = 0 then [ whole ] else ranges points)); values = []; inside = [] }
         in
         let letters = List.filter (fun _ -> Random.int 3 > 0) [ 'a'; 'b'; 'c' ] in
         let part : Scan.part = { backwards; runs = List.map run letters; certain = false } in
@@ -229,7 +229,7 @@ let%test_unit "scans" =
           if p == single then List.filter (Hashtbl.mem there) wanted
           else if p != part then turned keys
           else
-            List.concat_map (fun (r : Scan.run) -> List.concat_map (fun range -> List.filter (inside range) entries) r.ranges) p.runs
+            List.concat_map (fun (r : Scan.run) -> List.concat_map (fun (range, _) -> List.filter (inside range) entries) r.ranges) p.runs
             |> List.sort (fun a b -> compare (without_first_letter a, a) (without_first_letter b, b))
             |> turned |> List.map id
             |> List.filter (Hashtbl.mem there)
@@ -278,12 +278,26 @@ let%test_unit "values in keys" =
             in
             { turned; within = ranges bounds; place = None }
           in
-          let fits (v : Scan.value) e = v.within = [] || List.exists (fun (r : Scan.range) -> r.lo <= e && match r.hi with None -> true | Some hi -> e < hi) v.within in
+          let is_in e (r : Scan.range) = r.lo <= e && match r.hi with None -> true | Some hi -> e < hi in
+          let fits (v : Scan.value) e = v.within = [] || List.exists (is_in e) v.within in
+          let less = if Random.int 3 = 0 then [] else List.map asked turned in
           let asked = List.map asked turned and backwards = Random.bool () and once = Random.bool () in
           let each = if once || Random.bool () then 0 else 1 + Random.int (List.length turned) in
+          (* all entries in one range or in several, and of those that are inside something else is asked, or nothing *)
+          let cuts = if entries = [] || each > 0 then [] else List.sort_uniq compare (List.init (Random.int 6) (fun _ -> let values, id = Random_bson.pick entries in String.concat "" values ^ id)) in
+          let ends = List.map Option.some cuts @ [ None ] in
+          let ranges = List.map2 (fun lo hi : (Scan.range * bool) -> ({ lo; hi }, Random.bool ())) ("" :: cuts) ends in
+          let is_inside = match ranges with [ (_, inside) ] -> Fun.const inside | _ -> fun key -> snd (List.find (fun (range, _) -> is_in key range) ranges) in
+          let is_good (values, id) =
+            if is_inside (String.concat "" values ^ id) then less = [] || List.for_all2 fits less values else List.for_all2 fits asked values
+          in
+          let opened ~whole =
+            let ranges = if backwards then List.rev ranges else ranges in
+            let part : Scan.part = { backwards; runs = [ { table = index; index = true; prefix = 0; ranges; values = asked; inside = less } ]; certain = true } in
+            Scan.open_ txn ~records:table { once; each; nulls = 0; whole } ~at_once:(1 + Random.int 70) [ part ]
+          in
           let found ~whole =
-            let part : Scan.part = { backwards; runs = [ { table = index; index = true; prefix = 0; ranges = [ everything ]; values = asked } ]; certain = true } in
-            let scan = Scan.open_ txn ~records:table { once; each; nulls = 0; whole } ~at_once:(1 + Random.int 70) [ part ] in
+            let scan = opened ~whole in
             let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (Scan.next scan None ~most:(1 + Random.int 100) :: found) in
             let found = List.map Raw.key (go []) in
             Scan.close scan;
@@ -299,7 +313,14 @@ let%test_unit "values in keys" =
           in
           near "in all" (List.length entries) tried.all;
           near "fit" (List.length all_fit) tried.fit;
-          let good = List.filter (fun (_, id) -> is_there id) all_fit in
+          let good = List.filter is_good entries in
+          if each = 0 && not once then begin
+            let scan = opened ~whole:max_int in
+            let rec counted n = if Scan.at_end scan then n else match Scan.count scan None with sure, [] -> counted (n + sure) | _ -> fail "it is sure of all" in
+            check_eq "how many" ~show:string_of_int ~expected:(List.length good) ~got:(counted 0);
+            Scan.close scan
+          end;
+          let good = List.filter (fun (_, id) -> is_there id) good in
           let good = if backwards then List.rev good else good in
           let first by l = List.rev (List.fold_left (fun l x -> if List.exists (fun y -> by x = by y) l then l else x :: l) [] l) in
           let start (values, _) = List.filteri (fun i _ -> i < each) values in

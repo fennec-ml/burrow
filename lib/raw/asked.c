@@ -10,18 +10,16 @@ typedef enum answer answer;
 
 /* ---- copying ------------------------------------------------------------------------------------- */
 
-void count_ranges(counted *n, value ranges) {
-  for_each(r, ranges) {
-    n->ranges++;
-    n->text += string_size(Field(r, 0)) + 1;
-    if (Is_some(Field(r, 1))) n->text += string_size(Some_val(Field(r, 1))) + 1;
-  }
+void count_range(counted *n, value r) {
+  n->ranges++;
+  n->text += string_size(Field(r, 0)) + 1;
+  if (Is_some(Field(r, 1))) n->text += string_size(Some_val(Field(r, 1))) + 1;
 }
 
 void count_values(counted *n, value values) {
   for_each(v, values) {
     n->values++;
-    count_ranges(n, Field(v, 1));
+    for_each(r, Field(v, 1)) count_range(n, r);
     n->places += Is_some(Field(v, 2));
   }
 }
@@ -43,12 +41,12 @@ static MDB_val copied(questions *q, value v) {
   return s;
 }
 
-void copy_ranges(questions *q, value ranges) {
-  for_each(r, ranges) {
-    range *in = &q->ranges[q->n_ranges++];
-    in->lo = copied(q, Field(r, 0));
-    in->hi = Is_some(Field(r, 1)) ? copied(q, Some_val(Field(r, 1))) : (MDB_val){ 0, NULL };
-  }
+range *copy_range(questions *q, value r) {
+  range *in = &q->ranges[q->n_ranges++];
+  in->lo = copied(q, Field(r, 0));
+  in->hi = Is_some(Field(r, 1)) ? copied(q, Some_val(Field(r, 1))) : (MDB_val){ 0, NULL };
+  in->inside = 0;
+  return in;
 }
 
 /* a Plan.place */
@@ -65,7 +63,7 @@ void copy_values(questions *q, value values) {
     asked *a = &q->values[q->n_values++];
     a->turn = Bool_val(Field(v, 0)) ? 255 : 0;
     a->at = q->n_ranges;
-    copy_ranges(q, Field(v, 1));
+    for_each(r, Field(v, 1)) copy_range(q, r);
     a->end = q->n_ranges;
     a->place = Is_some(Field(v, 2)) ? locate(q, Some_val(Field(v, 2))) : NULL;
   }

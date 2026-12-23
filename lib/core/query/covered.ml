@@ -1,4 +1,4 @@
-type t = { areas : Area.t list; cells : (Cell.t * bool) list; inside : Bounds.t; border : Bounds.t }
+type t = { areas : Area.t list; cells : (Cell.t * bool) list; ranges : (Bounds.range * bool) list }
 
 (* Of several places in a document the nearest one counts, so a distance that is too short says nothing of the others. *)
 let up_to : Area.t -> Area.t = function
@@ -15,9 +15,10 @@ let asked (frame : Cell.frame) (c : Selector.condition) =
 
 let between first behind = Bounds.Between (first, Some behind)
 
-(* the keys of cells that lie next to each other are one range *)
-let rec joined : Bounds.t -> Bounds.t = function
-  | Between (lo, Some hi) :: Between (lo', hi') :: rest when String.equal hi lo' -> joined (Between (lo, hi') :: rest)
+(* the keys of cells that lie next to each other are one range, if both are inside or neither is *)
+let rec joined : (Bounds.range * bool) list -> (Bounds.range * bool) list = function
+  | (Between (lo, Some hi), inside) :: (Between (lo', hi'), as_well) :: rest when String.equal hi lo' && Bool.equal inside as_well ->
+    joined ((Between (lo, hi'), inside) :: rest)
   | range :: rest -> range :: joined rest
   | [] -> []
 
@@ -28,10 +29,10 @@ let around cells =
   let one cell = Bounds.Between (Cell.area cell ~inside:false, Key_codec.successor (Cell.area cell ~inside:true)) in
   Bounds.union (List.map itself cells @ List.map one above)
 
+(* the keys of all points come before those of what is none *)
 let of_cells areas cells ~points =
-  let points_in cells = joined (List.map (fun (cell, _) -> between (Cell.first cell) (Cell.behind cell)) cells) in
-  let inside, border = List.partition snd cells in
-  { areas; cells; inside = points_in inside; border = (points_in border @ if points then [] else around (List.map fst cells)) }
+  let in_cells = joined (List.map (fun (cell, inside) -> (between (Cell.first cell) (Cell.behind cell), inside)) cells) in
+  { areas; cells; ranges = (in_cells @ if points then [] else List.map (fun range -> (range, false)) (around (List.map fst cells))) }
 
 let make frame areas ~points = of_cells areas (Cover.cells frame areas ~most:16) ~points
 
@@ -44,4 +45,4 @@ let finer frame t ~points ~entries =
   let most = Int.min most_cells (paying entries) in
   if most <= List.length t.cells then t else of_cells t.areas (Cover.cells ~from:t.cells frame t.areas ~most) ~points
 
-let all t = Bounds.union (t.inside @ t.border)
+let all t = Bounds.union (List.map fst t.ranges)

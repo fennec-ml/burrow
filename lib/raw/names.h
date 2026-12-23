@@ -18,9 +18,9 @@
 #define own_cell burrow_own_cell
 /* asked.h */
 #define begin_copy burrow_begin_copy
-#define copy_ranges burrow_copy_ranges
+#define copy_range burrow_copy_range
 #define copy_values burrow_copy_values
-#define count_ranges burrow_count_ranges
+#define count_range burrow_count_range
 #define count_values burrow_count_values
 #define fits burrow_fits
 #define let_go burrow_let_go

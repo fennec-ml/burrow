@@ -10,8 +10,9 @@ type run = {
   table : Burrow_lmdb.dbi;
   index : bool;  (** whose entries are the keys of documents; or else it has documents *)
   prefix : int;  (** how many bytes all its keys share *)
-  ranges : range list;  (** one after the other, in the order of the scan *)
+  ranges : (range * bool) list;  (** as those of a {!Query.Plan.type-run} *)
   values : value list;  (** what else is asked of the values in the keys, from the first one on: nothing, if there are no more *)
+  inside : value list;  (** and what in the ranges that are inside *)
 }
 
 type part = {
