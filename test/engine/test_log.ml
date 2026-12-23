@@ -163,6 +163,31 @@ let%test_unit "up to when all is there" =
       Engine.commit_txn db tx;
       check "for it will be later, too" ((Engine.oplog_last db).time > second))
 
+let%test_unit "what a replica knows ends with what it has heard" =
+  with_db ~log:logged (fun source ->
+      let s = Engine.collection source "t" in
+      insert source s 1;
+      let dir = directory () in
+      Engine.backup source dir;
+      let known db = Engine.oplog_known db ~upto:(Engine.oplog_last db) ~now:(Clock.now ()) in
+      check "a database knows that nothing came" (known source > (Engine.oplog_last source).time);
+      Eio.Switch.run (fun sw ->
+          let is_a_copy db = known db = (Engine.oplog_last db).time && Engine.present db = (Engine.oplog_last db).time in
+          using ~sw ~dir (fun copy ->
+              let r = Replica.create copy in
+              check "not a copy" (is_a_copy copy);
+              insert source s 2;
+              ignore (Replica.step r ~pull:(fun ~after -> Some (tail source ~after)));
+              check "whatever it has heard" (is_a_copy copy && (Engine.oplog_last copy).time = (Engine.oplog_last source).time));
+          using ~sw ~dir (fun copy ->
+              check "also when it is opened again" (is_a_copy copy);
+              check "and with another log" (Engine.keep_log copy (Some { logged with seconds = 1e5 }); is_a_copy copy);
+              (try Engine.together copy ~alone:true (fun tx -> ignore (Engine.insert copy ~tx (Engine.collection copy "t") (doc 3 [])); raise Exit) with Exit -> ());
+              check "what is not done in the end changes nothing" (is_a_copy copy);
+              insert copy (Engine.collection copy "t") 3;
+              check "with its first own write it is one no more" (not (is_a_copy copy)));
+          using ~sw ~dir (fun copy -> check "nor later" (not (is_a_copy copy)))))
+
 let%test_unit "times go on, whatever the clock says" =
   let before = Clock.now () in
   let a = Clock.next ~after:Clock.none in
@@ -241,6 +266,34 @@ let%test_unit "a replica that follows from the beginning" =
               Engine.oplog_apply copy (tail source);
               same "applying it all again changes nothing" source copy;
               check_raises "too late" (( = ) Replica.Too_stale) (fun () -> Replica.step r ~pull:(fun ~after:_ -> None)))))
+
+(* What it did itself would take the numbers of what is still to come. *)
+let%test_unit "a replica leaves it to the other database to do something" =
+  with_db ~log:logged (fun source ->
+      let s = Engine.collection source "t" in
+      index ~expire_after:0. source s [ ("at", up) ];
+      List.iter (insert source s) (List.init 3000 (( + ) 10));
+      let dir = directory () in
+      (* the copy is made while an index is *)
+      Eio.Fiber.both (fun () -> index source s [ ("n", up); ("_id", down) ]) (fun () -> Engine.backup source dir);
+      Eio.Switch.run (fun sw ->
+          using ~sw ~dir (fun copy ->
+              let r = Replica.create copy and c = Engine.collection copy "t" in
+              let pull ~after = Some (tail source ~after) in
+              let step () = ignore (Replica.step r ~pull); check "the same log" (tail copy = tail source) in
+              check "it was not ready yet" (List.length (tail copy) < List.length (tail source));
+              step ();
+              ignore (Engine.insert source s (doc 1 [ ("at", Bson.Date 0L) ]));
+              step ();
+              Engine.expire copy;
+              check_ids "it is still there" [ "1" ] (Engine.find copy c (d [ ("at", d [ ("$exists", Bson.bool true) ]) ]));
+              insert source s 2;
+              step ();
+              Engine.expire source;
+              step ();
+              let rec until_ready n = if n > 0 && List.length (Engine.index_names c) < 2 then begin Eio_unix.sleep 0.01; until_ready (n - 1) end in
+              until_ready 1000;
+              same "the same contents" source copy)))
 
 let%test_unit "observers of a replica hear of it" =
   with_db ~log:logged (fun source ->

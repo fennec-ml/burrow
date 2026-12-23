@@ -352,7 +352,7 @@ val set_validation : t -> ?tx:session -> collection -> Validation.t option -> un
 (** What is there already stays. *)
 
 val expire : t -> unit
-(** Removes what has expired, as happens every minute by itself. *)
+(** Removes what has expired, as happens every minute by itself. A copy, see {!oplog_follow}, leaves that to the other database. *)
 
 type expired = { passes : int; documents : int }
 
@@ -432,8 +432,12 @@ val oplog_saved : ?least:Oplog.place -> t -> Oplog.place
     @param least is waited for, and up to 20 milliseconds more if somebody has done so just now *)
 
 val oplog_settled : t -> now:Clock.time -> Clock.time
-(** All that has this time or an earlier one is on the disk, and nothing like that can come any more: [now], unless something is just
+(** All that has this time or an earlier one can be read, and nothing like that can come any more: [now], unless something is just
     being written. For who reads several logs in the order of their times. *)
+
+val oplog_known : t -> upto:Oplog.place -> now:Clock.time -> Clock.time
+(** The same for who has read the log up to that place: [now], or the time of the place if there is something behind it, or if this is a
+    copy, see {!oplog_follow}. *)
 
 val settle : t -> Clock.time -> unit
 (** Waits until that is so for this time, which is not later than the present. If somebody was killed when he was just writing, this
@@ -471,6 +475,10 @@ val oplog_read : t -> after:int -> ?upto:Oplog.place -> ?of_:collection -> ?byte
     if some of what came after it is not kept any more.
     @param upto a place that {!oplog_last} has given: no further than that. Who reads on and on needs it, for others write meanwhile
     @param of_ gives only those of this collection, and all that are of the catalog *)
+
+val oplog_follow : t -> unit
+(** From now on this is a copy, and what comes was written elsewhere a while ago: that nothing was written until some time is not said of
+    it, for that cannot be known. This is remembered in the database, and ends with the first write that is its own. *)
 
 val oplog_apply : t -> Oplog.entry list -> unit
 (** What was written elsewhere. The entries become part of the log here with their numbers, in the same transaction, so

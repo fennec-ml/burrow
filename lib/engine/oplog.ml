@@ -85,6 +85,7 @@ type t = {
   table : Store.db;
   mutable reach : reach option;
   mutable begun : place; (* it has all that was written behind this, but for what was dropped since *)
+  mutable follows : bool; (* what comes was written elsewhere a while ago, and has the time that it had there *)
   mutable at : int; (* the transaction after which what follows is right *)
   mutable front : int; (* the first entry that is there *)
   mutable last : place;
@@ -173,7 +174,15 @@ let collections t txn ~after =
 (* ---- whether it is kept ------------------------------------------------------------------------------ *)
 
 let setting = "log"
-let written { lsn; time } = [ ("lsn", long lsn); ("t", Clock.timestamp time) ]
+
+let save t txn =
+  let kept =
+    match t.reach with
+    | None -> []
+    | Some { bytes; seconds; at_least } -> [ ("bytes", long bytes); ("seconds", Bson.Float seconds); ("atLeast", Bson.Float at_least) ]
+  in
+  let where = [ ("lsn", long t.begun.lsn); ("t", Clock.timestamp t.begun.time) ] and copy = if t.follows then [ ("follows", Bson.Bool true) ] else [] in
+  Store.put txn t.meta setting (Codec.encode (Bson.doc (where @ kept @ copy)))
 
 let reload t txn =
   let given = Option.fold ~none:Bson.Null ~some:Codec.decode (Store.get txn t.meta setting) in
@@ -182,11 +191,13 @@ let reload t txn =
     (match (Bson.get_int given "bytes", Bson.get_float given "seconds") with
      | Some bytes, Some seconds -> Some { bytes; seconds; at_least = Option.value ~default:0. (Bson.get_float given "atLeast") }
      | _ -> None);
+  t.follows <- Bson.get given "follows" = Some (Bool true);
   t.look_again <- Clock.none;
   t.at <- -1
 
 let reach t = t.reach
 let kept t = t.reach <> None
+let follows t = t.follows
 
 (* ---- writing ------------------------------------------------------------------------------------------ *)
 
@@ -226,24 +237,30 @@ let copy t txn (e : entry) =
 let keep t txn reach ~empty =
   let { reach = was; begun; _ } = t in
   let last = if was = None then begun else last t txn in
-  let more =
-    match reach with
-    | None -> Store.clear txn t.table; t.begun <- last; []
-    | Some { bytes; seconds; at_least } ->
-      if was = None && not (empty && last = start) then t.begun <- { lsn = last.lsn + 1; time = Clock.next ~after:last.time };
-      [ ("bytes", long bytes); ("seconds", Bson.Float seconds); ("atLeast", Bson.Float at_least) ]
-  in
-  Store.put txn t.meta setting (Codec.encode (Bson.doc (written t.begun @ more)));
+  if reach = None then begin
+    Store.clear txn t.table;
+    t.begun <- last
+  end
+  else if was = None && not (empty && last = start) then t.begun <- { lsn = last.lsn + 1; time = Clock.next ~after:last.time };
   t.reach <- reach;
   t.look_again <- Clock.none;
   t.at <- -1;
+  save t txn;
   (added t txn, fun () -> t.reach <- was; t.begun <- begun)
+
+let follow t txn follows =
+  let was = t.follows in
+  t.follows <- follows;
+  save t txn;
+  fun () -> t.follows <- was
+
+let is_own added = added.next > added.from
 
 let open_ ?new_with store =
   let txn = Store.begin_write store in
   let t =
-    { store; meta = Store.db txn "meta"; table = Store.db txn "_oplog"; reach = None; begun = start; at = -1; front = 0; last = start; old = 0;
-      spare = 0; look_again = Clock.none; shrinks = false }
+    { store; meta = Store.db txn "meta"; table = Store.db txn "_oplog"; reach = None; begun = start; follows = false; at = -1; front = 0; last = start;
+      old = 0; spare = 0; look_again = Clock.none; shrinks = false }
   in
   reload t txn;
   let nothing_but_its_format = Store.entries txn t.meta <= 1 in
@@ -275,13 +292,13 @@ let trim t txn { bytes; seconds; at_least } ~time ~added =
   in
   go (at_once + (2 * added))
 
-let close t txn ?session { from; next; head; copied } =
+let close t txn ?session ({ from; next; head; copied } as added) =
   match t.reach with
   | None -> start
   | Some _ when next = from && copied = Clock.none -> t.last
   | Some reach ->
-    let time = if next > from then Clock.next ~after:(max t.last.time (Store.give_time t.store)) else copied in
-    if next > from then Store.put txn t.table (key from) (Codec.assemble (as_first ~time ?session head));
+    let time = if is_own added then Clock.next ~after:(max t.last.time (Store.give_time t.store)) else copied in
+    if is_own added then Store.put txn t.table (key from) (Codec.assemble (as_first ~time ?session head));
     t.at <- -1;
     trim t txn reach ~time ~added:(next - 1 - t.last.lsn);
     { lsn = next - 1; time }
