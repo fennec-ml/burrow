@@ -51,10 +51,10 @@ typedef struct job {
   struct job *next;
   struct queue *in; /* where it waits for its turn */
   uint64_t turn;
-  atomic_int users; /* OCaml, if somebody there waits for the answer, and whoever has it here */
+  atomic_int users; /* OCaml, if it has not dropped it, and whoever has it here */
   pool *pool;       /* whose lock is needed for the next two, and for the outcome until it is done */
-  bool done, unwanted;
-  inbox *home;
+  bool done;
+  inbox *home;      /* or NULL if nobody waits for the answer */
   intnat ticket;
   task task;
   connection *on;   /* that it needs */
@@ -102,7 +102,7 @@ static void release(job *j) {
   bson_free(j);
 }
 
-/* To who asked, if somebody waits. */
+/* To who asked. */
 static void hand_in(job *j) {
   if (!j->home) return release(j);
   job *newest = atomic_load(&j->home->done);
@@ -359,11 +359,23 @@ static void insist(connection *c, const job *j, const bson_t *command, const bso
   }
 }
 
-/* The session of what is in no transaction. One that met a broken connection is not used again, for the server may still be at
-   work for it. */
+/* One that met a broken connection is not used again. The server may still be at work for it, and would keep its cursors for half an
+   hour and its transaction for a minute, with locks that others wait for: so it is told to end all that. */
+static void end_session(pool *p, mongoc_client_session_t *session) {
+  if (session && mongoc_client_session_get_dirty(session)) {
+    bson_t *kill = BCON_NEW("killSessions", "[", BCON_DOCUMENT(mongoc_client_session_get_lsid(session)), "]");
+    pthread_mutex_lock(&p->lock);
+    post(p, new_job(p, PLAIN, NULL, 0, "admin", bson_get_data(kill), kill->len));
+    pthread_mutex_unlock(&p->lock);
+    bson_destroy(kill);
+  }
+  mongoc_client_session_destroy(session);
+}
+
+/* The session of what is in no transaction. */
 static bool has_session(connection *c, bson_error_t *error) {
   if (c->session && mongoc_client_session_get_dirty(c->session)) {
-    mongoc_client_session_destroy(c->session);
+    end_session(c->pool, c->session);
     c->session = NULL;
   }
   if (c->session) return true;
@@ -446,11 +458,13 @@ static void commit(connection *c, transaction *t, outcome *o) {
 }
 
 static void work(connection *c, const job *j, outcome *o) {
-  if (j->task == COMMIT) commit(c, j->within, o);
+  transaction *t = j->within;
+  if (j->task == COMMIT) commit(c, t, o);
   if (!is_end(j)) return run_command(c, j, o);
   expect(c, 0, false);
-  mongoc_client_session_destroy(j->within->session); /* which aborts what is still open */
-  bson_free(j->within);
+  if (t->session && mongoc_client_session_in_transaction(t->session)) mongoc_client_session_abort_transaction(t->session, NULL);
+  end_session(c->pool, t->session);
+  bson_free(t);
 }
 
 /* With the lock: the cursor that is open after a job. It may be, if the answer to a question for more did not arrive. */
@@ -511,9 +525,9 @@ static void *serve(void *own) {
     c->transactions -= is_end(j);
     o.open = open_after(c, j, &o);
     if (!j->within) c->cursors += !!o.open - !!j->reads;
-    bool given_up = c->does != j, wanted = !given_up && !j->unwanted;
+    bool given_up = c->does != j, awaited = !given_up && j->home;
     c->does = NULL;
-    if (o.open && !wanted) forget(o.open);
+    if (o.open && !awaited) forget(o.open);
     if (given_up) bson_destroy(&o.reply);
     else {
       j->came.ok = o.ok;
@@ -523,7 +537,7 @@ static void *serve(void *own) {
       j->done = true;
     }
     pthread_mutex_unlock(&p->lock);
-    if (wanted) hand_in(j); else release(j);
+    if (awaited) hand_in(j); else release(j);
     pthread_mutex_lock(&p->lock);
   }
   if (!c->lost) p->size--;
@@ -546,7 +560,7 @@ static void give_up(connection *c) {
   c->does = NULL;
   c->mail = (queue){0};
   p->size--;
-  if (!j->unwanted) {
+  if (j->home) {
     atomic_fetch_add(&j->users, 1);
     if (j->task == READ && !j->on) post(p, j); else refuse(j, silent);
   }
@@ -648,7 +662,7 @@ value burrow_mongoc_close(value v, value home, value ticket) {
   p->resting = p->reserve = NULL;
   for (int i = 0; i < p->count; i++) {
     connection *c = p->all[i];
-    if (c->does && c->does->unwanted && (c->does->reads || c->does->task == READ)) give_up(c); /* and do not wait for it */
+    if (c->does && !c->does->home && (c->does->reads || c->does->task == READ)) give_up(c); /* and do not wait for it */
     wake(c);
   }
   bool done = !p->size, gone = !p->threads;
@@ -763,16 +777,16 @@ value burrow_mongoc_drop(value v) {
   job *j = Address_val(job, v);
   pool *p = j->pool;
   pthread_mutex_lock(&p->lock);
-  j->unwanted = true;
   if (j->done) {
     if (j->came.open) forget(j->came.open);
-  } else if (!j->in) {
-    if (j->reads) interrupt(j->reads);
-  } else if (is_end(j)) j->task = ABORT;
-  else {
+  } else if (j->in && !is_end(j)) {
     if (j->reads) forget(j->reads);
     withdraw(j);
     release(j);
+  } else {
+    if (j->in) j->task = ABORT;
+    if (j->reads) interrupt(j->reads);
+    j->home = NULL;
   }
   pthread_mutex_unlock(&p->lock);
   release(j);
