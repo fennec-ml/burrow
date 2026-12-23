@@ -74,3 +74,24 @@ let is what path expected answer = check_eq (what ^ ": " ^ path) ~show:Bson.to_s
 let batch answer = match get "cursor.firstBatch" answer with Array l -> l | _ -> ( match get "cursor.nextBatch" answer with Array l -> l | _ -> [])
 let ids answer = l (List.map (get "_id") (batch answer))
 let cursor answer = get "cursor.id" answer
+
+(* ---- whole commands, one after the other, that a real mongod was asked: see ../conformance ------------------------------ *)
+
+(* as record.js has it *)
+let differs =
+  [ "ok"; "id"; "ns"; "nss"; "uuid"; "errmsg"; "$clusterTime"; "operationTime"; "command"; "serverInfo"; "serverParameters"; "explainVersion"; "isCached";
+    "memLimit"; "optimizationTimeMillis"; "queryHash"; "queryShapeHash"; "planCacheShapeHash"; "planCacheKey" ]
+
+let rec kept : Bson.t -> Bson.t = function
+  | Document fields -> Document (List.filter_map (fun (name, v) -> if List.mem name differs then None else Some (name, kept v)) fields)
+  | Array all -> Array (List.map kept all)
+  | v -> v
+
+let as_recorded topic =
+  with_server (fun server ->
+      let client = server.connect () in
+      let answer cmd =
+        let named, fields = List.partition (fun (name, _) -> name = "$db") (Bson.fields cmd) in
+        kept (Client.run client ~db:(match named with [ (_, String db) ] -> db | _ -> topic) fields)
+      in
+      Option.iter fail (Answers.differences (Answers.ask topic answer)))
