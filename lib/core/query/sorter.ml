@@ -18,6 +18,7 @@ let direction name (v : Bson.t) =
     | _ -> refuse 15975 "$sort key ordering must be 1 (for ascending) or -1 (for descending)")
 
 let make ?(backwards = false) fields = { fields; paths = List.map (fun f -> f.path) fields; backwards }
+let none = make []
 
 let compile (spec : Bson.t) =
   let field fields (name, v) =
@@ -33,7 +34,7 @@ let compile (spec : Bson.t) =
 
 let of_find (spec : Bson.t) =
   match spec with
-  | Document [ ("$natural", v) ] when Bson.as_float v = Some 1. -> make []
+  | Document [ ("$natural", v) ] when Bson.as_float v = Some 1. -> none
   | Document [ ("$natural", v) ] when Bson.as_float v = Some (-1.) -> make ~backwards:true []
   | Document l when List.mem_assoc "$natural" l -> refuse 2 "$natural sort cannot be set to a value other than -1 or 1, nor have other fields beside it"
   | Document _ -> compile spec

@@ -12,6 +12,9 @@ type query = {
 val query : ?vars:Query.Expr.vars -> Backend.query -> query
 (** @raise Query.Refused.Refused *)
 
+val wanted : query -> int
+(** How many of the documents in order it needs to know at most, [max_int] for all. *)
+
 val project : query -> Bson.t -> Bson.t
 
 type t
