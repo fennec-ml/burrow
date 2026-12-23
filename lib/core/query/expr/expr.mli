@@ -13,6 +13,9 @@ type t
 type vars = (string * Bson.t ref) list
 (** Variables from outside, as [$lookup] gives its pipeline. *)
 
+val at_one_time : vars -> vars
+(** For what is read with several expressions: [$$NOW] is the same time in all of them. *)
+
 val compile : ?vars:vars -> Bson.t -> t
 (** @raise Refused.Refused for an operator that does not exist or arguments it does not take. *)
 

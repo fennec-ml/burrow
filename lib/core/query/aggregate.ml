@@ -146,6 +146,7 @@ and compile place specs =
 type t = { stages : Pipeline.t; output : Output.t option }
 
 let compile ?(vars = []) ?(indexes = []) specs =
+  let vars = Expr.at_one_time vars in
   let stages = compile { vars; inside = []; indexes } specs in
   let written name = Bson.field name (List.concat_map Bson.fields specs) in
   let output = List.find_map (fun name -> Option.map (Output.read ~vars name) (written name)) [ "$out"; "$merge" ] in

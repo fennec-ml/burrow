@@ -42,7 +42,7 @@ let rec insert ~meets { nodes; _ } path node =
 
 type reading = {
   stage : bool;  (* of $project, which has neither [$elemMatch] nor [a.$], and no [$slice] of its own *)
-  vars : Expr.vars option;
+  vars : Expr.vars;
   mutable chosen : tree;
   mutable stay : bool option;  (* the other fields, once a field has told *)
   mutable cut : (string list * cut) list;
@@ -103,7 +103,7 @@ let sliced r path operand =
   r.cut <- (path, cut) :: r.cut
 
 let operator r path op operand =
-  let compute () = Compute (Expr.run (Expr.compile ?vars:r.vars (Document [ (op, operand) ]))) in
+  let compute () = Compute (Expr.run (Expr.compile ~vars:r.vars (Document [ (op, operand) ]))) in
   let expression () =
     if not (exists op) then refuse 31325 "Unknown expression %s" op;
     if r.stay = Some true then refuse 31252 "Cannot use expression other than $meta in exclusion projection";
@@ -135,12 +135,12 @@ let rec field r before (name, (v : Bson.t)) =
     put r path (Tree empty);
     List.iter (field r path) fields
   | v ->
-    let value = Expr.compile ?vars:r.vars v in
+    let value = Expr.compile ~vars:r.vars v in
     put r (path ()) (Compute (Expr.run value));
     tells r false ~else_:31310 "Cannot use an expression in an exclusion"
 
-let read ~stage ?vars fields =
-  let r = { stage; vars; chosen = empty; stay = None; cut = []; id = false; element = false } in
+let read ~stage ?(vars = []) fields =
+  let r = { stage; vars = Expr.at_one_time vars; chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen.nodes <> None then r.chosen else tree (("_id", Keep) :: r.chosen.nodes) in
@@ -190,11 +190,11 @@ let leaves fields =
   List.iter (fun (name, v) -> nested (Path.names name) v) fields;
   List.rev !found
 
-let add_fields ?vars (spec : Bson.t) =
+let add_fields ?(vars = []) (spec : Bson.t) =
   match spec with
   | Document fields ->
-    let leaves = leaves fields in
-    let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (Expr.run (Expr.compile ?vars v)) in
+    let leaves = leaves fields and vars = Expr.at_one_time vars in
+    let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (Expr.run (Expr.compile ~vars v)) in
     { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
 

@@ -26,19 +26,28 @@ let along names = function
   | Constant v -> Constant (at names v)
   | Computed f -> ( match names with [] -> Computed f | _ -> Computed (fun env -> at names (f env)))
 
+(* The clock is asked once, when the time is first wanted. *)
+let at_one_time vars = if List.mem_assoc "NOW" vars then vars else ("NOW", ref missing) :: vars
+
+let now scope =
+  let time = List.assoc "NOW" scope.vars in
+  match !time with
+  | Date ms -> ms
+  | _ -> let ms = !Calendar.now () in time := Date ms; ms
+
 let variable scope name =
-  match (List.assoc_opt name scope.locals, List.assoc_opt name scope.vars) with
-  | Some t, _ ->
+  match List.assoc_opt name scope.locals with
+  | Some t ->
     scope.frame.used <- t :: scope.frame.used;
     t
-  | None, Some cell -> Computed (fun _ -> !cell)
-  | None, None -> (
-    match name with
-    | "ROOT" | "CURRENT" -> Computed (fun env -> env.root)
-    | "REMOVE" -> Constant missing
-    | "NOW" -> Constant (Date (!Calendar.now ()))
-    | "CLUSTER_TIME" -> Constant (Timestamp { t = Int64.to_int (Int64.div (!Calendar.now ()) 1000L); i = 1 })
-    | "USER_ROLES" -> Constant (Array [])
+  | None -> (
+    match (name, List.assoc_opt name scope.vars) with
+    | "NOW", _ -> Constant (Date (now scope))
+    | _, Some cell -> Computed (fun _ -> !cell)
+    | ("ROOT" | "CURRENT"), None -> Computed (fun env -> env.root)
+    | "REMOVE", None -> Constant missing
+    | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
+    | "USER_ROLES", None -> Constant (Array [])
     | _ -> refuse 17276 "there is no variable '%s'" name)
 
 let path scope s =
@@ -100,7 +109,7 @@ type t = { term : Term.t; size : int }
 
 let compile ?(vars = []) e =
   let frame = { size = 0; failed = None; used = [] } in
-  let term = build { vars; locals = []; depth = 0; late = false; frame; build } e in
+  let term = build { vars = at_one_time vars; locals = []; depth = 0; late = false; frame; build } e in
   Option.iter raise frame.failed;
   { term; size = frame.size }
 
