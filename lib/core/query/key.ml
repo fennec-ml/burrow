@@ -144,12 +144,12 @@ let description t : (string * Bson.t) list =
   let given name = function None -> [] | Some v -> [ (name, v) ] in
   let flag name on = given name (if on then Some (Bson.Bool true) else None) in
   [ ("v", Bson.Int 2); ("key", t.keys); ("name", String t.name) ]
-  @ flag "unique" t.unique @ flag "sparse" t.sparse
+  @ flag "unique" t.unique @ flag "hidden" t.hidden
+  @ given "background" (Option.map Bson.bool t.background)
+  @ flag "sparse" t.sparse
   @ given "partialFilterExpression" (Option.map fst t.partial)
   @ given "expireAfterSeconds" (Option.map (fun s -> Bson.Int (int_of_float s)) t.expire_after)
   @ t.options
-  @ flag "hidden" t.hidden
-  @ given "background" (Option.map Bson.bool t.background)
 
 let truth d name = match Bson.get d name with Some (Bool b) -> b | Some v -> Bson.as_float v |> Option.fold ~none:false ~some:(fun f -> f <> 0.) | None -> false
 

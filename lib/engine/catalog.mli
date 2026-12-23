@@ -109,6 +109,9 @@ val set_tally : t -> [ `W ] work -> collection -> tally -> unit
 val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -> index
 (** Empty. What is written from now on goes into it. If it is to be [ready], it is so for others once the transaction is on disk. *)
 
+val empty_index : t -> [ `W ] work -> collection -> index -> index
+(** The same one with nothing in it, to be filled again before the transaction ends. *)
+
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit
 

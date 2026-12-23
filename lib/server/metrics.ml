@@ -39,10 +39,14 @@ let took latency seconds =
 
 (* ---- commands --------------------------------------------------------------------------------------------- *)
 
-let latency_of t = function
-  | "find" | "aggregate" | "count" | "distinct" | "getMore" -> t.reads
-  | "insert" | "update" | "delete" | "findAndModify" | "bulkWrite" -> t.writes
-  | _ -> t.others
+type sort = Reads | Writes | Others
+
+let sort_of = function
+  | "find" | "aggregate" | "count" | "distinct" | "getMore" -> Reads
+  | "insert" | "update" | "delete" | "findAndModify" | "bulkWrite" -> Writes
+  | _ -> Others
+
+let latency_of t name = match sort_of name with Reads -> t.reads | Writes -> t.writes | Others -> t.others
 
 let command t name =
   match Hashtbl.find_opt t.commands name with

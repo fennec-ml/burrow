@@ -41,8 +41,8 @@ let storage_engine (server : Server.t) =
       ("persistent", Bool true) ]
 
 let memory () =
-  let usage = Usage.now () and megabytes n = Bson.Int (n / 1024 / 1024) in
-  Bson.doc [ ("bits", Int 64); ("resident", megabytes usage.resident); ("virtual", megabytes usage.virtual_); ("supported", Bool true) ]
+  let usage = Machine.usage () and megabytes n = Bson.Int (n / 1024 / 1024) in
+  Bson.doc [ ("bits", Int 64); ("resident", megabytes usage.resident); ("virtual", megabytes usage.addresses); ("supported", Bool true) ]
 
 (* what the databases that are open have removed by themselves *)
 let expired (server : Server.t) =
@@ -56,7 +56,7 @@ let sections ~commands ~up (ask : Ask.t) : (string * (unit -> Bson.t)) list =
   let repl set = Bson.Document (("topologyVersion", server.topology) :: Hello.of_member ask set ~primary:("isWritablePrimary", Bool true)) in
   [ ("asserts", fun () -> Metrics.asserts server.metrics); ("connections", fun () -> connections server) ]
   @ of_set (fun _ -> [ ("defaultRWConcern", fun () -> Bson.Document (Defaults.shown server.defaults)) ])
-  @ [ ("extra_info", fun () -> Bson.doc [ ("note", String "fields vary by platform"); ("page_faults", Int (Usage.now ()).faults) ]);
+  @ [ ("extra_info", fun () -> Bson.doc [ ("note", String "fields vary by platform"); ("page_faults", Int (Machine.usage ()).faults) ]);
       ("featureCompatibilityVersion", fun () -> compatibility); ("globalLock", fun () -> global_lock server ~up);
       ("logicalSessionRecordCache", fun () -> Bson.doc [ ("activeSessionsCount", Int (Hashtbl.length (Session.table server.sessions))) ]);
       ("network", fun () -> Counts.traffic server.counts); ("opLatencies", fun () -> Metrics.latencies server.metrics);

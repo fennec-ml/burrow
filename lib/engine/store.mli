@@ -49,7 +49,13 @@ val saving : t -> bool
 val backup : t -> dir:string -> compact:bool -> unit
 (** A copy of the state of this moment into [dir], while others read and write. *)
 
-type usage = { used_bytes : int64; map_bytes : int64 }
+type usage = {
+  used_bytes : int64;  (** what the file has grown to *)
+  free_bytes : int64;  (** how much of that was freed, and is written to again before the file grows on *)
+  map_bytes : int64;  (** the most that it can grow to *)
+  disk_bytes : int64;  (** all that the disk has, on which it lies *)
+  disk_free_bytes : int64;
+}
 
 val usage : t -> usage
 

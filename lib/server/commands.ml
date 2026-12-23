@@ -78,11 +78,14 @@ let collections =
     command "dropIndexes" ~also:[ "deleteIndexes" ] Writes ~needed:[ "index" ] Indexes.drop_fields Indexes.drop;
     command "collStats" ~also:[ "collstats" ] Reads Sizes.collection_fields Sizes.collection;
     command "dbStats" ~also:[ "dbstats" ] Reads Sizes.database_fields Sizes.database;
-    command "dataSize" ~also:[ "datasize" ] Reads Sizes.data_fields Sizes.data;
-    command "validate" Writes ~others:true [] Care.validate;
+    command "dataSize" ~also:[ "datasize" ] Reads Weight.fields Weight.run;
+    command "dbHash" ~also:[ "dbhash" ] Reads ~others:true [] Fingerprint.run;
+    command "validate" (Perhaps_writes Care.repairs) ~others:true [] Care.validate;
+    command "reIndex" Writes ~others:true [] Care.reindex;
     command "compact" Writes Care.compact_fields Care.compact;
-    command "planCacheClear" Writes Care.plan_fields nothing;
-    command "fsync" Writes ~admin:true Care.sync_fields Care.sync ]
+    command "planCacheClear" Writes Care.plan_fields Care.forget_plans;
+    command "fsync" Reads ~admin:true Care.sync_fields Care.sync;
+    command "fsyncUnlock" Reads ~admin:true [] Care.unlock ]
 
 let sessions =
   let ends = Fields.[ ("recoveryToken", Any) ] in
@@ -101,7 +104,7 @@ let status =
     command "buildInfo" ~also:[ "buildinfo" ] Reads [] Status.build_info;
     command "whatsmyuri" Reads ~transaction:without_meaning_there [] (fun ask -> Answer.values [ ("you", String ask.peer.address) ]);
     command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Truth) ] Status.connection_status;
-    command "hostInfo" Reads ~admin:true [] Status.host_info;
+    command "hostInfo" Reads [] Machine.host_info;
     command "top" Reads ~admin:true [] Status.top;
     command "setFeatureCompatibilityVersion" Reads ~admin:true [ ("setFeatureCompatibilityVersion", Text); ("confirm", Flag) ] Status.set_compatibility;
     command "getParameter" Reads ~admin:true ~others:true [] Parameters.get;
@@ -115,8 +118,17 @@ let status =
     command "getDefaultRWConcern" Reads ~admin:true [ ("inMemory", Flag) ] Member.show_defaults;
     command "setDefaultRWConcern" Writes ~admin:true Member.default_fields Member.set_defaults;
     command "currentOp" Reads ~admin:true ~others:true [] Operations.current;
-    command "killOp" Reads ~admin:true Operations.kill_fields Operations.kill;
+    command "killOp" Reads ~admin:true ~others:true [] Operations.kill;
     command "burrowOplog" Reads log_fields log ]
+
+let absent =
+  [ command "features" Reads ~others:true [] Absent.features;
+    command "connPoolStats" Reads ~others:true [] Absent.connections;
+    command "lockInfo" Reads ~admin:true ~others:true [] Absent.locks;
+    command "planCacheListFilters" Reads ~others:true [] Absent.filters;
+    command "shardingState" Reads ~admin:true ~others:true [] Absent.shards;
+    command "getShardMap" Reads ~admin:true ~others:true [] Absent.no_shards;
+    command "flushRouterConfig" Reads ~admin:true ~others:true [] Absent.no_shards ]
 
 let replica_set =
   let still_primary = Member.as_primary "primaries can't modify maintenance mode" and no_source = Member.as_primary "primaries don't sync" in
@@ -171,7 +183,7 @@ let described c =
 
 let known =
   let named c = List.map (fun name -> (name, c)) (c.name :: c.also) in
-  let table = Named.of_list (List.concat_map (List.concat_map named) [ reading; writing; collections; sessions; status; replica_set; users ]) in
+  let table = Named.of_list (List.concat_map (List.concat_map named) [ reading; writing; collections; sessions; status; absent; replica_set; users ]) in
   let fields_of name = Option.map (fun c -> c.fields) (Named.find_opt table name) in
   let all () = List.sort_uniq by_name (List.of_seq (Named.to_seq_values table)) in
   let listed _ = Answer.values [ ("commands", Document (List.map described (all ()))) ] in

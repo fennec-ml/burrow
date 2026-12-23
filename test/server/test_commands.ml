@@ -172,7 +172,6 @@ let%test_unit "collections and indexes" =
       is "is sound" "valid" yes sound;
       is "all of it" "nrecords" (i 30) sound;
       is "with its index" "keysPerIndex" (d [ ("_id_", i 30) ]) sound;
-      refused 72 (fun () -> run [ ("validate", s "c"); ("repair", yes) ]);
       refused 72 (fun () -> run [ ("validate", s "c"); ("full", yes); ("background", yes) ]);
       let validator = d [ ("n", d [ ("$type", s "int") ]) ] in
       ignore (run [ ("create", s "strict"); ("validator", validator) ]);

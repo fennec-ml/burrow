@@ -27,9 +27,12 @@ let%test_unit "a copy while others write, taken forward to a moment" =
     [ true; false ]
 
 let%test_unit "how much there is" =
-  with_docs (List.init 100 (fun n -> doc n [ ("x", s (String.make 1000 'x')) ])) (fun db _ ->
-      let { Store.used_bytes; map_bytes } = Engine.usage db in
+  with_docs (List.init 100 (fun n -> doc n [ ("x", s (String.make 1000 'x')) ])) (fun db c ->
+      let { Store.used_bytes; free_bytes; map_bytes; disk_bytes; disk_free_bytes } = Engine.usage db in
       check "between the documents and the map" (used_bytes > 100_000L && used_bytes < map_bytes);
+      check "on a disk" (used_bytes < disk_bytes && disk_free_bytes < disk_bytes);
+      ignore (Engine.remove db c all);
+      check "what is removed gives room for more" (Int64.sub (Engine.usage db).free_bytes free_bytes > 80_000L);
       Engine.sync db)
 
 let () = exit (run ())

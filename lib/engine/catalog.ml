@@ -284,21 +284,29 @@ let set_indexes w c indexes =
   c.indexes <- indexes;
   w.undo <- (fun () -> c.indexes <- was) :: w.undo
 
-let add_index t w c (spec : Query.Key.spec) ~ready =
-  ignore (create t w c);
-  let table = Store.db w.txn (index_table c.name spec.name) in
-  (* what a dropped one of this name may have left *)
+let begin_index t w c (spec : Query.Key.spec) table ~ready =
   Store.clear w.txn table;
   let arrays = List.map (fun _ -> 0) spec.fields in
   save_index t w c spec ~arrays ~cut:false ~ready;
   let index = { spec; table; arrays; cut = false; ready = false } in
-  set_indexes w c (c.indexes @ [ index ]);
   (* others may not ask it before it is on disk *)
   if ready then begin
     w.built <- index :: w.built;
     w.after <- (fun () -> index.ready <- true) :: w.after
   end;
   index
+
+let add_index t w c (spec : Query.Key.spec) ~ready =
+  ignore (create t w c);
+  (* one of this name that was dropped may have left something in it *)
+  let index = begin_index t w c spec (Store.db w.txn (index_table c.name spec.name)) ~ready in
+  set_indexes w c (c.indexes @ [ index ]);
+  index
+
+let empty_index t w c index =
+  let empty = begin_index t w c index.spec index.table ~ready:true in
+  set_indexes w c (List.map (fun i -> if i == index then empty else i) c.indexes);
+  empty
 
 let drop_index t w c index =
   Store.clear w.txn index.table;

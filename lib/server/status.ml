@@ -29,10 +29,7 @@ let build_info _ =
       ("javascriptEngine", String "none"); ("versionArray", version_array); ("bits", Int 64); ("debug", Bool false); ("maxBsonObjectSize", Int largest_document);
       ("storageEngines", Array [ String "burrow" ]) ]
 
-let top (ask : Ask.t) =
-  let server = ask.server in
-  if server.top = None then server.top <- Some (Top.make ());
-  Answer.values [ ("totals", Top.bson (Option.get server.top)) ]
+let top (ask : Ask.t) = Answer.values [ ("totals", Top.bson (Server.timed ask.server)) ]
 
 (* What the versions of MongoDB do in other ways than each other, Burrow does as this one. *)
 let set_compatibility (ask : Ask.t) =
@@ -40,12 +37,6 @@ let set_compatibility (ask : Ask.t) =
   if wanted <> compatibility then Refused.refuse 4926900 "Invalid feature compatibility version value '%s'. Expected one of the following versions: '%s'." wanted compatibility;
   if not (Fields.flag ask.cmd "confirm") then Refused.refuse 7369100 "Please re-run this command with 'confirm: true', though there is nothing to change.";
   []
-
-let host_info ask =
-  Answer.values
-    [ ("system",
-       Bson.doc [ ("currentTime", Answer.now ()); ("hostname", String (host ask)); ("cpuAddrSize", Int 64); ("numCores", Int (Domain.recommended_domain_count ())) ]);
-      ("os", Bson.doc [ ("type", String Sys.os_type) ]); ("extra", Bson.doc []) ]
 
 let connection_status (ask : Ask.t) =
   let users, roles, privileges =

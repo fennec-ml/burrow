@@ -14,6 +14,11 @@ type t
 
 val none : unit -> t
 
+type sort = Reads | Writes | Others
+
+val sort_of : string -> sort
+(** Of a command, for the sums of the latencies. *)
+
 val answered : t -> string option -> Answer.t -> seconds:float -> unit
 (** A command with this name; without one, as Burrow has no such command. For a client can make up names, and is not to fill
     the memory with them. *)

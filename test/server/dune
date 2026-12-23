@@ -1,5 +1,6 @@
 (tests
  (names
+  test_care
   test_changes
   test_commands
   test_databases

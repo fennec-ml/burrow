@@ -329,6 +329,11 @@ val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 val check : t -> ?pace:(unit -> unit) -> collection -> Check.t
 (** Reads all of it, as it is at this moment, while others go on. *)
 
+val rebuild_indexes : t -> ?pace:(unit -> unit) -> collection -> (Query.Key.spec -> bool) -> unit
+(** Makes those that this is true of anew from the documents, at once, while all who want to write wait. It is only for one that
+    {!check} found wrong, or to have its entries in order again; the log says nothing of it.
+    @raise Query.Refused.Refused (11000) if a unique one cannot be, and then nothing is changed *)
+
 val sync : t -> unit
 (** Waits until all that was written is on the disk, by whomever: at any level, this is what [Full] does for each write. All who
     wait at a time wait for the same.

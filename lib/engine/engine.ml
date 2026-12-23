@@ -762,6 +762,12 @@ let sizes t ?tx ?pace c =
 
 let check t ?pace c = reading t ?pace (fun w -> Check.collection w c)
 
+let rebuild_indexes t ?pace (c : collection) which =
+  submit t ~alone:true (fun w ->
+      accompanied w ?pace @@ fun w ->
+      let again (i : Catalog.index) = if i.ready && which i.spec then fill_at_once t w c (Catalog.empty_index t.catalog w c i) in
+      List.iter again c.indexes)
+
 (* ---- notes -------------------------------------------------------------------------------------------------------- *)
 
 let write_note (w : Write.work) t key = function Some v -> Store.put w.txn t.notes key v | None -> ignore (Store.del w.txn t.notes key)

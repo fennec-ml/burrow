@@ -128,6 +128,7 @@ let perform (ask : Ask.t) (c : Commands.t) =
   if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
   let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
   Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction;
+  if writes && Frozen.count server.frozen > 0 then Running.(waiting running (fun () -> in_turn running (fun come -> Frozen.await server.frozen; come ())));
   Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
   if not in_transaction then Profiler.settle ask;
   let answer =
@@ -148,8 +149,9 @@ let note_what_it_read (ask : Ask.t) =
   let server = ask.server and efforts = Seen.efforts ask.seen in
   if ask.name = "getMore" then Metrics.went_on server.metrics efforts
   else begin
-    Metrics.looked server.metrics ~tailable:(Fields.flag ask.cmd "tailable") efforts;
-    List.iter (fun effort -> List.iter (Index_uses.note server.uses) (Effort.looks effort)) efforts
+    let tailable = Fields.flag ask.cmd "tailable" in
+    Metrics.looked server.metrics ~tailable efforts;
+    List.iter (fun effort -> List.iter (Index_uses.note server.uses ~tailable) (Effort.looks effort)) efforts
   end
 
 let run server peer running ~size cmd =

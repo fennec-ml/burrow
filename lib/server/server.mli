@@ -25,6 +25,7 @@ type t = {
   metrics : Metrics.t;
   uses : Index_uses.t;
   profiles : Profiles.t;
+  frozen : Frozen.t;
   mutable top : Top.t option;  (** once somebody has asked for it *)
   ending : unit Eio.Promise.t;  (** once it is resolved nobody comes in any more, and connections end after their next answer *)
   end_ : unit Eio.Promise.u;
@@ -44,6 +45,12 @@ val get : t -> string -> Engine.t
 val way : t -> string -> Transaction.way
 val dropped : t -> string -> Engine.t -> unit
 (** To be called once there are no collections in it any more. *)
+
+val timed : t -> Top.t
+(** The times by collection. The first who asks for them begins with it. *)
+
+val engines : t -> Engine.t list
+(** Of all databases, which are opened for that. *)
 
 val each_database : t -> (Engine.t -> unit) -> unit
 
