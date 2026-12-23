@@ -14,6 +14,9 @@ val zones : (string -> zone option) ref
 val now : (unit -> int64) ref
 (** The clock behind [$$NOW] and [$currentDate]. Burrow's engine sets it; in a browser, set it to yours. *)
 
+val timestamp : unit -> Bson.t
+(** Of now, and another one each time. *)
+
 val parts : zone -> int64 -> parts
 
 val of_parts : zone -> parts -> int64

@@ -82,8 +82,8 @@ let decimal_at s at =
 
 (* ---- writing ------------------------------------------------------------------------------ *)
 
-(* One growing buffer; a length is written once what it counts is there. *)
-type out = { mutable bytes : Bytes.t; mutable at : int }
+(* One growing buffer; a length is written once what it counts is there. [level] is how many documents and arrays are open. *)
+type out = { mutable bytes : Bytes.t; mutable at : int; mutable level : int; deepest : int }
 
 let room o n =
   let have = Bytes.length o.bytes in
@@ -109,7 +109,11 @@ let add_name o s =
 
 let measured o write =
   let from = room o 4 in
+  o.level <- o.level + 1;
   write ();
+  (* an empty one, of five bytes, does not count *)
+  if o.level > o.deepest && o.at > from + 5 then Refused.refuse 15 "Document exceeds maximum nesting depth of %d" o.deepest;
+  o.level <- o.level - 1;
   Bytes.set_int32_le o.bytes from (Int32.of_int (o.at - from))
 
 let tag : Bson.t -> int = function
@@ -175,13 +179,14 @@ let rec add_part o name = function
 
 and add_parts o l = measured o (fun () -> List.iter (fun (name, p) -> add_part o name p) l; add_byte o 0)
 
-let written write =
-  let o = { bytes = Bytes.create 256; at = 0 } in
+let written ?(deepest = max_int) write =
+  let o = { bytes = Bytes.create 256; at = 0; level = 0; deepest } in
   write o;
   Bytes.sub_string o.bytes 0 o.at
 
-let encode : Bson.t -> string = function
-  | Document d -> written (fun o -> add_document o d)
+let encode ?deepest (doc : Bson.t) =
+  match doc with
+  | Document d -> written ?deepest (fun o -> add_document o d)
   | _ -> invalid_arg "Codec: only a document can stand alone"
 
 let assemble parts = written (fun o -> add_parts o parts)

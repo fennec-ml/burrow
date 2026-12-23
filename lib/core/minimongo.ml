@@ -190,7 +190,9 @@ let put t doc =
         else (replacing s at old doc, [ event Update ~new_doc:doc ~old_doc:old doc ], ()))
 
 let update t ?(multi = false) ?(upsert = false) ?filters selector change =
-  let selector = Matcher.compile selector and change = Modifier.compile ?filters change in
+  let change = Modifier.compile ?filters change in
+  let selector = Matcher.compile selector in
+  if upsert then Modifier.check_upsert selector;
   let positional = Modifier.positional change in
   commit t (fun s ->
       let found = matching s selector in

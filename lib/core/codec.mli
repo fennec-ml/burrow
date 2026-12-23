@@ -3,8 +3,9 @@
 exception Malformed of string
 (** For bytes that are no BSON. Nothing is read beyond them, whatever lengths they claim. *)
 
-val encode : Bson.t -> string
-(** @raise Invalid_argument for anything but a document, a field name with a zero byte or an ObjectId that is none *)
+val encode : ?deepest:int -> Bson.t -> string
+(** @param deepest how many levels of documents and arrays there may be, and it is {!Refused.Refused} if there are more
+    @raise Invalid_argument for anything but a document, a field name with a zero byte or an ObjectId that is none *)
 
 type part = Value of Bson.t | Raw of string  (** an encoded document *) | Raws of string list | Parts of (string * part) list
 

@@ -8,11 +8,12 @@ let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
 let valid (c : Catalog.collection) doc = match c.validator with None -> true | Some (_, m) -> Matcher.matches m doc
 let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
 
-(* MongoDB's limit, which its drivers rely on *)
+(* MongoDB's limits, which its drivers rely on *)
 let largest = 16 * 1024 * 1024
+let deepest = 180
 
 let encode doc =
-  let s = Codec.encode doc in
+  let s = Codec.encode ~deepest doc in
   if String.length s > largest then Refused.refuse 10334 "BSONObj size: %d is invalid. Size must be between 0 and 16793600(16MB)" (String.length s);
   s
 
@@ -126,7 +127,9 @@ let upsert t w c selector change =
   (doc, { matched = 0; modified = 0; upserted = Some id })
 
 let update t w c ~multi ~upsert:wanted ?filters selector change =
-  let selector = Matcher.compile selector and change = Modifier.compile ?filters change in
+  let change = Modifier.compile ?filters change in
+  let selector = Matcher.compile selector in
+  if wanted then Modifier.check_upsert selector;
   match targets w c (query ~multi selector) with
   | [] when wanted -> snd (upsert t w c selector change)
   | found ->
@@ -146,6 +149,7 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters what =
   | `Remove, Some d -> delete t w c d; (Some d, None, { matched = 1; modified = 1; upserted = None })
   | `Update change, _ -> (
     let change = Modifier.compile ?filters change in
+    if wanted then Modifier.check_upsert q.selector;
     match found with
     | Some before ->
       let after = modify t w c q.selector change before in

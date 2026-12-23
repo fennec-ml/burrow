@@ -22,5 +22,9 @@ val apply : ?position:int -> t -> Bson.t -> Bson.t
     @param position the array element that [$] stands for; see {!Matcher.position}
     @raise Refused.Refused *)
 
+val check_upsert : Matcher.t -> unit
+(** Refuses [$expr] in the selector of an upsert, whether there will be a match or not.
+    @raise Refused.Refused *)
+
 val insert : t -> Matcher.t -> Bson.t
 (** The document of an upsert that matched nothing: what the selector says of it, updated, with [$setOnInsert]. *)

@@ -29,6 +29,15 @@ let utc _ = 0L
 let zones : (string -> zone option) ref = ref (fun _ -> None)
 let now = ref (fun () -> Refused.refuse 2 "there is no clock here: set Query.Calendar.now")
 
+(* those of one second count up *)
+let last = Atomic.make (0, 0)
+
+let rec timestamp () =
+  let t = Int64.to_int (Int64.div (!now ()) 1000L) in
+  let was = Atomic.get last in
+  let i = if fst was = t then snd was + 1 else 1 in
+  if Atomic.compare_and_set last was (t, i) then Bson.Timestamp { t; i } else timestamp ()
+
 let zone name =
   let digits s = String.for_all (fun c -> c >= '0' && c <= '9') s in
   let offset sign h m =

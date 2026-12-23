@@ -2,387 +2,378 @@ open Refused
 
 let missing = Fold.missing
 
-type context = { doc : Bson.t; position : int option; insert : bool }
+type filter = { identifier : string; test : Bson.t -> bool; mutable used : bool }
 
-(* from the value at the path, or [missing], to the new one *)
-type leaf = context -> Bson.t -> Bson.t
-type step = Name of string * int | Matched | Every | Filtered of string
-type tree = Leaf of leaf | Node of (step * tree) list
+(* The operators at the ends of their paths. A place has others below it by the names of fields, one of which may be that of
+   the matched element, or by what the elements of an array have to pass. *)
+type tree = Leaf of Operator.t | Fields of fields | Elements of { array : string; picked : (filter * tree) list  (** of [$[]] and [$[x]] *) }
+and fields = { named : (string * tree) list; matched : tree option  (** of [$] *) }
 
-type t =
-  | Operators of { tree : (step * tree) list; filters : (string * (Bson.t -> bool)) list; positional : bool }
-  | Replace of (string * Bson.t) list
-  | Pipeline of (Bson.t -> Bson.t)
+type t = Operators of (string * tree) list | Replacement of (insert:bool -> Bson.t) | Pipeline of (Bson.t -> Bson.t)
 
-(* ---- the operators ------------------------------------------------------------- *)
+(* ---- several paths ------------------------------------------------------------------------------ *)
 
-let kind v = if v == missing then "missing" else Schema.type_name v
+(* The fields of a document are taken in this order, and new ones appear in it: numbers by their size, others by their bytes. *)
+let compare_names a b =
+  let number s = s <> "" && s.[0] >= '1' && s.[0] <= '9' in
+  let longer = String.length a - String.length b in
+  if longer <> 0 && number a && number b then longer else String.compare a b
 
-let array name ?(code = 2) f : leaf =
- fun _ v ->
-  match v with
-  | Array l -> f l
-  | v when v == missing -> v
-  | v -> refuse code "Cannot apply %s to a value of non-array type %s" name (kind v)
+let compare_filters a b = String.compare a.identifier b.identifier
 
-let numeric name combine absent (by : Bson.t) : leaf =
-  if not (Num.is_number by) then refuse 14 "Cannot %s with non-numeric argument: %s" name (Bson.to_string by);
-  fun _ v ->
-    if v == missing then absent
-    else if not (Num.is_number v) then refuse 14 "Cannot apply %s to a value of non-numeric type %s" name (kind v)
-    else match combine v by with Some v -> v | None -> refuse 2 "Failed to apply %s: integer overflow" name
+(* [f] is given what is there under the key *)
+let rec place compare key f = function
+  | [] -> [ (key, f None) ]
+  | ((k, v) as e) :: rest as l -> (
+    match compare key k with
+    | 0 -> (k, f (Some v)) :: rest
+    | c when c < 0 -> (key, f None) :: l
+    | _ -> e :: place compare key f rest)
 
-let keep_if better (v : Bson.t) : leaf = fun _ old -> if old == missing || better (Bson.compare v old) then v else old
+let path_of names = String.concat "." (List.rev names)
 
-let each name (v : Bson.t) =
-  match v with
-  | Document (("$each", l) :: _ as options) | Document (_ :: ("$each", l) :: _ as options) -> (
-    match l with Array l -> (l, options) | v -> refuse 2 "The argument to $each in %s must be an array but it was of type: %s" name (kind v))
-  | Document ((k, _) :: _) when Bson.is_operator_key k && k <> "$ref" -> refuse 2 "%s needs $each" name
-  | v -> ([ v ], [])
-
-let rec take n = function x :: l when n > 0 -> x :: take (n - 1) l | _ -> []
-let rec drop n = function _ :: l when n > 0 -> drop (n - 1) l | l -> l
-
-let push (v : Bson.t) : leaf =
-  let values, options = each "$push" v in
-  List.iter (fun (k, _) -> if not (List.mem k [ "$each"; "$position"; "$sort"; "$slice" ]) then refuse 2 "Unrecognized clause in $push: %s" k) options;
-  let whole key =
-    Option.map
-      (fun v -> match Num.to_int64 v with Some n -> Int64.to_int n | None -> refuse 2 "The value for %s must be an integer value" key)
-      (List.assoc_opt key options)
-  in
-  let position = whole "$position" and slice = whole "$slice" in
-  let sort =
-    match List.assoc_opt "$sort" options with
-    | None -> Fun.id
-    | Some (Document _ as spec) -> Sorter.sort (Sorter.compile spec)
-    | Some v -> (
-      match Bson.as_float v with
-      | Some 1. -> List.stable_sort Bson.compare
-      | Some -1. -> List.stable_sort (fun a b -> Bson.compare b a)
-      | _ -> refuse 2 "The $sort element value must be either 1 or -1")
-  in
-  let f l =
-    let l =
-      match position with
-      | None -> l @ values
-      | Some p ->
-        let p = if p < 0 then max 0 (List.length l + p) else p in
-        take p l @ values @ drop p l
-    in
-    let l = sort l in
-    Bson.Array (match slice with None -> l | Some n when n >= 0 -> take n l | Some n -> drop (max 0 (List.length l + n)) l)
-  in
-  let leaf = array "$push" f in
-  fun c v -> if v == missing then f [] else leaf c v
-
-let add_to_set (v : Bson.t) : leaf =
-  let values, _ = each "$addToSet" v in
-  let f l =
-    let fresh = List.fold_left (fun fresh v -> if List.exists (Bson.equal v) l || List.exists (Bson.equal v) fresh then fresh else v :: fresh) [] values in
-    if fresh = [] then None else Some (Bson.Array (l @ List.rev fresh))
-  in
-  let leaf c v = array "$addToSet" (fun l -> Option.value ~default:v (f l)) c v in
-  fun c v -> if v == missing then Option.value ~default:(Bson.Array []) (f []) else leaf c v
-
-(* the array without the elements that pass *)
-let without name test : leaf =
- fun c v -> array name (fun l -> if List.exists test l then Array (List.filter (fun e -> not (test e)) l) else v) c v
-
-let pull (v : Bson.t) =
-  match v with
-  | Document ((k, _) :: _) when not (Bson.is_operator_key k) ->
-    let selector = Matcher.compile v in
-    without "$pull" (function Bson.Document _ as d -> Matcher.matches selector d | _ -> false)
-  | v ->
-    let conditions = Matcher.condition v in
-    without "$pull" (Matcher.holds conditions)
-
-let bit (v : Bson.t) : leaf =
-  let ops =
-    match v with
-    | Document (_ :: _ as d) ->
-      List.map
-        (fun (op, (by : Bson.t)) ->
-          let f = match op with "and" -> Int64.logand | "or" -> Int64.logor | "xor" -> Int64.logxor | _ -> refuse 2 "The $bit modifier only supports 'and', 'or', and 'xor', not '%s'" op in
-          match by with Int _ | Int64 _ -> (f, by) | _ -> refuse 2 "The $bit modifier field must be an Integer(32/64 bit)")
-        d
-    | _ -> refuse 2 "The $bit modifier is not compatible with a %s" (kind v)
-  in
-  let apply v (f, by) : Bson.t =
-    let long = function Bson.Int n -> Int64.of_int n | Int64 n -> n | v -> refuse 2 "Cannot apply $bit to a value of non-integral type %s" (kind v) in
-    let r = f (long v) (long by) in
-    match (v, by) with Bson.Int _, Bson.Int _ -> Int (Int64.to_int r) | _ -> Int64 r
-  in
-  fun _ v -> List.fold_left apply (if v == missing then Bson.Int 0 else v) ops
-
-let current_date (v : Bson.t) : leaf =
-  let now () = !Calendar.now () in
-  match v with
-  | Bool _ | Document [ ("$type", String "date") ] -> fun _ _ -> Date (now ())
-  | Document [ ("$type", String "timestamp") ] -> fun _ _ -> Timestamp { t = Int64.to_int (Int64.div (now ()) 1000L); i = 1 }
-  | _ -> refuse 2 "$currentDate takes true or {$type: 'date'|'timestamp'}"
-
-let operator name (v : Bson.t) : leaf =
-  match name with
-  | "$set" -> fun _ _ -> v
-  | "$setOnInsert" -> fun c old -> if c.insert then v else old
-  | "$unset" -> fun _ _ -> missing
-  | "$inc" -> numeric name Num.add v v
-  | "$mul" -> numeric name Num.mul (match Num.mul v (Int 0) with Some z -> z | None -> Int 0) v
-  | "$min" -> keep_if (fun c -> c < 0) v
-  | "$max" -> keep_if (fun c -> c > 0) v
-  | "$push" -> push v
-  | "$addToSet" -> add_to_set v
-  | "$pull" -> pull v
-  | "$pullAll" -> (
-    match v with
-    | Array l -> without name (fun e -> List.exists (Bson.equal e) l)
-    | v -> refuse 2 "$pullAll requires an array argument but was given a %s" (kind v))
-  | "$pop" -> (
-    match Bson.as_float v with
-    | Some (1. | -1. as end_) ->
-      fun c v ->
-        array name ~code:14 (function [] -> v | l -> Array (if end_ < 0. then List.tl l else take (List.length l - 1) l)) c v
-    | _ -> refuse 9 "$pop expects 1 or -1, found: %s" (Bson.to_string v))
-  | "$bit" -> bit v
-  | "$currentDate" -> current_date v
-  | _ -> refuse 9 "Unknown modifier: %s. Expected a valid update modifier or pipeline-style update specified as an array" name
-
-(* ---- the tree -------------------------------------------------------------------- *)
-
-let step path name =
-  let n = String.length name in
-  if n = 0 then refuse 56 "The update path '%s' contains an empty field name, which is not allowed." path
-  else if name = "$" then Matched
-  else if name = "$[]" then Every
-  else if n > 3 && String.starts_with ~prefix:"$[" name && name.[n - 1] = ']' then Filtered (String.sub name 2 (n - 3))
-  else if name.[0] = '$' && not (List.mem name [ "$ref"; "$id"; "$db" ]) then
-    refuse 52 "The dollar ($) prefixed field '%s' in '%s' is not allowed in the context of an update's replacement document." name path
-  else Name (name, (Path.parse name).index)
-
-(* new fields appear in this order *)
-let compare_steps a b =
+(* An element can be meant by its number, by $ and by filters at once, so trees can meet while a document is updated. *)
+let rec merge path a b =
+  let add compare name all (key, tree) = place compare key (function None -> tree | Some there -> merge (name key :: path) there tree) all in
   match (a, b) with
-  | Name (_, i), Name (_, j) when i >= 0 && j >= 0 -> Int.compare i j
-  | Name (a, _), Name (b, _) -> String.compare a b
-  | _ -> compare a b
+  | Fields a, Fields b ->
+    let matched = match (a.matched, b.matched) with Some x, Some y -> Some (merge ("$" :: path) x y) | None, m | m, None -> m in
+    Fields { named = List.fold_left (add compare_names Fun.id) a.named b.named; matched }
+  | Elements a, Elements b -> Elements { a with picked = List.fold_left (add compare_filters (fun f -> "$[" ^ f.identifier ^ "]")) a.picked b.picked }
+  | _ -> refuse 40 "Update created a conflict at '%s'" (path_of path)
 
-let rec insert path steps leaf nodes =
-  let conflict () = refuse 40 "Updating the path '%s' would create a conflict at '%s'" path path in
-  match steps with
-  | [] -> conflict ()
-  | s :: rest ->
-    let rec go = function
-      | (t, node) :: more when compare_steps s t = 0 -> (
-        match (node, rest) with
-        | Leaf _, _ | _, [] -> conflict ()
-        | Node sub, _ -> (t, Node (insert path rest leaf sub)) :: more)
-      | (t, _) :: _ as l when compare_steps s t < 0 -> (s, fresh rest) :: l
-      | x :: more -> x :: go more
-      | [] -> [ (s, fresh rest) ]
-    and fresh = function [] -> Leaf leaf | rest -> Node (insert path rest leaf []) in
-    go nodes
+(* ---- changing a value ------------------------------------------------------------------------------ *)
 
-(* in place: an array keeps the hole as null *)
-let rec update_node c filters where node (v : Bson.t) : Bson.t =
-  match node with
-  | Leaf f -> f c v
-  | Node children -> (
-    match v with
-    | Document fields ->
-      let changed = ref false in
-      let update children k v =
-        match List.find_opt (function Name (n, _), _ -> String.equal n k | _ -> false) children with
-        | None -> v
-        | Some (_, node) ->
-          let w = update_node c filters (k :: where) node v in
-          if w != v then changed := true;
-          w
-      in
-      let kept = List.filter_map (fun ((k, v) as f) -> match update children k v with w when w == missing -> None | w -> if w == v then Some f else Some (k, w)) fields in
-      let made = create c filters where (List.filter (function Name (n, _), _ -> Option.is_none (Bson.field n fields) | _ -> true) children) in
-      if made = [] && not !changed then v else Document (kept @ made)
-    | Array elements -> update_array c filters where children v elements
-    | v when v == missing -> ( match create c filters where children with [] -> missing | fields -> Document fields)
-    | v -> (
-      match create c filters where children with
-      | [] -> v
-      | (k, _) :: _ -> refuse 28 "Cannot create field '%s' in element {%s: %s}" k (match where with w :: _ -> w | [] -> "") (Bson.to_string v)))
+let[@tail_mod_cons] rec set_field name v = function
+  | (k, _) :: rest when String.equal k name -> (name, v) :: rest
+  | field :: rest -> field :: set_field name v rest
+  | [] -> [ (name, v) ]
 
-and create c filters where children =
-  List.filter_map
-    (fun (s, node) ->
-      match s with
-      | Name (k, _) -> ( match update_node c filters (k :: where) node missing with v when v == missing -> None | v -> Some (k, v))
-      | Matched when c.position = None -> refuse 2 "The positional operator did not find the match needed from the query."
-      | _ -> refuse 2 "The path '%s' must exist in the document in order to apply array updates." (String.concat "." (List.rev where)))
-    children
+let without_field name = List.filter (fun (k, _) -> not (String.equal k name))
 
-and update_array c filters where children v elements =
-  let a = Array.of_list elements in
-  let changed = ref false in
-  let set i node =
-    let old = a.(i) in
-    match update_node c filters (string_of_int i :: where) node old with
-    | w when w == old -> ()
-    | w ->
-      changed := true;
-      a.(i) <- (if w == missing then Null else w)
-  in
-  let beyond = ref [] in
-  let at i node =
-    if i < Array.length a then set i node
-    else
-      match update_node c filters (string_of_int i :: where) node missing with
-      | v when v == missing -> ()
+let[@tail_mod_cons] rec set_element i v = function
+  | _ :: rest when i = 0 -> v :: rest
+  | e :: rest -> e :: set_element (i - 1) v rest
+  | [] when i = 0 -> [ v ]
+  | [] -> Bson.Null :: set_element (i - 1) v []
+
+let children (c : Operator.context) named = function
+  | None -> named
+  | Some tree -> (
+    match c.matched with
+    | Some i ->
+      let name = string_of_int i in
+      place compare_names name (function None -> tree | Some there -> merge [ name ] there tree) named
+    | None -> refuse 2 "The positional operator did not find the match needed from the query.")
+
+(* The value a place has afterwards, by == the same if nothing changes. *)
+let rec change c place tree (v : Bson.t) : Bson.t =
+  match (tree, v) with
+  | Leaf operator, _ -> operator.change c v
+  | Fields { named; matched }, Document fields ->
+    let after = List.fold_left (in_fields c) fields (children c named matched) in
+    if after == fields then v else Document after
+  | Fields { named; matched }, Array elements ->
+    let after = List.fold_left (in_elements c place) elements (children c named matched) in
+    if after == elements then v else Array after
+  | Fields { named; matched }, _ -> List.iter (fun child -> no_place c place v child) (children c named matched); v
+  | Elements { picked; _ }, Array elements ->
+    let changed = ref false in
+    let element e =
+      match List.filter_map (fun (filter, tree) -> if filter.test e then Some tree else None) picked with
+      | [] -> e
+      | tree :: more -> (
+        match change c place (List.fold_left (merge [ place ]) tree more) e with
+        | v when v == e -> e
+        | v -> changed := true; if v == missing then Null else v)
+    in
+    let after = List.map element elements in
+    if !changed then Array after else v
+  | Elements _, _ -> refuse 2 "Cannot apply array updates to non-array element %s: %s" place (Bson.to_string v)
+
+and in_fields c fields (name, tree) =
+  match Bson.field name fields with
+  | Some old -> (
+    match change c name tree old with
+    | v when v == old -> fields
+    | v when v == missing -> without_field name fields
+    | v -> set_field name v fields)
+  | None -> ( match create c tree with v when v == missing -> fields | v -> set_field name v fields)
+
+and in_elements c place elements ((name, tree) as child) =
+  match Operator.index name with
+  | -1 -> no_place c place (Array elements) child; elements
+  | i -> (
+    match List.nth_opt elements i with
+    | Some old -> ( match change c name tree old with v when v == old -> elements | v -> set_element i (if v == missing then Null else v) elements)
+    | None -> (
+      match create c tree with
+      | v when v == missing -> elements
       | v ->
-        if i - Array.length a > 1_500_000 then refuse 2 "can't backfill more than 1500000 elements";
-        beyond := (i, v) :: !beyond
-  in
-  List.iter
-    (fun (s, node) ->
-      match s with
-      | Name (_, i) when i >= 0 -> at i node
-      | Name (k, _) ->
-        if update_node c filters (k :: where) node missing != missing then
-          refuse 28 "Cannot create field '%s' in element {%s: %s}" k (match where with w :: _ -> w | [] -> "") (Bson.to_string v)
-      | Matched -> ( match c.position with Some i -> at i node | None -> refuse 2 "The positional operator did not find the match needed from the query.")
-      | Every -> Array.iteri (fun i _ -> set i node) a
-      | Filtered name ->
-        let test = List.assoc name filters in
-        Array.iteri (fun i e -> if test e then set i node) a)
-    children;
-  if !beyond <> [] then begin
-    let length = 1 + List.fold_left (fun n (i, _) -> max n i) 0 !beyond in
-    Array (List.init length (fun i -> if i < Array.length a then a.(i) else Option.value ~default:Bson.Null (List.assoc_opt i !beyond)))
+        if i - List.length elements > 1_500_000 then refuse 34 "can't backfill more than 1500000 elements";
+        set_element i v elements))
+
+(* Where there is nothing yet. [refused] is called when something would come to a place that cannot be. *)
+and create ?refused c tree : Bson.t =
+  match tree with
+  | Leaf operator ->
+    let v = operator.change c missing in
+    if v != missing || (match operator.kind with Takes -> true | _ -> false) then Option.iter (fun refused -> refused ()) refused;
+    v
+  | Fields { named; matched } -> (
+    let field (name, tree) = match create ?refused c tree with v when v == missing -> None | v -> Some (name, v) in
+    match List.filter_map field (children c named matched) with [] -> missing | fields -> Document fields)
+  | Elements { array; _ } -> refuse 2 "The path '%s' must exist in the document in order to apply array updates." array
+
+and no_place c place v (name, tree) =
+  ignore (create c tree ~refused:(fun () -> refuse 28 "Cannot create field '%s' in element {%s: %s}" name place (Bson.to_string v)))
+
+(* ---- whole documents ---------------------------------------------------------------------------------- *)
+
+let immutable () = refuse 66 "Performing an update on the path '_id' would modify the immutable field '_id'"
+
+(* A name with a dollar is for a reference: $ref, $id and perhaps $db, one after the other. *)
+let check_name before name (v : Bson.t) rest =
+  match (name, v) with
+  | "$ref", String _ -> ( match rest with ("$id", _) :: _ -> () | _ -> refuse 55 "The DBRef $ref field must be followed by a $id field")
+  | "$id", _ -> if before <> "$ref" then refuse 55 "Found $id field without a $ref before it, which is invalid."
+  | "$db", String _ -> if before <> "$id" then refuse 55 "Found $db field without a $id before it, which is invalid."
+  | ("$ref" | "$db"), _ -> refuse 55 "The DBRef %s field must be a String, not a %s" name (Schema.type_name v)
+  | _ ->
+    if Bson.is_operator_key name then
+      refuse 52 "The dollar ($) prefixed field '%s' in '%s' is not allowed in the context of an update's replacement document." name name
+
+(* each field with the name before it and the fields behind it *)
+let scan check fields =
+  let rec go before = function [] -> () | (name, v) :: rest -> check before name v rest; go name rest in
+  go "" fields
+
+let rec check_deep : Bson.t -> unit = function
+  | Document fields -> scan (fun before name v rest -> check_name before name v rest; check_deep v) fields
+  | Array l -> List.iter check_deep l
+  | _ -> ()
+
+let check_id (id : Bson.t) = match id with Array _ | Regex _ -> Id.check id | _ -> check_deep id
+let becomes_array () = refuse 54 "After applying the update to the document, the (immutable) field '_id' was found to be an array or array descendant."
+
+let at_top (c : Operator.context) fields ((name, tree) as child) =
+  let after = in_fields c fields child in
+  if after != fields then begin
+    let there = List.mem_assoc name fields in
+    (match tree with
+     | _ when name = "_id" && there -> immutable ()
+     | Leaf { kind = Pushes _; _ } when name = "_id" -> becomes_array ()
+     | _ -> ());
+    let writes = match tree with Leaf { kind = Takes; _ } -> false | Leaf _ -> true | _ -> not there in
+    if Bson.is_operator_key name && writes && not c.insert then
+      scan (fun before n v rest -> if String.equal n name then check_name before n v rest) after
+  end;
+  after
+
+let id_first (doc : Bson.t) : Bson.t =
+  match doc with
+  | Document ((name, _) :: rest) when name <> "_id" && List.mem_assoc "_id" rest -> Document (("_id", List.assoc "_id" rest) :: without_field "_id" (Bson.fields doc))
+  | _ -> doc
+
+(* A document that takes the place of another keeps its _id. *)
+let instead (c : Operator.context) (given : Bson.t) =
+  if Bson.same given c.doc then c.doc
+  else begin
+    let old = Bson.get c.doc "_id" in
+    let doc = match (old, Bson.get given "_id") with Some id, None -> Bson.Document (("_id", id) :: Bson.fields given) | _ -> id_first given in
+    let check id =
+      (match id with Bson.Array _ when c.insert -> becomes_array () | _ -> if not c.insert then check_id id);
+      match old with Some old when not (Bson.equal old id) -> immutable () | _ -> ()
+    in
+    Option.iter check (Bson.get doc "_id");
+    doc
   end
-  else if !changed then Array (Array.to_list a)
-  else v
 
-(* ---- compiling ------------------------------------------------------------------------ *)
+let run (c : Operator.context) t =
+  match t with
+  | Replacement given -> instead c (given ~insert:c.insert)
+  | Pipeline f -> instead c (f c.doc)
+  | Operators children ->
+    let fields = Bson.fields c.doc in
+    let after = List.fold_left (at_top c) fields children in
+    if after == fields then c.doc else Document after
 
-let rename path (v : Bson.t) nodes =
-  let target = match v with String s -> s | _ -> refuse 2 "The 'to' field for $rename must be a string: %s" path in
-  if target = path then refuse 2 "The source and target field for $rename must differ: %s" path;
-  let named p =
-    let l = List.map (step p) (String.split_on_char '.' p) in
-    if List.exists (function Name _ -> false | _ -> true) l then refuse 2 "The source and target field for $rename must not be dynamic: %s" p;
-    l
+let apply ?position t doc = run { doc; insert = false; matched = position } t
+
+let positional t =
+  let rec go = function
+    | Leaf _ -> false
+    | Fields { named; matched } -> matched <> None || List.exists (fun (_, tree) -> go tree) named
+    | Elements { picked; _ } -> List.exists (fun (_, tree) -> go tree) picked
   in
-  let from = named path and into = named target in
-  let rec source (steps : step list) (v : Bson.t) =
-    match (steps, v) with
-    | [], v -> v
-    | Name (k, _) :: rest, Document d -> ( match Bson.field k d with Some v -> source rest v | None -> missing)
-    | _, Array _ -> refuse 2 "The source field cannot be an array element, '%s'" path
-    | _ -> missing
-  in
-  insert path from (fun _ _ -> missing) nodes
-  |> insert target into (fun c old -> match source from c.doc with v when v == missing -> old | v -> v)
+  match t with Operators children -> List.exists (fun (_, tree) -> go tree) children | _ -> false
+
+(* ---- compiling --------------------------------------------------------------------------------------------- *)
+
+let every = { identifier = ""; test = (fun _ -> true); used = true }
 
 let filters specs =
-  List.map
-    (fun spec ->
-      let selector = Matcher.compile spec in
-      match Matcher.fields selector with
-      | Some [ name ] -> (name, fun e -> Matcher.matches selector (Document [ (name, e) ]))
-      | _ -> refuse 9 "Error parsing array filter :: caused by :: Expected a single top-level field name")
-    specs
+  let filter spec =
+    let selector = Operator.selector spec in
+    match Matcher.fields selector with
+    | Some [ name ] ->
+      let letter c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') in
+      if name = "" || name.[0] < 'a' || name.[0] > 'z' || not (String.for_all letter name) then
+        refuse 2 "The top-level field name of an array filter must be an alphanumeric string beginning with a lowercase letter, found '%s'" name;
+      { identifier = name; test = (fun e -> Matcher.matches selector (Document [ (name, e) ])); used = false }
+    | _ -> refuse 9 "Error parsing array filter :: caused by :: Expected a single top-level field name in %s" (Bson.to_string spec)
+  in
+  let add all spec =
+    let f = filter spec in
+    if List.exists (fun g -> g.identifier = f.identifier) all then refuse 9 "Found multiple array filters with the same top-level field name %s" f.identifier;
+    f :: all
+  in
+  List.fold_left add [ every ] specs
+
+type step = Field | Matched | Filtered of string
+
+let step name =
+  let n = String.length name in
+  if name = "$" then Matched
+  else if n >= 3 && String.starts_with ~prefix:"$[" name && name.[n - 1] = ']' then Filtered (String.sub name 2 (n - 3))
+  else Field
+
+let names path =
+  let names = String.split_on_char '.' path in
+  if List.mem "" names then refuse 56 "The update path '%s' contains an empty field name, which is not allowed." path;
+  if List.length (List.filter (String.equal "$") names) > 1 then refuse 2 "Too many positional (i.e. '$') elements found in path '%s'" path;
+  if List.hd names = "$" then refuse 2 "Cannot have positional (i.e. '$') element in the first position in path '%s'" path;
+  names
+
+(* the tree with one operator more *)
+let rec plant ~step ~filter ~conflict operator before names (there : tree option) =
+  let conflicts () = raise (conflict (path_of before)) in
+  let fields () = match there with None -> { named = []; matched = None } | Some (Fields f) -> f | _ -> conflicts () in
+  match (names, there) with
+  | [], None -> Leaf operator
+  | [], Some _ | _, Some (Leaf _) -> conflicts ()
+  | name :: rest, _ -> (
+    let below = plant ~step ~filter ~conflict operator (name :: before) rest in
+    match step name with
+    | Field -> let f = fields () in Fields { f with named = place compare_names name below f.named }
+    | Matched -> let f = fields () in Fields { f with matched = Some (below f.matched) }
+    | Filtered id ->
+      let picked = match there with None -> [] | Some (Elements e) -> e.picked | _ -> conflicts () in
+      Elements { array = path_of before; picked = place compare_filters (filter id) below picked })
+
+let add filters tree path names operator =
+  if step (List.hd names) <> Field then refuse 2 "Cannot have array filter identifier (i.e. '$[<id>]') element in the first position in path '%s'" path;
+  let filter id =
+    match List.find_opt (fun f -> f.identifier = id) filters with
+    | Some f -> f.used <- true; f
+    | None -> refuse 2 "No array filter found for identifier '%s' in path '%s'" id path
+  in
+  let conflict place = Refused (40, Printf.sprintf "Updating the path '%s' would create a conflict at '%s'" path place) in
+  Some (plant ~step ~filter ~conflict operator [] names tree)
+
+let rename filters tree path (operand : Bson.t) =
+  let from = names path in
+  let tree = add filters tree path from (Operator.compile "$unset" Null) in
+  let into = match operand with String s -> s | _ -> refuse 2 "The 'to' field for $rename must be a string: %s: %s" path (Bson.to_string operand) in
+  if String.contains into '\000' then refuse 9867600 "Field name can't contain null bytes";
+  let names = names into in
+  let below a b = String.starts_with ~prefix:(a ^ ".") b in
+  if path = into || below path into || below into path then refuse 2 "The source and target field for $rename must not be on the same path: %s: %s" path into;
+  if List.exists (fun name -> step name <> Field) (from @ names) then refuse 2 "The source and target field for $rename may not be dynamic: %s: %s" path into;
+  add filters tree into names (Operator.rename ~from:path ~into)
+
+let operators filters tree (name, (operands : Bson.t)) =
+  let one =
+    if name = "$rename" then rename filters
+    else
+      let compile = Operator.compile name in
+      fun tree path operand -> let names = names path in add filters tree path names (compile operand)
+  in
+  match operands with
+  | Document l -> List.fold_left (fun tree (path, operand) -> one tree path operand) tree l
+  | v ->
+    refuse 9 "Modifiers operate on fields but we found type %s instead. For example: {$mod: {<field>: ...}} not {%s: %s}" (Schema.type_name v) name (Bson.to_string v)
+
+let replacement (given : Bson.t) =
+  let fields = Bson.fields given in
+  (* an empty timestamp is filled in, which is what it is there for *)
+  let empty (_, (v : Bson.t)) = match v with Timestamp { t = 0; i = 0 } -> true | _ -> false in
+  let stamps = List.exists empty fields and dollars = List.exists (fun (name, _) -> Bson.is_operator_key name) fields in
+  fun ~insert ->
+    if dollars && not insert then scan (fun before name v rest -> if name = "_id" then check_id v else check_name before name v rest) fields;
+    if stamps then Bson.Document (List.map (fun ((name, _) as f) -> if empty f then (name, Calendar.timestamp ()) else f) fields) else given
 
 let compile ?filters:(specs = []) (update : Bson.t) =
   match update with
-  | Array stages -> Pipeline (Aggregate.update stages)
-  | Document (((first, _) :: _) as operators) when Bson.is_operator_key first ->
-    let add nodes (name, (v : Bson.t)) =
-      if not (Bson.is_operator_key name) then
-        refuse 9 "Unknown modifier: %s. Expected a valid update modifier or pipeline-style update specified as an array" name;
-      match v with
-      | Document fields ->
-        List.fold_left
-          (fun nodes (path, v) ->
-            if name = "$rename" then rename path v nodes
-            else insert path (List.map (step path) (String.split_on_char '.' path)) (operator name v) nodes)
-          nodes fields
-      | v -> refuse 9 "Modifiers operate on fields but we found type %s instead. For example: {$mod: {<field>: ...}} not {%s: %s}" (kind v) name (Bson.to_string v)
-    in
-    let tree = List.fold_left add [] operators in
+  | Array stages ->
+    if specs <> [] then refuse 9 "arrayFilters may not be specified for pipeline-style updates";
+    Pipeline (Aggregate.update stages)
+  | Document fields -> (
     let filters = filters specs in
-    let rec check used = function
-      | Leaf _ -> used
-      | Node l ->
-        List.fold_left
-          (fun used (s, node) ->
-            match s with
-            | Filtered name ->
-              if not (List.mem_assoc name filters) then refuse 2 "No array filter found for identifier '%s'" name;
-              check (name :: used) node
-            | _ -> check used node)
-          used l
-    in
-    let used = check [] (Node tree) in
-    List.iter (fun (name, _) -> if not (List.mem name used) then refuse 9 "The array filter for identifier '%s' was not used in the update" name) filters;
-    let rec positional = function Leaf _ -> false | Node l -> List.exists (fun (s, n) -> s = Matched || positional n) l in
-    Operators { tree; filters; positional = positional (Node tree) }
-  | Document fields ->
-    List.iter (fun (k, _) -> if Bson.is_operator_key k then refuse 52 "The dollar ($) prefixed field '%s' in '%s' is not allowed in the context of an update's replacement document." k k) fields;
-    if specs <> [] then refuse 9 "arrayFilters may not be specified for a replacement";
-    Replace fields
+    match fields with
+    | (name, _) :: _ when Bson.is_operator_key name ->
+      let tree = List.fold_left (operators filters) None fields in
+      List.iter (fun f -> if not f.used then refuse 9 "The array filter for identifier '%s' was not used in the update" f.identifier) filters;
+      Operators (match tree with Some (Fields f) -> f.named | _ -> [])
+    | _ -> Replacement (replacement update))
   | _ -> refuse 9 "Update argument must be either an object or an array"
 
-let positional = function Operators { positional; _ } -> positional | _ -> false
+(* ---- a new document ------------------------------------------------------------------------------------------ *)
 
-let run c t (doc : Bson.t) : Bson.t =
-  let id = Bson.get doc "_id" in
-  let updated =
-    match t with
-    | Operators { tree; filters; _ } -> update_node c filters [] (Node tree) doc
-    | Pipeline f -> (
-      match (id, f doc) with
-      | Some id, Document fields when not (List.mem_assoc "_id" fields) -> Document (("_id", id) :: fields)
-      | _, doc -> doc)
-    | Replace fields -> (
-      match (id, List.assoc_opt "_id" fields) with
-      | Some id, None -> Document (("_id", id) :: fields)
-      | Some _, Some new_ -> Document (("_id", new_) :: List.remove_assoc "_id" fields)
-      | None, _ -> Document fields)
+(* Whether the answer is [what] for every document, as far as MongoDB works that out beforehand. *)
+let rec always what = function
+  | Matcher.Field (_, c) -> asks what c
+  | And l -> (if what then List.for_all else List.exists) (always what) l
+  | Or l -> (if what then List.exists else List.for_all) (always what) l
+  | Nor l -> (if what then List.for_all else List.exists) (always (not what)) l
+  | Doc _ -> false
+
+and asks what = function
+  | Never | In ([||], []) -> not what
+  | Not l -> (if what then List.exists else List.for_all) (asks (not what)) l
+  | Element { inner = Itself l; _ } -> (not what) && List.exists (asks what) l
+  | Element { inner = Within node; _ } -> (not what) && always what node
+  | _ -> false
+
+(* What a selector says that a document has. *)
+let rec equalities = function
+  | Matcher.Field (path, (Eq v | In ([| v |], []))) -> [ (path, v) ]
+  | And l -> List.concat_map equalities l
+  | Or l -> (
+    match List.filter (fun part -> not (always false part)) l with
+    | [ part ] -> equalities part
+    | parts -> (
+      (* one field asked for several values is an $in *)
+      match List.map (function Matcher.And (_ :: _ :: _) -> [] | part -> equalities part) parts with
+      | [ (path, v) ] :: rest when List.for_all (function [ (p, w) ] -> String.equal p path && Bson.equal w v | _ -> false) rest -> [ (path, v) ]
+      | _ -> []))
+  | _ -> []
+
+let rec has_expr (selector : Bson.t) =
+  match selector with
+  | Document l -> List.exists (fun (name, v) -> name = "$expr" || (List.mem name [ "$and"; "$or"; "$nor" ] && has_expr v)) l
+  | Array l -> List.exists has_expr l
+  | _ -> false
+
+let seed c equalities =
+  let set tree (path, v) =
+    if path = "" then refuse 20 "Cannot infer query fields to set from an empty path";
+    let conflict place = Refused (54, Printf.sprintf "cannot infer query fields to set, both '%s' and '%s' are matched" path place) in
+    Some (plant ~step:(fun _ -> Field) ~filter:(fun _ -> every) ~conflict (Operator.compile "$set" v) [] (String.split_on_char '.' path) tree)
   in
-  if updated == doc then doc
-  else begin
-    (match (id, Bson.get updated "_id") with
-     | Some a, Some b when Bson.equal a b -> ()
-     | None, _ -> ()
-     | Some a, _ -> refuse 66 "Performing an update on the path '_id' would modify the immutable field '_id' (%s)" (Bson.to_string a));
-    if Bson.same updated doc then doc else updated
-  end
+  match List.fold_left set None equalities with None -> Bson.Document [] | Some tree -> id_first (create c tree)
 
-let apply ?position t doc = run { doc; position; insert = false } t doc
+let check_upsert selector = if has_expr (Matcher.source selector) then refuse 224 "$expr is not allowed in the query predicate for an upsert"
 
-(* what a selector says a new document must be *)
-let seed selector =
-  let rec set path v (fields : (string * Bson.t) list) =
-    match path with
-    | [] -> fields
-    | [ k ] -> if List.mem_assoc k fields then refuse 54 "cannot infer query fields to set, path '%s' is matched twice" k else fields @ [ (k, v) ]
-    | k :: rest -> (
-      match List.assoc_opt k fields with
-      | Some (Document sub) -> List.map (fun (l, w) -> (l, if l = k then Bson.Document (set rest v sub) else w)) fields
-      | Some _ -> refuse 54 "cannot infer query fields to set, both paths of '%s' are matched" k
-      | None -> fields @ [ (k, Document (set rest v [])) ])
+let insert t selector =
+  let node = Matcher.node selector in
+  let equalities = if always false node then [] else equalities node in
+  let of_id (path, _) =
+    if String.starts_with ~prefix:"_id." path then refuse 111 "field at '_id' must be exactly specified, field at sub-path '%s' found" path;
+    path = "_id"
   in
-  let rec go fields = function
-    | Matcher.Field (path, Eq v) | Field (path, In ([| v |], [])) -> set (String.split_on_char '.' path) v fields
-    | And l -> List.fold_left go fields l
-    | Or [ one ] -> go fields one
-    | _ -> fields
-  in
-  go [] (Matcher.node selector)
-
-let insert t selector : Bson.t =
-  let seed = seed selector in
-  match t with
-  | Replace _ -> run { doc = Null; position = None; insert = true } t (Document (List.filter (fun (k, _) -> k = "_id") seed))
-  | t ->
-    let doc = Bson.Document seed in
-    run { doc; position = None; insert = true } t doc
+  let equalities = match t with Replacement _ -> List.filter of_id equalities | _ -> equalities in
+  let c : Operator.context = { doc = Null; insert = true; matched = None } in
+  let doc = id_first (run { c with doc = seed c equalities } t) in
+  Option.iter check_id (Bson.get doc "_id");
+  doc

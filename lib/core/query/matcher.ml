@@ -299,6 +299,7 @@ let schema = Schema.compile
 let fields t =
   let exception Whole in
   let rec go acc = function
+    | Field (_, (Never | Not [ Never ])) -> acc
     | Field (name, _) ->
       let top = Path.top name in
       if List.mem top acc then acc else top :: acc
