@@ -54,4 +54,4 @@ val key : t -> Bson.t -> Bson.t list
 val compare_keys : t -> Bson.t list -> Bson.t list -> int
 
 val prefix : t -> Bson.t list -> int
-(** For {!Merge_sort.by}: what comes first by {!compare_keys} has none that is larger. *)
+(** For {!Best.sort}: what comes first by {!compare_keys} has none that is larger. *)

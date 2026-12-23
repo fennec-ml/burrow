@@ -7,7 +7,7 @@ let matches w selector =
   let only = Matcher.fields selector in
   fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Raw.decode ?only raw) end
 
-let test selector (way : Way.t) = if way.plan.exact then None else Some (Matcher.test selector)
+let test selector (way : Way.t) = if way.plan.exact then None else Some (Raw.test selector)
 
 (* ---- the documents bit by bit ---------------------------------------------------------------------- *)
 
@@ -40,7 +40,7 @@ let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted ?behind w
   let search, close = Way.nearest w.txn records ~at_once:(min at_once wanted) ?behind way n near.centre in
   let most = ref (if wanted <= at_once then wanted else 32) in
   let next wanted =
-    let found = Near.next search ~path ~certain:n.certain ~others:(Matcher.test near.others) ~most:(min wanted !most) ~measure in
+    let found = Near.next search ~path ~certain:n.certain ~others:(Raw.test near.others) ~most:(min wanted !most) ~measure in
     most := min at_once (2 * !most);
     found
   in
@@ -184,10 +184,12 @@ let find ?most w c (q : Observer.query) ~(give : ?score:float -> Raw.t -> 'a) =
 
 let with_score ?only ?score raw = Option.fold ~none:Fun.id ~some:Scored.put score (Raw.decode ?only raw)
 
-let project (q : Observer.query) ?score raw =
-  if q.scored then Observer.project q (with_score ?score raw)
-  else if Projection.positional q.projection then Observer.project q (Raw.decode raw)
-  else Projection.apply q.projection (Raw.decode ?only:(Projection.fields q.projection) raw)
+let project (q : Observer.query) =
+  let only = Projection.fields q.projection in
+  if q.scored then fun ?score raw -> Observer.project q (with_score ?score raw)
+  else if Projection.positional q.projection then fun ?score:_ raw -> Observer.project q (Raw.decode raw)
+  else if Projection.picks q.projection then fun ?score:_ raw -> Raw.decode ?only raw
+  else fun ?score:_ raw -> Projection.apply q.projection (Raw.decode ?only raw)
 
 (* ---- in parts --------------------------------------------------------------------------------------------- *)
 

@@ -12,8 +12,14 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
    | Series { time; _ } when not (is_date (Bson.get doc time)) -> Refused.refuse 2 "'%s' must be present and contain a valid BSON UTC datetime value" time
    | _ -> ());
   match c.validation with
-  | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
-  | _ -> ()
+  | None -> ()
+  | Some _ when w.unchecked -> ()
+  | Some v when w.misfit = None && Validation.takes_all v -> ()
+  | Some v -> (
+    match Validation.judge v ?before doc with
+    | Fits -> ()
+    | Taken -> if Validation.is_told v then Option.iter (fun tell -> tell doc) w.misfit
+    | Not_taken -> w.invalid <- Some doc; Refused.invalid doc)
 
 (* Of views and time series change streams tell little, and nothing by their UUID. *)
 let uuid w (c : Catalog.collection) = match Catalog.kind w c with View _ | Series _ -> "" | Ordinary | Capped _ | Clustered _ -> c.uuid
@@ -110,7 +116,7 @@ let found ?score (raw : Raw.t) = { key = Raw.key raw; doc = Raw.decode raw; size
 let with_score it doc = Option.fold ~none:doc ~some:(fun score -> Scored.put score doc) it.score
 
 let replace t (w : work) c ~before:({ key; doc = before; size; _ } : found) ?delta doc =
-  let encoded = Limits.encode doc in
+  let encoded = Limits.encode Update doc in
   validate w c ~before doc;
   let moves = moves w c ~check:true ~id:key ~before ~after:doc () in
   Store.put w.txn (records t w c) key encoded;
@@ -128,10 +134,10 @@ let delete t (w : work) c { key; doc; size; _ } =
 
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
 
-let add t (w : work) c ?(make_id = new_id) doc =
+let add t (w : work) c way ?(make_id = new_id) doc =
   let id, doc = if Place.has_ids c then with_id make_id doc else (Bson.Null, doc) in
   let key = Place.next t.catalog w c id in
-  let encoded = Limits.encode doc in
+  let encoded = Limits.encode way doc in
   validate w c doc;
   let there () = Option.is_some (Reader.get w c id ~give:ignore) in
   let moves = try moves w c ~check:true ~id:key ~after:doc () with Refused.Refused (11000, _) when there () -> duplicate w Key.id [ id ] in
@@ -145,7 +151,7 @@ let add t (w : work) c ?(make_id = new_id) doc =
   make_room t w c;
   id
 
-let insert t w c ?make_id doc = add t w c ?make_id (if w.Catalog.verbatim then doc else Calendar.stamp doc)
+let insert t w c ?make_id doc = add t w c Insert ?make_id (if w.Catalog.verbatim then doc else Calendar.stamp doc)
 
 (* ---- by selector ------------------------------------------------------------------------------------------ *)
 
@@ -167,7 +173,7 @@ let modify t w c selector change (before : found) =
 
 let upsert t w c ?make_id selector change =
   let doc = Modifier.insert change selector in
-  let id = add t w c ?make_id doc in
+  let id = add t w c Upsert ?make_id doc in
   (Bson.Document (("_id", id) :: List.remove_assoc "_id" (Bson.fields doc)), { matched = 0; modified = 0; upserted = Some id })
 
 let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector change =

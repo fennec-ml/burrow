@@ -122,9 +122,8 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
       let also names (_, pipeline) = Option.bind names (fun names -> Option.map (List.append names) (fields pipeline)) in
       [ gives_others (List.fold_left also (Some []) facets) (facet facets) ]
     | "$out" | "$merge" -> ignore (Output.read ~vars name spec); []
-    | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" -> []
+    | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" | "$changeStream" | "$changeStreamSplitLargeEvent" -> []
     | "$currentOp" | "$listSessions" | "$listLocalSessions" | "$queryStats" | "$querySettings" -> refuse 73 "%s is not about a collection" name
-    | "$changeStream" -> refuse 40573 "$changeStream is only valid as the first stage in a pipeline"
     | _ -> refuse 31082 "%s needs a search index, and those are a part of MongoDB Atlas" name)
 
 (* ---- where they may stand -------------------------------------------------------------------------------- *)
@@ -134,11 +133,15 @@ and check place ~last i (name, spec) =
   | "$match", _ when i > 0 && Text_index.is_asked_in spec -> refuse 17313 "$match with $text is only allowed as the first pipeline stage"
   | "$match", around when if Text_index.is_asked_in spec then List.mem "$facet" around else Scored.is_asked spec ->
     refuse 40218 "query requires text score metadata, but it is not available"
-  | ("$facet" | "$geoNear" | "$out" | "$merge" | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats"), around when List.mem "$facet" around ->
+  | ("$facet" | "$geoNear" | "$out" | "$merge" | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" | "$changeStream" | "$changeStreamSplitLargeEvent"), around
+    when List.mem "$facet" around ->
     refuse 40600 "%s is not allowed to be used within a $facet stage" name
-  | ("$out" | "$merge"), "$unionWith" :: _ -> refuse 31441 "%s is not allowed within a $unionWith's sub-pipeline" name
-  | ("$out" | "$merge"), _ :: _ -> refuse 51047 "%s is not allowed within a $lookup's sub-pipeline" name
+  | ("$out" | "$merge" | "$changeStream"), "$unionWith" :: _ -> refuse 31441 "%s is not allowed within a $unionWith's sub-pipeline" name
+  | ("$out" | "$merge" | "$changeStream"), _ :: _ -> refuse 51047 "%s is not allowed within a $lookup's sub-pipeline" name
   | ("$out" | "$merge"), _ when i < last -> refuse 40601 "%s can only be the final stage in the pipeline" name
+  | "$changeStream", _ when i > 0 -> refuse 40602 "%s is only valid as the first stage in a pipeline" name
+  | "$changeStream", _ -> refuse 40573 "The $changeStream stage is only supported on replica sets"
+  | "$changeStreamSplitLargeEvent", _ -> refuse 20 "%s can only be used in a $changeStream pipeline" name
   | "$geoNear", _ when i > 0 -> Nearby.not_first ()
   | ("$documents" | "$collStats" | "$indexStats" | "$planCacheStats"), _ ->
     if i > 0 then refuse 40602 "%s is only valid as the first stage in a pipeline." name;
@@ -147,7 +150,10 @@ and check place ~last i (name, spec) =
 
 (* As MongoDB does it: first the names of all, then what each is given, and then where they stand. *)
 and compile place specs =
+  Stage.check_length specs;
   let specs = List.map Stage.of_spec specs in
+  if List.compare_length_with (List.filter (( <> ) "$facet") place.inside) 20 > 0 then
+    refuse 232 "Maximum number of nested sub-pipelines exceeded. Limit is 20";
   let scored = begins_with_text specs in
   let place = if scored then { place with vars = Scored.known place.vars } else place in
   let stages = List.concat_map (fun (name, spec) -> read place name spec) specs in
@@ -161,6 +167,7 @@ and compile place specs =
 type t = { stages : Pipeline.t; output : Output.t option; scored : bool }
 
 let compile ?(vars = []) ?(indexes = []) specs =
+  Limits.check_asked (Array specs);
   let vars = Expr.at_one_time vars in
   let stages = compile { vars; inside = []; indexes = Fun.const indexes } specs in
   let written name = Bson.field name (List.concat_map Bson.fields specs) in

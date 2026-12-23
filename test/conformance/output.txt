@@ -108,3 +108,7 @@
 => {"error":{"$numberInt":"17385"}}
 [{"$facet":{"a":[{"$merge":"target"}]}}]
 => {"error":{"$numberInt":"40600"}}
+[{"$match":{"_id":7}},{"$merge":{"into":"target","whenMatched":[{"$match":{}}]}}]
+=> {"error":{"$numberInt":"72"}}
+[{"$match":{"_id":7}},{"$project":{"age":1}},{"$merge":{"into":"target","whenMatched":[{"$set":{"n":{"$divide":[1,0]}}}]}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}}},{"_id":{"$numberInt":"3"},"k":"c"},{"_id":{"$numberInt":"7"},"age":{"$numberDouble":"30.5"}}]
