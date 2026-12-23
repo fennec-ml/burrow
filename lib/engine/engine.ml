@@ -61,9 +61,15 @@ let commit t (w : Write.work) =
   end;
   (* one that wrote nothing leaves its number to the next one, whose catalog may be another *)
   if Store.writes w.txn > 0 then begin t.seen <- id; Eio.Condition.broadcast t.logged end;
-  let observed = List.filter (fun ((c : collection), _) -> Fanout.count c.fan > 0) (List.rev w.changes) in
-  List.iter (fun ((c : collection), change) -> Fanout.enqueue c.fan (id, change)) observed;
-  List.fold_left (fun fans ((c : collection), _) -> if List.memq c.fan fans then fans else c.fan :: fans) [] observed
+  let tell fans ((c : collection), written) =
+    let fan = Live.fan c.live in
+    if Fanout.count fan = 0 then fans
+    else begin
+      Fanout.enqueue fan (Written { written with at = id });
+      if List.memq fan fans then fans else fan :: fans
+    end
+  in
+  List.fold_left tell [] (List.rev w.changes)
 
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
@@ -362,35 +368,16 @@ let on_scan = Reader.on_scan
 
 (* ---- observing ---------------------------------------------------------------------------------------------- *)
 
-(* The observer is registered first and reads then: what it reads has a number, and of what was committed up to that it need
-   not hear. *)
-let observe_changes t (c : collection) q ~added ~changed ~removed =
-  let q = Observer.query q in
-  let since = ref max_int in
-  let window () =
-    reading t (fun w ->
-        since := Store.id w.txn;
-        Reader.find ?most:t.most w c q ~give:Raw.decode)
+let observe t (c : collection) q tell =
+  let read asked =
+    let q = Observer.query asked in
+    fun () -> reading t (fun w -> (Store.id w.txn, List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give:Raw.decode)))
   in
-  let observer = Observer.create q ~window ~added ~changed ~removed in
-  let hear (id, (change : Catalog.change)) = if id > !since then Observer.change observer ~before:change.before ~after:change.after in
-  let sub = Fanout.subscribe c.fan ~ready:false hear in
-  match Observer.start observer (window ()) with
-  | () -> Fanout.ready c.fan sub; fun () -> Fanout.unsubscribe c.fan sub
-  | exception e -> Fanout.unsubscribe c.fan sub; raise e
+  Live.observe c.live ~read q tell
 
-let watch (c : collection) f =
-  let tell (_, (change : Catalog.change)) =
-    match (change.before, change.after) with
-    | None, Some d -> f (Backend.Inserted d)
-    | Some _, Some d -> f (Updated d)
-    | Some d, None -> Option.iter (fun id -> f (Backend.Removed id)) (Bson.get d "_id")
-    | None, None -> ()
-  in
-  let sub = Fanout.subscribe c.fan ~ready:true tell in
-  fun () -> Fanout.unsubscribe c.fan sub
-
-let fence (c : collection) k = Fanout.on_drained c.fan k
+let watch (c : collection) f = Live.watch c.live f
+let fence (c : collection) k = Fanout.on_drained (Live.fan c.live) k
+let observed (c : collection) = Fanout.count (Live.fan c.live) > 0
 
 (* ---- the catalog ---------------------------------------------------------------------------------------------- *)
 
@@ -498,8 +485,7 @@ let drop_in t (w : Write.work) name =
   match Catalog.existing ~within:w t.catalog name with
   | None -> false
   | Some c ->
-    if Fanout.count c.fan > 0 then
-      List.iter (fun d -> w.changes <- (c, { before = Some d; after = None }) :: w.changes) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
+    if observed c then List.iter (fun doc -> Write.changed w c ~id:(Write.id_of doc) ~before:doc ()) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
     Catalog.drop t.catalog w c;
     true
 
@@ -519,12 +505,10 @@ let rename_in t (w : Write.work) name into =
     Query.Refused.refuse 117 "an index of %s is being built" name
   | Some c ->
     let target = Catalog.collection t.catalog into in
-    let told (c : collection) = Fanout.count c.fan > 0 in
-    let docs = if told c || told target then Reader.find w c (query (Bson.doc [])) ~give:Raw.decode else [] in
+    let docs = if observed c || observed target then Reader.find w c (query (Bson.doc [])) ~give:Raw.decode else [] in
     Catalog.rename t.catalog w c target;
-    let tell c change = if told c then List.iter (fun d -> w.changes <- (c, change d) :: w.changes) docs in
-    tell c (fun d -> { Catalog.before = Some d; after = None });
-    tell target (fun d -> { Catalog.before = None; after = Some d })
+    if observed c then List.iter (fun doc -> Write.changed w c ~id:(Write.id_of doc) ~before:doc ()) docs;
+    if observed target then List.iter (fun doc -> Write.changed w target ~id:(Write.id_of doc) ~after:doc ()) docs
 
 let rename_collection t ?(replace = false) name ~into =
   let c = collection t into in

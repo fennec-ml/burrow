@@ -14,10 +14,8 @@ type collection = {
   mutable long_ids : bool;
   mutable indexes : index list;
   mutable validation : Validation.t option;
-  fan : (int * change) Fanout.t;
+  live : Live.t;
 }
-
-and change = { before : Bson.t option; after : Bson.t option }
 
 module Names = Map.Make (String)
 
@@ -28,7 +26,7 @@ type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;
   mutable built : index list;
-  mutable changes : (collection * change) list;
+  mutable changes : (collection * Live.written) list;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
@@ -80,7 +78,7 @@ let save_index t w c spec ~multikey ~cut ~ready =
 (* ---- collections ----------------------------------------------------------------------------------- *)
 
 let nothing name =
-  { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; fan = Fanout.create () }
+  { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; live = Live.create () }
 
 let made w c = match w with Some w -> List.mem_assq c w.created | None -> false
 

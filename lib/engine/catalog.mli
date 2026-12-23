@@ -16,10 +16,8 @@ type collection = {
   mutable long_ids : bool;  (** as [cut], for the ids *)
   mutable indexes : index list;
   mutable validation : Validation.t option;
-  fan : (int * change) Fanout.t;  (** what was written, with the number of the transaction *)
+  live : Live.t;  (** who observes it *)
 }
-
-and change = { before : Bson.t option; after : Bson.t option }
 
 type t
 
@@ -34,7 +32,7 @@ type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
   mutable built : index list;  (** as well *)
-  mutable changes : (collection * change) list;  (** the latest first *)
+  mutable changes : (collection * Live.written) list;  (** the latest first. [at] is known when they are committed *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)

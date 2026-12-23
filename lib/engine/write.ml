@@ -10,7 +10,8 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
   | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
   | _ -> ()
 
-let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
+let changed (w : work) c ~id ?before ?after () =
+  w.changes <- (c, { Live.at = 0; id; place = Observer.nowhere; is_new = before = None; before; after }) :: w.changes
 
 let command t (w : work) name what v = Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Document (Codec.encode (Bson.doc [ (what, v) ])))
 
@@ -100,7 +101,7 @@ let add t (w : work) c ?(make_id = new_id) doc =
   if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
   move t w c ~id:key moves;
   Oplog.append t.log w.txn Insert ~ns:c.name ~id (Document encoded);
-  changed w c ~after:doc ();
+  changed w c ~id ~after:doc ();
   id
 
 let insert t w c ?make_id doc = add t w c ?make_id (Calendar.stamp doc)
@@ -114,7 +115,7 @@ let replace t (w : work) c ~before ?delta doc =
   Store.put w.txn (records t w c) key encoded;
   move t w c ~id:key moves;
   Oplog.append t.log w.txn Update ~ns:c.name ~id (match delta with Some delta -> Changed delta | None -> Document encoded);
-  changed w c ~before ~after:doc ()
+  changed w c ~id ~before ~after:doc ()
 
 let delete t (w : work) c doc =
   let id = id_of doc in
@@ -122,7 +123,7 @@ let delete t (w : work) c doc =
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   move t w c ~id:key (moves w c ~check:false ~id:key ~before:doc ());
   Oplog.append t.log w.txn Delete ~ns:c.name ~id Nothing;
-  changed w c ~before:doc ()
+  changed w c ~id ~before:doc ()
 
 (* ---- by selector ------------------------------------------------------------------------------------------ *)
 
@@ -214,7 +215,7 @@ let replay t (w : work) (e : Oplog.entry) =
    | None ->
      Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
      move t w c ~id:key (moves w c ~check:false ~id:key ?before ()));
-  if before <> None || after <> None then changed w c ?before ?after ();
+  if before <> None || after <> None then changed w c ~id:e.id ?before ?after ();
   Oplog.record t.log w.txn e
 
 let fill t (w : work) c (index : Catalog.index) ~from ~most =

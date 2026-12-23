@@ -67,7 +67,7 @@ let%test_unit "a collection under another name" =
       Engine.set_validation db a (Validation.make (d [ ("n", d [ ("$exists", Bson.bool true) ]) ]));
       let observe c what =
         let _stop : unit -> unit =
-          Engine.observe_changes db c (Backend.query ()) ~added:(hear (what ^ "+")) ~changed:(fun _ _ _ -> ()) ~removed:(fun id -> hear (what ^ "-") id ())
+          Engine.observe db c (Backend.query ()) (Observer.by_fields ~added:(hear (what ^ "+")) ~changed:(fun _ _ _ -> ()) ~removed:(fun id -> hear (what ^ "-") id ()))
         in
         ()
       in

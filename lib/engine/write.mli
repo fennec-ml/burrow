@@ -32,5 +32,10 @@ val output : t -> work -> Query.Output.t -> Bson.t list -> unit
 val replay : t -> work -> Oplog.entry -> unit
 (** Of a document, not a command; without the checks, which it has passed where it was written. *)
 
+val changed : work -> Catalog.collection -> id:Bson.t -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
+(** For its observers, who hear of it when it is committed. All of the above do it themselves. *)
+
+val id_of : Bson.t -> Bson.t
+
 val fill : t -> work -> Catalog.collection -> Catalog.index -> from:string -> most:int -> string option
 (** Gives an index entries for documents that are there already, and says where to go on. *)
