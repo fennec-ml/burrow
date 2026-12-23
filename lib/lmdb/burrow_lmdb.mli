@@ -1,4 +1,4 @@
-(** The binding to LMDB, and the only unsafe code here: a handle that is used after its end crashes the program. [Store] of
+(** The binding to LMDB. It is unsafe: a handle that is used after its end crashes the program. [Store] of
     the engine is what makes that impossible; nothing else uses this.
 
     Keys and values are copied on their way in and out. *)
@@ -10,7 +10,6 @@ val map_full : int
 
 type env
 type txn
-type cursor
 type dbi
 
 val no_meta_sync : int
@@ -63,15 +62,3 @@ external del : txn -> dbi -> string -> bool = "burrow_del"
 
 external count : txn -> dbi -> lo:string -> hi:string option -> most:int -> int = "burrow_count"
 (** The keys from [lo] up to and without [hi], but no more than [most]. *)
-
-external cursor_open : txn -> dbi -> cursor = "burrow_cursor_open"
-external cursor_close : cursor -> unit = "burrow_cursor_close"
-
-external cursor_from : cursor -> string -> (string * string) option = "burrow_cursor_from"
-(** The first entry that is not before the key. *)
-
-external cursor_before : cursor -> string option -> (string * string) option = "burrow_cursor_before"
-(** The last entry before the key, or of all. *)
-
-external cursor_next : cursor -> (string * string) option = "burrow_cursor_next"
-external cursor_prev : cursor -> (string * string) option = "burrow_cursor_prev"

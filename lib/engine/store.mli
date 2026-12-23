@@ -4,7 +4,7 @@ type t
 
 type +'m txn constraint 'm = [< `R | `W ]
 
-type db
+type db = Burrow_lmdb.dbi
 (** One of the named tables in the file. *)
 
 type durability =
@@ -73,13 +73,24 @@ val add : [ `W ] txn -> db -> string -> string -> bool
 val del : [ `W ] txn -> db -> string -> bool
 val clear : [ `W ] txn -> db -> unit
 
-type range = { lo : string; hi : string option }
+type range = Scan.range = { lo : string; hi : string option }
 (** The keys from [lo] up to and without [hi]. *)
 
 val everything : range
 
 val count : _ txn -> db -> ?most:int -> range -> int
 
-val scan : _ txn -> db -> ?rev:bool -> range -> (string * string) Seq.t
-(** In the order of the keys, or backwards. Read as it is consumed, once, and only while the transaction lasts. In a write
-    transaction it may not be mixed with writes to the same table. *)
+val entries_of : _ txn -> db -> ?rev:bool -> range -> (string * string) Seq.t
+(** In the order of the keys, or backwards. To be consumed once, while the transaction lasts. *)
+
+(** {2 Documents where they lie}
+
+    Until the transaction ends or writes, whichever is first. *)
+
+val find : _ txn -> db -> string -> Raw.t option
+
+val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
+(** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
+
+val hold : _ txn -> (unit -> unit) -> unit -> unit
+(** The same for anything else that has to be released: what it is given is called once. *)

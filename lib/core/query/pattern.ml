@@ -450,7 +450,24 @@ let backtrack node groups s from =
 
 (* ---- -------------------------------------------------------------------------- *)
 
-type t = { pattern : string; options : string; run : [ `Re of Re.re | `Backtrack of node * int ]; prefix : string option }
+type plain = { text : string; at_start : bool }
+
+(* lib/raw reads the first three from C *)
+type t = { pattern : string; options : string; plain : plain option; run : [ `Re of Re.re | `Backtrack of node * int ]; prefix : string option }
+
+(* a pattern without anything special is a text to look for *)
+let plain_of node =
+  let b = Buffer.create 16 in
+  let rec go = function Chars [ (c, d) ] when c = d -> Buffer.add_string b (encode c); true | Seq l -> List.for_all go l | _ -> false in
+  let at_start, node = match node with Seq (Text_start :: rest) -> (true, Seq rest) | n -> (false, n) in
+  if go node then Some { text = Buffer.contents b; at_start } else None
+
+let found { text; at_start } s =
+  let n = String.length text in
+  let last = if at_start then min 0 (String.length s - n) else String.length s - n in
+  let rec here i j = j = n || (String.unsafe_get s (i + j) = String.unsafe_get text j && here i (j + 1)) in
+  let rec from i = i <= last && (here i 0 || from (i + 1)) in
+  from 0
 
 (* the letters every match begins with *)
 let prefix_of = function
@@ -471,13 +488,16 @@ let compile ?(options = "") pattern =
   let has = String.contains options in
   let node, groups = parse { i = has 'i'; m = has 'm'; s = has 's'; x = has 'x' } pattern in
   let run = if linear node then `Re (Re.compile (to_re node)) else `Backtrack (node, groups) in
-  { pattern; options; run; prefix = prefix_of node }
+  { pattern; options; plain = plain_of node; run; prefix = prefix_of node }
 
 let source t = (t.pattern, t.options)
 let prefix t = t.prefix
 
 let matches t s =
-  match t.run with `Re re -> Re.execp re s | `Backtrack (node, groups) -> backtrack node groups s 0 <> None
+  match t with
+  | { plain = Some text; _ } -> found text s
+  | { run = `Re re; _ } -> Re.execp re s
+  | { run = `Backtrack (node, groups); _ } -> backtrack node groups s 0 <> None
 
 let exec t ~from s =
   match t.run with

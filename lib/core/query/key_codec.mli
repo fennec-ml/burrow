@@ -3,7 +3,7 @@
     another, so that several in a row sort field by field. *)
 
 val encode : Bson.t -> string
-(** {!Query.Path.empty}, the inside of an empty array, comes right before null. *)
+(** {!Path.empty}, the inside of an empty array, comes right before null. *)
 
 val bracket : int -> string
 (** What the encodings of one {!Bson.type_rank} begin with. *)

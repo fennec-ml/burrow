@@ -6,27 +6,8 @@ type t = { add : Bson.t -> unit; result : unit -> Bson.t }
 
 let nothing v = v == missing || v = Bson.Null
 
-let sum () =
-  let total = ref (Bson.Int 0) in
-  let add v =
-    if Num.is_number v then
-      total :=
-        match Num.add !total v with
-        | Some t -> t
-        | None -> Float (Option.get (Bson.as_float !total) +. Option.get (Bson.as_float v))
-  in
-  { add; result = (fun () -> !total) }
-
-let average () =
-  let total = sum () and n = ref 0 in
-  { add = (fun v -> if Num.is_number v then (incr n; total.add v));
-    result =
-      (fun () ->
-        if !n = 0 then Null
-        else
-          match total.result () with
-          | Decimal128 _ as d -> Decimal128 (Decimal.to_string (Decimal.div (Bson.decimal d) (Decimal.of_int64 (Int64.of_int !n))))
-          | t -> Float (Option.get (Bson.as_float t) /. float_of_int !n)) }
+let sum () = let t = Total.make () in { add = Total.add t; result = (fun () -> Total.sum t) }
+let average () = let t = Total.make () in { add = Total.add t; result = (fun () -> Total.average t) }
 
 let best better () =
   let best = ref Bson.Null in

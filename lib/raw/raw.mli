@@ -1,0 +1,30 @@
+(** Documents as they lie in the file of LMDB, read by C without a copy.
+
+    A {!t} is a place in the map. It is good as long as the transaction that found it lasts and nothing is written in that.
+    What MongoDB's language means is defined by {!Burrow_core}, in OCaml. The C here reads the same values and selectors, does
+    what is frequent, and leaves the rest to it. *)
+
+type t = {
+  key : int;  (** the address of the record's key, which is the encoded [_id] *)
+  key_size : int;
+  at : int;  (** the address of the document *)
+  size : int;
+  sure : bool;  (** the selector lets it through; if not, only {!Burrow_core.Query.Matcher.matches} can say *)
+}
+
+val find : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> t option
+(** The record with this key. *)
+
+val decode : ?only:string list -> t -> Bson.t
+(** As {!Burrow_core.Codec.decode}, or with these of its fields only. *)
+
+val value : at:int -> size:int -> kind:int -> Bson.t
+(** Some value inside of one, by its type in BSON; 0 for none is null. *)
+
+val decode_string : string -> Bson.t
+(** The same for a document in a string. *)
+
+val document : t -> string
+(** The bytes of the document. *)
+
+val key : t -> string

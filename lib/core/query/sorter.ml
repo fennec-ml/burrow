@@ -1,5 +1,6 @@
 open Refused
 
+(* lib/raw/sort.c reads these *)
 type field = { name : string; path : Path.t; dir : int }
 type t = { fields : field list; paths : Path.t list; backwards : bool }
 
@@ -61,6 +62,7 @@ let key t doc =
   | first :: others -> List.fold_left (fun best key -> if compare_keys t key best < 0 then key else best) first others
   | [] -> []
 
+let keys t doc = List.map2 (fun v f -> (v, f.dir < 0)) (key t doc) t.fields
 let compare t a b = compare_keys t (key t a) (key t b)
 
 let sort_by ?(limit = max_int) t doc xs =
