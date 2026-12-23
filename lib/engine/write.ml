@@ -10,7 +10,7 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
   | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
   | _ -> ()
 
-let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
+let changed (w : work) c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
 
 let command t (w : work) name what v = Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Document (Codec.encode (Bson.doc [ (what, v) ])))
 

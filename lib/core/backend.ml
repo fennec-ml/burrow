@@ -114,6 +114,15 @@ module type S = sig
       has the fields with new values and the names of those that are gone. With a [limit], a document that is pushed out is
       [removed]. *)
 
+  val observe :
+    collection ->
+    query ->
+    added:(Bson.t -> unit) ->
+    changed:(Bson.t -> Bson.t -> unit) ->
+    removed:(Bson.t -> unit) ->
+    handle
+  (** The same with whole documents, as the projection leaves them: [changed now before]. *)
+
   val watch : collection -> (change -> unit) -> handle
   (** Tells of each change from now on, in their order, and of those in a transaction once it is committed. *)
 

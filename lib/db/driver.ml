@@ -18,13 +18,8 @@ type session = { raw : raw; commit : unit -> unit; abort : unit -> unit }
 type collection = {
   direct : ops;
   within : raw -> ops;
-  observe_changes :
-    Backend.query ->
-    added:(string -> Bson.t -> unit) ->
-    changed:(string -> Bson.t -> string list -> unit) ->
-    removed:(string -> unit) ->
-    Backend.handle;
-  watch : (Backend.change -> unit) -> Backend.handle;
+  observe : Backend.query -> (Observer.move -> unit) -> unit -> unit;
+  watch : (Backend.change -> unit) -> unit -> unit;
   fence : (unit -> unit) -> unit;
   ensure_index :
     ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit ->

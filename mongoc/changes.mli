@@ -6,20 +6,12 @@ type t
 val create : sw:Eio.Switch.t -> Client.t -> db:string -> t
 (** Costs nothing until something is observed. *)
 
-val observe :
-  t ->
-  string ->
-  Backend.query ->
-  command:(Backend.query -> (string * Bson.t) list) ->
-  added:(string -> Bson.t -> unit) ->
-  changed:(string -> Bson.t -> string list -> unit) ->
-  removed:(string -> unit) ->
-  Backend.handle
-(** [command] is the one that finds what is observed. What fails later is tried again until it succeeds.
+val observe : t -> string -> command:(Backend.query -> (string * Bson.t) list) -> Backend.query -> (Observer.move -> unit) -> unit -> unit
+(** [command] is the one that finds what a query asks for. What fails later is tried again until it succeeds.
     @raise Client.Unreachable
     @raise Query.Refused.Refused also if the server is not in a replica set *)
 
-val watch : t -> string -> (Backend.change -> unit) -> Backend.handle
+val watch : t -> string -> (Backend.change -> unit) -> unit -> unit
 (** Tells of each change from now on. *)
 
 val wrote : t -> string -> at:Client.time -> unit

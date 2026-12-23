@@ -16,10 +16,8 @@ type collection = {
   mutable validation : Validation.t option;
   mutable kind : Kind.t;
   mutable uuid : string;
-  fan : (int * change) Fanout.t;
+  live : Live.t;
 }
-
-and change = { before : Bson.t option; after : Bson.t option }
 
 module Names = Map.Make (String)
 
@@ -31,7 +29,7 @@ type +'m work = {
   mutable created : (collection * Store.db) list;
   mutable kinds : (collection * Kind.t) list;
   mutable built : index list;
-  mutable changes : (collection * change) list;
+  mutable changes : (collection * Live.written) list;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
@@ -98,7 +96,7 @@ let new_uuid () =
 
 let nothing name =
   { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; kind = Kind.ordinary; uuid = new_uuid ();
-    fan = Fanout.create () }
+    live = Live.create () }
 
 let made w c = match w with Some w -> List.mem_assq c w.created | None -> false
 

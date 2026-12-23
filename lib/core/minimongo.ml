@@ -14,18 +14,19 @@ type snapshot = {
   validator : (Bson.t * Matcher.t) option;
 }
 
-type t = { number : int; writing : Mutex.t; state : snapshot Atomic.t; fan : (int * change) Fanout.t; gen_id : unit -> string }
+type t = { number : int; writing : Mutex.t; state : snapshot Atomic.t; live : Live.t; gen_id : unit -> string }
 
 let empty = { docs = Docs.empty; ids = Entries.empty; version = 0; indexes = None; validator = None }
 let made = Atomic.make 0
-let holding state gen_id = { number = Atomic.fetch_and_add made 1; writing = Mutex.create (); state = Atomic.make state; fan = Fanout.create (); gen_id }
+let holding state gen_id = { number = Atomic.fetch_and_add made 1; writing = Mutex.create (); state = Atomic.make state; live = Live.create (); gen_id }
 let create ?(gen_id = fun () -> Id.random_id ()) () = holding empty gen_id
 
 (* The events go into the queue together with the new state, and out to the observers after the lock. *)
 let become t state events =
   let version = state.version + 1 in
   Atomic.set t.state { state with version };
-  List.iter (fun e -> Fanout.enqueue t.fan (version, e)) events
+  let fan = Live.fan t.live in
+  if Fanout.count fan > 0 then List.iter (fun written -> Fanout.enqueue fan (Live.Written { written with at = version })) events
 
 let commit t f =
   let result =
@@ -34,10 +35,17 @@ let commit t f =
         become t state events;
         result)
   in
-  Fanout.pump t.fan;
+  Fanout.pump (Live.fan t.live);
   result
 
 let changing t f = commit t (fun s -> (f s, [], ()))
+
+type handle = { stop : unit -> unit }
+
+let listen t f =
+  let fan = Live.fan t.live in
+  let sub = Fanout.subscribe fan (function Live.Written w -> f w | Many _ | Again _ -> ()) in
+  { stop = (fun () -> Fanout.unsubscribe fan sub) }
 
 (* ---- indexes ------------------------------------------------------------------ *)
 
@@ -98,9 +106,9 @@ let matching selector (found : Indexes.found) ~skip ~limit =
   if found.exact && skip = 0 && limit = max_int then found.docs
   else part (if found.exact then Fun.const true else Matcher.matches selector) found.docs ~skip ~limit
 
-type cursor = { coll : t; query : Observer.query }
+type cursor = { coll : t; asked : Backend.query; query : Observer.query }
 
-let of_query coll q = { coll; query = Observer.query q }
+let of_query coll asked = { coll; asked; query = Observer.query asked }
 let find t ?selector ?sort ?skip ?limit ?fields () = of_query t (Backend.query ?selector ?sort ?skip ?limit ?fields ())
 
 let from_near_to_far s ~limit (near : Matcher.near) =
@@ -154,8 +162,10 @@ let set_validator t v =
 
 let valid s doc = match s.validator with None -> true | Some (_, m) -> Matcher.matches m doc
 let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
-let event op place ?new_doc ?old_doc doc = { op; id = Diff.id_to_string (id_of doc); place; new_doc; old_doc }
-let inserted s doc = event Insert (Docs.next s.docs) ~new_doc:doc doc
+
+let inserted place doc = Live.written ~place ~after:doc ()
+let updated place old doc = Live.written ~place ~before:old ~after:doc ()
+let removed place old = Live.written ~place ~before:old ()
 
 let with_id t doc =
   match Bson.get doc "_id" with
@@ -178,17 +188,17 @@ let adding s doc =
 let insert t doc =
   commit t (fun s ->
       let doc = Calendar.stamp (with_id t doc) in
-      (adding s doc, [ inserted s doc ], Diff.id_to_string (id_of doc)))
+      (adding s doc, [ inserted (Docs.next s.docs) doc ], Diff.id_to_string (id_of doc)))
 
 let put t doc =
   commit t (fun s ->
       let doc = with_id t doc in
       match place_of s (id_of doc) with
-      | None -> (adding s doc, [ inserted s doc ], ())
+      | None -> (adding s doc, [ inserted (Docs.next s.docs) doc ], ())
       | Some at ->
         let old = Docs.find s.docs at in
         if Bson.same old doc then (s, [], ())
-        else (replacing s at old doc, [ event Update at ~new_doc:doc ~old_doc:old doc ], ()))
+        else (replacing s at old doc, [ updated at old doc ], ()))
 
 (* the documents a query finds, changed: each as it was, if it was there, and as it is *)
 let rewrite t ?insert (q : Observer.query) change =
@@ -196,7 +206,7 @@ let rewrite t ?insert (q : Observer.query) change =
       match (List.of_seq (placed s q), insert) with
       | [], Some insert ->
         let doc = with_id t (insert ()) in
-        (adding s doc, [ inserted s doc ], [ (None, doc) ])
+        (adding s doc, [ inserted (Docs.next s.docs) doc ], [ (None, doc) ])
       | found, _ ->
         let one (s, events, changed) (at, old) =
           let doc = change old in
@@ -206,7 +216,7 @@ let rewrite t ?insert (q : Observer.query) change =
             Limits.check doc;
             (* what was not valid before may stay so *)
             if valid s old && not (valid s doc) then Refused.invalid doc;
-            (replacing s at old doc, event Update at ~new_doc:doc ~old_doc:old doc :: events, changed)
+            (replacing s at old doc, updated at old doc :: events, changed)
           end
         in
         let s, events, changed = List.fold_left one (s, [], []) found in
@@ -225,7 +235,7 @@ let update t ?(multi = false) ?upsert ?filters selector change = List.length (mo
 
 let removing (s, events) (at, old) =
   ( { s with docs = Docs.remove at s.docs; ids = Entries.remove (Key_codec.encode (id_of old)) at s.ids; indexes = move s at ~before:old () },
-    event Remove at ~old_doc:old old :: events )
+    removed at old :: events )
 
 let take t query =
   let q = Observer.query query in
@@ -252,21 +262,19 @@ let tx_snapshot t = Atomic.get t.state
 let tx_restore t before =
   commit t (fun now ->
       let undo (at, (is, was)) =
-        if was == Bson.Null then event Remove at ~old_doc:is is
-        else if is == Bson.Null then event Insert at ~new_doc:was was
-        else event Update at ~new_doc:was ~old_doc:is was
+        if was == Bson.Null then removed at is else if is == Bson.Null then inserted at was else updated at is was
       in
       ({ before with version = now.version }, List.map undo (Docs.changes now.docs before.docs), ()))
 
 (* ---- drafts --------------------------------------------------------------------------- *)
 
 (* [log] is what was written into it, the last first *)
-type draft = { original : t; view : t; since : snapshot; log : change list ref }
+type draft = { original : t; view : t; since : snapshot; log : Live.written list ref }
 
 let draft original =
   let since = Atomic.get original.state and log = ref [] in
   let view = holding since original.gen_id in
-  ignore (Fanout.subscribe view.fan ~ready:true (fun (_, change) -> log := change :: !log));
+  ignore (listen view (fun written -> log := written :: !log));
   { original; view; since; log }
 
 let view d = d.view
@@ -278,15 +286,15 @@ module Places = Map.Make (Int)
 let same_rules a b = a.validator == b.validator && List.equal ( == ) (specs a) (specs b)
 
 (* One change once more, where others may have written meanwhile. [places] has the new ones of documents that are new. *)
-let again (s, places, events) change =
-  let at = Option.value ~default:change.place (Places.find_opt change.place places) in
+let again (s, places, events) (w : Live.written) =
+  let at = Option.value ~default:w.place (Places.find_opt w.place places) in
   let is_there old = Docs.find s.docs at == old in
-  match (change.old_doc, change.new_doc) with
-  | None, Some doc when place_of s (id_of doc) = None ->
+  match (w.before, w.after) with
+  | None, Some doc when place_of s w.id = None ->
     let place = Docs.next s.docs in
-    (placing s (Key_codec.encode (id_of doc)) doc, Places.add change.place place places, { change with place } :: events)
-  | Some old, Some doc when is_there old -> (replacing s at old doc, places, { change with place = at } :: events)
-  | Some old, None when is_there old -> (fst (removing (s, []) (at, old)), places, { change with place = at } :: events)
+    (placing s (Key_codec.encode w.id) doc, Places.add w.place place places, { w with place } :: events)
+  | Some old, Some doc when is_there old -> (replacing s at old doc, places, { w with place = at } :: events)
+  | Some old, None when is_there old -> (fst (removing (s, []) (at, old)), places, { w with place = at } :: events)
   | _ -> raise Conflict
 
 (* what a draft makes of the collection as it is now, and the changes in their order *)
@@ -310,63 +318,38 @@ let publish drafts =
   in
   (* one order for all, so that two who publish do not wait for each other *)
   match all (List.sort (fun a b -> Int.compare a.original.number b.original.number) written) with
-  | () -> List.iter (fun d -> Fanout.pump d.original.fan) written; true
+  | () -> List.iter (fun d -> Fanout.pump (Live.fan d.original.live)) written; true
   | exception (Conflict | Refused.Refused _) -> false
 
 let overwrite d =
-  let one = function
-    | { new_doc = Some doc; _ } -> put d.original doc
-    | { old_doc = Some old; _ } -> ignore (remove d.original (Bson.Document [ ("_id", id_of old) ]))
-    | _ -> ()
-  in
+  let one (w : Live.written) = match w.after with Some doc -> put d.original doc | None -> ignore (remove d.original (Bson.Document [ ("_id", w.id) ])) in
   List.iter one (List.rev !(d.log))
 
 (* ---- observing ------------------------------------------------------------------------ *)
 
-type handle = { stop : unit -> unit }
-
 let watch t f =
-  let sub = Fanout.subscribe t.fan ~ready:true (fun (_, change) -> f change) in
-  { stop = (fun () -> Fanout.unsubscribe t.fan sub) }
+  let op before after = match (before, after) with None, _ -> Insert | Some _, Some _ -> Update | Some _, None -> Remove in
+  listen t (fun { id; place; before; after; _ } ->
+      f { op = op before after; id = Diff.id_to_string id; place; new_doc = after; old_doc = before })
 
-let on_drained t k = Fanout.on_drained t.fan k
+let on_drained t k = Fanout.on_drained (Live.fan t.live) k
 
-(* The observer is registered together with the state it starts from. What changes while it is told of that state waits for
-   it, and what that state already had is not told again. *)
-let observing cur ~start route =
-  let since = ref max_int in
-  let sub, initial =
-    Mutex.protect cur.coll.writing (fun () ->
-        since := (state cur).version;
-        (Fanout.subscribe cur.coll.fan ~ready:false (fun (version, change) -> if version > !since then route change), state cur))
+let follow cur tell =
+  let read asked =
+    let q = Observer.query asked in
+    (* the places say nothing of an order by distance *)
+    let by_place = Matcher.near q.selector = None in
+    fun () ->
+      let s = state cur in
+      (s.version, List.of_seq (Seq.map (fun (at, d) -> ((if by_place then at else Observer.nowhere), d)) (placed s q)))
   in
-  start (listed initial cur);
-  Fanout.ready cur.coll.fan sub;
-  { stop = (fun () -> Fanout.unsubscribe cur.coll.fan sub) }
+  { stop = Live.observe cur.coll.live ~read cur.asked tell }
 
 let observe_changes cur ?(added = fun _ _ -> ()) ?(changed = fun _ _ _ -> ()) ?(removed = fun _ -> ()) () =
-  let now () = listed (state cur) cur in
-  let observer = Observer.create cur.query ~window:now ~added ~changed ~removed in
-  observing cur ~start:(Observer.start observer) (fun ch -> Observer.change observer ~before:ch.old_doc ~after:ch.new_doc)
+  follow cur (Observer.by_fields ~added ~changed ~removed)
 
 let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fun _ -> ()) () =
-  let shown = ref [] in
-  let show docs =
-    let docs = List.map (fun d -> (Diff.doc_id d, d)) docs in
-    let table l =
-      let t = Hashtbl.create 64 in
-      List.iter (fun (id, d) -> Hashtbl.replace t id d) l;
-      t
-    in
-    let was = table !shown and now = table docs in
-    List.iter (fun (id, d) -> if not (Hashtbl.mem now id) then removed d) !shown;
-    List.iter
-      (fun (id, d) ->
-        match Hashtbl.find_opt was id with None -> added d | Some old -> if not (old == d || Bson.same old d) then changed d old)
-      docs;
-    shown := docs
-  in
-  observing cur ~start:show (fun _ -> show (listed (state cur) cur))
+  follow cur (Observer.by_document ~added ~changed ~removed)
 
 (* ---- pipelines ----------------------------------------------------------------------------- *)
 

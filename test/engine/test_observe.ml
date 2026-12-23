@@ -7,11 +7,12 @@ let observe ?sort ?limit ?fields ?(selector = all) db c =
   let heard = ref [] in
   let hear fmt = Printf.ksprintf (fun e -> heard := e :: !heard) fmt in
   let stop =
-    Engine.observe_changes db c
+    Engine.observe db c
       (Backend.query ~selector ?sort ?limit ?fields ())
-      ~added:(fun id f -> hear "+%s %s" id (Bson.to_string f))
-      ~changed:(fun id f cleared -> hear "~%s %s -%s" id (Bson.to_string f) (String.concat "," cleared))
-      ~removed:(fun id -> hear "-%s" id)
+      (Observer.by_fields
+         ~added:(fun id f -> hear "+%s %s" id (Bson.to_string f))
+         ~changed:(fun id f cleared -> hear "~%s %s -%s" id (Bson.to_string f) (String.concat "," cleared))
+         ~removed:(fun id -> hear "-%s" id))
   in
   ((fun () -> let l = List.rev !heard in heard := []; l), stop)
 
@@ -66,8 +67,10 @@ let%test_unit "an observer may write" =
   with_db (fun db ->
       let c = Engine.collection db "t" and log = Engine.collection db "log" in
       let stop =
-        Engine.observe_changes db c (Backend.query ()) ~changed:(fun _ _ _ -> ()) ~removed:ignore
-          ~added:(fun id _ -> ignore (Engine.insert db log (d [ ("of", s id) ])); if id = "1" then ignore (Engine.insert db c (doc 2 [])))
+        Engine.observe db c (Backend.query ())
+          (Observer.by_fields ~changed:(fun _ _ _ -> ()) ~removed:ignore ~added:(fun id _ ->
+               ignore (Engine.insert db log (d [ ("of", s id) ]));
+               if id = "1" then ignore (Engine.insert db c (doc 2 []))))
       in
       ignore (Engine.insert db c (doc 1 []));
       let heard, wait = Eio.Promise.create () in
@@ -84,7 +87,7 @@ let%test_unit "one that begins while others write misses nothing and hears nothi
       let observer k () =
         for _ = 0 to k do Eio.Fiber.yield () done;
         let added id _ = Hashtbl.replace counts.(k) id (1 + Option.value ~default:0 (Hashtbl.find_opt counts.(k) id)) in
-        ignore (Engine.observe_changes db c (Backend.query ()) ~added ~changed:(fun _ _ _ -> ()) ~removed:ignore : unit -> unit)
+        ignore (Engine.observe db c (Backend.query ()) (Observer.by_fields ~added ~changed:(fun _ _ _ -> ()) ~removed:ignore) : unit -> unit)
       in
       Eio.Fiber.all (List.init 5 writer @ List.init 20 observer);
       let heard, wait = Eio.Promise.create () in
