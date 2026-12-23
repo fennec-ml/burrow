@@ -62,7 +62,7 @@ let paths_of (f : Key.field) arrays =
 
 let described ({ spec; arrays; _ } as index : Plan.about) =
   [ ("keyPattern", spec.keys); ("indexName", Bson.String spec.name); ("isMultiKey", Bson.Bool (is_multikey index)) ]
-  @ (if is_id spec || spec.kind = Hashed then [] else [ ("multiKeyPaths", Bson.Document (List.map2 paths_of spec.fields arrays)) ])
+  @ (if is_id spec || spec.kind = Hashed || spec.kind = Plane then [] else [ ("multiKeyPaths", Bson.Document (List.map2 paths_of spec.fields arrays)) ])
   @ [ ("isUnique", Bson.Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse); ("isPartial", Bool (spec.partial <> None)); ("indexVersion", Int 2) ]
 
 (* a document that has several entries is given once *)
@@ -81,8 +81,8 @@ let said (index : Plan.about) bounds (condition : Bson.t) =
   | Document [ (field, _) ] when Index_bounds.narrows bounds field ->
     let spec = Key.spec ~name:field (Bson.doc [ (field, Int 1) ]) and matcher = Matcher.compile condition in
     let alone : _ Plan.collection =
-      { indexes = [ spec ]; about = (fun spec -> { spec; arrays = [ 0 ]; cut = false }); by_id = false; long_ids = false; ties_by_id = false; as_inserted = false;
-        documents = 0; estimate = (fun _ -> 1); costs = { lying = 1; fetched = 1; placed = 1; sorted = 1 } }
+      { indexes = [ spec ]; about = (fun spec -> { spec; arrays = [ 0 ]; cut = false }); insisted = false; by_id = false; long_ids = false; ties_by_id = false;
+        as_inserted = false; by_distance = false; documents = 0; estimate = (fun _ -> 1); costs = { lying = 1; fetched = 1; placed = 1; sorted = 1 } }
     in
     let plan = Plan.choose alone matcher Sorter.none ~reading:true ~wanted:max_int in
     (* of an array each entry is another element, and only one of the conditions is met by those that are read *)
@@ -99,7 +99,7 @@ type read = { entries : int array; looked_at : int; matched : int }
 let read_of (plan : plan) work =
   match Option.bind work (fun work -> work.look) with
   | Some look -> { entries = look.Effort.passed; looked_at = look.documents; matched = look.matched }
-  | None -> { entries = Array.make (List.fold_left (fun n (s : _ Plan.scan) -> n + List.length s.runs) 0 plan.scans) 0; looked_at = 0; matched = 0 }
+  | None -> { entries = Array.make (List.fold_left (fun n (s : _ Plan.scan) -> n + List.length s.runs) 1 plan.scans) 0; looked_at = 0; matched = 0 }
 
 let all_entries read = Array.fold_left ( + ) 0 read.entries
 
@@ -167,7 +167,7 @@ let rest_of_either conditions scans =
   in
   Parsed.together (List.filter left conditions)
 
-let scanned asked (plan : plan) read =
+let scans asked (plan : plan) read =
   let selector = Matcher.compile asked.selector and conditions = Parsed.conditions asked.selector and shares = shares plan read in
   let is_alone = List.compare_length_with shares 1 = 0 in
   let of_index ((scan : _ Plan.scan), passed) =
@@ -193,6 +193,20 @@ let scanned asked (plan : plan) read =
     let input = if plan.merged then several "SORT_MERGE" [ ("sortPattern", asked.sort) ] (List.map of_index (List.concat_map each_run shares)) else several "OR" [] scans in
     let rest () = match scans with [ (index, bounds, _) ] -> rest_of index asked.selector bounds | _ -> rest_of_either conditions scans in
     fetched asked ~filter:(filter rest) read input
+
+(* From near to far. Where that ends is seen on the way, so that of the places nothing is said. *)
+let from_near_to_far asked (n : Plan.about Plan.nearest) read =
+  let spec = n.index.spec and entries = all_entries read in
+  let runs = [ { Plan.prefix = 0; ranges = n.begins; inside = [] } ] in
+  let scan = { Plan.source = Entries n.index; runs; points = false; values = n.beside; backwards = false; once = n.again; certain = n.certain; expected = None } in
+  let bounds = Index_bounds.of_scan spec (Matcher.compile asked.selector) scan in
+  let is_near : Bson.t -> bool = function Document [ (_, Document ((("$near" | "$nearSphere"), _) :: _)) ] -> true | _ -> false in
+  let others = Parsed.together (List.filter (fun c -> not (is_near c || said n.index bounds c)) (Parsed.conditions asked.selector)) in
+  let input = fetched asked ~filter:(if n.certain then nothing else others) read (index_scan asked n.index bounds ~backwards:false ~read:entries ~given:entries) in
+  stage (if spec.frame.on_plane then "GEO_NEAR_2D" else "GEO_NEAR_2DSPHERE") ~given:read.matched ~steps:entries ~uses:(spec.name, spec.keys) ~inputs:[ input ]
+    [ ("nss", Bson.String asked.ns); ("keyPattern", spec.keys); ("indexName", String spec.name); ("indexVersion", Int 2) ]
+
+let scanned asked (plan : plan) read = match plan.nearest with Some n -> from_near_to_far asked n read | None -> scans asked plan read
 
 (* MongoDB plans each branch by itself if there is nothing beside the [$or]. *)
 let planned_apart asked input =
@@ -390,12 +404,11 @@ let sorts t = fold (fun sorts t -> sorts || t.stage = "SORT") false t
 let indexes t = List.sort_uniq String.compare (fold (fun names t -> match t.uses with Some (name, _) -> name :: names | None -> names) [] t)
 let express t = t.express
 
-let summary t =
-  let scan (t : t) =
-    match (t.inputs, t.uses) with
-    | [], _ when t.stage = "IDHACK" || t.stage = "EXPRESS_CLUSTERED_IXSCAN" -> [ t.stage ]
-    | [], Some (_, keys) -> [ t.stage ^ " " ^ Shown.value keys ]
-    | [], None -> [ t.stage ]
-    | _ -> []
-  in
-  String.concat ", " (List.rev (fold (fun scans t -> scan t @ scans) [] t))
+let rec scans_of t =
+  match (t.uses, t.inputs) with
+  | _ when t.stage = "IDHACK" || t.stage = "EXPRESS_CLUSTERED_IXSCAN" -> [ t.stage ]
+  | Some (_, keys), _ -> [ t.stage ^ " " ^ Shown.value keys ]
+  | None, [] -> [ t.stage ]
+  | None, inputs -> List.concat_map scans_of inputs
+
+let summary t = String.concat ", " (scans_of t)

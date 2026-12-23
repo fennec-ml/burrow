@@ -411,7 +411,7 @@ let aggregate_over t ?tx ?pace ?effort ?vars docs stages =
 
 let plan t ?tx ?hint ?vars ?sort ?skip ?limit c selector =
   let q = query ?vars ?sort ?skip ?limit selector in
-  reading t ?tx ?hint:(index_of c hint) (fun w -> Views.refuse w c; Reader.planned_as w c q)
+  reading t ?tx ?hint:(index_of c hint) (fun w -> Views.refuse w c; Reader.plan w c q)
 
 let explain t ?sort ?limit c selector =
   reading t (fun w ->
@@ -476,7 +476,7 @@ let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
   let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Codec.encode (Reader.project cursor.q raw) in
   next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Codec.encode ~size:String.length
 
-let on_scan = Reader.on_scan
+let on_scan = Way.on_scan
 
 (* ---- observing ---------------------------------------------------------------------------------------------- *)
 

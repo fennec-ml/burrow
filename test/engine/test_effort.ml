@@ -78,11 +78,41 @@ let%test_unit "an index by its name" =
       refused 2 (fun () -> Engine.count db ~hint:"nope" c q);
       refused 2 (fun () -> Engine.update db ~hint:"nope" c ~multi:false ~upsert:false q (set [ ("z", i 1) ])))
 
+(* As a mongod 8.3 answers it: what such an index does not have is not found either. *)
+let%test_unit "an index that leaves some documents out" =
+  let place x y = l [ i x; i y ] in
+  let docs =
+    [ d [ ("_id", i 1); ("a", i 1); ("b", i 5); ("g", place 1 1) ]; d [ ("_id", i 2); ("b", i 2); ("s", i 1); ("g", place 2 2) ];
+      d [ ("_id", i 3); ("a", i 3); ("b", i 1); ("s", i 2) ]; d [ ("_id", i 4); ("a", l [ i 7; i 8 ]); ("b", i 9) ]; d [ ("_id", i 5); ("s", i 5); ("p", i 1) ] ]
+  in
+  with_docs docs (fun db c ->
+      let index ?sparse ?partial ?hidden name keys = Engine.create_index db c (Query.Key.spec ?sparse ?partial ?hidden ~name (d keys)) in
+      index "a" [ ("a", up) ];
+      index "s" ~sparse:true [ ("s", up) ];
+      index "partial" ~partial:(d [ ("b", gt 1) ]) [ ("b", up) ];
+      index "hashed" [ ("h", s "hashed") ];
+      index "place" [ ("g", s "2dsphere") ];
+      index "hidden" ~hidden:true [ ("b", up); ("a", up) ];
+      let finds what hint ?sort q ids = check_ids what (List.map string_of_int ids) (Engine.find db ~hint ?sort:(Option.map d sort) c (d q)) in
+      finds "all that it has" "s" [] [ 2; 3; 5 ];
+      finds "and that match" "s" [ ("b", gt 1) ] [ 2 ];
+      finds "none without a value" "s" [ ("s", Null) ] [];
+      finds "in its order" "s" ~sort:[ ("s", down) ] [] [ 5; 3; 2 ];
+      finds "more than it promises to have" "partial" [ ("b", gt 0) ] [ 2; 1; 4 ];
+      finds "all of these" "partial" [] [ 2; 1; 4 ];
+      finds "a hash for each" "hashed" [] [ 1; 2; 3; 4; 5 ];
+      finds "no order in them" "hashed" [ ("h", gt 1) ] [];
+      finds "a place" "place" [ ("b", i 5) ] [ 1 ];
+      finds "one of two values" "a" [ ("$or", l [ d [ ("a", i 1) ]; d [ ("b", i 9) ] ]) ] [ 1; 4 ];
+      finds "every document once" "a" [] [ 2; 5; 1; 3; 4 ];
+      refused 2 (fun () -> Engine.find db ~hint:"hidden" c all);
+      refused 291 (fun () -> Engine.find db ~hint:"a" c (d [ ("g", d [ ("$near", place 1 1) ]) ])))
+
 let%test_unit "a plan without doing it" =
   with_docs docs (fun db c ->
       index db c [ ("a", up) ];
       let source ?hint q =
-        match (Engine.plan db ?hint c (d q)).scans with
+        match (Option.get (Engine.plan db ?hint c (d q))).scans with
         | [ { source = Records; _ } ] -> "records"
         | [ { source = Entries facts; _ } ] -> facts.spec.name
         | l -> string_of_int (List.length l)

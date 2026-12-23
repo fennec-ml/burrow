@@ -25,6 +25,7 @@ module Key_codec = Key_codec
 module Placed = Placed
 module Bounds = Bounds
 module Facts = Facts
+module Covered = Covered
 module Plan = Plan
 module Id = Id
 module Fold = Fold
