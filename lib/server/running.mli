@@ -20,6 +20,9 @@ val limit : t -> float -> unit
 val id : t -> int
 val since : t -> float
 
+val worked : t -> float
+(** For how many seconds, without those of {!waiting}. *)
+
 val deadline : t -> float
 (** [infinity] without one. *)
 

@@ -44,7 +44,7 @@ let ranked ?vars o n ~last =
   let order =
     match need ~missing:5788005 (document ~wrong:10065) o "sortBy" with
     | Document [] -> refuse 9657900 "Value for 'sortBy' must be a non-empty object"
-    | v -> Sorter.compile v
+    | v -> Sorter.of_top v
   in
   let compare (a : Bson.t) (b : Bson.t) = match (a, b) with Array (_ :: a), Array (_ :: b) -> Sorter.compare_keys order a b | _ -> 0 in
   let output_of = function Bson.Array (v :: _) -> v | v -> v in
@@ -116,7 +116,7 @@ let compile ?vars ?(window = false) op (arg : Bson.t) =
   | "$bottomN" -> ranked ~many:true ~last:true
   | "$median" | "$percentile" -> percentiles ?vars op arg
   | "$accumulator" when not window -> refuse 31264 "$accumulator runs JavaScript, which is not supported"
-  | _ -> refuse (if window then 9 else 15952) "unknown accumulator '%s'" op
+  | _ -> if window then refuse 9 "Unrecognized window function, %s" op else refuse 15952 "unknown group operator '%s'" op
 
 let of_group ?vars (name, (spec : Bson.t)) =
   (match spec with

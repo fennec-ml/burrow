@@ -24,6 +24,12 @@ let value () : Bson.t =
   | _ -> scalar ()
 
 let fields = [ "a"; "b"; "c" ]
+let uniq l = List.sort_uniq (fun (a, _) (b, _) -> compare a b) l
+
+(* what an index of two fields inside one array is for *)
+let nested () : Bson.t =
+  let inside () = d (uniq (List.init (1 + Random.int 2) (fun _ -> (pick [ "k"; "m" ], scalar ())))) in
+  match Random.int 4 with 0 -> inside () | 1 -> Array (List.init (Random.int 3) (fun _ -> Bson.Array [ inside () ])) | _ -> Array (List.init (Random.int 4) (fun _ -> inside ()))
 let some_fields f = List.filter_map (fun name -> if Random.int 4 = 0 then None else Some (name, f ())) fields
 let next = ref 0
 
@@ -35,11 +41,11 @@ let new_id () : Bson.t =
   | 2 -> Float (float_of_int !next +. 0.5)
   | _ -> Int !next
 
-let document () = d (("_id", new_id ()) :: some_fields value)
+let document () = d (("_id", new_id ()) :: some_fields (fun () -> if Random.int 4 = 0 then nested () else value ()))
 let field () = pick [ "a"; "b"; "c"; "a"; "a.k"; "b.k"; "b.m"; "a.0" ]
 
-let condition () : Bson.t =
-  match Random.int 14 with
+let rec condition () : Bson.t =
+  match Random.int 18 with
   | 0 | 1 | 2 | 3 -> value ()
   | 4 -> d [ ("$gt", scalar ()) ]
   | 5 -> d [ ("$gte", scalar ()); ("$lt", scalar ()) ]
@@ -48,25 +54,28 @@ let condition () : Bson.t =
   | 9 -> d [ ("$ne", scalar ()) ]
   | 10 -> d [ ("$exists", Bool (Random.bool ())) ]
   | 11 -> d [ ("$regex", s (pick [ "^x"; "y"; "^" ])) ]
-  | 12 -> d [ ("$elemMatch", pick [ d [ ("$gte", scalar ()) ]; d [ ("k", scalar ()) ] ]) ]
+  | 12 -> d [ ("$elemMatch", pick [ d [ ("$gte", scalar ()) ]; d [ ("$gt", scalar ()); ("$lt", scalar ()) ]; d [ ("k", scalar ()) ] ]) ]
+  | 13 | 14 -> d [ ("$elemMatch", d (uniq (List.init (1 + Random.int 2) (fun _ -> (pick [ "k"; "m" ], if Random.int 4 = 0 then condition () else pick [ scalar (); d [ ("$gt", scalar ()) ] ]))))) ]
+  | 15 -> d [ ("$type", pick [ s "number"; s "string"; s "array"; i 10; l [ i 2; i 8 ] ]) ]
+  | 16 -> d [ ("$nin", l (List.init (Random.int 3) (fun _ -> scalar ()))) ]
   | _ -> d [ ("$not", d [ ("$gt", scalar ()) ]) ]
 
 let rec selector depth : Bson.t =
   match if depth = 0 then 0 else Random.int 9 with
   | 7 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> selector (depth - 1)))) ]
   | 8 -> d [ ("$and", l [ selector (depth - 1); selector (depth - 1) ]) ]
-  | _ -> d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (1 + Random.int 2) (fun _ -> (field (), condition ()))))
+  | _ -> d (uniq (List.init (1 + Random.int 3) (fun _ -> (field (), condition ()))))
 
 let change () =
   match Random.int 6 with
-  | 0 | 1 | 2 -> set (List.sort_uniq (fun (a, _) (b, _) -> compare a b) [ (pick fields, value ()) ])
+  | 0 | 1 | 2 -> set [ (pick fields, value ()) ]
   | 3 -> d [ ("$unset", d [ (pick fields, i 1) ]) ]
   | 4 -> d (some_fields value)
   | _ -> d [ ("$push", d [ (pick fields, scalar ()) ]) ]
 
 (* with the id last, so that there is only one right order *)
 let sort () =
-  let names = List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> pick [ "a"; "b"; "c"; "a.k" ])) in
+  let names = List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> pick [ "a"; "b"; "c"; "a.k"; "b.k"; "b.m" ])) in
   d (List.map (fun n -> (n, pick [ up; down ])) (if Random.bool () then names else List.rev names) @ [ ("_id", pick [ up; down ]) ])
 
 let try_ f = match f () with v -> Ok v | exception Refused.Refused (n, _) -> Error n
@@ -76,6 +85,8 @@ let index_sets : (string * (Engine.t -> Engine.collection -> unit)) list =
   let on ?sparse ?partial keys db c = index ?sparse ?partial db c keys in
   [ set "single" [ on [ ("a", up) ]; on [ ("b", down) ]; on [ ("c", up) ] ];
     set "compound" [ on [ ("a", up); ("b", down) ]; on [ ("b", up); ("c", up); ("a", down) ] ];
+    set "long compound" [ on [ ("a", down); ("b.k", up); ("c", down); ("_id", up) ]; on [ ("c", up); ("b.m", down); ("b.k", up); ("a.k", up) ] ];
+    set "nested" [ on [ ("a.k", up); ("a.m", up) ]; on [ ("b.k", down); ("b.m", up); ("c", up) ]; on [ ("b.m", up); ("a", up) ] ];
     set "sparse" [ on ~sparse:true [ ("a", up) ]; on ~sparse:true [ ("b", up); ("c", up) ] ];
     set "dotted" [ on [ ("a.k", up) ]; on [ ("b.k", up); ("b.m", down) ]; on [ ("a.0", up) ] ];
     set "partial"
@@ -146,6 +157,7 @@ let run_one name indexes seed ~arrays =
             (try_ (fun () -> Minimongo.fetch (Minimongo.find m ~selector:q ~sort ~skip ~limit ())))
         end
       done;
+      List.iter (fun (i : Check.index) -> if i.wrong <> [] then fail (Printf.sprintf "%s, seed %d: %s: %s" name seed i.spec.name (String.concat ", " i.wrong))) (Engine.check db c).indexes;
       Eio.Switch.run (fun sw ->
           using ~sw (fun copy ->
               Engine.oplog_apply copy (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int);

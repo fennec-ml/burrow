@@ -5,11 +5,11 @@ exception Closed
 
 type mode = Off | Always | Times of int | Skip of int | Perhaps of float
 type point = { mutable mode : mode; mutable data : Bson.t; mutable count : int (* how often it has come *) }
-type t = { command : point; write : point; more : point; time : point }
+type t = { command : point; write : point; more : point; time : point; topology : Bson.t }
 
-let make () =
+let make ~topology =
   let point () = { mode = Off; data = Document []; count = 0 } in
-  { command = point (); write = point (); more = point (); time = point () }
+  { command = point (); write = point (); more = point (); time = point (); topology }
 
 (* ---- setting them --------------------------------------------------------------------------------------- *)
 
@@ -94,21 +94,24 @@ let labels data otherwise =
   | Some (Array given) -> List.filter_map (function Bson.String label -> Some label | _ -> None) given
   | _ -> otherwise
 
-let refused data cmd code why = Answer.refused ~labels:(labels data (Labels.of_error cmd code)) { code; why; more = [] }
+let of_state = [ 189; 10107; 11602; 13435; 13436 ]
+let state t code = if List.mem code of_state then [ ("topologyVersion", t.topology) ] else []
+let refused t data cmd code why = Answer.refused (Answer.labelled (labels data (Labels.of_error cmd code)) { code; why; more = state t code })
 
 (* it stands before "ok" *)
-let with_concern data cmd error (answer : Answer.t) =
-  let labels = labels data (Labels.of_write_concern cmd (Option.value ~default:0 (Fields.number error "code"))) in
+let with_concern t data cmd error (answer : Answer.t) =
+  let code = Option.value ~default:0 (Fields.number error "code") in
   let ok, rest = List.partition (fun (name, _) -> name = "ok") answer in
-  rest @ [ Answer.value "writeConcernError" error ] @ ok @ Answer.labels labels
+  rest @ [ Answer.value "writeConcernError" error ] @ ok @ Answer.labels (labels data (Labels.of_write_concern cmd code)) @ Answer.values (state t code)
 
-let fail data running cmd f =
+let fail t running cmd f =
+  let data = t.command.data in
   let ms = if Fields.flag data "blockConnection" then Fields.number data "blockTimeMS" else None in
   Option.iter (fun ms -> Running.waiting running (fun () -> Eio_unix.sleep (float_of_int ms /. 1000.))) ms;
   if Fields.flag data "closeConnection" then raise Closed;
   match (Fields.number data "errorCode", Fields.object_opt data "writeConcernError") with
-  | Some code, _ when code <> 0 -> refused data cmd code "Failing command via 'failCommand' failpoint"
-  | _, Some error -> with_concern data cmd error (f ())
+  | Some code, _ when code <> 0 -> refused t data cmd code "Failing command via 'failCommand' failpoint"
+  | _, Some error -> with_concern t data cmd error (f ())
   | _ -> f ()
 
 (* How many statements have written something just now. A numbered one is about one document. *)
@@ -122,25 +125,28 @@ let written (answer : Answer.t) =
 
 let statements cmd = List.fold_left (fun n name -> max n (List.length (Fields.list cmd name))) 1 [ "documents"; "updates"; "deletes"; "ops" ]
 
-let write p ~commits cmd f =
+let write t ~commits cmd f =
+  let p = t.write in
   let data = p.data in
   let closes = Fields.flag ~default:true data "closeConnection" in
   match Fields.number data "failBeforeCommitExceptionCode" with
-  | Some code when comes_in p (statements cmd) -> if closes then raise Closed else refused data cmd code "Failing write due to failpoint. The write must not be reflected."
+  | Some code when comes_in p (statements cmd) -> if closes then raise Closed else refused t data cmd code "Failing write due to failpoint. The write must not be reflected."
   | Some _ -> f ()
   | None ->
     let answer = f () in
     if comes_in p (if commits then 1 else written answer) && closes then raise Closed;
     answer
 
+let more t ~limited =
+  if limited && comes t.time then Refused.refuse 50 "operation exceeded time limit";
+  if comes t.more then
+    Refused.refuse (Option.value ~default:1 (Fields.number t.more.data "errorCode")) "Hit the 'failGetMoreAfterCursorCheckout' failpoint"
+
 let command t peer running ~names ~db cmd f =
   let is name = List.mem name names in
   let commits = is "commitTransaction" in
   if is "configureFailPoint" then f ()
   else if Fields.there cmd "maxTimeMS" && comes t.time then Answer.refused { code = 50; why = "operation exceeded time limit"; more = [] }
-  else if is "getMore" && comes t.more then
-    let code = Option.value ~default:1 (Fields.number t.more.data "errorCode") in
-    refused t.more.data cmd code "Hit the 'failGetMoreAfterCursorCheckout' failpoint"
-  else if is_meant t.command.data peer ~names ~db cmd && comes t.command then fail t.command.data running cmd f
-  else if t.write.mode <> Off && Fields.there cmd "txnNumber" && (commits || not (Fields.there cmd "autocommit")) then write t.write ~commits cmd f
+  else if is_meant t.command.data peer ~names ~db cmd && comes t.command then fail t running cmd f
+  else if t.write.mode <> Off && Fields.there cmd "txnNumber" && (commits || not (Fields.there cmd "autocommit")) then write t ~commits cmd f
   else f ()

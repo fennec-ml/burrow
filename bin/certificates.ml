@@ -1,0 +1,34 @@
+let wrong fmt = Printf.ksprintf (fun why -> raise (Settings.Refused (140, why))) fmt
+
+let read what decode file =
+  match In_channel.with_open_bin file In_channel.input_all with
+  | exception Sys_error why -> wrong "cannot read the %s: %s" what why
+  | text -> ( match decode text with Ok v -> v | Error (`Msg why) -> wrong "%s has no %s in PEM that Burrow can read: %s" file what why)
+
+(* A certificate that is asked for may still be missing. *)
+let authenticator (settings : Settings.tls) =
+  let signed_by file =
+    let known = read "certificate" X509.Certificate.decode_pem_multiple file in
+    X509.Authenticator.chain_of_trust ~time:(fun () -> Ptime.of_float_s (Unix.gettimeofday ())) known
+  in
+  let or_none check ?ip ~host = function [] when settings.no_certificate -> Ok None | shown -> check ?ip ~host shown in
+  match settings.authorities with
+  | None -> None
+  | Some _ when settings.any_certificate -> Some (fun ?ip:_ ~host:_ _ -> Ok None)
+  | Some file -> Some (or_none (signed_by file))
+
+let server (settings : Settings.tls) =
+  let chain = read "certificate" X509.Certificate.decode_pem_multiple settings.certificate in
+  let key = read "private key" X509.Private_key.decode_pem settings.certificate in
+  let version = match settings.versions with [ `TLS_1_2 ] -> (`TLS_1_2, `TLS_1_2) | [ `TLS_1_3 ] -> (`TLS_1_3, `TLS_1_3) | _ -> (`TLS_1_2, `TLS_1_3) in
+  match Tls.Config.server ?authenticator:(authenticator settings) ~version ~certificates:(`Single (chain, key)) () with
+  | Ok config -> config
+  | Error (`Msg why) -> wrong "%s: %s" settings.certificate why
+
+(* It asks itself, and so has its own certificate to show, and nobody else's to trust. *)
+let client (settings : Settings.tls) =
+  let chain = read "certificate" X509.Certificate.decode_pem_multiple settings.certificate in
+  let key = read "private key" X509.Private_key.decode_pem settings.certificate in
+  match Tls.Config.client ~authenticator:(fun ?ip:_ ~host:_ _ -> Ok None) ~certificates:(`Single (chain, key)) () with
+  | Ok config -> config
+  | Error (`Msg why) -> wrong "%s: %s" settings.certificate why

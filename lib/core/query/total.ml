@@ -18,6 +18,7 @@ let floats () = { sum = 0.; lost = 0.; plain = 0. }
 let given floats ~ints ~longs ~doubles = { floats; exact = Decimal.zero; ints; longs; doubles; decimals = 0; infinite = 0; negative = 0; nan = 0 }
 let make () = given (floats ()) ~ints:0 ~longs:0 ~doubles:0
 let count t = t.ints + t.longs + t.doubles + t.decimals
+let is_whole t = t.doubles + t.decimals = 0
 
 (* first into what was lost and then into the sum; each addition also gives, exactly, what its rounding took *)
 let[@inline] add_float t x =
@@ -46,7 +47,9 @@ let change t (v : Bson.t) by =
   match v with
   | Int n when Bson.is_int32 n -> add_float t.floats (sign *. float_of_int n); t.ints <- t.ints + by
   | Int n -> add_long t.floats sign (Int64.of_int n); t.longs <- t.longs + by
-  | Int64 n -> add_long t.floats sign n; t.longs <- t.longs + by
+  | Int64 n ->
+    if by < 0 && n = Int64.min_int then (add_long t.floats 1. Int64.max_int; add_long t.floats 1. 1L) else add_long t.floats sign n;
+    t.longs <- t.longs + by
   | Float f ->
     if Float.is_finite f then add_float t.floats (sign *. f) else change_wild t f by;
     t.doubles <- t.doubles + by
@@ -68,12 +71,16 @@ let wild t =
   else if t.negative > 0 then Some Float.neg_infinity
   else None
 
-let double t = match wild t with Some f -> f | None -> float t.floats
-
 let decimal t =
   match wild t with
   | Some f -> Decimal.of_float f
   | None -> Decimal.(add t.exact (add (of_float ~digits:34 (float t.floats)) (of_float ~digits:34 t.floats.lost)))
+
+let double t =
+  match wild t with
+  | Some f -> f
+  (* decimals can leave a rest, although each has been taken away again *)
+  | None -> if t.exact == Decimal.zero then float t.floats else Decimal.to_float (decimal t)
 
 let two_63 = 9223372036854775808.
 

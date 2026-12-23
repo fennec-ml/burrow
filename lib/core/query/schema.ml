@@ -1,6 +1,6 @@
 open Refused
 
-let types_by_name =
+let types =
   [ ("double", 1); ("string", 2); ("object", 3); ("array", 4); ("binData", 5); ("undefined", 6); ("objectId", 7); ("bool", 8);
     ("date", 9); ("null", 10); ("regex", 11); ("dbPointer", 12); ("javascript", 13); ("symbol", 14);
     ("javascriptWithScope", 15); ("int", 16); ("timestamp", 17); ("long", 18); ("decimal", 19); ("minKey", -1);
@@ -29,17 +29,17 @@ let type_code : Bson.t -> int = function
 
 let type_name v =
   let code = type_code v in
-  fst (List.find (fun (_, c) -> c = code) types_by_name)
+  fst (List.find (fun (_, c) -> c = code) types)
 
 let numbers = [ 1; 16; 18; 19 ]
 
 let type_codes (v : Bson.t) =
   let one : Bson.t -> int list = function
     | String "number" -> numbers
-    | String s -> ( match List.assoc_opt s types_by_name with Some c -> [ c ] | None -> refuse 2 "Unknown type name alias: %s" s)
+    | String s -> ( match List.assoc_opt s types with Some c -> [ c ] | None -> refuse 2 "Unknown type name alias: %s" s)
     | v -> (
       match Bson.as_float v with
-      | Some f when List.exists (fun (_, c) -> float_of_int c = f) types_by_name -> [ int_of_float f ]
+      | Some f when List.exists (fun (_, c) -> float_of_int c = f) types -> [ int_of_float f ]
       | Some _ -> refuse 2 "Invalid numerical type code: %s" (Bson.to_string v)
       | None -> refuse 14 "type must be represented as a number or a string")
   in
@@ -144,8 +144,8 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
     in
     match v with Array [] -> invalid "cannot be an empty array" | Array l -> List.fold_left add [] l | _ -> wrong "an array of strings"
   in
-  let types (v : Bson.t) = match v with String s -> [ s ] | Array _ -> strings v | _ -> wrong "either a string or an array of strings" in
-  let aliases v = List.concat_map (fun s -> type_codes (String s)) (types v) in
+  let names (v : Bson.t) = match v with String s -> [ s ] | Array _ -> strings v | _ -> wrong "either a string or an array of strings" in
+  let aliases v = List.concat_map (fun s -> type_codes (String s)) (names v) in
   let one_of codes = Some (at ~open_last:false (fun v -> List.memq (type_code v) codes)) in
   let has name = let path = Path.parse name in fun v -> Path.exists path ~open_last:false ~missing:false anything v in
   let all_there names = all (List.map has names) in
@@ -173,11 +173,11 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
     let code = function
       | "number" -> numbers
       | "boolean" -> [ 8 ]
-      | ("string" | "object" | "array" | "null") as s -> [ List.assoc s types_by_name ]
+      | ("string" | "object" | "array" | "null") as s -> [ List.assoc s types ]
       | "integer" -> refuse 9 "$jsonSchema type 'integer' is not currently supported"
       | s -> refuse 2 "Unknown type name alias: %s" s
     in
-    one_of (List.concat_map code (types arg))
+    one_of (List.concat_map code (names arg))
   | "bsonType" -> one_of (aliases arg)
   | "pattern" -> ( match arg with String s -> let p = pattern s in on_string (fun s -> Pattern.matches p s) | _ -> wrong "a string")
   | "maxLength" -> let n = count () in on_string (fun s -> length s <= n)

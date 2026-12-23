@@ -78,7 +78,7 @@ let ids docs = B.array (List.map (fun d -> field d "_id") docs)
 
 let find kind c q =
   let selector = field q "q" and fields = B.get q "fields" in
-  let near = Query.(Matcher.nearest (Matcher.compile selector)) <> None in
+  let near = Query.(Matcher.near (Matcher.compile selector)) <> None in
   let sort = match B.get q "sort" with None when not near -> Some by_id | sort -> sort in
   let found = kind.find c (Backend.query ~selector ?sort ?skip:(B.get_int q "skip") ?limit:(B.get_int q "limit") ?fields ()) in
   if fields = None then ids found else B.array found
@@ -115,18 +115,22 @@ let output kind ~from ~target q =
   ignore (kind.aggregate from (stages q));
   B.array (kind.find target (Backend.query ~sort:by_id ()))
 
+(* What an update makes of a document, and what is said of that. A replica is told no more, and has to have the same one then. *)
+let update_of ?filters selector u before =
+  let change = Query.Modifier.compile ?filters u in
+  let position = Query.Matcher.position (Query.Matcher.compile selector) before in
+  let after = Query.Modifier.apply ?position change before in
+  let delta = Query.Modifier.delta ?position change ~before ~after in
+  Option.iter (fun delta -> if not (B.same (Query.Delta.apply delta before) after) then failwith "a replica has another document then") delta;
+  (after, delta)
+
 (* what a change stream says of an update *)
 let changes q =
   let before = B.Document (("_id", B.int 1) :: B.fields (field q "d")) in
-  let change = Query.Modifier.compile ?filters:(B.get_list q "filters") (field q "u") in
-  let position = Query.Matcher.position (Query.Matcher.compile (field q "q")) before in
-  let after = Query.Modifier.apply ?position change before in
-  if after == before then B.Null
-  else
-    match Query.Modifier.delta ?position change ~before ~after with
-    | Some delta when B.same (Query.Delta.apply delta before) after -> Query.Delta.describe ~expanded:true delta
-    | Some _ -> B.str "done again it makes another document"
-    | None -> B.str "replace"
+  match update_of ?filters:(B.get_list q "filters") (field q "q") (field q "u") before with
+  | after, _ when after == before -> B.Null
+  | _, Some delta -> Query.Delta.describe ~expanded:true delta
+  | _, None -> B.str "replace"
 
 let expression e =
   let shape = B.doc [ ("_id", B.int 0); ("v", e); ("t", B.doc [ ("$type", e) ]) ] in
@@ -142,14 +146,13 @@ let memory =
     insert = (fun c d -> ignore (Minimongo.insert c d));
     update =
       (fun c ~upsert ?filters q u ->
-        let before = Minimongo.(fetch (find c ())) in
-        let n = Minimongo.update c ~upsert ?filters q u in
-        let after = Minimongo.(fetch (find c ())) in
-        (n, if before = [] || List.equal Bson.same before after then 0 else 1));
+        let changed = Minimongo.modify c ~upsert ?filters (Backend.query ~selector:q ~limit:1 ()) u in
+        let is_changed = function Some was, is -> ignore (update_of ?filters q u was); was != is | None, _ -> false in
+        (List.length changed, List.length (List.filter is_changed changed)));
     aggregate = (fun c stages -> Minimongo.aggregate ~others:other c stages);
     distinct = (fun c key selector -> Minimongo.distinct c ~key ~selector ());
     index =
-      (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after);
+      (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after ~options:s.options);
     clear = (fun c -> ignore (Minimongo.remove c (B.doc []))) }
 
 let filled ?(indexes = []) name =

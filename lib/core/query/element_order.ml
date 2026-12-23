@@ -1,0 +1,42 @@
+open Refused
+
+(* the names that lead to a value, none if it is the element itself, and 1 or -1 *)
+type t = (string list * int) list
+
+let compile (order : Bson.t) =
+  let sign v = match Num.to_int64 v with Some 1L -> Some 1 | Some -1L -> Some (-1) | _ -> None in
+  let wrong code = refuse code "an order is 1 or -1, for the elements or for each of some fields, not %s" (Bson.to_string order) in
+  let field (path, v) =
+    let names = String.split_on_char '.' path in
+    if List.mem "" names then refuse 2942505 "'%s' is no path to sort by" path;
+    match sign v with Some sign -> (names, sign) | None -> wrong 2942505
+  in
+  match (order, sign order) with
+  | Document [], _ -> wrong 2942505
+  | Document fields, _ -> List.map field fields
+  | _, Some sign -> [ ([], sign) ]
+  | _ -> wrong (if Num.is_number order then 2942506 else 2942507)
+
+let reverse = List.map (fun (names, sign) -> (names, -sign))
+
+let rec at names (v : Bson.t) =
+  match (names, v) with
+  | [], _ -> v
+  | name :: rest, Document d -> ( match Bson.field name d with Some v -> at rest v | None -> Null)
+  | name :: rest, Array l -> (
+    match int_of_string_opt name with
+    | Some i when i >= 0 && string_of_int i = name -> ( match List.nth_opt l i with Some v -> at rest v | None -> Null)
+    | _ -> Null)
+  | _ -> Null
+
+let key t (v : Bson.t) = match v with Document _ -> List.map (fun (names, _) -> at names v) t | _ -> List.map (fun _ -> Bson.Null) t
+
+let rec compare_keys t a b =
+  match (t, a, b) with
+  | (_, sign) :: t, x :: a, y :: b -> ( match Bson.compare x y with 0 -> compare_keys t a b | c -> sign * c)
+  | _ -> 0
+
+let sort t l =
+  match t with
+  | [ ([], sign) ] -> List.stable_sort (fun a b -> sign * Bson.compare a b) l
+  | _ -> List.map (fun v -> (key t v, v)) l |> List.stable_sort (fun (a, _) (b, _) -> compare_keys t a b) |> List.map snd

@@ -73,6 +73,8 @@ let commit tx =
   Option.iter raise tx.refused;
   (* taken out first: what failed to commit is gone, and must not be aborted again *)
   let engine = tx.engine and remote = tx.remote and drafts = List.map snd tx.drafts in
+  (* for others, too: a fiber that was forked in here may write while this one waits for the disk *)
+  tx.over <- true;
   tx.engine <- None;
   Option.iter (fun e -> Burrow.Engine.commit_txn e.db e.txn) engine;
   tx.remote <- None;
@@ -80,8 +82,7 @@ let commit tx =
   if not (Minimongo.publish drafts) then
     if Option.is_none engine && Option.is_none remote then
       raise (Driver.Try_again (Query.Refused.Refused (112, "WriteConflict: another transaction has changed the same documents")))
-    else (* the rest is done and can not be taken back *) List.iter Minimongo.overwrite drafts;
-  tx.over <- true
+    else (* the rest is done and can not be taken back *) List.iter Minimongo.overwrite drafts
 
 (* A server makes no index in a transaction and lets nobody else make one meanwhile where the transaction has been. So it is
    given up, the index made, and the transaction begins again. *)
@@ -115,7 +116,9 @@ let run f =
         let trace = Printexc.get_raw_backtrace () in
         rollback tx;
         match e with
-        | Driver.Try_again _ when Unix.gettimeofday () < Lazy.force deadline -> pause (); attempt tx.outside
+        | Driver.Try_again _ when Unix.gettimeofday () < Lazy.force deadline ->
+          if tx.outside == outside then pause ();
+          attempt tx.outside
         | Driver.Try_again e | e -> Printexc.raise_with_backtrace e trace)
     in
     attempt []

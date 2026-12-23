@@ -376,7 +376,7 @@ let compile ?(options = "") pattern =
 
 let categories = Letters.categories
 let source t = (t.pattern, t.options)
-let prefix t = match t.regex.node with Seq (At Start :: Text s :: _) -> Some s | _ -> None
+let prefix t = match t.regex.node with Seq (At Start :: Text s :: rest) -> Some (s, rest = []) | _ -> None
 
 let run t ~from text =
   let length = String.length text in

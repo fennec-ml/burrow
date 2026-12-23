@@ -1,0 +1,6 @@
+; The same files next to another engine.
+
+(copy_files engine/engine.js)
+
+(copy_files
+ (files ../{index,collection,cursor,database,ejson,functions,transaction,values}.js))

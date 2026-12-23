@@ -1,0 +1,157 @@
+type tls = { certificate : string; authorities : string option; any_certificate : bool; no_certificate : bool; plain_too : bool; versions : [ `TLS_1_2 | `TLS_1_3 ] list }
+type log = { file : string option; append : bool; reopen : bool; utc : bool }
+
+type t = {
+  directory : string option;
+  port : int;
+  hosts : string list;
+  socket : (string * int) option;
+  most_connections : int;
+  tls : tls option;
+  login_needed : bool;
+  key_file : string option;
+  replica_set : string option;
+  slow_ms : int;
+  parameters : (string * string) list;
+  log : log;
+  fork : bool;
+  pid_file : string option;
+  time_zones : string option;
+  given : Bson.t;
+  without_effect : (string * string) list;
+}
+
+exception Refused of int * string
+
+let refuse code fmt = Printf.ksprintf (fun why -> raise (Refused (code, why))) fmt
+
+(* ---- what was given --------------------------------------------------------------------------------- *)
+
+let text given key = match List.assoc_opt key given with Some (Bson.String s) -> Some s | _ -> None
+let number given key ~default = match List.assoc_opt key given with Some (Bson.Int n) -> n | _ -> default
+let flag ?(default = false) given key = match List.assoc_opt key given with Some (Bson.Bool b) -> b | _ -> default
+
+let one_of given key ~default values =
+  match text given key with
+  | None -> default
+  | Some value -> (
+    match List.assoc_opt value values with
+    | Some v -> v
+    | None -> refuse 2 "unsupported value for %s: \"%s\", which can be %s" key value (String.concat ", " (List.map fst values)))
+
+let between given key least most ~default =
+  let n = number given key ~default in
+  if n < least then refuse 2 "%s must be greater than or equal to %d" key least;
+  if n > most then refuse 2 "%s must be less than or equal to %d" key most;
+  n
+
+(* documents within documents, as the keys say *)
+let rec nested given =
+  let first key = match String.index_opt key '.' with Some i -> (String.sub key 0 i, Some (String.sub key (i + 1) (String.length key - i - 1))) | None -> (key, None) in
+  let names = List.sort_uniq String.compare (List.map (fun (key, _) -> fst (first key)) given) in
+  let under name = List.filter_map (fun (key, v) -> match first key with n, Some rest when n = name -> Some (rest, v) | _ -> None) given in
+  Bson.Document (List.map (fun name -> (name, match List.assoc_opt name given with Some v -> v | None -> nested (under name))) names)
+
+(* ---- what it means ------------------------------------------------------------------------------------- *)
+
+let everywhere = [ "0.0.0.0" ]
+
+let hosts given =
+  let ipv6 = flag given "net.ipv6" in
+  let names = String.split_on_char ',' (Option.value ~default:"localhost" (text given "net.bindIp")) in
+  let one name =
+    match String.trim name with
+    | "" -> []
+    | "*" -> everywhere @ if ipv6 then [ "::" ] else []
+    | "localhost" -> "127.0.0.1" :: (if ipv6 then [ "::1" ] else [])
+    | host -> [ host ]
+  in
+  let add all host = if List.mem host all then all else all @ [ host ] in
+  List.fold_left add [] (List.concat_map one names)
+
+let tls given =
+  let named = text given in
+  let mode = one_of given "net.tls.mode" ~default:`Off [ ("disabled", `Off); ("allowTLS", `Both); ("allowSSL", `Both); ("preferTLS", `Both); ("preferSSL", `Both); ("requireTLS", `Only); ("requireSSL", `Only) ] in
+  match (mode, named "net.tls.certificateKeyFile") with
+  | `Off, Some _ -> refuse 2 "need to enable TLS via the sslMode/tlsMode flag when using TLS configuration parameters"
+  | `Off, None -> None
+  | _, None -> refuse 2 "need tlsCertificateKeyFile or certificateSelector when TLS is enabled"
+  | mode, Some certificate ->
+    let disabled = List.map String.trim (String.split_on_char ',' (Option.value ~default:"" (named "net.tls.disabledProtocols"))) in
+    let versions = List.filter_map (fun (name, v) -> if List.mem name disabled then None else Some v) [ ("TLS1_2", `TLS_1_2); ("TLS1_3", `TLS_1_3) ] in
+    if versions = [] then refuse 2 "there is no version of TLS left to speak";
+    let authorities = match named "net.tls.clusterCAFile" with Some file -> Some file | None -> named "net.tls.CAFile" in
+    Some
+      { certificate; authorities; versions; plain_too = mode = `Both; any_certificate = flag given "net.tls.allowInvalidCertificates";
+        no_certificate = flag given "net.tls.allowConnectionsWithoutCertificates" }
+
+let usual_log = { file = None; append = false; reopen = false; utc = false }
+
+let log given =
+  let file = text given "systemLog.path" in
+  let append = flag given "systemLog.logAppend" and reopen = one_of given "systemLog.logRotate" ~default:false [ ("rename", false); ("reopen", true) ] in
+  (match (text given "systemLog.destination", file) with
+   | Some "syslog", _ -> refuse 2 "Burrow writes its log to a file or to the standard output, and not to the syslog"
+   | Some "file", None -> refuse 2 "systemLog.path is required if systemLog.destination is to a file"
+   | (None | Some "file"), _ -> ()
+   | Some other, _ -> refuse 2 "systemLog.destination expects one of 'syslog' or 'file', and not '%s'" other);
+  if reopen && not append then refuse 2 "logAppend must equal true if logRotate is set to reopen";
+  ignore (between given "systemLog.verbosity" 0 5 ~default:0);
+  { file; append; reopen; utc = one_of given "systemLog.timeStampFormat" ~default:false [ ("iso8601-local", false); ("iso8601-utc", true) ] }
+
+let directory given =
+  match text given "storage.engine" with
+  | Some ("inMemory" | "ephemeralForTest") -> None
+  | None | Some ("wiredTiger" | "burrow") -> Some (Option.value ~default:"/data/db" (text given "storage.dbPath"))
+  | Some other -> refuse 2 "Cannot start server with an unknown storage engine: %s" other
+
+let effect_of (key, _) =
+  match Options.by_key key with
+  | Some { use = Idle why; _ } -> Some (key, why)
+  | Some { use = Refused why; names; _ } -> refuse 72 "Burrow does not have the option %s: %s" (match names with name :: _ -> "--" ^ name | [] -> key) why
+  | Some { use = Used; _ } -> None
+  | None -> if String.starts_with ~prefix:"systemLog.component." key then Some (key, Options.about_mongod) else None
+
+(* some settings have a parameter for the time after the start as well *)
+let parameter (key, v) =
+  let prefix = "setParameter." in
+  match (key, v) with
+  | "systemLog.quiet", Bson.Bool quiet -> Some ("quiet", string_of_bool quiet)
+  | "systemLog.verbosity", Int level -> Some ("logLevel", string_of_int level)
+  | key, String value when String.starts_with ~prefix key -> Some (String.sub key (String.length prefix) (String.length key - String.length prefix), value)
+  | _ -> None
+
+let of_given given =
+  let given = if flag given "net.bindIpAll" then ("net.bindIp", Bson.String "*") :: List.filter (fun (key, _) -> not (List.mem key [ "net.bindIp"; "net.bindIpAll" ])) given else given in
+  let without_effect = List.filter_map effect_of given and key_file = text given "security.keyFile" in
+  let login_needed = one_of given "security.authorization" ~default:(key_file <> None) [ ("enabled", true); ("disabled", false) ] in
+  let fork = flag given "processManagement.fork" and log = log given in
+  if fork && log.file = None then refuse 2 "--fork has to be used with --logpath";
+  let socket =
+    if flag ~default:true given "net.unixDomainSocket.enabled" then
+      Some (Option.value ~default:"/tmp" (text given "net.unixDomainSocket.pathPrefix"), number given "net.unixDomainSocket.filePermissions" ~default:0o700)
+    else None
+  in
+  { directory = directory given; port = between given "net.port" 0 65535 ~default:27017; hosts = hosts given; socket;
+    most_connections = between given "net.maxIncomingConnections" 5 max_int ~default:1_000_000; tls = tls given; login_needed; key_file;
+    replica_set = (match text given "replication.replSet" with Some name -> Some name | None -> text given "replication.replSetName");
+    slow_ms = between given "operationProfiling.slowOpThresholdMs" (-1) max_int ~default:100; parameters = List.filter_map parameter given; log; fork;
+    pid_file = text given "processManagement.pidFilePath"; time_zones = text given "processManagement.timeZoneInfo"; given = nested given; without_effect }
+
+(* as [--auth --noauth] does; the last of several [-v] counts *)
+let rec without_contradiction = function
+  | [] -> []
+  | (key, v) :: rest -> (
+    match List.assoc_opt key rest with
+    | None -> (key, v) :: without_contradiction rest
+    | Some other when other = v || key = "systemLog.verbosity" -> without_contradiction rest
+    | Some other -> refuse 2 "%s cannot be both %s and %s" key (Ejson.to_relaxed_string v) (Ejson.to_relaxed_string other))
+
+(* What stands on the command line counts more than what is in the file. *)
+let of_command_line (line : Command_line.t) =
+  let given = without_contradiction line.given in
+  match line.config with
+  | None -> of_given given
+  | Some file ->
+    let more = List.filter (fun (key, _) -> not (List.mem_assoc key given)) (Config_file.read file) in
+    of_given ((("config", Bson.String file) :: given) @ more)

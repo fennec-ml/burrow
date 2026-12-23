@@ -84,3 +84,12 @@ let encode v =
   end
 
 let nan = encode (Float Float.nan)
+
+let rec successor s =
+  match String.length s - 1 with
+  | -1 -> None
+  | last when s.[last] = '\255' -> successor (String.sub s 0 last)
+  | last ->
+    let next = Bytes.of_string s in
+    Bytes.set_uint8 next last (Char.code s.[last] + 1);
+    Some (Bytes.unsafe_to_string next)

@@ -70,6 +70,10 @@ val count : cursor -> int
 val is_empty : cursor -> bool
 (** Whether none does. *)
 
+val explain : cursor -> doc
+(** How it is run: the [stage] is [IDHACK] for a look at the [_id], [IXSCAN] with the [indexName], [OR] with several
+    [inputStages], or [COLLSCAN] for one at every document. *)
+
 val find_one : t -> ?selector:doc -> ?sort:doc -> ?skip:int -> ?fields:doc -> unit -> doc option
 
 val aggregate : ?others:(string -> t) -> t -> doc list -> doc list
@@ -95,7 +99,10 @@ val observe_changes :
 
 val observe :
   cursor -> ?added:(doc -> unit) -> ?changed:(doc -> doc -> unit) -> ?removed:(doc -> unit) -> unit -> handle
-(** The same with whole documents, [changed now before]. It looks at the collection on every change. *)
+(** The same with whole documents, [changed now before]. *)
+
+val follow : cursor -> (Observer.move -> unit) -> handle
+(** What both of these are made of. *)
 
 type change_op = Insert | Update | Remove
 type change = { op : change_op; id : string; place : int  (** see {!rows} *); new_doc : doc option; old_doc : doc option }
@@ -108,10 +115,12 @@ val on_drained : t -> (unit -> unit) -> unit
 
 (** {2 Indexes and rules} *)
 
-val ensure_index : ?partial:doc -> ?expire_after:float -> t -> name:string -> keys:doc -> unique:bool -> sparse:bool -> unit
-(** Over fields, dotted paths and arrays included. It answers equality and [$in] on its first field, and a [unique] one refuses a
-    second document with the same key. [partial] is a selector: other documents are not in the index. [expire_after] is only
-    remembered; nothing expires here.
+val ensure_index :
+  ?partial:doc -> ?expire_after:float -> ?options:(string * Bson.t) list -> t -> name:string -> keys:doc -> unique:bool -> sparse:bool -> unit
+(** Over fields, dotted paths and arrays included. It serves what one of a MongoDB server does: equality, ranges, [$in] and the
+    branches of an [$or], on its first fields, and a sort by them; {!explain} tells. A [unique] one refuses a second document with
+    the same key. [partial] is a selector: other documents are not in the index. [expire_after] is only remembered; nothing expires
+    here.
     @raise Query.Refused.Refused if [unique] and there are such documents already, or for another index of that name *)
 
 val drop_index : t -> name:string -> unit

@@ -1,4 +1,4 @@
-(** The entries of an index, and the bytes they are looked up by. *)
+(** The entries of an index, and the bytes they are looked up by: those of {!Query.Key}, but no longer than LMDB takes them. *)
 
 val longest : int
 (** The bytes of an encoded key that an index keeps; {!shorten} makes a longer one fit. *)
@@ -16,14 +16,15 @@ val id_is_cut : string -> bool
 val shorten : string -> string
 (** Itself, if it is no longer than {!longest}. *)
 
-val successor : string -> string option
-(** The first string after all that begin with this one. *)
+type entries = { keys : string list;  (** sorted; to be followed by the id *) arrays : int list; cut : bool }
 
-val key : Query.Key.spec -> Bson.t list -> string
-(** One entry of a document, with a value for each field; as {!entries} has it. *)
+val entries : Query.Key.spec -> Bson.t -> entries
 
-type entries = { keys : string list;  (** sorted; to be followed by the id *) opened : bool; cut : bool }
+val whole : 'i Query.Plan.source -> int
+(** Of a key as it is here, the bytes that are the values themselves for sure. *)
 
-val entries : Catalog.index -> Bson.t -> entries
-val untouched : Catalog.index -> Bson.t -> Bson.t -> bool
-(** Whether an update left alone all that the index looks at. Says no when in doubt. *)
+val fit : 'i Query.Plan.scan -> 'i Query.Plan.scan
+(** Itself, unless it looks for something longer. Then it finds what begins alike too, and in no order. *)
+
+val fitting : 'i Query.Plan.t -> 'i Query.Plan.t
+(** The same with these scans. *)

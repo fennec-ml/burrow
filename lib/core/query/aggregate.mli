@@ -39,6 +39,9 @@ type find = Pipeline.find = { selector : Bson.t; sort : Bson.t; skip : int; limi
 val split : t -> find * t
 (** The first stages as a find that an index can answer, and the others. *)
 
+val of_find : ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> Bson.t -> Bson.t list
+(** The stages that do the same as a find with this selector. An order as [{$natural: 1}] is none that a stage could make. *)
+
 val is_empty : t -> bool
 (** Whether documents come out as they go in. *)
 
