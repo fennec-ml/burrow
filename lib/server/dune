@@ -7,7 +7,7 @@
   (language c)
   (names arrivals checksum machine))
  (libraries
-  burrow
+  (re_export burrow)
   digestif
   eio
   mirage-crypto-rng

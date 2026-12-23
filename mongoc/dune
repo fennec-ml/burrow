@@ -10,7 +10,12 @@
  (foreign_archives burrow_mongoc_c)
  (c_library_flags
   (:include c_library_flags.sexp))
- (libraries burrow.core burrow.db burrow_raw eio eio.unix unix))
+ (libraries
+  (re_export burrow.db)
+  burrow_raw
+  eio
+  eio.unix
+  unix))
 
 (rule
  (targets libburrow_mongoc_c.a dllburrow_mongoc_c.so mongoc_stubs.o)
