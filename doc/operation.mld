@@ -57,6 +57,10 @@ program of its own.
 - Give it a user. Without one, whoever reaches the port may do everything.
 - For another machine to connect, name the address to listen on, and use [tls], since a password is safe on the way but the documents are not.
 - {!Burrow_server.Role} has roles for whoever should only read, or only one database. [readonly] in the address lets nobody write.
+- Many libraries use transactions and change streams only with a replica set. With [replicaset=main] in the address they see one, of this one member. All
+  databases keep a log then, with which a write costs about twice as much.
+- A command may take as long as it likes, unless its client says [maxTimeMS], while others go on. One that needs more than a gigabyte of memory is refused;
+  [max_command_memory] of {!Burrow_server.serve} changes that.
 - [on_event] hears of logins, refusals and slow commands, for your own log.
 
 {1 On a MongoDB server}
@@ -68,6 +72,17 @@ program of its own.
 - The user of the program needs the role [readWrite] on its database, and [dbAdmin] as well if it is to change validators.
 - {{:https://ocaml.org/p/burrow-mongoc/latest/doc} burrow-mongoc} says what the options of an address do.
 
+{1 Places}
+
+[{place: "2dsphere"}] is an index for places on the earth, as GeoJSON or as pairs of longitude and latitude, and [{place: "2d"}] one for points on a
+plane. With other fields before the place, as in [{category: 1, place: "2dsphere"}], the nearest of a category are found as quickly as the nearest of all.
+
+- [$near], [$nearSphere] and [$geoNear] need such an index, and are refused without one as on a MongoDB server: with 291, or 27 for a [$geoNear] that does
+  not say which field it means. In memory they work without an index and look at every document, for tests and for the browser. [$geoWithin] and
+  [$geoIntersects] work without an index everywhere, and take as long as it takes to look at all documents.
+- With a [2dsphere] index, a document whose place is none is refused with 16755. One without a place is taken, and none of these queries finds it.
+- [$nearSphere] through a [2d] index also finds what is near across the date line and the poles. On a MongoDB server that takes a [2dsphere] index.
+
 {1 Limits}
 
 {ul
@@ -76,7 +91,9 @@ program of its own.
 {- One write happens at a time. Hundreds of small ones that wait share a trip to the disk, but one that changes a million documents makes the others wait.}
 {- A read that lasts keeps what it sees, so the file grows by all that is changed or deleted meanwhile. Cursors and {!Burrow_db.iter} read in parts for that
    reason.}
-{- A result has to fit into memory unless it is read in parts. [query_limit] refuses what is larger.}}
+{- A result has to fit into memory unless it is read in parts. [query_limit] refuses what is larger.}
+{- A sort that no index gives, and the groups of a pipeline, are in memory while it runs: one or two hundred bytes for each document or group.}
+{- What takes long lets the other fibers of the program go on every few milliseconds, but not in a transaction, and not inside of one document.}}
 
 {1 Finding what is slow}
 

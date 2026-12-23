@@ -5,4 +5,5 @@ val images : string
 
 val has_images : Bson.t -> bool
 
-val all : Kind.t -> images:bool -> Validation.t option -> Bson.t
+val all : ?temporary:bool -> Kind.t -> images:bool -> Validation.t option -> Bson.t
+(** @param temporary says that, too *)

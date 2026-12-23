@@ -10,8 +10,9 @@ type query = {
   fields : Bson.t;  (** the projection *)
 }
 
+(** A negative [limit] counts as its opposite, as in MongoDB's drivers, and a negative [skip] as none. *)
 let query ?(selector = Bson.Document []) ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) () =
-  { selector; sort; skip; limit; fields }
+  { selector; sort; skip = Int.max 0 skip; limit = abs (Int.max limit (-max_int)); fields }
 
 (** One of several writes, see {!S.write}. *)
 type write =
@@ -94,7 +95,7 @@ module type S = sig
   (** Of all documents, at once however many there are. A server that was not shut down as it should be can be a little wrong. *)
 
   val aggregate : collection -> Bson.t list -> Bson.t list
-  (** Can read the other collections of the database, and write to them with [$out] and [$merge]. *)
+  (** Can read the other collections of the database, and write to them with [$out] and [$merge], which a transaction cannot (263). *)
 
   val iter_aggregate : ?size:int -> collection -> Bson.t list -> (Bson.t -> unit) -> unit
   (** For a result that should not be in memory all at once, as {!iter}. *)

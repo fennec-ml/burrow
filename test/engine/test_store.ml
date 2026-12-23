@@ -57,6 +57,23 @@ let%test_unit "records of any size, at any place" =
             for _ = 1 to 3000 do Store.put txn t (Printf.sprintf "%05d" (Random.int 5000)) (String.make (size ()) 'x') done)
       done)
 
+(* A page of 4 KB or of 16 has small records and then larger ones, and gets another one for which its second half has room only if
+   somebody forgets that an odd size takes one byte more. *)
+let%test_unit "a page of odd sizes is split where both halves fit" =
+  with_store (fun store ->
+      let split page =
+        let small = 18 and large = 54 and room = page - 24 in
+        let half = room / (small + large) in
+        write store (fun txn ->
+            let t = Store.db txn (string_of_int page) in
+            let put n size = Store.put txn t (Printf.sprintf "%05d" n) (String.make size 'x') in
+            for n = 0 to half - 1 do put (2 * n) 1 done;
+            for n = half to (2 * half) - 1 do put (2 * n) (large - small + 1) done;
+            put ((2 * half) + 21) (room - (half * large) + half - 16);
+            check_eq "all of them are there" ~show:string_of_int ~expected:((2 * half) + 1) ~got:(Store.entries txn t))
+      in
+      List.iter split [ 4096; 16384 ])
+
 let%test_unit "a reader keeps its state, and is used again" =
   with_store (fun store ->
       let t = filled store in

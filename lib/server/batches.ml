@@ -83,17 +83,18 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
   | _ -> invalid_arg "Batches: a cursor without a number"
 
 (* the collection of a cursor is gone, or there is no index for what was asked *)
-let before_it = [ 175; 291; 51174; 51175; 51183 ]
+let before_it = [ 27; 175; 291; 51174; 51175; 51183 ]
 
 let during ?(understood = ignore) what f =
   let told why = Printf.sprintf "Executor error during %s :: caused by :: %s" what why in
   try f () with
   | Refused.Refused (code, why) when not (List.mem code before_it) -> understood (); Refused.refuse code "%s" (told why)
-  | Answer.Failed e -> raise (Answer.Failed { e with why = told e.why })
+  | Answer.Failed e when not (List.mem e.code before_it) -> raise (Answer.Failed { e with why = told e.why })
+
+let command name ns = name ^ (if name = "find" then " command: " else " command on namespace: ") ^ ns
 
 let first (ask : Ask.t) ~ns ?(by = ask.name) ?(only = false) ?(no_timeout = false) ~docs source =
-  let what = if by = "find" then "find command: " else by ^ " command on namespace: " in
-  let some, ended, more = during (what ^ ns) (fun () -> next ask source ~docs ~wait:0.) in
+  let some, ended, more = during (command by ns) (fun () -> next ask source ~docs ~wait:0.) in
   let id = if ended || only then 0L else keep ask ~ns ~no_timeout source in
   reply ~id ~ns ~first:true ~more ~as_of:(Ask.as_of ask) some
 
@@ -104,7 +105,7 @@ let none ns = reply ~id:0L ~ns ~first:true []
 
 (* ---- those after it ------------------------------------------------------------------------------------- *)
 
-let more = Fields.[ ("getMore", Long); ("collection", Text); ("batchSize", Count); ("term", Any); ("lastKnownCommittedOpTime", Any); ("includeQueryStatsMetrics", Flag) ]
+let more = Fields.[ ("getMore", Long); ("collection", Text); ("batchSize", Count); ("term", Long); ("lastKnownCommittedOpTime", Any); ("includeQueryStatsMetrics", Flag) ]
 
 (* what is still to come is waited for so long, if the client does not say *)
 let patience = 1.

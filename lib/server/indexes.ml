@@ -19,13 +19,16 @@ let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with
 
 (* ---- making them -------------------------------------------------------------------------------------- *)
 
-(* [ns] and [dropDups] mean nothing any more *)
+(* [ns], [dropDups] and [bucketSize] mean nothing any more, and what is said to WiredTiger means nothing to Burrow *)
 let known =
   [ "key"; "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "v"; "ns"; "background"; "dropDups"; "collation"; "hidden"; "clustered";
-    "prepareUnique"; "2dsphereIndexVersion"; "bits"; "min"; "max" ]
+    "prepareUnique"; "storageEngine"; "bucketSize" ]
+  @ Key.option_names
 
 let check_known d =
-  let one (name, _) = if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Shown.value d) in
+  let one (name, _) =
+    if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Shown.value d)
+  in
   List.iter one (Bson.fields d)
 
 let check_name = function
@@ -45,13 +48,23 @@ let check_flag d name =
   | None | Some (Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _) -> ()
   | Some v -> Refused.refuse 14 "The field '%s has value %s: %s, which is not convertible to bool" name name (Shown.value v)
 
+let check_number d name =
+  match Bson.get d name with
+  | Some v when Bson.as_float v = None -> Refused.refuse 14 "The field '%s' must be a number, but got %s" name (Schema.type_name v)
+  | _ -> ()
+
+let check_text d name =
+  match Bson.get d name with
+  | None | Some (String _) -> ()
+  | Some v -> Refused.refuse 14 "The field '%s' must be a string, but got %s" name (Schema.type_name v)
+
 let check_version d =
   match Bson.get d "v" with
   | None -> ()
-  | Some v when Bson.as_float v = None -> Refused.refuse 14 "The field 'v' must be a number, but got %s" (Schema.type_name v)
   | Some v -> (
-    match Fields.whole v with
+    match Num.to_int32 v with
     | Some (1 | 2) -> ()
+    | None -> Refused.refuse 2 "Index version must be representable as a 32-bit integer, but got %s" (Shown.value v)
     | _ -> Refused.refuse 67 "Invalid index specification %s; cannot create an index with v=%s" (Shown.value d) (Shown.value v))
 
 let check_expiry = function
@@ -77,18 +90,41 @@ let is_on_id d =
   | Document [ ("_id", _) ] as keys -> Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value keys)
   | _ -> false
 
-let spec d =
+(* there is no other engine than the one that everybody talks to, for which Burrow stands *)
+let check_storage (v : Bson.t) =
+  let one : string * Bson.t -> unit = function
+    | "wiredTiger", Document _ -> ()
+    | name, Document _ -> Refused.refuse 72 "%s is not a registered storage engine for this server" name
+    | name, _ -> Refused.refuse 2 "'storageEngine.%s' has to be an embedded document." name
+  in
+  List.iter one (Bson.fields v)
+
+let check_strict cmd d =
+  let is_text (_, v) = v = Bson.String "text" in
+  if Stable.is_strict cmd && List.exists is_text (Bson.fields (Fields.object_ d "key")) then Refused.refuse 323 "text indexes cannot be created with apiStrict: true"
+
+let spec cmd d =
   let field = Bson.get d in
   check_known d;
   must_be_object "key" (field "key");
   check_name (field "name");
-  List.iter (check_flag d) [ "unique"; "prepareUnique"; "sparse"; "background" ];
+  List.iter (check_flag d) [ "unique"; "prepareUnique"; "sparse"; "background"; "clustered" ];
+  List.iter (check_number d) [ "v"; "bucketSize"; "textIndexVersion" ];
+  List.iter (check_text d) [ "default_language"; "language_override" ];
+  (match field "storageEngine" with
+   | None -> ()
+   | Some (Document (_ :: _) as v) -> check_storage v
+   | Some _ -> Refused.refuse 67 "\"storageEngine\" options must be a document that is not empty");
   check_hidden (field "hidden");
   check_expiry (field "expireAfterSeconds");
   if field "partialFilterExpression" <> None then must_be_object "partialFilterExpression" (field "partialFilterExpression");
   Ask.collation d;
   check_version d;
+  check_strict cmd d;
   if is_on_id d then None else Some (Key.of_description d)
+
+let check_on_id cmd d =
+  if Option.is_some (spec cmd d) then Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value (Fields.object_ d "key"))
 
 let no_collection = 6100900
 
@@ -105,7 +141,9 @@ let check_alike (wanted : Key.spec list) ~there =
 
 (* A clustered index comes with its collection: it can only be asked for again. *)
 let check_clustered ask name c d =
+  if Bson.get d "clustered" = Some (Bool false) then Refused.refuse 6492800 "Value 'false' for field 'clustered' is invalid";
   if Fields.flag d "clustered" then begin
+    if not (Fields.flag d "unique") then Refused.refuse 67 "The 'unique' field is required when 'clustered' is specified";
     if Engine.collection_opt (Ask.engine ask) ?tx:(Ask.tx ask) name = None then
       Refused.refuse no_collection "Cannot implicitly create a new collection with createIndex 'clustered' option";
     match Engine.kind c with
@@ -132,11 +170,12 @@ let create (ask : Ask.t) =
   let c = Engine.collection e name in
   Ask.no_view ask c;
   (* all are looked at before the first is built *)
-  let without_unknown d = if Fields.flag ask.cmd "ignoreUnknownIndexOptions" then Bson.Document (List.filter (fun (name, _) -> List.mem name known) (Bson.fields d)) else d in
+  let only_known d = Bson.Document (List.filter (fun (name, _) -> List.mem name known) (Bson.fields d)) in
+  let without_unknown = if Fields.flag ask.cmd "ignoreUnknownIndexOptions" then only_known else Fun.id in
   let wanted =
     match Fields.list ask.cmd "indexes" with
     | [] -> Refused.refuse 2 "Must specify at least one index to create"
-    | specs -> List.filter_map (fun d -> explained (without_unknown d) (fun d -> check_clustered ask name c d; spec d)) specs
+    | specs -> List.filter_map (fun d -> explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd d)) specs
   in
   check_alike wanted ~there:(Engine.indexes ?tx c);
   let made = Engine.collection_opt e name = None and before = number ?tx c in
@@ -208,7 +247,11 @@ let drop (ask : Ask.t) =
 
 (* ---- changing one -------------------------------------------------------------------------------------------- *)
 
-let change_fields = Fields.(make [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth); ("forceNonUnique", Truth) ])
+let change_fields =
+  Fields.(
+    make
+      [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth);
+        ("forceNonUnique", Truth) ])
 
 (* It is made unique in two steps: from the first on no document comes that is like another, and the second waits until those are gone
    that were there before. *)

@@ -95,4 +95,111 @@ let%test_unit "one that begins while others write misses nothing and hears nothi
       Eio.Promise.await heard;
       Array.iter (fun t -> check "each once" (Hashtbl.length t = 500 && Hashtbl.fold (fun _ n ok -> ok && n = 1) t true)) counts)
 
+(* ---- whatever happens to whole collections -------------------------------------------------------------------------- *)
+
+let names = [ "a"; "b"; "c" ]
+let pick l = List.nth l (Random.int (List.length l))
+let count_of docs = List.length docs
+
+(* what queries of all the collections show, made only of what they have heard; [check] compares that with the collections *)
+let mirrors db =
+  let queries =
+    [ Backend.query (); Backend.query ~selector:(d [ ("n", d [ ("$lt", i 5) ]) ]) (); Backend.query ~sort:(d [ ("n", up); ("_id", up) ]) ~limit:7 () ]
+  in
+  let follow name (q : Backend.query) =
+    let c = Engine.collection db name and shown = Hashtbl.create 64 in
+    let id doc = Bson.to_string (Option.get (Bson.get doc "_id")) in
+    let added doc = check "it was not there" (not (Hashtbl.mem shown (id doc))); Hashtbl.replace shown (id doc) doc in
+    let there doc what = check what (Bson.same (Hashtbl.find shown (id doc)) doc) in
+    let changed doc was = there was "it was like this"; Hashtbl.replace shown (id doc) doc in
+    let removed was = there was "it was there, and like this"; Hashtbl.remove shown (id was) in
+    ignore (Engine.observe db c q (Observer.by_document ~added ~changed ~removed) : unit -> unit);
+    fun step ->
+      let sorted = List.sort (fun x y -> compare (id x) (id y)) in
+      let expected = Engine.find db c ~sort:q.sort ~limit:q.limit q.selector in
+      check_docs (Printf.sprintf "%s after %s" name step) (sorted expected) (sorted (List.of_seq (Hashtbl.to_seq_values shown)))
+  in
+  let all = List.concat_map (fun name -> List.map (follow name) queries) names in
+  fun step -> List.iter (fun is_right -> is_right step) all
+
+let all_heard db =
+  let of_ name =
+    let heard, wait = Eio.Promise.create () in
+    Engine.fence (Engine.collection db name) (Eio.Promise.resolve wait);
+    Eio.Promise.await heard
+  in
+  List.iter of_ names
+
+let next = ref 0
+
+(* one thing, of which all is done or, if it is refused, nothing *)
+let something db =
+  let name = pick names in
+  let c = Engine.collection db name in
+  let write ?tx n =
+    let id = d [ ("_id", i (Random.int 40)) ] in
+    match Random.int 5 with
+    | 0 -> ignore (Engine.remove db ?tx ~multi:false c id)
+    | 1 -> ignore (Engine.update db ?tx c ~multi:true ~upsert:false (d [ ("n", i (Random.int 10)) ]) (d [ ("$inc", d [ ("n", i 1) ]) ]))
+    | _ -> ignore (Engine.update db ?tx c ~multi:false ~upsert:true id (set [ ("n", i (Random.int 10)); ("by", i n) ]))
+  in
+  let into = [ d [ ("$match", d [ ("n", d [ ("$gt", i (Random.int 5)) ]) ]) ]; d [ ("$out", s (pick names)) ] ] in
+  let merged = [ d [ ("$set", d [ ("n", i (Random.int 10)) ]) ]; d [ ("$merge", d [ ("into", s (pick names)); ("whenMatched", s (pick [ "merge"; "replace" ])) ]) ] ] in
+  match Random.int 16 with
+  | 0 -> Engine.drop_collection db name; "a drop"
+  | 1 -> Engine.rename_collection db name ~replace:(Random.bool ()) ~into:(pick names); "a rename"
+  | 2 -> Engine.cap db c ~size:(200 + Random.int 2000); "cap"
+  | 3 | 4 -> ignore (Engine.aggregate db c into); "$out"
+  | 5 -> ignore (Engine.aggregate db c merged); "$merge"
+  | 6 -> index db c [ (pick [ "n"; "by" ], pick [ up; down ]) ]; "an index"
+  | 7 -> Option.iter (fun (k : Query.Key.spec) -> Engine.drop_index db c ~name:k.name) (List.nth_opt (Engine.indexes c) 0); "the end of an index"
+  | 8 ->
+    (* too many to keep them all in memory *)
+    Engine.together db (fun tx -> for _ = 1 to 1100 do incr next; ignore (Engine.insert db ~tx c (doc (1000 + !next) [ ("n", i (!next mod 10)) ])) done);
+    ignore (Engine.remove db c (d [ ("n", d [ ("$gt", i 6) ]) ]));
+    "many"
+  | 9 -> Engine.together db ~alone:true (fun tx -> write ~tx 1; Engine.drop_collection db ~tx name); "a write and a drop"
+  | 10 -> ignore (Engine.remove db c (d [ ("n", d [ ("$gt", i 3) ]) ])); "fewer"
+  | _ -> Engine.together db (fun tx -> for n = 1 to 1 + Random.int 5 do write ~tx n done); "some writes"
+
+let everything db ~steps after =
+  for n = 1 to steps do
+    let what = try something db with Query.Refused.Refused (n, _) -> Printf.sprintf "what was refused with %d" n in
+    if n mod 3 = 0 then after (Printf.sprintf "step %d, %s" n what)
+  done
+
+let%test_unit "whatever happens to whole collections" =
+  for seed = 1 to 12 do
+    Random.init seed;
+    with_db (fun db ->
+        let are_right = mirrors db in
+        everything db ~steps:60 (fun step -> all_heard db; are_right step))
+  done
+
+let same_as db copy step =
+  let of_ db name = let c = Engine.collection db name in (Engine.find db c ~sort:(d [ ("_id", up) ]) all, List.sort compare (Engine.index_names c)) in
+  List.iter
+    (fun name ->
+      let docs, indexes = of_ db name and docs', indexes' = of_ copy name in
+      check_docs (Printf.sprintf "the copy of %s after %s" name step) docs docs';
+      check (Printf.sprintf "the indexes of %s after %s" name step) (indexes = indexes');
+      check_docs (Printf.sprintf "%s counted by an index after %s" name step) [ i (count_of docs) ] [ i (Engine.count copy (Engine.collection copy name) (d [ ("n", d [ ("$gte", i 0) ]) ])) ])
+    names;
+  check_eq "nothing else is there" ~show:(String.concat ",") ~expected:(Engine.collection_names db) ~got:(Engine.collection_names copy)
+
+let%test_unit "and a copy that follows the log, with observers of its own" =
+  for seed = 21 to 26 do
+    Random.init seed;
+    with_db ~log:logged (fun db ->
+        Eio.Switch.run (fun sw ->
+            using ~sw (fun copy ->
+                let replica = Replica.create copy and are_right = mirrors copy in
+                let pull ~after = Option.map fst (Engine.oplog_read db ~after 50) in
+                everything db ~steps:60 (fun step ->
+                    while Replica.step replica ~pull > 0 do () done;
+                    same_as db copy step;
+                    all_heard copy;
+                    are_right ("the copy's " ^ step)))))
+  done
+
 let () = exit (run ())

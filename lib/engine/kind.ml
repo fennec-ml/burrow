@@ -20,11 +20,16 @@ let view ~on pipeline =
 let largest = 1 lsl 50
 let no_limit = 0x7FFFFFFF
 
-let capped ?most size =
-  if size < 1 then Refused.refuse 2 "BSON field 'size' value must be >= 1, actual value '%d'" size;
-  if size > largest then Refused.refuse 2 "BSON field 'size' value must be <= %d, actual value '%d'" largest size;
-  let limit n = if n > no_limit then Refused.refuse 2 "BSON field 'max' value must be < %d, actual value '%d'" (no_limit + 1) n else if n <= 0 then no_limit else n in
+(* the two are called otherwise by [collMod] *)
+let capped_by (size_field, most_field) ?most size =
+  if size < 1 then Refused.refuse 2 "BSON field '%s' value must be >= 1, actual value '%d'" size_field size;
+  if size > largest then Refused.refuse 2 "BSON field '%s' value must be <= %d, actual value '%d'" size_field largest size;
+  let limit n =
+    if n > no_limit then Refused.refuse 2 "BSON field '%s' value must be < %d, actual value '%d'" most_field (no_limit + 1) n else if n <= 0 then no_limit else n
+  in
   Capped { size; most = Option.map limit most }
+
+let capped = capped_by ("size", "max")
 
 (* nothing is older than the clock, which begins with 1970 *)
 let check_expiry = function
@@ -94,7 +99,7 @@ let options = function
     let fields = ("timeField", Bson.String time) :: given "metaField" (Option.map Bson.str meta) in
     expiry (Option.map long expire_after) @ [ ("timeseries", Bson.Document (fields @ how)) ]
 
-let whole d name = Option.map int_of_float (Option.bind (Bson.get d name) Bson.as_float)
+let whole d name = Option.bind (Bson.get d name) Num.whole
 
 let of_options d =
   let expire_after = whole d "expireAfterSeconds" in
@@ -119,7 +124,12 @@ let new_expiry d was =
   | Some (String "off") -> None
   | Some (String s) ->
     Refused.refuse 72 "Invalid string value for the 'clusteredIndex::expireAfterSeconds' option. Got: '%s'. Accepted value is 'off'" s
-  | Some _ -> let seconds = whole d "expireAfterSeconds" in check_expiry seconds; seconds
+  | Some v ->
+    let seconds = Num.whole v in
+    if seconds = None then
+      Refused.refuse 14 "BSON field 'collMod.expireAfterSeconds' is the wrong type '%s', expected types '[string, long]'" (Schema.type_name v);
+    check_expiry seconds;
+    seconds
 
 (* measurements are kept together for longer and longer, never for less *)
 let new_span how was =
@@ -151,7 +161,9 @@ let changed t d =
   | View was ->
     not_for "view" (of_collections @ [ "index"; "expireAfterSeconds"; "cappedSize"; "cappedMax" ]);
     view ~on:(Option.value ~default:was.on (Bson.get_string d "viewOn")) (Option.value ~default:was.pipeline (Bson.get_list d "pipeline"))
-  | Capped was -> capped ?most:(match whole d "cappedMax" with None -> was.most | most -> most) (Option.value ~default:was.size size)
+  | Capped was ->
+    let most = match whole d "cappedMax" with None -> was.most | most -> most in
+    capped_by ("cappedSize", "cappedMax") ?most (Option.value ~default:was.size size)
   | Clustered was -> Clustered { was with expire_after = new_expiry d was.expire_after }
   | Series was ->
     not_for "time-series collection" of_collections;

@@ -16,7 +16,41 @@ let%test_unit "what can be said of one" =
       List.iter (fun (code, field) -> refused code (fun () -> make [ ("x", "x_1", [ field ]) ])) [ (67, ("v", i 3)); (14, ("v", s "2")); (14, ("hidden", i 1)); (14, ("unique", s "x")) ];
       is "that of the _id is there" "note" (s "all indexes already exist") (make [ ("_id", "any", []) ]);
       List.iter (fun field -> refused 197 (fun () -> make [ ("_id", "_id_", [ field ]) ])) [ ("unique", yes); ("hidden", Bool false); expiring ];
-      refused 2 (fun () -> make [ ("x", "_id_", []) ]))
+      refused 2 (fun () -> make [ ("x", "_id_", []) ]);
+      let storage engine = ("storageEngine", d [ (engine, d []) ]) in
+      ignore (make [ ("x", "x_1", [ storage "wiredTiger"; ("bucketSize", i 1) ]) ]);
+      refused 72 (fun () -> make [ ("y", "y_1", [ storage "other" ]) ]);
+      let first key = run [ ("create", s "new"); ("idIndex", d [ ("key", d [ (key, i 1) ]); ("name", s "_id_") ]); storage "wiredTiger" ] in
+      refused 2 (fun () -> first "a");
+      ignore (first "_id"))
+
+let%test_unit "which fields a wildcard stands for" =
+  with_client (fun _ run ->
+      let make ?(name = "w") key fields = run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d key); ("name", s name); ("wildcardProjection", fields) ] ]) ] in
+      let all = [ ("$**", i 1) ] in
+      let some = d [ ("a", yes); ("_id", no) ] in
+      ignore (make all some);
+      is "listed" "cursor.firstBatch.1.wildcardProjection" some (run [ ("listIndexes", s "c") ]);
+      is "the same in other words" "note" (s "all indexes already exist") (make all (d [ ("a", i 1) ]));
+      is "another" "numIndexesAfter" (i 3) (make ~name:"others" all (d [ ("a", i 0) ]));
+      is "beside a field of its own" "numIndexesAfter" (i 4) (make ~name:"two" (("b", i 1) :: all) (d [ ("b", i 0) ]));
+      List.iter
+        (fun (code, key, fields) -> refused code (fun () -> make ~name:"wrong" key fields))
+        [ (14, all, i 1); (9, all, d []); (2, [ ("a", i 1) ], some); (9, [ ("a.$**", i 1) ], some); (31254, all, d [ ("a", i 1); ("b", i 0) ]); (51271, all, d [ ("a", s "$b") ]);
+          (7246208, ("a", i 1) :: all, some); (7246210, ("b", i 1) :: all, d [ ("a", i 0) ]) ])
+
+let%test_unit "one of texts" =
+  Burrow_text.install ();
+  with_client (fun _ run ->
+      let make ?(on = s "text") options = run [ ("createIndexes", s "c"); ("indexes", l [ d ([ ("key", d [ ("a", on) ]); ("name", s "words") ] @ options) ]) ] in
+      List.iter
+        (fun (code, option) -> refused code (fun () -> make [ option ]))
+        [ (14, ("weights", i 1)); (67, ("weights", d [ ("a", i 0) ])); (67, ("default_language", s "x")); (14, ("language_override", i 1)); (67, ("textIndexVersion", i 4)) ];
+      refused 67 (fun () -> make ~on:(i 1) [ ("weights", d [ ("a", i 1) ]) ]);
+      ignore (make [ ("weights", d [ ("a", i 2); ("b", i 5) ]); ("default_language", s "german") ]);
+      let listed = run [ ("listIndexes", s "c") ] in
+      is "what counts more" "cursor.firstBatch.1.weights" (d [ ("a", i 2); ("b", i 5) ]) listed;
+      is "the language" "cursor.firstBatch.1.default_language" (s "german") listed)
 
 let%test_unit "which are alike" =
   with_client (fun _ run ->

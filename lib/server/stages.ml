@@ -82,6 +82,13 @@ let index_scan asked (index : Plan.about) bounds ~backwards ~read ~given =
   stage "IXSCAN" ~counts ~steps:read ~given ~keys:read ~uses:(spec.name, spec.keys)
     (("nss", Bson.String asked.ns) :: described index @ [ direction backwards; ("indexBounds", Index_bounds.shown bounds) ])
 
+(* from one value to the next, with a document for each of them *)
+let distinct_scan (index : Plan.about) bounds ~backwards ~entries ~documents ~given =
+  let spec = index.spec in
+  stage "DISTINCT_SCAN" ~steps:entries ~given ~keys:entries ~documents ~uses:(spec.name, spec.keys)
+    ~counts:[ ("keysExamined", number entries); ("docsExamined", number documents) ]
+    (described index @ [ ("isFetching", Bson.Bool true); direction backwards; ("indexBounds", Index_bounds.shown bounds) ])
+
 (* Whether the entries of an index say all that a condition asks, so that nobody has to look at the document for it. *)
 let said (index : Plan.about) bounds (condition : Bson.t) =
   match condition with
@@ -221,12 +228,17 @@ let by_scans asked (plan : plan) read =
   let filter = filter asked plan in
   match if plan.merged || List.exists is_or conditions then shares else as_one shares with
   | [ (({ source = Records; _ } as scan), _) ] -> of_records asked plan scan read
+  | [ (scan, _) ] when plan.each > 0 ->
+    let index = index_of asked scan in
+    let bounds = Index_bounds.of_scan index.spec selector scan in
+    distinct_scan index bounds ~backwards:scan.backwards ~entries:(all_entries read) ~documents:read.looked_at ~given:read.matched
   | [ share ] when not plan.merged ->
     let index, bounds, input = of_index share in
     fetched asked ~filter:(filter (fun () -> rest_of index asked.selector bounds)) read input
   | shares ->
     let scans = List.map of_index shares in
-    let input = if plan.merged then several "SORT_MERGE" [ ("sortPattern", asked.sort) ] (List.map of_index (List.concat_map each_run shares)) else several "OR" [] scans in
+    let merged () = several "SORT_MERGE" [ ("sortPattern", asked.sort) ] (List.map of_index (List.concat_map each_run shares)) in
+    let input = if plan.merged then merged () else several "OR" [] scans in
     let rest () = match scans with [ (index, bounds, _) ] -> rest_of index asked.selector bounds | _ -> rest_of_either conditions scans in
     fetched asked ~filter:(filter rest) read input
 
@@ -238,7 +250,9 @@ let planned_apart asked input =
 
 (* ---- the express way --------------------------------------------------------------------------------------- *)
 
-let plain_fields fields = List.for_all (fun (name, v) -> (not (String.contains name '.')) && match v with Bson.Bool _ | Int _ | Int64 _ | Float _ -> true | _ -> false) (Bson.fields fields)
+let plain_fields fields =
+  let is_plain (name, (v : Bson.t)) = (not (String.contains name '.')) && match v with Bool _ | Int _ | Int64 _ | Float _ -> true | _ -> false in
+  List.for_all is_plain (Bson.fields fields)
 
 (* one value of a field, which is one entry of an index at most *)
 let one_value asked =
@@ -265,7 +279,7 @@ let express name asked (spec : Key.spec) ~fields ~counts ~given read =
 (* ---- the order, and which of them ----------------------------------------------------------------------------- *)
 
 let sorted asked ~given ?(simple = true) input =
-  let most = Option.map (fun limit -> asked.skip + limit) asked.limit in
+  let most = Option.map (Num.sum asked.skip) asked.limit in
   let about =
     [ ("sortPattern", asked.sort); ("memLimit", number (100 * 1024 * 1024)) ]
     @ (match most with Some n -> [ ("limitAmount", number n) ] | None -> [])

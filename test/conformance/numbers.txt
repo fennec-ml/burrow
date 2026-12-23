@@ -154,6 +154,8 @@
 => {"v":{"$numberDecimal":"3.141592653589793238462643383279503"},"t":"decimal"}
 {"$sigmoid":{"$numberDecimal":"0"}}
 => {"v":{"$numberDecimal":"0.5"},"t":"decimal"}
+{"$pow":[{"$numberDecimal":"-3"},{"$numberDecimal":"100001"}]}
+=> {"v":{"$numberDecimal":"Infinity"},"t":"decimal"}
 # numbers of all types are compared by what they are worth
 {"$lt":[{"$numberDouble":"9007199254740992.0"},{"$numberLong":"9007199254740993"}]}
 => {"v":true,"t":"bool"}

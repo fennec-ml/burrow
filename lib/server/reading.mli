@@ -19,4 +19,8 @@ val all_of : Ask.t -> int
 (** How many a [count] is about. *)
 
 val distinct_fields : (string * Fields.kind) list
+
+val different_values : Ask.t -> Bson.t list
+(** What a [distinct] is about. *)
+
 val distinct : Ask.t -> Answer.t

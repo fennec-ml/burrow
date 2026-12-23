@@ -80,8 +80,12 @@ let check_text n = if n >= Limits.largest then refuse 10334 "text too large: %d 
 
 (* ---- constants --------------------------------------------------------------- *)
 
-let value env = function Constant v -> v | Computed f -> f env
+let[@inline] value env = function Constant v -> v | Computed f -> f env
 let is_constant = function Constant _ -> true | Computed _ -> false
+
+let joined code op env =
+  List.concat_map (fun t -> match value env t with v when nothing v -> raise_notrace Exit | v -> elements code op v)
+
 let nowhere = { root = missing; slots = [||]; turns = 0 }
 
 let turn env =
@@ -205,14 +209,20 @@ let part = List.assoc_opt
 let get = List.assoc
 let need c code name parts = match part name parts with Some a -> a | None -> refuse code "%s needs '%s'" c.op name
 
-(* What is given by name is read in the order it is written in. Those that look for what they need before they read anything have an
-   order of their own. *)
+let rec last_ones = function
+  | [] -> []
+  | (name, _) :: rest when List.mem_assoc name rest -> last_ones rest
+  | part :: rest -> part :: last_ones rest
+
+(* What is given by name is read in the order it is written in, and of what is given twice the last one counts. Those that look for what
+   they need before they read anything have an order of their own. *)
 let named_by ?needed read c ~not_object ~unknown names =
   let check (name, _) = if not (List.mem name names) then refuse unknown "%s has no '%s'" c.op name in
   match (c.arg, needed) with
-  | Document parts, None -> List.map (fun (name, e) -> check (name, e); (name, read name e)) parts
+  | Document parts, None -> last_ones (List.map (fun (name, e) -> check (name, e); (name, read name e)) parts)
   | Document parts, Some needed ->
     List.iter check parts;
+    let parts = last_ones parts in
     List.iter (fun (code, name) -> ignore (need c code name parts)) needed;
     List.filter_map (fun name -> Option.map (fun e -> (name, read name e)) (part name parts)) names
   | v, _ -> needs not_object c.op "an object" v

@@ -1,5 +1,5 @@
 open Query
-module Values = Hashtbl.Make (struct type t = Bson.t let equal = Bson.equal let hash = Bson.hash end)
+module Values = Hashtbl.Make (Bson)
 module Numbers = Map.Make (Int)
 
 type 'a group = { mutable members : 'a Numbers.t; mutable count : int }
@@ -15,8 +15,6 @@ let create () = { columns = Hashtbl.create 8; others = Numbers.empty; next = 0 }
 let is_nested : Bson.t -> bool = function Document _ | Array _ -> true | _ -> false
 
 (* ---- what a selector asks for ------------------------------------------------------------------------ *)
-
-let rec name (path : Path.t) = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ name rest
 
 let compare_keys a b = match String.compare a.name b.name with 0 -> Bson.compare a.value b.value | c -> c
 
@@ -40,7 +38,7 @@ let rec keys ~better (node : Matcher.node) =
 
 and of_test ~better prefix (test : Matcher.test) =
   match test with
-  | At { path; condition; _ } -> of_field (prefix ^ name path) condition
+  | At { path; condition; _ } -> of_field (prefix ^ Path.to_string path) condition
   | All tests -> best ~better (List.map (of_test ~better prefix) tests)
   | Any (_ :: _ as tests) -> each (List.map (of_test ~better prefix) tests)
   | _ -> None

@@ -42,7 +42,8 @@ let usual ?host name =
   whole ~name ~id:(new_id ()) ~version:1 (Bson.doc [ ("members", Array [ member ]) ])
 
 let set_host t host =
-  let member = List.concat_map (fun (name, v) -> if name = "_id" then [ (name, v); ("host", Bson.String host) ] else if name = "host" then [] else [ (name, v) ]) (Bson.fields (member t)) in
+  let field = function ("_id", _) as id -> [ id; ("host", Bson.String host) ] | "host", _ -> [] | field -> [ field ] in
+  let member = List.concat_map field (Bson.fields (member t)) in
   Bson.Document (List.map (fun (name, v) -> (name, if name = "members" then Bson.Array [ Document member ] else v)) (Bson.fields t))
 
 let shown t ~reached = set_host t (host t ~reached)

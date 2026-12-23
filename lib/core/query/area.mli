@@ -29,7 +29,11 @@ type t =
   | Cap of float array  (** a point on the sphere, x, y and z, and the least and greatest {!Globe.chord} from it *)
   | Round of piece list
 
-type figure = { shape : Shape.t; pieces : piece list Lazy.t  (** those of its edges, on the faces that it reaches *) }
+type figure = {
+  shape : Shape.t;
+  circle : Globe.circle;  (** that it is in *)
+  pieces : piece list Lazy.t;  (** those of its edges, on the faces that it reaches *)
+}
 (** A shape on the sphere, prepared. The edges of a polygon have numbers through all rings, each that of its first corner. Of a
     shape that is all but a ring, the pieces are those of the ring. *)
 

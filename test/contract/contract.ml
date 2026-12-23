@@ -149,6 +149,25 @@ let one_found c =
   refused "it is not known of what comes after" 2 (fun () -> change 1 ~after:true);
   equal "as it was before" (Some (Some [ int 1 ])) (seen (change 1 ~after:false))
 
+(* where there are many names, they are looked for in another way *)
+let wide c =
+  let name k = "f" ^ string_of_int k in
+  let fields ks value = doc (List.map (fun k -> (name k, value k)) ks) in
+  let all = List.init 300 Fun.id in
+  let even, odd = List.partition (fun k -> k mod 2 = 0) all in
+  let names ks = Some ("_id" :: List.map name ks) and seen = Option.map (fun d -> List.map fst (Bson.fields d)) in
+  let found fields = seen (find_one c (query ~selector:(id "w") ~fields ())) in
+  let computed stages = seen (match aggregate c stages with [ d ] -> Some d | _ -> None) in
+  ignore (insert c (doc (("_id", str "w") :: Bson.fields (fields all int))));
+  equal "these fields" (names even) (found (fields even (fun _ -> int 1)));
+  equal "all others" (names odd) (found (fields even (fun _ -> int 0)));
+  equal "these, in a pipeline" (names even) (computed [ doc [ ("$project", fields even (fun _ -> int 1)) ] ]);
+  equal "values of as many" (names even) (computed [ doc [ ("$project", fields even (fun k -> str ("$" ^ name (k + 1)))) ] ]);
+  equal "a group by as many" [ Some (Bson.Document (List.map (fun k -> (name k, int k)) even)) ]
+    (List.map (fun d -> Bson.get d "_id") (aggregate c [ doc [ ("$group", doc [ ("_id", fields even (fun k -> str ("$" ^ name k))) ]) ] ]));
+  equal "changed" 1 (update c ~multi:false ~upsert:false (id "w") (doc [ ("$inc", fields even (fun _ -> int 1)); ("$unset", fields odd (fun _ -> int 1)) ]));
+  equal "each of them" [ doc (("_id", str "w") :: List.map (fun k -> (name k, int (k + 1))) even) ] (find c (query ()))
+
 let counting c =
   equal "nothing" 0 (estimated_count c);
   ignore (insert_many c (List.init 30 (fun i -> doc [ ("n", int i) ])));
@@ -161,6 +180,9 @@ let parts c =
   equal "all, in order" (List.init 250 succ) (ids ~size:7 (query ~sort ()));
   equal "as many as fit exactly" (List.init 250 succ) (ids ~size:125 (query ~sort ()));
   equal "a query" (List.init 5 (fun i -> 6 + (2 * i))) (ids ~size:2 (query ~selector:(doc [ ("even", Bson.bool true) ]) ~sort ~skip:2 ~limit:5 ()));
+  equal "a negative limit is its opposite, and a negative skip is none" [ 1; 2; 3 ] (ids (query ~sort ~skip:(-2) ~limit:(-3) ()));
+  equal "as many as there can be" [ 249; 250 ] (ids (query ~sort ~skip:248 ~limit:max_int ()));
+  equal "and none behind them" [] (ids (query ~sort ~skip:max_int ~limit:min_int ()));
   equal "none" [] (ids (query ~selector:(person "x") ()));
   equal "and it can write meanwhile" 250
     (let n = ref 0 in
@@ -247,7 +269,7 @@ let more_indexes c =
   refused "only among those it is about" 11000 (fun () -> add 1 true);
   equal "the others are found all the same" 3 (count c (doc [ ("no", int 1) ]));
   ensure_index c ~name:"at" ~keys:(doc [ ("at", int 1) ]) ~unique:false ~sparse:false ~expire_after:3600.;
-  equal "one that lets documents expire" true (List.mem "at" (index_names c));
+  equal "one that lets documents expire, and all in the order in which they were made" [ "no"; "at" ] (List.filter (( <> ) "_id_") (index_names c));
   refused "the same name for another index" 86 (fun () -> ensure_index c ~name:"at" ~keys ~unique:false ~sparse:false)
 
 (* along a street that goes to the east, a hundredth of a degree from one to the next *)
@@ -382,6 +404,9 @@ let refused_inside c =
   within "a write that is refused is the end of it, even if that is caught" 11000 (fun () -> ignore (insert c (id "a")));
   within "one of several" 11000 (fun () -> ignore (write c ~ordered:false [ Insert (id "a"); Insert (id "d") ]));
   within "or a query" 2 (fun () -> ignore (count c (doc [ ("a", doc [ ("$no", int 1) ]) ])));
+  let writes = [ doc [ ("$out", str "copy") ] ] in
+  within "or a pipeline that writes" 263 (fun () -> ignore (aggregate c writes));
+  within "also if its result is read bit by bit" 263 (fun () -> iter_aggregate c writes ignore);
   transaction (fun () ->
       ignore (insert_many c [ id "b"; id "c" ]);
       ignore (write c [ one (id "b") (set [ ("n", int 1) ]); Remove { selector = id "c"; multi = false } ]);
@@ -416,6 +441,17 @@ let transactions c =
   equal "after the commit, in order" [ "first"; "second" ] (List.rev !ran);
   on_commit (later "third");
   equal "at once outside" "third" (List.hd !ran)
+
+(* in a transaction what comes next is read when it is asked for, too *)
+let reading_on_in_transactions c =
+  let numbers = List.init 250 Fun.id in
+  let all () = List.filter_map (fun d -> Bson.get_int d "n") (find c (query ~sort:(doc [ ("n", int 1) ]) ())) in
+  ignore (insert_many c (List.map (fun n -> doc [ ("_id", int n); ("n", int n) ]) numbers));
+  let add_a_thousand d = ignore (update c ~multi:false ~upsert:false (doc [ ("_id", Option.get (Bson.get d "_id")) ]) (doc [ ("$inc", doc [ ("n", int 1000) ]) ])) in
+  transaction (fun () -> iter ~size:20 c (query ()) add_a_thousand);
+  equal "each of them once" (List.map (( + ) 1000) numbers) (all ());
+  failing (fun () -> iter_aggregate ~size:20 c [ doc [ ("$match", doc []) ] ] add_a_thousand);
+  equal "and none if it fails" (List.map (( + ) 1000) numbers) (all ())
 
 (* [settle until] waits for changes that come over a network *)
 let live c ~settle =
@@ -596,6 +632,7 @@ let without_transactions db ~settle =
   on "several" several;
   on "upserts" upserts;
   on "one_found" one_found;
+  on "wide" wide;
   on "counting" counting;
   on "parts" parts;
   on "large" large;
@@ -615,6 +652,7 @@ let run ?(settle = fun _ -> ()) db =
   creating db;
   indexes_in_transactions db;
   on "transactions" transactions;
+  on "reading_on_in_transactions" reading_on_in_transactions;
   on "refused_inside" refused_inside;
   on "live" (live ~settle);
   on "whole_documents" (whole_documents ~settle);

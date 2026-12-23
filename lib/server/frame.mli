@@ -8,7 +8,7 @@ type message = {
   command : (Bson.t, int * string) result;
       (** whole, with the documents that came beside it, and with ["$db"]; or what is wrong with it, with MongoDB's number, for its sender *)
   size : int;  (** the bytes that it had *)
-  old : bool;  (** an OP_QUERY, as some drivers begin with; it is answered in kind *)
+  old : bool;  (** an OP_QUERY, as some drivers begin with; it is answered in kind, if it is a command *)
   no_reply : bool;  (** the sender does not wait for an answer *)
   goes_on : bool;  (** the sender takes several answers, without asking for the next one *)
 }
@@ -16,6 +16,9 @@ type message = {
 val parse : string -> message
 (** Whatever the bytes are, none beyond them is read. A checksum is not looked at.
     @raise Malformed for another operation, unknown flags or a length that is not true *)
+
+val no_more : int
+(** The number for a query of the old kind that is not a command. Who still asks so finds what is wrong with it in ["$err"]. *)
 
 val header : int
 (** So many bytes every message has. *)

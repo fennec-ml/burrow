@@ -199,7 +199,7 @@ let in_ (v : Bson.t) =
       List.partition_map
         (fun (v : Bson.t) ->
           match v with
-          | Regex { pattern; options } -> Right (Pattern.compile ~options pattern)
+          | Regex { pattern; options } -> Right (Pace.now (); Pattern.compile ~options pattern)
           | v when is_operators v -> refuse 2 "cannot nest $ under $in"
           | v -> Left v)
         l
@@ -237,7 +237,7 @@ let rec condition (v : Bson.t) =
     List.iter (fun (name, _) -> if not (known name) then refuse 34413 "invalid argument in geo near query: %s" name) all;
     [ Near (Geo.centre ~all (name, v)) ]
   | Document operators when is_operators v -> List.concat_map (operator operators) operators
-  | Regex { pattern; options } -> [ Regex (Pattern.compile ~options pattern) ]
+  | Regex { pattern; options } -> Pace.now (); [ Regex (Pattern.compile ~options pattern) ]
   | v -> [ Eq v ]
 
 and operator all (name, (v : Bson.t)) =
@@ -337,7 +337,7 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
   | "$expr" ->
     (* it may ask for a score, but gets none *)
     let e = Expr.compile ~vars:(Scored.known (Option.value ~default:[] vars)) v in
-    Doc { reads = Expr.fields v; holds = (fun doc -> Expr.truthy (Expr.run e doc)) }
+    Doc { reads = Expr.paths v; holds = (fun doc -> Expr.truthy (Expr.run e doc)) }
   | "$jsonSchema" -> Doc { reads = None; holds = Json_schema.compile v }
   | "$comment" -> And []
   | "$alwaysTrue" | "$alwaysFalse" ->
@@ -457,18 +457,21 @@ let condition v = condition v
 let element v = inside (inner v)
 let all = compile (Document [])
 let is_all t = match t.node with And [] -> true | _ -> false
-let schema = Json_schema.compile
+let both t other = let node = And [ t.node; other.node ] in { t with node; test = prepare node }
 
-let fields t =
+let paths t =
   let exception Whole in
   let rec go found = function
     | Field (_, (Never | Not [ Never ])) -> found
-    | Field (name, _) -> Path.top name :: found
+    | Field (name, Size _) -> Path.length_of name :: found
+    | Field (name, _) -> name :: found
     | And l | Or l | Nor l -> List.fold_left go found l
     | Doc { reads = Some names; _ } -> List.rev_append names found
     | Text _ | Doc { reads = None; _ } -> raise Whole
   in
   match go [] t.node with names -> Some (List.sort_uniq String.compare names) | exception Whole -> None
+
+let fields t = Option.map Path.tops (paths t)
 
 let check_positional t =
   let rec check = function

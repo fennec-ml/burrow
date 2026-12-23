@@ -34,6 +34,13 @@ let%test_unit "the old kind of query, which some drivers begin with" =
   check_eq "is answered in kind" ~show:string_of_int ~expected:1 ~got:(Int32.to_int (String.get_int32_le answer 12));
   check_eq "with one document" ~expected:"{ok: 1}" ~got:(Bson.to_string (fst (Codec.decode_at answer 36)))
 
+let%test_unit "a query of the old kind that is no command" =
+  let old name = parsed (message 2004 (int32 0 ^ name ^ "\000" ^ int32 0 ^ int32 (-1) ^ Codec.encode (d [ ("ping", i 1) ]))) in
+  let flags name = Int32.to_int (String.get_int32_le (answered (old name) [ ("ok", Value (i 1)) ]) 16) in
+  List.iter (fun name -> check name (match (old name).command with Error (code, _) -> code = Frame.no_more | Ok _ -> false)) [ "t.c"; "t"; ""; "t.$cmd.x" ];
+  check_eq "is a failure" ~show:string_of_int ~expected:2 ~got:(flags "t.c");
+  check_eq "and no command is, whatever it answers" ~show:string_of_int ~expected:8 ~got:(flags "t.$cmd")
+
 let%test_unit "a reply is a message, too" =
   let answer = answered (parsed (message 2013 (int32 0 ^ body))) [ ("a", Raws [ Codec.encode (List.hd docs) ]); ("ok", Value (i 1)) ] in
   check_eq "its length" ~show:string_of_int ~expected:(String.length answer) ~got:(Frame.length (Bytes.of_string answer) 0);

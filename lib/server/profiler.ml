@@ -14,7 +14,7 @@ let sample_rate (ask : Ask.t) =
     | Some _ -> Refused.refuse 2 "'sampleRate' must be between 0.0 and 1.0 inclusive"
     | None -> Fields.wrong "profile.sampleRate" v "s '[decimal, int, long, double]'"
   in
-  Option.map rate (Bson.get ask.cmd "sampleRate")
+  if Fields.there ask.cmd "sampleRate" then Option.map rate (Bson.get ask.cmd "sampleRate") else None
 
 let filter (ask : Ask.t) ~was : Profiles.filter option =
   match Bson.get ask.cmd "filter" with

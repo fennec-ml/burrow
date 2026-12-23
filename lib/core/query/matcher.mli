@@ -1,7 +1,7 @@
 (** Selectors: which documents a query is about.
 
-    A selector is read once, by {!compile}, and what MongoDB would refuse is refused there. {!matches} then allocates
-    nothing.
+    A selector is read once, by {!compile}, and what MongoDB would refuse is refused there. {!matches} then does little for each
+    document, and for most conditions it allocates nothing.
 
     {[
       let adults = Query.Matcher.compile (Bson.doc [ ("age", Bson.doc [ ("$gte", Bson.int 18) ]) ]) in
@@ -23,11 +23,17 @@ val all : t
 
 val is_all : t -> bool
 
+val both : t -> t -> t
+(** What the first one asks, from near to far if it has a [$near], and the other one as well. *)
+
 val source : t -> Bson.t
 (** What it was compiled from. *)
 
+val paths : t -> string list option
+(** The paths the answer depends on, see {!Expr.paths}; [None] when that is the whole document. *)
+
 val fields : t -> string list option
-(** The top-level fields the answer depends on; [None] when that is the whole document. *)
+(** The top-level fields among them. *)
 
 val position : t -> Bson.t -> int option
 (** The element that made a matching document match: what [$] stands for in an update or a projection. *)
@@ -134,6 +140,3 @@ val missing : condition -> bool
 
 val element : Bson.t -> Bson.t -> bool
 (** The test that [{$elemMatch: _}] puts to each element. *)
-
-val schema : Bson.t -> Bson.t -> bool
-(** [schema s] is the test that [{$jsonSchema: s}] makes. *)
