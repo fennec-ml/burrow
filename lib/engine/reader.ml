@@ -200,9 +200,10 @@ let place_in (plan : Way.plan) =
       List.find_opt (fun entry -> List.exists (fun range -> is_in range entry) ranges) (if backwards then List.rev entries else entries)
   | _ -> fun raw -> Some (Raw.key raw)
 
-(* with as many arrays as there were *)
+(* With as many arrays as there were. Another one can have its number and its name by now. *)
 let is_there w (c : Catalog.collection) (index : Catalog.index) ~arrays =
-  let same (other : Catalog.index) = other.number = index.number && String.equal other.spec.name index.spec.name && Bson.equal other.spec.keys index.spec.keys in
+  let what (i : Catalog.index) = Bson.doc (Key.description i.spec) in
+  let same (other : Catalog.index) = other.number = index.number && (other.spec == index.spec || Bson.equal (what other) (what index)) in
   List.exists (fun (other : Catalog.index) -> same other && Catalog.usable w other && List.equal Int.equal other.arrays arrays) c.indexes
 
 let behind key plan =

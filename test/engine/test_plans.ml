@@ -226,8 +226,12 @@ let%test_unit "in the order of an index, between two parts others can write" =
 (* A document has several entries there, of which such a query reads one. *)
 let%test_unit "in the order of an index with arrays, each document comes once" =
   let with_tags n = d [ ("_id", i n); ("tags", l [ s "a"; s (Printf.sprintf "b%d" (n mod 3)); s "c" ]); ("state", i (n mod 2)); ("n", i (n * 7 mod 50)) ] in
-  let nothing _ _ = () and the_index_goes name db _c = Engine.drop_index db _c ~name in
-  let more_arrays db c = ignore (Engine.insert db c (d [ ("_id", i 1000); ("tags", s "z"); ("state", l [ i 5; i 6 ]); ("n", i 1) ])) in
+  let nothing _ _ _ _ = () and the_index_goes _ name db c = Engine.drop_index db c ~name in
+  let another_has_its_name keys name db c =
+    Engine.drop_index db c ~name;
+    Engine.ensure_index db c ~name ~keys:(d keys) ~unique:false ~sparse:false ~partial:(d [ ("n", i 3) ])
+  in
+  let more_arrays _ _ db c = ignore (Engine.insert db c (d [ ("_id", i 1000); ("tags", s "z"); ("state", l [ i 5; i 6 ]); ("n", i 1) ])) in
   List.iter
     (fun (keys, name) ->
       List.iter
@@ -238,10 +242,10 @@ let%test_unit "in the order of an index with arrays, each document comes once" =
                   index db c keys;
                   let expected = Engine.find db c ~sort selector in
                   check_docs (Printf.sprintf "%s, %s: %s by %s" name what (Bson.to_string selector) (Bson.to_string sort)) expected
-                    (to_its_end ~most:101 ~between:(fun turn -> if turn = 2 then disturb db c) (Engine.cursor db c ~sort selector) 7)))
+                    (to_its_end ~most:101 ~between:(fun turn -> if turn = 2 then disturb keys name db c) (Engine.cursor db c ~sort selector) 7)))
             [ (all, d [ ("tags", s "a"); ("state", i 1) ]); (all, d [ ("tags", s "b1") ]); (all, d [ ("tags", s "c"); ("n", d [ ("$gte", i 3) ]) ]);
               (d [ ("state", up); ("n", up) ], d [ ("tags", s "a") ]); (d [ ("state", down); ("n", down) ], d [ ("tags", s "b0") ]) ])
-        [ ("undisturbed", nothing); ("the index goes", the_index_goes name); ("another field gets arrays", more_arrays) ])
+        [ ("undisturbed", nothing); ("the index goes", the_index_goes); ("another has its name", another_has_its_name); ("another field gets arrays", more_arrays) ])
     [ ([ ("tags", up); ("state", up); ("n", up) ], "tags_1_state_1_n_1"); ([ ("tags", down); ("state", down); ("n", down) ], "tags_-1_state_-1_n_-1") ]
 
 let%test_unit "what has come already does not come again when it gets an array" =
