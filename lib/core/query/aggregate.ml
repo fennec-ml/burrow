@@ -164,4 +164,13 @@ let grouping t =
 
 let documents ?vars e = Join.documents ?vars e ()
 
+let of_find ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) selector =
+  let stage name v ~wanted = if wanted then [ Bson.doc [ (name, v) ] ] else [] in
+  let is_empty v = v = Bson.Document [] and natural = Bson.field "$natural" (Bson.fields sort) <> None in
+  stage "$match" selector ~wanted:(not (is_empty selector))
+  @ stage "$sort" sort ~wanted:(not (is_empty sort || natural))
+  @ stage "$skip" (Bson.int skip) ~wanted:(skip > 0)
+  @ stage "$limit" (Bson.int limit) ~wanted:(limit > 0)
+  @ stage "$project" fields ~wanted:(not (is_empty fields))
+
 let goes_one_by_one t = List.for_all (fun stage -> match stage.kind with Match _ | Change | Unwind -> true | _ -> stage.name = "$redact") t.stages

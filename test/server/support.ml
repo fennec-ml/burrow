@@ -23,17 +23,21 @@ let directory () =
 type server = {
   databases : Burrow.Databases.t;
   connect : ?login:string * string -> unit -> Client.t;
-  socket : unit -> [ `Generic | `Unix ] Eio.Net.stream_socket_ty Eio.Resource.t;
+  flow : unit -> [ `Generic | `Unix ] Eio.Net.stream_socket_ty Eio.Resource.t;
   events : Event.t list ref;
   env : Eio_unix.Stdenv.base;
+  finish : unit -> unit;
 }
 
 let start ~env ~sw ?(dir = directory ()) ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?test_commands () =
   let net = Eio.Stdenv.net env in
   let databases = Burrow.Databases.at ~sw ~durability:No_sync (Filename.concat dir "data") in
   let addr = `Unix (Filename.concat dir "s") and events = ref [] in
-  Burrow_server.serve ~sw ~net ~addr ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?test_commands ~slow_ms:10_000 ~on_event:(fun e -> events := e :: !events) databases;
-  { databases; connect = (fun ?login () -> Client.connect ~sw ~net ?login addr); socket = (fun () -> Eio.Net.connect ~sw net addr); events; env }
+  let on_event e = events := e :: !events in
+  let server = Burrow_server.make ~sw ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?test_commands ~slow_ms:10_000 ~on_event databases in
+  Burrow_server.listen server ~net addr;
+  { databases; connect = (fun ?login () -> Client.connect ~sw ~net ?login addr); flow = (fun () -> Eio.Net.connect ~sw net addr); events; env;
+    finish = (fun () -> Burrow_server.finish server) }
 
 let with_server ?(seconds = 20.) ?dir ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?test_commands f =
   Eio_main.run @@ fun env ->
@@ -42,6 +46,17 @@ let with_server ?(seconds = 20.) ?dir ?users ?read_only ?max_message_bytes ?max_
 
 (* the commands of one client, in the database t *)
 let with_client f = with_server (fun server -> let c = server.connect () in f server (fun command -> Client.run c ~db:"t" command))
+
+(* a connection for bytes, and not for commands *)
+type socket = { write : string -> unit; from : Eio.Buf_read.t; close : unit -> unit }
+
+let socket server =
+  let flow = server.flow () in
+  { write = (fun bytes -> Eio.Flow.copy_string bytes flow); from = Eio.Buf_read.of_flow flow ~max_size:100_000_000; close = (fun () -> Eio.Flow.close flow) }
+
+let message socket =
+  let head = Eio.Buf_read.take 4 socket.from in
+  head ^ Eio.Buf_read.take (Frame.length (Bytes.of_string head) 0 - 4) socket.from
 
 let get path answer =
   let step v name = match (v, int_of_string_opt name) with Bson.Array l, Some n -> List.nth_opt l n | v, _ -> Bson.get v name in

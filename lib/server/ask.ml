@@ -13,11 +13,17 @@ type t = {
   size : int;
   session : string option;
   place : Transaction.place option;
+  snapshot : Snapshots.state option;
   retry : retry option;
 }
 
 let pace ask () = Running.step ask.running
-let tx ask = Option.map (fun (p : Transaction.place) -> p.tx) ask.place
+let tx ask = match ask.place with Some p -> Some p.tx | None -> Option.bind ask.snapshot Snapshots.tx
+
+let within ask snapshot f =
+  match snapshot with Some state -> Snapshots.reading ask.server.snapshots state (fun () -> f { ask with snapshot }) | None -> f ask
+
+let seen ask = match ask.snapshot with Some state -> [ ("atClusterTime", Answer.time (Snapshots.time state)) ] | None -> []
 let made ask f = match ask.place with Some p -> Made.value p.made f | None -> f ()
 
 let done_before ask engine =
@@ -57,12 +63,19 @@ let to_write ask name =
 let engine ask = Server.get ask.server ask.db
 
 (* what a transaction asks of has to be there, for it holds its state *)
-let engine_opt ask = if ask.place <> None then Some (engine ask) else Server.find ask.server ask.db
+let engine_opt ask =
+  match (ask.place, ask.snapshot) with
+  | Some _, _ -> Some (engine ask)
+  | None, Some state -> Snapshots.engine state
+  | None, None -> Server.find ask.server ask.db
 
 let existing ask name = Option.bind (engine_opt ask) (fun e -> Option.map (fun c -> (e, c)) (Engine.collection_opt e ?tx:(tx ask) name))
 
 let there ask name =
   match existing ask name with Some found -> found | None -> Refused.refuse 26 "ns does not exist: %s" (namespace ask name)
+
+let no_view ask c =
+  if Engine.is_view c then Refused.refuse 166 "Namespace %s is a view, not a collection" (namespace ask (Engine.name c))
 
 (* ---- options that several commands have ---------------------------------------------------------------- *)
 

@@ -5,9 +5,11 @@
 
 include module type of struct include Burrow_core end
 
+module Check = Check
 module Clock = Clock
 module Engine = Engine
 module Databases = Databases
+module Kind = Kind
 module Oplog = Oplog
 module Replica = Replica
 module Store = Store

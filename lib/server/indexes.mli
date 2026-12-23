@@ -18,5 +18,5 @@ val drop : Ask.t -> Answer.t
 
 val change_fields : Fields.t
 
-val change : Ask.t -> Engine.t -> Engine.collection -> Bson.t -> unit -> (string * Bson.t) list
-(** What [collMod] says about one. It is looked at first, then done, and that gives what to answer. *)
+val change : Ask.t -> Engine.collection -> Bson.t -> (string * Bson.t) list * (string * Bson.t) list
+(** What [collMod] says about one: as {!Engine.modify} takes it, and what to answer when it is done. *)
