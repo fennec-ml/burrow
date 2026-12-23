@@ -23,9 +23,11 @@ val user : ?roles:Role.t list -> string -> password:string -> user
 
 type replica_set
 
-val replica_set : ?host:string -> string -> replica_set
+val replica_set : ?host:string -> ?begun:bool -> string -> replica_set
 (** Clients see the only member of a replica set with this name.
-    @param host the [host:port] that they are told to connect to. Without it, it is the address that each has reached *)
+    @param host the [host:port] that they are told to connect to. Without it, it is the address that each has reached
+    @param begun is false if someone is still to begin it with [rs.initiate()], as programs do that start a mongod: then it
+    answers as one that is not begun when it is asked about itself, but writes all the same. What it is told then stays *)
 
 val serve :
   sw:Eio.Switch.t ->
@@ -56,6 +58,12 @@ val serve :
 val serve_endpoint :
   sw:Eio.Switch.t -> net:_ Eio.Net.t -> ?on_event:(Event.t -> unit) -> ?slow_ms:int -> Burrow_core.Url.endpoint -> Burrow.Databases.t -> unit
 (** {!serve}, as a [burrow://user:password@host:port/…] address says. *)
+
+val version : string
+(** The MongoDB that it takes itself for, for drivers do what they know this one can do. *)
+
+val error_name : int -> string
+(** What MongoDB calls one of its numbers, as [codeName] says: ["DuplicateKey"] for 11000. *)
 
 (** {1 Step by step}
 
@@ -88,11 +96,19 @@ val set_parameter : t -> string -> string -> bool
 (** What [mongod --setParameter name=value] does; [false] if there is no parameter with this name.
     @raise Burrow_core.Query.Refused.Refused for a value that it cannot have *)
 
-val listen : t -> net:_ Eio.Net.t -> ?tls:Tls.Config.server -> ?plain_too:bool -> Eio.Net.Sockaddr.stream -> unit
-(** @param plain_too with [tls]: also those who do not encrypt are let in *)
+val configuration : t -> Bson.t option
+(** Of its replica set, if that was begun, maybe in an earlier life: what [rs.conf()] shows. *)
+
+val listen : t -> net:_ Eio.Net.t -> ?tls:Tls.Config.server -> ?plain_too:bool -> Eio.Net.Sockaddr.stream -> Eio.Net.Sockaddr.stream
+(** From now on clients can come. Returns the address with the port, if that was 0 and the system chose one.
+    @param plain_too with [tls]: also those who do not encrypt are let in
+    @raise Eio.Io if the address is taken, or not one of this machine *)
 
 val addresses : _ Eio.Net.t -> string -> port:int -> Eio.Net.Sockaddr.stream list
 (** Of a name or an address of this machine; none if nobody knows it. *)
+
+val shown : Eio.Net.Sockaddr.stream -> string
+(** ["127.0.0.1:27017"], ["[::1]:27017"], or the path of a socket. *)
 
 val finish : t -> unit
 (** Lets nobody in any more, ends what is being done, and returns when all clients have their answers, or after some seconds.

@@ -6,10 +6,13 @@
       Engine.find db people ~sort:(Bson.doc [ ("name", Bson.int 1) ]) (Bson.doc [])
     ]}
 
-    Reading takes no lock and sees the state of one moment, from any domain. Writes go through one fiber, which gives all that
-    wait to the disk together: a write that has returned survives a power failure, and hundreds at a time cost little more
-    than one. What MongoDB refuses raises {!Query.Refused.Refused}, and a full disk {!Store.Full_disk}; nothing of such a
-    write remains.
+    Reading takes no lock and sees the state of one moment, from any domain. Writes are done one after the other, and those that
+    come at a time are one transaction of the file, and wait for the disk together. What a write that has returned is safe from
+    is said by the [durability] that the database was opened with, see {!Url.durability}; {!sync} waits for the disk whatever
+    that is. Others can read a write a moment before it is on the disk.
+
+    What MongoDB refuses raises {!Query.Refused.Refused}, and a full disk {!Store.Full_disk}; nothing of such a write remains.
+    After {!Store.Disk_failed} the database can only be read.
 
     Several processes can have one database open. An observer hears only of what its own process writes. *)
 
@@ -26,6 +29,7 @@ val open_ :
   string ->
   t
 (** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}.
+    @param durability [Full] unless given
     @param map_size the most bytes the file can grow to, a terabyte; it takes address space only
     @param max_dbs how many collections and indexes there can be, 4096
     @param query_limit the documents that one query may give or sort; beyond it is refused (292)
@@ -35,7 +39,8 @@ val open_ :
 exception Other_format of string
 
 val close : t -> unit
-(** After what is waiting has been written. The end of [sw] does it as well. Using it afterwards raises {!Closed}. *)
+(** After what is waiting has been written and, unless it is [No_sync], is on the disk. The end of [sw] does it as well. Using it
+    afterwards raises {!Closed}. *)
 
 exception Closed
 
@@ -48,11 +53,14 @@ type session
 
 val begin_txn : ?snapshot:bool -> t -> session
 (** A [snapshot] is the state of this moment, to be read from for a while. It stops no one from writing, and a write in it is
-    refused; so is any use of it (246, SnapshotUnavailable) once a collection or an index has come or gone. The file grows
-    meanwhile by all that is written. *)
+    refused; so is any use of it (246, SnapshotUnavailable) once a collection or an index has come or gone. What it sees is
+    kept meanwhile, in the file, also if it was changed or removed since. *)
 
 val commit_txn : t -> session -> unit
+
 val abort_txn : t -> session -> unit
+(** One that is open when the switch of its database ends is given up then. This is still to be called, and nothing else with it can
+    be done: it raises {!Closed}. *)
 
 val moment : session -> int
 (** The number of the last commit before it, which grows by one with each: if that of another one is the same, both began from
@@ -80,6 +88,9 @@ val invalid : session -> Bson.t option
 
 val unchecked : session -> (session -> 'a) -> 'a
 (** What the function writes is not validated. *)
+
+val verbatim : session -> (session -> 'a) -> 'a
+(** An empty timestamp in a new document stays one. Otherwise it stands for the time of this moment, as in MongoDB. *)
 
 (** {2 Collections} *)
 
@@ -109,7 +120,9 @@ val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
     @raise Query.Refused.Refused *)
 
 val modify : t -> ?tx:session -> collection -> Bson.t -> unit
-(** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}. *)
+(** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}. An index is named, and what is changed of
+    it, [expireAfterSeconds] or [hidden], does not make it anew, however large it is.
+    {[ Engine.modify db sessions (doc [ ("index", doc [ ("name", str "at_1"); ("expireAfterSeconds", int 600) ]) ]) ]} *)
 
 val cap : t -> ?tx:session -> collection -> size:int -> unit
 (** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
@@ -176,6 +189,9 @@ val below : t -> ?tx:session -> collection -> collection * Bson.t list
     no view is its own bottom.
     @raise Query.Refused.Refused (165) if there are too many above each other *)
 
+val aggregate_over : t -> ?tx:session -> ?pace:(unit -> unit) -> ?vars:Query.Expr.vars -> Bson.t Seq.t -> Bson.t list -> Bson.t list
+(** The same over documents that are in no collection, as those of [$documents]. *)
+
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** Which index a query uses: [stage] is [COLLSCAN], [IXSCAN], [IDHACK] or [OR]. *)
 
@@ -211,17 +227,9 @@ val on_scan : (string -> selector:Bson.t -> unit) ref
 
 (** {2 Observing} *)
 
-val observe_changes :
-  t ->
-  collection ->
-  Backend.query ->
-  added:(string -> Bson.t -> unit) ->
-  changed:(string -> Bson.t -> string list -> unit) ->
-  removed:(string -> unit) ->
-  unit ->
-  unit
-(** The documents of the query as [added], then what happens to them, until the result is called. A write returns after its
-    observers were called, unless one of them waits for something. They may write. *)
+val observe : t -> collection -> Backend.query -> (Observer.move -> unit) -> unit -> unit
+(** The documents of the query as [Added], then what happens to them, until the result is called. {!Observer.by_fields} and
+    {!Observer.by_document} make the function out of three. It may write. *)
 
 val watch : collection -> (Backend.change -> unit) -> unit -> unit
 (** Tells of each change from now on, until the result is called. *)
@@ -242,6 +250,7 @@ val ensure_index :
 
 val create_index : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec -> unit
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
+
 val indexes : ?tx:session -> collection -> Query.Key.spec list
 (** Those that can be used, which in a transaction are its own as well. *)
 
@@ -283,8 +292,22 @@ type sizes = {
 
 val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 
+val check : t -> ?pace:(unit -> unit) -> collection -> Check.t
+(** Reads all of it, as it is at this moment, while others go on. *)
+
 val sync : t -> unit
-(** Writes out what [No_sync] has not. *)
+(** Waits until all that was written is on the disk, by whomever: at any level, this is what [Full] does for each write. All who
+    wait at a time wait for the same.
+
+    {[
+      let id = Engine.insert db orders order in
+      Engine.sync db;
+      confirm id
+    ]}
+
+    @raise Store.Disk_failed *)
+
+val durability : t -> Store.durability
 
 val has_log : t -> bool
 (** Unless it was opened with [oplog_keep] zero. *)
@@ -293,7 +316,11 @@ val oplog_lsn : t -> int64
 val oplog_floor : t -> int64
 (** The newest and the oldest entry; 0 without any. *)
 
-val oplog_last : t -> Oplog.place
+val oplog_last : ?tx:session -> t -> Oplog.place
+
+val time : t -> session -> Clock.time
+(** Of a snapshot that was just begun: all that was written up to then is in it, and nothing later. It is the time of the last write
+    in it if somebody is writing, and otherwise the present. *)
 
 val oplog_at : t -> Clock.time -> Oplog.place option
 (** Behind all that is not later than this time; [None] if the log does not go back so far. *)

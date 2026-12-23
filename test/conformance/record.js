@@ -3,9 +3,14 @@ const fs = require("fs");
 // only a replica set has change streams
 rs.initiate({ _id: "alone", members: [{ _id: 0, host }] });
 while (!db.hello().isWritablePrimary) sleep(50);
+// nothing here has to outlive a power cut
+db.adminCommand({ setDefaultRWConcern: 1, defaultWriteConcern: { w: 1 } });
 const t = db.getSiblingDB("conformance");
 t.dropDatabase();
-const fill = (name, docs) => { t[name].drop(); t.createCollection(name); if (docs.length) t.runCommand({ insert: name, documents: docs }).ok || quit(1); };
+const add = (name, docs) => { if (docs.length) t.runCommand({ insert: name, documents: docs }).ok || quit(1); };
+const fill = (name, docs) => { t[name].drop(); t.createCollection(name); add(name, docs); };
+// its indexes stay, and mongod is much quicker than with a new one
+const refill = (name, docs) => { t.runCommand({ delete: name, deletes: [{ q: {}, limit: 0 }] }); add(name, docs); };
 const run = (cmd, options) => {
   const r = t.runCommand(cmd, options);
   if (r.writeErrors) throw Object.assign(new Error(r.writeErrors[0].errmsg), { code: r.writeErrors[0].code });
@@ -40,15 +45,15 @@ const topics = {
     };
   },
   geo: find("places"),
-  matching: (c) => { fill("m", c.docs.map((d, i) => ({ _id: i, ...d }))); return find("m")(c); },
+  matching: (c) => { refill("m", c.docs.map((d, i) => ({ _id: i, ...d }))); return find("m")(c); },
   update: (c) => {
-    fill("u", c.d ? [Object.assign({ _id: 1 }, c.d)] : []);
+    refill("u", c.d ? [Object.assign({ _id: 1 }, c.d)] : []);
     const r = update(c);
     return { docs: batch({ find: "u" }, typed), n: r.n, nModified: r.nModified };
   },
   changes: (c) => {
-    fill("u", [Object.assign({ _id: 1 }, c.d)]);
-    const stream = t.u.watch([], { showExpandedEvents: true, ...typed });
+    refill("u", [Object.assign({ _id: 1 }, c.d)]);
+    const stream = t.u.watch([], { showExpandedEvents: true, maxAwaitTimeMS: 20, ...typed });
     if (update(c).nModified === 0) return null;
     for (;;) {
       const e = stream.tryNext();
@@ -57,8 +62,7 @@ const topics = {
   },
   aggregate: (p) => batch({ aggregate: "docs", pipeline: p, cursor: {} }),
   output: (p) => {
-    fill("target", documents.target);
-    t.target.createIndex({ k: 1 }, { unique: true, sparse: true });
+    refill("target", documents.target);
     run({ aggregate: "docs", pipeline: p, cursor: {} });
     return batch({ find: "target", sort: { _id: 1 } }, typed);
   },
@@ -69,6 +73,7 @@ const documents = EJSON.parse(fs.readFileSync("documents.json", "utf8"), { relax
 for (const [name, docs] of Object.entries(documents)) fill(name, docs);
 t.places.createIndex({ at: "2dsphere" });
 t.places.createIndex({ p: "2d" });
+t.target.createIndex({ k: 1 }, { unique: true, sparse: true });
 
 const wanted = (process.env.TOPICS || "").split(" ").filter(Boolean);
 for (const topic of wanted.length ? wanted : Object.keys(topics)) {

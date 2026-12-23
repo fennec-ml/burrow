@@ -7,10 +7,7 @@
     @raise Refused.Refused in all of them for what they do not take *)
 
 val of_spec : Bson.t -> string * Bson.t
-(** The name of a stage and what it is given. *)
-
-val unknown : string -> 'a
-(** Refuses a stage of this name. *)
+(** The name of a stage and what it is given. The name is one that MongoDB knows. *)
 
 (** {2 One document for each} *)
 
@@ -41,11 +38,6 @@ val sort : Bson.t -> string list * (int option -> Flow.stage)
 
 val sample : Bson.t -> Flow.stage
 
-type nearest = {
-  query : Bson.t;  (** a selector for the documents that count *)
-  key : string;  (** the path of the places *)
-  sorted : int option -> Flow.stage;
-}
-
-val geo_near : ?vars:Expr.vars -> ?indexes:Key.spec list -> Bson.t -> nearest
-(** The only one of the [indexes] that is for places tells the [key] if it is not given. *)
+val geo_near : ?vars:Expr.vars -> ?indexes:Key.spec list -> Bson.t -> Bson.t * (int option -> Flow.stage)
+(** With a selector for the documents that count. If the spec has no [key], the only one of the [indexes] that is for places tells
+    where these are; it is looked for when the stage is made. *)

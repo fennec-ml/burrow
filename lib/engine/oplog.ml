@@ -76,7 +76,7 @@ let open_ ~keep store =
   let table = Store.db txn "_oplog" in
   let t = { table; keep; next = 1L; last = (0, 0) } in
   resume t txn;
-  Store.commit store txn;
+  ignore (Store.commit txn);
   t
 
 let kept t = t.keep > 0

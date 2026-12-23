@@ -6,16 +6,16 @@ let on_scan : (string -> selector:Bson.t -> unit) ref = ref (fun _ ~selector:_ -
 
 type plan = Catalog.index Plan.t
 
-(* there is room for one key only in the range of an id *)
-let only (r : Plan.range) = if Index.is_id r then { r with hi = Some (r.lo ^ "\000") } else r
-let one_id : _ Plan.scan -> _ = function { source = Records; runs = [ { ranges = [ r ]; _ } ]; _ } when Index.is_id r -> Some r.lo | _ -> None
+let one_id : _ Plan.scan -> _ = function { source = Records; points = true; runs = [ { ranges = [ { lo; _ } ]; _ } ]; _ } -> Some lo | _ -> None
 
 let table records (s : Catalog.index Plan.scan) = match s.source with Records -> records | Entries i -> i.table
 
 let open_ txn records ?at_once (plan : plan) =
   let run (s : _ Plan.scan) (r : Plan.run) : Scan.run =
     let index = match s.source with Records -> false | Entries _ -> true in
-    { table = table records s; index; prefix = r.prefix; ranges = (if index then r.ranges else List.map only r.ranges); values = s.values }
+    (* in the range of an id there is room for one key *)
+    let only (r : Plan.range) = { r with hi = Some (r.lo ^ "\000") } in
+    { table = table records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values }
   in
   let part (scans : _ Plan.scan list) : Scan.part =
     { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans; runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run s) s.runs) scans;
@@ -25,10 +25,10 @@ let open_ txn records ?at_once (plan : plan) =
   let whole = if plan.exact then max_int else Index.whole (Entries ()) in
   Store.scan txn ~records ~how:{ once; each = 0; whole } ?at_once (if plan.merged then [ part plan.scans ] else List.map (fun s -> part [ s ]) (List.concat_map Plan.parts plan.scans))
 
-(* what C is not sure about *)
-let matches selector =
+(* what C is not sure about; a document can take long, so others go on after each *)
+let matches w selector =
   let only = Matcher.fields selector in
-  fun (raw : Raw.t) -> raw.sure || Matcher.matches selector (Raw.decode ?only raw)
+  fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Raw.decode ?only raw) end
 
 let test selector (plan : plan) = if plan.exact then None else Some (Matcher.test selector)
 
@@ -40,7 +40,7 @@ let at_once = 256
 type source = { next : int -> Raw.t list; pass : (int -> int) option; at_end : unit -> bool; documents : unit -> int; close : unit -> unit }
 
 let scanning (w : _ Catalog.work) records selector ~wanted (plan : plan) =
-  let matches = matches selector and test = test selector plan in
+  let matches = matches w selector and test = test selector plan in
   let scan, close = open_ w.txn records plan ~at_once:(min at_once wanted) in
   { next = (fun most -> let batch = Scan.next scan test ~most in if plan.exact then batch else List.filter matches batch);
     pass = (if plan.exact then Some (fun most -> Scan.skip scan ~most) else None);
@@ -50,7 +50,7 @@ let scanning (w : _ Catalog.work) records selector ~wanted (plan : plan) =
 
 (* If nobody knows how many are wanted, it begins with a few. *)
 let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted (n : Catalog.index Plan.nearest) =
-  let path = Path.parse near.field and matches = matches near.others and distance = Matcher.distance near in
+  let path = Path.parse near.field and matches = matches w near.others and distance = Matcher.distance near in
   let measure raw =
     if not (matches raw) then None
     else let d = distance (Raw.decode ~only:[ path.name ] raw) in if Geo.is_in_range near.centre d then Some d else None
@@ -79,7 +79,7 @@ let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int
   match plan.scans with
   | [ s ] when one_id s <> None ->
     let found = Option.bind (one_id s) (Store.find w.txn records) in
-    let found = List.filter (fun raw -> plan.exact || matches selector { raw with sure = false }) (Option.to_list found) in
+    let found = List.filter (fun raw -> plan.exact || matches w selector { raw with sure = false }) (Option.to_list found) in
     if skip = 0 && found <> [] then Seq.return found else Seq.empty
   | _ ->
     let wanted = if limit > max_int - skip then max_int else skip + limit in
@@ -113,7 +113,7 @@ let soon (w : _ Catalog.work) records selector ~skip ~limit ~most (plan : plan) 
 (* the same, in another order *)
 let sorted (w : _ Catalog.work) records selector order ~skip ~limit (plan : plan) : Raw.t list Seq.t =
  fun () ->
-  let matches = matches selector and test = test selector plan in
+  let matches = matches w selector and test = test selector plan in
   let only = List.map (fun (name, _) -> Path.top name) (Sorter.fields order) in
   let encoded (v, down) = let e = Key_codec.encode v in if down then Key_codec.complement e else e in
   let key raw = String.concat "" (List.map encoded (Sorter.keys order (Raw.decode ~only raw))) in
@@ -150,7 +150,8 @@ let choice (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collec
     as_inserted = false;
     by_distance = true;
     documents = Store.entries w.txn records;
-    estimate = estimate w.txn records }
+    estimate = estimate w.txn records;
+    costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
 
 let plan w c records selector order ~reading ~wanted = Index.fitting (Plan.choose (choice w c records) selector order ~reading ~wanted)
 
@@ -271,7 +272,7 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
         keys taken (match more with None -> [] | Some more -> List.concat_map (List.map Raw.key) (List.of_seq more))
     | Some records, Some (After place) -> lying w c records q ~tail ~take place
     | Some records, Some (Keys all) ->
-      let matches = matches q.selector in
+      let matches = matches w q.selector in
       let still key = match Store.find w.txn records key with Some raw when matches { raw with sure = false } -> [ raw ] | _ -> [] in
       let taken, more = take (Seq.map still (List.to_seq all)) in
       keys taken (if more = None then [] else after (last taken) all)
@@ -284,7 +285,7 @@ let count (w : _ Catalog.work) c selector =
   | Some records when Matcher.is_all selector -> Store.entries w.txn records
   | Some records ->
     let plan = told c selector (plan w c records selector Sorter.none ~reading:false ~wanted:max_int) in
-    let scan, close = open_ w.txn records plan and test = test selector plan and matches = matches selector in
+    let scan, close = open_ w.txn records plan and test = test selector plan and matches = matches w selector in
     let rec go n =
       Catalog.keep_pace w;
       if Scan.at_end scan then (close (); n)
@@ -334,7 +335,7 @@ let first ?vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
   Observer.query ?vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
 
-let rec aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
+let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
   let read name selector =
     match Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) with
     | None -> Seq.empty
@@ -343,10 +344,13 @@ let rec aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
       let pipeline = Aggregate.compile ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
       List.to_seq (aggregate ?most w catalog c pipeline)
   in
+  Aggregate.run ?most ?pace:w.pace ~read pipeline docs
+
+and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
   let find, rest = Aggregate.split pipeline in
   let q = first ?vars ?sort find in
   let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (planned w c records q) in
-  let run stages docs = Aggregate.run ?most ?pace:w.pace ~read stages docs in
+  let run stages docs = aggregate_over ?most w catalog docs stages in
   match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) found ~give:(run after)) with
   | Some docs -> docs
   | None ->

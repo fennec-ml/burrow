@@ -4,8 +4,10 @@ type t = Null | Bool of bool | Number of float | String of string | List of t li
 
 exception Parse_error of string
 
-val parse : string -> t
-(** @raise Parse_error also if it is nested too deeply. Half of a surrogate pair becomes U+FFFD. *)
+val parse : ?number:(string -> t) -> ?half:(unit -> int) -> string -> t
+(** [number] makes of a number's text something else than a {!Number}, and [half] of half a surrogate pair something else than
+    U+FFFD.
+    @raise Parse_error also if it is nested too deeply. *)
 
 val parse_opt : string -> t option
 

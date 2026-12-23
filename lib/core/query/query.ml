@@ -32,5 +32,6 @@ module Fold = Fold
 module Grouping = Grouping
 module Total = Total
 module Calendar = Calendar
+module Date_text = Date_text
 module Pattern = Pattern
 module Refused = Refused
