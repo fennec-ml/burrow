@@ -23,6 +23,9 @@ val find_and_modify :
 val output : t -> work -> Query.Output.t -> Bson.t list -> unit
 (** What comes out of a pipeline into the collection that its last stage names. *)
 
+val make_room : t -> work -> Catalog.collection -> unit
+(** The oldest documents go from a capped collection that has more than it may. *)
+
 val replay : t -> work -> Oplog.entry -> unit
 (** Of a document, not a command; without the checks, which it has passed where it was written. *)
 

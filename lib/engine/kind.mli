@@ -42,3 +42,8 @@ val options : t -> (string * Bson.t) list
 
 val of_options : Bson.t -> t
 (** From an object that may have other options too. *)
+
+val changed : t -> Bson.t -> t
+(** With the options of [collMod], which are other ones: [{cappedSize, cappedMax}], [{viewOn, pipeline}], [{expireAfterSeconds}] and
+    [{timeseries}].
+    @raise Query.Refused.Refused *)

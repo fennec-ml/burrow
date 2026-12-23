@@ -14,3 +14,7 @@ val grown : Catalog.t -> [ `W ] Catalog.work -> Catalog.collection -> int -> uni
 
 val too_much : Catalog.t -> _ Catalog.work -> Catalog.collection -> Raw.t option
 (** The oldest document, if there are more than may be. The newest stays in any case. *)
+
+val take_over : Catalog.t -> [ `W ] Catalog.work -> Catalog.collection -> size:int -> unit
+(** Gives the documents of a collection that lie by their ids the places that they have in a capped one, in the same order: the newest
+    of them that fit into so many bytes, and the others go. Its indexes have to be made anew. *)

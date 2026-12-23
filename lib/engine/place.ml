@@ -1,6 +1,7 @@
 open Query
 
 let ids = Key.spec ~name:"_id_" (Bson.doc [ ("_id", Bson.Int 1) ])
+let unique (index : Key.spec) = index.unique || index.name = ids.name
 let by_id w c = match Catalog.kind w c with Capped _ -> false | Ordinary | View _ | Clustered _ | Series _ -> true
 
 let numbered n =

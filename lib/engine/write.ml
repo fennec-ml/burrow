@@ -30,7 +30,7 @@ let duplicate (w : work) (spec : Key.spec) key =
   Refused.duplicate ~index:spec.name key
 
 let check_unique (w : work) (index : Catalog.index) ~id doc keys =
-  if index.spec.unique then
+  if Place.unique index.spec then
     List.iter
       (fun key ->
         let same = Store.entries_of w.txn index.table { lo = key; hi = Index.successor key } in

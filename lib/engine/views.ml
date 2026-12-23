@@ -1,5 +1,6 @@
 open Query
 
+let is_one w c = match Catalog.kind w c with View _ -> true | Ordinary | Capped _ | Clustered _ | Series _ -> false
 let most = 20
 
 let below catalog w c =
@@ -11,10 +12,7 @@ let below catalog w c =
   in
   go 1 c []
 
-let refuse w (c : Catalog.collection) =
-  match Catalog.kind w c with
-  | View _ -> Refused.refuse 166 "%s is a view, not a collection" c.name
-  | Ordinary | Capped _ | Clustered _ | Series _ -> ()
+let refuse w (c : Catalog.collection) = if is_one w c then Refused.refuse 166 "%s is a view, not a collection" c.name
 
 (* ---- what there can be ----------------------------------------------------------------------------- *)
 

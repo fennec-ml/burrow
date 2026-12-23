@@ -72,8 +72,9 @@ let options = function
     let fields = ("timeField", Bson.String time) :: given "metaField" (Option.map Bson.str meta) in
     expiry (Option.map long expire_after) @ [ ("timeseries", Bson.Document (fields @ how)) ]
 
+let whole d name = Option.map int_of_float (Option.bind (Bson.get d name) Bson.as_float)
+
 let of_options d =
-  let whole d name = Option.map int_of_float (Option.bind (Bson.get d name) Bson.as_float) in
   let expire_after = whole d "expireAfterSeconds" in
   match (Bson.get d "viewOn", Bson.get d "capped", Bson.get d "clusteredIndex", Bson.get d "timeseries") with
   | Some (String on), _, _, _ -> View { on; pipeline = Option.value ~default:[] (Bson.get_list d "pipeline") }
@@ -87,3 +88,50 @@ let of_options d =
     in
     Series { time = Option.value ~default:"" (Bson.get_string how "timeField"); meta = Bson.get_string how "metaField"; span; expire_after }
   | _ -> Ordinary
+
+(* ---- changing one ------------------------------------------------------------------------------------ *)
+
+let new_expiry d was =
+  match Bson.get d "expireAfterSeconds" with
+  | None -> was
+  | Some (String "off") -> None
+  | Some (String s) ->
+    Refused.refuse 72 "Invalid string value for the 'clusteredIndex::expireAfterSeconds' option. Got: '%s'. Accepted value is 'off'" s
+  | Some _ -> let seconds = whole d "expireAfterSeconds" in not_negative seconds; seconds
+
+(* measurements are kept together for longer and longer, never for less *)
+let new_span how was =
+  let every = whole how "bucketMaxSpanSeconds" and rounding = whole how "bucketRoundingSeconds" in
+  match (Bson.get_string how "granularity", every) with
+  | Some name, _ -> (
+    match (was, List.find_opt (fun (_, known) -> known = name) names) with
+    | _, None -> Refused.refuse 2 "Enumeration value '%s' for field 'collMod.timeseries.granularity' is not a valid value." name
+    | was, Some (span, _) when span = was || (was = Seconds && span = Minutes) || (was = Minutes && span = Hours) -> span
+    | _ ->
+      Refused.refuse 72 "Invalid transition for timeseries.granularity. Can only transition from 'seconds' to 'minutes' or 'minutes' to 'hours'.")
+  | None, _ when (every = None) <> (rounding = None) ->
+    Refused.refuse 72 "Timeseries 'bucketMaxSpanSeconds' and 'bucketRoundingSeconds' need to be set alongside each other"
+  | None, None -> was
+  | None, Some n when n < seconds was -> Refused.refuse 72 "Timeseries 'bucketMaxSpanSeconds' needs to be equal or greater to transition"
+  | None, Some n when rounding <> Some n -> Refused.refuse 72 "Time-series 'bucketRoundingSeconds' must be equal to 'bucketMaxSpanSeconds'"
+  | None, Some n -> Every n
+
+let changed t d =
+  let there name = Bson.get d name <> None in
+  let only_for what = List.iter (fun name -> if there name then Refused.refuse 72 "option only supported on a %s: %s" what name) in
+  let positive = function Some n when n < 1 -> Refused.refuse 2 "BSON field 'cappedSize' value must be >= 1, actual value '%d'" n | n -> n in
+  let size = positive (whole d "cappedSize") in
+  if not (match t with View _ -> true | _ -> false) then only_for "view" [ "pipeline"; "viewOn" ];
+  if not (match t with Series _ -> true | _ -> false) then only_for "time-series collection" [ "timeseries" ];
+  match t with
+  | View was ->
+    view ~on:(Option.value ~default:was.on (Bson.get_string d "viewOn")) (Option.value ~default:was.pipeline (Bson.get_list d "pipeline"))
+  | Capped was -> capped ?most:(match whole d "cappedMax" with None -> was.most | most -> most) (Option.value ~default:was.size size)
+  | Clustered was -> Clustered { was with expire_after = new_expiry d was.expire_after }
+  | Series was ->
+    let how = Option.value ~default:(Bson.Document []) (Bson.get d "timeseries") in
+    Series { was with span = new_span how was.span; expire_after = new_expiry d was.expire_after }
+  | Ordinary ->
+    if there "cappedSize" || there "cappedMax" then Refused.refuse 72 "Collection must be capped.";
+    if there "expireAfterSeconds" then Refused.refuse 72 "'expireAfterSeconds' option is only supported on collections clustered by _id";
+    Ordinary

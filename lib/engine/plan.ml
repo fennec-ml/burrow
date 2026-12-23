@@ -245,7 +245,7 @@ let usable nodes (i : Catalog.index) =
 let rec search (c : Catalog.collection) nodes sort ~by_id ~limited ~count =
   let of_records () = (candidate nodes ~source:Records ~multikey:false ~cut:c.long_ids ~unique:true [ id_field ], false, c.long_ids, [ id_field ]) in
   let of_index (i : Catalog.index) =
-    (candidate nodes ~source:(Entries i) ~multikey:i.multikey ~cut:i.cut ~unique:i.spec.unique i.spec.fields, i.multikey, i.cut || c.long_ids, i.spec.fields)
+    (candidate nodes ~source:(Entries i) ~multikey:i.multikey ~cut:i.cut ~unique:(Place.unique i.spec) i.spec.fields, i.multikey, i.cut || c.long_ids, i.spec.fields)
   in
   let of_indexes () = List.map of_index (List.filter (usable nodes) c.indexes) in
   let all =

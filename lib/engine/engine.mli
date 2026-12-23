@@ -92,8 +92,21 @@ val collection_opt : t -> ?tx:session -> string -> collection option
 val collection_names : t -> string list
 val name : collection -> string
 
-val create_collection : t -> ?tx:session -> collection -> ?validation:Validation.t -> unit -> unit
-(** Without a document, for who wants to see it listed. *)
+val create_collection : t -> ?tx:session -> collection -> ?validation:Validation.t -> ?kind:Kind.t -> unit -> unit
+(** Without a document: for who wants to see it listed, or another {!Kind} of collection than an ordinary one. Nothing happens if it is
+    there already.
+    @raise Query.Refused.Refused (48) if that is of another kind *)
+
+val kind : collection -> Kind.t
+
+val change_kind : t -> ?tx:session -> collection -> Bson.t -> unit
+(** With options as [collMod] has them: see {!Kind.changed}. *)
+
+val cap : t -> ?tx:session -> collection -> size:int -> unit
+(** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
+
+val uuid : collection -> string
+(** 16 bytes. Another one if it is dropped and comes back. *)
 
 val drop_collection : t -> string -> unit
 (** With its indexes and validation. The {!type-collection} can still be used, and is then new. *)
@@ -141,8 +154,10 @@ val find_one : t -> ?tx:session -> ?sort:Bson.t -> ?skip:int -> ?fields:Bson.t -
 val count : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Bson.t -> int
 val distinct : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string -> Bson.t -> Bson.t list
 
-val aggregate : t -> ?tx:session -> ?pace:(unit -> unit) -> ?vars:Query.Expr.vars -> collection -> Bson.t list -> Bson.t list
-(** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing. *)
+val aggregate :
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> collection -> Bson.t list -> Bson.t list
+(** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing.
+    @param sort [{$natural: -1}], for documents that the pipeline does not begin to sort *)
 
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** Which index a query uses: [stage] is [COLLSCAN], [IXSCAN], [IDHACK] or [OR]. *)
@@ -154,7 +169,10 @@ val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 
 type cursor
 
-val cursor : t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t -> cursor
+val cursor :
+  t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool -> collection -> Bson.t -> cursor
+(** @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}. *)
+
 val next : ?tx:session -> ?pace:(unit -> unit) -> cursor -> int -> Bson.t list
 
 val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> cursor -> docs:int -> bytes:int -> string list
@@ -162,6 +180,13 @@ val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> cursor -> docs:int -> 
 
 val at_end : cursor -> bool
 (** That there may be more does not mean that there is. *)
+
+val await : t -> collection -> seconds:float -> (unit -> 'a option) -> 'a option
+(** Looks, and again after each write to the collection until there is something, or so much time has passed.
+    {[
+      let log = Engine.cursor db ~sort:(Bson.doc [ ("$natural", Bson.int 1) ]) ~tail:true c (Bson.doc []) in
+      Engine.await db c ~seconds:1. (fun () -> match Engine.next log 100 with [] -> None | some -> Some some)
+    ]} *)
 
 val on_scan : (string -> selector:Bson.t -> unit) ref
 (** Told of each query that reads a whole collection to find some of it, for want of an index. For tests; a query with an

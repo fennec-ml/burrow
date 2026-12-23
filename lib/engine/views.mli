@@ -6,6 +6,8 @@
       | people, stages -> Reader.aggregate w catalog people (Aggregate.compile (stages @ mine))
     ]} *)
 
+val is_one : _ Catalog.work -> Catalog.collection -> bool
+
 val below : Catalog.t -> _ Catalog.work -> Catalog.collection -> Catalog.collection * Bson.t list
 (** The collection at the bottom of a view, and the stages of all the views above it. For a collection that is itself, and none.
     @raise Query.Refused.Refused (165) if there are too many above each other *)
