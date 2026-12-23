@@ -34,6 +34,7 @@ enum { LONGEST_KEY = 4096, FEW = 48, TOGETHER = 32, AT_ONCE = 4096 };
 typedef struct {
   MDB_txn *txn;
   MDB_dbi index, records;
+  finder finder;
   frame frame;
   centre centre, opposite;
   double least, most;
@@ -208,7 +209,7 @@ static void fetch(near *s, value path, value test, uint32_t most) {
     if (added < 0) check(ENOMEM);
     if (added) next[n++] = (entry){ .key = key, .sure = w.sure };
   }
-  check(find_all(s->txn, s->records, next, n));
+  check(find_all(&s->finder, s->txn, s->records, next, n));
   s->steps += n;
   s->documents += n;
   for (uint32_t i = 0; i < n; i++) {
