@@ -58,6 +58,7 @@ type 'i t = {
   merged : bool;  (** their runs are merged as if they were of one scan; otherwise one comes after the other *)
   sorted : bool;  (** they give the documents in the order that was asked for *)
   loose : bool;  (** those that are equal in it come by other fields of the index, even if they were to come [as_inserted] *)
+  each : int;  (** only one document for all entries that begin with the same values, so many of them; 0 for every document *)
   exact : bool;  (** and only documents that match *)
   whole : bool;  (** all there is is looked at, to find some of it *)
   instead : (int * 'i t) option;  (** what to do if the first documents, so many, were not enough *)
@@ -107,6 +108,11 @@ val choose_near : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> want
 
 val towards : 'i collection -> Matcher.t -> 'i -> 'i t option
 (** By this index from near to far, if it can do that: for who has begun with it and wants more. *)
+
+val one_of_each : 'i collection -> Matcher.t -> string -> 'i t option
+(** One document for each value that the documents that match have in this field, if there is an index in which one can jump from one value to
+    the next; [instead] is how to look at all of them if those are too many values for that. Only a null has to be looked for by itself, since
+    an entry does not tell it from nothing. *)
 
 val map : ('i -> 'j) -> 'i t -> 'j t
 (** The same with something else for each index. *)

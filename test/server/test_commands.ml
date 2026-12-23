@@ -326,7 +326,17 @@ let%test_unit "a client that wants only what is stable" =
         [ [ ("distinct", s "c"); ("key", s "n") ]; [ ("isMaster", i 1) ]; [ ("findandmodify", s "c"); ("remove", yes) ]; find [ ("tailable", Bool false) ];
           [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
       List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
-        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
+        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ];
+          [ ("$changeStream", d [ ("showExpandedEvents", yes) ]) ] ];
+      let fresh = d [ ("$createObjectId", d []) ] and score = d [ ("$meta", s "textScore") ] in
+      List.iter (fun command -> refused 323 (fun () -> run (command @ strict)))
+        [ find [ ("filter", d [ ("$expr", fresh) ]) ]; find [ ("projection", d [ ("a", fresh) ]) ]; find [ ("sort", d [ ("a", score) ]) ];
+          [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", l [ d [ ("$set", d [ ("a", fresh) ]) ] ]) ] ]) ];
+          [ ("explain", d (find [ ("projection", d [ ("a", fresh) ]) ])) ]; [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("a", s "text") ]); ("name", s "a") ] ]) ] ];
+      let foremost = d [ ("$top", d [ ("output", s "$n"); ("sortBy", d [ ("n", i 1) ]) ]) ] in
+      is "one of many is, one of a list is not" "cursor.firstBatch.0.n" (i 0) (aggregate [ [ ("$group", d [ ("_id", Null); ("n", foremost) ]) ] ]);
+      check "what is only written down" (List.length (batch (aggregate [ [ ("$project", d [ ("a", d [ ("$literal", fresh) ]) ]) ] ])) = 3);
+      ignore (run ([ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("n", i 9) ]); ("u", d [ ("$currentDate", d [ ("a", yes) ]) ]) ] ]) ] @ strict));
       let more = [ ("getMore", cursor (run (find (("batchSize", i 1) :: strict)))); ("collection", s "c") ] in
       refused 347 (fun () -> run more);
       check "a cursor goes on for who says the same" (List.length (batch (run (more @ strict))) = 2);

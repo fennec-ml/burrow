@@ -12,6 +12,7 @@
   test_login
   test_long
   test_mongosh
+  test_oplog
   test_profiler
   test_replication
   test_refusals
@@ -28,6 +29,6 @@
   (glob_files ../conformance/*.txt))
  (flags
   (:standard -open Burrow_core -open Burrow_server__))
- (libraries answers burrow burrow.server eio_main hunt.unit unix)
+ (libraries answers burrow burrow.server burrow.text eio_main hunt.unit unix)
  (preprocess
   (pps hunt.ppx)))

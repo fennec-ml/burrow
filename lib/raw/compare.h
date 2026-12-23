@@ -18,9 +18,4 @@ int compare_long_double(int64_t n, double f);
 static inline int compare_long(int64_t a, int64_t b) { return (a > b) - (a < b); }
 static inline int compare_double(double a, double b) { return a == b ? 0 : a < b ? -1 : a > b ? 1 : (a == a) - (b == b); }
 
-static inline int compare_text(const void *a, size_t n, const void *b, size_t m) {
-  int c = memcmp(a, b, n < m ? n : m);
-  return c ? (c > 0) - (c < 0) : (n > m) - (n < m);
-}
-
 #endif

@@ -51,7 +51,8 @@ like, entry by entry, each with its time. {!Burrow.Replica} does this again and 
 
 {1 Letting others in}
 
-An address with a port lets [mongosh] and drivers in. By default only programs on the same machine reach it.
+An address with a port lets [mongosh] and drivers in. By default only programs on the same machine reach it. {!page-server} is about the server that is a
+program of its own.
 
 - Give it a user. Without one, whoever reaches the port may do everything.
 - For another machine to connect, name the address to listen on, and use [tls], since a password is safe on the way but the documents are not.

@@ -36,6 +36,9 @@ jobs:
       - run: opam install . --deps-only --with-test
       - run: opam exec -- dune build @default @runtest
       - run: opam exec -- dune build --profile release @install
+      # the npm package beside TypeScript, a bundler and MongoDB's classes, as they are today
+      - run: opam exec -- dune build @test/js/registry
+        if: runner.os == 'Linux' && matrix.ocaml == '5.4'
 
   lower-bounds:
     runs-on: ubuntu-latest

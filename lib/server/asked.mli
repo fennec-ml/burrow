@@ -10,6 +10,7 @@ open Burrow
 type purpose =
   | Find
   | Count
+  | Distinct of string  (** the values of this field *)
   | Change of { change : Stages.change; returns : bool  (** the document comes out, as with [findAndModify] *) }
 
 type t = {

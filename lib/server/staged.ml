@@ -17,7 +17,7 @@ let all (ask : Ask.t) e ?vars t =
   Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ?vars ?sort:t.sort t.base t.stages
 
 let results ask e ?vars t =
-  Batches.during ("aggregate command on namespace: " ^ t.ns) ~understood:(fun () -> ignore (compile ask ?vars t)) (fun () -> all ask e ?vars t)
+  Batches.during (Batches.command "aggregate" t.ns) ~understood:(fun () -> ignore (compile ask ?vars t)) (fun () -> all ask e ?vars t)
 
 let needed rest : Bson.t =
   let shown name shown = (name, Bson.Int (if shown then 1 else 0)) in

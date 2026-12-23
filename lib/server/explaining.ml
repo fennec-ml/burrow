@@ -19,7 +19,11 @@ let came_out (ask : Ask.t) (asked : Asked.t) =
   match (asked.base, asked.staged) with
   | None, _ -> 0
   | Some (e, _), Some staged -> List.length (Staged.all ask e ?vars:(Ask.vars ask ask.cmd) staged)
-  | Some (e, c), None -> if ask.name = "count" then Reading.all_of ask else found ask asked e c
+  | Some (e, c), None -> (
+    match ask.name with
+    | "count" -> Reading.all_of ask
+    | "distinct" -> List.length (Reading.different_values ask)
+    | _ -> found ask asked e c)
 
 type ran = { given : int; ms : int; failed : Answer.error option }
 
@@ -187,6 +191,8 @@ let run ~fields_of (ask : Ask.t) =
   (match Fields.text cmd "$db" with
    | Some db when db <> ask.db -> Refused.refuse 73 "Mismatched $db in explain command. Expected %s but got %s" ask.db db
    | _ -> ());
+  let is_strict = Stable.is_strict ask.cmd in
   let ask = { ask with cmd; name = (match cmd with Document ((name, _) :: _) -> name | _ -> "") } in
   check ~fields_of ask;
+  if is_strict then Stable.check_inside ~name:ask.name cmd;
   explain ask ~verbosity

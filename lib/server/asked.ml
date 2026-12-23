@@ -1,7 +1,7 @@
 open Burrow
 open Query
 
-type purpose = Find | Count | Change of { change : Stages.change; returns : bool }
+type purpose = Find | Count | Distinct of string | Change of { change : Stages.change; returns : bool }
 
 type t = {
   purpose : purpose;
@@ -87,7 +87,7 @@ let of_command (ask : Ask.t) =
   | "count" ->
     let limit = some_limit (Option.map abs (Option.bind (Bson.get cmd "limit") Fields.whole)) in
     look ~purpose:Count ?skip ?limit ~stages:(fun stages -> stages @ [ Bson.doc [ ("$count", Bson.str "n") ] ]) (doc "query")
-  | "distinct" -> look (doc "query")
+  | "distinct" -> look ~purpose:(Distinct (Option.value ~default:"" (Fields.text cmd "key"))) (doc "query")
   | _ ->
     let change : Stages.change = if Fields.flag cmd "remove" then Delete { multi = false } else Update { upsert = Fields.flag cmd "upsert" } in
     look ~purpose:(Change { change; returns = true }) ~sort ~fields:(doc "fields") ~limit:1 (doc "query")
@@ -103,7 +103,9 @@ let of_statement (ask : Ask.t) s =
 
 let plan (ask : Ask.t) t =
   let { Stages.sort; skip; limit; hint; min; max; _ } = t.looks_for in
-  Option.bind t.base (fun (e, c) -> Engine.plan e ?tx:(Ask.tx ask) ?hint ?min ?max ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit c t.selector)
+  let distinct = match t.purpose with Distinct key -> Some key | Find | Count | Change _ -> None in
+  Option.bind t.base (fun (e, c) ->
+      Engine.plan e ?tx:(Ask.tx ask) ?hint ?min ?max ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit ?distinct c t.selector)
 
 let in_full t (plan : Stages.plan option) =
   match plan with
@@ -113,6 +115,6 @@ let in_full t (plan : Stages.plan option) =
 
 let stages t ?work plan =
   match t.purpose with
-  | Find -> Stages.find ?work t.looks_for plan
+  | Find | Distinct _ -> Stages.find ?work t.looks_for plan
   | Count -> Stages.count ?work t.looks_for plan
   | Change { change; returns } -> Stages.change ?work ~returns t.looks_for change plan

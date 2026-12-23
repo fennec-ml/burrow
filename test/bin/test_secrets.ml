@@ -31,10 +31,15 @@ let%test_unit "the first user is made from this machine, and stays" =
 let now = Unix.gettimeofday ()
 let at days = Option.get (Ptime.of_float_s (now +. (days *. 86400.)))
 
+(* {CN: name} in DER, for x509 has other types for it in each version *)
+let subject_of name =
+  let is tag parts = let all = String.concat "" parts in Printf.sprintf "%c%c%s" (Char.chr tag) (Char.chr (String.length all)) all in
+  let common_name = "\x06\x03\x55\x04\x03" in
+  Result.get_ok (X509.Distinguished_name.decode_der (is 0x30 [ is 0x31 [ is 0x30 [ common_name; is 0x0c [ name ] ] ] ]))
+
 (* [by] signs it, or it does so itself *)
 let certificate ?by ?extensions name =
-  let key = X509.Private_key.generate `P256 in
-  let subject = X509.Distinguished_name.[ Relative_distinguished_name.singleton (CN name) ] in
+  let key = X509.Private_key.generate `P256 and subject = subject_of name in
   let request = Result.get_ok (X509.Signing_request.create subject key) in
   let issuer, signs = Option.value ~default:(subject, key) by in
   let signed = Result.get_ok (X509.Signing_request.sign request ~valid_from:(at (-1.)) ~valid_until:(at 1.) ?extensions signs issuer) in

@@ -237,13 +237,14 @@ let to_write = function
   | Writing w -> going_on w.txn; w
   | Reading _ -> Query.Refused.refuse 20 "nothing can be written into a snapshot"
 
+let accompany (w : _ Catalog.work) pace effort hint = w.pace <- pace; w.effort <- effort; w.hint <- hint
+
 let accompanied (w : _ Catalog.work) ?pace ?effort ?hint f =
   if pace = None && effort = None && hint = None then f w
   else begin
-    let set pace effort hint = w.pace <- pace; w.effort <- effort; w.hint <- hint in
     let { Catalog.pace = pace_before; effort = effort_before; hint = hint_before; _ } = w in
-    set pace effort hint;
-    Fun.protect (fun () -> f w) ~finally:(fun () -> set pace_before effort_before hint_before)
+    accompany w pace effort hint;
+    Fun.protect (fun () -> f w) ~finally:(fun () -> accompany w pace_before effort_before hint_before)
   end
 
 let index_of ?min ?max (c : collection) hint =
@@ -340,14 +341,15 @@ let rec within t ~using f =
 
 let reading t ?tx ?pace ?effort ?hint (f : [ `R | `W ] Catalog.work -> 'a) : 'a =
   if Atomic.get t.closed then raise Closed;
-  let f w = accompanied w ?pace ?effort ?hint f in
+  (* nothing has to be put back into a transaction that is over right after *)
+  let own w = accompany w pace effort hint; f w in
   match tx with
-  | None -> within t ~using:(Store.read t.store) f
-  | Some (Writing w) -> going_on w.txn; Catalog.settle w; f (w :> [ `R | `W ] Catalog.work)
+  | None -> within t ~using:(Store.read t.store) own
+  | Some (Writing w) -> going_on w.txn; Catalog.settle w; accompanied (w :> [ `R | `W ] Catalog.work) ?pace ?effort ?hint f
   | Some (Reading { at; turn }) -> (
     going_on at;
     let as_it_was () = Atomic.get t.turn = turn in
-    match if as_it_was () then Some (Store.go_on t.store at (fun txn -> f (Catalog.work (txn :> [ `R | `W ] Store.txn)))) else None with
+    match if as_it_was () then Some (Store.go_on t.store at (fun txn -> own (Catalog.work (txn :> [ `R | `W ] Store.txn)))) else None with
     | Some x when as_it_was () -> x
     | exception e when as_it_was () -> raise e
     | _ -> Query.Refused.refuse 246 "a collection or an index has changed since the snapshot was made")
@@ -407,9 +409,9 @@ let from_view t w ?vars ?sort c stages =
   w.hint <- Option.map (fun hint -> { hint with Catalog.on = c.name }) w.hint;
   Reader.aggregate ?most:t.most ?vars ?sort w t.catalog c pipeline
 
-let find t ?tx ?effort ?hint ?sort ?skip ?limit ?fields c selector =
+let find t ?tx ?pace ?effort ?hint ?sort ?skip ?limit ?fields c selector =
   let q = query ?sort ?skip ?limit ?fields selector in
-  reading t ?tx ?effort ?hint:(index_of c hint) (fun w ->
+  reading t ?tx ?pace ?effort ?hint:(index_of c hint) (fun w ->
       if Views.is_one w c then from_view t w ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector)
       else Reader.find ?most:t.most w c q ~give:(Reader.project q))
 
@@ -453,9 +455,9 @@ let aggregate_over t ?tx ?pace ?effort ?vars docs stages =
   let run w = Reader.aggregate_over ?most:t.most w t.catalog docs pipeline in
   match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace ?effort run | Some o -> write_out t ?tx ?pace ?effort o run
 
-let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit c selector =
+let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?distinct c selector =
   let q = query ?vars ?sort ?skip ?limit selector in
-  reading t ?tx ?hint:(index_of ?min ?max c hint) (fun w -> Views.refuse w c; Reader.plan w c q)
+  reading t ?tx ?hint:(index_of ?min ?max c hint) (fun w -> Views.refuse w c; Reader.plan w c ?distinct q)
 
 let explain t ?sort ?limit c selector =
   reading t (fun w ->
@@ -693,8 +695,8 @@ let build t ?tx ?pace c wanted ~logged =
 
 let create_indexes t ?tx ?pace c specs = build t ?tx ?pace c specs ~logged:true
 
-let ensure_index ?partial ?expire_after ?options t ?tx c ~name ~keys ~unique ~sparse =
-  create_indexes t ?tx c [ Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options keys ]
+let ensure_index ?partial ?expire_after ?options t ?tx ?pace c ~name ~keys ~unique ~sparse =
+  create_indexes t ?tx ?pace c [ Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options keys ]
 
 let drop_index t ?tx c ~name =
   Option.iter
@@ -721,8 +723,8 @@ let modify t ?tx c options =
 
 let set_validation t ?tx c v = if not (Bson.same (Validation.all v) (Validation.all c.Catalog.validation)) then modify t ?tx c (Validation.all v)
 
-let create_collection t ?tx (c : collection) ?validation ?(images = false) ?(kind = Kind.ordinary) () =
-  change t ?tx (fun w -> Collections.create t.write w c validation ~images kind);
+let create_collection t ?tx ?uuid (c : collection) ?validation ?(images = false) ?(kind = Kind.ordinary) () =
+  change t ?tx (fun w -> Collections.create t.write w c ?uuid validation ~images kind);
   watch_expiry t
 
 let cap t ?tx c ~size = change t ?tx (fun w -> Collections.cap t.write w c ~size)
@@ -768,6 +770,10 @@ let keep_log t reach =
 let sure t = catch_up t; Commits.sure t.commits
 let oplog_last ?tx t = match tx with None -> (sure t).place | Some _ -> reading t ?tx (fun w -> Oplog.last t.log w.txn)
 let oplog_first t = reading t (fun w -> Oplog.first t.log w.txn)
+
+let oplog_sizes t =
+  let documents, bytes = reading t (fun w -> Oplog.size t.log w.txn) in
+  { documents; weight = bytes; exact = true; bytes; index_bytes = [] }
 
 let settle t time = if not (Store.settle (store t) time) then submit t ~alone:true ignore
 

@@ -90,6 +90,11 @@ let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~r
       { (Plan.within (fun _ -> range) (choose (insisting index selector all))) with whole = false }
   | _ -> choose all
 
+let one_of_each (w : _ Catalog.work) (c : Catalog.collection) records selector name =
+  let all = collection w c records in
+  let all = match w.hint with Some { on; index; _ } when String.equal on c.name -> insisting (named w c all index) selector all | _ -> all in
+  Option.map Index.fitting (Plan.one_of_each all selector name)
+
 let choose w (c : Catalog.collection) records selector order ~reading ~wanted =
   let plan = plan w c records selector order ~reading ~wanted in
   if plan.whole then !on_scan c.name ~selector:(Matcher.source selector);
@@ -136,7 +141,7 @@ let scan (w : _ Catalog.work) records ?at_once { plan; look } =
   let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
   let whole = if plan.exact then max_int else Index.whole (Entries ()) in
   let tell look scan = Effort.read look (passed plan (Scan.passed scan)) ~documents:(Scan.documents scan) in
-  Store.scan w.txn ~records ~how:{ once; each = 0; whole } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
+  Store.scan w.txn ~records ~how:{ once; each = plan.each; whole } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
 
 let nearest (w : _ Catalog.work) records ~at_once ?behind { look; _ } (n : Catalog.index Plan.nearest) centre =
   let way : Near.way =
