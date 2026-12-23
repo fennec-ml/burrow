@@ -44,7 +44,7 @@ let percentiles c =
   let ps, make =
     if median then ([ 0.5 ], List.hd)
     else
-      match build c (get "p" parts) with
+      match build (at_once c) (get "p" parts) with
       | Constant (Array (_ :: _ as l)) -> (List.map (share c.op) l, fun l -> Bson.Array l)
       | Constant v -> needs 7750301 c.op shares v
       | Computed _ -> refuse 7750300 "%s needs constants as 'p'" c.op

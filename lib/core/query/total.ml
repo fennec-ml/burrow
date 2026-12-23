@@ -20,11 +20,11 @@ let make () = given (floats ()) ~ints:0 ~longs:0 ~doubles:0
 let count t = t.ints + t.longs + t.doubles + t.decimals
 let is_whole t = t.doubles + t.decimals = 0
 
-(* first into what was lost and then into the sum; each addition also gives, exactly, what its rounding took *)
+(* First what was lost comes to the number, which is taken for the larger of the two, and then both into the sum. Each addition also
+   gives what its rounding took. *)
 let[@inline] add_float t x =
   let part = x +. t.lost in
-  let back = part -. x in
-  let taken = x -. (part -. back) +. (t.lost -. back) in
+  let taken = t.lost -. (part -. x) in
   let whole = t.sum +. part in
   let back = whole -. t.sum in
   t.lost <- taken +. (t.sum -. (whole -. back) +. (part -. back));
@@ -64,6 +64,11 @@ let add t v = change t v 1
 let remove t v = change t v (-1)
 let float { sum; plain; _ } = if Float.is_nan sum then plain else sum
 
+let clear f =
+  f.sum <- 0.;
+  f.lost <- 0.;
+  f.plain <- 0.
+
 (* what the numbers that are not finite make of the sum *)
 let wild t =
   if t.nan > 0 || (t.infinite > 0 && t.negative > 0) then Some Float.nan
@@ -90,9 +95,10 @@ let long { sum; lost; _ } =
     Some (Int64.add (if sum = two_63 then Int64.min_int else Int64.of_float sum) (Int64.of_float lost))
   else None
 
+(* a kind can leave more often than it came: what a product was as it came can be another kind as it goes *)
 let sum t : Bson.t =
-  if t.decimals > 0 then Decimal128 (Decimal.to_string (decimal t))
-  else if t.doubles > 0 then Float (double t)
+  if t.decimals <> 0 then Decimal128 (Decimal.to_string (decimal t))
+  else if t.doubles <> 0 then Float (double t)
   else match long t.floats with Some n -> if t.longs = 0 then Num.of_int64 n else Int64 n | None -> Float (float t.floats)
 
 let average t : Bson.t =

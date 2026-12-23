@@ -5,7 +5,12 @@ type work = [ `W ] Catalog.work
 type updated = { matched : int; modified : int; upserted : Bson.t option }
 
 let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
+let is_date = function Some (Bson.Date _) -> true | _ -> false
+
 let validate (w : work) (c : Catalog.collection) ?before doc =
+  (match Catalog.kind w c with
+   | Series { time; _ } when not (is_date (Bson.get doc time)) -> Refused.refuse 2 "'%s' must be present and contain a valid BSON UTC datetime value" time
+   | _ -> ());
   match c.validation with
   | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
   | _ -> ()

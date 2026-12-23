@@ -57,6 +57,17 @@ let rec map f plan =
   { plan with scans = List.map scan plan.scans; nearest = Option.map (fun n -> { n with index = f n.index }) plan.nearest;
     instead = Option.map (fun (most, other) -> (most, map f other)) plan.instead }
 
+let rec within range plan =
+  let scan s =
+    let { lo; hi } = range s in
+    let both r =
+      let lo = max r.lo lo and hi = match (r.hi, hi) with Some a, Some b -> Some (min a b) | None, one | one, None -> one in
+      match hi with Some hi when String.compare hi lo <= 0 -> None | _ -> Some { lo; hi }
+    in
+    { s with runs = List.map (fun r -> { r with ranges = List.filter_map both r.ranges; inside = List.filter_map both r.inside }) s.runs }
+  in
+  { plan with scans = List.map scan plan.scans; instead = Option.map (fun (most, other) -> (most, within range other)) plan.instead }
+
 (* What is inside of an area need not be asked about its place. That is the value where the runs end, of which nothing else is asked. *)
 let parts scan =
   let rec without = function { within = []; place = Some _; _ } as v :: rest -> { v with place = None } :: rest | v :: rest -> v :: without rest | [] -> [] in
@@ -267,7 +278,8 @@ let joined c =
 let way t sort (c : _ candidate) =
   let one_place = match c.scan.source with Records -> not c.narrow | Entries _ -> List.for_all (function _, One _ -> true | _ -> false) c.columns in
   let one = c.certain && List.compare_length_with c.scan.runs 1 <= 0 in
-  { through = [ joined c ]; merged = false; sorted = one || (sort = [] && ((not t.as_inserted) || one_place)); loose = false; exact = c.exact;
+  (* one document is sorted too, for that can be refused *)
+  { through = [ joined c ]; merged = false; sorted = sort = [] && ((not t.as_inserted) || one || one_place); loose = false; exact = c.exact;
     narrow = c.narrow; sure = c.certain; order = []; width = List.length c.columns }
 
 let ordered t ~cut sort c =
@@ -448,24 +460,26 @@ let from_near_to_far t nodes (near : Matcher.near) ~wanted =
         if Option.value there.scan.expected ~default:0 * t.costs.fetched <= most then nearest None else other
 
 let choose t selector order ~reading ~wanted =
-  let nodes = Facts.conjuncts (Matcher.simplified selector) and sort = Sorter.fields order in
   let of_records ranges ~points ~backwards ~exact ~whole =
     { scans = [ { source = Records; runs = [ { prefix = 0; ranges; inside = [] } ]; points; values = []; backwards; once = false; certain = exact; expected = None } ];
       nearest = None; merged = false; sorted = true; loose = false; exact; whole; instead = None }
   in
-  match nodes with
+  match Matcher.id selector with
   (* the most frequent query of all, which needs no thought *)
-  | [ Field ("_id", Eq v) ] when t.by_id && (match v with Array _ -> false | _ -> true) && not (Sorter.natural order) -> of_records [ point (Key_codec.encode v) ] ~points:true ~backwards:false ~exact:true ~whole:false
-  (* no document meets it *)
-  | [ Or [] ] -> of_records [] ~points:true ~backwards:false ~exact:true ~whole:false
-  | _ when Sorter.natural order || (nodes = [] && sort = [] && not t.insisted) ->
-    of_records [ everything ] ~points:false ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
+  | Some id when t.by_id && not (Sorter.natural order) -> of_records [ point (Key_codec.encode id) ] ~points:true ~backwards:false ~exact:true ~whole:false
   | _ -> (
-    match Matcher.near selector with
-    | Some near when t.by_distance && sort = [] && reading -> from_near_to_far t nodes near ~wanted
-    | Some near when t.by_distance && List.for_all (fun i -> Option.is_none (toward t nodes near i)) t.indexes ->
-      Refused.refuse 291 "unable to find index for $geoNear query"
-    | _ -> search t nodes sort ~reading ~wanted)
+    let nodes = Facts.conjuncts (Matcher.simplified selector) and sort = Sorter.fields order in
+    match nodes with
+    (* no document meets it *)
+    | [ Or [] ] -> of_records [] ~points:true ~backwards:false ~exact:true ~whole:false
+    | _ when Sorter.natural order || (nodes = [] && sort = [] && not t.insisted) ->
+      of_records [ everything ] ~points:false ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
+    | _ -> (
+      match Matcher.near selector with
+      | Some near when t.by_distance && sort = [] && reading -> from_near_to_far t nodes near ~wanted
+      | Some near when t.by_distance && List.for_all (fun i -> Option.is_none (toward t nodes near i)) t.indexes ->
+        Refused.refuse 291 "unable to find index for $geoNear query"
+      | _ -> search t nodes sort ~reading ~wanted))
 
 let explain t { scans; nearest; merged; _ } : Bson.t =
   let stage scan : Bson.t =

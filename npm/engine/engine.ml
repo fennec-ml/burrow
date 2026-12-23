@@ -71,6 +71,8 @@ let how_many cursor =
   let n = max 0 (Minimongo.count cursor - skip) in
   int (if limit = 0 then n else min n limit)
 
+let explain cursor = value Bson.(doc [ ("queryPlanner", doc [ ("winningPlan", Minimongo.explain cursor) ]) ]) undefined
+
 let distinct c key selector big =
   values big (Minimongo.distinct (Lists.data c) ~key:(to_text key) ~selector:(Value.selector selector) ())
 
@@ -204,6 +206,7 @@ let () =
        ("value", two value);
        ("show", four show);
        ("count", one how_many);
+       ("explain", one explain);
        ("distinct", four distinct);
        ("aggregate", four aggregate);
        ("createIndex", three (fun c keys options -> text (Index.create c keys options)));

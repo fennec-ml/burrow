@@ -3,7 +3,8 @@
 #
 # From source, so that a program depends on nothing that is not on every machine, and with the TLS of the system (Secure Transport
 # on macOS, OpenSSL on Linux), so that it trusts the certificates that the system trusts. Without snappy and zstd, which would be
-# two more libraries: servers know zlib too, and what no one of the two knows is not used. Kerberos would need a library as well.
+# two more libraries: servers know zlib too, and what one of the two does not know is not used. Kerberos would need a library as well.
+# Without counters, which every program would leave behind as a file in /dev/shm.
 set -eu
 
 version=2.6.1
@@ -50,7 +51,7 @@ tar xzf "$tarball" -C "$work/src" --strip-components=1
 cmake -S "$work/src" -B "$work/build" -G "Unix Makefiles" \
   -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
   -DENABLE_STATIC=ON -DENABLE_SHARED=OFF -DENABLE_PIC=ON -DENABLE_SSL=$ssl -DENABLE_SRV=ON -DENABLE_ZLIB=BUNDLED \
-  -DENABLE_SASL=OFF -DENABLE_SNAPPY=OFF -DENABLE_ZSTD=OFF -DENABLE_CLIENT_SIDE_ENCRYPTION=OFF -DENABLE_MONGODB_AWS_AUTH=ON \
+  -DENABLE_SASL=OFF -DENABLE_SNAPPY=OFF -DENABLE_ZSTD=OFF -DENABLE_CLIENT_SIDE_ENCRYPTION=OFF -DENABLE_MONGODB_AWS_AUTH=ON -DENABLE_SHM_COUNTERS=OFF \
   -DENABLE_TESTS=OFF -DENABLE_EXAMPLES=OFF -DENABLE_MAN_PAGES=OFF -DENABLE_HTML_DOCS=OFF -DENABLE_UNINSTALL=OFF >&2
 cmake --build "$work/build" --parallel "$(getconf _NPROCESSORS_ONLN)" >&2
 cmake --install "$work/build" >&2

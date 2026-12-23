@@ -3,4 +3,5 @@
 (copy_files engine/engine.js)
 
 (copy_files
- (files ../{index,collection,cursor,database,ejson,functions,transaction,values}.js))
+ (files
+  ../{index,collection,cursor,database,ejson,functions,transaction,values}.js))

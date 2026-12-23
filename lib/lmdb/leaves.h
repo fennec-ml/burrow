@@ -8,6 +8,15 @@
 
 #include "lmdb.h"
 
+/* so they are called in the program, which can have functions with such names of its own */
+#define find_all burrow_find_all
+#define walk_around burrow_walk_around
+#define walk_estimate burrow_walk_estimate
+#define walk_next burrow_walk_next
+#define walk_skip burrow_walk_skip
+#define walk_start burrow_walk_start
+#define walk_to burrow_walk_to
+
 typedef struct { MDB_val key, data; int sure; /* for whoever reads them, nothing here looks at it */ } entry;
 
 /* A way through a table. LMDB does not know of it, so there is nothing to close. One with only zeros in it is at its end. */

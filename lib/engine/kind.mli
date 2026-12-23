@@ -31,7 +31,8 @@ val capped : ?most:int -> int -> t
 
 val clustered : ?name:string -> ?expire_after:int -> unit -> t
 val series : ?meta:string -> ?span:span -> ?expire_after:int -> string -> t
-(** Of measurements that have their time in this field, and what was measured in [meta]. *)
+(** Of measurements that have their time in this field, and what was measured in [meta]. If they have that, there is an index on both
+    from the beginning. *)
 
 val span : ?granularity:string -> ?every:int -> ?rounding:int -> unit -> span
 (** By MongoDB's name, or in seconds, which have to be given twice there. *)

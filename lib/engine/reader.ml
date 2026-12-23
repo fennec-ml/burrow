@@ -172,14 +172,9 @@ let as_they_lie (q : Observer.query) (plan : Way.plan) =
   | [ { source = Records; runs = [ _ ]; _ } ] -> plan.sorted && q.skip = 0 && q.limit = 0 && Matcher.near q.selector = None
   | _ -> false
 
-let behind key (plan : Way.plan) =
-  let next = key ^ "\000" in
-  let clip backwards (r : Store.range) =
-    if backwards then if String.compare r.lo key >= 0 then None else Some { r with hi = Some (match r.hi with Some hi when hi < key -> hi | _ -> key) }
-    else match r.hi with Some hi when String.compare hi next <= 0 -> None | _ -> Some { r with lo = max r.lo next }
-  in
-  let scan (s : _ Plan.scan) = { s with runs = List.map (fun (r : Plan.run) -> { r with ranges = List.filter_map (clip s.backwards) r.ranges }) s.runs } in
-  if key = "" then plan else { plan with scans = List.map scan plan.scans }
+let behind key plan =
+  let there (s : _ Plan.scan) : Plan.range = if s.backwards then { lo = ""; hi = Some key } else { lo = key ^ "\000"; hi = None } in
+  if key = "" then plan else Plan.within there plan
 
 let take ~docs ~bytes ~give ~size batches =
   let rec go n used taken batch batches =
