@@ -50,8 +50,8 @@ let tell_change l f = l.told <- true; tell l f
 
 let order l doc place (other : placed) =
   let c =
-    match Query.Matcher.nearest l.query.selector with
-    | Some distance when Query.Sorter.fields l.query.order = [] -> Float.compare (distance doc) (distance other.row.doc)
+    match Query.Matcher.near l.query.selector with
+    | Some near when Query.Sorter.fields l.query.order = [] -> let distance = Query.Matcher.distance near in Float.compare (distance doc) (distance other.row.doc)
     | _ -> Query.Sorter.compare l.query.order doc other.row.doc
   in
   if c <> 0 then c else if Query.Sorter.backwards l.query.order then Int.compare other.place place else Int.compare place other.place

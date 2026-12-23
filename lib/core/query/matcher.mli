@@ -37,6 +37,9 @@ type near = { field : string; centre : Geo.centre; others : t  (** what else is 
 val near : t -> near option
 (** From where the documents are to come, from near to far, if the selector has a [$near]. *)
 
+val distance : near -> Bson.t -> float
+(** How far the nearest place of a document is, and infinity if it has none. *)
+
 (** {2 What a selector says}
 
     The planner and upserts read these, and lib/raw reads them from C: it knows the order of the constructors and of their

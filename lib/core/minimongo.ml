@@ -90,10 +90,10 @@ type cursor = { coll : t; query : Observer.query }
 let of_query coll q = { coll; query = Observer.query q }
 let find t ?selector ?sort ?skip ?limit ?fields () = of_query t (Backend.query ?selector ?sort ?skip ?limit ?fields ())
 
-let from_near_to_far s ~limit { Matcher.field; centre; others } =
-  let nearest = Best.make limit (fun (a, _) (b, _) -> Float.compare a b) and path = Path.parse field in
-  let add (at, doc) = let d = fst (Geo.nearest centre path doc) in if Geo.is_in_range centre d then Best.add nearest (d, (at, doc)) in
-  Seq.iter add (matching s others);
+let from_near_to_far s ~limit (near : Matcher.near) =
+  let nearest = Best.make limit (fun (a, _) (b, _) -> Float.compare a b) and distance = Matcher.distance near in
+  let add (at, doc) = let d = distance doc in if Geo.is_in_range near.centre d then Best.add nearest (d, (at, doc)) in
+  Seq.iter add (matching s near.others);
   Seq.map snd (List.to_seq (Best.list nearest))
 
 (* what a query finds, each document with its place *)
