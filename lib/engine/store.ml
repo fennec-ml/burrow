@@ -39,7 +39,7 @@ let rec directory ?(sync = false) dir =
 let opened : (string, unit) Hashtbl.t = Hashtbl.create 8
 let opening = Mutex.create ()
 
-let open_ ?(map_size = 1 lsl 40) ?(max_dbs = 4096) ?(durability = Full) dir =
+let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
   let syncs = durability <> No_sync in
   let dir = directory ~sync:syncs dir in
   Mutex.protect opening (fun () ->
