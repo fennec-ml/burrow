@@ -35,18 +35,24 @@ let whole word =
     Buffer.contents result
   end
 
-let stem ?(case = false) ?diacritics language word =
-  let word = whole word in
-  let word = if case then word else Letters.fold ~turkish:language.turkish ~diacritics:true word in
-  Letters.fold ~case:true ?diacritics (language.stem word)
+(* as the stop words and the stemmers want it *)
+let small language word = Letters.fold ~turkish:language.turkish ~diacritics:true (whole word)
 
-let leaves_out language word =
-  let word = Letters.fold ~turkish:language.turkish ~diacritics:true (whole word) in
+let stem ?(case = false) ?diacritics language word =
+  Letters.fold ~case:true ?diacritics (language.stem (if case then whole word else small language word))
+
+let is_stop_word language small =
   let words = language.stop_words in
   let rec search low high =
     low < high
     &&
     let middle = (low + high) / 2 in
-    match String.compare word words.(middle) with 0 -> true | order when order < 0 -> search low middle | _ -> search (middle + 1) high
+    match String.compare small words.(middle) with 0 -> true | order when order < 0 -> search low middle | _ -> search (middle + 1) high
   in
-  word = "" || search 0 (Array.length words)
+  small = "" || search 0 (Array.length words)
+
+let leaves_out language word = is_stop_word language (small language word)
+
+let known_by language word =
+  let small = small language word in
+  if is_stop_word language small then None else Some (Letters.fold ~case:true (language.stem small), Letters.fold ~case:true small)

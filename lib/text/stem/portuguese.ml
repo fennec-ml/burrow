@@ -66,12 +66,15 @@ let residual_form rv word =
   | Some (at, `C) -> upto word at ^ "c"
   | _ -> word
 
+let tildes_apart = replace [ ("ã", "a~"); ("õ", "o~") ]
+let tildes_above = replace [ ("a~", "ã"); ("o~", "õ") ]
+
 let stem word =
-  let word = replace [ ("ã", "a~"); ("õ", "o~") ] word in
+  let word = tildes_apart word in
   let rv = romance_region vowels word and r1, r2 = regions vowels word in
   let word =
     match match standard_suffix rv r1 r2 word with Some word -> Some word | None -> verb_suffix rv word with
     | Some word -> cut_ci rv word
     | None -> residual_suffix rv word
   in
-  residual_form rv word |> replace [ ("a~", "ã"); ("o~", "õ") ]
+  tildes_above (residual_form rv word)
