@@ -4,6 +4,8 @@ open Bson
 
 type Burrow_db.Driver.raw += Transaction of { tx : Client.transaction; mutable changed : string list }
 
+let written answer = Client.stamp answer "operationTime"
+
 let number answer name = Option.value ~default:0 (get_int answer name)
 
 (* a missing collection or index, for what is content if there is none *)
@@ -20,20 +22,20 @@ let writes stages = match List.rev stages with Document ((("$out" | "$merge"), _
 (* [reads] is for outside a transaction, where another server than the primary may answer *)
 let ops ~db ~name way ~(reads : Client.kind) ~wrote : Burrow_db.Driver.ops =
   let run kind verb fields = Client.ask way kind ~db ((verb, String name) :: fields) in
-  let aggregate stages = Client.all way (if writes stages then Plain else reads) ~db [ ("aggregate", String name); ("pipeline", Array stages) ] in
-  { insert = (fun d -> ignore (run Write "insert" [ ("documents", Array [ d ]) ]); wrote name);
+  let aggregate stages = Client.all way (if writes stages then Write else reads) ~db [ ("aggregate", String name); ("pipeline", Array stages) ] in
+  { insert = (fun d -> wrote (run Once "insert" [ ("documents", Array [ d ]) ]));
     update =
       (fun ~multi ~upsert ?filters q u ->
         let filters = match filters with Some (_ :: _ as l) -> [ ("arrayFilters", Array l) ] | _ -> [] in
         let one = Document ([ ("q", q); ("u", u); ("multi", Bool multi); ("upsert", Bool upsert) ] @ filters) in
-        let answer = run Write "update" [ ("updates", Array [ one ]) ] in
-        if number answer "nModified" > 0 || get answer "upserted" <> None then wrote name;
+        let answer = run (if multi then Write else Once) "update" [ ("updates", Array [ one ]) ] in
+        if number answer "nModified" > 0 || get answer "upserted" <> None then wrote answer;
         number answer "n");
     remove =
       (fun q ->
-        let n = number (run Write "delete" [ ("deletes", Array [ Document [ ("q", q); ("limit", Int 0) ] ]) ]) "n" in
-        if n > 0 then wrote name;
-        n);
+        let answer = run Write "delete" [ ("deletes", Array [ Document [ ("q", q); ("limit", Int 0) ] ]) ] in
+        if number answer "n" > 0 then wrote answer;
+        number answer "n");
     find = (fun q -> Client.all way reads ~db (find_command name q));
     iter = (fun q ~size f -> Client.batches way reads ~db ~size (find_command name q) (List.iter f));
     (* and not the command count, which a transaction does not have *)
@@ -68,14 +70,14 @@ let index_names client ~db name =
 let collection client live ~db name : Burrow_db.Driver.collection =
   let run = Client.run client ~db in
   let any = Client.any client in
-  { direct = ops ~db ~name any ~reads:Read ~wrote:(Live.wrote live);
+  { direct = ops ~db ~name any ~reads:Read ~wrote:(fun answer -> Live.wrote live name ~at:(written answer));
     within =
       (function
        | Transaction t ->
-         let wrote name = if not (List.mem name t.changed) then t.changed <- name :: t.changed in
+         let wrote _ = if not (List.mem name t.changed) then t.changed <- name :: t.changed in
          ops ~db ~name (Client.within t.tx) ~reads:Plain ~wrote
        | _ -> invalid_arg "Burrow_mongoc: a transaction of another driver");
-    observe_changes = (fun q -> Live.observe live name q ~find:(fun q -> Client.all any Plain ~db (find_command name q)));
+    observe_changes = Live.observe live name ~command:(find_command name);
     fence = Live.fence live name;
     ensure_index = ensure_index run name;
     drop_index = (fun ~name:index -> unless_missing () (fun () -> ignore (run [ ("dropIndexes", String name); ("index", String index) ])));
@@ -91,7 +93,7 @@ let connect ~sw ~uri ~db : Burrow_db.Driver.database =
         let tx = Client.begin_ client in
         let raw = Transaction { tx; changed = [] } in
         let commit () =
-          Client.commit tx;
-          match raw with Transaction t -> List.iter (Live.wrote live) t.changed | _ -> ()
+          let at = written (Client.commit tx) in
+          match raw with Transaction t -> List.iter (Live.wrote live ~at) t.changed | _ -> ()
         in
         { raw; commit; abort = (fun () -> Client.abort tx) }) }
