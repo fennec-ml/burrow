@@ -231,7 +231,8 @@ let%test_unit "what an index has of a document, instead of the document" =
       gives "{a: 1}" [ ("a", i 1) ];
       gives "{a: null}" [ ("a", Bson.Null) ];
       gives "{a: 1} {a: 3} {a: 4}" [ ("a", from 0) ];
-      gives "{a: 5} {a: 3} {a: 1}" [ ("a", from 0) ] ~more:[ ("sort", d [ ("a", i (-1)) ]) ];
+      gives "{a: 4}" [ ("a", from 4) ] ~more:[ ("sort", d [ ("a", i (-1)) ]) ];
+      gives "{a: 5} {a: 3} {a: 1} {a: null}" [] ~more:[ ("sort", d [ ("a", i (-1)) ]) ];
       gives "{a: null} {a: 1} {a: 3} {a: 4}" [] ~more:[ sort "a" ];
       gives "{a: 1}" [] ~more:[ sort "a"; ("skip", i 1); ("limit", i 1) ];
       gives "{b: 7, a: null} {b: 5, a: 1} {b: 2, a: 3}" [ ("b", from 1) ];
@@ -246,6 +247,9 @@ let%test_unit "what an index has of a document, instead of the document" =
       ignore (run (insert [ d [ ("_id", i 5); ("a", l [ i 2; i 9 ]); ("b", i 3) ] ]));
       gives "{b: 3, a: 9}" [ ("b", from 2); ("a", from 8) ] ~more:[ ("hint", s "ba") ];
       gives "{b: 3, a: 2}" [ ("a", from 8) ] ~more:[ ("hint", s "ba") ];
+      (* from the end only if the index gives the order *)
+      ignore (run (insert [ d [ ("_id", i 6); ("a", l [ i 20; i 25 ]); ("b", i 1) ] ]));
+      gives "{b: 1, a: 20}" [ ("_id", i 6) ] ~more:[ ("hint", s "ba"); ("sort", d [ ("a", i (-1)) ]) ];
       ignore (run [ ("create", s "series"); ("timeseries", d [ ("timeField", s "at") ]) ]);
       refused 168 (fun () -> run [ ("find", s "series"); ("returnKey", yes) ]);
       refused 72 (fun () -> run [ ("find", s "c"); ("returnKey", yes); ("projection", d [ ("k", d [ ("$meta", s "sortKey") ]) ]) ]))

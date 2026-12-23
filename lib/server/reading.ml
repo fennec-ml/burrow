@@ -77,7 +77,7 @@ let check_find (ask : Ask.t) found =
 let keys ask c from ~sort ~hint plan : Cursors.source =
   let by_id = hint = Some "_id_" || match sort with Bson.Document (("_id", _) :: _) -> true | _ -> false in
   let is_plain = match Engine.kind c with Clustered _ -> false | _ -> true in
-  let key = match plan with Some plan when is_plain -> Return_key.of_plan ~by_id ~sort plan | _ -> fun _ -> Bson.Document [] in
+  let key = match plan with Some plan when is_plain -> Return_key.of_plan ~by_id plan | _ -> fun _ -> Bson.Document [] in
   let next ~pace ~effort ~docs = List.map (fun doc -> Codec.encode (key doc)) (Engine.next ?tx:(Ask.tx ask) ~pace ~effort from docs) in
   Tail { next; at_end = (fun () -> Engine.at_end from); again = None }
 
