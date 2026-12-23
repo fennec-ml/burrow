@@ -19,6 +19,6 @@
  (foreign_stubs
   (language c)
   (names bell disk lmdb lmdb_stubs lock memory syncer)
-  (extra_deps mdb_sound.c midl.c sound.h leaves.c between.c sound.c map.c pages.c)
+  (extra_deps mdb_sound.c midl.c sound.h tables.h leaves.c between.c sound.c map.c pages.c)
   (flags
    (:standard -O2 -w))))

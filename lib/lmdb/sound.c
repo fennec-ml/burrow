@@ -284,6 +284,7 @@ int burrow_empty(MDB_txn *txn, MDB_dbi table) {
   if (!rc) return burrow_commit_child(child);
   mdb_txn_abort(child);
   if (rc != MDB_CORRUPTED) return rc;
+  use_table(txn, table);
   txn->mt_dbs[table] = (MDB_db){ .md_root = P_INVALID };
   txn->mt_dbflags[table] = (txn->mt_dbflags[table] & ~DB_STALE) | DB_DIRTY;
   txn->mt_flags |= MDB_TXN_DIRTY;

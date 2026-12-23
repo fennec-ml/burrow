@@ -86,7 +86,7 @@ let run (c : Operator.context) t =
     let after = if List.is_empty guarded then Edit.apply c edit fields else List.fold_left (at_top c) fields guarded in
     if after == fields then c.doc else Document after
 
-let apply ?position t doc = run { doc; insert = false; matched = position } t
+let apply ?position t doc = run (Operator.context ?matched:position ~insert:false doc) t
 
 let positional = function Operators { edit; _ } -> Edit.positional edit | _ -> false
 
@@ -94,7 +94,7 @@ let delta ?position t ~before ~after =
   match t with
   | Replacement _ -> None
   | Pipeline _ -> Delta.between ~before ~after
-  | Operators { edit; _ } -> Some (Edit.delta { doc = before; insert = false; matched = position } edit ~before:(Bson.fields before) ~after:(Bson.fields after))
+  | Operators { edit; _ } -> Some (Edit.delta (Operator.context ?matched:position ~insert:false before) edit ~before:(Bson.fields before) ~after:(Bson.fields after))
 
 (* ---- compiling --------------------------------------------------------------------------------------------- *)
 
@@ -249,7 +249,7 @@ let insert t selector =
     path = "_id"
   in
   let equalities = match t with Replacement _ -> List.filter of_id (equalities selector) | _ -> equalities selector in
-  let c : Operator.context = { doc = Null; insert = true; matched = None } in
-  let doc = Id.first (run { c with doc = seed c equalities } t) in
+  let making = Operator.context ~insert:true in
+  let doc = Id.first (run (making (seed (making Null) equalities)) t) in
   Option.iter check_id (Bson.get doc "_id");
   doc

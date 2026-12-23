@@ -4,7 +4,10 @@ type context = {
   doc : Bson.t;  (** as it was before the update *)
   insert : bool;  (** an upsert is making it *)
   matched : int option;  (** what [$] stands for *)
+  mutable wide : ((string * Bson.t) list * Bson.t Wide.t) list;  (** what is known by now of documents in it that have many fields *)
 }
+
+val context : ?matched:int -> insert:bool -> Bson.t -> context
 
 type place = Top | Under of place * string | Nth of place * int
 (** Where in the document: [a.3] is [Nth (Under (Top, "a"), 3)]. It becomes a text only when something is refused. *)

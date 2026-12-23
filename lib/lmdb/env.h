@@ -70,7 +70,6 @@ typedef struct {
   int fenced;           /* the record behind all others is there */
   uint64_t again;       /* from this transaction on there are some that were kept, or 0 */
   uint64_t held_back;   /* how many transactions found a reader of an older state */
-  struct { uint64_t at; unsigned n; unsigned char *flags; } tables; /* what LMDB knew of them after its last transaction */
   struct { uint64_t by; size_t n; } freed; /* the pages whose list is still in memory: of its last transaction, or 0 */
 
   /* syncer.c */

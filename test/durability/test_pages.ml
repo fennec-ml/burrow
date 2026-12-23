@@ -135,4 +135,34 @@ let%test_unit "what a transaction knows of a table is not taken for another one"
           check_eq "b" ~show ~expected:(Some "b") ~got:(Store.read store (found "b"));
           check_eq "a again" ~show ~expected:(Some "a") ~got:(Store.read store (found "a"))))
 
+(* There are more of them than a transaction has a list for, and some use more than that. *)
+let%test_unit "each of many tables is found where it is, whatever was used, given up or begun again before" =
+  in_directory (fun dir ->
+      Random.init 7;
+      let name () = Printf.sprintf "t%d" (Random.int 400) and some () = match Random.int 20 with 0 -> 250 | n -> n mod 4 in
+      let put txn there = let name = name () and value = value () in Store.put txn (Store.db txn name) "k" value; Entries.add name value there in
+      let look txn there =
+        let found name = Option.bind (Store.existing txn name) (fun table -> Store.get txn table "k") in
+        for _ = 0 to some () do
+          let name = name () in
+          if found name <> Entries.find_opt name there then fail (name ^ " is another one, or not as it was")
+        done
+      in
+      let within txn there =
+        let child = Store.child txn in
+        let after = times (some ()) (put child) there in
+        look child after;
+        if Random.bool () then (Store.commit_child child ~into:txn; after) else (Store.abort child; there)
+      in
+      let step store there =
+        let txn = Store.begin_write store in
+        let after = times (some ()) (put txn) there in
+        let after = if Random.int 3 = 0 then within txn after else after in
+        look txn after;
+        let there = if Random.int 4 = 0 then (Store.abort txn; there) else (ignore (Store.commit txn); after) in
+        Store.read store (fun txn -> look txn there; if Random.bool () then Store.read store (fun other -> look other there); look txn there);
+        there
+      in
+      ignore (times 3 (fun there -> opened dir (fun store -> times 500 (step store) there)) Entries.empty))
+
 let () = exit (run ())
