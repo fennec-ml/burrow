@@ -15,10 +15,12 @@ let one_field { sorter; _ } = match Sorter.fields sorter with [ (name, direction
 
 (* ---- which documents are in the window ------------------------------------------------------------- *)
 
-type bound = Unbounded | By of Bson.t
+(* The current document is one of all that have its key: from 0 on or up to it a range has all of them. *)
+type bound = Unbounded | Current | By of Bson.t
 type window = Documents of bound * bound | Range of bound * bound * Calendar.unit_ option
 
 let whole = Documents (Unbounded, Unbounded)
+let offset = function Unbounded -> None | Current -> Some (Bson.Int 0) | By v -> Some v
 let left_open = function Documents (low, _) | Range (low, _, _) -> low = Unbounded
 
 let window_of ?vars spec =
@@ -26,7 +28,7 @@ let window_of ?vars spec =
   let unit = Option.map Calendar.unit_ (string ~wrong:9 o "unit") in
   let bound ~whole : Bson.t -> bound = function
     | String "unbounded" -> Unbounded
-    | String "current" -> By (Int 0)
+    | String "current" -> Current
     | String _ -> refuse 9 "Window bounds must be 'unbounded', 'current', or a number"
     | e ->
       let v = constant ?vars 9 e in
@@ -35,10 +37,12 @@ let window_of ?vars spec =
       By v
   in
   let bounds ~whole = function
-    | [ low; high ] -> (
-      match (bound ~whole low, bound ~whole high) with
-      | By low, By high when Bson.compare low high > 0 -> refuse 5339900 "Lower bound must not exceed upper bound"
-      | bounds -> bounds)
+    | [ low; high ] ->
+      let low = bound ~whole low and high = bound ~whole high in
+      (match (offset low, offset high) with
+       | Some low, Some high when Bson.compare low high > 0 -> refuse 5339900 "Lower bound must not exceed upper bound"
+       | _ -> ());
+      (low, high)
     | _ -> refuse 9 "Window bounds must be a 2-element array"
   in
   match (list ~wrong:9 o "documents", list ~wrong:9 o "range") with
@@ -54,8 +58,8 @@ let edges window order : row array -> int -> int * int =
   | Documents (Unbounded, Unbounded) -> fun docs _ -> (0, Array.length docs)
   | Documents (low, high) ->
     if not order.is_given then refuse 5339901 "Document-based bounds require a sortBy";
-    let by = function Unbounded -> 0 | By v -> Num.clamp (Option.get (Num.to_int64 v)) in
-    let low = if low = Unbounded then min_int / 2 else by low and high = if high = Unbounded then max_int / 2 else by high in
+    let by ~unbounded bound = match offset bound with None -> unbounded | Some v -> Num.clamp (Option.get (Num.to_int64 v)) in
+    let low = by ~unbounded:(min_int / 2) low and high = by ~unbounded:(max_int / 2) high in
     fun docs ->
       let n = Array.length docs in
       let within i = Int.max 0 (Int.min n i) in
@@ -72,6 +76,7 @@ let edges window order : row array -> int -> int * int =
       match (unit, key) with
       | Some _, Date _ -> ()
       | Some _, _ -> refuse 5429513 "Invalid range: Expected the sortBy field to be a date"
+      | None, Date _ -> refuse 5429413 "Invalid range: For windows that involve dates, a unit must be given"
       | None, _ -> if not (Num.is_number key) then refuse 5429414 "Invalid range: Expected the sortBy field to be a number"
     in
     let shift (key : Bson.t) by =
@@ -86,8 +91,14 @@ let edges window order : row array -> int -> int * int =
       let rec pass at test = if at < n && (check keys.(at); test keys.(at)) then pass (at + 1) test else at in
       fun i ->
         check keys.(i);
-        (match low with Unbounded -> () | By v -> let bound = shift keys.(i) v in from := pass !from (fun key -> Bson.compare key bound < 0));
-        (match high with Unbounded -> upto := n | By v -> let bound = shift keys.(i) v in upto := pass !upto (fun key -> Bson.compare key bound <= 0));
+        (match low with
+         | Unbounded -> ()
+         | Current -> from := i
+         | By v -> let bound = shift keys.(i) v in from := pass !from (fun key -> Bson.compare key bound < 0));
+        (match high with
+         | Unbounded -> upto := n
+         | Current -> upto := i + 1
+         | By v -> let bound = shift keys.(i) v in upto := pass !upto (fun key -> Bson.compare key bound <= 0));
         (!from, Int.max !from !upto)
 
 (* ---- what gathers over it ------------------------------------------------------------------------------ *)
@@ -165,10 +176,9 @@ let min_max_scaler ?vars arg window order : output =
   if not (Num.is_number low && Num.is_number high) then refuse 9 "'min' and 'max' must be numbers, as arguments to $minMaxScaler";
   if Bson.compare low high >= 0 then refuse 9 "the 'max' must be strictly greater than 'min', as arguments to $minMaxScaler";
   let edges = edges window order in
-  (match window with
-   | Documents (By low, _) | Range (By low, _, _) when Bson.compare low (Int 0) > 0 -> refuse 9 "The window of $minMaxScaler must contain the current document"
-   | Documents (_, By high) | Range (_, By high, _) when Bson.compare high (Int 0) < 0 -> refuse 9 "The window of $minMaxScaler must contain the current document"
-   | _ -> ());
+  let low_, high_ = match window with Documents (low, high) | Range (low, high, _) -> (offset low, offset high) in
+  let is_beyond sign = function Some v -> sign * Bson.compare v (Int 0) > 0 | None -> false in
+  if is_beyond 1 low_ || is_beyond (-1) high_ then refuse 9 "The window of $minMaxScaler must contain the current document";
   let needs_number code = refuse code "'input' argument to $minMaxScaler must evaluate to a number" in
   let wrong = match window with Documents (Unbounded, _) -> 10487001 | Range (Unbounded, _, _) -> 10487004 | _ -> 10487000 in
   let own doc = let v = Expr.run input doc in if Num.is_number v then v else needs_number wrong in
