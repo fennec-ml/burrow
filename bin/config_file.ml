@@ -1,5 +1,4 @@
-(* A value, and the line where it stands. *)
-type value = Scalar of { text : string; quoted : bool } | Map of (string * value) list | List | Nothing
+type value = Scalar of string | Map of (string * value) list | List | Nothing
 
 let wrong line fmt = Printf.ksprintf (fun why -> Options.wrong "Error parsing YAML config file: line %d: %s" line why) fmt
 
@@ -41,12 +40,12 @@ let flow number text =
     let at = skip at in
     if at < length && (text.[at] = '"' || text.[at] = '\'') then
       match closing text text.[at] (at + 1) with
-      | Some last -> (Scalar { text = unquoted number (String.sub text at (last - at + 1)); quoted = true }, skip (last + 1))
+      | Some last -> (Scalar (unquoted number (String.sub text at (last - at + 1))), skip (last + 1))
       | None -> wrong number "a quote that does not end"
     else
       let rec last at = if at < length && not (String.contains stops text.[at]) then last (at + 1) else at in
       let until = last at in
-      (Scalar { text = String.trim (String.sub text at (until - at)); quoted = false }, until)
+      (Scalar (String.trim (String.sub text at (until - at))), until)
   in
   let rec value at =
     let at = skip at in
@@ -60,7 +59,7 @@ let flow number text =
     else if text.[at] = ',' then fields found (skip (at + 1))
     else
       match scalar at ":" with
-      | Scalar { text = key; _ }, at when at < length && text.[at] = ':' -> let v, at = value (at + 1) in fields ((key, v) :: found) (skip at)
+      | Scalar key, at when at < length && text.[at] = ':' -> let v, at = value (at + 1) in fields ((key, v) :: found) (skip at)
       | _ -> wrong number "a name without a value"
   in
   match value 0 with v, at when at >= length -> v | _, at -> wrong number "nothing was expected before \"%s\"" (String.sub text at (min 20 (length - at)))
@@ -93,6 +92,12 @@ let split { number; text; _ } =
   let name = if name <> "" && (name.[0] = '"' || name.[0] = '\'') then unquoted number name else name in
   (name, String.trim (String.sub text (at + 1) (length - at - 1)))
 
+(* Only in braces does a comma end a text without quotes. *)
+let on_its_line number text =
+  if String.contains "{[\"'" text.[0] then flow number text
+  else if Re.execp (Re.compile (Re.str ": ")) text then wrong number "\"%s\" needs quotes, for there is a colon in it" text
+  else Scalar text
+
 let rec block indent = function
   | line :: rest when line.indent = indent ->
     let name, after = split line in
@@ -101,7 +106,7 @@ let rec block indent = function
       | "", next :: _ when String.starts_with ~prefix:"- " next.text || next.text = "-" -> (List, List.filter (fun l -> l.number > next.number && l.indent < next.indent) rest)
       | "", next :: _ when next.indent > indent -> block next.indent rest
       | "", _ -> (Nothing, rest)
-      | text, _ -> (flow line.number text, rest)
+      | text, _ -> (on_its_line line.number text, rest)
     in
     let more, rest = block indent rest in
     ((match more with Map fields -> Map ((name, value) :: fields) | _ -> Map [ (name, value) ]), rest)
@@ -143,11 +148,11 @@ let rec flatten key = function
   | Map fields -> List.concat_map (fun (name, v) -> flatten (if key = "" then name else key ^ "." ^ name) v) fields
   | Nothing when is_part_of_a_key key -> []
   | v when List.exists (fun prefix -> String.starts_with ~prefix key) free -> (
-    match v with Scalar { text; _ } -> [ (key, Bson.String text) ] | _ -> Options.wrong "Scalar option '%s' must be a single value" key)
+    match v with Scalar text -> [ (key, Bson.String text) ] | _ -> Options.wrong "Scalar option '%s' must be a single value" key)
   | v -> (
     match (Options.by_key key, v) with
     | None, _ -> Options.wrong "Unrecognized option: %s" key
-    | Some option, Scalar { text; _ } -> [ (option.key, Options.value option ~shown:key text) ]
+    | Some option, Scalar text -> [ (option.key, Options.value option ~shown:key text) ]
     | Some _, _ -> Options.wrong "Scalar option '%s' must be a single value" key)
 
 let rec check_twice = function
