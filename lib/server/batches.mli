@@ -2,8 +2,9 @@
 
 open Burrow
 
-val first : Ask.t -> ns:string -> ?only:bool -> ?no_timeout:bool -> docs:int -> Cursors.source -> Answer.t
+val first : Ask.t -> ns:string -> ?by:string -> ?only:bool -> ?no_timeout:bool -> docs:int -> Cursors.source -> Answer.t
 (** The first documents, and a cursor if there are more.
+    @param by the command that does it, where that is another one than was asked for
     @param only there is to be no cursor *)
 
 val all : Ask.t -> ns:string -> Bson.t list -> Answer.t
@@ -12,10 +13,10 @@ val all : Ask.t -> ns:string -> Bson.t list -> Answer.t
 val none : string -> Answer.t
 (** For what does not exist, by its name. *)
 
-val during : ?read:(unit -> unit) -> string -> (unit -> 'a) -> 'a
+val during : ?understood:(unit -> unit) -> string -> (unit -> 'a) -> 'a
 (** What goes wrong in a function is refused as MongoDB does it with what was understood and could not be done: ["Executor error during
     find command: shop.orders :: caused by :: …"].
-    @param read for a function that reads the command as well: does only that. It is called if something went wrong, to know when. *)
+    @param understood finds out whether it was. It is called after an error, and refuses what could not be done with any documents *)
 
 val usual : int
 (** How many documents there are in a first batch if the client does not say. *)
