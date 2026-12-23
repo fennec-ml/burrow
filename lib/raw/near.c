@@ -48,7 +48,7 @@ typedef struct {
   set seen;
   size_t steps, keys, documents; /* what was looked at */
   uint32_t together; /* so many documents are looked up at once */
-  batch *found, *doubts;
+  items *found, *doubts;
   waiting behind; /* the last document that was given before this search began, if it has a key */
   uint8_t lo[LONGEST_KEY], hi[LONGEST_KEY];
 } near;
@@ -317,7 +317,7 @@ value burrow_near_open(value txn, value records, value way, value from, value at
   uint32_t runs = (uint32_t)asked.ranges, room = (uint32_t)Long_val(at_once);
   count_values(&asked, values);
   size_t key = Is_some(behind) ? string_size(Field(Some_val(behind), 1)) : 0;
-  near *s = malloc(sizeof(near) + 2 * sizeof(batch) + ((size_t)room + TOGETHER) * sizeof(item) + size_of(&asked) + key);
+  near *s = malloc(sizeof(near) + 2 * sizeof(items) + ((size_t)room + TOGETHER) * sizeof(item) + size_of(&asked) + key);
   if (!s) caml_raise_out_of_memory();
   memset(s, 0, offsetof(near, lo));
   s->txn = (MDB_txn *)Nativeint_val(txn);
@@ -331,9 +331,9 @@ value burrow_near_open(value txn, value records, value way, value from, value at
   centre_of(&s->centre, &s->opposite, from, &s->frame);
   s->least = Double_val(Field(from, 3));
   s->most = Double_val(Field(from, 4));
-  s->found = (batch *)(s + 1);
+  s->found = (items *)(s + 1);
   s->found->room = room;
-  s->doubts = (batch *)&s->found->items[room];
+  s->doubts = (items *)&s->found->items[room];
   s->doubts->room = TOGETHER;
   s->found->count = s->doubts->count = 0;
   begin_copy(&s->asked, &asked, &s->doubts->items[TOGETHER]);

@@ -8,7 +8,7 @@
 #include "raw.h"
 
 typedef struct { MDB_val key, document; int sure; } item;
-typedef struct { uint32_t count, room; item items[]; } batch;
+typedef struct { uint32_t count, room; item items[]; } items;
 
 /* No call takes long, for the other domains wait for this one whenever they collect. It comes back after so many steps, which are looks at
    entries or documents, and gives no more than so many things at once, or documents that have about so many BYTES. */

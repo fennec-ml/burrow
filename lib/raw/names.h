@@ -59,6 +59,6 @@
 #define values_at burrow_values_at
 #define values_in_part burrow_values_in_part
 /* scan.h */
-#define batch_of burrow_batch_of
+#define items_of burrow_items_of
 
 #endif

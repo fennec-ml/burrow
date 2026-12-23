@@ -196,13 +196,13 @@ static int take_one(filling *f, const kind *kind, const item *found) {
 /* a call makes no more entries than about so many, for other domains wait for it */
 enum { TAKEN_AT_ONCE = 10000 };
 
-/* The batch of a scan, from this document on. Answers with the one to go on with, or with -1 at the end: then what is not decided is left
-   in the batch. */
+/* The items of a scan, from this one on. Answers with the one to go on with, or with -1 at the end: then what is not decided is left
+   there. */
 value burrow_filling_take(value v, value scan, value of, value from) {
   filling *f = Filling_val(v);
   const kind kind = kind_of(of);
   const size_t until = f->count + TAKEN_AT_ONCE;
-  batch *all = batch_of(scan);
+  items *all = items_of(scan);
   uint32_t i = (uint32_t)Long_val(from), left = 0;
   MDB_val last = { 0, NULL };
   for (; i < all->count && f->count < until; i++) {

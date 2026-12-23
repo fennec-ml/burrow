@@ -47,12 +47,12 @@ typedef struct {
   set seen;
   MDB_val group; /* the key of the last entry, if [each] */
   uint8_t ahead[LONGEST_KEY]; /* the key that a run goes on to */
-  batch *found;
+  items *found;
 } scan;
 
 #define Scan_val(v) ((scan *)Nativeint_val(v))
 
-batch *batch_of(value v) { return Scan_val(v)->found; }
+items *items_of(value v) { return Scan_val(v)->found; }
 
 /* ---- the values in a key ------------------------------------------------------------------------ */
 
@@ -301,13 +301,13 @@ static int pass_over(scan *s, size_t most, size_t *n) {
 /* no more than so many steps at once, since others may have to wait meanwhile */
 static void begin_with(scan *s, size_t steps) { s->until = s->steps + (steps < STEPS ? steps : STEPS); }
 
-/* What is found goes into the batch, which has at most [wanted]. Those it is sure about are only counted if [counting]. Nothing here
+/* What is found goes to the items, [wanted] at most. Those it is sure about are only counted if [counting]. Nothing here
    allocates, so what the selector is made of does not move. */
 static long go_on(scan *s, value test, uint32_t wanted, int counting) {
   entry next[TOGETHER];
   size_t sure = 0, size = 0;
   uint32_t n;
-  batch *b = s->found;
+  items *b = s->found;
   b->count = 0;
   while (s->steps < s->until && b->count < wanted && size < BYTES && !s->ended) {
     if (counting && s->part->certain && by_the_leaf(s)) {
@@ -337,7 +337,7 @@ static long go_on(scan *s, value test, uint32_t wanted, int counting) {
 }
 
 value burrow_scan_next(value v, value test, value most, value steps) {
-  batch *b = batch_of(v);
+  items *b = items_of(v);
   begin_with(Scan_val(v), Long_val(steps));
   go_on(Scan_val(v), test, Long_val(most) < b->room ? (uint32_t)Long_val(most) : b->room, 0);
   return Val_long(b->count);
@@ -345,7 +345,7 @@ value burrow_scan_next(value v, value test, value most, value steps) {
 
 value burrow_scan_count(value v, value test) {
   begin_with(Scan_val(v), STEPS);
-  return Val_long(go_on(Scan_val(v), test, batch_of(v)->room, 1));
+  return Val_long(go_on(Scan_val(v), test, items_of(v)->room, 1));
 }
 
 value burrow_scan_skip(value v, value most) {
@@ -367,7 +367,7 @@ value burrow_scan_skip(value v, value most) {
   return Val_long(passed);
 }
 
-value burrow_scan_items(value v) { return raw_list(batch_of(v)->items, batch_of(v)->count); }
+value burrow_scan_items(value v) { return raw_list(items_of(v)->items, items_of(v)->count); }
 
 value burrow_scan_ended(value v) { return Val_bool(Scan_val(v)->ended); }
 value burrow_scan_documents(value v) { return Val_long(Scan_val(v)->documents); }
@@ -511,9 +511,9 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
     n_runs += runs;
     if (runs > 1 && runs > merging) merging = runs;
   }
-  uint32_t items = (uint32_t)Long_val(capacity), room = merging == 0 ? 0 : merging > 512 ? 8 : (uint32_t)(4096 / merging);
+  uint32_t most = (uint32_t)Long_val(capacity), room = merging == 0 ? 0 : merging > 512 ? 8 : (uint32_t)(4096 / merging);
   if (room > 64) room = 64;
-  size_t size = sizeof(scan) + sizeof(batch) + items * sizeof(item) + n_runs * (sizeof(run) + room * sizeof(entry)) + n_parts * sizeof(part)
+  size_t size = sizeof(scan) + sizeof(items) + most * sizeof(item) + n_runs * (sizeof(run) + room * sizeof(entry)) + n_parts * sizeof(part)
     + n_runs * sizeof(run *) + size_of(&asked);
   scan *s = malloc(size);
   if (!s) caml_raise_out_of_memory();
@@ -526,10 +526,10 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
   s->together = 1;
   s->asked.whole = Long_val(Field(how, 3));
   s->room = room;
-  s->found = (batch *)(s + 1);
-  s->found->room = items;
+  s->found = (items *)(s + 1);
+  s->found->room = most;
   s->found->count = 0;
-  s->runs = (run *)&s->found->items[items];
+  s->runs = (run *)&s->found->items[most];
   s->runs_end = s->runs + n_runs;
   entry *entries = (entry *)(s->runs + n_runs);
   s->part = s->parts_end = (part *)(entries + n_runs * room);

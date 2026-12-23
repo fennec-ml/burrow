@@ -5,6 +5,6 @@
 
 #include "found.h"
 
-batch *batch_of(value scan);
+items *items_of(value scan);
 
 #endif

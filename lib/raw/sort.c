@@ -115,10 +115,10 @@ value burrow_sort_close(value v) {
 /* Sorter.t */
 enum { FIELDS = 0, COLLATION = 5 };
 
-/* the batch of a scan; what is not decided stays in it, and so does what has a key that only OCaml can tell */
+/* the items of a scan; what is not decided stays there, and so does what has a key that only OCaml can tell */
 value burrow_sort_take(value v, value from, value order) {
   sort *s = Sort_val(v);
-  batch *all = batch_of(from);
+  items *all = items_of(from);
   uint32_t left = 0;
   const value fields = Field(order, FIELDS), letters = letters_of(Field(order, COLLATION));
   const uint32_t paths = length(fields);
