@@ -20,12 +20,12 @@ let text op = function
 
 let concat op env terms =
   let size = ref 0 in
-  let text t =
+  let read t =
     match value env t with
     | Bson.String s -> size := !size + String.length s; s
     | v -> if nothing v then raise_notrace Exit else needs 16702 op "strings" v
   in
-  match List.map text terms with
+  match List.map read terms with
   | [ s ] -> str s
   | l -> check_text !size; str (String.concat "" l)
   | exception Exit -> Null
