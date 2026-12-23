@@ -4,7 +4,11 @@ open Query
 type source =
   | Found of Engine.cursor
   | Piped of { from : Engine.cursor; through : Aggregate.t; mutable over : string list }
-  | Tail of { from : Engine.cursor; look_again : seconds:float -> (unit -> string list option) -> string list option; waits : bool }
+  | Tail of {
+      next : pace:(unit -> unit) -> effort:Effort.t -> docs:int -> string list;
+      at_end : unit -> bool;
+      again : (seconds:float -> (unit -> string list option) -> string list option) option;
+    }
   | Ready of { mutable rest : string list }
   | Changes of Changes.t
 

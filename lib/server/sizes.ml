@@ -4,8 +4,9 @@ open Query
 type t = { kind : Kind.t; sizes : Engine.sizes }
 
 let of_ ask name =
-  let sizes (e, c) = { kind = Engine.kind c; sizes = Engine.sizes e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c } in
-  Option.map sizes (Ask.existing ask name)
+  match Ask.existing ask name with
+  | Some (e, c) -> Some { kind = Engine.kind c; sizes = Engine.sizes e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c }
+  | None -> Option.map (fun (kind, sizes) -> { kind; sizes }) (Derived.sizes ask name)
 
 let nothing : Engine.sizes = { documents = 0; weight = 0; exact = true; bytes = 0; index_bytes = [] }
 let sizes_of = Option.fold ~none:nothing ~some:(fun t -> t.sizes)

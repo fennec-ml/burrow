@@ -400,6 +400,9 @@ val time : t -> session -> Clock.time
 val oplog_first : t -> int
 (** The number of the oldest entry, or of the next one if there are none. *)
 
+val oplog_sizes : t -> sizes
+(** Of the log, whose entries are its documents. *)
+
 val oplog_at : t -> Clock.time -> Oplog.place option
 (** Behind all that is not later than this time, with what is just being written; [None] if the log does not go back so far. *)
 

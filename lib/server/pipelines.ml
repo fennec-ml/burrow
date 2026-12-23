@@ -161,7 +161,7 @@ let run (ask : Ask.t) only stages =
     | None, Some name -> (
       match Ask.existing ask name with
       | Some there -> of_collection ask there ?vars ~ns ~docs stages
-      | None -> over ask ~ns ?vars (List.to_seq (Option.value ~default:[] (Derived.documents ask name))) stages))
+      | None -> over ask ~ns ?vars (Derived.documents ask name stages) stages))
 
 let aggregate ~explain (ask : Ask.t) =
   let only =
