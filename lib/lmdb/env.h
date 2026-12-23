@@ -77,8 +77,9 @@ typedef struct {
 
 /* ---- map.c ---- */
 
-/* To be called before something is written: from then on there are addresses for as much again as the file has. */
-void burrow_make_room(MDB_txn *);
+/* To be called before so many bytes are written: from then on there are addresses for them, and for as much again as the file
+   has. */
+void burrow_make_room(MDB_txn *, size_t bytes);
 
 /* ---- pages.c ---- */
 

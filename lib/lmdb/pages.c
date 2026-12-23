@@ -275,7 +275,7 @@ int burrow_begin_write(burrow_env *b, int wait, MDB_txn **txn) {
   else if ((rc = take_freed(b, *txn))) burrow_abort(*txn);
   else if (b->tables.at == (*txn)->mt_txnid - 1) know_tables(*txn, b->tables.flags, b->tables.n);
   b->tables.at = 0;
-  if (!rc) burrow_make_room(*txn);
+  if (!rc) burrow_make_room(*txn, 0);
   return rc;
 }
 
