@@ -867,11 +867,14 @@ let time t tx =
   let last = (oplog_last ~tx t).time in
   if settled && Store.newest t.store = moment tx then max now last else last
 
-let oplog_read t ~after ?of_ ?bytes most =
+let oplog_read t ~after ?of_ ?bytes ?(durable = false) most =
   let last = oplog_last t in
   let nothing = match of_ with Some c -> Commits.nothing_since t.commits c after | None -> false in
   if after >= last.lsn || nothing then Some ([], last)
-  else reading t (fun w -> Oplog.read t.log w.txn ~after ~upto:last.lsn ?ns:(Option.map name of_) ?bytes most)
+  else begin
+    if durable && Store.durability t.store = Relaxed then Store.sync t.store;
+    reading t (fun w -> Oplog.read t.log w.txn ~after ~upto:last.lsn ?ns:(Option.map name of_) ?bytes most)
+  end
 
 let apply_command t (e : Oplog.entry) what =
   let c = Catalog.collection t.catalog e.ns in
