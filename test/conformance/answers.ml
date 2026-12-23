@@ -31,7 +31,7 @@ let rec plain : B.t -> B.t = function
 let show v = Ejson.to_string (plain v)
 
 (* of these it has the types of the numbers too *)
-let shown topic = if List.mem topic [ "update"; "changes"; "output"; "stages" ] then Ejson.to_string else show
+let shown topic = if List.mem topic [ "update"; "changes"; "output"; "stages"; "numbers"; "arrays" ] then Ejson.to_string else show
 
 let said show f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
 let expected show v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v
@@ -133,9 +133,10 @@ let changes q =
   | _, Some delta -> Query.Delta.describe ~expanded:true delta
   | _, None -> B.str "replace"
 
-let expression e =
-  let shape = B.doc [ ("_id", B.int 0); ("v", e); ("t", B.doc [ ("$type", e) ]) ] in
-  Query.Projection.(apply (project shape)) (List.hd (docs "one"))
+let expressions topic () =
+  let one = List.hd (docs "one") in
+  let value e = Query.Projection.(apply (project (B.doc [ ("_id", B.int 0); ("v", e); ("t", B.doc [ ("$type", e) ]) ]))) one in
+  ask topic value
 
 (* ---- in memory ----------------------------------------------------------------------------------- *)
 
@@ -196,4 +197,8 @@ let topics =
        Minimongo.ensure_index target ~name:"k" ~keys:(B.doc [ ("k", B.int 1) ]) ~unique:true ~sparse:true;
        Hashtbl.replace others "target" target;
        ask "output" (output memory ~from:(filled "docs") ~target));
-    ("expressions", fun () -> ask "expr" expression) ]
+    ("expressions", expressions "expr");
+    ("numbers", expressions "numbers");
+    ("arrays", expressions "arrays");
+    ("strings", expressions "strings");
+    ("dates", expressions "dates") ]
