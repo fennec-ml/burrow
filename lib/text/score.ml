@@ -19,6 +19,7 @@ let of_times times = if times < Array.length sums then sums.(times) else 2.
 (* The product is not rounded before it is added, which is how the last digits come out as MongoDB's. *)
 let add weights score string times =
   let part = (0.5 *. float times /. float (length string)) +. 0.5 in
+  if weight string >= Array.length weights then Varint.malformed ();
   Float.fma (weights.(weight string) *. of_times times *. part) (if is_whole string then 1.1 else 1.) score
 
 let of_string weights string times = add weights 0. string times
@@ -28,6 +29,7 @@ let of_places weights strings { Postings.longest = times; others } =
   let longest = longest strings in
   let rec go score times others =
     match others with
+    | (string, _) :: _ when string >= Array.length strings -> Varint.malformed ()
     | (string, n) :: others when times = 0 || string < longest -> go (add weights score strings.(string) n) times others
     | _ when times > 0 -> go (add weights score strings.(longest) times) 0 others
     | _ -> score

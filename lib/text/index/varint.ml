@@ -11,10 +11,13 @@ let add_string buffer s =
 
 let malformed () = raise (Codec.Malformed "a text index that has lost something")
 
+(* None has more than 49 bits, so that some thousands of them can be added without a thought. *)
+let last_shift = 42
+
 type reader = { text : string; mutable at : int }
 
 let rec go_on reader shift n =
-  if reader.at >= String.length reader.text then malformed ();
+  if reader.at >= String.length reader.text || shift > last_shift then malformed ();
   let byte = Char.code (String.unsafe_get reader.text reader.at) in
   reader.at <- reader.at + 1;
   let n = n lor ((byte land 127) lsl shift) in

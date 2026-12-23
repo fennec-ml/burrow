@@ -37,8 +37,9 @@ val bytes : writer -> Bytes.t
 
 type reader
 
-val reader : base:int -> length:int -> at:int -> string -> (unit -> string) -> reader
-(** Of so many bytes, from a place in this text on and then in the texts that the function gives. It is at the first posting. *)
+val reader : base:int -> upto:int -> length:int -> at:int -> string -> (unit -> string) -> reader
+(** Of so many bytes, from a place in this text on and then in the texts that the function gives. It is at the first posting. No document can have the number
+    [upto] or a larger one: that and numbers that are too long are {!Varint.malformed}, here and in all that follows. *)
 
 val next : reader -> unit
 

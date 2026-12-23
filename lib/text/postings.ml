@@ -59,6 +59,7 @@ type reader = {
   mutable at : int;
   mutable left : int;  (* of the bytes of the list, from [at] on *)
   more : unit -> string;
+  upto : int;  (* no document has this number, or a larger one *)
   mutable document : int;
   mutable longest : int;
   mutable others : (int * int) list;
@@ -78,6 +79,7 @@ let rec byte r =
   end
 
 let rec go_on r shift n =
+  if shift > Varint.last_shift then Varint.malformed ();
   let c = byte r in
   let n = n lor ((c land 127) lsl shift) in
   if c < 128 then n else go_on r (shift + 7) n
@@ -99,10 +101,11 @@ let rec read_others r =
   (string, times) :: (if n land 1 = 1 then read_others r else [])
 
 let next r =
-  if r.left = 0 then r.document <- max_int
+  if r.left <= 0 then r.document <- max_int
   else begin
     let n = number r in
     r.document <- r.document + (n lsr 1);
+    if r.document >= r.upto then Varint.malformed ();
     if r.others != [] then r.others <- [];
     if n land 1 = 0 then r.longest <- 1
     else begin
@@ -112,8 +115,8 @@ let next r =
     end
   end
 
-let reader ~base ~length ~at text more =
-  let r = { text; at; left = length; more; document = base; longest = 0; others = [] } in
+let reader ~base ~upto ~length ~at text more =
+  let r = { text; at; left = length; more; upto; document = base; longest = 0; others = [] } in
   next r;
   r
 

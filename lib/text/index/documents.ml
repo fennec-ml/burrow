@@ -27,7 +27,23 @@ type t = { first : int; text : string }
 
 let table = 4 * at_once
 let nothing = String.make table '\000'
-let around (table : Table.t) number = { first = number / at_once * at_once; text = Option.value ~default:nothing (table.find (record_key number)) }
+let ends_in text slot = table + Int32.to_int (String.get_int32_le text (4 * slot))
+let ends t slot = ends_in t.text slot
+let begins t slot = if slot = 0 then table else ends t (slot - 1)
+
+let is_right text =
+  let rec from slot last = if slot = at_once then last = String.length text else ends_in text slot >= last && from (slot + 1) (ends_in text slot) in
+  String.length text >= table && from 0 table
+
+let of_record first text = if is_right text then { first; text } else Varint.malformed ()
+
+let around (table : Table.t) number =
+  let first = number / at_once * at_once in
+  Option.fold ~none:{ first; text = nothing } ~some:(of_record first) (table.find (record_key number))
+
+let all (table : Table.t) ~from =
+  let of_entry (key, text) = of_record (at_once * Table.to_number key ~at:1) text in
+  Seq.map of_entry (Seq.take_while (fun (key, _) -> String.starts_with ~prefix:"d" key) (table.from (record_key from)))
 
 let near table =
   let last = ref (around table 0) in
@@ -35,8 +51,7 @@ let near table =
     if number / at_once <> !last.first / at_once then last := around table number;
     !last
 
-let begins t slot = if slot = 0 then table else table + Int32.to_int (String.get_int32_le t.text (4 * (slot - 1)))
-let ends t slot = table + Int32.to_int (String.get_int32_le t.text (4 * slot))
+let first t = t.first
 
 let is_there t number =
   let slot = number - t.first in
@@ -61,7 +76,7 @@ let strings t number =
   let _ : string = Varint.read_string reader in
   let rec from at =
     if at = place then longest :: from (at + 1)
-    else if reader.at >= stop then []
+    else if reader.at >= stop then if at < place then Varint.malformed () else []
     else
       let string = read_string reader in
       string :: from (at + 1)

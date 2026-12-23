@@ -65,4 +65,5 @@ val written : writer -> int
 val pause : writer -> int
 (** Everything is in the table. If it is the end nothing else has to be done. *)
 
-val remove : Table.t -> t -> unit
+val remove : Table.t -> int -> most:int -> int
+(** So many pages of the part with this id, and how many there were. *)

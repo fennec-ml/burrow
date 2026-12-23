@@ -15,7 +15,9 @@ let pages (table : Table.t) t ~from =
   let prefix = words_of t.id in
   let page (key, text) =
     let before = String.length prefix in
-    if String.starts_with ~prefix key then Some (String.sub key before (String.length key - before), text) else None
+    if not (String.starts_with ~prefix key) then None
+    else if String.length text < Pairs.size then Varint.malformed ()
+    else Some (String.sub key before (String.length key - before), text)
   in
   let rec go pages () = match pages () with Seq.Nil -> Seq.Nil | Cons (it, rest) -> ( match page it with None -> Nil | Some page -> Cons (page, go rest)) in
   go (table.from (prefix ^ from))
@@ -89,7 +91,7 @@ let postings table (t : t) =
       incr number;
       page !number
     in
-    Postings.reader ~base:t.first ~length ~at:(at mod page_of_lists) (page !number) more
+    Postings.reader ~base:t.first ~upto:t.next ~length ~at:(at mod page_of_lists) (page !number) more
 
 (* ---- writing --------------------------------------------------------------------------------------------------------- *)
 
@@ -150,6 +152,6 @@ let pause w =
   if Buffer.length w.lists > 0 then put_list w;
   w.at
 
-let remove table (t : t) =
-  Table.clear table (words_of t.id);
-  Table.clear table (lists_of t.id)
+let remove table id ~most =
+  let words = Table.remove_some table (words_of id) ~most in
+  words + Table.remove_some table (lists_of id) ~most:(most - words)

@@ -105,8 +105,8 @@ let windows_of_part t room ~from (segment : Segment.t) =
 
 (* or all documents that are there *)
 let every t ~from =
-  let window first =
-    let documents = t.documents first in
+  let window documents =
+    let first = Documents.first documents in
     let add found number =
       if number < from || not (Documents.is_there documents number) then found else { Window.number; score = 0.; said = Window.met; is_likely = true } :: found
     in
@@ -114,7 +114,7 @@ let every t ~from =
     t.lookup.passed.(0) <- t.lookup.passed.(0) + List.length candidates;
     { candidates; next = first + at_once }
   in
-  Seq.map window (Seq.take_while (fun first -> first < Shelf.next t.shelf) (Seq.iterate (( + ) at_once) (from / at_once * at_once)))
+  Seq.map window (Documents.all t.lookup.table ~from)
 
 let windows t ~from =
   if t.query.every then every t ~from
@@ -155,7 +155,7 @@ let read_in_vain t (part : Segment.t) evidence =
   Evidence.go_on t.lookup.table part ~prefix evidence
 
 let has_phrases t (candidate : Window.candidate) id =
-  let part = List.find (fun (part : Segment.t) -> candidate.number < part.next) (Shelf.parts t.shelf) in
+  let part = Shelf.part_of t.shelf candidate.number in
   let evidence = Hashtbl.find_opt t.evidence part.id in
   match answer t candidate evidence with
   | No -> false

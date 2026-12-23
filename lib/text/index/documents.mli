@@ -18,6 +18,12 @@ type t
 val near : Table.t -> int -> t
 (** The one that this number is in. [near table] is good for several numbers, best for some that are close together. *)
 
+val all : Table.t -> from:int -> t Seq.t
+(** From the one with this number on. *)
+
+val first : t -> int
+(** The number of its first document. *)
+
 val is_there : t -> int -> bool
 (** Whether it was not removed. *)
 

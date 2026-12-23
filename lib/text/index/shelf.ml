@@ -6,7 +6,14 @@ type join = {
   removed : int;  (* documents since it began: they may be in the new part *)
 }
 
-type t = { next : int; next_part : int; parts : Segment.t list; joins : join list; languages : string list }
+type t = {
+  next : int;
+  next_part : int;
+  parts : Segment.t list;
+  joins : join list;
+  gone : int list;  (* the ids of parts that nobody asks any more, and that have pages yet *)
+  languages : string list;
+}
 
 let parts t = t.parts
 let next t = t.next
@@ -36,12 +43,22 @@ let save (table : Table.t) t =
     Varint.add_string bytes j.after
   in
   list join t.joins;
+  list number t.gone;
   list (Varint.add_string bytes) t.languages;
   table.put key (Buffer.contents bytes)
 
+(* Parts that follow each other, and joins of some of them: who goes on with anything else may not come to an end. *)
+let is_right t =
+  let follows from (p : Segment.t) =
+    let is_right = p.id < t.next_part && p.first >= from && p.removed <= p.documents && p.documents <= p.next - p.first in
+    if is_right then p.next else max_int
+  in
+  let is_part id = List.exists (fun (p : Segment.t) -> p.id = id) t.parts in
+  List.fold_left follows 0 t.parts <= t.next && List.for_all (fun join -> join.of_ <> [] && List.for_all is_part join.of_) t.joins
+
 let read (table : Table.t) =
   match table.find key with
-  | None -> { next = 0; next_part = 0; parts = []; joins = []; languages = [] }
+  | None -> { next = 0; next_part = 0; parts = []; joins = []; gone = []; languages = [] }
   | Some text ->
       let reader = { Varint.text; at = 0 } in
       let number () = Varint.read reader in
@@ -65,7 +82,12 @@ let read (table : Table.t) =
         { of_; into; at; removed; after = Varint.read_string reader }
       in
       let joins = list join in
-      { next; next_part; parts; joins; languages = list (fun () -> Varint.read_string reader) }
+      let gone = list number in
+      let t = { next; next_part; parts; joins; gone; languages = list (fun () -> Varint.read_string reader) } in
+      if is_right t then t else Varint.malformed ()
+
+let part_of t number =
+  match List.find_opt (fun (p : Segment.t) -> number < p.next) t.parts with Some p when number >= p.first -> p | _ -> Varint.malformed ()
 
 (* ---- documents come and go -------------------------------------------------------------------------------------------- *)
 
@@ -92,12 +114,11 @@ let remove table t id =
   | None -> t
   | Some number ->
       Documents.remove table id number;
-      let part = List.find (fun (p : Segment.t) -> number < p.next) t.parts in
+      let part = part_of t number in
+      if part.removed >= part.documents then Varint.malformed ();
       let without = { part with removed = part.removed + 1 } in
-      if without.removed = without.documents && not (is_joined t part) then begin
-        Segment.remove table part;
-        { t with parts = List.filter (fun p -> p != part) t.parts }
-      end
+      if without.removed = without.documents && not (is_joined t part) then
+        { t with parts = List.filter (fun p -> p != part) t.parts; gone = part.id :: t.gone }
       else
         { t with
           parts = List.map (fun p -> if p == part then without else p) t.parts;
@@ -138,7 +159,7 @@ let presence table =
   let near = Documents.near table in
   fun number -> Documents.is_there (near number) number
 
-let finish table t join (parts : Segment.t list) =
+let finish t join (parts : Segment.t list) =
   let sum f = List.fold_left (fun n part -> n + f part) 0 parts in
   let joined : Segment.t =
     { id = join.into;
@@ -147,9 +168,8 @@ let finish table t join (parts : Segment.t list) =
       documents = sum (fun p -> p.documents - p.removed) + join.removed;
       removed = join.removed }
   in
-  List.iter (Segment.remove table) parts;
   let place (p : Segment.t) = if p == List.hd parts then Some joined else if List.memq p parts then None else Some p in
-  { t with parts = List.filter_map place t.parts; joins = List.filter (fun j -> j != join) t.joins }
+  { t with parts = List.filter_map place t.parts; joins = List.filter (fun j -> j != join) t.joins; gone = join.of_ @ t.gone }
 
 (* What has to be done yet of a part: how its lists are read, its next word and what follows. *)
 type head = { place : int; lists : Segment.entry -> Postings.reader; entry : Segment.entry; rest : Segment.entry Seq.t }
@@ -181,6 +201,7 @@ let go_on table t join ~work =
     | None -> (None, work)
     | Some _ when work <= 0 -> (Some after, 0)
     | Some { entry = { word; _ }; _ } ->
+        if String.compare word after <= 0 then Varint.malformed ();
         Postings.restart list ~base;
         let rec of_each_part () =
           match Heap.first heads with
@@ -197,11 +218,24 @@ let go_on table t join ~work =
   let after, left = each_word join.after work in
   let at = Segment.pause writer in
   match after with
-  | None -> (finish table t join parts, left)
+  | None -> (finish t join parts, left)
   | Some after -> ({ t with joins = List.map (fun j -> if j == join then { join with after; at } else j) t.joins }, left)
+
+(* So many bytes are as quickly written as a page is removed. *)
+let page = 1024
+
+(* A part can have very many of them. *)
+let rec clear table t ~work =
+  match t.gone with
+  | id :: others when work > 0 ->
+      let most = (work / page) + 1 in
+      let removed = Segment.remove table id ~most in
+      clear table (if removed < most then { t with gone = others } else t) ~work:(work - (removed * page))
+  | _ -> (t, work)
 
 (* the one with the fewest documents first *)
 let rec go_on_with_all table t ~together ~work =
+  let t, work = clear table t ~work in
   match if work <= 0 then None else match too_many ~together t with None -> half_empty t | some -> some with
   | Some parts -> go_on_with_all table (begin_join t parts) ~together ~work
   | None ->
@@ -223,5 +257,5 @@ let is_nearly_one t =
   8 * (all - most) <= all
 
 let tidy table t ~all ~work =
-  let is_done = if all then is_nearly_one t else t.joins = [] && too_many ~together:many t = None in
+  let is_done = t.gone = [] && if all then is_nearly_one t else t.joins = [] && too_many ~together:many t = None in
   if is_done then None else Some (go_on_with_all table (if all && t.joins = [] then begin_join t t.parts else t) ~together:many ~work)

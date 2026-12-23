@@ -25,19 +25,20 @@ let needs phrase =
 
 let shows form phrase = match needs phrase with [ (Has word as need) ] -> word = phrase && meets form need | _ -> false
 
-(* ---- some of the documents of a part --------------------------------------------------------------------------- *)
+(* ---- some of the documents of a part, a bit for each --------------------------------------------------------------- *)
 
-type set = { first : int; bits : Bytes.t }
+type set = Bytes.t Chunks.t
 
-let set (part : Segment.t) = { first = part.first; bits = Bytes.make (((part.next - part.first) / 8) + 1) '\000' }
+let bits = 4096
+let none () = Chunks.create (fun () -> Bytes.make (bits / 8) '\000')
 
-let add { first; bits } number =
-  let at = number - first in
-  Bytes.set_uint8 bits (at / 8) (Bytes.get_uint8 bits (at / 8) lor (1 lsl (at land 7)))
+let add set number =
+  let chunk = Chunks.get set (number / bits) and at = number mod bits in
+  Bytes.set_uint8 chunk (at / 8) (Bytes.get_uint8 chunk (at / 8) lor (1 lsl (at land 7)))
 
-let mem { first; bits } number =
-  let at = number - first in
-  Bytes.get_uint8 bits (at / 8) land (1 lsl (at land 7)) <> 0
+let mem set number =
+  let is_in chunk = let at = number mod bits in Bytes.get_uint8 chunk (at / 8) land (1 lsl (at land 7)) <> 0 in
+  match Chunks.find set (number / bits) with Some chunk -> is_in chunk | None -> false
 
 let add_all set reader =
   while Postings.document reader < max_int do
@@ -66,7 +67,7 @@ let ask t number =
 
 let start table part ~prefix ~languages phrases =
   let postings = Segment.postings table part in
-  let odd = set part in
+  let odd = none () in
   List.iter (fun entry -> add_all odd (postings entry)) (Segment.starting table part (prefix ^ Term.odd));
   let left_out = List.concat_map (fun (l : Language.t) -> List.map (fun word -> Term.whole (Letters.fold word)) (Array.to_list l.stop_words)) languages in
   (* one that a word can meet which is in no index says nothing, and U+FEFF can be in any of them *)
@@ -75,7 +76,7 @@ let start table part ~prefix ~languages phrases =
     let is_first, is_last = match need with Has _ -> (false, false) | Begins _ -> (true, false) | Ends _ -> (false, true) | Is _ -> (true, true) in
     let text = text need in
     let low, high = if is_first then (prefix ^ String.sub text 0 1, prefix ^ text ^ "\255") else (prefix, prefix ^ "\255") in
-    { need; pairs = Pairs.of_text ~is_first ~is_last text; low; high; those = set part }
+    { need; pairs = Pairs.of_text ~is_first ~is_last text; low; high; those = none () }
   in
   let phrase folded =
     let needs = needs folded in
