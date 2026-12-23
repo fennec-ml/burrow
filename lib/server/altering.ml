@@ -7,7 +7,7 @@ let span_fields = Fields.(make [ ("granularity", Text); ("bucketMaxSpanSeconds",
 
 let fields =
   Creating.validation_fields
-  @ Fields.[ ("index", Part Indexes.change_fields); ("viewOn", Text); ("pipeline", Each anything); ("expireAfterSeconds", Any); ("cappedSize", Number);
+  @ Fields.[ ("index", Part Indexes.change_fields); ("viewOn", Text); ("pipeline", Each Object); ("expireAfterSeconds", Any); ("cappedSize", Number);
              ("cappedMax", Number); ("timeseries", Part span_fields); ("changeStreamPreAndPostImages", Object); ("dryRun", Flag) ]
 
 let of_an_index = [ "index"; "dryRun"; "changeStreamPreAndPostImages" ]
@@ -17,6 +17,12 @@ let check_rule c options =
   | _ -> ()
   | exception Refused.Refused (code, why) -> Refused.refuse code "Parsing of collection validator failed :: caused by :: %s" why
 
+(* It is for making an index unique, which only one can be here that is already. *)
+let check_dry_run = function
+  | None -> Refused.refuse 72 "dry run mode requires an valid index modification."
+  | Some index when Fields.flag index "unique" -> ()
+  | Some _ -> Refused.refuse 72 "dry run mode requires an index modification with unique: true."
+
 let change (ask : Ask.t) =
   let cmd = ask.cmd and name = Ask.collection ask in
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns does not exist" in
@@ -24,12 +30,14 @@ let change (ask : Ask.t) =
   (match Kind.changed (Engine.kind c) (Document given) with View view when given <> [] -> Creating.check_view ask name view | _ -> ());
   Creating.without_images cmd;
   Creating.check_levels ask;
-  let of_the_collection = Bson.Document (List.filter (fun (name, _) -> not (List.mem name of_an_index)) given) in
-  check_rule c of_the_collection;
   let index = Fields.object_opt cmd "index" in
-  if Fields.flag cmd "dryRun" && index = None then Refused.refuse 72 "dry run mode requires an valid index modification.";
-  if of_the_collection <> Document [] then Engine.modify e c of_the_collection;
-  match index with None -> [] | Some d -> Answer.values (Indexes.change ask e c d)
+  let of_index, answer = Option.fold ~none:([], []) ~some:(Indexes.change ask c) index in
+  if Fields.flag cmd "dryRun" then check_dry_run index;
+  let of_the_collection = List.filter (fun (name, _) -> not (List.mem name of_an_index)) given in
+  check_rule c (Bson.Document of_the_collection);
+  let changes = of_index @ of_the_collection in
+  if changes <> [] then Engine.modify e c (Document changes);
+  Answer.values answer
 
 (* ---- into capped ones -------------------------------------------------------------------------------------- *)
 
@@ -44,7 +52,7 @@ let size cmd =
 let cap_fields = Fields.[ ("size", Any); ("max", Any) ]
 
 let cap ask =
-  let e, c = source ask (Ask.not_system ask (Ask.collection ask)) in
+  let e, c = source ask (Ask.to_write ask (Ask.collection ask)) in
   Engine.cap e c ~size:(size ask.cmd);
   []
 
@@ -55,7 +63,7 @@ let copy ask =
   let name = Ask.collection ask in
   let into =
     match Bson.get ask.cmd "toCollection" with
-    | Some (String _ as into) -> Ask.not_system ask (Ask.collection_name ask (Some into))
+    | Some (String _ as into) -> Ask.to_write ask (Ask.collection_name ask (Some into))
     | _ -> Refused.refuse 14 "'toCollection' must be of type String"
   in
   let e, c = source ask name in

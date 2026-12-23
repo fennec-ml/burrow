@@ -198,12 +198,8 @@ let rules : (string * rule) list =
       ("revokeRolesFromRole", Needs (of_roles "revokeRole")); ("grantPrivilegesToRole", Needs (of_privileges "grantRole"));
       ("revokePrivilegesFromRole", Needs (of_privileges "revokeRole")); ("rolesInfo", Needs sees_roles); ("_mergeAuthzCollections", Needs merges_users) ]
 
-let table =
-  let table = Hashtbl.create 128 in
-  List.iter (fun (name, rule) -> Hashtbl.replace table name rule) rules;
-  table
-
-let find name = Hashtbl.find_opt table name
+let table = Named.of_list rules
+let find name = Named.find_opt table name
 
 (* ---- letting them in ----------------------------------------------------------------------------------------------- *)
 

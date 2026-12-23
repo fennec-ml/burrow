@@ -49,11 +49,11 @@ let query s =
   let command = if List.mem_assoc "$db" command then command else command @ [ ("$db", Bson.String db) ] in
   { id = int32 s 4; command = Document command; size = String.length s; old = true; no_reply = false; goes_on = false }
 
-let length s = if String.length s < 4 then malformed "a message without a length" else int32 s 0
+let length b at = Int32.to_int (Bytes.get_int32_le b at)
 
 let parse s =
   match
-    if String.length s < header || length s <> String.length s then malformed "a message of another length than it says";
+    if String.length s < header || int32 s 0 <> String.length s then malformed "a message of another length than it says";
     match int32 s 12 with
     | op when op = op_msg -> msg s
     | op when op = op_query -> query s

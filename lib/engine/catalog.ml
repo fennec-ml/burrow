@@ -298,6 +298,12 @@ let drop_index t w c index =
   touch t w;
   set_indexes w c (List.filter (fun i -> i != index) c.indexes)
 
+(* Its entries stay: this is for what they do not depend on. *)
+let set_spec t w c index spec =
+  save_index t w c spec ~multikey:index.multikey ~cut:index.cut ~ready:(usable w index);
+  let changed = { index with spec } in
+  set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)
+
 let set_ready t w c index =
   save_index t w c index.spec ~multikey:index.multikey ~cut:index.cut ~ready:true;
   w.after <- (fun () -> index.ready <- true) :: w.after

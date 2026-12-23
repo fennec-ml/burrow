@@ -37,7 +37,7 @@ let%test_unit "the old kind of query, which some drivers begin with" =
 
 let%test_unit "a reply is a message, too" =
   let answer = answered (parsed (message 2013 (int32 0 ^ body))) [ ("a", Raws [ Codec.encode (List.hd docs) ]); ("ok", Value (i 1)) ] in
-  check_eq "its length" ~show:string_of_int ~expected:(String.length answer) ~got:(Frame.length answer);
+  check_eq "its length" ~show:string_of_int ~expected:(String.length answer) ~got:(Frame.length (Bytes.of_string answer) 0);
   check_eq "to the question" ~show:string_of_int ~expected:7 ~got:(Int32.to_int (String.get_int32_le answer 8));
   same "what it says" (d [ ("a", l [ d [ ("x", i 1) ] ]); ("ok", i 1) ]) (parsed answer)
 

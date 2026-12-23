@@ -8,7 +8,9 @@
   test_login
   test_mongosh
   test_replication
+  test_refusals
   test_snapshots
+  test_strange
   test_streams
   test_transactions)
  (package burrow)

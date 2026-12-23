@@ -16,7 +16,7 @@ let with_stream f =
       (* the next answer, and whether there is more *)
       let receive () =
         let head = Eio.Buf_read.take 4 from in
-        let message = head ^ Eio.Buf_read.take (Frame.length head - 4) from in
+        let message = head ^ Eio.Buf_read.take (Frame.length (Bytes.of_string head) 0 - 4) from in
         let number at = Int32.to_int (String.get_int32_le message at) in
         let more = number 16 = 2 in
         check_eq "each answers the one before it" ~show:string_of_int ~expected:!before ~got:(number 8);

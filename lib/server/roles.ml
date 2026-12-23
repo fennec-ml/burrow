@@ -30,7 +30,9 @@ let can_have (ask : Ask.t) r roles =
 
 (* ---- making and changing ------------------------------------------------------------------------------------- *)
 
-let fields name = Fields.[ (name, Text); ("privileges", Each (make ~needed:[ "resource"; "actions" ] [ ("resource", Object); ("actions", List) ])); ("roles", List); ("authenticationRestrictions", List) ]
+let resource_fields = Fields.(make [ ("db", Text); ("collection", Text); ("system_buckets", Text); ("cluster", Truth); ("anyResource", Truth) ])
+let privilege_fields = Fields.(make ~needed:[ "resource"; "actions" ] [ ("resource", Part resource_fields); ("actions", Each Text) ])
+let fields name = Fields.[ (name, Text); ("privileges", Each (Part privilege_fields)); ("roles", List); ("authenticationRestrictions", List) ]
 let create_fields = fields "createRole"
 let update_fields = fields "updateRole"
 let bson_of_privileges privileges = Bson.Array (List.map Privilege.bson (Privilege.merge privileges))

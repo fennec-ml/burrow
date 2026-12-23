@@ -13,17 +13,13 @@ type kind =
   | Object
   | List
   | Part of t
-  | Each of t
+  | Each of kind
   | Not_null of kind
 
-and t = { kinds : (string, kind) Hashtbl.t; needed : string list; others : bool }
+and t = { kinds : kind Named.t; needed : string list; others : bool }
 
-let make ?(needed = []) ?(others = false) fields =
-  let kinds = Hashtbl.create (2 * List.length fields) in
-  List.iter (fun (name, kind) -> Hashtbl.replace kinds name kind) fields;
-  { kinds; needed; others }
+let make ?(needed = []) ?(others = false) fields = { kinds = Named.of_list fields; needed; others }
 
-let anything = make ~others:true []
 let not_null = List.map (fun (name, kind) -> (name, Not_null kind))
 
 (* ---- checking ----------------------------------------------------------------------------------- *)
@@ -36,12 +32,12 @@ let is_negative v = match Bson.as_float v with Some f -> f <= -1. | None -> fals
 let rec check_in t path fields =
   List.iter
     (fun (name, v) ->
-      match Hashtbl.find t.kinds name with
+      match Named.find t.kinds name with
       | kind -> be kind path name v
       | exception Not_found -> if not t.others then Refused.refuse 40415 "BSON field '%s.%s' is an unknown field." path name)
     fields;
   let there name =
-    match List.assoc_opt name fields with None -> false | Some Bson.Null -> Hashtbl.find_opt t.kinds name = Some Any | Some _ -> true
+    match List.assoc_opt name fields with None -> false | Some Bson.Null -> Named.find_opt t.kinds name = Some Any | Some _ -> true
   in
   List.iter (fun name -> if not (there name) then missing path name) t.needed
 
@@ -54,9 +50,15 @@ and be kind path name (v : Bson.t) =
   | _, Null -> ()
   | Any, _ | Text, String _ | Flag, Bool _ | Truth, Bool _ | Long, Int64 _ | Bytes, Binary _ | Id, Object_id _ | Object, Document _ | List, Array _ -> ()
   | Part t, Document fields -> check_in t (path ^ "." ^ name) fields
-  | Each t, Array l ->
+  | Each kind, Array l ->
     let path = path ^ "." ^ name in
-    List.iteri (fun i -> function Bson.Document fields -> check_in t path fields | v -> be Object path (string_of_int i) v) l
+    let one i (v : Bson.t) =
+      match (kind, v) with
+      | Object, Document _ -> ()
+      | Part t, Document fields -> check_in t path fields
+      | _ -> be kind path (string_of_int i) v
+    in
+    List.iteri one l
   | Count, v when is_number v -> if is_negative v then Refused.refuse 2 "BSON field '%s' value must be >= 0, actual value '%s'" name (Bson.to_string v)
   | (Number | Truth), v when is_number v -> ()
   | Text, _ -> wrong " 'string'"
@@ -71,7 +73,10 @@ and be kind path name (v : Bson.t) =
 
 let check t name = function
   | Bson.Document ((first, v) :: fields) ->
-    Option.iter (fun kind -> be kind name first v) (Hashtbl.find_opt t.kinds first);
+    (match (Named.find_opt t.kinds first, v) with
+     | None, _ | Some Any, _ -> ()
+     | Some _, Null -> missing name first
+     | Some kind, _ -> be kind name first v);
     check_in t name fields
   | _ -> ()
 
@@ -82,7 +87,9 @@ let check_all t path d = check_in t path (Bson.fields d)
 let there t name = match Bson.get t name with None | Some Bson.Null -> false | Some _ -> true
 let object_ t name : Bson.t = match Bson.get t name with Some (Document _ as d) -> d | _ -> Document []
 let object_opt t name = match Bson.get t name with Some (Document _ as d) -> Some d | _ -> None
-let list t name : Bson.t list = match Bson.get t name with Some (Array l) -> l | _ -> []
+
+(* one that is null is as good as not there, in a list too *)
+let list t name : Bson.t list = match Bson.get t name with Some (Array l) -> List.filter (fun v -> v <> Bson.Null) l | _ -> []
 let text t name = match Bson.get t name with Some (String s) -> Some s | _ -> None
 
 (* cut to a whole one, and to what an integer can hold *)
@@ -92,6 +99,15 @@ let whole (v : Bson.t) =
   | Int n -> Some n
   | Int64 n -> Some (if Int64.of_int (Int64.to_int n) = n then Int64.to_int n else if n > 0L then max_int else min_int)
   | v -> Option.map of_float (if is_number v then Bson.as_float v else None)
+
+let exact name (v : Bson.t) =
+  match (v, Bson.as_float v) with
+  | (Int _ | Int64 _), _ -> whole v
+  | _, None -> None
+  | _, Some f when Float.is_nan f -> Refused.refuse 9 "Expected an integer, but found NaN in: %s: %s" name (Bson.to_string v)
+  | _, Some f when Float.abs f >= 0x1p63 -> Refused.refuse 9 "Cannot represent as a 64-bit integer: %s: %s" name (Bson.to_string v)
+  | _, Some f when not (Float.is_integer f) -> Refused.refuse 9 "Expected an integer: %s: %s" name (Bson.to_string v)
+  | _ -> whole v
 
 let number t name = Option.bind (Bson.get t name) whole
 let long t name = match Bson.get t name with Some (Int64 n) -> Some n | v -> Option.map Int64.of_int (Option.bind v whole)

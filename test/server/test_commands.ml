@@ -136,7 +136,7 @@ let%test_unit "collections, indexes and how a query is run" =
       is "an update" "queryPlanner.winningPlan.stage" (s "COLLSCAN") (explain [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("z", i 1) ]); ("u", d []) ] ]) ]);
       is "and what came of it" "executionStats.nReturned" (i 3) (explain ~more:[ ("verbosity", s "executionStats") ] (find [ ("filter", d [ ("n", i 1) ]) ]));
       is "expires" "ok" (i 1) (run [ ("collMod", s "c"); ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 60) ]) ]);
-      is "after a minute" "cursor.firstBatch.2.expireAfterSeconds" (i 60) (run [ ("listIndexes", s "c") ]);
+      is "after a minute" "cursor.firstBatch.1.expireAfterSeconds" (i 60) (run [ ("listIndexes", s "c") ]);
       is "dropped" "nIndexesWas" (i 3) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
       is "gone already" "nIndexesWas" (i 2) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
       ignore (run [ ("dropIndexes", s "c"); ("index", s "*") ]);

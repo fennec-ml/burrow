@@ -42,7 +42,7 @@ let collection (ask : Ask.t) =
   let name = Ask.collection ask in
   Answer.values (("ns", Bson.str (Ask.namespace ask name)) :: of_collection ~scale:(scale ask.cmd) (of_ ask name))
 
-let data_fields = Fields.[ ("keyPattern", Object); ("min", Object); ("max", Object); ("estimate", Flag) ]
+let data_fields = Fields.[ ("dataSize", Text); ("keyPattern", Object); ("min", Object); ("max", Object); ("estimate", Truth) ]
 
 (* the whole name stands in it, as in {dataSize: "shop.orders"} *)
 let data (ask : Ask.t) =
@@ -61,6 +61,7 @@ let database_fields = Fields.[ ("scale", Number); ("freeStorage", Number) ]
 
 let database (ask : Ask.t) =
   let scale = scale ask.cmd in
+  if scale > 1 lsl 50 then Refused.refuse 2 "Scale factor must be greater than zero and less than or equal to 2^50";
   let names = Option.fold ~none:[] ~some:Engine.collection_names (Ask.engine_opt ask) in
   let all = List.filter_map (fun name -> Option.map (fun t -> t.sizes) (of_ ask name)) names in
   let total f = List.fold_left (fun n t -> n + f t) 0 all in
