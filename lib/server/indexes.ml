@@ -43,10 +43,17 @@ let check_expiry = function
   | Some v -> (
     match Bson.as_float v with
     | None -> Refused.refuse 67 "TTL index 'expireAfterSeconds' option must be numeric, but received a type of '%s'" (Schema.type_name v)
-    | Some s when s < 0. -> Refused.refuse 67 "TTL index 'expireAfterSeconds' option cannot be less than 0"
+    | Some s when s <= -1. -> Refused.refuse 67 "TTL index 'expireAfterSeconds' option cannot be less than 0"
     | Some _ -> ())
 
-(* the one on _id is always there *)
+(* the one on _id is always there, and is as it is *)
+let check_of_id d =
+  let one (name, _) =
+    if not (List.mem name [ "key"; "name"; "v"; "ns"; "collation" ]) then
+      Refused.refuse 197 "The field '%s' is not valid for an _id index specification. Specification: %s" name (Shown.value d)
+  in
+  List.iter one (Bson.fields d)
+
 let spec d =
   let field = Bson.get d in
   let unknown (name, _) = if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification" name in
@@ -62,7 +69,7 @@ let spec d =
    | None | Some (1 | 2) -> ()
    | Some n -> Refused.refuse 67 "cannot create an index with v=%d" n);
   match Fields.object_ d "key" with
-  | Document [ ("_id", v) ] when Bson.as_float v = Some 1. -> None
+  | Document [ ("_id", v) ] when Bson.as_float v = Some 1. -> check_of_id d; None
   | Document [ ("_id", _) ] as keys -> Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value keys)
   | _ -> Some (Key.of_description d)
 
@@ -87,7 +94,7 @@ let check_clustered ask name c d =
     | _ -> Refused.refuse 6243700 "Cannot create index with option 'clustered' that does not match an existing clustered index"
   end
 
-let create_fields = Fields.[ ("indexes", Each (make ~others:true [])); ("ignoreUnknownIndexOptions", Flag); ("commitQuorum", Any) ]
+let create_fields = Fields.[ ("indexes", Each Object); ("ignoreUnknownIndexOptions", Flag); ("commitQuorum", Any) ]
 
 let build (ask : Ask.t) e c (spec : Key.spec) =
   let name = Engine.name c and tx = Ask.tx ask and pace = Ask.pace ask in
@@ -99,7 +106,7 @@ let build (ask : Ask.t) e c (spec : Key.spec) =
   else Engine.create_index e ?tx ~pace c spec
 
 let create (ask : Ask.t) =
-  let name = Ask.not_system ask (Ask.collection ask) in
+  let name = Ask.to_write ask (Ask.collection ask) in
   let e = Ask.engine ask and tx = Ask.tx ask in
   let c = Engine.collection e name in
   Ask.no_view ask c;
@@ -165,27 +172,25 @@ let drop (ask : Ask.t) =
 
 let change_fields = Fields.(make [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth); ("forceNonUnique", Truth) ])
 
-(* only when its documents expire, for which it is made again *)
+(* only when its documents expire: what is wrong is said at once, and it is done when it is called for *)
 let change ask e c d =
-  let is (s : Key.spec) =
+  let is =
     match (Fields.text d "name", Fields.object_opt d "keyPattern") with
-    | Some name, None -> s.name = name
-    | None, Some keys -> Bson.equal s.keys keys
+    | Some name, None -> fun (s : Key.spec) -> s.name = name
+    | None, Some keys -> fun (s : Key.spec) -> Bson.equal s.keys keys
     | Some _, Some _ -> Refused.refuse 72 "Cannot specify both key pattern and name."
     | None, None -> Refused.refuse 72 "Must specify either index name or key pattern."
   in
   List.iter (fun option -> if Fields.flag d option then Ask.refuse_option option) [ "hidden"; "unique"; "prepareUnique"; "forceNonUnique" ];
-  match (List.find_opt is (Engine.indexes c), Fields.number d "expireAfterSeconds") with
+  let longest = 0x7fffffff in
+  match (List.find_opt is (Engine.indexes c), Option.map (min longest) (Fields.number d "expireAfterSeconds")) with
+  | _, None -> Refused.refuse 72 "no expireAfterSeconds, hidden, unique, or prepareUnique field"
+  | _, Some seconds when seconds < 0 -> Refused.refuse 72 "TTL index 'expireAfterSeconds' option cannot be less than 0"
   | None, _ ->
     let what = match Fields.text d "name" with Some name -> name | None -> Shown.value (Fields.object_ d "keyPattern") in
     Refused.refuse 27 "cannot find index %s for ns %s" what (Ask.namespace ask (Engine.name c))
-  | _, None -> Refused.refuse 72 "no expireAfterSeconds, hidden, unique, or prepareUnique field"
   | Some spec, Some seconds ->
     let was = match spec.expire_after with Some s -> [ ("expireAfterSeconds_old", Bson.Int64 (Int64.of_float s)) ] | None -> [] in
-    if spec.expire_after <> Some (float_of_int seconds) then begin
-      let same = List.remove_assoc "expireAfterSeconds" (Key.description spec) in
-      let changed = Key.of_description (Document (same @ [ ("expireAfterSeconds", Bson.Int seconds) ])) in
-      Engine.drop_index e c ~name:spec.name;
-      Engine.create_index e c changed
-    end;
-    was @ [ ("expireAfterSeconds_new", Int64 (Int64.of_int seconds)) ]
+    fun () ->
+      Engine.set_expiry e c ~name:spec.name (float_of_int seconds);
+      was @ [ ("expireAfterSeconds_new", Int64 (Int64.of_int seconds)) ]

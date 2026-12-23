@@ -18,7 +18,7 @@ type replica_set = Replica_set.t
 
 let replica_set ?host ?begun name = Replica_set.make ?host ?begun name
 
-type t = { server : Server.t; endpoint : Connection.endpoint; hear : Event.t -> unit }
+type t = { server : Server.t; hear : Event.t -> unit; mutable clients : int }
 
 let seeded = lazy (Mirage_crypto_rng_unix.use_default ())
 
@@ -36,7 +36,7 @@ let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica
   Member.resume server;
   Server.look_after server;
   let hear (e : Event.t) = match e.what with (Came | Went | Says _) when tuning.quiet -> () | _ -> on_event e in
-  { server; endpoint = Connection.endpoint server; hear }
+  { server; hear; clients = 0 }
 
 let configuration t = Option.bind t.server.replica_set (fun (s : Replica_set.t) -> Option.map Configuration.document s.configuration)
 let set_parameter t name text = Parameters.start t.server name text
@@ -79,19 +79,28 @@ let rec speaks_tls flow ~tries =
     if n = 3 || n = 0 || tries = 0 then n = 3 && Bytes.get first 0 = '\022' && Bytes.get first 1 = '\003' && Bytes.get first 2 <> '\000'
     else begin Eio_unix.sleep 0.05; speaks_tls flow ~tries:(tries - 1) end
 
+exception Silent
+
+(* who has not begun to speak TLS by then does not mean to *)
+let patience = 30.
+
+let in_time f = Eio.Fiber.first f (fun () -> Eio_unix.sleep patience; raise Silent)
+
 let client t ?tls ~plain_too flow address =
   let peer = host_and_port (Eio_unix.Net.sockaddr_to_unix address) and reached = prepare flow and local = is_local address in
   let tell what = t.hear { at = Unix.gettimeofday (); connection = 0; peer; user = None; what } in
-  let serve flow = Connection.serve t.endpoint flow ~local ~reached ~hear:t.hear peer in
-  if Hashtbl.length t.server.peers >= t.server.most_connections then tell Turned_away
-  else
-    match tls with
-    | Some config when not plain_too || speaks_tls flow ~tries:100 -> (
-      match Tls_eio.server_of_flow config flow with
-      | flow -> serve flow
-      | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-      | exception e -> tell (Broken e))
-    | _ -> serve flow
+  let serve flow = Connection.serve t.server flow ~local ~reached ~hear:t.hear peer in
+  let encrypted config () = if not plain_too || speaks_tls flow ~tries:100 then Some (Tls_eio.server_of_flow config flow) else None in
+  if t.clients >= t.server.most_connections then tell Turned_away
+  else begin
+    t.clients <- t.clients + 1;
+    Fun.protect ~finally:(fun () -> t.clients <- t.clients - 1) @@ fun () ->
+    match Option.bind tls (fun config -> in_time (encrypted config)) with
+    | Some flow -> serve flow
+    | None -> serve flow
+    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+    | exception e -> tell (Broken e)
+  end
 
 (* A process that has as many files open as it may is no reason to end: some of them will be closed. *)
 let moment = 0.1

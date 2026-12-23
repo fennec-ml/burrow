@@ -33,8 +33,9 @@ let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ?
 
 (* asking for a database that does not exist does not make it *)
 let find t db =
-  if not (Databases.valid_name db) then Refused.refuse 73 "Invalid database name: '%s'" db;
-  Databases.find t.databases db
+  match Databases.find t.databases db with
+  | None when not (Databases.valid_name db) -> Refused.refuse 73 "Invalid database name: '%s'" db
+  | found -> found
 
 let get t db = Databases.get t.databases db
 
@@ -42,7 +43,8 @@ let way t db =
   match Hashtbl.find_opt t.ways db with
   | Some way -> way
   | None ->
-    let way = Transaction.way db (get t db) in
+    let patience () = float_of_int t.tuning.lock_ms /. 1000. in
+    let way = Transaction.way ~patience db (get t db) in
     Hashtbl.replace t.ways db way;
     way
 

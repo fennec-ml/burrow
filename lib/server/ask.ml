@@ -33,18 +33,21 @@ let done_before ask engine =
 
 let namespace ask name = ask.db ^ "." ^ name
 
+(* One with a $ may be asked for, and is not there. *)
 let collection_name ask (v : Bson.t option) =
   match v with
-  | Some (String name) when name = "" || name.[0] = '.' || String.contains name '$' || String.contains name '\000' ->
-    Refused.refuse 73 "Invalid namespace specified: %s" (namespace ask name)
-  | Some (String name) -> name
+  | Some (String name | Symbol name) ->
+    if name = "" || name.[0] = '.' then Refused.refuse 73 "Invalid namespace specified: %s" (namespace ask name);
+    if String.contains name '\000' then Refused.refuse 73 "namespaces cannot have embedded null characters";
+    name
+  | Some (Binary _) -> Refused.refuse 207 "uuid must be a 16-byte binary field with UUID (4) subtype"
   | Some v -> Refused.refuse 73 "Collection name has invalid type %s" (Schema.type_name v)
   | None -> Fields.missing ask.name "collection"
 
 let collection ask = match ask.cmd with Document ((_, v) :: _) -> collection_name ask (Some v) | _ -> collection_name ask None
 
 (* Some of the system's own collections can be written as any other, for whom has the right to: a dump of users is restored so. *)
-let not_system ask name =
+let to_write ask name =
   let known = function
     | "system.js" | "system.users" -> true
     | "system.roles" | "system.version" | "system.backup_users" -> ask.db = "admin"
@@ -52,6 +55,7 @@ let not_system ask name =
     | "system.replset" -> ask.db = "local"
     | _ -> false
   in
+  if String.contains name '$' then Refused.refuse 73 "Invalid collection name: %s" name;
   if String.starts_with ~prefix:"system." name && not (known name) then begin
     if name = "system.views" || name = "system.profile" then Refused.refuse 73 "cannot write to %s" (namespace ask name);
     Refused.refuse 73 "Invalid system namespace: %s" (namespace ask name)
@@ -77,15 +81,20 @@ let no_view ask c =
 
 let refuse_option name = Refused.refuse 72 "Burrow does not have the option '%s'" name
 
+let collation_fields =
+  Fields.(make ~needed:[ "locale" ]
+    [ ("locale", Text); ("caseLevel", Flag); ("caseFirst", Text); ("strength", Number); ("numericOrdering", Flag); ("alternate", Text); ("maxVariable", Text);
+      ("normalization", Flag); ("backwards", Flag); ("version", Text) ])
+
 let collation t =
   match Fields.object_opt t "collation" with
   | None | Some (Document []) -> ()
   | Some c -> (
-    match Bson.get c "locale" with
-    | Some (String "simple") -> ()
-    | Some (String locale) -> Refused.refuse 72 "Burrow compares text byte for byte, and has no collation '%s'" locale
-    | Some v -> Fields.wrong "collation.locale" v " 'string'"
-    | None -> Fields.missing "collation" "locale")
+    Fields.check_all collation_fields "collation" c;
+    match Fields.text c "locale" with
+    | Some "simple" -> ()
+    | Some "" -> Refused.refuse 2 "Field 'locale' cannot be the empty string in: %s" (Shown.value c)
+    | locale -> Refused.refuse 72 "Burrow compares text byte for byte, and has no collation '%s'" (Option.value ~default:"" locale))
 
 let vars ask t =
   match (Variables.of_let (Fields.object_ t "let"), ask.place) with

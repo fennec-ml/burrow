@@ -21,17 +21,17 @@ let open_ txn records ?at_once (plan : plan) =
   let once = match plan.scans with [ { source = Records; _ } ] -> false | [ { source = Entries i; _ } ] -> i.multikey | _ -> true in
   Store.scan txn ~records ~once ?at_once (List.map (part records) plan.scans)
 
-(* what C is not sure about *)
-let matches selector =
+(* what C is not sure about; a document can take long, so others go on after each *)
+let matches w selector =
   let only = Matcher.fields selector in
-  fun (raw : Raw.t) -> raw.sure || Matcher.matches selector (Raw.decode ?only raw)
+  fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Raw.decode ?only raw) end
 
 let test selector (plan : plan) = if plan.exact then None else Some (Matcher.test selector)
 let at_once = 256
 
 (* The documents that match, [limit] of them but for the first [skip], in batches. *)
 let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int) (plan : plan) : Raw.t list Seq.t =
-  let matches = matches selector and test = test selector plan in
+  let matches = matches w selector and test = test selector plan in
   match plan.scans with
   | [ s ] when one_id s <> None ->
     let found = Option.bind (one_id s) (Store.find w.txn records) in
@@ -53,7 +53,7 @@ let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int
 (* the same, in another order *)
 let sorted (w : _ Catalog.work) records selector order ~skip ~limit (plan : plan) : Raw.t list Seq.t =
  fun () ->
-  let matches = matches selector and test = test selector plan in
+  let matches = matches w selector and test = test selector plan in
   let only = List.map (fun (name, _) -> Path.top name) (Sorter.fields order) in
   let encoded (v, down) = let e = Key_codec.encode v in if down then Key_codec.complement e else e in
   let key raw = String.concat "" (List.map encoded (Sorter.keys order (Raw.decode ~only raw))) in
@@ -196,7 +196,7 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
         keys taken (match more with None -> [] | Some more -> List.concat_map (List.map Raw.key) (List.of_seq more))
     | Some records, Some (After place) -> lying w c records q ~tail ~take place
     | Some records, Some (Keys all) ->
-      let matches = matches q.selector in
+      let matches = matches w q.selector in
       let still key = match Store.find w.txn records key with Some raw when matches { raw with sure = false } -> [ raw ] | _ -> [] in
       let taken, more = take (Seq.map still (List.to_seq all)) in
       keys taken (if more = None then [] else after (last taken) all)
@@ -209,7 +209,7 @@ let count (w : _ Catalog.work) c selector =
   | Some records when Matcher.is_all selector -> Store.entries w.txn records
   | Some records ->
     let plan = told c selector (plan w c records selector Sorter.none ~wanted:max_int) in
-    let scan, close = open_ w.txn records plan and test = test selector plan and matches = matches selector in
+    let scan, close = open_ w.txn records plan and test = test selector plan and matches = matches w selector in
     let rec go n =
       Catalog.keep_pace w;
       if Scan.at_end scan then (close (); n)

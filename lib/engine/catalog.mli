@@ -100,5 +100,8 @@ val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit
 
+val set_spec : t -> [ `W ] work -> collection -> index -> Query.Key.spec -> unit
+(** For an index that is ready, and a description that wants the same entries. *)
+
 val note : [ `W ] work -> t -> collection -> index -> multikey:bool -> cut:bool -> unit
 (** Remembers those that hold and were not known. *)

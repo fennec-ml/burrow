@@ -7,7 +7,7 @@ let span_fields = Fields.(make [ ("granularity", Text); ("bucketMaxSpanSeconds",
 
 let fields =
   Creating.validation_fields
-  @ Fields.[ ("index", Part Indexes.change_fields); ("viewOn", Text); ("pipeline", Each anything); ("expireAfterSeconds", Any); ("cappedSize", Number);
+  @ Fields.[ ("index", Part Indexes.change_fields); ("viewOn", Text); ("pipeline", Each Object); ("expireAfterSeconds", Any); ("cappedSize", Number);
              ("cappedMax", Number); ("timeseries", Part span_fields); ("changeStreamPreAndPostImages", Object); ("dryRun", Flag) ]
 
 let of_an_index = [ "index"; "dryRun"; "changeStreamPreAndPostImages" ]
@@ -26,10 +26,10 @@ let change (ask : Ask.t) =
   Creating.check_levels ask;
   let of_the_collection = Bson.Document (List.filter (fun (name, _) -> not (List.mem name of_an_index)) given) in
   check_rule c of_the_collection;
-  let index = Fields.object_opt cmd "index" in
+  let index = Option.map (Indexes.change ask e c) (Fields.object_opt cmd "index") in
   if Fields.flag cmd "dryRun" && index = None then Refused.refuse 72 "dry run mode requires an valid index modification.";
   if of_the_collection <> Document [] then Engine.modify e c of_the_collection;
-  match index with None -> [] | Some d -> Answer.values (Indexes.change ask e c d)
+  Option.fold ~none:[] ~some:(fun change -> Answer.values (change ())) index
 
 (* ---- into capped ones -------------------------------------------------------------------------------------- *)
 
@@ -44,7 +44,7 @@ let size cmd =
 let cap_fields = Fields.[ ("size", Any); ("max", Any) ]
 
 let cap ask =
-  let e, c = source ask (Ask.not_system ask (Ask.collection ask)) in
+  let e, c = source ask (Ask.to_write ask (Ask.collection ask)) in
   Engine.cap e c ~size:(size ask.cmd);
   []
 
@@ -55,7 +55,7 @@ let copy ask =
   let name = Ask.collection ask in
   let into =
     match Bson.get ask.cmd "toCollection" with
-    | Some (String _ as into) -> Ask.not_system ask (Ask.collection_name ask (Some into))
+    | Some (String _ as into) -> Ask.to_write ask (Ask.collection_name ask (Some into))
     | _ -> Refused.refuse 14 "'toCollection' must be of type String"
   in
   let e, c = source ask name in

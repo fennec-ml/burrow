@@ -596,6 +596,20 @@ let drop_index t ?tx c ~name =
     (fun spec -> change t ?tx (fun w -> drop_index_logged t w c spec))
     (List.find_opt (fun (s : Query.Key.spec) -> s.name = name) (specs c))
 
+let set_expiry_in t (w : Write.work) (c : collection) ~name seconds =
+  match List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes with
+  | None -> Query.Refused.refuse 27 "index not found with name [%s]" name
+  | Some i when not i.ready -> Query.Refused.refuse 117 "the index %s is being built" name
+  | Some i ->
+    let same = List.remove_assoc "expireAfterSeconds" (Query.Key.description i.spec) in
+    Catalog.set_spec t.catalog w c i (Query.Key.of_description (Document (same @ [ ("expireAfterSeconds", Bson.Float seconds) ])))
+
+let set_expiry t c ~name seconds =
+  change t (fun w ->
+      set_expiry_in t w c ~name seconds;
+      command t w c.Catalog.name "expiry" (Bson.doc [ ("name", String name); ("expireAfterSeconds", Float seconds) ]));
+  watch_expiry t
+
 let drop_in t (w : Write.work) name =
   match Catalog.existing ~within:w t.catalog name with
   | None -> false
@@ -737,6 +751,7 @@ let apply_command t (e : Oplog.entry) =
     submit t ~alone:false recorded
   | Some [ ("dropIndex", spec) ] ->
     submit t ~alone:true (fun w -> ignore (drop_index_in t w c (Query.Key.of_description spec).name); recorded w)
+  | Some [ ("expiry", Document [ ("name", String name); (_, Float seconds) ]) ] -> submit t ~alone:true (fun w -> set_expiry_in t w c ~name seconds; recorded w)
   | Some [ ("drop", _) ] -> submit t ~alone:true (fun w -> ignore (drop_in t w e.ns); recorded w)
   | Some [ (("rename" | "renameOver"), String into) ] ->
     submit t ~alone:true (fun w -> ignore (drop_in t w into); rename_in t w e.ns into; recorded w)

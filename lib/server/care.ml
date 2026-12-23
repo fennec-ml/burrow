@@ -1,7 +1,7 @@
 open Burrow
 open Query
 
-let validate_fields = Fields.[ ("full", Truth); ("repair", Truth); ("metadata", Truth); ("checkBSONConformance", Truth); ("fixMultikey", Truth); ("background", Truth) ]
+let validate_fields = Fields.[ ("full", Any); ("repair", Truth); ("metadata", Truth); ("checkBSONConformance", Truth); ("fixMultikey", Truth); ("background", Truth) ]
 
 (* Every document is read. That the indexes agree with them is not looked at. *)
 let validate (ask : Ask.t) =

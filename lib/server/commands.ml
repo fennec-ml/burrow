@@ -83,11 +83,11 @@ let collections =
 let sessions =
   let ends = Fields.[ ("recoveryToken", Any) ] and anywhere _ = [] in
   [ command "startSession" Reads ~transaction:without_meaning_there [] Sessions.start;
-    command "endSessions" Reads ~transaction:without_meaning_there [ ("endSessions", Each Sessions.id_fields) ] Sessions.end_;
-    command "refreshSessions" Reads [ ("refreshSessions", Each Sessions.id_fields) ] Sessions.refresh;
-    command "killSessions" Reads [ ("killSessions", Each Sessions.id_fields) ] Sessions.kill;
-    command "killAllSessions" Writes [ ("killAllSessions", Each Sessions.user_fields) ] Sessions.kill_users;
-    command "killAllSessionsByPattern" Writes [ ("killAllSessionsByPattern", Each Sessions.pattern_fields) ] Sessions.kill_patterns;
+    command "endSessions" Reads ~transaction:without_meaning_there [ ("endSessions", Each (Part Sessions.id_fields)) ] Sessions.end_;
+    command "refreshSessions" Reads [ ("refreshSessions", Each (Part Sessions.id_fields)) ] Sessions.refresh;
+    command "killSessions" Reads [ ("killSessions", Each (Part Sessions.id_fields)) ] Sessions.kill;
+    command "killAllSessions" Writes [ ("killAllSessions", Each (Part Sessions.user_fields)) ] Sessions.kill_users;
+    command "killAllSessionsByPattern" Writes [ ("killAllSessionsByPattern", Each (Part Sessions.pattern_fields)) ] Sessions.kill_patterns;
     command "commitTransaction" Reads ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.commit;
     command "abortTransaction" Reads ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.abort ]
 
@@ -96,7 +96,7 @@ let status =
     command "ping" Reads ~transaction:without_meaning_there [] nothing;
     command "buildInfo" ~also:[ "buildinfo" ] Reads [] Status.build_info;
     command "whatsmyuri" Reads ~transaction:without_meaning_there [] (fun ask -> Answer.values [ ("you", String ask.peer.address) ]);
-    command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Flag) ] Status.connection_status;
+    command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Truth) ] Status.connection_status;
     command "serverStatus" Reads ~others:true [] Status.server_status;
     command "hostInfo" Reads ~admin:true [] Status.host_info;
     command "top" Reads ~admin:true [] Status.top;
@@ -129,7 +129,7 @@ let replica_set =
     command "replSetGetRBID" Reads ~admin:true [] Member.rollback_id ]
 
 let users =
-  let some_roles name = [ (name, Fields.Text); ("roles", List) ] and some_privileges name = Fields.[ (name, Text); ("privileges", Each Privilege.fields) ] in
+  let some_roles name = [ (name, Fields.Text); ("roles", List) ] and some_privileges name = Fields.[ (name, Text); ("privileges", Each (Part Privilege.fields)) ] in
   [ command "createUser" Writes ~needed:[ "roles" ] Users.create_fields Users.create;
     command "updateUser" Writes Users.update_fields Users.update;
     command "dropUser" Writes [ ("dropUser", Text) ] Users.drop;
@@ -167,13 +167,13 @@ let described c =
         ("adminOnly", Bool c.admin); ("apiVersions", versions); ("deprecatedApiVersions", Array []) ] )
 
 let known =
-  let all = Hashtbl.create 128 in
-  let enter c = List.iter (fun name -> Hashtbl.replace all name c) (c.name :: c.also) in
-  List.iter (List.iter enter) [ reading; writing; collections; sessions; status; replica_set; users ];
-  let listed _ = Answer.values [ ("commands", Document (List.map described (List.sort_uniq by_name (List.of_seq (Hashtbl.to_seq_values all))))) ] in
-  enter (command "listCommands" Reads [] listed);
-  enter (command "explain" Reads Explaining.fields (Explaining.run ~fields_of:(fun name -> Option.map (fun c -> c.fields) (Hashtbl.find_opt all name))));
-  all
+  let named c = List.map (fun name -> (name, c)) (c.name :: c.also) in
+  let table = Named.of_list (List.concat_map (List.concat_map named) [ reading; writing; collections; sessions; status; replica_set; users ]) in
+  let fields_of name = Option.map (fun c -> c.fields) (Named.find_opt table name) in
+  let listed _ = Answer.values [ ("commands", Document (List.map described (List.sort_uniq by_name (List.of_seq (Named.to_seq_values table))))) ] in
+  Named.replace table "listCommands" (command "listCommands" Reads [] listed);
+  Named.replace table "explain" (command "explain" Reads Explaining.fields (Explaining.run ~fields_of));
+  table
 
-let find name = Hashtbl.find_opt known name
-let all () = List.sort_uniq by_name (List.of_seq (Hashtbl.to_seq_values known))
+let find name = Named.find_opt known name
+let all () = List.sort_uniq by_name (List.of_seq (Named.to_seq_values known))

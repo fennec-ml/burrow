@@ -7,9 +7,12 @@
   test_login
   test_mongosh
   test_replication
+  test_refusals
   test_replica_set
+  test_strange
   test_transactions
-  test_users)
+  test_users
+  test_wire)
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow_server__))

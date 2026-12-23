@@ -39,8 +39,8 @@ let bson t =
   Bson.doc [ ("resource", Bson.doc resource); ("actions", Array (List.map Bson.str t.actions)) ]
 
 let fields =
-  let resource = Fields.(make [ ("cluster", Flag); ("anyResource", Flag); ("db", Text); ("collection", Text); ("system_buckets", Text) ]) in
-  Fields.(make ~needed:[ "resource"; "actions" ] [ ("resource", Part resource); ("actions", List) ])
+  let resource = Fields.(make [ ("cluster", Truth); ("anyResource", Truth); ("db", Text); ("collection", Text); ("system_buckets", Text) ]) in
+  Fields.(make ~needed:[ "resource"; "actions" ] [ ("resource", Part resource); ("actions", Each Text) ])
 
 let resource_of (doc : Bson.t) =
   let whole name (v : Bson.t) resource =
