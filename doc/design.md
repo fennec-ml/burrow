@@ -107,6 +107,10 @@ libmongoc waits for the network in the thread that calls it, and OCaml must not 
 not know. A command is a job: a fiber gives it to the pool, the thread of a connection does it, and puts it into the inbox of the domain that asked.
 One of the fibers that wait there reads the inbox for all. The answer is decoded where libmongoc has it, by the C of `lib/raw`.
 
+With sixteen fibers and more this costs about as much time as the same commands in C. With one alone a Mac is slower than it has to be, and that is not
+ours: before `eio_posix` runs a fiber whose file is ready it polls once more, and on macOS a poll that finds nothing takes 14 µs. Each request that comes
+to our own server pays for that as well.
+
 - Whatever belongs together goes through one connection: a transaction with all that is in it, and a cursor. Others stay away from that connection
   while there is room, and only reads go there if there is none: a write could wait for the transaction, and its commit for the write.
 - Reads are sent again when a connection breaks, and so are writes with a number, which the server does once however often it hears of them. For the
