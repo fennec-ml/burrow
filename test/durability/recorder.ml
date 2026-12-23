@@ -1,6 +1,6 @@
 (* What was done to the files of one database, and what a power failure may leave of it. *)
 
-type what = Written | Order_begun | Order_done | Sync_begun | Sync_done | Names_done
+type what = Written | Order_begun | Order_done | Sync_begun | Sync_done | Names_done | Safe (* somebody was told that [at] is *)
 type file = Data | New (* what will be the data file, under another name *) | Sync
 type event = { what : what; file : file; at : int; data : string }
 
@@ -22,8 +22,16 @@ external saving : unit -> bool = "power_saving"
 (** a record was written and is not on the disk yet *)
 
 external position : unit -> int = "power_position"
-external events : int -> event array = "power_events"
+external events : unit -> event array = "power_events"
+
 external forget : unit -> unit = "power_forget"
+(** Begins the record, and has to come first. Processes that are forked afterwards write into the same one. *)
+
+external kill : what -> file -> unit = "power_kill"
+(** the next process that has done this, right then *)
+
+external killed : unit -> bool = "power_killed"
+external safe : int -> unit = "power_safe"
 
 external broken : bool -> unit = "power_broken"
 (** from now on, nothing comes to the disk any more, and it says so *)

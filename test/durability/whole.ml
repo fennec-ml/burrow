@@ -102,16 +102,38 @@ let check_log txn log =
     | [] -> last.lsn = before
   in
   if not (go entries && over = last) then failwith "the log is not whole";
-  last.lsn
+  (last.lsn, entries)
 
-(* the number of the last change, and the documents of each collection *)
-let check dir =
+(* what is in a collection if all that the log says of it was done, and nothing else *)
+let by_the_log entries name =
+  let docs = Hashtbl.create 1000 in
+  let follow (e : Oplog.entry) =
+    match e.what with
+    | Inserted s | Replaced s -> Hashtbl.replace docs e.id (Codec.decode s)
+    | Changed delta -> Hashtbl.replace docs e.id (Query.Delta.apply delta (Hashtbl.find docs e.id))
+    | Deleted -> Hashtbl.remove docs e.id
+    | Command _ -> ()
+  in
+  List.iter (fun (e : Oplog.entry) -> if e.ns = name then follow e) entries;
+  Hashtbl.fold (fun _ doc all -> doc :: all) docs []
+
+let check_by_log entries (name, docs) =
+  let sorted docs = List.sort compare (List.map Codec.encode docs) in
+  if sorted docs <> sorted (by_the_log entries name) then failwith (Printf.sprintf "%s has other documents than the log says" name)
+
+(* The number of the last change, and the documents of each collection.
+   @param logged the log goes back to the first of them *)
+let check ?(logged = false) dir =
   let store = Store.open_ ~durability:No_sync dir in
   let found =
     Fun.protect ~finally:(fun () -> Store.close store) (fun () ->
         let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
         let log = Oplog.open_ store in
-        Store.read store (fun txn -> (check_log txn log, List.map (fun (c : Catalog.collection) -> (c.name, check_collection txn c)) (Catalog.all catalog))))
+        Store.read store (fun txn ->
+            let last, entries = check_log txn log in
+            let found = List.map (fun (c : Catalog.collection) -> (c.name, check_collection txn c)) (Catalog.all catalog) in
+            if logged then List.iter (check_by_log entries) found;
+            (last, found)))
   in
   check_pages (In_channel.with_open_bin (Filename.concat dir "data.mdb") In_channel.input_all);
   found

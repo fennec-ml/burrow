@@ -26,7 +26,7 @@ typedef struct {
 typedef struct {
   char run[BURROW_RUN]; /* when the rest was written; see [burrow_disk_run] */
   burrow_lock_word readers, writer, recorder;
-  _Atomic uint32_t syncs;       /* somebody wants to be safe from a power failure */
+  _Atomic uint32_t syncs;       /* whether somebody wants to be safe from a power failure, and is */
   _Atomic uint32_t error;       /* what the disk said when it failed; nothing is written any more */
   _Atomic uint64_t synced;      /* the last state that is on the disk, and recorded there */
   _Atomic uint64_t recorded[2]; /* the states that a power failure may lead back to */
@@ -34,6 +34,8 @@ typedef struct {
   _Atomic uint32_t giving;      /* a time is being given to what is written */
   _Atomic uint64_t settled;     /* and it is later than this */
 } burrow_shared;
+
+enum { BURROW_WANTED = 1, BURROW_SAFE };
 
 typedef struct { uint64_t page, by; } burrow_birth;
 
