@@ -13,6 +13,7 @@
   test_log
   test_observe
   test_others
+  test_outputs
   test_places
   test_plans
   test_random

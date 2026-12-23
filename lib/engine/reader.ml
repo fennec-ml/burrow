@@ -418,7 +418,7 @@ let first ?vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
   Observer.query ?vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
 
-let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
+let rec aggregate_over ?most ?into (w : _ Catalog.work) catalog docs pipeline =
   let other name = Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) in
   let read name selector =
     let q = Observer.query (Backend.query ~selector ()) in
@@ -432,14 +432,14 @@ let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
       List.to_seq (aggregate ?most w catalog c pipeline)
   in
   let indexes name = match other name with None -> Nearby.no_collection name | Some (c, []) -> indexes w c | Some _ -> Nearby.not_first () in
-  Aggregate.run ?most ?pace:w.pace ~read ~indexes pipeline docs
+  Aggregate.run ?most ?pace:w.pace ~read ~indexes ?into pipeline docs
 
-and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
+and aggregate ?most ?vars ?sort ?into (w : _ Catalog.work) catalog c pipeline =
   if Aggregate.is_near pipeline && Catalog.table w c = None then Nearby.no_collection c.name;
   let find, rest = Aggregate.split pipeline in
   let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) w.effort in
   let q = first ?vars ?sort find in
-  let run stages docs = aggregate_over ?most w catalog docs stages in
+  let run stages docs = aggregate_over ?most ?into w catalog docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) w.effort in
   match Aggregate.counting rest with
   | Some (counted, after) when Matcher.near q.selector = None && Sorter.takes_all q.order ->

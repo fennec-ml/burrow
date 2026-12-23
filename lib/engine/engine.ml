@@ -400,11 +400,11 @@ let unfolded t w ?vars c stages =
   let c, below = Views.below t.catalog w c in
   (c, Query.Aggregate.compile ?vars ~indexes:(Reader.indexes w c) (below @ stages))
 
-let from_view t w ?vars ?sort c stages =
+let from_view t w ?vars ?sort ?into c stages =
   let c, pipeline = unfolded t w ?vars c stages in
   (* an index that was named is one of the collection below *)
   w.hint <- Option.map (fun hint -> { hint with Catalog.on = c.name }) w.hint;
-  Reader.aggregate ?most:t.most ?vars ?sort w t.catalog c pipeline
+  Reader.aggregate ?most:t.most ?vars ?sort ?into w t.catalog c pipeline
 
 let find t ?tx ?pace ?effort ?hint ?sort ?skip ?limit ?fields c selector =
   let q = query ?sort ?skip ?limit ?fields selector in
@@ -434,23 +434,35 @@ let indexes ?tx (c : collection) =
   | Some (Writing w) -> Reader.indexes w c
   | Some (Reading _) | None -> List.filter_map (fun (i : Catalog.index) -> if i.ready && i.spec.name <> Query.Key.id.name then Some i.spec else None) c.indexes
 
-let write_out t ?tx ?pace ?effort ?hint (o : Query.Output.t) run =
+(* What a pipeline reads has to stay as it was before. So what comes out is written at once, unless that is merged into what is read, or this
+   transaction has written some of that: then all of it is read first. What is made anew has a place of its own until the end. *)
+let write_out t ?tx ?pace ?effort ?hint (o : Query.Output.t) ~reads (run : ?into:Query.Output.writing -> Write.work -> Bson.t list) =
   if o.db <> None then Query.Refused.refuse 40601 "a pipeline can only write into its own database here";
-  let c = collection t o.into and run w = Catalog.settle w; run w in
+  let c = collection t o.into in
+  let through (w : Write.work) into =
+    let changes name = List.exists (fun ((c : collection), _) -> c.name = name) w.touched || (name = o.into && o.how <> Anew) in
+    if List.exists changes (Views.all_read t.catalog w reads) then Query.Output.write into (run w) else ignore (run ~into w)
+  in
   (match o.how with
-   | Merged merging -> writing t ?tx ?pace ?effort ?hint c (fun w -> Write.merge t.write w c merging (run w))
-   | Anew -> change t ?tx (fun w -> accompanied w ?pace ?effort ?hint (fun w -> Collections.fill t.write w c (run w))));
+   | Merged merging -> writing t ?tx ?pace ?effort ?hint c (fun w -> Catalog.settle w; through w (Write.merge t.write w c merging))
+   | Anew -> change t ?tx (fun w -> accompanied w ?pace ?effort ?hint (fun w -> Catalog.settle w; through w (Collections.fill t.write w c))));
   []
 
 let aggregate t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
   let pipeline = Query.Aggregate.compile ?vars ~indexes:(indexes ?tx c) stages and hint = index_of c hint in
-  let run w = if Views.is_one w c then from_view t w ?vars ?sort c stages else Reader.aggregate ?most:t.most ?vars ?sort w t.catalog c pipeline in
-  match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace ?effort ?hint run | Some o -> write_out t ?tx ?pace ?effort ?hint o run
+  let run ?into w =
+    if Views.is_one w c then from_view t w ?vars ?sort ?into c stages else Reader.aggregate ?most:t.most ?vars ?sort ?into w t.catalog c pipeline
+  in
+  match Query.Aggregate.output pipeline with
+  | None -> reading t ?tx ?pace ?effort ?hint (fun w -> run w)
+  | Some o -> write_out t ?tx ?pace ?effort ?hint o ~reads:(c.name :: Views.others stages) run
 
 let aggregate_over t ?tx ?pace ?effort ?vars docs stages =
   let pipeline = Query.Aggregate.compile ?vars stages in
-  let run w = Reader.aggregate_over ?most:t.most w t.catalog docs pipeline in
-  match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace ?effort run | Some o -> write_out t ?tx ?pace ?effort o run
+  let run ?into w = Reader.aggregate_over ?most:t.most ?into w t.catalog docs pipeline in
+  match Query.Aggregate.output pipeline with
+  | None -> reading t ?tx ?pace ?effort (fun w -> run w)
+  | Some o -> write_out t ?tx ?pace ?effort o ~reads:(Views.others stages) run
 
 let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?distinct c selector =
   let q = query ?vars ?sort ?skip ?limit selector in

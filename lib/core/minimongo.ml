@@ -358,9 +358,9 @@ let aggregate ?others t stages =
   let read = Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others in
   let of_other = Option.map (fun other name -> indexes (other name)) others in
   let cur = find t ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
-  let docs = Aggregate.run ?read ?indexes:of_other rest (window (state cur) cur) in
+  let docs = lazy (Aggregate.run ?read ?indexes:of_other rest (window (state cur) cur)) in
   match Aggregate.output pipeline with
-  | None -> docs
+  | None -> Lazy.force docs
   | Some o ->
     let target =
       match others with
@@ -374,8 +374,10 @@ let aggregate ?others t stages =
     in
     let write_into target =
       match o.how with
-      | Anew -> ignore (remove target (Document [])); insert_all target docs
-      | Merged merging -> Output.merge_into { indexes = indexes target; insert = (fun d -> insert_all target [ d ]); update = update target } merging docs
+      | Anew -> let docs = Lazy.force docs in ignore (remove target (Document [])); insert_all target docs
+      | Merged merging ->
+        let into = Output.merge_into { indexes = indexes target; insert = (fun d -> insert_all target [ d ]); update = update target } merging in
+        Output.write into (Lazy.force docs)
     in
     let rec write () =
       let d = draft target in
