@@ -20,6 +20,8 @@ let create by = { by; handle = (match by with Fields g -> create g.by g.folds | 
 let close t = close t.handle
 let add t raws = match t.by with Fields g -> add t.handle g.by g.folds raws | Values path -> add_values t.handle path raws
 
+let missing = function Place { kind = 0; _ } -> true | _ -> false
+
 let value (fold : Grouping.fold option) = function
   | Place { at; size; kind } -> Raw.value ~at ~size ~kind
   | Total { floats; ints; longs; doubles } -> (
@@ -32,6 +34,7 @@ let made t states =
   | Fields g ->
     let values = List.length g.by in
     let by = List.filteri (fun i _ -> i < values) states and folded = List.filteri (fun i _ -> i >= values) states in
-    Grouping.document g ~by:(List.map (value None) by) (List.map2 (fun fold s -> value (Some fold) s) g.folds folded)
+    let by = List.map (fun v -> if missing v then None else Some (value None v)) by in
+    Grouping.document g ~by (List.map2 (fun fold s -> value (Some fold) s) g.folds folded)
 
 let rec result t () = if ended t.handle then Seq.Nil else Seq.append (List.to_seq (List.map (made t) (next t.handle))) (result t) ()

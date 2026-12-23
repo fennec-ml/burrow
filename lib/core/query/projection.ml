@@ -267,3 +267,4 @@ let apply ?position t (doc : Bson.t) =
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 let fields t = t.reads
 let shows t name = match find name t.tree.nodes with None -> t.others | Some Drop -> false | Some _ -> true
+let keeps t name = match find name t.tree.nodes with None -> t.others | Some Keep -> true | Some _ -> false

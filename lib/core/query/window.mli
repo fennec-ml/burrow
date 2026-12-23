@@ -1,5 +1,16 @@
-(** [$setWindowFields], [$densify] and [$fill]: what looks at a document's neighbours. *)
+(** [$setWindowFields] and [$fill]: what a document gets from those around it.
 
-val fields : ?vars:Expr.vars -> Bson.t -> Bson.t list -> Bson.t list
-val densify : Bson.t -> Bson.t list -> Bson.t list
-val fill : ?vars:Expr.vars -> Bson.t -> Bson.t list -> Bson.t list
+    {[
+      let running_total =
+        Window.set_fields
+          (Bson.doc
+             [ ("partitionBy", Bson.str "$account"); ("sortBy", Bson.doc [ ("day", Bson.int 1) ]);
+               ("output", Bson.doc [ ("balance", Bson.doc [ ("$sum", Bson.str "$amount"); ("window", Bson.doc [ ("documents", Bson.array [ Bson.str "unbounded"; Bson.str "current" ]) ]) ]) ]) ])
+      in
+      Flow.run running_total (List.to_seq bookings)
+    ]} *)
+
+val set_fields : ?vars:Expr.vars -> Bson.t -> Flow.stage
+(** The partitions come out in the order of their keys. *)
+
+val fill : ?vars:Expr.vars -> Bson.t -> Flow.stage
