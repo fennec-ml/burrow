@@ -24,7 +24,8 @@ let drop_database (ask : Ask.t) =
   if ask.db = "admin" then Refused.refuse 20 "Dropping the 'admin' database is prohibited.";
   let drop e =
     List.iter (fun name -> Index_uses.gone ask.server.uses ~collection:(Engine.uuid (Engine.collection e name))) (Engine.collection_names e);
-    Engine.drop_all e
+    Engine.drop_all e;
+    Server.dropped ask.server ask.db e
   in
   Option.iter drop (Ask.engine_opt ask);
   Profiles.over ask.server.profiles ask.db;
@@ -43,19 +44,24 @@ let renamed_to (ask : Ask.t) = split "target" (Option.value ~default:"" (Fields.
 (* asked of admin, about any database *)
 let rename (ask : Ask.t) =
   let db, name = renamed ask and into_db, into = renamed_to ask in
-  if db <> into_db then Refused.refuse 72 "Burrow renames within a database only";
-  if name = into then Refused.refuse 20 "Can't rename a collection to itself";
-  let of_db = { ask with db } in
-  let into = Ask.collection_name of_db (Some (String into)) in
-  let check what name = try ignore (Ask.to_write of_db name) with Refused.Refused (73, why) -> Refused.refuse 20 "error with %s namespace: %s" what why in
-  check "source" name;
-  check "target" into;
-  let is_view = function Some (_, c) -> Engine.is_view c | None -> false in
-  match Ask.existing of_db name with
-  | None -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
-  | there when is_view there -> Refused.refuse 166 "cannot rename view: %s.%s" db name
-  | Some _ when is_view (Ask.existing of_db into) -> Refused.refuse 48 "a view already exists with that name: %s.%s" db into
-  | Some (e, _) -> Engine.rename_collection e ~replace:(Fields.flag ask.cmd "dropTarget") name ~into; []
+  let here = { ask with db } and there = { ask with db = into_db } in
+  if db = into_db && name = into then Refused.refuse 20 "Can't rename a collection to itself";
+  if not (Databases.valid_name into_db) then Refused.refuse 73 "Invalid target namespace: %s.%s" into_db into;
+  let check what (ask : Ask.t) name =
+    try ignore (Ask.to_write ask (Ask.collection_name ask (Some (String name)))) with
+    | Refused.Refused (73, why) -> Refused.refuse 20 "error with %s namespace: %s" what why
+  in
+  check "source" here name;
+  check "target" there into;
+  let is_view (_, c) = Engine.is_view c and replace = Fields.flag ask.cmd "dropTarget" in
+  match Ask.existing here name with
+  | None when db = into_db -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
+  | None -> Refused.refuse 26 "source namespace does not exist"
+  | Some (_, c) when match Engine.kind c with View _ | Series _ -> true | Ordinary | Capped _ | Clustered _ -> false ->
+    Refused.refuse 166 "cannot rename view: %s.%s" db name
+  | Some _ when Option.fold ~none:false ~some:is_view (Ask.existing there into) -> Refused.refuse 48 "a view already exists with that name: %s.%s" into_db into
+  | Some (e, _) when db = into_db -> Engine.rename_collection e ~replace name ~into; []
+  | Some (e, c) -> Moving.move ask e c ~into:(there, into) ~replace; []
 
 (* ---- what there is ------------------------------------------------------------------------------------------------ *)
 

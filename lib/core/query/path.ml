@@ -1,8 +1,12 @@
 type t = { name : string; index : int; rest : t option }
 
-let index_of s =
+(* a number that no array has so many elements for *)
+let beyond = 999_999_999
+
+let index_of ~digits s =
   let n = String.length s in
-  if n = 0 || n > 9 || (n > 1 && s.[0] = '0') || not (String.for_all (fun c -> c >= '0' && c <= '9') s) then -1
+  if n = 0 || not (String.for_all (fun c -> c >= '0' && c <= '9') s) then -1
+  else if n > 9 || (n > 1 && s.[0] = '0') then if digits then beyond else -1
   else int_of_string s
 
 let is_reference name = name = "$ref" || name = "$id" || name = "$db"
@@ -19,37 +23,41 @@ let names path =
   List.iter check_name names;
   names
 
-let parse path =
+let parse ?(digits = false) path =
+  if String.contains path '\000' then Refused.refuse 9527900 "a path with a zero byte, which is in no name: %S" path;
   let rec go = function
     | [] -> None
-    | name :: rest -> Some { name; index = index_of name; rest = go rest }
+    | name :: rest -> Some { name; index = index_of ~digits name; rest = go rest }
   in
   Option.get (go (String.split_on_char '.' path))
 
 let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
 let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
 
+(* A path that ends with a dot has no name behind it. So it leads to an array, but not into it. *)
+let is_over path = path.name = "" && path.rest = None
+
+(* the fields from the one called [name] on *)
+let rec from name = function (k, _) :: more when not (String.equal k name) -> from name more | rest -> rest
+
 let rec exists path ~open_last ~missing test (v : Bson.t) =
   match v with
-  | Document fields -> in_fields path ~open_last ~missing test fields
+  | Document fields -> (
+    match (from path.name fields, path.rest) with
+    | [], _ -> missing
+    | (_, v) :: _, Some rest -> exists rest ~open_last ~missing test v
+    | (_, (Array elements as v)) :: _, None when open_last -> List.exists test elements || test v
+    | (_, v) :: _, None -> test v)
+  | Array elements when is_over path -> (open_last && List.exists test elements) || test v
   | Array elements -> in_elements path ~open_last ~missing test 0 elements
   | _ -> missing
-
-and in_fields path ~open_last ~missing test = function
-  | [] -> missing
-  | (k, v) :: more ->
-    if not (String.equal k path.name) then in_fields path ~open_last ~missing test more
-    else (
-      match path.rest with
-      | Some rest -> exists rest ~open_last ~missing test v
-      | None -> ( match v with Array elements when open_last -> List.exists test elements || test v | _ -> test v))
 
 and in_elements path ~open_last ~missing test i = function
   | [] -> false
   | v :: more -> element path ~open_last ~missing test i v || in_elements path ~open_last ~missing test (i + 1) more
 
 and element path ~open_last ~missing test i (v : Bson.t) =
-  (match v with Document fields -> in_fields path ~open_last ~missing test fields | _ -> false)
+  (match v with Document _ -> exists path ~open_last ~missing test v | _ -> false)
   || i = path.index
      &&
      match (path.rest, v) with
@@ -71,6 +79,7 @@ let rec position path ~missing ~at_end (v : Bson.t) =
     | None, _ -> missing
     | Some v, None -> at_end ~opened:true v
     | Some v, Some rest -> position rest ~missing ~at_end v)
+  | Array _ when is_over path -> at_end ~opened:true v
   | Array elements ->
     let named i (e : Bson.t) =
       match (path.rest, e) with
@@ -192,7 +201,7 @@ let tuples ?(sparse = false) ~parallel paths doc =
       if elements = [] then expand (List.map empty places)
       else
         let enter = List.map (enter elements) places in
-        List.concat (List.mapi (fun i e -> expand (List.map (fun enter -> enter i e) enter)) elements)
+        List.concat_map Fun.id (List.mapi (fun i e -> expand (List.map (fun enter -> enter i e) enter)) elements)
     | _ when sparse && List.for_all (fun place -> place = Nothing) places -> []
     | _ -> [ List.map (function Value v -> v | Nothing | Opens _ -> Bson.Null) places ]
   in

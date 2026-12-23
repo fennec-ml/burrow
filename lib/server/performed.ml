@@ -159,7 +159,9 @@ let of_statement (ask : Ask.t) ~op ~shown ~s (seen : Seen.statement) =
   { op; db = database ns; ns; command = shown; origin = None; seconds = seen.seconds; stages = found.stages; keys = found.keys; documents = found.documents;
     returned = None; length = None; failed; counted = Option.fold ~none:[] ~some:(fun did -> read @ changed seen.effort shown did) did }
 
-let of_list ask ~op ~shown statements = List.map (fun (seen : Seen.statement) -> let s = List.nth statements seen.index in of_statement ask ~op ~shown:(shown s) ~s seen) (Seen.statements ask.Ask.seen)
+let of_list (ask : Ask.t) ~op ~shown statements =
+  let statements = Array.of_list statements in
+  List.map (fun (seen : Seen.statement) -> let s = statements.(seen.index) in of_statement ask ~op ~shown:(shown s) ~s seen) (Seen.statements ask.seen)
 
 let in_bulk (ask : Ask.t) =
   let ops = Array.of_list (Fields.list ask.cmd "ops") and places = Array.of_list (Fields.list ask.cmd "nsInfo") in

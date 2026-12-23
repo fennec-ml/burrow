@@ -150,10 +150,8 @@ let rec follow ?most w records (q : Observer.query) (way : Way.t) =
      (* one more than there may be is enough to refuse *)
      | _ -> sorted w records q.selector q.order way ~skip:q.skip ~limit:(match most with Some most when most < limit -> most + 1 | _ -> limit))
 
-let find ?most w c q ~give =
-  match Catalog.table w c with
-  | None -> []
-  | Some records -> List.concat (List.of_seq (Seq.map (List.map give) (follow ?most w records q (way w c records q))))
+let found ?most w c q = match Catalog.table w c with None -> Seq.empty | Some records -> follow ?most w records q (way w c records q)
+let find ?most w c q ~give = List.concat (List.of_seq (Seq.map (List.map give) (found ?most w c q)))
 
 let project (q : Observer.query) raw =
   if Projection.positional q.projection then Observer.project q (Raw.decode raw)
@@ -264,7 +262,7 @@ let grouped (w : _ Catalog.work) by batches ~give =
   found
 
 let distinct w c selector key =
-  let path = Path.parse key in
+  let path = Distinct.path key in
   match grouped w (Values path) (all_matching w c selector) ~give:List.of_seq with
   | Some values -> List.sort Bson.compare values
   | None ->
@@ -290,30 +288,45 @@ let first ?vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
   Observer.query ?vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
 
+let no_collection name = Refused.refuse 26 "$geoNear needs a collection to run, but %s does not exist" name
+
 let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
+  let other name = Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) in
   let read name selector =
-    match Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) with
-    | None -> Seq.empty
-    | Some (c, []) -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (all_matching w c (Matcher.compile selector))
+    let q = Observer.query (Backend.query ~selector ()) in
+    let is_near = Option.is_some (Matcher.near q.selector) in
+    match other name with
+    | None -> if is_near then no_collection name else Seq.empty
+    | Some (c, []) -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (found w c q)
+    | Some _ when is_near -> Nearby.not_first ()
     | Some (c, stages) ->
       let pipeline = Aggregate.compile ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
       List.to_seq (aggregate ?most w catalog c pipeline)
   in
-  Aggregate.run ?most ?pace:w.pace ~read pipeline docs
+  let indexes name = match other name with None -> no_collection name | Some (c, []) -> indexes w c | Some _ -> Nearby.not_first () in
+  Aggregate.run ?most ?pace:w.pace ~read ~indexes pipeline docs
 
 and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
+  if Aggregate.is_near pipeline && Catalog.table w c = None then no_collection c.name;
   let find, rest = Aggregate.split pipeline in
   let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) w.effort in
   let q = first ?vars ?sort find in
-  let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (way w c records q) in
   let run stages docs = aggregate_over ?most w catalog docs stages in
-  let arrived = ref 0 in
-  let arriving = if w.effort = None then found else Seq.map (fun batch -> arrived := !arrived + List.length batch; batch) found in
-  match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) arriving ~give:(run after)) with
-  | Some docs -> Option.iter (fun effort -> Effort.together effort !arrived) w.effort; docs
-  | None ->
-    let decode = Raw.decode ?only:(Aggregate.fields rest) in
-    run rest (Seq.concat_map (fun batch -> List.to_seq (List.map decode batch)) found)
+  let came_together n = Option.iter (fun effort -> Effort.together effort n) w.effort in
+  match Aggregate.counting rest with
+  | Some (counted, after) when Matcher.near q.selector = None ->
+    let n = Int.max 0 (count w c ~most:(Observer.wanted q) q.selector - q.skip) in
+    came_together n;
+    run after (List.to_seq (counted n))
+  | _ -> (
+    let found = found w c q in
+    let arrived = ref 0 in
+    let arriving = if w.effort = None then found else Seq.map (fun batch -> arrived := !arrived + List.length batch; batch) found in
+    match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) arriving ~give:(run after)) with
+    | Some docs -> came_together !arrived; docs
+    | None ->
+      let decode = Raw.decode ?only:(Aggregate.fields rest) in
+      run rest (Seq.concat_map (fun batch -> List.to_seq (List.map decode batch)) found))
 
 let plan w c q = Option.map (fun records -> Way.shown (planned Way.plan w c records q)) (Catalog.table w c)
 

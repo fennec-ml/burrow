@@ -152,7 +152,7 @@ let find_one t ?selector ?sort ?skip ?fields () = first (find t ?selector ?sort 
 
 let distinct t ~key ?selector () =
   let cur = find t ?selector () in
-  Distinct.values (Path.parse key) (Seq.map snd (selected cur))
+  Distinct.values (Distinct.path key) (Seq.map snd (selected cur))
 
 (* ---- writing ------------------------------------------------------------------------ *)
 
@@ -358,11 +358,10 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 let aggregate ?others t stages =
   let pipeline = Aggregate.compile ~indexes:(indexes t) stages in
   let first, rest = Aggregate.split pipeline in
-  let read =
-    Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others
-  in
+  let read = Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others in
+  let of_other = Option.map (fun other name -> indexes (other name)) others in
   let cur = find t ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
-  let docs = Aggregate.run ?read rest (window (state cur) cur) in
+  let docs = Aggregate.run ?read ?indexes:of_other rest (window (state cur) cur) in
   match Aggregate.output pipeline with
   | None -> docs
   | Some o ->

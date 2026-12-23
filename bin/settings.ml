@@ -14,6 +14,7 @@ type t = {
   slow_ms : int;
   profiling : Burrow_server.profiling;
   parameters : (string * string) list;
+  test_commands : bool;
   log : log;
   fork : bool;
   pid_file : string option;
@@ -136,10 +137,13 @@ let parameter (key, v) =
   | key, String value when String.starts_with ~prefix key -> Some (String.sub key (String.length prefix) (String.length key - String.length prefix), value)
   | _ -> None
 
+let is_for_tests (name, _) = name = "enableTestCommands"
+
 let of_given given =
   let given = if flag given "net.bindIpAll" then ("net.bindIp", Bson.String "*") :: List.filter (fun (key, _) -> not (List.mem key [ "net.bindIp"; "net.bindIpAll" ])) given else given in
   let without_effect = List.filter_map effect_of given and key_file = text given "security.keyFile" in
   let login_needed = one_of given "security.authorization" ~default:(key_file <> None) [ ("enabled", true); ("disabled", false) ] in
+  let for_tests, parameters = List.partition is_for_tests (List.filter_map parameter given) in
   let fork = flag given "processManagement.fork" and log = log given in
   if fork && log.file = None then refuse 2 "--fork has to be used with --logpath";
   let socket =
@@ -150,7 +154,8 @@ let of_given given =
   { directory = directory given; port = between given "net.port" 0 65535 ~default:27017; hosts = hosts given; socket;
     most_connections = between given "net.maxIncomingConnections" 5 max_int ~default:1_000_000; tls = tls given; login_needed; key_file;
     replica_set = (match text given "replication.replSet" with Some name -> Some name | None -> text given "replication.replSetName");
-    slow_ms = between given "operationProfiling.slowOpThresholdMs" (-1) max_int ~default:100; profiling = profiling given; parameters = List.filter_map parameter given; log; fork;
+    slow_ms = between given "operationProfiling.slowOpThresholdMs" (-1) max_int ~default:100; profiling = profiling given; parameters;
+    test_commands = List.exists (fun (_, value) -> not (List.mem value [ "0"; "false" ])) for_tests; log; fork;
     pid_file = text given "processManagement.pidFilePath"; time_zones = text given "processManagement.timeZoneInfo"; given = nested given; without_effect }
 
 (* as [--auth --noauth] does; the last of several [-v] counts *)
