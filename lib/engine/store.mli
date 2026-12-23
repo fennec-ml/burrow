@@ -16,6 +16,10 @@ exception Disk_failed of string
 (** The disk did not take what was written, and nobody knows what it has of it. Reading goes on, but no more is written until the
     database is opened anew, by all who have it open. It goes back to the last state then that is on the disk. *)
 
+exception Damaged
+(** A part of the file that was needed is not as it was written: a disk or another program has changed it. Nothing of a write remains then, and
+    what does not need this part goes on. *)
+
 val directory : ?sync:bool -> string -> string
 (** Makes it if it is not there, and gives its real path.
     @param sync waits until it is on the disk *)

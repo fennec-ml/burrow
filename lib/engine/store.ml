@@ -22,10 +22,12 @@ type db = L.dbi
 
 exception Full_disk
 exception Disk_failed of string
+exception Damaged = L.Damaged
 
 let () =
   Printexc.register_printer (function
     | Full_disk -> Some "the disk is full"
+    | Damaged -> Some "the file of the database is damaged: a disk or another program has changed it"
     | Disk_failed why -> Some (Printf.sprintf "the disk did not take what was written (%s), and nothing more is written until the database is opened anew" why)
     | _ -> None)
 

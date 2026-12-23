@@ -26,7 +26,7 @@
 
 #include "env.h"
 
-enum { PART = 16384, PAUSE = 100, PATIENCE = 5000 /* milliseconds */ };
+enum { PART = 16384, PAUSE = 100, PATIENCE = 5000 /* milliseconds */, A_DAY = 86400 };
 
 typedef struct { uint64_t kind; burrow_state state; uint64_t sum; } record;
 
@@ -291,13 +291,19 @@ static int last_saved(burrow_env *b, int data, record *last) {
   return found >= 0 && burrow_state_fits(data, &last->state) ? found : -1;
 }
 
+static int is_recorded(burrow_env *b, uint64_t id) {
+  record r;
+  for (int k = 0; k < 2; k++) if (read_record(b, k, &r) && r.state.id == id) return 1;
+  return 0;
+}
+
 /* If the system still has all that was written to the file since, there is nothing to do. */
 static int come_back(burrow_env *b, int data, const char run[BURROW_RUN]) {
   burrow_shared *s = b->shared;
   record last;
   const int k = last_saved(b, data, &last);
   if (k < 0) return forget(b, data);
-  if (run[0] && memcmp(run, s->run, BURROW_RUN) == 0) return 0;
+  if (run[0] && memcmp(run, s->run, BURROW_RUN) == 0) return !synced(b) || is_recorded(b, synced(b)) ? 0 : forget(b, data);
   const int rc = burrow_state_restore(data, &last.state);
   atomic_store(&s->synced, last.state.id);
   atomic_store(&s->recorded[k], last.state.id);
@@ -331,6 +337,7 @@ static int first_of_all(burrow_env *b) {
   atomic_store(&s->error, 0);
   atomic_store(&s->waits, 0);
   atomic_store(&s->giving, 0);
+  if (atomic_load(&s->settled) >> 30 /* Clock.bits */ > (uint64_t)time(NULL) + A_DAY) atomic_store(&s->settled, 0); /* no clock has said that */
   data = open_in(b->dir, "data.mdb", 0);
   if (data < 0 ? errno == ENOENT : burrow_state_none(data)) {
     if (data >= 0) close(data);
@@ -340,6 +347,7 @@ static int first_of_all(burrow_env *b) {
   if (data < 0) return errno;
   burrow_disk_run(data, run);
   rc = come_back(b, data, run);
+  if (!rc) rc = burrow_state_look(data, b->most);
   close(data);
   if (!rc) memcpy(s->run, run, sizeof run);
   return rc;

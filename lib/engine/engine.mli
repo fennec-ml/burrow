@@ -11,8 +11,8 @@
     is said by the [durability] that the database was opened with, see {!Url.durability}; {!sync} waits for the disk whatever
     that is. Others can read a write a moment before it is on the disk.
 
-    What MongoDB refuses raises {!Query.Refused.Refused}, and a full disk {!Store.Full_disk}; nothing of such a write remains.
-    After {!Store.Disk_failed} the database can only be read.
+    What MongoDB refuses raises {!Query.Refused.Refused}, a full disk {!Store.Full_disk}, and a damaged file {!Store.Damaged}; nothing
+    of such a write remains. After {!Store.Disk_failed} the database can only be read.
 
     Several processes can have one database open, and whoever observes hears of what each of them writes, but only once that is on
     the disk. *)

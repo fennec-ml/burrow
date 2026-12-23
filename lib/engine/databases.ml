@@ -90,6 +90,7 @@ let open_in t ?log name dir =
   match Engine.open_ ~sw:t.sw ~durability:t.durability ~above:bell ?log dir with
   | engine -> engine
   | exception (Burrow_lmdb.Error (_, why) | Engine.Other_format why | Query.Refused.Refused (_, why)) -> refuse why
+  | exception (Store.Damaged as e) -> refuse (Printexc.to_string e)
 
 (* the one whose log says what one that is made later has *)
 let home = "admin"
