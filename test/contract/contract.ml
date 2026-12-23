@@ -382,6 +382,7 @@ let refused_inside c =
   within "a write that is refused is the end of it, even if that is caught" 11000 (fun () -> ignore (insert c (id "a")));
   within "one of several" 11000 (fun () -> ignore (write c ~ordered:false [ Insert (id "a"); Insert (id "d") ]));
   within "or a query" 2 (fun () -> ignore (count c (doc [ ("a", doc [ ("$no", int 1) ]) ])));
+  within "or a pipeline that writes" 263 (fun () -> ignore (aggregate c [ doc [ ("$out", str "copy") ] ]));
   transaction (fun () ->
       ignore (insert_many c [ id "b"; id "c" ]);
       ignore (write c [ one (id "b") (set [ ("n", int 1) ]); Remove { selector = id "c"; multi = false } ]);
@@ -416,6 +417,17 @@ let transactions c =
   equal "after the commit, in order" [ "first"; "second" ] (List.rev !ran);
   on_commit (later "third");
   equal "at once outside" "third" (List.hd !ran)
+
+(* in a transaction what comes next is read when it is asked for, too *)
+let reading_on_in_transactions c =
+  let numbers = List.init 250 Fun.id in
+  let all () = List.filter_map (fun d -> Bson.get_int d "n") (find c (query ~sort:(doc [ ("n", int 1) ]) ())) in
+  ignore (insert_many c (List.map (fun n -> doc [ ("_id", int n); ("n", int n) ]) numbers));
+  let add_a_thousand d = ignore (update c ~multi:false ~upsert:false (doc [ ("_id", Option.get (Bson.get d "_id")) ]) (doc [ ("$inc", doc [ ("n", int 1000) ]) ])) in
+  transaction (fun () -> iter ~size:20 c (query ()) add_a_thousand);
+  equal "each of them once" (List.map (( + ) 1000) numbers) (all ());
+  failing (fun () -> iter_aggregate ~size:20 c [ doc [ ("$match", doc []) ] ] add_a_thousand);
+  equal "and none if it fails" (List.map (( + ) 1000) numbers) (all ())
 
 (* [settle until] waits for changes that come over a network *)
 let live c ~settle =
@@ -615,6 +627,7 @@ let run ?(settle = fun _ -> ()) db =
   creating db;
   indexes_in_transactions db;
   on "transactions" transactions;
+  on "reading_on_in_transactions" reading_on_in_transactions;
   on "refused_inside" refused_inside;
   on "live" (live ~settle);
   on "whole_documents" (whole_documents ~settle);

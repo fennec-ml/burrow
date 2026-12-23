@@ -238,7 +238,7 @@ let entries spec doc =
   match tuples spec doc with
   | [] -> none
   | several when spec.kind = Sphere || spec.kind = Plane ->
-    { keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = Placed.arrays (placed spec) several doc }
+    { keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = Placed.arrays spec.frame (placed spec) several doc }
   | [ values ] -> { keys = [ key spec values ]; arrays = arrays spec doc }
   | several -> { keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = arrays spec doc }
 

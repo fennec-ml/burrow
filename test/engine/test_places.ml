@@ -20,13 +20,24 @@ let with_both docs indexes f =
       List.iter (fun x -> ignore (Minimongo.insert plain x)) docs;
       f { db; c; plain })
 
+(* An index on a plane has all the pairs that are in a value, by whatever name. A selector does not see them all, and it counts. *)
+let on_plane ~points at =
+  let pair () = pair (at ()) in
+  match Random.int (if points then 10 else 12) with
+  | 0 -> d [ ("home", pair ()) ]
+  | 1 -> l [ pair () ]
+  | 2 -> let x, y = at () in d [ ("x", Bson.float x); ("y", Bson.float y) ]
+  | 10 -> d [ ("home", pair ()); ("work", pair ()) ]
+  | 11 -> l (some 3 pair)
+  | _ -> pair ()
+
 let documents n ~points towns =
   let at () = somewhere towns in
   let several f = if Random.int 6 = 0 then l (some 3 (fun () -> d [ ("p", f ()) ])) else d [ ("p", f ()) ] in
   List.init n (fun n ->
       d
         [ ("_id", i n); ("c", i (Random.int 6)); ("r", i (Random.int 100)); ("a", if points then d [ ("p", place ~points (at ())) ] else several (fun () -> place (at ())));
-          ("m", pair (let x, y = at () in (x, y))); ("s", s (String.make (Random.int 300) 'x')) ])
+          ("m", on_plane ~points at); ("s", s (String.make (Random.int 300) 'x')) ])
 
 (* what is asked beside the place *)
 let beside_it () =

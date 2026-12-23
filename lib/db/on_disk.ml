@@ -3,6 +3,21 @@ open Query
 
 type place = Engine.t * Engine.collection
 
+let turn = 0.002
+
+let pace = function
+  | Some _ -> None
+  | None ->
+    let since = ref 0. in
+    (* it begins with the first look at the clock, which a short call never comes to *)
+    let step () =
+      if Unix.gettimeofday () -. !since > turn then begin
+        if !since > 0. && Tx.scheduled () then Eio.Fiber.yield ();
+        since := Unix.gettimeofday ()
+      end
+    in
+    Some step
+
 let one (e, c) tx : Backend.write -> Backend.written =
   (* one that has changed some documents when it is refused leaves them as they were *)
   let whole ~multi f = if multi then Engine.part tx f else f tx in
@@ -17,13 +32,14 @@ let one (e, c) tx : Backend.write -> Backend.written =
   | Remove { selector; multi } -> { Writes.nothing with removed = Engine.remove e ~tx ~multi c selector }
 
 let write ((e, c) as place) ?tx ~ordered writes =
-  let all tx = Writes.one_by_one ~ordered (one place tx) writes in
+  let step = Option.value ~default:ignore (pace tx) in
+  let all tx = Writes.one_by_one ~ordered (fun write -> step (); one place tx write) writes in
   match tx with Some tx -> all tx | None -> Engine.together e ~alone:(Engine.collection_opt e (Engine.name c) = None) all
 
 let find_and_modify (e, c) ?tx ~sort ~fields ?filters ?upsert ~after selector what =
   (* a projection that is none is refused before anything is changed *)
   let show = Observer.(project_changed ~after (query (Backend.query ~selector ~fields ()))) in
-  let was, is, _ = Engine.find_and_modify e ?tx ~sort ?upsert ?filters ~make_id:Ids.make c selector what in
+  let was, is, _ = Engine.find_and_modify e ?tx ?pace:(pace tx) ~sort ?upsert ?filters ~make_id:Ids.make c selector what in
   Option.map show (if after then is else was)
 
 let find_and_update place ?tx ~sort ~fields ~filters ~upsert ~after selector change =
@@ -31,19 +47,23 @@ let find_and_update place ?tx ~sort ~fields ~filters ~upsert ~after selector cha
 
 let find_and_remove place ?tx ~sort ~fields selector = find_and_modify place ?tx ~sort ~fields ~after:false selector `Remove
 
-let rec parts cursor size f =
-  f (Engine.next cursor size);
-  if not (Engine.at_end cursor) then parts cursor size f
+let parts ?tx cursor size f =
+  let pace = pace tx in
+  let rec go () =
+    f (Engine.next ?tx ?pace cursor size);
+    if not (Engine.at_end cursor) then go ()
+  in
+  go ()
 
-let iter (e, c) ~size (q : Backend.query) f =
-  parts (Engine.cursor e ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
+let iter (e, c) ?tx ~size (q : Backend.query) f =
+  parts ?tx (Engine.cursor e ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
 
-let iter_aggregate (e, c) ~size stages f =
+let iter_aggregate (e, c) ?tx ~size stages f =
   let pipeline = Aggregate.compile ~indexes:(Engine.indexes c) stages in
   let first, rest = Aggregate.split pipeline in
   (* what is near is only looked for in a collection that is there *)
-  let is_refused = Aggregate.is_near pipeline && Engine.collection_opt e (Engine.name c) = None in
+  let is_refused = Aggregate.is_near pipeline && Engine.collection_opt e ?tx (Engine.name c) = None in
   if Aggregate.goes_one_by_one rest && not is_refused then
-    parts (Engine.cursor e ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
+    parts ?tx (Engine.cursor e ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
         List.iter f (Aggregate.run rest (List.to_seq docs)))
-  else List.iter f (Engine.aggregate e c stages)
+  else List.iter f (Engine.aggregate e ?tx ?pace:(pace tx) c stages)
