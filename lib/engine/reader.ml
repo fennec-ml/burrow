@@ -7,7 +7,9 @@ let on_scan : (string -> selector:Bson.t -> unit) ref = ref (fun _ ~selector:_ -
 let table (scan : Plan.scan) records = match scan.source with Records -> records | Entries i -> i.table
 
 let part records (s : Plan.scan) : Scan.part =
-  { table = table s records; entries = s.source <> Records; backwards = s.backwards; runs = s.runs }
+  let entries = s.source <> Records in
+  let runs = if entries then s.runs else List.map (fun (r : Plan.run) -> { r with ranges = List.map Plan.single r.ranges }) s.runs in
+  { table = table s records; entries; backwards = s.backwards; runs }
 
 let open_ txn records ?at_once (plan : Plan.t) =
   let once = match plan.scans with [ { source = Records; _ } ] -> false | [ { source = Entries i; _ } ] -> i.multikey | _ -> true in
@@ -83,14 +85,14 @@ let limited_to most batches =
 let planned w c records (q : Observer.query) = told c q.selector (plan w c records q.selector q.order ~limited:(q.limit > 0))
 
 let follow ?most w records (q : Observer.query) (plan : Plan.t) =
-  let limit = if q.limit = 0 then max_int else q.limit in
+  let limit = if q.limit = 0 then max_int else q.limit and any_order = Sorter.fields q.order = [] in
   limited_to most
     (match Matcher.nearest q.selector with
-     | Some distance when Sorter.fields q.order = [] ->
+     | Some distance when any_order ->
        let all = Seq.concat_map List.to_seq (limited_to most (matching w records q.selector plan)) in
        let by_distance = List.stable_sort (fun (a, _) (b, _) -> Float.compare a b) (List.of_seq (Seq.map (fun raw -> (distance (Raw.decode raw), raw)) all)) in
        Seq.return (List.of_seq (Seq.take limit (Seq.drop q.skip (Seq.map snd (List.to_seq by_distance)))))
-     | _ when plan.sorted -> matching w records q.selector plan ~skip:q.skip ~limit
+     | _ when any_order || plan.sorted -> matching w records q.selector plan ~skip:q.skip ~limit
      (* one more than there may be is enough to refuse *)
      | _ -> sorted w records q.selector q.order plan ~skip:q.skip ~limit:(match most with Some most when most < limit -> most + 1 | _ -> limit))
 

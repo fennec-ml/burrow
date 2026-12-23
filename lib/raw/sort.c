@@ -13,11 +13,11 @@
 #include "scan.h"
 
 typedef struct { uint64_t start; const uint8_t *key; size_t size; item found; } keyed; /* start: the first bytes of the key */
-typedef struct chunk { struct chunk *next; size_t used; uint8_t at[]; } chunk;
-typedef struct { keyed *all, *at, *end; } run; /* those before [at] were given */
+typedef struct chunk { struct chunk *next; size_t used, room; uint8_t at[]; } chunk;
+typedef struct { keyed *all, *at, *end; size_t room; } run; /* those before [at] were given */
 
 typedef struct {
-  size_t skip, wanted, room; /* wanted: with those to skip; room: of a run */
+  size_t skip, wanted, most; /* wanted: with those to skip; most: in a run */
   buffer key;
   chunk *keys;
   run *runs; /* the last one is being filled */
@@ -38,11 +38,12 @@ static int compare_entries(const void *a, const void *b) {
 }
 
 static const uint8_t *keep(sort *s, const uint8_t *key, size_t size) {
-  if (!s->keys || s->keys->used + size > CHUNK) {
-    chunk *c = malloc(sizeof(chunk) + (size > CHUNK ? size : CHUNK));
+  if (!s->keys || s->keys->used + size > s->keys->room) {
+    size_t room = !s->keys ? 1024 : s->keys->room < CHUNK ? 4 * s->keys->room : CHUNK;
+    if (room < size) room = size;
+    chunk *c = malloc(sizeof(chunk) + room);
     if (!c) return NULL;
-    c->next = s->keys;
-    c->used = 0;
+    *c = (chunk){ s->keys, 0, room };
     s->keys = c;
   }
   uint8_t *to = s->keys->at + s->keys->used;
@@ -80,10 +81,29 @@ static int new_run(sort *s) {
     s->runs = runs;
     s->runs_room = room;
   }
-  keyed *at = malloc(s->room * sizeof(keyed));
-  if (!at) return 0;
-  s->runs[s->count++] = (run){ at, at, at };
+  s->runs[s->count++] = (run){ NULL, NULL, NULL, 0 };
   return 1;
+}
+
+/* a place at the end of the last run */
+static keyed *place(sort *s) {
+  run *r = s->count ? &s->runs[s->count - 1] : NULL;
+  if (r && (size_t)(r->end - r->at) < r->room) return r->end++;
+  if (r && r->room == s->most) {
+    int cut = s->wanted <= MOST_CUT;
+    if (!finish_run(s, cut)) return NULL;
+    if (cut) return r->end++;
+  }
+  if (!r || r->room == s->most) {
+    if (!new_run(s)) return NULL;
+    r = &s->runs[s->count - 1];
+  }
+  size_t used = r->end - r->at, room = r->room ? 4 * r->room : 64;
+  if (room > s->most) room = s->most;
+  keyed *all = realloc(r->all, room * sizeof(keyed));
+  if (!all) return NULL;
+  *r = (run){ all, all, all + used + 1, room };
+  return all + used;
 }
 
 /* false without memory */
@@ -92,14 +112,10 @@ static int add(sort *s, const uint8_t *key, size_t size, const item *found) {
   memcpy(&e.start, key, size < 8 ? size : 8);
   e.start = big64(e.start);
   if (s->bounded && compare_entries(&e, &s->worst) > 0) return 1;
-  if (s->count == 0 || (size_t)(s->runs[s->count - 1].end - s->runs[s->count - 1].at) == s->room) {
-    int cut = s->wanted <= MOST_CUT;
-    if (s->count && !finish_run(s, cut)) return 0;
-    if ((s->count == 0 || !cut) && !new_run(s)) return 0;
-  }
-  e.key = keep(s, key, size);
-  *s->runs[s->count - 1].end++ = e;
-  return e.key != NULL;
+  keyed *to = place(s);
+  if (!to || !(e.key = keep(s, key, size))) return 0;
+  *to = e;
+  return 1;
 }
 
 value burrow_sort_create(value skip, value limit) {
@@ -107,7 +123,7 @@ value burrow_sort_create(value skip, value limit) {
   if (!s) caml_raise_out_of_memory();
   s->skip = Long_val(skip);
   s->wanted = s->skip + Long_val(limit);
-  s->room = s->wanted <= MOST_CUT && 2 * s->wanted > RUN ? 2 * s->wanted : RUN;
+  s->most = s->wanted <= MOST_CUT && 2 * s->wanted > RUN ? 2 * s->wanted : RUN;
   return caml_copy_nativeint((intnat)s);
 }
 

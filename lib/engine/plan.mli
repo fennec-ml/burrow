@@ -23,6 +23,9 @@ type t = {
 val one_id : scan -> string option
 (** The key, if this looks for one document in the records. *)
 
+val single : Store.range -> Store.range
+(** Of the records: a point leaves room for one key only, for that is all of an id. *)
+
 val choose :
   Catalog.collection -> Query.Matcher.t -> Query.Sorter.t -> limited:bool -> count:(scan -> most:int -> int) -> t
 (** [count] is asked where several indexes would do, and says how many entries a scan has. *)
