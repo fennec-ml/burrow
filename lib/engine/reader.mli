@@ -5,6 +5,12 @@ val find : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -
     @param most how many documents may be held in memory
     @raise Query.Refused.Refused (292) for more than [most] *)
 
+val found : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> Raw.t list Seq.t
+(** The same in batches, each read when it is asked for, and without scores. *)
+
+val all : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t list
+(** What it finds, as its projection wants it. In a time series these are the measurements, and not the buckets as in the others. *)
+
 type rest
 (** What of a query has not been read yet. It holds no transaction, and little memory. *)
 
@@ -18,6 +24,12 @@ val next :
     @param writing the documents of one part are changed or removed, in the same transaction, before the next one is read. None of them
     comes twice then, although an index can have it in another place
     @raise Query.Refused.Refused (136) if the last document that was read is gone from a capped collection *)
+
+val next_measured :
+  ?most:int -> ?only:string list -> _ Catalog.work -> Catalog.collection -> Kind.series -> Observer.query -> from:rest option -> docs:int ->
+  bytes:int -> string list * rest option
+(** The next measurements of a time series, encoded and as the projection wants them.
+    @param only without all but these of their fields, if there is no projection *)
 
 val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a list Seq.t -> ('a * 'b) list * 'a list Seq.t option
 (** The first of what comes in batches: so many, or fewer if they have more than [bytes], but one at least; and the rest, if there may be
@@ -66,6 +78,6 @@ val aggregate_over :
 
 val plan : _ Catalog.work -> Catalog.collection -> ?distinct:string -> Observer.query -> Query.Plan.about Query.Plan.t option
 (** How a query would be followed, or how the {!distinct} values of this field would be found, and [None] in a collection that has had no
-    documents yet. *)
+    documents yet. That of a time series asks its buckets. *)
 
 val explain : _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t

@@ -22,3 +22,8 @@ val remove : 'a t -> 'a route -> unit
 
 val find : 'a t -> Bson.t list -> ('a -> unit) -> unit
 (** All whose selector one of these documents can match. Some come that do not match, and one can come more than once. *)
+
+val iter : ('a -> unit) -> 'a t -> unit
+(** All that there are, and one can come more than once here, too. *)
+
+val is_empty : 'a t -> bool

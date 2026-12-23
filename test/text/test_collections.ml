@@ -22,8 +22,8 @@ let everywhere f =
   f (in_memory ());
   on_disk f
 
-let index ?(name = "words") ?(options = "{}") ?partial c keys =
-  ensure_index c ~name ~keys:(of_json keys) ~unique:false ~sparse:false ?partial:(maybe partial) ~options:(Bson.fields (of_json options))
+let index ?(name = "words") ?(options = "{}") ?partial ?(unique = false) c keys =
+  ensure_index c ~name ~keys:(of_json keys) ~unique ~sparse:false ?partial:(maybe partial) ~options:(Bson.fields (of_json options))
 
 let ids docs = List.map (fun d -> Option.get (Bson.get_int d "_id")) docs
 let found c ?sort ?skip ?limit selector = ids (find c (query ?sort ?skip ?limit selector))
@@ -72,6 +72,19 @@ let%test_unit "fields before the texts" =
       finds c "in none" [] {|{"box": 3, "$text": {"$search": "tea"}}|};
       refused 291 "in any" (fun () -> find c (query {|{"$text": {"$search": "tea"}}|}));
       refused 201 "in several" (fun () -> insert c (of_json {|{"_id": 5, "box": [1, 2], "subject": "tea"}|})))
+
+let%test_unit "no two documents have a term with the same score where it is unique" =
+  everywhere (fun db ->
+      let c = collection db "unique" in
+      let insert text = insert c (of_json text) in
+      index c {|{"box": 1, "a": "text"}|} ~unique:true;
+      ignore (insert {|{"_id": 1, "box": 1, "a": "green tea"}|});
+      ignore (insert {|{"_id": 2, "box": 1, "a": "tea"}|});
+      ignore (insert {|{"_id": 3, "box": 2, "a": "tea"}|});
+      let told = {|E11000 duplicate key error index: words dup key: { box: 1, _fts: "tea", _ftsx: 1.1 }|} in
+      let is_told = function Query.Refused.Refused (11000, why) -> why = told || (prerr_endline why; false) | _ -> false in
+      check_raises "a duplicate" is_told (fun () -> ignore (insert {|{"_id": 4, "box": 1, "a": "TEA"}|}));
+      finds c "it is not there" [ 1; 2 ] {|{"box": 1, "$text": {"$search": "tea"}}|})
 
 let%test_unit "documents change" =
   everywhere (fun db ->

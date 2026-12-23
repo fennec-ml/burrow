@@ -21,6 +21,10 @@ let vars (kind : Kind.t) (c : Catalog.collection) vars =
 
 let refuse w (c : Catalog.collection) = if is_one w c then Refused.refuse 166 "%s is a view, not a collection" c.name
 
+let refuse_to_observe w (c : Catalog.collection) =
+  refuse w c;
+  if Catalog.series w c <> None then Refused.refuse 166 "%s is a time series, whose measurements have nothing by which one could be told from another" c.name
+
 (* ---- what there can be ----------------------------------------------------------------------------- *)
 
 (* the collections that stages read besides the one they begin with *)

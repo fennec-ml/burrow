@@ -65,7 +65,8 @@ of that state goes into another file, `sync.mdb`, and that to the disk, too. No 
 database first after the system was started anew puts that meta page back.
 
 So the three levels differ only in who waits. With `Full` a write returns when a state is saved that has it, and all that wait at a time wait for the same
-one. With `Relaxed` a thread saves one ten times a second, as long as there is something to save. With `No_sync` nobody does.
+one. With `Relaxed` a thread saves one ten times a second, as long as there is something to save, and up to fifty times if a change stream has to tell what
+was written, for that must not be lost any more. With `No_sync` nobody does.
 
 LMDB does not use a page again as long as somebody reads a state that is older than the page's end, and the state that is saved is always being read. But a
 tenth of a second of small writes writes the same few pages thousands of times. So `pages.c` knows when a page was written as well, and those that came

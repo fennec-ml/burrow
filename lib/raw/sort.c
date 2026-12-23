@@ -126,8 +126,7 @@ value burrow_sort_take(value v, value from, value order) {
     pile *p = with_room(s);
     if (!p) caml_raise_out_of_memory();
     size_t start = p->texts.size;
-    p->texts.plain = plain;
-    if (found->sure && encode_for_sort(&p->texts, Field(order, FIELDS), document(found))) {
+    if (found->sure && encode_for_sort(&p->texts, Field(order, FIELDS), document(found), plain)) {
       if (!add(s, p, start, found)) caml_raise_out_of_memory();
     } else {
       p->texts.size = start;

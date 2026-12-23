@@ -10,23 +10,6 @@
 
 /* ---- bytes ---------------------------------------------------------------------------------- */
 
-static inline int make_room(buffer *b, size_t n) {
-  if (b->size + n <= b->room) return 1;
-  size_t room = 2 * (b->size + n) + 64;
-  uint8_t *at = realloc(b->at, room);
-  if (!at) return 0;
-  b->at = at;
-  b->room = room;
-  return 1;
-}
-
-int put(buffer *b, const void *p, size_t n) {
-  if (!make_room(b, n)) return 0;
-  memcpy(b->at + b->size, p, n);
-  b->size += n;
-  return 1;
-}
-
 void turn_around(buffer *b, size_t from) {
   uint8_t *p = b->at + from, *end = b->at + b->size;
   for (uint64_t n; end - p >= 8; p += 8) { memcpy(&n, p, 8); n = ~n; memcpy(p, &n, 8); }
@@ -46,11 +29,12 @@ static int put_text(buffer *b, bytes p, size_t n) {
 }
 
 /* Collation.entry. A symbol, which nobody has, stays a text there and is left to it. */
-static int put_sort_key(buffer *b, raw v) {
-  if (v.type == SYMBOL || !make_room(b, key_room(text_size(v)))) return 0;
-  const ptrdiff_t size = collate(b->plain, text(v), text_size(v), b->at + b->size);
+static int put_sort_key(buffer *b, raw v, value plain) {
+  const size_t from = b->size;
+  uint8_t *key = v.type == SYMBOL ? NULL : more(b, key_room(text_size(v)));
+  const ptrdiff_t size = key ? collate(plain, text(v), text_size(v), key) : -1;
   if (size < 0) return 0;
-  b->size += size;
+  b->size = from + size;
   return put(b, "\0", 2);
 }
 
@@ -93,7 +77,7 @@ static int put_long(buffer *b, int64_t n) {
 
 static int tag(int type) { int rank = raw_rank(type); return rank == 0 ? 1 : rank + 2; }
 
-static int put_value(buffer *b, raw v, int levels) {
+static int put_value(buffer *b, raw v, value plain, int levels) {
   field f;
   int found;
   switch (v.type) {
@@ -101,7 +85,7 @@ static int put_value(buffer *b, raw v, int levels) {
     case INT32: return put_double(b, (int32_t)load32(v.at));
     case INT64: return put_long(b, load64(v.at));
     case DOUBLE: return put_double(b, load_double(v.at));
-    case STRING: case SYMBOL: if (b->plain) return v.size >= 5 && put_sort_key(b, v); /* fall through */
+    case STRING: case SYMBOL: if (plain) return v.size >= 5 && put_sort_key(b, v, plain); /* fall through */
     case CODE: return v.size >= 5 && put_text(b, text(v), text_size(v));
     case OBJECT_ID: return put(b, v.at, 12);
     case BOOL: return put_byte(b, *v.at != 0);
@@ -115,17 +99,17 @@ static int put_value(buffer *b, raw v, int levels) {
     case DOCUMENT: case ARRAY:
       if (levels == 0) return 0;
       for (rest r = inside(v); (found = next(&r, &f)) == FOUND;) {
-        if (!put_byte(b, tag(f.value.type)) || (v.type == DOCUMENT && !put(b, f.name, f.name_size + 1)) || !put_value(b, f.value, levels - 1)) return 0;
+        if (!put_byte(b, tag(f.value.type)) || (v.type == DOCUMENT && !put(b, f.name, f.name_size + 1)) || !put_value(b, f.value, plain, levels - 1)) return 0;
       }
       return found == END && put_byte(b, 0);
     default: return 0;
   }
 }
 
-int encode(buffer *b, raw v) {
+int encode(buffer *b, raw v, value plain) {
   if (v.type == EMPTY) return put_byte(b, 2);
   if (v.type == ABSENT) v.type = NOTHING;
-  return put_byte(b, tag(v.type)) && put_value(b, v, LEVELS);
+  return put_byte(b, tag(v.type)) && put_value(b, v, plain, LEVELS);
 }
 
 /* ---- passing over one --------------------------------------------------------------------------------- */
@@ -190,13 +174,13 @@ bytes behind(bytes p, bytes end, uint8_t turn) { return p < end ? behind_tag(*p 
 /* ---- for a sort ------------------------------------------------------------------------------------ */
 
 /* the best so far is at the end of the buffer, from [start] on */
-typedef struct { buffer *b; size_t start; int down; } best;
+typedef struct { buffer *b; size_t start; int down; value plain; } best;
 
 static int better(void *context, raw v) {
   best *s = context;
   buffer *b = s->b;
   size_t middle = b->size;
-  if (!encode(b, v)) return 0;
+  if (!encode(b, v, s->plain)) return 0;
   if (middle == s->start) return 1;
   int c = compare_text(b->at + middle, b->size - middle, b->at + s->start, middle - s->start);
   if (s->down ? c > 0 : c < 0) {
@@ -206,13 +190,13 @@ static int better(void *context, raw v) {
   return 1;
 }
 
-int encode_for_sort(buffer *b, value fields, raw doc) {
+int encode_for_sort(buffer *b, value fields, raw doc, value plain) {
   for (int arrays = 0; fields != Val_emptylist; fields = Field(fields, 1)) {
     value path = Field(Field(fields, 0), 1);
-    best s = { b, b->size, Long_val(Field(Field(fields, 0), 2)) < 0 };
+    best s = { b, b->size, Long_val(Field(Field(fields, 0), 2)) < 0, plain };
     raw v = doc;
     if (!follow(&path, &v)) return 0;
-    if (v.type != ARRAY ? !encode(b, v) : arrays++ || has_number(path) || !values_at(path, v, better, &s)) return 0;
+    if (v.type != ARRAY ? !encode(b, v, plain) : arrays++ || has_number(path) || !values_at(path, v, better, &s)) return 0;
     if (s.down) turn_around(b, s.start);
   }
   return 1;

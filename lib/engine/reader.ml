@@ -106,8 +106,7 @@ let sorted (w : _ Catalog.work) records selector order ~skip ~limit way : Raw.t 
  fun () ->
   let matches = matches w selector and test = Way.test way selector in
   let only = List.map (fun (name, _) -> Path.top name) (Sorter.fields order) in
-  let encoded (v, down) = let e = Key_codec.encode v in if down then Key_codec.complement e else e in
-  let key raw = String.concat "" (List.map encoded (Sorter.keys order (Raw.decode ~only raw))) in
+  let key raw = Sort_key.of_document order (Raw.decode ~only raw) in
   let scan, close_scan = Way.scan w records way in
   let sort = Sort.create ~skip ~limit in
   let close = Store.hold w.txn (fun () -> Sort.close sort) in
@@ -149,12 +148,10 @@ let is_text (q : Observer.query) = Option.is_some (Matcher.text q.selector)
 let without_texts name = Refused.refuse 27 "text index required for $text query (no such collection '%s')" name
 
 (* The documents, if there are any. For a [$text] there has to be an index, and what this transaction has written of texts in it. *)
-let table w (c : Catalog.collection) q =
+let table (w : _ Catalog.work) (c : Catalog.collection) q =
   let table = Catalog.table w c in
-  if is_text q then begin
-    if table = None then without_texts c.name;
-    Catalog.write_texts w
-  end;
+  if is_text q && table = None then without_texts c.name;
+  if is_text q || Option.is_some w.hint then Catalog.write_texts w;
   table
 
 let texts w c records q way = Text_reader.find w records way q ~others:(fun selector plan -> matching w records selector (Way.again w c plan))
@@ -164,7 +161,7 @@ let rec follow ?most w c records (q : Observer.query) (way : Way.t) =
   let limit = if q.limit = 0 then max_int else q.limit and any_order = Sorter.fields q.order = [] in
   limited_to most
     (match Matcher.near q.selector with
-     | _ when is_text q -> one_by_one (Seq.map (fun (found : Text_reader.found) -> found.raw) (texts w c records q way))
+     | _ when Option.is_some way.plan.text -> one_by_one (Seq.map (fun (found : Text_reader.found) -> found.raw) (texts w c records q way))
      | Some near when any_order && Option.is_none way.plan.nearest -> by_distance ?most w records q near way
      | _ when any_order || way.plan.sorted -> (
        match way.plan.instead with
@@ -204,7 +201,7 @@ type place = { plan : Way.plan; arrays : int list; key : string; skip : int; lef
 
 (* By this index from near to far, behind the document that is so far away and has this key. *)
 type farther = { index : string; behind : float * string; left : int }
-type rest = After of place | Farther of farther | Keys of string list | Texts of Text_reader.rest
+type rest = After of place | Farther of farther | Keys of string list | Texts of Text_reader.rest | Measured of rest Unpacked.rest
 
 (* Whether the documents come as they lie in the collection, or in an index of which the plan reads one entry of each. Then the last one
    tells where to go on, and their number does not matter. *)
@@ -319,7 +316,6 @@ let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Ob
     match (table w c q, from) with
     | None, _ -> ([], None)
     | Some records, Some (Texts rest) -> texts_of (Text_reader.go_on w c records rest)
-    | Some records, None when is_text q -> texts_of (texts w c records q (way w c records q))
     | Some records, None -> (
       let left = if q.limit = 0 then max_int else q.limit in
       let way = way w c records q ~now:(if Matcher.near q.selector = None then max_int else Num.sum q.skip docs) in
@@ -329,6 +325,7 @@ let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Ob
         keys taken (match more with None -> [] | Some more -> List.concat_map (List.map Raw.key) (List.of_seq more))
       in
       match way.plan with
+      | { text = Some _; _ } -> texts_of (texts w c records q way)
       | { nearest = Some _; instead; _ } when not writing -> (
         match approaching w records q way ~skip:q.skip ~left ~docs ~most:(Option.fold ~none:max_int ~some:fst instead) ~take with
         | Some part -> part
@@ -337,6 +334,7 @@ let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Ob
         let arrays = Option.fold ~none:[] ~some:(fun (index : Catalog.index) -> index.arrays) (index_of plan) in
         lying w c records q ~tail ~writing ~docs ~take ~look:way.look { plan; arrays; key = ""; skip = q.skip; left }
       | _ -> all way)
+    | Some _, Some (Measured _) -> ([], from)
     | Some records, Some (Farther { index; behind; left }) ->
       Option.get (approaching w records q ~behind (Way.toward w c records ~index q.selector) ~skip:0 ~left ~docs ~most:max_int ~take)
     | Some records, Some (After place) when Option.fold ~none:true ~some:(is_there w c ~arrays:place.arrays) (index_of place.plan) ->
@@ -346,27 +344,59 @@ let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Ob
   in
   (List.map snd taken, rest)
 
+(* ---- time series, by asking their buckets ------------------------------------------------------------------- *)
+
+(* The order and the limits are left to others. Each batch is gone when the next one comes. *)
+let measured ?only w c series (q : Observer.query) =
+  let asked = Unpacked.ask series q in
+  Unpacked.batches w asked ?only (found w c (Unpacked.of_buckets asked))
+
+let in_parts (q : Observer.query) = Sorter.fields q.order <> [] || q.skip > 0 || q.limit > 0
+
+let next_measured ?most ?only w c series (q : Observer.query) ~from ~docs ~bytes =
+  let asked = Unpacked.ask series q in
+  let read place ~most give = next w c (Unpacked.of_buckets asked) ~from:place ~docs:most ~bytes:max_int ~give:(fun ?score:_ raw -> give raw) ~size:(fun _ -> 0) in
+  let from = match from with Some (Measured rest) -> rest | _ -> Unpacked.beginning q in
+  let document = if q.projection == Projection.none then Raw.document else fun raw -> Limits.encode_made (project q raw) in
+  let only = match only with None -> Projection.fields q.projection | only -> only in
+  let found, rest = Unpacked.next w asked ?most ?only ~source:{ read } ~document ~from ~docs ~bytes () in
+  (found, Option.map (fun rest -> Measured rest) rest)
+
+let all ?most w c (q : Observer.query) =
+  match Catalog.series w c with
+  | None -> find ?most w c q ~give:(project q)
+  | Some series when in_parts q -> List.map Codec.decode (fst (next_measured ?most w c series q ~from:None ~docs:max_int ~bytes:max_int))
+  | Some series -> given (limited_to most (measured ?only:(Projection.fields q.projection) w c series q)) (project q)
+
+(* ---- counting and grouping ---------------------------------------------------------------------------------- *)
+
+let counted (w : _ Catalog.work) records selector (way : Way.t) ~most =
+  let scan, close = Way.scan w records way and test = Way.test way selector and matches = matches w selector in
+  let rec go n =
+    Catalog.keep_pace w;
+    if n >= most || Scan.at_end scan then (close (); Way.matched way n; min n most)
+    else if way.plan.exact then go (n + Scan.skip scan ~most:(most - n))
+    else
+      let sure, others = Scan.count scan test in
+      go (n + sure + List.length (List.filter matches others))
+  in
+  go 0
+
 let count (w : _ Catalog.work) c ?(most = max_int) selector =
   let all = Observer.matching selector in
-  match table w c all with
-  | None -> 0
-  | Some records when Matcher.is_all selector && w.hint = None -> min most (Store.entries w.txn records)
-  | Some records when is_text all ->
-    let way = way w c records all in
-    let by_reading () = Seq.length (Seq.take most (texts w c records all way)) in
-    Option.fold ~none:by_reading ~some:(fun n () -> min n most) (Text_reader.count w records way) ()
-  | Some records ->
-    let way = Way.choose w c records selector Sorter.none ~reading:false ~wanted:most in
-    let scan, close = Way.scan w records way and test = Way.test way selector and matches = matches w selector in
-    let rec go n =
-      Catalog.keep_pace w;
-      if n >= most || Scan.at_end scan then (close (); Way.matched way n; min n most)
-      else if way.plan.exact then go (n + Scan.skip scan ~most:(most - n))
-      else
-        let sure, others = Scan.count scan test in
-        go (n + sure + List.length (List.filter matches others))
-    in
-    go 0
+  match (table w c all, Catalog.series w c) with
+  | None, _ -> 0
+  | Some _, Some series ->
+    let asked = Unpacked.ask series all in
+    Unpacked.count w asked ~most (found w c (Unpacked.of_buckets asked))
+  | Some records, None when Matcher.is_all selector && w.hint = None -> min most (Store.entries w.txn records)
+  | Some records, None -> (
+    match Way.choose w c records selector Sorter.none ~reading:(is_text all) ~wanted:most with
+    | { plan = { text = Some _; _ }; _ } as way -> (
+      match Text_reader.count w records way with
+      | Some n -> min n most
+      | None -> Seq.length (Seq.take most (texts w c records all way)))
+    | way -> counted w records selector way ~most)
 
 (* The entries of one key lie side by side, and each has the key first and then where its document lies. *)
 let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
@@ -394,8 +424,8 @@ let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
 let all_matching w c ?limit selector = found w c (Observer.matching ?limit selector)
 
 (* where the documents lie; [None] if one of them has something that only OCaml knows *)
-let grouped (w : _ Catalog.work) ?collation by batches ~give =
-  let group = Group.create ?collation by in
+let grouped (w : _ Catalog.work) ?collation ?passing by batches ~give =
+  let group = Group.create ?collation ?passing by in
   let close = Store.hold w.txn (fun () -> Group.close group) in
   let found = if Seq.for_all (Group.add group) batches then Some (give (Group.result group)) else None in
   close ();
@@ -404,10 +434,22 @@ let grouped (w : _ Catalog.work) ?collation by batches ~give =
 (* One after the other, so that most are gone before the next batch comes. *)
 let decoded ?only batches = let decode = Raw.decode ?only in Seq.concat_map (fun batch -> Seq.map decode (List.to_seq batch)) batches
 
+(* the next ones are read when these are gone *)
+let measured_in_parts ?only w c series q =
+  let some = function
+    | None -> None
+    | Some from ->
+      let found, rest = next_measured ?only w c series q ~from ~docs:1000 ~bytes:max_int in
+      Some (Seq.map Codec.decode (List.to_seq found), Option.map Option.some rest)
+  in
+  Seq.concat (Seq.unfold some (Some None))
+
 (* with their scores, if somebody asks for them *)
 let documents ?only w c (q : Observer.query) =
-  match table w c q with
-  | Some records when q.scored ->
+  match (table w c q, Catalog.series w c) with
+  | _, Some series when in_parts q -> measured_in_parts ?only w c series q
+  | _, Some series -> decoded (measured ?only w c series q)
+  | Some records, None when q.scored ->
     let with_score = with_score ?only in
     Seq.map (fun (it : Text_reader.found) -> with_score ?score:it.score it.raw) (texts w c records q (way w c records q))
   | _ -> decoded ?only (found w c q)
@@ -438,11 +480,11 @@ let in_order w ?collation values =
 
 let distinct w c ?collation selector key =
   let path = Distinct.path key in
-  match grouped w ?collation (Values path) (one_of_each w c ?collation selector key) ~give:(in_order w ?collation) with
+  let only = [ path.name ] and series = Catalog.series w c in
+  let batches () = match series with Some series -> measured ~only w c series (Observer.matching selector) | None -> one_of_each w c ?collation selector key in
+  match grouped w ?collation ~passing:(series <> None) (Values path) (batches ()) ~give:(in_order w ?collation) with
   | Some values -> values
-  | None ->
-    let batches = one_of_each w c ?collation selector key in
-    Distinct.values ?collation path (decoded ~only:[ path.name ] batches)
+  | None -> Distinct.values ?collation path (decoded ~only (batches ()))
 
 let weighed = 100_000
 
@@ -456,7 +498,7 @@ let get (w : _ Catalog.work) c id ~give =
   Option.bind (Catalog.table w c) (fun records -> Option.map give (Option.bind (Place.find w c id) (Store.find w.txn records)))
 
 let indexes w (c : Catalog.collection) =
-  List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i && i.spec.name <> Key.id.name then Some i.spec else None) c.indexes
+  List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i && i.shown.name <> Key.id.name then Some i.shown else None) c.indexes
 
 (* whether some index has each value of a field, as the collation has them *)
 let is_led_to w (c : Catalog.collection) ?collation field =
@@ -503,6 +545,8 @@ and aggregate ?most ~vars ?sort ?into (w : _ Catalog.work) catalog c pipeline =
   let q = { q with scored = q.scored || Aggregate.scored rest } in
   let run stages docs = aggregate_over ?most ~vars ?into w catalog docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) w.effort in
+  let series = Catalog.series w c and only = Aggregate.fields rest in
+  let in_parts q = Option.is_some series && in_parts q in
   match Aggregate.counting rest with
   | Some (counted, after) when Matcher.near q.selector = None && Sorter.takes_all q.order ->
     let n = Int.max 0 (count w c ~most:(Observer.wanted q) q.selector - q.skip) in
@@ -510,13 +554,20 @@ and aggregate ?most ~vars ?sort ?into (w : _ Catalog.work) catalog c pipeline =
     run after (List.to_seq (counted n))
   | _ -> (
     let arrived = ref 0 in
-    let arriving () = Seq.map (fun batch -> if w.effort <> None then arrived := !arrived + List.length batch; batch) (found w c q) in
-    let grouped (by, after) = grouped w ?collation:vars.collation (Fields by) (arriving ()) ~give:(run after) in
-    match Option.bind (Aggregate.grouping rest) grouped with
+    let arriving () =
+      let found = match series with Some series -> measured ?only w c series q | None -> found w c q in
+      Seq.map (fun batch -> if w.effort <> None then arrived := !arrived + List.length batch; batch) found
+    in
+    let grouped (by, after) = grouped w ?collation:vars.collation ~passing:(series <> None) (Fields by) (arriving ()) ~give:(run after) in
+    match if in_parts q then None else Option.bind (Aggregate.grouping rest) grouped with
     | Some docs -> came_together !arrived; docs
-    | None -> run rest (documents ?only:(Aggregate.fields rest) w c q))
+    | None -> run rest (documents ?only w c q))
+
+(* what of the collection is asked *)
+let asked w c q = Option.fold ~none:q ~some:(fun series -> Unpacked.of_buckets (Unpacked.ask series q)) (Catalog.series w c)
 
 let plan w c ?distinct (q : Observer.query) =
+  let q = asked w c q and distinct = if Catalog.series w c = None then distinct else None in
   let of_ records =
     let one_of_each = Option.bind distinct (Way.one_of_each w c records ?collation:q.collation q.selector) in
     Way.shown (match one_of_each with Some plan -> plan | None -> planned Way.plan w c records q)
@@ -526,4 +577,4 @@ let plan w c ?distinct (q : Observer.query) =
 let explain w c q =
   match table w c q with
   | None -> Bson.doc [ ("stage", Bson.str "EOF") ]
-  | Some records -> Way.explain w c records (planned Way.plan w c records q)
+  | Some records -> Way.explain w c records (planned Way.plan w c records (asked w c q))

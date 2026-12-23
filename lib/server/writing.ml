@@ -21,7 +21,7 @@ let duplicate into ((spec : Key.spec), key) : Answer.error =
   let is_key = function Bson.String _ -> Option.is_some spec.collation | _ -> false in
   let shown how =
     let one : Bson.t -> Bson.t = function String s as v when is_key v -> String (how s) | v -> v in
-    Bson.Document (List.map2 (fun (name, _) v -> (name, one v)) (Bson.fields spec.keys) entry)
+    Bson.Document (Key.named spec (List.map one entry))
   in
   let clustered = match Engine.kind into.collection with Clustered _ -> spec.name = "_id_" | _ -> false in
   let collation = Option.map Collation.to_bson spec.collation in

@@ -28,12 +28,12 @@ let directory () =
 
 let eio f = Eio_main.run (fun _ -> Eio.Switch.run f)
 
-let using ?query_limit ?log ?(dir = directory ()) ~sw f =
-  let db = Engine.open_ ~sw ~durability:No_sync ?query_limit dir in
+let using ?name ?query_limit ?log ?(dir = directory ()) ~sw f =
+  let db = Engine.open_ ~sw ?name ~durability:No_sync ?query_limit dir in
   if log <> None then Engine.keep_log db log;
   Fun.protect ~finally:(fun () -> Engine.close db) (fun () -> f db)
 
-let with_db ?query_limit ?log ?dir f = eio (fun sw -> using ?query_limit ?log ?dir ~sw f)
+let with_db ?name ?query_limit ?log ?dir f = eio (fun sw -> using ?name ?query_limit ?log ?dir ~sw f)
 let with_docs ?log docs f = with_db ?log (fun db -> let c = Engine.collection db "t" in List.iter (fun x -> ignore (Engine.insert db c x)) docs; f db c)
 
 let index ?(unique = false) ?(sparse = false) ?partial ?expire_after db c keys =

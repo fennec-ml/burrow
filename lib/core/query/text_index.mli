@@ -85,6 +85,11 @@ type document = {
 val prefix : Bson.t list -> string * bool
 (** Of these values, and whether that is all of them: of very long ones it is the beginning. *)
 
+type inspection = {
+  terms : document -> int option;  (** how many different ones there are of this document, or nothing if the index does not have just the words that it has *)
+  others : unit -> int;  (** how many documents the index has that nobody has asked for *)
+}
+
 type t = {
   keys : Bson.t;  (** as MongoDB lists them, with [_fts] and [_ftsx] in the place of the texts *)
   ordinary : (string * Bson.t) list;  (** the other fields *)
@@ -100,7 +105,9 @@ type t = {
   write : table -> gone:string list -> come:document list -> unit;
       (** One that has changed goes and comes. Several at once are much less work than one by one. *)
   tidy : table -> bool;  (** after many have come: a part of what makes searching faster, until it says that nothing is left to do *)
+  inspect : table -> inspection;  (** whether it is as it should be. This reads all of it *)
   search : asked -> search;  (** @raise Refused.Refused for a language that there is not *)
+  everything : unit -> search;  (** what finds every document that is in it, without a [$text]: for who insists on this index *)
   memory : memory;  (** an empty one *)
 }
 

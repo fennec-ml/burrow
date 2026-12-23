@@ -132,10 +132,8 @@ let begin_join t parts =
 
 (* whether the documents are there, asked in the order of their numbers *)
 let presence table =
-  let record = ref (Documents.around table 0) in
-  fun number ->
-    if number / Documents.at_once <> Documents.first !record / Documents.at_once then record := Documents.around table number;
-    Documents.is_there !record number
+  let near = Documents.near table in
+  fun number -> Documents.is_there (near number) number
 
 let finish table t join (parts : Segment.t list) =
   let sum f = List.fold_left (fun n part -> n + f part) 0 parts in

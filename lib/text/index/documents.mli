@@ -5,6 +5,7 @@ val add : Table.t -> first:int -> (string * Score.string_ array) list -> unit
 (** Those with the numbers from [first] on, by the ids of the documents, with their strings in order. *)
 
 val number : Table.t -> string -> int option
+val count : Table.t -> int
 val remove : Table.t -> string -> int -> unit
 
 (** {2 Reading them} *)
@@ -16,6 +17,9 @@ type t
 
 val around : Table.t -> int -> t
 (** The one that this number is in. *)
+
+val near : Table.t -> int -> t
+(** The same: [near table] is good for several numbers, best for some that are close together. *)
 
 val first : t -> int
 

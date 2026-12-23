@@ -6,8 +6,9 @@ type by =
   | Fields of Query.Grouping.t  (** a [$group]: its documents *)
   | Values of Query.Path.t  (** a [distinct]: each value at the path, once *)
 
-val create : ?collation:Query.Collation.t -> by -> t
-(** Texts that are the same to it are one group, which shows the first of them. *)
+val create : ?collation:Query.Collation.t -> ?passing:bool -> by -> t
+(** Texts that are the same to [collation] are one group, which shows the first of them. [passing] is for documents that are gone when the
+    next ones come, as {!Columns.documents} are. *)
 
 val close : t -> unit
 

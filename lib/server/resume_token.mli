@@ -21,6 +21,9 @@ type t = {
   event : event option;  (** that was the last one; without it, everything before this time has been told, and nothing of it *)
 }
 
+val of_entry : ?fragment:int -> Burrow.Oplog.entry -> ends:bool -> t
+(** Behind an event of this entry. *)
+
 val to_bson : t -> Bson.t
 
 val of_bson : Bson.t -> t

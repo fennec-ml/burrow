@@ -2,7 +2,7 @@
 
     {[
       let options = { Change_event.usual with full = Looked_up } in
-      Change_event.of_entry options ~about:Database ~db:"shop" ~id ~find entry
+      Change_event.of_entry options ~about:Database ~db:"shop" engine entry
       (* [{_id: ..., operationType: "update", clusterTime: ..., wallTime: ..., ns: {db: "shop", coll: "orders"}, documentKey: {_id: 1},
            updateDescription: {...}, fullDocument: {...}}] *)
     ]} *)
@@ -31,10 +31,7 @@ type t = { fields : Answer.t; ends : bool  (** the stream, which gets nothing mo
 val is_of_the_system : string -> bool
 (** Of a collection with this name nobody hears. *)
 
-val of_entry :
-  options -> about:about -> db:string -> id:(ends:bool -> Bson.t) -> find:(Burrow.Oplog.entry -> string option) -> Burrow.Oplog.entry -> t list
+val of_entry : options -> about:about -> db:string -> Burrow.Engine.t -> Burrow.Oplog.entry -> t list
 (** @param about what the stream is asked about
-    @param db where the entry is from
-    @param id gives the token of the event
-    @param find looks up the document that the entry is about, encoded
+    @param db the name of the database that the entry is from
     @raise Query.Refused.Refused (47) if the options require a document that is not kept *)

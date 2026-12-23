@@ -43,6 +43,9 @@ val span : ?granularity:string -> ?every:int -> ?rounding:int -> unit -> span
 
 val seconds : span -> int
 
+val rounding : span -> int
+(** To a multiple of so many seconds the time is rounded down with which a bucket begins. *)
+
 (** {2 As MongoDB writes them} *)
 
 val options : t -> (string * Bson.t) list
@@ -50,6 +53,13 @@ val options : t -> (string * Bson.t) list
 
 val of_options : Bson.t -> t
 (** From an object that may have other options too. *)
+
+val series_of : Bson.t -> t
+(** From the option [timeseries], [{timeField, metaField, granularity}].
+    @raise Query.Refused.Refused as {!val:series} and {!val:span} do *)
+
+val measured : series -> Bson.t
+(** And that option of one. *)
 
 val changed : t -> Bson.t -> t
 (** With the options of [collMod], which are other ones: [{cappedSize, cappedMax}], [{viewOn, pipeline}], [{expireAfterSeconds}] and

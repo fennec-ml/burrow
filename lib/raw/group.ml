@@ -9,14 +9,16 @@ type state =
   | Total of { floats : Total.floats; ints : int; longs : int; doubles : int }
 [@@warning "-unused-constructor"]
 
-external create : 'a list -> Grouping.fold list -> nativeint = "burrow_group_create"
+external create : 'a list -> Grouping.fold list -> passing:bool -> nativeint = "burrow_group_create"
 external close : nativeint -> unit = "burrow_group_close" [@@noalloc]
 external add : nativeint -> Path.t list -> Grouping.fold list -> Collation.t option -> Raw.t list -> Raw.t list option = "burrow_group_add"
 external add_values : nativeint -> Path.t -> Collation.t option -> Raw.t list -> Raw.t list option = "burrow_group_add_values"
 external ended : nativeint -> bool = "burrow_group_ended" [@@noalloc]
 external next : nativeint -> (state list * state list) list = "burrow_group_next"
 
-let create ?collation by = { by; collation; handle = (match by with Fields g -> create g.by g.folds | Values path -> create [ path ] []) }
+let create ?collation ?(passing = false) by =
+  { by; collation; handle = (match by with Fields g -> create g.by g.folds ~passing | Values path -> create [ path ] [] ~passing) }
+
 let close t = close t.handle
 
 let some_of t raws =

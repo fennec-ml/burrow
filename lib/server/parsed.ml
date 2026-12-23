@@ -24,6 +24,14 @@ let place : Bson.t -> int * string = function
 
 let sorted conditions = List.stable_sort (fun a b -> compare (place a) (place b)) conditions
 
+(* What is not so comes before all that is about a field, like what is about several of them. *)
+let rec by_path : Bson.t -> Bson.t = function
+  | Document [ ((("$and" | "$or" | "$nor") as name), Array conditions) ] ->
+    let path = function Bson.Document [ (_, Document (("$not", _) :: _)) ] as c -> ("", place c) | c -> let kind, field = place c in (field, (kind, "")) in
+    doc name (Array (List.stable_sort (fun a b -> compare (path a) (path b)) (List.map by_path conditions)))
+  | Document [ (field, Document [ ("$elemMatch", inner) ]) ] -> on field "$elemMatch" (by_path inner)
+  | condition -> condition
+
 (* ---- what has to hold together, as a list: an empty one holds for every document --------------------------- *)
 
 let never = doc "$alwaysFalse" (Int 1)

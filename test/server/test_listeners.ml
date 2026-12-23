@@ -1,0 +1,112 @@
+(* That many streams share the reading of a log must not be seen in what any of them tells. *)
+
+open Support
+module Engine = Burrow.Engine
+module Databases = Burrow.Databases
+
+let with_databases f =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. @@ fun () ->
+  Eio.Switch.run @@ fun sw -> f (Databases.at ~sw ~durability:No_sync (directory ())) (Listeners.make ~sw)
+
+type asked = { db : string; collection : string option; options : (string * Bson.t) list; stages : (string * Bson.t) list }
+
+let ask ?(db = "t") ?collection ?(options = []) stages = { db; collection; options; stages }
+let matching selector = ("$match", d selector)
+let whole = [ ("allChangesForCluster", yes) ]
+
+let open_ dbs listeners ?(more = []) { db; collection; options; stages } =
+  let stages = Change_stages.compile (List.map (fun stage -> d [ stage ]) stages) in
+  Changes.open_ dbs listeners (Change_options.read ~db ~collection (d (more @ options))) stages
+
+let all_kinds =
+  [ ask ~collection:"a" [];
+    ask ~collection:"a" [ matching [ ("fullDocument.n", i 1) ] ];
+    ask ~collection:"a" [ matching [ ("fullDocument.n", d [ ("$gt", i 2) ]) ] ];
+    ask ~collection:"b" [ matching [ ("documentKey._id", i 5) ] ];
+    ask ~collection:"b" ~options:[ ("fullDocumentBeforeChange", s "whenAvailable") ] [ matching [ ("fullDocumentBeforeChange.n", i 2) ] ];
+    ask ~collection:"b" ~options:[ ("fullDocument", s "whenAvailable"); ("showExpandedEvents", yes) ] [ matching [ ("fullDocument.n", d [ ("$in", l [ i 0; i 4 ]) ]) ] ];
+    ask ~collection:"c" [ matching [ ("operationType", s "insert") ] ];
+    ask [ matching [ ("ns.coll", d [ ("$in", l [ s "a"; s "c" ]) ]) ] ];
+    ask [ matching [ ("operationType", s "delete") ]; ("$project", d [ ("documentKey", i 1) ]) ];
+    ask [ matching [ ("$or", l [ d [ ("updateDescription.updatedFields.n", i 3) ]; d [ ("operationType", s "drop") ] ]) ] ];
+    ask [ matching [ ("$expr", d [ ("$eq", l [ s "$documentKey._id"; i 3 ]) ]) ] ];
+    ask [ ("$set", d [ ("of", s "$documentKey._id") ]); matching [ ("of", i 2) ] ];
+    ask ~options:[ ("showExpandedEvents", yes) ] [];
+    ask ~db:"u" [ matching [ ("_id", d [ ("$exists", yes) ]); ("fullDocument.n", i 0) ] ];
+    ask ~db:"admin" ~options:whole [];
+    ask ~db:"admin" ~options:whole [ matching [ ("ns.db", s "u"); ("operationType", s "update") ] ] ]
+
+(* something happens in one of two databases *)
+let happen dbs =
+  let pick l = List.nth l (Random.int (List.length l)) in
+  let e = Databases.get dbs (pick [ "t"; "t"; "u" ]) in
+  let c = Engine.collection e (pick [ "a"; "a"; "a"; "b"; "b"; "c" ]) in
+  let one () = d [ ("_id", i (Random.int 8)) ] and n () = ("n", i (Random.int 5)) in
+  let change ?tx u = ignore (Engine.update e ?tx c ~multi:false ~upsert:true (one ()) (d u)) in
+  match Random.int 60 with
+  | 0 -> Engine.drop_collection e "c"
+  | 1 -> if Engine.collection_opt e "c" <> None then Engine.rename_collection e ~replace:true "c" ~into:"other"
+  | 2 -> Engine.create_collection e (Engine.collection e "b") ~images:true ()
+  | 3 -> Engine.together e ~alone:true (fun tx -> List.iter (fun _ -> change ~tx [ ("$set", d [ n () ]) ]) (List.init (Random.int 150) Fun.id))
+  | k when k < 20 -> ignore (Engine.remove e c (one ()))
+  | k when k < 40 -> change [ ("$set", d [ n () ]) ]
+  | _ -> change [ n (); ("whole", yes) ]
+
+let shown event = Bson.to_string (Codec.decode event)
+
+let%test_unit "each hears what it would have found by itself" =
+  let round seed =
+    with_databases (fun dbs listeners ->
+        Random.init seed;
+        let begun = Bson.Timestamp { t = int_of_float (Unix.gettimeofday ()); i = 0 } in
+        List.iter (fun db -> Engine.keep_log (Databases.get dbs db) (Some Burrow.Oplog.usual)) [ "t"; "u" ];
+        (* some never ask before the end *)
+        let later = [ ("startAtOperationTime", begun) ] in
+        let streams = List.map (fun asked -> (asked, open_ dbs listeners ~more:later asked, ref [], Random.int 3)) all_kinds in
+        let take docs (_, stream, heard, _) = heard := List.rev_append (List.map shown (Changes.next stream ~docs ())) !heard in
+        for _ = 1 to 1000 do
+          happen dbs;
+          if Random.int 10 = 0 then Eio.Fiber.yield ();
+          List.iter (fun ((_, _, _, often) as stream) -> if often > 0 && Random.int (10 * often) = 0 then take (1 + Random.int 6) stream) streams
+        done;
+        let rec the_rest ((_, _, heard, _) as stream) = let before = !heard in take 1000 stream; if !heard != before then the_rest stream in
+        List.iter
+          (fun ((asked, stream, heard, _) as all) ->
+            the_rest all;
+            let alone = open_ dbs listeners ~more:later asked in
+            let expected = (asked, alone, ref [], 0) in
+            the_rest expected;
+            let _, _, found, _ = expected in
+            check_eq
+              (Printf.sprintf "with %d, stream %s" seed (Bson.to_string (d asked.stages)))
+              ~show:(fun events -> Printf.sprintf "%d events\n%s" (List.length events) (String.concat "\n" events))
+              ~expected:(List.rev !found) ~got:(List.rev !heard);
+            check "and is at an end where that is" (Changes.at_end stream = Changes.at_end alone);
+            List.iter Changes.close [ stream; alone ])
+          streams)
+  in
+  List.iter round [ 1; 2; 3; 4; 5 ]
+
+let%test_unit "only those wake up that something is for" =
+  with_databases (fun dbs listeners ->
+      let e = Databases.get dbs "t" in
+      let c = Engine.collection e "c" and other = Engine.collection e "other" in
+      List.iter (fun c -> Engine.create_collection e c ()) [ c; other ];
+      let streams = List.init 100 (fun room -> (open_ dbs listeners (ask ~collection:"c" [ matching [ ("fullDocument.room", i room) ] ]), ref 0)) in
+      let looks () = List.fold_left (fun n (_, looks) -> n + !looks) 0 streams in
+      let hear (stream, looks) () =
+        let look () = incr looks; match Changes.next stream ~docs:10 () with [] -> None | some -> Some some in
+        ignore (Changes.await stream ~seconds:0.3 look)
+      in
+      let write () =
+        Eio_unix.sleep 0.05;
+        check_eq "all wait" ~show:string_of_int ~expected:100 ~got:(looks ());
+        for n = 1 to 50 do ignore (Engine.insert e c (d [ ("_id", i n); ("room", i 7) ])); Eio.Fiber.yield () done;
+        ignore (Engine.insert e other (d [ ("room", i 8) ]))
+      in
+      List.iter (fun (stream, _) -> ignore (Changes.next stream ~docs:10 ())) streams;
+      Eio.Fiber.all (write :: List.map hear streams);
+      check (Printf.sprintf "%d looks" (looks ())) (looks () < 110))
+
+let () = exit (run ())

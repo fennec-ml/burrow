@@ -5,6 +5,7 @@ type event = { token : Resume_token.t; sent : string option (* nothing if the st
 
 type t = {
   databases : Databases.t;
+  listener : Listeners.listener;
   asked : Change_options.t;
   beginning : Resume_token.t;
   stages : Change_stages.t;
@@ -34,35 +35,26 @@ let keep_logs databases (scope : Change_options.scope) =
 let about t : Change_event.about =
   match t.asked.scope with Everything -> Everything | Database _ -> Database | Collection (_, name) -> Collection name
 
-(* Some of the names that one can ask for no collection can have. *)
-let collection t (source : Logs.source) =
-  match t.asked.scope with
-  | Everything | Database _ -> None
-  | Collection (_, name) -> ( match Engine.collection source.engine name with c -> Some c | exception Refused.Refused _ -> None)
+(* The logs of those that are not known yet, from a place in each on. *)
+let sources_from t known ~at =
+  Logs.joined known (there t) (fun db engine -> let at = at engine in { db; engine; way = Listeners.hear t.listener ~db engine ~behind:at; at })
 
 (* ---- the events of an entry ------------------------------------------------------------------------------ *)
 
-let find t (source : Logs.source) (e : Oplog.entry) =
-  match Engine.collection_opt source.engine e.ns with
-  | Some c when Engine.uuid c = e.uuid || not t.asked.events.same_collection -> Engine.get source.engine c e.id
-  | _ -> None
-
-let token (e : Oplog.entry) ?fragment ~ends () : Resume_token.t = { time = e.time; event = Some { index = e.index; uuid = e.uuid; ends; fragment } }
-
-let told t (source : Logs.source) (e : Oplog.entry) =
-  Change_event.of_entry t.asked.events ~about:(about t) ~db:source.db ~id:(fun ~ends -> Resume_token.to_bson (token e ~ends ())) ~find:(find t source) e
+let told t (source : Logs.source) e = Change_event.of_entry t.asked.events ~about:(about t) ~db:source.db source.engine e
 
 let to_send t e ({ fields; ends } : Change_event.t) =
-  let token = token e ~ends in
-  match Change_stages.run t.stages ~token:(Resume_token.to_bson (token ())) fields with
-  | None -> [ { token = token (); sent = None } ]
+  let token = Resume_token.of_entry e ~ends in
+  match Change_stages.run t.stages ~token:(Resume_token.to_bson token) fields with
+  | None -> [ { token; sent = None } ]
   | Some fields when Change_stages.split t.stages && Fragments.are_needed fields ->
-    let parts = Fragments.of_event fields ~id:(fun n -> Resume_token.to_bson (token ~fragment:n ())) in
-    List.mapi (fun n part -> { token = token ~fragment:n (); sent = Some (Codec.assemble part) }) parts
+    let token fragment = Resume_token.of_entry e ~fragment ~ends in
+    let parts = Fragments.of_event fields ~id:(fun n -> Resume_token.to_bson (token n)) in
+    List.mapi (fun n part -> { token = token n; sent = Some (Codec.assemble part) }) parts
   | Some fields ->
     let event = Codec.assemble fields in
     Fragments.check_whole event;
-    [ { token = token (); sent = Some event } ]
+    [ { token; sent = Some event } ]
 
 let events t source e = List.concat_map (to_send t e) (told t source e)
 
@@ -106,7 +98,7 @@ let begin_behind t (token : Resume_token.t) event sources =
 let begin_reading_at engine time = place engine (max Clock.none (time - 1))
 
 let begin_at t (token : Resume_token.t) =
-  let sources = Logs.joined [] (there t) ~at:(fun engine -> begin_reading_at engine token.time) in
+  let sources = sources_from t [] ~at:(fun engine -> begin_reading_at engine token.time) in
   Option.iter (fun event -> begin_behind t token event sources) token.event;
   t.sources <- Some sources
 
@@ -119,7 +111,7 @@ let check_found t (e : Oplog.entry) events =
       Refused.refuse 280 "cannot resume stream; the resume token was not found. %s" (Shown.closely (Resume_token.to_bson token));
     []
 
-let open_ databases (asked : Change_options.t) stages =
+let open_ databases listeners (asked : Change_options.t) stages =
   keep_logs databases asked.scope;
   let beginning : Resume_token.t =
     match asked.beginning with
@@ -131,12 +123,14 @@ let open_ databases (asked : Change_options.t) stages =
    | Some { fragment = Some _; _ } when not (Change_stages.split stages) ->
      Refused.refuse 280 "To resume from a split event, the $changeStream pipeline must include a $changeStreamSplitLargeEvent stage"
    | _ -> ());
-  { databases; asked; beginning; stages; sources = None; missing = None; rest = []; token = beginning; over = false }
+  let collection = match asked.scope with Collection (_, name) -> Some name | Database _ | Everything -> None in
+  let listener = Listeners.join listeners ~collection asked.events (Change_stages.selector stages) in
+  { databases; listener; asked; beginning; stages; sources = None; missing = None; rest = []; token = beginning; over = false }
 
 (* The databases as they are by now. One that was made meanwhile has nothing that is earlier than what was told. *)
 let sources t ~now =
   if t.sources = None && t.beginning.time - 1 <= now then begin_at t t.beginning;
-  t.sources <- Option.map (fun known -> Logs.joined known (there t) ~at:(fun engine -> begin_reading_at engine t.token.time)) t.sources;
+  t.sources <- Option.map (sources_from t ~at:(fun engine -> begin_reading_at engine t.token.time)) t.sources;
   Option.value ~default:[] t.sources
 
 (* ---- a batch ---------------------------------------------------------------------------------------------------- *)
@@ -164,7 +158,7 @@ let rec tell t batch = function
 (* ---- reading ------------------------------------------------------------------------------------------------------ *)
 
 let read t batch sources ~now ~pace ~docs =
-  let logs = Logs.read ~now ~of_:(collection t) ~durable:true ~docs sources in
+  let logs = Logs.read ~now ~docs sources in
   let rec go () =
     pace ();
     match Logs.next ~pace logs with
@@ -188,10 +182,15 @@ let next t ?(pace = ignore) ~docs () =
   end;
   List.rev batch.events
 
+(* Of several logs one can hold up the others, and a database that is still to come tells nobody. *)
 let await t ~seconds look =
   match (t.asked.scope, t.sources) with
-  | (Database _ | Collection _), Some [ source ] -> Engine.await source.engine ?of_:(collection t source) ~seconds look
+  | (Database _ | Collection _), Some [ _ ] -> Listeners.await t.listener ~seconds look
   | _ -> Databases.await t.databases ~seconds look
 
 let token t = Resume_token.to_bson t.token
 let at_end t = t.over
+
+let close t =
+  t.over <- true;
+  Listeners.leave t.listener

@@ -34,11 +34,15 @@ let command ~db (e : Oplog.entry) what =
 let operation ~db (e : Oplog.entry) =
   let ui = if e.uuid = "" then [] else [ ("ui", Bson.Binary { subtype = 4; data = e.uuid }) ] in
   let is kind name o more = [ ("op", Bson.str kind); ("ns", Bson.str (db ^ "." ^ name)) ] @ ui @ (("o", o) :: more) in
+  (* documents without a collection that can be told of are the buckets of a time series *)
+  let where = if e.uuid = "" then "system.buckets." ^ e.ns else e.ns in
+  let changed diff = is "u" where (Bson.doc [ ("$v", Int 2); ("diff", diff) ]) [ ("o2", key e) ] in
   match e.what with
-  | Inserted doc -> is "i" e.ns (Codec.decode doc) [ ("o2", key e) ]
-  | Replaced doc -> is "u" e.ns (Codec.decode doc) [ ("o2", key e) ]
-  | Changed delta -> is "u" e.ns (Bson.doc [ ("$v", Int 2); ("diff", delta) ]) [ ("o2", key e) ]
-  | Deleted -> is "d" e.ns (key e) []
+  | Inserted doc -> is "i" where (Codec.decode doc) [ ("o2", key e) ]
+  | Replaced doc -> is "u" where (Codec.decode doc) [ ("o2", key e) ]
+  | Changed delta -> changed delta
+  | Measured rows -> changed (Bson.doc [ ("i", Codec.decode rows) ])
+  | Deleted -> is "d" where (key e) []
   | Command what -> is "c" "$cmd" (Document (command ~db e what)) []
 
 (* What a member has for itself is not told, but that the set has begun, or is another by now. *)

@@ -1,0 +1,140 @@
+open Query
+open Matcher
+
+let anything = And []
+let nothing = Or []
+let least name = "control.min." ^ name
+let greatest name = "control.max." ^ name
+
+(* what a field of the measurements is for the bucket *)
+type field = Meta of string | Time | Own of string
+
+let field (series : Kind.series) path =
+  let name = Path.top path in
+  if Some name = series.meta then Meta ("meta" ^ String.sub path (String.length name) (String.length path - String.length name))
+  else if path = series.time then Time
+  else Own path
+
+(* ---- whether one of its measurements can match, and whether all do ------------------------------------ *)
+
+(* No measurement is as far from the beginning of its bucket as the span, nor from another in it. *)
+let from (series : Kind.series) d = And [ Field ("_id", Gte (Bucket.first_id (Bucket.earlier d (Bucket.span series)))); Field (greatest series.time, Gte (Date d)) ]
+let until (series : Kind.series) d = And [ Field ("_id", Lt (Bucket.first_id (Bucket.later d 1L))); Field (least series.time, Lte (Date d)) ]
+
+let time_maybe series = function
+  | Gt (Date d) | Gte (Date d) -> from series d
+  | Lt (Date d) | Lte (Date d) -> until series d
+  | Eq (Date d) -> And [ from series d; until series d ]
+  | In (values, []) -> (
+    match List.filter_map (function Bson.Date d -> Some d | _ -> None) (Array.to_list values) with
+    | [] -> nothing
+    | first :: _ as dates -> And [ from series first; until series (List.nth dates (List.length dates - 1)) ])
+  | _ -> anything
+
+let time_surely (series : Kind.series) = function
+  | (Gt (Date _) | Gte (Date _)) as after -> Field (least series.time, after)
+  | (Lt (Date _) | Lte (Date _)) as before -> Field (greatest series.time, before)
+  | Eq (Date _ as d) -> And [ Field (least series.time, Gte d); Field (greatest series.time, Lte d) ]
+  | Exists -> anything
+  | _ -> nothing
+
+(* Neither of the two is there, or they are null, if the values cannot be compared. *)
+let own_maybe name c =
+  let known = Bucket.can_be_compared in
+  let not_all_above v = Field (least name, Not [ Gt v ]) and not_all_below v = Field (greatest name, Not [ Lt v ]) in
+  match c with
+  | _ when String.contains name '.' -> anything
+  | Gt v when known v -> Field (greatest name, Not [ Lte v ])
+  | Gte v when known v -> not_all_below v
+  | Lt v when known v -> Field (least name, Not [ Gte v ])
+  | Lte v when known v -> not_all_above v
+  | Eq v when known v -> And [ not_all_above v; not_all_below v ]
+  | In (values, []) when values <> [||] && Array.for_all known values -> And [ not_all_above values.(Array.length values - 1); not_all_below values.(0) ]
+  | _ -> anything
+
+let taken_apart path conditions = Nor [ And (List.map (fun c -> Field (path, c)) conditions) ]
+
+let rec maybe series = function
+  | And l -> And (List.map (maybe series) l)
+  | Or l -> Or (List.map (maybe series) l)
+  | Nor l -> Nor (List.map (surely series) l)
+  | Text _ | Doc _ -> anything
+  | Field (path, c) -> (
+    match (field series path, c) with
+    | Meta path, _ -> Field (path, c)
+    | _, Not conditions -> maybe series (taken_apart path conditions)
+    | Time, _ -> time_maybe series c
+    | Own name, _ -> own_maybe name c)
+
+and surely series = function
+  | And l -> And (List.map (surely series) l)
+  | Or l -> Or (List.map (surely series) l)
+  | Nor l -> Nor (List.map (maybe series) l)
+  | Text _ | Doc _ -> nothing
+  | Field (path, c) -> (
+    match (field series path, c) with
+    | Meta path, _ -> Field (path, c)
+    | _, Not conditions -> surely series (taken_apart path conditions)
+    | Time, _ -> time_surely series c
+    | Own _, _ -> nothing)
+
+let of_node of_ series selector = of_nodes (source selector) [ of_ series (simplified selector) ]
+let maybe = of_node maybe
+let surely = of_node surely
+
+(* ---- others that are asked of them ---------------------------------------------------------------------- *)
+
+let no_source = Bson.Document []
+
+let around (series : Kind.series) meta time =
+  let of_meta =
+    match (series.meta, meta) with
+    | None, _ -> []
+    | Some _, Some meta -> [ Field ("meta", Eq meta) ]
+    | Some _, None -> [ Field ("meta", Not [ Exists ]) ]
+  in
+  let earliest = Bucket.earlier time (Int64.pred (Bucket.span series)) in
+  of_nodes no_source (of_meta @ [ Field ("_id", Gte (Bucket.first_id earliest)); Field ("_id", Lt (Bucket.first_id (Bucket.later time 1L))) ])
+
+let past (series : Kind.series) time filter =
+  let and_those = Option.to_list (Option.map (fun filter -> simplified (surely series filter)) filter) in
+  of_nodes no_source ([ Field ("_id", Lt (Bucket.first_id time)); Field (greatest series.time, Lt (Date time)) ] @ and_those)
+
+(* ---- order -------------------------------------------------------------------------------------------- *)
+
+(* All measurements of a bucket have its meta, and the time in its id is the earliest that one can have. *)
+let order series sorter =
+  let rec go = function
+    | [] -> Some []
+    | (path, way) :: rest -> (
+      match field series path with
+      | Meta path -> Option.map (List.cons (path, Bson.Int way)) (go rest)
+      | Time -> Some [ ("_id", Bson.Int way) ]
+      | Own _ -> None)
+  in
+  let vars = { Vars.none with collation = Sorter.collation sorter } in
+  Option.map (fun fields -> Sorter.compile ~vars (Bson.Document fields)) (go (Sorter.fields sorter))
+
+(* ---- indexes ------------------------------------------------------------------------------------------- *)
+
+let rec about_meta series filter =
+  List.concat_map
+    (function
+      | "$and", Bson.Array filters -> List.concat_map (about_meta series) filters
+      | path, c -> ( match field series path with Meta path -> [ Bson.doc [ (path, c) ] ] | Time | Own _ -> []))
+    (Bson.fields filter)
+
+(* Where nothing can be said of the buckets it has all of them, by the time. *)
+let index (series : Kind.series) (spec : Key.spec) =
+  let key (path, way) =
+    match field series path with
+    | Meta path -> [ (path, way) ]
+    | Time -> [ ("_id", way) ]
+    | Own name -> (
+      match Bson.as_float way with
+      | Some up when not (String.contains name '.') -> if up > 0. then [ (least name, way); (greatest name, way) ] else [ (greatest name, way); (least name, way) ]
+      | _ -> [])
+  in
+  let keys = match List.concat_map key (Bson.fields spec.keys) with [] -> [ (least series.time, Bson.Int 1) ] | [ ("_id", way) ] -> [ (least series.time, way) ] | keys -> keys in
+  let partial = Option.bind spec.partial (fun (filter, _) -> match about_meta series filter with [] -> None | l -> Some (Bson.doc [ ("$and", Bson.array l) ])) in
+  Key.spec ~sparse:spec.sparse ?partial ~options:spec.options ~hidden:spec.hidden ?collation:spec.collation ~stored:true ~name:spec.name (Document keys)
