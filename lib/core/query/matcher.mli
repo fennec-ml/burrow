@@ -23,6 +23,9 @@ val all : t
 
 val is_all : t -> bool
 
+val both : t -> t -> t
+(** What the first one asks, from near to far if it has a [$near], and the other one as well. *)
+
 val source : t -> Bson.t
 (** What it was compiled from. *)
 

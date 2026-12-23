@@ -82,6 +82,13 @@ let index_scan asked (index : Plan.about) bounds ~backwards ~read ~given =
   stage "IXSCAN" ~counts ~steps:read ~given ~keys:read ~uses:(spec.name, spec.keys)
     (("nss", Bson.String asked.ns) :: described index @ [ direction backwards; ("indexBounds", Index_bounds.shown bounds) ])
 
+(* from one value to the next, with a document for each of them *)
+let distinct_scan (index : Plan.about) bounds ~backwards ~entries ~documents ~given =
+  let spec = index.spec in
+  stage "DISTINCT_SCAN" ~steps:entries ~given ~keys:entries ~documents ~uses:(spec.name, spec.keys)
+    ~counts:[ ("keysExamined", number entries); ("docsExamined", number documents) ]
+    (described index @ [ ("isFetching", Bson.Bool true); direction backwards; ("indexBounds", Index_bounds.shown bounds) ])
+
 (* Whether the entries of an index say all that a condition asks, so that nobody has to look at the document for it. *)
 let said (index : Plan.about) bounds (condition : Bson.t) =
   match condition with
@@ -221,6 +228,9 @@ let by_scans asked (plan : plan) read =
   let filter = filter asked plan in
   match if plan.merged || List.exists is_or conditions then shares else as_one shares with
   | [ (({ source = Records; _ } as scan), _) ] -> of_records asked plan scan read
+  | [ (scan, _) ] when plan.each > 0 ->
+    let index = index_of asked scan in
+    distinct_scan index (Index_bounds.of_scan index.spec selector scan) ~backwards:scan.backwards ~entries:(all_entries read) ~documents:read.looked_at ~given:read.matched
   | [ share ] when not plan.merged ->
     let index, bounds, input = of_index share in
     fetched asked ~filter:(filter (fun () -> rest_of index asked.selector bounds)) read input
