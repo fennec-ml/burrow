@@ -31,7 +31,10 @@ let%test_unit "all of a series is copied, and nothing twice" =
       check_eq "every one" ~show:(fun l -> string_of_int (List.length l)) ~equal:(List.equal Bson.same) ~expected:(found "series") ~got:(found "copy");
       let one = List.hd (batch (run [ ("find", s "series"); ("limit", i 1); raw ])) in
       is "a bucket that is there" "writeErrors.0.code" (i 11000) (run (into "copy" [ one ] @ [ raw ]));
-      is "is not there twice" "n" (i 2000) (run [ ("count", s "copy") ]))
+      is "is not there twice" "n" (i 2000) (run [ ("count", s "copy") ]);
+      let stats = run [ ("collStats", s "copy") ] in
+      is "its size tells how many buckets there are" "timeseries.bucketCount" (get "n" (run [ ("count", s "copy"); raw ])) stats;
+      is "and does not call them documents" "count" Null stats)
 
 let%test_unit "what is no such bucket" =
   with_client (fun _ run ->
