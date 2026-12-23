@@ -96,6 +96,9 @@ val entries_of : _ txn -> db -> ?rev:bool -> ?most:int -> range -> (string * str
 
 val find : _ txn -> db -> string -> Raw.t option
 
+val first : ?rev:bool -> _ txn -> db -> Raw.t option
+(** By its key, or with [rev] the last. *)
+
 val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
 (** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
 

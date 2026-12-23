@@ -1,6 +1,6 @@
 type t = nativeint
-type range = { lo : string; hi : string option }
-type run = { prefix : int; ranges : range list }
+type range = Query.Plan.range = { lo : string; hi : string option }
+type run = Query.Plan.run = { prefix : int; ranges : range list }
 type part = { table : Burrow_lmdb.dbi; entries : bool; backwards : bool; runs : run list }
 
 external open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> once:bool -> at_once:int -> part list -> t = "burrow_scan_open"

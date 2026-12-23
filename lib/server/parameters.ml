@@ -16,6 +16,7 @@ let all : t list =
   [ whole "logLevel" (fun t -> t.log_level) (fun t n -> t.log_level <- n);
     truth "quiet" (fun t -> t.quiet) (fun t b -> t.quiet <- b);
     whole "transactionLifetimeLimitSeconds" ~least:1 (fun t -> t.transaction_seconds) (fun t n -> t.transaction_seconds <- n);
+    whole "maxTransactionLockRequestTimeoutMillis" (fun t -> t.lock_ms) (fun t n -> t.lock_ms <- n);
     whole "cursorTimeoutMillis" (fun t -> t.cursor_ms) (fun t n -> t.cursor_ms <- n);
     whole "ttlMonitorSleepSecs" ~least:1 (fun t -> t.expire_seconds) (fun t n -> t.expire_seconds <- n);
     always "ttlMonitorEnabled" true "Burrow always removes what has expired";
@@ -23,6 +24,7 @@ let all : t list =
     whole "scramIterationCount" ~least:5000 (fun t -> t.sha1_rounds) (fun t n -> t.sha1_rounds <- n);
     whole "scramSHA256IterationCount" ~least:5000 (fun t -> t.sha256_rounds) (fun t n -> t.sha256_rounds <- n);
     { (truth "enableLocalhostAuthBypass" (fun t -> t.localhost_exception) (fun t b -> t.localhost_exception <- b)) with change = At_start };
+    truth "requireApiVersion" (fun t -> t.needs_version) (fun t b -> t.needs_version <- b);
     fixed "authenticationMechanisms" (Array [ String "SCRAM-SHA-1"; String "SCRAM-SHA-256" ]);
     fixed "authSchemaVersion" (Int 5);
     fixed "featureCompatibilityVersion" (Bson.doc [ ("version", String Status.compatibility) ]);

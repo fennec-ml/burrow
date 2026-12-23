@@ -1,7 +1,7 @@
 open Burrow
 open Query
 
-let fields = Fields.[ ("verbosity", Text) ]
+let fields = Fields.[ ("explain", Object); ("verbosity", Text) ]
 let explained = [ "find"; "count"; "distinct"; "aggregate"; "update"; "delete"; "findAndModify"; "findandmodify" ]
 
 (* what a command looks for first, which is what an index can help with *)

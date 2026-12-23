@@ -111,6 +111,30 @@ let%test_unit "documents that expire" =
       Engine.expire db;
       check_ids "the old ones are gone" [ "2"; "3"; "4" ] (Engine.find db c all))
 
+let%test_unit "when they expire can change" =
+  let dir = directory () in
+  let ago seconds : Bson.t = Date (Int64.of_float ((Unix.gettimeofday () -. seconds) *. 1000.)) in
+  let times c = List.map (fun (k : Query.Key.spec) -> (k.name, k.expire_after)) (Engine.indexes c) in
+  let change db c name more = Engine.modify db c (d [ ("index", d (("name", s name) :: more)) ]) in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      index ~expire_after:3600. db c [ ("at", up) ];
+      index ~unique:true db c [ ("made", up) ];
+      List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("at", ago (float_of_int (n * 100))); ("made", ago (float_of_int (n * 100))) ]))) [ 1; 2; 3 ];
+      Engine.expire db;
+      check_ids "none is so old" [ "1"; "2"; "3" ] (Engine.find db c all);
+      change db c "at_1" [ ("expireAfterSeconds", i 250) ];
+      Engine.expire db;
+      check_ids "one is now" [ "1"; "2" ] (Engine.find db c all);
+      change db c "made_1" [ ("expireAfterSeconds", i 150); ("hidden", Bson.Bool true) ];
+      Engine.expire db;
+      check_ids "by an index that had none" [ "1" ] (Engine.find db c all);
+      refused 11000 (fun () -> Engine.insert db c (doc 9 [ ("made", Option.get (Bson.get (List.hd (Engine.find db c all)) "made")) ]));
+      check "a hidden one is not asked" (Bson.get_string (Engine.explain db c (d [ ("made", i 1) ])) "stage" <> Some "IXSCAN");
+      refused 72 (fun () -> change db c "at_1" [ ("unique", Bson.Bool true) ]);
+      refused 27 (fun () -> change db c "none" [ ("hidden", Bson.Bool true) ]));
+  with_db ~dir (fun db -> check "and it stays so" (times (Engine.collection db "t") = [ ("at_1", Some 250.); ("made_1", Some 150.) ]))
+
 let%test_unit "all of it is there when the database is opened again" =
   let dir = directory () in
   let long = String.make 2000 'x' in
@@ -131,5 +155,34 @@ let%test_unit "all of it is there when the database is opened again" =
       refused 11000 (fun () -> Engine.insert db c (doc 1 [ ("n", i 1); ("u", s long) ]));
       check "one document, once" (List.length (Engine.find db c (d [ ("tags", d [ ("$gt", i 0) ]) ])) = 1);
       check "by its long id" (Engine.count db c (d [ ("_id", s long) ]) = 1))
+
+let%test_unit "what a damaged file has wrong is found" =
+  let dir = directory () in
+  let damage f =
+    let store = Store.open_ ~durability:No_sync dir in
+    let txn = Store.begin_write store in
+    f (fun name -> Store.db txn name) txn;
+    Store.commit store txn;
+    Store.close store
+  in
+  let check what expected =
+    with_db ~dir (fun db ->
+        let found = Engine.check db (Engine.collection db "t") in
+        check_eq what ~show:(String.concat "; ") ~expected ~got:(found.wrong @ List.concat_map (fun (i : Check.index) -> i.wrong) found.indexes))
+  in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      index db c [ ("a", up) ];
+      index ~sparse:true db c [ ("b", up) ];
+      List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("a", l [ i n; i 7 ]) ]))) [ 1; 2; 3 ]);
+  check "nothing" [];
+  let entries table = table "idx:1:t:a_1" in
+  damage (fun table txn -> let first, _ = Option.get (Seq.uncons (Store.entries_of txn (entries table) Store.everything)) in ignore (Store.del txn (entries table) (fst first)));
+  check "an entry less" [ "missing entries: 1" ];
+  damage (fun table txn -> Store.put txn (entries table) "x" "y");
+  check "one that nobody wrote" [ "missing entries: 1"; "entries of no document: 1" ];
+  damage (fun table txn -> Store.put txn (table "rec:t") "z" (Codec.encode (doc 9 [])); Store.put txn (table "rec:t") "zz" "nonsense");
+  check "documents" 
+    [ "documents that cannot be read: 1"; "documents that do not lie where their _id says: 1"; "missing entries: 2"; "entries of no document: 1" ]
 
 let () = exit (run ())

@@ -1,0 +1,23 @@
+(** Views: a pipeline over a collection, or over another view, that is read as if it were a collection. Whoever reads from one
+    puts its own stages behind those of the view, so that all of them are arranged together and an index is found for them.
+
+    {[
+      match Views.below catalog w adults with
+      | people, stages -> Reader.aggregate w catalog people (Aggregate.compile (stages @ mine))
+    ]} *)
+
+val is_one : _ Catalog.work -> Catalog.collection -> bool
+
+val below : Catalog.t -> _ Catalog.work -> Catalog.collection -> Catalog.collection * Bson.t list
+(** The collection at the bottom of a view, and the stages of all the views above it. For a collection that is itself, and none.
+    @raise Query.Refused.Refused (165) if there are too many above each other *)
+
+val check : Catalog.t -> _ Catalog.work -> ?shown:(string -> string) -> string -> Kind.view -> unit
+(** Whether there can be such a view with this name.
+    @param shown the names of collections in what is refused
+    @raise Query.Refused.Refused if its pipeline is none for a view (167 if it writes), if it comes back to itself (5), and if it is
+    the 21st above each other (165) *)
+
+val refuse : _ Catalog.work -> Catalog.collection -> unit
+(** To be called before something is done to a collection that cannot be done to a view.
+    @raise Query.Refused.Refused (166) *)

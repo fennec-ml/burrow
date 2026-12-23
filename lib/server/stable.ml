@@ -1,0 +1,50 @@
+open Query
+
+let commands =
+  [ "find"; "count"; "aggregate"; "getMore"; "killCursors"; "insert"; "update"; "delete"; "findAndModify"; "bulkWrite"; "create"; "collMod"; "drop"; "dropDatabase";
+    "renameCollection"; "listCollections"; "listDatabases"; "createIndexes"; "listIndexes"; "dropIndexes"; "endSessions"; "refreshSessions"; "commitTransaction";
+    "abortTransaction"; "hello"; "ping"; "explain" ]
+
+(* the fields of these that are not in it, or of something inside of them *)
+let not_fields =
+  [ ("find", "", [ "min"; "max"; "returnKey"; "showRecordId"; "tailable"; "awaitData"; "oplogReplay"; "noCursorTimeout"; "mirrored"; "readOnce"; "term" ]);
+    ("count", "", [ "fields" ]);
+    ("aggregate", "", [ "explain"; "isMapReduceCommand" ]);
+    ("getMore", "", [ "term" ]);
+    ("update", "updates", [ "sort" ]);
+    ("create", "", [ "size"; "max"; "storageEngine"; "flags"; "changeStreamPreAndPostImages" ]);
+    ("collMod", "", [ "dryRun"; "changeStreamPreAndPostImages" ]);
+    ("collMod", "index", [ "unique"; "prepareUnique"; "forceNonUnique" ]);
+    ("createIndexes", "", [ "ignoreUnknownIndexOptions" ]);
+    ("listCollections", "", [ "includePendingDrops" ]);
+    ("listIndexes", "", [ "includeBuildUUIDs"; "includeIndexBuildInfo" ]) ]
+
+let not_stages =
+  [ "$currentOp"; "$indexStats"; "$listLocalSessions"; "$listSessions"; "$planCacheStats"; "$listSearchIndexes"; "$fill"; "$search"; "$searchMeta"; "$vectorSearch" ]
+
+let refuse format = Refused.refuse 323 format
+
+let rec pipeline stages = List.iter stage stages
+
+and stage : Bson.t -> unit = function
+  | Document [ (name, _) ] when List.mem name not_stages -> refuse "%s is not allowed with 'apiStrict: true' in API Version 1" name
+  | Document [ ("$collStats", spec) ] ->
+    if List.exists (fun (name, _) -> name <> "count") (Bson.fields spec) then refuse "only the 'count' option to $collStats is supported in API Version 1"
+  | Document [ ("$facet", parts) ] -> List.iter (fun (name, _) -> pipeline (Fields.list parts name)) (Bson.fields parts)
+  | Document [ (("$lookup" | "$unionWith"), spec) ] -> pipeline (Fields.list spec "pipeline")
+  | _ -> ()
+
+let check_fields ~name cmd (command, inside, fields) =
+  let one part = List.iter (fun (field, _) -> if List.mem field fields then refuse "BSON field '%s' is not allowed with apiStrict:true." field) (Bson.fields part) in
+  if command = name then
+    match if inside = "" then Some cmd else Bson.get cmd inside with Some (Array parts) -> List.iter one parts | Some part -> one part | None -> ()
+
+let check ~name cmd =
+  let said = match cmd with Bson.Document ((said, _) :: _) -> said | _ -> name in
+  if not (List.mem name commands) then
+    refuse
+      "Provided apiStrict:true, but the command %s is not in API Version 1. Information on supported commands and migrations in API Version 1 can be found at https://dochub.mongodb.org/core/manual-versioned-api."
+      said;
+  if said <> name then refuse "Command invocation with name '%s' is not allowed in 'apiStrict' mode, use '%s' instead" said name;
+  List.iter (check_fields ~name cmd) not_fields;
+  pipeline (Fields.list cmd "pipeline")

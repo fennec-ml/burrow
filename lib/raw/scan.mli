@@ -2,11 +2,8 @@
 
 type t
 
-type range = { lo : string; hi : string option }
-(** The keys from [lo] up to and without [hi]. *)
-
-type run = { prefix : int; ranges : range list }
-(** Ranges one after the other, whose keys share [prefix] bytes. Several runs are merged, by what follows their prefixes. *)
+type range = Query.Plan.range = { lo : string; hi : string option }
+type run = Query.Plan.run = { prefix : int; ranges : range list }
 
 type part = {
   table : Burrow_lmdb.dbi;

@@ -16,6 +16,8 @@ type collection = {
   mutable long_ids : bool;  (** as [cut], for the ids *)
   mutable indexes : index list;
   mutable validation : Validation.t option;
+  mutable kind : Kind.t;  (** see {!val:kind} *)
+  mutable uuid : string;  (** 16 bytes, others each time it is made *)
   fan : (int * change) Fanout.t;  (** what was written, with the number of the transaction *)
 }
 
@@ -33,7 +35,8 @@ val open_ : Store.t -> t
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
-  mutable built : index list;  (** as well *)
+  mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
+  mutable built : index list;  (** as [created] *)
   mutable changes : (collection * change) list;  (** the latest first *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
@@ -49,6 +52,7 @@ val keep_pace : _ work -> unit
 (** For each document that is written, and each batch that is read. *)
 
 val table : _ work -> collection -> Store.db option
+val kind : _ work -> collection -> Kind.t
 val usable : _ work -> index -> bool
 
 val fresh : t -> _ Store.txn -> bool
@@ -78,7 +82,14 @@ val rename : t -> [ `W ] work -> collection -> collection -> unit
 (** Copies it all into the other, which is not there or was just dropped, and drops it. *)
 
 val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> unit
+val set_kind : t -> [ `W ] work -> collection -> Kind.t -> unit
 val note_long_ids : t -> [ `W ] work -> collection -> unit
+
+type tally = { next : int;  (** the number for the next document *) bytes : int  (** of all documents *) }
+(** What is counted of a collection if its kind needs that. *)
+
+val tally : t -> _ work -> collection -> tally
+val set_tally : t -> [ `W ] work -> collection -> tally -> unit
 
 (** {2 Indexes} *)
 
@@ -87,6 +98,9 @@ val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -
 
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit
+
+val set_spec : t -> [ `W ] work -> collection -> index -> Query.Key.spec -> unit
+(** For an index that is ready, and a description that wants the same entries. *)
 
 val note : [ `W ] work -> t -> collection -> index -> multikey:bool -> cut:bool -> unit
 (** Remembers those that hold and were not known. *)

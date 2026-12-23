@@ -1,5 +1,5 @@
 let names =
-  [ (1, "InternalError"); (2, "BadValue"); (4, "NoSuchKey"); (6, "HostUnreachable"); (7, "HostNotFound"); (9, "FailedToParse"); (11, "UserNotFound");
+  [ (1, "InternalError"); (2, "BadValue"); (4, "NoSuchKey"); (5, "GraphContainsCycle"); (6, "HostUnreachable"); (7, "HostNotFound"); (9, "FailedToParse"); (11, "UserNotFound");
     (13, "Unauthorized"); (14, "TypeMismatch"); (15, "Overflow"); (16, "InvalidLength"); (17, "ProtocolError"); (18, "AuthenticationFailed");
     (20, "IllegalOperation"); (22, "InvalidBSON"); (23, "AlreadyInitialized"); (24, "LockTimeout"); (26, "NamespaceNotFound"); (27, "IndexNotFound");
     (28, "PathNotViable"); (31, "RoleNotFound"); (34, "CannotBackfillArray"); (40, "ConflictingUpdateOperators"); (43, "CursorNotFound");
@@ -13,7 +13,7 @@ let names =
     (123, "NotAReplicaSet"); (125, "CommandFailed"); (133, "FailedToSatisfyReadPreference"); (134, "ReadConcernMajorityNotAvailableYet");
     (136, "CappedPositionLost"); (143, "CursorInUse"); (146, "ExceededMemoryLimit"); (150, "StaleEpoch"); (165, "ViewDepthLimitExceeded");
     (166, "CommandNotSupportedOnView"); (167, "OptionNotSupportedOnView"); (168, "InvalidPipelineOperator"); (171, "CannotIndexParallelArrays");
-    (175, "QueryPlanKilled"); (182, "InvalidViewDefinition"); (186, "ClientMetadataCannotBeMutated"); (189, "PrimarySteppedDown");
+    (175, "QueryPlanKilled"); (182, "InvalidViewDefinition"); (183, "ClientMetadataMissingField"); (184, "ClientMetadataAppNameTooLarge"); (185, "ClientMetadataDocumentTooLarge"); (186, "ClientMetadataCannotBeMutated"); (189, "PrimarySteppedDown");
     (197, "InvalidIndexSpecificationOption"); (206, "NoSuchSession"); (207, "InvalidUUID"); (211, "KeyNotFound");
     (217, "IncompleteTransactionHistory"); (222, "CloseChangeStream"); (223, "IllegalOpMsgFlag"); (224, "QueryFeatureNotAllowed");
     (225, "TransactionTooOld"); (234, "RetryChangeStream"); (237, "CursorKilled"); (238, "NotImplemented"); (241, "ConversionFailure");
@@ -23,7 +23,7 @@ let names =
     (280, "ChangeStreamFatalError"); (286, "ChangeStreamHistoryLost"); (290, "TransactionExceededLifetimeLimitSeconds");
     (291, "NoQueryExecutionPlans"); (292, "QueryExceededMemoryLimitNoDiskUseAllowed"); (317, "ConnectionPoolExpired"); (322, "APIVersionError");
     (323, "APIStrictError"); (324, "APIDeprecationError"); (334, "MechanismUnavailable"); (358, "InternalTransactionNotSupported");
-    (384, "ConnectionError"); (391, "ReauthenticationRequired"); (412, "UpdatesStillPending"); (462, "IngressRequestRateLimitExceeded");
+    (359, "CannotConvertIndexToUnique"); (384, "ConnectionError"); (391, "ReauthenticationRequired"); (412, "UpdatesStillPending"); (462, "IngressRequestRateLimitExceeded");
     (9001, "SocketException"); (10003, "CannotGrowDocumentInCappedNamespace"); (10058, "LegacyNotPrimary"); (10107, "NotWritablePrimary");
     (10334, "BSONObjectTooLarge"); (11000, "DuplicateKey"); (11600, "InterruptedAtShutdown"); (11601, "Interrupted");
     (11602, "InterruptedDueToReplStateChange"); (13113, "MergeStageNoMatchingDocument"); (13435, "NotPrimaryNoSecondaryOk");

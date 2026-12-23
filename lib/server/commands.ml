@@ -9,7 +9,7 @@ type t = {
   kind : kind;
   about : Ask.t -> string list;
   admin : bool;
-  reads : bool;
+  levels : Concerns.levels;
   transaction : transaction;
   retryable : bool;
   counts : Counts.kind option;
@@ -20,10 +20,10 @@ type t = {
 let its_database (ask : Ask.t) = [ ask.db ]
 let outside name = Outside (Printf.sprintf "Cannot run '%s' in a multi-document transaction." name)
 
-let command ?(also = []) ?(about = its_database) ?(admin = false) ?(reads = false) ?transaction ?(retryable = false) ?(counts = Some Counts.Command)
+let command ?(also = []) ?(about = its_database) ?(admin = false) ?(levels = Concerns.Only_local) ?transaction ?(retryable = false) ?(counts = Some Counts.Command)
     ?(needed = []) ?(others = false) name kind fields run =
   let transaction = Option.value ~default:(outside name) transaction in
-  { name; also; kind; about; admin; reads; transaction; retryable; counts; fields = Fields.make ~needed ~others (Options.fields @ fields); run }
+  { name; also; kind; about; admin; levels; transaction; retryable; counts; fields = Fields.make ~needed ~others (Options.fields @ fields); run }
 
 let nothing _ = []
 
@@ -45,11 +45,11 @@ let count_in_transaction =
 let without_meaning_there = Outside "This command is not supported in transactions"
 
 let reading =
-  [ command "find" Reads ~reads:true ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
-    command "count" Reads ~reads:true ~transaction:(Outside count_in_transaction) Reading.count_fields Reading.count;
-    command "distinct" Reads ~reads:true ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
-    command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~reads:true ~transaction:Inside Pipelines.fields Pipelines.aggregate;
-    command "getMore" Reads ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
+  [ command "find" Reads ~levels:All ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
+    command "count" Reads ~levels:All_but_snapshot ~transaction:(Outside count_in_transaction) Reading.count_fields Reading.count;
+    command "distinct" Reads ~levels:All ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
+    command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~levels:All ~transaction:Inside Pipelines.fields Pipelines.aggregate;
+    command "getMore" Reads ~levels:All ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
     command "killCursors" Reads ~transaction:Inside ~needed:[ "cursors" ] Batches.kill Batches.kill_cursors ]
 
 let writing =
@@ -60,8 +60,10 @@ let writing =
     command "bulkWrite" Writes ~admin:true ~about:Bulk.databases ~transaction:Inside ~retryable:true ~counts:None ~needed:[ "ops"; "nsInfo" ] Bulk.fields Bulk.run ]
 
 let collections =
-  [ command "create" Writes ~transaction:Inside Collections.create_fields Collections.create;
-    command "collMod" Writes Collections.change_fields Collections.change;
+  [ command "create" Writes ~transaction:Inside Creating.fields Creating.create;
+    command "collMod" Writes Altering.fields Altering.change;
+    command "convertToCapped" Writes Altering.cap_fields Altering.cap;
+    command "cloneCollectionAsCapped" Writes Altering.copy_fields Altering.copy;
     command "drop" Writes [] Collections.drop;
     command "dropDatabase" Writes Collections.drop_database_fields Collections.drop_database;
     command "renameCollection" Writes ~admin:true ~about:(fun ask -> [ fst (Collections.renamed ask) ]) ~needed:[ "to" ] Collections.rename_fields Collections.rename;
@@ -73,7 +75,7 @@ let collections =
     command "collStats" ~also:[ "collstats" ] Reads Sizes.collection_fields Sizes.collection;
     command "dbStats" ~also:[ "dbstats" ] Reads Sizes.database_fields Sizes.database;
     command "dataSize" ~also:[ "datasize" ] Reads Sizes.data_fields Sizes.data;
-    command "validate" Writes Care.validate_fields Care.validate;
+    command "validate" Writes ~others:true [] Care.validate;
     command "compact" Writes Care.compact_fields Care.compact;
     command "planCacheClear" Writes Care.plan_fields nothing;
     command "fsync" Writes ~admin:true Care.sync_fields Care.sync ]
@@ -81,11 +83,11 @@ let collections =
 let sessions =
   let ends = Fields.[ ("recoveryToken", Any) ] and anywhere _ = [] in
   [ command "startSession" Reads ~transaction:without_meaning_there [] Sessions.start;
-    command "endSessions" Reads ~transaction:without_meaning_there [ ("endSessions", Each Sessions.id_fields) ] Sessions.end_;
-    command "refreshSessions" Reads [ ("refreshSessions", Each Sessions.id_fields) ] Sessions.refresh;
-    command "killSessions" Reads [ ("killSessions", Each Sessions.id_fields) ] Sessions.kill;
-    command "killAllSessions" Writes [ ("killAllSessions", Each Sessions.user_fields) ] Sessions.kill_users;
-    command "killAllSessionsByPattern" Writes [ ("killAllSessionsByPattern", Each Sessions.pattern_fields) ] Sessions.kill_patterns;
+    command "endSessions" Reads ~transaction:without_meaning_there [ ("endSessions", Each (Part Sessions.id_fields)) ] Sessions.end_;
+    command "refreshSessions" Reads [ ("refreshSessions", Each (Part Sessions.id_fields)) ] Sessions.refresh;
+    command "killSessions" Reads [ ("killSessions", Each (Part Sessions.id_fields)) ] Sessions.kill;
+    command "killAllSessions" Writes [ ("killAllSessions", Each (Part Sessions.user_fields)) ] Sessions.kill_users;
+    command "killAllSessionsByPattern" Writes [ ("killAllSessionsByPattern", Each (Part Sessions.pattern_fields)) ] Sessions.kill_patterns;
     command "commitTransaction" Reads ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.commit;
     command "abortTransaction" Reads ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.abort ]
 
@@ -94,7 +96,7 @@ let status =
     command "ping" Reads ~transaction:without_meaning_there [] nothing;
     command "buildInfo" ~also:[ "buildinfo" ] Reads [] Status.build_info;
     command "whatsmyuri" Reads ~transaction:without_meaning_there [] (fun ask -> Answer.values [ ("you", String ask.peer.address) ]);
-    command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Flag) ] Status.connection_status;
+    command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Truth) ] Status.connection_status;
     command "serverStatus" Reads ~others:true [] Status.server_status;
     command "hostInfo" Reads ~admin:true [] Status.host_info;
     command "getParameter" Reads ~admin:true ~others:true [] Parameters.get;
@@ -144,11 +146,11 @@ let users =
     command "invalidateUserCache" Reads ~admin:true [] (fun ask -> Accounts.all_changed ask.server.accounts; []) ]
 
 let known =
-  let all = Hashtbl.create 128 in
-  let enter c = List.iter (fun name -> Hashtbl.replace all name c) (c.name :: c.also) in
-  List.iter (List.iter enter) [ reading; writing; collections; sessions; status; replica_set; users ];
-  enter (command "explain" Reads Explaining.fields (Explaining.run ~fields_of:(fun name -> Option.map (fun c -> c.fields) (Hashtbl.find_opt all name))));
-  all
+  let named c = List.map (fun name -> (name, c)) (c.name :: c.also) in
+  let table = Named.of_list (List.concat_map (List.concat_map named) [ reading; writing; collections; sessions; status; replica_set; users ]) in
+  let fields_of name = Option.map (fun c -> c.fields) (Named.find_opt table name) in
+  Named.replace table "explain" (command "explain" Reads Explaining.fields (Explaining.run ~fields_of));
+  table
 
-let find name = Hashtbl.find_opt known name
-let all () = List.sort_uniq (fun a b -> String.compare a.name b.name) (List.of_seq (Hashtbl.to_seq_values known))
+let find name = Named.find_opt known name
+let all () = List.sort_uniq (fun a b -> String.compare a.name b.name) (List.of_seq (Named.to_seq_values known))
