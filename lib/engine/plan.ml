@@ -1,7 +1,7 @@
 open Query
 
 type source = Records | Entries of Catalog.index
-type run = { prefix : int; ranges : Store.range list }
+type run = Scan.run = { prefix : int; ranges : Store.range list }
 type scan = { source : source; runs : run list; backwards : bool }
 type t = { scans : scan list; sorted : bool; exact : bool; whole : bool }
 

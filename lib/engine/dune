@@ -2,10 +2,11 @@
  (name burrow)
  (public_name burrow)
  (flags
-  (:standard -open Burrow_core))
+  (:standard -open Burrow_core -open Burrow_raw))
  (libraries
   (re_export burrow.core)
   burrow_lmdb
+  burrow_raw
   burrow.system
   eio
   eio.unix

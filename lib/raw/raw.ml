@@ -1,0 +1,24 @@
+type t = { key : int; key_size : int; at : int; size : int; sure : bool }
+
+external find : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> string -> t option = "burrow_raw_find"
+external copy : int -> int -> string = "burrow_raw_copy"
+
+let document t = copy t.at t.size
+let key t = copy t.key t.key_size
+
+external seed : int -> unit = "burrow_raw_seed" [@@noalloc]
+external decode : string array -> int -> int -> string list option -> Bson.t = "burrow_raw_decode"
+external decode_string : string array -> string -> string list option -> Bson.t = "burrow_raw_decode_string"
+
+(* the names of fields that came by last, so that each is made once; the length has to be a power of two *)
+let names = Array.make 2048 ""
+let () = seed (Random.State.bits (Random.State.make_self_init ()))
+
+(* C answers with null, which no document is, if it does not know better than Codec *)
+let decode ?only t =
+  match (decode names t.at t.size only, only) with
+  | Null, None -> Codec.decode (document t)
+  | Null, Some only -> Codec.decode_fields only (document t)
+  | doc, _ -> doc
+
+let decode_string s = match decode_string names s None with Null -> Codec.decode s | doc -> doc

@@ -5,7 +5,7 @@ type source =
   | Records  (** the documents themselves, by [_id] *)
   | Entries of Catalog.index
 
-type run = { prefix : int;  (** the bytes that all its keys share *) ranges : Store.range list }
+type run = Scan.run = { prefix : int;  (** the bytes that all its keys share *) ranges : Store.range list }
 
 type scan = {
   source : source;

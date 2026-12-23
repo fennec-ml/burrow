@@ -1,0 +1,14 @@
+; Queries on documents as they lie in the file, in C: see raw.mli.
+
+(library
+ (name burrow_raw)
+ (package burrow)
+ (flags
+  (:standard -open Burrow_core))
+ (foreign_stubs
+  (language c)
+  (names compare decode filter scan)
+  (include_dirs ../lmdb)
+  (flags
+   (:standard -O2)))
+ (libraries burrow.core burrow_lmdb))

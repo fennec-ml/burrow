@@ -24,7 +24,7 @@ let check_unique (w : work) (index : Catalog.index) ~id doc keys =
   if index.spec.unique then
     List.iter
       (fun key ->
-        let same = Store.scan w.txn index.table { lo = key; hi = Index.successor key } in
+        let same = Store.entries_of w.txn index.table { lo = key; hi = Index.successor key } in
         if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
           Refused.duplicate ~index:index.spec.name (match Key.of_document index.spec doc with k :: _ -> k | [] -> []))
       keys
@@ -112,7 +112,7 @@ let query ?(sort = nothing) ~multi selector : Observer.query =
   { selector; order = Sorter.compile sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none }
 
 (* read to the end before the first of them is written *)
-let targets w c q = List.map Reader.document (List.of_seq (Reader.find w c q))
+let targets w c q = Reader.find w c q ~give:Raw.decode
 
 let modify t w c selector change before =
   let position = if Modifier.positional change then Matcher.position selector before else None in
@@ -206,5 +206,5 @@ let fill t (w : work) c (index : Catalog.index) ~from ~most =
         List.iter (enter w index ~id) e.keys;
         incr n;
         last := id)
-      (Seq.take most (Store.scan w.txn records { lo = from; hi = None }));
+      (Seq.take most (Store.entries_of w.txn records { lo = from; hi = None }));
     if !n < most then None else Some (!last ^ "\000")
