@@ -107,16 +107,21 @@ let sorted ~each compare result () =
   let all = Sorted.make compare in
   { add = each (Sorted.add all); remove = each (Sorted.remove all); result = (fun () -> result all) }
 
+(* Each value goes with what the collation sees of it, as in Fold. *)
+let by_seen (a, _) (b, _) = Bson.compare a b
+let seen collation each f = each (fun v -> f (Collation.value collation v, v))
+
 let known f v = if not (Fold.nothing v) then f v
 let some n all at : Bson.t = Array (List.init (Int.min n (Sorted.size all)) at)
-let min_n ?collation n = sorted ~each:known (Collation.compare collation) (fun all -> some n all (Sorted.get all))
-let max_n ?collation n = sorted ~each:known (Collation.compare collation) (fun all -> some n all (fun i -> Sorted.(get all (size all - 1 - i))))
+let min_n ?collation n = sorted ~each:(seen collation known) by_seen (fun all -> some n all (fun i -> snd (Sorted.get all i)))
+let max_n ?collation n = sorted ~each:(seen collation known) by_seen (fun all -> some n all (fun i -> snd Sorted.(get all (size all - 1 - i))))
 
 (* Two stacks: the older ones wait as the best of each and of all that came after it, the newer ones as they came. When no older one
    is left, the newer ones are turned around. *)
-let best better () =
-  let better older newer = if Fold.nothing older then newer else if Fold.nothing newer then older else better older newer in
-  let older = ref [] and newer = ref [] and best_of_newer = ref Bson.Null in
+let best is_better ?collation () =
+  let none = (Bson.Null, Bson.Null) in
+  let better older newer = if older == none then newer else if newer == none || is_better (by_seen older newer) then older else newer in
+  let older = ref [] and newer = ref [] and best_of_newer = ref none in
   let add v =
     newer := v :: !newer;
     best_of_newer := better !best_of_newer v
@@ -130,16 +135,17 @@ let best better () =
   in
   let remove _ =
     if List.is_empty !older then begin
-      turn Bson.Null !newer;
+      turn none !newer;
       newer := [];
-      best_of_newer := Null
+      best_of_newer := none
     end;
     older := List.tl !older
   in
-  { add = known add; remove = known remove; result = (fun () -> better (match !older with [] -> Bson.Null | best :: _ -> best) !best_of_newer) }
+  let result () = snd (better (match !older with [] -> none | best :: _ -> best) !best_of_newer) in
+  { add = seen collation known add; remove = known remove; result }
 
-let min ?collation = let compare = Collation.compare collation in best (fun older newer -> if compare older newer <= 0 then older else newer)
-let max ?collation = let compare = Collation.compare collation in best (fun older newer -> if compare older newer > 0 then older else newer)
+let min = best (fun c -> c <= 0)
+let max = best (fun c -> c > 0)
 
 let in_turn _ _ = 0
 let itself f v = f v
@@ -160,10 +166,8 @@ let present f v = if v != Fold.missing then f v
 let items all = List.init (Sorted.size all) (Sorted.get all)
 let push = sorted ~each:present in_turn (fun all -> Array (items all))
 
-let distinct ~each collation =
-  let compare = Collation.compare collation in
-  let rec once = function a :: b :: rest when compare a b = 0 -> once (a :: rest) | a :: rest -> a :: once rest | [] -> [] in
-  sorted ~each compare (fun all -> Array (once (items all)))
+let[@tail_mod_cons] rec once = function a :: b :: rest when by_seen a b = 0 -> once (a :: rest) | (_, v) :: rest -> v :: once rest | [] -> []
+let distinct ~each collation = sorted ~each:(seen collation each) by_seen (fun all -> Array (once (items all)))
 
 let add_to_set ?collation = distinct ~each:present collation
 let union ?collation = distinct ~each:(Fold.elements "$setUnion") collation
