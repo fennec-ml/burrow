@@ -63,15 +63,38 @@ let each_kind f =
       with_both (documents 400 ~points towns) (in_index kind) (f towns))
     (List.concat_map (fun kind -> [ (kind, true); (kind, false) ]) [ 0; 1; 2; 3 ])
 
-let%test_unit "what is in an area" =
-  each_kind (fun towns { db; c; plain } ->
-      for _ = 1 to 80 do
-        let at = somewhere towns in
-        let q = d (beside_it () @ [ (if Random.bool () then ("a.p", on_earth at) else ("m", on_map_only at)) ]) in
-        let expected = List.sort compare (ids (Minimongo.fetch (Minimongo.find plain ~selector:q ()))) in
-        check_eq (Bson.to_string q) ~show:(String.concat ",") ~expected ~got:(List.sort compare (ids (Engine.find db c q)));
-        check_eq ("how many: " ^ Bson.to_string q) ~show:string_of_int ~expected:(List.length expected) ~got:(Engine.count db c q)
-      done)
+let compare_areas times towns { db; c; plain } =
+  for _ = 1 to times do
+    let at = somewhere towns in
+    let q = d (beside_it () @ [ (if Random.bool () then ("a.p", on_earth at) else ("m", on_map_only at)) ]) in
+    let expected = List.sort compare (ids (Minimongo.fetch (Minimongo.find plain ~selector:q ()))) in
+    check_eq (Bson.to_string q) ~show:(String.concat ",") ~expected ~got:(List.sort compare (ids (Engine.find db c q)));
+    check_eq ("how many: " ^ Bson.to_string q) ~show:string_of_int ~expected:(List.length expected) ~got:(Engine.count db c q)
+  done
+
+let%test_unit "what is in an area" = each_kind (compare_areas 80)
+
+let%test_unit "what has moved is where it is now" =
+  each_kind (fun towns ({ db; c; plain } as both) ->
+      let elsewhere () = place (somewhere towns) in
+      let change () =
+        match Random.int 5 with
+        | 0 -> d [ ("$unset", d [ ("a", i 1) ]) ]
+        | 1 -> set [ ("a", l (some 3 (fun () -> d [ ("p", elsewhere ()) ]))) ]
+        | 2 -> set [ ("a", d [ ("p", elsewhere ()) ]) ]
+        | _ -> set [ ("m", pair (somewhere towns)); ("c", i (Random.int 6)) ]
+      in
+      for _ = 1 to 300 do
+        let one = d [ ("_id", i (Random.int 400)) ] in
+        if Random.int 6 = 0 then (ignore (Engine.remove db c one); ignore (Minimongo.remove plain one))
+        else
+          let change = change () in
+          ignore (Engine.update db c ~multi:false ~upsert:false one change);
+          ignore (Minimongo.update plain one change)
+      done;
+      let found = Engine.check db c in
+      check "the indexes are whole" (Check.is_sound found && List.length found.indexes > 1);
+      compare_areas 20 towns both)
 
 (* those that are as far away as another come in any order *)
 let distances selector docs = List.map (Query.Matcher.distance (Option.get (Query.Matcher.near (Query.Matcher.compile selector)))) docs

@@ -62,14 +62,15 @@ let rec by_distance = function
 (* What there is to do for one who sorts these by their distance first: only those that are equally far away have to be put in an order. But
    if there can be a document that no sort takes, all have to be looked at: neither the distance nor the _id is an array. *)
 let sorted_already stage before =
-  let sort = Sorter.compile stage.spec in
-  let of_fields l = Sorter.compile (Bson.Document (List.map (fun (name, direction) -> (name, Bson.Int direction)) l)) in
-  match (by_distance before, Sorter.fields sort) with
-  | Some distance, [ (field, 1) ] when field = distance -> Some []
-  | Some distance, ((field, 1) as first) :: others when field = distance && Sorter.takes_all (of_fields (List.remove_assoc "_id" others)) ->
-    let first = of_fields [ first ] in
-    let runs = Flow.runs (fun a b -> Sorter.compare first a b = 0) (Sorter.sort sort) in
-    Some [ { stage with kind = Sort (Fun.const runs); flow = Fun.const runs } ]
+  let order fields = Sorter.compile (Bson.Document fields) in
+  match (by_distance before, Bson.fields stage.spec) with
+  | Some distance, ((field, up) as first) :: others when field = distance && Bson.as_float up = Some 1. ->
+    if others = [] then Some []
+    else if not (Sorter.takes_all (order (List.remove_assoc "_id" others))) then None
+    else
+      let by = order [ first ] in
+      let runs = Flow.runs (fun a b -> Sorter.compare by a b = 0) (Sorter.sort (Sorter.compile stage.spec)) in
+      Some [ { stage with kind = Sort (Fun.const runs); flow = Fun.const runs } ]
   | _ -> None
 
 (* [before] has the last stage first. *)
