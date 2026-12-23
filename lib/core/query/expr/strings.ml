@@ -19,17 +19,15 @@ let text op = function
   | v -> needs 16007 op "a string" v
 
 let concat op env terms =
-  let[@tail_mod_cons] rec texts = function
-    | [] -> []
-    | t :: rest -> (
-      match value env t with
-      | Bson.String s -> s :: texts rest
-      | v when nothing v -> raise_notrace Exit
-      | v -> (needs [@tailcall false]) 16702 op "strings" v)
+  let size = ref 0 in
+  let read t =
+    match value env t with
+    | Bson.String s -> size := !size + String.length s; s
+    | v -> if nothing v then raise_notrace Exit else needs 16702 op "strings" v
   in
-  match texts terms with
+  match List.map read terms with
   | [ s ] -> str s
-  | l -> check_text (List.fold_left (fun n s -> n + String.length s) 0 l); str (String.concat "" l)
+  | l -> check_text !size; str (String.concat "" l)
   | exception Exit -> Null
 
 let changed f = unary (fun op v -> str (f (text op v)))
@@ -60,14 +58,23 @@ let by_bytes op s from length =
   if inside last then refuse 28657 "%s ends inside of a character" op;
   String.sub s first (last - first)
 
+(* [n] characters after a place; what is no UTF-8 is refused as far as it is looked at *)
+let rec skip op code s at n =
+  if n = 0 || at >= String.length s then min at (String.length s)
+  else
+    match Text.size s.[at] with
+    | 0 -> Text.broken code op
+    | size when size > 4 -> Text.broken (code + 1) op
+    | size -> skip op code s (at + size) (n - 1)
+
 let by_points op s first size =
   let start = "a place to begin at" in
   let from = small 34450 op start first in
   let length = small 34452 op "a length" size in
   if length < 0 then needs 34454 op "a length" size;
   if from < 0 then needs 34455 op start first;
-  let first = Text.offset s from in
-  String.sub s first (Text.offset ~from:first s length - first)
+  let first = skip op 34456 s 0 from in
+  String.sub s first (skip op 34458 s first length - first)
 
 (* ---- searching ---------------------------------------------------------------------- *)
 
@@ -80,10 +87,13 @@ let index_of ~points code c =
     if not points then Text.index s sub ~from ~until:(min until size)
     else if s = "" && sub = "" && from = 0 then 0
     else
+      let rec check at = if at < size then match Text.size s.[at] with 0 -> Text.broken 40095 c.op | n -> check (at + n) in
       (* only the first character has to be before the end *)
-      let first = Text.offset s from and until = Text.offset s until in
-      let at = Text.index s sub ~from:first ~until:size in
-      if at < 0 || at >= until then -1 else Text.points s at
+      let rec go at i =
+        if at >= size || i >= until then -1 else if i >= from && Text.is_at s sub at then i else go (at + Text.size s.[at]) (i + 1)
+      in
+      if not (Text.is_ascii s) then check 0;
+      go 0 0
   in
   combine c terms (fun env ->
       match terms with
@@ -107,7 +117,10 @@ let places op : Bson.t -> string -> (int * int) array list = function
         | first -> let last = first + String.length sub in [| (first, last) |] :: go last
       in
       go 0
-  | regex -> ( match Regexes.compile op regex missing with Some p -> Regexes.all_matches ~at_end:true p | None -> fun _ -> [])
+  | regex -> (
+    match Regexes.compile op regex missing with
+    | Some p -> fun s -> Regexes.check_input op s; Regexes.all_matches ~at_end:true p s
+    | None -> fun _ -> [])
 
 (* what is between the places, and after each its groups *)
 let pieces s places =
@@ -187,27 +200,48 @@ let replace ~all c =
 
 (* ---- trimming --------------------------------------------------------------------------- *)
 
-let blanks = "\000\t\n\011\012\r \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}"
+let blanks = " \t\n\r\011\012\000\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}"
 
-let trimmed ~left ~right chars s =
-  let is_one first last =
-    if last = first + 1 then Text.has chars s.[first]
-    else Text.index chars (String.sub s first (last - first)) ~from:0 ~until:(String.length chars) >= 0
+(* those of ASCII, and the longer ones *)
+let characters op s =
+  let rec go found at =
+    if at = String.length s then found
+    else
+      match Text.size s.[at] with
+      | 0 -> Text.broken 5156305 op
+      | n when at + n > String.length s -> Text.broken 5156304 op
+      | n -> go (String.sub s at n :: found) (at + n)
   in
-  let rec first i = if left && i < String.length s && is_one i (Text.next s i) then first (Text.next s i) else i in
-  let start = first 0 in
-  let rec last i = if right && i > start && is_one (Text.previous s i) i then last (Text.previous s i) else i in
-  String.sub s start (last (String.length s) - start)
+  let short, long = List.partition (fun c -> String.length c = 1) (go [] 0) in
+  (String.concat "" short, long)
+
+let trimmed ~left ~right (short, long) s =
+  let rec first at =
+    if at = String.length s then at
+    else if s.[at] < '\x80' then if Text.has short s.[at] then first (at + 1) else at
+    else match List.find_opt (fun c -> Text.is_at s c at) long with Some c -> first (at + String.length c) | None -> at
+  in
+  let first = if left then first 0 else 0 in
+  let ends at c = let start = at - String.length c in start >= first && Text.is_at s c start in
+  let rec last at =
+    if at = first then at
+    else if s.[at - 1] < '\x80' then if Text.has short s.[at - 1] then last (at - 1) else at
+    else match List.find_opt (ends at) long with Some c -> last (at - String.length c) | None -> at
+  in
+  String.sub s first ((if right then last (String.length s) else String.length s) - first)
 
 let trim ~left ~right c =
   let parts = named c ~not_object:50696 ~unknown:50694 [ "input"; "chars" ] in
-  let input = need c 50695 "input" parts and chars = part_or (str blanks) "chars" parts in
-  combine c [ input; chars ] (fun env ->
+  let input = need c 50695 "input" parts and given = part_or (str blanks) "chars" parts in
+  let chars =
+    prepared [ given ] (fun env ->
+        match value env given with
+        | String s -> Some (characters c.op s)
+        | v -> if nothing v then None else needs 50700 c.op "a string as 'chars'" v)
+  in
+  combine c [ input; given ] (fun env ->
       match value env input with
-      | String s -> (
-        match value env chars with
-        | String chars -> str (trimmed ~left ~right chars s)
-        | v -> if nothing v then Null else needs 50700 c.op "a string as 'chars'" v)
+      | String s -> ( match chars env with Some chars -> str (trimmed ~left ~right chars s) | None -> Null)
       | v when nothing v -> Null
       | v -> needs 50699 c.op "a string" v)
 

@@ -129,7 +129,10 @@ let pow x y =
       | Finite _, _ when is_negative x && (not is_whole) && not (is x zero) -> nan
       | _ -> power_of_e (y *: natural_log base)
   in
-  finish (if is_negative x && is_odd && not (is result zero) then neg result else result)
+  match (x, finish result) with
+  (* also of a negative number, as in MongoDB *)
+  | Finite _, (Infinity _ as too_large) -> too_large
+  | _, result -> if is_negative x && is_odd && not (is result zero) then neg result else result
 
 (* ---- trigonometry --------------------------------------------------------------------- *)
 

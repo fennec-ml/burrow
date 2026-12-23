@@ -120,6 +120,8 @@ let modify t w c selector change (before : found) =
   after
 
 let upsert t w c ?make_id selector change =
+  (* where there is no collection nobody has looked for an index *)
+  if Matcher.near selector <> None && Catalog.table w c = None then Plan.nothing_near ();
   let doc = Modifier.insert change selector in
   let id = add t w c Upsert ?make_id doc in
   (Bson.Document (("_id", id) :: List.remove_assoc "_id" (Bson.fields doc)), { matched = 0; modified = 0; upserted = Some id })

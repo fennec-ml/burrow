@@ -168,8 +168,9 @@ let run (ask : Ask.t) only stages =
       match Ask.existing ask name with
       | Some there -> of_collection ask there ?vars ~ns ~docs stages
       | None ->
-        let begins = match stages with Document [ ("$match", selector) ] :: _ -> selector | _ -> Document [] in
-        if Text_index.is_asked_in begins then begin ignore (Aggregate.compile ?vars stages); Reading.no_texts ask name begins end;
+        let pipeline = Aggregate.compile ?vars stages in
+        if Aggregate.is_near pipeline then Nearby.no_collection ns;
+        Reading.no_texts ask name (fst (Aggregate.split pipeline)).selector;
         over ask ~ns ?vars (Derived.documents ask name stages) stages))
 
 let check_meant (ask : Ask.t) only stages =

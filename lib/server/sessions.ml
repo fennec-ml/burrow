@@ -92,7 +92,8 @@ let kill_users (ask : Ask.t) =
   kill_all ask (fun key -> owners = [] || List.mem (Session.owner_of key) owners);
   []
 
-let pattern_fields = Fields.make [ ("lsid", Part (Fields.make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", Each (Part user_fields)); ("roles", List) ]
+let pattern_fields =
+  Fields.(make [ ("lsid", Part (make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", Each (Part user_fields)); ("roles", List) ])
 
 let kill_patterns (ask : Ask.t) =
   let matches key p =

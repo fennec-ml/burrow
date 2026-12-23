@@ -249,6 +249,10 @@
 => {"error":{"$numberInt":"7750303"}}
 {"$percentile":{"input":"$list","p":[0.5],"method":"exact"}}
 => {"error":{"$numberInt":"2"}}
+{"$percentile":{"input":[3,1,2],"p":[{"$numberDouble":"NaN"}],"method":"approximate"}}
+=> {"v":[{"$numberDouble":"1.0"}],"t":"array"}
+{"$median":{"input":{"$numberDouble":"NaN"},"method":"approximate"}}
+=> {"v":{"$numberDouble":"NaN"},"t":"double"}
 # numbers that lead to a shard, and marks of texts
 {"$toHashedIndexKey":"$one"}
 => {"v":{"$numberLong":"5902408780260971510"},"t":"long"}

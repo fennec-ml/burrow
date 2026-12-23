@@ -40,7 +40,8 @@ let apart : Bson.t -> Bson.t list = function Document [] -> [] | Document [ ("$a
 let not_ : Bson.t list -> Bson.t list = function
   | [] -> [ never ]
   | l when is_never l -> []
-  | [ Document [ (field, (Document ((operator, _) :: _) as condition)) ] ] when Bson.is_operator_key operator && operator <> "$not" && not (Bson.is_operator_key field) ->
+  | [ Document [ (field, (Document ((operator, _) :: _) as condition)) ] ]
+    when Bson.is_operator_key operator && operator <> "$not" && not (Bson.is_operator_key field) ->
     [ on field "$not" condition ]
   | conditions -> [ doc "$nor" (Array [ together conditions ]) ]
 

@@ -59,8 +59,11 @@ let iter (e, c) ?tx ~size (q : Backend.query) f =
   parts ?tx (Engine.cursor e ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
 
 let iter_aggregate (e, c) ?tx ~size stages f =
-  let first, rest = Aggregate.split (Aggregate.compile ~indexes:(Engine.indexes c) stages) in
-  if Aggregate.goes_one_by_one rest then
+  let pipeline = Aggregate.compile ~indexes:(Engine.indexes c) stages in
+  let first, rest = Aggregate.split pipeline in
+  (* what is near is only looked for in a collection that is there *)
+  let is_refused = Aggregate.is_near pipeline && Engine.collection_opt e ?tx (Engine.name c) = None in
+  if Aggregate.goes_one_by_one rest && not is_refused then
     let from = Engine.cursor e ~sort:first.sort ~skip:first.skip ?limit:first.limit ~scored:(Aggregate.scored rest) c first.selector in
     parts ?tx from size (fun docs -> List.iter f (Aggregate.run rest (List.to_seq docs)))
   else List.iter f (Engine.aggregate e ?tx ?pace:(pace tx) c stages)

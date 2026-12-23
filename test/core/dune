@@ -11,9 +11,11 @@
   test_minimongo
   test_paths
   test_indexes
+  test_pace
   test_places
   test_ejson
   test_url
+  test_wide
   test_gridfs
   test_key_codec)
  (package burrow)

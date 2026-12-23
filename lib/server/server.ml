@@ -104,7 +104,8 @@ let every t seconds f =
 let look_after t =
   every t (fun () -> Float.min 10. (float_of_int t.tuning.transaction_seconds)) (fun () -> tidy t);
   every t (fun () -> now_and_then) (fun () -> in_each t (tidy_database t));
-  every t (fun () -> float_of_int t.tuning.expire_seconds) (fun () -> if t.tuning.expire_seconds <> Tuning.usual_expire_seconds then in_each t (fun _ -> Engine.expire));
+  every t (fun () -> float_of_int t.tuning.expire_seconds) (fun () ->
+      if t.tuning.expire_seconds <> Tuning.usual_expire_seconds then in_each t (fun _ -> Engine.expire));
   Eio.Switch.on_release t.sw (fun () -> Session.end_all t.sessions; Snapshots.end_all t.snapshots; Frozen.end_ t.frozen)
 
 (* ---- the end -------------------------------------------------------------------------------------------- *)

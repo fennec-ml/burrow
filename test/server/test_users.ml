@@ -102,6 +102,32 @@ let%test_unit "the users of a dump" =
       merge [ ("drop", yes); ("db", s "shop") ];
       are "instead of those of the same database" [ {|"bob"|}; {|"boss"|} ])
 
+(* as a client does whose address names a database, and no authSource *)
+let come server ~by:db (user, password) =
+  let c = server.connect () and data text = Bson.Binary { subtype = 0; data = text } in
+  let hello = Scram.hello ~user ~nonce:"of its own" in
+  let first = Client.run c ~db [ ("saslStart", i 1); ("mechanism", s "SCRAM-SHA-256"); ("payload", data hello) ] in
+  let challenge = match get "payload" first with Binary { data; _ } -> data | _ -> "" in
+  ignore (Client.run c ~db [ ("saslContinue", i 1); ("conversationId", get "conversationId" first); ("payload", data (fst (Scram.respond ~password ~hello challenge))) ]);
+  c
+
+let%test_unit "a user of the program, and those of the databases who have the same name" =
+  with_server ~users:[ Burrow_server.user "ops" ~password:"of the program" ] (fun server ->
+      let program = ("ops", "of the program") and shop = ("ops", "of the shop") in
+      let is_of what db c = is what "authInfo.authenticatedUsers.0.db" (s db) (Client.run c ~db:"admin" [ ("connectionStatus", i 1) ]) in
+      let ops = server.connect ~login:program () in
+      let create db = Client.run ops ~db [ ("createUser", s "ops"); ("pwd", s (snd shop)); ("roles", l [ s "read" ]) ] in
+      is_of "found by way of any database" "admin" (come server ~by:"shop" program);
+      refused 51003 (fun () -> create "admin");
+      is "another one, there" "ok" (i 1) (create "shop");
+      is_of "by way of this database it is that one" "shop" (come server ~by:"shop" shop);
+      refused 18 (fun () -> come server ~by:"shop" program);
+      is_of "by way of others the program's" "admin" (come server ~by:"other" program);
+      refused 20 (fun () -> Client.run ops ~db:"admin" [ ("dropUser", s "ops") ]);
+      refused 11 (fun () -> Client.run ops ~db:"other" [ ("dropUser", s "ops") ]);
+      is "a client's own goes away" "ok" (i 1) (Client.run ops ~db:"shop" [ ("dropUser", s "ops") ]);
+      is_of "and nobody else has the name there" "admin" (come server ~by:"shop" program))
+
 let%test_unit "every command says who may give it" =
   let without = List.filter (fun (c : Commands.t) -> c.name <> "explain" && not (List.mem_assoc c.name Access.rules)) (Commands.all ()) in
   check_eq "none is without a rule" ~show:(String.concat " ") ~expected:[] ~got:(List.map (fun (c : Commands.t) -> c.name) without)

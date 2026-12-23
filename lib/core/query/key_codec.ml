@@ -59,7 +59,7 @@ and add_value b (v : Bson.t) =
   | Int _ | Int64 _ | Float _ | Decimal128 _ -> add_number b v
   | String s | Symbol s | Code s -> add_text b s
   | Document d -> add_fields b d
-  | Array l -> List.iter (add b) l; Buffer.add_char b '\000'
+  | Array l -> Pace.step (); List.iter (add b) l; Buffer.add_char b '\000'
   | Binary { subtype; data } ->
     let data = Bson.payload ~subtype data in
     add_int b (String.length data); Buffer.add_uint8 b (subtype land 255); Buffer.add_string b data
@@ -72,6 +72,7 @@ and add_value b (v : Bson.t) =
 
 (* the type of a field counts before its name, and that before its value *)
 and add_fields b d =
+  Pace.step ();
   List.iter (fun (name, v) -> Buffer.add_uint8 b (tag v); Buffer.add_string b name; Buffer.add_char b '\000'; add_value b v) d;
   Buffer.add_char b '\000'
 

@@ -58,12 +58,12 @@ let rec exists path ~open_last ~missing test (v : Bson.t) =
     | (_, v) :: _, Some rest -> exists rest ~open_last ~missing test v
     | (_, v) :: _, None -> at_end ~open_last test v)
   | Array _ when is_over path -> at_end ~open_last test v
-  | Array elements -> in_elements path ~open_last ~missing test 0 elements
+  | Array elements -> Pace.step (); in_elements path ~open_last ~missing test 0 elements
   | _ -> missing
 
 and in_elements path ~open_last ~missing test i = function
   | [] -> false
-  | v :: more -> element path ~open_last ~missing test i v || in_elements path ~open_last ~missing test (i + 1) more
+  | v :: more -> Pace.at i; element path ~open_last ~missing test i v || in_elements path ~open_last ~missing test (i + 1) more
 
 and element path ~open_last ~missing test i (v : Bson.t) =
   match (v, path.rest) with
@@ -100,7 +100,8 @@ and along_all paths ~open_last ~missing test (v : Bson.t) =
       | Array _ -> along_all (on here) ~open_last ~missing test e
       | _ -> false
     in
-    let rec go i = function [] -> false | e :: more -> leads i e || go (i + 1) more in
+    let rec go i = function [] -> false | e :: more -> Pace.at i; leads i e || go (i + 1) more in
+    Pace.step ();
     (over <> [] && at_end ~open_last test v) || go 0 elements
   | _ -> missing
 
@@ -242,6 +243,7 @@ let tuples ?(sparse = false) ~parallel paths doc =
     | Some (Opens { elements; _ } as first) ->
       if not (List.for_all (same_array first) places) then Refused.refuse parallel "cannot index parallel arrays, nor sort by them";
       let empty = function Opens { rest = None; _ } -> Value empty | Opens _ -> Nothing | place -> place in
+      Pace.step ();
       if elements = [] then expand (List.map empty places)
       else
         let enter = List.map (enter elements) places in

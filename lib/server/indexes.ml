@@ -26,7 +26,9 @@ let known =
   @ Key.option_names
 
 let check_known d =
-  let one (name, _) = if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Shown.value d) in
+  let one (name, _) =
+    if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Shown.value d)
+  in
   List.iter one (Bson.fields d)
 
 let check_name = function
@@ -174,7 +176,8 @@ let create (ask : Ask.t) =
   let c = Engine.collection e name in
   Ask.no_view ask c;
   (* all are looked at before the first is built *)
-  let without_unknown d = if Fields.flag ask.cmd "ignoreUnknownIndexOptions" then Bson.Document (List.filter (fun (name, _) -> List.mem name known) (Bson.fields d)) else d in
+  let only_known d = Bson.Document (List.filter (fun (name, _) -> List.mem name known) (Bson.fields d)) in
+  let without_unknown = if Fields.flag ask.cmd "ignoreUnknownIndexOptions" then only_known else Fun.id in
   let wanted =
     match Fields.list ask.cmd "indexes" with
     | [] -> Refused.refuse 2 "Must specify at least one index to create"
@@ -250,7 +253,11 @@ let drop (ask : Ask.t) =
 
 (* ---- changing one -------------------------------------------------------------------------------------------- *)
 
-let change_fields = Fields.(make [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth); ("forceNonUnique", Truth) ])
+let change_fields =
+  Fields.(
+    make
+      [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth);
+        ("forceNonUnique", Truth) ])
 
 (* It is made unique in two steps: from the first on no document comes that is like another, and the second waits until those are gone
    that were there before. *)
