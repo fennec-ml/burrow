@@ -98,5 +98,5 @@ let stages ~vars ~indexes spec : Pipeline.t =
   let sets = List.filter_map (Option.map List.hd) [ distance; place ] in
   let reads = match field Pipeline.nobody with field -> Some (Path.top field :: sets) | exception Refused _ -> None in
   let found = { Pipeline.name; spec; kind = Near find; reads; keeps = Fun.const true; flow = in_order } in
-  let told = { found with kind = Change; keeps = (fun field -> not (List.mem field sets)); flow = tell } in
+  let told = { found with kind = Change None; keeps = (fun field -> not (List.mem field sets)); flow = tell } in
   found :: Pipeline.matching ~vars (Pipeline.conditions query) :: (if sets = [] then [] else [ told ])

@@ -390,6 +390,12 @@ let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 
 let paths t = t.reads
 let fields t = Option.map Path.tops t.reads
-let picks t = (not t.others) && t.cuts = [] && List.for_all (function _, (Keep | Drop) -> true | _, (Compute _ | Tree _) -> false) t.tree.nodes
+type copied = Only of string list | Without of string list
+
+let copied t =
+  let named keep = List.filter_map (function name, Keep when keep -> Some name | name, Drop when not keep -> Some name | _ -> None) t.tree.nodes in
+  let is_copied = function _, (Keep | Drop) -> true | _, (Compute _ | Tree _) -> false in
+  if t.cuts <> [] || not (List.for_all is_copied t.tree.nodes) then None else Some (if t.others then Without (named false) else Only (named true))
+
 let shows t name = match find name t.tree with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree with None -> t.others | Some Keep -> true | Some _ -> false

@@ -39,8 +39,10 @@ val paths : t -> string list option
 val fields : t -> string list option
 (** The top-level fields among them. *)
 
-val picks : t -> bool
-(** Whether the result is these fields, as they are. *)
+type copied = Only of string list | Without of string list
+
+val copied : t -> copied option
+(** The names of the top-level fields that the result consists of, or of those that are left out, if all others are there as they were. *)
 
 val shows : t -> string -> bool
 (** Whether a top-level field can appear in the result. *)

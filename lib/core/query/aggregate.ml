@@ -61,7 +61,7 @@ let begins_with_text = function ("$match", spec) :: _ -> Text_index.is_asked_in 
 let rec asked_first = function [] | ("$redact", _) :: _ -> false | (_, spec) :: rest -> Scored.is_asked spec || asked_first rest
 
 let without_score =
-  { name = "$unset"; spec = Bson.str Scored.field; kind = Change; reads = Some []; keeps = Fun.const true; flow = Fun.const (Flow.map Scored.bare) }
+  { name = "$unset"; spec = Bson.str Scored.field; kind = Change None; reads = Some []; keeps = Fun.const true; flow = Fun.const (Flow.map Scored.bare) }
 
 (* ---- every stage ----------------------------------------------------------------------------------- *)
 
@@ -97,7 +97,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
   in
   let gives_others reads flow = { (stage reads flow) with keeps = Fun.const false } in
   match Stage.change ~vars name spec with
-  | Some { apply; keeps; reads } -> [ { (stage ~kind:Change reads (Fun.const (Flow.map apply))) with keeps } ]
+  | Some { apply; keeps; reads; copied } -> [ { (stage ~kind:(Change copied) reads (Fun.const (Flow.map apply))) with keeps } ]
   | None -> (
     match name with
     | "$match" -> ( match spec with Document _ -> [ matching ~vars (conditions spec) ] | _ -> refuse 15959 "the match filter must be an expression in an object")
@@ -209,11 +209,7 @@ let split ?(host = nobody) ?conditions t = let find, stages = split host ?condit
 let fields t = Option.map (List.filter (( != ) Scored.field)) (fields ?asked:t.asked t.stages)
 let is_empty t = t.stages = []
 
-(* What it reads is what comes out, as it was. *)
-let only_picks t =
-  match t.stages with
-  | [ { name = "$project"; reads = Some paths; keeps; _ } ] -> (not t.scored) && t.asked = None && (not (keeps "")) && List.for_all keeps (Path.tops paths)
-  | _ -> false
+let copied t = match t.stages with [ { kind = Change copied; _ } ] when (not t.scored) && t.asked = None -> copied | _ -> None
 
 let is_near t = match t.stages with { kind = Near _; _ } :: _ -> true | _ -> false
 
@@ -265,4 +261,4 @@ let counted t =
   let counts, stages = List.split (List.map counting t.stages) in
   (counts, { t with stages })
 
-let goes_one_by_one t = List.for_all (fun stage -> match stage.kind with Match _ | Change | Unwind -> true | _ -> stage.name = "$redact") t.stages
+let goes_one_by_one t = List.for_all (fun stage -> match stage.kind with Match _ | Change _ | Unwind -> true | _ -> stage.name = "$redact") t.stages

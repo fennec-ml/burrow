@@ -1,7 +1,7 @@
 (** Pipelines that have been read: what is known of each stage, and the order in which they run best.
 
     {[
-      let twice = { name = "$set"; spec; kind = Change; reads = Some [ "n" ]; keeps = (( <> ) "n"); flow = (fun _ -> Flow.map twice) } in
+      let twice = { name = "$set"; spec; kind = Change None; reads = Some [ "n" ]; keeps = (( <> ) "n"); flow = (fun _ -> Flow.map twice) } in
       Pipeline.arrange [ twice; Pipeline.matching [ Bson.doc [ ("city", Bson.str "Bonn") ] ] ]
       (* the condition goes first, for [twice] does not touch the city *)
     ]} *)
@@ -25,7 +25,7 @@ and kind =
   | Ordering  (** brings the documents into an order of its own, whatever the one before was *)
   | Skip of int
   | Limit of int
-  | Change  (** makes one document of each, and so does a [Join] *)
+  | Change of Projection.copied option  (** makes one document of each, and so does a [Join] *)
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
       (** puts documents of another collection at a path, and is given which of their fields the stages behind it ask for *)
   | Union of (asked:string list option -> host -> Flow.stage)  (** lets others follow *)

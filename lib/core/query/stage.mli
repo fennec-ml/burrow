@@ -18,6 +18,7 @@ type change = {
   apply : Bson.t -> Bson.t;
   keeps : string -> bool;  (** whether a top-level field comes out as it went in *)
   reads : string list option;  (** the paths that the result depends on, but for what is kept with all other fields *)
+  copied : Projection.copied option;
 }
 
 val change : ?vars:Vars.t -> ?late:bool -> string -> Bson.t -> change option

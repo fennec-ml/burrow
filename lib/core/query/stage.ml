@@ -3,14 +3,14 @@ open Options
 
 (* ---- one document for each ------------------------------------------------------------------- *)
 
-type change = { apply : Bson.t -> Bson.t; keeps : string -> bool; reads : string list option }
+type change = { apply : Bson.t -> Bson.t; keeps : string -> bool; reads : string list option; copied : Projection.copied option }
 
 (* [spec] says what is computed. What changes something inside of a field needs that one. *)
 let fields ?(spec = Bson.Null) p ~changed =
   let reads =
     match Projection.paths p with None when Projection.keeps p "" -> Option.map (List.append (Path.tops changed)) (Expr.paths spec) | reads -> reads
   in
-  { apply = Projection.apply p; keeps = Projection.keeps p; reads }
+  { apply = Projection.apply p; keeps = Projection.keeps p; reads; copied = Projection.copied p }
 
 let inside = List.filter (fun path -> String.contains path '.')
 
@@ -21,7 +21,7 @@ let root ?vars ?late e =
     | Document _ as doc -> doc
     | v -> refuse 40228 "'newRoot' expression must evaluate to an object, but resulting value was: %s" (Bson.brief (Fold.or_null v))
   in
-  { apply; keeps = Fun.const false; reads = Expr.paths e }
+  { apply; keeps = Fun.const false; reads = Expr.paths e; copied = None }
 
 let unset : Bson.t -> string list = function
   | String name -> [ name ]

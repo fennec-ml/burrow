@@ -88,14 +88,27 @@ static inline int is_among(value names, const field *f) {
   return 0;
 }
 
-/* The fields with these names, no more than there are names, as Raw.decode has them: how many, or -1 if the document is broken. */
-static int find_parts(raw document, value names, int most, part *parts) {
+/* Projection.copied */
+enum { ONLY, WITHOUT };
+
+/* The fields with these names, or what lies between them. As in OCaml, no more fields are looked for than there are names, so there can be one part more
+   than that. How many there are, or -1 if the document is broken. */
+static int find_parts(raw document, value names, int left, int without, part *parts) {
   rest r = inside(document);
+  bytes from = r.at;
   field f;
   int n = 0, found = FOUND;
-  while (n < most && (found = next(&r, &f)) == FOUND)
-    if (is_among(names, &f)) parts[n++] = (part){ f.name - 1, r.at - (f.name - 1) };
-  return found == BROKEN ? -1 : n;
+  while (left && (found = next(&r, &f)) == FOUND) {
+    if (!is_among(names, &f)) continue;
+    const bytes at = f.name - 1;
+    if (!without) parts[n++] = (part){ at, r.at - at };
+    else if (at > from) parts[n++] = (part){ from, at - from };
+    from = r.at;
+    left--;
+  }
+  if (found == BROKEN || r.at > r.end) return -1;
+  if (without && r.end > from) parts[n++] = (part){ from, r.end - from };
+  return n;
 }
 
 static void write_parts(uint8_t *at, const part *parts, int n, uint32_t size) {
@@ -105,16 +118,18 @@ static void write_parts(uint8_t *at, const part *parts, int n, uint32_t size) {
   *at = 0;
 }
 
-/* The same with only the fields that have one of these names. If it is none: whether the piece is full, or the first one is for OCaml. */
-value burrow_gathered_pick(value t, value raws, value names, value most, value bytes) {
+/* The same with only some of their fields. If it is none: whether the piece is full, or the first one is for OCaml. */
+value burrow_gathered_pick(value t, value raws, value fields, value most, value bytes) {
+  const value names = Field(fields, 0);
+  const int without = Tag_val(fields) == WITHOUT;
   const uint32_t named = length(names);
-  part parts[NAMES];
+  part parts[NAMES + 1];
   size_t work = 0;
   intnat n = 0;
   for (; raws != Val_emptylist && n < Long_val(most) && work < ALL; raws = Field(raws, 1), n++) {
     const item found = item_of(Field(raws, 0));
     const size_t its = found.document.mv_size * named;
-    const int there = named > NAMES || its > ONE ? -1 : find_parts(document(&found), names, named, parts);
+    const int there = named > NAMES || its > ONE ? -1 : find_parts(document(&found), names, named, without, parts);
     if (there < 0) return Val_long(n ? n : NOT_HERE);
     size_t size = 5;
     for (int i = 0; i < there; i++) size += parts[i].size;

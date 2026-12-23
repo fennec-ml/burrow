@@ -40,7 +40,16 @@ let%test_unit "it is the array of these documents, however large they are" =
             [ Gathered.array there; Gathered.array texts ]))
     [ []; any 1; any 300; any 12_000; List.map of_size [ 0; 65_000; 600; 70_000; 1; 5_000_000; 300_000; 2 ]; List.map of_size [ 3_000_000; 1 ] ]
 
-let picking names all = Gathered.pick all names
+(* As OCaml has it, which looks for as many fields as there are names. *)
+let shown (fields : Query.Projection.copied) raw =
+  let without names =
+    let left = ref (List.length names) in
+    let is_left_out (name, _) = !left > 0 && List.mem name names && (decr left; true) in
+    d (List.filter (fun field -> not (is_left_out field)) (Bson.fields (Raw.decode raw)))
+  in
+  Codec.encode (match fields with Only names -> Raw.decode ~only:names raw | Without names -> without names)
+
+let picking fields all = Gathered.pick all fields ~encode:(shown fields)
 
 let%test_unit "some of their fields, as who decodes them has it" =
   Random.init 5;
@@ -51,13 +60,15 @@ let%test_unit "some of their fields, as who decodes them has it" =
   let large = Codec.encode (d (("t", String (String.make 600_000 'x')) :: filled 3000)) in
   let docs = any @ [ twice; large; Codec.encode (d []); large; Codec.encode (d (filled 9000)) ] in
   with_documents docs (fun found ->
+      let look fields =
+        let all = Gathered.create () in
+        check_eq "all" ~show:string_of_int ~expected:(List.length docs) ~got:(put ~by:(picking fields) all ~most:max_int ~bytes:max_int found);
+        let array = Gathered.array all in
+        check "the same bytes" (String.equal (elements (List.map (shown fields) found)) (text array));
+        Gathered.give_back array
+      in
       List.iter
-        (fun names ->
-          let all = Gathered.create () in
-          check_eq "all" ~show:string_of_int ~expected:(List.length docs) ~got:(put ~by:(picking names) all ~most:max_int ~bytes:max_int found);
-          let array = Gathered.array all in
-          check "the same bytes" (String.equal (elements (List.map (fun raw -> Codec.encode (Raw.decode ~only:names raw)) found)) (text array));
-          Gathered.give_back array)
+        (fun names -> look (Only names); look (Without names))
         [ []; own; [ "a" ]; [ "b"; "a" ]; [ "a"; "b"; "none" ]; [ "t" ]; [ "f2999"; "t"; "f1" ]; [ "" ]; List.map fst (filled 64); List.map fst (filled 200) ])
 
 let%test_unit "what is wrong with one is said, and nobody reads behind it" =
@@ -68,12 +79,13 @@ let%test_unit "what is wrong with one is said, and nobody reads behind it" =
     for _ = 0 to Random.int 3 do Bytes.set_uint8 bytes (Random.int (Bytes.length bytes)) (Random.int 256) done;
     Bytes.to_string bytes
   in
-  with_documents (List.init 5000 broken)
-    (List.iter (fun raw ->
-         let all = Gathered.create () and names = [ "b"; "e" ] in
-         let picked = try Gathered.pick all names [ raw ] ~most:1 ~bytes:max_int with _ -> 0 in
-         check "all that can be read is there" (picked = 1 || match Raw.decode ~only:names raw with _ -> false | exception _ -> true);
-         Gathered.drop all))
+  let look (fields : Query.Projection.copied) raw =
+    let all = Gathered.create () in
+    let picked = try picking fields all [ raw ] ~most:1 ~bytes:max_int with _ -> 0 in
+    check "all that can be read is there" (picked = 1 || match shown fields raw with _ -> false | exception _ -> true);
+    Gathered.drop all
+  in
+  with_documents (List.init 5000 broken) (List.iter (fun raw -> look (Only [ "b"; "e" ]) raw; look (Without [ "b"; "e" ]) raw))
 
 let%test_unit "no more than so many, or so many bytes, but one at least" =
   with_documents (List.init 10 (fun _ -> of_size 1000)) (fun found ->
@@ -85,10 +97,10 @@ let%test_unit "no more than so many, or so many bytes, but one at least" =
           check "a text neither" (expected = 10 || most < 10 || not (Gathered.put_text all (of_size 1000) ~bytes));
           Gathered.drop all;
           let picked = Gathered.create () in
-          check_eq "with their fields" ~show:string_of_int ~expected ~got:(put ~by:(picking [ "t"; "u" ]) picked ~most ~bytes found);
+          check_eq "with their fields" ~show:string_of_int ~expected ~got:(put ~by:(picking (Only [ "t"; "u" ])) picked ~most ~bytes found);
           let none = Gathered.create () in
           let expected = if bytes < 10 then 1 else min most 10 in
-          check_eq "without them" ~show:string_of_int ~expected ~got:(put ~by:(picking [ "u" ]) none ~most ~bytes found);
+          check_eq "without them" ~show:string_of_int ~expected ~got:(put ~by:(picking (Only [ "u" ])) none ~most ~bytes found);
           Gathered.drop picked;
           Gathered.drop none)
         [ (3, max_int, 3); (20, max_int, 10); (20, 5 * size, 5); (20, (6 * size) - 1, 5); (20, 1, 1); (0, max_int, 0) ])

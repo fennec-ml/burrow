@@ -12,7 +12,7 @@ and kind =
   | Ordering
   | Skip of int
   | Limit of int
-  | Change
+  | Change of Projection.copied option
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
   | Union of (asked:string list option -> host -> Flow.stage)
   | Unwind
@@ -75,7 +75,7 @@ let all_stay stage = function None -> false | Some paths -> List.for_all (fun pa
 (* The field with their distance, if they come from near to far. *)
 let rec by_distance = function
   | { kind = Match _ | Skip _ | Limit _; _ } :: before -> by_distance before
-  | { name = "$geoNear"; kind = Change; spec; _ } :: _ -> Bson.get_string spec "distanceField"
+  | { name = "$geoNear"; kind = Change _; spec; _ } :: _ -> Bson.get_string spec "distanceField"
   | _ -> None
 
 (* What there is to do for one who sorts these by their distance first: only those that are equally far away have to be put in an order. But
@@ -95,12 +95,12 @@ let sorted_already stage before =
 (* [before] has the last stage first. *)
 let rec add ?vars stage before =
   match (stage.kind, before) with
-  | (Skip _ | Limit _), ({ kind = Change | Join _; _ } as previous) :: rest -> previous :: add ?vars stage rest
+  | (Skip _ | Limit _), ({ kind = Change _ | Join _; _ } as previous) :: rest -> previous :: add ?vars stage rest
   | (Sort _ | Ordering), { name = "$sort"; _ } :: rest -> add ?vars stage rest
   | Sort _, ({ kind = Join _ | Unwind; _ } as previous) :: rest when all_stay previous stage.reads -> previous :: add ?vars stage rest
   | Sort _, _ -> Option.value (sorted_already stage before) ~default:[ stage ] @ before
   | Match conditions, { kind = Match earlier; _ } :: rest -> add ?vars (matching ?vars (earlier @ conditions)) rest
-  | Match conditions, ({ kind = Change | Join _ | Unwind | Sort _; _ } as previous) :: rest -> (
+  | Match conditions, ({ kind = Change _ | Join _ | Unwind | Sort _; _ } as previous) :: rest -> (
     match List.partition (fun condition -> all_stay previous (matching ?vars [ condition ]).reads) conditions with
     | [], _ -> stage :: before
     | free, [] -> previous :: add ?vars (matching ?vars free) rest
@@ -184,7 +184,7 @@ type find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 let first host t =
   let rec asked = function
     | { kind = Match _; _ } :: rest -> asked rest
-    | { kind = Change; _ } :: { kind = Match conditions; _ } :: _ -> conditions
+    | { kind = Change _; _ } :: { kind = Match conditions; _ } :: _ -> conditions
     | _ -> []
   in
   match t with { kind = Near find; _ } :: rest -> ([ find host ~asked:(asked rest) ], rest) | _ -> ([], t)

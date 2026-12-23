@@ -76,8 +76,8 @@ val scored : t -> bool
 val is_empty : t -> bool
 (** Whether documents come out as they go in. *)
 
-val only_picks : t -> bool
-(** Whether each document comes out with its {!val-fields} as they were, and nothing else. *)
+val copied : t -> Projection.copied option
+(** Which fields of a document come out, if there is nothing to do but to copy them. *)
 
 val is_near : t -> bool
 (** Whether it begins with a [$geoNear]. *)

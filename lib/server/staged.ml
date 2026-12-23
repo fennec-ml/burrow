@@ -38,10 +38,11 @@ let all (ask : Ask.t) e t =
 let results ask e t = Batches.during (Batches.command "aggregate" t.ns) ~understood:(fun () -> ignore (compile ask t)) (fun () -> all ask e t)
 
 let needed rest : Bson.t =
-  let shown name shown = (name, Bson.Int (if shown then 1 else 0)) in
-  match Aggregate.fields rest with
-  | None -> Document []
-  | Some names -> Document (shown "_id" (List.mem "_id" names) :: List.map (fun name -> shown name true) (List.filter (( <> ) "_id") names))
+  let shown shown = List.map (fun name -> (name, Bson.Int (if shown then 1 else 0))) in
+  match (Aggregate.copied rest, Aggregate.fields rest) with
+  | Some (Without names), _ -> Document (shown false names)
+  | Some (Only names), _ | None, Some names -> Document (shown (List.mem "_id" names) [ "_id" ] @ shown true (List.filter (( <> ) "_id") names))
+  | None, None -> Document []
 
 (* If the stages take one document after the other: what a query finds first, how it is read, and what is left to be done with it. *)
 let in_parts (ask : Ask.t) e t =
@@ -58,7 +59,7 @@ let in_parts (ask : Ask.t) e t =
 
 let cursor ask e t : Cursors.source =
   match in_parts ask e t with
-  | Some (Some first, from, rest) when Aggregate.(is_empty rest || only_picks rest) -> Cursors.found from ~limit:first.limit first.selector
+  | Some (Some first, from, rest) when Aggregate.(is_empty rest || copied rest <> None) -> Cursors.found from ~limit:first.limit first.selector
   | Some (_, from, rest) -> Piped { from; through = rest; over = [] }
   | None -> Ready { rest = List.map Limits.encode_made (results ask e t) }
 

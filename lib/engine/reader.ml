@@ -194,11 +194,11 @@ let project ?(scored = false) (q : Observer.query) =
   let decode = Raw.decode ?only:(if Projection.positional q.projection then None else Projection.fields q.projection) and show = Observer.project q in
   if q.scored then fun ?score raw -> let doc = Scored.put score (decode raw) in if scored then Scored.carry doc (show doc) else show doc
   else if Projection.positional q.projection then fun ?score:_ raw -> show (decode raw)
-  else if Projection.picks q.projection then fun ?score:_ raw -> decode raw
-  else fun ?score:_ raw -> Projection.apply q.projection (decode raw)
+  else match Projection.copied q.projection with
+    | Some (Only _) -> fun ?score:_ raw -> decode raw
+    | _ -> fun ?score:_ raw -> Projection.apply q.projection (decode raw)
 
-(* the fields, if a document is shown as nothing but these *)
-let picked (q : Observer.query) = if Projection.picks q.projection && not q.scored then Projection.fields q.projection else None
+let copied (q : Observer.query) = if q.scored then None else Projection.copied q.projection
 
 (* ---- in parts --------------------------------------------------------------------------------------------- *)
 
