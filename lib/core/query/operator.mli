@@ -21,7 +21,8 @@ type kind =
 
 type t = {
   change : context -> place -> Bson.t -> Bson.t option;
-      (** From the value, or {!Fold.missing}, to the new one, which can be missing too. [None] when there is nothing to do. *)
+      (** From the value, or {!Fold.missing}, to the new one, which can be missing too. [None] when there is nothing to do. The very
+          same, by [==], is no change either, but one that is told of when something else changes. *)
   kind : kind;
 }
 

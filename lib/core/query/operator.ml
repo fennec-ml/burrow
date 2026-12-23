@@ -189,7 +189,8 @@ let push (operand : Bson.t) =
   let change c place v =
     let l = elements ~wrong c place v in
     let n = List.length l in
-    if more = 0 && (n = 0 || Option.is_none sort) && (not (cuts n)) && v != missing then None
+    if more = 0 && Option.is_none sort && (not (cuts n)) && v != missing then None
+    else if more = 0 && n = 0 && v != missing then Some v
     else
       let l = match position with Some position -> put_in values position n l | None -> l @ values in
       let l = match sort with Some sort -> sort l | None -> l in

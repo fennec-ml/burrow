@@ -179,41 +179,43 @@ let apply c t fields = in_fields c Top fields [] [] t
 
 (* ---- what it did --------------------------------------------------------------------------------------------- *)
 
-(* What did not change is the same by ==. So is a null that was written again. *)
-let stayed c tree v w = v == w && match tree with Leaf operator -> operator.change c Top v = None | _ -> true
+let within make = function [] -> None | changes -> Some (Delta.Within (make changes))
 
-(* Below a place whose value is another one now. *)
-let rec below c tree (before : Bson.t) (after : Bson.t) : Delta.change =
+(* What did not change is the same by ==, and is told of only where an operator gave back the very same: a null was written again. *)
+let rec told c tree (before : Bson.t) (after : Bson.t) : Delta.change option =
   match (tree, before, after) with
+  | Leaf operator, _, _ when before == after && operator.change c Top before = None -> None
   | Leaf { kind = Pushes appends; _ }, Array old, Array elements when appends (List.length old) ->
     let n = List.length old in
-    Within (Delta.elements (List.filteri (fun i _ -> i >= n) (List.mapi (fun i v -> (i, Delta.New v)) elements)))
-  | Fields { named; matched }, Document before, Document after -> Within (delta c (numbered c Top named matched) ~before ~after)
+    within Delta.elements (List.filteri (fun i _ -> i >= n) (List.mapi (fun i v -> (i, Delta.New v)) elements))
+  | Leaf _, _, _ -> Some (Is after)
+  | Fields { named; matched }, Document before, Document after -> within Delta.fields (told_fields c (numbered c Top named matched) before after)
   | Fields { named; matched }, Array old, Array elements ->
     let element (name, tree) =
       match Operator.index name with
       | -1 -> None
       | i -> Option.map (fun change -> (i, change)) (between c tree (List.nth_opt old i) (List.nth_opt elements i))
     in
-    Within (Delta.elements (List.filter_map element (numbered c Top named matched)))
+    within Delta.elements (List.filter_map element (numbered c Top named matched))
   | Elements filters, Array old, Array elements -> (
     (* the only one that a filter picked is told by itself, the only one of several that is another one now as a whole *)
-    let element i (v, w) = (i, (picked Top i v nothing filters, v, w)) in
-    let all = List.mapi element (List.map2 (fun v w -> (v, w)) old elements) in
-    let matched = List.filter (fun (_, (tree, _, _)) -> tree != nothing) all in
-    match (matched, List.filter (fun (_, (tree, v, w)) -> not (stayed c tree v w)) matched) with
-    | [ (i, (tree, v, w)) ], _ -> Within (Delta.elements [ (i, below c tree v w) ])
-    | _, [ (i, (_, _, w)) ] -> Within (Delta.elements [ (i, Is w) ])
-    | _ -> Is after)
-  | _ -> Is after
+    let element i (v, w) = match picked Top i v nothing filters with tree when tree == nothing -> None | tree -> Some (i, w, told c tree v w) in
+    let matched = List.filter_map Fun.id (List.mapi element (List.map2 (fun v w -> (v, w)) old elements)) in
+    match (matched, List.filter (fun (_, _, change) -> Option.is_some change) matched) with
+    | _, [] -> None
+    | [ (i, _, Some change) ], _ -> Some (Within (Delta.elements [ (i, change) ]))
+    | _, [ (i, w, _) ] -> Some (Within (Delta.elements [ (i, Is w) ]))
+    | _ -> Some (Is after))
+  | _ -> if before == after then None else Some (Is after)
 
 and between c tree before after =
   match (before, after) with
-  | None, None -> None
-  | Some _, None -> Some Delta.Gone
+  | Some v, Some w -> told c tree v w
+  | Some _, None -> Some Gone
   | None, Some v -> Some (New v)
-  | Some v, Some w -> if stayed c tree v w then None else Some (below c tree v w)
+  | None, None -> None
 
-and delta c t ~before ~after =
-  let field (name, tree) = Option.map (fun change -> (name, change)) (between c tree (Bson.field name before) (Bson.field name after)) in
-  Delta.fields (List.filter_map field t)
+and told_fields c t before after =
+  List.filter_map (fun (name, tree) -> Option.map (fun change -> (name, change)) (between c tree (Bson.field name before) (Bson.field name after))) t
+
+let delta c t ~before ~after = Delta.fields (told_fields c t before after)
