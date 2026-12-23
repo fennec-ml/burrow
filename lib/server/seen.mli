@@ -16,6 +16,11 @@ val start : ?stages:bool -> each:bool -> unit -> t
 (** @param stages see {!Effort.make}
     @param each every statement of an [update] or a [delete] is to be told of by itself *)
 
+val goes_on : t -> Bson.t -> unit
+(** It reads more of what this command began to read. *)
+
+val origin : t -> Bson.t option
+
 val effort : t -> Effort.t
 (** Of the whole command, or of the statement that is being done. *)
 

@@ -116,6 +116,8 @@ let reply m ?(nth = 0) ?(more = false) parts =
     (bytes, length)
   end
 
+let size parts = snd (Codec.assemble_after (header + before_document) parts)
+
 let request ~id command =
   let bytes, length = message ~op:op_msg ~id ~to_:0 ~before:before_document (List.map (fun (name, v) -> (name, Codec.Value v)) (Bson.fields command)) in
   Bytes.sub_string bytes 0 length

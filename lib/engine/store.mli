@@ -30,6 +30,10 @@ val close : t -> unit
     Unless it is [No_sync], what was written comes to the disk first.
     @raise Disk_failed if it did not; it is closed all the same *)
 
+val destroy : t -> next:int -> bool
+(** {!close}, and its files are deleted. [false], and they stay, if another process has them open, or somebody has written since
+    the next transaction was to have the number [next]. *)
+
 val sync : t -> unit
 (** Waits until all that was written, by whomever, is on the disk. *)
 
@@ -102,6 +106,13 @@ val add : [ `W ] txn -> db -> string -> string -> bool
 (** [false] if the key is there already; nothing is written then. *)
 
 val del : [ `W ] txn -> db -> string -> bool
+(** What {!Filling} does with files goes on in another thread, next to the database. *)
+
+val put_aside : t -> Filling.t -> unit
+val arrange : t -> Filling.t -> unit
+val fill : [ `W ] txn -> db -> Filling.t -> unique:bool -> Filling.next
+(** {!Filling.put}. *)
+
 val clear : [ `W ] txn -> db -> unit
 
 type range = Scan.range = { lo : string; hi : string option }
@@ -132,8 +143,8 @@ val nearest :
   _ txn -> records:db -> at_once:int -> ?ending:(Near.t -> unit) -> Near.way -> Query.Geo.centre -> Near.t * (unit -> unit)
 (** See {!Near.open_}, and [scan] for the end of it. *)
 
-val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> range -> Scan.t * (unit -> unit)
-(** One range of one table. *)
+val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> ?certain:bool -> range -> Scan.t * (unit -> unit)
+(** One range of one table. Only if it is not [certain] does a selector have a say. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)

@@ -10,12 +10,12 @@ let on_id c =
     let index = List.assoc "clusteredIndex" (Kind.options kind) in
     [ Bson.Document (Bson.fields index @ [ ("clustered", Bson.Bool true) ]) ]
   | Series _ | View _ -> []
-  | Ordinary | Capped _ -> [ of_id ]
+  | Ordinary | Capped _ -> if Engine.name c = Kind.profile then [] else [ of_id ]
 
 let described c = on_id c @ List.map (fun spec -> Bson.Document (Key.description spec)) (Engine.indexes c)
 
 (* the documents themselves are not counted *)
-let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with Ordinary | Capped _ -> 1 | Clustered _ | Series _ | View _ -> 0
+let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with Ordinary | Capped _ -> List.length (on_id c) | Clustered _ | Series _ | View _ -> 0
 
 (* ---- making them -------------------------------------------------------------------------------------- *)
 
@@ -120,7 +120,8 @@ let build (ask : Ask.t) e c (spec : Key.spec) =
     Refused.refuse 263 "Cannot create new indexes on existing collection %s in a multi-document transaction." (Ask.namespace ask name);
   (* of these all documents are looked at before others write again *)
   if spec.unique && not known then Writing.as_one ask (Writing.into ask name) (fun tx -> Engine.create_index e ~tx ~pace c spec)
-  else Engine.create_index e ?tx ~pace c spec
+  else Engine.create_index e ?tx ~pace c spec;
+  if not known then Index_uses.made ask.server.uses ~collection:(Engine.uuid c) spec.name
 
 let create (ask : Ask.t) =
   let name = Ask.to_write ask (Ask.collection ask) in

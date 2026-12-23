@@ -1,0 +1,10 @@
+; Text indexes and $text. A program that wants them calls Burrow_text.install; no other carries them.
+
+(include_subdirs unqualified)
+
+(library
+ (name burrow_text)
+ (public_name burrow.text)
+ (flags
+  (:standard -no-alias-deps -open Burrow_core))
+ (libraries burrow.core))

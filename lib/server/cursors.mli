@@ -19,7 +19,7 @@ type cursor = private {
   session : string option;
   transaction : int64 option;
   snapshot : Snapshots.state option;
-  asked : Bson.t;  (** see {!Stable.asked} *)
+  asked : Bson.t;  (** the command that began it *)
   source : source;
   bytes : int;
   no_timeout : bool;

@@ -103,7 +103,7 @@ let%test_unit "what only Atlas has" =
 let%test_unit "what there is not" =
   all_refused
     (List.map (fun cmd -> (72, cmd))
-       [ find [ ("collation", d [ ("locale", s "de") ]) ]; [ ("profile", i 1) ]; [ ("create", s "x"); ("capped", yes) ]; find [ ("returnKey", yes) ];
+       [ find [ ("collation", d [ ("locale", s "de") ]) ]; [ ("create", s "x"); ("capped", yes) ]; find [ ("returnKey", yes) ];
          find [ ("showRecordId", yes) ] ])
 
 let%test_unit "how sure a write is to be" =

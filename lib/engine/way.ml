@@ -70,7 +70,7 @@ let from_key_to_key (index : Catalog.index option) ~min ~max : Plan.range =
 (* ---- making a plan ------------------------------------------------------------------------------------- *)
 
 let shown plan = Plan.map about plan
-let again (w : _ Catalog.work) (c : Catalog.collection) plan = { plan; look = Option.map (fun effort -> Effort.look effort c.name (shown plan)) w.effort }
+let again (w : _ Catalog.work) (c : Catalog.collection) plan = { plan; look = Option.map (fun effort -> Effort.look effort ~uuid:c.uuid c.name (shown plan)) w.effort }
 
 let instead (w : _ Catalog.work) way plan =
   match (w.effort, way.look) with

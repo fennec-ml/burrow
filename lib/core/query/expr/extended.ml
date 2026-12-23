@@ -92,7 +92,7 @@ and meant : (string * Bson.t) list -> Bson.t = function
   | [ ("$numberLong", String s) ] -> Int64 (whole s)
   | [ ("$numberDouble", String s) ] -> let d = number s in Float (nearest ~least:(Float.succ 0.) d (float_of_string s))
   | [ ("$numberDecimal", String s) ] -> Num.of_decimal (number s)
-  | [ ("$oid", String s) ] when Bson.object_id_of_string s <> None -> Object_id (String.lowercase_ascii s)
+  | [ ("$oid", String s) ] when Bson.object_id_of_string s <> None -> Bson.oid s
   | [ ("$date", String s) ] -> Date (date s)
   | [ ("$date", Document [ ("$numberLong", String s) ]) ] -> Date (whole s)
   | [ ("$binary", Document d) ] -> ( match both "base64" "subType" d with String data, String kind -> binary data kind | _ -> unfit ())

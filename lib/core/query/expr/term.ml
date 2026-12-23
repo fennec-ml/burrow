@@ -67,7 +67,13 @@ let rec spend op left (v : Bson.t) =
   if left < 0 then refuse 146 "%s would use too much memory and cannot spill" op;
   left
 
-and spend_elements op left = function [] -> left | v :: rest -> spend_elements op (spend op left v) rest
+(* others go on after some thousand elements *)
+and spend_elements op left = function
+  | [] -> left
+  | v :: rest ->
+    if left land 0xffff < 16 then Pace.now ();
+    spend_elements op (spend op left v) rest
+
 and spend_fields op left = function [] -> left | (name, v) :: rest -> spend_fields op (spend op (left - String.length name) v) rest
 
 let check_text n = if n >= Limits.largest then refuse 10334 "text too large: %d bytes" n
@@ -199,14 +205,17 @@ let part = List.assoc_opt
 let get = List.assoc
 let need c code name parts = match part name parts with Some a -> a | None -> refuse code "%s needs '%s'" c.op name
 
-(* What is given by name is read in the order it is written in. Some look for what they need before they read anything. *)
+(* What is given by name is read in the order it is written in. Those that look for what they need before they read anything have an
+   order of their own. *)
 let named_by ?needed read c ~not_object ~unknown names =
   let check (name, _) = if not (List.mem name names) then refuse unknown "%s has no '%s'" c.op name in
-  match c.arg with
-  | Document parts ->
-    Option.iter (fun needed -> List.iter check parts; List.iter (fun (code, name) -> ignore (need c code name parts)) needed) needed;
-    List.map (fun (name, e) -> check (name, e); (name, read name e)) parts
-  | v -> needs not_object c.op "an object" v
+  match (c.arg, needed) with
+  | Document parts, None -> List.map (fun (name, e) -> check (name, e); (name, read name e)) parts
+  | Document parts, Some needed ->
+    List.iter check parts;
+    List.iter (fun (code, name) -> ignore (need c code name parts)) needed;
+    List.filter_map (fun name -> Option.map (fun e -> (name, read name e)) (part name parts)) names
+  | v, _ -> needs not_object c.op "an object" v
 
 let named ?needed c = named_by ?needed (fun _ -> build c) c
 let unread ?(needed = []) c = named_by ~needed (fun _ e -> e) c

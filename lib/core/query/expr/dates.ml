@@ -78,7 +78,8 @@ let to_parts c =
 
 let from_parts c =
   let natural = [ "year"; "month"; "day" ] and iso = [ "isoWeekYear"; "isoWeek"; "isoDayOfWeek" ] in
-  let written = unread c ~not_object:40519 ~unknown:40518 (natural @ iso @ [ "hour"; "minute"; "second"; "millisecond"; "timezone" ]) in
+  let names = natural @ [ "hour"; "minute"; "second"; "millisecond" ] @ iso @ [ "timezone" ] in
+  let written = unread c ~not_object:40519 ~unknown:40518 names in
   let has name = List.mem_assoc name written in
   let is_iso = not (has "year") in
   if is_iso && not (has "isoWeekYear") then refuse 40516 "%s needs 'year' or 'isoWeekYear'" c.op;
@@ -113,7 +114,7 @@ let from_parts c =
       let days = (if is_iso then Calendar.days_of_iso else Calendar.days_of) (Int64.to_int y) month day in
       let minutes = (((days * 24) + hour) * 60) + minute in
       let seconds = limited (Int64.add (Int64.mul (Int64.of_int minutes) 60L) second) in
-      Date (Calendar.global zone (Int64.add (Int64.mul seconds 1000L) (limited millisecond))))
+      Date (Calendar.global ~from:0L zone (Int64.add (Int64.mul seconds 1000L) (limited millisecond))))
 
 (* ---- dates and text -------------------------------------------------------------------------- *)
 
@@ -142,7 +143,7 @@ let to_string c =
       | _ -> Null)
 
 let from_string c =
-  let names = [ "dateString"; "format"; "timezone"; "onNull"; "onError" ] in
+  let names = [ "dateString"; "timezone"; "format"; "onNull"; "onError" ] in
   let parts = named c ~needed:[ (40542, "dateString") ] ~not_object:40540 ~unknown:40541 names in
   let source = get "dateString" parts and zone = option (zone c parts) and on_null = part_or Null "onNull" parts in
   let read =

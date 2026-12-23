@@ -27,7 +27,7 @@ let names =
     (359, "CannotConvertIndexToUnique"); (384, "ConnectionError"); (391, "ReauthenticationRequired"); (412, "UpdatesStillPending"); (462, "IngressRequestRateLimitExceeded");
     (9001, "SocketException"); (10003, "CannotGrowDocumentInCappedNamespace"); (10058, "LegacyNotPrimary"); (10107, "NotWritablePrimary");
     (10334, "BSONObjectTooLarge"); (11000, "DuplicateKey"); (11600, "InterruptedAtShutdown"); (11601, "Interrupted");
-    (11602, "InterruptedDueToReplStateChange"); (13113, "MergeStageNoMatchingDocument"); (13435, "NotPrimaryNoSecondaryOk");
+    (11602, "InterruptedDueToReplStateChange"); (13113, "MergeStageNoMatchingDocument"); (13297, "DatabaseDifferCase"); (13435, "NotPrimaryNoSecondaryOk");
     (13436, "NotPrimaryOrSecondary"); (14031, "OutOfDiskSpace"); (31082, "SearchNotEnabled"); (40414, "IDLFailedToParse");
     (40415, "IDLUnknownField"); (46841, "ClientMarkedKilled"); (50768, "NotARetryableWriteCommand") ]
 

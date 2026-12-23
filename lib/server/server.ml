@@ -21,18 +21,21 @@ type t = {
   snapshots : Snapshots.t;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  uses : Index_uses.t;
+  profiles : Profiles.t;
   mutable top : Top.t option;
   ending : unit Eio.Promise.t;
   end_ : unit Eio.Promise.u;
 }
 
-let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ?replica_set ?program ~test_commands databases =
+let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~profiling ?replica_set ?program ~test_commands databases =
   let ending, end_ = Eio.Promise.create () in
   let topology = Bson.doc [ ("processId", Object_id (Id.object_id ())); ("counter", Int64 0L) ] in
   { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; topology; program;
     defaults = (if replica_set = None then Defaults.none else Defaults.usual);
     failing = (if test_commands then Some (Failing.make ~topology) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
-    snapshots = Snapshots.none (); ways = Hashtbl.create 8; counts = Counts.create (); top = None; ending; end_ }
+    snapshots = Snapshots.none (); ways = Hashtbl.create 8; counts = Counts.create (); uses = Index_uses.none ();
+    profiles = Profiles.make ~sw ~usual:profiling databases; top = None; ending; end_ }
 
 (* asking for a database that does not exist does not make it *)
 let find t db =
@@ -51,6 +54,14 @@ let way t db =
     Hashtbl.replace t.ways db way;
     way
 
+(* Its files go, and with them the room that they took, unless there is a log that somebody may want to read. A program that has
+   other things to do may hold the engine. *)
+let dropped t db engine =
+  if t.program <> None && not (Engine.has_log engine) then begin
+    Hashtbl.remove t.ways db;
+    ignore (Databases.remove t.databases db : bool)
+  end
+
 let each_database t f = List.iter (fun db -> Option.iter f (Databases.find t.databases db)) (Databases.names t.databases)
 
 (* ---- what ends by itself ------------------------------------------------------------------------------ *)
@@ -65,8 +76,16 @@ let tidy t =
   Snapshots.expire t.snapshots ~in_use:(List.filter_map (fun (c : Cursors.cursor) -> c.snapshot) (Cursors.to_list t.cursors));
   List.iter Peer.must_go_on (List.of_seq (Hashtbl.to_seq_values t.peers))
 
-let in_each t f = each_database t (fun e -> try f e with Engine.Closed | Store.(Full_disk | Disk_failed _) -> ())
-let forget_retries = 600.
+let in_each t f =
+  let one db = try Option.iter (f db) (Databases.find t.databases db) with Engine.Closed | Store.(Full_disk | Disk_failed _) -> () in
+  List.iter one (Databases.names t.databases)
+
+(* a write that finds nothing makes a database as well *)
+let tidy_database t db engine =
+  Retries.forget_old engine;
+  if Engine.collection_names engine = [] then dropped t db engine
+
+let now_and_then = 600.
 
 (* what is to be done in so many seconds, which someone can change meanwhile *)
 let every t seconds f =
@@ -79,8 +98,8 @@ let every t seconds f =
 
 let look_after t =
   every t (fun () -> Float.min 10. (float_of_int t.tuning.transaction_seconds)) (fun () -> tidy t);
-  every t (fun () -> forget_retries) (fun () -> in_each t Retries.forget_old);
-  every t (fun () -> float_of_int t.tuning.expire_seconds) (fun () -> if t.tuning.expire_seconds <> Tuning.usual_expire_seconds then in_each t Engine.expire);
+  every t (fun () -> now_and_then) (fun () -> in_each t (tidy_database t));
+  every t (fun () -> float_of_int t.tuning.expire_seconds) (fun () -> if t.tuning.expire_seconds <> Tuning.usual_expire_seconds then in_each t (fun _ -> Engine.expire));
   Eio.Switch.on_release t.sw (fun () -> Session.end_all t.sessions; Snapshots.end_all t.snapshots)
 
 (* ---- the end -------------------------------------------------------------------------------------------- *)
@@ -92,4 +111,5 @@ let finish t =
   let busy () = List.filter_map (fun (p : Peer.t) -> p.doing) (List.of_seq (Hashtbl.to_seq_values t.peers)) in
   List.iter (fun (doing : Peer.doing) -> Running.end_ doing.running 11600 "interrupted at shutdown") (busy ());
   let until = Unix.gettimeofday () +. patience in
-  while busy () <> [] && Unix.gettimeofday () < until do Eio_unix.sleep 0.005 done
+  while busy () <> [] && Unix.gettimeofday () < until do Eio_unix.sleep 0.005 done;
+  Eio.Fiber.first (fun () -> Profiles.settle t.profiles) (fun () -> Eio_unix.sleep 1.)

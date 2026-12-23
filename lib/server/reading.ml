@@ -128,7 +128,7 @@ let distinct (ask : Ask.t) =
     match Ask.existing ask (Ask.collection ask) with
     | None -> ignore (Matcher.compile query); []
     | Some (e, c) when Engine.is_view c ->
-      Distinct.values (Path.parse key) (List.to_seq (Staged.all ask e (Staged.make ask (e, c) ?hint (Aggregate.of_find query))))
+      Distinct.values (Distinct.path key) (List.to_seq (Staged.all ask e (Staged.make ask (e, c) ?hint (Aggregate.of_find query))))
     | Some (e, c) ->
       let tx = Ask.tx ask in
       Engine.distinct e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:(Hint.name ?tx c hint) c key (Hint.within ?tx c hint query)

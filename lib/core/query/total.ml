@@ -69,12 +69,12 @@ let clear f =
   f.lost <- 0.;
   f.plain <- 0.
 
-(* what the numbers that are not finite make of the sum *)
+(* the sum if it is not finite, for a number that was not, or since the doubles have outgrown their type *)
 let wild t =
   if t.nan > 0 || (t.infinite > 0 && t.negative > 0) then Some Float.nan
   else if t.infinite > 0 then Some Float.infinity
   else if t.negative > 0 then Some Float.neg_infinity
-  else None
+  else match float t.floats with f when Float.is_finite f -> None | f -> Some f
 
 let decimal t =
   match wild t with

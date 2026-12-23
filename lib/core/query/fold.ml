@@ -4,6 +4,11 @@ let missing = Bson.Symbol "missing"
 
 module Table = Hashtbl.Make (Bson)
 
+let table l =
+  let t = Table.create 64 in
+  List.iteri (fun i v -> Pace.at i; Table.replace t v ()) l;
+  t
+
 type t = { add : Bson.t -> unit; result : unit -> Bson.t }
 
 let nothing (v : Bson.t) = match v with Null -> true | _ -> v == missing
@@ -122,10 +127,18 @@ let elements op f (v : Bson.t) =
 let concat () = let all = push () in { all with add = elements "$concatArrays" all.add }
 let union () = let all = add_to_set () in { all with add = elements "$setUnion" all.add }
 
+(* in the place of the field of that name, or behind the others *)
+let[@tail_mod_cons] rec put name v = function
+  | [] -> [ (name, v) ]
+  | (k, _) :: rest when String.equal k name -> (name, v) :: rest
+  | field :: rest -> field :: put name v rest
+
 let merge () =
-  (* the first document as it is, then the names and values in the order in which they came *)
-  let first = ref [] and fields = ref [] and cells = Hashtbl.create 8 in
+  (* The first document as it is, then the names and values in the order in which they came. Mostly there are two, and the second
+     is small. *)
+  let first = ref [] and documents = ref 0 and fields = ref [] and cells = lazy (Hashtbl.create 64) in
   let set (name, v) =
+    let cells = Lazy.force cells in
     match Hashtbl.find_opt cells name with
     | Some cell -> cell := v
     | None ->
@@ -135,7 +148,8 @@ let merge () =
   in
   let add (v : Bson.t) =
     match v with
-    | Document d when List.is_empty !first && List.is_empty !fields -> first := d
+    | Document d when List.is_empty !first && List.is_empty !fields -> incr documents; first := d
+    | Document d when !documents = 1 && Wide.few d -> incr documents; first := List.fold_left (fun all (name, v) -> put name v all) !first d
     | Document d ->
       List.iter set !first;
       first := [];

@@ -44,14 +44,14 @@ let ask topic f =
   List.map (fun (q, answer) -> { asked = show q; mongod = expected show answer; burrow = said show (fun () -> f q) }) (questions topic)
 
 (* a small Linux does not know time zones by name, and a browser neither these nor the properties of letters *)
-let zones = lazy (match Query.Calendar.zone "Europe/Berlin" 0L with (_ : int64) -> true | exception Refused.Refused _ -> false)
+let zones = lazy (match Query.Calendar.zone "Europe/Berlin" with (_ : Query.Calendar.zone) -> true | exception Refused.Refused _ -> false)
 let properties = lazy (!Query.Pattern.properties "L" <> None)
 
 let mentions part r =
   let n = String.length part in
   List.exists (fun i -> String.sub r.asked i n = part) (List.init (max 0 (String.length r.asked - n + 1)) Fun.id)
 
-let answerable r = (Lazy.force zones || not (mentions "Europe/" r)) && (Lazy.force properties || not (mentions "\\p{" r || mentions "(*UCP)" r))
+let answerable r = (Lazy.force zones || not (mentions "Europe/" r || mentions "America/" r)) && (Lazy.force properties || not (mentions "\\p{" r || mentions "(*UCP)" r))
 
 (* every difference in one report, or nothing *)
 let differences rows =
@@ -83,13 +83,13 @@ let find kind c q =
   let found = kind.find c (Backend.query ~selector ?sort ?skip:(B.get_int q "skip") ?limit:(B.get_int q "limit") ?fields ()) in
   if fields = None then ids found else B.array found
 
+let distinct kind c q = B.array (kind.distinct c (Option.get (B.get_string q "key")) (field q "q"))
+
 (* the documents come with the question *)
 let matching kind c q =
   kind.clear c;
   List.iteri (fun i d -> kind.insert c (B.Document (("_id", B.int i) :: B.fields d))) (Option.get (B.get_list q "docs"));
-  find kind c q
-
-let distinct kind c q = B.array (kind.distinct c (Option.get (B.get_string q "key")) (field q "q"))
+  (if B.get q "key" = None then find else distinct) kind c q
 
 (* whether each index can be made, and each document goes in then *)
 let indexes kind ~fresh q =

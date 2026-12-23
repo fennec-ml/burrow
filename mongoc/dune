@@ -12,7 +12,7 @@
     (:include c_flags.sexp))))
  (c_library_flags
   (:include c_library_flags.sexp))
- (libraries burrow.core burrow.db eio eio.unix unix))
+ (libraries burrow.core burrow.db burrow_raw eio eio.unix unix))
 
 (rule
  (targets c_flags.sexp c_library_flags.sexp)

@@ -287,7 +287,7 @@ let grouped (w : _ Catalog.work) by batches ~give =
   found
 
 let distinct w c selector key =
-  let path = Path.parse key in
+  let path = Distinct.path key in
   match grouped w (Values path) (all_matching w c selector) ~give:List.of_seq with
   | Some values -> List.sort Bson.compare values
   | None ->

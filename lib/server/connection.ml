@@ -62,12 +62,16 @@ let do_ t running ~size ~name ~db cmd =
     let names = match Commands.find name with Some c -> c.name :: c.also | None -> [ name ] in
     Failing.command failing t.peer running ~names ~db cmd (fun () -> do_ t running ~size ~name cmd)
 
-let without_password cmd = Bson.Document (List.map (fun (name, v) -> (name, if name = "pwd" then Bson.String "xxx" else v)) (Bson.fields cmd))
-
 (* A command as it is told to who may not give it: not all of a large one. *)
 let shown (cmd : Bson.t) =
-  let text = Shown.value (without_password cmd) and most = 10_000 in
+  let text = Shown.value (Shown.for_others cmd) and most = 10_000 in
   if String.length text <= most then text else String.sub text 0 most ^ "..."
+
+(* These do not go the way of the others. *)
+let tell_of_login t ~name ~db cmd ~seconds =
+  if List.mem name [ "saslStart"; "saslContinue"; "logout" ] && Tuning.is_told t.server.tuning ~slow:(Tuning.is_slow t.server.tuning seconds) then
+    Peer.tell t.peer
+      (Slow { command = name; db; seconds; asked = Shown.for_others cmd; origin = None; plan = None; keys = 0; documents = 0; returned = None; error = None })
 
 let answer t ~size cmd =
   let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in
@@ -94,7 +98,7 @@ let answer t ~size cmd =
   let seconds = Running.worked running in
   let is_a_write = match Commands.find name with Some { kind = Writes; _ } -> true | _ -> false in
   Option.iter (fun top -> Top.note top ~db cmd ~writes:is_a_write ~seconds) t.server.top;
-  if Tuning.is_slow t.server.tuning seconds then Peer.tell t.peer (Slow { command = name; db; seconds; asked = without_password cmd });
+  tell_of_login t ~name ~db cmd ~seconds;
   answer @ Hello.times t.server (time name ~before)
 
 (* ---- several answers to one message ------------------------------------------------------------------------ *)

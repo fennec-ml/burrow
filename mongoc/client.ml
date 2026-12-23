@@ -16,7 +16,7 @@ let patience = 2.
 let in_time limit job wait =
   Eio.Fiber.first wait (fun () ->
       Eio_unix.sleep limit;
-      if Raw.waits job then unreachable "all connections were busy for too long";
+      if Raw.take_back job then unreachable "all connections were busy for too long";
       Eio.Fiber.await_cancel ())
 
 let connect ~sw address =
@@ -47,8 +47,7 @@ let list d name = Option.value ~default:[] (Bson.get_list d name)
 let refusal d = Query.Refused.Refused (number d "code", Option.value ~default:"the server does not say why" (Bson.get_string d "errmsg"))
 
 (* what it says of single writes is part of the answer *)
-let understood t (o : Raw.outcome) =
-  let answer = Codec.decode o.answer in
+let understood t ({ answer; _ } as o : Raw.outcome) =
   heard t (stamp answer "operationTime");
   let error =
     match (o.whose, Bson.get answer "writeConcernError") with

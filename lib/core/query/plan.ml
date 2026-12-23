@@ -150,6 +150,9 @@ type 'i candidate = {
 
 let most_points = 200
 
+(* more ranges than that are not told apart in all the runs: the entries between them are read, and passed *)
+let most_ranges = 10_000
+
 (* [given]: what is said of every document in the index already *)
 let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
   let columns = List.map2 (fun field arrays -> { field; arrays }) spec.fields arrays in
@@ -186,7 +189,7 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
   let prefixes = List.map fst begins in
   let led, covered, run =
     match rest with
-    | ((column, Some (ranges, _)) as bound) :: _ -> (
+    | ((column, Some (ranges, _)) as bound) :: _ when List.length ranges * List.length prefixes <= most_ranges -> (
       match place column with
       | Some (covered, _) -> (leading + 1, Some covered, run_in covered)
       | None -> (leading + 1, None, run (oriented bound ranges)))
@@ -356,7 +359,7 @@ let has_all facts (spec : Key.spec) =
       | Ordered | Hashed -> (not spec.sparse) || asked (fun field _ -> Facts.implied facts (Field (field.name, Exists)))
       (* without a place a document is not in it *)
       | Sphere | Plane -> asked (fun field at -> field.is_place && List.exists (fun f -> at f && Covered.asked spec.frame f.condition <> None) facts)
-      | Wildcard -> false)
+      | Wildcard | Text -> false)
   && match spec.partial with None -> true | Some (_, filter) -> Facts.implied facts (Matcher.node filter)
 
 (* what is said of each document in it, so that nobody has to ask again *)
