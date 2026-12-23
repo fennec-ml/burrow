@@ -610,3 +610,26 @@ let run ?(settle = fun _ -> ()) db =
   on "whole_documents" (whole_documents ~settle);
   on "any_queries" (any_queries ~settle);
   on "each_change" (each_change ~settle)
+
+(* what several fibers do at the same time, which takes a scheduler *)
+let together db =
+  let c = collection db "together" in
+  let counter = id "counter" in
+  let read () = Option.bind (find_one c (Backend.query ~selector:counter ())) (fun d -> Bson.get_int d "n") in
+  let add_one () =
+    transaction (fun () ->
+        let n = Option.value ~default:0 (read ()) in
+        Eio.Fiber.yield ();
+        ignore (update c ~multi:false ~upsert:true counter (set [ ("n", int (n + 1)) ])))
+  in
+  Eio.Fiber.all (List.init 10 (fun _ -> add_one));
+  equal "what a transaction has read is still so when it commits" (Some 10) (read ());
+  let state s = doc [ ("state", str s) ] in
+  let work = insert_many c (List.init 40 (fun _ -> state "new")) in
+  let rec worker taken =
+    match find_and_update c (state "new") (set [ ("state", str "taken") ]) with
+    | None -> taken
+    | Some d -> Eio.Fiber.yield (); worker (Option.get (Bson.get_string d "_id") :: taken)
+  in
+  let taken = Eio.Fiber.List.map (fun _ -> worker []) (List.init 8 Fun.id) in
+  equal "everything in a queue is taken, and once" (List.sort compare work) (List.sort compare (List.concat taken))

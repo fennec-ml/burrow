@@ -205,14 +205,14 @@ value burrow_bytes(value txn, value dbi) {
 
 value burrow_put(value txn, value dbi, value key, value data) {
   MDB_val k = Slice_val(key), d = Slice_val(data);
-  burrow_make_room(Txn_val(txn));
+  burrow_make_room(Txn_val(txn), k.mv_size + d.mv_size);
   check(mdb_put(Txn_val(txn), Dbi_val(dbi), &k, &d, 0));
   return Val_unit;
 }
 
 value burrow_add(value txn, value dbi, value key, value data) {
   MDB_val k = Slice_val(key), d = Slice_val(data);
-  burrow_make_room(Txn_val(txn));
+  burrow_make_room(Txn_val(txn), k.mv_size + d.mv_size);
   int rc = mdb_put(Txn_val(txn), Dbi_val(dbi), &k, &d, MDB_NOOVERWRITE);
   if (rc == MDB_KEYEXIST) return Val_false;
   check(rc);

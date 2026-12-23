@@ -166,7 +166,7 @@ let push ~path (operand : Bson.t) =
   let values, clauses =
     match operand with
     | Document d when List.mem_assoc "$each" d ->
-      (each ~wrong:(refuse 2 "The argument to $each in $push must be an array but it was of type: %s") (List.assoc "$each" d), d)
+      (each ~wrong:(fun kind -> refuse 2 "The argument to $each in $push must be an array but it was of type: %s" kind) (List.assoc "$each" d), d)
     | v -> ([ v ], [])
   in
   let names = List.map fst clauses in
@@ -175,8 +175,8 @@ let push ~path (operand : Bson.t) =
   if List.compare_lengths names (List.sort_uniq String.compare names) <> 0 then
     refuse 2 "Each clause of $push can be there only once: %s" (Bson.to_string operand);
   let clause name read = Option.map read (List.assoc_opt name clauses) in
-  let position = clause "$position" (count ~wrong:(refuse 2 "The value for $position must be an integer value, not of type: %s"))
-  and slice = clause "$slice" (count ~wrong:(refuse 2 "The value for $slice must be an integer value but was given type: %s"))
+  let position = clause "$position" (count ~wrong:(fun kind -> refuse 2 "The value for $position must be an integer value, not of type: %s" kind))
+  and slice = clause "$slice" (count ~wrong:(fun kind -> refuse 2 "The value for $slice must be an integer value but was given type: %s" kind))
   and sort = clause "$sort" sorting in
   let more = List.length values in
   let cuts n = match slice with Some most -> n + more > abs most | None -> false in
@@ -196,7 +196,7 @@ let push ~path (operand : Bson.t) =
 let add_to_set ~path (operand : Bson.t) =
   let values =
     match operand with
-    | Document [ ("$each", v) ] -> each ~wrong:(refuse 14 "The argument to $each in $addToSet must be an array but it was of type %s") v
+    | Document [ ("$each", v) ] -> each ~wrong:(fun kind -> refuse 14 "The argument to $each in $addToSet must be an array but it was of type %s" kind) v
     | Document (("$each", _) :: _) -> refuse 2 "Found unexpected fields after $each in $addToSet: %s" (Bson.to_string operand)
     | v -> [ v ]
   in
@@ -278,8 +278,9 @@ let rename ~from ~into =
   let source = String.split_on_char '.' from and target = String.split_on_char '.' into in
   let change c _ =
     let not_in_an_array which path names =
-      let wrong = refuse 2 "The %s field cannot be an array element, '%s' in doc with %s has an array field called '%s'" which path (id c) in
-      Option.iter wrong (array_within names c.doc)
+      match array_within names c.doc with
+      | Some array -> refuse 2 "The %s field cannot be an array element, '%s' in doc with %s has an array field called '%s'" which path (id c) array
+      | None -> ()
     in
     match find from source c.doc with
     | v when v == missing -> None
