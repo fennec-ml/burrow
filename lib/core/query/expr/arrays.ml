@@ -54,12 +54,11 @@ let concat op env terms =
     | [] -> []
     | t :: rest -> ( match value env t with v when nothing v -> raise_notrace Exit | v -> let l = elements 28664 op v in l :: all rest)
   in
-  match all terms with [ l ] -> Bson.Array l | l -> Array (List.concat_map Fun.id l) | exception Exit -> Null
+  match all terms with [ l ] -> Bson.Array l | l -> let l = List.concat_map Fun.id l in Pace.after (List.length l); Array l | exception Exit -> Null
 
 let is_in op v l = bool (List.exists (fun x -> compare v x = 0) (elements 40081 op l))
 
-(* the bytes that MongoDB lets one array have, and what each number takes of them *)
-let room = 100. *. 1024. *. 1024.
+(* the bytes that so many numbers take in MongoDB *)
 let of_numbers n = (16. *. n) +. 40.
 
 let range c =
@@ -75,19 +74,24 @@ let range c =
       if step = 0 then refuse 34449 "%s in steps of 0" c.op;
       (* floats, since the distance can take more than the 32 bits of an int in JavaScript *)
       let size = Float.ceil ((float_of_int until -. float_of_int from) /. float_of_int step) in
-      if of_numbers size > room then refuse 146 "%s would have %.0f numbers" c.op size;
-      let rec down i l = if i < 0 then l else down (i - 1) (int (from + (i * step)) :: l) in
+      if of_numbers size > float_of_int room then refuse 146 "%s would have %.0f numbers" c.op size;
+      let rec down i l = Pace.at i; if i < 0 then l else down (i - 1) (int (from + (i * step)) :: l) in
       Array (down (int_of_float size - 1) []))
 
 let zip c =
-  let parts = unread c ~not_object:34460 ~unknown:34464 [ "inputs"; "useLongestLength"; "defaults" ] in
-  let terms code v = List.map (build c) (elements code c.op v) in
-  let inputs = terms 34461 (need c 34465 "inputs" parts) in
-  if inputs = [] then refuse 34465 "%s has no arrays" c.op;
-  let longest =
-    match part "useLongestLength" parts with None -> false | Some (Bool b) -> b | Some v -> needs 34463 c.op "a bool as 'useLongestLength'" v
+  let longest = ref false in
+  let read name (v : Bson.t) =
+    let terms code = List.map (build c) (elements code c.op v) in
+    match (name, v) with
+    | "inputs", _ -> terms 34461
+    | "defaults", _ -> terms 34462
+    | _, Bool b -> longest := b; []
+    | _ -> needs 34463 c.op "a bool as 'useLongestLength'" v
   in
-  let defaults = match part "defaults" parts with None -> [] | Some v -> terms 34462 v in
+  let parts = named_by read c ~not_object:34460 ~unknown:34464 [ "inputs"; "useLongestLength"; "defaults" ] in
+  let terms name = Option.value ~default:[] (part name parts) in
+  let inputs = terms "inputs" and defaults = terms "defaults" and longest = !longest in
+  if inputs = [] then refuse 34465 "%s has no arrays" c.op;
   if defaults <> [] && not longest then refuse 34466 "%s has 'defaults' only with 'useLongestLength'" c.op;
   if defaults <> [] && List.compare_lengths defaults inputs <> 0 then refuse 34467 "%s needs as many 'defaults' as 'inputs'" c.op;
   let is_empty l = l = [] in
@@ -95,6 +99,7 @@ let zip c =
   let[@tail_mod_cons] rec go env lists =
     if if longest then List.for_all is_empty lists else List.exists is_empty lists then []
     else
+      let () = turn env in
       let row = List.map2 (fun l other -> match l with v :: _ -> v | [] -> value env other) lists others in
       Bson.Array (List.filter (fun v -> v != missing) row) :: go env (List.map (drop 1) lists)
   in
@@ -114,19 +119,23 @@ let zip c =
 
 (* ---- in order ------------------------------------------------------------------------------ *)
 
-let sort c =
-  let parts = unread c ~not_object:2942500 ~unknown:2942501 [ "input"; "sortBy" ] in
-  let input = build c (need c 2942502 "input" parts) in
-  let order = Element_order.compile (need c 2942503 "sortBy" parts) in
-  Computed (fun env -> match value env input with v when nothing v -> Null | v -> Array (Element_order.sort order (elements 2942504 c.op v)))
+(* the parts of an operator that sorts, and in which order it does *)
+let ordered c ~not_object ~unknown names =
+  let order = ref (Element_order.compile (Bson.Int 1)) in
+  let read name e = if name = "sortBy" then (order := Element_order.compile e; Constant e) else build c e in
+  let parts = named_by read c ~not_object ~unknown ("sortBy" :: names) in
+  (parts, !order)
 
-let order_of parts = Element_order.compile (Option.value ~default:(Bson.Int 1) (part "sortBy" parts))
+let sort c =
+  let parts, order = ordered c ~not_object:2942500 ~unknown:2942501 [ "input" ] in
+  let input = need c 2942502 "input" parts in
+  ignore (need c 2942503 "sortBy" parts);
+  Computed (fun env -> match value env input with v when nothing v -> Null | v -> Array (Element_order.sort order (elements 2942504 c.op v)))
 
 (* the first element, also among those that are equal *)
 let foremost ~not_object ~unknown ~no_input ~no_list turn c =
-  let parts = unread c ~not_object ~unknown [ "input"; "sortBy" ] in
-  let input = build c (need c no_input "input" parts) in
-  let order = turn (order_of parts) in
+  let parts, order = ordered c ~not_object ~unknown [ "input" ] in
+  let input = need c no_input "input" parts and order = turn order in
   Computed
     (fun env ->
       match value env input with
@@ -134,10 +143,9 @@ let foremost ~not_object ~unknown ~no_input ~no_list turn c =
       | v -> ( match Element_order.sort order (elements no_list c.op v) with v :: _ -> v | [] -> Null))
 
 let so_many ~not_object ~unknown ~no_n ~no_input ~no_list ~wrong_n ~negative_n which c =
-  let parts = unread c ~not_object ~unknown [ "input"; "sortBy"; "n" ] in
-  let n = build c (need c no_n "n" parts) in
-  let input = build c (need c no_input "input" parts) in
-  let order = order_of parts in
+  let parts, order = ordered c ~not_object ~unknown [ "input"; "n" ] in
+  let n = need c no_n "n" parts in
+  let input = need c no_input "input" parts in
   Computed
     (fun env ->
       let v = value env input in

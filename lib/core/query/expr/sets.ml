@@ -8,11 +8,11 @@ let unique l =
     | a :: rest -> a :: once rest
     | [] -> []
   in
-  once (List.stable_sort Bson.compare l)
+  once (Pace.sort Bson.compare l)
 
 let table l =
   let t = Table.create 16 in
-  List.iter (fun v -> Table.replace t v ()) l;
+  List.iteri (fun i v -> Pace.at i; Table.replace t v ()) l;
   t
 
 let union op env terms =

@@ -197,6 +197,7 @@ let simulate seed ~sessions ~steps ~images =
   | exception e -> Printf.eprintf "seed %d\n%!" seed; raise e
 
 let%test_unit "power failures" = List.iter (fun seed -> ignore (simulate seed ~sessions:4 ~steps:40 ~images:25)) (List.init 8 succ)
+let%test_unit "after many transactions" = ignore (simulate 9 ~sessions:2 ~steps:500 ~images:50)
 
 (* ---- single cases --------------------------------------------------------------------------------------------------------- *)
 
@@ -266,7 +267,7 @@ let () =
   | [| _; "soak"; from; seeds |] ->
     let from = int_of_string from and events = ref 0 in
     for seed = from to from + int_of_string seeds - 1 do
-      events := !events + simulate seed ~sessions:6 ~steps:150 ~images:60;
+      events := !events + if seed mod 3 = 0 then simulate seed ~sessions:3 ~steps:1000 ~images:100 else simulate seed ~sessions:6 ~steps:150 ~images:60;
       if seed mod 10 = 0 then Printf.printf "%d (%d events)\n%!" seed !events
     done
   | _ -> exit (run ())

@@ -1,5 +1,5 @@
 type parts = { year : int; month : int; day : int; hour : int; minute : int; second : int; millisecond : int }
-type zone = int64 -> int64
+type zone = { ahead : int64 -> int; is_summer : int64 -> bool }
 
 let day_ms = 86_400_000L
 let fdiv a b = if a >= 0 then a / b else ((a + 1) / b) - 1
@@ -26,7 +26,8 @@ let civil days =
   let month = if mp < 10 then mp + 3 else mp - 9 in
   (yoe + (era * 400) + (if month <= 2 then 1 else 0), month, doy - (((153 * mp) + 2) / 5) + 1)
 
-let utc _ = 0L
+let fixed ahead = { ahead = (fun _ -> ahead); is_summer = (fun _ -> false) }
+let utc = fixed 0
 let zones : (string -> zone option) ref = ref (fun _ -> None)
 let now = ref (fun () -> Refused.refuse 2 "there is no clock here: set Query.Calendar.now")
 
@@ -53,32 +54,37 @@ let offset name =
   else
     let n = int_of_string digits in
     let minutes = (n / 100 * 60) + (n mod 100) in
-    let ms = Int64.of_int ((if name.[0] = '-' then -minutes else minutes) * 60_000) in
-    Some (if ms = 0L then utc else fun _ -> ms)
+    Some (if minutes = 0 then utc else fixed ((if name.[0] = '-' then -minutes else minutes) * 60_000))
 
 let zone name =
   let found =
     match name with
     | "UTC" -> Some utc
-    | "GMT" | "Etc/UTC" -> Some (fun _ -> 0L)
+    | "GMT" | "Etc/UTC" -> Some (fixed 0)
     | _ when name <> "" && (name.[0] = '+' || name.[0] = '-') -> offset name
     | _ -> !zones name
   in
   match found with Some z -> z | None -> Refused.refuse 40485 "there is no time zone '%s'" name
 
-(* Where clocks are put back a time is shown twice, and the second is meant; where they are put forward it is never shown, and what
-   they would have shown without that is meant. In both cases the smaller offset counts. *)
-let global zone local =
-  let before = zone (Int64.sub local day_ms) and after = zone (Int64.add local day_ms) in
-  if Int64.equal before after then Int64.sub local before
+(* Where clocks are put forward some times are never shown, and what they would have shown without that is meant. Where they are put
+   back a time is shown twice. East of Greenwich MongoDB means the second, unless that is in winter and [from] in summer; west of it
+   the first, unless that is in summer and [from] in winter. *)
+let global ~from zone local =
+  let if_ahead ms = Int64.sub local (Int64.of_int ms) in
+  let before = zone.ahead (Int64.sub local day_ms) and after = zone.ahead (Int64.add local day_ms) in
+  if before = after then if_ahead before
   else
-    let less, more = if Int64.compare before after < 0 then (before, after) else (after, before) in
-    let shown offset = Int64.equal (zone (Int64.sub local offset)) offset in
-    Int64.sub local (if shown more && not (shown less) then more else less)
+    let less = Int.min before after and more = Int.max before after in
+    let first = if_ahead more and second = if_ahead less in
+    let is_first () =
+      let summer = zone.is_summer from in
+      if less >= 0 then summer && not (zone.is_summer second) else summer || not (zone.is_summer first)
+    in
+    if zone.ahead first = more && (zone.ahead second <> less || is_first ()) then first else second
 
 (* the day that it is in the zone, and the milliseconds since it began there *)
 let split zone ms =
-  let time = Int64.to_int (fmod64 ms day_ms) + Int64.to_int (zone ms) in
+  let time = Int64.to_int (fmod64 ms day_ms) + zone.ahead ms in
   (Int64.to_int (fdiv64 ms day_ms) + fdiv time 86_400_000, fmod time 86_400_000)
 
 let start_of days = Int64.mul (Int64.of_int days) day_ms
@@ -90,7 +96,7 @@ let parts zone ms =
 
 let of_parts zone p =
   let ( + ) = Int64.add and ( * ) n size = Int64.mul (Int64.of_int n) size in
-  global zone (start_of (days_of p.year p.month p.day) + (p.hour * 3_600_000L) + (p.minute * 60_000L) + (p.second * 1000L) + (p.millisecond * 1L))
+  global ~from:0L zone (start_of (days_of p.year p.month p.day) + (p.hour * 3_600_000L) + (p.minute * 60_000L) + (p.second * 1000L) + (p.millisecond * 1L))
 
 (* ---- weeks ------------------------------------------------------------------------------- *)
 
@@ -175,10 +181,9 @@ let add zone unit amount ms =
   if unit <> Millisecond && (amount > most unit || amount < Int64.neg (most unit)) then
     Refused.refuse 5976500 "%Ld is too much to add" amount;
   let on_another_day move =
-    let days, time = split zone ms and offset = zone ms in
-    (* a time that is shown twice is the one with the offset of the date we come from *)
-    let same = sum ~overflow (product ~overflow (move days) day_ms) (Int64.sub (Int64.of_int time) offset) in
-    checked (if Int64.equal (zone same) offset then same else global zone (Int64.add same offset))
+    let days, time = split zone ms and ahead = zone.ahead ms in
+    let same = sum ~overflow (product ~overflow (move days) day_ms) (Int64.of_int (time - ahead)) in
+    checked (if amount = 0L then ms else global ~from:ms zone (Int64.add same (Int64.of_int ahead)))
   in
   match unit with
   | Millisecond -> sum ~overflow:(unrepresentable 159) ms amount
@@ -209,16 +214,16 @@ let is_clock = function Hour | Minute | Second | Millisecond -> true | _ -> fals
 let diff zone unit ~week_start a b =
   if not (is_clock unit) then Int64.sub (index unit ~week_start (day zone b)) (index unit ~week_start (day zone a))
   else
-    let size = size unit and offset_a = zone a and offset_b = zone b in
+    let size = size unit and ahead_a = Int64.of_int (zone.ahead a) and ahead_b = Int64.of_int (zone.ahead b) in
     let apart a b = Int64.sub (fdiv64 b size) (fdiv64 a size) in
     let n = apart a b in
     if Int64.logand (Int64.logxor a b) (Int64.logxor b n) < 0L then unrepresentable 5166308 ();
     (* units begin where clocks in the zone show that, but clocks that were put forward make no hour more *)
-    let local ms offset = Int64.add (fmod64 ms size) offset in
-    Int64.sub (Int64.add n (apart (local a offset_a) (local b offset_b))) (Int64.div (Int64.sub offset_b offset_a) size)
+    let local ms ahead = Int64.add (fmod64 ms size) ahead in
+    Int64.sub (Int64.add n (apart (local a ahead_a) (local b ahead_b))) (Int64.div (Int64.sub ahead_b ahead_a) size)
 
 let trunc zone unit ~bin ~week_start =
-  let start = global zone (start_of (origin unit ~week_start)) in
+  let start = global ~from:0L zone (start_of (origin unit ~week_start)) in
   if is_clock unit then
     let overflow = unrepresentable 5439002 in
     let bin = product ~overflow bin (size unit) in
