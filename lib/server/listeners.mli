@@ -35,6 +35,9 @@ val present : listener -> (unit -> 'a) -> 'a
 val await : listener -> seconds:float -> (unit -> 'a option) -> 'a option
 (** Looks, and again whenever there is something for him, until there is something or so much time has passed. *)
 
+val wake : listener -> unit
+(** He looks once more, if he waits. *)
+
 val leave : listener -> unit
 
 val listening : t -> int

@@ -135,10 +135,10 @@ let rec catch_up log ~until =
   let last = Engine.oplog_last log.engine in
   read_until log last;
   take_saved log;
-  if log.at.lsn < last.lsn && log.at.time < until then begin
-    Option.iter (fun (_, first) -> ignore (Engine.oplog_saved log.engine ~least:first.last); take_saved log) (Queue.peek_opt log.news);
-    catch_up log ~until
-  end
+  match Queue.peek_opt log.news with
+  | Some (_, next) when next.last.time <= until -> ignore (Engine.oplog_saved log.engine ~least:next.last); take_saved log; catch_up log ~until
+  | None when log.reached.lsn < last.lsn -> catch_up log ~until
+  | _ -> ()
 
 let let_go ear =
   let { listener = { all; collection; _ }; log; audience; _ } = ear in
@@ -186,6 +186,7 @@ let present l f =
   end
 
 let await l ~seconds look = present l (fun () -> Bell.wait l.bell ~seconds look)
+let wake l = Bell.ring l.bell
 
 let log_of t ~db engine =
   match Hashtbl.find_opt t.logs db with
@@ -229,7 +230,7 @@ let rec next_part ear ~after =
 
 let earlier (a : Oplog.place) (b : Oplog.place) = if a.lsn <= b.lsn then a else b
 
-(* This waits for the disk only for what was there when he came, and if another log has something that is later than what is not told yet. *)
+(* This waits for the disk only for what was there when he came, and for what another log has something behind. *)
 let last ear ~after ~until =
   let log = ear.log in
   if after < ear.since.lsn then ignore (Engine.oplog_saved log.engine ~least:ear.since);

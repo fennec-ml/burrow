@@ -11,8 +11,9 @@ type t = {
   found : found option Atomic.t;
 }
 
-(* for whatever happens in any of them *)
+(* for whatever happens in any of them, and for when one comes or goes *)
 let bell = Bell.make ()
+let another = Bell.make ~above:bell ()
 
 let at ~sw ?(durability = Store.Full) dir = { sw; dir; durability; asked = Atomic.make Names.empty; found = Atomic.make None }
 
@@ -81,7 +82,7 @@ let rec remember t name engine =
 let change t name dir f =
   let engine = alone dir f in
   remember t name engine;
-  Bell.ring bell;
+  Bell.ring another;
   engine
 
 (* damaged, written by another version, or not ours to read *)
@@ -161,14 +162,23 @@ let rec listening all f =
   | (_, engine) :: rest when Engine.is_closed engine -> listening rest f
   | (_, engine) :: rest -> Engine.listening engine (fun () -> listening rest f)
 
-let settle t = List.iter (fun (_, engine) -> if not (Engine.is_closed engine) then Engine.settle engine (Clock.now ())) (all t)
-
 let await t ~seconds look =
   let until = Unix.gettimeofday () +. seconds in
   let rec go () =
     let left = until -. Unix.gettimeofday () in
     match listening (all t) (fun () -> Bell.wait bell ~seconds:(Float.min left look_again) look) with
-    | None when left > look_again -> settle t; go ()
+    | None when left > look_again -> go ()
     | found -> found
   in
   match look () with None when seconds > 0. -> go () | found -> found
+
+let noticing t changed f =
+  let same (a, engine) (b, other) = String.equal a b && engine == other in
+  let rec watch known =
+    let others () = let there = all t in if List.equal same known there then None else Some there in
+    match Bell.wait another ~seconds:look_again others with
+    | None -> watch known
+    | Some there -> changed (); watch there
+  in
+  let known = all t in
+  Eio.Fiber.first f (fun () -> watch known)

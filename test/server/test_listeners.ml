@@ -4,10 +4,10 @@ open Support
 module Engine = Burrow.Engine
 module Databases = Burrow.Databases
 
-let with_databases ?(durability = Burrow.Store.No_sync) ?patience f =
+let with_databases ?(durability = Burrow.Store.No_sync) ?(dir = directory ()) ?patience f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. @@ fun () ->
-  Eio.Switch.run @@ fun sw -> f (Databases.at ~sw ~durability (directory ())) (Listeners.make ?patience ~sw ())
+  Eio.Switch.run @@ fun sw -> f (Databases.at ~sw ~durability dir) (Listeners.make ?patience ~sw ())
 
 let insert dbs db id = let e = Databases.get dbs db in ignore (Engine.insert e (Engine.collection e "c") (d [ ("_id", i id) ]))
 
@@ -142,14 +142,84 @@ let%test_unit "nothing is told before the disk has it, and who only looks does n
       let heard = Changes.await stream ~seconds:10. (fun () -> match look () with 0 -> None | n -> Some n) in
       same "nobody else has to ask the disk for it" 1 (Option.value ~default:0 heard))
 
+let%test_unit "who begins with what was written just now hears it, though nothing comes after that" =
+  with_databases ~durability:Relaxed (fun dbs listeners ->
+      insert dbs "t" 0;
+      (* somebody reads for all, who may have found it and wait for the disk *)
+      let one = open_ dbs listeners (ask ~collection:"c" []) in
+      ignore (look one);
+      let begin_ asked turns =
+        let begun = Burrow.Clock.timestamp (Burrow.Clock.now () + 1) in
+        insert dbs "t" (100 + turns);
+        for _ = 1 to turns do Eio.Fiber.yield () done;
+        let stream = open_ dbs listeners ~more:[ ("startAtOperationTime", begun) ] asked in
+        hears (Printf.sprintf "after %d turns of the others" turns) [ 100 + turns ] stream;
+        Changes.close stream;
+        ignore (Engine.remove (Databases.get dbs "t") (Engine.collection (Databases.get dbs "t") "c") (d [ ("_id", i (100 + turns)) ]))
+      in
+      List.iter (fun asked -> List.iter (begin_ asked) (List.init 16 Fun.id)) [ ask ~collection:"c" []; ask []; everything ])
+
+let%test_unit "one that is to begin later is there in time" =
+  with_databases (fun dbs listeners ->
+      insert dbs "t" 0;
+      let begun = Burrow.Clock.shift (Burrow.Clock.now ()) 1. in
+      let streams = List.map (open_ dbs listeners ~more:[ ("startAtOperationTime", Burrow.Clock.timestamp begun) ]) [ ask ~collection:"c" []; everything ] in
+      insert dbs "t" 1;
+      let write () = while Burrow.Clock.now () < begun do Eio_unix.sleep 0.01 done; insert dbs "t" 2 in
+      Eio.Fiber.both (fun () -> Eio.Fiber.List.iter (hears "what is written then" [ 2 ]) streams) write)
+
+let%test_unit "what several databases write is heard in its order, however their disks have it" =
+  with_databases ~durability:Relaxed (fun dbs listeners ->
+      List.iter (fun db -> insert dbs db 0) [ "t"; "u"; "v" ];
+      let one = open_ dbs listeners (ask ~collection:"c" []) and all = open_ dbs listeners everything in
+      same_ids "nothing yet" [] (look one @ look all);
+      insert dbs "u" 1;
+      insert dbs "t" 2;
+      Engine.sync (Databases.get dbs "t");
+      same_ids "the disk has it" [ 2 ] (look one);
+      same_ids "but not what was written before it, which is waited for" [ 1; 2 ] (look all);
+      let write n = insert dbs (List.nth [ "t"; "u"; "v" ] (Random.int 3)) n; if Random.bool () then Eio.Fiber.yield () in
+      for round = 1 to 40 do
+        let numbers = List.init (1 + Random.int 5) (fun n -> (10 * round) + n) in
+        Eio.Fiber.both (fun () -> hears "each" numbers all) (fun () -> List.iter write numbers)
+      done)
+
+(* ---- databases that come ------------------------------------------------------------------------------------------ *)
+
+let write_beside dir = with_databases ~dir (fun dbs _ -> insert dbs "t" 1; insert dbs "theirs" 2)
+
+let%test_unit "it hears of a database that comes, and of what another process writes" =
+  let dir = directory () in
+  with_databases ~dir (fun dbs listeners ->
+      Databases.keep_logs dbs ();
+      insert dbs "t" 0;
+      let of_ asked expected = let stream = open_ dbs listeners asked in same_ids "nothing yet" [] (look stream); (stream, expected) in
+      let ours = [ of_ everything [ 1 ]; of_ (ask ~db:"ours" []) [ 1 ]; of_ (ask ~db:"ours" ~collection:"c" []) [ 1 ] ] in
+      let hear streams () = Eio.Fiber.List.iter (fun (stream, expected) -> hears "what is written there" expected stream) streams in
+      Eio.Fiber.both (hear ours) (fun () -> Eio_unix.sleep 0.05; insert dbs "ours" 1);
+      let theirs = [ of_ everything [ 1; 2 ]; of_ (ask []) [ 1 ]; of_ (ask ~db:"theirs" ~collection:"c" []) [ 2 ] ] in
+      let write () =
+        Eio_unix.sleep 0.05;
+        let this = Sys.executable_name and env = Array.append (Unix.environment ()) [| "BURROW_BESIDE=" ^ dir |] in
+        let pid = Unix.create_process_env this [| this |] env Unix.stdin Unix.stdout Unix.stderr in
+        check "the other one ended well" (Eio_unix.run_in_systhread (fun () -> snd (Unix.waitpid [] pid)) = WEXITED 0)
+      in
+      Eio.Fiber.both (hear theirs) write)
+
 let%test_unit "what comes after a token is not earlier than that" =
   with_databases (fun dbs listeners ->
       let engines = List.map (Databases.get dbs) [ "t"; "u" ] in
       List.iter (fun e -> Engine.keep_log e (Some Burrow.Oplog.usual)) engines;
-      let write e over () = let c = Engine.collection e "c" in while not (Atomic.get over) do ignore (Engine.insert e c (d [])) done in
+      (* a large one has its time for a while before it can be seen, and meanwhile others write *)
+      let large = List.init 1500 (fun _ -> d [ ("text", s (String.make 1000 'x')) ]) in
+      let write (e, docs, pause) over () =
+        let c = Engine.collection e "c" in
+        while not (Atomic.get over) do ignore (Engine.insert_many e c docs); Unix.sleepf pause done
+      in
+      let writers = [ (List.hd engines, [ d [] ], 0.0001); (List.nth engines 1, large, 0.03) ] in
       let follow asked =
-        let stream = open_ dbs listeners asked and over = Atomic.make false and heard = ref 0 in
-        let writers = List.map (fun e -> Domain.spawn (write e over)) engines in
+        let stream = open_ dbs listeners asked and over = Atomic.make false and heard = ref 0 and until = Unix.gettimeofday () +. 1. in
+        let writers = List.map (fun writer -> Domain.spawn (write writer over)) writers in
         let time token = (Resume_token.of_bson token).time in
         let look () =
           let until = time (Changes.token stream) in
@@ -158,11 +228,11 @@ let%test_unit "what comes after a token is not earlier than that" =
           Eio.Fiber.yield ()
         in
         let finally () = Atomic.set over true; Eio_unix.run_in_systhread (fun () -> List.iter Domain.join writers) in
-        Fun.protect ~finally (fun () -> for _ = 1 to 5000 do look () done);
+        Fun.protect ~finally (fun () -> while Unix.gettimeofday () < until do look () done);
         check "there was something" (!heard > 0);
         Changes.close stream
       in
-      List.iter follow [ ask ~db:"admin" ~options:whole [ matching [ ("ns.db", s "u") ] ]; ask ~db:"u" [] ])
+      List.iter follow [ everything; ask ~db:"admin" ~options:whole [ matching [ ("ns.db", s "u") ] ]; ask ~db:"u" [] ])
 
 (* The disk has the gap already, and not yet what comes behind it, when the one who reads for all finds both. *)
 let%test_unit "who listens while the log is put away and begun again hears that something is missing" =
@@ -223,4 +293,4 @@ let%test_unit "who has been away for long is not told any more, and misses nothi
       List.iter Changes.close [ away; all; waits ];
       check_eq "nobody is left" ~show:string_of_int ~expected:0 ~got:(Listeners.listening listeners))
 
-let () = exit (run ())
+let () = match Sys.getenv_opt "BURROW_BESIDE" with Some dir -> write_beside dir | None -> exit (run ())

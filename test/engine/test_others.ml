@@ -6,8 +6,11 @@ let doc n more = d (("_id", i n) :: more)
 (* ---- the other one ----------------------------------------------------------------------------------------- *)
 
 let store dir = Store.open_ ~map_size:(1 lsl 26) ~durability:No_sync dir
-let wait_for_file dir name = let limit = Unix.gettimeofday () +. 20. in while not (Sys.file_exists (Filename.concat dir name)) && Unix.gettimeofday () < limit do Unix.sleepf 0.001 done
 let make_file dir name = close_out (open_out (Filename.concat dir name))
+
+let wait_for_file dir name =
+  let limit = Unix.gettimeofday () +. 20. in
+  while not (Sys.file_exists (Filename.concat dir name)) && Unix.gettimeofday () < limit do Unix.sleepf 0.001 done
 
 (* Between two steps it waits until there is a document with their number in "ready". *)
 let write dir what =

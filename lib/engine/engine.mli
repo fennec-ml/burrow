@@ -434,10 +434,6 @@ val oplog_saved : ?least:Oplog.place -> t -> Oplog.place
     takes entries to another machine: after a power failure he must not have what is not here any more.
     @param least is waited for, and up to 20 milliseconds more if somebody has done so just now *)
 
-val oplog_settled : t -> now:Clock.time -> Clock.time
-(** All that has this time or an earlier one can be read, and nothing like that can come any more: [now], unless something is just
-    being written. For who reads several logs in the order of their times. *)
-
 val oplog_known : t -> upto:Oplog.place -> now:Clock.time -> Clock.time
 (** For who has read the log up to that place: all that has this time or an earlier one he has read, and nothing like that can come any more. It is
     [now], or the time of the place if there is something behind it or something is just being written, or if this is a copy, see
