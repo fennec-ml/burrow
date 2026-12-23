@@ -12,10 +12,10 @@ type work = Write.work
 val existing : t -> work -> string -> Catalog.collection option
 (** Also one that this transaction has made. *)
 
-val create : t -> work -> Catalog.collection -> ?uuid:string -> Validation.t option -> images:bool -> Kind.t -> unit
+val create : t -> work -> Catalog.collection -> ?uuid:string -> ?collation:Query.Collation.t -> Validation.t option -> images:bool -> Kind.t -> unit
 (** One that is there already gets this validation, and keeps its UUID.
     @param uuid if it is known by one already, elsewhere
-    @raise Query.Refused.Refused (48) if it is of another kind *)
+    @raise Query.Refused.Refused (48) if it is of another kind or has another collation *)
 
 val modify : t -> work -> Catalog.collection -> Bson.t -> unit
 (** With options as [collMod] has them. *)
@@ -35,8 +35,9 @@ val cap : t -> work -> Catalog.collection -> size:int -> unit
 (** The newest documents that fit into so many bytes are all that it has from now on, and it has no more indexes than any other
     capped collection. *)
 
-val fill : t -> work -> Catalog.collection -> Query.Output.writing
+val fill : t -> work -> ?series:Bson.t -> Catalog.collection -> Query.Output.writing
 (** The documents that this takes are all that it has at the end. It keeps its indexes.
+    @param series it has to be a time series with these options, and is made if it is not there
     @raise Query.Refused.Refused (17152) if it is capped *)
 
 (** {2 Indexes} *)

@@ -2,8 +2,14 @@
 
 type merging = unit
 type t = { db : string option; into : string; how : how }
-and how = Anew | Merged of merging
-type target = { indexes : Key.spec list; insert : Bson.t -> unit; update : Bson.t -> Modifier.t Lazy.t option -> bool }
+and how = Anew of Bson.t option | Merged of merging
+
+type target = {
+  collation : Collation.t option;
+  indexes : Key.spec list;
+  insert : Bson.t -> unit;
+  update : Matcher.t -> Modifier.t Lazy.t option -> bool;
+}
 
 let read ?vars:_ _ _ = Lite.without "pipelines"
 type writing = Flow.sink

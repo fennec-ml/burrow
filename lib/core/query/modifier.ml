@@ -100,10 +100,10 @@ let delta ?position t ~before ~after =
 
 let every : Edit.filter = { identifier = ""; test = (fun _ -> true); used = true }
 
-let filters specs =
+let filters ?collation specs =
   let wrong code fmt = Printf.ksprintf (refuse code "Error parsing array filter :: caused by :: %s") fmt in
   let filter spec : Edit.filter =
-    let selector = match Operator.selector spec with selector -> selector | exception Refused (code, why) -> wrong code "%s" why in
+    let selector = match Operator.selector ?collation spec with selector -> selector | exception Refused (code, why) -> wrong code "%s" why in
     match Option.map List.rev (Matcher.fields selector) with
     | Some [ name ] ->
       let letter c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') in
@@ -165,11 +165,11 @@ let rename filters edit path (operand : Bson.t) =
   fixed "destination" into target;
   add filters edit into target (Operator.rename ~from:path ~into)
 
-let operators ?now filters edit (name, (operands : Bson.t)) =
+let operators ?now ?collation filters edit (name, (operands : Bson.t)) =
   let one =
     if name = "$rename" then rename filters
     else
-      let compile = Operator.compile ?now name in
+      let compile = Operator.compile ?now ?collation name in
       fun edit path operand -> let steps = steps path in add filters edit path steps (compile ~path operand)
   in
   match operands with
@@ -187,17 +187,18 @@ let replace ?(verbatim = false) (doc : Bson.t) =
       if dollars && not insert then scan check fields;
       if verbatim then doc else Calendar.stamp doc)
 
-let compile ?vars ?filters:(specs = []) ?verbatim (update : Bson.t) =
+let compile ?(vars = Vars.none) ?filters:(specs = []) ?verbatim (update : Bson.t) =
   match update with
   | Array stages ->
     if specs <> [] then refuse 9 "arrayFilters may not be specified for pipeline-style updates";
-    Pipeline (Stage.update ?vars stages)
+    Pipeline (Stage.update ~vars stages)
   | Document fields -> (
-    let filters = filters specs in
+    let collation = vars.collation in
+    let filters = filters ?collation specs in
     match fields with
     | (name, _) :: _ when Bson.is_operator_key name ->
-      let now = match Option.bind vars (List.assoc_opt "NOW") with Some { contents = Bson.Date ms } -> Some ms | _ -> None in
-      let edit = List.fold_left (operators ?now filters) Names.empty fields in
+      let now = match List.assoc_opt "NOW" vars.named with Some { contents = Bson.Date ms } -> Some ms | _ -> None in
+      let edit = List.fold_left (operators ?now ?collation filters) Names.empty fields in
       let unused (f : Edit.filter) =
         if not f.used then refuse 9 "The array filter for identifier '%s' was not used in the update %s" f.identifier (Bson.to_string update)
       in
@@ -212,7 +213,10 @@ let compile ?vars ?filters:(specs = []) ?verbatim (update : Bson.t) =
 
 (* What a selector says that a document has. *)
 let equalities selector =
-  let said = function Matcher.Field (path, Eq v) -> Some (path, v) | _ -> None in
+  let said = function
+    | Matcher.Field (path, c) -> ( match Matcher.written c with Eq v, _ -> Some (path, v) | _ -> None)
+    | _ -> None
+  in
   List.filter_map said (match Matcher.simplified selector with And l -> l | node -> [ node ])
 
 let seed c equalities =

@@ -3,9 +3,9 @@ open Pipeline
 
 type find = Pipeline.find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 
-(* Where a pipeline stands: the variables it is given, the stages that it is inside of, the innermost first, and the indexes of the
-   collection that it reads. *)
-type place = { vars : Expr.vars; inside : string list; indexes : host -> Key.spec list }
+(* Where a pipeline stands: the variables it is given, the stages that it is inside of, the innermost first, the indexes of the
+   collection that it reads, and whether somebody asks for a score before the first [$redact], for MongoDB does not look any further for that. *)
+type place = { vars : Vars.t; inside : string list; indexes : host -> Key.spec list; asked : bool }
 
 let part spec option = Option.value ~default:everything (Bson.get spec option)
 
@@ -51,6 +51,7 @@ let facets compile (spec : Bson.t) =
 (* ---- scores --------------------------------------------------------------------------------------- *)
 
 let begins_with_text = function ("$match", spec) :: _ -> Text_index.is_asked_in spec | _ -> false
+let rec asked_first = function [] | ("$redact", _) :: _ -> false | (_, spec) :: rest -> Scored.is_asked spec || asked_first rest
 
 let without_score =
   { name = "$unset"; spec = Bson.str Scored.field; kind = Change; reads = Some []; keeps = Fun.const true; flow = Fun.const (Flow.map Scored.bare) }
@@ -76,7 +77,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
   let vars = place.vars in
   let compile ~vars ~inside ?from stages =
     let indexes (host : host) = Option.fold ~none:[] ~some:host.indexes from in
-    compile { vars = (if inside = "$facet" then vars else Scored.unknown vars); inside = inside :: place.inside; indexes } stages
+    compile { place with vars = (if inside = "$facet" then vars else { vars with scored = false }); inside = inside :: place.inside; indexes } stages
   in
   (* what sets a field inside of another needs that one *)
   let stage ?(kind = Other) ?(sets = []) reads flow =
@@ -99,7 +100,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$skip" -> let n = skip spec in [ stage ~kind:(Skip n) (Some []) (Fun.const (Flow.skip n)) ]
     | "$limit" -> let n = limit spec in [ stage ~kind:(Limit n) (Some []) (Fun.const (Flow.limit n)) ]
     | "$sample" -> [ stage (Some []) (Fun.const (Stage.sample spec)) ]
-    | "$redact" -> [ stage (Expr.paths spec) (Fun.const (Stage.redact ~vars spec)) ]
+    | "$redact" -> [ stage (Expr.paths spec) (Fun.const (Stage.redact ~vars ~asked:place.asked spec)) ]
     | "$unwind" ->
       let flow = Stage.unwind spec and paths = Option.get (Expr.paths spec) in
       [ stage ~kind:Unwind ~sets:(paths @ named spec "includeArrayIndex") (Some paths) (Fun.const flow) ]
@@ -112,7 +113,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
       let flow = Window.set_fields ~vars spec in
       [ stage ~kind:(if has_order spec then Ordering else Other) ~sets:(named spec "output") (Expr.paths spec) (Fun.const flow) ]
     | "$fill" -> List.concat_map (fun (name, spec) -> read place name spec) (Window.fill ~vars spec)
-    | "$densify" -> [ stage ~kind:Ordering ~sets:(named spec "field" @ named spec "partitionByFields") (Some []) (Fun.const (Densify.densify spec)) ]
+    | "$densify" -> [ stage ~kind:Ordering ~sets:(named spec "field" @ named spec "partitionByFields") (Some []) (Fun.const (Densify.densify ~vars spec)) ]
     | "$geoNear" -> Nearby.stages ~vars ~indexes:place.indexes spec
     | "$lookup" ->
       let flow = Join.lookup { vars; compile } spec in
@@ -136,7 +137,7 @@ and check place ~last i (name, spec) =
   match (name, place.inside) with
   | "$match", _ when i > 0 && Text_index.is_asked_in spec -> refuse 17313 "$match with $text is only allowed as the first pipeline stage"
   | "$match", around when if Text_index.is_asked_in spec then List.mem "$facet" around else Scored.is_asked spec ->
-    refuse 40218 "query requires text score metadata, but it is not available"
+    Scored.refuse "textScore"
   | ("$facet" | "$geoNear" | "$out" | "$merge" | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" | "$changeStream" | "$changeStreamSplitLargeEvent"), around
     when List.mem "$facet" around ->
     refuse 40600 "%s is not allowed to be used within a $facet stage" name
@@ -159,7 +160,7 @@ and compile place specs =
   if List.compare_length_with (List.filter (( <> ) "$facet") place.inside) 20 > 0 then
     refuse 232 "Maximum number of nested sub-pipelines exceeded. Limit is 20";
   let scored = begins_with_text specs in
-  let place = if scored then { place with vars = Scored.known place.vars } else place in
+  let place = if scored then { place with vars = { place.vars with scored = true }; asked = asked_first specs } else place in
   let stages = List.concat_map (fun (name, spec) -> read place name spec) specs in
   List.iteri (check place ~last:(List.length specs - 1)) specs;
   let does_something = function { kind = Match [] | Skip 0; _ } -> false | _ -> true in
@@ -170,10 +171,10 @@ and compile place specs =
 
 type t = { stages : Pipeline.t; output : Output.t option; scored : bool }
 
-let compile ?(vars = []) ?(indexes = []) specs =
+let compile ?(vars = Vars.none) ?(indexes = []) specs =
   Limits.check_asked (Array specs);
   let vars = Expr.at_one_time vars in
-  let stages = compile { vars; inside = []; indexes = Fun.const indexes } specs in
+  let stages = compile { vars; inside = []; indexes = Fun.const indexes; asked = false } specs in
   let written name = Bson.field name (List.concat_map Bson.fields specs) in
   let output = List.find_map (fun name -> Option.map (Output.read ~vars name) (written name)) [ "$out"; "$merge" ] in
   { stages; output; scored = List.exists Scored.is_asked specs && begins_with_text (List.map Stage.of_spec specs) }

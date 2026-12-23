@@ -19,9 +19,9 @@
    (:standard -O2)))
  (libraries burrow))
 
-(test
- (name test_power)
- (modules test_power)
+(tests
+ (names test_power test_several)
+ (modules test_power test_several)
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow__))

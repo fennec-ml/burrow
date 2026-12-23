@@ -6,36 +6,64 @@ type t = { documents : int; unreadable : int; invalid : int; wrong : string list
 let is_sound (t : t) = t.wrong = [] && List.for_all (fun (i : index) -> i.wrong = []) t.indexes
 let say what n = if n = 0 then [] else [ Printf.sprintf "%s: %d" what n ]
 
-type counted = { index : Catalog.index; mutable right : int; mutable missing : int; mutable unnoted : int; mutable damaged : bool }
+(* What an index is asked for each document, and what is known of it after the last one. What none has asked for is of none, if [all] were there. *)
+type inspector = { look : place:string -> Bson.t -> unit; result : all:bool -> index }
 
-let look (w : _ Catalog.work) ~place doc counted =
-  let table = Catalog.to_read w counted.index in
-  let { Index.keys; arrays; cut } = Index.entries counted.index.spec doc in
-  let there, missing = List.partition (fun key -> Store.get w.txn table (key ^ place) = Some place) keys in
-  counted.right <- counted.right + List.length there;
-  counted.missing <- counted.missing + List.length missing;
-  if not (Catalog.knows counted.index ~arrays ~cut) then counted.unnoted <- counted.unnoted + 1
+let of_keys (w : _ Catalog.work) (index : Catalog.index) =
+  let table = Catalog.to_read w index and right = ref 0 and missing = ref 0 and unnoted = ref 0 in
+  let look ~place doc =
+    match Index.entries index.spec doc with
+    | { keys; arrays; cut } ->
+      let there, gone = List.partition (fun key -> Store.get w.txn table (key ^ place) = Some place) keys in
+      right := !right + List.length there;
+      missing := !missing + List.length gone;
+      if not (Catalog.knows index ~arrays ~cut) then incr unnoted
+    | exception Refused.Refused _ -> incr missing
+  in
+  let result ~all =
+    let entries = Store.entries w.txn table in
+    { spec = index.spec;
+      entries;
+      multikey = List.exists (( <> ) 0) index.arrays;
+      wrong =
+        say "missing entries" !missing
+        @ say "entries of no document" (if all then entries - !right else 0)
+        @ say "documents with an array or a long value that is not noted" !unnoted }
+  in
+  { look; result }
 
-let look w ~place doc counted =
-  if not counted.damaged then
-    try look w ~place doc counted with
-    | Refused.Refused _ -> counted.missing <- counted.missing + 1
-    | Store.Damaged -> counted.damaged <- true
+(* MongoDB counts an entry for each term of a document *)
+let of_texts w (index : Catalog.index) text =
+  let there = Texts.inspect w index text and entries = ref 0 and several = ref false and wrong = ref 0 in
+  let look ~place doc =
+    match Option.map there.terms (Key.text_document index.spec text ~id:place doc) with
+    | None -> ()
+    | Some (Some terms) -> entries := !entries + terms; if terms > 1 then several := true
+    | Some None | (exception Refused.Refused _) -> incr wrong
+  in
+  let result ~all =
+    { spec = index.spec;
+      entries = !entries;
+      multikey = !several;
+      wrong = say "documents that are not in it as they are" !wrong @ say "documents in it that are gone" (if all then there.others () else 0) }
+  in
+  { look; result }
 
-(* what no document has asked for is of none, if all were asked *)
-let result (w : _ Catalog.work) ~all { index; right; missing; unnoted; damaged } =
-  let entries = Store.entries w.txn (Catalog.to_read w index) in
-  let strange = if all && not damaged then entries - right else 0 in
-  { spec = index.spec;
-    entries;
-    multikey = List.exists (( <> ) 0) index.arrays;
-    wrong =
-      (if damaged then [ "a part of it cannot be read, for the file is damaged" ] else [])
-      @ say "missing entries" missing @ say "entries of no document" strange @ say "documents with an array or a long value that is not noted" unnoted }
+(* A damaged one is not asked any more. *)
+let until_damaged { look; result } =
+  let damaged = ref false in
+  let attempt f = if not !damaged then try f () with Store.Damaged -> damaged := true in
+  let result ~all =
+    let found = ref (result ~all:false) in
+    if all then attempt (fun () -> found := result ~all);
+    if !damaged then { !found with wrong = "a part of it cannot be read, for the file is damaged" :: !found.wrong } else !found
+  in
+  { look = (fun ~place doc -> attempt (fun () -> look ~place doc)); result }
+
+let inspector w (index : Catalog.index) = until_damaged (match index.spec.text with Some text -> of_texts w index text | None -> of_keys w index)
 
 let collection (w : _ Catalog.work) (c : Catalog.collection) =
-  let count index = { index; right = 0; missing = 0; unnoted = 0; damaged = false } in
-  let counted = List.map count (List.filter (Catalog.usable w) c.indexes) in
+  let inspectors = List.map (inspector w) (List.filter (Catalog.usable w) c.indexes) in
   let documents = ref 0 and unreadable = ref 0 and invalid = ref 0 and misplaced = ref 0 in
   let by_id = Place.by_id w c and fits doc = Option.fold ~none:true ~some:(fun v -> Validation.judge v doc = Fits) c.validation in
   let one (place, bytes) =
@@ -43,9 +71,9 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) =
     incr documents;
     match Codec.decode bytes with
     | doc ->
-      if by_id && Index.id (Option.value ~default:Bson.Null (Bson.get doc "_id")) <> place then incr misplaced;
+      if by_id && Index.id ?collation:c.collation (Option.value ~default:Bson.Null (Bson.get doc "_id")) <> place then incr misplaced;
       if not (fits doc) then incr invalid;
-      List.iter (look w ~place doc) counted
+      List.iter (fun { look; _ } -> look ~place doc) inspectors
     | exception Codec.Malformed _ -> incr unreadable
   in
   (* nobody gets to those that are behind a damaged page *)
@@ -59,4 +87,4 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) =
     unreadable = !unreadable;
     invalid = !invalid;
     wrong = say "documents that cannot be read" !unreadable @ say "documents that do not lie where their _id says" !misplaced;
-    indexes = List.map (result w ~all) counted }
+    indexes = List.map (fun { result; _ } -> result ~all) inspectors }

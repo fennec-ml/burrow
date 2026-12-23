@@ -37,37 +37,59 @@ let%test_unit "names and texts of every length are decoded alike" =
       Gc.compact ();
       List.iter2 (fun expected got -> same "whole" ~expected ~got) expected got)
 
-(* a hundred questions about each fifty documents; one of so many can be left to OCaml *)
-let agree ?(vouched = []) ~rounds ~document ~selector ~of_ () =
+(* each round asks some questions about some documents; one of so many can be left to OCaml *)
+let agree ?(vouched = []) ?collation ~rounds ~documents ~selectors ~of_ () =
   let unsure = ref 0 and asked = ref 0 in
+  let ask txn table docs selector =
+    match Query.Matcher.compile ~vars:(vars collation) selector with
+    | exception Query.Refused.Refused _ -> ()
+    | m ->
+      let found = Hashtbl.create 50 in
+      List.iter (fun (r : Raw.t) -> Hashtbl.replace found (Raw.key r) r.sure) (all txn table ~test:(Query.Matcher.test (Query.Matcher.vouched vouched m)) ());
+      List.iteri
+        (fun n doc ->
+          incr asked;
+          let expected = Query.Matcher.matches m doc in
+          match Hashtbl.find_opt found (key n) with
+          | Some false -> incr unsure
+          | verdict -> if expected <> (verdict = Some true) then fail (Printf.sprintf "%s of %s is %b" (show selector) (show doc) expected))
+        docs
+  in
   with_table (fun txn table ->
       for _ = 1 to rounds do
         L.clear txn table;
-        let docs = List.init 50 (fun _ -> document ()) in
-        List.iteri (fun n d -> L.put txn table (key n) (Codec.encode d)) docs;
-        let docs = List.map Raw.decode (all txn table ()) in
-        for _ = 1 to 100 do
-          let selector = selector () in
-          match Query.Matcher.compile selector with
-          | exception Query.Refused.Refused _ -> ()
-          | m ->
-            let found = Hashtbl.create 50 in
-            List.iter (fun (r : Raw.t) -> Hashtbl.replace found (Raw.key r) r.sure) (all txn table ~test:(Query.Matcher.test (Query.Matcher.vouched vouched m)) ());
-            List.iteri
-              (fun n doc ->
-                incr asked;
-                let expected = Query.Matcher.matches m doc in
-                match Hashtbl.find_opt found (key n) with
-                | Some false -> incr unsure
-                | verdict -> if expected <> (verdict = Some true) then fail (Printf.sprintf "%s of %s is %b" (show selector) (show doc) expected))
-              docs
-        done
+        List.iteri (fun n d -> L.put txn table (key n) (Codec.encode d)) (documents ());
+        List.iter (ask txn table (List.map Raw.decode (all txn table ()))) (selectors ())
       done);
   check (Printf.sprintf "%d of %d left to OCaml" !unsure !asked) (!unsure * of_ < !asked)
 
+let fifty document () = List.init 50 (fun _ -> document ())
+let hundred selector () = List.init 100 (fun _ -> selector ())
+let random_documents = fifty (fun () -> Random_bson.document 3)
+let random_selectors = hundred (fun () -> Random_bson.selector 2)
+
 let%test_unit "selectors say the same [budget 10s: it asks a million times]" =
   Random.init 2;
-  agree ~rounds:200 ~document:(fun () -> Random_bson.document 3) ~selector:(fun () -> Random_bson.selector 2) ~of_:10 ()
+  agree ~rounds:200 ~documents:random_documents ~selectors:random_selectors ~of_:10 ()
+
+let%test_unit "so do selectors with a collation" =
+  Random.init 7;
+  let ask of_ collation = agree ?collation ~rounds:20 ~documents:random_documents ~selectors:random_selectors ~of_ () in
+  List.iter2 ask [ 10; 10; 10; 10; 2 ] collations
+
+(* Some weights that are the same are written as how many they are, with 33 or 97 to a byte. *)
+let texts =
+  let rows n = let a = String.make n 'a' and b = String.make n 'B' in [ a; b; a ^ "B"; b ^ "a"; "B" ^ a; "a" ^ b ] in
+  List.init 128 (fun c -> String.make 1 (Char.chr c))
+  @ List.concat_map rows [ 2; 33; 34; 66; 67; 97; 98; 194; 195; 500; 501 ]
+  @ [ ""; "ab"; "c\u{30c}"; "c\u{30c}b"; "ch"; "Ch"; "hc"; "a\u{301}"; "\u{e1}"; "a\000b"; "a b"; "ab-"; "\xff"; "a\xff" ]
+
+let%test_unit "every text against every other one" =
+  let ask of_ collation =
+    let selectors () = List.concat_map (fun text -> List.map (fun op -> d [ ("t", d [ (op, Bson.str text) ]) ]) [ "$eq"; "$lt"; "$gte" ]) texts in
+    agree ?collation ~rounds:1 ~documents:(fun () -> List.map (fun text -> d [ ("t", Bson.str text) ]) texts) ~selectors ~of_ ()
+  in
+  List.iter2 ask [ 10; 10; 10; 10; 0 ] collations
 
 let%test_unit "so do places" =
   Random.init 5;
@@ -76,10 +98,11 @@ let%test_unit "so do places" =
   let asked ?(field = "p") on_what () = Bson.doc [ (field, on_what (at ())) ] in
   let place ~points () = Bson.doc [ ("n", Random_bson.document 2); ("p", Random_places.place ~points (at ())) ] in
   let several () = Bson.doc [ ("p", Bson.array (Random_places.some 3 (place ~points:true))) ] in
-  agree ~rounds:20 ~document:(place ~points:true) ~selector:(asked Random_places.on_earth) ~of_:20 ();
-  agree ~rounds:20 ~document:(place ~points:true) ~selector:(asked Random_places.on_map_only) ~of_:20 ();
-  agree ~rounds:10 ~document:(place ~points:false) ~selector:(asked Random_places.on_earth) ~of_:3 ();
-  agree ~rounds:10 ~document:several ~selector:(asked ~field:"p.p" Random_places.on_earth) ~of_:20 ()
+  let agree rounds document selector of_ = agree ~rounds ~documents:(fifty document) ~selectors:(hundred selector) ~of_ () in
+  agree 20 (place ~points:true) (asked Random_places.on_earth) 20;
+  agree 20 (place ~points:true) (asked Random_places.on_map_only) 20;
+  agree 10 (place ~points:false) (asked Random_places.on_earth) 3;
+  agree 10 several (asked ~field:"p.p" Random_places.on_earth) 20
 
 (* the pairs of a shape *)
 let rec corners : Bson.t -> (float * float) list = function
@@ -94,7 +117,7 @@ let%test_unit "and which shapes have a point, that an index has vouched for" =
   let towns = towns 3 and there = ref [] in
   let rec document () =
     let shape = with_inside (somewhere towns) (any_size (-4.) 1.) in
-    if Query.Geo.places shape = [] then document () else (there := List.take 1000 (corners shape @ !there); d [ ("p", shape) ])
+    if Query.Geo.places shape = [] then document () else (there := List.filteri (fun k _ -> k < 1000) (corners shape @ !there); d [ ("p", shape) ])
   in
   (* close to a corner, as far east or as far north, or anywhere there *)
   let point () =
@@ -102,7 +125,8 @@ let%test_unit "and which shapes have a point, that an index has vouched for" =
     let east, north = match Random.int 4 with 0 -> (0., 1.) | 1 -> (1., 0.) | _ -> (1., 1.) and far = any_size (-7.) 0.5 in
     on_map (x +. (east *. between (-.far) far), y +. (north *. between (-.far) far))
   in
-  agree ~vouched:[ "p" ] ~rounds:40 ~document ~selector:(fun () -> d [ ("p", of_ "$geoIntersects" "$geometry" (geojson "Point" (pair (point ())))) ]) ~of_:5 ()
+  let selector () = d [ ("p", of_ "$geoIntersects" "$geometry" (geojson "Point" (pair (point ())))) ] in
+  agree ~vouched:[ "p" ] ~rounds:40 ~documents:(fifty document) ~selectors:(hundred selector) ~of_:5 ()
 
 (* ranges of keys that are asked in any way, against a list *)
 let%test_unit "scans" =
@@ -243,7 +267,8 @@ let answer f = match f () with ids -> Ok ids | exception Query.Refused.Refused (
 let%test_unit "sorting" =
   Random.init 4;
   with_table (fun txn table ->
-      for round = 1 to 150 do
+      for round = 1 to 250 do
+        let vars = vars (Random_bson.pick (None :: None :: collations)) in
         L.clear txn table;
         let n = if round mod 50 = 0 then 9000 else Random.int 60 in
         let docs = List.init n (fun _ -> Random_bson.document 2) in
@@ -252,7 +277,7 @@ let%test_unit "sorting" =
         let docs = List.map (fun raw -> (Raw.key raw, Raw.decode raw)) raws in
         for _ = 1 to if n > 1000 then 3 else 20 do
           let fields = List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (1 + Random.int 2) (fun _ -> (Random_bson.path (), Bson.Int (Random_bson.pick [ 1; -1 ])))) in
-          match Query.Sorter.compile (Bson.Document (List.filter (fun (name, _) -> name <> "") fields)) with
+          match Query.Sorter.compile ~vars (Bson.Document (List.filter (fun (name, _) -> name <> "") fields)) with
           | exception Query.Refused.Refused _ -> ()
           | order ->
             let skip = Random_bson.pick [ 0; 0; 3 ] and limit = Random_bson.pick [ max_int; 1; 7; 500; 5000 ] in
@@ -273,8 +298,8 @@ let%test_unit "sorting" =
         done
       done)
 
-let grouped raws by =
-  let group = Group.create by in
+let grouped ?collation raws by =
+  let group = Group.create ?collation by in
   Fun.protect ~finally:(fun () -> Group.close group) (fun () -> if Group.add group raws then Some (List.of_seq (Group.result group)) else None)
 
 let%test_unit "groups of many fields, with many sums" =
@@ -298,7 +323,9 @@ let%test_unit "grouping and distinct" =
   Random.init 5;
   let in_c = ref 0 and asked = ref 0 in
   with_table (fun txn table ->
-      for _ = 1 to 600 do
+      for _ = 1 to 800 do
+        let vars = vars (Random_bson.pick (None :: None :: collations)) in
+        let collation = vars.collation in
         L.clear txn table;
         List.iteri (fun n d -> L.put txn table (key n) (Codec.encode d)) (List.init (Random.int 10) (fun _ -> Random_bson.document 2));
         let raws = all txn table () in
@@ -307,24 +334,60 @@ let%test_unit "grouping and distinct" =
           incr asked;
           let compare got =
             incr in_c;
-            let got = match by with Group.Values _ -> List.sort Bson.compare got | Fields _ -> got in
+            let by_order a b = Bson.compare (Query.Collation.value collation a) (Query.Collation.value collation b) in
+            let got = match by with Group.Values _ -> List.sort by_order got | Fields _ -> got in
             same (show what) ~expected:(Array (expected ())) ~got:(Array got)
           in
-          Option.iter compare (grouped raws by)
+          Option.iter compare (grouped ?collation raws by)
         in
         for _ = 1 to 20 do
           let field () = Bson.String ("$" ^ Random_bson.path ()) in
           let id = match Random.int 5 with 0 -> Bson.Null | 1 -> Bson.doc [ ("x", field ()); ("y", field ()) ] | _ -> field () in
           let fold n = (Printf.sprintf "f%d" n, Bson.doc [ (Random_bson.pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], field ()) ]) in
           let stage = Bson.doc [ ("$group", Bson.doc (("_id", id) :: ("n", Bson.doc [ ("$sum", Int 2) ]) :: List.init (Random.int 4) fold)) ] in
-          (match Query.Aggregate.compile [ stage ] with
+          (match Query.Aggregate.compile ~vars [ stage ] with
            | exception Query.Refused.Refused _ -> ()
            | pipeline ->
              let in_place (by, _) = compare_with stage (Fields by) (fun () -> Query.Aggregate.run pipeline (List.to_seq docs)) in
              Option.iter in_place (Query.Aggregate.grouping pipeline));
           let path = Random_bson.path () in
-          compare_with (String path) (Values (Query.Path.parse path)) (fun () -> Query.Distinct.values (Query.Path.parse path) (List.to_seq docs))
+          compare_with (String path) (Values (Query.Path.parse path)) (fun () -> Query.Distinct.values ?collation (Query.Path.parse path) (List.to_seq docs))
         done
+      done);
+  check (Printf.sprintf "C did %d of %d" !in_c !asked) (2 * !in_c > !asked)
+
+(* those of the documents that C takes, and how many it takes *)
+let compare_entries txn table spec docs =
+  L.clear txn table;
+  let entries = Filling.create () in
+  let encoded = List.mapi (fun n doc -> (key n, Codec.encode doc)) docs in
+  let taken = List.filter (fun (id, bytes) -> Filling.take_new entries spec ~id bytes) encoded in
+  Filling.put_down entries txn table;
+  let one (id, bytes) =
+    let { Query.Key.keys; _ } = Query.Key.entries spec (Codec.decode bytes) in
+    List.iter (fun entry -> check (Printf.sprintf "of %s" (show (Codec.decode bytes))) (L.get txn table (entry ^ id) = Some id)) keys;
+    List.length keys
+  in
+  check_eq "how many entries" ~show:string_of_int ~expected:(List.fold_left (fun n doc -> n + one doc) 0 taken) ~got:(L.entries txn table);
+  List.length taken
+
+let%test_unit "entries of an index" =
+  Random.init 8;
+  let in_c = ref 0 and asked = ref 0 in
+  with_table (fun txn table ->
+      let of_texts collation =
+        let spec = Query.Key.spec ~name:"i" ?collation:(vars collation).collation (d [ ("t", Bson.int 1) ]) in
+        compare_entries txn table spec (List.map (fun text -> d [ ("t", Bson.str text) ]) texts)
+      in
+      check "of plain texts" (List.for_all2 (fun collation most -> of_texts collation >= most) (None :: collations) [ 190; 180; 180; 180; 180; 0 ]);
+      let field () = (Random_bson.path (), Bson.int (Random_bson.pick [ 1; -1 ])) in
+      for _ = 1 to 2000 do
+        let { Query.Vars.collation; _ } = vars (Random_bson.pick (None :: None :: collations)) in
+        match Query.Key.spec ~name:"i" ~sparse:(Random.bool ()) ?collation (d (List.init (1 + Random.int 2) (fun _ -> field ()))) with
+        | exception Query.Refused.Refused _ -> ()
+        | spec ->
+          asked := !asked + 8;
+          in_c := !in_c + compare_entries txn table spec (List.init 8 (fun _ -> Random_bson.document 2))
       done);
   check (Printf.sprintf "C did %d of %d" !in_c !asked) (2 * !in_c > !asked)
 

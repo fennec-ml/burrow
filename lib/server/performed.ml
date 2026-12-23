@@ -61,13 +61,13 @@ let nowhere = { stages = None; keys = 0; documents = 0 }
 (* What was refused before it looked for something has no plan, and nor has a pipeline that begins with something else than a
    collection. *)
 let found (ask : Ask.t) effort ~given ~failed asked_of =
-  let look = List.nth_opt (Effort.looks effort) 0 in
+  let looks = Effort.looks effort in
   let shown () =
     let asked = asked_of () in
-    let plan = match look with Some look -> Some look.plan | None -> Asked.plan ask asked in
-    Asked.stages asked ~work:{ look; given } plan
+    let plan = match looks with look :: _ -> Some look.plan | [] -> Asked.plan ask asked in
+    Asked.stages asked ~work:{ looks; given } plan
   in
-  if failed <> None && look = None then nowhere
+  if failed <> None && List.is_empty looks then nowhere
   else
     match shown () with
     | stages -> let keys, documents = Stages.examined stages effort in { stages = Some stages; keys; documents }
@@ -140,8 +140,8 @@ let of_bulk op =
   let selector = Fields.object_ op "filter" and field name = Option.fold ~none:[] ~some:(fun v -> [ (name, v) ]) (Bson.get op name) in
   match op with
   | Document (("update", _) :: _) ->
-    Bson.Document ([ ("q", selector); ("u", Option.value ~default:Bson.Null (Bson.get op "updateMods")) ] @ List.concat_map field [ "multi"; "upsert"; "sort"; "hint" ])
-  | _ -> Bson.Document ([ ("q", selector); ("limit", Bson.Int (if Fields.flag op "multi" then 0 else 1)) ] @ field "hint")
+    Bson.Document ([ ("q", selector); ("u", Option.value ~default:Bson.Null (Bson.get op "updateMods")) ] @ List.concat_map field [ "multi"; "upsert"; "sort"; "hint"; "collation" ])
+  | _ -> Bson.Document ([ ("q", selector); ("limit", Bson.Int (if Fields.flag op "multi" then 0 else 1)) ] @ field "hint" @ field "collation")
 
 let changed effort (s : Bson.t) (did : Retries.result) =
   let is_new = did.upserted <> None in

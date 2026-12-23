@@ -1,6 +1,6 @@
 open Query.Text_index
 
-type query = { fields : Fields.t; search : Search.t; prefix : string }
+type query = { fields : Fields.t; search : Search.t; prefix : string; every : bool }
 
 (* ---- what is asked of the index --------------------------------------------------------------------------------- *)
 
@@ -98,15 +98,16 @@ type window = {
 let window () =
   { scores = Array.make at_once 0.; shown = Array.make at_once 0; places = Array.make at_once []; strings = Array.make at_once [||] }
 
-let each_until lookup next f reader =
+(* of the word that is [at] this place among those that are looked for *)
+let each_until lookup ~at next f reader =
   while Postings.document reader < next do
-    lookup.passed <- lookup.passed + 1;
+    lookup.passed.(at) <- lookup.passed.(at) + 1;
     f (Postings.document reader);
     Postings.next reader
   done
 
 (* Several forms of a term may be in one document, and what it adds to the score depends on all of them. *)
-let add_term t w documents forms =
+let add_term t w documents at forms =
   let first = Documents.first documents in
   let touched = ref [] in
   let add_places slot (places : Postings.places) =
@@ -126,7 +127,7 @@ let add_term t w documents forms =
       end
       else if Documents.is_there documents number then w.scores.(slot) <- 0.
     in
-    each_until t.lookup (first + at_once) see reader
+    each_until t.lookup ~at (first + at_once) see reader
   in
   List.iter read forms;
   let score slot =
@@ -150,8 +151,9 @@ let next_window t part w =
     Array.fill w.scores 0 at_once (-1.);
     Array.fill w.shown 0 at_once 0;
     Array.fill w.strings 0 at_once [||];
-    List.iter (add_term t w documents) part.terms;
-    List.iter (each_until t.lookup (first + at_once) (fun number -> if number >= first then w.scores.(number - first) <- -1.)) part.not_terms;
+    List.iteri (add_term t w documents) part.terms;
+    let exclude number = if number >= first then w.scores.(number - first) <- -1. in
+    List.iter (each_until t.lookup ~at:(List.length part.terms) (first + at_once) exclude) part.not_terms;
     let candidate slot =
       let score = w.scores.(slot) and shown = w.shown.(slot) in
       if score < 0. || List.exists (shows shown) t.not_phrases then None else Some { number = first + slot; score; shown }
@@ -159,8 +161,8 @@ let next_window t part w =
     Some (List.filter_map candidate (List.init at_once Fun.id))
   end
 
-(* those after a number *)
-let candidates ~after t =
+(* those after a number that have one of the terms *)
+let with_terms ~after t =
   let w = window () in
   let of_part (segment : Segment.t) =
     let part = open_part t segment in
@@ -171,6 +173,19 @@ let candidates ~after t =
   in
   let parts = List.filter (fun (segment : Segment.t) -> segment.next > after + 1) (Shelf.parts t.shelf) in
   Seq.drop_while (fun { number; _ } -> number <= after) (Seq.concat_map of_part (List.to_seq parts))
+
+(* or all that are there *)
+let every ~after t =
+  let one number =
+    if not (Documents.is_there (around t number) number) then None
+    else begin
+      t.lookup.passed.(0) <- t.lookup.passed.(0) + 1;
+      Some { number; score = 0.; shown = 0 }
+    end
+  in
+  Seq.filter_map one (Seq.take (Shelf.next t.shelf - after - 1) (Seq.ints (after + 1)))
+
+let candidates ~after t = if t.query.every then every ~after t else with_terms ~after t
 
 (* ---- which of them it is about ---------------------------------------------------------------------------------------------- *)
 

@@ -4,8 +4,7 @@ open Query
 let at_a_time = 1000
 
 let copy ask (from, tx, c) (there, tx') name =
-  let target = Engine.collection there name in
-  Engine.create_collection there ~tx:tx' target ?validation:(Engine.validation c) ~images:(Engine.has_images c) ~kind:(Engine.kind c) ();
+  let target = Creating.copy there ~tx:tx' c name in
   List.iter (fun spec -> Engine.create_indexes there ~tx:tx' target [ spec ]) (Engine.indexes ~tx c);
   let documents = Engine.cursor from c (Bson.doc []) in
   while not (Engine.at_end documents) do

@@ -18,9 +18,11 @@ type t = private {
   move : at:int -> before:Bson.t option -> after:Bson.t option -> t;
       (** A document was, or is now, at this place.
           @raise Query.Refused.Refused if another has a key of a unique index, or no index can hold it *)
-  find : ids:Entries.t -> docs:Docs.t -> Query.Matcher.t -> Query.Sorter.t -> reading:bool -> wanted:int -> found option;
-      (** [ids] has the places by the [_id], and the rest is as {!Query.Plan.choose} has it. [None] if it is best to look at all
-          documents as they were inserted. *)
+  find :
+    collation:Query.Collation.t option -> ids:Entries.t -> docs:Docs.t -> ?scored:bool -> Query.Matcher.t -> Query.Sorter.t -> reading:bool ->
+    wanted:int -> found option;
+      (** [ids] has the places by the [_id], as [collation] has that, and the rest is as {!Query.Plan.choose} has it. [None] if it is best to
+          look at all documents as they were inserted. [scored] documents come with how well they answer the [$text], see {!Query.Scored}. *)
 }
 
 val specs : t -> Query.Key.spec list

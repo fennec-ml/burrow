@@ -17,9 +17,11 @@ let damage dir =
   ignore (Store.commit txn);
   Store.close store
 
+let with_commands_of dir f = with_server ~dir (fun server -> f (fun command -> Client.run (server.connect ()) ~db:"t" command))
+
 let%test_unit "an index that lost an entry is found and repaired" =
   let dir = directory () in
-  let with_commands f = with_server ~dir (fun server -> f (fun command -> Client.run (server.connect ()) ~db:"t" command)) in
+  let with_commands f = with_commands_of dir f in
   with_commands fill;
   damage dir;
   with_commands (fun run ->
@@ -37,6 +39,25 @@ let%test_unit "an index that lost an entry is found and repaired" =
       is "all made anew" "nIndexes" (i 2) (run [ ("reIndex", s "a") ]);
       is "and sound" "valid" yes (run [ ("validate", s "a") ]);
       refused 26 (fun () -> run [ ("reIndex", s "none") ]))
+
+(* for MongoDB each term of a document is an entry *)
+let%test_unit "a text index, too" =
+  Burrow_text.install ();
+  let dir = directory () in
+  let with_commands f = with_commands_of dir f in
+  let mail id text = d [ ("_id", i id); ("x", s text) ] in
+  with_commands (fun run ->
+      ignore (run [ ("insert", s "a"); ("documents", l [ mail 1 "green tea"; mail 2 "the"; mail 3 "coffee and tea" ]) ]);
+      ignore (run [ ("createIndexes", s "a"); ("indexes", l [ d [ ("key", d [ ("x", s "text") ]); ("name", s "words") ] ]) ]);
+      let found = run [ ("validate", s "a") ] in
+      is "it is sound" "valid" yes found;
+      is "all terms" "keysPerIndex" (d [ ("_id_", i 3); ("words", i 4) ]) found;
+      is "several of one document" "indexDetails.words.isMultikey" yes found);
+  damage dir;
+  with_commands (fun run ->
+      is "one without words is not missing" "errors" (l [ s "words: documents that are not in it as they are: 2" ]) (run [ ("validate", s "a") ]);
+      is "repaired" "keysPerIndex.words" (i 4) (run [ ("validate", s "a"); ("repair", yes) ]);
+      is "and sound" "valid" yes (run [ ("validate", s "a") ]))
 
 let%test_unit "a member of a replica set does not rebuild" =
   with_server ~replica_set:(Burrow_server.replica_set "rs") (fun server ->

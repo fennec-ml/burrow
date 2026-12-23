@@ -40,7 +40,7 @@ let state () =
 
 let edit s f = s.memory <- s.memory.edited f
 let write s ~gone ~come =
-  edit s (fun table -> s.index.write table ~gone ~come:(List.map (fun (id, (prefix, value)) -> { Text_index.id; prefix; value }) come));
+  edit s (fun table -> s.index.write table ~gone ~come:(List.map (fun (id, (prefix, value)) -> { Text_index.id; prefix; value; size = 0 }) come));
   s.living <- List.fold_left (fun living id -> Map.remove id living) s.living gone;
   s.living <- List.fold_left (fun living (id, d) -> Map.add id d living) s.living come
 
@@ -49,7 +49,7 @@ let tidy s =
   edit s (fun table -> over := s.index.tidy table);
   !over
 
-let lookup s = { Text_index.table = s.memory.table; document = (fun id -> Option.map snd (Map.find_opt id s.living)); passed = 0 }
+let lookup s search = Text_index.lookup search s.memory.table (fun id -> Option.map snd (Map.find_opt id s.living))
 
 let change s prefixes =
   let fresh () = s.last <- s.last + 1; string_of_int s.last in
@@ -80,8 +80,8 @@ let rec found (reading : Text_index.reading) lookups =
 let compare_all s prefix =
   let asked = asked () in
   let search = s.index.search (Text_index.asked asked) in
-  let expected = expected s search prefix and one = lookup s in
-  let lookups = pick [ (fun () -> one); (fun () -> lookup s) ] in
+  let expected = expected s search prefix and one = lookup s search in
+  let lookups = pick [ (fun () -> one); (fun () -> lookup s search) ] in
   let is what l = check_eq (Bson.to_string asked ^ ": " ^ what) ~show ~expected ~got:(List.sort compare l) in
   let best = found (search.best ~prefix) lookups in
   is "all" (found (search.all ~prefix ~scored:true) lookups);
@@ -108,12 +108,31 @@ let%test_unit "others write while somebody reads" =
     for _ = 1 to 5 do change s [ "" ] done;
     let search = s.index.search (Text_index.asked (asked ())) in
     let before = expected s search "" and was = s.living in
-    let lookups () = if Random.int 10 = 0 then change s [ "" ]; lookup s in
+    let lookups () = if Random.int 10 = 0 then change s [ "" ]; lookup s search in
     let found = found (pick [ search.best ~prefix:""; search.all ~prefix:"" ~scored:true ]) lookups in
     let stays (id, _) = match (Map.find_opt id was, Map.find_opt id s.living) with Some a, Some b -> a == b | _ -> false in
     let sorted l = List.sort compare l in
     check_eq "what nobody has changed is found" ~show ~expected:(sorted (List.filter stays before)) ~got:(sorted (List.filter stays found));
     check "nothing twice, and nothing else" (List.for_all (fun f -> List.mem f before) found && List.length (List.sort_uniq compare found) = List.length found)
+  done
+
+(* how many terms each document has in it, and how many documents it has besides *)
+let inspected s =
+  let there = s.index.inspect s.memory.table in
+  let terms = List.map (fun (id, (prefix, value)) -> there.terms { Text_index.id; prefix; value; size = 0 }) (Map.bindings s.living) in
+  (terms, there.others ())
+
+let%test_unit "it is right until something of it is lost" =
+  for seed = 1 to 60 do
+    Random.init seed;
+    let s = state () in
+    for _ = 1 to 8 do change s [ "x"; "y" ] done;
+    write s ~gone:[] ~come:[ ("one more", ("x", Bson.doc [ ("a", Bson.str "house") ])) ];
+    let right = (List.map (fun (_, (_, doc)) -> Some (List.length (s.index.terms doc))) (Map.bindings s.living), 0) in
+    check "right" (inspected s = right);
+    let key, _ = pick (List.of_seq (s.memory.table.from "")) in
+    edit s (fun table -> table.remove key);
+    check (Printf.sprintf "seed %d: not without %S" seed key) (inspected s <> right)
   done
 
 let () = exit (run ())

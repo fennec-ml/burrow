@@ -43,7 +43,7 @@ type memory = {
 type lookup = {
   table : table;
   document : string -> Bson.t option;  (** by its id, for what the index cannot tell *)
-  mutable passed : int;  (** goes up by one for each entry of the index that is looked at: a word of a document *)
+  passed : int array;  (** for each word that is looked for how many of its entries, one for each document with it, and at the end those of words that are excluded *)
 }
 
 type found = {
@@ -57,13 +57,21 @@ type reading = { next : lookup -> (found * reading) option }
     found, and nothing twice. *)
 
 type search = {
+  words : int;  (** that are looked for *)
   score : Bson.t -> float option;  (** how well a document answers, if it does: this looks at the document and at no index *)
   count : prefix:string -> lookup -> int;
   all : prefix:string -> scored:bool -> reading;  (** in the order in which they were written *)
   best : prefix:string -> reading;  (** the best first *)
+  in_full : Bson.t;  (** what [$text] was given, with what it can be given besides as the index has it *)
   explained : Bson.t;  (** as MongoDB shows how it understood it *)
 }
 (** A [$text] as one index understands it. The prefix is the one of {!type-document}. *)
+
+val lookup : search -> table -> (string -> Bson.t option) -> lookup
+(** In which nothing was looked at yet. *)
+
+val places : search -> int
+(** How many numbers {!lookup} has in [passed]. *)
 
 (** {2 An index} *)
 
@@ -71,10 +79,16 @@ type document = {
   id : string;
   prefix : string;  (** the values of the ordinary fields before the texts, which only a search with the same finds *)
   value : Bson.t;
+  size : int;  (** of its texts in bytes, as {!type-t} says *)
 }
 
 val prefix : Bson.t list -> string * bool
 (** Of these values, and whether that is all of them: of very long ones it is the beginning. *)
+
+type inspection = {
+  terms : document -> int option;  (** how many different ones there are of this document, or nothing if the index does not have just the words that it has *)
+  others : unit -> int;  (** how many documents the index has that nobody has asked for *)
+}
 
 type t = {
   keys : Bson.t;  (** as MongoDB lists them, with [_fts] and [_ftsx] in the place of the texts *)
@@ -82,14 +96,18 @@ type t = {
   before : int;  (** so many of them stand before the texts *)
   options : (string * Bson.t) list;  (** all that can be said of it, also what was not *)
   reads : string list option;  (** the fields, by their first names, that the texts are in, or all *)
-  check : Bson.t -> unit;
-      (** @raise Refused.Refused for a document that no index can hold, since it says it is in a language that there is not *)
+  size : Bson.t -> int;
+      (** How many bytes of text a document has.
+          @raise Refused.Refused for one that no index can hold, since it says it is in a language that there is not *)
+  terms : Bson.t -> (string * float) list;  (** the terms in it, each with its score: no two documents have one of them in common where the index is [unique] *)
   same : Bson.t -> Bson.t -> bool;  (** whether two documents have the same texts *)
   number : table -> string -> int option;  (** of the document with this id, if it is in it: one without any words is not *)
   write : table -> gone:string list -> come:document list -> unit;
       (** One that has changed goes and comes. Several at once are much less work than one by one. *)
   tidy : table -> bool;  (** after many have come: a part of what makes searching faster, until it says that nothing is left to do *)
+  inspect : table -> inspection;  (** whether it is as it should be. This reads all of it *)
   search : asked -> search;  (** @raise Refused.Refused for a language that there is not *)
+  everything : unit -> search;  (** what finds every document that is in it, without a [$text]: for who insists on this index *)
   memory : memory;  (** an empty one *)
 }
 

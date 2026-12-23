@@ -1,8 +1,6 @@
 open Refused
 open Term
 
-type nonrec vars = vars
-
 (* ---- paths ------------------------------------------------------------------------- *)
 
 let rec field name = function [] -> missing | (k, v) :: rest -> if Bson.same_name k name then v else field name rest
@@ -33,10 +31,10 @@ let along names = function
     | _ -> Computed (fun env -> at env names (f env)))
 
 (* The clock is asked once, when the time is first wanted. *)
-let at_one_time vars = if List.mem_assoc "NOW" vars then vars else ("NOW", ref missing) :: vars
+let at_one_time (vars : Vars.t) = if List.mem_assoc "NOW" vars.named then vars else Vars.and_ [ ("NOW", ref missing) ] vars
 
 let now scope =
-  let time = List.assoc "NOW" scope.vars in
+  let time = List.assoc "NOW" scope.vars.named in
   match !time with
   | Date ms -> ms
   | _ -> let ms = !Calendar.now () in time := Date ms; ms
@@ -47,10 +45,10 @@ let variable scope name =
     scope.frame.used <- t :: scope.frame.used;
     t
   | None -> (
-    match (name, List.assoc_opt name scope.vars) with
+    match (name, List.assoc_opt name scope.vars.named) with
     | "NOW", _ -> Constant (Date (now scope))
     | _, Some cell -> Computed (fun _ -> !cell)
-    | ("ROOT" | "CURRENT"), None -> if Scored.is_known scope.vars then Computed (fun env -> Scored.bare env.root) else Computed (fun env -> env.root)
+    | ("ROOT" | "CURRENT"), None -> if scope.vars.scored then Computed (fun env -> Scored.bare env.root) else Computed (fun env -> env.root)
     | "REMOVE", None -> Constant missing
     | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
     | "USER_ROLES", None -> Constant (Array [])
@@ -67,7 +65,7 @@ let path scope s =
   else if s = "$" then refuse 16872 "'$' is no path"
   else
     (* CURRENT is one of its names *)
-    match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars) with
+    match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars.named) with
     | [ name ], false -> Computed (fun env -> match env.root with Document d -> field name d | _ -> missing)
     | names, _ -> along names (variable scope "CURRENT")
 
@@ -119,7 +117,7 @@ and term scope (e : Bson.t) =
 
 type t = { term : Term.t; size : int }
 
-let compile ?(vars = []) ?(late = false) e =
+let compile ?(vars = Vars.none) ?(late = false) e =
   let frame = { size = 0; failed = None; used = [] } in
   let term = build { vars = at_one_time vars; locals = []; depth = 0; late; frame; build } e in
   Option.iter raise frame.failed;

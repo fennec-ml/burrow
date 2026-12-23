@@ -3,6 +3,7 @@
 //
 //     NODE_PATH=(where `mongodb` is installed)/node_modules node _build/default/test/js/driver.mjs mongodb://127.0.0.1 > test/js/driver.txt
 
+import "./check.mjs";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { Database, EJSON } from "../../npm/index.js";

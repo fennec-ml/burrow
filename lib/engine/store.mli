@@ -46,10 +46,17 @@ val confirm : t -> int -> unit
 (** What the transaction with this number has to wait for once it is committed: for the disk if this is [Full], and else for
     nothing. All who wait at a time wait for the same. *)
 
+val is_saved : t -> int -> bool
+(** Whether that transaction is on the disk already, as far as somebody has waited for it and this is [Relaxed]. *)
+
+val let_rest : t -> unit
+(** Waits for some milliseconds if the disk was asked for that just now. Whoever only reads does so before he asks again: with many who
+    write it has several times as much to take otherwise. *)
+
 val durability : t -> durability
 
 val saving : t -> bool
-(** Whether somebody waits for the disk. *)
+(** Whether somebody waits for the disk as each write does, which is so with [Full] only. *)
 
 (** {2 Several processes}
 

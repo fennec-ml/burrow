@@ -14,6 +14,8 @@ open Burrow
 type asked = {
   ns : string;
   kind : Kind.t;
+  on_id : Query.Key.spec;  (** see {!Engine.on_id} *)
+  vars : Query.Vars.t;
   selector : Bson.t;
   sort : Bson.t;
   skip : int;
@@ -22,12 +24,13 @@ type asked = {
   hint : string option;  (** the index that was asked for *)
   min : Bson.t option;  (** and from where to where *)
   max : Bson.t option;
+  scored : bool;  (** whether anything asks how well a document answers a [$text] *)
 }
 
 type plan = Query.Plan.about Query.Plan.t
 
-type work = { look : Effort.look option; given : int }
-(** What was read, and how many documents came out in the end. *)
+type work = { looks : Effort.look list; given : int }
+(** What was read, the plan that is shown among it, and how many documents came out in the end. *)
 
 type t
 

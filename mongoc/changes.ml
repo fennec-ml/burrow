@@ -1,5 +1,6 @@
 type feed = {
   live : Live.t;
+  mutable collation : Query.Collation.t option option; (* the default one of the collection, once it was asked for *)
   mutable watched : bool; (* the open stream has it *)
   mutable unused : float; (* since when nobody observes it *)
   mutable written : Client.time; (* when this program last wrote to it *)
@@ -14,7 +15,7 @@ type t = {
   mutable waiting : (feed * (unit, exn) result Eio.Promise.u) list; (* for a stream with it *)
   bell : Eio.Condition.t; (* rings when somebody does *)
   mutable heard : Client.time; (* all until then has been told *)
-  mutable exact : bool; (* the server reads as of a given time *)
+  mutable exact : bool; (* the server reads the state of a moment ago *)
 }
 
 let locked t f = Mutex.protect t.lock f
@@ -63,7 +64,10 @@ let feeds_of t event =
   let name field = Option.bind (Bson.get event field) (fun ns -> Bson.get_string ns "coll") in
   List.filter_map (Hashtbl.find_opt t.feeds) (List.filter_map name [ "ns"; "to" ])
 
-let enqueue feed ~at news = Fanout.enqueue_or (Live.fan feed.live) ~most ~instead:(Live.Again at) news
+(* What was dropped can come again with another collation. *)
+let enqueue feed ~at (news : Live.news) =
+  (match news with Again _ -> feed.collation <- None | Written _ -> ());
+  Fanout.enqueue_or (Live.fan feed.live) ~most ~instead:(Live.Again at) news
 
 (* One collection with a slow query does not hold up the others. *)
 let pump ~sw feeds = List.iter (fun feed -> Eio.Fiber.fork ~sw (fun () -> Fanout.pump (Live.fan feed.live))) feeds
@@ -120,19 +124,11 @@ let move place token =
     place.moved <- true
   end
 
-(* A token begins with its time. *)
-let time_of_token token =
-  match Option.bind token (fun token -> Bson.get_string token "_data") with
-  | Some data when String.length data >= 18 && String.starts_with ~prefix:"82" data -> (
-    let number from = int_of_string_opt ("0x" ^ String.sub data from 8) in
-    match (number 2, number 10) with Some seconds, Some i -> Client.moment seconds i | _ -> Client.never)
-  | _ -> Client.never
-
 let rec last = function [] -> None | [ event ] -> Some event | _ :: events -> last events
 
-(* Reads until there are more collections to watch, or fewer. *)
-let follow t ~sw place first =
-  let rec go name (answer, rest) =
+(* Reads until there are more collections to watch, or fewer. What was before [begins] nobody has told, but it was read. *)
+let follow t ~sw place ?begins first =
+  let rec go ?begins name (answer, rest) =
     let id, events, coll = Client.cursor answer name in
     deliver t ~sw events;
     let token = Option.bind (Bson.get answer "cursor") (fun c -> Bson.get c "postBatchResumeToken") in
@@ -140,7 +136,7 @@ let follow t ~sw place first =
     (* All changes of a transaction have one time, and need not come in one answer. If this one ends with an event and not behind it,
        it is asked at once whether that was all. *)
     let is_all = match last events with Some event -> Bson.get event "_id" <> token | None -> true in
-    let at = time_of_token token in
+    let at = match begins with Some at -> at | None -> Client.time_of_token token in
     come_to t (if is_all then at else at - 1);
     Option.iter (more id coll ~patience:(if is_all then patience else 1)) rest
   and more id coll ~patience rest =
@@ -152,7 +148,7 @@ let follow t ~sw place first =
       Option.iter (go "nextBatch")
         (Eio.Fiber.first ~combine (fun () -> Some (Client.ask_there rest News ~db:t.db command)) (fun () -> until_wanted t; None))
   in
-  go "firstBatch" first
+  go ?begins "firstBatch" first
 
 (* With the lock: who waited for these need not any more. *)
 let take_waiting t feeds =
@@ -183,13 +179,10 @@ let rec run t ~sw place =
     let resumed = place.token <> None in
     match open_stream t names ~after:place.token with
     | (answer, _) as first -> (
-      if not resumed then begin
-        let at = Client.stamp answer "operationTime" in
-        all_again t ~sw ~at;
-        come_to t at
-      end;
+      let begins = if resumed then None else Some (Client.told answer) in
+      Option.iter (fun at -> all_again t ~sw ~at) begins;
       opened t feeds;
-      try follow t ~sw place first with
+      try follow t ~sw place ?begins first with
       | Client.Unreachable _ -> ()
       | Query.Refused.Refused _ -> if place.moved then place.moved <- false else place.token <- None)
     | exception Query.Refused.Refused _ when resumed -> place.token <- None (* the server does not remember that far back *)
@@ -215,7 +208,7 @@ let failed = function Client.Unreachable _ | Query.Refused.Refused _ -> Eio_unix
 
 let new_feed () =
   let live = Live.create ~remember:true ~each:(Eio.Fiber.List.iter ~max_fibers:at_once (fun f -> f ())) ~failed () in
-  { live; watched = false; unused = 0.; written = Client.never; fences = [] }
+  { live; collation = None; watched = false; unused = 0.; written = Client.never; fences = [] }
 
 (* From any domain. *)
 let feed t name =
@@ -237,33 +230,42 @@ let feed t name =
   if Option.is_some opened then Eio.Condition.broadcast t.bell;
   match Option.map Eio.Promise.await opened with None | Some (Ok ()) -> feed | Some (Error e) -> raise e
 
-(* What was committed until that time and nothing later: so what a change stream tells of is in it, or not, by its time. Nor can it
-   be rolled back when another server takes over. One that does not read like this, such as ours, reads what there is by now. *)
-let rec documents t command ~at =
-  let concern level field = [ ("readConcern", Bson.Document [ ("level", str level); (field, Client.timestamp at) ]) ] in
-  let find concern = Client.all (Client.any t.client) Read ~db:t.db (command @ concern) in
-  if at = Client.never then find []
-  else if not t.exact then find (concern "majority" "afterClusterTime")
-  else
-    try find (concern "snapshot" "atClusterTime")
-    with Query.Refused.Refused (72, _) ->
-      t.exact <- false;
-      documents t command ~at
-
-let rec read t command =
+(* With all that this program knows of. *)
+let documents t command ~level ~field =
   let at = Client.time t.client in
-  match documents t command ~at with
-  | docs -> (at, List.map (fun doc -> (Observer.nowhere, doc)) docs)
-  | exception Query.Refused.Refused ((239 | 246), _) -> read t command (* too long ago by now *)
+  let concern = if at = Client.never then [] else [ ("readConcern", Bson.Document [ ("level", str level); (field, Client.timestamp at) ]) ] in
+  (at, List.map (fun doc -> (Observer.nowhere, doc)) (Client.all (Client.any t.client) Read ~db:t.db (command @ concern)))
+
+(* What was committed until that time and nothing later: so what a change stream tells of is in it, or not, by its time. Nor can it
+   be rolled back when another server takes over. If that is too long ago, the refusal has told of a later one. *)
+let rec read ?(again = false) t command =
+  if t.exact then
+    try documents t command ~level:"snapshot" ~field:"atClusterTime" with
+    | Query.Refused.Refused (246, _) -> read t command (* there was no such collection, or index, until then *)
+    | Query.Refused.Refused (239, _) when not again -> read ~again:true t command
+    | Query.Refused.Refused ((72 | 123 | 239), _) ->
+      t.exact <- false;
+      read t command
+  else begin
+    (* One that keeps no earlier states, such as ours, reads what there is by now. The later the time that this counts from, the less is told
+       again of what was in it already. *)
+    ignore (Client.ask (Client.any t.client) Read ~db:t.db [ ("ping", Int 1) ]);
+    documents t command ~level:"majority" ~field:"afterClusterTime"
+  end
 
 let until_stopped t feed stop () = stop (); locked t (fun () -> feed.unused <- Unix.gettimeofday ())
 
-let observe t name ~command q tell =
+let said feed ~collation (q : Backend.query) =
+  match (q.collation, feed.collation) with
+  | (None | Some (Document [])), None -> let its = collation () in feed.collation <- Some its; Observer.said its q
+  | _, its -> Observer.said (Option.join its) q
+
+let observe t name ~collation ~command q tell =
   let feed = feed t name in
   let read asked = let command = command asked in fun () -> read t command in
   (* others who observe the same can tell a newcomer what is there, if they have heard of what this program wrote *)
   let known at = Fanout.is_quiet (Live.fan feed.live) && feed.written <= max at t.heard in
-  until_stopped t feed (Live.observe feed.live ~known ~read q tell)
+  until_stopped t feed (Live.observe feed.live ~known ~read (said feed ~collation q) tell)
 
 let watch t name tell =
   let feed = feed t name in

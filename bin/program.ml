@@ -27,7 +27,8 @@ let version = Printf.sprintf "db version v%s\nBuild Info: %s" Burrow_server.vers
 
 (* ---- ending another one ------------------------------------------------------------------------------ *)
 
-let rec await_end path = if Data.server path <> None then begin Unix.sleepf 0.05; await_end path end
+let rec await ?(looks = max_int) is_so = if looks > 0 && not (is_so ()) then begin Unix.sleepf 0.02; await ~looks:(looks - 1) is_so end
+let has_gone pid = match Unix.kill pid 0 with () -> false | exception Unix.Unix_error _ -> true
 
 let end_server (settings : Settings.t) =
   let path = Option.value ~default:"" settings.directory in
@@ -36,7 +37,9 @@ let end_server (settings : Settings.t) =
   | Some pid ->
     say "killing process with pid: %d" pid;
     Unix.kill pid Sys.sigterm;
-    await_end path;
+    await (fun () -> Data.server path = None);
+    (* it has still some last words to say; but where nobody takes away the processes that have ended, they are there for ever *)
+    await ~looks:100 (fun () -> has_gone pid);
     0
 
 (* ---- what is asked for --------------------------------------------------------------------------------- *)
@@ -46,6 +49,7 @@ let refuse (code, why) = Serve.refuse (Log.make Settings.usual_log) (code, why)
 let serve ?first ~arguments settings =
   ignore (raise_open_files ());
   Burrow_text.install ();
+  Burrow.Elsewhere.use (max 0 (min 8 (Domain.recommended_domain_count () - 1)));
   let run ~ready = try Serve.run ?first settings ~arguments ~ready with Settings.Refused (code, why) -> refuse (code, why) in
   if settings.fork then Background.run run else run ~ready:ignore
 

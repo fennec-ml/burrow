@@ -43,6 +43,7 @@ let clustered ?(name = "_id_") ?expire_after () =
   Clustered { name; expire_after }
 
 let seconds = function Seconds -> 3600 | Minutes -> 86_400 | Hours -> 2_592_000 | Every n -> n
+let rounding = function Seconds -> 60 | Minutes -> 3600 | Hours -> 86_400 | Every n -> n
 let names = [ (Seconds, "seconds"); (Minutes, "minutes"); (Hours, "hours") ]
 let longest = 31_536_000
 
@@ -83,6 +84,14 @@ let number n : Bson.t = if Bson.is_int32 n then Int n else long n
 let given name v = Option.fold ~none:[] ~some:(fun v -> [ (name, v) ]) v
 let expiry = given "expireAfterSeconds"
 
+let measured { time; meta; span; _ } =
+  let how =
+    match span with
+    | Every n -> [ ("bucketRoundingSeconds", number n); ("bucketMaxSpanSeconds", number n) ]
+    | span -> [ ("granularity", Bson.String (List.assoc span names)); ("bucketMaxSpanSeconds", number (seconds span)) ]
+  in
+  Bson.Document ((("timeField", Bson.String time) :: given "metaField" (Option.map Bson.str meta)) @ how)
+
 let options = function
   | Ordinary -> []
   | View { on; pipeline } -> [ ("viewOn", Bson.String on); ("pipeline", Array pipeline) ]
@@ -90,16 +99,13 @@ let options = function
   | Clustered { name; expire_after } ->
     let index = [ ("v", Bson.Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String name); ("unique", Bool true) ] in
     ("clusteredIndex", Bson.Document index) :: expiry (Option.map long expire_after)
-  | Series { time; meta; span; expire_after } ->
-    let how =
-      match span with
-      | Every n -> [ ("bucketRoundingSeconds", number n); ("bucketMaxSpanSeconds", number n) ]
-      | span -> [ ("granularity", Bson.String (List.assoc span names)); ("bucketMaxSpanSeconds", number (seconds span)) ]
-    in
-    let fields = ("timeField", Bson.String time) :: given "metaField" (Option.map Bson.str meta) in
-    expiry (Option.map long expire_after) @ [ ("timeseries", Bson.Document (fields @ how)) ]
+  | Series ({ expire_after; _ } as series) -> expiry (Option.map long expire_after) @ [ ("timeseries", measured series) ]
 
 let whole d name = Option.bind (Bson.get d name) Num.whole
+
+let series_of how =
+  let span = span ?granularity:(Bson.get_string how "granularity") ?every:(whole how "bucketMaxSpanSeconds") ?rounding:(whole how "bucketRoundingSeconds") () in
+  series ?meta:(Bson.get_string how "metaField") ~span (Option.value ~default:"" (Bson.get_string how "timeField"))
 
 let of_options d =
   let expire_after = whole d "expireAfterSeconds" in

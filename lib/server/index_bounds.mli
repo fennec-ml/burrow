@@ -6,7 +6,8 @@
     ]}
 
     An index has the values as bytes from which nobody can tell what they were. But a search begins and ends at values that the
-    selector names, or where all values of a kind do, so these are compared with them. *)
+    selector names, or where all values of a kind do, so these are compared with them. An index with a collation has sort keys instead of
+    texts, and MongoDB shows those: [CollationKey(0x290105)]. *)
 
 open Burrow
 
@@ -15,6 +16,9 @@ type t
 val of_scan : Query.Key.spec -> Query.Matcher.t -> 'i Query.Plan.scan -> t
 
 val none : t
+
+val whole : Query.Key.spec -> t
+(** Of an index that is read from its beginning to its end. *)
 
 val narrows : t -> string -> bool
 (** Whether not all values of this field are read. *)

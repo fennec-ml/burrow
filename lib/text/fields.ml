@@ -53,4 +53,9 @@ let strings t doc =
   iter t doc (fun text ~weight language -> all := (text, weight, language.name) :: !all);
   !all
 
+let size t doc =
+  let sum = ref 0 in
+  iter t doc (fun text ~weight:_ _ -> sum := !sum + String.length text);
+  !sum
+
 let same t a b = a == b || strings t a = strings t b

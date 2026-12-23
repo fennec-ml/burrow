@@ -25,11 +25,12 @@ type spec = private {
   options : (string * Bson.t) list;  (** what was said of its places or texts, or of the fields that a wildcard stands for *)
   hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
   background : bool option;  (** means nothing any more, and is listed as it was given *)
+  collation : Collation.t option;  (** its keys have the sort keys of texts, and its [partial] compares by it *)
 }
 
 val spec :
   ?unique:bool -> ?prepare_unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool ->
-  ?background:bool -> ?stored:bool -> name:string -> Bson.t -> spec
+  ?background:bool -> ?collation:Collation.t -> ?stored:bool -> name:string -> Bson.t -> spec
 (** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; those of texts: [weights], [default_language], [language_override]; and the
     [wildcardProjection].
     @param stored see {!Text_index.make}
@@ -48,6 +49,9 @@ val known : spec -> spec list -> bool
 
 val id : spec
 (** The one of the [_id], which says nothing of being unique, as in MongoDB. *)
+
+val id_in : ?name:string -> Collation.t option -> spec
+(** That of a collection with this collation. Only that of a clustered one can have another name. *)
 
 val is_unique : spec -> bool
 (** Whether no two documents can have the same key, as with [unique] and for the [_id]. *)
@@ -78,6 +82,9 @@ val minus : string list -> string list -> string list
 val values : spec -> Bson.t -> of_key:(string -> bool) -> Bson.t list
 (** What the first of a document's keys that passes was made of: a value for each field. *)
 
+val named : spec -> Bson.t list -> (string * Bson.t) list
+(** These values with the names that the keys of the index have. In the place of its texts a text index has a term and its score. *)
+
 val duplicate : spec -> Bson.t list -> 'a
 (** Another document has this key already, which was made of these values.
     @raise Refused.Refused with 11000 *)
@@ -87,7 +94,10 @@ val reads : spec -> string list option
 
 val text_document : spec -> Text_index.t -> id:string -> Bson.t -> Text_index.document option
 (** What a text index is given of one, if it speaks of it.
-    @raise Refused.Refused for an array in an ordinary field *)
+    @raise Refused.Refused for an array in an ordinary field, and as {!Text_index.type-t.size} *)
+
+val text_change : spec -> Text_index.t -> id:string -> ?before:Bson.t -> ?after:Bson.t -> unit -> Text_index.document option option
+(** What it has to have of a document from now on, if that is something else than before. *)
 
 val untouched : spec -> Bson.t -> Bson.t -> bool
 (** Whether an update left alone all that the index looks at. Says no when in doubt. *)

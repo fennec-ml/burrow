@@ -1,0 +1,151 @@
+(* Collections with a text index, in memory and on disk. *)
+open Hunt_unit
+open Burrow_db
+
+let () = Burrow_text.install ()
+let of_json text = Burrow_core.Ejson.of_string text
+let maybe = Option.map of_json
+let query ?sort ?skip ?limit ?fields selector = Burrow_core.Backend.query ~selector:(of_json selector) ?sort:(maybe sort) ?skip ?limit ?fields:(maybe fields) ()
+let show docs = String.concat ", " (List.map Bson.to_string docs)
+let list text = Option.get (Bson.get_list (of_json (Printf.sprintf {|{"l": %s}|} text)) "l")
+let gives what expected got = check_eq ~show what ~expected:(list expected) ~got ~equal:(List.equal Bson.same)
+let refused code what f = check_raises (Printf.sprintf "%s: %d" what code) (function Query.Refused.Refused (n, _) -> n = code | _ -> false) (fun () -> ignore (f ()))
+
+let on_disk f =
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let dir = Filename.temp_dir "burrow" "" in
+  Fun.protect (fun () -> f (connect ~sw ("burrow://" ^ dir ^ "/main?nosync"))) ~finally:(fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)))
+
+(* the same in both *)
+let everywhere f =
+  f (in_memory ());
+  on_disk f
+
+let index ?(name = "words") ?(options = "{}") ?partial ?(unique = false) c keys =
+  ensure_index c ~name ~keys:(of_json keys) ~unique ~sparse:false ?partial:(maybe partial) ~options:(Bson.fields (of_json options))
+
+let ids docs = List.map (fun d -> Option.get (Bson.get_int d "_id")) docs
+let found c ?sort ?skip ?limit selector = ids (find c (query ?sort ?skip ?limit selector))
+let finds c what expected selector = check_eq what ~expected ~got:(List.sort compare (found c selector))
+
+let mails =
+  [ {|{"_id": 1, "box": 1, "subject": "Rechnung für den Kaffee", "body": "Anbei die Rechnung. Tea is cheaper."}|};
+    {|{"_id": 2, "box": 1, "subject": "Tea", "body": "Two teas and a coffee", "read": true}|};
+    {|{"_id": 3, "box": 2, "subject": "Coffee break", "body": "We drink tea, tea and more tea."}|};
+    {|{"_id": 4, "box": 2, "subject": "Nothing", "body": "at all"}|} ]
+
+let filled db =
+  let c = collection db "mails" in
+  List.iter (fun mail -> ignore (insert c (of_json mail))) mails;
+  c
+
+let%test_unit "words, phrases and what is excluded" =
+  everywhere (fun db ->
+      let c = filled db in
+      index c {|{"subject": "text", "body": "text"}|};
+      finds c "a word" [ 1; 2; 3 ] {|{"$text": {"$search": "tea"}}|};
+      finds c "one of several" [ 1; 2; 3 ] {|{"$text": {"$search": "coffee rechnung"}}|};
+      finds c "without another" [ 1; 3 ] {|{"$text": {"$search": "tea -two"}}|};
+      finds c "a phrase" [ 3 ] {|{"$text": {"$search": "\"more tea\""}}|};
+      finds c "with another condition" [ 2 ] {|{"$text": {"$search": "tea"}, "read": true}|};
+      finds c "or something else" [ 2; 3; 4 ] {|{"$or": [{"$text": {"$search": "coffee"}}, {"_id": 4}]}|};
+      finds c "nothing" [] {|{"$text": {"$search": "beer"}}|};
+      check_eq "counted" ~expected:3 ~got:(count c (of_json {|{"$text": {"$search": "tea"}}|})))
+
+let%test_unit "the best first" =
+  everywhere (fun db ->
+      let c = filled db in
+      index c {|{"subject": "text", "body": "text"}|} ~options:{|{"weights": {"subject": 10}}|};
+      let score = {|{"s": {"$meta": "textScore"}}|} in
+      check_eq "in order" ~expected:[ 2; 3; 1 ] ~got:(found c ~sort:score {|{"$text": {"$search": "tea"}}|});
+      check_eq "a page" ~expected:[ 3 ] ~got:(found c ~sort:score ~skip:1 ~limit:1 {|{"$text": {"$search": "tea"}}|});
+      gives "with their score" {|[{"_id": 2, "s": 11.666666666666666}, {"_id": 3, "s": 1.53125}, {"_id": 1, "s": 0.6}]|}
+        (find c (query ~sort:score ~fields:{|{"s": {"$meta": "textScore"}, "_id": 1}|} {|{"$text": {"$search": "tea"}}|})))
+
+let%test_unit "fields before the texts" =
+  everywhere (fun db ->
+      let c = filled db in
+      index c {|{"box": 1, "subject": "text", "body": "text"}|};
+      finds c "in one box" [ 1; 2 ] {|{"box": 1, "$text": {"$search": "tea"}}|};
+      finds c "in the other" [ 3 ] {|{"box": {"$in": [2]}, "$text": {"$search": "tea"}}|};
+      finds c "in none" [] {|{"box": 3, "$text": {"$search": "tea"}}|};
+      refused 291 "in any" (fun () -> find c (query {|{"$text": {"$search": "tea"}}|}));
+      refused 201 "in several" (fun () -> insert c (of_json {|{"_id": 5, "box": [1, 2], "subject": "tea"}|})))
+
+let%test_unit "no two documents have a term with the same score where it is unique" =
+  everywhere (fun db ->
+      let c = collection db "unique" in
+      let insert text = insert c (of_json text) in
+      index c {|{"box": 1, "a": "text"}|} ~unique:true;
+      ignore (insert {|{"_id": 1, "box": 1, "a": "green tea"}|});
+      ignore (insert {|{"_id": 2, "box": 1, "a": "tea"}|});
+      ignore (insert {|{"_id": 3, "box": 2, "a": "tea"}|});
+      let told = {|E11000 duplicate key error index: words dup key: { box: 1, _fts: "tea", _ftsx: 1.1 }|} in
+      let is_told = function Query.Refused.Refused (11000, why) -> why = told || (prerr_endline why; false) | _ -> false in
+      check_raises "a duplicate" is_told (fun () -> ignore (insert {|{"_id": 4, "box": 1, "a": "TEA"}|}));
+      finds c "it is not there" [ 1; 2 ] {|{"box": 1, "$text": {"$search": "tea"}}|})
+
+let%test_unit "documents change" =
+  everywhere (fun db ->
+      let c = filled db in
+      index c {|{"subject": "text", "body": "text"}|};
+      let change selector what = ignore (update c ~multi:true ~upsert:false (of_json selector) (of_json what)) in
+      change {|{"_id": 4}|} {|{"$set": {"body": "tea at last"}}|};
+      change {|{"_id": 1}|} {|{"$unset": {"body": 1}}|};
+      finds c "with their new texts" [ 2; 3; 4 ] {|{"$text": {"$search": "tea"}}|};
+      change {|{"$text": {"$search": "tea"}}|} {|{"$set": {"subject": "Water", "body": "water"}}|};
+      finds c "not with the old ones" [] {|{"$text": {"$search": "tea"}}|};
+      check_eq "removed" ~expected:3 ~got:(remove c (of_json {|{"$text": {"$search": "water"}}|}));
+      finds c "nor when they are gone" [] {|{"$text": {"$search": "water"}}|};
+      finds c "the others are there" [ 1 ] {|{"$text": {"$search": "kaffee"}}|})
+
+let%test_unit "each of many is changed once, though it has another place in the index then" =
+  everywhere (fun db ->
+      let c = collection db "many" and tea = of_json {|{"$text": {"$search": "tea"}}|} in
+      index c {|{"a": "text"}|};
+      transaction (fun () -> for n = 1 to 1000 do ignore (insert c (of_json (Printf.sprintf {|{"_id": %d, "a": "green tea", "n": 0}|} n))) done);
+      check_eq "changed" ~expected:1000 ~got:(update c ~multi:true ~upsert:false tea (of_json {|{"$inc": {"n": 1}, "$set": {"a": "black tea"}}|}));
+      check_eq "once" ~expected:1000 ~got:(count c (of_json {|{"$text": {"$search": "black"}, "n": 1}|}));
+      check_eq "removed" ~expected:1000 ~got:(remove c tea);
+      check_eq "nothing is left" ~expected:0 ~got:(count c (of_json {|{"$text": {"$search": "tea"}}|})))
+
+let%test_unit "what a transaction writes" =
+  everywhere (fun db ->
+      let c = filled db in
+      index c {|{"subject": "text", "body": "text"}|};
+      let exception Undone in
+      let tea = {|{"$text": {"$search": "tea"}}|} in
+      (try
+         transaction (fun () ->
+             ignore (insert c (of_json {|{"_id": 5, "subject": "tea"}|}));
+             ignore (remove c (of_json {|{"_id": 1}|}));
+             finds c "it finds itself" [ 2; 3; 5 ] tea;
+             raise Undone)
+       with Undone -> ());
+      finds c "and is gone if it fails" [ 1; 2; 3 ] tea;
+      transaction (fun () -> ignore (insert c (of_json {|{"_id": 5, "subject": "tea"}|})));
+      finds c "or there" [ 1; 2; 3; 5 ] tea)
+
+let%test_unit "pipelines" =
+  everywhere (fun db ->
+      let c = filled db in
+      index c {|{"subject": "text", "body": "text"}|};
+      let run stages = aggregate c (List.map of_json stages) in
+      gives "grouped" {|[{"_id": 1, "n": 2}, {"_id": 2, "n": 1}]|}
+        (run [ {|{"$match": {"$text": {"$search": "tea"}}}|}; {|{"$group": {"_id": "$box", "n": {"$sum": 1}}}|}; {|{"$sort": {"_id": 1}}|} ]);
+      gives "counted" {|[{"n": 3}]|} (run [ {|{"$match": {"$text": {"$search": "tea"}}}|}; {|{"$count": "n"}|} ]);
+      gives "by score" {|[{"_id": 2, "s": 1.7666666666666666}, {"_id": 3, "s": 1.53125}, {"_id": 1, "s": 0.6}]|}
+        (run [ {|{"$match": {"$text": {"$search": "tea"}}}|}; {|{"$sort": {"s": {"$meta": "textScore"}}}|}; {|{"$project": {"s": 1, "t": {"$meta": "textScore"}}}|};
+               {|{"$project": {"s": "$t"}}|} ]))
+
+let%test_unit "without an index" =
+  everywhere (fun db ->
+      let c = filled db in
+      let tea = {|{"$text": {"$search": "tea"}}|} in
+      refused 27 "find" (fun () -> find c (query tea));
+      refused 27 "count" (fun () -> count c (of_json tea));
+      refused 27 "remove" (fun () -> remove c (of_json tea));
+      refused 27 "a collection that is not there" (fun () -> find (collection db "nope") (query tea)))
+
+let () = exit (run ())

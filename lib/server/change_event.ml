@@ -13,18 +13,20 @@ let v = Answer.value
 let place db name = Bson.doc [ ("db", Bson.str db); ("coll", Bson.str name) ]
 let uuid data = Bson.Binary { subtype = 4; data }
 
+let id e ~ends = v "_id" (Resume_token.to_bson (Resume_token.of_entry e ~ends))
+
 (* What all of them have. That of a transaction comes before the rest. *)
-let event options ~id (e : Oplog.entry) kind more : Answer.t =
+let event options (e : Oplog.entry) kind more : Answer.t =
   let session = match e.session with Some session -> Answer.values (Bson.fields session) | None -> [] in
   let of_collection = if options.expanded && e.uuid <> "" then [ v "collectionUUID" (uuid e.uuid) ] else [] in
   session
-  @ [ v "_id" (id ~ends:false); v "operationType" (String kind); v "clusterTime" (Clock.timestamp e.time) ]
+  @ [ id e ~ends:false; v "operationType" (String kind); v "clusterTime" (Clock.timestamp e.time) ]
   @ of_collection
   @ [ v "wallTime" (Date (Clock.milliseconds e.time)) ]
   @ more
 
-let end_ ~id (e : Oplog.entry) =
-  let fields = [ v "_id" (id ~ends:true); v "operationType" (String "invalidate"); v "clusterTime" (Clock.timestamp e.time) ] in
+let end_ (e : Oplog.entry) =
+  let fields = [ id e ~ends:true; v "operationType" (String "invalidate"); v "clusterTime" (Clock.timestamp e.time) ] in
   { fields = fields @ [ v "wallTime" (Date (Clock.milliseconds e.time)) ]; ends = true }
 
 (* ---- of documents --------------------------------------------------------------------------------------- *)
@@ -41,11 +43,17 @@ let before options ~db (e : Oplog.entry) kind =
   | Required, None -> not_kept "pre-image" ~of_:"update, delete and replace" ~db e kind
   | (If_there | Required), before -> document "fullDocumentBeforeChange" before
 
-let after options ~db ~find (e : Oplog.entry) delta =
+(* as it is by now *)
+let look_up options engine (e : Oplog.entry) =
+  match Engine.collection_opt engine e.ns with
+  | Some c when Engine.uuid c = e.uuid || not options.same_collection -> Engine.get engine c e.id
+  | _ -> None
+
+let after options ~db engine (e : Oplog.entry) delta =
   let then_ () = Option.map (fun before -> Codec.encode (Delta.apply delta (Codec.decode before))) e.before in
   match options.full with
   | As_logged -> []
-  | Looked_up -> document "fullDocument" (find e)
+  | Looked_up -> document "fullDocument" (look_up options engine e)
   | Required when e.before = None -> not_kept "post-image" ~of_:"update" ~db e "update"
   | If_there | Required -> document "fullDocument" (then_ ())
 
@@ -55,7 +63,7 @@ let described options delta =
 
 (* ---- of collections --------------------------------------------------------------------------------------- *)
 
-let on_id = ("idIndex", Bson.Document (Key.description Key.id))
+let on_id given = ("idIndex", Bson.Document (Key.description Key.id @ Option.fold ~none:[] ~some:(fun c -> [ ("collation", c) ]) (Bson.get given "collation")))
 
 (* Here MongoDB has these two before the key. *)
 let index (spec : Bson.t) =
@@ -75,7 +83,7 @@ let made name given =
   | Series series -> (as_a_view name series, "timeseries")
   | View _ -> (Bson.fields given, "view")
   | Clustered _ -> (Bson.fields given, "collection")
-  | Ordinary | Capped _ -> (Bson.fields given @ [ on_id ], "collection")
+  | Ordinary | Capped _ -> (Bson.fields given @ [ on_id given ], "collection")
 
 (* Seconds that are changed are a long number, of whatever kind they were given. *)
 let rec with_seconds fields =
@@ -102,12 +110,12 @@ let modified (e : Oplog.entry) given what =
 
 let is_of_the_system name = String.starts_with ~prefix:"system." name
 
-let of_command options ~about ~db ~id (e : Oplog.entry) what =
-  let event = event options ~id e and ns = v "ns" (place db e.ns) in
+let of_command options ~about ~db (e : Oplog.entry) what =
+  let event = event options e and ns = v "ns" (place db e.ns) in
   let one fields = [ { fields; ends = false } ] in
   let is name = about = Collection name in
   let ours = is e.ns || about = Database || about = Everything in
-  let last fields = match about with Collection _ -> one fields @ [ end_ ~id e ] | Database | Everything -> one fields in
+  let last fields = match about with Collection _ -> one fields @ [ end_ e ] | Database | Everything -> one fields in
   let expanded kind fields = if options.expanded && ours then one (event kind (ns :: fields)) else [] in
   let operation l = v "operationDescription" (Bson.doc l) in
   (* the new place is said first of all *)
@@ -121,7 +129,7 @@ let of_command options ~about ~db ~id (e : Oplog.entry) what =
     if ours || is name then renamed name (Option.fold ~none:[] ~some:(fun uuid -> [ ("dropTarget", uuid) ]) (Bson.get what "over")) else []
   | ("dropDatabase", _) :: _ -> (
     let gone = one (event "dropDatabase" [ v "ns" (Bson.doc [ ("db", String db) ]) ]) in
-    match about with Collection _ -> [] | Everything -> gone | Database -> gone @ [ end_ ~id e ])
+    match about with Collection _ -> [] | Everything -> gone | Database -> gone @ [ end_ e ])
   | ("create", given) :: _ -> let described, kind = made e.ns given in expanded "create" [ operation described; v "nsType" (String kind) ]
   | ("createIndexes", specs) :: _ when e.uuid <> "" -> expanded "createIndexes" [ operation [ indexes specs ] ]
   | ("dropIndex", spec) :: _ when e.uuid <> "" -> expanded "dropIndexes" [ operation [ indexes spec ] ]
@@ -129,15 +137,16 @@ let of_command options ~about ~db ~id (e : Oplog.entry) what =
     match modified e given what with Some (described, state) -> expanded "modify" (operation described :: state) | None -> [])
   | _ -> []
 
-let of_entry options ~about ~db ~id ~find (e : Oplog.entry) =
+let of_entry options ~about ~db engine (e : Oplog.entry) =
   let ns = v "ns" (place db e.ns) and key = v "documentKey" (Bson.doc [ ("_id", e.id) ]) in
-  let one kind fields = [ { fields = event options ~id e kind fields; ends = false } ] in
+  let one kind fields = [ { fields = event options e kind fields; ends = false } ] in
   let is_told = e.uuid <> "" && match about with Collection name -> name = e.ns | Everything | Database -> true in
   match e.what with
   | _ when is_of_the_system e.ns -> []
-  | Command what -> of_command options ~about ~db ~id e what
+  | Command what -> of_command options ~about ~db e what
   | _ when not is_told -> []
+  | Measured _ -> []
   | Inserted doc -> one "insert" [ ("fullDocument", Raw doc); ns; key ]
   | Replaced doc -> one "replace" (("fullDocument", Codec.Raw doc) :: ns :: key :: before options ~db e "replace")
-  | Changed delta -> one "update" ((ns :: key :: described options delta :: before options ~db e "update") @ after options ~db ~find e delta)
+  | Changed delta -> one "update" ((ns :: key :: described options delta :: before options ~db e "update") @ after options ~db engine e delta)
   | Deleted -> one "delete" (ns :: key :: before options ~db e "delete")

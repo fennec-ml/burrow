@@ -3,7 +3,7 @@
     {[
       match (Query.Output.read "$merge" (Bson.doc [ ("into", Bson.str "totals"); ("whenMatched", Bson.str "replace") ])).how with
       | Merged merging -> Query.Output.(write (merge_into target merging) docs)
-      | Anew -> replace_all docs
+      | Anew _ -> replace_all docs
     ]} *)
 
 type merging
@@ -12,18 +12,20 @@ type merging
 type t = private { db : string option; into : string; how : how }
 
 and how =
-  | Anew  (** [$out]: these documents are all that the collection has from then on *)
+  | Anew of Bson.t option
+      (** [$out]: these documents are all that the collection has from then on, which may have to be a time series with these options *)
   | Merged of merging
 
-val read : ?vars:Expr.vars -> string -> Bson.t -> t
+val read : ?vars:Vars.t -> string -> Bson.t -> t
 (** Of the stage with this name, what it is given.
     @raise Refused.Refused *)
 
 (** What the collection that is merged into has, and has to do. *)
 type target = {
+  collation : Collation.t option;  (** its default one, which its [_id]s go by *)
   indexes : Key.spec list;  (** the one of [_id] need not be among them *)
   insert : Bson.t -> unit;
-  update : Bson.t -> Modifier.t Lazy.t option -> bool;  (** changes the document that matches a selector, if anything; whether there is one *)
+  update : Matcher.t -> Modifier.t Lazy.t option -> bool;  (** changes the document that matches, if anything; whether there is one *)
 }
 
 type writing = Flow.sink

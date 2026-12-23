@@ -16,7 +16,7 @@ val keys : Bson.t -> Bson.t option * Bson.t option
     @raise Query.Refused.Refused (51176) if they have different fields *)
 
 val within : ?tx:Engine.session -> Engine.collection -> Bson.t option -> Bson.t -> Bson.t
-(** The selector, with what the index asks of a document besides.
+(** The selector, with what a wildcard index asks of a document besides: that has no entries here, which would say it.
     @raise Query.Refused.Refused (2) if there is no such index *)
 
 val order : Bson.t option -> Bson.t -> Bson.t

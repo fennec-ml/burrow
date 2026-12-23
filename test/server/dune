@@ -2,6 +2,7 @@
  (names
   test_care
   test_changes
+  test_collations
   test_commands
   test_databases
   test_events
@@ -9,6 +10,7 @@
   test_failing
   test_frame
   test_indexes
+  test_listeners
   test_login
   test_long
   test_mongosh
@@ -21,6 +23,7 @@
   test_snapshots
   test_strange
   test_streams
+  test_texts
   test_transactions
   test_users
   test_validation

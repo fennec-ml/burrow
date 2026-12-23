@@ -1,4 +1,4 @@
-type what = Inserted of string | Replaced of string | Changed of Query.Delta.t | Deleted | Command of Bson.t
+type what = Inserted of string | Replaced of string | Changed of Query.Delta.t | Measured of string | Deleted | Command of Bson.t
 
 type entry = {
   lsn : int;
@@ -47,6 +47,7 @@ let fields ~ns ~uuid ~id ?before what =
     | Inserted doc -> [ ("insert", Codec.Raw doc) ]
     | Replaced doc -> [ ("replace", Codec.Raw doc) ]
     | Changed delta -> [ v "id" id; v "update" delta ]
+    | Measured rows -> [ v "id" id; ("measured", Codec.Raw rows) ]
     | Deleted -> [ v "delete" id ]
     | Command c -> [ v "command" c ]
   in
@@ -56,12 +57,13 @@ let of_bytes bytes ~lsn ~index ~time ~session =
   let d = Codec.decode_fields [ "c"; "u"; "id"; "update"; "delete"; "command" ] bytes in
   let id_of doc = field (Codec.decode_fields [ "_id" ] doc) "_id" in
   let id, what =
-    match (Codec.within "insert" bytes, Codec.within "replace" bytes, Bson.get d "update", Bson.get d "command") with
-    | Some doc, _, _, _ -> (id_of doc, Inserted doc)
-    | _, Some doc, _, _ -> (id_of doc, Replaced doc)
-    | _, _, Some delta, _ -> (field d "id", Changed delta)
-    | _, _, _, Some command -> (Bson.Null, Command command)
-    | None, None, None, None -> (field d "delete", Deleted)
+    match (Codec.within "insert" bytes, Codec.within "replace" bytes, Codec.within "measured" bytes, Bson.get d "update", Bson.get d "command") with
+    | Some doc, _, _, _, _ -> (id_of doc, Inserted doc)
+    | _, Some doc, _, _, _ -> (id_of doc, Replaced doc)
+    | _, _, Some rows, _, _ -> (field d "id", Measured rows)
+    | _, _, _, Some delta, _ -> (field d "id", Changed delta)
+    | _, _, _, _, Some command -> (Bson.Null, Command command)
+    | None, None, None, None, None -> (field d "delete", Deleted)
   in
   let uuid = match field d "u" with Binary { data; _ } -> data | _ -> "" in
   { lsn; index; time; session; ns = Option.value ~default:"" (Bson.get_string d "c"); uuid; id; before = Codec.within "b" bytes; what }

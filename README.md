@@ -53,7 +53,7 @@ when the program starts. MongoDB's C driver is built in: nothing has to be there
 ## What it does
 
 - **MongoDB's language.** Every query operator, every update operator, every aggregation stage for documents and about 170
-  expressions, with its rules for arrays, for missing fields and for numbers of different kinds. 2700 answers of a real server
+  expressions, with its rules for arrays, for missing fields and for numbers of different kinds. 3300 answers of a real server
   are recorded in this repository, and memory, disk and JavaScript have to give the same.
 - **Writes that last.** A write that has returned survives a crash and a power failure. Those that wait at the same time share one
   trip to the disk.
@@ -64,6 +64,10 @@ when the program starts. MongoDB's C driver is built in: nothing has to be there
   sorting, `$or` and `$in`, and `explain` says how.
 - **Places**, as GeoJSON or as pairs: the nearest ones, and what is within a distance or inside of a polygon, through `2dsphere` and `2d` indexes, however
   many millions there are.
+- **Texts**, with `$text` through a `text` index: by the stems of their words in fifteen languages, with phrases and a score. A program that searches texts
+  links `burrow.text`.
+- **The order of a language.** A `collation` of a query, an index or a whole collection compares texts as people do: without case or accents if you like,
+  and `10` after `9`.
 - **Live queries** on every kind of database, also with `sort` and `limit`: what is there now, and then what changes. With 10 000 of them on
   one collection, a write asks only those whose value it has.
 - **Transactions** as a plain function: `Burrow_db.transaction (fun () -> …)`.
@@ -72,9 +76,11 @@ when the program starts. MongoDB's C driver is built in: nothing has to be there
 - **Operation:** copies while others write, a log to follow for replicas and for going to a moment in the past, logins, roles, TLS, and
   an event for each slow or refused command.
 
-`$where` and everything else that runs JavaScript, text search, vector search and collations are not there, and saying so is all
-that Burrow does with them: no option is passed over in silence. It is one node, without sharding and elections. What needs those needs
-a MongoDB server, which is why the address is all that changes.
+Through the port come change streams, views, capped collections and time series as well, whose measurements lie in columns and take a twentieth of the room.
+
+`$where` and everything else that runs JavaScript, encrypted fields, and the `$search` and `$vectorSearch` of Atlas are not there, and saying so is all that
+Burrow does with them: no option is passed over in silence. It is one node, without sharding and elections. What needs those needs a MongoDB server, which is
+why the address is all that changes.
 
 ## A server of its own
 
@@ -118,7 +124,7 @@ let () = on_message (fun doc -> Minimongo.put todos doc)
 let first_five = Minimongo.(fetch (find todos ~sort:(Bson.doc [ ("due", Bson.int 1) ]) ~limit:5 ()))
 ```
 
-All of it together is 147 KB when compressed, and a test keeps it there.
+All of it together is 156 KB when compressed, and a test keeps it there.
 
 JavaScript and TypeScript get the same as an npm package, [`@fennec-ml/burrow`](npm/README.md), whose collections are like those of Meteor and
 of MongoDB's driver.
@@ -129,6 +135,7 @@ of MongoDB's driver.
 |---|---|
 | `burrow.core` | `Bson`, `Query`, `Minimongo`, extended JSON and GridFS. Runs in the browser. |
 | `burrow.db` | `Burrow_db`: one database for every address. Most programs need only this. |
+| `burrow.text` | `Burrow_text`: text indexes and `$text`, on all kinds of databases. |
 | `burrow` | `Burrow.Engine`: the database on disk, with all that only it can do. |
 | `burrow.server` | `Burrow_server`: MongoDB's protocol in front of it. |
 | the program `burrow` | A server of its own, in the place of a `mongod`. |

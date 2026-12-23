@@ -61,6 +61,7 @@ let value v = Point (Key_codec.encode v)
 let rank = Bson.type_rank
 let of_rank rank = let tag = Key_codec.bracket rank in Between (tag, successor tag)
 let texts = of_rank (rank (String ""))
+let has_text ranges = intersect ranges (union [ texts; of_rank (rank (Document [])); of_rank (rank (Array [])) ]) <> []
 
 (* NaN is the first of them, and in no range *)
 let numbers = match of_rank (rank (Int 0)) with Between (_, hi) -> Between (Option.get (successor Key_codec.nan), hi) | r -> r
@@ -99,7 +100,9 @@ let of_type code =
   | 127 -> Some (value Max_key, true)
   | _ -> None
 
-let rec of_condition ~arrays (c : Matcher.condition) =
+let rec of_condition ?collation ~arrays c = Option.bind (Matcher.of_keys collation c) (of_keys ?collation ~arrays)
+
+and of_keys ?collation ~arrays (c : Matcher.condition) =
   let compared = compared ~arrays in
   match c with
   | Eq Null -> Some ([ value Null ], not arrays)
@@ -111,7 +114,7 @@ let rec of_condition ~arrays (c : Matcher.condition) =
   | Gt v -> compared v ~below:false ~with_it:false
   | Gte v -> compared v ~below:false ~with_it:true
   | In (values, patterns) ->
-    any (List.map (of_condition ~arrays) (List.map (fun v -> Matcher.Eq v) (Array.to_list values) @ List.map (fun p -> Matcher.Regex p) patterns))
+    any (List.map (of_keys ~arrays) (List.map (fun v -> Matcher.Eq v) (Array.to_list values) @ List.map (fun p -> Matcher.Regex p) patterns))
   | Regex p ->
     let pattern, options = Pattern.source p in
     let itself = value (Regex { pattern; options }) in
@@ -129,9 +132,9 @@ let rec of_condition ~arrays (c : Matcher.condition) =
   | Not [ Exists ] -> Some ([ value Null ], false)
   (* every document has some value in the index, so one that does not match has one out of the ranges *)
   | Not l ->
-    let opposite c = match of_condition ~arrays c with Some (ranges, true) -> Some (complement ranges, not arrays) | _ -> None in
+    let opposite c = match of_condition ?collation ~arrays c with Some (ranges, true) -> Some (complement ranges, not arrays) | _ -> None in
     any (List.map opposite l)
-  | Exists | Size _ | Place _ | Near _ | Element _ -> None
+  | Exists | Size _ | Place _ | Near _ | Element _ | Collated _ -> None
 
 and any l =
   if List.for_all Option.is_some l then

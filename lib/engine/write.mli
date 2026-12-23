@@ -22,15 +22,15 @@ val insert : t -> work -> Catalog.collection -> ?make_id:(unit -> Bson.t) -> Bso
 (** Its id, made here if it has none. *)
 
 val update :
-  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list -> ?vars:Query.Vars.t ->
   ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated
 
-val remove : t -> work -> Catalog.collection -> multi:bool -> ?vars:Query.Expr.vars -> Bson.t -> int
+val remove : t -> work -> Catalog.collection -> multi:bool -> ?vars:Query.Vars.t -> Bson.t -> int
 
 val find_and_modify :
-  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Vars.t ->
   ?make_id:(unit -> Bson.t) -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
-(** The first document of the query, before and after. *)
+(** The first document of the query, before and after, both with the score that it was found with if the query asks for that. *)
 
 val merge : t -> work -> Catalog.collection -> Query.Output.merging -> Query.Output.writing
 (** What comes out of a pipeline goes into the collection that its last stage names. *)
@@ -40,3 +40,15 @@ val make_room : t -> work -> Catalog.collection -> unit
 
 val replay : t -> work -> Oplog.entry -> unit
 (** Of a document, not a command; without the checks, which it has passed where it was written. *)
+
+(** {2 Piece by piece}
+
+    For {!Packing}, which writes the buckets of a time series. *)
+
+type found = { key : string;  (** it lies under this one *) doc : Bson.t; size : int; score : float option }
+(** A document that is there, and how well it answers a [$text]. *)
+
+val found : ?score:float -> Raw.t -> found
+val delete : t -> work -> Catalog.collection -> found -> unit
+val is_logged : t -> Catalog.collection -> bool
+val log : t -> work -> Catalog.collection -> id:Bson.t -> ?was:Bson.t -> Oplog.what -> unit

@@ -54,6 +54,7 @@ type 'i nearest = {
 type 'i t = {
   scans : 'i scan list;  (** all of them count, and a document may come up in more than one *)
   nearest : 'i nearest option;  (** this and no scans, for a [$near] without another order *)
+  text : 'i searched option;  (** or this, for a [$text] *)
   merged : bool;  (** their runs are merged as if they were of one scan; otherwise one comes after the other *)
   sorted : bool;  (** they give the documents in the order that was asked for *)
   loose : bool;  (** those that are equal in it come by other fields of the index, even if they were to come [as_inserted] *)
@@ -61,6 +62,11 @@ type 'i t = {
   exact : bool;  (** and only documents that match *)
   whole : bool;  (** all there is is looked at, to find some of it *)
   instead : (int * 'i t) option;  (** what to do if the first documents, so many, were not enough *)
+}
+
+and 'i searched = {
+  words : 'i Text_way.t;
+  others : (Matcher.t * 'i t) option;  (** if it stands in an [$or], what the other branches are about, and how to find it *)
 }
 
 type about = {
@@ -79,6 +85,7 @@ type costs = {
 
 (** What there is to choose from. *)
 type 'i collection = {
+  collation : Collation.t option;  (** the one of the [_id]s, by which {!Records} are ordered *)
   indexes : 'i list;
   insisted : bool;  (** one of them has to be used, whether it helps or not, and even if it leaves some documents out *)
   about : 'i -> about;
@@ -93,7 +100,8 @@ type 'i collection = {
 
 val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
 (** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all. A [$near]
-    is one more condition here. *)
+    is one more condition here.
+    @raise Refused.Refused for a [$text], as {!Text_way.choose}, and with 291 if another branch of its [$or] has no index *)
 
 val choose_near : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
 (** The same for a collection that can go through an index from near to far, see {!nearest}.
@@ -105,7 +113,7 @@ val nothing_near : unit -> 'a
 val towards : 'i collection -> Matcher.t -> 'i -> 'i t option
 (** By this index from near to far, if it can do that: for who has begun with it and wants more. *)
 
-val one_of_each : 'i collection -> Matcher.t -> string -> 'i t option
+val one_of_each : 'i collection -> ?collation:Collation.t -> Matcher.t -> string -> 'i t option
 (** One document for each value that the documents that match have in this field, if there is an index in which one can jump from one value to
     the next; [instead] is how to look at all of them if those are too many values for that. Only a null has to be looked for by itself, since
     an entry does not tell it from nothing. *)

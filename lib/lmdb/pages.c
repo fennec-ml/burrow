@@ -72,19 +72,21 @@ static ssize_t write_pages(MDB_env *env, const struct iovec *parts, int n, off_t
 enum { A_FEW = 100, A_LOT = 10000 /* pages, that one transaction freed */ };
 
 /* Notes who reads, and the states that a power failure may lead back to. There can be new readers any time, but only of the
-   newest state. */
+   newest state. Who saves a state reads it until it is recorded, so the readers come first here: this process may be held up
+   between the two, and would find him in neither. */
 static void who_reads(burrow_env *b, uint64_t newest) {
   const MDB_txninfo *info = b->lmdb->me_txns;
   const uint64_t synced = atomic_load(&b->shared->synced);
   b->older.n = 0;
   atomic_thread_fence(memory_order_seq_cst); /* as in [late] */
-  for (int k = 0; k < 2; k++) {
-    const uint64_t at = atomic_load(&b->shared->recorded[k]);
-    if (at && at >= synced && at < newest) b->older.at[b->older.n++] = at;
-  }
   for (unsigned k = 0, slots = info->mti_numreaders; k < slots; k++) {
     const uint64_t at = info->mti_readers[k].mr_txnid;
     if (info->mti_readers[k].mr_pid && at < newest) b->older.at[b->older.n++] = at;
+  }
+  atomic_thread_fence(memory_order_seq_cst);
+  for (int k = 0; k < 2; k++) {
+    const uint64_t at = atomic_load(&b->shared->recorded[k]);
+    if (at && at >= synced && at < newest) b->older.at[b->older.n++] = at;
   }
 }
 
@@ -576,6 +578,18 @@ static void undo_open(burrow_env *b) {
   b->sound = NULL;
 }
 
+/* What is there can be from somebody who does not care for the disk, and he may just be writing more. An empty transaction comes
+   after that one, and it cannot begin before all is saved. */
+static int make_safe(burrow_env *b) {
+  MDB_txn *txn;
+  if (atomic_load(&b->shared->syncs) == BURROW_SAFE) return 0;
+  const int rc = burrow_begin_write(b, 1, &txn);
+  if (rc) return rc;
+  burrow_abort(txn);
+  atomic_store(&b->shared->syncs, BURROW_SAFE);
+  return 0;
+}
+
 int burrow_open(const char *dir, size_t most, unsigned max_dbs, unsigned max_readers, int syncs, burrow_env **out) {
   burrow_env *b = calloc(1, sizeof *b);
   if (!b || !(b->dir = strdup(dir))) { free(b); return ENOMEM; }
@@ -588,6 +602,7 @@ int burrow_open(const char *dir, size_t most, unsigned max_dbs, unsigned max_rea
   /* not every system gives so many addresses */
   for (; rc == ENOMEM && map > SMALLEST; map /= 2, rc = open_with(b, map, max_dbs, max_readers)) undo_open(b);
   burrow_syncer_leave(b);
+  if (!rc && syncs) rc = make_safe(b);
   *out = b;
   if (rc) burrow_close(b);
   return rc;

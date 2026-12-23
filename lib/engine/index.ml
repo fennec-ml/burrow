@@ -8,9 +8,9 @@ let hash = 16
 let cut_to most s = String.sub s 0 (most - hash) ^ Digest.BLAKE128.string s
 let shorten s = if String.length s > longest then cut_to longest s else s
 
-let id v =
+let id ?collation v =
   Id.check v;
-  let s = Key_codec.encode v in
+  let s = Key_codec.encode (Collation.entry collation v) in
   if String.length s > longest_id then cut_to longest_id s else s
 
 (* A key that was not cut can have just this length, which costs it nothing but the use of the order. *)
@@ -54,7 +54,9 @@ let rec fitting (plan : _ Plan.t) =
   | Some scan -> fitting { plan with nearest = None; scans = [ scan ]; sorted = false; exact = false }
   | None -> fitting_scans plan
 
-and fitting_scans plan =
+and fitting_scans (plan : _ Plan.t) =
   let scans = List.map fit plan.scans in
   let fits = List.for_all2 ( == ) scans plan.scans in
-  { plan with scans; merged = plan.merged && fits; sorted = plan.sorted && fits; exact = plan.exact && fits; instead = Option.map (fun (most, p) -> (most, fitting p)) plan.instead }
+  let fitting_all plans = Option.map (fun (of_, p) -> (of_, fitting p)) plans in
+  { plan with scans; merged = plan.merged && fits; sorted = plan.sorted && fits; exact = plan.exact && fits; instead = fitting_all plan.instead;
+    text = Option.map (fun (s : _ Plan.searched) -> { s with others = fitting_all s.others }) plan.text }

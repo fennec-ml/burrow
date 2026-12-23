@@ -43,21 +43,21 @@ let statement (ask : Ask.t) places index op =
   match op with
   | Document (("insert", _) :: _) ->
     checked insert_fields;
-    let into, _, meant = place () in
+    let into, meant = place () in
     (Insert, meant (Writing.insert ask into index (doc "document")))
   | Document (("update", _) :: _) ->
     checked update_fields;
-    let into, vars, meant = place () in
+    let into, meant = place () in
     let u : Writing.change =
       { selector = doc "filter"; change = Writing.changes_of "Update" (Bson.get op "updateMods"); multi = flag "multi"; upsert = flag "upsert"; sort = doc "sort";
         filters = Fields.list op "arrayFilters"; hint; constants = doc "constants" }
     in
-    (Update, meant (Writing.before_that (fun () -> Ask.collation op; Writing.check_change u) (Writing.update ask into ~vars index u)))
+    (Update, meant (Writing.before_that (fun () -> Writing.check_change u) (Writing.update ask into ~said:op index u)))
   | Document (("delete", _) :: _) ->
     checked delete_fields;
-    let into, vars, meant = place () in
-    let s = Writing.delete ask into ~vars index ~selector:(doc "filter") ~multi:(flag "multi") ~hint in
-    (Delete, meant (Writing.before_that (fun () -> Ask.collation op; Hint.check hint) s))
+    let into, meant = place () in
+    let s = Writing.delete ask into ~said:op index ~selector:(doc "filter") ~multi:(flag "multi") ~hint in
+    (Delete, meant (Writing.before_that (fun () -> Hint.check hint) s))
   | Document ((name, _) :: _) -> Refused.refuse 40415 "BSON field 'bulkWrite.%s' is an unknown field." name
   | _ -> Refused.refuse 40415 "BSON field 'bulkWrite' is an unknown field."
 
@@ -73,11 +73,10 @@ let of_error kinds (index, e) =
   (index, Bson.Document ([ ("ok", Bson.Float 0.); ("idx", Int index) ] @ Answer.fields e @ [ ("n", Bson.Int 0) ] @ modified))
 
 let run (ask : Ask.t) =
-  let vars = Ask.vars ask ask.cmd in
   let place info =
     let db, name = namespace info in
     let there = { ask with db } in
-    (Writing.into there (Ask.collection_name there (Some (String name))), vars, Writing.if_meant there name info)
+    (Writing.into there (Ask.collection_name there (Some (String name))), Writing.if_meant there name info)
   in
   let places = Array.of_list (List.map place (infos ask)) in
   let statements = List.mapi (statement ask places) (Writing.batch ask "ops") in

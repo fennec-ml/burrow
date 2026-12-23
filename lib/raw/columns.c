@@ -1,0 +1,222 @@
+/* Documents that are alike as columns, and back again. */
+
+#include <caml/alloc.h>
+#include <caml/fail.h>
+#include <caml/memory.h>
+
+#include "column.h"
+#include "filter.h"
+#include "key.h"
+#include "scan.h"
+
+/* ---- writing ------------------------------------------------------------------------------------------ */
+
+/* Each column by itself, for all of them grow. */
+typedef struct { buffer bytes; uint32_t name_size; } column;
+typedef struct { column *at; uint32_t count, room; } columns;
+
+static column *new_column(columns *c, uint32_t name_size) {
+  if (c->count == c->room) {
+    uint32_t room = c->room ? 2 * c->room : 8;
+    column *at = realloc(c->at, room * sizeof(column));
+    if (!at) return NULL;
+    c->at = at;
+    c->room = room;
+  }
+  c->at[c->count] = (column){ { NULL, 0, 0 }, name_size };
+  return &c->at[c->count++];
+}
+
+static int read_columns(columns *c, bytes p, bytes end) {
+  head h;
+  uint32_t name_size;
+  for (; column_at(p, end, &h, &name_size); p += h.size) {
+    column *to = new_column(c, name_size);
+    if (!to || !put(&to->bytes, p, h.size)) return 0;
+  }
+  return 1;
+}
+
+/* In one document after the other the fields come in the same order: it is most likely the one at [likely]. */
+static column *column_of(columns *c, uint32_t likely, bytes name, uint32_t size) {
+  for (uint32_t i = 0; i < c->count; i++) {
+    column *it = &c->at[(likely + i) % c->count];
+    if (it->name_size == size && memcmp(name_of(it->bytes.at), name, size) == 0) return it;
+  }
+  column *made = new_column(c, size);
+  return made && column_begin(&made->bytes, name, size) ? made : NULL;
+}
+
+static int add_document(columns *c, uint32_t row, raw doc) {
+  rest r = inside(doc);
+  field f;
+  uint32_t likely = 0;
+  while (next(&r, &f) == FOUND) {
+    column *to = column_of(c, likely, f.name, f.name_size);
+    if (!to || !column_add(&to->bytes, row, f.value)) return 0;
+    likely = (uint32_t)(to - c->at) + 1;
+  }
+  return 1;
+}
+
+static void forget_columns(columns *c) {
+  for (uint32_t i = 0; i < c->count; i++) free(c->at[i].bytes.at);
+  free(c->at);
+}
+
+/* The columns of so many documents, and more of them, as BSON, behind these. */
+value burrow_columns_append(value old, value rows, value documents) {
+  CAMLparam3(old, rows, documents);
+  CAMLlocal1(all);
+  columns c = { NULL, 0, 0 };
+  bytes from = (bytes)String_val(old);
+  int done = read_columns(&c, from, from + string_size(old));
+  uint32_t row = (uint32_t)Long_val(rows);
+  size_t size = 0;
+  for (value l = documents; done && l != Val_emptylist; l = Field(l, 1)) {
+    value doc = Field(l, 0);
+    done = add_document(&c, row++, (raw){ (bytes)String_val(doc), (uint32_t)string_size(doc), DOCUMENT });
+  }
+  if (!done) { forget_columns(&c); caml_raise_out_of_memory(); }
+  for (uint32_t i = 0; i < c.count; i++) size += c.at[i].bytes.size;
+  all = caml_alloc_string(size);
+  uint8_t *to = Bytes_val(all);
+  for (uint32_t i = 0; i < c.count; i++) {
+    memcpy(to, c.at[i].bytes.at, c.at[i].bytes.size);
+    to += c.at[i].bytes.size;
+  }
+  forget_columns(&c);
+  CAMLreturn(all);
+}
+
+/* ---- reading -------------------------------------------------------------------------------------------- */
+
+typedef struct { reader values; bytes name; uint32_t name_size; } source;
+
+/* where the documents of a bucket lie until those of the next one come */
+typedef struct { buffer documents; item *items; source *sources; uint32_t room, sources_room, count; } area;
+
+enum { BINARY_HEAD = 5 };
+
+#define Area_val(v) ((area *)Nativeint_val(v))
+
+value burrow_columns_open(value unit) {
+  area *a = calloc(1, sizeof(area));
+  if (!a) caml_raise_out_of_memory();
+  (void)unit;
+  return caml_copy_nativeint((intnat)a);
+}
+
+value burrow_columns_close(value v) {
+  area *a = Area_val(v);
+  free(a->documents.at);
+  free(a->items);
+  free(a->sources);
+  free(a);
+  return Val_unit;
+}
+
+static int is_named(bytes name, uint32_t size, value s) { return string_size(s) == size && memcmp(name, String_val(s), size) == 0; }
+
+/* [only]: a list of names, or none for all of them */
+static int is_wanted(bytes name, uint32_t size, value only) {
+  if (Is_none(only)) return 1;
+  for (value l = Some_val(only); l != Val_emptylist; l = Field(l, 1))
+    if (is_named(name, size, Field(l, 0))) return 1;
+  return 0;
+}
+
+/* so many and one more, or NULL */
+static void *one_more(void *at, uint32_t *room, uint32_t count, size_t each) {
+  if (count < *room) return at;
+  uint32_t more = 2 * count + 8;
+  void *to = realloc(at, more * each);
+  if (to) *room = more;
+  return to;
+}
+
+static source *new_source(area *a, bytes name, uint32_t name_size) {
+  source *sources = one_more(a->sources, &a->sources_room, a->count, sizeof(source));
+  if (!sources) return NULL;
+  a->sources = sources;
+  source *s = &sources[a->count++];
+  s->name = name;
+  s->name_size = name_size;
+  return s;
+}
+
+/* The columns that are wanted, and behind the first one, which is the time, what all rows have in common, by its name. */
+static int open_sources(area *a, raw data, raw common, value common_name, value only) {
+  bytes p = data.at + BINARY_HEAD, end = data.at + data.size;
+  head h;
+  uint32_t name_size;
+  a->count = 0;
+  for (int first = 1; column_at(p, end, &h, &name_size); p += h.size, first = 0) {
+    if (is_wanted(name_of(p), name_size, only)) {
+      source *s = new_source(a, name_of(p), name_size);
+      if (!s) return 0;
+      column_open(&s->values, p, &h, name_size);
+    }
+    if (first && common.type != ABSENT && is_wanted((bytes)String_val(common_name), (uint32_t)string_size(common_name), only)) {
+      source *s = new_source(a, (bytes)String_val(common_name), (uint32_t)string_size(common_name));
+      if (!s) return 0;
+      column_same(&s->values, common);
+    }
+  }
+  return 1;
+}
+
+static int put_document(area *a) {
+  buffer *b = &a->documents;
+  const size_t start = b->size;
+  if (!more(b, 4)) return 0;
+  for (uint32_t i = 0; i < a->count; i++) {
+    source *s = &a->sources[i];
+    raw v = column_next(&s->values);
+    if (v.type == ABSENT) continue;
+    uint8_t *p = more(b, 2 + s->name_size + v.size);
+    if (!p) return 0;
+    *p = v.type;
+    memcpy(p + 1, s->name, s->name_size + 1);
+    memcpy(p + 2 + s->name_size, v.at, v.size);
+  }
+  if (!put(b, "", 1)) return 0;
+  const uint32_t size = little32((uint32_t)(b->size - start));
+  memcpy(b->at + start, &size, 4);
+  return 1;
+}
+
+/* All that pass the test, one behind the other. Their places are offsets until no more come. */
+static int put_documents(area *a, uint32_t rows, value test, uint32_t *found) {
+  *found = 0;
+  a->documents.size = 0;
+  for (uint32_t row = 0; row < rows; row++) {
+    const size_t start = a->documents.size;
+    if (!put_document(a)) return 0;
+    const raw doc = { a->documents.at + start, (uint32_t)(a->documents.size - start), DOCUMENT };
+    const enum answer passed = Is_none(test) ? YES : passes(Some_val(test), doc);
+    if (passed == NO) { a->documents.size = start; continue; }
+    item *items = one_more(a->items, &a->room, *found, sizeof(item));
+    if (!items) return 0;
+    a->items = items;
+    items[(*found)++] = (item){ { 0, NULL }, { doc.size, (void *)start }, passed == YES };
+  }
+  for (uint32_t i = 0; i < *found; i++) a->items[i].document.mv_data = a->documents.at + (size_t)a->items[i].document.mv_data;
+  return 1;
+}
+
+/* The documents of a Raw.t: its key is theirs as well. [from] is a Columns.packed. */
+value burrow_columns_documents(value v, value packed, value from, value only, value test) {
+  area *a = Area_val(v);
+  const item bucket = item_of(packed);
+  const value common = Field(from, 2);
+  raw data, same = { NULL, 0, ABSENT };
+  uint32_t found = 0;
+  if (lookup(inside(document(&bucket)), Field(from, 1), &data) != FOUND || data.type != BINARY) return Val_emptylist;
+  if (Is_some(common) && lookup(inside(document(&bucket)), Field(Some_val(common), 0), &same) != FOUND) same.type = ABSENT;
+  if (!open_sources(a, data, same, Is_some(common) ? Field(Some_val(common), 1) : Val_unit, only)
+      || !put_documents(a, (uint32_t)Long_val(Field(from, 0)), test, &found))
+    caml_raise_out_of_memory();
+  for (uint32_t i = 0; i < found; i++) a->items[i].key = bucket.key;
+  return raw_list(a->items, found);
+}

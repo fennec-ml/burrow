@@ -92,7 +92,7 @@ let work run db ~level ~steps =
   let syncing = ref false and copied = ref before in
   let save () = let n = number db in Engine.sync db; promise run (Safe n) in
   let follow () =
-    let _, (upto : Oplog.place) = Option.get (Engine.oplog_read db ~after:!copied ~durable:true 20) in
+    let _, (upto : Oplog.place) = Option.get (Engine.oplog_read db ~after:!copied ~upto:(Engine.oplog_last ~durable:true db) 20) in
     if upto.lsn > !copied then begin copied := upto.lsn; promise run (Safe upto.lsn) end
   in
   let sync () = syncing := true; if Random.bool () then save () else follow (); syncing := false in
@@ -146,7 +146,7 @@ let some_place run events =
   if Random.int 4 = 0 then min n (run.begun + Random.int 100) else Random.int (n + 1)
 
 let failures run ~images =
-  let events = Recorder.events 0 in
+  let events = Recorder.events () in
   for _ = 1 to images do ignore (fail_at run events (some_place run events)) done;
   Array.length events
 
@@ -178,7 +178,7 @@ let end_by_killing run db =
   ignore (look_after run ~least:n ~system:run.system files "killed")
 
 let end_by_power_failure run db =
-  let events = Recorder.events 0 in
+  let events = Recorder.events () in
   let files, n = fail_at run events (some_place run events) in
   let let_go = leave run db files in
   Recorder.forget ();
@@ -227,7 +227,7 @@ let%test_unit "what was written is safe soon, and nobody has to ask for it" =
       note 0;
       for n = 1 to 50 do insert db n; note n done;
       let last = number db in
-      within_ten_seconds "saving" (fun () -> let events = Recorder.events 0 in snd (fail_at ~how:`Worst run events (Array.length events)) = last);
+      within_ten_seconds "saving" (fun () -> let events = Recorder.events () in snd (fail_at ~how:`Worst run events (Array.length events)) = last);
       Engine.close db);
   end_run run
 
