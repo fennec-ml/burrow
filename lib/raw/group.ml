@@ -19,7 +19,6 @@ external next : nativeint -> (state list * state list) list = "burrow_group_next
 let create ?collation by = { by; collation; handle = (match by with Fields g -> create g.by g.folds | Values path -> create [ path ] []) }
 let close t = close t.handle
 
-
 let some_of t raws =
   match t.by with Fields g -> add t.handle g.by g.folds t.collation raws | Values path -> add_values t.handle path t.collation raws
 

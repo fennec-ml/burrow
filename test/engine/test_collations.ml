@@ -30,6 +30,31 @@ let%test_unit "a mail address is somebody's, however it is written" =
       check "which has no texts for the others" (stage db c (mail "ada@example.com") = "COLLSCAN" && stage ~by:(collation "en" 3) db c (mail "ada@example.com") = "COLLSCAN");
       check "but numbers" (stage db c (d [ ("mail", i 5) ]) = "IXSCAN"))
 
+let%test_unit "an index of some documents" =
+  let of_name n name = doc n [ ("name", s name); ("n", i 1) ] in
+  with_docs [ of_name 1 "Ada"; of_name 2 "bob"; of_name 3 "Bob" ] (fun db c ->
+      Engine.ensure_index db c ~collation:any_case ~name:"n_1" ~keys:(d [ ("n", up) ]) ~partial:(named "ADA") ~unique:true ~sparse:false;
+      refused 11000 (fun () -> Engine.insert db c (of_name 4 "aDA"));
+      ignore (Engine.insert db c (of_name 4 "bOB"));
+      let asked name = d [ ("n", i 1); ("name", name) ] and as_said ?by q = Engine.find db ?vars:(Option.map vars by) c q in
+      let ada = asked (s "ada") and less = asked (d [ ("$lt", s "a") ]) in
+      check "it has all of them" (stage ~by:any_case db c ada = "IXSCAN");
+      check_ids "that are the same" [ "1" ] (as_said ~by:any_case ada);
+      check "or perhaps not, by the bytes" (stage db c less = "COLLSCAN");
+      check_ids "which are less" [ "1"; "3" ] (as_said less))
+
+let%test_unit "a symbol has no place in an index with one" =
+  with_docs people (fun db c ->
+      let refuses n v = refused 201 (fun () -> Engine.insert db c (doc n [ ("name", v) ])) and symbol = Bson.Symbol "x" in
+      index db c [ ("name", up) ];
+      ignore (Engine.insert db c (doc 5 [ ("name", symbol) ]));
+      refused 201 (fun () -> index ~by:any_case db c [ ("name", up) ]);
+      ignore (Engine.remove db c (doc 5 []));
+      index ~by:any_case db c [ ("name", up) ];
+      List.iteri (fun n v -> refuses (5 + n) v) [ symbol; l [ i 1; symbol ]; d [ ("k", l [ symbol ]) ] ];
+      ignore (Engine.insert db c (doc 5 [ ("other", symbol) ]));
+      check_ids "a comparison takes it for a text" [ "5" ] (Engine.find db ~vars:(vars any_case) c (d [ ("other", s "X") ])))
+
 let%test_unit "a collection with one" =
   let dir = directory () in
   let ask db c =

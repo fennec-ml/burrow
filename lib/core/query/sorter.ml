@@ -80,7 +80,7 @@ let prefix t key =
   | _ -> 0
 
 let key t doc =
-  let entries key = if Option.is_none t.collation then key else List.map (Collation.entry t.collation) key in
+  let entries key = if Option.is_none t.collation then key else List.map (Collation.sorted t.collation) key in
   if t.whole then entries [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
   else
     match Path.tuples ~parallel:2 t.paths doc with
