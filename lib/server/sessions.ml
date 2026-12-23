@@ -67,13 +67,13 @@ let commit (ask : Ask.t) =
   ends ask ~verb:"a commit" (fun key s number ->
       if not (was_committed ask key s number) then begin
         let note e tx = Retries.remember e tx ~session:key number Transaction in
-        Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number) ask.running ~note
+        Transaction.commit ~sw:ask.server.sw (Session.open_transaction s number ask.cmd) ask.running ~note
       end;
       Session.ended s number Committed)
 
 let abort (ask : Ask.t) =
   ends ask ~verb:"an abort" (fun _ s number ->
-      Transaction.abort (Session.open_transaction s number) "the transaction has been aborted";
+      Transaction.abort (Session.open_transaction s number ask.cmd) "the transaction has been aborted";
       Session.ended s number Aborted)
 
 (* ---- those of others -------------------------------------------------------------------------------------- *)

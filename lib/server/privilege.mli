@@ -11,6 +11,7 @@ type resource =
   | Collections of { db : string; name : string }
       (** where [""] is every one: all databases but [local] and [config], and all collections whose names do not begin with
           [system.], which have to be named *)
+  | Buckets of { db : string; name : string }  (** of a time series, which Burrow does not have: it allows nothing here *)
 
 type t = { resource : resource; actions : string list }
 
@@ -20,8 +21,15 @@ val on_cluster : string list -> t
 val bson : t -> Bson.t
 (** [{resource: {db: "shop", collection: "orders"}, actions: ["find"]}]. *)
 
-val of_bson : Bson.t -> t
-(** @raise Query.Refused.Refused (2) for a resource or an action that there is not *)
+val fields : Fields.t
+(** Of the documents that a command has. *)
+
+val given : Bson.t -> t
+(** By a command.
+    @raise Query.Refused.Refused (2) for a resource or an action that there is not *)
+
+val kept : Bson.t -> t option
+(** By a document of [system.roles], which can come from the dump of a newer MongoDB: what is not known in it allows nothing. *)
 
 val merge : t list -> t list
 (** One for each resource. *)

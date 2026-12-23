@@ -2,6 +2,7 @@
  (names
   test_changes
   test_commands
+  test_explain
   test_failing
   test_frame
   test_indexes
@@ -9,10 +10,12 @@
   test_mongosh
   test_replication
   test_refusals
+  test_replica_set
   test_snapshots
   test_strange
   test_streams
   test_transactions
+  test_users
   test_wire)
  (package burrow)
  (flags

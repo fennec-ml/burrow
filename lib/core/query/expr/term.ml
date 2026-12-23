@@ -1,0 +1,217 @@
+open Refused
+
+let missing = Fold.missing
+let nothing = Fold.nothing
+let or_null = Fold.or_null
+
+type env = { root : Bson.t; slots : Bson.t array }
+type t = Constant of Bson.t | Computed of (env -> Bson.t)
+type vars = (string * Bson.t ref) list
+type frame = { mutable size : int; mutable failed : exn option; mutable used : t list }
+type scope = { vars : vars; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }
+type call = { op : string; arg : Bson.t; scope : scope }
+
+let kind v = if v == missing then "missing" else Schema.type_name v
+let bool b = Bson.Bool b
+let str s = Bson.String s
+let int n = Bson.Int n
+let sign n = int (if n < 0 then -1 else if n > 0 then 1 else 0)
+
+let truthy v =
+  match (v : Bson.t) with
+  | Bool b -> b
+  | Null -> false
+  | Int n -> n <> 0
+  | Int64 n -> n <> 0L
+  | Float f -> f <> 0.
+  | Decimal128 _ -> Decimal.(compare (Bson.decimal v) zero) <> 0
+  | v -> v != missing
+
+(* an [int] has 32 bits in JavaScript, where the upper half of what a timestamp counts is negative *)
+let unsigned n = Int64.logand (Int64.of_int n) 0xffffffffL
+
+(* what MongoDB takes for a time, in milliseconds *)
+let instant : Bson.t -> int64 option = function
+  | Date ms -> Some ms
+  | Timestamp { t; _ } -> Some (Int64.mul (unsigned t) 1000L)
+  | Object_id s -> Some (Int64.mul (Int64.of_int32 (Int32.of_string ("0x" ^ String.sub s 0 8))) 1000L)
+  | _ -> None
+
+(* missing is below null, and MinKey below both *)
+let compare a b =
+  if a == b then 0
+  else if a == missing then if b == Bson.Min_key then 1 else -1
+  else if b == missing then if a == Bson.Min_key then -1 else 1
+  else Bson.compare a b
+
+(* why an argument is refused: what the operator needs, and what it is given *)
+let needs code op what v = refuse code "%s needs %s, not %s" op what (if Num.is_number v then Bson.to_string v else kind v)
+let elements code op : Bson.t -> Bson.t list = function Array l -> l | v -> needs code op "an array" v
+
+(* a number for a place or a size: [code] if it is none, and the next one if it is not whole or has more than 32 bits *)
+let small code op what v = match Num.to_int32 v with Some n -> n | None -> needs (if Num.is_number v then code + 1 else code) op what v
+
+(* ---- constants --------------------------------------------------------------- *)
+
+let value env = function Constant v -> v | Computed f -> f env
+let is_constant = function Constant _ -> true | Computed _ -> false
+let nowhere = { root = missing; slots = [||] }
+
+(* [f], worked out once if it only needs constants. If it fails it does so whenever somebody asks. *)
+let prepared terms f =
+  if List.for_all is_constant terms then
+    match f nowhere with result -> fun _ -> result | exception ((Refused _ | Exit) as e) -> fun _ -> raise_notrace e
+  else f
+
+(* MongoDB computes most of what is constant before it looks at a document, and refuses the whole query if that fails: also where
+   the value would never be needed. *)
+let fixed c terms = (not c.scope.late) && List.for_all is_constant terms
+
+let once c terms f =
+  let run = prepared terms f in
+  if fixed c terms && c.scope.frame.failed = None then
+    (match run nowhere with _ -> () | exception Exit -> () | exception (Refused _ as e) -> c.scope.frame.failed <- Some e);
+  run
+
+let combine c terms f =
+  let run = once c terms f in
+  if fixed c terms then Constant (try run nowhere with Refused _ -> missing) else Computed run
+
+let map c f a = match a with Constant v -> combine c [] (fun _ -> f v) | Computed a -> Computed (fun env -> f (a env))
+
+let map2 c f a b =
+  match (a, b) with
+  | Computed a, Constant b -> Computed (fun env -> f (a env) b)
+  | _ -> combine c [ a; b ] (fun env -> let a = value env a in f a (value env b))
+
+(* ---- parts that may be dropped ------------------------------------------------- *)
+
+type part = { term : t; failed : exn option; used : t list }
+
+let apart c build e =
+  let frame = c.scope.frame in
+  let failed = frame.failed and used = frame.used in
+  frame.failed <- None;
+  frame.used <- [];
+  let term = build e in
+  let part = { term; failed = frame.failed; used = frame.used } in
+  frame.failed <- failed;
+  frame.used <- used;
+  part
+
+let keep_error c part = if c.scope.frame.failed = None then c.scope.frame.failed <- part.failed
+
+let keep c part =
+  keep_error c part;
+  c.scope.frame.used <- part.used @ c.scope.frame.used;
+  part.term
+
+(* ---- arguments -------------------------------------------------------------------- *)
+
+let build c e = c.scope.build c.scope e
+
+(* Some operators leave what they are given as it is, and what is constant in it is computed when they ask for it. *)
+let late c = { c with scope = { c.scope with late = true } }
+
+let arguments c = match c.arg with Array l -> l | e -> [ e ]
+let all c = List.map (build c) (arguments c)
+let wrong_count code op wanted l = refuse code "%s takes %s, not %d" op wanted (List.length l)
+let exactly c n l = wrong_count 16020 c.op (if n = 1 then "one argument" else Printf.sprintf "%d arguments" n) l
+let one c = match all c with [ a ] -> a | l -> exactly c 1 l
+let two c = match all c with [ a; b ] -> (a, b) | l -> exactly c 2 l
+let three c = match all c with [ a; b; d ] -> (a, b, d) | l -> exactly c 3 l
+
+let between least most c =
+  let l = all c in
+  if List.compare_length_with l least < 0 || List.compare_length_with l most > 0 then wrong_count 28667 c.op (Printf.sprintf "%d to %d arguments" least most) l;
+  l
+
+let as_long (v : Bson.t) =
+  match (Num.to_long v, v) with
+  | Some n, _ -> n
+  | None, Float _ -> needs 31109 "a long" "a number that fits" v
+  | None, _ -> Int64.min_int
+
+let unary f c = map c (f c.op) (one c)
+let unary_or_null f = unary (fun op v -> if nothing v then Bson.Null else f op v)
+let binary f c = let a, b = two c in map2 c (f c.op) a b
+let binary_or_null f = binary (fun op a b -> if nothing a || nothing b then Bson.Null else f op a b)
+
+type order = As_written | From_the_left | In_order | In_any_order
+
+let nary order f c =
+  let order = if c.scope.late then As_written else order in
+  let fold terms = combine c terms (fun env -> f c.op env terms) in
+  let rec packed run = function
+    | (Constant _ as t) :: rest -> packed (t :: run) rest
+    | rest -> (
+      let front = match run with [] | [ _ ] -> run | _ -> [ fold (List.rev run) ] in
+      match rest with t :: more when order <> From_the_left -> front @ (t :: packed [] more) | _ -> front @ rest)
+  in
+  let rec terms c =
+    let several : Bson.t -> t list = function
+      | Document [ (op, (Array (_ :: _ :: _) as arg)) ] when op = c.op && (order = In_order || order = In_any_order) -> terms { c with arg }
+      | e -> [ build c e ]
+    in
+    let all = List.concat_map several (arguments c) in
+    if List.for_all is_constant all then [ fold all ]
+    else
+      match order with
+      | As_written -> all
+      | From_the_left | In_order -> packed [] all
+      | In_any_order -> let constants, others = List.partition is_constant all in packed [] (others @ constants)
+  in
+  match terms c with [ (Constant _ as t) ] -> t | terms -> Computed (fun env -> f c.op env terms)
+
+let part = List.assoc_opt
+let get = List.assoc
+let need c code name parts = match part name parts with Some a -> a | None -> refuse code "%s needs '%s'" c.op name
+
+(* What is given by name is read in the order it is written in. Some look for what they need before they read anything. *)
+let named_by ?needed read c ~not_object ~unknown names =
+  let check (name, _) = if not (List.mem name names) then refuse unknown "%s has no '%s'" c.op name in
+  match c.arg with
+  | Document parts ->
+    Option.iter (fun needed -> List.iter check parts; List.iter (fun (code, name) -> ignore (need c code name parts)) needed) needed;
+    List.map (fun (name, e) -> check (name, e); (name, read name e)) parts
+  | v -> needs not_object c.op "an object" v
+
+let named ?needed c = named_by ?needed (fun _ -> build c) c
+let unread ?(needed = []) c = named_by ~needed (fun _ e -> e) c
+let part_or default name parts = Option.value ~default:(Constant default) (part name parts)
+
+(* ---- variables ---------------------------------------------------------------------- *)
+
+(* Names of MongoDB's own variables begin with a capital. One of them can be given another value. *)
+let check_name ?(own = false) name =
+  let letter = function 'a' .. 'z' | 'A' .. 'Z' | '\128' .. '\255' -> true | _ -> false in
+  let is_name = name <> "" && letter name.[0] && (own || name = "CURRENT" || name.[0] < 'A' || name.[0] > 'Z') in
+  if not (is_name && String.for_all (fun c -> letter c || (c >= '0' && c <= '9') || c = '_') name) then refuse 9 "'%s' is no name for a variable" name
+
+type variable = { slot : int; term : t }
+
+let bind scope name =
+  let slot = scope.depth in
+  scope.frame.size <- max scope.frame.size (slot + 1);
+  let term = Computed (fun env -> env.slots.(slot)) in
+  ({ scope with locals = (name, term) :: scope.locals; depth = slot + 1 }, { slot; term })
+
+let is_used c variable = List.memq variable.term c.scope.frame.used
+let assign env variable v = env.slots.(variable.slot) <- v
+let current env variable = env.slots.(variable.slot)
+
+(* ---- searching -------------------------------------------------------------------------- *)
+
+(* where a search in a string or an array begins and ends, if it is told *)
+let bounds c ~wrong ~negative env terms =
+  let bound which t =
+    let v = value env t in
+    match Num.to_int32 v with
+    | Some n when n >= 0 -> n
+    | Some _ -> needs negative c.op which v
+    | None -> needs wrong c.op which v
+  in
+  match terms with
+  | [] -> (0, max_int)
+  | [ from ] -> (bound "a place to begin at" from, max_int)
+  | from :: until :: _ -> let from = bound "a place to begin at" from in (from, bound "a place to end at" until)

@@ -61,7 +61,7 @@ let has_matched r = List.exists (fun (_, cut) -> cut = Matched) r.cut
 
 (* a double loses its fraction and a decimal is rounded; no array has more than a billion elements *)
 let count (v : Bson.t) =
-  let whole = match v with Decimal128 _ -> Some Decimal.(to_float (round `Even ~places:0 (Bson.decimal v))) | _ -> Bson.as_float v in
+  let whole = match v with Decimal128 _ -> Some Decimal.(to_float (rescale `Even ~places:0 (Bson.decimal v))) | _ -> Bson.as_float v in
   Option.map (fun f -> if Float.is_nan f then 0 else int_of_float (Float.min 1e9 (Float.max (-1e9) f))) whole
 
 let slice (v : Bson.t) =

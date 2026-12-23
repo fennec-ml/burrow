@@ -28,7 +28,11 @@
    (>= 1.3.0))
   (eio
    (>= 1.2))
+  (eio_main
+   (>= 1.2))
   (mirage-crypto-rng
+   (>= 1.2.0))
+  (ptime
    (>= 1.2.0))
   (tls
    (>= 2.1.5))
@@ -36,17 +40,13 @@
    (>= 2.1.5))
   (x509
    (>= 1.2.0))
-  (eio_main
-   (and
-    (>= 1.2)
-    :with-test))
   (hunt
    (and
     (>= 0.1.1)
     :with-test))
   (js_of_ocaml-compiler
    (and
-    (>= 6.1.0)
+    (>= 6.3.2)
     :with-test))))
 
 (package

@@ -78,7 +78,7 @@ let ids docs = B.array (List.map (fun d -> field d "_id") docs)
 
 let find kind c q =
   let selector = field q "q" and fields = B.get q "fields" in
-  let near = Query.(Matcher.nearest (Matcher.compile selector)) <> None in
+  let near = Query.(Matcher.near (Matcher.compile selector)) <> None in
   let sort = match B.get q "sort" with None when not near -> Some by_id | sort -> sort in
   let found = kind.find c (Backend.query ~selector ?sort ?skip:(B.get_int q "skip") ?limit:(B.get_int q "limit") ?fields ()) in
   if fields = None then ids found else B.array found
@@ -152,7 +152,7 @@ let memory =
     aggregate = (fun c stages -> Minimongo.aggregate ~others:other c stages);
     distinct = (fun c key selector -> Minimongo.distinct c ~key ~selector ());
     index =
-      (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after);
+      (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after ~options:s.options);
     clear = (fun c -> ignore (Minimongo.remove c (B.doc []))) }
 
 let filled ?(indexes = []) name =

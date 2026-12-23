@@ -199,4 +199,4 @@ let abort t why =
   | Some running -> Running.end_ running 290 why
   | None -> finish t
 
-let engine t = Option.map (fun way -> way.engine) t.way
+let where t = t.way

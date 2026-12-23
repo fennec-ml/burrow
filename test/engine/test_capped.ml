@@ -67,7 +67,7 @@ let%test_unit "observers hear of what goes" =
       let heard = ref [] in
       let tell what id = heard := (what ^ id) :: !heard in
       let stop =
-        Engine.observe_changes db c (Backend.query ()) ~added:(fun id _ -> tell "+" id) ~changed:(fun _ _ _ -> ()) ~removed:(tell "-")
+        Engine.observe db c (Backend.query ()) (Observer.by_fields ~added:(fun id _ -> tell "+" id) ~changed:(fun _ _ _ -> ()) ~removed:(tell "-"))
       in
       insert [ 1; 2; 3 ];
       let told, tell_us = Eio.Promise.create () in

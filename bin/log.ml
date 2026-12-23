@@ -1,0 +1,91 @@
+type severity = Info | Warning | Error | Fatal | Debug
+
+type t = {
+  settings : Settings.log;
+  mutable out : Unix.file_descr;
+  mutable written : int;
+  recent : string Queue.t;
+  mutable warnings : string list;
+}
+
+let kept = 1024
+let letter = function Info -> "I" | Warning -> "W" | Error -> "E" | Fatal -> "F" | Debug -> "D1"
+
+(* ---- the file ------------------------------------------------------------------------------------------ *)
+
+let open_ file ~append = Unix.openfile file ([ Unix.O_WRONLY; O_CREAT; O_CLOEXEC ] @ if append then [ O_APPEND ] else [ O_TRUNC ]) 0o600
+
+(* [x.log.2026-12-23T01-50-00] *)
+let put_aside file =
+  let t = Unix.gmtime (Unix.time ()) in
+  let suffix = Printf.sprintf "%04d-%02d-%02dT%02d-%02d-%02d" (t.tm_year + 1900) (t.tm_mon + 1) t.tm_mday t.tm_hour t.tm_min t.tm_sec in
+  Unix.rename file (file ^ "." ^ suffix)
+
+let make (settings : Settings.log) =
+  let out =
+    match settings.file with
+    | None -> Unix.stdout
+    | Some file ->
+      if (not settings.append) && Sys.file_exists file then put_aside file;
+      open_ file ~append:settings.append
+  in
+  { settings; out; written = 0; recent = Queue.create (); warnings = [] }
+
+let rotate t =
+  match t.settings.file with
+  | None -> ()
+  | Some file ->
+    if not t.settings.reopen then put_aside file;
+    let old = t.out in
+    t.out <- open_ file ~append:t.settings.reopen;
+    Unix.close old
+
+(* ---- lines ----------------------------------------------------------------------------------------------- *)
+
+(* where the clock of this place stands beside that of the world, in minutes *)
+let offset at =
+  let local = Unix.localtime at and utc = Unix.gmtime at in
+  let days = compare (local.tm_year, local.tm_yday) (utc.tm_year, utc.tm_yday) in
+  (((days * 24) + local.tm_hour - utc.tm_hour) * 60) + local.tm_min - utc.tm_min
+
+let time ~utc at =
+  let millis = int_of_float (Float.rem at 1. *. 1000.) in
+  let t = if utc then Unix.gmtime at else Unix.localtime at in
+  let zone =
+    if utc then "Z" else let minutes = offset at in Printf.sprintf "%c%02d:%02d" (if minutes < 0 then '-' else '+') (abs minutes / 60) (abs minutes mod 60)
+  in
+  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%03d%s" (t.tm_year + 1900) (t.tm_mon + 1) t.tm_mday t.tm_hour t.tm_min t.tm_sec millis zone
+
+let line ~utc ~at severity component id ~context message fields ~startup =
+  let text s = Json.to_string (Json.String s) in
+  let padded width s = Printf.sprintf "%-*s" width (s ^ ",") in
+  Printf.sprintf "{\"t\":{\"$date\":%s},\"s\":%s\"c\":%s\"id\":%s\"ctx\":%s,\"msg\":%s%s%s}\n" (text (time ~utc at)) (padded 6 (text (letter severity)))
+    (padded 12 (text component)) (padded 9 (string_of_int id)) (text context) (text message)
+    (match fields with [] -> "" | fields -> ",\"attr\":" ^ Ejson.to_relaxed_string (Bson.Document fields))
+    (if startup then ",\"tags\":[\"startupWarnings\"]" else "")
+
+(* Nobody may be there to read it, and that ends nothing. *)
+let write_out t line =
+  let bytes = Bytes.unsafe_of_string line in
+  let rec go from =
+    if from < Bytes.length bytes then
+      match Unix.write t.out bytes from (Bytes.length bytes - from) with
+      | n -> go (from + n)
+      | exception Unix.Unix_error (EINTR, _, _) -> go from
+      | exception Unix.Unix_error ((EAGAIN | EWOULDBLOCK), _, _) -> ignore (Unix.select [] [ t.out ] [] 1.); go from
+      | exception Unix.Unix_error _ -> ()
+  in
+  go 0
+
+let say t ?(severity = Info) ?(startup = false) component id ~context message fields =
+  let line = line ~utc:t.settings.utc ~at:(Unix.gettimeofday ()) severity component id ~context message fields ~startup in
+  t.written <- t.written + 1;
+  Queue.push line t.recent;
+  if Queue.length t.recent > kept then ignore (Queue.pop t.recent);
+  if startup then t.warnings <- line :: t.warnings;
+  write_out t line
+
+let recent t = function
+  | "global" -> Some (t.written, List.of_seq (Queue.to_seq t.recent))
+  | "startupWarnings" -> Some (List.length t.warnings, List.rev t.warnings)
+  | _ -> None

@@ -5,14 +5,15 @@
 
 type t = {
   name : string;
-  host : string option;  (** what clients are told to connect to *)
   election : Bson.t;  (** by which they know who was elected last *)
-  id : Bson.t;
   began : float;
+  mutable configuration : Configuration.t option;  (** none before someone has begun the set, though it can be used like one that was *)
 }
 
-val make : ?host:string -> string -> t
-val term : int
+val make : ?host:string -> ?begun:bool -> string -> t
+(** @param host see {!Configuration.usual}
+    @param begun is false if someone is to do it with [rs.initiate()] (yes, if not said) *)
 
+val term : int
 val host : t -> reached:string -> string
-(** Without a name of its own it is what the client reached it by. *)
+val version : t -> int

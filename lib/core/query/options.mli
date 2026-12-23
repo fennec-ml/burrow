@@ -27,6 +27,13 @@ val path : ?wrong:int -> string list reader
 
 val need : ?missing:int -> 'a reader -> t -> string -> 'a
 
+val paths : t -> string -> string list
+(** A list of paths, or none. *)
+
+val at_paths : string list -> Bson.t
+(** The expression for what a document has at these paths, by which others are told to be of the same partition: [{a: {b: "$a.b"}}]
+    for [["a.b"]]. *)
+
 val selector : ?vars:Expr.vars -> Bson.t -> Matcher.t
 (** All but [$near], which gives an order. *)
 

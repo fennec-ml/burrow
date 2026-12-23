@@ -26,8 +26,8 @@ val exec : t -> from:int -> string -> (int * int) array option
 (** The first match at or after the byte [from]: where it starts and ends, then each group, with [(-1, -1)] for one that took
     no part. *)
 
-val prefix : t -> string option
-(** What every matching text begins with, for a pattern like [^abc]. *)
+val prefix : t -> (string * bool) option
+(** What every matching text begins with, for a pattern like [^abc], and whether all that begin so match. *)
 
 val categories : (string -> (int * int) list option) ref
 (** From which character to which a general category of Unicode goes, by its name: ["Lu"], or ["L"] for all letters. [\p{Lu}] and

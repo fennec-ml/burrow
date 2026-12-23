@@ -1,0 +1,92 @@
+/* LMDB as Burrow uses it. mdb.c is as it was released, but for one line, see dune. It is taken in here as a whole, for it keeps
+   most functions to itself, and leaves.c and pages.c need some of them. A part of what it asks the system for is answered in
+   another way: its pages are written by disk.c, its two locks among processes are those of lock.c, in the place of named
+   semaphores, and what every key and every page needs has a quicker way here. */
+
+#define _GNU_SOURCE 1
+
+#include <errno.h>
+#include <fcntl.h>
+#include <semaphore.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/uio.h>
+#include <unistd.h>
+
+#include "env.h"
+
+static ssize_t write_pages(MDB_env *, const struct iovec *parts, int n, off_t at);
+static burrow_lock *lock_named(MDB_env *, const char *name, int first);
+static _Thread_local int in_a_hurry;
+
+static ssize_t write_page(MDB_env *env, const void *data, size_t size, off_t at) {
+  const struct iovec part = { (void *)data, size };
+  return write_pages(env, &part, 1, at);
+}
+
+static int take(burrow_lock *l) { return (errno = burrow_lock_take(l, !in_a_hurry)) ? -1 : 0; }
+
+static uint64_t first_eight(const void *at) {
+  uint64_t x;
+  memcpy(&x, at, sizeof x);
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+  x = __builtin_bswap64(x);
+#endif
+  return x;
+}
+
+/* as memcmp, but keys are short, and to look for one takes a dozen of these */
+static inline int compare_bytes(const void *a, const void *b, size_t n) {
+  const unsigned char *x = a, *y = b;
+  for (; n >= 8; x += 8, y += 8, n -= 8) {
+    const uint64_t p = first_eight(x), q = first_eight(y);
+    if (p != q) return p < q ? -1 : 1;
+  }
+  for (; n; x++, y++, n--) if (*x != *y) return *x < *y ? -1 : 1;
+  return 0;
+}
+
+/* Nothing of what else this process has in its memory is to get into the file. LMDB would fill each page with zeros before
+   it copies another one over it. MDB_NOMEMINIT saves that, and new memory is cleaned here: a page, or the last of several,
+   for the others are always filled. */
+static void *clean(size_t size) {
+  enum { LARGEST_PAGE = 1 << 16 };
+  if (size <= LARGEST_PAGE) return calloc(1, size);
+  char *m = malloc(size);
+  if (m) memset(m + size - LARGEST_PAGE, 0, LARGEST_PAGE);
+  return m;
+}
+
+#define MDB_USE_POSIX_SEM 1
+#define MDB_OWNERDEAD EOWNERDEAD /* then LMDB repairs what has to be */
+#define mdb_mutex_consistent(lock) 0
+#define CACHELINE 128 /* as Apple's are; and so a lock file is not taken for one that has LMDB's own locks */
+
+#define memcmp compare_bytes
+#define malloc clean
+#define pwrite(fd, data, size, at) write_page(env, data, size, at)
+#define writev(fd, parts, n) write_pages(env, parts, n, wpos)
+#define lseek(fd, at, whence) ((whence) == SEEK_SET ? 0 : lseek(fd, at, whence))
+#define sem_t burrow_lock
+#define sem_open(name, flags, ...) lock_named(env, name, (flags) & O_CREAT)
+#define sem_close(lock) 0
+#define sem_unlink(name) 0
+#define sem_wait(lock) take(lock)
+#define sem_post(lock) burrow_lock_give(lock)
+
+#include "mdb_padded.c"
+
+#undef memcmp
+#undef malloc
+#undef pwrite
+#undef writev
+#undef lseek
+#undef sem_t
+#undef sem_open
+#undef sem_close
+#undef sem_unlink
+#undef sem_wait
+#undef sem_post
+
+#include "leaves.c"
+#include "pages.c"

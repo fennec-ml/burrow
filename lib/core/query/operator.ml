@@ -97,7 +97,7 @@ let selector spec =
   let ban code name = refuse code "%s is not allowed here: %s" name (Bson.to_string spec) in
   List.iter (fun (name, code) -> if uses name spec then ban code name) [ ("$expr", 224); ("$jsonSchema", 224); ("$text", 2) ];
   let selector = Matcher.compile spec in
-  if Matcher.nearest selector <> None then ban 5626500 "$near";
+  if Matcher.near selector <> None then ban 5626500 "$near";
   selector
 
 let each name code : Bson.t -> Bson.t list = function

@@ -42,10 +42,10 @@ let rec batches scan ~most () =
   else let found = Scan.next scan None ~most in Seq.append (List.to_seq found) (batches scan ~most:(min 64 (4 * most))) ()
 
 let using t txn ?(rev = false) range f =
-  let scan, close = Store.scan txn ~records:t.table ~at_once:64 [ { table = t.table; entries = false; backwards = rev; runs = [ { prefix = 0; ranges = [ range ] } ] } ] in
+  let scan, close = Store.walk txn t.table ~at_once:64 ~rev range in
   Fun.protect ~finally:close (fun () -> f (batches scan ~most:1))
 
-let edge t txn ~rev = using t txn ~rev Store.everything (fun raws -> match raws () with Cons (raw, _) -> Some raw | Nil -> None)
+let edge t txn ~rev = Store.first ~rev txn t.table
 let behind t txn lsn = using t txn { lo = key lsn; hi = None } (fun raws -> match raws () with Cons (raw, _) -> Some (place raw) | Nil -> None)
 let last t txn = match edge t txn ~rev:true with Some raw -> place raw | None -> start
 let first t txn = match edge t txn ~rev:false with Some raw -> lsn_of raw | None -> 0L
@@ -76,7 +76,7 @@ let open_ ~keep store =
   let table = Store.db txn "_oplog" in
   let t = { table; keep; next = 1L; last = (0, 0) } in
   resume t txn;
-  Store.commit store txn;
+  ignore (Store.commit txn);
   t
 
 let kept t = t.keep > 0

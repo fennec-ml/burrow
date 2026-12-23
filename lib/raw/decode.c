@@ -12,10 +12,14 @@
 
 /* ---- the first look ------------------------------------------------------------------------ */
 
-enum { FEW = 64, DEEPEST = 200, LONGEST = 200 /* words of a string that is made with the rest */, SPARE = 8 };
+enum { FEW = 64, DEEPEST = 200, SPARE = 8 };
+
+/* the most words of a text, and of a name, that is made with the rest of its field; that has to be one piece */
+enum { LONGEST = 196, LONGEST_NAME = LONGEST / 4 };
+_Static_assert(6 + LONGEST_NAME + 1 + 3 + LONGEST + 1 <= PIECE, "a field is one piece");
 
 typedef struct {
-  uint32_t name, name_size, at, size; /* from the beginning of the document, which the collector can move */
+  uint32_t name, name_size, at, size; /* from the beginning of the document */
   uint32_t words;
   uint16_t depth;
   uint8_t type, named;
@@ -43,9 +47,9 @@ static void finish(notes *n) {
 
 static void grow(notes *n) {
   entry *more = malloc(2 * n->room * sizeof(entry));
-  if (!more) caml_raise_out_of_memory();
-  memcpy(more, n->all, n->count * sizeof(entry));
+  if (more) memcpy(more, n->all, n->count * sizeof(entry));
   finish(n);
+  if (!more) caml_raise_out_of_memory();
   n->all = more;
   n->room *= 2;
 }
@@ -96,7 +100,7 @@ static int look(notes *n, raw doc, int depth, value wanted) {
       left--;
     }
     size_t words = needs(&f.value);
-    if (words == 0 || (named && string_words(f.name_size) > LONGEST / 4)) return 0;
+    if (words == 0 || (named && string_words(f.name_size) > LONGEST_NAME)) return 0;
     note(n, &f, named, depth, words + (named ? 6 : 3));
     if ((f.value.type == DOCUMENT || f.value.type == ARRAY) && !look(n, f.value, depth + 1, Val_none)) return 0;
   }
@@ -153,9 +157,8 @@ static inline value made(heap *h, const raw *v, value long_text, bytes end) {
   }
 }
 
-/* [source] is the string that the document lies in, or a unit if it lies in the file */
-static value make(notes *n, value names, value source, size_t size) {
-  CAMLparam2(names, source);
+static value make(const notes *n, value names, size_t size) {
+  CAMLparam1(names);
   CAMLlocal1(long_text);
   CAMLlocalN(lists, n->deepest + 2); /* what there is so far of the documents that this field is in */
   size_t left = n->words + 2 + SPARE;
@@ -165,13 +168,11 @@ static value make(notes *n, value names, value source, size_t size) {
   for (size_t i = n->count; i-- > 0;) {
     entry *e = &n->all[i];
     if (rooms[e->type] & TEXT && string_words(e->size - 5) > LONGEST) {
-      if (source != Val_unit) n->base = (bytes)String_val(source);
       long_text = caml_alloc_initialized_string(e->size - 5, (const char *)n->base + e->at + (e->type == BINARY ? 5 : 4));
       h.at = h.end; /* the collector may have been here, so the piece is not ours any more */
     } else long_text = Val_unit;
     room(&h, e->words + (e->named ? string_words(e->name_size) + 1 : 0), left);
     left -= e->words;
-    if (source != Val_unit) n->base = (bytes)String_val(source);
     raw v = { n->base + e->at, e->size, e->type };
     value x;
     if (e->type == DOCUMENT || e->type == ARRAY) {
@@ -185,25 +186,17 @@ static value make(notes *n, value names, value source, size_t size) {
 }
 
 /* Null if Codec has to do it */
-static value decode(value names, value source, bytes at, size_t size, value wanted) {
+value burrow_raw_decode(value names, value at, value size, value wanted) {
+  raw doc = { (bytes)Long_val(at), (uint32_t)Long_val(size), DOCUMENT };
   notes n;
-  start(&n, at);
-  raw doc = { at, (uint32_t)size, DOCUMENT };
-  value fields = look(&n, doc, 0, wanted) ? make(&n, names, source, size) : Val_unit;
+  start(&n, doc.at);
+  value fields = look(&n, doc, 0, wanted) ? make(&n, names, doc.size) : Val_unit;
   finish(&n);
   if (fields == Val_unit) return Null;
   CAMLparam1(fields);
   value v = caml_alloc_small(1, Document);
   Argument(v) = fields;
   CAMLreturn(v);
-}
-
-value burrow_raw_decode(value names, value at, value size, value wanted) {
-  return decode(names, Val_unit, (bytes)Long_val(at), Long_val(size), wanted);
-}
-
-value burrow_raw_decode_string(value names, value s, value wanted) {
-  return decode(names, s, (bytes)String_val(s), string_size(s), wanted);
 }
 
 /* one value; Null, which it can be, also if Codec has to do it */
@@ -216,7 +209,7 @@ value burrow_raw_decode_value(value names, value at, value size, value type) {
   value one = Val_emptylist;
   if (words > 0) {
     note(&n, &f, 0, 0, words + 3);
-    if ((v.type != DOCUMENT && v.type != ARRAY) || look(&n, v, 1, Val_none)) one = make(&n, names, Val_unit, v.size);
+    if ((v.type != DOCUMENT && v.type != ARRAY) || look(&n, v, 1, Val_none)) one = make(&n, names, v.size);
   }
   finish(&n);
   return one == Val_emptylist ? Null : Field(one, 0);

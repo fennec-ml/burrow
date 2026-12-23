@@ -22,9 +22,10 @@ val usual : mechanism -> int
 val salt_length : mechanism -> int
 (** 28 bytes for SHA-256 and 16 for SHA-1. Drivers refuse any other. *)
 
-val credential : ?mechanism:mechanism -> ?iterations:int -> salt:string -> string -> credential
+val credential : ?mechanism:mechanism -> ?iterations:int -> ?pace:(unit -> unit) -> salt:string -> string -> credential
 (** Of a password, which takes some ten milliseconds on purpose. One that is not ASCII has to be in the form that SASLprep
-    gives it (NFKC), as drivers send it. For SHA-1 it is the {!old_password}. *)
+    gives it (NFKC), as drivers send it. For SHA-1 it is the {!old_password}.
+    @param pace is called before every round, so that others can go on meanwhile *)
 
 val old_password : user:string -> string -> string
 (** What clients send for a password with SHA-1. *)

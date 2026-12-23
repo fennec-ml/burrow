@@ -15,15 +15,17 @@ type t = {
   place : Transaction.place option;
   snapshot : Snapshots.state option;
   retry : retry option;
+  seen : Seen.t;
 }
 
 let pace ask () = Running.step ask.running
+let effort ask = Seen.effort ask.seen
 let tx ask = match ask.place with Some p -> Some p.tx | None -> Option.bind ask.snapshot Snapshots.tx
 
 let within ask snapshot f =
   match snapshot with Some state -> Snapshots.reading ask.server.snapshots state (fun () -> f { ask with snapshot }) | None -> f ask
 
-let seen ask = match ask.snapshot with Some state -> [ ("atClusterTime", Answer.time (Snapshots.time state)) ] | None -> []
+let as_of ask = match ask.snapshot with Some state -> [ ("atClusterTime", Answer.time (Snapshots.time state)) ] | None -> []
 let made ask f = match ask.place with Some p -> Made.value p.made f | None -> f ()
 
 let done_before ask engine =
@@ -52,10 +54,20 @@ let collection_name ask (v : Bson.t option) =
 
 let collection ask = match ask.cmd with Document ((_, v) :: _) -> collection_name ask (Some v) | _ -> collection_name ask None
 
+(* Some of the system's own collections can be written as any other, for whom has the right to: a dump of users is restored so. *)
 let to_write ask name =
+  let known = function
+    | "system.js" | "system.users" -> true
+    | "system.roles" | "system.version" | "system.backup_users" -> ask.db = "admin"
+    | "system.sessions" -> ask.db = "config"
+    | "system.replset" -> ask.db = "local"
+    | _ -> false
+  in
   if String.contains name '$' then Refused.refuse 73 "Invalid collection name: %s" name;
-  if String.starts_with ~prefix:"system." name && name <> "system.js" then
-    Refused.refuse 73 "Invalid system namespace: %s" (namespace ask name);
+  if String.starts_with ~prefix:"system." name && not (known name) then begin
+    if name = "system.views" || name = "system.profile" then Refused.refuse 73 "cannot write to %s" (namespace ask name);
+    Refused.refuse 73 "Invalid system namespace: %s" (namespace ask name)
+  end;
   name
 
 (* ---- where ------------------------------------------------------------------------------------------ *)

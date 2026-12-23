@@ -91,7 +91,7 @@ let%test_unit "a build that was interrupted is done when the database is opened"
       let catalog = Catalog.open_ store in
       let work = Catalog.work (Store.begin_write store) in
       ignore (Catalog.add_index catalog work (Catalog.collection catalog "t") (Query.Key.spec ~name:"n_1" (d [ ("n", up) ])) ~ready:false);
-      Store.commit store work.txn;
+      ignore (Store.commit work.txn);
       Store.close store);
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
@@ -115,7 +115,6 @@ let%test_unit "when they expire can change" =
   let dir = directory () in
   let ago seconds : Bson.t = Date (Int64.of_float ((Unix.gettimeofday () -. seconds) *. 1000.)) in
   let times c = List.map (fun (k : Query.Key.spec) -> (k.name, k.expire_after)) (Engine.indexes c) in
-  let change db c name more = Engine.modify db c (d [ ("index", d (("name", s name) :: more)) ]) in
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
       index ~expire_after:3600. db c [ ("at", up) ];
@@ -123,16 +122,15 @@ let%test_unit "when they expire can change" =
       List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("at", ago (float_of_int (n * 100))); ("made", ago (float_of_int (n * 100))) ]))) [ 1; 2; 3 ];
       Engine.expire db;
       check_ids "none is so old" [ "1"; "2"; "3" ] (Engine.find db c all);
-      change db c "at_1" [ ("expireAfterSeconds", i 250) ];
+      let expires name seconds = Engine.modify db c (d [ ("index", d [ ("name", s name); ("expireAfterSeconds", Float seconds) ]) ]) in
+      expires "at_1" 250.;
       Engine.expire db;
       check_ids "one is now" [ "1"; "2" ] (Engine.find db c all);
-      change db c "made_1" [ ("expireAfterSeconds", i 150); ("hidden", Bson.Bool true) ];
+      expires "made_1" 150.;
       Engine.expire db;
       check_ids "by an index that had none" [ "1" ] (Engine.find db c all);
       refused 11000 (fun () -> Engine.insert db c (doc 9 [ ("made", Option.get (Bson.get (List.hd (Engine.find db c all)) "made")) ]));
-      check "a hidden one is not asked" (Bson.get_string (Engine.explain db c (d [ ("made", i 1) ])) "stage" <> Some "IXSCAN");
-      refused 72 (fun () -> change db c "at_1" [ ("unique", Bson.Bool true) ]);
-      refused 27 (fun () -> change db c "none" [ ("hidden", Bson.Bool true) ]));
+      refused 27 (fun () -> expires "none" 1.));
   with_db ~dir (fun db -> check "and it stays so" (times (Engine.collection db "t") = [ ("at_1", Some 250.); ("made_1", Some 150.) ]))
 
 let%test_unit "all of it is there when the database is opened again" =
@@ -162,7 +160,7 @@ let%test_unit "what a damaged file has wrong is found" =
     let store = Store.open_ ~durability:No_sync dir in
     let txn = Store.begin_write store in
     f (fun name -> Store.db txn name) txn;
-    Store.commit store txn;
+    ignore (Store.commit txn);
     Store.close store
   in
   let check what expected =

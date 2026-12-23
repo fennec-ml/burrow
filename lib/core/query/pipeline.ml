@@ -1,5 +1,5 @@
 type host = { read : string -> Bson.t -> Bson.t Seq.t; pace : (unit -> unit) option }
-type kind = Match of Bson.t list | Sort of (int option -> Flow.stage) | Skip of int | Limit of int | Change | Join | Unwind | Other
+type kind = Match of Bson.t list | Sort of (int option -> Flow.stage) | Ordering | Skip of int | Limit of int | Change | Join | Unwind | Other
 
 type stage = {
   name : string;
@@ -29,8 +29,13 @@ let together conditions : Bson.t =
 let matching ?vars conditions =
   let spec = together conditions in
   let matcher = Options.selector ?vars spec in
-  { name = "$match"; spec; kind = Match conditions; reads = Matcher.fields matcher; keeps = Fun.const true;
-    flow = (fun _ -> Flow.filter (Matcher.matches matcher)) }
+  let reads =
+    match List.partition_map (function Bson.Document [ ("$expr", e) ] -> Left e | condition -> Right condition) conditions with
+    | [], _ -> Matcher.fields matcher
+    | exprs, others ->
+      Option.bind (Expr.fields (Array exprs)) (fun names -> Option.map (List.append names) (Matcher.fields (Options.selector ?vars (together others))))
+  in
+  { name = "$match"; spec; kind = Match conditions; reads; keeps = Fun.const true; flow = (fun _ -> Flow.filter (Matcher.matches matcher)) }
 
 (* ---- the order ---------------------------------------------------------------------------------- *)
 
@@ -40,6 +45,7 @@ let all_stay stage = function None -> false | Some names -> List.for_all stage.k
 let rec add ?vars stage before =
   match (stage.kind, before) with
   | (Skip _ | Limit _), ({ kind = Change | Join; _ } as previous) :: rest -> previous :: add ?vars stage rest
+  | (Sort _ | Ordering), { name = "$sort"; _ } :: rest -> add ?vars stage rest
   | Sort _, ({ kind = Join | Unwind; _ } as previous) :: rest when all_stay previous stage.reads -> previous :: add ?vars stage rest
   | Match conditions, { kind = Match earlier; _ } :: rest -> add ?vars (matching ?vars (earlier @ conditions)) rest
   | Match conditions, ({ kind = Change | Join | Unwind | Sort _; _ } as previous) :: rest -> (

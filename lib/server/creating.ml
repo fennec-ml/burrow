@@ -122,10 +122,6 @@ let refuse_another ask there ~wanted =
     let uuid = ("uuid", Bson.Binary { subtype = 4; data = Engine.uuid there }) in
     refuse ("with different options: " ^ Shown.value (Bson.Document (uuid :: Bson.fields (Engine.options there))))
 
-let not_of_the_system ask name =
-  if String.starts_with ~prefix:"system." name && not (List.mem name [ "system.profile"; "system.js" ]) then
-    Refused.refuse 73 "Invalid system namespace: %s" (Ask.namespace ask name)
-
 let not_in_a_transaction (ask : Ask.t) (kind : Kind.t) =
   if ask.place <> None then
     match kind with
@@ -135,23 +131,23 @@ let not_in_a_transaction (ask : Ask.t) (kind : Kind.t) =
 
 let create (ask : Ask.t) =
   let cmd = ask.cmd and name = Ask.collection ask in
-  not_of_the_system ask name;
+  if name <> "system.profile" then ignore (Ask.to_write ask name);
   let kind = kind ask name cmd in
   Ask.collation cmd;
   if Fields.there cmd "encryptedFields" then Ask.refuse_option "encryptedFields";
   without_images cmd;
   check_levels ask;
   let validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
-  let is_like there =
+  let has_these_options there =
     match validation () with
-    | v -> Bson.same (Engine.options there) (Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) v @ Kind.options kind))
+    | rule -> Bson.same (Engine.options there) (Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) rule @ Kind.options kind))
     | exception Refused.Refused _ -> false
   in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;
   (match (Engine.collection_opt e ?tx name, kind) with
    | Some _, _ when ask.place <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
-   | Some there, _ -> if not (is_like there) then refuse_another ask there ~wanted:kind
+   | Some there, _ -> if not (has_these_options there) then refuse_another ask there ~wanted:kind
    | None, View view -> check_view ask name view; Engine.create_collection e (Engine.collection e name) ~kind ()
    | None, _ -> Engine.create_collection e ?tx (Engine.collection e name) ?validation:(validation ()) ~kind ());
   []
