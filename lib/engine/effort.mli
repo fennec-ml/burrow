@@ -12,7 +12,7 @@ type look = private {
   uuid : string;  (** of the collection, see {!Engine.uuid} *)
   plan : Query.Plan.about Query.Plan.t;
   mutable times : int;  (** a pipeline can look for one thing after the other in the same way *)
-  passed : int array;  (** for each run of the plan, scan by scan, or for the nearest, how many entries of the index were read, or records *)
+  passed : int array;  (** for each run of the plan, scan by scan, or for the nearest or a text, how many entries of the index were read, or records *)
   mutable documents : int;  (** how many were looked at *)
   mutable matched : int;  (** how many of them were what is looked for, before a sort, a skip and a limit *)
 }

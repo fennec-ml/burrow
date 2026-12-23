@@ -71,6 +71,7 @@ type document = {
   id : string;
   prefix : string;  (** the values of the ordinary fields before the texts, which only a search with the same finds *)
   value : Bson.t;
+  size : int;  (** of its texts in bytes, as {!type-t} says *)
 }
 
 val prefix : Bson.t list -> string * bool
@@ -82,8 +83,10 @@ type t = {
   before : int;  (** so many of them stand before the texts *)
   options : (string * Bson.t) list;  (** all that can be said of it, also what was not *)
   reads : string list option;  (** the fields, by their first names, that the texts are in, or all *)
-  check : Bson.t -> unit;
-      (** @raise Refused.Refused for a document that no index can hold, since it says it is in a language that there is not *)
+  size : Bson.t -> int;
+      (** How many bytes of text a document has.
+          @raise Refused.Refused for one that no index can hold, since it says it is in a language that there is not *)
+  terms : Bson.t -> (string * float) list;  (** the terms in it, each with its score: no two documents have one of them in common where the index is [unique] *)
   same : Bson.t -> Bson.t -> bool;  (** whether two documents have the same texts *)
   number : table -> string -> int option;  (** of the document with this id, if it is in it: one without any words is not *)
   write : table -> gone:string list -> come:document list -> unit;

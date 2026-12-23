@@ -33,6 +33,7 @@ type +'m work = {
   mutable kinds : (collection * Kind.t) list;
   mutable built : index list;
   mutable changes : (collection * Live.written) list;
+  mutable texts : Text_writer.t;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
@@ -46,10 +47,16 @@ type +'m work = {
   constraint 'm = [< `R | `W ]
 
 let work txn =
-  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; effort = None; hint = None; clash = None; invalid = None;
-    unchecked = false; verbatim = false }
+  { txn; created = []; kinds = []; built = []; changes = []; texts = Text_writer.none; undo = []; after = []; pace = None; effort = None; hint = None;
+    clash = None; invalid = None; unchecked = false; verbatim = false }
 
 let changed w c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
+
+let write_texts w =
+  if w.texts != Text_writer.none then begin
+    Text_writer.write w.texts;
+    w.texts <- Text_writer.none
+  end
 
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
@@ -160,7 +167,7 @@ let load t txn =
       match List.find_opt (fun (c, _) -> c.name = coll) listed with
       | None -> ()
       | Some (_, indexes) ->
-        let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
+        let spec = Query.Key.of_description ~stored:true (part "spec") and flags = part "flags" in
         let table = Option.get (Store.existing txn (index_table coll spec.name)) in
         let arrays = List.map (function Bson.Int n -> n | _ -> 0) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
         let ready = flag flags "ready" in
@@ -206,6 +213,7 @@ let drop t w c =
   Option.iter (Store.clear w.txn) (table w c);
   List.iter
     (fun i ->
+      w.texts <- Text_writer.without w.texts i.table;
       Store.clear w.txn i.table;
       ignore (Store.del w.txn t.meta (index_key c.name i.spec.name)))
     c.indexes;
@@ -220,6 +228,7 @@ let copy (w : [ `W ] work) from into =
 
 (* The indexes are usable, and [into] is not listed, or dropped in the same transaction. *)
 let rename t w c into =
+  write_texts w;
   let records = Store.db w.txn (records_table into.name) in
   Option.iter (fun from -> copy w from records) (table w c);
   Option.iter (Store.put w.txn t.meta (tally_key into.name)) (Store.get w.txn t.meta (tally_key c.name));
@@ -305,10 +314,13 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   index
 
 let drop_index t w c index =
+  w.texts <- Text_writer.without w.texts index.table;
   Store.clear w.txn index.table;
   ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
   touch t w;
-  set_indexes w c (List.filter (fun i -> i != index) c.indexes)
+  set_indexes w c (List.filter (fun i -> i != index) c.indexes);
+  (* for a cursor that goes on with it *)
+  w.after <- (fun () -> index.ready <- false) :: w.after
 
 (* Its entries stay: this is for what they do not depend on. *)
 let set_spec t w c index spec =

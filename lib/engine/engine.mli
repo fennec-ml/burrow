@@ -180,9 +180,10 @@ val remove :
   Bson.t -> int
 
 val find_and_modify :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?upsert:bool -> ?filters:Bson.t list ->
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?fields:Bson.t -> ?upsert:bool -> ?filters:Bson.t list ->
   ?vars:Query.Expr.vars -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
-(** Changes the first document that matches, and gives it back as it was and as it is. *)
+(** Changes the first document that matches, and gives it back as it was and as it is, for {!Observer.project} to show.
+    @param fields what of it will be shown, which may be how well it answers a [$text] *)
 
 val find :
   t -> ?tx:session -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t ->

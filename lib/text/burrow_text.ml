@@ -27,7 +27,8 @@ let make keys ~options : Text_index.t =
     before;
     options;
     reads = Fields.first_names fields;
-    check = (fun doc -> Fields.iter fields doc (fun _ ~weight:_ _ -> ()));
+    size = Fields.size fields;
+    terms = (fun doc -> One.terms fields doc);
     same = Fields.same fields;
     number = Index.number;
     write = Index.write fields;

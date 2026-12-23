@@ -119,7 +119,7 @@ let%test_unit "gathered and sorted, or one after the other" =
           | () -> Ok (List.of_seq (Store.entries_of w.txn index.table Store.everything), index.arrays, index.cut)
           | exception Refused.Refused (n, _) -> Error n
         in
-        let one_by_one index = let rec go from = Option.iter go (Write.fill write w c index ~from ~most:100) in go "" in
+        let one_by_one index = let rec go from = Option.iter go (Write.fill write w c index ~from) in go "" in
         let sorted index = Burrow__Build.(fill ~share:(pick [ 0; 1 lsl 40 ]) write (within store w)) c index in
         List.iter
           (fun (what, spec) -> check what (build (what ^ " so") spec sorted = build (what ^ " and so") spec one_by_one))

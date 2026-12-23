@@ -15,6 +15,9 @@ val query : ?vars:Query.Expr.vars -> ?text:(Query.Text_index.asked -> Query.Text
 (** @param text the text index of the collection, for who asks single documents whether they match and has no other use for it
     @raise Query.Refused.Refused *)
 
+val matching : ?limit:int -> Query.Matcher.t -> query
+(** All that match, or so many of them, in whatever order they come. *)
+
 val wanted : query -> int
 (** How many of the documents in order it needs to know at most, [max_int] for all. *)
 

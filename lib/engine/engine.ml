@@ -57,7 +57,7 @@ type committed = { id : int; fans : Live.news Fanout.t list }
 
 let commit t (w : Write.work) =
   let id =
-    match if w.changes <> [] then Oplog.trim t.log w.txn; Store.commit w.txn with
+    match Catalog.write_texts w; if w.changes <> [] then Oplog.trim t.log w.txn; Store.commit w.txn with
     | id -> id
     | exception e -> give_up w; raise e
   in
@@ -77,9 +77,10 @@ let commit t (w : Write.work) =
 
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
+  let txn = Store.child w.txn in
   let child =
-    { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; effort = w.effort; hint = w.hint;
-      unchecked = w.unchecked; verbatim = w.verbatim }
+    { (Catalog.work txn) with created = w.created; kinds = w.kinds; built = w.built; texts = Text_writer.within w.texts txn; pace = w.pace; effort = w.effort;
+      hint = w.hint; unchecked = w.unchecked; verbatim = w.verbatim }
   in
   match body child with
   | exception e -> w.clash <- child.clash; give_up child; raise e
@@ -91,6 +92,7 @@ let inside (w : Write.work) body =
     w.kinds <- child.kinds;
     w.built <- child.built;
     w.changes <- child.changes @ w.changes;
+    w.texts <- Text_writer.within child.texts w.txn;
     w.undo <- child.undo @ w.undo;
     w.after <- child.after @ w.after;
     v
@@ -351,8 +353,8 @@ let remove t ?tx ?pace ?effort ?hint ?(multi = true) ?vars c selector =
 
 let query ?vars ?sort ?skip ?limit ?fields selector = Observer.query ?vars (Backend.query ~selector ?sort ?skip ?limit ?fields ())
 
-let find_and_modify t ?tx ?pace ?effort ?hint ?sort ?(upsert = false) ?filters ?vars ?make_id c selector what =
-  let q = query ?vars ?sort selector in
+let find_and_modify t ?tx ?pace ?effort ?hint ?sort ?fields ?(upsert = false) ?filters ?vars ?make_id c selector what =
+  let q = query ?vars ?sort ?fields selector in
   writing t ?tx ?pace ?effort ?hint:(index_of c hint) c (fun w -> Write.find_and_modify t.write w c q ~upsert ?filters ?vars ?make_id what)
 
 (* ---- reading ---------------------------------------------------------------------------------------------- *)
@@ -477,7 +479,8 @@ let next ?tx ?pace ?effort cursor docs =
   next_with ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~make:Fun.id ~size:(fun _ -> 0)
 
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
-  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Codec.encode (Reader.project cursor.q raw) in
+  let whole = cursor.q.projection == Query.Projection.none in
+  let give ?score raw = if whole then Raw.document raw else Codec.encode (Reader.project cursor.q ?score raw) in
   next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Codec.encode ~size:String.length
 
 let on_scan = Way.on_scan
@@ -490,7 +493,7 @@ let observe t (c : collection) q tell =
     fun () ->
       reading t (fun w ->
           Views.refuse w c;
-          (Store.id w.txn, List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give:Raw.decode)))
+          (Store.id w.txn, List.map (fun doc -> (Observer.nowhere, doc)) (Reader.find ?most:t.most w c q ~give:Reader.(with_score ?only:None))))
   in
   Live.observe c.live ~read q tell
 
@@ -549,7 +552,7 @@ exception Elsewhere
 (* Another process does not tell which documents it writes. Then each is read and gets its entries in one transaction. *)
 let fill_one_by_one t c index =
   let rec go from =
-    match submit t ~alone:false (fun w -> Option.bind (index ()) (fun index -> Write.fill t.write w c index ~from ~most:at_a_time)) with
+    match submit t ~alone:false (fun w -> Option.bind (index ()) (fun index -> Write.fill t.write w c index ~from)) with
     | Some next -> breathe (); go next
     | None -> ()
   in
@@ -643,7 +646,7 @@ let drop_in t (w : Write.work) name =
   match Catalog.existing ~within:w t.catalog name with
   | None -> false
   | Some c ->
-    if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
+    if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) (Reader.find w c (query (Bson.doc [])) ~give:Reader.(with_score ?only:None));
     Catalog.drop t.catalog w c;
     true
 
@@ -664,7 +667,7 @@ let rename_in t (w : Write.work) name into =
   | Some c ->
     Views.refuse w c;
     let target = Catalog.collection t.catalog into in
-    let docs = if observed c || observed target then Reader.find w c (query (Bson.doc [])) ~give:Raw.decode else [] in
+    let docs = if observed c || observed target then Reader.find w c (query (Bson.doc [])) ~give:Reader.(with_score ?only:None) else [] in
     Catalog.rename t.catalog w c target;
     if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) docs;
     if observed target then List.iter (fun doc -> Catalog.changed w target ~after:doc ()) docs

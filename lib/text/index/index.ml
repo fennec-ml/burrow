@@ -1,4 +1,4 @@
-type document = Query.Text_index.document = { id : string; prefix : string; value : Bson.t }
+type document = Query.Text_index.document = { id : string; prefix : string; value : Bson.t; size : int }
 
 (* Those with the same prefix come one after the other: their numbers are close together then, and all their words before those of the next. *)
 let by_prefix documents =
@@ -61,25 +61,20 @@ let add fields table shelf documents =
 (* What is known of the words of one part is in memory until it is written. *)
 let together = 4 * 1024 * 1024
 
-let length fields { value; _ } =
-  let sum = ref 0 in
-  Fields.iter fields value (fun text ~weight:_ _ -> sum := !sum + String.length text);
-  !sum
-
-let in_parts fields documents =
+let in_parts documents =
   let put document (parts, size) =
-    let length = length fields document in
-    match parts with part :: others when size + length <= together -> ((document :: part) :: others, size + length) | _ -> ([ document ] :: parts, length)
+    match parts with
+    | part :: others when size + document.size <= together -> ((document :: part) :: others, size + document.size)
+    | _ -> ([ document ] :: parts, document.size)
   in
   fst (List.fold_right put documents ([], 0))
 
 let write fields table ~gone ~come =
-  let parts = in_parts fields come in
   let shelf = List.fold_left (Shelf.remove table) (Shelf.read table) gone in
-  Shelf.save table (List.fold_left (add fields table) shelf parts)
+  Shelf.save table (List.fold_left (add fields table) shelf (in_parts come))
 
 let number = Documents.number
-let at_a_time = 16 * 1024 * 1024
+let at_a_time = 2 * 1024 * 1024
 
 let tidy table =
   match Shelf.one_part table (Shelf.read table) ~work:at_a_time with

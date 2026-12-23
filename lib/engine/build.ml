@@ -40,7 +40,13 @@ let rec in_parts most = function
   | [] -> []
   | l -> List.of_seq (Seq.take most (List.to_seq l)) :: in_parts most (List.of_seq (Seq.drop most (List.to_seq l)))
 
-let fill ?(share = 64 lsl 20) t { store; read; write; pause } c (index : Catalog.index) =
+(* An index of texts sorts their words itself. *)
+let rec fill_texts t way c index ~from =
+  match way.write (fun w -> Write.fill t w c index ~from) with
+  | Some next -> way.pause (); fill_texts t way c index ~from:next
+  | None -> index.Catalog.building <- None
+
+let fill_sorted ~share t { store; read; write; pause } c (index : Catalog.index) =
   let entries = match index.building with Some filling -> filling | None -> Filling.create () in
   let g = { entries; arrays = []; cut = false } in
   let rec gather_all from =
@@ -58,3 +64,6 @@ let fill ?(share = 64 lsl 20) t { store; read; write; pause } c (index : Catalog
   index.building <- None;
   (* they have their entries already, unless what was written has been undone *)
   List.iter (fun ids -> write (fun w -> List.iter (Write.enter_again t w c index) ids); pause ()) (in_parts 1000 (Filling.left_out entries))
+
+let fill ?(share = 64 lsl 20) t way c (index : Catalog.index) =
+  if Option.is_some index.spec.text then fill_texts t way c index ~from:"" else fill_sorted ~share t way c index

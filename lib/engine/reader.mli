@@ -1,7 +1,7 @@
 (** Runs a query in the {!Way} that was chosen for it. *)
 
-val find : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> give:(Raw.t -> 'a) -> 'a list
-(** In order and within the limits, without the projection.
+val find : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> give:(?score:float -> Raw.t -> 'a) -> 'a list
+(** In order and within the limits, without the projection. The [score] is there if the query asks how well a document answers its [$text].
     @param most how many documents may be held in memory
     @raise Query.Refused.Refused (292) for more than [most] *)
 
@@ -10,7 +10,7 @@ type rest
 
 val next :
   ?most:int -> ?tail:bool -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int -> bytes:int ->
-  give:(Raw.t -> 'a) -> size:('a -> int) -> 'a list * rest option
+  give:(?score:float -> Raw.t -> 'a) -> size:('a -> int) -> 'a list * rest option
 (** The next [docs], at least one, or fewer if they have more than [bytes]. A document comes as it is now, and one that does
     not match any more is left out.
     @param tail there is always a rest, but for a collection that is empty to begin with: what is written later. The query asks for the
@@ -21,7 +21,10 @@ val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a li
 (** The first of what comes in batches: so many, or fewer if they have more than [bytes], but one at least; and the rest, if there may be
     one. *)
 
-val project : Observer.query -> Raw.t -> Bson.t
+val with_score : ?only:string list -> ?score:float -> Raw.t -> Bson.t
+(** The document, see {!Query.Scored}. *)
+
+val project : Observer.query -> ?score:float -> Raw.t -> Bson.t
 
 val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t -> int
 (** @param most counts no further than that *)

@@ -46,6 +46,7 @@ type +'m work = {
   mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
   mutable built : index list;  (** as [created] *)
   mutable changes : (collection * Live.written) list;  (** the latest first *)
+  mutable texts : Text_writer.t;  (** see {!write_texts} *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
@@ -64,6 +65,9 @@ val keep_pace : _ work -> unit
 
 val changed : [ `W ] work -> collection -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
 (** For those who observe it, who hear of it when it is committed. *)
+
+val write_texts : _ work -> unit
+(** What was written of texts can be searched. To be called before that, and at the end of the transaction. *)
 
 val table : _ work -> collection -> Store.db option
 val kind : _ work -> collection -> Kind.t

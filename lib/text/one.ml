@@ -33,13 +33,19 @@ let holds fields (search : Search.t) doc =
   && (not (has_terms search texts search.not_terms))
   && has_phrases search texts
 
-let score (fields : Fields.t) (search : Search.t) doc =
+let terms (fields : Fields.t) ?(only = Fun.const true) doc =
   let found = ref [] in
-  let word (word : Vocabulary.word) places = if List.mem word.stem search.terms then found := (word.stem, places) :: !found in
+  let word (word : Vocabulary.word) places = if only word.stem then found := (word.stem, places) :: !found in
   let { Analysis.strings; _ } = Vocabulary.use (fun vocabulary -> Analysis.document vocabulary fields doc word) in
-  let of_term term =
-    let join all (stem, places) = if stem = term then Postings.join all (Score.places strings places) else all in
-    Score.of_places fields.counts strings (List.fold_left join [] !found)
+  (* a term has one place in the order for each of its forms *)
+  let rec scores = function
+    | (term, places) :: (same, others) :: rest when String.equal term same -> scores ((term, Postings.join places others) :: rest)
+    | (term, places) :: rest -> (term, Score.of_places fields.counts strings places) :: scores rest
+    | [] -> []
   in
-  let score = List.fold_left (fun score term -> score +. of_term term) 0. search.terms in
-  if score > 0. && holds fields search doc then Some score else None
+  let found = List.map (fun (term, places) -> (term, Score.places strings places)) !found in
+  scores (List.sort (fun (a, _) (b, _) -> String.compare a b) found)
+
+let score fields (search : Search.t) doc =
+  let found = terms fields ~only:(fun term -> List.mem term search.terms) doc in
+  if found <> [] && holds fields search doc then Some (List.fold_left (fun sum (_, score) -> sum +. score) 0. found) else None

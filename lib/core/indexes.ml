@@ -18,12 +18,22 @@ let specs t = List.map (fun i -> i.spec) t.all
 
 (* ---- writing ---------------------------------------------------------------------------------- *)
 
-(* what the words of a text index are when these have gone, and those have come *)
-let told ({ spec; words; _ } as index) ~gone ~come =
-  match (spec.text, words) with
+let place_id = string_of_int
+
+(* a text index with the words of a document that has changed, or of all that there are *)
+let told index ~at ~before ~after =
+  match (index.spec.text, index.words) with
+  | Some text, Some words -> (
+    match Key.text_change index.spec text ~id:(place_id at) ?before ?after () with
+    | None -> index
+    | Some now -> { index with words = Some (words.edited (fun table -> text.write table ~gone:[ place_id at ] ~come:(Option.to_list now))) })
+  | _ -> index
+
+let told_all index docs =
+  match (index.spec.text, index.words) with
   | Some text, Some words ->
-    let come = List.filter_map (fun (at, doc) -> Key.text_document spec text ~id:(string_of_int at) doc) come in
-    { index with words = Some (words.edited (fun table -> text.write table ~gone:(List.map string_of_int gone) ~come)) }
+    let come = List.of_seq (Seq.filter_map (fun (at, doc) -> Key.text_document index.spec text ~id:(place_id at) doc) docs) in
+    { index with words = Some (words.edited (fun table -> text.write table ~gone:[] ~come)) }
   | _ -> index
 
 let moved ~at ~before ~after ({ spec; entries; arrays; _ } as index) =
@@ -36,7 +46,7 @@ let moved ~at ~before ~after ({ spec; entries; arrays; _ } as index) =
     let check doc key = if Entries.find key entries <> None then Refused.duplicate ~index:spec.name (Key.values spec doc ~of_key:(String.equal key)) in
     if spec.unique then Option.iter (fun doc -> List.iter (check doc) gained) after;
     let rest = List.fold_left (fun all key -> Entries.remove key at all) entries (Key.minus was.keys is.keys) in
-    let index = told index ~gone:(if before = None then [] else [ at ]) ~come:(List.map (fun doc -> (at, doc)) (Option.to_list after)) in
+    let index = told index ~at ~before ~after in
     { index with
       entries = List.fold_left (fun all key -> Entries.add key at all) rest gained;
       arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays) }
@@ -166,8 +176,8 @@ let add t (spec : Key.spec) docs =
   let words = Option.map (fun (text : Text_index.t) -> text.memory) spec.text in
   let empty = { spec; entries = Entries.empty; arrays = List.map (fun _ -> 0) spec.fields; words } in
   let enter index (at, doc) = moved ~at ~before:None ~after:(Some doc) index in
-  (* many texts at once are less work *)
-  let index = if words = None then Seq.fold_left enter empty docs else told empty ~gone:[] ~come:(List.of_seq docs) in
+  (* many texts at once are less work, but where none may come twice each is looked at by itself *)
+  let index = if words = None || spec.unique then Seq.fold_left enter empty docs else told_all empty docs in
   make (index :: Option.fold ~none:[] ~some:(fun t -> t.all) t)
 
 let drop t name = match List.filter (fun i -> i.spec.name <> name) t.all with [] -> None | all -> Some (make all)

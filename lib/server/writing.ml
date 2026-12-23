@@ -16,7 +16,7 @@ let into ask name =
 
 (* A clustered collection has no index on [_id], and MongoDB does not name one. *)
 let duplicate into ((spec : Key.spec), key) : Answer.error =
-  let value = Bson.Document (List.map2 (fun (f : Key.field) v -> (f.name, v)) spec.fields key) in
+  let value = Bson.Document (List.map2 (fun (name, _) v -> (name, v)) (Bson.fields spec.keys) key) in
   let clustered = match Engine.kind into.collection with Clustered _ -> spec.name = "_id_" | _ -> false in
   let index = if clustered then "" else " index: " ^ spec.name in
   { code = Refused.duplicate_key;
@@ -363,7 +363,8 @@ let changed (ask : Ask.t) into vars tx =
   let cmd = ask.cmd in
   let flag = Fields.flag cmd and c = into.collection in
   let filters = match Fields.list cmd "arrayFilters" with [] -> None | l -> Some l in
-  let query = Fields.object_ cmd "query" and projection = Projection.compile (Fields.object_ cmd "fields") in
+  let query = Fields.object_ cmd "query" and fields = Fields.object_ cmd "fields" in
+  let shown = Observer.query ?vars (Backend.query ~selector:query ~sort:(Fields.object_ cmd "sort") ~fields ()) in
   let hint, selector, sort = hinted into tx (Bson.get cmd "hint") query (Fields.object_ cmd "sort") in
   let what = if flag "remove" then `Remove else `Update (changes_of "Update" (Bson.get cmd "update")) in
   let read () =
@@ -373,13 +374,10 @@ let changed (ask : Ask.t) into vars tx =
   in
   doing "findAndModify" ~read @@ fun () ->
   let before, after, r =
-    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ?vars ~make_id:(made_id ask) c selector what
+    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~fields ~upsert:(flag "upsert") ?filters ?vars
+      ~make_id:(made_id ask) c selector what
   in
-  let shown doc =
-    let position = if Projection.positional projection then Matcher.position (Matcher.compile ?vars query) doc else None in
-    Projection.apply ?position projection doc
-  in
-  let value = Option.fold ~none:Bson.Null ~some:shown (if flag "new" then after else before) in
+  let value = Option.fold ~none:Bson.Null ~some:(Observer.project shown) (if flag "new" then after else before) in
   let last =
     [ ("n", Bson.Int (if r.upserted <> None then 1 else r.matched)) ]
     @ (if flag "remove" then [] else [ ("updatedExisting", Bson.Bool (r.matched > 0)) ])

@@ -31,6 +31,9 @@ let query ?vars ?text (q : Backend.query) =
   in
   { selector; projection; order; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
 
+let matching ?(limit = 0) selector =
+  { selector; order = Sorter.none; skip = 0; limit; projection = Projection.none; scored = false; score = None }
+
 let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 
 let with_score q doc =

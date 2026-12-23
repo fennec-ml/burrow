@@ -214,17 +214,38 @@ let arrays (spec : spec) doc =
 
 let placed (spec : spec) = List.map (fun (f : field) -> (f.path, f.is_place)) spec.fields
 
+(* the ordinary fields of a text index, those before the texts and those after them *)
+let around_texts (spec : spec) (text : Text_index.t) doc =
+  let value (f : field) =
+    if Path.arrays f.path doc <> 0 then Refused.refuse 201 "Field '%s' of text index contains an array in document: %s" f.name (Bson.to_string doc);
+    Option.value ~default:Bson.Null (Path.find f.path doc)
+  in
+  let values = List.mapi (fun at f -> (at < text.before, value f)) spec.fields in
+  let those before = List.filter_map (fun (is_before, v) -> if is_before = before then Some v else None) values in
+  (those true, those false)
+
+(* A text index has its words in a way of its own, and this only where no two documents may have the same: the same word with the same score, as MongoDB means it. *)
+let of_terms spec (text : Text_index.t) doc =
+  let before, after = around_texts spec text doc in
+  List.map (fun (term, score) -> before @ (Bson.String term :: Float score :: after)) (text.terms doc)
+
 let tuples (spec : spec) doc =
   match spec with
-  | { kind = Wildcard | Text; _ } -> []
+  | { kind = Wildcard; _ } | { kind = Text; unique = false; _ } -> []
   | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
+  | { text = Some text; _ } -> of_terms spec text doc
   | { kind = Sphere | Plane; frame; _ } -> Placed.tuples frame (placed spec) doc
   | { kind = Hashed; _ } when arrays spec doc <> [] -> Refused.refuse 16766 "hashed indexes do not currently support array values"
   | { sparse; fields; _ } -> Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc
 
+let key_of_term = "u"
+
 let key (spec : spec) values =
   let one (f : field) v = if f.is_place then Placed.encode v else let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
-  match (spec.fields, values) with [ f ], [ v ] -> one f v | fields, _ -> String.concat "" (List.map2 one fields values)
+  match (spec.fields, values) with
+  | _ when spec.kind = Text -> String.concat "" (key_of_term :: List.map Key_codec.encode values)
+  | [ f ], [ v ] -> one f v
+  | fields, _ -> String.concat "" (List.map2 one fields values)
 
 type entries = { keys : string list; arrays : int list }
 
@@ -256,14 +277,15 @@ let reads (spec : spec) =
 
 let text_document (spec : spec) (text : Text_index.t) ~id doc =
   let is_one = match spec.partial with Some (_, m) -> Matcher.matches m doc | None -> true in
-  let value (f : field) =
-    if Path.arrays f.path doc <> 0 then Refused.refuse 201 "Field '%s' of text index contains an array in document: %s" f.name (Bson.to_string doc);
-    Option.value ~default:Bson.Null (Path.find f.path doc)
-  in
-  if not is_one then None
-  else
-    let values = List.map value spec.fields in
-    Some { Text_index.id; prefix = fst (Text_index.prefix (List.filteri (fun at _ -> at < text.before) values)); value = doc }
+  if is_one then Some { Text_index.id; prefix = fst (Text_index.prefix (fst (around_texts spec text doc))); value = doc; size = text.size doc } else None
+
+let text_change (spec : spec) (text : Text_index.t) ~id ?before ?after () =
+  let told doc = Option.bind doc (text_document spec text ~id) in
+  (* one that no index can hold may have been there before this one, which nobody uses yet then *)
+  match ((try told before with Refused.Refused _ -> None), told after) with
+  | None, None -> None
+  | Some a, Some b when String.equal a.prefix b.prefix && text.same a.value b.value -> None
+  | _, now -> Some now
 
 let untouched (spec : spec) before after =
   let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in

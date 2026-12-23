@@ -24,7 +24,7 @@ val remove : t -> work -> Catalog.collection -> multi:bool -> ?vars:Query.Expr.v
 val find_and_modify :
   t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
   ?make_id:(unit -> Bson.t) -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
-(** The first document of the query, before and after. *)
+(** The first document of the query, before and after, both with the score that it was found with if the query asks for that. *)
 
 val output : t -> work -> Query.Output.t -> Bson.t list -> unit
 (** What comes out of a pipeline into the collection that its last stage names. *)
@@ -35,8 +35,8 @@ val make_room : t -> work -> Catalog.collection -> unit
 val replay : t -> work -> Oplog.entry -> unit
 (** Of a document, not a command; without the checks, which it has passed where it was written. *)
 
-val fill : t -> work -> Catalog.collection -> Catalog.index -> from:string -> most:int -> string option
-(** Gives an index entries for documents that are there already, and says where to go on. *)
+val fill : t -> work -> Catalog.collection -> Catalog.index -> from:string -> string option
+(** Gives an index entries for some of the documents that are there already, and says where to go on. *)
 
 val enter_again : t -> work -> Catalog.collection -> Catalog.index -> string -> unit
 (** The entries of the document with this key, some or all of which may be there. *)

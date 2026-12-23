@@ -40,7 +40,7 @@ let state () =
 
 let edit s f = s.memory <- s.memory.edited f
 let write s ~gone ~come =
-  edit s (fun table -> s.index.write table ~gone ~come:(List.map (fun (id, (prefix, value)) -> { Text_index.id; prefix; value }) come));
+  edit s (fun table -> s.index.write table ~gone ~come:(List.map (fun (id, (prefix, value)) -> { Text_index.id; prefix; value; size = 0 }) come));
   s.living <- List.fold_left (fun living id -> Map.remove id living) s.living gone;
   s.living <- List.fold_left (fun living (id, d) -> Map.add id d living) s.living come
 

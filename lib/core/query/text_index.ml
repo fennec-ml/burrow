@@ -10,7 +10,8 @@ let asked (v : Bson.t) =
   let search = match text "$search" with Some search -> search | None -> refuse 4 "Missing expected field \"$search\"" in
   let language = match text "$language" with Some "" -> None | language -> language in
   let asked = { search; language; case = flag "$caseSensitive"; diacritics = flag "$diacriticSensitive" } in
-  if List.exists (fun (name, _) -> not (List.mem name [ "$search"; "$language"; "$caseSensitive"; "$diacriticSensitive" ])) fields then refuse 2 "extra fields in $text";
+  let known = [ "$search"; "$language"; "$caseSensitive"; "$diacriticSensitive" ] in
+  if List.exists (fun (name, _) -> not (List.mem name known)) fields then refuse 2 "extra fields in $text";
   asked
 
 let rec is_asked_in (selector : Bson.t) =
@@ -31,7 +32,7 @@ type search = {
   explained : Bson.t;
 }
 
-type document = { id : string; prefix : string; value : Bson.t }
+type document = { id : string; prefix : string; value : Bson.t; size : int }
 
 (* What encodes some values is never the beginning of what encodes others, so one that is cut is like no other either. *)
 let longest = 255
@@ -46,7 +47,8 @@ type t = {
   before : int;
   options : (string * Bson.t) list;
   reads : string list option;
-  check : Bson.t -> unit;
+  size : Bson.t -> int;
+  terms : Bson.t -> (string * float) list;
   same : Bson.t -> Bson.t -> bool;
   number : table -> string -> int option;
   write : table -> gone:string list -> come:document list -> unit;
@@ -69,7 +71,8 @@ let unusable keys options =
     before = Option.value ~default:0 (List.find_index is_text keys);
     options;
     reads = None;
-    check = missing;
+    size = missing;
+    terms = missing;
     same = (fun a b -> a == b);
     number = missing;
     write = missing;
