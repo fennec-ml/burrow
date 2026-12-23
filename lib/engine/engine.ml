@@ -335,7 +335,9 @@ let reading t ?tx ?pace ?effort ?hint (f : [ `R | `W ] Catalog.work -> 'a) : 'a 
   if Atomic.get t.closed then raise Closed;
   let f w = accompanied w ?pace ?effort ?hint f in
   match tx with
-  | None -> within t ~using:(Store.read t.store) f
+  | None ->
+    let read () = within t ~using:(Store.read t.store) f in
+    if pace = None then read () else Elsewhere.able read
   | Some (Writing w) -> going_on w.txn; Catalog.settle w; f (w :> [ `R | `W ] Catalog.work)
   | Some (Reading { at; turn }) -> (
     going_on at;
