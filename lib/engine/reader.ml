@@ -102,8 +102,10 @@ let estimate txn records scan =
 let choice (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collection =
   { indexes = List.filter (Catalog.usable w) c.indexes;
     about = (fun i -> { spec = i.spec; arrays = i.arrays; cut = i.cut });
+    by_id = true;
     long_ids = c.long_ids;
-    by_insertion = false;
+    ties_by_id = true;
+    as_inserted = false;
     documents = Store.entries w.txn records;
     estimate = estimate w.txn records }
 

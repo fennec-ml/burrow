@@ -59,8 +59,10 @@ let find all ~ids ~doc selector order ~wanted =
   let choice : _ Plan.collection =
     { indexes = all;
       about = (fun i -> { spec = i.spec; arrays = i.arrays; cut = false });
+      by_id = true;
       long_ids = false;
-      by_insertion = true;
+      ties_by_id = false;
+      as_inserted = true;
       documents = Entries.size ids;
       estimate = count }
   in

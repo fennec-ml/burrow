@@ -34,7 +34,7 @@ type 'i t = {
   scans : 'i scan list;  (** all of them count, and a document may come up in more than one *)
   merged : bool;  (** their runs are merged as if they were of one scan; otherwise one comes after the other *)
   sorted : bool;  (** they give the documents in the order that was asked for *)
-  loose : bool;  (** those that are equal in it come by other fields of the index, even [by_insertion] *)
+  loose : bool;  (** those that are equal in it come by other fields of the index, even if they were to come [as_inserted] *)
   exact : bool;  (** and only documents that match *)
   whole : bool;  (** all there is is looked at, to find some of it *)
   instead : (int * 'i t) option;  (** what to do if the first documents, so many, were not enough *)
@@ -50,10 +50,10 @@ type about = {
 type 'i collection = {
   indexes : 'i list;
   about : 'i -> about;
+  by_id : bool;  (** {!Records} are in the order of their [_id], and are found by it *)
   long_ids : bool;  (** as [cut], for the records *)
-  by_insertion : bool;
-      (** Entries with the same key lie in the order in which the documents came, and a query without a sort wants that order too.
-          Otherwise they lie in the order of the ids, and such a query takes any. *)
+  ties_by_id : bool;  (** and so are those that have the same key in an index; otherwise they come as they were inserted *)
+  as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
   documents : int;
   estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
 }

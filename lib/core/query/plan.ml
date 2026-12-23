@@ -19,8 +19,10 @@ type about = { spec : Key.spec; arrays : int list; cut : bool }
 type 'i collection = {
   indexes : 'i list;
   about : 'i -> about;
+  by_id : bool;
   long_ids : bool;
-  by_insertion : bool;
+  ties_by_id : bool;
+  as_inserted : bool;
   documents : int;
   estimate : 'i scan -> int;
 }
@@ -184,7 +186,7 @@ let joined c = { c.scan with runs = [ { prefix = c.ones; ranges = List.concat_ma
 let way t sort (c : _ candidate) =
   let one_place = match c.scan.source with Records -> not c.narrow | Entries _ -> List.for_all (function _, One _ -> true | _ -> false) c.columns in
   let one = c.certain && List.compare_length_with c.scan.runs 1 <= 0 in
-  { through = [ joined c ]; merged = false; sorted = one || (sort = [] && ((not t.by_insertion) || one_place)); loose = false; exact = c.exact;
+  { through = [ joined c ]; merged = false; sorted = one || (sort = [] && ((not t.as_inserted) || one_place)); loose = false; exact = c.exact;
     narrow = c.narrow; sure = c.certain; order = [] }
 
 let ordered t ~cut sort c =
@@ -192,7 +194,7 @@ let ordered t ~cut sort c =
     | true -> { scan with backwards = true; runs = List.rev_map (fun r -> { r with ranges = List.rev r.ranges }) scan.runs }
     | false -> scan
   in
-  let columns = if t.by_insertion || List.exists (fun (col, _) -> col.field.name = "_id") c.columns then c.columns else c.columns @ [ (id_column, Anything) ] in
+  let columns = if (not t.ties_by_id) || List.exists (fun (col, _) -> col.field.name = "_id") c.columns then c.columns else c.columns @ [ (id_column, Anything) ] in
   let through scan ~merged (turn, loose, order) = { (way t sort c) with through = [ turned scan turn ]; merged; sorted = true; loose; order } in
   if cut then None
   else
@@ -247,10 +249,10 @@ let rec ways t cost sort nodes =
       Some (candidate said (Entries i) about ~unique:spec.unique ~partly:(spec.sparse || spec.partial <> None) ~given:(given spec), cut || t.long_ids)
     else None
   in
-  let records = candidate said Records { spec = Key.id; arrays = [ 0 ]; cut = t.long_ids } ~unique:true ~partly:false ~given:(fun _ -> false) in
+  let records = candidate (if t.by_id then said else ([], nodes = [])) Records { spec = Key.id; arrays = [ 0 ]; cut = t.long_ids } ~unique:true ~partly:false ~given:(fun _ -> false) in
   let all = if records.certain then [] else List.filter_map of_index t.indexes in
   let plain = List.filter_map (fun ((c : _ candidate), _) -> if c.narrow then Some (way t sort c) else None) all in
-  let in_order = if sort = [] then [] else List.filter_map (fun (c, cut) -> ordered t ~cut sort c) ((records, t.long_ids) :: all) in
+  let in_order = if sort = [] then [] else List.filter_map (fun (c, cut) -> ordered t ~cut sort c) (if t.by_id then (records, t.long_ids) :: all else all) in
   let either = List.filter_map (function Matcher.Or l as node when not records.certain -> branches t cost sort l (List.filter (( != ) node) nodes) | _ -> None) nodes in
   (plain @ List.map fst either @ [ way t sort records ], in_order @ List.filter_map snd either)
 
@@ -259,7 +261,7 @@ and branches t cost sort l others =
   let beside = List.filter (function Matcher.Or _ -> false | _ -> true) others in
   let alone = List.compare_lengths beside others = 0 in
   let all ways ~sorted =
-    { through = List.concat_map (fun w -> List.map (fun s -> { s with once = true }) w.through) ways; merged = sorted; sorted = sorted || (sort = [] && not t.by_insertion);
+    { through = List.concat_map (fun w -> List.map (fun s -> { s with once = true }) w.through) ways; merged = sorted; sorted = sorted || (sort = [] && not t.as_inserted);
       loose = true; exact = alone && List.for_all (fun (w : _ way) -> w.exact) ways; narrow = true; sure = List.for_all (fun w -> w.sure) ways; order = [] }
   in
   let least ways = least (cost ~sorting:false) (List.filter (fun w -> w.narrow) ways) in
@@ -287,7 +289,11 @@ let search t nodes sort ~reading ~wanted =
   let plain, in_order = ways t cost sort nodes in
   let narrow = List.filter (fun w -> w.narrow) plain in
   let plain = if narrow <> [] && t.documents < few then narrow else plain in
-  match List.find_opt (fun w -> w.sure) plain with
+  (* No other way reads fewer documents. Only if nearly all are wanted it is faster to take them as they lie. *)
+  let perfect (w : _ way) =
+    w.exact && w.sorted && w.narrow && List.for_all (fun s -> s.values = []) w.through && (sort <> [] || wanted < max_int || not reading)
+  in
+  match List.find_opt (fun w -> w.sure || perfect w) (in_order @ plain) with
   | Some w -> plan w
   | None -> (
     let total = cost ~sorting:true in
@@ -309,7 +315,7 @@ let choose t selector order ~reading ~wanted =
   in
   match nodes with
   (* the most frequent query of all, which needs no thought *)
-  | [ Field ("_id", Eq v) ] when (match v with Array _ -> false | _ -> true) -> of_records (point (Key_codec.encode v)) ~backwards:false ~exact:true ~whole:false
+  | [ Field ("_id", Eq v) ] when t.by_id && (match v with Array _ -> false | _ -> true) -> of_records (point (Key_codec.encode v)) ~backwards:false ~exact:true ~whole:false
   | _ when Sorter.backwards order || (nodes = [] && sort = []) ->
     of_records everything ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
   | _ -> search t nodes sort ~reading ~wanted
