@@ -143,10 +143,11 @@ let find t (q : Backend.query) =
 let find_one t (q : Backend.query) = match find t { q with limit = 1 } with [] -> None | d :: _ -> Some d
 
 let iter ?(size = 1000) t (q : Backend.query) f =
-  match (t, Tx.current ()) with
-  | Rem (db, c, _), _ -> within (fun tx -> (rem tx db c).iter (Find q) ~size f)
-  | Emb (e, c), None -> On_disk.iter (e, c) ~size q f
-  | _ -> List.iter f (find t q)
+  within @@ fun tx ->
+  match t with
+  | Mem m -> List.iter f (Memory.find (mem tx m.it) q)
+  | Rem (db, c, _) -> (rem tx db c).iter (Find q) ~size f
+  | Emb (e, c) -> On_disk.iter (e, c) ?tx:(session tx e) ~size q f
 
 let count t selector =
   within @@ fun tx ->
@@ -173,10 +174,10 @@ let aggregate t stages =
   | Emb (e, c) -> Engine.aggregate e ?tx:(session tx e) c stages
 
 let iter_aggregate ?(size = 1000) t stages f =
-  match (t, Tx.current ()) with
-  | Rem (db, c, _), _ -> within (fun tx -> (rem tx db c).iter (Pipeline stages) ~size f)
-  | Emb (e, c), None -> On_disk.iter_aggregate (e, c) ~size stages f
-  | _ -> List.iter f (aggregate t stages)
+  match t with
+  | Mem _ -> List.iter f (aggregate t stages)
+  | Rem (db, c, _) -> within (fun tx -> (rem tx db c).iter (Pipeline stages) ~size f)
+  | Emb (e, c) -> within (fun tx -> On_disk.iter_aggregate (e, c) ?tx:(session tx e) ~size stages f)
 
 let distinct t key selector =
   within @@ fun tx ->
