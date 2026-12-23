@@ -8,7 +8,15 @@ let largest_document = 16 * 1024 * 1024
 let largest_batch = 100_000
 let started = Unix.gettimeofday ()
 let hostname = lazy (Unix.gethostname ())
-let host (_ : Ask.t) = Lazy.force hostname
+
+(* the port is said if it is not the usual one *)
+let host (ask : Ask.t) =
+  let name = Lazy.force hostname and reached = Lazy.force ask.peer.reached in
+  match String.rindex_opt reached ':' with
+  | None -> name
+  | Some i ->
+    let port = String.sub reached i (String.length reached - i) in
+    if port = Printf.sprintf ":%d" Url.default_port then name else name ^ port
 
 let version_array =
   Bson.Array (List.map (fun n -> Bson.Int (int_of_string n)) (String.split_on_char '.' version) @ [ Bson.Int 0 ])
@@ -61,6 +69,11 @@ let connection_status (ask : Ask.t) =
     @ if Fields.flag ask.cmd "showPrivileges" then [ ("authenticatedUserPrivileges", Bson.Array privileges) ] else []
   in
   Answer.values [ ("authInfo", Document info) ]
+
+let fail_point (ask : Ask.t) =
+  match ask.server.failing with
+  | Some failing -> Failing.configure failing ask.cmd
+  | None -> Refused.refuse 59 "no such command: '%s'" ask.name
 
 (* ---- commands that are slow ------------------------------------------------------------------------------------- *)
 

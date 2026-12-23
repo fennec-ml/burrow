@@ -29,7 +29,7 @@ let all : t list =
     fixed "maxBSONDepth" (Int 200);
     fixed "localLogicalSessionTimeoutMinutes" (Int (int_of_float Session.lifetime / 60));
     fixed "logicalSessionRefreshMillis" (Int 300_000);
-    fixed "enableTestCommands" (Bool false);
+    { (fixed "enableTestCommands" Null) with get = (fun s -> Bool (s.failing <> None)) };
     { (fixed "readOnly" Null) with get = (fun s -> Bool s.read_only) } ]
 
 let find name = List.find_opt (fun p -> p.name = name) all

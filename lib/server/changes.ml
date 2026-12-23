@@ -97,7 +97,7 @@ let begin_at t beginning =
     { db; engine; at }
   in
   t.sources <- List.map start (new_ones t);
-  let time = List.fold_left (fun last s -> max last s.at.time) (0, 0) t.sources in
+  let time = if t.sources = [] then Clock.now () else List.fold_left (fun last s -> max last s.at.time) (0, 0) t.sources in
   t.token <- (match beginning with After token -> token | Now | At _ -> { time; after_end = false; places = places t })
 
 (* ---- events -------------------------------------------------------------------------------------------------- *)

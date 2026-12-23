@@ -184,6 +184,9 @@ val observe_changes :
 (** The documents of the query as [added], then what happens to them, until the result is called. A write returns after its
     observers were called, unless one of them waits for something. They may write. *)
 
+val watch : collection -> (Backend.change -> unit) -> unit -> unit
+(** Tells of each change from now on, until the result is called. *)
+
 val fence : collection -> (unit -> unit) -> unit
 (** Calls back when the observers have heard of everything written so far. *)
 
@@ -228,10 +231,16 @@ val backup : t -> ?compact:bool -> string -> unit
 (** The state of this moment, into a new directory that can be opened as a database. Others go on writing. *)
 
 val usage : t -> Store.usage
-type sizes = { documents : int; bytes : int; index_bytes : (string * int) list }
 
-val sizes : t -> collection -> sizes
-(** What it takes in the file. *)
+type sizes = {
+  documents : int;
+  weight : int;  (** the bytes of the documents by themselves *)
+  exact : bool;  (** a large collection is weighed by the first hundred thousand of them *)
+  bytes : int;  (** what they take in the file *)
+  index_bytes : (string * int) list;
+}
+
+val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 
 val sync : t -> unit
 (** Writes out what [No_sync] has not. *)

@@ -80,15 +80,22 @@ let do_ t running ~size ~name (cmd : Bson.t) =
   | "hello" | "isMaster" | "ismaster" -> Dispatch.run t.endpoint.server t.peer running ~size cmd @ Login.with_hello t.login cmd
   | _ -> Dispatch.run t.endpoint.server t.peer running ~size cmd
 
+(* Who reads, and then watches for changes from the time of the answer on, is to miss none. *)
+let time name ~before = match Commands.find name with Some { reads = true; _ } -> before | _ -> Burrow.Clock.now ()
+
+let do_ t running ~size ~name ~db cmd =
+  match t.endpoint.server.failing with
+  | None -> do_ t running ~size ~name cmd
+  | Some failing ->
+    let names = match Commands.find name with Some c -> c.name :: c.also | None -> [ name ] in
+    Failing.command failing t.peer running ~names ~db cmd (fun () -> do_ t running ~size ~name cmd)
+
 let without_password cmd = Bson.Document (List.map (fun (name, v) -> (name, if name = "pwd" then Bson.String "xxx" else v)) (Bson.fields cmd))
 
 (* A command as it is told to who may not give it: not all of a large one. *)
 let shown (cmd : Bson.t) =
   let text = Shown.value (without_password cmd) and most = 10_000 in
   if String.length text <= most then text else String.sub text 0 most ^ "..."
-
-(* Who reads, and then watches for changes from the time of the answer on, is to miss none. *)
-let time name ~before = match Commands.find name with Some { reads = true; _ } -> before | _ -> Burrow.Clock.now ()
 
 let answer t ~size cmd =
   let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in
@@ -97,13 +104,13 @@ let answer t ~size cmd =
   Peer.does t.peer (Some { running; db; command = cmd; session = None });
   let refused code why = Answer.refused { code; why; more = [] } in
   let answer =
-    match do_ t running ~size ~name cmd with
+    match do_ t running ~size ~name ~db cmd with
     | answer -> answer
     | exception Scram.Failed -> refused 18 "Authentication failed."
     | exception Access.Denied ->
       Peer.tell t.peer (Denied { command = name; db });
       refused 13 (Printf.sprintf "not authorized on %s to execute command %s" db (shown cmd))
-    | exception ((Eio.Cancel.Cancelled _ | Out_of_memory) as e) -> raise e
+    | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Failing.Closed) as e) -> raise e
     | exception e -> (
       match Answer.error e with
       | Some e -> Answer.refused e
@@ -131,6 +138,6 @@ let serve endpoint flow ~local ~reached ~hear address =
         if not (Eio.Promise.is_resolved server.ending) then go ()
       in
       try go () with
-      | End_of_file | Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
+      | End_of_file | Failing.Closed | Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
       | Eio.Cancel.Cancelled _ as e -> raise e
       | e -> Peer.tell peer (Broken e))

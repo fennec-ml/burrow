@@ -379,6 +379,17 @@ let observe_changes t (c : collection) q ~added ~changed ~removed =
   | () -> Fanout.ready c.fan sub; fun () -> Fanout.unsubscribe c.fan sub
   | exception e -> Fanout.unsubscribe c.fan sub; raise e
 
+let watch (c : collection) f =
+  let tell (_, (change : Catalog.change)) =
+    match (change.before, change.after) with
+    | None, Some d -> f (Backend.Inserted d)
+    | Some _, Some d -> f (Updated d)
+    | Some d, None -> Option.iter (fun id -> f (Backend.Removed id)) (Bson.get d "_id")
+    | None, None -> ()
+  in
+  let sub = Fanout.subscribe c.fan ~ready:true tell in
+  fun () -> Fanout.unsubscribe c.fan sub
+
 let fence (c : collection) k = Fanout.on_drained c.fan k
 
 (* ---- the catalog ---------------------------------------------------------------------------------------------- *)
@@ -535,15 +546,15 @@ let create_collection t ?tx c ?validation () =
 
 let set_validation t ?tx c v = if not (same_validation c v) then change t ?tx (fun w -> set_validation_in t w "validator" c v)
 
-type sizes = { documents : int; bytes : int; index_bytes : (string * int) list }
+type sizes = { documents : int; weight : int; exact : bool; bytes : int; index_bytes : (string * int) list }
 
-let sizes t c =
-  reading t (fun w ->
+let sizes t ?tx ?pace c =
+  reading t ?tx ?pace (fun w ->
       match Catalog.table w c with
-      | None -> { documents = 0; bytes = 0; index_bytes = [] }
+      | None -> { documents = 0; weight = 0; exact = true; bytes = 0; index_bytes = [] }
       | Some records ->
-        { documents = Store.entries w.txn records;
-          bytes = Store.bytes w.txn records;
+        let weight, exact = Reader.weight w c in
+        { documents = Store.entries w.txn records; weight; exact; bytes = Store.bytes w.txn records;
           index_bytes = List.map (fun (i : Catalog.index) -> (i.spec.name, Store.bytes w.txn i.table)) c.indexes })
 
 (* ---- notes -------------------------------------------------------------------------------------------------------- *)

@@ -12,6 +12,7 @@ type t = {
   tuning : Tuning.t;
   secret : string;  (** makes up an answer for a user that there is not *)
   replica_set : Replica_set.t option;
+  failing : Failing.t option;  (** if clients may ask for errors *)
   program : Program.t option;  (** if it is there to be a server and nothing else *)
   peers : (int, Peer.t) Hashtbl.t;  (** by their numbers *)
   cursors : Cursors.t;
@@ -24,7 +25,7 @@ type t = {
 
 val make :
   sw:Eio.Switch.t -> read_only:bool -> max_message_bytes:int -> most_connections:int -> accounts:Accounts.t -> tuning:Tuning.t ->
-  ?replica_set:Replica_set.t -> ?program:Program.t -> Databases.t -> t
+  ?replica_set:Replica_set.t -> ?program:Program.t -> test_commands:bool -> Databases.t -> t
 
 (** {1 Databases} *)
 

@@ -116,9 +116,31 @@ let at path doc =
   ignore (Path.exists (Path.parse path) ~open_last:false ~missing:false (fun v -> found := v :: !found; false) doc);
   List.rev !found
 
+(* what an operator asks about: arrays have been opened, but for those that ask about an array *)
 let considered op values =
-  let opened = function Bson.Array (_ :: _ as l) when List.mem op [ "$eq"; "$gt"; "$gte"; "$lt"; "$lte"; "$ne"; "$in"; "$nin"; "$type"; "$regex" ] -> l | v -> [ v ] in
-  match List.concat_map opened values with [ v ] -> [ ("consideredValue", v) ] | several -> [ ("consideredValues", Array several) ]
+  if List.mem op [ "$size"; "$all"; "$elemMatch" ] then values
+  else List.concat_map (function Bson.Array l -> l | v -> [ v ]) values
+
+let shown = function [ v ] -> ("consideredValue", v) | several -> ("consideredValues", Bson.Array several)
+let types values = List.sort_uniq String.compare (List.map Schema.type_name values)
+let one_or_more name = function [] -> [] | [ v ] -> [ (name, Bson.str v) ] | several -> [ (name ^ "s", texts several) ]
+
+(* an operator that is for some types only says so, if no value has one of them *)
+let expected =
+  let numbers = [ "decimal"; "double"; "int"; "long" ] in
+  function
+  | "$regex" -> [ "regex"; "string"; "symbol" ]
+  | "$mod" -> numbers
+  | "$bitsAllSet" | "$bitsAnySet" | "$bitsAllClear" | "$bitsAnyClear" -> "binData" :: numbers
+  | "$size" | "$elemMatch" -> [ "array" ]
+  | _ -> []
+
+let is_place : Bson.t -> bool =
+  let numbers a b = Bson.as_float a <> None && Bson.as_float b <> None in
+  function
+  | Document ((_, a) :: (_, b) :: _) as d -> numbers a b || Bson.get d "coordinates" <> None
+  | Array (a :: b :: _) -> numbers a b
+  | _ -> false
 
 let reason op arg ~holds =
   match op with
@@ -133,6 +155,12 @@ let reason op arg ~holds =
   | "$all" -> if holds then "array did contain all specified values" else "array did not contain all specified values"
   | "$elemMatch" -> if holds then "array did satisfy the child predicate" else "array did not satisfy the child predicate"
   | "$bitsAllSet" | "$bitsAnySet" | "$bitsAllClear" | "$bitsAnyClear" -> if holds then "bitwise operator matched successfully" else "bitwise operator failed to match"
+  | "$geoWithin" ->
+    if holds then "at least one of considered geometries was contained within the expression’s geometry"
+    else "none of the considered geometries were contained within the expression’s geometry"
+  | "$geoIntersects" ->
+    if holds then "at least one of considered geometries intersected the expression’s geometry"
+    else "none of the considered geometries intersected the expression’s geometry"
   | _ -> if holds then "comparison succeeded" else "comparison failed"
 
 let say op fields = Bson.Document (("operatorName", Bson.str op) :: fields)
@@ -169,9 +197,15 @@ and clause ~holds selector doc =
     match at path doc with
     | _ when op = "$exists" -> say op [ specified; because (reason op arg ~holds) ]
     | [] -> say op [ specified; because "field was missing" ]
-    | values ->
-      let kind = match values with [ v ] when op = "$type" -> [ ("consideredType", Bson.str (Schema.type_name v)) ] | _ -> [] in
-      say op ([ specified; because (reason op arg ~holds) ] @ considered op values @ kind))
+    | found ->
+      let values = considered op found and expected = expected op in
+      let types = types values in
+      if expected <> [] && not (List.exists (fun t -> List.mem t expected) types) then
+        say op ([ specified; because "type did not match" ] @ one_or_more "consideredType" types @ one_or_more "expectedType" expected @ [ shown values ])
+      else
+        let nowhere = List.mem op [ "$geoWithin"; "$geoIntersects" ] && not (List.exists is_place (found @ values)) in
+        let why = if nowhere then "could not find a valid geometry at the given path" else reason op arg ~holds in
+        say op ([ specified; because why; shown values ] @ if op = "$type" then one_or_more "consideredType" types else []))
   | _ -> empty
 
 let info ~rule doc =

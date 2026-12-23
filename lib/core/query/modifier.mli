@@ -14,6 +14,9 @@ val compile : ?vars:Expr.vars -> ?filters:Bson.t list -> Bson.t -> t
 (** [filters] are the [arrayFilters]. [vars] are for a pipeline, and with ["NOW"] among them [$currentDate] is that too.
     @raise Refused.Refused *)
 
+val replace : Bson.t -> t
+(** By this document, whatever its names are. {!compile} takes one that begins with a dollar for an operator. *)
+
 val positional : t -> bool
 (** Whether {!apply} needs the [position]. *)
 

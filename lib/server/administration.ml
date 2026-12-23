@@ -19,10 +19,13 @@ let rotate (ask : Ask.t) =
   (try (program ask "rotate its log").rotate_log () with Sys_error _ | Unix.Unix_error _ -> failed 37);
   []
 
+(* What a program that opens an endpoint says to it is not said on a command line, but there it would look like this. *)
 let command_line (ask : Ask.t) =
   match ask.server.program with
   | Some program -> List.map (fun (name, v) -> Answer.value name v) (Bson.fields program.arguments)
-  | None -> Answer.values [ ("argv", Array []); ("parsed", Document []) ]
+  | None ->
+    let set = if ask.server.failing = None then [] else [ ("setParameter", Bson.doc [ ("enableTestCommands", String "1") ]) ] in
+    Answer.values [ ("argv", Array []); ("parsed", Document set) ]
 
 let log_fields = Fields.[ ("getLog", Text) ]
 let logs = [ "global"; "startupWarnings" ]

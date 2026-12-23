@@ -13,6 +13,7 @@
 
 module Role = Role
 module Event = Event
+module Failing = Failing
 
 type user
 
@@ -36,6 +37,7 @@ val serve :
   ?tls:Tls.Config.server ->
   ?max_message_bytes:int ->
   ?max_connections:int ->
+  ?test_commands:bool ->
   ?on_event:(Event.t -> unit) ->
   ?slow_ms:int ->
   Burrow.Databases.t ->
@@ -46,6 +48,8 @@ val serve :
     [createUser], which stay.
     @param tls encrypts every connection. Clients have to connect by a host name: some drivers send an address as the name they
     expect, which is not allowed in TLS and refused, and so is a name with an underscore.
+    @param test_commands clients can make commands fail with [configureFailPoint], as with [enableTestCommands] of a mongod: to
+    see how a program bears it, see {!Failing}. Nothing for an endpoint that others use
     @param on_event hears of connections, logins, refusals, and commands that took [slow_ms] or longer
     @raise Eio.Io if the address is taken *)
 
@@ -76,6 +80,7 @@ val make :
   ?replica_set:replica_set ->
   ?max_message_bytes:int ->
   ?max_connections:int ->
+  ?test_commands:bool ->
   ?on_event:(Event.t -> unit) ->
   ?slow_ms:int ->
   ?program:Program.t ->

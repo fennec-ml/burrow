@@ -1,5 +1,6 @@
 module Role = Role
 module Event = Event
+module Failing = Failing
 module Program = Program
 module Client = Client
 module Replication = Replication
@@ -27,11 +28,11 @@ let account (tuning : Tuning.t) u =
   (account, u.roles)
 
 let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica_set ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000)
-    ?(on_event = ignore) ?slow_ms ?program databases =
+    ?(test_commands = false) ?(on_event = ignore) ?slow_ms ?program databases =
   Lazy.force seeded;
   let tuning = Tuning.usual ?slow_ms () in
   let accounts = Accounts.make databases ~given:(List.map (account tuning) users) ~required:login_needed in
-  let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ?replica_set ?program databases in
+  let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ?replica_set ?program ~test_commands databases in
   Server.look_after server;
   let hear (e : Event.t) = match e.what with (Came | Went | Says _) when tuning.quiet -> () | _ -> on_event e in
   { server; endpoint = Connection.endpoint server; hear }
@@ -77,7 +78,7 @@ let rec speaks_tls flow ~tries =
     else begin Eio_unix.sleep 0.05; speaks_tls flow ~tries:(tries - 1) end
 
 let client t ?tls ~plain_too flow address =
-  let peer = shown address and reached = prepare flow and local = is_local address in
+  let peer = host_and_port (Eio_unix.Net.sockaddr_to_unix address) and reached = prepare flow and local = is_local address in
   let tell what = t.hear { at = Unix.gettimeofday (); connection = 0; peer; user = None; what } in
   let serve flow = Connection.serve t.endpoint flow ~local ~reached ~hear:t.hear peer in
   if Hashtbl.length t.server.peers >= t.server.most_connections then tell Turned_away
@@ -111,9 +112,9 @@ let listen t ~net ?tls ?(plain_too = false) addr =
       `Stop_daemon);
   Eio.Net.listening_addr socket
 
-let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?users ?read_only ?replica_set ?tls ?max_message_bytes ?max_connections ?on_event
-    ?slow_ms databases =
-  let t = make ~sw ?users ?read_only ?replica_set ?max_message_bytes ?max_connections ?on_event ?slow_ms databases in
+let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?users ?read_only ?replica_set ?tls ?max_message_bytes ?max_connections
+    ?test_commands ?on_event ?slow_ms databases =
+  let t = make ~sw ?users ?read_only ?replica_set ?max_message_bytes ?max_connections ?test_commands ?on_event ?slow_ms databases in
   ignore (listen t ~net ?tls addr : Eio.Net.Sockaddr.stream)
 
 (* ---- by an address -------------------------------------------------------------------------------------- *)
