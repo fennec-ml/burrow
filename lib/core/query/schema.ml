@@ -123,7 +123,7 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
   let only is ~open_last test = let its = at ~open_last:false is and test = at ~open_last test in Some (fun v -> test v || not (its v)) in
   let on_number test = only Num.is_number ~open_last:true (fun v -> Num.is_number v && test v) in
   let on_string test = only is_string ~open_last:true (function String s -> test s | _ -> false) in
-  let on_array test = only is_array ~open_last:false (function Array l -> test l | _ -> false) in
+  let on_array test = only is_array ~open_last:false (function Array l -> Pace.step (); test l | _ -> false) in
   let on_object test = only is_object ~open_last:false (fun v -> is_object v && test v) in
   let on_fields test = on_object (fun v -> test (Bson.fields v)) in
   let count () = Int64.to_int (min (natural name arg) 0x3fffffffL) in

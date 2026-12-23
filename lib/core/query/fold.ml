@@ -155,6 +155,6 @@ let merge () =
       first := [];
       List.iter set d
     | v when nothing v -> ()
-    | v -> refuse 40400 "$mergeObjects requires object inputs, but input %s is of type %s" (Bson.to_string v) (Schema.type_name v)
+    | v -> refuse 40400 "$mergeObjects requires object inputs, but input %s is of type %s" (Bson.brief v) (Schema.type_name v)
   in
   { add; result = (fun () -> Document (if List.is_empty !fields then !first else List.rev_map (fun (name, cell) -> (name, !cell)) !fields)) }

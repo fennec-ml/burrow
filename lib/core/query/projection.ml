@@ -244,7 +244,9 @@ and value others node root v =
 and inside others tree root (v : Bson.t) =
   match v with
   | Document kvs -> Document (fields others tree root kvs)
-  | Array l -> Array (List.filter_map (fun v -> match inside others tree root v with v when v == missing -> None | v -> Some v) l)
+  | Array l ->
+    Pace.step ();
+    Array (List.filter_map (fun v -> match inside others tree root v with v when v == missing -> None | v -> Some v) l)
   | _ when tree.computes -> Document (fields others tree root [])
   | v -> if others then v else missing
 
@@ -261,7 +263,9 @@ let rec array_on path f (v : Bson.t) =
 let rec shorten skip most path l =
   match path with
   | [] -> Bson.Array (take most (drop (if skip < 0 then List.length l + skip else skip) l))
-  | _ -> Array (List.map (function Bson.Document _ as d -> array_on path (shorten skip most) d | v -> v) l)
+  | _ ->
+    Pace.step ();
+    Array (List.map (function Bson.Document _ as d -> array_on path (shorten skip most) d | v -> v) l)
 
 let only position _ l =
   match Option.map (List.nth_opt l) position with
@@ -290,23 +294,37 @@ let rec with_holes tree =
   in
   { tree with nodes = Names.map node tree.nodes }
 
-let rec has_hole : Bson.t -> bool = function
-  | Document kvs -> List.exists (fun (_, v) -> v == hole || has_hole v) kvs
-  | Array l -> List.exists has_hole l
+(* The fields inside of which one of them sets something. There can be holes nowhere else. *)
+type inner = Inner of (string * inner) list
+
+let rec inner trees =
+  let deeper name node found = match node with Tree tree -> (name, tree) :: found | _ -> found in
+  let all = List.concat_map (fun tree -> Names.fold deeper tree.nodes []) trees in
+  let within name = inner (List.filter_map (fun (n, tree) -> if String.equal n name then Some tree else None) all) in
+  Inner (List.map (fun name -> (name, within name)) (List.sort_uniq String.compare (List.map fst all)))
+
+let within name (Inner names) = if names = [] then None else List.assoc_opt name names
+
+let rec has_hole inner (v : Bson.t) =
+  match v with
+  | Document kvs -> List.exists (fun (k, v) -> v == hole || match within k inner with Some inner -> has_hole inner v | None -> false) kvs
+  | Array l -> List.exists (has_hole inner) l
   | _ -> false
 
-let rec closed (v : Bson.t) : Bson.t =
+let rec closed inner (v : Bson.t) : Bson.t =
+  let field (k, v) = if v == hole then None else Some (k, match within k inner with Some inner -> closed inner v | None -> v) in
   match v with
-  | Document kvs when has_hole v -> Document (List.filter_map (fun (k, v) -> if v == hole then None else Some (k, closed v)) kvs)
-  | Array l when has_hole v -> Array (List.map closed l)
+  | Document kvs when has_hole inner v -> Document (List.filter_map field kvs)
+  | Array l when has_hole inner v -> Array (List.map (closed inner) l)
   | v -> v
 
 let in_turn ts =
   let names = List.concat_map (fun t -> t.tree.turns) ts in
   if List.compare_lengths (List.sort_uniq String.compare names) names = 0 then fun doc -> List.fold_left (fun doc t -> apply t doc) doc ts
   else
-    let set doc tree = Bson.Document (fields true tree (closed doc) (Bson.fields doc)) in
     let trees = List.map (fun t -> with_holes t.tree) ts in
+    let closed = closed (inner trees) in
+    let set doc tree = Bson.Document (fields true tree (closed doc) (Bson.fields doc)) in
     fun doc -> closed (List.fold_left set doc trees)
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts

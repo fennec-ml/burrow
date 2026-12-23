@@ -8,23 +8,25 @@ type nonrec vars = vars
 let rec field name = function [] -> missing | (k, v) :: rest -> if String.equal k name then v else field name rest
 
 (* through arrays: what each document in them has there *)
-let rec at names (v : Bson.t) =
+let rec at env names (v : Bson.t) =
   match names with
   | [] -> v
   | name :: rest -> (
     match v with
-    | Document d -> at rest (field name d)
-    | Array l -> Array (within names l)
+    | Document d -> at env rest (field name d)
+    | Array l -> Array (within env names l)
     | _ -> missing)
 
-and[@tail_mod_cons] within names = function
+and[@tail_mod_cons] within env names = function
   | [] -> []
-  | (Bson.Document _ as d) :: rest -> ( match at names d with v when v == missing -> within names rest | v -> v :: within names rest)
-  | _ :: rest -> within names rest
+  | (Bson.Document _ as d) :: rest -> (
+    turn env;
+    match at env names d with v when v == missing -> within env names rest | v -> v :: within env names rest)
+  | _ :: rest -> within env names rest
 
 let along names = function
-  | Constant v -> Constant (at names v)
-  | Computed f -> ( match names with [] -> Computed f | _ -> Computed (fun env -> at names (f env)))
+  | Constant v -> Constant (at nowhere names v)
+  | Computed f -> ( match names with [] -> Computed f | _ -> Computed (fun env -> at env names (f env)))
 
 (* The clock is asked once, when the time is first wanted. *)
 let at_one_time vars = if List.mem_assoc "NOW" vars then vars else ("NOW", ref missing) :: vars

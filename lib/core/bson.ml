@@ -124,7 +124,11 @@ let payload ~subtype data =
 (* of 32 bits, which JavaScript has turned negative *)
 let compare_unsigned a b = Int.compare (a + min_int) (b + min_int)
 
-let rec compare a b =
+(* A value can have another one in it twice, and be in the next one twice itself. Such a one is small, and goes on for ever: whoever goes
+   through one counts the steps, so that others can go on in between. *)
+let step steps = incr steps; Pace.at !steps
+
+let rec compare_in steps a b =
   match (a, b) with
   | Int x, Int y -> Int.compare x y
   | (String x | Symbol x), (String y | Symbol y) -> String.compare x y
@@ -141,8 +145,8 @@ let rec compare a b =
   | Float x, Decimal128 _ -> -Decimal.compare_float (decimal b) x
   | Decimal128 _, (Int _ | Int64 _ | Decimal128 _) | (Int _ | Int64 _), Decimal128 _ -> Decimal.compare (decimal a) (decimal b)
   | Bool x, Bool y -> Bool.compare x y
-  | Document x, Document y -> compare_fields x y
-  | Array x, Array y -> List.compare compare x y
+  | Document x, Document y -> if x == y then 0 else compare_fields steps x y
+  | Array x, Array y -> if x == y then 0 else compare_elements steps x y
   | Timestamp x, Timestamp y -> ( match compare_unsigned x.t y.t with 0 -> compare_unsigned x.i y.i | c -> c)
   | Binary { subtype; data }, Binary y -> (
     let data = payload ~subtype data and data' = payload ~subtype:y.subtype y.data in
@@ -151,19 +155,32 @@ let rec compare a b =
     | c -> c)
   | Regex x, Regex y -> ( match String.compare x.pattern y.pattern with 0 -> String.compare x.options y.options | c -> c)
   | Code x, Code y -> String.compare x y
-  | Code_with_scope (x, s), Code_with_scope (y, t) -> ( match String.compare x y with 0 -> compare_fields s t | c -> c)
+  | Code_with_scope (x, s), Code_with_scope (y, t) -> ( match String.compare x y with 0 -> compare_fields steps s t | c -> c)
   | _ -> Int.compare (type_rank a) (type_rank b)
 
 (* field by field: the type of the value, then the name, then the value *)
-and compare_fields a b =
+and compare_fields steps a b =
   match (a, b) with
   | [], [] -> 0
   | [], _ -> -1
   | _, [] -> 1
   | (k, x) :: a, (l, y) :: b -> (
+    step steps;
     match Int.compare (type_rank x) (type_rank y) with
-    | 0 -> ( match String.compare k l with 0 -> ( match compare x y with 0 -> compare_fields a b | c -> c) | c -> c)
+    | 0 -> ( match String.compare k l with 0 -> ( match compare_in steps x y with 0 -> compare_fields steps a b | c -> c) | c -> c)
     | c -> c)
+
+and compare_elements steps a b =
+  match (a, b) with
+  | [], [] -> 0
+  | [], _ -> -1
+  | _, [] -> 1
+  | x :: a, y :: b -> step steps; ( match compare_in steps x y with 0 -> compare_elements steps a b | c -> c)
+
+(* what has no parts takes no steps *)
+let no_steps = ref 0
+let steps_of = function Document _ | Array _ | Code_with_scope _ -> ref 0 | _ -> no_steps
+let compare a b = compare_in (steps_of a) a b
 
 let equal a b =
   a == b
@@ -185,37 +202,46 @@ let rec same a b =
   | (Int n, Int64 l | Int64 l, Int n) -> (not (is_int32 n)) && Int64.equal (Int64.of_int n) l
   | _ -> Stdlib.compare a b = 0
 
-let rec hash v =
+let rec hash_in steps v =
   match v with
   | Int _ | Int64 _ | Float _ | Decimal128 _ -> (
     match as_float v with Some f -> Hashtbl.hash (if f = 0. then 0. else f) | None -> 2)
   | String s | Symbol s | Object_id s | Code s -> Hashtbl.hash s
-  | Document d | Code_with_scope (_, d) -> List.fold_left (fun h (k, v) -> (((h * 31) + Hashtbl.hash k) * 31) + hash v) 4 d
-  | Array l -> List.fold_left (fun h v -> (h * 31) + hash v) 5 l
+  | Document d | Code_with_scope (_, d) -> List.fold_left (fun h (k, v) -> step steps; (((h * 31) + Hashtbl.hash k) * 31) + hash_in steps v) 4 d
+  | Array l -> List.fold_left (fun h v -> step steps; (h * 31) + hash_in steps v) 5 l
   | v -> Hashtbl.hash v
+
+let hash v = hash_in (steps_of v) v
 
 (* ---- debug rendering (NOT extended-JSON) --------------------------------- *)
 
-let rec to_string = function
-  | Null -> "null"
-  | Bool b -> string_of_bool b
-  | Int n -> string_of_int n
-  | Int64 n -> Int64.to_string n ^ "L"
-  | Float f -> Printf.sprintf "%g" f
-  | String s -> "\"" ^ s ^ "\""
-  | Object_id s -> "ObjectId('" ^ s ^ "')"
-  | Date d -> "Date(" ^ Int64.to_string d ^ ")"
-  | Timestamp { t; i } -> Printf.sprintf "Timestamp(%d,%d)" t i
-  | Binary { subtype; data } -> Printf.sprintf "Binary(%d,%S)" subtype data
-  | Regex { pattern; options } -> Printf.sprintf "/%s/%s" pattern options
-  | Decimal128 s -> s
-  | Code s -> "Code(" ^ s ^ ")"
-  | Code_with_scope (s, _) -> "Code(" ^ s ^ ", <scope>)"
-  | Symbol s -> s
-  | Min_key -> "MinKey"
-  | Max_key -> "MaxKey"
-  | Document kvs ->
-      "{" ^ String.concat ", " (List.map (fun (k, v) -> k ^ ": " ^ to_string v) kvs) ^ "}"
-  | Array xs -> "[" ^ String.concat ", " (List.map to_string xs) ^ "]"
+let text ~most v =
+  let b = Buffer.create 64 in
+  let add = Buffer.add_string b in
+  let rec value = function
+    | Null -> add "null"
+    | Bool x -> add (string_of_bool x)
+    | Int n -> add (string_of_int n)
+    | Int64 n -> add (Int64.to_string n); add "L"
+    | Float f -> Printf.bprintf b "%g" f
+    | String s -> add "\""; add s; add "\""
+    | Object_id s -> Printf.bprintf b "ObjectId('%s')" s
+    | Date d -> Printf.bprintf b "Date(%Ld)" d
+    | Timestamp { t; i } -> Printf.bprintf b "Timestamp(%d,%d)" t i
+    | Binary { subtype; data } -> Printf.bprintf b "Binary(%d,%S)" subtype data
+    | Regex { pattern; options } -> Printf.bprintf b "/%s/%s" pattern options
+    | Decimal128 s | Symbol s -> add s
+    | Code s -> Printf.bprintf b "Code(%s)" s
+    | Code_with_scope (s, _) -> Printf.bprintf b "Code(%s, <scope>)" s
+    | Min_key -> add "MinKey"
+    | Max_key -> add "MaxKey"
+    | Document d -> add "{"; List.iteri (fun i (k, v) -> part i (fun () -> add k; add ": "; value v)) d; add "}"
+    | Array l -> add "["; List.iteri (fun i v -> part i (fun () -> value v)) l; add "]"
+  and part i write = if Buffer.length b <= most then begin if i > 0 then add ", "; write () end in
+  value v;
+  if Buffer.length b > most then add "...";
+  Buffer.contents b
 
+let to_string v = text ~most:max_int v
+let brief v = text ~most:10_000 v
 let pp fmt t = Format.pp_print_string fmt (to_string t)
