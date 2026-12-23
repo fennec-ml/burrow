@@ -110,7 +110,7 @@ let%test_unit "an index that leaves some documents out" =
       d [ ("_id", i 3); ("a", i 3); ("b", i 1); ("s", i 2) ]; d [ ("_id", i 4); ("a", l [ i 7; i 8 ]); ("b", i 9) ]; d [ ("_id", i 5); ("s", i 5); ("p", i 1) ] ]
   in
   with_docs docs (fun db c ->
-      let index ?sparse ?partial ?hidden name keys = Engine.create_index db c (Query.Key.spec ?sparse ?partial ?hidden ~name (d keys)) in
+      let index ?sparse ?partial ?hidden name keys = Engine.create_indexes db c [ Query.Key.spec ?sparse ?partial ?hidden ~name (d keys) ] in
       index "a" [ ("a", up) ];
       index "s" ~sparse:true [ ("s", up) ];
       index "partial" ~partial:(d [ ("b", gt 1) ]) [ ("b", up) ];

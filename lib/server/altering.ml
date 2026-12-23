@@ -8,9 +8,9 @@ let span_fields = Fields.(make [ ("granularity", Text); ("bucketMaxSpanSeconds",
 let fields =
   Creating.validation_fields
   @ Fields.[ ("index", Part Indexes.change_fields); ("viewOn", Text); ("pipeline", Each Object); ("expireAfterSeconds", Any); ("cappedSize", Number);
-             ("cappedMax", Number); ("timeseries", Part span_fields); ("changeStreamPreAndPostImages", Object); ("dryRun", Flag) ]
+             ("cappedMax", Number); ("timeseries", Part span_fields); ("changeStreamPreAndPostImages", Part Creating.images_fields); ("dryRun", Flag) ]
 
-let of_an_index = [ "index"; "dryRun"; "changeStreamPreAndPostImages" ]
+let of_an_index = [ "index"; "dryRun" ]
 
 let check_rule c options =
   match Validation.changed (Engine.validation c) options with
@@ -28,7 +28,7 @@ let change (ask : Ask.t) =
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns does not exist" in
   let given = List.filter (fun (name, _) -> List.mem_assoc name fields && Fields.there cmd name) (Bson.fields cmd) in
   (match Kind.changed (Engine.kind c) (Document given) with View view when given <> [] -> Creating.check_view ask name view | _ -> ());
-  Creating.without_images cmd;
+  ignore (Creating.images ask);
   Creating.check_levels ask;
   let index = Fields.object_opt cmd "index" in
   if name = Kind.profile && Fields.there cmd "validator" then
@@ -42,8 +42,7 @@ let change (ask : Ask.t) =
     []
   end
   else begin
-    let changes = of_index @ of_the_collection in
-    (try if changes <> [] then Engine.modify e c (Document changes)
+    (try Engine.modify e c (Document (of_index @ of_the_collection))
      with Refused.Refused (359, _) as alike -> Indexes.check_unlike e c of_index; raise alike);
     Answer.values answer
   end

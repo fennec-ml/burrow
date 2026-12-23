@@ -126,6 +126,7 @@ let perform (ask : Ask.t) (c : Commands.t) =
   if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
   let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
   Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction;
+  Concerns.catch_up server cmd ~db:ask.db;
   Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
   if not in_transaction then Profiler.settle ask;
   let answer =

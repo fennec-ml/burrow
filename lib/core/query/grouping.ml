@@ -34,8 +34,8 @@ let by (id : Bson.t) =
     Option.map (fun paths -> (paths, id)) (all (fun (_, v) -> field v) parts)
   | _ -> None
 
-(* one with very many fields is made where others can go on in between *)
-let few = Wide.few
+(* One with very many fields is made where others can go on in between, for a whole document is done at a time. *)
+let few l = List.compare_length_with l 200 <= 0
 
 let of_group : Bson.t -> t option = function
   | Document (("_id", id) :: outputs) when few outputs && few (Bson.fields id) -> (

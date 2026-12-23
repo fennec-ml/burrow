@@ -1,0 +1,115 @@
+(* What one process hears of the writes of another one. *)
+open Support
+
+let doc n more = d (("_id", i n) :: more)
+
+(* ---- the other one ----------------------------------------------------------------------------------------- *)
+
+(* Between two steps it waits until there is a document with their number in "ready". *)
+let child dir what =
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:(if what = "killed" then Relaxed else No_sync) dir in
+      let c = Engine.collection db "t" and ready = Engine.collection db "ready" in
+      let wait_for n = check "in time" (Engine.await db ~of_:ready ~seconds:20. (fun () -> Engine.find_one db ready (doc n [])) <> None) in
+      (match what with
+       | "steps" ->
+         wait_for 1;
+         ignore (Engine.insert_many db c (List.init 5 (fun n -> doc n [ ("n", i n) ])));
+         wait_for 2;
+         index db c [ ("n", up) ];
+         ignore (Engine.update db c ~multi:false ~upsert:false (doc 1 []) (set [ ("n", i 9) ]));
+         let tx = Engine.begin_txn db in
+         ignore (Engine.remove db ~tx c (doc 2 []));
+         ignore (Engine.insert db ~tx (Engine.collection db "u") (doc 1 []));
+         Engine.commit_txn db tx;
+         wait_for 3;
+         Engine.drop_collection db "t"
+       | "many" ->
+         for n = 1 to 300 do
+           ignore (Engine.insert db c (d [ ("_id", s (Printf.sprintf "%d-%d" (Unix.getpid ()) n)); ("n", i (n mod 3)) ]));
+           if n mod 5 = 0 then ignore (Engine.remove db c (d [ ("_id", s (Printf.sprintf "%d-%d" (Unix.getpid ()) (n - 1))) ]));
+           if n mod 100 = 0 then ignore (Engine.insert_many db c (List.init 2000 (fun k -> d [ ("n", i (k mod 3)) ])))
+         done
+       | _ -> ());
+      Engine.close db)
+
+let with_other dir what f =
+  let pid = spawn dir what in
+  f ();
+  check "it ended well" (Eio_unix.run_in_systhread (fun () -> ended pid) = WEXITED 0)
+
+(* ---- what is heard here ---------------------------------------------------------------------------------------- *)
+
+let wait_until what f =
+  let limit = Unix.gettimeofday () +. 20. in
+  while not (f ()) do if Unix.gettimeofday () > limit then fail ("it takes too long: " ^ what); Eio_unix.sleep 0.001 done
+
+let%test_unit "observers hear of each step" =
+  let dir = directory () in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" and ready = Engine.collection db "ready" and heard = ref [] in
+      let hear fmt = Printf.ksprintf (fun e -> heard := e :: !heard) fmt in
+      let stop =
+        Engine.observe db c
+          (Backend.query ~selector:(d [ ("n", d [ ("$gte", i 1) ]) ]) ())
+          (Observer.by_fields
+             ~added:(fun id f -> hear "+%s %s" id (Bson.to_string f))
+             ~changed:(fun id f _ -> hear "~%s %s" id (Bson.to_string f))
+             ~removed:(fun id -> hear "-%s" id))
+      in
+      let step n expected =
+        heard := [];
+        ignore (Engine.insert db ready (doc n []));
+        wait_until "to hear of it" (fun () -> List.length !heard >= List.length expected);
+        (* what was written by several transactions can come as one change *)
+        check_eq (Printf.sprintf "step %d" n) ~show:(String.concat " | ") ~expected ~got:(List.sort compare !heard)
+      in
+      with_other dir "steps" (fun () ->
+          step 1 [ "+1 {n: 1}"; "+2 {n: 2}"; "+3 {n: 3}"; "+4 {n: 4}" ];
+          step 2 [ "-2"; "~1 {n: 9}" ];
+          check "the index is known" (Engine.index_names c = [ "n_1" ]);
+          step 3 [ "-1"; "-3"; "-4" ]);
+      stop ())
+
+let%test_unit "all that several processes write is heard by each query" =
+  let dir = directory () in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      let observed selector =
+        let there = Hashtbl.create 100 in
+        let twice id = if Hashtbl.mem there id then fail (id ^ " is there twice") in
+        let missing id = if not (Hashtbl.mem there id) then fail (id ^ " is not there") in
+        ignore
+          (Engine.observe db c (Backend.query ~selector ())
+             (Observer.by_fields
+                ~added:(fun id f -> twice id; Hashtbl.replace there id f)
+                ~changed:(fun id _ _ -> missing id)
+                ~removed:(fun id -> missing id; Hashtbl.remove there id))
+            : unit -> unit);
+        (selector, there)
+      in
+      let queries = List.map observed [ all; d [ ("n", i 0) ]; d [ ("n", i 1) ] ] in
+      with_other dir "many" (fun () -> with_other dir "many" (fun () -> for n = 1 to 200 do ignore (Engine.insert db c (doc n [ ("n", i (n mod 3)) ])); Eio.Fiber.yield () done));
+      List.iter
+        (fun (selector, there) ->
+          let docs = Engine.find db c selector in
+          wait_until "to hear of all" (fun () -> Hashtbl.length there = List.length docs);
+          check "the same" (List.for_all (fun doc -> Hashtbl.mem there (Query.Diff.id_to_string (Option.get (Bson.get doc "_id")))) docs))
+        queries)
+
+let%test_unit "who waits is woken, and does not look before" =
+  let dir = directory () in
+  with_db ~log:logged ~dir (fun db ->
+      let c = Engine.collection db "t" and ready = Engine.collection db "ready" and looked = ref 0 in
+      let there () = incr looked; if Engine.count db c all = 5 then Some () else None in
+      with_other dir "steps" (fun () ->
+          let waits () =
+            check "woken" (Engine.await db ~of_:c ~seconds:20. there <> None);
+            check_eq "what it has written is in the log" ~show:string_of_int ~expected:5 ~got:(List.length (List.filter (fun (e : Oplog.entry) -> e.ns = "t" && e.what <> Command (d [ ("create", all) ])) (tail db)))
+          in
+          Eio.Fiber.both waits (fun () -> Eio_unix.sleep 0.3; ignore (Engine.insert db ready (doc 1 [])));
+          (* at first, once it listens, and for the write; a safety look may come between *)
+          check_eq "looked" ~show:string_of_int ~expected:3 ~got:(min 3 !looked);
+          ignore (Engine.insert_many db ready [ doc 2 []; doc 3 [] ])))
+
+let () = run_or_be child

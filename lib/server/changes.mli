@@ -1,32 +1,29 @@
-(** Change streams, read from the logs.
+(** A change stream: the events of some collections, made from the logs of their databases when somebody asks for them.
 
     {[
-      let changes = Changes.open_ databases (Collection ("shop", "orders")) spec stages in
-      Changes.next changes ~docs:100 ~wait:1.
-    ]} *)
+      let asked = Change_options.read ~db:"shop" ~collection:(Some "orders") spec in
+      let changes = Changes.open_ databases asked (Change_stages.compile stages) in
+      Changes.next changes ~docs:100
+    ]}
+
+    Between two questions it is a place in each log and nothing else, so one that nobody reads costs nothing, and one that is slow
+    holds up no one. *)
 
 type t
 
-(** Of all databases, of one, or of a collection in one. None of them need be there. *)
-type scope = Everything | Database of string | Collection of string * string
+val open_ : Burrow.Databases.t -> Change_options.t -> Change_stages.t -> t
+(** What does not say where to begin does so now. A database that has no log keeps one from now on. *)
 
-val scope : db:string -> collection:string option -> Bson.t -> scope
-(** What [$changeStream] is about, by its options and by where it is asked.
-    @raise Query.Refused.Refused *)
+val next : t -> ?pace:(unit -> unit) -> docs:int -> unit -> string list
+(** Up to so many events that are there, encoded, and no more than a reply can hold.
+    @raise Query.Refused.Refused
+      (280, 286) if the place where it should go on is not there or not any more, and (136) if it has been slower than its log *)
 
-val open_ : Burrow.Databases.t -> scope -> ?vars:Query.Expr.vars -> Bson.t -> Bson.t list -> t
-(** With the options of [$changeStream] and the stages after it. It begins with what is written from now on, unless they say
-    otherwise.
-    @raise Query.Refused.Refused *)
+val await : t -> seconds:float -> (unit -> 'a option) -> 'a option
+(** Looks, and again whenever there may be more, until there is something or so much time has passed. *)
 
-val next : t -> ?pace:(unit -> unit) -> docs:int -> wait:float -> unit -> string list
-(** Up to so many events, encoded. If there are none it waits so many seconds for the first one. *)
-
-val close : t -> unit
-(** Nobody reads it any more. *)
-
-val resume_token : t -> Bson.t
-(** Of the last event that was given, or behind all that it has looked at. *)
+val token : t -> Bson.t
+(** Where to go on after what was given: behind the last event, or behind all that it has looked at since. *)
 
 val at_end : t -> bool
 (** What it was about is gone, and it has said so. *)

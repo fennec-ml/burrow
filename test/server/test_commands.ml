@@ -39,6 +39,19 @@ let%test_unit "writing" =
       is "all" "n" (i 6) (delete [] 0);
       is "a collection that is not there" "n" (i 0) (run [ ("delete", s "none"); ("deletes", l [ d [ ("q", d []); ("limit", i 0) ] ]) ]))
 
+let%test_unit "what findAndModify shows" =
+  with_client (fun _ run ->
+      ignore (run (insert [ d [ ("_id", i 1); ("a", l [ i 1; i 2; i 3 ]); ("n", i 1) ] ]));
+      let shown ?(query = [ ("a", i 2) ]) fields more =
+        run ([ ("findAndModify", s "c"); ("query", d query); ("update", d [ ("$set", d [ ("n", i 5) ]) ]); ("fields", d fields) ] @ more)
+      in
+      let first = [ ("a.$", i 1) ] and above = ("$expr", d [ ("$gt", l [ s "$n"; i 0 ]) ]) in
+      is "by a variable" "value" (d [ ("_id", i 1); ("v", i 7) ]) (shown [ ("v", s "$$x") ] [ ("let", d [ ("x", i 7) ]) ]);
+      is "the element that was meant" "value" (d [ ("_id", i 1); ("a", l [ i 2 ]) ]) (shown first []);
+      refused 224 (fun () -> shown first [] ~query:[ ("a", i 2); above ]);
+      refused 224 (fun () -> shown first [] ~query:[ ("a", i 99); above ]);
+      refused 2 (fun () -> shown first [ ("new", yes) ]))
+
 let%test_unit "a mistake says whether a statement was being carried out, and where" =
   with_client (fun _ run ->
       ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
@@ -216,6 +229,22 @@ let%test_unit "collections and indexes" =
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
 
 (* bypassEmptyTsReplacement is what mongorestore says *)
+let%test_unit "indexes with the same keys are told apart by their names" =
+  with_client (fun _ run ->
+      let index ?(more = []) name = d ([ ("key", d [ ("k", i 1) ]); ("name", s name) ] @ more) in
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ index "all"; index "some" ~more:[ ("partialFilterExpression", d [ ("n", i 1) ]) ] ]) ]);
+      let left () = List.map (get "name") (batch (run [ ("listIndexes", s "c") ])) and drop index = run [ ("dropIndexes", s "c"); ("index", index) ] in
+      let k = d [ ("k", i 1) ] in
+      refused 181 (fun () -> drop k);
+      refused 181 (fun () -> run [ ("collMod", s "c"); ("index", d [ ("keyPattern", k); ("hidden", yes) ]) ]);
+      refused 27 (fun () -> run (find [ ("hint", k) ]));
+      check "none is gone" (left () = [ s "_id_"; s "all"; s "some" ]);
+      ignore (run (find [ ("hint", s "some") ]));
+      ignore (drop (l [ s "some" ]));
+      ignore (run (find [ ("hint", k) ]));
+      ignore (drop (l [ s "*" ]));
+      check "a star in a list is all" (left () = [ s "_id_" ]))
+
 let%test_unit "why a document does not fit its schema" =
   let told schema doc = Misfit.info ~rule:(d [ ("$jsonSchema", d schema) ]) (d doc) |> get "details.schemaRulesNotSatisfied" in
   let same what expected got = check_eq what ~show:Bson.to_string ~expected ~got and text = d [ ("bsonType", s "string") ] in

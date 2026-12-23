@@ -76,6 +76,16 @@ let%test_unit "the next page of a list begins where the last one ended" =
       is "of two" [ ("a", d [ ("$in", l [ i 0; i 2 ]) ]) ];
       is "of some" [ ("c", d [ ("$ne", i 3) ]) ])
 
+let%test_unit "what an index says of its later fields can be true of all" =
+  let docs = List.init 6000 (fun n -> d [ ("_id", i n); ("a", i (n * 7 mod 6000)); ("b", i 1); ("c", i 1); ("e", i (n * 11 mod 6000)) ]) in
+  with_docs docs (fun db c ->
+      index db c [ ("a", up); ("b", up); ("c", up) ];
+      index db c [ ("e", up) ];
+      let least = d [ ("$gte", i 0) ] and below n = d [ ("$lt", i n) ] in
+      let is what q expected = check_eq what ~show:Fun.id ~expected ~got:(stage ~sort:(d [ ("e", up) ]) ~limit:10 db c q) in
+      is "one in ten matches, and ten are found soon" [ ("a", below 600); ("b", least); ("c", least) ] "e_1";
+      is "one in a hundred, and they are not" [ ("a", below 60); ("b", least); ("c", least) ] "a_1_b_1_c_1")
+
 let%test_unit "an $or inside of an $or is in order, too" =
   with_docs docs (fun db c ->
       index db c [ ("a", up); ("c", up) ];

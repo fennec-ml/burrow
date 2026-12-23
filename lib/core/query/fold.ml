@@ -130,20 +130,22 @@ let union () = let all = add_to_set () in { all with add = elements "$setUnion" 
 (* in the place of the field of that name, or behind the others *)
 let[@tail_mod_cons] rec put name v = function
   | [] -> [ (name, v) ]
-  | (k, _) :: rest when String.equal k name -> (name, v) :: rest
+  | (k, _) :: rest when Bson.same_name k name -> (name, v) :: rest
   | field :: rest -> field :: put name v rest
 
 let merge () =
   (* The first document as it is, then the names and values in the order in which they came. Mostly there are two, and the second
-     is small. *)
-  let first = ref [] and documents = ref 0 and fields = ref [] and cells = lazy (Hashtbl.create 64) in
+     is small. A few names are found sooner one by one than in a table. *)
+  let first = ref [] and documents = ref 0 and fields = ref [] in
+  let table = lazy (let all = Hashtbl.create 64 in List.iter (fun (name, cell) -> Hashtbl.add all name cell) !fields; all) in
+  let rec find name = function [] -> None | (k, cell) :: rest -> if Bson.same_name k name then Some cell else find name rest in
   let set (name, v) =
-    let cells = Lazy.force cells in
-    match Hashtbl.find_opt cells name with
+    let few = Wide.few !fields in
+    match if few then find name !fields else Hashtbl.find_opt (Lazy.force table) name with
     | Some cell -> cell := v
     | None ->
       let cell = ref v in
-      Hashtbl.add cells name cell;
+      if not few then Hashtbl.add (Lazy.force table) name cell;
       fields := (name, cell) :: !fields
   in
   let add (v : Bson.t) =

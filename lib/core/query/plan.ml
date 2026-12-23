@@ -214,7 +214,9 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
   let rec ones n = function (_, Some ([ Bounds.Point e ], _)) :: rest -> ones (n + String.length e) rest | _ -> n in
   let anywhere (f : Facts.t) column = List.for_all (fun (g, _, other) -> together (f, column) (g, other)) taken in
   let exact = all && (not cut) && List.for_all (fun f -> List.exists (fun (g, exact, _) -> f == g && exact) taken || given f) facts in
-  let once = List.exists (function _, One _ -> false | c, _ -> c.arrays <> 0) columns and points = leading = List.length bounds in
+  (* of the entries of a document one has the value that is asked for; those that have lost their end may have it too *)
+  let once = List.exists (fun (c, known) -> c.arrays <> 0 && (cut || match known with One _ -> false | _ -> true)) columns in
+  let points = leading = List.length bounds in
   let scan = { source; runs = (if nothing then [] else List.map run prefixes); points; values; backwards = false; once; certain = exact; expected = None } in
   (* where there are many places, smaller cells pay *)
   let refined covered =
@@ -323,7 +325,7 @@ let ordered t ~cut sort c =
 (* A condition on a later field of an index is thought to leave one entry in four. *)
 let asked scan = List.fold_left (fun n v -> if v.within = [] then n else n + 2) 0 scan.values
 let entries t scan = match scan.expected with Some n -> n | None -> t.estimate scan
-let found t (way : _ way) = List.fold_left (fun n scan -> n + (entries t scan lsr asked scan) + 1) 0 way.through
+let sum f (way : _ way) = List.fold_left (fun n scan -> n + f scan) 0 way.through
 
 let cost t sort ~reading ~wanted ~sorting way =
   let enough = if way.exact && way.sorted then wanted else max_int in
@@ -339,7 +341,7 @@ let cost t sort ~reading ~wanted ~sorting way =
     let arranged = if way.sorted || not sorting then 0 else if sort <> [] then t.costs.sorted else if reading then t.costs.placed else 0 in
     read + (passing * arranged)
   in
-  List.fold_left (fun n scan -> n + of_scan scan) 0 way.through
+  sum of_scan way
 
 (* The costs are estimates. If they are about the same, it is the index with fewer fields. *)
 let least cost = function
@@ -438,10 +440,10 @@ let search t nodes sort ~reading ~wanted =
     | Some w ->
       let most = total best in
       if total w <= most then plan w
-      (* If enough of them are found soon along the order, that is faster. The best way tells how many there are at all. *)
+      (* If enough of them are found soon along the order, that is faster. No more match than the best way has entries, and perhaps all do. *)
       else
-        let enough = most / t.costs.fetched in
-        if wanted < enough && wanted * (found t w / found t best) < enough then plan w ~instead:(enough, plan best) else plan best)
+        let enough = most / t.costs.fetched and passed = sum (fun scan -> entries t scan lsr asked scan) w in
+        if wanted < enough && wanted * (passed / Int.max 1 (sum (entries t) best)) < enough then plan w ~instead:(enough, plan best) else plan best)
 
 (* ---- from near to far --------------------------------------------------------------------------------------------- *)
 
@@ -466,6 +468,12 @@ let toward t nodes (near : Matcher.near) i =
       Some ((c.exact, begins, at, known), { index = i; begins = ranges; beside = c.scan.values; frame = spec.frame; points; again = c.scan.once; certain = c.exact })
   | _ -> None
 
+let by_nearest ?instead way = { scans = []; nearest = Some way; merged = false; sorted = true; loose = false; exact = true; whole = false; instead }
+
+let towards t selector i =
+  let nodes = Facts.conjuncts (Matcher.simplified selector) in
+  match Option.bind (Matcher.near selector) (fun near -> toward t nodes near i) with Some ((_, true, _, _), way) -> Some (by_nearest way) | _ -> None
+
 (* The nearest documents first, and if there are not enough among the first of them another index can know better which ones match. *)
 let from_near_to_far t nodes (near : Matcher.near) ~wanted =
   let ways = List.filter_map (toward t nodes near) t.indexes in
@@ -473,18 +481,17 @@ let from_near_to_far t nodes (near : Matcher.near) ~wanted =
   match List.sort (fun (a, _) (b, _) -> compare b a) (List.filter (fun ((_, begins, _, _), _) -> begins) ways) with
   | [] -> search t nodes [] ~reading:true ~wanted:max_int
   | (_, way) :: _ ->
-    let nearest instead = { scans = []; nearest = Some way; merged = false; sorted = true; loose = false; exact = true; whole = false; instead } in
-    if way.certain || t.insisted then nearest None
+    if way.certain || t.insisted then by_nearest way
     else
       let others = { t with indexes = List.filter (fun i -> not (is_of_places t i)) t.indexes } in
       let other = search others nodes [] ~reading:true ~wanted:max_int in
       let read scan = t.estimate scan * match scan.source with Records -> t.costs.lying | Entries _ -> t.costs.fetched in
       let most = List.fold_left (fun n scan -> n + read scan) 0 other.scans in
-      if wanted < most / t.costs.fetched then nearest (Some (most / t.costs.fetched, other))
+      if wanted < most / t.costs.fetched then by_nearest way ~instead:(most / t.costs.fetched, other)
       else if wanted < max_int then other
       else
         let there = candidate t (Facts.of_nodes nodes) (Entries way.index) (t.about way.index) ~partly:true ~given:(fun _ -> false) in
-        if Option.value there.scan.expected ~default:0 * t.costs.fetched <= most then nearest None else other
+        if Option.value there.scan.expected ~default:0 * t.costs.fetched <= most then by_nearest way else other
 
 let choose t selector order ~reading ~wanted =
   let of_records ranges ~points ~backwards ~exact ~whole =

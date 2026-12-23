@@ -178,7 +178,8 @@ let rules : (string * rule) list =
   @ several
       (fun name -> (name, on_cluster name))
       [ "serverStatus"; "hostInfo"; "getParameter"; "setParameter"; "getCmdLineOpts"; "getLog"; "logRotate"; "shutdown"; "top"; "connPoolStats"; "fsync";
-        "getDefaultRWConcern"; "setDefaultRWConcern"; "replSetGetStatus"; "replSetGetConfig"; "invalidateUserCache"; "setFeatureCompatibilityVersion" ]
+        "getDefaultRWConcern"; "setDefaultRWConcern"; "replSetGetStatus"; "replSetGetConfig"; "invalidateUserCache"; "setFeatureCompatibilityVersion";
+        "replSetResizeOplog" ]
   @ several
       (fun name -> (name, on_collection name))
       [ "collMod"; "collStats"; "validate"; "compact"; "listIndexes"; "convertToCapped"; "reIndex"; "createSearchIndexes"; "updateSearchIndex"; "dropSearchIndex";

@@ -11,14 +11,16 @@ type state =
 
 external create : 'a list -> Grouping.fold list -> nativeint = "burrow_group_create"
 external close : nativeint -> unit = "burrow_group_close" [@@noalloc]
-external add : nativeint -> Path.t list -> Grouping.fold list -> Raw.t list -> bool = "burrow_group_add"
-external add_values : nativeint -> Path.t -> Raw.t list -> bool = "burrow_group_add_values"
+external add : nativeint -> Path.t list -> Grouping.fold list -> Raw.t list -> Raw.t list option = "burrow_group_add"
+external add_values : nativeint -> Path.t -> Raw.t list -> Raw.t list option = "burrow_group_add_values"
 external ended : nativeint -> bool = "burrow_group_ended" [@@noalloc]
 external next : nativeint -> (state list * state list) list = "burrow_group_next"
 
 let create by = { by; handle = (match by with Fields g -> create g.by g.folds | Values path -> create [ path ] []) }
 let close t = close t.handle
-let add t raws = match t.by with Fields g -> add t.handle g.by g.folds raws | Values path -> add_values t.handle path raws
+
+let some_of t raws = match t.by with Fields g -> add t.handle g.by g.folds raws | Values path -> add_values t.handle path raws
+let rec add t raws = match some_of t raws with None -> false | Some [] -> true | Some rest -> Pace.now (); add t rest
 
 let missing = function Place { kind = 0; _ } -> true | _ -> false
 

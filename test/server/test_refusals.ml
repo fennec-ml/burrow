@@ -134,4 +134,26 @@ let%test_unit "logging in, and who there is" =
       (40414, [ ("createRole", s "x"); ("roles", l []); ("privileges", l [ d [ ("resource", d [ ("db", s "t"); ("collection", s "c") ]) ] ]) ]);
       (14, [ ("createRole", s "x"); ("roles", l []); ("privileges", l [ d [ ("resource", d [ ("db", i 1); ("collection", s "c") ]); ("actions", l [ s "find" ]) ] ]) ]) ]
 
+let%test_unit "what was being done when a document got in the way is told" =
+  with_client @@ fun _ run ->
+  ignore (run [ ("insert", s "c"); ("documents", l [ d [ ("_id", i 1); ("a", i 1); ("b", i 0) ] ]) ]);
+  ignore (run [ ("create", s "v"); ("viewOn", s "c"); ("pipeline", l []) ]);
+  let quotient = d [ ("$divide", l [ s "$a"; s "$b" ]) ] in
+  let query = d [ ("$expr", quotient) ] and wrong = "can't $divide by zero" in
+  let says expected command =
+    check_raises expected (function Query.Refused.Refused (_, why) -> why = expected || fail why | _ -> false) (fun () -> run command)
+  in
+  let of_view = "Executor error during aggregate command on namespace: t.v :: caused by :: " ^ wrong in
+  says ("Executor error during find command: t.c :: caused by :: " ^ wrong) [ ("find", s "c"); ("filter", query) ];
+  says ("Executor error during count command on namespace: t.c :: caused by :: " ^ wrong) [ ("count", s "c"); ("query", query) ];
+  says ("Executor error during distinct command on namespace: t.c :: caused by :: " ^ wrong) [ ("distinct", s "c"); ("key", s "a"); ("query", query) ];
+  List.iter (says of_view) [ [ ("find", s "v"); ("projection", d [ ("x", quotient) ]) ]; [ ("count", s "v"); ("query", query) ]; [ ("distinct", s "v"); ("key", s "a"); ("query", query) ] ];
+  let all_at_once = l [ d [ ("$group", d [ ("_id", Null); ("x", d [ ("$sum", quotient) ]) ]) ] ] in
+  says ("Executor error during aggregate command on namespace: t.c :: caused by :: " ^ wrong) [ ("aggregate", s "c"); ("pipeline", all_at_once); ("cursor", d []) ];
+  let unknown = d [ ("$nope", i 1) ] in
+  let is_plain = function Query.Refused.Refused (2, why) -> not (String.starts_with ~prefix:"Executor" why) | _ -> false in
+  List.iter
+    (fun command -> check_raises "nothing was being done yet" is_plain (fun () -> run command))
+    [ [ ("count", s "c"); ("query", unknown) ]; [ ("find", s "c"); ("filter", unknown) ]; [ ("count", s "v"); ("query", unknown) ] ]
+
 let () = exit (run ())

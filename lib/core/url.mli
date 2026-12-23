@@ -9,6 +9,9 @@
     {!durability}; [readonly] refuses writes from the endpoint, and [tls&cert=…&key=…] encrypts it. [nosync] is short for
     [sync=none].
 
+    A [mongodb://] address has the options of MongoDB's drivers. One that they do not have is a mistake, such as [tsl=true]: what is
+    meant would silently not be so.
+
     What stands for itself in an address is written with [%], as in every URL: a password [p@ss] is [p%40ss].
 
     {[
