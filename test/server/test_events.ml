@@ -9,8 +9,8 @@ let plainly () =
   let seen = ref [] in
   let number uuid =
     if not (List.mem uuid !seen) then seen := !seen @ [ uuid ];
-    let before = List.length (List.take_while (( <> ) uuid) !seen) in
-    s (Printf.sprintf "uuid %d" (before + 1))
+    let before = List.find_index (( = ) uuid) !seen in
+    s (Printf.sprintf "uuid %d" (Option.get before + 1))
   in
   let name_of coll =
     match String.split_on_char '.' coll with
