@@ -160,6 +160,19 @@ let%test_unit "the end of a session" =
       is "as well" "code" (i 251) (a ~db:"admin" (commit @ next y 1));
       check "nothing of it is there" (n_of here 1 = Some 0))
 
+let%test_unit "which sessions there are" =
+  with_two (fun _ a b _ ->
+      let list ?(more = []) spec = a (("aggregate", i 1) :: ("pipeline", l [ d [ ("$listLocalSessions", d spec) ] ]) :: ("cursor", d []) :: more) in
+      let listed ?more spec = List.sort compare (List.map (get "_id.id") (batch (list ?more spec))) in
+      let same what expected got = check what (List.sort compare (List.map (get "id") expected) = got) in
+      let x = session () and y = session () and ann = ("users", l [ d [ ("user", s "ann"); ("db", s "t") ] ]) in
+      same "none" [] (listed []);
+      ignore (b (plus 1 @ numbered x 1 []));
+      same "that of a write" [ x ] (listed []);
+      same "and that in which it is asked" [ x; y ] (listed [] ~more:[ ("lsid", y) ]);
+      same "of nobody by that name" [] (listed [ ann ]);
+      is "hers or those of all" "code" (i 12) (list [ ("allUsers", yes); ann ]))
+
 let%test_unit "a write that comes twice" =
   let dir = directory () and x = ref Bson.Null in
   with_server ~dir (fun server ->

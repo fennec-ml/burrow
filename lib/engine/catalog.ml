@@ -16,14 +16,17 @@ type collection = {
   mutable indexes : index list;
   mutable validation : Validation.t option;
   mutable kind : Kind.t;
+  mutable images : bool;
   mutable uuid : string;
   live : Live.t;
+  bell : Bell.t;
+  mutable logged : int;
 }
 
 module Names = Map.Make (String)
 
 (* Looking up a collection takes no lock: the map is replaced, never changed. *)
-type t = { meta : Store.db; collections : collection Names.t Atomic.t; mutable generation : string }
+type t = { meta : Store.db; bell : Bell.t; collections : collection Names.t Atomic.t; mutable generation : string }
 
 type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option }
 
@@ -32,7 +35,9 @@ type +'m work = {
   mutable created : (collection * Store.db) list;
   mutable kinds : (collection * Kind.t) list;
   mutable built : index list;
-  mutable changes : (collection * Live.written) list;
+  mutable log : Oplog.added;
+  mutable touched : (collection * Live.written list option) list;
+  mutable kept : int;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
@@ -45,11 +50,33 @@ type +'m work = {
 }
   constraint 'm = [< `R | `W ]
 
-let work txn =
-  { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; effort = None; hint = None; clash = None; invalid = None;
-    unchecked = false; verbatim = false }
+let work ?(log = Oplog.nothing) txn =
+  { txn; created = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None; clash = None;
+    invalid = None; unchecked = false; verbatim = false }
 
-let changed w c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
+(* ---- what has changed -------------------------------------------------------------------------------- *)
+
+(* What more documents have become is found out from the two states then, which takes no memory. *)
+let most_kept = 1000
+
+let touch w c changes =
+  w.touched <- (match w.touched with [] -> [ (c, changes) ] | (last, _) :: rest when last == c -> (c, changes) :: rest | all -> (c, changes) :: List.remove_assq c all)
+
+let nothing_yet c = if Live.is_observed c.live then Some [] else None
+let is_about w c = if not (List.mem_assq c w.touched) then touch w c (nothing_yet c)
+
+let changed w c ?before ?after () =
+  match w.touched with
+  | (last, None) :: _ when last == c -> ()
+  | all -> (
+    match Option.value ~default:(nothing_yet c) (List.assq_opt c all) with
+    | Some changes when w.kept < most_kept ->
+      w.kept <- w.kept + 1;
+      touch w c (Some (Live.written ?before ?after () :: changes))
+    | _ -> touch w c None)
+
+let is_there w c = c.listed || List.mem_assq c w.created
+let changed_much w c = touch w c None
 
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
@@ -75,23 +102,29 @@ let fresh t txn = String.equal (generation t.meta txn) t.generation
 
 (* Any change here: other processes compare the number, and so do readers in other domains, for whom it must not be ahead of
    what is in memory. *)
-let touch t w =
+let announce t w =
   let next = string_of_int (1 + Option.value ~default:0 (int_of_string_opt (generation t.meta w.txn))) in
   Store.put w.txn t.meta "generation" next;
   w.after <- (fun () -> t.generation <- next) :: w.after
 
 (* [c] as it is in this transaction, or under another name *)
+let images = "changeStreamPreAndPostImages"
+
+let options c kind =
+  (if c.images then [ (images, Bson.doc [ ("enabled", Bool true) ]) ] else [])
+  @ Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation
+  @ Kind.options kind
+
 let save_collection t w ?name c =
-  let options = Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation @ Kind.options (kind w c) in
   let own = [ ("longIds", Bson.Bool c.long_ids); ("uuid", Bson.Binary { subtype = 4; data = c.uuid }) ] in
-  Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options)));
-  touch t w
+  Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options c (kind w c))));
+  announce t w
 
 let save_index t w c spec ~arrays ~cut ~ready =
   let flags = [ ("arrays", Bson.Array (List.map Bson.int arrays)); ("cut", Bson.Bool cut); ("ready", Bson.Bool ready) ] in
   let doc = Bson.doc [ ("spec", Bson.doc (Query.Key.description spec)); ("flags", Bson.doc flags) ] in
   Store.put w.txn t.meta (index_key c.name spec.name) (Codec.encode doc);
-  touch t w
+  announce t w
 
 (* ---- collections ----------------------------------------------------------------------------------- *)
 
@@ -103,9 +136,9 @@ let new_uuid () =
   mark 8 ~keep:0x3f 0x80;
   Bytes.unsafe_to_string bytes
 
-let nothing name =
-  { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; kind = Kind.ordinary; uuid = new_uuid ();
-    live = Live.create () }
+let nothing t name =
+  { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; kind = Kind.ordinary; images = false; uuid = new_uuid ();
+    live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0 }
 
 let made w c = match w with Some w -> List.mem_assq c w.created | None -> false
 
@@ -117,10 +150,11 @@ let rec collection t name =
   match Names.find_opt name known with
   | Some c -> c
   | None ->
-    let c = nothing name in
+    let c = nothing t name in
     if Atomic.compare_and_set t.collections known (Names.add name c known) then c else collection t name
 
-let all t = List.filter (fun c -> c.listed) (List.map snd (Names.bindings (Atomic.get t.collections)))
+let named t = List.map snd (Names.bindings (Atomic.get t.collections))
+let all t = List.filter (fun c -> c.listed) (named t)
 
 let forget c =
   if c.listed then c.life <- c.life + 1;
@@ -128,9 +162,11 @@ let forget c =
   c.indexes <- [];
   c.validation <- None;
   c.kind <- Kind.ordinary;
+  c.images <- false;
   c.uuid <- new_uuid ();
   c.long_ids <- false
 
+let has_images options = Option.bind (Bson.get options images) (fun d -> Bson.get_bool d "enabled") = Some true
 let filling ~ready = if ready then None else Some (Filling.create ())
 
 let load t txn =
@@ -146,6 +182,7 @@ let load t txn =
         c.long_ids <- flag doc "longIds";
         c.validation <- Validation.of_options doc;
         c.kind <- Kind.of_options doc;
+        c.images <- has_images doc;
         c.uuid <- (match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid);
         (c, ref []))
       (entries "c")
@@ -162,7 +199,7 @@ let load t txn =
       | Some (_, indexes) ->
         let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
         let table = Option.get (Store.existing txn (index_table coll spec.name)) in
-        let arrays = List.map (function Bson.Int n -> n | _ -> 0) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
+        let arrays = List.map (function Bson.Int n -> n | _ -> -1) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
         let ready = flag flags "ready" in
         indexes := { spec; table; arrays; cut = flag flags "cut"; ready; building = filling ~ready } :: !indexes)
     (entries "i");
@@ -171,7 +208,7 @@ let load t txn =
 
 let reload = load
 
-let open_ store =
+let open_ ~bell store =
   let txn = Store.begin_write store in
   match
     let meta = Store.db txn "meta" in
@@ -180,7 +217,7 @@ let open_ store =
      | Some f -> raise (Other_format (Printf.sprintf "the database has format %s, and this Burrow reads format %s" f format))
      | None when Store.entries txn meta = 0 -> Store.put txn meta "format" format
      | None -> raise (Other_format "the database is from before Burrow 0.1, which cannot read it"));
-    let t = { meta; collections = Atomic.make Names.empty; generation = "" } in
+    let t = { meta; bell; collections = Atomic.make Names.empty; generation = "" } in
     load t txn;
     t
   with
@@ -211,7 +248,7 @@ let drop t w c =
     c.indexes;
   ignore (Store.del w.txn t.meta (collection_key c.name));
   ignore (Store.del w.txn t.meta (tally_key c.name));
-  touch t w;
+  announce t w;
   w.after <- (fun () -> forget c) :: w.after
 
 let copy (w : [ `W ] work) from into =
@@ -224,7 +261,7 @@ let rename t w c into =
   Option.iter (fun from -> copy w from records) (table w c);
   Option.iter (Store.put w.txn t.meta (tally_key into.name)) (Store.get w.txn t.meta (tally_key c.name));
   save_collection t w ~name:into.name c;
-  let { long_ids; validation; uuid; _ } = c and kind = kind w c in
+  let { long_ids; validation; images; uuid; _ } = c and kind = kind w c in
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
@@ -238,6 +275,7 @@ let rename t w c into =
     into.long_ids <- long_ids;
     into.validation <- validation;
     into.kind <- kind;
+    into.images <- images;
     into.uuid <- uuid;
     into.indexes <- indexes;
     into.listed <- true
@@ -249,6 +287,18 @@ let set_validation t w c v =
   let was = c.validation in
   c.validation <- v;
   w.undo <- (fun () -> c.validation <- was) :: w.undo;
+  save_collection t w c
+
+let set_uuid w c uuid =
+  let was = c.uuid in
+  c.uuid <- uuid;
+  w.undo <- (fun () -> c.uuid <- was) :: w.undo
+
+let set_images t w c images =
+  ignore (create t w c);
+  let was = c.images in
+  c.images <- images;
+  w.undo <- (fun () -> c.images <- was) :: w.undo;
   save_collection t w c
 
 (* Readers go by it, so it is known to this transaction alone until that is committed. *)
@@ -288,6 +338,11 @@ let set_indexes w c indexes =
   c.indexes <- indexes;
   w.undo <- (fun () -> c.indexes <- was) :: w.undo
 
+(* others may not ask it before it is on disk *)
+let usable_here w index =
+  w.built <- index :: w.built;
+  w.after <- (fun () -> index.ready <- true) :: w.after
+
 let add_index t w c (spec : Query.Key.spec) ~ready =
   ignore (create t w c);
   let table = Store.db w.txn (index_table c.name spec.name) in
@@ -297,23 +352,20 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   save_index t w c spec ~arrays ~cut:false ~ready;
   let index = { spec; table; arrays; cut = false; ready = false; building = filling ~ready } in
   set_indexes w c (c.indexes @ [ index ]);
-  (* others may not ask it before it is on disk *)
-  if ready then begin
-    w.built <- index :: w.built;
-    w.after <- (fun () -> index.ready <- true) :: w.after
-  end;
+  if ready then usable_here w index;
   index
 
 let drop_index t w c index =
   Store.clear w.txn index.table;
   ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
-  touch t w;
+  announce t w;
   set_indexes w c (List.filter (fun i -> i != index) c.indexes)
 
 (* Its entries stay: this is for what they do not depend on. *)
 let set_spec t w c index spec =
   save_index t w c spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index);
   let changed = { index with spec } in
+  if List.memq index w.built then usable_here w changed;
   set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)
 
 let set_ready t w c index =

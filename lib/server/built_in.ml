@@ -28,7 +28,7 @@ let managing_the_cluster =
 
 let managing_the_host =
   [ "applicationMessage"; "compact"; "connPoolSync"; "dropConnections"; "fsync"; "invalidateUserCache"; "killAnyCursor"; "killAnySession"; "killop";
-    "logRotate"; "resync"; "rotateCertificates"; "setParameter"; "shutdown"; "touch"; "unlock" ]
+    "logRotate"; "replSetResizeOplog"; "resync"; "rotateCertificates"; "setParameter"; "shutdown"; "touch"; "unlock" ]
 
 (* There are no shards here. But who may look after them may see which collections there are. *)
 let sharding = [ "analyzeShardKey"; "enableSharding"; "moveCollection"; "refineCollectionShardKey"; "reshardCollection"; "rewriteCollection"; "unshardCollection" ]

@@ -14,7 +14,8 @@
     What MongoDB refuses raises {!Query.Refused.Refused}, and a full disk {!Store.Full_disk}; nothing of such a write remains.
     After {!Store.Disk_failed} the database can only be read.
 
-    Several processes can have one database open. An observer hears only of what its own process writes. *)
+    Several processes can have one database open, and whoever observes hears of what each of them writes, but only once that is on
+    the disk. *)
 
 type t
 type collection = Catalog.collection
@@ -25,7 +26,8 @@ val open_ :
   ?map_size:int ->
   ?max_dbs:int ->
   ?query_limit:int ->
-  ?oplog_keep:int ->
+  ?above:Bell.t ->
+  ?log:Oplog.reach ->
   string ->
   t
 (** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}.
@@ -33,7 +35,8 @@ val open_ :
     @param map_size the most bytes the file can grow to, 64 terabytes
     @param max_dbs how many collections and indexes there can be, 4096
     @param query_limit the documents that one query may give or sort; beyond it is refused (292)
-    @param oplog_keep the entries of the log to keep, a million; with 0 there is no log, and about half as much is written
+    @param above is rung whenever something was written here, by whatever process, if anybody waits in this database
+    @param log one that is new keeps a log from the beginning, see {!keep_log}
     @raise Other_format for a file that another version of Burrow wrote and this one cannot read, and says so *)
 
 exception Other_format of string
@@ -61,8 +64,9 @@ val begin_txn : ?snapshot:bool -> t -> session
     refused; so is any use of it (246, SnapshotUnavailable) once a collection or an index has come or gone. What it sees is
     kept meanwhile, in the file, also if it was changed or removed since. *)
 
-val commit_txn : t -> session -> unit
-(** Whether it succeeds or fails, the session is over then, and using it raises [Invalid_argument]. *)
+val commit_txn : t -> ?by:Bson.t -> session -> unit
+(** Whether it succeeds or fails, the session is over then, and using it raises [Invalid_argument].
+    @param by whose transaction it is, as change streams tell it: [{txnNumber, lsid}] *)
 
 val abort_txn : t -> session -> unit
 (** Nothing happens to one that is over already. *)
@@ -108,9 +112,10 @@ val collection_opt : t -> ?tx:session -> string -> collection option
 val collection_names : t -> string list
 val name : collection -> string
 
-val create_collection : t -> ?tx:session -> collection -> ?validation:Validation.t -> ?kind:Kind.t -> unit -> unit
+val create_collection : t -> ?tx:session -> collection -> ?validation:Validation.t -> ?images:bool -> ?kind:Kind.t -> unit -> unit
 (** Without a document: for who wants to see it listed, or another {!Kind} of collection than an ordinary one. Nothing happens if it is
     there already.
+    @param images its documents are in the log as they were before each change, too, for change streams that ask for that
     @raise Query.Refused.Refused (48) if that is of another kind *)
 
 val kind : collection -> Kind.t
@@ -125,10 +130,11 @@ val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
     @raise Query.Refused.Refused *)
 
 val modify : t -> ?tx:session -> collection -> Bson.t -> unit
-(** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}, and
-    [{index: {name, expireAfterSeconds, hidden}}]. The index stays as it is, however large: only from when on a document
-    expires is another time, or it is not used for queries any more.
-    @raise Query.Refused.Refused *)
+(** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}, [changeStreamPreAndPostImages], and
+    [{index: {name, expireAfterSeconds, hidden, prepareUnique, unique, forceNonUnique}}]. The index stays as it is, however large: only
+    from when on a document expires is another time, or it is not used for queries any more, or refuses other documents.
+    {[ Engine.modify db sessions (doc [ ("index", doc [ ("name", str "at_1"); ("expireAfterSeconds", int 600) ]) ]) ]}
+    @raise Query.Refused.Refused (359) for one that cannot be unique, because some documents are {!alike} *)
 
 val cap : t -> ?tx:session -> collection -> size:int -> unit
 (** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
@@ -190,6 +196,9 @@ val find :
 
 val find_one : t -> ?tx:session -> ?sort:Bson.t -> ?skip:int -> ?fields:Bson.t -> collection -> Bson.t -> Bson.t option
 
+val get : t -> ?tx:session -> collection -> Bson.t -> string option
+(** The document with this [_id], encoded: the shortest way to one. *)
+
 val count : t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?most:int -> collection -> Bson.t -> int
 (** @param most counts no further than that *)
 
@@ -243,28 +252,37 @@ val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cu
 val at_end : cursor -> bool
 (** That there may be more does not mean that there is. *)
 
-val await : t -> collection -> seconds:float -> (unit -> 'a option) -> 'a option
-(** Looks, and again after each write to the collection until there is something, or so much time has passed.
+val await : t -> ?of_:collection -> seconds:float -> (unit -> 'a option) -> 'a option
+(** Looks, and again after each write to the collection, or to any, until there is something or so much time has passed. In
+    between it does nothing at all, however many wait and whichever process writes.
     {[
       let log = Engine.cursor db ~sort:(Bson.doc [ ("$natural", Bson.int 1) ]) ~tail:true c (Bson.doc []) in
-      Engine.await db c ~seconds:1. (fun () -> match Engine.next log 100 with [] -> None | some -> Some some)
+      Engine.await db ~of_:c ~seconds:1. (fun () -> match Engine.next log 100 with [] -> None | some -> Some some)
     ]} *)
+
+val listening : t -> (unit -> 'a) -> 'a
+(** While the function runs, what other processes write is noticed here at once, and rings the bells as well. For who waits for one that
+    is above several databases. *)
 
 val on_scan : (string -> selector:Bson.t -> unit) ref
 (** Told of each query that reads a whole collection to find some of it, for want of an index. For tests; a query with an
     index never looks here. *)
 
-(** {2 Observing} *)
+(** {2 Observing}
+
+    What several commits have changed can be told as one change, if it is too much to keep it all in memory or if another process has
+    written it: what counts is what became of a document. In between the file cannot use the pages again that hold the state
+    which observers have heard of. *)
 
 val observe : t -> collection -> Backend.query -> (Observer.move -> unit) -> unit -> unit
 (** The documents of the query as [Added], then what happens to them, until the result is called. {!Observer.by_fields} and
     {!Observer.by_document} make the function out of three. It may write. *)
 
-val watch : collection -> (Backend.change -> unit) -> unit -> unit
+val watch : t -> collection -> (Backend.change -> unit) -> unit -> unit
 (** Tells of each change from now on, until the result is called. *)
 
 val fence : collection -> (unit -> unit) -> unit
-(** Calls back when the observers have heard of everything written so far. *)
+(** Calls back when the observers have heard of everything that this process has written so far. *)
 
 (** {2 Indexes and validation} *)
 
@@ -277,13 +295,20 @@ val ensure_index :
     @param expire_after documents are removed so many seconds after the date in the field
     @param options see {!Query.Key.spec} *)
 
-val create_index : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec -> unit
+val create_indexes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec list -> unit
+(** The same for several: all of them, or none if one is refused. *)
+
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
 
 val indexes : ?tx:session -> collection -> Query.Key.spec list
 (** Those that can be used, which in a transaction are its own as well. *)
 
 val index_names : collection -> string list
+
+val alike : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string -> bytes:int -> Bson.t list list * bool
+(** The [_id]s of documents that have a key of the index with this name together, key by key, until they take so many bytes; and whether
+    these are all. *)
+
 val validation : collection -> Validation.t option
 
 val set_validation : t -> ?tx:session -> collection -> Validation.t option -> unit
@@ -338,33 +363,59 @@ val sync : t -> unit
 
 val durability : t -> Store.durability
 
-val has_log : t -> bool
-(** Unless it was opened with [oplog_keep] zero. *)
+(** {2 The log}
 
-val oplog_lsn : t -> int64
-val oplog_floor : t -> int64
-(** The newest and the oldest entry; 0 without any. *)
+    What change streams, replicas and a backup that is to be taken forward need. Without it a write costs about half as much. *)
+
+val log : t -> Oplog.reach option
+
+val keep_log : t -> Oplog.reach option -> unit
+(** Whether there is one, and how far back it goes. A new database has none. It is remembered in the database, for all processes that
+    write to it.
+    {[
+      Engine.keep_log db (Some { Oplog.usual with seconds = 3600. })
+    ]} *)
 
 val oplog_last : ?tx:session -> t -> Oplog.place
+(** The newest entry that is on the disk, or the last one in that transaction. *)
+
+val oplog_settled : t -> now:Clock.time -> Clock.time
+(** All that has this time or an earlier one is on the disk, and nothing like that can come any more: [now], unless something is just
+    being written. For who reads several logs in the order of their times. *)
+
+val settle : t -> Clock.time -> unit
+(** Waits until that is so for this time, which is not later than the present. If somebody was killed when he was just writing, this
+    finds out. *)
+
+val present : t -> Clock.time
+(** All that was written up to this time is seen by who reads from now on. *)
+
+val written : Clock.time ref Eio.Fiber.key
+(** For who wants to know when he has written: in a fiber that has this bound it is set by every commit to its time, if the log is
+    kept.
+    {[
+      let last = ref Clock.none in
+      Eio.Fiber.with_binding Engine.written last (fun () -> Engine.insert db orders order)
+    ]} *)
 
 val time : t -> session -> Clock.time
 (** Of a snapshot that was just begun: all that was written up to then is in it, and nothing later. It is the time of the last write
     in it if somebody is writing, and otherwise the present. *)
 
+val oplog_first : t -> int
+(** The number of the oldest entry, or of the next one if there are none. *)
+
 val oplog_at : t -> Clock.time -> Oplog.place option
-(** Behind all that is not later than this time; [None] if the log does not go back so far. *)
+(** Behind all that is not later than this time, with what is just being written; [None] if the log does not go back so far. *)
 
-val oplog_read : t -> after:Oplog.place -> ?ns:string -> ?bytes:int -> int -> (Oplog.entry list * Oplog.place) option
-(** Looks at so many of the next entries, or until those that it gives have so many bytes, and says how far it got; [None] if
-    some of what came after that place is not kept any more.
-    @param ns gives only those of this collection, and all that are of the catalog *)
+val oplog_transaction : t -> Clock.time -> int option
+(** The number of the first entry that has exactly this time. *)
 
-val oplog_await : t -> after:int64 -> unit
-(** Returns as soon as there is an entry behind that one, whichever process writes it. *)
-
-val oplog_tail : ?bytes:int -> t -> from_lsn:int64 -> limit:int -> Oplog.entry list
-(** What there is after [from_lsn]. {!oplog_floor} tells whether that is all. *)
+val oplog_read : t -> after:int -> ?of_:collection -> ?bytes:int -> int -> (Oplog.entry list * Oplog.place) option
+(** Looks at so many of the entries behind this one, or until those that it gives have so many bytes, and says how far it got; [None]
+    if some of what came after it is not kept any more.
+    @param of_ gives only those of this collection, and all that are of the catalog *)
 
 val oplog_apply : t -> Oplog.entry list -> unit
 (** What was written elsewhere. The entries become part of the log here with their numbers, in the same transaction, so
-    {!oplog_lsn} says how far it has got, whenever it was interrupted. *)
+    {!oplog_last} says how far it has got, whenever it was interrupted. *)

@@ -30,4 +30,4 @@ let has_errors (t : t) =
 
 let conflict why = raise (Failed { code = 112; why; more = [] })
 let now () = Bson.Date (Int64.of_float (Unix.gettimeofday () *. 1000.))
-let time (t, i) = Bson.Timestamp { t; i }
+let time = Clock.timestamp

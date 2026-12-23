@@ -60,7 +60,8 @@ let path scope s =
   end
   else if s = "$" then refuse 16872 "'$' is no path"
   else
-    match (Path.names (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars) with
+    (* CURRENT is one of its names *)
+    match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars) with
     | [ name ], false -> Computed (fun env -> match env.root with Document d -> field name d | _ -> missing)
     | names, _ -> along names (variable scope "CURRENT")
 
@@ -68,7 +69,9 @@ let path scope s =
 
 let[@tail_mod_cons] rec present env = function
   | [] -> []
-  | (name, t) :: rest -> ( match value env t with v when v == missing -> present env rest | v -> (name, v) :: present env rest)
+  | (name, t) :: rest -> (
+    turn env;
+    match value env t with v when v == missing -> present env rest | v -> (name, v) :: present env rest)
 
 let document fields =
   if List.for_all (fun (_, t) -> is_constant t) fields then Constant (Document (present nowhere fields))
@@ -95,10 +98,12 @@ and term scope (e : Bson.t) =
     match operator op with Some f -> f { op; arg; scope } | None -> refuse 168 "there is no operator '%s'" op)
   | Document ((op, _) :: _) when Bson.is_operator_key op -> refuse 15983 "nothing can stand beside an operator: %s" (Bson.to_string e)
   | Document fields ->
+    let seen = Hashtbl.create 8 in
     let add read (name, e) =
       Path.check_name name;
       if String.contains name '.' then refuse 16412 "'%s' is a path, and no name for a field" name;
-      if List.mem_assoc name read then refuse 16406 "there are two fields '%s'" name;
+      if Hashtbl.mem seen name then refuse 16406 "there are two fields '%s'" name;
+      Hashtbl.add seen name ();
       (name, build scope e) :: read
     in
     document (List.rev (List.fold_left add [] fields))
@@ -122,7 +127,7 @@ let fields e =
   let exception Whole in
   (* [$redact] descends into all of it *)
   let is_whole s = List.exists (fun variable -> String.starts_with ~prefix:variable s) [ "$$ROOT"; "$$CURRENT"; "$$DESCEND" ] in
-  let add name found = let top = Path.top name in if List.mem top found then found else top :: found in
+  let add name found = Path.top name :: found in
   let rec go found (e : Bson.t) =
     match e with
     | String s when is_whole s -> raise Whole
@@ -139,4 +144,4 @@ let fields e =
         found d
     | _ -> found
   in
-  match go [] e with found -> Some found | exception Whole -> None
+  match go [] e with found -> Some (List.sort_uniq String.compare found) | exception Whole -> None

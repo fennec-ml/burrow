@@ -28,12 +28,13 @@ let directory () =
 
 let eio f = Eio_main.run (fun _ -> Eio.Switch.run f)
 
-let using ?query_limit ?oplog_keep ?(dir = directory ()) ~sw f =
-  let db = Engine.open_ ~sw ~durability:No_sync ?query_limit ?oplog_keep dir in
+let using ?query_limit ?log ?(dir = directory ()) ~sw f =
+  let db = Engine.open_ ~sw ~durability:No_sync ?query_limit dir in
+  if log <> None then Engine.keep_log db log;
   Fun.protect ~finally:(fun () -> Engine.close db) (fun () -> f db)
 
-let with_db ?query_limit ?oplog_keep ?dir f = eio (fun sw -> using ?query_limit ?oplog_keep ?dir ~sw f)
-let with_docs docs f = with_db (fun db -> let c = Engine.collection db "t" in List.iter (fun x -> ignore (Engine.insert db c x)) docs; f db c)
+let with_db ?query_limit ?log ?dir f = eio (fun sw -> using ?query_limit ?log ?dir ~sw f)
+let with_docs ?log docs f = with_db ?log (fun db -> let c = Engine.collection db "t" in List.iter (fun x -> ignore (Engine.insert db c x)) docs; f db c)
 
 let index ?(unique = false) ?(sparse = false) ?partial ?expire_after db c keys =
   let keys = d keys in
@@ -41,8 +42,24 @@ let index ?(unique = false) ?(sparse = false) ?partial ?expire_after db c keys =
   let name = if partial = None then name else name ^ "_partial" in
   Engine.ensure_index db c ~name ~keys ~unique ~sparse ?partial ?expire_after
 
+let logged = Oplog.usual
+let tail ?(after = 0) ?(most = max_int) db = match Engine.oplog_read db ~after most with Some (entries, _) -> entries | None -> fail "the log does not go back so far"
 let refused n f = check_raises (Printf.sprintf "refused with %d" n) (function Refused.Refused (m, _) -> m = n | _ -> false) f
 let ids docs = List.map (fun x -> Bson.to_string (Option.get (Bson.get x "_id"))) docs
 let check_docs what expected got = check_eq what ~show:show_docs ~equal:(List.equal Bson.same) ~expected ~got
 let check_ids what expected got = check_eq what ~show:(String.concat ",") ~expected ~got:(ids got)
 let set fields = d [ ("$set", d fields) ]
+
+(* ---- other processes ----------------------------------------------------------------------------------- *)
+
+(* this program again, which then does what it is told there *)
+let spawn dir what =
+  let env = Array.append (Unix.environment ()) [| "BURROW_CHILD=" ^ dir ^ ":" ^ what |] in
+  Unix.create_process_env Sys.executable_name [| Sys.executable_name |] env Unix.stdin Unix.stdout Unix.stderr
+
+let rec ended pid = match Unix.waitpid [] pid with _, status -> status | exception Unix.Unix_error (EINTR, _, _) -> ended pid
+
+let run_or_be child =
+  match Sys.getenv_opt "BURROW_CHILD" with
+  | Some args -> let n = String.rindex args ':' in child (String.sub args 0 n) (String.sub args (n + 1) (String.length args - n - 1))
+  | None -> exit (run ())

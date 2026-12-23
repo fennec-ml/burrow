@@ -3,101 +3,133 @@ open Query
 
 type about = Everything | Database | Collection of string
 type full = As_logged | Looked_up | If_there | Required
-type options = { full : full; before : full; expanded : bool }
+type options = { full : full; before : full; expanded : bool; raw : bool; same_collection : bool }
 
-let fields =
-  Fields.[ ("fullDocument", Text); ("fullDocumentBeforeChange", Text); ("showExpandedEvents", Any); ("showSystemEvents", Any); ("showMigrationEvents", Any);
-           ("showRawUpdateDescription", Any) ]
-
-let flag spec name =
-  match Bson.get spec name with
-  | None -> false
-  | Some (Bool b) -> b
-  | Some v -> Refused.refuse 14 "Field '%s' should be a boolean value, but found: %s" name (Schema.type_name v)
-
-let options spec =
-  let choice name known =
-    match Fields.text spec name with
-    | None -> As_logged
-    | Some value -> (
-      match List.assoc_opt value known with
-      | Some choice -> choice
-      | None -> Refused.refuse 2 "Enumeration value '%s' for field '$changeStream.%s' is not a valid value." value name)
-  in
-  let kept = [ ("whenAvailable", If_there); ("required", Required) ] in
-  { full = choice "fullDocument" (("default", As_logged) :: ("updateLookup", Looked_up) :: kept);
-    before = choice "fullDocumentBeforeChange" (("off", As_logged) :: kept);
-    expanded = flag spec "showExpandedEvents" }
+let usual = { full = As_logged; before = As_logged; expanded = false; raw = false; same_collection = false }
 
 type t = { fields : Answer.t; ends : bool }
 
+let v = Answer.value
 let place db name = Bson.doc [ ("db", Bson.str db); ("coll", Bson.str name) ]
+let uuid data = Bson.Binary { subtype = 4; data }
 
-(* The log has a document when it is new, and what has changed in it. *)
+(* What all of them have. That of a transaction comes before the rest. *)
+let event options ~id (e : Oplog.entry) kind more : Answer.t =
+  let session = match e.session with Some session -> Answer.values (Bson.fields session) | None -> [] in
+  let of_collection = if options.expanded && e.uuid <> "" then [ v "collectionUUID" (uuid e.uuid) ] else [] in
+  session
+  @ [ v "_id" (id ~ends:false); v "operationType" (String kind); v "clusterTime" (Clock.timestamp e.time) ]
+  @ of_collection
+  @ [ v "wallTime" (Date (Clock.milliseconds e.time)) ]
+  @ more
+
+let end_ ~id (e : Oplog.entry) =
+  let fields = [ v "_id" (id ~ends:true); v "operationType" (String "invalidate"); v "clusterTime" (Clock.timestamp e.time) ] in
+  { fields = fields @ [ v "wallTime" (Date (Clock.milliseconds e.time)) ]; ends = true }
+
+(* ---- of documents --------------------------------------------------------------------------------------- *)
+
 let not_kept what ~of_ ~db (e : Oplog.entry) kind =
-  let t, i = e.time in
-  let event = Bson.doc [ ("operationType", String kind); ("ns", place db e.ns); ("clusterTime", Timestamp { t; i }) ] in
-  Refused.refuse 47 "Change stream was configured to require a %s for all %s events, but the %s was not found for event: %s" what of_ what (Shown.value event)
+  let event = Bson.doc [ ("operationType", String kind); ("ns", place db e.ns); ("clusterTime", Clock.timestamp e.time) ] in
+  Refused.refuse 47 "Change stream was configured to require a %s for all %s events, but the %s was not found for event: %s" what of_ what (Shown.closely event)
 
-let of_entry options ~about ~db ~find (e : Oplog.entry) =
-  let v name v = [ (name, Codec.Value v) ] in
-  let t, i = e.time in
-  let event ?(first = []) ?(document = []) ?(ns = v "ns" (place db e.ns)) kind more =
-    first
-    @ v "operationType" (Bson.String kind)
-    @ v "clusterTime" (Timestamp { t; i })
-    @ v "wallTime" (Date (Int64.of_float (Float.round (e.wall *. 1000.))))
-    @ document @ ns @ more
-  in
+let document name = function Some doc -> [ (name, Codec.Raw doc) ] | None -> [ v name Null ]
+
+let before options ~db (e : Oplog.entry) kind =
+  match (options.before, e.before) with
+  | (As_logged | Looked_up), _ -> []
+  | Required, None -> not_kept "pre-image" ~of_:"update, delete and replace" ~db e kind
+  | (If_there | Required), before -> document "fullDocumentBeforeChange" before
+
+let after options ~db ~find (e : Oplog.entry) delta =
+  let then_ () = Option.map (fun before -> Codec.encode (Delta.apply delta (Codec.decode before))) e.before in
+  match options.full with
+  | As_logged -> []
+  | Looked_up -> document "fullDocument" (find e)
+  | Required when e.before = None -> not_kept "post-image" ~of_:"update" ~db e "update"
+  | If_there | Required -> document "fullDocument" (then_ ())
+
+let described options delta =
+  if options.raw then v "rawUpdateDescription" (Bson.doc [ ("$v", Int 2); ("diff", delta) ])
+  else v "updateDescription" (Delta.describe ~expanded:options.expanded delta)
+
+(* ---- of collections --------------------------------------------------------------------------------------- *)
+
+let on_id = ("idIndex", Bson.Document (Key.description Key.id))
+
+(* Here MongoDB says [unique] before the key. *)
+let index (spec : Bson.t) =
+  let unique, rest = List.partition (fun (name, _) -> name = "unique") (Bson.fields spec) in
+  match rest with v :: rest -> Bson.Document (v :: (unique @ rest)) | [] -> spec
+
+let indexes = function Bson.Array specs -> ("indexes", Bson.Array (List.map index specs)) | spec -> ("indexes", Array [ index spec ])
+
+(* In MongoDB a time series is a view, and that is what is told of it. *)
+let as_a_view name (series : Kind.series) =
+  let meta = Option.fold ~none:[] ~some:(fun meta -> [ ("metaField", Bson.String meta) ]) series.meta in
+  let unpack = (("timeField", Bson.String series.time) :: meta) @ [ ("bucketMaxSpanSeconds", Bson.int (Kind.seconds series.span)) ] in
+  [ ("viewOn", Bson.String ("system.buckets." ^ name)); ("pipeline", Array [ Bson.doc [ ("$_internalUnpackBucket", Bson.doc unpack) ] ]) ]
+
+let made name given =
+  match Kind.of_options given with
+  | Series series -> (as_a_view name series, "timeseries")
+  | View _ -> (Bson.fields given, "view")
+  | Clustered _ -> (Bson.fields given, "collection")
+  | Ordinary | Capped _ -> (Bson.fields given @ [ on_id ], "collection")
+
+(* Of a time series one hears only that its buckets are longer, for that is in the view. *)
+let modified (e : Oplog.entry) given what =
+  let was = Option.value ~default:(Bson.doc []) (Bson.get what "was") in
+  match Kind.of_options was with
+  | Series _ as kind -> (
+    match (Kind.changed kind given, Bson.get given "timeseries") with Series series, Some _ -> Some (as_a_view e.ns series, []) | _ -> None)
+  | View _ -> Some (Bson.fields given, [])
+  | Ordinary | Capped _ | Clustered _ ->
+    let index = Option.fold ~none:[] ~some:(fun was -> [ ("indexOptions", was) ]) (Bson.get what "indexWas") in
+    let state = ("collectionOptions", Bson.Document (("uuid", uuid e.uuid) :: Bson.fields was)) :: index in
+    Some (Bson.fields given, [ v "stateBeforeChange" (Bson.doc state) ])
+
+(* ---- all of them --------------------------------------------------------------------------------------------- *)
+
+let is_of_the_system name = String.starts_with ~prefix:"system." name
+
+let of_command options ~about ~db ~id (e : Oplog.entry) what =
+  let event = event options ~id e and ns = v "ns" (place db e.ns) in
   let one fields = [ { fields; ends = false } ] in
-  let last fields = [ { fields; ends = false }; { fields = event ~ns:[] "invalidate" []; ends = true } ] in
-  let expanded what fields = if options.expanded then one (event what fields) else [] in
-  let described l = v "operationDescription" (Bson.doc l) in
-  let key = v "documentKey" (Bson.doc [ ("_id", e.id) ]) in
-  let before kind =
-    match options.before with
-    | As_logged | Looked_up -> []
-    | If_there -> v "fullDocumentBeforeChange" Null
-    | Required -> not_kept "pre-image" ~of_:"update, delete and replace" ~db e kind
+  let is name = about = Collection name in
+  let ours = is e.ns || about = Database || about = Everything in
+  let last fields = match about with Collection _ -> one fields @ [ end_ ~id e ] | Database | Everything -> one fields in
+  let expanded kind fields = if options.expanded && ours then one (event kind (ns :: fields)) else [] in
+  let operation l = v "operationDescription" (Bson.doc l) in
+  (* the new place is said first of all *)
+  let renamed ?(more = []) ~ns name =
+    let into = place db name in
+    last (v "to" into :: event "rename" (ns :: (if options.expanded then [ operation (("to", into) :: more) ] else [])))
   in
-  let after () =
-    let there = function Some doc -> [ ("fullDocument", Codec.Raw doc) ] | None -> v "fullDocument" Null in
-    match options.full with
-    | As_logged -> []
-    | Looked_up -> there (find e.ns e.id)
-    | If_there -> there None
-    | Required -> not_kept "post-image" ~of_:"update" ~db e "update"
-  in
-  let ours = match about with Collection name -> name = e.ns | Everything | Database -> true in
-  let gone fields = match about with Collection _ -> last fields | Everything | Database -> one fields in
-  match (e.op, e.what) with
-  | Insert, Document doc -> one (event "insert" ~document:[ ("fullDocument", Raw doc) ] key)
-  | Update, Document doc -> one (event "replace" ~document:[ ("fullDocument", Raw doc) ] (key @ before "replace"))
-  | Update, Changed delta ->
-    one (event "update" (key @ v "updateDescription" (Delta.describe ~expanded:options.expanded delta) @ after () @ before "update"))
-  | Delete, _ -> one (event "delete" (key @ before "delete"))
-  | Command, Document doc -> (
-    match Codec.decode doc with
-    | Document [ ("drop", _) ] when ours -> gone (event "drop" [])
-    | Document [ (("rename" | "renameOver"), String name) ] when ours || about = Collection name ->
-      let into = place db name in
-      gone (event ~first:(v "to" into) "rename" (if options.expanded then described [ ("to", into) ] else []))
-    | Document [ ("dropDatabase", _) ] when ours -> (if about = Database then last else one) (event "dropDatabase" ~ns:(v "ns" (Bson.doc [ ("db", String db) ])) [])
-    | Document [ ("create", given) ] when ours ->
-      let is name = Bson.get given name <> None in
-      let of_id = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ] in
-      let of_id = if is "viewOn" || is "clusteredIndex" || is "timeseries" then [] else [ ("idIndex", of_id) ] in
-      let kind = if is "viewOn" then "view" else if is "timeseries" then "timeseries" else "collection" in
-      expanded "create" (described (Bson.fields given @ of_id) @ v "nsType" (String kind))
-    | Document [ ("createIndex", spec) ] when ours -> expanded "createIndexes" (described [ ("indexes", Array [ spec ]) ])
-    | Document [ ("dropIndex", spec) ] when ours -> expanded "dropIndexes" (described [ ("indexes", Array [ spec ]) ])
-    | Document (("modify", given) :: ("was", was) :: more) when ours ->
-      let of_index = match more with [ ("index", was) ] -> [ ("indexOptions", was) ] | _ -> [] in
-      let before = if Bson.get was "viewOn" = None then v "stateBeforeChange" (Bson.doc (("collectionOptions", was) :: of_index)) else [] in
-      expanded "modify" (described (Bson.fields given) @ before)
-    | Document [ ("cap", _) ] when ours ->
-      let into = place db e.ns in
-      let from = v "ns" (place db ("tmp.convertToCapped." ^ e.ns)) in
-      gone (event ~first:(v "to" into) ~ns:from "rename" (if options.expanded then described [ ("to", into) ] else []))
-    | _ -> [])
+  match Bson.fields what with
+  | ("drop", _) :: _ -> if not ours || (e.uuid = "" && not options.expanded) then [] else last (event "drop" [ ns ])
+  | ("rename", String name) :: over ->
+    if ours || is name then renamed name ~ns ~more:(List.map (fun (_, uuid) -> ("dropTarget", uuid)) over) else []
+  | ("cap", _) :: _ -> if ours then renamed e.ns ~ns:(v "ns" (place db ("tmp.convertToCapped." ^ e.ns))) else []
+  | ("dropDatabase", _) :: _ -> (
+    let gone = one (event "dropDatabase" [ v "ns" (Bson.doc [ ("db", String db) ]) ]) in
+    match about with Collection _ -> [] | Everything -> gone | Database -> gone @ [ end_ ~id e ])
+  | ("create", given) :: _ -> let described, kind = made e.ns given in expanded "create" [ operation described; v "nsType" (String kind) ]
+  | ("createIndexes", specs) :: _ when e.uuid <> "" -> expanded "createIndexes" [ operation [ indexes specs ] ]
+  | ("dropIndex", spec) :: _ when e.uuid <> "" -> expanded "dropIndexes" [ operation [ indexes spec ] ]
+  | ("modify", given) :: _ -> (
+    match modified e given what with Some (described, state) -> expanded "modify" (operation described :: state) | None -> [])
   | _ -> []
+
+let of_entry options ~about ~db ~id ~find (e : Oplog.entry) =
+  let ns = v "ns" (place db e.ns) and key = v "documentKey" (Bson.doc [ ("_id", e.id) ]) in
+  let one kind fields = [ { fields = event options ~id e kind fields; ends = false } ] in
+  let is_told = e.uuid <> "" && match about with Collection name -> name = e.ns | Everything | Database -> true in
+  match e.what with
+  | _ when is_of_the_system e.ns -> []
+  | Command what -> of_command options ~about ~db ~id e what
+  | _ when not is_told -> []
+  | Inserted doc -> one "insert" [ ("fullDocument", Raw doc); ns; key ]
+  | Replaced doc -> one "replace" (("fullDocument", Codec.Raw doc) :: ns :: key :: before options ~db e "replace")
+  | Changed delta -> one "update" ((ns :: key :: described options delta :: before options ~db e "update") @ after options ~db ~find e delta)
+  | Deleted -> one "delete" (ns :: key :: before options ~db e "delete")

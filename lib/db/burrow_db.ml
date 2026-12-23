@@ -34,7 +34,7 @@ let connect_to ~sw ?net (url : Url.t) =
     Embedded engine
 
 let connect ~sw ?net address =
-  match Url.parse address with Ok url -> connect_to ~sw ?net url | Error why -> invalid_arg (address ^ ": " ^ why)
+  match Url.parse address with Ok url -> connect_to ~sw ?net url | Error why -> invalid_arg ("Burrow_db.connect: " ^ why)
 
 let from_env ~sw ?net () =
   match Option.map String.trim (Sys.getenv_opt "MONGO_URL") with
@@ -193,7 +193,7 @@ let observe_changes t q ~added ~changed ~removed = follow t q (Observer.by_field
 let observe t q ~added ~changed ~removed = follow t q (Observer.by_document ~added ~changed ~removed)
 
 let watch t f =
-  match t with Mem m -> Memory.watch m.it f | Rem (_, c, _) -> { Backend.stop = c.watch f } | Emb (_, c) -> { stop = Engine.watch c f }
+  match t with Mem m -> Memory.watch m.it f | Rem (_, c, _) -> { Backend.stop = c.watch f } | Emb (e, c) -> { stop = Engine.watch e c f }
 
 let fence t k = match t with Mem m -> Memory.fence m.it k | Rem (_, c, _) -> c.fence k | Emb (_, c) -> Engine.fence c k
 
