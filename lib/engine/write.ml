@@ -10,8 +10,6 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
   | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
   | _ -> ()
 
-let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
-
 let command t (w : work) name what v = Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Document (Codec.encode (Bson.doc [ (what, v) ])))
 
 let records t w (c : Catalog.collection) =
@@ -92,15 +90,17 @@ let replace t (w : work) c ~before:({ key; doc = before; size } : found) ?delta 
   Store.put w.txn (records t w c) key encoded;
   move t w c ~id:key moves;
   Capped.grown t.catalog w c (String.length encoded - size);
-  Oplog.append t.log w.txn Update ~ns:c.name ~id:(id_of before) (match delta with Some delta -> Changed delta | None -> Document encoded);
-  changed w c ~before ~after:doc ()
+  let id = id_of before in
+  Oplog.append t.log w.txn Update ~ns:c.name ~id (match delta with Some delta -> Changed delta | None -> Document encoded);
+  Catalog.changed w c ~id ~before ~after:doc ()
 
 let delete t (w : work) c { key; doc; size } =
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
   move t w c ~id:key (moves w c ~check:false ~id:key ~before:doc ());
   Capped.grown t.catalog w c (-size);
-  Oplog.append t.log w.txn Delete ~ns:c.name ~id:(id_of doc) Nothing;
-  changed w c ~before:doc ()
+  let id = id_of doc in
+  Oplog.append t.log w.txn Delete ~ns:c.name ~id Nothing;
+  Catalog.changed w c ~id ~before:doc ()
 
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
 
@@ -116,7 +116,7 @@ let add t (w : work) c ?(make_id = new_id) doc =
   move t w c ~id:key moves;
   Capped.entered t.catalog w c (String.length encoded);
   Oplog.append t.log w.txn Insert ~ns:c.name ~id (Document encoded);
-  changed w c ~after:doc ();
+  Catalog.changed w c ~id ~after:doc ();
   make_room t w c;
   id
 
@@ -223,7 +223,7 @@ let replay t (w : work) (e : Oplog.entry) =
      Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
      Capped.grown t.catalog w c (-size));
   move t w c ~id:key moves;
-  if before <> None || after <> None then changed w c ?before:old ?after ();
+  if before <> None || after <> None then Catalog.changed w c ~id:e.id ?before:old ?after ();
   Oplog.record t.log w.txn e
 
 let fill t (w : work) c (index : Catalog.index) ~from ~most =

@@ -2,6 +2,8 @@ module Driver = Driver
 module Engine = Burrow.Engine
 module Validation = Burrow.Validation
 
+exception Unreachable = Driver.Unreachable
+
 type tier =
   | Memory of (string, Minimongo.t) Hashtbl.t * Mutex.t
   | Embedded of Engine.t
@@ -178,14 +180,20 @@ let distinct t key selector =
 
 (* ---- live queries ---------------------------------------------------------------------------------------- *)
 
-let observe_changes t q ~added ~changed ~removed =
-  match t with
-  | Mem m -> Memory.observe_changes m.it q ~added ~changed ~removed
-  | Rem (_, c, _) -> c.observe_changes q ~added ~changed ~removed
-  | Emb (e, c) -> { Backend.stop = Engine.observe_changes e c q ~added ~changed ~removed }
+let follow t q tell =
+  let stop =
+    match t with
+    | Mem m -> Minimongo.((follow (of_query m.it q) tell).stop)
+    | Rem (_, c, _) -> c.observe q tell
+    | Emb (e, c) -> Engine.observe e c q tell
+  in
+  { Backend.stop }
+
+let observe_changes t q ~added ~changed ~removed = follow t q (Observer.by_fields ~added ~changed ~removed)
+let observe t q ~added ~changed ~removed = follow t q (Observer.by_document ~added ~changed ~removed)
 
 let watch t f =
-  match t with Mem m -> Memory.watch m.it f | Rem (_, c, _) -> c.watch f | Emb (_, c) -> { Backend.stop = Engine.watch c f }
+  match t with Mem m -> Memory.watch m.it f | Rem (_, c, _) -> { Backend.stop = c.watch f } | Emb (_, c) -> { stop = Engine.watch c f }
 
 let fence t k = match t with Mem m -> Memory.fence m.it k | Rem (_, c, _) -> c.fence k | Emb (_, c) -> Engine.fence c k
 
@@ -239,6 +247,7 @@ module Files = Gridfs.Make (struct
   let iter_aggregate = iter_aggregate
   let distinct = distinct
   let observe_changes = observe_changes
+  let observe = observe
   let watch = watch
   let fence = fence
   let ensure_index = ensure_index

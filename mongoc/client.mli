@@ -8,12 +8,13 @@
 
 type t
 
-exception Unreachable of string
-(** There is no server, the way there broke, or it does not let us in. *)
+exception Unreachable of { why : string; maybe_done : bool }
+(** The same as {!Burrow_db.Unreachable}. *)
 
 val connect : sw:Eio.Switch.t -> string -> t
-(** Returns before there is a connection, which the first command waits for.
-    @raise Invalid_argument for an address with a mistake *)
+(** Returns before there is a connection, which the first command waits for. For an address with [+srv] it asks which servers that is.
+    @raise Invalid_argument for an address with a mistake
+    @raise Unreachable if nobody knows an address with [+srv] *)
 
 val run : t -> db:string -> (string * Bson.t) list -> Bson.t
 (** The answer to one command. The first field is its name.
@@ -81,8 +82,8 @@ val commit : transaction -> Bson.t
 
 val abort : transaction -> unit
 
-type time = int * int
-(** Of the server: seconds, and a number within them. *)
+type time = int
+(** Of the server. What happens later has a higher one. *)
 
 val never : time
 (** Before all others. A server that is not in a replica set says no other. *)
@@ -95,3 +96,5 @@ val stamp : Bson.t -> string -> time
 (** From a field with a [Timestamp]. For a write it is [operationTime] in the answer. *)
 
 val timestamp : time -> Bson.t
+val moment : int -> int -> time
+(** Of these seconds, and which one it was in that second. *)

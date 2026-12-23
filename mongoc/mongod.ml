@@ -91,7 +91,7 @@ let stop t =
     wait t.pid
   end
 
-let rec start ?dir ?port () =
+let rec start ?dir ?port ?(arguments = []) () =
   let mongod =
     match find () with
     | Some path -> path
@@ -113,7 +113,8 @@ let rec start ?dir ?port () =
   let args =
     [ "/bin/sh"; "-c"; keeper ~temporary; "mongod"; place; mongod; "--dbpath"; place; "--port"; string_of_int chosen; "--bind_ip"; "127.0.0.1";
       "--nounixsocket"; "--replSet"; "burrow"; "--setParameter"; "diagnosticDataCollectionEnabled=false" ]
-    @ if temporary then [ "--wiredTigerCacheSizeGB"; "0.25" ] else []
+    @ (if temporary then [ "--wiredTigerCacheSizeGB"; "0.25" ] else [])
+    @ arguments
   in
   Fun.protect ~finally:(fun () -> Unix.close log) @@ fun () ->
   let pid = Fun.protect ~finally:(fun () -> Unix.close ours) (fun () -> Unix.create_process "/bin/sh" (Array.of_list args) ours log log) in
@@ -126,7 +127,7 @@ let rec start ?dir ?port () =
   let listening () = List.exists (fun l -> contains l "Waiting for connections") (lines log) in
   match make_primary ~temporary ~port:chosen ~running ~listening with
   | () -> t
-  | exception Failure why when port = None && contains why "in use" -> start ?dir ()
+  | exception Failure why when port = None && contains why "in use" -> start ?dir ~arguments ()
   | exception e -> stop t; raise e
 
 let uri ?(db = "") t = Printf.sprintf "mongodb://127.0.0.1:%d/%s?directConnection=true" t.port db

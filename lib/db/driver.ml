@@ -18,19 +18,21 @@ type session = { raw : raw; commit : unit -> unit; abort : unit -> unit }
 type collection = {
   direct : ops;
   within : raw -> ops;
-  observe_changes :
-    Backend.query ->
-    added:(string -> Bson.t -> unit) ->
-    changed:(string -> Bson.t -> string list -> unit) ->
-    removed:(string -> unit) ->
-    Backend.handle;
-  watch : (Backend.change -> unit) -> Backend.handle;
+  observe : Backend.query -> (Observer.move -> unit) -> unit -> unit;
+  watch : (Backend.change -> unit) -> unit -> unit;
   fence : (unit -> unit) -> unit;
   ensure_index : ?partial:Bson.t -> ?expire_after:float -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit -> unit;
   drop_index : name:string -> unit;
   index_names : unit -> string list;
   ensure_validator : Bson.t option -> unit;
 }
+
+exception Unreachable of { why : string; maybe_done : bool }
+
+let () =
+  Printexc.register_printer (function
+    | Unreachable { why; maybe_done } -> Some ("MongoDB server: " ^ why ^ if maybe_done then ", and it is not known whether this was done" else "")
+    | _ -> None)
 
 exception Try_again of exn
 

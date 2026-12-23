@@ -91,7 +91,7 @@ let%test_unit "a build that was interrupted is done when the database is opened"
       let catalog = Catalog.open_ store in
       let work = Catalog.work (Store.begin_write store) in
       ignore (Catalog.add_index catalog work (Catalog.collection catalog "t") (Query.Key.spec ~name:"n_1" (d [ ("n", up) ])) ~ready:false);
-      Store.commit store work.txn;
+      ignore (Store.commit work.txn);
       Store.close store);
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
@@ -162,7 +162,7 @@ let%test_unit "what a damaged file has wrong is found" =
     let store = Store.open_ ~durability:No_sync dir in
     let txn = Store.begin_write store in
     f (fun name -> Store.db txn name) txn;
-    Store.commit store txn;
+    ignore (Store.commit txn);
     Store.close store
   in
   let check what expected =

@@ -1,0 +1,57 @@
+(** The live queries of one collection, wherever it is.
+
+    Whoever holds the collection says what was written, in order, into the {!fan}. This finds the queries that are concerned
+    ({!Routes}), works out once for each what the change means for it ({!Observer}), and tells those that observe it. Queries that
+    are the same are one, however many observe them.
+
+    {[
+      let live = Live.create () in
+      let stop = Live.observe live query ~read (Observer.by_fields ~added ~changed ~removed) in
+      Fanout.publish (Live.fan live) (Written { at = 7; id; place = Observer.nowhere; is_new = false; before = Some old; after = Some doc });
+      stop ()
+    ]} *)
+
+type t
+
+type written = {
+  at : int;  (** the number of the commit, or its time. Several changes can have the same *)
+  id : Bson.t;
+  place : int;  (** as for {!Observer.row} *)
+  is_new : bool;  (** no document had this [id] *)
+  before : Bson.t option;  (** as it was. [None] also if that is not known *)
+  after : Bson.t option;  (** [None] if it is gone *)
+}
+
+type news =
+  | Written of written
+  | Many of written Seq.t  (** read while they are told, once *)
+  | Again of int  (** what happened up to then is not known. Only with [remember] *)
+
+val create : ?remember:bool -> ?each:((unit -> unit) list -> unit) -> ?failed:(exn -> bool) -> unit -> t
+(** With [remember], [before] is not known and always [None]. What the queries show is kept then, which it is otherwise only for those
+    with a [limit] or [skip].
+
+    [each] does all of these before it returns, one after another unless given. If the reading takes long, they can go on at the
+    same time.
+
+    [failed] is asked when something could not be read that nobody waits for, and says whether to try that again at once. Otherwise
+    that is done with the next change. *)
+
+val fan : t -> news Fanout.t
+(** Nobody listens to it as long as nothing is observed. *)
+
+type found = int * (int * Bson.t) list
+(** As of when, and the documents in the order of the query, each with its place. *)
+
+val observe : t -> ?known:(int -> bool) -> read:(Backend.query -> unit -> found) -> Backend.query -> (Observer.move -> unit) -> unit -> unit
+(** Tells what the query finds before it returns, and from then on what changes, until the function that it returns is called.
+
+    [read query ()] reads. It runs outside of all locks, and its first argument alone may prepare it.
+
+    A query that others observe already need not be read, if they know all that this one has to see: what the caller has
+    written himself above all. [known at] says so, where they read at [at] and have heard of everything since that was told. Without
+    it that is when nothing waits in the {!fan}.
+    @raise Query.Refused.Refused and whatever [read] raises *)
+
+val watch : t -> ?after:int -> (Backend.change -> unit) -> unit -> unit
+(** Tells of each change from now on, and not of those up to [after], until the function that it returns is called. *)
