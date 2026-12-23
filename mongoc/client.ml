@@ -39,6 +39,21 @@ let moment t i = (t lsl bits) lor min i ((1 lsl bits) - 1)
 let stamp d field = match Bson.get d field with Some (Timestamp { t; i }) -> moment t i | _ -> never
 let timestamp time : Bson.t = Timestamp { t = time lsr bits; i = time land ((1 lsl bits) - 1) }
 
+(* a token begins with its time *)
+let time_of_token token =
+  match Option.bind token (fun token -> Bson.get_string token "_data") with
+  | Some data when String.length data >= 18 && String.starts_with ~prefix:"82" data -> (
+    let number from = int_of_string_opt ("0x" ^ String.sub data from 8) in
+    match (number 2, number 10) with Some seconds, Some i -> moment seconds i | _ -> never)
+  | _ -> never
+
+(* A read of the state at some time says when it was answered, but knows of nothing later than that state. And a new change stream begins
+   with the time of its first token, which can be later than it says: not all that was written before has reached a majority. *)
+let told answer =
+  let cursor = Option.value ~default:Bson.Null (Bson.get answer "cursor") in
+  let state = stamp cursor "atClusterTime" in
+  if state <> never then state else max (stamp answer "operationTime") (time_of_token (Bson.get cursor "postBatchResumeToken") - 1)
+
 let rec heard t now =
   let before = Atomic.get t.time in
   if now > before && not (Atomic.compare_and_set t.time before now) then heard t now
@@ -49,8 +64,7 @@ let refusal d = Query.Refused.Refused (number d "code", Option.value ~default:"t
 
 (* What it says of single writes is part of the answer. A transaction can be done again as long as its end is not in doubt, also if
    it was a new connection that broke at once, of which libmongoc says no more than that. *)
-let understood t ~within ({ answer; _ } as o : Raw.outcome) =
-  heard t (stamp answer "operationTime");
+let understood ~within ({ answer; _ } as o : Raw.outcome) =
   let error =
     match (o.whose, Bson.get answer "writeConcernError") with
     | 0, None -> None
@@ -74,8 +88,9 @@ let leave way = match way.place with More cursor -> Raw.forget way.t.pool cursor
 
 let send way kind ~db bson =
   let o = sent way (fun place -> way.t.ask (Raw.command way.t.pool place kind db bson)) in
+  if kind <> Primary then heard way.t (told o.answer);
   let rest = Option.map (fun cursor -> { way with place = More cursor }) o.cursor in
-  match understood way.t ~within:way.within o with
+  match understood ~within:way.within o with
   | answer -> (answer, rest)
   | exception e -> Option.iter leave rest; raise e
 
@@ -133,5 +148,9 @@ let begin_ t =
 let within tx = tx.way
 
 let ending tx f = sent tx.way (fun _ -> tx.way.over := true; f tx.raw)
-let commit tx = understood tx.way.t ~within:true (ending tx (fun raw -> Inbox.ask (Raw.commit raw)))
 let abort tx = ending tx Raw.abort
+
+let commit tx =
+  let o = ending tx (fun raw -> Inbox.ask (Raw.commit raw)) in
+  heard tx.way.t (told o.answer);
+  understood ~within:true o
