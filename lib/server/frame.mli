@@ -26,10 +26,15 @@ val header : int
 val length : bytes -> int -> int
 (** What the first four bytes of the message that begins there say, themselves included. *)
 
-val reply : message -> ?nth:int -> ?more:bool -> (string * Codec.part) list -> bytes * int
-(** The answer to it, and how many of the bytes that is.
+type piece = Bytes of bytes * int * int  (** from there, and until there *) | Memory of Codec.memory * int  (** so many bytes *)
+
+val reply : message -> ?nth:int -> ?more:bool -> (string * Codec.part) list -> piece list * int
+(** The answer to it, one piece behind the other, and how long it is. A short one is a single piece of bytes of its own.
     @param nth its number if there are several, from 0 on
     @param more whether another one follows *)
+
+val whole : (string * Codec.part) list -> string
+(** The document that it answers with, in one piece. *)
 
 val size : (string * Codec.part) list -> int
 (** How long the message is that answers so. *)

@@ -9,6 +9,7 @@ let size_of (name, part) =
     match part with
     | Codec.Value v -> Codec.length v
     | Raw doc -> String.length doc
+    | Apart { size; _ } -> size + 5
     | (Raws _ | Parts _) as part -> String.length (Codec.assemble [ ("", part) ])
   in
   2 + String.length name + size

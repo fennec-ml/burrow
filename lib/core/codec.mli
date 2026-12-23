@@ -21,13 +21,23 @@ val length : ?deepest:int -> Bson.t -> int
 (** How many bytes {!encode} makes, without making them, and however deep it is if [deepest] is not given. Of another value it is
     what it takes in a document, beside its name and the byte for its type. *)
 
-type part = Value of Bson.t | Raw of string  (** an encoded document *) | Raws of string list | Parts of (string * part) list
+type memory = (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
+
+type apart = {
+  documents : int;
+  size : int;  (** the bytes of all its elements *)
+  pieces : (memory * int) list;  (** one behind the other, so many bytes of each *)
+}
+(** An array that is encoded already, in memory that is not OCaml's. *)
+
+type part = Value of Bson.t | Raw of string  (** an encoded document *) | Raws of string list | Apart of apart | Parts of (string * part) list
 
 val assemble : (string * part) list -> string
-(** A document around others that are encoded already and stay as they are. *)
+(** A document around others that are encoded already and stay as they are. None can be {!constructor:Apart}. *)
 
-val assemble_after : int -> (string * part) list -> bytes * int
-(** The same after so many bytes, which are left for a header, and where it ends. What is behind that has no meaning. *)
+val assemble_after : int -> (string * part) list -> bytes * int * (int * apart) list
+(** The same after so many bytes, which are left for a header, and where it ends. What is behind that has no meaning. The arrays that are {!constructor:Apart}
+    are not copied: the lengths count them, and they belong to these places. *)
 
 val decode : string -> Bson.t
 (** @raise Refused.Refused if more than 200 levels are in the outermost one (15) *)

@@ -214,7 +214,9 @@ not sure, and OCaml decides about that document, or does the whole of it. So a n
 table of all commands, with their fields, whether they write, and what they are in a transaction; `Access` says what right each takes. The other files are
 called after what they are about. They only turn a question into one to the engine, and its answer into MongoDB's: what a query means is not decided here.
 
-- Documents go from the map of the file to the socket as the bytes that they are, unless a projection or a stage makes others of them.
+- Documents go from the map of the file to the socket as the bytes that they are, unless a projection or a stage makes others of them. C copies those of an
+  answer into the array that is sent (`Gathered`), and the socket reads them there. OCaml's collector knows nothing of that memory, so whoever has such an
+  answer gives it back.
 - A transaction of the program holds the writer until it ends. Clients take their time between two statements, so theirs are set aside when somebody waits:
   what was written is taken back and done again before the next statement (`Transaction`). If the answers would not be the same then, the client begins
   again, as after a conflict in MongoDB.

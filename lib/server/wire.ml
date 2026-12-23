@@ -1,5 +1,10 @@
 (* Each reads or writes one part at least, and says how much. *)
-type way = { ready : unit -> unit; read : bytes -> int -> int -> int; write : bytes -> int -> int -> int }
+type way = {
+  ready : unit -> unit;
+  read : bytes -> int -> int -> int;
+  write : bytes -> int -> int -> int;
+  write_memory : Codec.memory -> int -> int -> int;
+}
 
 (* what came and was not asked for is in the room between [from] and [until] *)
 type t = { way : way; room : bytes; mutable from : int; mutable until : int }
@@ -18,10 +23,11 @@ let reads arrivals fd f = Eio_unix.Fd.use_exn "read" fd (fun fd -> at_once fd ~w
 
 let socket arrivals fd =
   Eio_unix.Fd.use_exn "prepare" fd Unix.set_nonblock;
+  let writes f = Eio_unix.Fd.use_exn "write" fd (fun fd -> at_once fd ~wait:Eio_unix.await_writable f) in
   { ready = (fun () -> Eio_unix.Fd.use_exn "wait" fd (Arrivals.await arrivals));
     read = (fun b at n -> reads arrivals fd (fun fd -> Unix.read fd b at n));
-    write =
-      (fun b at n -> Eio_unix.Fd.use_exn "write" fd (fun fd -> at_once fd ~wait:Eio_unix.await_writable (fun fd -> Unix.single_write fd b at n))) }
+    write = (fun b at n -> writes (fun fd -> Unix.single_write fd b at n));
+    write_memory = (fun m at n -> writes (fun fd -> Unix.single_write_bigarray fd m at n)) }
 
 (* ---- TLS, and what else there may be ------------------------------------------------------------------------ *)
 
@@ -62,12 +68,14 @@ let flow flow =
     Cstruct.blit_to_bytes in_ 0 b at n;
     n
   in
-  let write b at n =
+  let write part b at n =
     let n = min n record in
-    gone (fun () -> Eio.Flow.write flow [ Cstruct.of_bytes ~off:at ~len:n b ]);
+    gone (fun () -> Eio.Flow.write flow [ part b at n ]);
     n
   in
-  { ready = ignore; read; write }
+  { ready = ignore; read;
+    write = write (fun b off len -> Cstruct.of_bytes ~off ~len b);
+    write_memory = write (fun m off len -> Cstruct.of_bigarray ~off ~len m) }
 
 (* ---- in --------------------------------------------------------------------------------------------------- *)
 
@@ -127,9 +135,18 @@ let message t ~largest =
 (* Others go on after so much of a long one. The system takes 64 KB at a time, in less time than Eio needs to see who the others are. *)
 let turn = 1024 * 1024
 
-let send t bytes ~length =
-  let rec go at ~until =
-    let at = at + t.way.write bytes at (length - at) in
-    if at >= length then () else if at < until then go at ~until else begin Eio.Fiber.yield (); go at ~until:(at + turn) end
+let send t pieces =
+  let left = ref turn in
+  let rec go write at until =
+    if at < until then begin
+      if !left <= 0 then begin Eio.Fiber.yield (); left := turn end;
+      let n = write at (until - at) in
+      left := !left - n;
+      go write (at + n) until
+    end
   in
-  go 0 ~until:turn
+  let piece = function
+    | Frame.Bytes (bytes, from, until) -> go (t.way.write bytes) from until
+    | Memory (memory, until) -> go (t.way.write_memory memory) 0 until
+  in
+  List.iter piece pieces

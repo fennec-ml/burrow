@@ -38,4 +38,4 @@ val get_more : Ask.t -> Answer.t
 val kill : (string * Fields.kind) list
 val kill_cursors : Ask.t -> Answer.t
 
-val next : Ask.t -> Cursors.source -> docs:int -> wait:float -> string list * bool * (string * Codec.part) list
+val next : Ask.t -> Cursors.source -> docs:int -> wait:float -> Codec.part * bool * (string * Codec.part) list

@@ -1,6 +1,7 @@
 (tests
  (names
   test_arrivals
+  test_batches
   test_buckets
   test_care
   test_changes

@@ -65,6 +65,21 @@ let%test_unit "documents put together from encoded ones" =
   check_eq "the same as encoded in one go" ~show:to_hex ~got
     ~expected:(Codec.encode (Bson.doc [ ("cursor", Bson.doc [ ("firstBatch", Array [ a; b ]); ("id", Int64 0L) ]); ("o", a) ]))
 
+let%test_unit "an array that is elsewhere has its place, and all lengths count it" =
+  let docs = [ Codec.encode (Bson.doc [ ("a", Int 1) ]); Codec.encode (Bson.doc []) ] in
+  let around array =
+    [ ("x", Codec.Parts [ ("y", Value (Int 1)) ]); ("c", Parts [ ("d", Parts [ ("e", array); ("f", Value Null) ]) ]); ("g", Value (Int 2)); ("h", array) ]
+  in
+  let elements = "\0030\000" ^ List.hd docs ^ "\0031\000" ^ List.nth docs 1 in
+  let whole, until, none = Codec.assemble_after 3 (around (Raws docs)) in
+  let bytes, last, apart = Codec.assemble_after 3 (around (Apart { documents = 2; size = String.length elements; pieces = [] })) in
+  let rec joined from = function
+    | [] -> Bytes.sub_string bytes from (last - from)
+    | (at, _) :: rest -> Bytes.sub_string bytes from (at - from) ^ elements ^ joined at rest
+  in
+  check "two places" (none = [] && List.length apart = 2);
+  check_eq "the same as with it" ~show:to_hex ~expected:(Bytes.sub_string whole 3 (until - 3)) ~got:(joined 3 apart)
+
 let%test_unit "only the wanted fields" =
   let d = Codec.encode (Bson.doc [ ("a", Int 1); ("ab", Int 2); ("b", Bson.doc [ ("a", Int 3) ]); ("c", Int 4) ]) in
   check_eq "in the order of the document" ~show:Bson.to_string ~expected:(Bson.doc [ ("ab", Int 2); ("c", Int 4) ]) ~got:(Codec.decode_fields [ "c"; "ab"; "none" ] d)

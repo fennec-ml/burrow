@@ -289,7 +289,10 @@ val raw_buckets : t -> ?sort:Bson.t -> collection -> cursor
 val next : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> int -> Bson.t list
 
 val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> docs:int -> bytes:int -> string list
-(** For who sends them on: without a projection they go from the disk as they are. *)
+(** Without a projection they are as they lie on the disk. *)
+
+val next_gathered : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> docs:int -> bytes:int -> Codec.apart
+(** The same for who sends them on: as one array, in memory that is not OCaml's. It is to be given back, see {!Gathered.give_back}. *)
 
 val at_end : cursor -> bool
 (** That there may be more does not mean that there is. *)

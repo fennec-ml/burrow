@@ -566,26 +566,29 @@ let most_raw_bytes = 1024 * 1024
 
 let at_end cursor = cursor.rest = Nothing
 
-(* [give] is for the documents of a collection, [make] for those that a view has made, and [unpack] for those of a time series *)
-let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~unpack ~size =
+(* [put] is for the documents of a collection, see {!Reader.next_into}, [made] for those that a view has made, and [encoded] for the
+   measurements and the buckets of a time series, all of which it takes. *)
+let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~put ~made ~encoded =
   let { engine; of_; life; q; tail; raw; hint; from_view; rest; _ } = cursor in
-  let some_of made =
-    let taken, rest = Reader.take ~docs ~bytes ~give:make ~size (Seq.return made) in
-    (List.map snd taken, match List.concat (List.of_seq (Option.value ~default:Seq.empty rest)) with [] -> Nothing | rest -> Made rest)
+  let some_of all =
+    match Option.map (fun more -> List.concat (List.of_seq more)) (Reader.take ~docs ~put:made (Seq.return all)).more with
+    | None | Some [] -> Nothing
+    | Some rest -> Made rest
   in
   let read from w =
     if from = None && Views.is_one w of_ then some_of (from_view w)
     else
-      let taken, rest =
+      let rest =
         match Catalog.series w of_ with
-        | None -> Reader.next ?most:engine.most ~tail w of_ q ~from ~docs ~bytes ~give ~size
+        | None -> Reader.next_into ?most:engine.most ~tail w of_ q ~from ~docs ~put
         | Some series when raw ->
-          let taken, rest = Reader.next_raw w of_ series q ~from ~docs ~bytes:(Int.min bytes most_raw_bytes) in
-          (List.map make taken, rest)
+          let found, rest = Reader.next_raw w of_ series q ~from ~docs ~bytes:(Int.min bytes most_raw_bytes) in
+          List.iter (fun bucket -> encoded (Limits.encode_made bucket)) found;
+          rest
         | Some _ when tail -> Query.Refused.refuse 168 "Tailable cursors are not supported in aggregation."
-        | Some series -> let taken, rest = Reader.next_measured ?most:engine.most w of_ series q ~from ~docs ~bytes in (List.map unpack taken, rest)
+        | Some series -> let found, rest = Reader.next_measured ?most:engine.most w of_ series q ~from ~docs ~bytes in List.iter encoded found; rest
       in
-      (taken, match rest with None -> Nothing | Some rest -> Rest rest)
+      match rest with None -> Nothing | Some rest -> Rest rest
   in
   let reading f =
     reading engine ?tx ?pace ?effort ?hint (fun w ->
@@ -593,24 +596,46 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~unpack ~size =
         if of_.life <> life then Query.Refused.refuse 175 "the collection was dropped while a cursor was reading it: %s" of_.name;
         f w)
   in
-  let taken, rest =
-    match rest with
-    | _ when docs <= 0 -> ([], rest)
-    | Nothing -> ([], Nothing)
-    | Made made -> some_of made
-    | Rest rest -> reading (read (Some rest))
-    | All -> reading (read None)
-  in
-  cursor.rest <- rest;
-  taken
+  cursor.rest <-
+    (match rest with
+     | _ when docs <= 0 -> rest
+     | Nothing -> Nothing
+     | Made made -> some_of made
+     | Rest rest -> reading (read (Some rest))
+     | All -> reading (read None))
+
+let next_list ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~unpack ~size =
+  let found = Reader.nothing_listed () in
+  let list give = Reader.list found ~bytes ~give ~size in
+  next_with ?tx ?pace ?effort cursor ~docs ~bytes ~put:(fun ?score -> list (fun raw -> give ?score raw)) ~made:(list make)
+    ~encoded:(fun document -> ignore (Reader.list found ~bytes:max_int ~give:unpack ~size [ document ] ~most:1));
+  Reader.all_listed found
 
 let next ?tx ?pace ?effort cursor docs =
-  next_with ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give:(Reader.project ~scored:cursor.scored cursor.q) ~make:Fun.id ~unpack:Codec.decode ~size:(fun _ -> 0)
+  let give = Reader.project ~scored:cursor.scored cursor.q in
+  next_list ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give ~make:Fun.id ~unpack:Codec.decode ~size:(fun _ -> 0)
+
+let is_whole cursor = cursor.q.projection == Query.Projection.none
+
+let encoding cursor =
+  let project = Reader.project cursor.q in
+  if is_whole cursor then fun ?score:_ raw -> Raw.document raw else fun ?score raw -> Limits.encode_made (project ?score raw)
 
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
-  let project = Reader.project cursor.q in
-  let give = if cursor.q.projection == Query.Projection.none then fun ?score:_ raw -> Raw.document raw else fun ?score raw -> Limits.encode_made (project ?score raw) in
-  next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Limits.encode_made ~unpack:Fun.id ~size:String.length
+  next_list ?tx ?pace ?effort cursor ~docs ~bytes ~give:(encoding cursor) ~make:Limits.encode_made ~unpack:Fun.id ~size:String.length
+
+let next_gathered ?tx ?pace ?effort cursor ~docs ~bytes =
+  let all = Gathered.create () in
+  (* one after the other, so that none waits for the others in the heap *)
+  let one encode = fun batch ~most:_ -> match batch with it :: _ -> Bool.to_int (Gathered.put_text all (encode it) ~bytes) | [] -> 0 in
+  let put =
+    if is_whole cursor then fun ?score:_ batch ~most -> Gathered.put all batch ~most ~bytes
+    else let encode = encoding cursor in fun ?score -> one (fun raw -> encode ?score raw)
+  in
+  let encoded document = ignore (Gathered.put_text all document ~bytes:max_int) in
+  match next_with ?tx ?pace ?effort cursor ~docs ~bytes ~put ~made:(one Limits.encode_made) ~encoded with
+  | () -> Gathered.array all
+  | exception e -> Gathered.drop all; raise e
 
 let on_scan = Way.on_scan
 

@@ -2,7 +2,7 @@
 ; the OCaml beside it.
 
 (tests
- (names test_columns test_deep test_letters test_raw)
+ (names test_columns test_deep test_gathered test_letters test_raw)
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow_raw))

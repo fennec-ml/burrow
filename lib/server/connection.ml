@@ -44,10 +44,10 @@ let is_gone t = match Option.bind t.listening Eio.Promise.peek with Some (Error 
 
 (* ---- out ---------------------------------------------------------------------------------------------- *)
 
-let send t (bytes, length) =
+let send t (pieces, length) =
   Counts.sent t.server.counts length;
   Peer.is_sent t.peer (Some length);
-  Wire.send t.wire bytes ~length;
+  Wire.send t.wire pieces;
   Peer.is_sent t.peer None
 
 (* ---- commands ------------------------------------------------------------------------------------------- *)
@@ -146,7 +146,8 @@ let exchange t (message : Frame.message) cmd =
   let rec go nth cmd =
     let answer = answer t ~size:message.size cmd in
     let next = if message.goes_on then next cmd answer else None in
-    if not message.no_reply then send t (Frame.reply message ~nth ~more:(next <> None) answer);
+    Fun.protect ~finally:(fun () -> Answer.give_back answer) (fun () ->
+        if not message.no_reply then send t (Frame.reply message ~nth ~more:(next <> None) answer));
     Peer.does t.peer None;
     match next with
     | Some cmd ->

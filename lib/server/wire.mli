@@ -4,7 +4,7 @@
       let wire = Wire.over arrivals flow in
       let message = Wire.message wire ~largest:48_000_000 in
       ...
-      Wire.send wire answer ~length
+      Wire.send wire (fst (Frame.reply message answer))
     ]}
 
     A socket is read and written here itself. A flow of Eio asks the system before each reading and writing what else is ready, and
@@ -27,6 +27,6 @@ val wait : t -> unit
 (** Until there is something to read, which stays there for {!message}.
     @raise End_of_file if there will be nothing any more *)
 
-val send : t -> bytes -> length:int -> unit
-(** The first so many of these bytes.
+val send : t -> Frame.piece list -> unit
+(** One behind the other.
     @raise End_of_file if the other side is gone *)

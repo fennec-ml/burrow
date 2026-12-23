@@ -1,0 +1,50 @@
+(* C counts what it puts there. *)
+type t = {
+  mutable piece : Codec.memory;
+  mutable taken : int; (* of its bytes *)
+  mutable documents : int;
+  mutable weight : int; (* of the documents, without their names *)
+  mutable full : (Codec.memory * int) list; (* the pieces before it, the last one first *)
+}
+[@@warning "-unused-field"]
+
+external piece : int -> Codec.memory = "burrow_gathered_piece"
+external free : Codec.memory -> unit = "burrow_gathered_free" [@@noalloc]
+external add : t -> Raw.t list -> int -> int -> int = "burrow_gathered_add" [@@noalloc]
+external add_text : t -> string -> bool = "burrow_gathered_add_text" [@@noalloc]
+external copy : Codec.memory -> Bytes.t -> int -> int -> unit = "burrow_gathered_copy" [@@noalloc]
+
+let first = 1 lsl 16
+let others = 1 lsl 18
+
+(* the type of a document, and the longest number with the zero behind it *)
+let around = 1 + 20 + 1
+
+let create () = { piece = piece first; taken = 0; documents = 0; weight = 0; full = [] }
+
+let grow t size =
+  let next = piece (Int.max others (size + around)) in
+  if t.taken = 0 then free t.piece else t.full <- (t.piece, t.taken) :: t.full;
+  t.piece <- next;
+  t.taken <- 0
+
+let has_room t ~bytes size = t.documents = 0 || t.weight + size <= bytes
+
+let rec put t raws ~most ~bytes =
+  match (add t raws most bytes, raws) with
+  | 0, (raw : Raw.t) :: _ when most > 0 && has_room t ~bytes raw.size -> grow t raw.size; put t raws ~most ~bytes
+  | n, _ -> n
+
+let put_text t document ~bytes =
+  has_room t ~bytes (String.length document)
+  && begin
+    if not (add_text t document) then begin grow t (String.length document); ignore (add_text t document) end;
+    true
+  end
+
+let array t : Codec.apart =
+  let pieces = List.rev ((t.piece, t.taken) :: t.full) in
+  { documents = t.documents; size = List.fold_left (fun n (_, taken) -> n + taken) 0 pieces; pieces }
+
+let drop t = free t.piece; List.iter (fun (piece, _) -> free piece) t.full
+let give_back (a : Codec.apart) = List.iter (fun (piece, _) -> free piece) a.pieces
