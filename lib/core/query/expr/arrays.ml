@@ -70,7 +70,8 @@ let range c =
       (* floats, since the distance can take more than the 32 bits of an int in JavaScript *)
       let size = Float.ceil ((float_of_int until -. float_of_int from) /. float_of_int step) in
       if (16. *. size) +. 40. > float_of_int most then refuse 146 "%s would have %.0f numbers" c.op size;
-      Array (List.init (max 0 (int_of_float size)) (fun i -> int (from + (i * step)))))
+      let rec down i l = if i < 0 then l else down (i - 1) (int (from + (i * step)) :: l) in
+      Array (down (int_of_float size - 1) []))
 
 let zip c =
   let parts = unread c ~not_object:34460 ~unknown:34464 [ "inputs"; "useLongestLength"; "defaults" ] in

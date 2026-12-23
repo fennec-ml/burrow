@@ -74,7 +74,7 @@ let reduce c =
       | Array l ->
         assign env result (value env first);
         List.iteri (step env) l;
-        env.slots.(result.slot)
+        current env result
       | v -> needs 40080 c.op "an array" v)
 
 let find : string -> (call -> t) option = function "$map" -> Some map | "$filter" -> Some filter | "$reduce" -> Some reduce | _ -> None

@@ -91,7 +91,7 @@ let hour = 6 and minute = 7 and second = 8 and microsecond = 9 and offset = 10 a
 type reader = { text : string; mutable at : int; told : int array }
 
 let peek r = if r.at < String.length r.text then r.text.[r.at] else '\000'
-let accept r chars = r.at < String.length r.text && String.contains chars r.text.[r.at] && (r.at <- r.at + 1; true)
+let accept r chars = r.at < String.length r.text && Text.has chars r.text.[r.at] && (r.at <- r.at + 1; true)
 let rec skip r chars = if accept r chars then skip r chars
 let expect r chars = if not (accept r chars) then raise_notrace Unlike
 
@@ -204,9 +204,7 @@ let result told zone =
 
 let reading f zone text =
   let r = { text; at = 0; told = Array.make 12 untold } in
-  match f r; if r.at < String.length text then raise_notrace Unlike; result r.told zone with
-  | ms -> Some ms
-  | exception Unlike -> None
+  match f r; if r.at < String.length text then raise_notrace Unlike; result r.told zone with ms -> Some ms | exception Unlike -> None
 
 let read_format spec =
   check "YmdHMSLjuVGbBzZ%" spec;
@@ -311,7 +309,18 @@ let part tell r = function
   | ('(' | ')') as c -> ignore (accept r (String.make 1 c))
   | c -> expect r (String.make 1 c)
 
-let read =
+(* What programs write is read without looking at all the shapes. *)
+let as_programs_write =
+  reading (fun r ->
+      let shape = String.iter (part (fun part n -> r.told.(part) <- n) r) in
+      shape "Y-M-D";
+      if r.at < String.length r.text then begin
+        shape "TH:I:S";
+        if peek r = '.' then shape ".f";
+        if peek r = 'Z' then shape "Z" else if r.at < String.length r.text then shape "z"
+      end)
+
+let in_any_shape =
   reading (fun r ->
       (* only a year may be told again *)
       let tell part n =
@@ -337,3 +346,5 @@ let read =
         end
       in
       go ())
+
+let read zone text = match as_programs_write zone text with None -> in_any_shape zone text | found -> found

@@ -94,7 +94,7 @@ let rec of_json : Json.t -> Bson.t = function
     | exception Unfit -> ( match float_of_string s with f when Float.is_finite f -> Float f | _ -> unfit ()))
   | String s -> String s
   | List l -> Array (List.map of_json l)
-  | Obj d -> Document (List.fold_left (fun d (name, v) -> if String.contains name '\000' then unfit () else Objects.put name (of_json v) d) [] d)
+  | Obj d -> Document (Objects.last_of_each (List.map (fun (name, v) -> if Text.has name '\000' then unfit () else (name, of_json v)) d))
 
 let of_text s =
   let mark = "\u{feff}" in

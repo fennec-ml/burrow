@@ -166,7 +166,7 @@ let blanks = "\000\t\n\011\012\r \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\
 
 let trimmed ~left ~right chars s =
   let is_one first last =
-    if last = first + 1 then String.contains chars s.[first]
+    if last = first + 1 then Text.has chars s.[first]
     else Text.index chars (String.sub s first (last - first)) ~from:0 ~until:(String.length chars) >= 0
   in
   let rec first i = if left && i < String.length s && is_one i (Text.next s i) then first (Text.next s i) else i in

@@ -1,3 +1,7 @@
+let has s c =
+  let rec go i = i < String.length s && (String.unsafe_get s i = c || go (i + 1)) in
+  go 0
+
 let is_lead c = Char.code c land 0xc0 <> 0x80
 
 (* also from one byte after the end, as there would be another character *)

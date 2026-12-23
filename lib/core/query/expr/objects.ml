@@ -11,6 +11,16 @@ let[@tail_mod_cons] rec put name v = function
 
 let without name = List.filter (fun (k, _) -> not (String.equal k name))
 
+(* where a name comes more than once, its last value in the place of the first *)
+let last_of_each fields =
+  let rec again = function [] -> false | (name, _) :: rest -> List.exists (fun (k, _) -> String.equal k name) rest || again rest in
+  if List.compare_length_with fields 16 <= 0 && not (again fields) then fields
+  else
+    let values = Hashtbl.create 64 in
+    List.iter (fun (name, v) -> Hashtbl.replace values name v) fields;
+    let value (name, _) = let v = Hashtbl.find_opt values name in Hashtbl.remove values name; Option.map (fun v -> (name, v)) v in
+    List.filter_map value fields
+
 let get c =
   let c = late c in
   let name, input =
@@ -58,7 +68,7 @@ let to_array op = function
 (* The first element says which of the two forms all must have. *)
 let of_array op v =
   let name code zero : Bson.t -> string = function
-    | String s -> if String.contains s '\000' then refuse zero "%s has a null byte in a name" op else s
+    | String s -> if Text.has s '\000' then refuse zero "%s has a null byte in a name" op else s
     | v -> needs code op "strings as names" v
   in
   let pairs = "elements [k, v]" and fields = "elements {k, v}" in
@@ -74,7 +84,7 @@ let of_array op v =
   | Array [] -> Bson.Document []
   | Array (first :: _ as l) ->
     let read = match first with Array _ -> pair | Document _ -> field | v -> needs 40398 op pairs v in
-    Document (List.fold_left (fun d v -> let name, v = read v in put name v d) [] l)
+    Document (last_of_each (List.map read l))
   | v -> needs 40386 op "an array" v
 
 let find : string -> (call -> t) option = function

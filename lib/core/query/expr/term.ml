@@ -184,6 +184,7 @@ let bind scope name =
 
 let is_used c variable = List.memq variable.term c.scope.frame.used
 let assign env variable v = env.slots.(variable.slot) <- v
+let current env variable = env.slots.(variable.slot)
 
 (* ---- searching -------------------------------------------------------------------------- *)
 
