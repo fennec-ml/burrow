@@ -28,6 +28,13 @@ let with_room w c series meta (m : Bucket.measurement) =
 
 let by_time (a : Bucket.measurement) (b : Bucket.measurement) = Int64.compare a.time b.time
 
+(* as many as there is room for, and gives back the others *)
+let fill t w c series ?before (bucket : Bucket.t) measurements =
+  let filled, rest = Bucket.fill series bucket measurements in
+  let taken = List.filteri (fun i _ -> i < filled.count - bucket.count) measurements in
+  if taken <> [] then put t w c ?before filled (fun _ -> Measured (Codec.encode (Bucket.rows bucket.meta taken)));
+  rest
+
 (* all with this meta *)
 let rec put_all t w c series meta = function
   | [] -> ()
@@ -37,10 +44,7 @@ let rec put_all t w c series meta = function
       | Some (doc, bucket) -> (Some doc, bucket)
       | None -> (None, Bucket.begun ~id:(Bucket.new_id (Bucket.rounded series first.time)) meta)
     in
-    let filled, rest = Bucket.fill series bucket measurements in
-    let taken = List.filteri (fun i _ -> i < filled.count - bucket.count) measurements in
-    put t w c ?before filled (fun _ -> Measured (Codec.encode (Bucket.rows meta taken)));
-    put_all t w c series meta rest
+    put_all t w c series meta (fill t w c series ?before bucket measurements)
 
 let rec meets_array (v : Bson.t) path =
   match (v, path) with
@@ -59,6 +63,9 @@ let refuse_arrays w c series spec =
   let selector path = Bson.doc [ ("$or", Bson.array (List.map is_array (places "" (String.split_on_char '.' path)))) ] in
   List.iter (fun path -> if Reader.count w c ~most:1 (Matcher.compile (selector path)) > 0 then refuse_array ()) (own_fields series spec)
 
+let indexed series (c : Catalog.collection) = List.concat_map (fun (i : Catalog.index) -> List.map (String.split_on_char '.') (own_fields series i.shown)) c.indexes
+let check_arrays indexed (m : Bucket.measurement) = if List.exists (meets_array (Document m.fields)) indexed then refuse_array ()
+
 let most_late = 20_000
 
 type group = { meta : Bson.t option; mutable measurements : Bucket.measurement list }
@@ -66,11 +73,11 @@ type group = { meta : Bson.t option; mutable measurements : Bucket.measurement l
 (* What the indexes do not take is refused at once, and not when it is late. *)
 let waiting t (w : Write.work) (c : Catalog.collection) series : Catalog.late =
   let groups = Hashtbl.create 16 and count = ref 0 in
-  let indexed = List.concat_map (fun (i : Catalog.index) -> List.map (String.split_on_char '.') (own_fields series i.shown)) c.indexes in
+  let indexed = indexed series c in
   let begun_at time meta = Bucket.document (Bucket.begun ~id:(Bucket.first_id time) meta) in
   let enter doc =
     let m = Bucket.measurement series doc and meta = Bucket.meta_of series doc in
-    if List.exists (meets_array (Document m.fields)) indexed then refuse_array ();
+    check_arrays indexed m;
     let key = Codec.encode (Document (Option.to_list (Option.map (fun meta -> ("", meta)) meta))) in
     (match Hashtbl.find_opt groups key with
      | Some group -> group.measurements <- m :: group.measurements
@@ -112,6 +119,14 @@ let delete t w c bucket =
   let found = Write.found bucket in
   Write.delete t w c found;
   Bucket.count_in found.doc
+
+(* It keeps its id, so that what is copied twice is there once. *)
+let insert_raw t w c series doc =
+  let { Raw_bucket.id; meta; measurements } = Raw_bucket.read series doc in
+  let measurements = List.stable_sort by_time (List.map (Bucket.measurement series) measurements) in
+  List.iter (check_arrays (indexed series c)) measurements;
+  if there w c (Index.id id) <> None then Refused.duplicate ~index:"_id_" [ ("_id", Option.get (Bson.get doc "_id")) ];
+  put_all t w c series meta (fill t w c series (Bucket.begun ~id meta) measurements)
 
 (* only these are left *)
 let keep t w c series raw = function

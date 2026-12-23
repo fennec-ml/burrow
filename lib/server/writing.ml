@@ -191,12 +191,9 @@ let only_outside (ask : Ask.t) into refuse = match Engine.kind into.collection w
 let not_in_a_transaction ns =
   Refused.refuse 263 "Collection '%s' is a capped collection. Writes in transactions are not allowed on capped collections." ns
 
-(* MongoDB's tools copy a time series as it lies in a mongod, packed in buckets. With this number they go on with the other collections. *)
-let not_as_buckets (ask : Ask.t) into doc =
-  match Engine.kind into.collection with
-  | Series series when Fields.flag ask.cmd "rawData" && Bson.get doc series.time = None ->
-    Refused.refuse 121 "%s takes its measurements as documents, as mongoexport and mongoimport bring them, and not in the buckets of a mongod" into.ns
-  | _ -> ()
+(* MongoDB's tools copy a time series as it lies in a mongod, packed in buckets. Those that Burrow wrote before it did so have measurements. *)
+let is_bucket (ask : Ask.t) into doc =
+  Ask.is_raw ask into.collection && match Engine.kind into.collection with Series series -> Bson.get doc series.time = None | _ -> false
 
 let inserted = { n = 1; modified = 0; upserted = None }
 let made_id (ask : Ask.t) () = Ask.made ask (fun () -> Bson.Object_id (Id.object_id ()))
@@ -207,11 +204,12 @@ let insert (ask : Ask.t) into index doc =
   let run tx =
     Running.step ask.running;
     only_outside ask into not_in_a_transaction;
-    not_as_buckets ask into doc;
-    ignore (Engine.insert into.engine ~tx ?effort:(if Profiles.any ask.server.profiles then Some (Ask.effort ask) else None) ~make_id into.collection doc);
+    let effort = if Profiles.any ask.server.profiles then Some (Ask.effort ask) else None in
+    if is_bucket ask into doc then Engine.insert_raw into.engine ~tx ?effort into.collection doc
+    else ignore (Engine.insert into.engine ~tx ?effort ~make_id into.collection doc);
     inserted
   in
-  { index; into; several = false; run }
+  { index; into; several = is_bucket ask into doc; run }
 
 type change = {
   selector : Bson.t;
@@ -235,7 +233,10 @@ let is_pipeline = function Bson.Array _ -> true | _ -> false
 let not_again (ask : Ask.t) what = if ask.retry <> None then Refused.refuse 72 "Cannot use (or request) retryable writes with %s" what
 
 (* what [said] is read with, a statement of the command: if something is wrong with that, it alone is refused *)
-let vars ask into said tx = Ask.no_view ask into.collection; Ask.vars ask ~tx ~of_:(into.engine, into.collection) said
+let vars ask into said tx =
+  Ask.no_view ask into.collection;
+  if Ask.is_raw ask into.collection then Ask.refuse_option "rawData";
+  Ask.vars ask ~tx ~of_:(into.engine, into.collection) said
 
 (* what a pipeline can name: constants of the statement before those of the command *)
 let with_constants u vars =

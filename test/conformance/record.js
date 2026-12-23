@@ -164,6 +164,7 @@ const topics = {
   },
   texts: commands("texts"),
   collations: commands("collations"),
+  buckets: commands("buckets"),
 };
 
 const documents = EJSON.parse(fs.readFileSync("documents.json", "utf8"), { relaxed: false });

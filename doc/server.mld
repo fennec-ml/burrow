@@ -35,7 +35,8 @@ v}
 
 From a replica set, [--oplog] and then [--oplogReplay] take along what others write meanwhile.
 
-A time series comes over empty, for a [mongod] packs its measurements in a way of its own. They have to be brought separately, in either direction:
+A time series goes from Burrow to a [mongod] like everything else. The other way it comes over empty, for a [mongod] compresses its measurements. They
+have to be brought separately:
 
 {v
 mongoexport --uri mongodb://old/db -c measured --jsonFormat canonical | mongoimport --uri mongodb://new/db -c measured

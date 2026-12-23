@@ -196,6 +196,10 @@ type updated = Write.updated = { matched : int; modified : int; upserted : Bson.
 val insert : t -> ?tx:session -> ?effort:Effort.t -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
 (** Gives back the [_id], an ObjectId made here if there was none. *)
 
+val insert_raw : t -> ?tx:session -> ?effort:Effort.t -> collection -> Bson.t -> unit
+(** All measurements of a bucket as a [mongod] has it, see {!Raw_bucket}, into a time series.
+    @raise Query.Refused.Refused (121) if it is none, and (11000) if it is there already *)
+
 val insert_many : t -> ?tx:session -> ?ordered:bool -> collection -> Bson.t list -> (Bson.t, exn) result list
 (** In one go. If one is refused the others go in all the same, unless they come after it and are [ordered] (yes, if not
     said): then the list ends there. *)
@@ -276,6 +280,11 @@ val cursor :
     @param max up to and without this one
     @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}
     @param scored the documents come from {!next} with how well they answer the [$text], for a pipeline that goes on with them: see {!Query.Scored} *)
+
+val raw_buckets : t -> ?sort:Bson.t -> collection -> cursor
+(** Of a time series not the measurements, but its buckets as a [mongod] has them, see {!Raw_bucket}. {!next} can give a few more of them
+    than it is asked for.
+    @param sort [{$natural: -1}] *)
 
 val next : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> int -> Bson.t list
 

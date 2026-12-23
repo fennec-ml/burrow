@@ -10,11 +10,15 @@ open Burrow
 type t = private {
   ns : string;  (** the name of what the client asks *)
   base : Engine.collection;  (** never a view *)
+  raw : bool;  (** it is a time series, and its buckets are read as a [mongod] has them, and not the measurements *)
   stages : Bson.t list;  (** those of the views as well *)
   vars : Query.Vars.t;  (** what they are read with *)
   sort : Bson.t option;  (** [{$natural: -1}], for documents that no stage begins to sort *)
   hint : string option;  (** the index that the client wants *)
 }
+
+val is_made : Ask.t -> Engine.collection -> bool
+(** Whether what the client asks for does not lie in the collection as it is: of a view, or of a time series with [rawData]. *)
 
 val make : Ask.t -> Engine.t * Engine.collection -> vars:Query.Vars.t -> ?hint:Bson.t -> ?sort:Bson.t -> Bson.t list -> t
 (** @param vars those of the view, not of the collection below it, see {!Ask.vars}

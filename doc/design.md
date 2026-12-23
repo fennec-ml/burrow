@@ -219,6 +219,8 @@ called after what they are about. They only turn a question into one to the engi
   what was written is taken back and done again before the next statement (`Transaction`). If the answers would not be the same then, the client begins
   again, as after a conflict in MongoDB.
 - A write that has a number is written down with its answer in the commit that does it (`Retries`), so what is sent twice is done once, also after a crash.
+- MongoDB's tools copy a time series as it lies in a mongod, by asking for its buckets with `rawData`. Ours are other ones, so theirs are made for that
+  (`Raw_bucket`), as a mongod checks them, and what comes in as one is taken apart. It keeps its id, so that nothing is there twice.
 - One command can work for long inside a single document, or grow without end. `Pace` in `lib/core` counts such steps and calls back now and then. For a
   command that is where others go on, and where it ends when its time is over, it has taken too much memory, somebody kills it, or its client has gone
   (`Running`). `Turns` in the engine says in whose name a fiber works just then, since one often writes for others and must not end with them.

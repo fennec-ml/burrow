@@ -208,15 +208,6 @@ let%test_unit "a pipeline that makes a time series" =
       refused 1074330 [ [ ("$merge", s "series") ] ];
       is "and nothing is left of what was refused" "cursor.firstBatch" (l []) (run [ ("listCollections", i 1); ("filter", d [ ("name", s "timeless") ]) ]))
 
-let%test_unit "a time series as MongoDB's tools copy it" =
-  with_client (fun _ run ->
-      ignore (run [ ("create", s "series"); ("timeseries", d [ ("timeField", s "at"); ("metaField", s "of") ]) ]);
-      let raw doc = run (insert ~into:"series" [ doc ] @ [ ("rawData", yes) ]) in
-      let bucket = d [ ("control", d [ ("version", i 2); ("count", i 3) ]); ("meta", s "door"); ("data", d [ ("at", s "packed") ]) ] in
-      is "its buckets are refused with the number on which they go on with the next collection" "writeErrors.0.code" (i 121) (raw bucket);
-      is "what comes from Burrow goes in" "n" (i 1) (raw (d [ ("at", Bson.Date 0L); ("of", s "door") ]));
-      is "and is there" "n" (i 1) (run [ ("count", s "series") ]))
-
 let%test_unit "collections and indexes" =
   with_client (fun server run ->
       ignore (run (insert (numbered 30)));

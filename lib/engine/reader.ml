@@ -372,6 +372,11 @@ let next_measured ?most ?only w c series (q : Observer.query) ~from ~docs ~bytes
   let found, rest = Unpacked.next w asked ?most ?only ~source:{ read } ~document ~from ~docs ~bytes () in
   (found, Option.map (fun rest -> Measured rest) rest)
 
+let next_raw w (c : Catalog.collection) series q ~from ~docs ~bytes =
+  let size = List.fold_left (fun n doc -> n + Codec.length doc) 0 in
+  let found, rest = next w c q ~from ~docs ~bytes ~give:(fun ?score:_ bucket -> Unpacked.raw w series ?collation:c.collation bucket) ~size in
+  (List.concat found, rest)
+
 let all ?most w c (q : Observer.query) =
   match Catalog.series w c with
   | None -> find ?most w c q ~give:(project q)
