@@ -44,7 +44,7 @@ type +'m work = {
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
   mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
   mutable built : index list;  (** as [created] *)
-  mutable changes : (collection * Live.written) list;  (** the latest first. [at] is known when they are committed *)
+  mutable changes : (collection * Live.written) list;  (** the latest first *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
