@@ -101,6 +101,8 @@ let come_to t at =
   in
   List.iter (fun (feed, run) -> Fanout.on_drained (Live.fan feed.live) run) due
 
+let is_awaited t = locked t (fun () -> not (List.is_empty t.waiting))
+
 let forget_unused t =
   let now = Unix.gettimeofday () in
   locked t (fun () ->
@@ -142,7 +144,8 @@ let follow t ~sw place first =
     Option.iter (more id coll ~patience:(if is_all then patience else 1)) rest
   and more id coll ~patience rest =
     let command = [ ("getMore", Bson.Int64 id); ("collection", str coll); ("maxTimeMS", Int patience) ] in
-    if forget_unused t then Client.leave rest
+    (* a ring is lost when the answer comes in the same moment *)
+    if is_awaited t || forget_unused t then Client.leave rest
     else
       match Eio.Fiber.first (fun () -> Some (Client.ask_there rest News ~db:t.db command)) (fun () -> Eio.Stream.take t.bell; None) with
       | Some next -> go "nextBatch" next
