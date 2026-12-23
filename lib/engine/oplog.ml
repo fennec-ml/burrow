@@ -102,6 +102,7 @@ let time_of t txn raw = Option.fold ~none:Clock.none ~some:(fun raw -> time (Raw
 
 let first t txn = Option.fold ~none:(t.begun.lsn + 1) ~some:lsn_of (Store.first txn t.table)
 let place t txn raw = { lsn = lsn_of raw; time = time_of t txn raw }
+let size t txn = (Store.entries txn t.table, Store.bytes txn t.table)
 let last t txn = Option.fold ~none:t.begun ~some:(place t txn) (Store.first ~rev:true txn t.table)
 
 (* the first number from [low] on for which this is true, as it is for all after that one *)

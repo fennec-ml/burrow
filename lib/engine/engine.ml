@@ -762,6 +762,10 @@ let sure t = catch_up t; Commits.sure t.commits
 let oplog_last ?tx t = match tx with None -> (sure t).place | Some _ -> reading t ?tx (fun w -> Oplog.last t.log w.txn)
 let oplog_first t = reading t (fun w -> Oplog.first t.log w.txn)
 
+let oplog_sizes t =
+  let documents, bytes = reading t (fun w -> Oplog.size t.log w.txn) in
+  { documents; weight = bytes; exact = true; bytes; index_bytes = [] }
+
 let settle t time = if not (Store.settle (store t) time) then submit t ~alone:true ignore
 
 let oplog_at t time =

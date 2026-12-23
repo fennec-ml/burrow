@@ -76,11 +76,16 @@ let validated ask e c =
 let validate (ask : Ask.t) =
   check_options ask;
   let name = Ask.collection ask in
-  let derived documents = let n = List.length documents in told ask name { nothing_read with documents = n; indexes = [ sound Key.id n ] } in
-  match (Ask.existing ask name, Derived.documents ask name) with
-  | Some (e, c), _ -> Answer.values (validated ask e c)
-  | None, Some documents -> Answer.values (derived documents)
-  | None, None -> Refused.refuse 26 "Collection '%s' does not exist to validate." (Ask.namespace ask name)
+  let derived documents =
+    let n = Seq.length documents in
+    told ask name { nothing_read with documents = n; indexes = (if Ask.is_log ask name then [] else [ sound Key.id n ]) }
+  in
+  match Ask.existing ask name with
+  | Some (e, c) -> Answer.values (validated ask e c)
+  | None -> (
+    match Derived.documents ask name [] with
+    | Some documents -> Answer.values (derived documents)
+    | None -> Refused.refuse 26 "Collection '%s' does not exist to validate." (Ask.namespace ask name))
 
 (* ---- what is done for it --------------------------------------------------------------------------------------- *)
 
@@ -108,7 +113,7 @@ let compact (ask : Ask.t) =
    | _ -> ());
   if in_a_set ask && not (Fields.flag ask.cmd "force") then
     Refused.refuse 20 "will not run compact on an active replica set primary as this will slow down other running operations. use force:true to force";
-  if Derived.documents ask name = None then ignore (there ask ~view:"can't compact a view");
+  if Derived.sizes ask name = None then ignore (there ask ~view:"can't compact a view");
   Answer.values [ ((if Fields.flag ask.cmd "dryRun" then "estimatedBytesFreed" else "bytesFreed"), Int 0) ]
 
 let plan_fields = Fields.[ ("query", Object); ("projection", Object); ("sort", Object) ]
