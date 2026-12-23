@@ -29,7 +29,8 @@ let rec width = function
   | Alt (first :: l) when List.for_all (fun node -> width node = width first) l -> width first
   | Repeat { node; min; max; _ } when min = max -> min * width node
   | Group (_, node) | Atomic node -> width node
-  | Alt _ | Repeat _ | Back _ -> refuse "what looks behind has to have one length"
+  | Alt _ | Repeat _ -> refuse "what looks behind has to have one length"
+  | Back _ -> refuse "a reference in what looks behind is not supported"
   | Ahead _ | Behind _ | At _ | Edge _ | Keep -> 0
 
 (* ---- reading ------------------------------------------------------------------ *)
@@ -107,7 +108,8 @@ let escape ~in_class r =
     let negative = (braces && accept r "^") <> (p = 'P') in
     let name = span r ~most:(if braces then 20 else 1) (fun c -> c <> '}') in
     if braces then expect r "}";
-    let set = property (String.capitalize_ascii (String.lowercase_ascii name)) in
+    let letters = String.of_seq (Seq.filter (fun c -> not (String.contains "_- \t" c)) (String.to_seq name)) in
+    let set = property (String.capitalize_ascii (String.lowercase_ascii letters)) in
     if negative then Letters.complement set else set
   | 'h' -> Letters.horizontal
   | 'H' -> Letters.(complement horizontal)
@@ -167,19 +169,21 @@ let class_ r f =
   let negative = is '^' in
   if negative then skip r 1;
   (* characters as they are written, whose other case counts too, and sets, which stay as they are *)
-  let written = ref [] and sets = ref [] in
+  let written = ref [] and sets = ref [] and properties = ref false in
   let write a b = if a <= b then written := (a, b) :: !written else refuse "a range is out of order" in
   let add set =
     sets := set;
     if (not r.quoted) && is_at r "-" && not (is_at r "-]") then refuse "a range goes from one character to another"
   in
+  (* What is not in a class of ASCII is \D or [:^digit:], with all characters above 255. PCRE2 lets the last class of POSIX decide
+     whether these are in, and forgets them if there is a property and the whole is negative. *)
+  let narrow = List.map (fun (a, b) -> if a > 0 && a < 256 && b = Letters.last then (a, 255) else (a, b)) in
   let rec go ~first =
     if (not (is ']')) || first then begin
+      if (not r.quoted) && (is_at r "\\p" || is_at r "\\P") then properties := true;
       ( match item r f with
         | Set set -> add (set @ !sets)
-        | Posix set ->
-          (* PCRE2 lets the last of these decide whether all characters above 255 are in *)
-          add (set @ List.map (fun (a, b) -> if a < 256 && b = Letters.last then (a, 255) else (a, b)) !sets)
+        | Posix set -> add (set @ narrow !sets)
         | One a when is '-' ->
           skip r 1;
           if is ']' then (write a a; write 45 45) else ( match item r f with One b -> write a b | _ -> refuse "a range goes from one character to another")
@@ -190,7 +194,8 @@ let class_ r f =
   go ~first:true;
   skip r 1;
   let written = Letters.normal !written in
-  let set = Letters.normal ((if f.i then Letters.any_case written else written) @ !sets) in
+  let sets = if negative && !properties && not r.unicode then narrow !sets else !sets in
+  let set = Letters.normal ((if f.i then Letters.any_case written else written) @ sets) in
   Chars (if negative then Letters.complement set else set)
 
 (* ---- how often --------------------------------------------------------------------- *)
@@ -275,7 +280,7 @@ let flags r f =
     | 'i' -> letters { f with i = on } on
     | 'm' -> letters { f with m = on } on
     | 's' -> letters { f with s = on } on
-    | 'x' -> let xx = on && accept r "x" in letters { f with x = on; xx } on
+    | 'x' -> let more = span r (Char.equal 'x') in letters { f with x = on; xx = on && more <> "" } on
     | 'n' -> letters { f with plain = on } on
     | 'U' -> letters { f with lazily = on } on
     | 'J' -> letters { f with twice = on } on
