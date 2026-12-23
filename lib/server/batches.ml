@@ -80,10 +80,11 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
 let before_it = [ 136; 175; 291; 51174; 51175 ]
 
 (* It was understood, and went wrong when it was done. *)
-let during what f =
+let during ?(read = ignore) what f =
   let told why = Printf.sprintf "Executor error during %s :: caused by :: %s" what why in
+  let understood () = match read () with () -> true | exception Refused.Refused _ -> false in
   try f () with
-  | Refused.Refused (code, why) when not (List.mem code before_it) -> Refused.refuse code "%s" (told why)
+  | Refused.Refused (code, why) when (not (List.mem code before_it)) && understood () -> Refused.refuse code "%s" (told why)
   | Answer.Failed e -> raise (Answer.Failed { e with why = told e.why })
 
 let first (ask : Ask.t) ~ns ?(only = false) ?(no_timeout = false) ~docs source =

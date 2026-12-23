@@ -13,7 +13,9 @@ let make (ask : Ask.t) (e, c) ?hint ?(sort = Bson.Document []) stages =
 
 let compile (ask : Ask.t) ?vars t = Aggregate.compile ?vars ~indexes:(Engine.indexes ?tx:(Ask.tx ask) t.base) t.stages
 
+(* MongoDB makes an [aggregate] of everything that is asked of a view. *)
 let all (ask : Ask.t) e ?vars t =
+  Batches.during ("aggregate command on namespace: " ^ Ask.namespace ask (Ask.collection ask)) ~read:(fun () -> ignore (compile ask ?vars t)) @@ fun () ->
   Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ?vars ?sort:t.sort t.base t.stages
 
 let needed rest : Bson.t =

@@ -12,9 +12,10 @@ val all : Ask.t -> ns:string -> Bson.t list -> Answer.t
 val none : string -> Answer.t
 (** For what does not exist, by its name. *)
 
-val during : string -> (unit -> 'a) -> 'a
+val during : ?read:(unit -> unit) -> string -> (unit -> 'a) -> 'a
 (** What goes wrong in a function is refused as MongoDB does it with what was understood and could not be done: ["Executor error during
-    find command: shop.orders :: caused by :: …"]. *)
+    find command: shop.orders :: caused by :: …"].
+    @param read for a function that reads the command as well: does only that. It is called if something went wrong, to know when. *)
 
 val usual : int
 (** How many documents there are in a first batch if the client does not say. *)

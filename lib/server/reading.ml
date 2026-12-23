@@ -94,6 +94,9 @@ let count_limit cmd =
   | Some (Int64 n) when n = Int64.min_int -> Refused.refuse 2 "limit value for count cannot be min long"
   | Some v -> ( match Fields.exact "limit" v with Some n -> abs n | None -> Refused.refuse 2 "limit value is not a valid number")
 
+let during (ask : Ask.t) name selector =
+  Batches.during (Printf.sprintf "%s command on namespace: %s" ask.name (Ask.namespace ask name)) ~read:(fun () -> ignore (Matcher.compile selector))
+
 let counting query ~skip ~limit = Aggregate.of_find ~skip ~limit query @ [ Bson.doc [ ("$count", Bson.str "n") ] ]
 let counted = function doc :: _ -> Option.value ~default:0 (Bson.get_int doc "n") | [] -> 0
 
@@ -110,6 +113,7 @@ let all_of (ask : Ask.t) =
     let tx = Ask.tx ask in
     let selector = Hint.within ?tx c hint query and hint = Hint.name ?tx c hint in
     let most = if limit > 0 && limit < max_int - skip then Some (skip + limit) else None in
+    during ask name selector @@ fun () ->
     max 0 (Engine.count e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ?most c selector - skip)
 
 let count ask = Answer.values [ ("n", Int (all_of ask)) ]
@@ -124,12 +128,14 @@ let distinct (ask : Ask.t) =
   Ask.collation cmd;
   Hint.check hint;
   let values =
-    match Ask.existing ask (Ask.collection ask) with
+    let name = Ask.collection ask in
+    match Ask.existing ask name with
     | None -> ignore (Matcher.compile query); []
     | Some (e, c) when Engine.is_view c ->
       Distinct.values (Distinct.path key) (List.to_seq (Staged.all ask e (Staged.make ask (e, c) ?hint (Aggregate.of_find query))))
     | Some (e, c) ->
       let tx = Ask.tx ask in
+      during ask name query @@ fun () ->
       Engine.distinct e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:(Hint.name ?tx c hint) c key (Hint.within ?tx c hint query)
   in
   let answer = [ ("values", Bson.Array values) ] in

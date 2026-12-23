@@ -77,10 +77,12 @@ let check_cursor (ask : Ask.t) =
 
 (* ---- writing what comes out ------------------------------------------------------------------------------- *)
 
+let during ?read ns = Batches.during ?read ("aggregate command on namespace: " ^ ns)
+
 let written ask ~ns (output : Output.t) f =
   let there = target ask in
   let write () = Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx)) in
-  Batches.during ("aggregate command on namespace: " ^ ns) write;
+  during ns write;
   Batches.all ask ~ns []
 
 let internal (ask : Ask.t) name =
@@ -102,6 +104,7 @@ let read_first ask ~ns ?vars stages read =
 let over (ask : Ask.t) ~ns ?vars docs stages =
   let pace = Ask.pace ask in
   read_first ask ~ns ?vars stages (fun stages ->
+      during ns ~read:(fun () -> ignore (Aggregate.compile ?vars stages)) @@ fun () ->
       match Ask.engine_opt ask with
       | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ~effort:(Ask.effort ask) ?vars docs stages
       | None -> Aggregate.run ~pace (Aggregate.compile ?vars stages) docs)
@@ -139,7 +142,7 @@ let of_collection ask (e, c) ?vars ~ns ~docs stages =
   | Some output ->
     let read tx = Engine.aggregate e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:source.hint ?vars ?sort:source.sort source.base in
     if ask.snapshot = None && (target ask).db = ask.db then written ask ~ns output (fun _ tx -> read (Some tx) source.stages)
-    else read_first ask ~ns ?vars source.stages (read (Ask.tx ask))
+    else read_first ask ~ns ?vars source.stages (fun stages -> during ns (fun () -> read (Ask.tx ask) stages))
 
 let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
 

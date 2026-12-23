@@ -55,6 +55,28 @@ let%test_unit "a mistake says whether a statement was being carried out, and whe
       | exception Query.Refused.Refused (11000, why) -> check_eq "in the only one" ~expected:(during "findAndModify" ^ there) ~got:why
       | answer -> fail (Bson.to_string answer))
 
+let%test_unit "also when documents were being read" =
+  with_client (fun _ run ->
+      ignore (run (insert [ d [ ("n", i 0) ] ]));
+      ignore (run [ ("create", s "v"); ("viewOn", s "c"); ("pipeline", l []) ]);
+      let says why command =
+        match run command with
+        | exception Query.Refused.Refused (2, got) -> check_eq "what was being done" ~expected:why ~got
+        | answer -> fail (Bson.to_string answer)
+      in
+      let during = Printf.sprintf "Executor error during %s :: caused by :: can't $divide by zero" in
+      let bad = d [ ("$divide", l [ i 1; s "$n" ]) ] in
+      let where = d [ ("$expr", bad) ] and group = l [ d [ ("$group", d [ ("_id", bad) ]) ] ] in
+      let aggregate name pipeline = [ ("aggregate", s name); ("pipeline", pipeline); ("cursor", d []) ] in
+      says (during "find command: t.c") (find [ ("filter", where) ]);
+      says (during "aggregate command on namespace: t.c") (aggregate "c" group);
+      says (during "aggregate command on namespace: t.v") (aggregate "v" group);
+      says (during "aggregate command on namespace: t.v") [ ("count", s "v"); ("query", where) ];
+      says (during "count command on namespace: t.c") [ ("count", s "c"); ("query", where) ];
+      says (during "distinct command on namespace: t.c") [ ("distinct", s "c"); ("key", s "n"); ("query", where) ];
+      let unknown = d [ ("n", d [ ("$foo", i 1) ]) ] in
+      List.iter (fun name -> says "unknown operator: $foo" [ ("count", s name); ("query", unknown) ]) [ "c"; "v" ])
+
 let%test_unit "reading, in batches" =
   with_client (fun server run ->
       ignore (run (insert (numbered 250)));
