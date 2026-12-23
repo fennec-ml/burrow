@@ -30,7 +30,6 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     long_ids = c.long_ids;
     ties_by_id = by_id;
     as_inserted = false;
-    by_distance = true;
     documents = Store.entries w.txn records;
     estimate = estimate w.txn records;
     costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
@@ -79,7 +78,7 @@ let instead (w : _ Catalog.work) way plan =
 
 let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~reading ~wanted =
   let all = collection w c records in
-  let choose all = Index.fitting (Plan.choose all selector order ~reading ~wanted) in
+  let choose all = Index.fitting (Plan.choose_near all selector order ~reading ~wanted) in
   match w.hint with
   | Some { on; index; min; max } when String.equal on c.name ->
     if Sorter.natural order then Refused.refuse 2 "index hint not allowed with $natural sort order";

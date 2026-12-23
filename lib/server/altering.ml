@@ -82,6 +82,6 @@ let copy ask =
   let kind = Kind.capped ?most (size ask.cmd) in
   Writing.as_one ask (Writing.into ask into) (fun tx ->
       let copied = Engine.collection e into in
-      Engine.create_collection e ~tx copied ~kind ();
+      Engine.create_collection e ~tx copied ?validation:(Engine.validation c) ~kind ();
       List.iter (fun doc -> ignore (Engine.insert e ~tx copied doc)) (Engine.find e ~tx c ~sort:(Bson.doc [ ("$natural", Int 1) ]) (Document [])));
   []

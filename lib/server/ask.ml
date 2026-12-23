@@ -45,7 +45,7 @@ let namespace ask name = ask.db ^ "." ^ name
 let collection_name ask (v : Bson.t option) =
   match v with
   | Some (String name | Symbol name) ->
-    if name = "" || name.[0] = '.' then Refused.refuse 73 "Invalid namespace specified: %s" (namespace ask name);
+    if name = "" || name.[0] = '.' then Refused.refuse 73 "Invalid namespace specified: %s" (if name = "" then ask.db else namespace ask name);
     if String.contains name '\000' then Refused.refuse 73 "namespaces cannot have embedded null characters";
     name
   | Some (Binary _) -> Refused.refuse 207 "uuid must be a 16-byte binary field with UUID (4) subtype"

@@ -70,7 +70,7 @@ let find (ask : Ask.t) =
     let sort = Hint.order hint sort in
     ignore (Observer.query ?vars (Backend.query ~selector:filter ~sort ~fields ()));
     let derived = Derived.find ask ?vars name (Aggregate.of_find ~sort ?skip ?limit ~fields filter) in
-    first (Ready { rest = List.map Codec.encode (Option.value ~default:[] derived) })
+    first (Ready { rest = List.map Limits.encode_made (Option.value ~default:[] derived) })
   | Some (e, c) when Engine.is_view c ->
     let natural = if Hint.is_natural sort then Some sort else None in
     let source = Staged.make ask (e, c) ?hint ?sort:natural (Aggregate.of_find ~sort ?skip ?limit ~fields filter) in
@@ -127,7 +127,7 @@ let different_values (ask : Ask.t) =
   let cmd = ask.cmd in
   let key = Option.get (Fields.text cmd "key") and query = Fields.object_ cmd "query" and hint = Bson.get cmd "hint" in
   if String.contains key '\000' then Refused.refuse 9527900 "Key field cannot contain an embedded null byte";
-  ignore (Path.names key);
+  ignore (Path.names ~most:max_int key);
   Ask.collation cmd;
   Hint.check hint;
   match Ask.existing ask (Ask.collection ask) with

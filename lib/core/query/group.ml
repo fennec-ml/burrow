@@ -99,7 +99,6 @@ let bucket ?vars spec =
   let o = read "$bucket" [ "groupBy"; "boundaries"; "default"; "output" ] spec ~wrong:40201 ~unknown:40197 in
   let by_ = need ~missing:40198 any o "groupBy" in
   if not (is_computed by_ || by_ = String "$") then refuse 40202 "The $bucket 'groupBy' field must be defined as a $-prefixed path or an expression";
-  let value = Expr.compile ?vars by_ in
   let bounds = Array.of_list (List.map (constant ?vars 40191) (need ~missing:40198 (list ~wrong:40200) o "boundaries")) in
   let last = Array.length bounds - 1 in
   if last < 1 then refuse 40192 "The $bucket 'boundaries' field must have at least 2 values";
@@ -108,6 +107,7 @@ let bucket ?vars spec =
   let default = Option.map (constant ?vars 40195) (any o "default") in
   if Option.fold ~none:false ~some:within default then refuse 40199 "The $bucket 'default' field must be less than the lowest boundary or greater than or equal to the highest boundary";
   let outputs = outputs ?vars (or_count (document ~wrong:40196 o "output")) in
+  let value = Expr.compile ?vars by_ in
   let rec below v low high =
     if high - low = 1 then bounds.(low)
     else
@@ -147,6 +147,9 @@ let[@tail_mod_cons] rec shared round values ~share ~buckets ?lower from =
     { from; upto; bounds = Document [ ("min", lower); ("max", upper) ] } :: shared round values ~share ~buckets:(buckets - 1) ~lower:upper upto
   end
 
+(* a document, what it is grouped by, and when it came *)
+type placed = { value : Bson.t; turn : int; doc : Bson.t }
+
 (* These see the documents of a bucket in the order in which they came, and the others in that of their values. *)
 let in_turn (_, (spec : Bson.t)) =
   match spec with
@@ -158,39 +161,36 @@ let bucket_auto ?vars spec : Flow.stage =
   let by_ = need ~missing:40246 any o "groupBy" in
   if not (is_computed by_) then refuse 40239 "The $bucketAuto 'groupBy' field must be defined as a $-prefixed path or an expression";
   let value = Expr.compile ?vars by_ in
-  let buckets =
-    match Num.to_int64 (need ~missing:40246 (number ~wrong:40241) o "buckets") with
-    | Some n when Int64.compare n 0L > 0 && Int64.compare n 2147483647L <= 0 -> Int64.to_int n
-    | Some n when Int64.compare n 0L <= 0 && Int64.compare n (-2147483648L) >= 0 -> refuse 40243 "The $bucketAuto 'buckets' field must be greater than 0, but found: %Ld" n
-    | _ -> refuse 40242 "The $bucketAuto 'buckets' field must be representable as a 32-bit integer"
-  in
+  let buckets = need ~missing:40246 (number ~wrong:40241) o "buckets" in
   let output = document ~wrong:40244 o "output" in
   let fields = or_count (if output = Some (Document []) then None else output) in
   let outputs = outputs ?vars fields and in_turn = Array.of_list (List.map in_turn fields) in
   let round = Option.map Granularity.find (string ~wrong:40261 o "granularity") in
+  let buckets =
+    match Num.to_int64 buckets with
+    | Some n when Int64.compare n 0L > 0 && Int64.compare n 2147483647L <= 0 -> Int64.to_int n
+    | Some n when Int64.compare n 0L <= 0 && Int64.compare n (-2147483648L) >= 0 -> refuse 40243 "The $bucketAuto 'buckets' field must be greater than 0, but found: %Ld" n
+    | _ -> refuse 40242 "The $bucketAuto 'buckets' field must be representable as a 32-bit integer"
+  in
   Flow.gather (fun () ->
-      let docs = ref [] in
+      let placed = ref [] and n = ref 0 in
       let result () =
-        let docs = Array.of_list (List.rev !docs) in
-        let n = Array.length docs in
-        let value i = fst docs.(i) in
-        let order = Merge_sort.by ~prefix:(fun i -> Bson.prefix (value i)) (fun i j -> Bson.compare (value i) (value j)) (Array.init n Fun.id) in
+        let placed = Array.of_list (Best.sort ~prefix:(fun p -> Bson.prefix p.value) (fun a b -> Bson.compare a.value b.value) (List.rev !placed)) in
         let bucket { from; upto; bounds } =
-          let own = Array.sub order from (upto - from) in
-          let by_value = Array.map (fun i -> snd docs.(i)) own in
-          Array.sort Int.compare own;
-          let by_turn = Array.map (fun i -> snd docs.(i)) own in
+          let by_value = Array.to_list (Array.sub placed from (upto - from)) in
+          let by_turn = lazy (List.sort (fun a b -> Int.compare a.turn b.turn) by_value) in
           let g = start outputs bounds in
-          let tell i (_, (a : Accumulator.t)) = Array.iter (fun doc -> g.folds.(i).add (a.take doc)) (if in_turn.(i) then by_turn else by_value) in
+          let tell i (_, (a : Accumulator.t)) = List.iter (fun p -> g.folds.(i).add (a.take p.doc)) (if in_turn.(i) then Lazy.force by_turn else by_value) in
           Array.iteri tell outputs;
           finish outputs g
         in
-        let share = Int.max 1 (int_of_float (Float.round (float_of_int n /. float_of_int buckets))) in
-        Seq.map bucket (List.to_seq (shared round (Array.map (fun i -> fst docs.(i)) order) ~share ~buckets 0))
+        let share = Int.max 1 (int_of_float (Float.round (float_of_int !n /. float_of_int buckets))) in
+        Seq.map bucket (List.to_seq (shared round (Array.map (fun p -> p.value) placed) ~share ~buckets 0))
       in
       let add doc =
-        let v = Fold.or_null (Expr.run value doc) in
-        if round <> None then Granularity.check v;
-        docs := (v, doc) :: !docs
+        let value = Fold.or_null (Expr.run value doc) in
+        if round <> None then Granularity.check value;
+        incr n;
+        placed := { value; turn = !n; doc } :: !placed
       in
       { add; result })

@@ -126,10 +126,14 @@ let aggregate (ask : Ask.t) ~verbosity =
   if Fields.there ask.cmd "writeConcern" then Refused.refuse 9 "Aggregation explain does not support the'writeConcern' option";
   let vars = Ask.vars ask ask.cmd and stages = Pipelines.stages ask in
   let only = match Bson.get ask.cmd "aggregate" with Some v when Fields.whole v <> None -> None | v -> Some (Ask.collection_name ask v) in
-  (match stages with Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 20 "Cannot explain a change stream" | _ -> ());
-  match Sources.of_ ask ?vars only stages with
-  | Some source -> of_source ask ?vars source ~verbosity
-  | None -> tell ask (Asked.of_command ask) ~verbosity
+  match stages with
+  | Document [ ("$changeStream", spec) ] :: rest ->
+    let _, stages = Pipelines.stream ask only ?vars spec rest in
+    of_source ask ?vars (Seq.empty, Change_stages.of_each_event stages) ~verbosity
+  | _ -> (
+    match Sources.of_ ask ?vars only stages with
+    | Some source -> of_source ask ?vars source ~verbosity
+    | None -> tell ask (Asked.of_command ask) ~verbosity)
 
 let one_statement ask field =
   match Fields.list ask.Ask.cmd field with

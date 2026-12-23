@@ -1,5 +1,7 @@
 type t = { server : Server.t; peer : Peer.t; mutable trying : (string * Account.t option * Scram.t) option }
 
+(* these do not go the way of the others *)
+let commands = [ "saslStart"; "saslContinue"; "logout" ]
 let start server peer = { server; peer; trying = None }
 let missing t = not (Need.is_free t.server) && Need.rights t.server t.peer = None
 let nonce () = Base64.encode (Mirage_crypto_rng.generate 24)

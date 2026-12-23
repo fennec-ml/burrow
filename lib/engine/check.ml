@@ -29,14 +29,14 @@ let result (w : _ Catalog.work) { index; right; missing; unnoted } =
 let collection (w : _ Catalog.work) (c : Catalog.collection) =
   let counted = List.filter_map (fun i -> if Catalog.usable w i then Some { index = i; right = 0; missing = 0; unnoted = 0 } else None) c.indexes in
   let documents = ref 0 and unreadable = ref 0 and invalid = ref 0 and misplaced = ref 0 in
-  let by_id = Place.by_id w c and takes doc = Option.fold ~none:true ~some:(fun v -> Validation.takes v doc) c.validation in
+  let by_id = Place.by_id w c and fits doc = Option.fold ~none:true ~some:(fun v -> Validation.judge v doc = Fits) c.validation in
   let one (place, bytes) =
     if !documents mod 256 = 0 then Catalog.keep_pace w;
     incr documents;
     match Codec.decode bytes with
     | doc ->
       if by_id && Index.id (Option.value ~default:Bson.Null (Bson.get doc "_id")) <> place then incr misplaced;
-      if not (takes doc) then incr invalid;
+      if not (fits doc) then incr invalid;
       List.iter (look w ~place doc) counted
     | exception Codec.Malformed _ -> incr unreadable
   in

@@ -32,11 +32,12 @@ val source : t -> Bson.t
 val fields : t -> string list option
 (** The top-level fields the answer depends on; [None] when that is the whole document. *)
 
-val is_of_fields : t -> bool
-(** Whether each part is about one field, and none about several, as [$expr] and [$jsonSchema] are. *)
-
 val position : t -> Bson.t -> int option
 (** The element that made a matching document match: what [$] stands for in an update or a projection. *)
+
+val check_positional : t -> unit
+(** For a projection with [$], beside which no condition may be about more than one field.
+    @raise Refused.Refused for [$expr], [$jsonSchema] and [$text] *)
 
 type near = { field : string; centre : Geo.centre; others : t  (** what else is asked *) }
 

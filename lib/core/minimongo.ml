@@ -175,26 +175,27 @@ let with_id t doc =
 let move s at ?before ?after () = Option.map (fun (i : Indexes.t) -> i.move ~at ~before ~after) s.indexes
 let replacing s at before after = { s with docs = Docs.replace at after s.docs; indexes = move s at ~before ~after () }
 
-let placing s key doc = { s with docs = Docs.add doc s.docs; ids = Entries.add key (Docs.next s.docs) s.ids; indexes = move s (Docs.next s.docs) ~after:doc () }
+let placing s doc =
+  let id = id_of doc and at = Docs.next s.docs in
+  match Entries.add ~alone:true (Key_codec.encode id) at s.ids with
+  | ids -> { s with docs = Docs.add doc s.docs; ids; indexes = move s at ~after:doc () }
+  | exception Entries.Taken -> Refused.duplicate ~index:"_id_" [ id ]
 
-let adding s doc =
-  Limits.check doc;
+let adding way s doc =
+  Limits.check way doc;
   if not (valid s doc) then Refused.invalid doc;
-  let id = id_of doc in
-  let key = Key_codec.encode id in
-  if Entries.find key s.ids <> None then Refused.duplicate ~index:"_id_" [ id ];
-  placing s key doc
+  placing s doc
 
 let insert t doc =
   commit t (fun s ->
       let doc = Calendar.stamp (with_id t doc) in
-      (adding s doc, [ inserted (Docs.next s.docs) doc ], Diff.id_to_string (id_of doc)))
+      (adding Insert s doc, [ inserted (Docs.next s.docs) doc ], Diff.id_to_string (id_of doc)))
 
 let put t doc =
   commit t (fun s ->
       let doc = with_id t doc in
       match place_of s (id_of doc) with
-      | None -> (adding s doc, [ inserted (Docs.next s.docs) doc ], ())
+      | None -> (adding Insert s doc, [ inserted (Docs.next s.docs) doc ], ())
       | Some at ->
         let old = Docs.find s.docs at in
         if Bson.same old doc then (s, [], ())
@@ -206,14 +207,14 @@ let rewrite t ?insert (q : Observer.query) change =
       match (List.of_seq (placed s q), insert) with
       | [], Some insert ->
         let doc = with_id t (insert ()) in
-        (adding s doc, [ inserted (Docs.next s.docs) doc ], [ (None, doc) ])
+        (adding Upsert s doc, [ inserted (Docs.next s.docs) doc ], [ (None, doc) ])
       | found, _ ->
         let one (s, events, changed) (at, old) =
           let doc = change old in
           let changed = (Some old, doc) :: changed in
           if doc == old then (s, events, changed)
           else begin
-            Limits.check doc;
+            Limits.check Update doc;
             (* what was not valid before may stay so *)
             if valid s old && not (valid s doc) then Refused.invalid doc;
             (replacing s at old doc, updated at old doc :: events, changed)
@@ -292,9 +293,9 @@ let again (s, places, events) (w : Live.written) =
   let at = Option.value ~default:w.place (Places.find_opt w.place places) in
   let is_there old = Docs.find s.docs at == old in
   match (w.before, w.after) with
-  | None, Some doc when place_of s w.id = None ->
+  | None, Some doc ->
     let place = Docs.next s.docs in
-    (placing s (Key_codec.encode w.id) doc, Places.add w.place place places, { w with place } :: events)
+    (placing s doc, Places.add w.place place places, { w with place } :: events)
   | Some old, Some doc when is_there old -> (replacing s at old doc, places, { w with place = at } :: events)
   | Some old, None when is_there old -> (fst (removing (s, []) (at, old)), places, { w with place = at } :: events)
   | _ -> raise Conflict
