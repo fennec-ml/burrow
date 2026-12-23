@@ -46,6 +46,17 @@ let%test_unit "a table of many entries, to its end" =
       check "backwards" (read ~rev:true () = List.rev all);
       check "the first of them" (read ~most:777 () = List.filteri (fun i _ -> i < 777) all))
 
+let%test_unit "records of any size, at any place" =
+  with_store (fun store ->
+      for seed = 1 to 12 do
+        Random.init seed;
+        write store (fun txn ->
+            let t = Store.db txn (string_of_int seed) in
+            (* now and then what is put into a page fills it to the last byte *)
+            let size () = if Random.int 10 = 0 then Random.int 8000 else Random.int 60 in
+            for _ = 1 to 3000 do Store.put txn t (Printf.sprintf "%05d" (Random.int 5000)) (String.make (size ()) 'x') done)
+      done)
+
 let%test_unit "a reader keeps its state, and is used again" =
   with_store (fun store ->
       let t = filled store in
@@ -100,4 +111,64 @@ let%test_unit "a full map refuses the write and nothing else" =
       write store (fun txn -> Store.put txn t "again" big);
       Store.close store)
 
-let () = exit (run ())
+(* ---- a file that outgrows its addresses ------------------------------------------------------------ *)
+
+(* One that can have a gigabyte begins with the addresses for one megabyte. *)
+let growing dir = Store.open_ ~map_size:(1 lsl 30) ~durability:No_sync dir
+let key = Printf.sprintf "%06d"
+let value n = String.make 4000 (Char.chr (97 + (n mod 26)))
+let fill store t from until = write store (fun txn -> for n = from to until - 1 do Store.put txn t (key n) (value n) done)
+let is_whole txn t n = Store.entries txn t = n && Seq.for_all2 (fun n (k, v) -> k = key n && v = value n) (Seq.ints 0) (Store.entries_of txn t Store.everything)
+
+let%test_unit "a file outgrows its addresses, while others read" =
+  let dir = directory () in
+  Unix.mkdir dir 0o700;
+  let store = growing dir in
+  let t = write store (fun txn -> Store.db txn "t") in
+  fill store t 0 100;
+  let over = Atomic.make false in
+  let read () =
+    while not (Atomic.get over) do
+      Store.read store (fun txn -> let n = Random.int (Store.entries txn t) in if Store.get txn t (key n) <> Some (value n) then failwith (key n))
+    done
+  in
+  let readers = List.init 2 (fun _ -> Domain.spawn read) in
+  Store.read store (fun old ->
+      let half = Seq.drop 50 (Store.entries_of old t Store.everything) in
+      for k = 1 to 19 do fill store t (k * 100) ((k + 1) * 100) done;
+      fill store t 2000 6000;
+      check "whoever began before has what was there" (is_whole old t 100 && Seq.length half = 50));
+  Atomic.set over true;
+  List.iter Domain.join readers;
+  check "it is all there" (Store.read store (fun txn -> is_whole txn t 6000));
+  Store.close store;
+  let store = growing dir in
+  let t = write store (fun txn -> Store.db txn "t") in
+  check "also when it is opened anew" (Store.read store (fun txn -> is_whole txn t 6000));
+  Store.close store
+
+let%test_unit "a file outgrows its addresses because of another process" =
+  let dir = directory () in
+  Unix.mkdir dir 0o700;
+  let store = growing dir in
+  let t = write store (fun txn -> Store.db txn "t") in
+  let filled_by_another from until =
+    let this = Sys.executable_name in
+    let env = Array.append (Unix.environment ()) [| Printf.sprintf "BURROW_CHILD=%d %d %s" from until dir |] in
+    let pid = Unix.create_process_env this [| this |] env Unix.stdin Unix.stdout Unix.stderr in
+    let rec ended () = match Unix.waitpid [] pid with _, status -> status | exception Unix.Unix_error (EINTR, _, _) -> ended () in
+    check "it ended well" (ended () = WEXITED 0)
+  in
+  filled_by_another 0 1000;
+  check "to read" (Store.read store (fun txn -> is_whole txn t 1000));
+  filled_by_another 1000 5000;
+  fill store t 5000 5100;
+  check "and to write" (Store.read store (fun txn -> is_whole txn t 5100));
+  Store.close store
+
+let child from until dir =
+  let store = growing dir in
+  fill store (write store (fun txn -> Store.db txn "t")) from until;
+  Store.close store
+
+let () = match Sys.getenv_opt "BURROW_CHILD" with Some about -> Scanf.sscanf about "%d %d %s" child | None -> exit (run ())

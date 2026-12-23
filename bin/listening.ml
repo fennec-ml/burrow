@@ -38,4 +38,5 @@ let start log server ~net (settings : Settings.t) =
   let port = List.fold_left host settings.port settings.hosts in
   let file (directory, permissions) = with_permissions permissions (fun () -> ignore (on (`Unix (Printf.sprintf "%s/mongodb-%d.sock" directory port)))) in
   Option.iter file settings.socket;
-  say 23016 "Waiting for connections" [ ("port", Int port); ("ssl", String (if tls = None then "off" else "on")) ]
+  say 23016 "Waiting for connections" [ ("port", Int port); ("ssl", String (if tls = None then "off" else "on")) ];
+  port

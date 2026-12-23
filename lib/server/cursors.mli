@@ -18,6 +18,7 @@ type cursor = private {
   session : string option;
   transaction : int64 option;
   snapshot : Snapshots.state option;
+  asked : Bson.t;  (** see {!Stable.asked} *)
   source : source;
   bytes : int;
   no_timeout : bool;
@@ -32,7 +33,8 @@ val create : unit -> t
 val new_id : t -> int64
 
 val add :
-  t -> id:int64 -> ns:string -> owner:string -> ?session:string -> ?transaction:int64 -> ?snapshot:Snapshots.state -> ?no_timeout:bool -> ?left:float -> source -> unit
+  t -> id:int64 -> ns:string -> owner:string -> ?session:string -> ?transaction:int64 -> ?snapshot:Snapshots.state -> asked:Bson.t -> ?no_timeout:bool ->
+  ?left:float -> source -> unit
 (** @raise Query.Refused.Refused (146) if there are too many, or they hold too much *)
 
 val find : t -> owner:string -> int64 -> cursor option

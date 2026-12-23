@@ -21,7 +21,7 @@ val directory : ?sync:bool -> string -> string
     @param sync waits until it is on the disk *)
 
 val open_ : ?map_size:int -> ?max_dbs:int -> ?durability:durability -> string -> t
-(** [map_size], in bytes, is the most the file can grow to: address space, not memory or disk. A terabyte unless given. *)
+(** [map_size], in bytes, is the most the file can grow to, 64 terabytes unless given. It costs nothing before the file does. *)
 
 exception Closed
 
@@ -125,8 +125,12 @@ val first : ?rev:bool -> _ txn -> db -> Raw.t option
 val estimate : _ txn -> db -> range -> int
 (** See {!Scan.estimate}. *)
 
-val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
-(** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
+val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> ?ending:(Scan.t -> unit) -> Scan.part list -> Scan.t * (unit -> unit)
+(** See {!Scan.open_}. It is closed with the transaction, or before that with the function; [ending] may look at it once more then. *)
+
+val nearest :
+  _ txn -> records:db -> at_once:int -> ?ending:(Near.t -> unit) -> Near.way -> Query.Geo.centre -> Near.t * (unit -> unit)
+(** See {!Near.open_}, and [scan] for the end of it. *)
 
 val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> range -> Scan.t * (unit -> unit)
 (** One range of one table. *)

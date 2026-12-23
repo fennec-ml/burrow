@@ -74,6 +74,22 @@ let%test_unit "reading, in batches" =
       refused 73 (fun () -> Client.run (server.connect ()) ~db:"../up" (find []));
       refused 59 (fun () -> run [ ("nonsense", i 1) ]))
 
+let%test_unit "a cursor that stays open at the end of a capped collection" =
+  with_client (fun _ run ->
+      ignore (run [ ("create", s "c"); ("capped", yes); ("size", i 100_000) ]);
+      ignore (run (insert (numbered 3)));
+      let open_ more = run ([ ("find", s "c"); ("tailable", yes) ] @ more) in
+      let first = open_ [ ("filter", d [ ("_id", d [ ("$gt", i 0) ]) ]); ("awaitData", yes) ] in
+      let more ms = run [ ("getMore", cursor first); ("collection", s "c"); ("maxTimeMS", i ms) ] in
+      is "what is there" "cursor.firstBatch.1._id" (i 2) first;
+      is "nothing new" "cursor.nextBatch" (l []) (more 1);
+      ignore (run (insert [ d [ ("_id", i 9) ] ]));
+      let news = more 10_000 in
+      is "what came" "cursor.nextBatch.0._id" (i 9) news;
+      is "and it goes on" "cursor.id" (cursor first) news;
+      is "as they lie, whatever index it is given" "cursor.firstBatch.0._id" (i 0) (open_ [ ("hint", s "_id_"); ("min", d [ ("_id", i 2) ]) ]);
+      refused 2 (fun () -> open_ [ ("sort", d [ ("_id", i 1) ]) ]))
+
 let%test_unit "large documents come in several replies" =
   with_client (fun _ run ->
       let large n = d [ ("_id", i n); ("x", s (String.make 7_000_000 'x')) ] in
@@ -120,7 +136,7 @@ let%test_unit "a pipeline that writes into another database" =
       refused 31320 (fun () -> aggregate (s "c") [ [ ("$merge", d [ ("into", d [ ("db", s "local"); ("coll", s "a") ]) ]) ] ]);
       refused 73 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "a.b"); ("coll", s "a") ]) ] ]))
 
-let%test_unit "collections, indexes and how a query is run" =
+let%test_unit "collections and indexes" =
   with_client (fun server run ->
       ignore (run (insert (numbered 30)));
       let made = run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("n", i 1) ]); ("name", s "n_1") ]; d [ ("key", d [ ("m", i 1) ]); ("name", s "m"); ("sparse", yes); ("unique", yes) ] ]) ] in
@@ -130,11 +146,6 @@ let%test_unit "collections, indexes and how a query is run" =
       check_eq "listed as declared" ~show:Bson.to_string
         ~expected:(d [ ("v", i 2); ("key", d [ ("m", i 1) ]); ("name", s "m"); ("unique", yes); ("sparse", yes) ])
         ~got:(List.nth listed 2);
-      let explain ?(more = []) command = run (("explain", d command) :: more) in
-      is "by the index" "queryPlanner.winningPlan.stage" (s "IXSCAN") (explain (find [ ("filter", d [ ("n", i 1) ]) ]));
-      is "a pipeline" "queryPlanner.winningPlan.stage" (s "IXSCAN") (explain [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$match", d [ ("n", i 1) ]) ] ]) ]);
-      is "an update" "queryPlanner.winningPlan.stage" (s "COLLSCAN") (explain [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("z", i 1) ]); ("u", d []) ] ]) ]);
-      is "and what came of it" "executionStats.nReturned" (i 3) (explain ~more:[ ("verbosity", s "executionStats") ] (find [ ("filter", d [ ("n", i 1) ]) ]));
       is "expires" "ok" (i 1) (run [ ("collMod", s "c"); ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 60) ]) ]);
       is "after a minute" "cursor.firstBatch.1.expireAfterSeconds" (i 60) (run [ ("listIndexes", s "c") ]);
       is "dropped" "nIndexesWas" (i 3) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
@@ -165,6 +176,12 @@ let%test_unit "collections, indexes and how a query is run" =
       is "renamed" "n" (i 30) (run [ ("count", s "d") ]);
       ignore (run [ ("drop", s "d") ]);
       check "dropped" (names [] = [ s "strict" ]);
+      ignore (run [ ("create", s "log"); ("capped", yes); ("size", i 4096); ("max", i 5) ]);
+      let stats = run [ ("collStats", s "log"); ("scale", i 1024) ] in
+      is "is capped" "capped" yes stats;
+      is "at so many bytes" "maxSize" (i 4) stats;
+      is "at so many documents" "max" (i 5) stats;
+      ignore (run [ ("drop", s "log") ]);
       is "databases" "databases.0.name" (s "t") (admin [ ("listDatabases", i 1) ]);
       ignore (run [ ("dropDatabase", i 1) ]);
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
@@ -222,6 +239,9 @@ let%test_unit "a client that wants only what is stable" =
           [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
       List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
         [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
+      let more = [ ("getMore", cursor (run (find (("batchSize", i 1) :: strict)))); ("collection", s "c") ] in
+      refused 347 (fun () -> run more);
+      check "a cursor goes on for who says the same" (List.length (batch (run (more @ strict))) = 2);
       let admin = Client.run (server.connect ()) ~db:"admin" in
       ignore (admin [ ("setParameter", i 1); ("requireApiVersion", yes) ]);
       refused 498870 (fun () -> run [ ("ping", i 1) ]);

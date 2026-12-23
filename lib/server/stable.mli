@@ -4,3 +4,10 @@
 val check : name:string -> Bson.t -> unit
 (** @param name of the command, which has other names too
     @raise Query.Refused.Refused (323) for a command that is not in it, or a field or a stage *)
+
+val asked : Bson.t -> Bson.t
+(** What a command says of it: [{apiVersion: "1", apiStrict: true}]. *)
+
+val check_same : Bson.t -> by:string -> Bson.t -> unit
+(** What belongs together has to say the same: [check_same cmd ~by:"the cursor-creating command" before], which is what that [asked].
+    @raise Query.Refused.Refused (347) *)

@@ -32,6 +32,11 @@ let%test_unit "numbers out of their range" =
       (2, find [ ("skip", i (-1)) ]); (2, [ ("dbStats", i 1); ("scale", long Int64.max_int) ]); (2, [ ("aggregate", Float 1.5); ("pipeline", l []); ("cursor", d []) ]) ];
   all_refused ~db:"admin" [ (26823, [ ("killOp", i 1); ("op", long Int64.min_int) ]); (2, [ ("killOp", i 1); ("op", Float 1.5) ]); (0, [ ("killOp", i 1); ("op", i (-5)) ]) ]
 
+let%test_unit "what a find cannot be, and so not be explained" =
+  let one = d [ ("a", i 1) ] in
+  let wrong = [ (51176, [ ("min", one); ("max", d [ ("b", i 1) ]) ]); (291, [ ("min", one) ]); (51174, [ ("max", one); ("hint", s "_id_") ]); (9, [ ("awaitData", yes) ]); (2, [ ("tailable", yes) ]) ] in
+  all_refused (List.concat_map (fun (code, more) -> [ (code, find more); (code, [ ("explain", d (find more)) ]) ]) wrong)
+
 let%test_unit "names" =
   let distinct key = [ ("distinct", s "c"); ("key", s key); ("query", d [ ("b", d [ ("$exists", yes) ]) ]) ] in
   all_refused
@@ -54,8 +59,7 @@ let%test_unit "collections and indexes" =
   let make ?(on = "a") more = [ ("createIndexes", s "c"); ("indexes", l [ d (("key", d [ (on, i 1) ]) :: more) ]) ] in
   all_refused
     [ (72, index []); (72, index [ ("name", s "x") ]); (72, index [ ("name", s "a_1"); ("expireAfterSeconds", i (-1)) ]); (27, index [ ("name", s "x"); ("expireAfterSeconds", i 1) ]);
-      (2, index [ ("name", s "_id_"); ("hidden", yes) ]); (72, index [ ("name", s "_id_"); ("expireAfterSeconds", i 1) ]); (0, index [ ("name", s "a_1"); ("hidden", no) ]);
-      (0, index [ ("name", s "a_1"); ("expireAfterSeconds", i 1_000_000) ]); (48, [ ("create", s "c"); ("validator", d [ ("$nope", i 1) ]) ]); (0, [ ("create", s "c") ]);
+      (0, index [ ("name", s "a_1"); ("expireAfterSeconds", i 1_000_000) ]); (72, index [ ("name", s "a_1"); ("unique", yes) ]); (2, index [ ("name", s "_id_"); ("hidden", yes) ]); (48, [ ("create", s "c"); ("validator", d [ ("$nope", i 1) ]) ]); (0, [ ("create", s "c") ]);
       (85, make [ ("name", s "a_1") ]); (85, make [ ("name", s "b") ]); (86, make [ ("name", s "a_1"); ("sparse", yes) ]); (0, make [ ("name", s "b"); ("sparse", yes) ]);
       (67, make ~on:"y" [ ("name", s "x"); ("expireAfterSeconds", nan) ]); (197, make [ ("name", s "x"); ("nope", i 1) ]);
       (68, [ ("createIndexes", s "new"); ("indexes", l [ d [ ("key", d [ ("z", i 1) ]); ("name", s "z") ]; d [ ("key", d [ ("z", i 1) ]); ("name", s "z") ] ]) ]);
@@ -68,7 +72,7 @@ let%test_unit "what there is not" =
   all_refused
     (List.map (fun cmd -> (72, cmd))
        [ find [ ("collation", d [ ("locale", s "de") ]) ]; [ ("profile", i 1) ]; [ ("create", s "x"); ("capped", yes) ]; find [ ("returnKey", yes) ];
-         find [ ("min", d [ ("a", i 1) ]); ("hint", s "a_1") ]; [ ("collMod", s "c"); ("index", d [ ("name", s "a_1"); ("prepareUnique", yes) ]) ] ])
+         [ ("collMod", s "c"); ("index", d [ ("name", s "a_1"); ("prepareUnique", yes) ]) ] ])
 
 let%test_unit "how sure a write is to be" =
   let with_ w = [ ("delete", s "c"); ("deletes", l [ d [ ("q", d [ ("a", i 9) ]); ("limit", i 0) ] ]); ("writeConcern", d [ ("w", w) ]) ] in

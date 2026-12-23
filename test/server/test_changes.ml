@@ -54,8 +54,10 @@ let%test_unit "what happens to a collection" =
       let from name n = kinds (watch run ~more:[ (name, get (Printf.sprintf "cursor.nextBatch.%d._id" n) last) ]) in
       same "which comes again after the drop" [ "invalidate" ] (from "resumeAfter" 0);
       refused 260 (fun () -> from "resumeAfter" 1);
+      let new_one = watch run ~more:[ ("startAfter", get "cursor.nextBatch.1._id" last) ] in
+      same "after which a new one can begin" [] (kinds new_one);
       ignore (run (insert (i 7)));
-      same "and after which a new one can begin" [ "insert 7" ] (from "startAfter" 1);
+      same "and again, from where it was" [ "insert 7" ] (kinds (watch run ~more:[ ("startAfter", get "cursor.postBatchResumeToken" new_one) ]));
       refused 40647 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("x", i 1) ]) ]);
       refused 9 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("_data", s "xy") ]) ]))
 
@@ -83,16 +85,18 @@ let%test_unit "in all databases" =
 
 let%test_unit "it waits for something to happen" =
   with_server (fun server ->
-      let one = Client.run (server.connect ()) ~db:"t" and other = Client.run (server.connect ()) ~db:"t" in
+      let one = Client.run (server.connect ()) ~db:"t" and other = Client.run (server.connect ()) in
       ignore (one (insert (i 0)));
       let id = cursor (watch one) in
+      let waits () = get "inprog.0.op" (other ~db:"admin" [ ("currentOp", i 1); ("op", s "getmore") ]) = s "getmore" in
+      let other = other ~db:"t" in
       let start = Unix.gettimeofday () in
       same "for so long" [] (kinds (next one id ~wait:100));
       check "at least" (Unix.gettimeofday () -. start >= 0.1);
       Eio.Fiber.both
         (fun () -> same "and no longer" [ "insert 1" ] (kinds (next one id ~wait:10_000)))
         (fun () ->
-          Eio_unix.sleep 0.05;
+          while not (waits ()) do Eio_unix.sleep 0.005 done;
           refused 143 (fun () -> next other id);
           ignore (other (insert (i 1)))))
 

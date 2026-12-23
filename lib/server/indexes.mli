@@ -19,4 +19,5 @@ val drop : Ask.t -> Answer.t
 val change_fields : Fields.t
 
 val change : Ask.t -> Engine.collection -> Bson.t -> (string * Bson.t) list * (string * Bson.t) list
-(** What [collMod] says about one: as {!Engine.modify} takes it, and what to answer when it is done. *)
+(** What [collMod] says about one: the options for {!Burrow.Engine.modify}, and what to answer when that is done.
+    @raise Query.Refused.Refused *)

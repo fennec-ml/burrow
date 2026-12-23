@@ -61,6 +61,7 @@ const topics = {
     }
   },
   aggregate: (p) => batch({ aggregate: "docs", pipeline: p, cursor: {} }),
+  stages: (c) => batch({ aggregate: c.from, pipeline: c.ask, cursor: {} }, typed),
   output: (p) => {
     refill("target", documents.target);
     run({ aggregate: "docs", pipeline: p, cursor: {} });

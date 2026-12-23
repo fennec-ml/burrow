@@ -2,4 +2,4 @@
     [{$zip: {inputs: [[1, 2], ["a", "b"]]}}] is [[[1, "a"], [2, "b"]]]. *)
 
 val find : string -> (Term.call -> Term.t) option
-(** The operator of this name, as ["$add"]. *)
+(** The operator of this name, as ["$slice"]. *)
