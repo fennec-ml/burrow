@@ -2,6 +2,7 @@ type severity = Info | Warning | Error | Fatal | Debug
 
 type t = {
   settings : Settings.log;
+  on_terminal : bool;
   mutable out : Unix.file_descr;
   mutable written : int;
   recent : string Queue.t;
@@ -30,7 +31,7 @@ let make (settings : Settings.log) =
       if (not settings.append) && Sys.file_exists file then put_aside file;
       open_ file ~append:settings.append
   in
-  { settings; out; written = 0; recent = Queue.create (); warnings = [] }
+  { settings; on_terminal = settings.file = None && Unix.isatty out; out; written = 0; recent = Queue.create (); warnings = [] }
 
 let rotate t =
   match t.settings.file with
@@ -78,13 +79,29 @@ let write_out t line =
   in
   go 0
 
+(* ---- for a person ------------------------------------------------------------------------------------------ *)
+
+(* Who has started it on a terminal wants to hear what goes wrong, who logs in, and what is slow. All that a program waits for, and the connections that
+   come and go, would hide it; what is to know at the start and at the end is told in other words. Those with small numbers are Burrow's own. *)
+let is_for_people severity component id ~startup = (not startup) && component <> "CONTROL" && (severity <> Info || List.mem component [ "ACCESS"; "COMMAND" ]) || id < 4
+
+let plain ~at message fields =
+  let t = Unix.localtime at in
+  let fields = match fields with [] -> "" | fields -> " " ^ Ejson.to_relaxed_string (Bson.Document fields) in
+  Printf.sprintf "%02d:%02d:%02d %s%s\n" t.tm_hour t.tm_min t.tm_sec message fields
+
+let tell t text = if t.on_terminal then write_out t (text ^ "\n"); t.on_terminal
+
+(* ---- both ------------------------------------------------------------------------------------------------------ *)
+
 let say t ?(severity = Info) ?(startup = false) component id ~context message fields =
-  let line = line ~utc:t.settings.utc ~at:(Unix.gettimeofday ()) severity component id ~context message fields ~startup in
+  let at = Unix.gettimeofday () in
+  let line = line ~utc:t.settings.utc ~at severity component id ~context message fields ~startup in
   t.written <- t.written + 1;
   Queue.push line t.recent;
   if Queue.length t.recent > kept then ignore (Queue.pop t.recent);
   if startup then t.warnings <- line :: t.warnings;
-  write_out t line
+  if not t.on_terminal then write_out t line else if is_for_people severity component id ~startup then write_out t (plain ~at message fields)
 
 let recent t = function
   | "global" -> Some (t.written, List.of_seq (Queue.to_seq t.recent))

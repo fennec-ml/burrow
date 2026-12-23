@@ -2,8 +2,8 @@
 
 type t
 
-exception Unusable of string
-(** With the words of [mongod], by which programs that start one know what is wrong. *)
+exception Unusable of { name : string; why : string }
+(** With the name that [mongod] has for it, by which programs that start one know what is wrong. *)
 
 val open_ : string -> t
 (** @raise Unusable if there is no such directory, another server has it, or it is that of a MongoDB *)

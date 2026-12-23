@@ -5,15 +5,46 @@ tools stay as they are.
 
 {1 Start it}
 
-It is one file, for Linux and macOS, that needs nothing else on the machine. The releases have it, and [opam install burrow] builds it.
+It is one file, for Linux and macOS, on arm64 and x86-64, that needs nothing else on the machine:
 
 {v
-burrow --dbpath /var/lib/burrow
-burrow --memory                      keeps nothing, for tests
+curl -fsSL "https://github.com/fennec-ml/burrow/releases/latest/download/burrow-$(uname -s)-$(uname -m).tar.gz" | tar xz
+sudo mv burrow/burrow /usr/local/bin/
+v}
+
+[SHA256SUMS] beside it has its checksum. [opam install burrow] builds it from source, and there is an image, see below. Then
+
+{v
+burrow --memory                              keeps nothing, for tests
+mkdir data && burrow --dbpath data           keeps it in this directory
+v}
+
+and [mongosh] and every driver find it on [localhost:27017]. On a terminal it says in a few lines what is to know, and anywhere else its log is that of a [mongod].
+[burrow --help] has the options, and [burrow ping] says whether it answers.
+
+In a container:
+
+{v
 docker run -d -p 27017:27017 -v data:/data/db ghcr.io/fennec-ml/burrow
 v}
 
-Then [mongosh] and every driver find it on [localhost:27017]. [burrow --help] has the options, and [burrow ping] says whether it answers.
+On a Linux with [systemd], [/etc/systemd/system/burrow.service] starts it with the machine:
+
+{v
+[Unit]
+Description=Burrow
+After=network.target
+
+[Service]
+ExecStart=/usr/local/bin/burrow --dbpath /var/lib/burrow
+DynamicUser=yes
+StateDirectory=burrow
+LimitNOFILE=64000
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+v}
 
 {1 In the place of a mongod}
 
@@ -102,5 +133,6 @@ On an Apple M5 with other programs running, against [mongod] 8.3.3:
 {1 The log and signals}
 
 The log has the lines of a [mongod], in JSON, with the same numbers for the same events: 23016 says that it waits for connections, 51803 that a command was slow.
+Only on a terminal it has plain words instead, and no more than what somebody wants to hear there; [burrow | cat] shows all of it.
 [SIGUSR1] begins a new file. [SIGTERM], [SIGINT] and the command [shutdown] end it as soon as all clients have their answers, and a second signal at once. After a
 crash it goes on where it was, with nothing to repair.

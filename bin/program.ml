@@ -4,12 +4,15 @@ let wrong_options = 2
 let say fmt = Printf.printf (fmt ^^ "\n%!")
 
 let help =
-  "Burrow, a database that speaks MongoDB's protocol, as a program of its own.\n\n\
-   Usage:\n\
-  \  burrow [options]              serves the databases of a directory, with the options of mongod\n\
-  \  burrow ping [options]         says whether the server with these options answers\n\
-  \  burrow container [options]    does what the image mongo does with its environment, and serves\n\n"
-  ^ Options.help
+  let usage =
+    [ ("burrow --dbpath DIR", "serves the databases in this directory, on port 27017 of this machine");
+      ("burrow --memory", "the same, and keeps nothing after its end"); ("burrow --dbpath DIR --shutdown", "ends the server that has this directory");
+      ("burrow ping [options]", "says whether the server with these options answers");
+      ("burrow container [options]", "does what the image mongo does with its environment, and serves") ]
+  in
+  String.concat "\n\n"
+    [ "Burrow, a database that takes the place of a MongoDB server, in one program."; String.concat "\n" (List.map Options.line usage);
+      "It has the options of mongod, and its configuration file."; Options.help; "More about it: https://github.com/fennec-ml/burrow" ]
 
 (* JSON as people read it *)
 let rec indented depth (v : Json.t) =
@@ -23,7 +26,9 @@ let rec indented depth (v : Json.t) =
   | List vs -> all "[" "]" (List.map (indented (depth + 1)) vs)
   | v -> Json.to_string v
 
-let version = Printf.sprintf "db version v%s\nBuild Info: %s" Burrow_server.version (indented 0 (Ejson.to_relaxed_json Serve.build))
+(* programs that start a mongod read the first line *)
+let version =
+  Printf.sprintf "db version v%s\nBurrow %s, in the place of it\nBuild Info: %s" Burrow_server.version Version.text (indented 0 (Ejson.to_relaxed_json Serve.build))
 
 (* ---- ending another one ------------------------------------------------------------------------------ *)
 

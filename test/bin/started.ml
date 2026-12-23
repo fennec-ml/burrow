@@ -38,13 +38,19 @@ type t = { pid : int; said : string; mutable code : int option }
 
 let program = Filename.concat (Sys.getcwd ()) "../../bin/main.exe"
 
-(** @param files how many it may have open, connections among them *)
-let start ?(called = "burrow") ?(env = []) ?files args =
+(* what gives a program a terminal, with other arguments on each system *)
+let script = "/usr/bin/script"
+let on_terminal args = if Sys.file_exists "/proc" then [ "-qec"; Filename.quote_command program args; "/dev/null" ] else "-q" :: "/dev/null" :: program :: args
+
+(** @param files how many it may have open, connections among them
+    @param terminal somebody reads what it says *)
+let start ?(called = "burrow") ?(env = []) ?files ?(terminal = false) args =
   let said = Filename.concat (directory ()) "said" in
   let output = Unix.openfile said [ O_CREAT; O_WRONLY; O_APPEND; O_CLOEXEC ] 0o600 and nothing = Unix.openfile "/dev/null" [ O_RDONLY; O_CLOEXEC ] 0 in
   let set = List.map (fun (name, value) -> name ^ "=" ^ value) env in
   let program, args =
     match files with
+    | None when terminal -> (script, "script" :: on_terminal args)
     | None -> (program, called :: args)
     | Some n -> ("/bin/sh", "sh" :: "-c" :: Printf.sprintf "ulimit -n %d && exec \"$0\" \"$@\"" n :: program :: args)
   in

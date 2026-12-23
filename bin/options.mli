@@ -3,7 +3,13 @@
     One can stand on the command line, as [--dbpath /data], or in a configuration file, as [storage.dbPath: /data]. In here it
     goes by the second. *)
 
-type kind = Flag | Whole | Octal | Number | Text | Mode  (** of the profiler, which is a number on the command line and a word in a file *)
+type kind =
+  | Flag
+  | Whole
+  | Octal
+  | Number
+  | Text of string  (** and what {!help} calls it: [DIR] or [FILE] *)
+  | Mode  (** of the profiler, which is a number on the command line and a word in a file *)
 
 type use =
   | Used
@@ -35,3 +41,6 @@ val about_mongod : string
 (** Why some of them make no difference. *)
 
 val help : string
+
+val line : string * string -> string
+(** One line of it: how something is written, and in a second column what it does. *)

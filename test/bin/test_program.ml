@@ -10,7 +10,7 @@ let%test_unit "it says what it is" =
   check "as mongod does" (String.starts_with ~prefix:"db version v" said);
   let code, said = outcome [ "--help" ] in
   check_eq "help" ~expected:0 ~got:code;
-  says "it names the options" "--dbpath TEXT" said
+  says "it names the options" "--dbpath DIR" said
 
 let%test_unit "it starts, answers, ends, and has kept everything" =
   let dir = directory () and pid_file = Filename.concat (directory ()) "pid" in
@@ -94,6 +94,15 @@ let%test_unit "in the background" =
   let code, said = shutdown () in
   check_eq "there is none any more" ~expected:1 ~got:code;
   says "and that is said" "There doesn't seem to be a server running" said
+
+let%test_unit "on a terminal it says in plain words where it is, and how it ends" =
+  need_ports ();
+  if not (Sys.file_exists script) then skip "needs script";
+  let t = start ~terminal:true [ "--memory"; "--port"; "0"; "--nounixsocket" ] in
+  Fun.protect ~finally:(fun () -> signal t Sys.sigkill; ignore (code t)) (fun () ->
+      until t "it is there" (fun () -> if contains "Ctrl-C ends it." (said t) then Some () else None);
+      says "what to type" "mongosh mongodb://127.0.0.1:" (said t);
+      check "nothing for programs" (entries (said t) = []))
 
 let%test_unit "whether it answers" =
   need_ports ();

@@ -1,8 +1,8 @@
 type t = { path : string; lock : Unix.file_descr; temporary : bool; was_in_use : bool }
 
-exception Unusable of string
+exception Unusable of { name : string; why : string }
 
-let unusable fmt = Printf.ksprintf (fun why -> raise (Unusable why)) fmt
+let unusable name fmt = Printf.ksprintf (fun why -> raise (Unusable { name; why })) fmt
 let ( / ) = Filename.concat
 
 (* It has the name that it has with mongod, for there are programs that remove it. *)
@@ -17,16 +17,15 @@ let lock path =
   let fd =
     try Unix.openfile file [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o600
     with Unix.Unix_error (e, _, _) ->
-      unusable
-        "DBPathInUse: Unable to create/open the lock file: %s (%s). Ensure the user executing mongod is the owner of the lock file and has the appropriate \
-         permissions."
-        file (Unix.error_message e)
+      unusable "DBPathInUse"
+        "Unable to create/open the lock file: %s (%s). Ensure the user executing mongod is the owner of the lock file and has the appropriate permissions." file
+        (Unix.error_message e)
   in
   match Unix.lockf fd F_TLOCK 0 with
   | () -> fd
   | exception Unix.Unix_error (e, _, _) ->
     Unix.close fd;
-    unusable "DBPathInUse: Unable to lock the lock file: %s (%s). Another mongod instance is already running on the %s directory" file (Unix.error_message e) path
+    unusable "DBPathInUse" "Unable to lock the lock file: %s (%s). Another mongod instance is already running on the %s directory" file (Unix.error_message e) path
 
 let holder fd =
   ignore (Unix.lseek fd 0 SEEK_SET);
@@ -45,14 +44,12 @@ let is_directory path = match Unix.stat path with { st_kind = S_DIR; _ } -> true
 
 let open_ path =
   if not (is_directory path) then
-    unusable
-      "NonExistentPath: Data directory %s not found. Create the missing directory or specify another path using (1) the --dbpath command line option, or (2) by \
-       adding the 'storage.dbPath' option in the configuration file."
-      path;
+    unusable "NonExistentPath"
+      "there is no directory %s. Create it, name another one with --dbpath (storage.dbPath in a configuration file), or use --memory to keep nothing" path;
   if Sys.file_exists (path / "WiredTiger.wt") then
-    unusable
-      "UnsupportedFormat: %s has the files of a MongoDB, which Burrow does not read. Let the MongoDB run there once more, write its data out with mongodump, start \
-       Burrow with an empty directory, and read them in with mongorestore."
+    unusable "UnsupportedFormat"
+      "%s has the files of a MongoDB, which Burrow does not read. Let the MongoDB run there once more, write its data out with mongodump, start Burrow with an empty \
+       directory, and read them in with mongorestore."
       path;
   let lock = lock path in
   let was_in_use = holder lock <> None in
