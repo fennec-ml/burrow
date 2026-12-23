@@ -38,7 +38,7 @@ typedef struct {
   run **next; /* of a part, those that are not at their end: a queue */
   uint32_t live;
   uint32_t each; /* only one document for all keys that begin with the same values, so many */
-  uint32_t nulls; /* bit by bit, the values that must not be null for that */
+  uint64_t nulls; /* bit by bit, the values that must not be null for that */
   uint32_t together; /* so many documents are looked up at once */
   int once, ended;
   size_t steps, documents; /* what was looked at */
@@ -400,9 +400,10 @@ value burrow_scan_admits(value values, value whole, value key, value id) {
 value burrow_scan_open(value txn, value records, value how, value capacity, value parts) {
   size_t n_parts = 0, n_runs = 0, merging = 0;
   counted asked = { 0 };
-  const uint32_t each = (uint32_t)Long_val(Field(how, 1)), nulls = (uint32_t)Long_val(Field(how, 2));
+  const uint32_t each = (uint32_t)Long_val(Field(how, 1));
+  const uint64_t nulls = Long_val(Field(how, 2));
   uint32_t compared = each;
-  while (compared < 32 && nulls >> compared) compared++;
+  while (compared < 64 && nulls >> compared) compared++;
   for_each(p, parts) {
     size_t runs = 0;
     n_parts++;

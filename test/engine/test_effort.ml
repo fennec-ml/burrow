@@ -84,6 +84,14 @@ let%test_unit "one document of each group" =
       costs "only of the first ones" (10, 100) [ stage "$sort" [ ("a", up); ("c", down) ]; d [ ("$limit", i 100) ]; stage "$group" [ ("_id", s "$c") ]; d [ ("$limit", i 10) ] ];
       costs "a group for each document" (3000, 3005) [ stage "$group" [ ("_id", s "$c") ] ])
 
+let%test_unit "one document of each group, by as many fields as an index can have" =
+  let names = List.init 32 (Printf.sprintf "f%d") in
+  with_docs (List.init 1000 (fun n -> d (("_id", i n) :: List.map (fun name -> (name, i (n mod 4))) names))) (fun db c ->
+      index db c (List.map (fun name -> (name, up)) names);
+      let effort = Effort.make () in
+      let groups = Engine.aggregate db ~effort c [ d [ ("$group", d [ ("_id", d (List.map (fun name -> (name, s ("$" ^ name))) names)) ]) ] ] in
+      check_eq "4 of 1000" ~show:(fun (n, documents) -> Printf.sprintf "%d groups, %d documents" n documents) ~expected:(4, 4) ~got:(List.length groups, Effort.documents effort))
+
 let%test_unit "what a pipeline takes" =
   with_docs docs (fun db c ->
       index db c [ ("a", up) ];
