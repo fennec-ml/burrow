@@ -90,8 +90,8 @@ docker run -d -p 27017:27017 -v data:/data/db ghcr.io/fennec-ml/burrow
 ```
 
 The program `burrow` takes the place of a `mongod`. It has the options, the configuration file, the users, the log and the exit codes of one, so `mongosh`,
-drivers, `mongodump`, Docker Compose, Testcontainers, `mongodb-memory-server` and Meteor stay as they are. It is one file of 11 MB for Linux and macOS, answers
-14 ms after its start, and idles with 14 MB of memory. A page of the [documentation](https://ocaml.org/p/burrow/latest/doc/server.html) says how to change over, and
+drivers, `mongodump`, Docker Compose, Testcontainers, `mongodb-memory-server` and Meteor stay as they are. It is one file of 14 MB for Linux and macOS, answers
+21 ms after its start, and idles with 13 MB of memory. A page of the [documentation](https://ocaml.org/p/burrow/latest/doc/server.html) says how to change over, and
 what is different.
 
 ## How fast
@@ -101,17 +101,17 @@ same machine:
 
 | | memory | disk | `mongod` |
 |---|--:|--:|--:|
-| find by `_id` | 0.7 | 1.6 | 137 |
-| find 10 by an index | 1.9 | 9 | 174 |
-| 20 of a sorted feed | 3.6 | 15 | 139 |
-| count 4000 by an index | 2 | 44 | 706 |
-| look at all of them | 1150 | 4330 | 4570 |
-| group all of them | 2730 | 4680 | 5030 |
-| insert | 4 | 50 | 96 |
-| update by `_id` | 4 | 35 | 114 |
+| find by `_id` | 0.7 | 1.3 | 120 |
+| find 10 by an index | 2.1 | 4.9 | 145 |
+| 20 of a sorted feed | 3.3 | 6.1 | 157 |
+| count 4000 by an index | 2.3 | 3.1 | 787 |
+| look at all of them | 536 | 489 | 5060 |
+| group all of them | 1540 | 930 | 5920 |
+| insert | 3.1 | 11 | 122 |
+| update by `_id` | 3.3 | 8.2 | 145 |
 
-The writes here do not wait for the disk. One that does takes as long as the disk, 8 ms on this one, and with 1000 writers at once it is
-14 µs for each. `dune exec --release bench/databases.exe` and `bench/engine.exe` measure your machine.
+The writes here do not wait for the disk. One that does takes as long as the disk, 4 ms on this one, and with 1000 writers at once it is
+12 µs for each. `dune exec --release bench/databases.exe` and `bench/engine.exe` measure your machine.
 
 ## In the browser
 

@@ -87,15 +87,15 @@ On an Apple M5 with other programs running, against [mongod] 8.3.3:
 {t
 |                                            | [burrow] | [mongod] |
 |--------------------------------------------|---------:|---------:|
-| the program                                |    11 MB |   167 MB |
-| from its start to the first answer         |    14 ms |  1700 ms |
-| memory, idle                               |    14 MB |   102 MB |
-| processor time of a [find] by [_id]        |    41 µs |    87 µs |
-| of the first 20 in a sorted feed           |    70 µs |   167 µs |
-| of counting 4000 by an index               |    48 µs |   770 µs |
-| of grouping 20 000                         |   5.8 ms |  12.2 ms |
-| of an [insertOne], with four indexes       |    71 µs |   105 µs |
-| of an [updateOne] by [_id]                 |    46 µs |    96 µs |
+| the program                                |    14 MB |   167 MB |
+| from its start to the first answer         |    21 ms |   415 ms |
+| memory, idle                               |    13 MB |    41 MB |
+| processor time of a [find] by [_id]        |    31 µs |    45 µs |
+| of the first 20 in a sorted feed           |    31 µs |    65 µs |
+| of counting 4000 by an index               |    38 µs |   495 µs |
+| of grouping 20 000                         |   1.3 ms |   4.3 ms |
+| of an [insertOne], with four indexes       |    30 µs |    37 µs |
+| of an [updateOne] by [_id]                 |    29 µs |    49 µs |
 }
 
 {1 The log and signals}

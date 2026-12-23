@@ -164,16 +164,16 @@ whose results are your own objects, while these here are copies:
 
 | | burrow | mingo |
 |---|--:|--:|
-| look at every document for two fields | 3.9 | 4.6 |
-| the same as a filter of plain objects | 3.7 | 4.3 |
-| `$or` with a nested field and an array | 6.4 | 9.0 |
-| the first 20 of all, sorted by two fields | 5.0 | 8.7 |
-| all of them, sorted by a date | 55 | 36 |
-| `$match`, `$group` and `$sort` | 6.4 | 4.3 |
-| insert all of them | 38 | |
-| find 1000 by their `_id` | 7 | |
-| update 1000 by their `_id` | 7 | |
-| the same with a live query of the first 20 | 10 | |
+| look at every document for two fields | 1.4 | 2.1 |
+| the same as a filter of plain objects | 1.9 | 2.1 |
+| `$or` with a nested field and an array | 2.6 | 4.1 |
+| the first 20 of all, sorted by two fields | 1.7 | 3.5 |
+| all of them, sorted by a date | 39 | 14 |
+| `$match`, `$group` and `$sort` | 2.2 | 2.0 |
+| insert all of them | 17 | |
+| find 1000 by their `_id` | 2.1 | |
+| update 1000 by their `_id` | 2.7 | |
+| the same with a live query of the first 20 | 3.1 | |
 
 `dune build @test/js/speed` in the repository measures it on your machine.
 
