@@ -204,6 +204,8 @@
 => {"docs":[{"_id":{"$numberInt":"1"},"a":[{"k":{"$numberInt":"1"},"v":{"$numberInt":"1"}},{"k":{"$numberInt":"2"},"v":{"$numberInt":"9"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
 {"d":{"a":[{"k":1,"v":1},{"k":2,"v":1}]},"q":{"a":{"$elemMatch":{"k":2}}},"u":{"$inc":{"a.$.v":9}}}
 => {"docs":[{"_id":{"$numberInt":"1"},"a":[{"k":{"$numberInt":"1"},"v":{"$numberInt":"1"}},{"k":{"$numberInt":"2"},"v":{"$numberInt":"10"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[0,1]},"q":{"a.":1},"u":{"$set":{"a.$":9}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"0"},{"$numberInt":"9"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
 {"d":{"a":[1,2]},"q":{},"u":{"$set":{"a.$":0}}}
 => {"error":{"$numberInt":"2"}}
 {"d":{"a":[1,2]},"u":{"$inc":{"a.$[]":1}}}

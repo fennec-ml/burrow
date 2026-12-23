@@ -83,13 +83,13 @@ let find kind c q =
   let found = kind.find c (Backend.query ~selector ?sort ?skip:(B.get_int q "skip") ?limit:(B.get_int q "limit") ?fields ()) in
   if fields = None then ids found else B.array found
 
+let distinct kind c q = B.array (kind.distinct c (Option.get (B.get_string q "key")) (field q "q"))
+
 (* the documents come with the question *)
 let matching kind c q =
   kind.clear c;
   List.iteri (fun i d -> kind.insert c (B.Document (("_id", B.int i) :: B.fields d))) (Option.get (B.get_list q "docs"));
-  find kind c q
-
-let distinct kind c q = B.array (kind.distinct c (Option.get (B.get_string q "key")) (field q "q"))
+  (if B.get q "key" = None then find else distinct) kind c q
 
 (* whether each index can be made, and each document goes in then *)
 let indexes kind ~fresh q =
