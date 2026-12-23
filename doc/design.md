@@ -74,7 +74,8 @@ Where one transaction writes many documents, what they have in the indexes waits
 ends. Then it goes down in the order of the index: each page is written once, and gets full. An index that lets a key be there once cannot wait, for the next
 document has to know.
 
-A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context.
+A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context,
+or by its thread where there is no scheduler.
 
 ## A read
 

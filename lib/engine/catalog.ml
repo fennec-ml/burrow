@@ -65,8 +65,8 @@ type +'m work = {
   constraint 'm = [< `R | `W ]
 
 let work ?(log = Oplog.nothing) txn =
-  { txn; created = []; gone = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None; clash = None;
-    invalid = None; misfit = None; unchecked = false; verbatim = false; written = 0; gathered = [] }
+  { txn; created = []; gone = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None;
+    clash = None; invalid = None; misfit = None; unchecked = false; verbatim = false; written = 0; gathered = [] }
 
 (* ---- what has changed -------------------------------------------------------------------------------- *)
 
@@ -107,6 +107,7 @@ let settle w =
 
 let to_write index = index.table
 let to_read w index = if List.mem_assq index w.gathered then invalid_arg "Catalog: an index is read that is not settled"; index.table
+let index_named c name = List.find_opt (fun i -> String.equal i.spec.name name) c.indexes
 
 (* what it is in memory is still what it was before this transaction, which has to be so for the readers *)
 let refuse_gone w c =

@@ -24,8 +24,9 @@ let none _ = []
 let outside name = Outside (Printf.sprintf "Cannot run '%s' in a multi-document transaction." name)
 
 let command ?(also = []) ?(about = its_database) ?(admin = false) ?(levels = Concerns.Only_local) ?transaction ?(retryable = false) ?(counts = Some Counts.Command)
-    ?(needed = []) ?(others = false) name kind fields run =
+    ?(needed = []) ?(others = false) ?(meant = false) name kind fields run =
   let transaction = Option.value ~default:(outside name) transaction in
+  let fields, run = if meant then (Meant.field :: fields, Meant.first run) else (fields, run) in
   { name; also; kind; about; admin; levels; transaction; retryable; counts; fields = Fields.make ~needed ~others (Options.fields @ fields); run }
 
 let nothing _ = []
@@ -49,7 +50,7 @@ let count_in_transaction =
 let without_meaning_there = Outside "This command is not supported in transactions"
 
 let reading =
-  [ command "find" Reads ~levels:All ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
+  [ command "find" Reads ~meant:true ~levels:All ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
     command "count" Reads ~levels:All_but_snapshot ~transaction:(Outside count_in_transaction) Reading.count_fields Reading.count;
     command "distinct" Reads ~levels:All ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
     command "aggregate" (Perhaps_writes Pipelines.writes) ~about:Pipelines.databases ~levels:All ~transaction:Inside ~counts:(Some Query) Pipelines.fields
@@ -66,17 +67,17 @@ let writing =
 
 let collections =
   [ command "create" Writes ~transaction:Inside Creating.fields Creating.create;
-    command "collMod" Writes Altering.fields Altering.change;
+    command "collMod" Writes ~meant:true Altering.fields Altering.change;
     command "convertToCapped" Writes Altering.cap_fields Altering.cap;
     command "cloneCollectionAsCapped" Writes Altering.copy_fields Altering.copy;
-    command "drop" Writes [] Collections.drop;
+    command "drop" Writes ~meant:true [] Collections.drop;
     command "dropDatabase" Writes Collections.drop_database_fields Collections.drop_database;
     command "renameCollection" Writes ~admin:true ~about:(fun ask -> [ fst (Collections.renamed ask) ]) ~needed:[ "to" ] Collections.rename_fields Collections.rename;
     command "listCollections" Reads Collections.list_fields Collections.list;
     command "listDatabases" Reads ~admin:true Collections.databases_fields Collections.databases;
-    command "createIndexes" Writes ~transaction:Inside ~needed:[ "indexes" ] Indexes.create_fields Indexes.create;
+    command "createIndexes" Writes ~meant:true ~transaction:Inside ~needed:[ "indexes" ] Indexes.create_fields Indexes.create;
     command "listIndexes" Reads Indexes.list_fields Indexes.list;
-    command "dropIndexes" ~also:[ "deleteIndexes" ] Writes ~needed:[ "index" ] Indexes.drop_fields Indexes.drop;
+    command "dropIndexes" ~also:[ "deleteIndexes" ] Writes ~meant:true ~needed:[ "index" ] Indexes.drop_fields Indexes.drop;
     command "createSearchIndexes" Reads ~others:true [] Indexes.search;
     command "updateSearchIndex" Reads ~others:true [] Indexes.search;
     command "dropSearchIndex" Reads ~others:true [] Indexes.search;

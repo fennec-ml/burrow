@@ -96,6 +96,7 @@ val table : _ work -> collection -> Store.db option
 
 val kind : _ work -> collection -> Kind.t
 val usable : _ work -> index -> bool
+val index_named : collection -> string -> index option
 
 (** {2 Entries of indexes that wait}
 

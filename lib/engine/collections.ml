@@ -6,15 +6,13 @@ type collection = Catalog.collection
 
 let existing t w name = Catalog.existing ~within:w t.catalog name
 let described (spec : Key.spec) = Bson.doc (Key.description spec)
-let options w (c : collection) = Create_options.all (Catalog.kind w c) ~images:c.images c.validation
+let options ?temporary w (c : collection) = Create_options.all ?temporary (Catalog.kind w c) ~images:c.images c.validation
 let uuid_value uuid = Bson.Binary { subtype = 4; data = uuid }
 
 (* ---- indexes --------------------------------------------------------------------------------------------------- *)
 
-let index_named (c : collection) name = List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes
-
 let forget_index t w (c : collection) name =
-  match index_named c name with
+  match Catalog.index_named c name with
   | None -> false
   | Some index -> Catalog.drop_index t.catalog w c index; true
 
@@ -82,7 +80,7 @@ let meant = function
 (* and what was said of it before *)
 let change_index t (w : work) (c : collection) given =
   let name = Option.value ~default:"" (Bson.get_string given "name") in
-  match index_named c name with
+  match Catalog.index_named c name with
   | None -> Refused.refuse 27 "cannot find index %s for ns %s" name c.name
   | Some i when not (Catalog.usable w i) -> Refused.refuse 117 "the index %s is being built" name
   | Some i ->
@@ -90,8 +88,11 @@ let change_index t (w : work) (c : collection) given =
     let changes = List.concat_map meant given in
     let same = List.filter (fun (option, _) -> not (List.mem_assoc option changes)) described in
     let spec = Key.of_description (Document (same @ changes)) in
-    if spec.unique && (not i.spec.unique) && fst (Reader.alike w c i ~bytes:1) <> [] then
-      Refused.refuse 359 "Cannot convert the index to unique. Please resolve conflicting documents before running collMod again.";
+    if spec.unique && not i.spec.unique then begin
+      Catalog.settle w;
+      if fst (Reader.alike w c i ~bytes:1) <> [] then
+        Refused.refuse 359 "Cannot convert the index to unique. Please resolve conflicting documents before running collMod again."
+    end;
     Catalog.set_spec t.catalog w c i spec;
     let was (option, _) =
       match List.assoc_opt option described with
@@ -152,7 +153,7 @@ let rename t w name ~replace (into : collection) =
 let begin_anew t w name (like : collection) kind =
   let c = Catalog.passing t.catalog name in
   make t w c like.validation ~images:like.images kind;
-  Write.command t w c [ ("create", Create_options.all ~temporary:true kind ~images:c.images c.validation) ];
+  Write.command t w c [ ("create", options ~temporary:true w c) ];
   c
 
 let fill_index t w c index = Build.fill t (Build.within w) c index

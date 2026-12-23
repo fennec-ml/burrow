@@ -12,13 +12,22 @@ let unsupported name level why =
 
 let is_of_snapshot cmd = Fields.text (Fields.object_ cmd "readConcern") "level" = Some "snapshot"
 
-let time cmd name = match Bson.get (Fields.object_ cmd "readConcern") name with Some (Timestamp { t; i }) -> Some (Clock.make t i) | _ -> None
-let time_of cmd = time cmd "atClusterTime"
+let time said name = match Bson.get said name with Some (Timestamp { t; i }) -> Some (Clock.make t i) | _ -> None
+let time_of cmd = time (Fields.object_ cmd "readConcern") "atClusterTime"
+let after cmd = time (Fields.object_ cmd "readConcern") "afterClusterTime"
+
+(* It may have heard of a later time than this server, and says so. *)
+let check_after cmd after =
+  (match Fields.text (Fields.object_ cmd "readConcern") "level" with
+   | None | Some ("local" | "majority" | "snapshot") -> ()
+   | Some _ -> Refused.refuse 72 "afterClusterTime field can be set only if level is equal to majority, local, or snapshot");
+  let heard = Option.value ~default:Clock.none (time (Fields.object_ cmd "$clusterTime") "clusterTime") in
+  Snapshots.check_time "afterClusterTime" after ~now:(max heard (Clock.now ()))
 
 let check_time cmd ~in_transaction =
-  let there = Fields.there (Fields.object_ cmd "readConcern") in
+  Option.iter (check_after cmd) (after cmd);
   if time_of cmd <> None then begin
-    if there "afterClusterTime" then
+    if after cmd <> None then
       Refused.refuse 72
         "Specifying a timestamp for readConcern snapshot in a causally consistent session is not allowed. See https://docs.mongodb.com/manual/core/read-isolation-consistency-recency/#causal-consistency";
     if not (is_of_snapshot cmd) then Refused.refuse 72 "atClusterTime field can be set only if level is equal to snapshot";
@@ -42,7 +51,7 @@ let check_read (server : Server.t) cmd ~name ~levels ~in_transaction =
 
 (* What a client has heard of is to be there for it, also if it is just being written. *)
 let catch_up (server : Server.t) cmd ~db =
-  Option.iter (fun after -> Option.iter (fun e -> Engine.settle e (min after (Clock.now ()))) (Server.find server db)) (time cmd "afterClusterTime")
+  Option.iter (fun after -> Option.iter (fun e -> Engine.settle e (min after (Clock.now ()))) (Server.find server db)) (after cmd)
 
 (* ---- of a write ----------------------------------------------------------------------------------------------- *)
 
