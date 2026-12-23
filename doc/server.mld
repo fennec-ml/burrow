@@ -61,7 +61,10 @@ by itself. Without them it is three days, and no more than a gigabyte. Pre- and 
 {- It is one server. There are no other members, no elections and no shards.}
 {- It runs no JavaScript: [$where], [$function], [$accumulator] and [mapReduce] are refused.}
 {- Encrypted fields are not there, nor is what only Atlas has, such as [$search] and [$vectorSearch].}
-{- A database lets one write happen at a time. They are short, and a read never waits for them.}
+{- A database lets one write happen at a time. They are short, and a read never waits for them. A unique index of a large collection takes long, and nobody
+   else writes to its database until it is there.}
+{- A command may take a gigabyte of memory, and is refused then (146). A single stage has no limit of its own, and [allowDiskUse] makes no difference, for nothing
+   is sorted or grouped in files.}
 {- A database has at most 4096 collections and indexes.}
 {- [serverStatus] and its like tell what there is to tell, and that is nothing of WiredTiger.}
 {- A [collation] can name all languages that MongoDB has. Four rare orders are refused: Chinese by [big5han], [gb2312han] and [zhuyin], and Korean by [searchjl].}

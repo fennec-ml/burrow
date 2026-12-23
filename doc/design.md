@@ -97,6 +97,13 @@ Where one transaction writes many documents, what they have in the indexes waits
 ends. Then it goes down in the order of the index: each page is written once, and gets full. An index that lets a key be there once cannot wait, for the next
 document has to know.
 
+An index of a collection with many documents is built while others write. It is in the catalog from the beginning, as one that is not finished: no query uses
+it, and whoever writes keeps its entries right. Those of the documents that were there before are gathered, sorted, and written in their order. If another
+process writes meanwhile, which knows nothing of what is gathered here, they are entered document by document. In the end one transaction makes all usable that
+were asked for together, and writes them into the log. So a build is a row of short transactions, and can end after each of them: when the time of its command is
+over, or when the index is dropped, or its collection. What there is of it is dropped then. One whose process has ended is finished by the next that opens the
+database. A unique index is built in a single transaction, and nobody else writes until it is there.
+
 `$out` and `$merge` write while the pipeline still reads, so that a large result is never in memory as a whole. Only a pipeline that reads what its
 `$merge` writes, or what its transaction has written before, comes to its end first. An update or a removal of many reads some
 of them, writes those, and goes on behind them. Where an index leads to them, in which a change can move them, it knows the keys of all before it changes the
