@@ -1,20 +1,20 @@
-/* LMDB as Burrow uses it. mdb.c is as it was released, but for what mdb.awk says. It is taken in here as a whole, for it keeps
-   most functions to itself, and leaves.c, between.c, sound.c and pages.c need some of them. A part of what it asks the system for
-   is answered in another way: its pages are written by disk.c, its two locks among processes are those of lock.c, in the place of
-   named semaphores, and what every key and every page needs has a quicker way here. */
+/* LMDB as Burrow uses it. mdb.c is as it was released, but for what mdb.awk says. It is taken in here as a whole, and midl.c with it,
+   for it keeps most functions to itself, and leaves.c, between.c, sound.c and pages.c need some of them. A part of what it asks the
+   system for is answered in another way: its pages are written by disk.c, its two locks among processes are those of lock.c, in the
+   place of named semaphores, and what every key and every page needs has a quicker way here. */
 
 #define _GNU_SOURCE 1
 
 #include <errno.h>
 #include <fcntl.h>
 #include <semaphore.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
 #include "bytes.h"
 #include "env.h"
+#include "memory.h"
 
 static ssize_t write_pages(MDB_env *, const struct iovec *parts, int n, off_t at);
 static burrow_lock *lock_named(MDB_env *, const char *name, int first);
@@ -65,7 +65,8 @@ static void *clean(size_t size) {
 #define CACHELINE 128 /* as Apple's are; and so a lock file is not taken for one that has LMDB's own locks */
 
 #define memcmp compare_bytes
-#define malloc clean
+#undef malloc
+#define malloc(size) clean(size)
 #define pwrite(fd, data, size, at) write_page(env, data, size, at)
 #define writev(fd, parts, n) write_pages(env, parts, n, wpos)
 #define lseek(fd, at, whence) ((whence) == SEEK_SET ? 0 : lseek(fd, at, whence))
@@ -81,6 +82,7 @@ static void *clean(size_t size) {
 #undef memcmp
 #undef memmove
 #undef malloc
+#define malloc(size) burrow_malloc(size)
 #undef pwrite
 #undef writev
 #undef lseek
@@ -90,6 +92,8 @@ static void *clean(size_t size) {
 #undef sem_unlink
 #undef sem_wait
 #undef sem_post
+
+#include "midl.c"
 
 /* ---- the parts ---- */
 

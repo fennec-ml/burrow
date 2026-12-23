@@ -36,8 +36,11 @@ let guarded f x =
   | L.Error (n, _) when n = L.map_full -> raise Full_disk
   | L.Error (28, _) (* ENOSPC, on Linux and macOS *) -> raise Full_disk
 
+(* ENFILE and EMFILE: that has nothing to do with the disk, and passes *)
+let no_file_to_open n = n = 23 || n = 24
+
 (* what the system said once is said again to everybody who wants to write *)
-let not_failed f x = try f x with L.Error (n, why) when n > 0 -> raise (Disk_failed why)
+let not_failed f x = try f x with L.Error (n, why) when n > 0 && not (no_file_to_open n) -> raise (Disk_failed why)
 
 let rec directory ?(sync = false) dir =
   if not (Sys.file_exists dir) then begin

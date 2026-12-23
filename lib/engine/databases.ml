@@ -99,7 +99,7 @@ let open_in t ?log name dir =
   let refuse ?(code = 38) why = Query.Refused.refuse code "the database %s cannot be opened: %s" name why in
   match Engine.open_ ~sw:t.sw ~name ~durability:t.durability ~above:bell ?log dir with
   | engine -> engine
-  | exception Burrow_lmdb.Error ((23 | 24) (* ENFILE and EMFILE *), why) -> refuse ~code:too_many_files why
+  | exception Burrow_lmdb.Error (n, why) when Store.no_file_to_open n -> refuse ~code:too_many_files why
   | exception (Burrow_lmdb.Error (_, why) | Engine.Other_format why | Query.Refused.Refused (_, why)) -> refuse why
   | exception (Store.Damaged as e) -> refuse (Printexc.to_string e)
 

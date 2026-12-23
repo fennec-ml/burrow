@@ -29,9 +29,13 @@ function put(from, to,    at) {
   # Tables are in the first one only, and not in one another.
   put("rc = mdb_env_cwalk(my, &db.md_root, ni->mn_flags & F_DUPDATA);", "rc = flags ? MDB_CORRUPTED : mdb_env_cwalk(my, &db.md_root, F_SUBDATA);")
 
+  # Without memory for a page there is none to write to, and what a transaction in another one has is freed once.
+  put("ret->mp_flags = 0;", "if (ret) ret->mp_flags = 0;")
+  put("/* mt_rpages belongs to parent */", "txn->mt_u.dirty_list = NULL; /* by mdb_txn_end */")
+
   # There can be pages that nobody uses, and burrow_copy says how many the copy has.
   put("rc = MDB_INCOMPATIBLE;	/* page leak or corrupt DB */", "rc = MDB_SUCCESS;")
   print
 }
 
-END { exit changes != 18 }
+END { exit changes != 20 }

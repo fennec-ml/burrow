@@ -216,17 +216,22 @@ static int wait_for(burrow_env *b, uint64_t id) {
   return rc;
 }
 
-/* ---- for who writes ------------------------------------------------------------------------------------------------- */
+/* ---- for who writes, and who waits ----------------------------------------------------------------------------------- */
+
+/* What a reader needs is taken before a state is to be saved, for these two can be told that there is none. The thread can only say that it
+   has failed, as if that had been the disk. */
+static int reserve(burrow_env *b, MDB_txn **reader) {
+  if (*reader) return 0;
+  const int rc = burrow_begin_read(b, reader);
+  if (!rc) mdb_txn_reset(*reader);
+  return rc;
+}
 
 /* Each process that writes keeps the pages of the last saved state itself, for all others can end any time. So whoever
    wrote before has kept them, too. Only if nothing was saved yet, the newest state has to be, before it is changed. */
 static int pin(burrow_env *b, uint64_t newest, int wait) {
   int rc = start(b);
-  if (rc) return rc;
-  if (!b->pin) {
-    if ((rc = burrow_begin_read(b, &b->pin))) return rc;
-    mdb_txn_reset(b->pin);
-  }
+  if (rc || (rc = reserve(b, &b->pin)) || (rc = reserve(b, &b->next))) return rc;
   uint64_t id = synced(b);
   if (!id) {
     if (!wait) return EBUSY;
@@ -266,6 +271,7 @@ int burrow_syncer_wait(burrow_env *b, uint64_t id) {
   }
   pthread_mutex_lock(&b->mutex);
   int rc = start(b);
+  if (!rc) rc = reserve(b, &b->next);
   if (!rc) rc = wait_for(b, id);
   pthread_mutex_unlock(&b->mutex);
   return rc;

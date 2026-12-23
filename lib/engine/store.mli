@@ -20,6 +20,9 @@ exception Damaged
 (** A part of the file that was needed is not as it was written: a disk or another program has changed it. Nothing of a write remains then, and
     what does not need this part goes on. *)
 
+val no_file_to_open : int -> bool
+(** Of a [Burrow_lmdb.Error]: whether it says that no more files can be open, which passes. *)
+
 val directory : ?sync:bool -> string -> string
 (** Makes it if it is not there, and gives its real path.
     @param sync waits until it is on the disk *)
