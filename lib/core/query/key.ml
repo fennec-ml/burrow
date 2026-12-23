@@ -259,6 +259,12 @@ let text_document (spec : spec) (text : Text_index.t) ~id doc =
     let values = List.map value spec.fields in
     Some { Text_index.id; prefix = fst (Text_index.prefix (List.filteri (fun at _ -> at < text.before) values)); value = doc }
 
+let reads (spec : spec) =
+  let own = List.map (fun (f : field) -> f.path.name) spec.fields in
+  let texts = Option.fold ~none:(Some []) ~some:(fun (text : Text_index.t) -> text.reads) spec.text in
+  let filter = Option.fold ~none:(Some []) ~some:(fun (_, filter) -> Matcher.fields filter) spec.partial in
+  match (texts, filter) with Some texts, Some filter -> Some (own @ texts @ filter) | _ -> None
+
 let untouched (spec : spec) before after =
   let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in
   spec.partial = None && List.for_all (fun (f : field) -> same f.path.name) spec.fields

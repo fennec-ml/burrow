@@ -36,7 +36,7 @@ function burrow_pattern(regex) {
 
 // Which characters have a property of Unicode, from which to which. JavaScript has tables of them for its own patterns, but only
 // answers for one character after the other. Behind the third plane nearly all blocks are the same throughout. For MongoDB the name
-// of a script means all that is written with it, and categories have no long names.
+// of a script means all that is written with it, categories have no long names, and any case will do.
 
 //Provides: burrow_properties
 var burrow_properties = Object.create(null);
@@ -50,10 +50,13 @@ function burrow_property(name) {
       return new RegExp("\\p{" + property + "}", "u");
     } catch (_) {}
   };
-  var is_short = name.length < 3;
-  var category = pattern("gc=" + (is_short ? name.charAt(0).toUpperCase() + name.slice(1).toLowerCase() : name));
-  if (/^(gc|General_Category)=|^Assigned$/.test(name) || (category && !is_short)) return 0;
-  var inside = category || pattern("scx=" + name) || pattern(name);
+  var words = name.replace(/[ -]/g, "_").replace(/[a-z]+/gi, function (word) {
+    return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+  });
+  var script = /^Sc(ript|x|ript_?Extensions)?[=:](.*)/.exec(words);
+  var category = pattern("gc=" + words);
+  if (/^(Gc|General_?Category)[=:]|^Assigned$/.test(words) || (category && name.length > 2)) return 0;
+  var inside = script ? pattern((/^(ript)?$/.test(script[1] || "") ? "sc=" : "scx=") + script[2]) : category || pattern("scx=" + words) || pattern(name) || pattern(words);
   if (!inside) return 0;
   var ranges = 0;
   var end = -1;

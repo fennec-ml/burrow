@@ -78,5 +78,8 @@ val text_document : spec -> Text_index.t -> id:string -> Bson.t -> Text_index.do
 (** What a text index is given of one, if it speaks of it.
     @raise Refused.Refused for an array in an ordinary field *)
 
+val reads : spec -> string list option
+(** The top-level fields of a document that its entries depend on; [None] if that is all of it. *)
+
 val untouched : spec -> Bson.t -> Bson.t -> bool
 (** Whether an update left alone all that the index looks at. Says no when in doubt. *)

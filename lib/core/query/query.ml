@@ -5,6 +5,7 @@ module Sorter = Sorter
 module Best = Best
 module Expr = Expr
 module Aggregate = Aggregate
+module Nearby = Nearby
 module Output = Output
 module Schema = Schema
 module Geo = Geo

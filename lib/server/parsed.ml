@@ -9,7 +9,9 @@ let together : Bson.t list -> Bson.t = function [] -> Document [] | [ one ] -> o
 (* MongoDB has the kinds of conditions in an order of its own, and those of one kind by the fields they are about. *)
 let order =
   [ "$or"; "$and"; "$elemMatch"; "$size"; "$eq"; "$lte"; "$lt"; "$gt"; "$gte"; "$regex"; "$mod"; "$exists"; "$in"; "$bitsAllSet"; "$bitsAllClear"; "$bitsAnySet";
-    "$bitsAnyClear"; "$not"; "$nor"; "$type" ]
+    "$bitsAnyClear"; "$not"; "$nor"; "$type"; "$geoWithin"; "$within"; "$geoIntersects"; "$near"; "$nearSphere" ]
+
+let is_near : Bson.t -> bool = function Document [ (_, Document ((("$near" | "$nearSphere"), _) :: _)) ] -> true | _ -> false
 
 let place : Bson.t -> int * string = function
   | Document [ (field, Document ((operator, _) :: _)) ] when Bson.is_operator_key operator ->
@@ -98,6 +100,8 @@ and part (name, (v : Bson.t)) : Bson.t list =
   | "$nor", Array l -> none (List.map conditions l)
   | name, v when Bson.is_operator_key name -> [ doc name v ]
   | field, Regex { pattern; options } -> [ regex field pattern options ]
+  (* the distances beside it belong to it *)
+  | field, v when is_near (doc field v) -> [ doc field v ]
   | field, Document ((operator, _) :: _ as operators) when Bson.is_operator_key operator -> List.concat_map (operator_of field operators) operators
   | field, v -> [ on field "$eq" v ]
 

@@ -12,6 +12,7 @@ type t = {
   looks_for : Stages.asked;
   selector : Bson.t;  (** with what the index asks that was named *)
   staged : Staged.t option;  (** if it is done as a pipeline: an [aggregate], and whatever reads a view *)
+  near : bool;  (** a pipeline that begins with [$geoNear], which is a search in an order of its own *)
   rest : Bson.t list;  (** the stages behind *)
   output : Bson.t option;  (** the last one, if it writes what comes out *)
 }

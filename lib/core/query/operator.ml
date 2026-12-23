@@ -89,7 +89,7 @@ let elements ?(code = 2) name (v : Bson.t) =
 
 let rec uses name (selector : Bson.t) =
   match selector with
-  | Document l -> List.exists (fun (k, v) -> k = name || (List.mem k [ "$and"; "$or"; "$nor" ] && uses name v)) l
+  | Document l -> List.exists (fun (k, v) -> match k with "$and" | "$or" | "$nor" -> uses name v | _ -> String.equal k name) l
   | Array l -> List.exists (uses name) l
   | _ -> false
 

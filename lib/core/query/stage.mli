@@ -38,7 +38,3 @@ val sort : ?vars:Expr.vars -> Bson.t -> string list * (int option -> Flow.stage)
 (** With the paths that it sorts by. *)
 
 val sample : Bson.t -> Flow.stage
-
-val geo_near : ?vars:Expr.vars -> ?indexes:Key.spec list -> Bson.t -> Bson.t * (int option -> Flow.stage)
-(** With a selector for the documents that count. If the spec has no [key], the only one of the [indexes] that is for places tells
-    where these are; it is looked for when the stage is made. *)
