@@ -22,13 +22,16 @@ type part = {
 
 type how = {
   once : bool;  (** leaves out a document that was there already *)
-  each : int;  (** only one document that passes, for all keys that begin with the same values, so many; 0 for all of them. Not for merged runs *)
+  each : int;
+      (** only one document that passes, for all keys that begin with the same values, so many; 0 for all of them. Not for merged runs, and the [values]
+          of the run have to tell of so many which way they are turned *)
   whole : int;  (** a key with so many bytes before the id may have lost its end *)
 }
 
 val open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> how -> at_once:int -> part list -> t
 (** The parts, one after the other. No more than [at_once] documents are given in one go. To be closed before the transaction
-    ends. *)
+    ends.
+    @raise Invalid_argument if a run has fewer values than [each] *)
 
 val close : t -> unit
 val at_end : t -> bool

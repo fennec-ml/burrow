@@ -254,8 +254,9 @@ let more_indexes c =
   refused "the same name for another index" 86 (fun () -> ensure_index c ~name:"at" ~keys ~unique:false ~sparse:false)
 
 (* along a street that goes to the east, a hundredth of a degree from one to the next *)
+let at lng lat = doc [ ("type", str "Point"); ("coordinates", Bson.array [ Float lng; Float lat ]) ]
+
 let places c =
-  let at lng lat = doc [ ("type", str "Point"); ("coordinates", Bson.array [ Float lng; Float lat ]) ] in
   ensure_index c ~name:"at" ~keys:(doc [ ("at", str "2dsphere") ]) ~unique:false ~sparse:false;
   ensure_index c ~name:"kind" ~keys:(doc [ ("kind", int 1); ("at", str "2dsphere") ]) ~unique:false ~sparse:false;
   let house n = doc [ ("_id", str (Printf.sprintf "%02d" n)); ("kind", str (if n mod 3 = 0 then "cafe" else "shop")); ("at", at (7. +. (0.01 *. float_of_int n)) 50.) ] in
@@ -384,6 +385,7 @@ let refused_inside c =
   within "a write that is refused is the end of it, even if that is caught" 11000 (fun () -> ignore (insert c (id "a")));
   within "one of several" 11000 (fun () -> ignore (write c ~ordered:false [ Insert (id "a"); Insert (id "d") ]));
   within "or a query" 2 (fun () -> ignore (count c (doc [ ("a", doc [ ("$no", int 1) ]) ])));
+  within "or a pipeline that writes" 263 (fun () -> ignore (aggregate c [ doc [ ("$out", str "copy") ] ]));
   transaction (fun () ->
       ignore (insert_many c [ id "b"; id "c" ]);
       ignore (write c [ one (id "b") (set [ ("n", int 1) ]); Remove { selector = id "c"; multi = false } ]);
@@ -418,6 +420,17 @@ let transactions c =
   equal "after the commit, in order" [ "first"; "second" ] (List.rev !ran);
   on_commit (later "third");
   equal "at once outside" "third" (List.hd !ran)
+
+(* in a transaction what comes next is read when it is asked for, too *)
+let reading_on_in_transactions c =
+  let numbers = List.init 250 Fun.id in
+  let all () = List.filter_map (fun d -> Bson.get_int d "n") (find c (query ~sort:(doc [ ("n", int 1) ]) ())) in
+  ignore (insert_many c (List.map (fun n -> doc [ ("_id", int n); ("n", int n) ]) numbers));
+  let add_a_thousand d = ignore (update c ~multi:false ~upsert:false (doc [ ("_id", Option.get (Bson.get d "_id")) ]) (doc [ ("$inc", doc [ ("n", int 1000) ]) ])) in
+  transaction (fun () -> iter ~size:20 c (query ()) add_a_thousand);
+  equal "each of them once" (List.map (( + ) 1000) numbers) (all ());
+  failing (fun () -> iter_aggregate ~size:20 c [ doc [ ("$match", doc []) ] ] add_a_thousand);
+  equal "and none if it fails" (List.map (( + ) 1000) numbers) (all ())
 
 (* [settle until] waits for changes that come over a network *)
 let live c ~settle =
@@ -522,19 +535,25 @@ let any_queries c ~settle =
   let random = Random.State.make [| 7 |] in
   let any n = Random.State.int random n in
   let n order = doc [ ("n", int order); ("_id", int 1) ] in
+  let near = ("at", doc [ ("$near", doc [ ("$geometry", at 7.03 50.) ]) ]) in
+  ensure_index c ~name:"at" ~keys:(doc [ ("at", str "2dsphere") ]) ~unique:false ~sparse:false;
   let queries =
     [| query (); query ~selector:(doc [ ("room", int 1) ]) (); query ~selector:(doc [ ("room", int 2); ("n", doc [ ("$gt", int 4) ]) ]) ();
        query ~selector:(doc [ ("room", doc [ ("$in", Bson.array [ int 0; int 2 ]) ]) ]) ~sort:(n 1) ~limit:3 ();
        query ~sort:(n (-1)) ~skip:2 ~limit:2 ~fields:(doc [ ("room", int 0) ]) ();
-       query ~selector:(doc [ ("$or", Bson.array [ doc [ ("room", int 1) ]; doc [ ("n", int 3) ] ]) ]) ~sort:(n 1) ~skip:1 () |]
+       query ~selector:(doc [ ("$or", Bson.array [ doc [ ("room", int 1) ]; doc [ ("n", int 3) ] ]) ]) ~sort:(n 1) ~skip:1 ();
+       query ~selector:(doc [ near ]) ~limit:3 (); query ~selector:(doc [ ("room", int 1); near ]) ~skip:1 ~limit:2 () |]
   in
-  let names = Array.init 15 (fun n -> str (Printf.sprintf "%02d" n)) in
-  let one () = doc [ ("_id", names.(any 15)) ] in
+  let any_query () = queries.(any (Array.length queries)) in
+  let named n = doc [ ("_id", str (Printf.sprintf "%02d" n)) ] in
+  let one () = named (any 15) in
+  (* no two are as far away *)
+  let move n = set [ ("room", int (any 3)); ("n", int (any 8)); ("at", at (7. +. (0.01 *. float_of_int (any 8)) +. (0.0001 *. float_of_int n)) 50.) ] in
   let write () =
     match any 5 with
     | 0 -> ignore (remove c (one ()))
     | 1 -> ignore (update c ~multi:true ~upsert:false (doc [ ("room", int (any 3)) ]) (doc [ ("$inc", doc [ ("n", int (any 3 - 1)) ]) ]))
-    | _ -> ignore (update c ~multi:false ~upsert:true (one ()) (set [ ("room", int (any 3)); ("n", int (any 8)) ]))
+    | _ -> let n = any 15 in ignore (update c ~multi:false ~upsert:true (named n) (move n))
   in
   let view q =
     let seen = Hashtbl.create 16 in
@@ -544,14 +563,14 @@ let any_queries c ~settle =
   in
   let shown seen = List.sort compare (List.of_seq (Hashtbl.to_seq_values seen)) in
   let found q = List.sort compare (List.map Bson.to_string (find c q)) in
-  let views = Array.init 8 (fun _ -> view queries.(any 6)) in
+  let views = Array.init 10 (fun _ -> view (any_query ())) in
   for round = 1 to 60 do
     for _ = 0 to any 4 do write () done;
     if any 3 = 0 then begin
-      let at = any 8 in
+      let at = any (Array.length views) in
       let _, _, (h : Backend.handle) = views.(at) in
       h.stop ();
-      views.(at) <- view queries.(any 6)
+      views.(at) <- view (any_query ())
     end;
     Array.iter
       (fun (q, seen, _) ->
@@ -611,6 +630,7 @@ let run ?(settle = fun _ -> ()) db =
   creating db;
   indexes_in_transactions db;
   on "transactions" transactions;
+  on "reading_on_in_transactions" reading_on_in_transactions;
   on "refused_inside" refused_inside;
   on "live" (live ~settle);
   on "whole_documents" (whole_documents ~settle);

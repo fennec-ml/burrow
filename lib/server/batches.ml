@@ -85,7 +85,7 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
   | _ -> invalid_arg "Batches: a cursor without a number"
 
 (* the collection of a cursor is gone, or there is no index for what was asked *)
-let before_it = [ 175; 291; 51174; 51175; 51183 ]
+let before_it = [ 27; 175; 291; 51174; 51175; 51183 ]
 
 let during ?(understood = ignore) what f =
   let told why = Printf.sprintf "Executor error during %s :: caused by :: %s" what why in

@@ -155,16 +155,17 @@ let computing ?(vars = []) ?(late = false) read =
   let vars = Expr.at_one_time vars in
   let read ~late =
     let made = ref 0 in
-    read (fun e ->
-        let run = Expr.run (Expr.compile ~vars ~late e) in
-        incr made;
-        (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
-        if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run)
+    let compute e =
+      let run = Expr.run (Expr.compile ~vars ~late e) in
+      incr made;
+      (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
+      if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
+    in
+    read compute
   in
   if late then read ~late else try read ~late with Refused _ as mistake -> ignore (read ~late:true); raise mistake
 
-let read ~stage ?vars ?late fields =
-  computing ?vars ?late @@ fun compute ->
+let read ~stage compute fields =
   let r = { stage; compute; chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
@@ -174,20 +175,26 @@ let read ~stage ?vars ?late fields =
   let reads = if others then None else Option.map also (Expr.fields (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
+let read_all ~stage ?vars ?late fields = computing ?vars ?late (fun compute -> read ~stage compute fields)
+
 let compile ?vars (spec : Bson.t) =
   Limits.check_asked spec;
   match spec with
   | Document [] -> none
-  | Document fields -> read ~stage:false ?vars fields
+  | Document fields -> read_all ~stage:false ?vars fields
   | _ -> refuse 14 "BSON field 'projection' is the wrong type '%s', expected type 'object'" (Schema.type_name spec)
 
 let project ?vars ?late (spec : Bson.t) =
   match spec with
   | Document [] -> refuse 51272 "projection specification must have at least one field"
-  | Document fields -> read ~stage:true ?vars ?late fields
+  | Document fields -> read_all ~stage:true ?vars ?late fields
   | _ -> refuse 15969 "$project specification must be an object"
 
-let remove names = read ~stage:true (List.map (fun name -> (name, Bson.Bool false)) names)
+let choose spec =
+  let compute _ = refuse 51271 "Bad projection specification, cannot use computed fields" in
+  read ~stage:true compute (Bson.fields spec)
+
+let remove names = read_all ~stage:true (List.map (fun name -> (name, Bson.Bool false)) names)
 
 (* ---- $addFields ------------------------------------------------------------------------------------------------ *)
 
@@ -333,14 +340,6 @@ let in_turn ts =
     fun doc -> closed (List.fold_left set doc trees)
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
-
-let position t selector =
-  if positional t then begin
-    let selector = Lazy.force selector in
-    Matcher.check_positional selector;
-    Matcher.position selector
-  end
-  else Fun.const None
 
 let fields t = t.reads
 let picks t = (not t.others) && t.cuts = [] && Names.for_all (fun _ -> function Keep | Drop -> true | Compute _ | Tree _ -> false) t.tree.nodes

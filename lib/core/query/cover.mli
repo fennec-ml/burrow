@@ -5,7 +5,7 @@
       Cover.cells Cell.sphere [ around ] ~most:16
     ]} *)
 
-type side = Outside | Border | Inside
+type side = Area.where = Outside | Border | Inside
 
 val side : Cell.frame -> Area.t list -> Cell.t -> side
 (** Whether a cell has nothing of an area, some of it, or nothing else. It says [Border] when in doubt. *)

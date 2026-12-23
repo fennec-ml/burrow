@@ -99,7 +99,6 @@ let bucket ?vars spec =
   let o = read "$bucket" [ "groupBy"; "boundaries"; "default"; "output" ] spec ~wrong:40201 ~unknown:40197 in
   let by_ = need ~missing:40198 any o "groupBy" in
   if not (is_computed by_ || by_ = String "$") then refuse 40202 "The $bucket 'groupBy' field must be defined as a $-prefixed path or an expression";
-  let value = Expr.compile ?vars by_ in
   let bounds = Array.of_list (List.map (constant ?vars 40191) (need ~missing:40198 (list ~wrong:40200) o "boundaries")) in
   let last = Array.length bounds - 1 in
   if last < 1 then refuse 40192 "The $bucket 'boundaries' field must have at least 2 values";
@@ -108,6 +107,7 @@ let bucket ?vars spec =
   let default = Option.map (constant ?vars 40195) (any o "default") in
   if Option.fold ~none:false ~some:within default then refuse 40199 "The $bucket 'default' field must be less than the lowest boundary or greater than or equal to the highest boundary";
   let outputs = outputs ?vars (or_count (document ~wrong:40196 o "output")) in
+  let value = Expr.compile ?vars by_ in
   let rec below v low high =
     if high - low = 1 then bounds.(low)
     else
@@ -161,16 +161,17 @@ let bucket_auto ?vars spec : Flow.stage =
   let by_ = need ~missing:40246 any o "groupBy" in
   if not (is_computed by_) then refuse 40239 "The $bucketAuto 'groupBy' field must be defined as a $-prefixed path or an expression";
   let value = Expr.compile ?vars by_ in
-  let buckets =
-    match Num.to_int64 (need ~missing:40246 (number ~wrong:40241) o "buckets") with
-    | Some n when Int64.compare n 0L > 0 && Int64.compare n 2147483647L <= 0 -> Int64.to_int n
-    | Some n when Int64.compare n 0L <= 0 && Int64.compare n (-2147483648L) >= 0 -> refuse 40243 "The $bucketAuto 'buckets' field must be greater than 0, but found: %Ld" n
-    | _ -> refuse 40242 "The $bucketAuto 'buckets' field must be representable as a 32-bit integer"
-  in
+  let buckets = need ~missing:40246 (number ~wrong:40241) o "buckets" in
   let output = document ~wrong:40244 o "output" in
   let fields = or_count (if output = Some (Document []) then None else output) in
   let outputs = outputs ?vars fields and in_turn = Array.of_list (List.map in_turn fields) in
   let round = Option.map Granularity.find (string ~wrong:40261 o "granularity") in
+  let buckets =
+    match Num.to_int64 buckets with
+    | Some n when Int64.compare n 0L > 0 && Int64.compare n 2147483647L <= 0 -> Int64.to_int n
+    | Some n when Int64.compare n 0L <= 0 && Int64.compare n (-2147483648L) >= 0 -> refuse 40243 "The $bucketAuto 'buckets' field must be greater than 0, but found: %Ld" n
+    | _ -> refuse 40242 "The $bucketAuto 'buckets' field must be representable as a 32-bit integer"
+  in
   Flow.gather (fun () ->
       let placed = ref [] and n = ref 0 in
       let result () =
