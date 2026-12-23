@@ -77,13 +77,16 @@ let show l = String.concat ", " (List.map (fun (id, score) -> Printf.sprintf "%s
 let rec found (reading : Text_index.reading) lookups =
   match reading.next (lookups ()) with None -> [] | Some ({ id; score; _ }, rest) -> (id, score) :: found rest lookups
 
+(* all of them, however few were said to be enough *)
+let best (search : Text_index.search) ~prefix = search.best ~prefix ~enough:(pick [ None; Some 1; Some 3; Some max_int ])
+
 let compare_all s prefix =
   let asked = asked () in
   let search = s.index.search (Text_index.asked asked) in
   let expected = expected s search prefix and one = lookup s search in
   let lookups = pick [ (fun () -> one); (fun () -> lookup s search) ] in
   let is what l = check_eq (Bson.to_string asked ^ ": " ^ what) ~show ~expected ~got:(List.sort compare l) in
-  let best = found (search.best ~prefix) lookups in
+  let best = found (best search ~prefix) lookups in
   is "all" (found (search.all ~prefix ~scored:true) lookups);
   is "the best first" best;
   check "in order" (List.sort (fun a b -> Float.compare b a) (List.map snd best) = List.map snd best);
@@ -110,7 +113,7 @@ let%test_unit "others write while somebody reads" =
     let before = expected s search "" and was = s.living in
     let has_begun = ref false in
     let lookups () = if !has_begun && Random.int 10 = 0 then change s [ "" ]; has_begun := true; lookup s search in
-    let found = found (pick [ search.best ~prefix:""; search.all ~prefix:"" ~scored:true ]) lookups in
+    let found = found (pick [ best search ~prefix:""; search.all ~prefix:"" ~scored:true ]) lookups in
     let stays (id, _) = match (Map.find_opt id was, Map.find_opt id s.living) with Some a, Some b -> a == b | _ -> false in
     let sorted l = List.sort compare l in
     check_eq "what nobody has changed is found" ~show ~expected:(sorted (List.filter stays before)) ~got:(sorted (List.filter stays found));
@@ -164,7 +167,7 @@ let%test_unit "whatever becomes of it, there is an answer or an error, and an en
     let ask (search : Text_index.search) prefix =
       let all reading = attempt (fun () -> found reading (fun () -> lookup s search)) in
       all (search.all ~prefix ~scored:true);
-      all (search.best ~prefix);
+      all (best search ~prefix);
       attempt (fun () -> search.count ~prefix (lookup s search))
     in
     ask (s.index.everything ()) "";

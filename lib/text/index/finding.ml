@@ -220,8 +220,9 @@ let better (a : Window.candidate) (b : Window.candidate) =
 (* a number that is the smaller the better the score, but for its last bit *)
 let prefix (candidate : Window.candidate) = -Int64.to_int (Int64.shift_right (Int64.bits_of_float candidate.score) 1)
 
-(* Whoever wants more than the first ones gets four times as many the next time. *)
-let best query =
+(* So many are kept on the way through the lists. If nothing but words is asked for these are the ones, and otherwise some of them are left out: whoever wants more
+   after all gets many more the next time. *)
+let best query ~enough =
   let coming start =
     let until = Shelf.next start.shelf in
     let rec best many after t =
@@ -231,9 +232,9 @@ let best query =
       Seq.iter (fun { candidates; _ } -> List.iter add candidates) (windows t ~from:0);
       match Query.Best.list first with
       | [] -> None
-      | known -> Some { known; more = (match List.nth_opt known (many - 1) with None -> Fun.const None | last -> best (4 * many) last) }
+      | known -> Some { known; more = (match List.nth_opt known (many - 1) with None -> Fun.const None | last -> best (16 * many) last) }
     in
-    { known = []; more = best 256 None }
+    { known = []; more = best (match enough with Some many when is_simple start -> Int.min many 16_384 | _ -> 1024) None }
   in
   first query ~scored:true coming
 

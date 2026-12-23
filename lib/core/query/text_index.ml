@@ -31,7 +31,7 @@ type search = {
   score : Bson.t -> float option;
   count : prefix:string -> lookup -> int;
   all : prefix:string -> scored:bool -> reading;
-  best : prefix:string -> reading;
+  best : prefix:string -> enough:int option -> reading;
   in_full : Bson.t;
   explained : Bson.t;
 }

@@ -65,7 +65,7 @@ type search = {
   score : Bson.t -> float option;  (** how well a document answers, if it does: this looks at the document and at no index *)
   count : prefix:string -> lookup -> int;
   all : prefix:string -> scored:bool -> reading;  (** in an order that says nothing: first come those that are found soonest *)
-  best : prefix:string -> reading;  (** the best first *)
+  best : prefix:string -> enough:int option -> reading;  (** the best first. [enough] says how many will do, if every one that is found is taken *)
   in_full : Bson.t;  (** what [$text] was given, with what it can be given besides as the index has it *)
   explained : Bson.t;  (** as MongoDB shows how it understood it *)
 }

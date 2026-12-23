@@ -18,7 +18,7 @@ let finding ?(every = false) (fields : Fields.t) search ~in_full : Text_index.se
     score = One.score fields search;
     count = (fun ~prefix lookup -> Finding.count (query prefix) lookup);
     all = (fun ~prefix ~scored -> Finding.all (query prefix) ~scored);
-    best = (fun ~prefix -> Finding.best (query prefix));
+    best = (fun ~prefix ~enough -> Finding.best (query prefix) ~enough);
     in_full;
     explained = explained search }
 
