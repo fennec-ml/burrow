@@ -62,8 +62,8 @@ let fork f =
   | 0 -> Random.init seed; end_with_parent (); (try f () with e -> Printf.eprintf "%s\n%!" (Printexc.to_string e)); Unix._exit 1
   | pid -> pid
 
-let signal pid s = Recorder.stop (); Fun.protect ~finally:Recorder.go_on (fun () -> Unix.kill pid s)
-let kill pid = signal pid Sys.sigkill; ignore (Unix.waitpid [] pid)
+(* Until it is gone some of its threads go on, and one that begins to write then would keep the record to itself for ever. *)
+let kill pid = Recorder.at_rest (fun () -> Unix.kill pid Sys.sigkill; ignore (Unix.waitpid [] pid))
 let begin_ dir level = fork (fun () -> writes dir level)
 
 (* ---- several of them ----------------------------------------------------------------------------------------------------------- *)
@@ -78,7 +78,7 @@ let was_killed = function Unix.WSIGNALED s when s = Sys.sigkill -> () | _ -> fai
 let moments = Recorder.[ (Written, Data); (Order_begun, Data); (Order_done, Data); (Written, Sync); (Written, Sync); (Sync_begun, Sync); (Sync_done, Sync) ]
 
 (* On a busy machine a process does not go on for a while, wherever it is just then. *)
-let hold_up pid = signal pid Sys.sigstop; Unix.sleepf (Random.float 0.03); Unix.kill pid Sys.sigcont
+let hold_up pid = Unix.kill pid Sys.sigstop; Unix.sleepf (Random.float 0.03); Unix.kill pid Sys.sigcont
 
 (* The last of them does not want to be safe from anything. As long as one of the others has it open, too, it is all the same. *)
 let some_die dir ~times =
