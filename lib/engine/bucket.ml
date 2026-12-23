@@ -79,26 +79,33 @@ let widen range v =
   end
 
 (* The fields come in the same order in nearly all of them. *)
-let widen_all table measurement =
+let widen_all known ranges measurement =
+  let added = ref [] in
   let rec go likely fields =
     match (fields, likely) with
     | [], _ -> ()
-    | (name, v) :: fields, (known, range) :: likely when String.equal known name -> widen range v; go likely fields
+    | (name, v) :: fields, (expected, range) :: likely when String.equal expected name -> widen range v; go likely fields
     | (name, v) :: fields, _ ->
-      (match List.assoc_opt name !table with
+      (match Hashtbl.find_opt known name with
        | Some range -> widen range v
-       | None -> let v = if can_be_compared v then v else Bson.Null in table := !table @ [ (name, { least = v; greatest = v }) ]);
+       | None ->
+         let v = if can_be_compared v then v else Bson.Null in
+         let range = { least = v; greatest = v } in
+         Hashtbl.add known name range;
+         added := (name, range) :: !added);
       go likely fields
   in
-  go !table measurement
+  go ranges measurement;
+  match !added with [] -> ranges | added -> ranges @ List.rev added
 
 let begun ~id meta = { id; meta; count = 0; ranges = []; columns = "" }
 
 let add t measurements =
-  let table = ref (List.map (fun (name, { least; greatest }) -> (name, { least; greatest })) t.ranges) in
-  List.iter (fun m -> widen_all table m.fields) measurements;
+  let ranges = List.map (fun (name, { least; greatest }) -> (name, { least; greatest })) t.ranges in
+  let known = Hashtbl.of_seq (List.to_seq ranges) in
+  let ranges = List.fold_left (fun ranges m -> widen_all known ranges m.fields) ranges measurements in
   let columns = Burrow_raw.Columns.append t.columns ~rows:t.count (List.map (fun m -> m.encoded) measurements) in
-  { t with count = t.count + List.length measurements; ranges = !table; columns }
+  { t with count = t.count + List.length measurements; ranges; columns }
 
 (* In columns they take far less than by themselves, so there is room for more after each time. *)
 let rec fill series t measurements =
@@ -129,12 +136,11 @@ let part of_ name = Option.value ~default:Bson.Null (Bson.get of_ name)
 let count_in doc = Option.value ~default:0 (Bson.get_int (part doc "control") "count")
 
 let of_document doc =
-  let control = part doc "control" in
-  let greatest = part control "max" in
+  let bounds name = match part (part doc "control") name with Document l -> l | _ -> [] in
   { id = part doc "_id";
     meta = Bson.get doc "meta";
     count = count_in doc;
-    ranges = List.map (fun (name, least) -> (name, { least; greatest = part greatest name })) (match part control "min" with Document l -> l | _ -> []);
+    ranges = List.map2 (fun (name, least) (_, greatest) -> (name, { least; greatest })) (bounds "min") (bounds "max");
     columns = (match part doc "data" with Binary { data; _ } -> data | _ -> "") }
 
 let with_rows series id before rows =
