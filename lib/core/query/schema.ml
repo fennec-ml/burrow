@@ -58,10 +58,10 @@ let pattern ?options p = try Pattern.compile ?options p with Refused (51109, why
 
 (* ---- the tests ------------------------------------------------------------------ *)
 
+(* in characters *)
 let length s =
-  let n = ref 0 in
-  String.iter (fun c -> if Char.code c land 0xc0 <> 0x80 then incr n) s;
-  !n
+  let rec go n i = if i = String.length s then n else go (if Char.code (String.unsafe_get s i) land 0xc0 = 0x80 then n else n + 1) (i + 1) in
+  go 0 0
 
 (* here the order of fields does not count *)
 let rec ordered : Bson.t -> Bson.t = function
@@ -90,7 +90,13 @@ let is_object : Bson.t -> bool = function Document _ -> true | _ -> false
 let is_array : Bson.t -> bool = function Array _ -> true | _ -> false
 let is_string : Bson.t -> bool = function String _ -> true | _ -> false
 
+(* Such a test is written out, [fun v -> f x v] and not [f x], and makes no functions when it runs: in JavaScript both are slow. *)
 type test = Bson.t -> bool
+
+let anything (_ : Bson.t) = true
+
+let rec every tests v = match tests with [] -> true | test :: rest -> test v && every rest v
+let all = function [] -> anything | [ test ] -> test | tests -> fun v -> every tests v
 
 (* A name with dots is a path, as in a selector, and may lead to several values. Then each keyword asks on its own whether one of
    them passes: [at] turns a test of a value into one of what the path starts from. *)
@@ -106,7 +112,7 @@ let rec compile ?(at = fun ~open_last:_ test -> test) (schema : Bson.t) : test =
     in
     check given;
     let tests = List.filter_map (fun name -> Option.bind (List.assoc_opt name given) (keyword ~at given name)) keywords in
-    fun v -> List.for_all (fun test -> test v) tests
+    all tests
   | _ -> refuse 14 "$jsonSchema must be an object"
 
 (* [None] if it asks for nothing *)
@@ -115,10 +121,11 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
   let invalid why = refuse 9 "$jsonSchema keyword '%s' %s" name why in
   (* most keywords ask nothing of a value of another type *)
   let only is ~open_last test = let its = at ~open_last:false is and test = at ~open_last test in Some (fun v -> test v || not (its v)) in
-  let on_number f = only Num.is_number ~open_last:true (fun v -> Num.is_number v && f v) in
-  let on_string f = only is_string ~open_last:true (function String s -> f s | _ -> false) in
-  let on_array f = only is_array ~open_last:false (function Array l -> f l | _ -> false) in
-  let on_object f = only is_object ~open_last:false (function Document d -> f d | _ -> false) in
+  let on_number test = only Num.is_number ~open_last:true (fun v -> Num.is_number v && test v) in
+  let on_string test = only is_string ~open_last:true (function String s -> test s | _ -> false) in
+  let on_array test = only is_array ~open_last:false (function Array l -> test l | _ -> false) in
+  let on_object test = only is_object ~open_last:false (fun v -> is_object v && test v) in
+  let on_fields test = on_object (fun v -> test (Bson.fields v)) in
   let count () = Int64.to_int (min (natural name arg) 0x3fffffffL) in
   let number () = if not (Num.is_number arg) then wrong "a number" in
   let named () = match arg with Document d -> d | _ -> wrong "an object" in
@@ -139,21 +146,24 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
   in
   let names (v : Bson.t) = match v with String s -> [ s ] | Array _ -> strings v | _ -> wrong "either a string or an array of strings" in
   let aliases v = List.concat_map (fun s -> type_codes (String s)) (names v) in
-  let one_of codes = Some (at ~open_last:false (fun v -> List.mem (type_code v) codes)) in
-  let has name = Path.exists (Path.parse name) ~open_last:false ~missing:false (fun _ -> true) in
-  let all_there names = let there = List.map has names in fun v -> List.for_all (fun there -> there v) there in
+  let one_of codes = Some (at ~open_last:false (fun v -> List.memq (type_code v) codes)) in
+  let has name = let path = Path.parse name in fun v -> Path.exists path ~open_last:false ~missing:false anything v in
+  let all_there names = all (List.map has names) in
   let property (name, schema) =
     let path = Path.parse name in
-    if path.rest = None then Path.exists path ~open_last:false ~missing:true (compile schema)
-    else let there = has name and test = compile ~at:(Path.exists path ~missing:false) schema in fun v -> test v || not (there v)
+    if path.rest = None then let test = compile schema in fun v -> Path.exists path ~open_last:false ~missing:true test v
+    else
+      let at ~open_last test v = Path.exists path ~open_last ~missing:false test v in
+      let there = has name and test = compile ~at schema in
+      fun v -> test v || not (there v)
   in
   let bound exclusive holds =
     number ();
     let strict =
       match List.assoc_opt exclusive given with None -> false | Some (Bson.Bool b) -> b | Some _ -> refuse 14 "$jsonSchema keyword '%s' must be a boolean" exclusive
     in
-    let nan v = Bson.equal v (Float nan) in
-    on_number (fun v -> match Bson.compare v arg with 0 -> not strict | c -> holds c && not (nan v || nan arg))
+    let to_nan = Num.is_nan arg in
+    on_number (fun v -> match Bson.compare v arg with 0 -> not strict | c -> holds c && not (to_nan || Num.is_nan v))
   in
   let beside other = if List.mem_assoc other given then None else invalid ("needs " ^ other) in
   match name with
@@ -169,14 +179,14 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
     in
     one_of (List.concat_map code (names arg))
   | "bsonType" -> one_of (aliases arg)
-  | "pattern" -> ( match arg with String s -> let p = pattern s in on_string (Pattern.matches p) | _ -> wrong "a string")
+  | "pattern" -> ( match arg with String s -> let p = pattern s in on_string (fun s -> Pattern.matches p s) | _ -> wrong "a string")
   | "maxLength" -> let n = count () in on_string (fun s -> length s <= n)
   | "minLength" -> let n = count () in on_string (fun s -> length s >= n)
   | "multipleOf" ->
     number ();
-    if Bson.equal arg (Float nan) || Bson.equal arg (Float infinity) then refuse 2 "divisor cannot be NaN or infinite";
+    if Num.is_nan arg || Bson.equal arg (Float infinity) then refuse 2 "divisor cannot be NaN or infinite";
     if Bson.compare arg (Int 0) <= 0 then invalid "must have a positive value";
-    on_number (multiple_of arg)
+    on_number (fun v -> multiple_of arg v)
   | "maximum" -> bound "exclusiveMaximum" (fun c -> c < 0)
   | "minimum" -> bound "exclusiveMinimum" (fun c -> c > 0)
   | "exclusiveMaximum" -> beside "maximum"
@@ -189,8 +199,8 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
     | Array l ->
       let tests = List.map compile l in
       let rec go tests l = match (tests, l) with t :: tests, v :: l -> t v && go tests l | _ -> true in
-      on_array (go tests)
-    | Document _ -> let test = compile arg in on_array (List.for_all test)
+      on_array (fun l -> go tests l)
+    | Document _ -> let test = compile arg in on_array (fun l -> List.for_all test l)
     | _ -> wrong "an array or an object")
   | "additionalItems" -> (
     let test = schema_or_bool () in
@@ -207,27 +217,26 @@ and keyword ~(at : open_last:bool -> test -> test) given name (arg : Bson.t) : t
     in
     Some (at ~open_last:false (function Binary { subtype = 6; data } -> fits data | _ -> false))
   | "encryptMetadata" -> if named () = [] then invalid "cannot be an empty object" else None
-  | "required" -> let there = all_there (strings arg) in on_object (fun d -> there (Document d))
-  | "properties" ->
-    let tests = List.map property (named ()) in
-    on_object (fun d -> List.for_all (fun test -> test (Bson.Document d)) tests)
+  | "required" -> on_object (all_there (strings arg))
+  | "properties" -> on_object (all (List.map property (named ())))
   | "patternProperties" ->
     let tests = List.map (fun (k, s) -> (name_pattern k, compile s)) (named ()) in
-    on_object (List.for_all (fun (k, v) -> List.for_all (fun (p, test) -> (not (Pattern.matches p k)) || test v) tests))
+    on_fields (fun d -> List.for_all (fun (k, v) -> List.for_all (fun (p, test) -> (not (Pattern.matches p k)) || test v) tests) d)
   | "additionalProperties" ->
     let test = schema_or_bool () in
     let of_ key = match List.assoc_opt key given with Some (Bson.Document d) -> List.map fst d | _ -> [] in
     let known = of_ "properties" and patterns = List.map name_pattern (of_ "patternProperties") in
-    on_object (List.for_all (fun (k, v) -> List.mem k known || List.exists (fun p -> Pattern.matches p k) patterns || test v))
-  | "minProperties" -> let n = count () in on_object (fun l -> List.compare_length_with l n >= 0)
-  | "maxProperties" -> let n = count () in on_object (fun l -> List.compare_length_with l n <= 0)
+    let allowed (k, v) = List.exists (fun name -> String.equal name k) known || List.exists (fun p -> Pattern.matches p k) patterns || test v in
+    on_fields (fun d -> List.for_all allowed d)
+  | "minProperties" -> let n = count () in on_fields (fun l -> List.compare_length_with l n >= 0)
+  | "maxProperties" -> let n = count () in on_fields (fun l -> List.compare_length_with l n <= 0)
   | "dependencies" ->
     let then_ (v : Bson.t) =
       match v with Array _ -> all_there (strings v) | Document _ -> compile v | _ -> wrong "made of objects and arrays"
     in
-    let tests = List.map (fun (k, v) -> (has k, then_ v)) (named ()) in
-    on_object (fun d -> let v = Bson.Document d in List.for_all (fun (there, test) -> (not (there v)) || test v) tests)
-  | "allOf" -> let l = schemas ~at () in Some (fun v -> List.for_all (fun test -> test v) l)
+    let one (k, v) = let there = has k and test = then_ v in fun v -> (not (there v)) || test v in
+    on_object (all (List.map one (named ())))
+  | "allOf" -> Some (all (schemas ~at ()))
   | "anyOf" -> let l = schemas ~at () in Some (fun v -> List.exists (fun test -> test v) l)
   | "oneOf" -> let l = schemas ~at () in Some (fun v -> List.compare_length_with (List.filter (fun test -> test v) l) 1 = 0)
   | "not" -> let test = compile ~at arg in Some (fun v -> not (test v))

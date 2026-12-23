@@ -31,7 +31,7 @@ let rec plain : B.t -> B.t = function
 let show v = Ejson.to_string (plain v)
 
 (* of these it has the types of the numbers too *)
-let shown topic = if List.mem topic [ "update"; "changes"; "output"; "stages" ] then Ejson.to_string else show
+let shown topic = if List.mem topic [ "update"; "changes"; "output"; "stages"; "numbers"; "arrays" ] then Ejson.to_string else show
 
 let said show f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
 let expected show v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v
@@ -43,15 +43,15 @@ let ask topic f =
   let show = shown topic in
   List.map (fun (q, answer) -> { asked = show q; mongod = expected show answer; burrow = said show (fun () -> f q) }) (questions topic)
 
-(* a small Linux does not know time zones by name, and a browser neither these nor the categories of letters *)
+(* a small Linux does not know time zones by name, and a browser neither these nor the properties of letters *)
 let zones = lazy (match Query.Calendar.zone "Europe/Berlin" 0L with (_ : int64) -> true | exception Refused.Refused _ -> false)
-let categories = lazy (!Query.Pattern.categories "L" <> None)
+let properties = lazy (!Query.Pattern.properties "L" <> None)
 
 let mentions part r =
   let n = String.length part in
   List.exists (fun i -> String.sub r.asked i n = part) (List.init (max 0 (String.length r.asked - n + 1)) Fun.id)
 
-let answerable r = (Lazy.force zones || not (mentions "Europe/" r)) && (Lazy.force categories || not (mentions "\\p{" r || mentions "(*UCP)" r))
+let answerable r = (Lazy.force zones || not (mentions "Europe/" r)) && (Lazy.force properties || not (mentions "\\p{" r || mentions "(*UCP)" r))
 
 (* every difference in one report, or nothing *)
 let differences rows =
@@ -133,9 +133,10 @@ let changes q =
   | _, Some delta -> Query.Delta.describe ~expanded:true delta
   | _, None -> B.str "replace"
 
-let expression e =
-  let shape = B.doc [ ("_id", B.int 0); ("v", e); ("t", B.doc [ ("$type", e) ]) ] in
-  Query.Projection.(apply (project shape)) (List.hd (docs "one"))
+let expressions topic () =
+  let one = List.hd (docs "one") in
+  let value e = Query.Projection.(apply (project (B.doc [ ("_id", B.int 0); ("v", e); ("t", B.doc [ ("$type", e) ]) ]))) one in
+  ask topic value
 
 (* ---- in memory ----------------------------------------------------------------------------------- *)
 
@@ -196,4 +197,8 @@ let topics =
        Minimongo.ensure_index target ~name:"k" ~keys:(B.doc [ ("k", B.int 1) ]) ~unique:true ~sparse:true;
        Hashtbl.replace others "target" target;
        ask "output" (output memory ~from:(filled "docs") ~target));
-    ("expressions", fun () -> ask "expr" expression) ]
+    ("expressions", expressions "expr");
+    ("numbers", expressions "numbers");
+    ("arrays", expressions "arrays");
+    ("strings", expressions "strings");
+    ("dates", expressions "dates") ]

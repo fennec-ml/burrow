@@ -152,13 +152,19 @@ let count (spec : Bson.t) : Flow.stage =
 
 (* ---- updates --------------------------------------------------------------------------------------------- *)
 
+(* As with an aggregation, the names of all come first and then what each is given; what is not for updates comes last. *)
 let update ?(vars = []) stages =
   let vars = Expr.at_one_time vars in
-  let read spec =
-    let name, spec = of_spec spec in
-    match change ~vars ~late:true name spec with
-    | Some change -> change.apply
-    | None -> refuse 72 "%s is not allowed to be used within an update" name
+  let read (name, spec) =
+    match name with
+    | "$set" | "$addFields" -> `Sets [ Projection.add_fields ~vars ~late:true spec ]
+    | _ -> `Other (name, change ~vars ~late:true name spec)
   in
-  let changes = List.map read stages in
+  let join stage rest = match (stage, rest) with `Sets a, `Sets b :: rest -> `Sets (a @ b) :: rest | _ -> stage :: rest in
+  let apply = function
+    | `Sets l -> Projection.in_turn l
+    | `Other (_, Some change) -> change.apply
+    | `Other (name, None) -> refuse 72 "%s is not allowed to be used within an update" name
+  in
+  let changes = List.map apply (List.fold_right join (List.map read (List.map of_spec stages)) []) in
   fun doc -> List.fold_left (fun doc change -> change doc) doc changes
