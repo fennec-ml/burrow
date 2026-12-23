@@ -1,0 +1,72 @@
+(** How something is found, stage by stage and with MongoDB's names for them: what [explain] and a profiler show.
+
+    {[
+      let stages = Stages.find asked (Some plan) in
+      Stages.summary stages (* "IXSCAN { age: 1 }" *);
+      Stages.planned stages (* { stage: "FETCH", inputStage: { stage: "IXSCAN", indexName: "age_1", … } } *)
+    ]}
+
+    Burrow does the same work in other steps: it reads the entries of an index and their documents together, and keeps only the keys
+    for a sort. So this is the plan as MongoDB would tell it, with the indexes, the ranges and the counts as they really are. *)
+
+open Burrow
+
+type asked = {
+  ns : string;
+  kind : Kind.t;
+  selector : Bson.t;
+  sort : Bson.t;
+  skip : int;
+  limit : int option;
+  fields : Bson.t;
+  hint : string option;  (** the index that was asked for *)
+}
+
+type plan = Query.Plan.facts Query.Plan.t
+
+type work = { look : Effort.look option; given : int }
+(** What was read, and how many documents came out in the end. *)
+
+type t
+
+(** {1 What a command does}
+
+    Each without a plan if the collection is not there, and without the work if it was not done. *)
+
+val find : ?work:work -> asked -> plan option -> t
+
+val count : ?work:work -> asked -> plan option -> t
+(** Those that match, or all of them, which is known without looking. *)
+
+type change = Update of { upsert : bool } | Delete of { multi : bool }
+
+val change : ?work:work -> ?returns:bool -> asked -> change -> plan option -> t
+(** @param returns the document comes out, as with [findAndModify] *)
+
+(** {1 As it is shown} *)
+
+val planned : t -> Bson.t
+
+val executed : t -> Bson.t
+(** With the counts. *)
+
+val summary : t -> string
+(** The scans in one line, as a profiler and a log have them. *)
+
+val name : t -> string
+(** Of the outermost. *)
+
+val given : t -> int
+(** How many documents come out, which are none where they are only counted or changed. *)
+
+val keys : t -> int
+(** How many entries of indexes were read. *)
+
+val documents : t -> int
+val sorts : t -> bool
+
+val indexes : t -> string list
+(** The names of those that are read. *)
+
+val express : t -> bool
+(** Whether MongoDB does it on its express way, and then tells less about it. *)

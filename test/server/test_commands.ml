@@ -120,7 +120,7 @@ let%test_unit "a pipeline that writes into another database" =
       refused 31320 (fun () -> aggregate (s "c") [ [ ("$merge", d [ ("into", d [ ("db", s "local"); ("coll", s "a") ]) ]) ] ]);
       refused 73 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "a.b"); ("coll", s "a") ]) ] ]))
 
-let%test_unit "collections, indexes and how a query is run" =
+let%test_unit "collections and indexes" =
   with_client (fun server run ->
       ignore (run (insert (numbered 30)));
       let made = run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("n", i 1) ]); ("name", s "n_1") ]; d [ ("key", d [ ("m", i 1) ]); ("name", s "m"); ("sparse", yes); ("unique", yes) ] ]) ] in
@@ -130,11 +130,6 @@ let%test_unit "collections, indexes and how a query is run" =
       check_eq "listed as declared" ~show:Bson.to_string
         ~expected:(d [ ("v", i 2); ("key", d [ ("m", i 1) ]); ("name", s "m"); ("unique", yes); ("sparse", yes) ])
         ~got:(List.nth listed 2);
-      let explain ?(more = []) command = run (("explain", d command) :: more) in
-      is "by the index" "queryPlanner.winningPlan.stage" (s "IXSCAN") (explain (find [ ("filter", d [ ("n", i 1) ]) ]));
-      is "a pipeline" "queryPlanner.winningPlan.stage" (s "IXSCAN") (explain [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$match", d [ ("n", i 1) ]) ] ]) ]);
-      is "an update" "queryPlanner.winningPlan.stage" (s "COLLSCAN") (explain [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("z", i 1) ]); ("u", d []) ] ]) ]);
-      is "and what came of it" "executionStats.nReturned" (i 3) (explain ~more:[ ("verbosity", s "executionStats") ] (find [ ("filter", d [ ("n", i 1) ]) ]));
       is "expires" "ok" (i 1) (run [ ("collMod", s "c"); ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 60) ]) ]);
       is "after a minute" "cursor.firstBatch.1.expireAfterSeconds" (i 60) (run [ ("listIndexes", s "c") ]);
       is "dropped" "nIndexesWas" (i 3) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);

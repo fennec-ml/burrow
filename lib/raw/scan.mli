@@ -35,3 +35,7 @@ val count : t -> Query.Matcher.test option -> int * Raw.t list
 
 val skip : t -> most:int -> int
 (** Passes over so many. *)
+
+val passed : t -> int array
+(** What it took so far: how many documents were looked at, and behind that for each part how many of its entries, or records,
+    were read. *)

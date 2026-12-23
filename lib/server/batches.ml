@@ -4,9 +4,9 @@ open Query
 (* a reply holds 16 MB and a little more *)
 let most_bytes = 16 * 1024 * 1024
 
-let reply ~id ~ns ~first ?(more = []) ?(seen = []) docs : Answer.t =
+let reply ~id ~ns ~first ?(more = []) ?(as_of = []) docs : Answer.t =
   let batch = ((if first then "firstBatch" else "nextBatch"), Codec.Raws docs) in
-  [ ("cursor", Parts ((batch :: more) @ Answer.values ([ ("id", Bson.Int64 id); ("ns", String ns) ] @ seen))) ]
+  [ ("cursor", Parts ((batch :: more) @ Answer.values ([ ("id", Bson.Int64 id); ("ns", String ns) ] @ as_of))) ]
 
 (* as many as fit, but one at least *)
 let cut ~docs rest =
@@ -25,7 +25,7 @@ let through ask from stages ~docs over =
   let rec go n used made =
     if n >= docs || used > most_bytes || Engine.at_end from then over @ List.rev made
     else
-      let some = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) from (min at_a_time (docs - n)) in
+      let some = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) from (min at_a_time (docs - n)) in
       let some = encode (Aggregate.run stages (List.to_seq some)) in
       go (n + List.length some) (used + size some) (List.rev_append some made)
   in
@@ -36,11 +36,11 @@ let next ask (source : Cursors.source) ~docs ~wait =
   match source with
   | Found _ | Piped _ | Tail _ | Ready _ when docs = 0 -> ([], false, [])
   | Found cursor ->
-    let some = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) cursor ~docs ~bytes:most_bytes in
+    let some = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) cursor ~docs ~bytes:most_bytes in
     (some, Engine.at_end cursor, [])
   | Tail t ->
     let look () =
-      match Engine.next_encoded ~pace:(Ask.pace ask) t.from ~docs ~bytes:most_bytes with [] when not (Engine.at_end t.from) -> None | some -> Some some
+      match Engine.next_encoded ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) t.from ~docs ~bytes:most_bytes with [] when not (Engine.at_end t.from) -> None | some -> Some some
     in
     let some = match look () with None when wait > 0. -> Running.waiting ask.running (fun () -> t.look_again ~seconds:wait look) | some -> some in
     (Option.value ~default:[] some, Engine.at_end t.from, [])
@@ -86,7 +86,7 @@ let first (ask : Ask.t) ~ns ?(only = false) ?(no_timeout = false) ~docs source =
   let what = if ask.name = "find" then "find command: " else ask.name ^ " command on namespace: " in
   let some, ended, more = during (what ^ ns) (fun () -> next ask source ~docs ~wait:0.) in
   let id = if ended || only then 0L else keep ask ~ns ~no_timeout source in
-  reply ~id ~ns ~first:true ~more ~seen:(Ask.seen ask) some
+  reply ~id ~ns ~first:true ~more ~as_of:(Ask.as_of ask) some
 
 let of_cursor_option (ask : Ask.t) = Option.value ~default:usual (Fields.number (Fields.object_ ask.cmd "cursor") "batchSize")
 let all ask ~ns docs = first ask ~ns ~docs:(of_cursor_option ask) (Ready { rest = encode docs })
@@ -150,7 +150,7 @@ let get_more (ask : Ask.t) =
           let some, ended, more = during "getMore" (fun () -> next ask c.source ~docs ~wait) in
           Cursors.spend c (Running.worked ask.running);
           if ended then Cursors.remove ask.server.cursors c;
-          reply ~id:(if ended then 0L else id) ~ns:c.ns ~first:false ~more ~seen:(Ask.seen ask) some))
+          reply ~id:(if ended then 0L else id) ~ns:c.ns ~first:false ~more ~as_of:(Ask.as_of ask) some))
 
 let kill = Fields.[ ("cursors", List) ]
 

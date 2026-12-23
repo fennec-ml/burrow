@@ -17,10 +17,14 @@ type t = {
   place : Transaction.place option;  (** in the transaction of a client *)
   snapshot : Snapshots.state option;  (** what to read from outside of one *)
   retry : retry option;
+  seen : Seen.t;
 }
 
 val pace : t -> unit -> unit
 (** For everything in the engine that may take long. *)
+
+val effort : t -> Effort.t
+(** Likewise, to be told what was read. *)
 
 val tx : t -> Engine.session option
 (** Where to read. *)
@@ -28,7 +32,7 @@ val tx : t -> Engine.session option
 val within : t -> Snapshots.state option -> (t -> 'a) -> 'a
 (** Reads from this snapshot, if it is one. *)
 
-val seen : t -> (string * Bson.t) list
+val as_of : t -> (string * Bson.t) list
 (** What tells the client the time of the snapshot, if it reads from one. *)
 
 val made : t -> (unit -> Bson.t) -> Bson.t
