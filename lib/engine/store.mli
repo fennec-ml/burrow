@@ -130,7 +130,8 @@ val write : t -> ([ `W ] txn -> 'a) -> 'a
 (** {2 Tables} *)
 
 val db : [ `W ] txn -> string -> db
-(** Creates the table if need be. Once the transaction is committed every other can use it; if it is not, none can. *)
+(** Creates the table if need be. Once the transaction is committed every other can use it; if it is not, none can.
+    @raise Query.Refused.Refused (264) if there are as many as [max_dbs] says, which {!existing} can say of a file that was opened with more *)
 
 val existing : _ txn -> string -> db option
 val entries : _ txn -> db -> int

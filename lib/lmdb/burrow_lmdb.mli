@@ -10,6 +10,7 @@ exception Damaged
 (** The file is not as LMDB leaves it: a disk or another program has changed it. *)
 
 val map_full : int
+val tables_full : int
 
 type env
 type txn

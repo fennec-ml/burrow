@@ -44,3 +44,4 @@ external get : txn -> dbi -> string -> string option = "burrow_get"
 external del : txn -> dbi -> string -> bool = "burrow_del"
 
 let map_full = -30792
+let tables_full = -30791

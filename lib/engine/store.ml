@@ -198,8 +198,13 @@ let write t f =
 
 (* ---- tables ------------------------------------------------------------------------- *)
 
-let existing txn name = L.dbi_open txn.raw name ~create:false
-let db txn name = Option.get (guarded (fun () -> L.dbi_open txn.raw name ~create:true) ())
+(* LMDB makes room for so many when it opens the file *)
+let table txn name ~create =
+  try guarded (fun () -> L.dbi_open txn.raw name ~create) ()
+  with L.Error (n, _) when n = L.tables_full -> Query.Refused.refuse 264 "there is no room for another collection or index in this database (max_dbs)"
+
+let existing txn name = table txn name ~create:false
+let db txn name = Option.get (table txn name ~create:true)
 let entries txn db = L.entries txn.raw db
 let bytes txn db = L.bytes txn.raw db
 let get txn db key = L.get txn.raw db key

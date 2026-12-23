@@ -240,6 +240,20 @@ let%test_unit "collections come and go for ever" =
       Engine.close db;
       with_db ~dir all_there)
 
+let%test_unit "as many as there is room for" =
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync ~max_dbs:12 (directory ()) in
+      let made n = Engine.insert db (Engine.collection db (Printf.sprintf "c%d" n)) (d [ ("_id", i n) ]) in
+      let rec fill n = match made n with _ -> fill (n + 1) | exception Query.Refused.Refused (264, _) -> n in
+      let most = fill 0 in
+      let c = Engine.collection db "c0" in
+      check "some" (most > 5 && List.length (Engine.collection_names db) = most);
+      refused 264 (fun () -> index db c [ ("n", up) ]);
+      ignore (Engine.insert db c (d [ ("_id", i 1) ]));
+      check_ids "the others go on" [ "0"; "1" ] (Engine.find db c all);
+      Engine.drop_collection db "c1";
+      check "one has made room" (fill most = most + 1))
+
 let%test_unit "another name costs nothing" =
   let dir = directory () in
   with_db ~dir (fun db ->

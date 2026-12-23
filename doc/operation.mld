@@ -101,7 +101,8 @@ plane. With other fields before the place, as in [{category: 1, place: "2dsphere
 
 {ul
 {- A document has at most 16 MB, as in MongoDB. {!Burrow_db.Files} is for more.}
-{- A database has at most 4096 collections and indexes, and 64 terabytes. [max_dbs] and [map_size] of {!Burrow.Engine.open_} change that.}
+{- A database has at most 4096 collections and indexes, and 64 terabytes. [max_dbs] and [map_size] of {!Burrow.Engine.open_} change that. One more
+   collection is refused with 264. A single collection has at most 64 indexes, as in MongoDB (67).}
 {- One write happens at a time. Hundreds of small ones that wait share a trip to the disk, but one that changes a million documents makes the others wait.}
 {- A read that lasts keeps what it sees, so the file grows by all that is changed or deleted meanwhile. Cursors and {!Burrow_db.iter} read in parts for that
    reason.}

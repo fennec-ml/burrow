@@ -35,7 +35,7 @@ val open_ :
     @param name what [$out] and [$merge] call this database, if they do; that of the directory unless given
     @param durability [Full] unless given
     @param map_size the most bytes the file can grow to, 64 terabytes
-    @param max_dbs how many collections and indexes there can be, 4096
+    @param max_dbs how many collections and indexes there can be, 4096; beyond it is refused (264)
     @param query_limit the documents that one query may give or sort; beyond it is refused (292)
     @param above is rung whenever something was written here, by whatever process, if anybody waits in this database
     @param log one that is new keeps a log from the beginning, see {!keep_log}
