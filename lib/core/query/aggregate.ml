@@ -95,7 +95,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$skip" -> let n = skip spec in [ stage ~kind:(Skip n) (Some []) (Fun.const (Flow.skip n)) ]
     | "$limit" -> let n = limit spec in [ stage ~kind:(Limit n) (Some []) (Fun.const (Flow.limit n)) ]
     | "$sample" -> [ stage (Some []) (Fun.const (Stage.sample spec)) ]
-    | "$redact" -> [ stage None (Fun.const (Stage.redact ~vars spec)) ]
+    | "$redact" -> [ stage (Expr.fields spec) (Fun.const (Stage.redact ~vars spec)) ]
     | "$unwind" ->
       let flow = Stage.unwind spec in
       [ stage ~kind:Unwind ~sets:(Option.get (Expr.fields spec) @ named spec "includeArrayIndex") (Some []) (Fun.const flow) ]
@@ -125,7 +125,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" -> []
     | "$currentOp" | "$listSessions" | "$listLocalSessions" | "$queryStats" | "$querySettings" -> refuse 73 "%s is not about a collection" name
     | "$changeStream" -> refuse 40573 "$changeStream is only valid as the first stage in a pipeline"
-    | _ -> refuse 31082 "%s needs a search engine" name)
+    | _ -> refuse 31082 "%s needs a search index, and those are a part of MongoDB Atlas" name)
 
 (* ---- where they may stand -------------------------------------------------------------------------------- *)
 
@@ -147,7 +147,10 @@ and check place ~last i (name, spec) =
 
 (* As MongoDB does it: first the names of all, then what each is given, and then where they stand. *)
 and compile place specs =
+  Stage.check_length specs;
   let specs = List.map Stage.of_spec specs in
+  if List.compare_length_with (List.filter (( <> ) "$facet") place.inside) 20 > 0 then
+    refuse 232 "Maximum number of nested sub-pipelines exceeded. Limit is 20";
   let scored = begins_with_text specs in
   let place = if scored then { place with vars = Scored.known place.vars } else place in
   let stages = List.concat_map (fun (name, spec) -> read place name spec) specs in
@@ -161,6 +164,7 @@ and compile place specs =
 type t = { stages : Pipeline.t; output : Output.t option; scored : bool }
 
 let compile ?(vars = []) ?(indexes = []) specs =
+  Limits.check_asked (Array specs);
   let vars = Expr.at_one_time vars in
   let stages = compile { vars; inside = []; indexes = Fun.const indexes } specs in
   let written name = Bson.field name (List.concat_map Bson.fields specs) in

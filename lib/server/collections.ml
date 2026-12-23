@@ -87,7 +87,7 @@ let list (ask : Ask.t) =
   let of_engine e = List.map (fun name -> let c = Engine.collection e name in (name, type_of c, fun () -> described ask c)) (Engine.collection_names e) in
   let derived = List.map (fun name -> (name, "collection", fun () -> Derived.described ask)) (Derived.names ask) in
   let all = List.sort compare_names (Option.fold ~none:[] ~some:of_engine (Ask.engine_opt ask) @ derived) in
-  Batches.all ask ~ns:(Ask.namespace ask "$cmd.listCollections") (selected ask (List.map one (List.filter may_see all)))
+  Batches.listed ask ~ns:(Ask.namespace ask "$cmd.listCollections") (selected ask (List.map one (List.filter may_see all)))
 
 let databases_fields = Fields.[ ("filter", Object); ("nameOnly", Truth); ("authorizedDatabases", Flag) ]
 
@@ -97,12 +97,14 @@ let databases (ask : Ask.t) =
   if Fields.there ask.cmd "authorizedDatabases" && not (of_who_asks || all) then Refused.refuse 13 "Insufficient permissions to list all databases";
   let may_see db = (all && not of_who_asks) || Need.is_met ask (Anything_in db) in
   let one db =
-    match Databases.find ask.server.databases db with
-    | Some e when Engine.collection_names e <> [] ->
-      let used = (Engine.usage e).used_bytes in
+    let taking used =
       let size = if only_names then [] else [ ("sizeOnDisk", Bson.Int64 used); ("empty", Bool false) ] in
       Some (Int64.to_int used, Bson.Document (("name", Bson.str db) :: size))
+    in
+    match Databases.find ask.server.databases db with
+    | Some e when Engine.collection_names e <> [] -> taking (Engine.usage e).used_bytes
     | _ -> None
+    | exception Refused.Refused _ -> taking 0L (* it cannot be opened, but it is there *)
   in
   let all = List.filter_map one (List.filter may_see (Databases.names ask.server.databases)) in
   let shown = selected ask (List.map snd all) in

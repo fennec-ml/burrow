@@ -3,7 +3,6 @@
 
 open Support
 
-let int32 n = let b = Bytes.create 4 in Bytes.set_int32_le b 0 (Int32.of_int n); Bytes.to_string b
 let request ?(id = 1) command = Frame.request ~id (d (command @ [ ("$db", s "t") ]))
 let ping ?(more = []) id = request ~id (("ping", i 1) :: more)
 
@@ -98,11 +97,11 @@ let%test_unit "a byte that is wrong" =
 let%test_unit "one that is wrong is answered, and the next is as good as ever" =
   with_server (fun server ->
       let t = socket server in
-      let rec deep n = if n = 0 then d [] else d [ ("a", deep (n - 1)) ] in
-      t.write (ping 5 ~more:[ ("comment", deep 300) ] ^ ping 6);
+      let deep = int32 0 ^ "\000" ^ nested 100_000 in
+      t.write (int32 (16 + String.length deep) ^ int32 5 ^ int32 0 ^ int32 2013 ^ deep ^ ping 6);
       let to_, first = answer t in
       check "to that one" (to_ = 5);
-      is "too deep" "code" (i 22) first;
+      is "too deep" "code" (i 15) first;
       fine "the next" 6 t)
 
 let%test_unit "one that does not read its answers holds up nobody" =

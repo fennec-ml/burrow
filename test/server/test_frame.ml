@@ -1,6 +1,5 @@
 open Support
 
-let int32 n = let b = Bytes.create 4 in Bytes.set_int32_le b 0 (Int32.of_int n); Bytes.to_string b
 let message op body = int32 (16 + String.length body) ^ int32 7 ^ int32 0 ^ int32 op ^ body
 let command = d [ ("insert", s "c"); ("$db", s "t") ]
 let body = "\000" ^ Codec.encode command
@@ -78,11 +77,14 @@ let%test_unit "what is wrong with a message" =
   is "a sequence that is too long" 15 (msg [ body; longer 5 beside ]);
   is "one that ends within a document" 22 (msg [ body; longer (-5) beside; body ]);
   is "a document that is too long" 22 (msg [ longer 5 body ]);
-  let rec deep n = if n = 0 then d [] else d [ ("a", deep (n - 1)) ] in
-  is "deep enough" 0 (msg [ "\000" ^ Codec.encode (deep 199) ]);
-  is "too deep" 22 (msg [ "\000" ^ Codec.encode (deep 201) ]);
-  let many n = let data = "documents\000" ^ String.concat "" (List.init n (fun _ -> Codec.encode (d []))) in "\001" ^ int32 (4 + String.length data) ^ data in
-  match (parsed (msg [ body; many 150_000 ])).command with
+  let sequence bytes = let data = "documents\000" ^ bytes in "\001" ^ int32 (4 + String.length data) ^ data in
+  is "deep enough" 0 (msg [ "\000" ^ nested 200 ]);
+  is "too deep" 15 (msg [ "\000" ^ nested 201 ]);
+  is "deep enough, beside the command" 0 (msg [ body; sequence (nested 200) ]);
+  is "too deep, beside the command" 15 (msg [ body; sequence (nested 201) ]);
+  is "too deep, in a query of the old kind" 22 (message 2004 (int32 0 ^ "t.$cmd\000" ^ int32 0 ^ int32 1 ^ nested 201));
+  let many = String.concat "" (List.init 150_000 (fun _ -> nested 0)) in
+  match (parsed (msg [ body; sequence many ])).command with
   | Ok command -> check "as many as show that there are too many" (List.length (Fields.list command "documents") = 100_001)
   | Error (_, why) -> fail why
 

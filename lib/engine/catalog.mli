@@ -6,7 +6,7 @@ type index = {
   mutable arrays : int list;
       (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
           several entries. *)
-  mutable cut : bool;  (** some key was too long for LMDB and is kept as its beginning and a hash *)
+  mutable cut : bool;  (** some key may have been too long for LMDB, and is kept as its beginning and a hash then *)
   mutable ready : bool;  (** not while it is being built: it is written to but not asked *)
   mutable building : Filling.t option;  (** and then this is told of each document that is written *)
 }
@@ -20,8 +20,11 @@ type collection = {
   mutable indexes : index list;
   mutable validation : Validation.t option;
   mutable kind : Kind.t;  (** see {!val:kind} *)
+  mutable images : bool;  (** the log has its documents as they were, too, for change streams that ask for that *)
   mutable uuid : string;  (** 16 bytes, others each time it is made *)
   live : Live.t;  (** who observes it *)
+  bell : Bell.t;  (** is rung when something was written into it *)
+  mutable logged : int;  (** no later entry of the log is about it. See {!Commits.nothing_since} *)
 }
 
 type t
@@ -29,7 +32,8 @@ type t
 exception Other_format of string
 (** The files are of another version of Burrow, or not Burrow's. *)
 
-val open_ : Store.t -> t
+val open_ : bell:Bell.t -> Store.t -> t
+(** @param bell is rung for all collections *)
 
 (** {2 Working in a transaction} *)
 
@@ -45,7 +49,11 @@ type +'m work = {
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
   mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
   mutable built : index list;  (** as [created] *)
-  mutable changes : (collection * Live.written) list;  (** the latest first *)
+  mutable log : Oplog.added;
+  mutable touched : (collection * Live.written list option) list;
+      (** the collections that it writes to; and what it writes, the latest first, if somebody has observed it from the
+          beginning and it is not too much *)
+  mutable kept : int;  (** how many changes these are *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
@@ -58,12 +66,21 @@ type +'m work = {
 }
   constraint 'm = [< `R | `W ]
 
-val work : 'm Store.txn -> 'm work
+val work : ?log:Oplog.added -> 'm Store.txn -> 'm work
 val keep_pace : _ work -> unit
 (** For each document that is written, and each batch that is read. *)
 
 val changed : [ `W ] work -> collection -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
-(** For those who observe it, who hear of it when it is committed. *)
+(** For those who observe the collection or wait for something in it. They hear of it when it is committed. *)
+
+val is_about : [ `W ] work -> collection -> unit
+(** Something else than its documents: whoever reads the log has to look. *)
+
+val is_there : _ work -> collection -> bool
+(** Also if it is this transaction that has made it. *)
+
+val changed_much : [ `W ] work -> collection -> unit
+(** In a way that would take long to say here. {!Commits} finds it out if somebody wants to know. *)
 
 val table : _ work -> collection -> Store.db option
 val kind : _ work -> collection -> Kind.t
@@ -74,6 +91,9 @@ val fresh : t -> _ Store.txn -> bool
 
 val reload : t -> [ `W ] Store.txn -> unit
 (** The transaction has to be committed: the tables are opened in it. *)
+
+val announce : t -> [ `W ] work -> unit
+(** Has the other processes do that. All here that changes the catalog does it. *)
 
 (** {2 Collections} *)
 
@@ -86,6 +106,9 @@ val existing : ?within:_ work -> t -> string -> collection option
 val all : t -> collection list
 (** The listed ones, by name. *)
 
+val named : t -> collection list
+(** Also those that are not there, but that somebody has asked for. *)
+
 val create : t -> [ `W ] work -> collection -> Store.db
 (** Its table, made now if it is not listed. It is once the transaction is committed. *)
 
@@ -96,7 +119,21 @@ val rename : t -> [ `W ] work -> collection -> collection -> unit
 (** Copies it all into the other, which is not there or was just dropped, and drops it. *)
 
 val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> unit
+val set_images : t -> [ `W ] work -> collection -> bool -> unit
 val set_kind : t -> [ `W ] work -> collection -> Kind.t -> unit
+
+val options : collection -> Kind.t -> (string * Bson.t) list
+(** Its validation and its images, and those of a kind, as [create] has them. *)
+
+val images : string
+(** The name of the option. *)
+
+val has_images : Bson.t -> bool
+(** Whether such options ask for that. *)
+
+val set_uuid : [ `W ] work -> collection -> string -> unit
+(** Before it is made. *)
+
 val note_long_ids : t -> [ `W ] work -> collection -> unit
 
 type tally = { next : int;  (** the number for the next document *) bytes : int  (** of all documents *) }

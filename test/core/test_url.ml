@@ -42,4 +42,21 @@ let%test_unit "a mistake is refused, not guessed at" =
 
 let%test_unit "a server's database is in its address, or it is test" =
   is (Ok (Mongo { uri = "mongodb://a:b@h1,h2/shop?w=1"; db = "shop" })) "mongodb://a:b@h1,h2/shop?w=1";
-  is (Ok (Mongo { uri = "mongodb+srv://h/?w=1"; db = "test" })) "mongodb+srv://h/?w=1"
+  is (Ok (Mongo { uri = "mongodb+srv://h/?w=1"; db = "test" })) "mongodb+srv://h/?w=1";
+  is (Ok (Mongo { uri = "mongodb://a:b/c?d@h/shop"; db = "shop" })) "mongodb://a:b/c?d@h/shop"
+
+let%test_unit "options that nobody knows are mistakes in a server's address too" =
+  List.iter
+    (fun options -> if refused ("mongodb://h/?" ^ options) then failwith options)
+    [ ""; "retryWrites=true&w=majority&appName=Cluster0"; "ssl=true&replicaSet=globaldb&retrywrites=false&maxIdleTimeMS=120000&appName=x"; "maxPoolSize=0" ];
+  List.iter
+    (fun options -> if not (refused ("mongodb://h/?" ^ options)) then failwith options)
+    [ "tsl=true"; "w=1&maxPoolSise=5"; "maxPoolSize=-1"; "waitQueueTimeoutMS=soon"; "connectTimeoutMS="; "proxyHost=there" ]
+
+let%test_unit "what is wrong is told without the login" =
+  List.iter
+    (fun address ->
+      match parse address with
+      | Error why when Hunt_unit.contains why "secret" -> failwith why
+      | _ -> ())
+    [ "burrow://ops:secret/x"; "mongodb://ops:p@h?secret=1@h/x"; "burow://ops:secret@h/x" ]

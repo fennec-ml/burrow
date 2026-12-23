@@ -55,7 +55,7 @@ let parse_port = function
   | Some p -> (
     match int_of_string_opt p with
     | Some n when n >= 0 && n < 65536 -> Ok n
-    | _ -> Error (Printf.sprintf "%S is not a port" p))
+    | _ -> Error "a port is a number below 65536")
 
 (* [::1]:27017, 127.0.0.1:27017, :27017 *)
 let parse_host s =
@@ -148,14 +148,43 @@ let parse_burrow rest =
   in
   Ok (Burrow { dir = Filename.dirname path; db; endpoint; durability = Option.value ~default:Full p.sync })
 
-let mongo_db rest =
-  match cut '/' (fst (cut '?' rest)) with _, Some db when db <> "" -> decode db | _ -> default_db
+(* What the address of a MongoDB server can say, in small letters. [minpoolsize], [maxconnecting] and [maxidletimems] are for drivers that
+   need the advice: ours has a connection when there is something to do, and tries one that has rested before it relies on it. *)
+let mongo_options =
+  [ "appname"; "authmechanism"; "authmechanismproperties"; "authsource"; "compressors"; "connecttimeoutms"; "directconnection";
+    "heartbeatfrequencyms"; "journal"; "loadbalanced"; "localthresholdms"; "maxconnecting"; "maxidletimems"; "maxpoolsize"; "maxstalenessseconds";
+    "minpoolsize"; "readconcernlevel"; "readpreference"; "readpreferencetags"; "replicaset"; "retryreads"; "retrywrites"; "servermonitoringmode";
+    "serverselectiontimeoutms"; "serverselectiontryonce"; "sockettimeoutms"; "srvmaxhosts"; "srvservicename"; "ssl"; "tls";
+    "tlsallowinvalidcertificates"; "tlsallowinvalidhostnames"; "tlscafile"; "tlscertificatekeyfile"; "tlscertificatekeyfilepassword";
+    "tlsdisablecertificaterevocationcheck"; "tlsdisableocspendpointcheck"; "tlsinsecure"; "w"; "waitqueuetimeoutms"; "wtimeoutms";
+    "zlibcompressionlevel" ]
+
+let is_size = function Some v -> ( match int_of_string_opt v with Some n -> n >= 0 | None -> false) | None -> false
+
+let mistake n option =
+  let name, value = cut '=' option in
+  let name = String.lowercase_ascii name in
+  if option = "" then None
+  else if not (List.mem name mongo_options) then
+    (* not which: it can be a piece of a password that has an @ in it *)
+    Some (Printf.sprintf "option %d is none that the address of a MongoDB server has" (n + 1))
+  else if (name = "maxpoolsize" || String.ends_with ~suffix:"ms" name) && not (is_size value) then
+    Some (Printf.sprintf "%s is a number, and not a negative one" name)
+  else None
+
+let parse_mongo uri rest =
+  (* a login may have any sign but @ as it is *)
+  let rest = match cut '@' rest with _, Some rest -> rest | rest, None -> rest in
+  let hosts, options = cut '?' rest in
+  let db = match cut '/' hosts with _, Some db when db <> "" -> decode db | _ -> default_db in
+  let mistakes = List.mapi mistake (String.split_on_char '&' (Option.value ~default:"" options)) in
+  match List.find_map Fun.id mistakes with Some why -> Error why | None -> Ok (Mongo { uri; db })
 
 let parse s =
   let s = String.trim s in
   match (after "burrow://" s, after "mongodb://" s, after "mongodb+srv://" s) with
   | Some rest, _, _ -> parse_burrow rest
-  | _, Some rest, _ | _, _, Some rest -> Ok (Mongo { uri = s; db = mongo_db rest })
+  | _, Some rest, _ | _, _, Some rest -> parse_mongo s rest
   | None, None, None ->
     if s = ":memory:" then Ok Memory
     else Error "a database address starts with burrow:// or mongodb://, or it is :memory:"

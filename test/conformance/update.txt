@@ -512,3 +512,9 @@
 => {"error":{"$numberInt":"7750303"}}
 {"q":{"_id":2},"u":[{"$set":{"b":{"$nope":1}}}]}
 => {"error":{"$numberInt":"168"}}
+
+# of two mistakes the first that is written is told, however many paths there are
+{"d":{"a":1},"u":{"$inc":{"a":1,"b":1,"c.":1,"d":"x","e":1,"f":1,"g":1,"h":1,"i":1,"j":1,"k":1,"l":1,"m":1,"n":1,"o":1,"p":1,"q":1,"r":1}}}
+=> {"error":{"$numberInt":"56"}}
+{"d":{"a":1},"u":{"$inc":{"a":1,"b":1,"c":"x","d.":1,"e":1,"f":1,"g":1,"h":1,"i":1,"j":1,"k":1,"l":1,"m":1,"n":1,"o":1,"p":1,"q":1,"r":1}}}
+=> {"error":{"$numberInt":"14"}}

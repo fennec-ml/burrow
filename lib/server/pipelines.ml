@@ -57,7 +57,7 @@ let check_concern (ask : Ask.t) stages =
   in
   let check level = function
     | "$changeStream" as name -> only "majority" name level
-    | ("$currentOp" | "$listLocalSessions" | "$planCacheStats") as name -> only "local" name level
+    | ("$currentOp" | "$listLocalSessions" | "$planCacheStats" | "$listSearchIndexes") as name -> only "local" name level
     | ("$out" | "$merge") as name when level = "linearizable" -> refuse level "%s cannot be used with a 'linearizable' read concern level" name
     | _ -> ()
   in
@@ -77,11 +77,19 @@ let check_cursor (ask : Ask.t) =
 
 (* ---- writing what comes out ------------------------------------------------------------------------------- *)
 
+let refuse_capped ask c =
+  match Engine.kind c with Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" (Ask.namespace ask (Engine.name c)) | _ -> ()
+
 let written ask ~ns (output : Output.t) f =
-  let there = target ask in
-  let write () = Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx)) in
+  let there = target ask and stage = output_of (stages ask) in
+  let is_there = Option.map snd (Ask.existing there output.into) in
+  if stage = Some "$merge" then Option.iter (Ask.no_view there) is_there;
+  let write () =
+    if stage = Some "$out" then Option.iter (refuse_capped there) is_there;
+    Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx))
+  in
   Batches.during ("aggregate command on namespace: " ^ ns) write;
-  Batches.all ask ~ns []
+  Batches.made ask ~ns []
 
 let internal (ask : Ask.t) name =
   let db = (target ask).db in
@@ -90,12 +98,13 @@ let internal (ask : Ask.t) name =
 
 (* The last stage writes what [read] gives for the others. *)
 let read_first ask ~ns ?vars stages read =
-  let before = Int.max 0 (List.length stages - 1) in
-  let last = List.drop before stages in
+  let last, before = match List.rev stages with [] -> ([], []) | last :: before -> ([ last ], List.rev before) in
   match Aggregate.output (Aggregate.compile ?vars last) with
-  | None -> Batches.all ask ~ns (read stages)
+  | None ->
+    let understood () = ignore (Aggregate.compile ?vars stages) in
+    Batches.made ask ~ns (Batches.during ("aggregate command on namespace: " ^ ns) ~understood (fun () -> read stages))
   | Some output ->
-    let docs = List.to_seq (read (List.take before stages)) in
+    let docs = List.to_seq (read before) in
     written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)
 
 (* over documents that are of no collection *)
@@ -125,10 +134,10 @@ let need_collection : Bson.t list -> 'a = function
   | stage :: _ -> Refused.refuse 73 "{aggregate: 1} is not valid for '%s'; a collection is required." (name_of stage)
 
 let watch (ask : Ask.t) only ?vars spec rest =
-  (match spec with
-   | Bson.Document _ -> ()
-   | v -> Refused.refuse 6188500 "$changeStream must take a nested object but found: $changeStream: %s" (Shown.value v));
-  Changes.open_ ask.server.databases (Changes.scope ~db:ask.db ~collection:only spec) ?vars spec rest
+  let asked = Change_options.read ~db:ask.db ~collection:only spec in
+  let is_told (e, c) = match Engine.kind c with View _ | Series _ -> Refused.refuse 166 "Namespace %s is a view, not a collection" (Ask.namespace ask (Engine.name c)) | _ -> ignore e in
+  Option.iter is_told (Option.bind only (Ask.existing ask));
+  Changes.open_ ask.server.databases asked (Change_stages.compile ?vars rest)
 
 let of_collection ask (e, c) ?vars ~ns ~docs stages =
   let hint = Bson.get ask.Ask.cmd "hint" in
@@ -144,7 +153,9 @@ let of_collection ask (e, c) ?vars ~ns ~docs stages =
 let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
 
 let run (ask : Ask.t) only stages =
-  if List.exists is_stream (List.drop 1 stages) then Refused.refuse 40602 "$changeStream is only valid as the first stage in a pipeline";
+  (match stages with
+   | _ :: later when List.exists is_stream later -> Refused.refuse 40602 "$changeStream is only valid as the first stage in a pipeline"
+   | _ -> ());
   let ns = Ask.namespace ask (Option.value ~default:"$cmd.aggregate" only) in
   let vars = Ask.vars ask ask.cmd in
   let docs = Batches.of_cursor_option ask in

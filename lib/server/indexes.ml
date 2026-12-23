@@ -22,7 +22,7 @@ let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with
 (* [ns] and [dropDups] mean nothing any more *)
 let known =
   [ "key"; "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "v"; "ns"; "background"; "dropDups"; "collation"; "hidden"; "clustered";
-    "2dsphereIndexVersion"; "bits"; "min"; "max" ]
+    "prepareUnique"; "2dsphereIndexVersion"; "bits"; "min"; "max" ]
 
 let check_known d =
   let one (name, _) = if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Shown.value d) in
@@ -82,7 +82,7 @@ let spec d =
   check_known d;
   must_be_object "key" (field "key");
   check_name (field "name");
-  List.iter (check_flag d) [ "unique"; "sparse"; "background" ];
+  List.iter (check_flag d) [ "unique"; "prepareUnique"; "sparse"; "background" ];
   check_hidden (field "hidden");
   check_expiry (field "expireAfterSeconds");
   if field "partialFilterExpression" <> None then must_be_object "partialFilterExpression" (field "partialFilterExpression");
@@ -90,8 +90,10 @@ let spec d =
   check_version d;
   if is_on_id d then None else Some (Key.of_description d)
 
+let no_collection = 6100900
+
 let explained d f =
-  try f d with Refused.Refused (code, why) -> Refused.refuse code "Error in specification %s :: caused by :: %s" (Shown.value d) why
+  try f d with Refused.Refused (code, why) when code <> no_collection -> Refused.refuse code "Error in specification %s :: caused by :: %s" (Shown.value d) why
 
 (* one that is there already is no mistake, but one that is asked for twice is *)
 let check_alike (wanted : Key.spec list) ~there =
@@ -105,7 +107,7 @@ let check_alike (wanted : Key.spec list) ~there =
 let check_clustered ask name c d =
   if Fields.flag d "clustered" then begin
     if Engine.collection_opt (Ask.engine ask) ?tx:(Ask.tx ask) name = None then
-      Refused.refuse 6100900 "Cannot implicitly create a new collection with createIndex 'clustered' option";
+      Refused.refuse no_collection "Cannot implicitly create a new collection with createIndex 'clustered' option";
     match Engine.kind c with
     | Clustered _ when Bson.equal (Fields.object_ d "key") (Bson.doc [ ("_id", Int 1) ]) -> ()
     | _ -> Refused.refuse 6243700 "Cannot create index with option 'clustered' that does not match an existing clustered index"
@@ -113,15 +115,16 @@ let check_clustered ask name c d =
 
 let create_fields = Fields.[ ("indexes", Each Object); ("ignoreUnknownIndexOptions", Flag); ("commitQuorum", Any) ]
 
-let build (ask : Ask.t) e c (spec : Key.spec) =
+let build (ask : Ask.t) e c (wanted : Key.spec list) =
   let name = Engine.name c and tx = Ask.tx ask and pace = Ask.pace ask in
-  let known = Key.known spec (Engine.indexes ?tx c) in
-  if tx <> None && (not known) && Engine.collection_opt e name <> None then
+  let missing = List.filter (fun spec -> not (Key.known spec (Engine.indexes ?tx c))) wanted in
+  if tx <> None && missing <> [] && Engine.collection_opt e name <> None then
     Refused.refuse 263 "Cannot create new indexes on existing collection %s in a multi-document transaction." (Ask.namespace ask name);
-  (* of these all documents are looked at before others write again *)
-  if spec.unique && not known then Writing.as_one ask (Writing.into ask name) (fun tx -> Engine.create_index e ~tx ~pace c spec)
-  else Engine.create_index e ?tx ~pace c spec;
-  if not known then Index_uses.made ask.server.uses ~collection:(Engine.uuid c) spec.name
+  (* of a unique one all documents are looked at before others write again *)
+  if List.exists (fun (spec : Key.spec) -> spec.unique) missing then
+    Writing.as_one ask (Writing.into ask name) (fun tx -> Engine.create_indexes e ~tx ~pace c wanted)
+  else Engine.create_indexes e ?tx ~pace c wanted;
+  List.iter (fun (spec : Key.spec) -> Index_uses.made ask.server.uses ~collection:(Engine.uuid c) spec.name) missing
 
 let create (ask : Ask.t) =
   let name = Ask.to_write ask (Ask.collection ask) in
@@ -138,7 +141,7 @@ let create (ask : Ask.t) =
   check_alike wanted ~there:(Engine.indexes ?tx c);
   let made = Engine.collection_opt e name = None and before = number ?tx c in
   if made && wanted = [] then Engine.create_collection e ?tx c ();
-  List.iter (build ask e c) wanted;
+  build ask e c wanted;
   let after = number ?tx c in
   let quorum =
     if ask.server.replica_set = None then [] else [ ("commitQuorum", Option.value ~default:(Bson.str "votingMembers") (Bson.get ask.cmd "commitQuorum")) ]
@@ -157,7 +160,9 @@ let list ask =
   let name = Ask.collection ask in
   let _, c = Ask.there ask name in
   Ask.no_view ask c;
-  Batches.all ask ~ns:(Ask.namespace ask name) (described c)
+  Batches.listed ask ~ns:(Ask.namespace ask name) (described c)
+
+let search _ = Refused.refuse 31082 "Burrow has no search indexes, which are a part of MongoDB Atlas"
 
 let drop_fields = Fields.[ ("index", Any) ]
 
@@ -166,45 +171,83 @@ let not_the_first c =
   | Clustered _ -> Refused.refuse 5979800 "It is illegal to drop the clusteredIndex"
   | _ -> Refused.refuse 72 "cannot drop _id index"
 
+let named c name =
+  let is_the_first = match Engine.kind c with Clustered { name = given; _ } -> name = given | _ -> name = "_id_" in
+  if is_the_first then not_the_first c else List.filter (String.equal name) (Engine.index_names c)
+
+(* Several may have the same keys, if they hold other documents or refuse others: then it takes a name to say which. *)
+let with_keys c keys ~told =
+  let shown (spec : Key.spec) = Shown.value (Document (Key.description spec)) in
+  match List.filter (fun (spec : Key.spec) -> Bson.equal spec.keys keys) (Key.id :: Engine.indexes c) with
+  | _ :: _ :: _ as several -> Refused.refuse 181 "%s%s" (told (Shown.value keys) (List.length several)) (String.concat ", " (List.map shown several))
+  | one -> one
+
+let is_all : Bson.t option -> bool = function Some (String "*" | Array (String "*" :: _)) -> true | _ -> false
+
+(* the names of those that a command is about *)
+let to_drop c : Bson.t option -> string list = function
+  | index when is_all index -> Engine.index_names c
+  | Some (String name) -> named c name
+  | Some (Array ([] | String _ :: _ as l)) ->
+    let one i = function Bson.String name -> named c name | v -> Fields.wrong (Printf.sprintf "dropIndexes.index.%d" i) v " 'string'" in
+    List.concat (List.mapi one l)
+  | Some (Array _ as v) -> Fields.wrong "dropIndexes.index" v "s '[string]'"
+  | Some (Document [ ("_id", _) ]) -> not_the_first c
+  | Some (Document _ as keys) ->
+    let told keys n = Printf.sprintf "%d indexes found for key: %s, identify by name instead. Conflicting indexes: " n keys in
+    List.map (fun (spec : Key.spec) -> spec.name) (with_keys c keys ~told)
+  | Some v -> Fields.wrong "dropIndexes.index" v "s '[string, object]'"
+  | None -> Fields.missing "dropIndexes" "index"
+
 let drop (ask : Ask.t) =
   let name = Ask.collection ask in
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns not found %s" (Ask.namespace ask name) in
   Ask.no_view ask c;
-  let was = number c in
-  let of_the_first name = match Engine.kind c with Clustered { name = given; _ } -> name = given | _ -> name = "_id_" in
-  let names which = List.filter_map (fun (s : Key.spec) -> if which s then Some s.name else None) (Engine.indexes c) in
-  let named name = if of_the_first name then not_the_first c else names (fun s -> s.name = name) in
-  let gone, note =
-    match Bson.get ask.cmd "index" with
-    | Some (String "*") -> (Engine.index_names c, [ ("msg", Bson.str "non-_id indexes dropped for collection") ])
-    | Some (String name) -> (named name, [])
-    | Some (Array l) -> (List.concat_map (function Bson.String name -> named name | v -> Fields.wrong "dropIndexes.index" v " 'string'") l, [])
-    | Some (Document [ ("_id", _) ]) -> not_the_first c
-    | Some (Document _ as keys) -> (names (fun s -> Bson.equal s.keys keys), [])
-    | Some v -> Fields.wrong "dropIndexes.index" v "s '[string, object]'"
-    | None -> Fields.missing "dropIndexes" "index"
-  in
-  List.iter (fun name -> Engine.drop_index e c ~name) gone;
-  Answer.values (("nIndexesWas", Bson.Int was) :: note)
+  let was = number c and index = Bson.get ask.cmd "index" in
+  List.iter (fun name -> Engine.drop_index e c ~name) (to_drop c index);
+  Answer.values (("nIndexesWas", Bson.Int was) :: if is_all index then [ ("msg", Bson.str "non-_id indexes dropped for collection") ] else [])
 
 (* ---- changing one -------------------------------------------------------------------------------------------- *)
 
 let change_fields = Fields.(make [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth); ("forceNonUnique", Truth) ])
 
-(* MongoDB makes one unique in two steps, the first of which Burrow does not have. *)
-let check_unique d (spec : Key.spec) =
+(* It is made unique in two steps: from the first on no document comes that is like another, and the second waits until those are gone
+   that were there before. *)
+let of_uniqueness d (spec : Key.spec) =
   let given option = if Fields.there d option then Some (Fields.flag d option) else None in
-  if given "unique" = Some false then Refused.refuse 2 "Cannot make index non-unique";
-  if given "forceNonUnique" = Some false then Refused.refuse 2 "'forceNonUnique: false' is not supported";
-  if given "unique" = Some true && not spec.unique then
-    Refused.refuse 72 "Cannot make index unique with 'prepareUnique=false'. Run collMod to set it first.";
-  if given "prepareUnique" = Some true && not spec.unique then Ask.refuse_option "prepareUnique";
-  if given "forceNonUnique" = Some true && spec.unique then Ask.refuse_option "forceNonUnique"
+  let becomes option = [ ((option, Bson.Bool true), [ (option ^ "_new", Bson.Bool true) ]) ] in
+  match (given "unique", given "forceNonUnique", given "prepareUnique") with
+  | Some false, _, _ -> Refused.refuse 2 "Cannot make index non-unique"
+  | _, Some false, _ -> Refused.refuse 2 "'forceNonUnique: false' is not supported"
+  | Some true, Some true, _ -> Refused.refuse 72 "collMod does not support 'unique' and 'forceNonUnique' options at the same time"
+  | Some true, _, _ when not (Key.guards spec) -> Refused.refuse 72 "Cannot make index unique with 'prepareUnique=false'. Run collMod to set it first."
+  | Some true, _, _ -> if Key.is_unique spec then [] else becomes "unique"
+  | _, Some true, _ -> if spec.unique then becomes "forceNonUnique" else []
+  | None, None, Some _ when Key.is_unique spec -> []
+  | None, None, Some _ when Fields.there d "expireAfterSeconds" || Fields.there d "hidden" ->
+    Refused.refuse 72 "prepareUnique cannot be combined with any other modification."
+  | None, None, Some on when on <> spec.prepare_unique ->
+    [ (("prepareUnique", Bson.Bool on), [ ("prepareUnique_old", Bson.Bool spec.prepare_unique); ("prepareUnique_new", Bool on) ]) ]
+  | None, None, _ -> []
+
+(* so many bytes are told of those that are in the way *)
+let most_told = 8 lsl 20
+
+let check_unlike e c options =
+  let name = match Bson.get (Document options) "index" with Some change when Fields.flag change "unique" -> Fields.text change "name" | _ -> None in
+  match Option.fold ~none:([], true) ~some:(Engine.alike e c ~bytes:most_told) name with
+  | [], _ -> ()
+  | groups, all ->
+    let why =
+      if all then "Please resolve conflicting documents before running collMod again."
+      else "Too many conflicting documents were detected. Please resolve them and rerun collMod."
+    in
+    let violations = Bson.Array (List.map (fun ids -> Bson.doc [ ("ids", Array ids) ]) groups) in
+    raise (Answer.Failed { code = 359; why = "Cannot convert the index to unique. " ^ why; more = [ ("violations", violations) ] })
 
 let check_change d (spec : Key.spec) =
   let on_id = spec.name = "_id_" in
   if on_id && Fields.flag d "hidden" then Refused.refuse 2 "can't hide _id index";
-  check_unique d spec;
   match Fields.number d "expireAfterSeconds" with
   | Some _ when on_id -> Refused.refuse 72 "the _id field does not support TTL indexes"
   | Some _ when List.compare_length_with spec.fields 1 <> 0 -> Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
@@ -214,10 +257,12 @@ let longest = 0x7fffffff
 
 (* what changes of it, and what is said of that *)
 let change ask c d =
-  let is =
+  let find =
     match (Fields.text d "name", Fields.object_opt d "keyPattern") with
-    | Some name, None -> fun (s : Key.spec) -> s.name = name
-    | None, Some keys -> fun (s : Key.spec) -> Bson.equal s.keys keys
+    | Some name, None -> fun () -> List.filter (fun (s : Key.spec) -> s.name = name) (Key.id :: Engine.indexes c)
+    | None, Some keys ->
+      let told keys n = Printf.sprintf "index keyPattern %s matches %d indexes, must use index name. Conflicting indexes:" keys n in
+      fun () -> with_keys c keys ~told
     | Some _, Some _ -> Refused.refuse 72 "Cannot specify both key pattern and name."
     | None, None -> Refused.refuse 72 "Must specify either index name or key pattern."
   in
@@ -225,11 +270,11 @@ let change ask c d =
     Refused.refuse 72 "no expireAfterSeconds, hidden, unique, or prepareUnique field";
   let expiry = Option.map (min longest) (Fields.number d "expireAfterSeconds") in
   if Option.fold ~none:false ~some:(fun n -> n < 0) expiry then Refused.refuse 72 "TTL index 'expireAfterSeconds' option cannot be less than 0";
-  match List.find_opt is (Key.id :: Engine.indexes c) with
-  | None ->
+  match find () with
+  | [] ->
     let what = match Fields.text d "name" with Some name -> name | None -> Shown.value (Fields.object_ d "keyPattern") in
     Refused.refuse 27 "cannot find index %s for ns %s" what (Ask.namespace ask (Engine.name c))
-  | Some spec ->
+  | spec :: _ ->
     check_change d spec;
     let long n = Bson.Int64 (Int64.of_int n) in
     let of_expiry seconds =
@@ -238,5 +283,5 @@ let change ask c d =
     in
     let of_hidden hidden = (("hidden", Bson.Bool hidden), [ ("hidden_old", Bson.Bool spec.hidden); ("hidden_new", Bool hidden) ]) in
     let hidden = if Fields.there d "hidden" && Fields.flag d "hidden" <> spec.hidden then [ of_hidden (Fields.flag d "hidden") ] else [] in
-    let changes, answers = List.split (Option.to_list (Option.map of_expiry expiry) @ hidden) in
+    let changes, answers = List.split (Option.to_list (Option.map of_expiry expiry) @ hidden @ of_uniqueness d spec) in
     ((if changes = [] then [] else [ ("index", Bson.Document (("name", String spec.name) :: changes)) ]), List.concat answers)

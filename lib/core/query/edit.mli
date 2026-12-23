@@ -4,16 +4,18 @@
     some only turn out to be one when a document is there: an element can be meant by its number, as the matched one, and by
     filters. *)
 
+module Names : Map.S with type key = string
+(** In the order in which the fields of a document are taken. *)
+
 type filter = { identifier : string; test : Bson.t -> bool; mutable used : bool }
 (** One of the [arrayFilters], and that of [$[]], which every element passes. *)
 
 type tree =
   | Leaf of Operator.t
   | Fields of { named : t; matched : tree option  (** at [$] *) }  (** also of the elements of an array by their numbers *)
-  | Elements of (filter * tree) list  (** what is to be done to those that pass *)
+  | Elements of (filter * tree) Names.t  (** what is to be done to those that pass, by the identifiers *)
 
-and t = (string * tree) list
-(** In the order in which the fields are taken. *)
+and t = tree Names.t
 
 type step = Field of string | Matched  (** [$] *) | Filtered of string  (** [$[x]], and [$[]] with nothing for [x] *)
 
