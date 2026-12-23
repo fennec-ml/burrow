@@ -108,10 +108,21 @@ let over window order ~take start : output =
       end;
       !value
 
+(* What nothing leaves is gathered as in a group: the running totals of the other windows are not quite the same. *)
+let gathering window fold slide = if left_open window then Slide.of_fold fold else (ignore (slide () : Slide.t); slide)
+
 let accumulated ?vars op arg window order : output =
   let a = Accumulator.compile ?vars ~window:true op arg in
-  let folded = Slide.of_fold (fun () -> a.make (Document [])) in
-  over window order ~take:a.take (if left_open window then folded else (ignore (a.slide ()); a.slide))
+  over window order ~take:a.take (gathering window (fun () -> a.make (Document [])) a.slide)
+
+(* The value of the first document in the window, or of the last. The others are not asked for theirs. *)
+let end_of ?vars op arg window order : output =
+  let e = Expr.compile ?vars arg and edges = edges window order in
+  fun docs ->
+    let edges = edges docs in
+    fun i ->
+      let low, high = edges i in
+      if low >= high then Null else Fold.or_null (Expr.run e docs.(if op = "$first" then low else high - 1).doc)
 
 (* the two values of a point or a pair *)
 let two a b = fun doc -> Bson.Array [ Expr.run a doc; Expr.run b doc ]
@@ -121,9 +132,9 @@ let covariance ?vars op (arg : Bson.t) window order =
   let take = match arg with Array [ x; y ] -> two (Expr.compile ?vars x) (Expr.compile ?vars y) | _ -> Expr.run (Expr.compile ?vars arg) in
   over window order ~take (Slide.covariance ~sample)
 
-let milliseconds unit =
+let milliseconds unit : Bson.t =
   match Calendar.unit_ unit with
-  | Week -> 604800000. | Day -> 86400000. | Hour -> 3600000. | Minute -> 60000. | Second -> 1000. | Millisecond -> 1.
+  | Week -> Int 604800000 | Day -> Int 86400000 | Hour -> Int 3600000 | Minute -> Int 60000 | Second -> Int 1000 | Millisecond -> Int 1
   | _ -> refuse 5490710 "unit must be 'week' or smaller"
 
 let curve ?vars op arg window order =
@@ -153,19 +164,19 @@ let min_max_scaler ?vars arg window order : output =
    | Documents (By low, _) | Range (By low, _, _) when Bson.compare low (Int 0) > 0 -> refuse 9 "The window of $minMaxScaler must contain the current document"
    | Documents (_, By high) | Range (_, By high, _) when Bson.compare high (Int 0) < 0 -> refuse 9 "The window of $minMaxScaler must contain the current document"
    | _ -> ());
+  let needs_number code = refuse code "'input' argument to $minMaxScaler must evaluate to a number" in
   let wrong = match window with Documents (Unbounded, _) -> 10487001 | Range (Unbounded, _, _) -> 10487004 | _ -> 10487000 in
-  let take doc =
-    let v = Expr.run input doc in
-    if Num.is_number v then v else refuse wrong "'input' argument to $minMaxScaler must evaluate to a number"
-  in
-  let end_ pick = over window order ~take pick in
-  let least = end_ Slide.min and greatest = end_ Slide.max in
+  let own doc = let v = Expr.run input doc in if Num.is_number v then v else needs_number wrong in
+  (* where documents leave the window again, nothing is no mistake before it is the document's own *)
+  let moving doc = match Expr.run input doc with v when Fold.nothing v -> Bson.Null | v -> if Num.is_number v then v else needs_number 9522903 in
+  let end_ fold slide = over window order ~take:(if left_open window then own else moving) (gathering window fold slide) in
+  let least = end_ Fold.min Slide.min and greatest = end_ Fold.max Slide.max in
   fun docs ->
     let least = least docs and greatest = greatest docs in
     fun i ->
+      let v = own docs.(i).doc in
       let least = least i and greatest = greatest i in
-      if Bson.compare least greatest = 0 then low
-      else Num.(plus (times (over (minus (take docs.(i).doc) least) (minus greatest least)) (minus high low)) low)
+      if Bson.compare least greatest = 0 then low else Num.(plus (times (over (minus v least) (minus greatest least)) (minus high low)) low)
 
 (* ---- what does not take a window ------------------------------------------------------------------------- *)
 
@@ -286,6 +297,7 @@ let function_ ?vars order (name, (spec : Bson.t)) : output =
     | "$expMovingAvg" -> without op 9 (moving_average ?vars arg order)
     | "$locf" -> without op 9 (carried ?vars arg)
     | "$linearFill" -> without op 9 (interpolated ?vars arg order)
+    | "$first" | "$last" -> end_of ?vars op arg (Option.value ~default:whole window) order
     | "$derivative" | "$integral" -> curve ?vars op arg window order
     | "$covariancePop" | "$covarianceSamp" -> covariance ?vars op arg (Option.value ~default:whole window) order
     | "$minMaxScaler" -> min_max_scaler ?vars arg (Option.value ~default:whole window) order

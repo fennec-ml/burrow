@@ -101,10 +101,11 @@ let of_float ?digits:(wanted = 15) f =
     if not (Float.is_finite f) then Infinity { neg }
     else if f = 0. then Finite { neg; digits = "0"; exp = 0 }
     else
-      let s = Printf.sprintf "%.*e" (digits_kept - 1) (Float.abs f) in
-      let digits = String.sub s 0 1 ^ String.sub s 2 (digits_kept - 1) in
-      let exp = int_of_string (String.sub s (digits_kept + 2) (String.length s - digits_kept - 2)) - digits_kept + 1 in
-      if wanted < digits_kept then make ~precision:wanted ~neg ~digits ~exp () else let digits, exp = trim_zeros digits exp in Finite { neg; digits; exp }
+      (* sixty digits show whether it goes on behind those that are kept: only a number that ends before is written without zeros *)
+      let s = Printf.sprintf "%.59e" (Float.abs f) in
+      let digits = String.sub s 0 1 ^ String.sub s 2 59 and exp = int_of_string (String.sub s 62 (String.length s - 62)) - 59 in
+      let shorter, its_exp = trim_zeros digits exp in
+      if wanted < digits_kept || String.length shorter > wanted then make ~precision:wanted ~neg ~digits ~exp () else Finite { neg; digits = shorter; exp = its_exp }
 
 let to_float = function
   | Nan -> Float.nan
