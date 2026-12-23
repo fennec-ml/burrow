@@ -20,7 +20,7 @@
 #include "key.h"
 #include "scan.h"
 
-enum { MOST_FIELDS = 32, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */, AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
+enum { MOST_FIELDS = 32, BITS = 30 /* as in Path */, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */, AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
 
 /* An entry is a key and, behind it, the id of its document, from [at] on in all of them. [start]: eight bytes, from a depth on. */
 typedef struct { uint64_t start; uint32_t at; uint16_t size, id_size; } made;
@@ -149,7 +149,13 @@ static enum place at_path(value path, raw v, raw *found, int *there) {
   }
 }
 
-/* Path.arrays, but for a number in the path */
+static int has_bits(value path) {
+  int names = 1;
+  while (Is_some(Field(path, 2))) path = Some_val(Field(path, 2)), names++;
+  return names <= BITS;
+}
+
+/* Path.arrays, but for a number in the path, and one of more names than have a bit */
 static uint32_t arrays_at(value path, raw v, uint32_t bit) {
   raw x;
   if (v.type != DOCUMENT || lookup(inside(v), Field(path, 0), &x) != FOUND) return 0;
@@ -195,7 +201,11 @@ static int take_one(filling *f, value fields, int sparse, const item *found) {
     down[n] = Bool_val(Field(field, 2));
     switch (at_path(Field(field, 1), doc, &values[n], &there)) {
       case UNKNOWN_PLACE: return 0;
-      case OPENS: if (open < MOST_FIELDS) return 0; open = n; open_path = Field(field, 1); break;
+      case OPENS:
+        open_path = Field(field, 1);
+        if (open < MOST_FIELDS || !has_bits(open_path)) return 0;
+        open = n;
+        break;
       case VALUE: break;
     }
   }
