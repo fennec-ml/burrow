@@ -73,7 +73,7 @@ let selector spec =
     | Field _ -> ()
   in
   check (Matcher.node selector);
-  if Matcher.nearest selector <> None then refuse 5626500 "$near is not allowed here: %s" (Bson.to_string spec);
+  if Matcher.near selector <> None then refuse 5626500 "$near is not allowed here: %s" (Bson.to_string spec);
   selector
 
 let each name code : Bson.t -> Bson.t list = function

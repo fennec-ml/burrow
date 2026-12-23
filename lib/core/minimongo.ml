@@ -90,18 +90,22 @@ type cursor = { coll : t; query : Observer.query }
 let of_query coll q = { coll; query = Observer.query q }
 let find t ?selector ?sort ?skip ?limit ?fields () = of_query t (Backend.query ?selector ?sort ?skip ?limit ?fields ())
 
+let from_near_to_far s ~limit { Matcher.field; centre; others } =
+  let nearest = Best.make limit (fun (a, _) (b, _) -> Float.compare a b) and path = Path.parse field in
+  let add (at, doc) = let d = fst (Geo.nearest centre path doc) in if Geo.is_in_range centre d then Best.add nearest (d, (at, doc)) in
+  Seq.iter add (matching s others);
+  Seq.map snd (List.to_seq (Best.list nearest))
+
 (* what a query finds, each document with its place *)
 let placed s (q : Observer.query) =
   let wanted = Observer.wanted q in
-  let way = look s q.selector q.order ~wanted in
-  let found = documents s q.selector q.order way in
   let found =
-    match Matcher.nearest q.selector with
-    | Some distance when Sorter.fields q.order = [] ->
-      List.of_seq found |> List.map (fun (at, d) -> (distance d, (at, d))) |> List.stable_sort (fun (a, _) (b, _) -> Float.compare a b)
-      |> List.to_seq |> Seq.map snd
-    | _ when way.sorted || Sorter.fields q.order = [] -> found
-    | _ -> List.to_seq (Sorter.sort_by ~limit:wanted q.order snd found)
+    match Matcher.near q.selector with
+    | Some near when Sorter.fields q.order = [] -> from_near_to_far s near ~limit:wanted
+    | _ ->
+      let way = look s q.selector q.order ~wanted in
+      let found = documents s q.selector q.order way in
+      if way.sorted || Sorter.fields q.order = [] then found else List.to_seq (Sorter.sort_by ~limit:wanted q.order snd found)
   in
   let found = if q.skip = 0 then found else Seq.drop q.skip found in
   if q.limit = 0 then found else Seq.take q.limit found

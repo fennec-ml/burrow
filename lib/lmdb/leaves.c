@@ -138,13 +138,15 @@ int walk_to(walk *w, MDB_val key, int *far) {
   return w->backwards ? walk_start(w, c->mc_txn, c->mc_dbi, w->lo, key, 1) : walk_start(w, c->mc_txn, c->mc_dbi, key, w->hi, 0);
 }
 
-/* What part of the table is before the key, as if all pages of a level had the same number of entries. */
-static int share(MDB_cursor *c, MDB_val *key, double *before) {
+/* What part of the table is before the key, as if all pages of a level had the same number of entries. Without a key it is one of
+   the ends of the table. */
+static int share(MDB_cursor *c, MDB_val *key, int end, double *before) {
+  int rc = mdb_page_search(c, key, end);
   double width = 1;
-  int rc = mdb_page_search(c, key, 0);
   *before = 0;
   if (rc != MDB_SUCCESS) return rc;
-  place(c, key);
+  if (end == 0) place(c, key);
+  else c->mc_ki[c->mc_top] = end == MDB_PS_LAST ? NUMKEYS(c->mc_pg[c->mc_top]) : 0;
   for (unsigned int i = 0; i <= c->mc_top; i++) {
     width /= NUMKEYS(c->mc_pg[i]) ? NUMKEYS(c->mc_pg[i]) : 1;
     *before += width * c->mc_ki[i];
@@ -154,18 +156,17 @@ static int share(MDB_cursor *c, MDB_val *key, double *before) {
 
 int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n) {
   MDB_cursor from, to;
-  double first = 0, last = 1;
+  double first, last;
   int rc = usable(txn, table);
   *n = 0;
   if (rc != MDB_SUCCESS) return rc;
   mdb_cursor_init(&from, txn, table, NULL);
   mdb_cursor_init(&to, txn, table, NULL);
-  if (lo.mv_size) rc = share(&from, &lo, &first);
-  if (rc == MDB_SUCCESS && hi.mv_data) rc = share(&to, &hi, &last);
+  if ((rc = share(&from, &lo, lo.mv_size ? 0 : MDB_PS_FIRST, &first)) == MDB_SUCCESS) rc = share(&to, &hi, hi.mv_data ? 0 : MDB_PS_LAST, &last);
   if (rc != MDB_SUCCESS) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
-  if (lo.mv_size && hi.mv_data && from.mc_pg[from.mc_top] == to.mc_pg[to.mc_top])
+  if (from.mc_pg[from.mc_top] == to.mc_pg[to.mc_top])
     *n = to.mc_ki[to.mc_top] > from.mc_ki[from.mc_top] ? to.mc_ki[to.mc_top] - from.mc_ki[from.mc_top] : 0;
-  else if (last > first) *n = (size_t)((last - first) * txn->mt_dbs[table].md_entries) + 1;
+  else if (last > first) *n = (size_t)((last - first) * txn->mt_dbs[table].md_entries) | 1; /* some */
   return MDB_SUCCESS;
 }
 

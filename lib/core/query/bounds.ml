@@ -129,7 +129,7 @@ let rec of_condition ~arrays (c : Matcher.condition) =
   | Not l ->
     let opposite c = match of_condition ~arrays c with Some (ranges, true) -> Some (complement ranges, not arrays) | _ -> None in
     any (List.map opposite l)
-  | Exists | Size _ | Place _ | Element _ -> None
+  | Exists | Size _ | Place _ | Near _ | Element _ -> None
 
 and any l =
   if List.for_all Option.is_some l then
