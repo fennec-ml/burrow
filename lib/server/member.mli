@@ -8,6 +8,10 @@ val status : Ask.t -> Answer.t
 val config : Ask.t -> Answer.t
 val initiate : Ask.t -> Answer.t
 val configure : Ask.t -> Answer.t
+
+val resume : Server.t -> unit
+(** Finds the configuration that was written down in an earlier life. *)
+
 val step_down_fields : (string * Fields.kind) list
 val step_down : Ask.t -> Answer.t
 val rollback_id : Ask.t -> Answer.t
