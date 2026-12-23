@@ -373,6 +373,20 @@ let%test_unit "grouping and distinct" =
       done);
   check (Printf.sprintf "C did %d of %d" !in_c !asked) (2 * !in_c > !asked)
 
+(* What it knows of them grows, a little with each call. *)
+let%test_unit "very many groups" =
+  with_table (fun txn table ->
+      let docs = List.init 30_000 (fun k -> d [ ("a", Bson.int (k * 7919 mod 20_011)); ("c", Bson.int k) ]) in
+      List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) docs;
+      let raws = all txn table () in
+      let pipeline = Query.Aggregate.compile [ d [ ("$group", d [ ("_id", Bson.str "$a"); ("sum", d [ ("$sum", Bson.str "$c") ]); ("first", d [ ("$first", Bson.str "$c") ]) ]) ] ] in
+      let by, _ = Option.get (Query.Aggregate.grouping pipeline) in
+      let got = grouped raws (Fields by) in
+      Gc.compact ();
+      same "each once, in the order in which they came" ~expected:(Array (Query.Aggregate.run pipeline (List.to_seq docs))) ~got:(Array (Option.get got));
+      let values = List.init 20_011 (fun k -> Bson.int (k * 7919 mod 20_011)) in
+      same "their values" ~expected:(Array values) ~got:(Array (Option.get (grouped raws (Values (Query.Path.parse "a"))))))
+
 (* those of the documents that C takes, and how many it takes *)
 let compare_entries txn table spec docs =
   L.clear txn table;

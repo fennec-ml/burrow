@@ -68,7 +68,7 @@ static void finalize(value v) {
   filling *f = Filling_val(v);
   clear(f);
   forget(f->left_ids);
-  free(f->left.all);
+  forget_keys(&f->left);
   free(f);
 }
 
@@ -397,10 +397,11 @@ value burrow_filling_left_out(value v) {
   CAMLparam1(v);
   CAMLlocal3(all, id, more);
   all = Val_emptylist;
+  move_some(&Filling_val(v)->left, UINT32_MAX);
   for (uint32_t i = 0; i < Filling_val(v)->left.room; i++) {
-    MDB_val key = Filling_val(v)->left.all[i];
-    if (!key.mv_data) continue;
-    id = caml_alloc_initialized_string(key.mv_size, key.mv_data);
+    const known key = Filling_val(v)->left.all[i];
+    if (!key.at) continue;
+    id = caml_alloc_initialized_string(key.size, (const char *)key.at);
     more = all;
     all = caml_alloc_small(2, 0);
     Field(all, 0) = id;

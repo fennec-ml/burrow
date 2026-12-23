@@ -8,9 +8,10 @@
 
 typedef struct arena { struct arena *next; size_t used, room; unsigned char at[]; } arena;
 
-/* so many bytes, or NULL */
+/* so many bytes, at a place for anything, or NULL */
 static inline void *allot(arena **all, size_t size) {
   arena *a = *all;
+  size = (size + 7) & ~(size_t)7;
   if (!a || a->room - a->used < size) {
     size_t room = !a ? 1024 : a->room < 1 << 16 ? 4 * a->room : 1 << 16;
     if (room < size) room = size;

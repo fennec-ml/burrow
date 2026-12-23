@@ -268,7 +268,7 @@ value burrow_near_documents(value v) { return Val_long(Near_val(v)->documents); 
 value burrow_near_close(value v) {
   near *s = Near_val(v);
   let_go(&s->asked);
-  free(s->seen.all);
+  forget_keys(&s->seen);
   free(s->next);
   free(s);
   return Val_unit;

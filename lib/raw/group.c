@@ -12,22 +12,22 @@
 #include "collate.h"
 #include "compare.h"
 #include "found.h"
-#include "hash.h"
 #include "heap.h"
 #include "key.h"
+#include "seen.h"
 
 typedef struct { double sum, lost, plain; int64_t ints, longs, doubles; } total; /* Query.Total */
 typedef union { total total; struct { raw value; uint32_t room; }; } state; /* a value with no type is none yet */
-typedef struct { const uint8_t *key; size_t key_size; uint32_t hash; } group; /* its values follow, and the states */
+typedef struct group { struct group *next; } group; /* its values follow, the states, and its key */
 enum { COUNT, SUM, AVERAGE, MIN, MAX, FIRST, LAST };
 
 typedef struct {
-  uint32_t by, folds, count, room, given; /* given: so many were asked for already */
+  uint32_t by, folds;
   int passing; /* the documents do not stay where they are */
-  size_t size; /* of a group with all that follows */
-  char *groups;
-  uint32_t *slots, slots_room; /* by their hash, from 1 on */
-  arena *keys;
+  size_t size; /* of a group without its key */
+  group *first, *last; /* of those that were not asked for yet */
+  set keys; /* each is behind its group */
+  arena *kept;
   buffer key;
   value plain; /* of the collation, or 0: good for the call that has set it */
   uint8_t *kinds; /* of the folds */
@@ -38,7 +38,6 @@ typedef struct {
 
 enum outcome { DONE, GIVEN_UP, NO_MEMORY };
 
-static group *group_at(table *t, uint32_t i) { return (group *)(t->groups + i * t->size); }
 static raw *values_of(group *g) { return (raw *)(g + 1); }
 static state *states_of(table *t, group *g) { return (state *)(values_of(g) + t->by); }
 
@@ -97,7 +96,7 @@ static enum outcome remember(table *t, state *s, raw v) {
     uint8_t *to = (uint8_t *)s->value.at;
     if (v.size > s->room) {
       uint32_t room = v.size < 16 ? 16 : 2 * v.size;
-      if (!(to = allot(&t->keys, room))) return NO_MEMORY;
+      if (!(to = allot(&t->kept, room))) return NO_MEMORY;
       s->room = room;
     }
     if (v.size) memcpy(to, v.at, v.size);
@@ -127,45 +126,21 @@ static enum outcome step(table *t, state *s, value fold, raw doc) {
   }
 }
 
-static int more_slots(table *t) {
-  uint32_t room = t->slots_room ? 4 * t->slots_room : 256, *slots = calloc(room, sizeof(uint32_t));
-  if (!slots) return 0;
-  for (uint32_t i = 0; i < t->count; i++) {
-    uint32_t at = group_at(t, i)->hash & (room - 1);
-    while (slots[at]) at = (at + 1) & (room - 1);
-    slots[at] = i + 1;
-  }
-  free(t->slots);
-  t->slots = slots;
-  t->slots_room = room;
-  return 1;
-}
-
 /* the group with the key that was made, which can be a new one with the values that were found; NULL without memory */
 static group *its_group(table *t) {
-  if (2 * t->count >= t->slots_room && !more_slots(t)) return NULL;
-  uint32_t h = (uint32_t)hash(t->key.at, t->key.size), at = h & (t->slots_room - 1);
-  for (; t->slots[at]; at = (at + 1) & (t->slots_room - 1)) {
-    group *g = group_at(t, t->slots[at] - 1);
-    if (g->hash == h && g->key_size == t->key.size && memcmp(g->key, t->key.at, t->key.size) == 0) return g;
-  }
-  if (t->count == t->room) {
-    uint32_t room = t->room ? 4 * t->room : 32;
-    char *groups = realloc(t->groups, room * t->size);
-    if (!groups) return NULL;
-    t->groups = groups;
-    t->room = room;
-  }
-  group *g = group_at(t, t->count);
+  known *k = slot_of(&t->keys, t->key.at, (uint32_t)t->key.size);
+  if (!k) return NULL;
+  if (k->at) return (group *)(k->at - t->size);
+  group *g = allot(&t->kept, t->size + t->key.size);
+  if (!g) return NULL;
   memset(g, 0, t->size);
-  *g = (group){ keep(&t->keys, t->key.at, t->key.size), t->key.size, h };
-  if (!g->key) return NULL;
+  k->at = memcpy((uint8_t *)g + t->size, t->key.at, t->key.size);
   raw *values = values_of(g);
   memcpy(values, t->found, t->by * sizeof(raw));
   for (uint32_t i = 0; t->passing && i < t->by; i++)
-    if (!(values[i].at = keep(&t->keys, values[i].at, values[i].size))) return NULL;
-  t->slots[at] = ++t->count;
-  return g;
+    if (!(values[i].at = keep(&t->kept, values[i].at, values[i].size))) return NULL;
+  if (t->first) t->last->next = g; else t->first = g;
+  return t->last = g;
 }
 
 static enum outcome add(table *t, value by, value folds, raw doc) {
@@ -208,10 +183,9 @@ value burrow_group_create(value by, value folds, value passing) {
 
 value burrow_group_close(value v) {
   table *t = Table_val(v);
-  free(t->groups);
-  free(t->slots);
   free(t->key.at);
-  forget(t->keys);
+  forget_keys(&t->keys);
+  forget(t->kept);
   free(t);
   return Val_unit;
 }
@@ -255,7 +229,7 @@ value burrow_group_add_values(value v, value path, value collation, value raws) 
   return caml_alloc_some(raws);
 }
 
-value burrow_group_ended(value v) { return Val_bool(Table_val(v)->given == Table_val(v)->count); }
+value burrow_group_ended(value v) { return Val_bool(!Table_val(v)->first); }
 
 enum { PLACE = 3, TOTAL = 4, FLOATS = 3, LINK = 3, PAIR = 3 };
 enum { OF_VALUE = LINK + PLACE + 1, OF_STATE = LINK + TOTAL + 1 + FLOATS + 1, OF_GROUP = LINK + PAIR };
@@ -287,12 +261,14 @@ value burrow_group_next(value v) {
   CAMLlocal3(list, values, states);
   table *t = Table_val(v);
   size_t words = OF_GROUP + (size_t)t->by * OF_VALUE + (size_t)t->folds * OF_STATE;
-  uint32_t n = t->count - t->given < GIVEN ? t->count - t->given : GIVEN;
+  group *next[GIVEN];
+  uint32_t n = 0;
+  for (; t->first && n < GIVEN; t->first = t->first->next) next[n++] = t->first;
   size_t left = n * words;
   heap h = { NULL, NULL, NULL };
   list = Val_emptylist;
-  for (uint32_t i = t->given + n; i-- > t->given; left -= OF_GROUP) {
-    group *g = group_at(t, i);
+  for (; n > 0; left -= OF_GROUP) {
+    group *g = next[--n];
     state *s = states_of(t, g);
     values = states = Val_emptylist;
     for (uint32_t f = t->folds; f-- > 0; left -= OF_STATE) {
@@ -306,6 +282,5 @@ value burrow_group_next(value v) {
     room(&h, OF_GROUP, left);
     list = block2(&h, 0, block2(&h, 0, values, states), list);
   }
-  t->given += n;
   CAMLreturn(list);
 }

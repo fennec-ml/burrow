@@ -360,7 +360,7 @@ value burrow_scan_estimate(value txn, value table, value lo, value hi) {
 value burrow_scan_close(value v) {
   scan *s = Scan_val(v);
   let_go(&s->asked);
-  free(s->seen.all);
+  forget_keys(&s->seen);
   free(s);
   return Val_unit;
 }
