@@ -41,7 +41,7 @@ let last_words log =
   | [] -> String.concat "\n" (List.filteri (fun i _ -> i >= List.length lines - 5) lines)
   | errors -> String.concat "\n" errors
 
-let command pool fields = Raw.command pool Plain "admin" (Codec.encode (Bson.Document fields))
+let command pool fields = Inbox.block (Raw.command pool Anywhere Plain "admin" (Codec.encode (Bson.Document fields)))
 
 (* Its own connection, for this is before there is a scheduler. *)
 let make_primary ~temporary ~port ~running ~listening =
@@ -76,7 +76,7 @@ let make_primary ~temporary ~port ~running ~listening =
            (answer [ ("replSetReconfig", Bson.Document (Bson.fields set @ [ ("version", Bson.Int (version + 1)) ])); ("force", Bool true) ])
   in
   Fun.protect
-    ~finally:(fun () -> Raw.close pool)
+    ~finally:(fun () -> ignore (Inbox.block (Raw.close pool)))
     (fun () ->
       (* not by asking the port, which may be that of another server *)
       until listening;

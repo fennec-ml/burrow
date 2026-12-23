@@ -1,5 +1,5 @@
 type field = { name : string; path : Path.t; down : bool }
-type kind = Ordered | Places
+type kind = Ordered | Hashed | Sphere | Plane | Wildcard
 
 type spec = {
   name : string;
@@ -12,32 +12,94 @@ type spec = {
   expire_after : float option;
 }
 
-let field (name, (v : Bson.t)) =
-  if name = "" || Bson.is_operator_key name then Refused.refuse 67 "bad index key: %S" name;
-  let at down = ({ name; path = Path.parse name; down }, Ordered) in
-  match v with
-  | String "hashed" -> at false
-  | String ("2dsphere" | "2d") -> (fst (at false), Places)
-  | v -> (
-    match Bson.as_float v with
-    | Some d when d <> 0. && not (Float.is_nan d) -> at (d < 0.)
-    | _ -> Refused.refuse 67 "Values in v:2 index key pattern cannot be %s" (Bson.to_string v))
+let no_index format = Refused.refuse 67 format
+
+(* ---- what an index may be ------------------------------------------------------ *)
+
+(* [$**] stands for every field, or behind a path for every one below it *)
+let split name =
+  match List.rev (String.split_on_char '.' name) with
+  | "$**" :: above -> (List.rev above, true)
+  | parts -> (List.rev parts, false)
+
+let check_name name =
+  let wrong i part = part = "" || (Bson.is_operator_key part && not (i > 0 && Path.is_reference part)) in
+  if List.exists Fun.id (List.mapi wrong (fst (split name))) then no_index "Index key contains an illegal field name: %S" name
+
+let kind_of name (v : Bson.t) =
+  let wildcard = snd (split name) in
+  match (v, Bson.as_float v) with
+  | String "hashed", _ when not wildcard -> Hashed
+  | String "2dsphere", _ when not wildcard -> Sphere
+  | String "2d", _ when not wildcard -> Plane
+  | String other, _ -> no_index "Unknown index plugin '%s'" other
+  | _, Some d when d = 0. || Float.is_nan d -> no_index "Values in the index key pattern cannot be %s" (Bson.to_string v)
+  | _, Some _ -> if wildcard then Wildcard else Ordered
+  | _, None -> no_index "Values in the index key pattern cannot be of type %s" (Schema.type_name v)
+
+(* what [partialFilterExpression] can say: nothing with a no in it *)
+let rec is_filter (node : Matcher.node) =
+  match node with
+  | And l | Or l -> List.for_all is_filter l
+  | Field (_, (Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In _ | Exists | Type _ | Place _ | Never)) -> true
+  | Field _ | Nor _ | Doc _ -> false
+
+let rec names_in (v : Bson.t) =
+  match v with Document l -> List.concat_map (fun (k, v) -> k :: names_in v) l | Array l -> List.concat_map names_in l | _ -> []
+
+let filter (v : Bson.t) =
+  let names = names_in v in
+  List.iter (fun name -> if List.mem name names then Refused.refuse 224 "%s is not allowed in this context" name) [ "$expr"; "$jsonSchema" ];
+  let m = Matcher.compile v in
+  if Matcher.nearest m <> None then Refused.refuse 5626500 "$near is not allowed in this context";
+  (v, m)
+
+(* the field below which the wildcard stands is in it already, and so is what is under that *)
+let overlaps names =
+  let above = List.filter_map (fun name -> match split name with (_ :: _ as above), true -> Some (String.concat "." above) | _ -> None) names in
+  List.exists (fun a -> List.exists (fun name -> name = a || (String.starts_with ~prefix:(a ^ ".") name && not (snd (split name)))) names) above
 
 let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ~name keys =
-  let fields = match Bson.fields keys with [] -> Refused.refuse 67 "Index keys cannot be empty" | l -> List.map field l in
-  if name = "" then Refused.refuse 67 "The index name cannot be empty";
-  if sparse && partial <> None then Refused.refuse 67 "cannot mix \"partialFilterExpression\" and \"sparse\" options";
-  (match (expire_after, fields) with
-   | None, _ | Some _, [ _ ] -> ()
-   | Some _, _ -> Refused.refuse 67 "TTL indexes are single-field indexes, compound indexes do not support TTL");
+  let fields = match (keys : Bson.t) with Document l -> l | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v) in
+  let kinds = List.map (fun (name, v) -> check_name name; kind_of name v) fields in
+  let partial = Option.map filter partial in
+  let number kind = List.length (List.filter (( = ) kind) kinds) and compound = List.compare_length_with fields 1 > 0 in
+  let plugins = List.sort_uniq compare (List.filter (( <> ) Ordered) kinds) in
+  let on_id = match fields with [ ("_id", v) ] -> List.assoc_opt (Bson.as_float v) [ (Some 1., true); (Some (-1.), false) ] | _ -> None in
+  let special = unique || sparse || expire_after <> None in
+  let whole s = Float.trunc s >= 0. && s < 2147483648. in
+  List.iter
+    (fun (wrong, code, why) -> if wrong then Refused.refuse code "%s" why)
+    [ (fields = [], 67, "Index keys cannot be empty");
+      (name = "" || String.contains name '\000', 67, "index name cannot be empty, nor contain NUL bytes");
+      (name = "*", 2, "The index name '*' is not valid.");
+      (name = "_id_" && on_id <> Some true, 2, "The index name '_id_' is reserved for the _id index");
+      (on_id <> None && (special || partial <> None), 197, "The option is not valid for an _id index specification");
+      (on_id = Some false, 2, "The field 'key' for an _id index must be {_id: 1}");
+      (not (Option.fold ~none:true ~some:whole expire_after), 67, "TTL index 'expireAfterSeconds' must be within the range of a 32-bit integer");
+      (List.length plugins > 1, 67, "Can't use more than one index plugin for a single index.");
+      (number Wildcard > 1, 7246201, "Index Key can contain only one wildcard index field");
+      (overlaps (List.map fst fields), 7246204, "A wildcard index field should not overlap with other index key fields");
+      (number Wildcard = 1 && special, 67, "Index type 'wildcard' does not support 'unique', 'sparse' and 'expireAfterSeconds'");
+      (sparse && partial <> None, 67, "cannot mix \"partialFilterExpression\" and \"sparse\" options");
+      (not (Option.fold ~none:true ~some:(fun (_, m) -> is_filter (Matcher.node m)) partial), 67, "Expression not supported in partial index");
+      (number Hashed > 0 && unique, 16764, "Currently hashed indexes cannot guarantee uniqueness. Use a regular index.");
+      (compound && expire_after <> None, 67, "TTL indexes are single-field indexes, compound indexes do not support TTL");
+      (compound && List.mem_assoc "$**" fields, 67, "Compound wildcard indexes on all fields must also specify 'wildcardProjection' option");
+      (number Hashed > 1, 31303, "A maximum of one index field is allowed to be hashed");
+      (number Plane > 1, 16800, "can't have 2 geo fields");
+      (number Plane = 1 && List.hd kinds <> Plane, 16801, "2d has to be first in index");
+      (List.compare_length_with fields 32 > 0, 13103, "too many compound keys") ];
   { name;
     keys;
-    kind = (if List.exists (fun (_, kind) -> kind = Places) fields then Places else Ordered);
-    fields = List.map fst fields;
+    kind = (match plugins with [] -> Ordered | kind :: _ -> kind);
+    fields = List.map (fun (name, v) -> { name; path = Path.parse name; down = Option.fold ~none:false ~some:(fun d -> d < 0.) (Bson.as_float v) }) fields;
     unique;
     sparse;
-    partial = Option.map (fun p -> (p, Matcher.compile p)) partial;
-    expire_after }
+    partial;
+    expire_after = Option.map Float.trunc expire_after }
+
+(* ---- as MongoDB writes it ------------------------------------------------------- *)
 
 let description t : (string * Bson.t) list =
   let given name = function None -> [] | Some v -> [ (name, v) ] in
@@ -45,7 +107,7 @@ let description t : (string * Bson.t) list =
   @ (if t.unique then [ ("unique", Bson.Bool true) ] else [])
   @ (if t.sparse then [ ("sparse", Bson.Bool true) ] else [])
   @ given "partialFilterExpression" (Option.map fst t.partial)
-  @ given "expireAfterSeconds" (Option.map (fun s : Bson.t -> if Float.is_integer s && s < 2e9 then Int (int_of_float s) else Float s) t.expire_after)
+  @ given "expireAfterSeconds" (Option.map (fun s -> Bson.Int (int_of_float s)) t.expire_after)
 
 let truth d name = match Bson.get d name with Some (Bool b) -> b | Some v -> Bson.as_float v |> Option.fold ~none:false ~some:(fun f -> f <> 0.) | None -> false
 
@@ -57,6 +119,12 @@ let of_description d =
     ?partial:(Bson.get d "partialFilterExpression")
     ?expire_after:(Option.bind (Bson.get d "expireAfterSeconds") Bson.as_float)
 
+let id =
+  { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false } ];
+    unique = false; sparse = false; partial = None; expire_after = None }
+
+let is_unique t = t.unique || t.name = id.name
+
 let known t all =
   let same a b = Bson.equal (Document (description a)) (Document (description b)) in
   (* two may have the same fields if they hold other documents or refuse others *)
@@ -65,58 +133,45 @@ let known t all =
     && Option.equal Bson.equal (Option.map fst a.partial) (Option.map fst b.partial)
   in
   match List.find_opt (fun (o : spec) -> o.name = t.name) all with
+  | _ when Bson.equal t.keys id.keys -> true
   | Some o when same o t -> true
   | Some o when alike o t -> Refused.refuse 85 "An equivalent index already exists with the same name but different options: %s" t.name
   | Some _ -> Refused.refuse 86 "An existing index has the same name as the requested index: %s" t.name
   | None -> ( match List.find_opt (alike t) all with Some o -> Refused.refuse 85 "Index already exists with a different name: %s" o.name | None -> false)
 
-(* Where a field of the key stands: at its value, or before an array to open. [depth] is how much of the path led there. *)
-type place = Value of Bson.t | Opens of { elements : Bson.t list; rest : Path.t option; whole : Path.t; depth : int }
+(* ---- what it has for a document --------------------------------------------------- *)
 
-let rec go whole depth (path : Path.t option) (v : Bson.t) =
-  match (path, v) with
-  | None, Array elements -> Opens { elements; rest = None; whole; depth }
-  | None, v -> Value v
-  | Some p, Document d -> ( match Bson.field p.name d with Some v -> go whole (depth + 1) p.rest v | None -> Value Null)
-  | Some p, Array l -> (
-    match if p.index < 0 then None else List.nth_opt l p.index with
-    | Some v when not (List.exists (fun e -> Option.is_some (Bson.get e p.name)) l) -> go whole (depth + 1) p.rest v
-    | _ -> Opens { elements = l; rest = path; whole; depth })
-  | Some _, _ -> Value Null
+let opens (spec : spec) doc = List.exists (fun (f : field) -> Path.opens f.path doc) spec.fields
 
-let find path doc = go path 0 (Some path) doc
+let tuples (spec : spec) doc =
+  match spec with
+  | { kind = Sphere | Plane | Wildcard; _ } -> []
+  | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
+  | { kind = Hashed; _ } when opens spec doc -> Refused.refuse 16766 "hashed indexes do not currently support array values"
+  | { sparse; fields; _ } -> Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc
 
-let rec same_way n (a : Path.t) (b : Path.t) =
-  n = 0 || (a.name = b.name && match (a.rest, b.rest) with Some a, Some b -> same_way (n - 1) a b | _ -> n = 1)
+let encode (spec : spec) values =
+  let one (f : field) v = let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
+  match (spec.fields, values) with [ f ], [ v ] -> one f v | fields, _ -> String.concat "" (List.map2 one fields values)
 
-(* An array has an entry for each element, and all the fields inside of it stand at the same one. Two arrays would need one
-   for each pair. *)
-let rec expand places =
-  match List.find_map (function Opens o -> Some (o.elements, o.whole, o.depth) | Value _ -> None) places with
-  | None -> [ List.map (function Value v -> v | Opens _ -> assert false) places ]
-  | Some (elements, whole, depth) ->
-    let another = function Opens o -> o.depth <> depth || not (same_way depth o.whole whole) | Value _ -> false in
-    if List.exists another places then Refused.refuse 171 "cannot index parallel arrays";
-    let at e = function
-      | Value _ as p -> p
-      | Opens { rest = None; _ } -> Value (Option.value ~default:Path.empty e)
-      | Opens o -> ( match e with Some (Bson.Document _ as e) -> go o.whole o.depth o.rest e | _ -> Value Null)
-    in
-    if elements = [] then expand (List.map (at None) places) else List.concat_map (fun e -> expand (List.map (at (Some e)) places)) elements
+type entries = { keys : string list; opened : bool }
 
-let absent fields doc =
-  List.for_all
-    (fun { path; _ } ->
-      let none = ref true in
-      Path.keys path doc (fun v -> if Option.is_some v then none := false);
-      !none)
-    fields
+let none = { keys = []; opened = false }
 
-let of_document (spec : spec) doc =
-  if spec.kind = Places || (spec.sparse && absent spec.fields doc) || (match spec.partial with Some (_, m) -> not (Matcher.matches m doc) | None -> false) then []
-  else
-    match List.map (fun { path; _ } -> find path doc) spec.fields with
-    | places when List.for_all (function Value _ -> true | Opens _ -> false) places -> expand places
-    | places -> List.sort_uniq (List.compare Bson.compare) (expand places)
+let entries spec doc =
+  match tuples spec doc with
+  | [] -> none
+  | [ values ] -> { keys = [ encode spec values ]; opened = opens spec doc }
+  | several -> { keys = List.sort_uniq String.compare (List.map (encode spec) several); opened = true }
 
-let opens (spec : spec) doc = List.exists (fun { path; _ } -> match find path doc with Opens _ -> true | Value _ -> false) spec.fields
+let rec minus a b =
+  match (a, b) with
+  | [], _ -> []
+  | l, [] -> l
+  | x :: a', y :: b' -> ( match String.compare x y with 0 -> minus a' b' | c when c < 0 -> x :: minus a' b | _ -> minus a b')
+
+let values spec doc ~of_key = List.find (fun values -> of_key (encode spec values)) (tuples spec doc)
+
+let untouched (spec : spec) before after =
+  let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in
+  spec.partial = None && List.for_all (fun (f : field) -> same f.path.name) spec.fields

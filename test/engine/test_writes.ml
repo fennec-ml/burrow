@@ -73,15 +73,26 @@ let%test_unit "a queue for many fibers: each takes a job of its own" =
       check_eq "all of them, once" ~show:string_of_int ~expected:200 ~got:(List.length (List.sort_uniq compare !taken));
       check_eq "none twice" ~show:string_of_int ~expected:200 ~got:(List.length !taken))
 
-let%test_unit "a validator" =
+let%test_unit "a validation" =
   with_docs [ doc 1 []; doc 2 [ ("age", i 3) ] ] (fun db c ->
       let rule = d [ ("age", d [ ("$gte", i 1) ]) ] in
-      Engine.set_validator db c (Some rule);
+      let change ?tx id fields = ignore (Engine.update db ?tx c ~multi:false ~upsert:false (d [ ("_id", i id) ]) (set fields)) in
+      Engine.set_validation db c (Validation.make rule);
       refused 121 (fun () -> Engine.insert db c (doc 3 []));
-      refused 121 (fun () -> Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 2) ]) (set [ ("age", i 0) ]));
-      ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 1) ]) (set [ ("x", i 0) ]));
-      Engine.set_validator db c None;
-      ignore (Engine.insert db c (doc 3 [])))
+      refused 121 (fun () -> change 2 [ ("age", i 0) ]);
+      refused 121 (fun () -> change 1 [ ("x", i 0) ]);
+      Engine.set_validation db c (Validation.make ~level:Moderate rule);
+      refused 121 (fun () -> Engine.insert db c (doc 3 []));
+      refused 121 (fun () -> change 2 [ ("age", i 0) ]);
+      change 1 [ ("x", i 0) ];
+      Engine.together db (fun tx ->
+          Engine.unchecked tx (fun tx -> change ~tx 2 [ ("age", i 0) ]);
+          refused 121 (fun () -> Engine.insert db ~tx c (doc 3 []));
+          check "what was not taken" (Option.bind (Engine.invalid tx) (fun doc -> Bson.get doc "_id") = Some (i 3)));
+      Engine.set_validation db c (Validation.of_options (d [ ("validator", rule); ("validationAction", s "warn") ]));
+      ignore (Engine.insert db c (doc 3 []));
+      Engine.set_validation db c None;
+      ignore (Engine.insert db c (doc 4 [])))
 
 let%test_unit "what is too large is refused" =
   with_db (fun db ->
@@ -91,6 +102,18 @@ let%test_unit "what is too large is refused" =
       let big = String.make (4 * 1024 * 1024) 'x' in
       let id = Engine.insert db c (d [ ("x", s big) ]) in
       check "4 MB" (Bson.get_string (Option.get (Engine.find_one db c (d [ ("_id", id) ]))) "x" = Some big))
+
+let%test_unit "what is too deep is refused" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      let rec deep n = if n = 0 then i 1 else d [ ("a", deep (n - 1)) ] in
+      refused 15 (fun () -> Engine.insert db c (deep 181));
+      let id = d [ ("_id", Engine.insert db c (deep 180)) ] in
+      let update change = Engine.update db c ~multi:false ~upsert:false id change in
+      refused 15 (fun () -> update (set [ ("b", deep 180) ]));
+      refused 15 (fun () -> update (set [ (String.concat "." (List.init 181 (fun _ -> "b")), i 1) ]));
+      ignore (update (set [ ("b", deep 179) ]));
+      check "180 levels come back" (Option.bind (Engine.find_one db c id) (fun doc -> Bson.get doc "b") = Some (deep 179)))
 
 let%test_unit "a query has a limit, if wanted" =
   with_db ~query_limit:5 (fun db ->
@@ -121,7 +144,7 @@ let%test_unit "one that fails halfway leaves those beside it alone" =
       let taken () = refused 11000 (fun () -> Engine.insert db c (doc 3 [])) in
       Eio.Fiber.all [ insert 10; insert 11; taken; halfway; insert 12; taken; insert 13 ];
       check_ids "all the others, and the old values" [ "0"; "1"; "2"; "3"; "4"; "10"; "11"; "12"; "13" ] (Engine.find db c ~sort:(d [ ("n", up) ]) all);
-      check "one entry in the log for each" (List.length (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int) = 10))
+      check "one entry in the log for each, behind that of the index" (List.length (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int) = 11))
 
 let%test_unit "after the end" =
   eio (fun sw ->

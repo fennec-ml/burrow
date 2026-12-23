@@ -86,7 +86,8 @@ val equal : t -> t -> bool
 (** [equal a b] is [compare a b = 0]: [Int 1] equals [Float 1.0]. *)
 
 val same : t -> t -> bool
-(** Equal down to the kinds of the numbers, so [Int 1] and [Float 1.0] are not the same: there is nothing to write or to tell. *)
+(** Whether they are stored alike, so [Int 1] and [Float 1.0] are not the same, and neither are the two zeros. If they are,
+    there is nothing to write or to tell. *)
 
 val hash : t -> int
 (** Equal values have equal hashes. *)

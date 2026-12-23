@@ -10,9 +10,12 @@
 
 type t
 
-val compile : ?filters:Bson.t list -> ?vars:Expr.vars -> Bson.t -> t
+val compile : ?vars:Expr.vars -> ?filters:Bson.t list -> Bson.t -> t
 (** [filters] are the [arrayFilters]. [vars] are for a pipeline, and with ["NOW"] among them [$currentDate] is that too.
     @raise Refused.Refused *)
+
+val replace : Bson.t -> t
+(** By this document, whatever its names are. {!compile} takes one that begins with a dollar for an operator. *)
 
 val positional : t -> bool
 (** Whether {!apply} needs the [position]. *)
@@ -20,6 +23,13 @@ val positional : t -> bool
 val apply : ?position:int -> t -> Bson.t -> Bson.t
 (** The very same document, by [==], when nothing changes.
     @param position the array element that [$] stands for; see {!Matcher.position}
+    @raise Refused.Refused *)
+
+val delta : ?position:int -> t -> before:Bson.t -> after:Bson.t -> Delta.t option
+(** What {!apply} did, given its document, its [position] and its result; [None] if that is a new document. *)
+
+val check_upsert : Matcher.t -> unit
+(** Refuses [$expr] in the selector of an upsert, whether there will be a match or not.
     @raise Refused.Refused *)
 
 val insert : t -> Matcher.t -> Bson.t

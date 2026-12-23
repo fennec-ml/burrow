@@ -4,7 +4,10 @@ type field = { name : string; path : Path.t; down : bool }
 
 type kind =
   | Ordered
-  | Places  (** [2dsphere] and [2d], which can be declared; places are found by looking at every document *)
+  | Hashed  (** ordered like the others here, but it takes no arrays, as in MongoDB *)
+  | Sphere  (** [2dsphere], which can be declared; places are found by looking at every document *)
+  | Plane  (** [2d], likewise *)
+  | Wildcard  (** [$**], likewise: it helps no query *)
 
 type spec = private {
   name : string;
@@ -14,11 +17,11 @@ type spec = private {
   unique : bool;
   sparse : bool;  (** says nothing of a document without any of the fields *)
   partial : (Bson.t * Matcher.t) option;  (** speaks only of documents that match *)
-  expire_after : float option;  (** a document goes so many seconds after the date in its field *)
+  expire_after : float option;  (** a document goes so many whole seconds after the date in its field *)
 }
 
 val spec : ?unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> name:string -> Bson.t -> spec
-(** @raise Refused.Refused for keys that are no keys, and [text], which Burrow does not have *)
+(** @raise Refused.Refused for all that MongoDB does not take, and for [text], which Burrow does not have *)
 
 val description : spec -> (string * Bson.t) list
 (** As [listIndexes] gives it, and [createIndexes] takes it. *)
@@ -26,13 +29,34 @@ val description : spec -> (string * Bson.t) list
 val of_description : Bson.t -> spec
 
 val known : spec -> spec list -> bool
-(** Whether this very index is among them.
+(** Whether this very index is among them, or the one that every collection has on its [_id].
     @raise Refused.Refused if another has its name, or its keys *)
 
-val of_document : spec -> Bson.t -> Bson.t list list
-(** One value for each field, null where it is missing, and one such key for each element of an array. Distinct, in order;
-    none for a document that the index says nothing of.
-    @raise Refused.Refused for two arrays side by side, which no index can hold *)
+val id : spec
+(** The one of the [_id], which says nothing of being unique, as in MongoDB. *)
 
-val opens : spec -> Bson.t -> bool
-(** Whether the document has an array at one of the fields or on the way, so that the index knows its elements and not it. *)
+val is_unique : spec -> bool
+(** Whether no two documents can have the same key, as with [unique] and for the [_id]. *)
+
+(** {2 What an index has for a document} *)
+
+type entries = {
+  keys : string list;
+      (** the values of the fields one behind the other, as {!Key_codec.encode} has them, turned around where a field goes down.
+          Distinct, in order; none for a document that the index says nothing of *)
+  opened : bool;  (** there is an array at one of the fields or on the way, of which the index knows the elements and not the whole *)
+}
+
+val entries : spec -> Bson.t -> entries
+(** @raise Refused.Refused for two arrays side by side, which no index can hold *)
+
+val none : entries
+
+val minus : string list -> string list -> string list
+(** The keys that only the first has, both in order. *)
+
+val values : spec -> Bson.t -> of_key:(string -> bool) -> Bson.t list
+(** What the first of a document's keys that passes was made of: a value for each field. *)
+
+val untouched : spec -> Bson.t -> Bson.t -> bool
+(** Whether an update left alone all that the index looks at. Says no when in doubt. *)

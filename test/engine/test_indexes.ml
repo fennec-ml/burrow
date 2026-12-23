@@ -119,7 +119,7 @@ let%test_unit "all of it is there when the database is opened again" =
       index ~unique:true ~sparse:true db c [ ("u", down); ("v.w", up) ];
       index ~expire_after:3600. ~partial:(d [ ("n", d [ ("$gt", i 1) ]) ]) db c [ ("at", up) ];
       index db c [ ("tags", up) ];
-      Engine.set_validator db c (Some (d [ ("n", d [ ("$gte", i 0) ]) ]));
+      Engine.set_validation db c (Validation.make (d [ ("n", d [ ("$gte", i 0) ]) ]));
       ignore (Engine.insert db c (d [ ("_id", s long); ("n", i 1); ("tags", l [ i 1; i 2 ]); ("u", s long) ])));
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in

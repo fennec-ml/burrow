@@ -169,13 +169,22 @@ let scan txn ~records ?(once = false) ?(at_once = 256) parts =
   let scan = Scan.open_ txn.raw ~records ~once ~at_once parts in
   (scan, hold txn (fun () -> Scan.close scan))
 
+let whole db ~backwards range : Scan.part = { table = db; entries = false; backwards; runs = [ { prefix = 0; ranges = [ range ] } ] }
+
+let first ?(rev = false) txn db =
+  let scan, close = scan txn ~records:db ~at_once:1 [ whole db ~backwards:rev everything ] in
+  let rec go () = if Scan.at_end scan then None else match Scan.next scan None ~most:1 with raw :: _ -> Some raw | [] -> go () in
+  let found = go () in
+  close ();
+  found
+
 (* copied before the caller can write, which would move them; first a few, for often one is enough *)
-let entries_of txn db ?(rev = false) range =
+let entries_of txn db ?(rev = false) ?(most = max_int) range =
   let at_once = 64 in
-  let rec go (scan, close) most () =
-    if Scan.at_end scan then (close (); Seq.Nil)
+  let rec go (scan, close) left next () =
+    if left = 0 || Scan.at_end scan then (close (); Seq.Nil)
     else
-      let found = List.map (fun raw -> (Raw.key raw, Raw.document raw)) (Scan.next scan None ~most) in
-      Seq.append (List.to_seq found) (go (scan, close) (min at_once (2 * most))) ()
+      let found = List.map (fun raw -> (Raw.key raw, Raw.document raw)) (Scan.next scan None ~most:(min left next)) in
+      Seq.append (List.to_seq found) (go (scan, close) (left - List.length found) (min at_once (2 * next))) ()
   in
-  fun () -> go (scan txn ~records:db ~at_once [ { table = db; entries = false; backwards = rev; runs = [ { prefix = 0; ranges = [ range ] } ] } ]) 1 ()
+  fun () -> go (scan txn ~records:db ~at_once [ whole db ~backwards:rev range ]) most 1 ()

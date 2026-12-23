@@ -173,7 +173,7 @@ let%test_unit "notes are written with the rest or not at all" =
       Engine.note db "a" (Some "1");
       Engine.together db ~alone:true (fun tx -> ignore (Engine.insert db ~tx c (doc 1 [])); Engine.note db ~tx "b" (Some "2"));
       check_raises "given up" (( = ) Exit) (fun () -> Engine.together db (fun tx -> Engine.note db ~tx "a" None; Engine.note db ~tx "c" (Some "3"); raise Exit));
-      check "there" (Engine.notes db = [ ("a", "1"); ("b", "2") ]);
+      check "there" (Engine.notes db (fun key v -> Some (key, v)) = [ ("a", "1"); ("b", "2") ]);
       check "none of it is a collection" (Engine.collection_names db = [ "t" ]));
   with_db ~dir (fun db ->
       check "and still" (Engine.noted db "a" = Some "1");
@@ -232,14 +232,17 @@ let%test_unit "a killed process loses nothing that it was told is written" =
   let dir = directory () in
   Unix.mkdir dir 0o700;
   let pid = spawn (dir ^ ":killed") in
-  let told () = try In_channel.with_open_bin (Filename.concat dir "told") In_channel.input_all |> String.split_on_char '\n' with Sys_error _ -> [] in
+  let told () =
+    try In_channel.with_open_bin (Filename.concat dir "told") In_channel.input_all |> String.split_on_char '\n' |> List.filter_map int_of_string_opt
+    with Sys_error _ -> []
+  in
   let limit = Unix.gettimeofday () +. 20. in
   while List.compare_length_with (told ()) 200 < 0 && Unix.gettimeofday () < limit do Unix.sleepf 0.01 done;
   Unix.kill pid Sys.sigkill;
   ignore (ended pid);
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
-      let ids = List.filter_map int_of_string_opt (told ()) in
+      let ids = told () in
       check "it got somewhere" (List.length ids >= 200);
       List.iter (fun id -> check (Printf.sprintf "%d is there" id) (Engine.find_one db c (d [ ("_id", i id) ]) <> None)) ids;
       let all_docs = Engine.find db c all in

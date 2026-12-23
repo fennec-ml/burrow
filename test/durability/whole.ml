@@ -80,7 +80,7 @@ let check_pages file =
 (* ---- documents, indexes and the log --------------------------------------------------------------------------------------- *)
 
 let check_index txn (index : Catalog.index) docs =
-  let expected = List.concat_map (fun (id, doc) -> List.map (fun key -> (key ^ id, id)) (Index.entries index doc).keys) docs in
+  let expected = List.concat_map (fun (id, doc) -> List.map (fun key -> (key ^ id, id)) (Index.entries index.spec doc).keys) docs in
   if List.sort compare expected <> List.of_seq (Store.entries_of txn index.table Store.everything) then
     failwith (Printf.sprintf "the index %s does not agree with the documents" index.spec.name)
 
@@ -93,10 +93,12 @@ let check_collection txn (c : Catalog.collection) =
     List.map snd docs
 
 let check_log txn log =
-  let last = Oplog.last log txn and first = Oplog.first log txn in
-  let n = List.length (Oplog.after log txn (Int64.pred first) ~limit:max_int) in
-  if last > 0L && Int64.of_int n <> Int64.succ (Int64.sub last first) then failwith "the log has a gap";
-  Int64.to_int last
+  let last = Oplog.last log txn in
+  let entries, over = Oplog.read log txn ~after:Oplog.start max_int in
+  let follows (a : Oplog.entry) (b : Oplog.entry) = b.lsn = Int64.succ a.lsn && b.time > a.time in
+  let rec go = function a :: (b :: _ as rest) -> follows a b && go rest | [ (e : Oplog.entry) ] -> e.lsn = last.lsn | [] -> last.lsn = 0L in
+  if not (go entries && over = last) then failwith "the log is not whole";
+  Int64.to_int last.lsn
 
 (* the number of the last change, and the documents of each collection *)
 let check dir =

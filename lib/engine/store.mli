@@ -98,14 +98,18 @@ val everything : range
 
 val count : _ txn -> db -> ?most:int -> range -> int
 
-val entries_of : _ txn -> db -> ?rev:bool -> range -> (string * string) Seq.t
-(** In the order of the keys, or backwards. To be consumed once, while the transaction lasts. *)
+val entries_of : _ txn -> db -> ?rev:bool -> ?most:int -> range -> (string * string) Seq.t
+(** In the order of the keys, or backwards. To be consumed once, while the transaction lasts, and to its end if many are begun: only
+    there it closes its cursor. *)
 
 (** {2 Documents where they lie}
 
     Until the transaction ends or writes, whichever is first. *)
 
 val find : _ txn -> db -> string -> Raw.t option
+
+val first : ?rev:bool -> _ txn -> db -> Raw.t option
+(** By its key, or with [rev] the last. *)
 
 val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
 (** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)

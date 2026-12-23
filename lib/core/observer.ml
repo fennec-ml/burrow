@@ -4,10 +4,12 @@ type query = { selector : Matcher.t; order : Sorter.t; skip : int; limit : int; 
 
 let query ?vars (q : Backend.query) =
   { selector = Matcher.compile ?vars q.selector;
-    order = Sorter.compile q.sort;
+    order = Sorter.of_find q.sort;
     skip = max 0 q.skip;
     limit = abs q.limit;
     projection = Projection.compile ?vars q.fields }
+
+let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 
 let project q doc =
   if Projection.positional q.projection then Projection.apply ?position:(Matcher.position q.selector doc) q.projection doc
