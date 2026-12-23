@@ -72,9 +72,9 @@ let timed t =
 
 (* ---- what ends by itself ------------------------------------------------------------------------------ *)
 
-let end_session t key =
-  Session.end_ t.sessions key;
-  Cursors.end_session t.cursors key
+let end_sessions t keys =
+  List.iter (fun key -> Query.Pace.step (); Session.end_ t.sessions key) keys;
+  Cursors.end_sessions t.cursors (Named.among keys)
 
 let tidy t =
   Session.expire t.sessions ~transactions_after:t.tuning.transaction_seconds;

@@ -250,7 +250,7 @@ let pull collation (operand : Bson.t) =
 let pull_all collation : Bson.t -> t = function
   | Array l ->
     let l = Collation.values collation l in
-    let is_one = if Wide.few l then fun e -> List.exists (Bson.equal e) l else Fold.Table.mem (Fold.table l) in
+    let is_one = Fold.among l in
     without (fun e -> is_one (Collation.value collation e))
   | v -> refuse 2 "$pullAll requires an array argument but was given a %s" (type_name v)
 

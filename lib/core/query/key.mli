@@ -47,6 +47,13 @@ val known : spec -> spec list -> bool
 (** Whether this very index is among them, or the one that every collection has on its [_id].
     @raise Refused.Refused if another has its name, or its keys *)
 
+val most : int
+(** As many can a collection of MongoDB have, with the one on its [_id]. *)
+
+val check_number : of_:string -> before:int -> spec list -> unit
+(** Of those that a collection is to have besides so many.
+    @raise Refused.Refused if they would be more than the {!most} *)
+
 val id : spec
 (** The one of the [_id], which says nothing of being unique, as in MongoDB. *)
 

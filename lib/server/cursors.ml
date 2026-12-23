@@ -94,7 +94,8 @@ let spend c seconds = c.left <- c.left -. seconds
 (* ---- the end of them ------------------------------------------------------------------------------------- *)
 
 let those t which = List.filter which (to_list t)
-let end_session t key = List.iter (kill t) (those t (fun c -> c.session = Some key))
+let end_sessions t which = List.iter (kill t) (those t (fun c -> Option.fold ~none:false ~some:which c.session))
+
 let end_transaction t key = List.iter (remove t) (those t (fun c -> c.transaction <> None && c.session = Some key))
 
 (* one of a session lasts as long as that *)

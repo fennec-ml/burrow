@@ -27,10 +27,42 @@ let points ?(from = 0) s until =
   done;
   !n
 
-let rec same s i sub k = k = String.length sub || (String.unsafe_get s (i + k) = String.unsafe_get sub k && same s i sub (k + 1))
-let is_at s sub i = i + String.length sub <= String.length s && same s i sub 0
+(* ---- looking for one text in another --------------------------------------------------------------------------- *)
 
+(* how much of [sub] stands at [i], where the first [k] do *)
+let rec agree s i sub k = if k < String.length sub && String.unsafe_get s (i + k) = String.unsafe_get sub k then agree s i sub (k + 1) else k
+let is_at s sub i = i + String.length sub <= String.length s && agree s i sub 0 = String.length sub
+
+(* For each beginning of [sub] the length of the longest shorter one with which it ends, or -1. *)
+let borders sub =
+  let t = Array.make (String.length sub + 1) (-1) in
+  let rec longer c k = if k >= 0 && sub.[k] <> c then longer c t.(k) else k + 1 in
+  String.iteri (fun i c -> Pace.at i; t.(i + 1) <- longer c t.(i)) sub;
+  t
+
+(* What agreed says where to go on, and is not compared again: this takes no longer than the two texts are. *)
+let steadily s sub ~last i =
+  let borders = borders sub in
+  let rec go i k =
+    if i > last then -1
+    else begin
+      Pace.at i;
+      let k = agree s i sub k in
+      if k = String.length sub then i else go (i + k - borders.(k)) (Int.max 0 borders.(k))
+    end
+  in
+  go i 0
+
+let rec seek c s i n = if i < n && String.unsafe_get s i <> c then seek c s (i + 1) n else i
+
+(* Nearly always the first characters tell. Where they agree again and again, as those of "aaab" do in "aaaaaaaa", it is worth the table. *)
 let index s sub ~from ~until =
   let last = until - String.length sub in
-  let rec go i = if i > last then -1 else if same s i sub 0 then i else go (i + 1) in
-  go from
+  let rec go i in_vain =
+    let i = seek sub.[0] s i (last + 1) in
+    if i > last then -1
+    else
+      let k = agree s i sub 0 in
+      if k = String.length sub then i else if in_vain + k > 1000 + (2 * (i - from)) then steadily s sub ~last i else go (i + 1) (in_vain + k)
+  in
+  if sub <> "" then go from 0 else if from <= last then from else -1

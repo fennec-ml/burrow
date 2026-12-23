@@ -48,7 +48,8 @@ let is_over path = path.name = "" && path.rest = None
 (* the fields from the one called [name] on *)
 let rec from name = function (k, _) :: more when not (Bson.same_name k name) -> from name more | rest -> rest
 
-let at_end ~open_last test (v : Bson.t) = (match v with Array elements when open_last -> List.exists test elements | _ -> false) || test v
+let rec is_one test i = function [] -> false | v :: rest -> Pace.at i; test v || is_one test (i + 1) rest
+let at_end ~open_last test (v : Bson.t) = (match v with Array elements when open_last -> is_one test 0 elements | _ -> false) || test v
 
 let rec exists path ~open_last ~missing test (v : Bson.t) =
   match v with

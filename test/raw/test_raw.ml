@@ -121,6 +121,23 @@ let%test_unit "bytes that are no character count as one if they begin like one" 
       ("\xe4\xb8\xe4\xb8\x80", ".\u{4e00}"); ("\xed\xa0\x80\xed\xb0\x80", ".."); ("\xf0\x9f\x98", "."); ("\xf0\x9f\x98\x80\x80", "\u{1f600}."); ("\xf5\x80\x80\x80", ".");
       ("\xf8\x88\x80\x80\x80\x80", ".."); ("\xfc\x84\x80\x80\x80\x80", ".") ]
 
+(* What is longer than a word is compared from its end, and that can go well nearly to its beginning wherever it is tried. *)
+let%test_unit "a text in a long one" =
+  let a n = String.make n 'a' in
+  let ask ?(options = "") wanted text =
+    with_table (fun txn table ->
+        L.put txn table (key 0) (Codec.encode (d [ ("t", Bson.str text) ]));
+        let m = Query.Matcher.compile (d [ ("t", Bson.Regex { pattern = wanted; options }) ]) in
+        match all txn table ~test:(Query.Matcher.test m) () with [] -> "no" | [ { sure = true; _ } ] -> "yes" | _ -> "left to OCaml")
+  in
+  let is expected ?options wanted text = check_eq (Printf.sprintf "%d in %d" (String.length wanted) (String.length text)) ~expected ~got:(ask ?options wanted text) in
+  is "yes" (a 3000 ^ "b") (a 100_000 ^ "b");
+  is "yes" ~options:"i" (a 3000 ^ "B") (a 100_000 ^ "b");
+  is "no" (a 3000 ^ "b") (a 100_000);
+  is "no" ("ab" ^ a 200) (a 201);
+  is "left to OCaml" ("ab" ^ a 200) (a 100_000);
+  is "left to OCaml" ("ab" ^ a 3000) (a 100_000)
+
 let%test_unit "so do places" =
   Random.init 5;
   let towns = Random_places.towns 3 in

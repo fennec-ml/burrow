@@ -33,13 +33,20 @@ let rec at names (v : Bson.t) =
   | _ -> Null
 
 let key t (v : Bson.t) =
-  let one (names, _) = match (names, v) with [], _ | _, Document _ -> Collation.value t.collation (at names v) | _ -> Bson.Null in
-  List.map one t.fields
+  Pace.step ();
+  let one i (names, _) =
+    Pace.at i;
+    match (names, v) with [], _ | _, Document _ -> Collation.value t.collation (at names v) | _ -> Bson.Null
+  in
+  List.mapi one t.fields
 
-let rec compare_keys fields a b =
-  match (fields, a, b) with
-  | (_, sign) :: fields, x :: a, y :: b -> ( match Bson.compare x y with 0 -> compare_keys fields a b | c -> sign * c)
-  | _ -> 0
+let compare_keys fields a b =
+  let rec from i fields a b =
+    match (fields, a, b) with
+    | (_, sign) :: fields, x :: a, y :: b -> Pace.at i; ( match Bson.compare x y with 0 -> from (i + 1) fields a b | c -> sign * c)
+    | _ -> 0
+  in
+  from 0 fields a b
 
 let sort t l =
   match t with

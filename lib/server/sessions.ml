@@ -20,7 +20,7 @@ let keys (ask : Ask.t) =
   let key v = Session.key ~owner:ask.peer.owner (Option.value ~default:Bson.Null (Bson.get v "id")) in
   List.map key (Fields.list ask.cmd ask.name)
 
-let end_ (ask : Ask.t) = List.iter (Server.end_session ask.server) (keys ask); []
+let end_ (ask : Ask.t) = Server.end_sessions ask.server (keys ask); []
 let refresh (ask : Ask.t) = List.iter (Session.use ask.server.sessions) (keys ask); []
 
 (* what is under way in them ends as well *)
@@ -31,12 +31,12 @@ let kill_all (ask : Ask.t) which =
     | _ -> ()
   in
   Hashtbl.iter kill ask.server.peers;
-  let known = Hashtbl.fold (fun key _ all -> if which key then key :: all else all) (Session.table ask.server.sessions) [] in
-  List.iter (Server.end_session ask.server) known
+  let known = Hashtbl.fold (fun key _ all -> key :: all) (Session.table ask.server.sessions) [] in
+  Server.end_sessions ask.server (List.filter (fun key -> Pace.step (); which key) known)
 
 let kill (ask : Ask.t) =
   let own key = Session.owner_of key = ask.peer.owner in
-  let which = match keys ask with [] -> own | keys -> fun key -> List.mem key keys in
+  let which = match keys ask with [] -> own | keys -> Named.among keys in
   kill_all ask which;
   []
 
@@ -88,8 +88,8 @@ let user_fields = Fields.make ~needed:[ "user"; "db" ] [ ("user", Text); ("db", 
 let owner d = Session.owner (Option.map (Account.shown ~db:(Option.value ~default:"" (Fields.text d "db"))) (Fields.text d "user"))
 
 let kill_users (ask : Ask.t) =
-  let owners = List.map owner (Fields.list ask.cmd ask.name) in
-  kill_all ask (fun key -> owners = [] || List.mem (Session.owner_of key) owners);
+  let which = match List.map owner (Fields.list ask.cmd ask.name) with [] -> Fun.const true | owners -> let hers = Named.among owners in fun key -> hers (Session.owner_of key) in
+  kill_all ask which;
   []
 
 let pattern_fields =
@@ -97,6 +97,7 @@ let pattern_fields =
 
 let kill_patterns (ask : Ask.t) =
   let matches key p =
+    Pace.step ();
     match (Fields.object_opt p "lsid", Bson.get p "uid") with
     | Some lsid, _ -> Bson.get lsid "id" = Some (Session.id key)
     | None, Some (Binary { data; _ }) -> data = Session.owner_of key
@@ -108,9 +109,10 @@ let kill_patterns (ask : Ask.t) =
   []
 
 let listed (ask : Ask.t) ~all ~users =
-  let owners = if users = [] then [ ask.peer.owner ] else List.map owner users and known = Session.table ask.server.sessions in
+  let theirs = Named.among (if users = [] then [ ask.peer.owner ] else List.map owner users) and known = Session.table ask.server.sessions in
   let one (key, used) =
-    if all || List.mem (Session.owner_of key) owners then Some (Bson.doc [ ("_id", shown key); ("lastUse", Date (Int64.of_float (used *. 1000.))) ])
+    Pace.step ();
+    if all || theirs (Session.owner_of key) then Some (Bson.doc [ ("_id", shown key); ("lastUse", Date (Int64.of_float (used *. 1000.))) ])
     else None
   in
   (* that in which this is asked is in use as well *)

@@ -236,7 +236,7 @@ let with_constants u vars =
   | _ when not (is_pipeline u.change) -> Refused.refuse 51198 "Constant values may only be specified for pipeline updates"
   | constants ->
     let constant (name, v) = Variables.check name; (name, ref v) in
-    { (Vars.and_ (List.map constant constants) vars) with fixed = true }
+    Vars.and_ ~fixed:true (List.map constant constants) vars
 
 let read_selector ~vars ?(sort = Bson.Document []) selector =
   ignore (Sorter.compile ~vars sort);
