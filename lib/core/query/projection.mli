@@ -21,6 +21,10 @@ val remove : string list -> t
 val apply : ?position:int -> t -> Bson.t -> Bson.t
 (** [position] is the array element that [emails.$] stands for; see {!Matcher.position}. *)
 
+val in_turn : t list -> Bson.t -> Bson.t
+(** Several {!add_fields}, one after the other. What a later one finds for a field comes to where an earlier one had it, even if
+    that one found nothing. *)
+
 val positional : t -> bool
 
 val fields : t -> string list option
