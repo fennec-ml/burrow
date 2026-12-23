@@ -48,7 +48,7 @@ let serve ~env ~sw ?users ?tls ?replica_set ?test_commands () =
     (Burrow.Databases.at ~sw ~durability:No_sync dir);
   !port
 
-(* what a program goes through is the same with a server of ours and with MongoDB's *)
+(* what a program goes through is the same with a server of ours and with MongoDB's, where there is one *)
 let on_both ?seconds f =
   need_ports ();
   within ?seconds (fun env ->
@@ -56,7 +56,7 @@ let on_both ?seconds f =
       let port = serve ~env ~sw ~replica_set:(Burrow_server.replica_set "one") ~test_commands:true () in
       (* the clients go first *)
       connected env (Printf.sprintf "mongodb://127.0.0.1:%d/t?directConnection=true" port) "t" f);
-  on_server ?seconds f
+  if Mongod.find () <> None then on_server ?seconds f
 
 let d = Bson.doc
 let i = Bson.int
