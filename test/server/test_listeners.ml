@@ -186,7 +186,13 @@ let%test_unit "what several databases write is heard in its order, however their
 
 (* ---- databases that come ------------------------------------------------------------------------------------------ *)
 
-let write_beside dir = with_databases ~dir (fun dbs _ -> insert dbs "t" 1; insert dbs "theirs" 2)
+(* says that it is there, and writes when its input ends *)
+let write_beside dir =
+  with_databases ~dir (fun dbs _ ->
+      ignore (Unix.write_substring Unix.stdout "." 0 1);
+      ignore (Unix.read Unix.stdin (Bytes.create 1) 0 1);
+      insert dbs "t" 1;
+      insert dbs "theirs" 2)
 
 let%test_unit "it hears of a database that comes, and of what another process writes" =
   let dir = directory () in
@@ -198,11 +204,17 @@ let%test_unit "it hears of a database that comes, and of what another process wr
       let hear streams () = Eio.Fiber.List.iter (fun (stream, expected) -> hears "what is written there" expected stream) streams in
       Eio.Fiber.both (hear ours) (fun () -> Eio_unix.sleep 0.05; insert dbs "ours" 1);
       let theirs = [ of_ everything [ 1; 2 ]; of_ (ask []) [ 1 ]; of_ (ask ~db:"theirs" ~collection:"c" []) [ 2 ] ] in
+      let this = Sys.executable_name and env = Array.append (Unix.environment ()) [| "BURROW_BESIDE=" ^ dir |] in
+      let its_input, input = Unix.pipe ~cloexec:true () and output, its_output = Unix.pipe ~cloexec:true () in
+      let pid = Unix.create_process_env this [| this |] env its_input its_output Unix.stderr in
+      List.iter Unix.close [ its_input; its_output ];
+      (* to start a program can take longer than anyone listens *)
+      check "the other one is there" (Eio_unix.run_in_systhread (fun () -> Unix.read output (Bytes.create 1) 0 1) = 1);
       let write () =
         Eio_unix.sleep 0.05;
-        let this = Sys.executable_name and env = Array.append (Unix.environment ()) [| "BURROW_BESIDE=" ^ dir |] in
-        let pid = Unix.create_process_env this [| this |] env Unix.stdin Unix.stdout Unix.stderr in
-        check "the other one ended well" (Eio_unix.run_in_systhread (fun () -> snd (Unix.waitpid [] pid)) = WEXITED 0)
+        Unix.close input;
+        check "the other one ended well" (Eio_unix.run_in_systhread (fun () -> snd (Unix.waitpid [] pid)) = WEXITED 0);
+        Unix.close output
       in
       Eio.Fiber.both (hear theirs) write)
 
