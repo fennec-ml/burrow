@@ -10,9 +10,13 @@ type t = {
   kept : L.txn list Atomic.t; (* and those that go on until they are ended *)
   saved : int Atomic.t; (* the last transaction that somebody waited for, and that is on the disk *)
   saving : unit Eio.Promise.t option Atomic.t; (* while somebody does *)
+  inside : int Atomic.t; (* all transactions that read, those that wait as well, and who uses the file otherwise *)
+  closing : bool Atomic.t;
 }
 
-type +'m txn = { raw : L.txn; mutable held : held list; mutable writes : int } constraint 'm = [< `R | `W ]
+exception Closed
+
+type +'m txn = { raw : L.txn; mutable held : held list; mutable writes : int; mutable over : bool } constraint 'm = [< `R | `W ]
 and held = { release : unit -> unit }
 type db = L.dbi
 
@@ -46,12 +50,29 @@ let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
       if Hashtbl.mem opened dir then invalid_arg (dir ^ " is open in this process already");
       let env = L.env_open dir ~map_size ~max_dbs ~max_readers:1024 ~syncs in
       Hashtbl.replace opened dir ();
-      { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None })
+      { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None; inside = Atomic.make 0;
+        closing = Atomic.make false })
+
+(* Only what is new asks whether there is a way in: a transaction that waits to be used again is counted already. *)
+let enter t =
+  Atomic.incr t.inside;
+  if Atomic.get t.closing then begin Atomic.decr t.inside; raise Closed end
+
+let leave t = Atomic.decr t.inside
+let within t f = enter t; Fun.protect ~finally:(fun () -> leave t) f
 
 let rec take_all idle = let l = Atomic.get idle in if Atomic.compare_and_set idle l [] then l else take_all idle
 
+(* Others can be in the middle of a read. They give their transactions back, and find none after that. *)
+let rec wait_for_readers t =
+  List.iter (fun raw -> L.abort raw; leave t) (take_all t.idle);
+  if Atomic.get t.inside > List.length (Atomic.get t.kept) then begin Waiting.a_moment (); wait_for_readers t end
+
 let close t =
-  List.iter L.abort (take_all t.kept @ take_all t.idle);
+  Atomic.set t.closing true;
+  wait_for_readers t;
+  let kept = take_all t.kept in
+  List.iter L.abort (kept @ take_all t.idle);
   Fun.protect (fun () -> Waiting.aside (fun () -> not_failed L.env_close t.env))
     ~finally:(fun () -> Mutex.protect opening (fun () -> Hashtbl.remove opened t.dir))
 
@@ -69,18 +90,18 @@ let rec save t id =
             Atomic.set t.saved newest);
       save t id
 
-let sync t = save t (L.newest t.env)
-let confirm t id = if t.durability = Full then save t id
+let sync t = within t (fun () -> save t (L.newest t.env))
+let confirm t id = if t.durability = Full then within t (fun () -> save t id)
 let durability t = t.durability
 let saving t = Atomic.get t.saving <> None
 
 let backup t ~dir ~compact =
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
-  Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ())
+  within t (fun () -> Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ()))
 
 type usage = { used_bytes : int64; map_bytes : int64 }
 
-let usage t = let used_bytes, map_bytes = L.env_usage t.env in { used_bytes; map_bytes }
+let usage t = within t (fun () -> let used_bytes, map_bytes = L.env_usage t.env in { used_bytes; map_bytes })
 
 (* ---- transactions ---------------------------------------------------------------- *)
 
@@ -93,20 +114,23 @@ let rec push idle txn = let l = Atomic.get idle in if not (Atomic.compare_and_se
 
 let reading t =
   match pop t.idle with
-  | None -> L.read t.env
-  | Some txn -> ( match L.renew t.env txn with () -> txn | exception e -> L.abort txn; raise e)
+  | None -> enter t; ( match L.read t.env with txn -> txn | exception e -> leave t; raise e)
+  | Some txn -> ( match L.renew t.env txn with () -> txn | exception e -> L.abort txn; leave t; raise e)
 
-let fresh raw = { raw; held = []; writes = 0 }
+let fresh raw = { raw; held = []; writes = 0; over = false }
 
 (* a child may write, and what was held lies elsewhere then *)
 let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
-let recycle t txn = let_go txn; L.reset txn.raw; push t.idle txn.raw
+let end_ txn = let_go txn; txn.over <- true
+let is_over txn = txn.over
+let recycle t txn = end_ txn; L.reset txn.raw; push t.idle txn.raw
 
 let read t f =
   let txn = fresh (reading t) in
   match f txn with x -> recycle t txn; x | exception e -> recycle t txn; raise e
 
 let begin_read t = let txn = fresh (reading t) in push t.kept txn.raw; txn
+let go_on t txn f = within t (fun () -> f txn)
 
 let rec remove kept txn =
   let l = Atomic.get kept in
@@ -119,20 +143,21 @@ let id txn = L.id txn.raw
 let writes txn = txn.writes
 
 let begin_write t =
+  if Atomic.get t.closing then raise Closed;
   fresh (match not_failed L.write t.env with Some raw -> raw | None -> Waiting.aside (fun () -> not_failed L.write_waiting t.env))
 
 let child txn = let_go txn; fresh (L.child txn.raw)
 
 let commit_child txn ~into =
-  let_go txn;
+  end_ txn;
   guarded L.commit_child txn.raw;
   into.writes <- into.writes + txn.writes
 
-let abort txn = let_go txn; L.abort txn.raw
+let abort txn = if not txn.over then begin end_ txn; L.abort txn.raw end
 
 (* a large one is some time in copying its pages *)
 let commit txn =
-  let_go txn;
+  end_ txn;
   let commit () = guarded L.commit txn.raw in
   if txn.writes > 1000 then Waiting.aside commit else commit ()
 
@@ -167,12 +192,16 @@ let hold txn release =
 
 let estimate txn db range = Scan.estimate txn.raw db range
 
-let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) ?(at_once = 256) parts =
+let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) ?(at_once = 256) ?(ending = ignore) parts =
   let scan = Scan.open_ txn.raw ~records how ~at_once parts in
-  (scan, hold txn (fun () -> Scan.close scan))
+  (scan, hold txn (fun () -> ending scan; Scan.close scan))
+
+let nearest txn ~records ~at_once ?(ending = ignore) way centre =
+  let near = Near.open_ txn.raw ~records way centre ~at_once in
+  (near, hold txn (fun () -> ending near; Near.close near))
 
 let walk txn db ?at_once ?(rev = false) range =
-  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ] } ]
+  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain = true } ]
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in
@@ -181,13 +210,23 @@ let first ?(rev = false) txn db =
   close ();
   found
 
-(* copied before the caller can write, which would move them; first a few, for often one is enough *)
+(* Copied before the caller can write, which would move them, and looked for again after that: of a transaction that has written
+   very much LMDB gives pages back, and does not know who reads them. First a few, for often one is enough. *)
 let entries_of txn db ?(rev = false) ?(most = max_int) range =
-  let at_once = 64 in
-  let rec go (scan, close) left next () =
-    if left = 0 || Scan.at_end scan then (close (); Seq.Nil)
-    else
-      let found = List.map (fun raw -> (Raw.key raw, Raw.document raw)) (Scan.next scan None ~most:(min left next)) in
-      Seq.append (List.to_seq found) (go (scan, close) (left - List.length found) (min at_once (2 * next))) ()
+  let rec go range left at_once () =
+    if left = 0 then Seq.Nil
+    else begin
+      let at_once = Int.min left at_once in
+      let scan, close = walk txn db ~at_once ~rev range in
+      let rec some () = if Scan.at_end scan then [] else match Scan.next scan None ~most:at_once with [] -> some () | found -> found in
+      let found = List.map (fun raw -> (Raw.key raw, Raw.document raw)) (some ()) in
+      close ();
+      match found with
+      | [] -> Seq.Nil
+      | first :: _ ->
+        let last, _ = List.fold_left (fun _ e -> e) first found in
+        let range = if rev then { range with hi = Some last } else { range with lo = last ^ "\000" } in
+        Seq.append (List.to_seq found) (go range (left - List.length found) (Int.min 64 (2 * at_once))) ()
+    end
   in
-  fun () -> go (walk txn db ~at_once ~rev range) most 1 ()
+  go range most 1

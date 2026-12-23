@@ -3,12 +3,20 @@
 ; uses them again. disk.c is what talks to the disk, syncer.c decides when, lock.c is the lock among processes, and
 ; lmdb_stubs.c the binding.
 
+; LMDB 1.0 gives a key of odd length one byte more, and does not count that where it splits a page. So one half could be too
+; small for what goes there, and an ordinary put failed with MDB_PAGE_FULL.
+
+(rule
+ (with-stdout-to
+  mdb_padded.c
+  (run sed "s/NODESIZE + NODEKSZ(node) + sizeof(indx_t)/NODESIZE + EVEN(NODEKSZ(node)) + sizeof(indx_t)/" %{dep:mdb.c})))
+
 (library
  (name burrow_lmdb)
  (package burrow)
  (foreign_stubs
   (language c)
   (names disk lmdb lmdb_stubs lock midl syncer)
-  (extra_deps mdb.c leaves.c map.c pages.c)
+  (extra_deps mdb_padded.c leaves.c map.c pages.c)
   (flags
    (:standard -O2 -w))))

@@ -6,7 +6,7 @@
  (wrapped false)
  (flags
   (:standard -open Burrow_core))
- (libraries burrow.db burrow-mongoc eio_main hunt.unit))
+ (libraries burrow burrow.db burrow.server burrow-mongoc eio_main hunt.unit))
 
 (executable
  (name orphan)
@@ -14,7 +14,7 @@
  (libraries burrow-mongoc unix))
 
 (tests
- (names test_client test_contract test_endpoint test_failover test_live test_mongod test_transport)
+ (names test_address test_client test_contract test_endpoint test_failover test_live test_mongod test_transport)
  (modules :standard \ support cluster orphan)
  (deps orphan.exe)
  (package burrow-mongoc)

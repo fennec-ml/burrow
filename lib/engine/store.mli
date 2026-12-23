@@ -23,8 +23,11 @@ val directory : ?sync:bool -> string -> string
 val open_ : ?map_size:int -> ?max_dbs:int -> ?durability:durability -> string -> t
 (** [map_size], in bytes, is the most the file can grow to, 64 terabytes unless given. It costs nothing before the file does. *)
 
+exception Closed
+
 val close : t -> unit
-(** Unless it is [No_sync], after all that was written has come to the disk.
+(** Waits for those who are reading, in whatever domain. What {!begin_read} began ends. After it all raise {!Closed}.
+    Unless it is [No_sync], what was written comes to the disk first.
     @raise Disk_failed if it did not; it is closed all the same *)
 
 val sync : t -> unit
@@ -53,7 +56,14 @@ val read : t -> ([ `R ] txn -> 'a) -> 'a
 val begin_read : t -> [ `R ] txn
 (** One that goes on until {!end_read}. The pages that it sees are not used again before. *)
 
+val go_on : t -> [ `R ] txn -> ([ `R ] txn -> 'a) -> 'a
+(** To read in it, which {!close} waits for. *)
+
 val end_read : t -> [ `R ] txn -> unit
+(** Of one that is over already, it is nothing. *)
+
+val is_over : _ txn -> bool
+(** It must not be used any more: what it is made of can be another one by now. *)
 
 val id : _ txn -> int
 (** The number of a write transaction, or of the last one a reader sees. *)
@@ -72,6 +82,7 @@ val commit : [ `W ] txn -> int
 (** From now on everybody sees it, but see {!confirm}. Gives its number, or 0 if it wrote nothing and leaves it to the next. *)
 
 val abort : [ `W ] txn -> unit
+(** As {!end_read}. *)
 
 (** {2 Tables} *)
 
@@ -99,8 +110,8 @@ type range = Scan.range = { lo : string; hi : string option }
 val everything : range
 
 val entries_of : _ txn -> db -> ?rev:bool -> ?most:int -> range -> (string * string) Seq.t
-(** In the order of the keys, or backwards. To be consumed once, while the transaction lasts, and to its end if many are begun: only
-    there it closes its cursor. *)
+(** In the order of the keys, or backwards, and to be consumed while the transaction lasts. What is written meanwhile is found if
+    it comes later. *)
 
 (** {2 Documents where they lie}
 
@@ -114,8 +125,12 @@ val first : ?rev:bool -> _ txn -> db -> Raw.t option
 val estimate : _ txn -> db -> range -> int
 (** See {!Scan.estimate}. *)
 
-val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
-(** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
+val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> ?ending:(Scan.t -> unit) -> Scan.part list -> Scan.t * (unit -> unit)
+(** See {!Scan.open_}. It is closed with the transaction, or before that with the function; [ending] may look at it once more then. *)
+
+val nearest :
+  _ txn -> records:db -> at_once:int -> ?ending:(Near.t -> unit) -> Near.way -> Query.Geo.centre -> Near.t * (unit -> unit)
+(** See {!Near.open_}, and [scan] for the end of it. *)
 
 val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> range -> Scan.t * (unit -> unit)
 (** One range of one table. *)

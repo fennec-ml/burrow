@@ -4,6 +4,7 @@ let digits_kept = 34
 let least = -6176 and most = 6111
 let zero = Finite { neg = false; digits = "0"; exp = 0 }
 let zeros n = String.make n '0'
+let longer digits n = if n = 0 then digits else digits ^ zeros n
 let is_zero digits = String.for_all (fun c -> c = '0') digits
 
 let strip s =
@@ -15,7 +16,7 @@ let strip s =
 let shorten mode ~neg s n =
   let len = String.length s in
   let kept = if n < len then String.sub s 0 (len - n) else "0" in
-  let nothing_after i = let from = max 0 (len - n + i) in is_zero (String.sub s from (len - from)) in
+  let nothing_after i = let from = Int.max 0 (len - n + i) in is_zero (String.sub s from (len - from)) in
   let up =
     match mode with
     | `Down -> false
@@ -29,42 +30,47 @@ let shorten mode ~neg s n =
 
 let make ?(precision = digits_kept) ~neg ~digits ~exp () =
   let digits = strip digits in
-  let extra = max (String.length digits - precision) (least - exp) in
+  let extra = Int.max (String.length digits - precision) (least - exp) in
   let digits, exp = if extra > 0 then (shorten `Even ~neg digits extra, exp + extra) else (digits, exp) in
   (* 99…9 rounds up to a digit more, which is a zero *)
   let digits, exp = if String.length digits > precision then (String.sub digits 0 precision, exp + 1) else (digits, exp) in
   if exp <= most then Finite { neg; digits; exp }
   else if digits = "0" then Finite { neg; digits; exp = most }
-  else if String.length digits + exp - most <= precision then Finite { neg; digits = digits ^ zeros (exp - most); exp = most }
+  else if String.length digits + exp - most <= precision then Finite { neg; digits = longer digits (exp - most); exp = most }
   else Infinity { neg }
 
 (* ---- as text ----------------------------------------------------------------- *)
 
 let of_string s =
   let n = String.length s in
-  let is i chars = i < n && String.contains chars s.[i] in
-  let rec digits i = if is i "0123456789" then digits (i + 1) else i in
-  let neg = is 0 "-" in
-  let first = if is 0 "+-" then 1 else 0 in
-  match String.lowercase_ascii (String.sub s first (n - first)) with
-  | "inf" | "infinity" -> Some (Infinity { neg })
-  | "nan" -> Some Nan
-  | _ ->
-    let point = digits first in
-    let last = if is point "." then digits (point + 1) else point in
-    let part = String.sub s (min last (point + 1)) (max 0 (last - point - 1)) in
-    let all = String.sub s first (point - first) ^ part in
-    let power = if is last "eE" then if is (last + 1) "+-" then last + 2 else last + 1 else last in
-    let finish = if power > last then digits power else last in
-    if all = "" || finish < n || (power > last && finish = power) then None
-    else
-      let exp = if power = last then 0 else if finish - power > 9 then 999_999_999 else int_of_string (String.sub s power (finish - power)) in
-      let exp = (if is (last + 1) "-" && power > last then -exp else exp) - String.length part in
+  let char i = if i < n then s.[i] else '\000' in
+  let rec digits i = match char i with '0' .. '9' -> digits (i + 1) | _ -> i in
+  let is_sign c = c = '-' || c = '+' in
+  let neg = char 0 = '-' in
+  let first = if is_sign (char 0) then 1 else 0 in
+  let point = digits first in
+  let last = if char point = '.' then digits (point + 1) else point in
+  let part = Int.max 0 (last - point - 1) in
+  if point - first + part = 0 then
+    match String.lowercase_ascii (String.sub s first (n - first)) with "inf" | "infinity" -> Some (Infinity { neg }) | "nan" -> Some Nan | _ -> None
+  else
+    let before = String.sub s first (point - first) in
+    let all = if part = 0 then before else before ^ String.sub s (point + 1) part in
+    let finished exp =
+      let exp = exp - part in
       (* one that is out of reach is none *)
-      let kept = make ~neg ~digits:all ~exp () in
-      let dropped = min (String.length all) (max 0 (least - exp)) in
-      let lost = not (is_zero (String.sub all (String.length all - dropped) dropped)) in
-      (match kept with Finite _ when not lost -> Some kept | _ -> None)
+      let dropped = Int.min (String.length all) (least - exp) in
+      if dropped > 0 && not (is_zero (String.sub all (String.length all - dropped) dropped)) then None
+      else match make ~neg ~digits:all ~exp () with Finite _ as d -> Some d | _ -> None
+    in
+    if last = n then finished 0
+    else
+      let power = if is_sign (char (last + 1)) then last + 2 else last + 1 in
+      let finish = digits power in
+      if not ((char last = 'e' || char last = 'E') && finish = n && finish > power) then None
+      else
+        let exp = if n - power > 9 then 999_999_999 else int_of_string (String.sub s power (n - power)) in
+        finished (if char (last + 1) = '-' then -exp else exp)
 
 let to_string = function
   | Nan -> "NaN"
@@ -85,8 +91,10 @@ let to_string = function
 (* ---- other numbers ------------------------------------------------------------ *)
 
 let of_int64 n =
-  let s = Int64.to_string n in
-  if n < 0L then Finite { neg = true; digits = String.sub s 1 (String.length s - 1); exp = 0 } else Finite { neg = false; digits = s; exp = 0 }
+  if n = 0L then zero
+  else
+    let s = Int64.to_string n in
+    if n < 0L then Finite { neg = true; digits = String.sub s 1 (String.length s - 1); exp = 0 } else Finite { neg = false; digits = s; exp = 0 }
 
 (* 1.500 is 15 × 10^-1 *)
 let trim_zeros ?(until = max_int) digits exp =
@@ -94,24 +102,20 @@ let trim_zeros ?(until = max_int) digits exp =
   let n, exp = go (String.length digits) exp in
   (String.sub digits 0 n, exp)
 
-(* Sixty digits tell a double from every number of 34, and show whether it goes on behind those. *)
-let in_full f =
+(* Of a double that has more digits than that all the wanted ones are kept, also the zeros at their end; sixty tell whether it has. *)
+let of_float ?digits:(wanted = 15) f =
   if Float.is_nan f then Nan
   else
     let neg = Float.sign_bit f in
     if not (Float.is_finite f) then Infinity { neg }
     else if f = 0. then Finite { neg; digits = "0"; exp = 0 }
     else
-      let s = Printf.sprintf "%.59e" (Float.abs f) in
-      Finite { neg; digits = String.sub s 0 1 ^ String.sub s 2 59; exp = int_of_string (String.sub s 62 (String.length s - 62)) - 59 }
-
-(* only a number that ends before the digits that are kept is written without zeros *)
-let of_float ?digits:(wanted = 15) f =
-  match in_full f with
-  | Finite { neg; digits; exp } when digits <> "0" ->
-    let shorter, its_exp = trim_zeros digits exp in
-    if wanted < digits_kept || String.length shorter > wanted then make ~precision:wanted ~neg ~digits ~exp () else Finite { neg; digits = shorter; exp = its_exp }
-  | d -> d
+      let shown = if wanted < digits_kept then digits_kept else 60 in
+      let s = Printf.sprintf "%.*e" (shown - 1) (Float.abs f) in
+      let digits = String.sub s 0 1 ^ String.sub s 2 (shown - 1) in
+      let exp = int_of_string (String.sub s (shown + 2) (String.length s - shown - 2)) - shown + 1 in
+      let digits, exp = if wanted < digits_kept then (digits, exp) else trim_zeros digits exp in
+      make ~precision:wanted ~neg ~digits ~exp ()
 
 let to_float = function
   | Nan -> Float.nan
@@ -122,8 +126,8 @@ let rescale mode ~places = function
   | Finite { neg; digits; exp } when exp < -places -> Finite { neg; digits = shorten mode ~neg digits (-places - exp); exp = -places }
   | Finite { neg; digits = "0"; _ } -> Finite { neg; digits = "0"; exp = -places }
   | Finite { neg; digits; exp } ->
-    let more = max 0 (min (exp + places) (digits_kept - String.length digits)) in
-    Finite { neg; digits = digits ^ zeros more; exp = exp - more }
+    let more = Int.max 0 (Int.min (exp + places) (digits_kept - String.length digits)) in
+    Finite { neg; digits = longer digits more; exp = exp - more }
   | d -> d
 
 let whole mode d = match rescale mode ~places:0 d with Finite { exp = 0; _ } as d -> d | _ -> Nan
@@ -131,7 +135,7 @@ let whole mode d = match rescale mode ~places:0 d with Finite { exp = 0; _ } as 
 let to_int64 = function
   | Finite { digits = "0"; _ } -> Some 0L
   | Finite { neg; digits; exp } when String.length digits + exp < 20 ->
-    let n = if exp < 0 then shorten `Down ~neg digits (-exp) else digits ^ zeros exp in
+    let n = if exp < 0 then shorten `Down ~neg digits (-exp) else longer digits exp in
     Int64.of_string_opt (if neg then "-" ^ n else n)
   | _ -> None
 
@@ -149,15 +153,15 @@ let compare a b =
       let la = String.length a.digits and lb = String.length b.digits in
       let c =
         match Int.compare (a.exp + la) (b.exp + lb) with
-        | 0 -> let len = max la lb in String.compare (a.digits ^ zeros (len - la)) (b.digits ^ zeros (len - lb))
+        | 0 -> let len = Int.max la lb in String.compare (longer a.digits (len - la)) (longer b.digits (len - lb))
         | c -> c
       in
       if a.neg then -c else c
   | _ -> Int.compare (class_of a) (class_of b)
 
-(* 0.1 is a little more than a tenth. Rounding keeps the order, so the double has to be seen in full only where the decimal
-   rounds to it. *)
-let compare_float d f = match Float.compare (to_float d) f with 0 -> compare d (in_full f) | c -> c
+(* Rounding keeps the order, so all of the double has to be seen only where the decimal rounds to it. Sixty digits tell it from any
+   number of 34. *)
+let compare_float d f = match Float.compare (to_float d) f with 0 -> compare d (of_float ~digits:60 f) | c -> c
 
 (* ---- arithmetic ------------------------------------------------------------------ *)
 
@@ -167,7 +171,7 @@ let neg = function
   | Nan -> Nan
 
 (* the digits as if the exponent were the smaller one [exp] *)
-let scaled digits ~from exp = Natural.of_string (digits ^ zeros (from - exp))
+let scaled digits ~from exp = Natural.of_string (longer digits (from - exp))
 
 let add ?precision a b =
   match (a, b) with
@@ -175,8 +179,10 @@ let add ?precision a b =
   | Infinity x, Infinity y -> if x.neg = y.neg then a else Nan
   | Infinity _, _ -> a
   | _, Infinity _ -> b
+  (* what every sum begins with *)
+  | Finite { digits = "0"; exp; _ }, Finite y when exp >= y.exp && y.digits <> "0" -> make ?precision ~neg:y.neg ~digits:y.digits ~exp:y.exp ()
   | Finite x, Finite y ->
-    let exp = min x.exp y.exp in
+    let exp = Int.min x.exp y.exp in
     let m = scaled x.digits ~from:x.exp exp and n = scaled y.digits ~from:y.exp exp in
     let result neg n = make ?precision ~neg ~digits:(Natural.to_string n) ~exp () in
     if x.neg = y.neg then result x.neg (Natural.add m n)
@@ -207,15 +213,15 @@ let div ?(precision = digits_kept) a b =
     let neg = x.neg <> y.neg and ideal = x.exp - y.exp in
     if x.digits = "0" then make ~neg ~digits:"0" ~exp:ideal ()
     else
-      let more = max 0 (precision + 1 + String.length y.digits - String.length x.digits) in
-      let quotient, rest = Natural.(div (of_string (x.digits ^ zeros more)) (of_string y.digits)) in
+      let more = Int.max 0 (precision + 1 + String.length y.digits - String.length x.digits) in
+      let quotient, rest = Natural.(div (of_string (longer x.digits more)) (of_string y.digits)) in
       rounded ~precision ~neg ~exact:(Natural.is_zero rest) ~ideal quotient (ideal - more)
 
 let rem a b =
   match (a, b) with
   | Finite _, Infinity _ -> a
   | Finite x, Finite y when y.digits <> "0" ->
-    let exp = min x.exp y.exp in
+    let exp = Int.min x.exp y.exp in
     let rest = snd (Natural.div (scaled x.digits ~from:x.exp exp) (scaled y.digits ~from:y.exp exp)) in
     make ~precision:max_int ~neg:x.neg ~digits:(Natural.to_string rest) ~exp ()
   | _ -> Nan
@@ -224,9 +230,9 @@ let sqrt ?(precision = digits_kept) = function
   | Finite x when x.digits = "0" || not x.neg ->
     let ideal = x.exp asr 1 in
     (* an even exponent, and digits for twice the precision *)
-    let more = max 0 ((2 * precision) + 1 - String.length x.digits) in
+    let more = Int.max 0 ((2 * precision) + 1 - String.length x.digits) in
     let more = if (x.exp - more) land 1 = 0 then more else more + 1 in
-    let n = Natural.of_string (x.digits ^ zeros more) in
+    let n = Natural.of_string (longer x.digits more) in
     let root = Natural.sqrt n in
     if Natural.is_zero n then Finite { x with exp = ideal }
     else rounded ~precision ~neg:false ~exact:(Natural.compare (Natural.mul root root) n = 0) ~ideal root ((x.exp - more) asr 1)

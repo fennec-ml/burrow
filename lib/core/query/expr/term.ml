@@ -1,6 +1,8 @@
 open Refused
 
 let missing = Fold.missing
+let nothing = Fold.nothing
+let or_null = Fold.or_null
 
 type env = { root : Bson.t; slots : Bson.t array }
 type t = Constant of Bson.t | Computed of (env -> Bson.t)
@@ -9,12 +11,11 @@ type frame = { mutable size : int; mutable failed : exn option; mutable used : t
 type scope = { vars : vars; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }
 type call = { op : string; arg : Bson.t; scope : scope }
 
-let nothing v = v == missing || v == Bson.Null
-let or_null v = if v == missing then Bson.Null else v
 let kind v = if v == missing then "missing" else Schema.type_name v
 let bool b = Bson.Bool b
 let str s = Bson.String s
 let int n = Bson.Int n
+let sign n = int (if n < 0 then -1 else if n > 0 then 1 else 0)
 
 let truthy v =
   match (v : Bson.t) with
@@ -136,9 +137,10 @@ let unary_or_null f = unary (fun op v -> if nothing v then Bson.Null else f op v
 let binary f c = let a, b = two c in map2 c (f c.op) a b
 let binary_or_null f = binary (fun op a b -> if nothing a || nothing b then Bson.Null else f op a b)
 
-type order = From_the_left | In_order | In_any_order
+type order = As_written | From_the_left | In_order | In_any_order
 
 let nary order f c =
+  let order = if c.scope.late then As_written else order in
   let fold terms = combine c terms (fun env -> f c.op env terms) in
   let rec packed run = function
     | (Constant _ as t) :: rest -> packed (t :: run) rest
@@ -146,32 +148,44 @@ let nary order f c =
       let front = match run with [] | [ _ ] -> run | _ -> [ fold (List.rev run) ] in
       match rest with t :: more when order <> From_the_left -> front @ (t :: packed [] more) | _ -> front @ rest)
   in
-  let terms = all c in
-  if List.for_all is_constant terms then fold terms
-  else
-    let terms = if order = In_any_order then let constants, others = List.partition is_constant terms in others @ constants else terms in
-    let terms = packed [] terms in
-    Computed (fun env -> f c.op env terms)
-
-(* What is given by name: every part is read in the order it is written in. *)
-let named_by read c ~not_object ~unknown names =
-  match c.arg with
-  | Document d -> List.map (fun (k, e) -> if List.mem k names then (k, read k e) else refuse unknown "%s has no '%s'" c.op k) d
-  | v -> needs not_object c.op "an object" v
-
-let named c = named_by (fun _ -> build c) c
-let unread c = named_by (fun _ e -> e) c
+  let rec terms c =
+    let several : Bson.t -> t list = function
+      | Document [ (op, (Array (_ :: _ :: _) as arg)) ] when op = c.op && (order = In_order || order = In_any_order) -> terms { c with arg }
+      | e -> [ build c e ]
+    in
+    let all = List.concat_map several (arguments c) in
+    if List.for_all is_constant all then [ fold all ]
+    else
+      match order with
+      | As_written -> all
+      | From_the_left | In_order -> packed [] all
+      | In_any_order -> let constants, others = List.partition is_constant all in packed [] (others @ constants)
+  in
+  match terms c with [ (Constant _ as t) ] -> t | terms -> Computed (fun env -> f c.op env terms)
 
 let part = List.assoc_opt
+let get = List.assoc
 let need c code name parts = match part name parts with Some a -> a | None -> refuse code "%s needs '%s'" c.op name
+
+(* What is given by name is read in the order it is written in. Some look for what they need before they read anything. *)
+let named_by ?needed read c ~not_object ~unknown names =
+  let check (name, _) = if not (List.mem name names) then refuse unknown "%s has no '%s'" c.op name in
+  match c.arg with
+  | Document parts ->
+    Option.iter (fun needed -> List.iter check parts; List.iter (fun (code, name) -> ignore (need c code name parts)) needed) needed;
+    List.map (fun (name, e) -> check (name, e); (name, read name e)) parts
+  | v -> needs not_object c.op "an object" v
+
+let named ?needed c = named_by ?needed (fun _ -> build c) c
+let unread ?(needed = []) c = named_by ~needed (fun _ e -> e) c
 let part_or default name parts = Option.value ~default:(Constant default) (part name parts)
 
 (* ---- variables ---------------------------------------------------------------------- *)
 
-(* names of MongoDB's own variables begin with a capital *)
+(* Names of MongoDB's own variables begin with a capital. One of them can be given another value. *)
 let check_name ?(own = false) name =
   let letter = function 'a' .. 'z' | 'A' .. 'Z' | '\128' .. '\255' -> true | _ -> false in
-  let is_name = name <> "" && letter name.[0] && (own || name.[0] < 'A' || name.[0] > 'Z') in
+  let is_name = name <> "" && letter name.[0] && (own || name = "CURRENT" || name.[0] < 'A' || name.[0] > 'Z') in
   if not (is_name && String.for_all (fun c -> letter c || (c >= '0' && c <= '9') || c = '_') name) then refuse 9 "'%s' is no name for a variable" name
 
 type variable = { slot : int; term : t }
@@ -184,6 +198,7 @@ let bind scope name =
 
 let is_used c variable = List.memq variable.term c.scope.frame.used
 let assign env variable v = env.slots.(variable.slot) <- v
+let current env variable = env.slots.(variable.slot)
 
 (* ---- searching -------------------------------------------------------------------------- *)
 
