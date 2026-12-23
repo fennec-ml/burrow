@@ -190,15 +190,16 @@ let with_id t doc =
 let move s at ?before ?after () = Option.map (fun (i : Indexes.t) -> i.move ~at ~before ~after) s.indexes
 let replacing s at before after = { s with docs = Docs.replace at after s.docs; indexes = move s at ~before ~after () }
 
-let placing s key doc = { s with docs = Docs.add doc s.docs; ids = Entries.add key (Docs.next s.docs) s.ids; indexes = move s (Docs.next s.docs) ~after:doc () }
+let placing s doc =
+  let id = id_of doc and at = Docs.next s.docs in
+  match Entries.add ~alone:true (key_of s id) at s.ids with
+  | ids -> { s with docs = Docs.add doc s.docs; ids; indexes = move s at ~after:doc () }
+  | exception Entries.Taken -> Refused.duplicate ~index:"_id_" [ id ]
 
 let adding way s doc =
   Limits.check way doc;
   if not (valid s doc) then Refused.invalid doc;
-  let id = id_of doc in
-  let key = key_of s id in
-  if Entries.find key s.ids <> None then Refused.duplicate ~index:"_id_" [ id ];
-  placing s key doc
+  placing s doc
 
 let insert t doc =
   commit t (fun s ->
@@ -307,9 +308,9 @@ let again (s, places, events) (w : Live.written) =
   let at = Option.value ~default:w.place (Places.find_opt w.place places) in
   let is_there old = Docs.find s.docs at == old in
   match (w.before, w.after) with
-  | None, Some doc when place_of s w.id = None ->
+  | None, Some doc ->
     let place = Docs.next s.docs in
-    (placing s (key_of s w.id) doc, Places.add w.place place places, { w with place } :: events)
+    (placing s doc, Places.add w.place place places, { w with place } :: events)
   | Some old, Some doc when is_there old -> (replacing s at old doc, places, { w with place = at } :: events)
   | Some old, None when is_there old -> (fst (removing (s, []) (at, old)), places, { w with place = at } :: events)
   | _ -> raise Conflict
@@ -354,11 +355,7 @@ let on_drained t k = Fanout.on_drained (Live.fan t.live) k
 let follow cur tell =
   let read asked =
     let q = prepared (state cur) asked in
-    (* the places say nothing of an order by distance *)
-    let by_place = Matcher.near q.selector = None in
-    fun () ->
-      let s = state cur in
-      (s.version, List.of_seq (Seq.map (fun (at, d) -> ((if by_place then at else Observer.nowhere), d)) (placed s q)))
+    fun () -> let s = state cur in (s.version, List.of_seq (placed s q))
   in
   { stop = Live.observe cur.coll.live ~read (Observer.said (state cur).collation cur.asked) tell }
 
@@ -389,16 +386,23 @@ let aggregate ?others ?collation t stages =
       | Some other when o.db = None -> other o.into
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
-    let ops target =
-      { Output.collation = (Atomic.get target.state).collation;
-        indexes = indexes target;
-        insert = (fun d -> ignore (insert target d));
-        update = (fun selector change -> rewrite target { (Observer.query (Backend.query ~limit:1 ())) with selector } change <> []);
-        clear = (fun () -> ignore (remove target (Document []))) }
+    let insert_all target = List.iter (fun d -> ignore (insert target d)) in
+    let update target selector change =
+      let change = Option.fold ~none:Fun.id ~some:(fun change before -> Modifier.apply (Lazy.force change) before) change in
+      rewrite target { (Observer.query (Backend.query ~limit:1 ())) with selector } change <> []
+    in
+    let write_into target =
+      match o.how with
+      | Anew -> ignore (remove target (Document [])); insert_all target docs
+      | Merged merging ->
+        let into : Output.target =
+          { collation = (Atomic.get target.state).collation; indexes = indexes target; insert = (fun d -> insert_all target [ d ]); update = update target }
+        in
+        Output.merge_into into merging docs
     in
     let rec write () =
       let d = draft target in
-      Output.write o (ops d.view) docs;
+      write_into d.view;
       if not (publish [ d ]) then write ()
     in
     write ();

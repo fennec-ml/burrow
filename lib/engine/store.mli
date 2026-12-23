@@ -72,7 +72,13 @@ val settle : t -> Clock.time -> bool
 val backup : t -> dir:string -> compact:bool -> unit
 (** A copy of the state of this moment into [dir], while others read and write. *)
 
-type usage = { used_bytes : int64; map_bytes : int64 }
+type usage = {
+  used_bytes : int64;  (** what the file has grown to *)
+  free_bytes : int64;  (** how much of that was freed, and is written to again before the file grows on *)
+  map_bytes : int64;  (** the most that it can grow to *)
+  disk_bytes : int64;  (** all that the disk has, on which it lies *)
+  disk_free_bytes : int64;
+}
 
 val usage : t -> usage
 
@@ -129,14 +135,18 @@ val add : [ `W ] txn -> db -> string -> string -> bool
 (** [false] if the key is there already; nothing is written then. *)
 
 val del : [ `W ] txn -> db -> string -> bool
-(** What {!Filling} does with files goes on in another thread, next to the database. *)
+val clear : [ `W ] txn -> db -> unit
+
+(** Many entries at a time. What {!Filling} does with files goes on in another thread, next to the database. *)
 
 val put_aside : t -> Filling.t -> unit
 val arrange : t -> Filling.t -> unit
+
 val fill : [ `W ] txn -> db -> Filling.t -> unique:bool -> Filling.next
 (** {!Filling.put}. *)
 
-val clear : [ `W ] txn -> db -> unit
+val put_down : _ txn -> db -> Filling.t -> unit
+(** {!Filling.put_down}. Only what writes can have anything to put down. *)
 
 type range = Scan.range = { lo : string; hi : string option }
 (** The keys from [lo] up to and without [hi]. *)
@@ -169,8 +179,8 @@ val nearest :
 val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> ?certain:bool -> range -> Scan.t * (unit -> unit)
 (** One range of one table. Only if it is not [certain] does a selector have a say. *)
 
-val between : [ `R ] txn -> now:[ `R ] txn -> db -> (Between.t * (unit -> unit)) option
-(** What is not the same in both. It is closed with the first of them, or before that with the function. *)
+val between : was:[ `R ] txn * db option -> now:[ `R ] txn * db option -> (Between.t * (unit -> unit)) option
+(** What is not the same in both. It is closed with the first of the two transactions, or before that with the function. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)

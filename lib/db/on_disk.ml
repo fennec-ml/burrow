@@ -5,6 +5,21 @@ type place = Engine.t * Engine.collection
 
 let collated collation = Vars.collated collation Vars.none
 
+let turn = 0.002
+
+let pace = function
+  | Some _ -> None
+  | None ->
+    let since = ref 0. in
+    (* it begins with the first look at the clock, which a short call never comes to *)
+    let step () =
+      if Unix.gettimeofday () -. !since > turn then begin
+        if !since > 0. && Tx.scheduled () then Eio.Fiber.yield ();
+        since := Unix.gettimeofday ()
+      end
+    in
+    Some step
+
 let one (e, c) ~vars tx : Backend.write -> Backend.written =
   (* one that has changed some documents when it is refused leaves them as they were *)
   let whole ~multi f = if multi then Engine.part tx f else f tx in
@@ -19,34 +34,40 @@ let one (e, c) ~vars tx : Backend.write -> Backend.written =
   | Remove { selector; multi } -> { Writes.nothing with removed = Engine.remove e ~tx ~multi ~vars c selector }
 
 let write ((e, c) as place) ?tx ~ordered ?collation writes =
-  let all tx = Writes.one_by_one ~ordered (one place ~vars:(collated collation) tx) writes in
+  let step = Option.value ~default:ignore (pace tx) in
+  let one = one place ~vars:(collated collation) in
+  let all tx = Writes.one_by_one ~ordered (fun write -> step (); one tx write) writes in
   match tx with Some tx -> all tx | None -> Engine.together e ~alone:(Engine.collection_opt e (Engine.name c) = None) all
 
 let find_and_modify (e, c) ?tx ~sort ~fields ?filters ?upsert ~after ?collation selector what =
-  let project (q : Backend.query) =
-    if q.fields = Bson.Document [] then Fun.id else Observer.(project (query ~vars:(Engine.vars e ?tx c (collated collation)) q))
-  in
   (* a projection that is none is refused before anything is changed *)
-  let shown = project (Backend.query ~selector ~fields ()) in
-  let was, is, _ = Engine.find_and_modify e ?tx ~sort ?upsert ?filters ~vars:(collated collation) ~make_id:Ids.make c selector what in
-  Option.map shown (if after then is else was)
+  let show =
+    if fields = Bson.Document [] then Fun.id
+    else Observer.(project_changed ~after (query ~vars:(Engine.vars e ?tx c (collated collation)) (Backend.query ~selector ~fields ())))
+  in
+  let was, is, _ = Engine.find_and_modify e ?tx ?pace:(pace tx) ~sort ?upsert ?filters ~vars:(collated collation) ~make_id:Ids.make c selector what in
+  Option.map show (if after then is else was)
 
 let find_and_update place ?tx ~sort ~fields ~filters ~upsert ~after ?collation selector change =
   find_and_modify place ?tx ~sort ~fields ~filters ~upsert ~after ?collation selector (`Update change)
 
 let find_and_remove place ?tx ~sort ~fields ?collation selector = find_and_modify place ?tx ~sort ~fields ~after:false ?collation selector `Remove
 
-let rec parts cursor size f =
-  f (Engine.next cursor size);
-  if not (Engine.at_end cursor) then parts cursor size f
+let parts ?tx cursor size f =
+  let pace = pace tx in
+  let rec go () =
+    f (Engine.next ?tx ?pace cursor size);
+    if not (Engine.at_end cursor) then go ()
+  in
+  go ()
 
-let iter (e, c) ~size (q : Backend.query) f =
-  parts (Engine.cursor e ~vars:(collated q.collation) ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
+let iter (e, c) ?tx ~size (q : Backend.query) f =
+  parts ?tx (Engine.cursor e ~vars:(collated q.collation) ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
 
-let iter_aggregate (e, c) ~size ?collation stages f =
-  let vars = Engine.vars e c (collated collation) in
+let iter_aggregate (e, c) ?tx ~size ?collation stages f =
+  let vars = Engine.vars e ?tx c (collated collation) in
   let first, rest = Aggregate.split (Aggregate.compile ~vars ~indexes:(Engine.indexes c) stages) in
   if Aggregate.goes_one_by_one rest then
-    parts (Engine.cursor e ~vars ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
+    parts ?tx (Engine.cursor e ~vars ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
         List.iter f (Aggregate.run rest (List.to_seq docs)))
-  else List.iter f (Engine.aggregate e ~vars c stages)
+  else List.iter f (Engine.aggregate e ?tx ?pace:(pace tx) ~vars c stages)

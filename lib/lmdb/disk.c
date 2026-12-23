@@ -8,13 +8,16 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
-#ifdef __APPLE__
+#ifdef __linux__
+#include <sys/vfs.h>
+#else
+#include <sys/param.h>
 #include <sys/mount.h>
 #include <sys/sysctl.h>
-#else
-#include <sys/vfs.h>
+#include <sys/time.h>
 #endif
 
 #include "disk.h"
@@ -36,21 +39,24 @@ struct burrow_disk {
 
 enum { KB = 1 << 10, MB = 1 << 20, LOOK_AT_HOLES = 1000 };
 
-/* These write a page to the place that it has. The first two may have to find a new one, if the file was cloned. */
-static int in_place(const struct statfs *s) {
-#ifdef __APPLE__
-  return strcmp(s->f_fstypename, "apfs") == 0;
+/* These file systems write a page to the place that it has. APFS and XFS may have to find a new one, if the file was cloned. */
+static int in_place(int fd) {
+#if defined(__linux__)
+  struct statfs s;
+  return fstatfs(fd, &s) == 0 && (s.f_type == 0x58465342 /* xfs */ || s.f_type == 0xEF53 /* ext4 */ || s.f_type == 0x01021994 /* tmpfs */);
+#elif defined(__APPLE__) || defined(__FreeBSD__)
+  struct statfs s;
+  return fstatfs(fd, &s) == 0 && (strcmp(s.f_fstypename, "apfs") == 0 || strcmp(s.f_fstypename, "ufs") == 0);
 #else
-  return s->f_type == 0x58465342 /* xfs */ || s->f_type == 0xEF53 /* ext4 */ || s->f_type == 0x01021994 /* tmpfs */;
+  return 0;
 #endif
 }
 
 burrow_disk *burrow_disk_open(int fd) {
-  struct statfs s;
   burrow_disk *d = calloc(1, sizeof *d);
   if (!d) return NULL;
   d->fd = fd;
-  d->maps = fstatfs(fd, &s) == 0 && in_place(&s);
+  d->maps = in_place(fd);
   return d;
 }
 
@@ -78,8 +84,8 @@ static int widen(burrow_disk *d, off_t to) {
 }
 
 static int room(burrow_disk *d) {
-  struct statfs s;
-  const int enough = fstatfs(d->fd, &s) == 0 && (int64_t)s.f_bavail * (int64_t)s.f_bsize > 256 * (int64_t)MB;
+  struct statvfs s;
+  const int enough = fstatvfs(d->fd, &s) == 0 && (int64_t)s.f_bavail * (int64_t)s.f_frsize > 256 * (int64_t)MB;
   d->rest = enough ? 64 * MB : 0;
   return enough;
 }
@@ -223,19 +229,30 @@ int burrow_disk_sync_names(const char *dir) {
 
 /* ---- the system ---------------------------------------------------------------------------------------------------- */
 
+/* what this start of the system is known by */
+static int name_of_start(char name[40]) {
+#if defined(__linux__)
+  const int file = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
+  if (file < 0) return 0;
+  const ssize_t n = read(file, name, 36);
+  close(file);
+  return n == 36;
+#elif defined(__APPLE__)
+  size_t size = 40;
+  return sysctlbyname("kern.bootsessionuuid", name, &size, NULL, 0) == 0;
+#else /* If somebody sets the clock it is another one: a killed process may then lose what it did not wait for, and no more. */
+  static const int when[] = { CTL_KERN, KERN_BOOTTIME };
+  struct timeval t;
+  size_t size = sizeof t;
+  if (sysctl(when, 2, &t, &size, NULL, 0)) return 0;
+  return snprintf(name, 40, "%lld.%06ld", (long long)t.tv_sec, (long)t.tv_usec) > 0;
+#endif
+}
+
 void burrow_disk_run(int fd, char name[BURROW_RUN]) {
   char start[40] = "";
   struct stat s;
   memset(name, 0, BURROW_RUN);
-#ifdef __APPLE__
-  size_t size = sizeof start;
-  if (sysctlbyname("kern.bootsessionuuid", start, &size, NULL, 0)) return;
-#else
-  int file = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
-  if (file < 0) return;
-  const ssize_t n = read(file, start, 36);
-  close(file);
-  if (n != 36) return;
-#endif
-  if (fstat(fd, &s) == 0) snprintf(name, BURROW_RUN, "%s %llx %llx", start, (unsigned long long)s.st_dev, (unsigned long long)s.st_ino);
+  if (!name_of_start(start) || fstat(fd, &s)) return;
+  snprintf(name, BURROW_RUN, "%s %llx %llx", start, (unsigned long long)s.st_dev, (unsigned long long)s.st_ino);
 }

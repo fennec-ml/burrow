@@ -1,15 +1,15 @@
 (* The lite edition has no pipelines, and so no last stage of one. *)
 
-type how = unit
+type merging = unit
 type t = { db : string option; into : string; how : how }
+and how = Anew | Merged of merging
 
 type target = {
   collation : Collation.t option;
   indexes : Key.spec list;
   insert : Bson.t -> unit;
-  update : Matcher.t -> (Bson.t -> Bson.t) -> bool;
-  clear : unit -> unit;
+  update : Matcher.t -> Modifier.t Lazy.t option -> bool;
 }
 
 let read ?vars:_ _ _ = Lite.without "pipelines"
-let write _ _ _ = Lite.without "pipelines"
+let merge_into _ _ _ = Lite.without "pipelines"

@@ -25,13 +25,13 @@ let write ?(ordered = true) ?collation c writes =
   Writes.(settle ~ordered (one_by_one ~ordered (one ?collation c) writes))
 
 (* a projection that is none is refused before anything is changed *)
-let one_found ?sort ?fields ?collation c selector f =
+let one_found ?sort ?fields ?(after = false) ?collation c selector f =
   let q = Backend.query ~selector ?sort ?fields ~limit:1 ?collation () in
-  let shown = Minimongo.(query (of_query c q)) in
-  Option.map (Observer.project shown) (f q)
+  let show = Observer.project_changed ~after Minimongo.(query (of_query c q)) in
+  Option.map show (f q)
 
 let find_and_update ?sort ?fields ?filters ?upsert ?(after = false) ?collation c selector change =
-  one_found ?sort ?fields ?collation c selector (fun q ->
+  one_found ?sort ?fields ~after ?collation c selector (fun q ->
       match Minimongo.modify c ?upsert ?filters q change with (before, now) :: _ -> if after then Some now else before | [] -> None)
 
 let find_and_remove ?sort ?fields ?collation c selector = one_found ?sort ?fields ?collation c selector (fun q -> List.nth_opt (Minimongo.take c q) 0)

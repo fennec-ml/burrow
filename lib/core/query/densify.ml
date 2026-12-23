@@ -22,12 +22,15 @@ let range_of spec =
     | String "partition" -> Partition
     | String _ -> refuse 5946802 "Bounds string must either be 'full' or 'partition'"
     | Array [ low; high ] ->
-      let dates = is_date low && is_date high in
       if Bson.compare low high > 0 then refuse 5733402 "A bounding array must be an ascending array of either two dates or two numbers";
-      if not (dates || (Num.is_number low && Num.is_number high)) then refuse 5733406 "A bounding array must contain either both dates or both numeric types";
-      if dates && unit = None then refuse 5733410 "A bounding array of dates must specify a unit";
-      if (not dates) && unit <> None then refuse 5733409 "Numeric bounds may not have unit parameter";
-      if not (dates || (same_kind low high && same_kind low step)) then refuse 5876900 "Upper bound, lower bound, and step must all have the same type";
+      (match (low, high, unit) with
+       | Date _, Date _, Some _ -> ()
+       | Date _, Date _, None -> refuse 5733410 "A bounding array of dates must specify a unit"
+       | Date _, _, _ -> refuse 5733405 "A bounding array that begins with a date must end with one"
+       | _ when not (Num.is_number low) -> refuse 5946800 "Explicit bounds must be numeric or dates"
+       | _, _, Some _ -> refuse 5733409 "Numeric bounds may not have unit parameter"
+       | _ when not (Num.is_number high) -> refuse 5733406 "A bounding array that begins with a number must end with one"
+       | _ -> if not (same_kind low high && same_kind low step) then refuse 5876900 "Upper bound, lower bound, and step must all have the same type");
       Between (low, high)
     | Array _ -> refuse 5733403 "A bounding array in a range statement must have exactly two elements"
     | _ -> refuse 5733404 "The bounds in a range statement must be the string 'full', 'partition', or an ascending array of two numbers or two dates"

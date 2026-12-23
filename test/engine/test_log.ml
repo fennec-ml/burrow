@@ -73,7 +73,7 @@ let%test_unit "a document as it was is in it for who wants that" =
       change u;
       check_docs "each time" [ doc 1 []; doc 1 [ ("n", i 1) ]; doc 1 [] ] (before c);
       check_docs "not for the others" [] (before u);
-      Engine.modify db c (d [ (Catalog.images, d [ ("enabled", Bool false) ]) ]);
+      Engine.modify db c (d [ (Create_options.images, d [ ("enabled", Bool false) ]) ]);
       change c;
       number "or not any more" 3 (List.length (before c)))
 
@@ -202,7 +202,7 @@ let some_of_everything db =
   Engine.modify db c (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", Float 1e6); ("hidden", Bson.bool true) ]) ]);
   Engine.set_validation db u (Validation.make ~level:Moderate (d [ ("a", i 1) ]));
   ignore (Engine.insert db u (doc 1 [ ("a", i 1) ]));
-  Engine.modify db u (d [ (Catalog.images, d [ ("enabled", Bool true) ]) ]);
+  Engine.modify db u (d [ (Create_options.images, d [ ("enabled", Bool true) ]) ]);
   Engine.drop_collection db "gone";
   insert db (Engine.collection db "gone") 1;
   Engine.drop_collection db "gone";

@@ -28,7 +28,7 @@ let change (ask : Ask.t) =
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns does not exist" in
   let given = List.filter (fun (name, _) -> List.mem_assoc name fields && Fields.there cmd name) (Bson.fields cmd) in
   (match Kind.changed (Engine.kind c) (Document given) with
-   | View view when given <> [] -> Creating.check_view ask ?collation:(Bson.get (Engine.options c) "collation") name view
+   | View view when given <> [] -> Creating.check_view ask ?collation:(Engine.collation c) name view
    | _ -> ());
   Creating.check_images ask;
   Creating.check_levels ask;

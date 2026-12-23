@@ -23,17 +23,21 @@ val all : t
 
 val is_all : t -> bool
 
+val both : t -> t -> t
+(** What the first one asks, from near to far if it has a [$near], and the other one as well. *)
+
 val source : t -> Bson.t
 (** What it was compiled from. *)
 
 val fields : t -> string list option
 (** The top-level fields the answer depends on; [None] when that is the whole document. *)
 
-val is_of_fields : t -> bool
-(** Whether each part is about one field, and none about several, as [$expr] and [$jsonSchema] are. *)
-
 val position : t -> Bson.t -> int option
 (** The element that made a matching document match: what [$] stands for in an update or a projection. *)
+
+val check_positional : t -> unit
+(** For a projection with [$], beside which no condition may be about more than one field.
+    @raise Refused.Refused for [$expr], [$jsonSchema] and [$text] *)
 
 type near = { field : string; centre : Geo.centre; others : t  (** what else is asked *) }
 
@@ -97,6 +101,10 @@ type node =
 
 val node : t -> node
 val test : t -> test
+
+val vouched : string list -> t -> t
+(** For documents that come from an index of the shapes in these fields, which has refused what is none: then {!test} says so, and lib/raw
+    need not doubt them. *)
 
 val values : ?collation:Collation.t -> condition -> Bson.t list option
 (** Those that it lets through and no others, if it names them: as an index with this collation has them. [None] too for a text that is

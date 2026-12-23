@@ -10,7 +10,10 @@ let drop ask =
   if name = Kind.profile && (Profiles.of_ ask.server.profiles ask.db).level > 0 then
     Refused.refuse 20 "turn off profiling before dropping system.profile collection";
   match Ask.existing ask name with
-  | None -> Derived.drop ask name; []
+  | None when List.mem name (Derived.names ask) ->
+    Derived.drop ask name;
+    Answer.values [ ("nIndexesWas", Bson.Int 1); ("ns", String (Ask.namespace ask name)) ]
+  | None -> []
   | Some (e, c) ->
     let was = if Engine.is_view c then [] else [ ("nIndexesWas", Bson.Int (Indexes.number c)) ] in
     Index_uses.gone ask.server.uses ~collection:(Engine.uuid c);

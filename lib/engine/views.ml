@@ -42,7 +42,14 @@ let check_stages ~shown name pipeline =
         stage n (shown name)
     | _ -> ()
   in
-  match List.iteri writes pipeline; Aggregate.compile pipeline with
+  let compiled () =
+    List.iteri writes pipeline;
+    (match pipeline with
+     | Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 167 "$changeStream cannot be used in a view definition"
+     | _ -> ());
+    Aggregate.compile pipeline
+  in
+  match compiled () with
   | _ -> ()
   | exception Refused.Refused (code, why) when code <> 40324 -> Refused.refuse code "Invalid pipeline for view %s :: caused by :: %s" (shown name) why
 

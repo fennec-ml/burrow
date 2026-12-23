@@ -114,7 +114,7 @@ let collation cmd =
   let all = of_ cmd and id_index = Fields.object_ cmd "idIndex" in
   if Fields.there id_index "collation" && not (Collation.same (of_ id_index) all) then
     Refused.refuse 2 "'idIndex' must have the same collation as the collection.";
-  Option.map Collation.to_bson all
+  all
 
 (* ---- all of it ---------------------------------------------------------------------------------------------- *)
 
@@ -122,9 +122,9 @@ let by_number stages = Bson.Document (List.mapi (fun i stage -> (string_of_int i
 
 let refuse_another ask there ~wanted ~collation =
   let refuse why = Refused.refuse 48 "namespace '%s' already exists, but %s" (Ask.namespace ask (Engine.name there)) why in
-  let shown c = Shown.value (Option.value ~default:(Bson.Document []) c) and its = Bson.get (Engine.options there) "collation" in
+  let shown c = Shown.value (Option.fold ~none:(Bson.Document []) ~some:Collation.to_bson c) and its = Engine.collation there in
   match (Engine.kind there, wanted) with
-  | Kind.View _, Kind.View _ when not (Option.equal Bson.equal its collation) -> refuse (Printf.sprintf "with collation: %s rather than %s" (shown its) (shown collation))
+  | Kind.View _, Kind.View _ when not (Collation.same its collation) -> refuse (Printf.sprintf "with collation: %s rather than %s" (shown its) (shown collation))
   | View { on; _ }, View view when on <> view.on -> refuse (Printf.sprintf "is a view on %s rather than %s" (Ask.namespace ask on) (Ask.namespace ask view.on))
   | View { pipeline; _ }, View view ->
     refuse (Printf.sprintf "with pipeline %s rather than %s" (Shown.value (by_number pipeline)) (Shown.value (by_number view.pipeline)))
@@ -150,13 +150,7 @@ let create (ask : Ask.t) =
   check_levels ask;
   let has_images = has_images cmd and validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
   let has_these_options there =
-    let given name = Option.fold ~none:[] ~some:(fun v -> [ (name, v) ]) and as_set fields = Bson.Document (List.sort (fun (a, _) (b, _) -> String.compare a b) fields) in
-    let kept = if has_images then [ (images, Bson.doc [ ("enabled", Bool true) ]) ] else [] in
-    match validation () with
-    | rule ->
-      let wanted = kept @ Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) rule @ given "collation" collation @ Kind.options kind in
-      Bson.same (as_set (Bson.fields (Engine.options there))) (as_set wanted)
-    | exception Refused.Refused _ -> false
+    match validation () with rule -> Engine.is_made_with there ?collation ~images:has_images rule kind | exception Refused.Refused _ -> false
   in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;
@@ -168,6 +162,6 @@ let create (ask : Ask.t) =
   []
 
 let copy e ~tx c ?(kind = Engine.kind c) name =
-  let options = Engine.options c and copy = Engine.collection e name in
-  Engine.create_collection e ~tx copy ?collation:(Bson.get options "collation") ?validation:(Engine.validation c) ~images:(has_images options) ~kind ();
+  let copy = Engine.collection e name in
+  Engine.create_collection e ~tx copy ?collation:(Engine.collation c) ?validation:(Engine.validation c) ~images:(Engine.has_images c) ~kind ();
   copy

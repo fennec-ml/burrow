@@ -32,14 +32,25 @@ let nothing_since t (c : Catalog.collection) lsn = lsn >= max c.logged t.since
 
 let written at changes = Live.Written (at, List.map (fun (before, after) -> Live.written ?before ?after ()) changes)
 
-(* The catalog in memory is that of [now]. If it was another one, a document can lie in another place by now, and what is gone from
-   its old one has to be told first. *)
+(* The catalog in memory is that of [now]. If it was another one, the collection may have had another table, or none. A document can
+   lie in another place by now, and in its old one is none or another: that it has gone from there is told first. *)
 let difference t ~was ~now (c : Catalog.collection) =
-  let read () = Option.bind c.records (Snapshot.between ~was ~now) in
-  let only ~gone = Seq.map (List.filter (fun (_, after) -> Option.is_none after = gone)) in
-  let what_is_there () = only ~gone:false (Option.value ~default:Seq.empty (read ())) () in
+  let its_table state = (state, Snapshot.read state (fun txn -> Catalog.lies t.catalog txn c)) in
+  let read () = Snapshot.between ~was:(its_table was) ~now:(its_table now) in
+  let is_another before after = not (Option.equal Bson.equal (Bson.get before "_id") (Bson.get after "_id")) in
+  let gone = function
+    | Some before, Some after when is_another before after -> Some (Some before, None)
+    | _, Some _ -> None
+    | gone -> Some gone
+  in
+  let there = function
+    | Some before, Some after when is_another before after -> Some (None, Some after)
+    | _, None -> None
+    | there -> Some there
+  in
+  let what_is_there () = Seq.map (List.filter_map there) (Option.value ~default:Seq.empty (read ())) () in
   let same_catalog = Snapshot.read was (Catalog.fresh t.catalog) in
-  let changes = Option.map (fun all -> if same_catalog then all else Seq.append (only ~gone:true all) what_is_there) (read ()) in
+  let changes = Option.map (fun all -> if same_catalog then all else Seq.append (Seq.map (List.filter_map gone) all) what_is_there) (read ()) in
   Option.map (Seq.map (written (Snapshot.id now))) changes
 
 (* With so many commits before them they are slow. All that comes after those they hear in one piece, once they are there. *)

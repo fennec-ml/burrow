@@ -4,7 +4,7 @@
     the beginning. Then call {!step} again and again.
     {[
       let copy = Replica.create (Engine.open_ ~sw "/backup/today") in
-      Replica.step copy ~pull:(fun ~after -> Option.map fst (Engine.oplog_read source ~after 1000))
+      Replica.step copy ~pull:(fun ~after -> Option.map fst (Engine.oplog_read source ~after ~durable:true 1000))
     ]} *)
 
 type t

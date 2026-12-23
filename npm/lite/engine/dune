@@ -1,5 +1,5 @@
-; The same without expressions, pipelines, indexes and places, which are half of it: what is here is instead of what has the same name
-; there.
+; The same without expressions, pipelines, indexes, schemas and places, which are three fifths of it: what is here is instead of what
+; has the same name there.
 
 (copy_files#
  (mode fallback)
@@ -25,6 +25,6 @@
   (with-stdout-to
    engine.js
    (progn
-    (echo "const module = undefined;\n")
+    (echo "const module = { exports: {} };\n")
     (cat engine.bc.js)
-    (echo "\nexport default burrow;\n")))))
+    (echo "\nexport default module.exports;\n")))))

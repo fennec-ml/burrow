@@ -121,7 +121,7 @@ let count ask = Answer.values [ ("n", Int (all_of ask)) ]
 
 let distinct_fields = shared @ Fields.[ ("key", Text); ("query", Object) ]
 
-let distinct (ask : Ask.t) =
+let different_values (ask : Ask.t) =
   let cmd = ask.cmd in
   let key = Option.get (Fields.text cmd "key") and query = Fields.object_ cmd "query" and hint = Bson.get cmd "hint" in
   if String.contains key '\000' then Refused.refuse 9527900 "Key field cannot contain an embedded null byte";
@@ -129,17 +129,17 @@ let distinct (ask : Ask.t) =
   Hint.check hint;
   let found = Ask.existing ask (Ask.collection ask) in
   let vars = Ask.vars ask ?of_:found cmd in
-  let values =
-    match found with
-    | None -> ignore (Matcher.compile ~vars query); []
-    | Some (e, c) when Engine.is_view c ->
-      let there = List.to_seq (Staged.results ask e (Staged.make ask (e, c) ~vars ?hint (Aggregate.of_find query))) in
-      Distinct.values ?collation:vars.collation (Distinct.path key) there
-    | Some (e, c) ->
-      let tx = Ask.tx ask in
-      let query = Hint.within ?tx c hint query and hint = Hint.name ?tx c hint in
-      over_documents ask ~vars query (fun () -> Engine.distinct e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~vars c key query)
-  in
-  let answer = [ ("values", Bson.Array values) ] in
+  match found with
+  | None -> ignore (Matcher.compile ~vars query); []
+  | Some (e, c) when Engine.is_view c ->
+    let there = List.to_seq (Staged.results ask e (Staged.make ask (e, c) ~vars ?hint (Aggregate.of_find query))) in
+    Distinct.values ?collation:vars.collation (Distinct.path key) there
+  | Some (e, c) ->
+    let tx = Ask.tx ask in
+    let query = Hint.within ?tx c hint query and hint = Hint.name ?tx c hint in
+    over_documents ask ~vars query (fun () -> Engine.distinct e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~vars c key query)
+
+let distinct ask =
+  let answer = [ ("values", Bson.Array (different_values ask)) ] in
   if String.length (Codec.encode (Bson.doc answer)) > Batches.most_bytes then Refused.refuse 17217 "distinct too big, 16mb cap";
   Answer.values (answer @ Ask.as_of ask)

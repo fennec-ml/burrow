@@ -151,9 +151,10 @@ let%test_unit "what was being done when a document got in the way is told" =
   let all_at_once = l [ d [ ("$group", d [ ("_id", Null); ("x", d [ ("$sum", quotient) ]) ]) ] ] in
   says ("Executor error during aggregate command on namespace: t.c :: caused by :: " ^ wrong) [ ("aggregate", s "c"); ("pipeline", all_at_once); ("cursor", d []) ];
   let unknown = d [ ("$nope", i 1) ] in
-  let is_plain = function Query.Refused.Refused (2, why) -> not (String.starts_with ~prefix:"Executor" why) | _ -> false in
+  let is_plain = function Query.Refused.Refused ((2 | 27), why) -> not (String.starts_with ~prefix:"Executor" why) | _ -> false in
+  let without_an_index = d [ ("$text", d [ ("$search", s "tea") ]) ] in
   List.iter
     (fun command -> check_raises "nothing was being done yet" is_plain (fun () -> run command))
-    [ [ ("count", s "c"); ("query", unknown) ]; [ ("find", s "c"); ("filter", unknown) ]; [ ("count", s "v"); ("query", unknown) ] ]
+    [ [ ("count", s "c"); ("query", unknown) ]; [ ("find", s "c"); ("filter", unknown) ]; [ ("count", s "v"); ("query", unknown) ]; [ ("find", s "c"); ("filter", without_an_index) ] ]
 
 let () = exit (run ())

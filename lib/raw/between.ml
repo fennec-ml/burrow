@@ -1,6 +1,7 @@
 type t = nativeint
+type side = Burrow_lmdb.txn * Burrow_lmdb.dbi option
 
-external open_ : was:Burrow_lmdb.txn -> now:Burrow_lmdb.txn -> Burrow_lmdb.dbi -> t option = "burrow_between_open"
+external open_ : was:side -> now:side -> t option = "burrow_between_open"
 external found : t -> Raw.t list = "burrow_between_next"
 external close : t -> unit = "burrow_between_close" [@@noalloc]
 

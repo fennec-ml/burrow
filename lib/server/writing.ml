@@ -51,22 +51,37 @@ let doing what ~read f =
   let understood () = match read () with () -> true | exception Refused.Refused _ -> false in
   try f () with Refused.Refused (code, _) as e when (not (List.mem code before_it)) && understood () -> raise (While (what, e))
 
-let invalid into doc : Answer.error =
+let misfit (ask : Ask.t) into index ~taken document =
   let rule = Option.bind (Engine.validation into.collection) Validation.rule in
+  Seen.misfit ask.seen { index; ns = into.ns; document; rule = Option.value ~default:(Bson.Document []) rule; taken }
+
+let is_told into = match Engine.validation into.collection with Some rule -> Validation.is_told rule | None -> false
+
+let warned (ask : Ask.t) into index f tx =
+  if is_told into then begin
+    Seen.no_misfits ask.seen index;
+    Engine.on_misfit tx (misfit ask into index ~taken:true) f
+  end
+  else f tx
+
+let invalid ask into index doc : Answer.error =
+  let rule = Option.bind (Engine.validation into.collection) Validation.rule in
+  if is_told into then misfit ask into index ~taken:false doc;
   { code = Refused.failed_validation; why = "Document failed validation"; more = [ ("errInfo", Misfit.info ~rule:(Option.value ~default:(Bson.Document []) rule) doc) ] }
 
-let rec refusal into tx e =
+let rec refusal ask into index tx e =
   match (e, Engine.clash tx, Engine.invalid tx) with
   | While (what, e), _, _ ->
     let told (e : Answer.error) = { e with why = Printf.sprintf "Plan executor error during %s :: caused by :: %s" what e.why } in
-    Option.map told (refusal into tx e)
+    Option.map told (refusal ask into index tx e)
   | Refused.Refused (11000, _), Some clash, _ -> Some (duplicate into clash)
-  | Refused.Refused (121, _), _, Some doc -> Some (invalid into doc)
+  | Refused.Refused (121, _), _, Some doc -> Some (invalid ask into index doc)
   | Refused.Refused (166, _), _, _ -> Some { code = 166; why = Printf.sprintf "Namespace %s is a view, not a collection" into.ns; more = [] }
   | e, _, _ -> ( match Answer.error e with Some e when not (List.mem e.code of_the_command) -> Some e | _ -> None)
 
 (* For a statement that is alone in its command: what it wrote before it was refused goes with the transaction. *)
-let explained into f tx = try f tx with e -> ( match refusal into tx e with Some e -> raise (Answer.Failed e) | None -> raise (itself e))
+let explained ask into ?(index = 0) f tx =
+  try warned ask into index f tx with e -> ( match refusal ask into index tx e with Some e -> raise (Answer.Failed e) | None -> raise (itself e))
 
 (* ---- doing them ------------------------------------------------------------------------------------------- *)
 
@@ -79,9 +94,10 @@ let one (ask : Ask.t) tx state s =
   | None -> (
     (* one that changes several documents can be refused after some of them *)
     let run () =
-      match if s.several && ask.place = None then Engine.part tx s.run else s.run tx with
+      let run = warned ask s.into s.index s.run in
+      match if s.several && ask.place = None then Engine.part tx run else run tx with
       | did -> Ok did
-      | exception e -> ( match refusal s.into tx e with Some e -> Error e | None -> raise (itself e))
+      | exception e -> ( match refusal ask s.into s.index tx e with Some e -> Error e | None -> raise (itself e))
     in
     match Seen.statement ask.seen s.index run with
     | Ok did ->
@@ -120,11 +136,11 @@ let together (ask : Ask.t) ?(alone = false) into f =
 
 let as_one (ask : Ask.t) into f =
   match ask.place with
-  | Some place -> checked ask (explained into f) place.tx
-  | None -> together ask ~alone:true into (explained into f)
+  | Some place -> checked ask (explained ask into f) place.tx
+  | None -> together ask ~alone:true into (explained ask into f)
 
 let alone (ask : Ask.t) s outcome =
-  let run () = match together ask s.into (explained s.into s.run) with did -> Ok did | exception Answer.Failed e -> Error e in
+  let run () = match together ask s.into (explained ask s.into ~index:s.index s.run) with did -> Ok did | exception Answer.Failed e -> Error e in
   match Seen.statement ask.seen s.index run with
   | Ok did -> { outcome with did = (s.index, did) :: outcome.did }
   | Error e -> { outcome with errors = (s.index, e) :: outcome.errors }
@@ -378,9 +394,8 @@ let changed (ask : Ask.t) into tx =
   let vars = vars ask into cmd tx in
   let flag = Fields.flag cmd and c = into.collection in
   let filters = match Fields.list cmd "arrayFilters" with [] -> None | l -> Some l in
-  let query = Fields.object_ cmd "query" and projection = Projection.compile ~vars (Fields.object_ cmd "fields") in
-  let position = Projection.position projection (lazy (Matcher.compile ~vars query)) in
-  if flag "new" && Projection.positional projection then Refused.refuse 2 "cannot use a positional projection and return the new document";
+  let query = Fields.object_ cmd "query" in
+  let show = Observer.project_changed ~after:(flag "new") (Observer.query ~vars (Backend.query ~selector:query ~fields:(Fields.object_ cmd "fields") ())) in
   let hint, selector, sort = hinted into tx (Bson.get cmd "hint") query (Fields.object_ cmd "sort") in
   let what = if flag "remove" then `Remove else `Update (changes_of "Update" (Bson.get cmd "update")) in
   let read () =
@@ -392,8 +407,7 @@ let changed (ask : Ask.t) into tx =
   let before, after, r =
     Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ~vars ~make_id:(made_id ask) c selector what
   in
-  let shown doc = Projection.apply ?position:(position doc) projection doc in
-  let value = Option.fold ~none:Bson.Null ~some:shown (if flag "new" then after else before) in
+  let value = Option.fold ~none:Bson.Null ~some:show (if flag "new" then after else before) in
   let last =
     [ ("n", Bson.Int (if r.upserted <> None then 1 else r.matched)) ]
     @ (if flag "remove" then [] else [ ("updatedExisting", Bson.Bool (r.matched > 0)) ])
@@ -424,7 +438,7 @@ let find_and_modify (ask : Ask.t) =
     answer
   in
   match (ask.place, Ask.done_before ask into.engine) with
-  | Some place, _ -> Answer.values (checked ask (explained into work) place.tx)
-  | None, None -> Answer.values (together ask into (explained into work))
+  | Some place, _ -> Answer.values (checked ask (explained ask into work) place.tx)
+  | None, None -> Answer.values (together ask into (explained ask into work))
   | None, Some (Answer answer) -> Answer.values (Bson.fields answer @ [ ("retriedStmtId", Bson.Int 0) ])
   | None, Some _ -> Refused.refuse 217 "a write with this number was done before, and it was another one"

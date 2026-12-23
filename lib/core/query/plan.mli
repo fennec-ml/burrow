@@ -57,6 +57,7 @@ type 'i t = {
   merged : bool;  (** their runs are merged as if they were of one scan; otherwise one comes after the other *)
   sorted : bool;  (** they give the documents in the order that was asked for *)
   loose : bool;  (** those that are equal in it come by other fields of the index, even if they were to come [as_inserted] *)
+  each : int;  (** only one document for all entries that begin with the same values, so many of them; 0 for every document *)
   exact : bool;  (** and only documents that match *)
   whole : bool;  (** all there is is looked at, to find some of it *)
   instead : (int * 'i t) option;  (** what to do if the first documents, so many, were not enough *)
@@ -86,18 +87,26 @@ type 'i collection = {
   long_ids : bool;  (** as [cut], for the records *)
   ties_by_id : bool;  (** and so are those that have the same key in an index; otherwise they come as they were inserted *)
   as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
-  by_distance : bool;  (** it can find the {!nearest}, and then refuses a [$near] for which there is no index, as MongoDB does *)
   documents : int;
   estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
   costs : costs;
 }
 
 val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
-(** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all.
-    @raise Refused.Refused with 291, see [by_distance] *)
+(** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all. A [$near]
+    is one more condition here. *)
+
+val choose_near : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
+(** The same for a collection that can go through an index from near to far, see {!nearest}.
+    @raise Refused.Refused with 291 for a [$near] that no index is for, as MongoDB does *)
 
 val towards : 'i collection -> Matcher.t -> 'i -> 'i t option
 (** By this index from near to far, if it can do that: for who has begun with it and wants more. *)
+
+val one_of_each : 'i collection -> ?collation:Collation.t -> Matcher.t -> string -> 'i t option
+(** One document for each value that the documents that match have in this field, if there is an index in which one can jump from one value to
+    the next; [instead] is how to look at all of them if those are too many values for that. Only a null has to be looked for by itself, since
+    an entry does not tell it from nothing. *)
 
 val map : ('i -> 'j) -> 'i t -> 'j t
 (** The same with something else for each index. *)
