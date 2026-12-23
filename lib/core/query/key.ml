@@ -110,6 +110,7 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
   let number kind = List.length (List.filter (( = ) kind) kinds) and compound = List.compare_length_with given 1 > 0 && fields <> [] in
   let plugins = List.sort_uniq compare (List.filter (( <> ) Ordered) kinds @ if Option.is_some text then [ Text ] else []) in
   let on_id = match given with [ ("_id", v) ] -> List.assoc_opt (Bson.as_float v) [ (Some 1., true); (Some (-1.), false) ] | _ -> None in
+  let several = match List.map fst given with [ _ ] | [ "_fts"; "_ftsx" ] -> false | _ -> true in
   let special = unique || sparse || expire_after <> None in
   let whole s = Float.trunc s >= 0. && s < 2147483648. in
   List.iter
@@ -129,7 +130,7 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
       (sparse && partial <> None, 67, "cannot mix \"partialFilterExpression\" and \"sparse\" options");
       (not (Option.fold ~none:true ~some:(fun (_, m) -> is_filter (Matcher.node m)) partial), 67, "Expression not supported in partial index");
       (number Hashed > 0 && unique, 16764, "Currently hashed indexes cannot guarantee uniqueness. Use a regular index.");
-      (compound && expire_after <> None, 67, "TTL indexes are single-field indexes, compound indexes do not support TTL");
+      (several && expire_after <> None, 67, "TTL indexes are single-field indexes, compound indexes do not support TTL");
       (compound && List.mem_assoc "$**" fields, 67, "Compound wildcard indexes on all fields must also specify 'wildcardProjection' option");
       (number Hashed > 1, 31303, "A maximum of one index field is allowed to be hashed");
       (number Plane > 1, 16800, "can't have 2 geo fields");

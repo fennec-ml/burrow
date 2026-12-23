@@ -25,6 +25,9 @@ val carry : Bson.t -> Bson.t -> Bson.t
 val field : string
 (** The name. *)
 
+val is_name : string -> bool
+(** What a [$meta] can call it: ["textScore"], or ["score"]. *)
+
 val is_asked : Bson.t -> bool
 (** Whether a projection, a sort or a stage has the [$meta] in it. *)
 
@@ -37,3 +40,7 @@ type vars = (string * Bson.t ref) list
 val known : vars -> vars
 val unknown : vars -> vars
 val is_known : vars -> bool
+
+val refuse : string -> 'a
+(** For who asks for it by this name where there can be none.
+    @raise Refused.Refused (40218) *)

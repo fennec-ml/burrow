@@ -132,7 +132,7 @@ and check place ~last i (name, spec) =
   match (name, place.inside) with
   | "$match", _ when i > 0 && Text_index.is_asked_in spec -> refuse 17313 "$match with $text is only allowed as the first pipeline stage"
   | "$match", around when if Text_index.is_asked_in spec then List.mem "$facet" around else Scored.is_asked spec ->
-    refuse 40218 "query requires text score metadata, but it is not available"
+    Scored.refuse "textScore"
   | ("$facet" | "$geoNear" | "$out" | "$merge" | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" | "$changeStream" | "$changeStreamSplitLargeEvent"), around
     when List.mem "$facet" around ->
     refuse 40600 "%s is not allowed to be used within a $facet stage" name

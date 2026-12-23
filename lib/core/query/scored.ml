@@ -10,9 +10,13 @@ let carry (from : Bson.t) (into : Bson.t) =
   | Document (((name, _) as score) :: _), Document fields when name == field && find into == none -> Bson.Document (score :: fields)
   | _ -> into
 
+(* what is called by the second name is the score of whatever has found the documents *)
+let is_name name = name = "textScore" || name = "score"
+let refuse name = Refused.refuse 40218 "query requires %s metadata, but it is not available" (if name = "textScore" then "text score" else name)
+
 let rec is_asked (v : Bson.t) =
   match v with
-  | Document [ ("$meta", String "textScore") ] -> true
+  | Document [ ("$meta", String name) ] -> is_name name
   | Document fields -> List.exists (fun (_, v) -> is_asked v) fields
   | Array l -> List.exists is_asked l
   | _ -> false

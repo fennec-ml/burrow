@@ -131,9 +131,8 @@ let meta c =
   | String
       ( "searchScoreDetails" | "searchHighlights" | "searchSequenceToken" | "indexKey" | "randVal" | "timeseriesBucketMinTime" | "timeseriesBucketMaxTime" ) ->
     Constant missing
-  | String "textScore" when Scored.is_known c.scope.vars -> Computed (fun env -> Scored.find env.root)
-  | String
-      (("textScore" | "searchScore" | "vectorSearchScore" | "score" | "scoreDetails" | "geoNearDistance" | "geoNearPoint" | "recordId") as name) ->
+  | String name when Scored.is_name name -> if Scored.is_known c.scope.vars then Computed (fun env -> Scored.find env.root) else Scored.refuse name
+  | String (("searchScore" | "vectorSearchScore" | "scoreDetails" | "geoNearDistance" | "geoNearPoint" | "recordId") as name) ->
     refuse 40218 "%s: there is no '%s' here" c.op name
   | String "sortKey" -> refuse 2 "%s: there is no 'sortKey' here" c.op
   | String name -> refuse 17308 "%s knows no '%s'" c.op name

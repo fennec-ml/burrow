@@ -23,8 +23,7 @@ let not_on_a_view cmd =
    | Some locale when locale <> "simple" -> Refused.refuse 167 "Cannot override a view's default collation"
    | _ -> ());
   if Fields.flag cmd "tailable" then Refused.refuse 168 "Tailable cursors are not supported in aggregation.";
-  if List.exists (fun name -> Scored.is_asked (Fields.object_ cmd name)) [ "projection"; "sort" ] then
-    Refused.refuse 40218 "query requires text score metadata, but it is not available";
+  if List.exists (fun name -> Scored.is_asked (Fields.object_ cmd name)) [ "projection"; "sort" ] then Scored.refuse "textScore";
   List.iter (fun name -> if Fields.there cmd name && Fields.object_ cmd name <> Document [] then refuse name) [ "min"; "max" ];
   List.iter (fun name -> if Fields.flag cmd name then refuse name) [ "returnKey"; "showRecordId"; "noCursorTimeout"; "allowPartialResults" ]
 
