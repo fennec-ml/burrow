@@ -200,12 +200,3 @@ value burrow_del(value txn, value dbi, value key) {
   return Val_true;
 }
 
-value burrow_count(value txn, value dbi, value lo, value hi, value most) {
-  walk w;
-  MDB_val from = Slice_val(lo), to = { 0, NULL };
-  size_t n;
-  if (Is_some(hi)) to = (MDB_val)Slice_val(Some_val(hi));
-  check(walk_start(&w, Txn_val(txn), Dbi_val(dbi), from, to, 0));
-  check(walk_skip(&w, Long_val(most), &n));
-  return Val_long(n);
-}

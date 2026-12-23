@@ -127,7 +127,6 @@ type range = Scan.range = { lo : string; hi : string option }
 let everything = { lo = ""; hi = None }
 
 (* LMDB has no empty key *)
-let count txn db ?(most = max_int) { lo; hi } = L.count txn.raw db ~lo:(if lo = "" then "\000" else lo) ~hi ~most
 
 let hold txn release =
   let held = { release } in

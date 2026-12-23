@@ -27,7 +27,6 @@ external put : txn -> dbi -> string -> string -> unit = "burrow_put"
 external add : txn -> dbi -> string -> string -> bool = "burrow_add"
 external get : txn -> dbi -> string -> string option = "burrow_get"
 external del : txn -> dbi -> string -> bool = "burrow_del"
-external count : txn -> dbi -> lo:string -> hi:string option -> most:int -> int = "burrow_count"
 
 let no_meta_sync = 0x40000
 let no_sync = 0x10000
