@@ -47,7 +47,8 @@ let index_stats (ask : Ask.t) name spec =
     let name = Option.value ~default:"" (Bson.get_string spec "name") in
     let { Index_uses.ops; since } = Index_uses.of_ ask.server.uses ~collection:(Engine.uuid c) name in
     let accesses = Bson.doc [ ("ops", Int64 (Int64.of_int ops)); ("since", Date (Int64.of_float (since *. 1000.))) ] in
-    Bson.doc [ ("name", String name); ("key", Option.get (Bson.get spec "key")); ("host", String (Status.host ask)); ("accesses", accesses); ("spec", spec) ]
+    let building = if List.mem name (Indexes.unfinished c) then [ ("building", Bson.Bool true) ] else [] in
+    Bson.doc ([ ("name", Bson.String name); ("key", Option.get (Bson.get spec "key")); ("host", String (Status.host ask)); ("accesses", accesses); ("spec", spec) ] @ building)
   in
   match Ask.existing ask name with Some (_, c) -> List.map (one c) (Indexes.described c) | None -> []
 

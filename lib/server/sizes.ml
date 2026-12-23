@@ -1,14 +1,14 @@
 open Burrow
 open Query
 
-type t = { kind : Kind.t; sizes : Engine.sizes }
+type t = { kind : Kind.t; sizes : Engine.sizes; unfinished : string list }
 
 let of_ ask name =
   match Ask.existing ask name with
   | Some (e, c) ->
     Ask.no_view ask c;
-    Some { kind = Engine.kind c; sizes = Engine.sizes e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c }
-  | None -> Option.map (fun (kind, sizes) -> { kind; sizes }) (Derived.sizes ask name)
+    Some { kind = Engine.kind c; sizes = Engine.sizes e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) c; unfinished = Indexes.unfinished c }
+  | None -> Option.map (fun (kind, sizes) -> { kind; sizes; unfinished = [] }) (Derived.sizes ask name)
 
 let sum of_ = List.fold_left (fun n v -> n + of_ v) 0
 let in_indexes t = sum snd t.sizes.index_bytes
@@ -36,7 +36,7 @@ let of_collection ~scale t : (string * Bson.t) list =
   @ (if documents = 0 then [] else [ ("avgObjSize", Bson.Int (weight / documents)) ])
   @ [ ("numOrphanDocs", Bson.Int 0); ("storageSize", scaled bytes); ("freeStorageSize", Int 0) ]
   @ limits t.kind ~scale
-  @ [ ("nindexes", Bson.Int (number t)); ("indexBuilds", Array []); ("totalIndexSize", scaled (in_indexes t)); ("totalSize", scaled (bytes + in_indexes t));
+  @ [ ("nindexes", Bson.Int (number t)); ("indexBuilds", Array (List.map Bson.str t.unfinished)); ("totalIndexSize", scaled (in_indexes t)); ("totalSize", scaled (bytes + in_indexes t));
       ("indexSizes", Document (List.map (fun (name, n) -> (name, scaled n)) (indexes t))); ("scaleFactor", Int scale) ]
 
 let of_none ~scale : (string * Bson.t) list =

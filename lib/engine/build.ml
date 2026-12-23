@@ -22,7 +22,8 @@ let gather (w : _ Catalog.work) c (spec : Key.spec) g ~from ~share =
   Option.bind (Catalog.table w c) @@ fun records ->
   let scan, close = Store.walk w.txn records ~certain:(spec.partial = None) { lo = from; hi = None } and decode = Raw.decode ?only:(Key.reads spec) in
   while not (Scan.at_end scan || Scan.documents scan >= at_a_time || Filling.bytes g.entries > share) do
-    List.iter (add g spec decode) (Filling.take g.entries scan spec)
+    List.iter (add g spec decode) (Filling.take g.entries scan spec);
+    Catalog.keep_pace w
   done;
   let next = if Scan.at_end scan then None else Some (Filling.last g.entries ^ "\000") in
   close ();

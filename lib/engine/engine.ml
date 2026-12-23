@@ -31,6 +31,7 @@ type t = {
   others : Others.t;
   bell : Bell.t; (* when anything was written *)
   mutable held : (float * Write.work) option; (* a transaction that somebody has begun, and when *)
+  builds : (collection * string list) list Atomic.t; (* the indexes that are being built here, by their names *)
   mutable expiring : bool;
   mutable passes : int; (* how often it was looked for what has expired *)
   mutable expired : int;
@@ -88,6 +89,9 @@ let lock t =
 let in_background ~sw f = Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw (fun () -> Hearer.contained f (); `Stop_daemon))
 
 let beside t f = if Domain.self () = t.domain && Waiting.in_fiber () then in_background ~sw:t.sw f else Turns.alone (Hearer.contained f)
+
+(* in nobody's name, and also when whoever has begun it is to end *)
+let undisturbed f = Turns.alone (fun () -> match Eio.Cancel.protect f with v -> v | exception Effect.Unhandled _ -> f ())
 
 (* In a fiber of their own, for an observer may write, and this one may have to do it. *)
 let tell t news = if news <> [] then beside t (fun () -> List.iter Fanout.pump news)
@@ -471,10 +475,9 @@ let distinct t ?tx ?pace ?effort ?hint ?vars c key selector =
       if Views.is_one w c then Query.Distinct.(values ?collation:vars.collation (path key)) (List.to_seq (from_view t w ~vars c (stages_of selector)))
       else Reader.distinct w c ?collation:vars.collation (Query.Matcher.compile ~vars selector) key)
 
-let indexes ?tx (c : collection) =
-  match tx with
-  | Some (Writing w) -> Reader.indexes w c
-  | Some (Reading _) | None -> List.filter_map (fun (i : Catalog.index) -> if i.ready && i.spec.name <> Query.Key.id.name then Some i.shown else None) c.indexes
+let indexes ?tx ?(unfinished = false) (c : collection) =
+  let shown (i : Catalog.index) = if (i.ready || unfinished) && i.spec.name <> Query.Key.id.name then Some i.shown else None in
+  match tx with Some (Writing w) -> Reader.indexes w c | Some (Reading _) | None -> List.filter_map shown c.indexes
 
 (* What a pipeline reads has to stay as it was before. So what comes out is written at once, unless that is merged into what is read, or this
    transaction has written some of that: then all of it is read first. What is made anew has a place of its own until the end. *)
@@ -636,7 +639,7 @@ let fence (c : collection) k = Fanout.on_drained (Live.fan c.live) k
 (* ---- the catalog ---------------------------------------------------------------------------------------------- *)
 
 let specs (c : collection) = List.map (fun (i : Catalog.index) -> i.shown) c.indexes
-let index_names c = List.map (fun (s : Query.Key.spec) -> s.name) (indexes c)
+let index_names ?unfinished c = List.map (fun (s : Query.Key.spec) -> s.name) (indexes ?unfinished c)
 let validation (c : collection) = c.validation
 let kind (c : collection) = c.kind
 let is_view (c : collection) = match c.kind with View _ -> true | Ordinary | Capped _ | Clustered _ | Series _ -> false
@@ -653,7 +656,7 @@ let on_id (c : collection) =
 let with_the_first (c : collection) others =
   List.length others + match c.kind with Ordinary | Capped _ -> Bool.to_int (Option.is_some (on_id c)) | Clustered _ | Series _ | View _ -> 0
 
-let number_of_indexes ?tx c = with_the_first c (indexes ?tx c)
+let number_of_indexes ?tx ?unfinished c = with_the_first c (indexes ?tx ?unfinished c)
 
 let options (c : collection) = Create_options.all ?collation:c.collation c.kind ~images:c.images c.validation
 let is_made_with c ?collation ~images validation kind = Bson.same (options c) (Create_options.all ?collation kind ~images validation)
@@ -667,38 +670,90 @@ let breathe () = if Waiting.in_fiber () then Eio.Fiber.yield ()
 exception Elsewhere
 
 (* Another process does not tell which documents it writes. Then each is read and gets its entries in one transaction. *)
-let fill_one_by_one t c index =
+let fill_one_by_one t ~pause (c : collection) (index : Catalog.index) =
+  let some from w = if List.memq index c.indexes then Some (Entries.fill t.catalog w c index ~from ~most:at_a_time) else None in
   let rec go from =
-    match submit t ~alone:false (fun w -> Option.bind (index ()) (fun index -> Entries.fill t.catalog w c index ~from ~most:at_a_time)) with
-    | Some next -> breathe (); go next
-    | None -> ()
+    match submit t ~alone:false (some from) with
+    | Some (Some next) -> pause (); go next
+    | Some None -> index.building <- None; true
+    | None -> false
   in
   go ""
 
-(* the catalog can have been read anew meanwhile, and this one be dropped, or finished by another process *)
-let still (c : collection) (index : Catalog.index) =
-  List.find_opt (fun (i : Catalog.index) -> i.ready = index.ready && Bson.same (described i.shown) (described index.shown)) c.indexes
-
-let fill t (c : collection) (index : Catalog.index) =
-  let since = reading t (fun w -> Store.id w.txn) in
-  let read f = reading t f in
-  let write f = submit t ~alone:true (fun w -> if List.memq index c.indexes && t.elsewhere <= since then f w else raise Elsewhere) in
-  try Build.fill t.write { read; write; pause = breathe } c index with Elsewhere -> fill_one_by_one t c (fun () -> still c index)
+(* Whether it has all of its entries. If another process has changed the catalog, that was read anew, and this one is not in it any more. *)
+let fill t ~pause (c : collection) (index : Catalog.index) =
+  let begin_ (w : Write.work) =
+    if index.building = None then index.building <- Some (Filling.create ());
+    Store.id w.txn
+  in
+  let since = submit t ~alone:true begin_ in
+  (* it stays in this domain, for who writes meanwhile notes in [index.building] what this may have read too early *)
+  let read f = reading t (fun w -> accompanied w ~pace:Query.Pace.now f) in
+  let write f = submit t ~alone:true (fun w -> if List.memq index c.indexes && t.elsewhere < since then f w else raise Elsewhere) in
+  match Build.fill t.write { read; write; pause } c index with () -> true | exception Elsewhere -> fill_one_by_one t ~pause c index
 
 let tell_of_indexes t w c indexes = Collections.tell_of_indexes t.write w c (List.map (fun (i : Catalog.index) -> i.shown) indexes)
 
+(* ---- built while others write *)
+
+(* the names of those that are built together with one of these *)
+let build_of (c : collection) is = List.find_map (fun (of_, names) -> if of_ == c && List.exists is names then Some names else None)
+
+let rec await_builds t c is =
+  if build_of c is (Atomic.get t.builds) <> None then begin Query.Pace.now (); Waiting.for_ 0.005; await_builds t c is end
+
+(* Nobody else in this process has to do with these names meanwhile. *)
+let rec building t (c : collection) names f =
+  let one_of name = List.mem name names in
+  await_builds t c one_of;
+  let build = (c, names) and others = Atomic.get t.builds in
+  let rec forget () = let l = Atomic.get t.builds in if not (Atomic.compare_and_set t.builds l (List.filter (( != ) build) l)) then forget () in
+  if build_of c one_of others = None && Atomic.compare_and_set t.builds others (build :: others) then Fun.protect f ~finally:forget
+  else building t c names f
+
+let is_like (index : Catalog.index) (i : Catalog.index) = Bson.same (described i.shown) (described index.shown)
+let still (c : collection) (index : Catalog.index) = List.find_opt (fun (i : Catalog.index) -> i.ready = index.ready && is_like index i) c.indexes
+let unfinished = List.filter (fun (i : Catalog.index) -> not i.ready)
+
+(* What is left of them goes, and if that cannot be written, as on a full disk, as soon as it can. *)
+let rec clear_away ?(wait = 0.05) t c indexes =
+  let left () = List.filter_map (still c) indexes in
+  let drop w = List.iter (Catalog.drop_index t.catalog w c) (left ()) in
+  let names = List.map (fun (i : Catalog.index) -> i.shown.name) indexes in
+  let again () = Eio_unix.sleep wait; building t c names (fun () -> clear_away ~wait:(Float.min 10. (2. *. wait)) t c indexes) in
+  List.iter (fun (i : Catalog.index) -> i.building <- None) (left ());
+  match if left () <> [] then submit t ~alone:true drop with
+  | () | (exception (Closed | Store.Disk_failed _)) -> ()
+  | exception _ -> if Domain.self () = t.domain && Waiting.in_fiber () then in_background ~sw:t.sw again
+
 (* All of them or none. They are in the log once they can be used. *)
-let finish t c indexes ~logged =
-  let not_ready = List.filter (fun (i : Catalog.index) -> not i.ready) in
-  match List.iter (fill t c) (not_ready indexes) with
-  | () ->
-    submit t ~alone:true (fun w ->
-        let there = List.filter_map (still c) indexes in
-        List.iter (Catalog.set_ready t.catalog w c) (not_ready there);
-        if logged then tell_of_indexes t w c there)
-  | exception e ->
-    submit t ~alone:true (fun w -> List.iter (Catalog.drop_index t.catalog w c) (List.filter_map (still c) indexes));
-    raise e
+let finish t (c : collection) indexes ~logged =
+  let check (index : Catalog.index) =
+    if not (List.exists (is_like index) c.indexes) then Query.Refused.refuse 276 "the index %s was dropped while it was built" index.shown.name
+  in
+  let pause () = Query.Pace.now (); breathe (); List.iter check indexes in
+  let fill_all = List.filter (fill t ~pause c) in
+  let rec go filled =
+    let use w =
+      List.iter check indexes;
+      let there = List.filter_map (still c) indexes in
+      let left = List.filter (fun i -> not (List.memq i filled)) (unfinished there) in
+      if left = [] then begin
+        List.iter (Catalog.set_ready t.catalog w c) (unfinished there);
+        if logged then tell_of_indexes t w c there
+      end;
+      left
+    in
+    match submit t ~alone:true use with [] -> () | left -> go (fill_all left)
+  in
+  try go (fill_all (unfinished indexes)) with e -> undisturbed (fun () -> clear_away t c indexes); raise e
+
+(* Those with these names that another process builds, or had begun when it ended. Who is about to make one in a transaction is waited for. *)
+let finish_begun t (c : collection) names ~logged =
+  let begun () = List.filter (fun (i : Catalog.index) -> List.mem i.shown.name names) (unfinished c.indexes) in
+  match if begun () = [] then [] else submit t ~alone:true (fun _ -> begun ()) with
+  | [] -> ()
+  | indexes -> finish t c indexes ~logged
 
 (* the fields whose dates say when a document is over, after how many seconds, and of which documents *)
 let expiring (c : collection) =
@@ -784,9 +839,17 @@ let build t ?tx ?pace c wanted ~logged =
       let told = if size = 0 then List.map (fun index -> [ index ]) made else [ made ] in
       if List.for_all (Catalog.usable w) made then begin if logged then List.iter (tell_of_indexes t w c) told; [] end else made
   in
-  if new_ones c wanted <> [] then begin
-    ( match change t ?tx (fun w -> accompanied w ?pace begin_) with [] -> () | made -> finish t c made ~logged);
-    if List.exists (fun (s : Query.Key.spec) -> s.expire_after <> None) wanted then watch_expiry t
+  let make () =
+    if new_ones c wanted <> [] then begin
+      (match change t ?tx (fun w -> accompanied w ?pace begin_) with [] -> () | made -> finish t c made ~logged);
+      if List.exists (fun (s : Query.Key.spec) -> s.expire_after <> None) wanted then watch_expiry t
+    end
+  in
+  if new_ones c wanted = [] && unfinished c.indexes = [] then ()
+  else if tx <> None then make ()
+  else begin
+    let names = List.map (fun (s : Query.Key.spec) -> s.name) wanted in
+    building t c names (fun () -> finish_begun t c names ~logged; make ())
   end
 
 let create_indexes t ?tx ?pace c specs = build t ?tx ?pace c specs ~logged:true
@@ -795,10 +858,21 @@ let ensure_index ?partial ?expire_after ?options ?collation:said t ?tx ?pace c ~
   let { Query.Vars.collation; _ } = vars t ?tx c (Query.Vars.collated said Query.Vars.none) in
   create_indexes t ?tx ?pace c [ Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options ?collation keys ]
 
-let drop_index t ?tx c ~name =
-  Option.iter
-    (fun spec -> change t ?tx (fun w -> Collections.drop_index t.write w c spec))
-    (List.find_opt (fun (s : Query.Key.spec) -> s.name = name) (specs c))
+(* One that is being built goes together with those that are built with it, and with no others. *)
+let check_whole t (c : collection) names =
+  let begun = List.map (fun (i : Catalog.index) -> i.shown.name) (unfinished c.indexes) and all_in l = List.for_all (fun name -> List.mem name l) in
+  let check name =
+    let together = List.filter (fun name -> List.mem name begun) (Option.value ~default:[ name ] (build_of c (String.equal name) (Atomic.get t.builds))) in
+    if not (all_in names together && all_in together names) then Query.Refused.refuse 27 "can't drop unfinished index with name: %s" name
+  in
+  List.iter (fun name -> if List.mem name begun then check name) names
+
+let drop_indexes t ?tx ?names c =
+  Option.iter (check_whole t c) names;
+  let goes (spec : Query.Key.spec) = Option.fold ~none:true ~some:(List.mem spec.name) names in
+  List.iter (fun spec -> change t ?tx (fun w -> Collections.drop_index t.write w c spec)) (List.filter goes (specs c))
+
+let drop_index t ?tx c ~name = drop_indexes t ?tx ~names:[ name ] c
 
 let drop_collection t ?tx name = change t ?tx (fun w -> Option.iter (Collections.drop t.write w) (Collections.existing t.write w name))
 let drop_all t = submit t ~alone:true (Collections.drop_all t.write)
@@ -847,6 +921,7 @@ let check t ?pace c = reading t ?pace (fun w -> Check.collection w c)
 
 let rebuild_indexes t ?pace (c : collection) which =
   submit t ~alone:true (fun w ->
+      Collections.refuse_while_built w c;
       accompanied w ?pace @@ fun w ->
       let again (i : Catalog.index) = if i.ready && which i.spec then Build.fill t.write (Build.within w) c (Catalog.empty_index t.catalog w c i) in
       List.iter again c.indexes)
@@ -915,6 +990,7 @@ let oplog_read t ~after ?upto ?of_ ?bytes most =
   else reading t (fun w -> Oplog.read t.log w.txn ~after ~upto:last.lsn ?ns:(Option.map name of_) ?bytes most)
 
 let apply_command t (e : Oplog.entry) what =
+  await_builds t (Catalog.collection t.catalog e.ns) (fun _ -> true);
   (match Bson.get what "createIndexes" with
    | Some (Array specs) -> build t (Catalog.collection t.catalog e.ns) (List.map Query.Key.of_description specs) ~logged:false
    | _ -> ());
@@ -957,13 +1033,14 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
       { name = Option.value ~default:(Filename.basename dir) name; store; catalog; log; notes; write = { store; catalog; log }; most = query_limit; sw;
         domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0; queue = Eio.Stream.create 4096; closed = Atomic.make false; ended;
         crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0; commits;
-        others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; expiring = false; passes = 0; expired = 0 }
+        others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; builds = Atomic.make []; expiring = false; passes = 0; expired = 0 }
     in
     heard := Hearer.contained (fun () -> catch_up t);
     in_background ~sw (fun () -> Fun.protect (fun () -> write_all t) ~finally:(Eio.Promise.resolve ending));
     watch_expiry t;
     (* indexes that were being built when the process ended *)
-    let look (c : collection) = List.iter (fun (i : Catalog.index) -> if not i.ready then in_background ~sw (fun () -> finish t c [ i ] ~logged:true)) c.indexes in
+    let finish_one c (i : Catalog.index) = in_background ~sw (fun () -> building t c [ i.shown.name ] (fun () -> finish_begun t c [ i.shown.name ] ~logged:true)) in
+    let look (c : collection) = List.iter (finish_one c) (unfinished c.indexes) in
     List.iter look (Catalog.all catalog);
     (* a transaction that is still there then has nobody any more who would end it *)
     Eio.Switch.on_release sw (fun () -> if not (Atomic.exchange t.closed true) then begin Option.iter (fun (_, w) -> give_up w) t.held; Store.close t.store end);

@@ -49,6 +49,10 @@ val tell_of_indexes : t -> work -> Catalog.collection -> Query.Key.spec list -> 
 
 val drop_index : t -> work -> Catalog.collection -> Query.Key.spec -> unit
 
+val refuse_while_built : _ Catalog.work -> Catalog.collection -> unit
+(** What changes the whole of a collection does not go together with an index that is being built.
+    @raise Query.Refused.Refused (12587) *)
+
 (** {2 The log} *)
 
 val replay : t -> work -> Oplog.entry -> Bson.t -> unit

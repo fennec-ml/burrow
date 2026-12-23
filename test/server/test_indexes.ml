@@ -130,6 +130,44 @@ let%test_unit "one becomes unique" =
       answers "is it no more" [ ("forceNonUnique_new", yes) ] [ on "forceNonUnique" ];
       is "another comes" "n" (i 1) (insert 4 1))
 
+(* where all but the first of the commands that a mongod refuses then are commands on the collection *)
+let%test_unit "one that is being built is listed, and refuses what does not go together with it" =
+  with_client (fun server run ->
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init 3000 (fun n -> d [ ("_id", i n); ("n", i n) ]))) ]);
+      let e = Burrow.Databases.get server.databases "t" in
+      let c = Burrow.Engine.collection e "c" and go_on, resolve = Eio.Promise.create () in
+      let begun () = Burrow.Engine.index_names ~unfinished:true c <> [] in
+      let build () =
+        Burrow.Turns.taking
+          (fun () -> if begun () then Eio.Promise.await go_on)
+          (fun () -> Burrow.Engine.create_indexes e c [ Query.Key.spec ~name:"n_1" (d [ ("n", i 1) ]) ])
+      in
+      let meanwhile () =
+        while not (begun ()) do Eio.Fiber.yield () done;
+        is "listed" "cursor.firstBatch.1.name" (s "n_1") (run [ ("listIndexes", s "c") ]);
+        is "in the statistics" "cursor.firstBatch.1.building" yes (run [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$indexStats", d []) ] ]); ("cursor", d []) ]);
+        is "in those of the collection" "indexBuilds" (l [ s "n_1" ]) (run [ ("collStats", s "c") ]);
+        refused 2 (fun () -> run [ ("count", s "c"); ("hint", s "n_1") ]);
+        refused 85 (fun () -> make run [ ("n", "other", []) ]);
+        refused 12587 (fun () -> run [ ("collMod", s "c"); ("validator", d []) ]);
+        refused 12587 (fun () -> run [ ("convertToCapped", s "c"); ("size", i 10_000) ]);
+        refused 12587 (fun () -> run [ ("reIndex", s "c") ]);
+        refused 50 (fun () -> make run ~more:[ ("maxTimeMS", i 20) ] [ ("n", "n_1", []) ]);
+        Eio.Promise.resolve resolve ()
+      in
+      Eio.Fiber.both build meanwhile;
+      is "it is there" "nIndexesWas" (i 2) (run [ ("dropIndexes", s "c"); ("index", s "n_1") ]);
+      refused 50 (fun () -> make run ~more:[ ("maxTimeMS", i 1) ] (List.init 20 (fun k -> ("n", Printf.sprintf "n_%d" k, [ ("partialFilterExpression", d [ ("n", d [ ("$gt", i k) ]) ]) ]))));
+      is "nothing is left" "cursor.firstBatch.1" Null (run [ ("listIndexes", s "c") ]))
+
+let%test_unit "what is said if some are there already" =
+  with_client (fun _ run ->
+      let notes what expected specs = is what "note" expected (make run specs) in
+      notes "a new one" Null [ ("a", "a_1", []) ];
+      notes "one of them" (s "index already exists") [ ("a", "a_1", []); ("b", "b_1", []) ];
+      notes "the first one" (s "index already exists") [ ("_id", "_id_", []); ("c", "c_1", []) ];
+      notes "all of them" (s "all indexes already exist") [ ("a", "a_1", []); ("b", "b_1", []) ])
+
 let%test_unit "a stream is told what changed of one" =
   with_client (fun _ run ->
       ignore (make run [ ("n", "n_1", [ expiring ]) ]);

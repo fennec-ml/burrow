@@ -4,6 +4,7 @@
  (names
   test_backup
   test_between
+  test_builds
   test_capped
   test_catalog
   test_collations

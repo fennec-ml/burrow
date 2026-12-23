@@ -83,7 +83,6 @@ let change_index t (w : work) (c : collection) given =
   let name = Option.value ~default:"" (Bson.get_string given "name") in
   match Catalog.index_named c name with
   | None -> Refused.refuse 27 "cannot find index %s for ns %s" name c.name
-  | Some i when not (Catalog.usable w i) -> Refused.refuse 117 "the index %s is being built" name
   | Some i ->
     let given = List.remove_assoc "name" (Bson.fields given) and described = Key.description i.shown in
     let changes = List.concat_map meant given in
@@ -111,8 +110,13 @@ let change t w (c : collection) options =
   Catalog.set_kind t.catalog w c kind;
   index
 
+let refuse_while_built w (c : collection) =
+  let one (i : Catalog.index) = if not (Catalog.usable w i) then Refused.refuse 12587 "the index %s of %s is being built" i.shown.name c.name in
+  List.iter one c.indexes
+
 (* what was is for change streams *)
 let modify t w c changes =
+  refuse_while_built w c;
   ignore (Write.records t w c);
   let was = options w c in
   let of_index = Option.fold ~none:[] ~some:(fun was -> [ ("indexWas", was) ]) (change t w c changes) in
@@ -140,8 +144,8 @@ let take_place t w (c : collection) ~of_:(into : collection) more =
 let rename t w name ~replace (into : collection) =
   match existing t w name with
   | None -> Refused.refuse 26 "Source collection %s does not exist" name
-  | Some c when not (List.for_all (Catalog.usable w) c.indexes) -> Refused.refuse 117 "an index of %s is being built" name
   | Some c ->
+    refuse_while_built w c;
     Views.refuse w c;
     if (not replace) && existing t w into.name <> None then Refused.refuse 48 "target namespace exists";
     take_place t w c ~of_:into []
@@ -164,6 +168,7 @@ let take_documents t w ~from (c : collection) =
   List.iter (fill_index t w c) c.indexes
 
 let cap t w (c : collection) ~size =
+  refuse_while_built w c;
   Views.refuse w c;
   ignore (Write.records t w c);
   let capped = begin_anew t w (Printf.sprintf "tmp%s.convertToCapped.%s" (Id.random_id ~n:5 ()) c.name) c (Kind.capped size) in

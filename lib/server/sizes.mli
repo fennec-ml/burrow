@@ -4,7 +4,7 @@
       Sizes.of_collection ~scale:1024 (Option.get (Sizes.of_ ask "orders")) (* [size: 120; count: 1000; avgObjSize: 123; …] *)
     ]} *)
 
-type t = { kind : Burrow.Kind.t; sizes : Burrow.Engine.sizes }
+type t = { kind : Burrow.Kind.t; sizes : Burrow.Engine.sizes; unfinished : string list  (** the indexes that are being built *) }
 
 val of_ : Ask.t -> string -> t option
 (** Of a collection, if it is there.

@@ -322,27 +322,33 @@ val fence : collection -> (unit -> unit) -> unit
 val ensure_index :
   ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?collation:Bson.t -> t -> ?tx:session -> ?pace:(unit -> unit) ->
   collection -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
-(** Does nothing if there is this index already. Others write while it is built, except for a [unique] one. If the process ends
-    meanwhile, it is built when the database is opened again. One that is made in a transaction is built in it.
+(** Does nothing if there is this index already, and waits for it if somebody is building it. Others write while it is built, except for a [unique] one.
+    If the process ends meanwhile, it is built when the database is opened again. One that is made in a transaction is built in it.
     @param partial only documents that match are in it
     @param expire_after documents are removed so many seconds after the date in the field
     @param options see {!Query.Key.spec}
     @param collation the one of the collection if there is none *)
 
 val create_indexes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec list -> unit
-(** The same for several: all of them, or none if one is refused. Each has the collation that its specification says, or none. *)
+(** The same for several: all of them, or none if one is refused, or dropped by somebody else meanwhile (276). Each has the collation that its
+    specification says, or none. *)
+
+val drop_indexes : t -> ?tx:session -> ?names:string list -> collection -> unit
+(** All of them, or those with these names. One can be dropped while it is built, but then those that are built with it go as well.
+    @raise Query.Refused.Refused (27) if these are not all named, or others with them *)
 
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
 
-val indexes : ?tx:session -> collection -> Query.Key.spec list
-(** Those that can be used, which in a transaction are its own as well. *)
+val indexes : ?tx:session -> ?unfinished:bool -> collection -> Query.Key.spec list
+(** Those that can be used, which in a transaction are its own as well.
+    @param unfinished also those that are being built *)
 
-val index_names : collection -> string list
+val index_names : ?unfinished:bool -> collection -> string list
 
 val on_id : collection -> Query.Key.spec option
 (** What finds the [_id]s, for the documents lie by them. It is not among the {!indexes}; views and time series have none. *)
 
-val number_of_indexes : ?tx:session -> collection -> int
+val number_of_indexes : ?tx:session -> ?unfinished:bool -> collection -> int
 (** With the one on the [_id], unless that is the documents themselves, as in a clustered collection. There can be {!Query.Key.most}. *)
 
 val alike : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string -> bytes:int -> Bson.t list list * bool

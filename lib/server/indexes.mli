@@ -6,7 +6,10 @@ val on_id : Engine.collection -> Bson.t list
 (** The one on [_id], which all have but views and time series. *)
 
 val described : Engine.collection -> Bson.t list
-(** All of them, that one first. *)
+(** All of them, that one first, and also those that are being built. *)
+
+val unfinished : Engine.collection -> string list
+(** The names of these. *)
 
 val create_fields : (string * Fields.kind) list
 val create : Ask.t -> Answer.t
