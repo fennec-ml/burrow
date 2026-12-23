@@ -48,9 +48,6 @@ val namespace : t -> string -> string
 val collection_name : t -> Bson.t option -> string
 (** @raise Query.Refused.Refused (73) if it is none that a collection can have *)
 
-val collection : t -> string
-(** The one that the command names first, as in [{find: "people"}]. *)
-
 val to_write : t -> string -> string
 (** For a collection that is written to.
     @raise Query.Refused.Refused (73) for the names that MongoDB keeps for itself, and those with a [$] *)
@@ -59,6 +56,13 @@ val engine : t -> Engine.t
 (** Of the database, which is made if it is not there. *)
 
 val engine_opt : t -> Engine.t option
+
+val with_uuid : t -> string -> string option
+(** The collection of the database that has these 16 bytes. *)
+
+val collection : t -> string
+(** The one that the command names first, as in [{find: "people"}]. *)
+
 val existing : t -> string -> (Engine.t * Engine.collection) option
 
 val there : t -> string -> Engine.t * Engine.collection

@@ -4,8 +4,13 @@
 val check : needed:bool -> name:string -> Bson.t -> unit
 (** @param needed a command has to say its version, which is the server's parameter [requireApiVersion]
     @param name of the command, which has other names too
-    @raise Query.Refused.Refused for a version that is not known, and with [apiStrict] (323) for a command that is not in it, or a field
-    or a stage *)
+    @raise Query.Refused.Refused for a version that is not known, and with [apiStrict] (323) for a command that is not in it, or a field,
+    a stage or an expression *)
+
+val is_strict : Bson.t -> bool
+
+val check_inside : name:string -> Bson.t -> unit
+(** Only the stages and expressions, which is what counts of a command that is explained for one that {!is_strict}. *)
 
 val asked : Bson.t -> Bson.t
 (** What a command says of it: [{apiVersion: "1", apiStrict: true}]. *)
