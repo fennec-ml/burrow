@@ -19,6 +19,9 @@ val shorten : string -> string
 val successor : string -> string option
 (** The first string after all that begin with this one. *)
 
+val key : Query.Key.spec -> Bson.t list -> string
+(** One entry of a document, with a value for each field; as {!entries} has it. *)
+
 type entries = { keys : string list;  (** sorted; to be followed by the id *) opened : bool; cut : bool }
 
 val entries : Catalog.index -> Bson.t -> entries

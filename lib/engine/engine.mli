@@ -41,6 +41,36 @@ exception Closed
 
 val is_closed : t -> bool
 
+(** {2 Transactions} *)
+
+type session
+(** What is written in it is seen by it alone until it is committed. All other writes wait meanwhile. *)
+
+val begin_txn : ?snapshot:bool -> t -> session
+(** A [snapshot] is the state of this moment, to be read from for a while. It stops no one from writing, and a write in it is
+    refused; so is any use of it (246, SnapshotUnavailable) once a collection or an index has come or gone. The file grows
+    meanwhile by all that is written. *)
+
+val commit_txn : t -> session -> unit
+val abort_txn : t -> session -> unit
+
+val transaction_held_for : t -> float option
+(** The seconds since the open one began. *)
+
+val others_wait : t -> bool
+(** Whether somebody waits to write. *)
+
+val together : t -> ?alone:bool -> (session -> 'a) -> 'a
+(** All that a function writes as one, along with what others write at this moment, which costs less than a transaction. The
+    function must not wait for anything, and may be called twice. If it raises, nothing of it is written.
+    @param alone is needed if it may write into a collection that does not exist yet *)
+
+val part : session -> (session -> 'a) -> 'a
+(** What the function writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
+
+val clash : session -> (Query.Key.spec * Bson.t list) option
+(** What the last refusal of a duplicate (11000) in it was about: the index, and the key that is taken. *)
+
 (** {2 Collections} *)
 
 val collection : t -> string -> collection
@@ -50,7 +80,7 @@ val collection_opt : t -> string -> collection option
 val collection_names : t -> string list
 val name : collection -> string
 
-val create_collection : t -> collection -> ?validator:Bson.t -> unit -> unit
+val create_collection : t -> ?tx:session -> collection -> ?validator:Bson.t -> unit -> unit
 (** Without a document, for who wants to see it listed. *)
 
 val drop_collection : t -> string -> unit
@@ -61,23 +91,17 @@ val rename_collection : t -> ?replace:bool -> string -> into:string -> unit
     other.
     @param replace drops the collection that has the name. Without, that is refused (48) *)
 
-(** {2 Transactions} *)
-
-type session
-(** What is written in it is seen by it alone until it is committed. All other writes wait meanwhile. *)
-
-val begin_txn : t -> session
-val commit_txn : t -> session -> unit
-val abort_txn : t -> session -> unit
-
-val transaction_held_for : t -> float option
-(** The seconds since the open one began. *)
-
 (** {2 Documents} *)
 
 type updated = Write.updated = { matched : int; modified : int; upserted : Bson.t option }
 
-val insert : t -> ?tx:session -> collection -> Bson.t -> Bson.t
+(** Some arguments are common to many of these:
+    - [tx], the transaction to work in;
+    - [vars], what [$$name] stands for in a selector, a projection and a pipeline;
+    - [make_id], for a document that comes without an [_id];
+    - [pace], called for each document that is looked at or written. It may let other fibers run, or raise to end it all. *)
+
+val insert : t -> ?tx:session -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
 (** Gives back the [_id], an ObjectId made here if there was none. *)
 
 val insert_many : t -> ?tx:session -> ?ordered:bool -> collection -> Bson.t list -> (Bson.t, exn) result list
@@ -85,24 +109,26 @@ val insert_many : t -> ?tx:session -> ?ordered:bool -> collection -> Bson.t list
     said): then the list ends there. *)
 
 val update :
-  t -> ?tx:session -> collection -> multi:bool -> upsert:bool -> ?filters:Bson.t list -> Bson.t -> Bson.t -> updated
+  t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list ->
+  ?vars:Query.Expr.vars -> ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated
 (** All documents that match or none.
+    @param sort says which is the first, if only one is to be updated
     @param filters the [arrayFilters] *)
 
-val remove : t -> ?tx:session -> ?multi:bool -> collection -> Bson.t -> int
+val remove : t -> ?tx:session -> ?pace:(unit -> unit) -> ?multi:bool -> ?vars:Query.Expr.vars -> collection -> Bson.t -> int
 
 val find_and_modify :
-  t -> ?tx:session -> ?sort:Bson.t -> ?upsert:bool -> ?filters:Bson.t list -> collection -> Bson.t ->
-  [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?sort:Bson.t -> ?upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
 (** Changes the first document that matches, and gives it back as it was and as it is. *)
 
 val find : t -> ?tx:session -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t -> Bson.t list
 
 val find_one : t -> ?tx:session -> ?sort:Bson.t -> ?skip:int -> ?fields:Bson.t -> collection -> Bson.t -> Bson.t option
-val count : t -> ?tx:session -> collection -> Bson.t -> int
-val distinct : t -> ?tx:session -> collection -> string -> Bson.t -> Bson.t list
+val count : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Bson.t -> int
+val distinct : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string -> Bson.t -> Bson.t list
 
-val aggregate : t -> ?tx:session -> collection -> Bson.t list -> Bson.t list
+val aggregate : t -> ?tx:session -> ?pace:(unit -> unit) -> ?vars:Query.Expr.vars -> collection -> Bson.t list -> Bson.t list
 (** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing. *)
 
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
@@ -115,10 +141,10 @@ val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 
 type cursor
 
-val cursor : t -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t -> cursor
-val next : cursor -> int -> Bson.t list
+val cursor : t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t -> cursor
+val next : ?tx:session -> cursor -> int -> Bson.t list
 
-val next_encoded : cursor -> docs:int -> bytes:int -> string list
+val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> cursor -> docs:int -> bytes:int -> string list
 (** For who sends them on: without a projection they go from the disk as they are. *)
 
 val at_end : cursor -> bool
@@ -165,6 +191,17 @@ val set_validator : t -> ?tx:session -> collection -> Bson.t option -> unit
 
 val expire : t -> unit
 (** Removes what has expired, as happens every minute by itself. *)
+
+(** {2 Notes}
+
+    What a program keeps beside its documents: in no collection, in no log, and no live query hears of it. In a transaction
+    it is written with the rest or not at all. *)
+
+val note : t -> ?tx:session -> string -> string option -> unit
+(** Under a key of up to 500 bytes; [None] removes it. *)
+
+val noted : t -> ?tx:session -> string -> string option
+val notes : t -> (string * string) list
 
 (** {2 Operation} *)
 

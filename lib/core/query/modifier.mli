@@ -10,8 +10,8 @@
 
 type t
 
-val compile : ?filters:Bson.t list -> Bson.t -> t
-(** [filters] are the [arrayFilters].
+val compile : ?filters:Bson.t list -> ?vars:Expr.vars -> Bson.t -> t
+(** [filters] are the [arrayFilters]. [vars] are for a pipeline, and with ["NOW"] among them [$currentDate] is that too.
     @raise Refused.Refused *)
 
 val positional : t -> bool
