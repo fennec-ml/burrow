@@ -122,9 +122,9 @@ val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
 
 val modify : t -> ?tx:session -> collection -> Bson.t -> unit
 (** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}, and
-    [{index: {name, expireAfterSeconds, hidden}}]. The index stays as it is, however large: only from when on a document
-    expires is another time, or it is not used for queries any more.
-    @raise Query.Refused.Refused *)
+    [{index: {name, expireAfterSeconds, hidden, prepareUnique, unique, forceNonUnique}}]. The index stays as it is, however large: only
+    from when on a document expires is another time, or it is not used for queries any more, or refuses other documents.
+    @raise Query.Refused.Refused (359) for one that cannot be unique, because some documents are {!alike} *)
 
 val cap : t -> ?tx:session -> collection -> size:int -> unit
 (** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
@@ -279,6 +279,11 @@ val indexes : ?tx:session -> collection -> Query.Key.spec list
 (** Those that can be used, which in a transaction are its own as well. *)
 
 val index_names : collection -> string list
+
+val alike : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string -> bytes:int -> Bson.t list list * bool
+(** The [_id]s of documents that have a key of the index with this name together, key by key, until they take so many bytes; and whether
+    these are all. *)
+
 val validation : collection -> Validation.t option
 
 val set_validation : t -> ?tx:session -> collection -> Validation.t option -> unit

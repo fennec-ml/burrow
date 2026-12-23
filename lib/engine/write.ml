@@ -24,14 +24,11 @@ let duplicate (w : work) (spec : Key.spec) key =
   w.clash <- Some (spec, key);
   Refused.duplicate ~index:spec.name key
 
-let check_unique (w : work) (index : Catalog.index) ~id doc keys =
-  if Key.is_unique index.spec then
-    List.iter
-      (fun key ->
-        let same = Store.entries_of w.txn index.table (Plan.point key) in
-        if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
-          duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
-      keys
+let check_unique (w : work) (index : Catalog.index) ~id doc =
+  List.iter (fun key ->
+      let same = Store.entries_of w.txn index.table (Plan.point key) in
+      if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
+        duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
 
 let enter (w : work) (index : Catalog.index) ~id key = Store.put w.txn index.table (key ^ id) id
 let leave (w : work) (index : Catalog.index) ~id key = ignore (Store.del w.txn index.table (key ^ id))
@@ -46,7 +43,7 @@ let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
       | _ ->
         let old = keys index before and now = keys index after in
         let gained = Key.minus now.keys old.keys in
-        if check then Option.iter (fun doc -> check_unique w index ~id doc gained) after;
+        if check && Key.guards index.spec then Option.iter (fun doc -> check_unique w index ~id doc gained) after;
         Some (index, now, Key.minus old.keys now.keys, gained))
     c.indexes
 
@@ -227,7 +224,7 @@ let fill t (w : work) c (index : Catalog.index) ~from ~most =
         Catalog.keep_pace w;
         let doc = Codec.decode data in
         let e = Index.entries index.spec doc in
-        check_unique w index ~id doc e.keys;
+        if Key.is_unique index.spec then check_unique w index ~id doc e.keys;
         note t w c index e;
         List.iter (enter w index ~id) e.keys;
         incr n;

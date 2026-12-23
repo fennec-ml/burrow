@@ -133,6 +133,29 @@ let%test_unit "when they expire can change" =
       refused 27 (fun () -> expires "none" 1.));
   with_db ~dir (fun db -> check "and it stays so" (times (Engine.collection db "t") = [ ("at_1", Some 250.); ("made_1", Some 150.) ]))
 
+let%test_unit "one becomes unique in two steps" =
+  let dir = directory () in
+  let change db c given = Engine.modify db c (d [ ("index", d [ ("name", s "n_1"); (given, Bson.bool true) ]) ]) in
+  let insert db c id n = ignore (Engine.insert db c (doc id [ ("n", i n) ])) in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      index db c [ ("n", up) ];
+      List.iter (fun (id, n) -> insert db c id n) [ (1, 1); (2, 1); (3, 1); (4, 2); (5, 3); (6, 3) ];
+      change db c "prepareUnique";
+      refused 11000 (fun () -> insert db c 7 2);
+      ignore (Engine.update db c ~multi:true ~upsert:false (d [ ("n", i 1) ]) (set [ ("seen", Bson.bool true) ]));
+      check "which are alike" (Engine.alike db c "n_1" ~bytes:1000 = ([ [ Bson.Int 1; Int 2; Int 3 ]; [ Int 5; Int 6 ] ], true));
+      check "the first of them" (Engine.alike db c "n_1" ~bytes:1 = ([ [ Bson.Int 1; Int 2 ] ], false));
+      refused 359 (fun () -> change db c "unique");
+      ignore (Engine.remove db c (d [ ("_id", d [ ("$in", l [ i 2; i 3; i 6 ]) ]) ]));
+      change db c "unique");
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      check "and it stays so" (List.map (fun (k : Query.Key.spec) -> (k.unique, k.prepare_unique)) (Engine.indexes c) = [ (true, false) ]);
+      refused 11000 (fun () -> insert db c 8 3);
+      change db c "forceNonUnique";
+      insert db c 8 3)
+
 let%test_unit "all of it is there when the database is opened again" =
   let dir = directory () in
   let long = String.make 2000 'x' in

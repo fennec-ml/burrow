@@ -7,6 +7,7 @@ type spec = {
   kind : kind;
   fields : field list;
   unique : bool;
+  prepare_unique : bool;
   sparse : bool;
   partial : (Bson.t * Matcher.t) option;
   expire_after : float option;
@@ -91,7 +92,7 @@ let about_places kind given =
 
 let place_options = [ "2dsphereIndexVersion"; "bits"; "min"; "max" ]
 
-let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?background ~name keys =
+let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?background ~name keys =
   let fields = match (keys : Bson.t) with Document l -> l | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v) in
   let kinds = List.map (fun (name, v) -> check_name name; kind_of name v) fields in
   let partial = Option.map filter partial in
@@ -113,6 +114,7 @@ let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ?(options = 
       (number Wildcard > 1, 7246201, "Index Key can contain only one wildcard index field");
       (overlaps (List.map fst fields), 7246204, "A wildcard index field should not overlap with other index key fields");
       (number Wildcard = 1 && special, 67, "Index type 'wildcard' does not support 'unique', 'sparse' and 'expireAfterSeconds'");
+      (unique && prepare_unique, 67, "cannot create an index with the 'unique' option and the 'prepareUnique' option");
       (sparse && partial <> None, 67, "cannot mix \"partialFilterExpression\" and \"sparse\" options");
       (not (Option.fold ~none:true ~some:(fun (_, m) -> is_filter (Matcher.node m)) partial), 67, "Expression not supported in partial index");
       (number Hashed > 0 && unique, 16764, "Currently hashed indexes cannot guarantee uniqueness. Use a regular index.");
@@ -130,6 +132,7 @@ let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ?(options = 
     kind;
     fields = List.map2 field fields kinds;
     unique;
+    prepare_unique;
     sparse;
     partial;
     expire_after = Option.map Float.trunc expire_after;
@@ -144,7 +147,7 @@ let description t : (string * Bson.t) list =
   let given name = function None -> [] | Some v -> [ (name, v) ] in
   let flag name on = given name (if on then Some (Bson.Bool true) else None) in
   [ ("v", Bson.Int 2); ("key", t.keys); ("name", String t.name) ]
-  @ flag "unique" t.unique @ flag "sparse" t.sparse
+  @ flag "unique" t.unique @ flag "prepareUnique" t.prepare_unique @ flag "sparse" t.sparse
   @ given "partialFilterExpression" (Option.map fst t.partial)
   @ given "expireAfterSeconds" (Option.map (fun s -> Bson.Int (int_of_float s)) t.expire_after)
   @ t.options
@@ -157,7 +160,7 @@ let of_description d =
   let keys = Option.value ~default:Bson.Null (Bson.get d "key") in
   let default (name, v) = name ^ "_" ^ match (v : Bson.t) with String s -> s | v -> ( match Bson.as_float v with Some f -> Printf.sprintf "%g" f | None -> "") in
   let name = match Bson.get_string d "name" with Some n -> n | None -> String.concat "_" (List.map default (Bson.fields keys)) in
-  spec ~name keys ~unique:(truth d "unique") ~sparse:(truth d "sparse")
+  spec ~name keys ~unique:(truth d "unique") ~prepare_unique:(truth d "prepareUnique") ~sparse:(truth d "sparse")
     ?partial:(Bson.get d "partialFilterExpression")
     ?expire_after:(Option.bind (Bson.get d "expireAfterSeconds") Bson.as_float)
     ~options:(List.filter (fun (name, _) -> List.mem name place_options) (Bson.fields d))
@@ -166,9 +169,10 @@ let of_description d =
 
 let id =
   { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
-    unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; options = []; hidden = false; background = None }
+    unique = false; prepare_unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; options = []; hidden = false; background = None }
 
 let is_unique t = t.unique || t.name = id.name
+let guards t = is_unique t || t.prepare_unique
 
 let known t all =
   (* the version of an index says how MongoDB has its keys *)

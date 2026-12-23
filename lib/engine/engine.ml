@@ -676,19 +676,36 @@ let create_in t (w : Write.work) (c : collection) validation kind =
   match kind with Capped _ -> ignore (Catalog.add_index t.catalog w c Query.Key.id ~ready:true) | _ -> ()
 
 (* and what was said of it before *)
+let index_named (c : collection) name = List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes
+
+let alike t ?tx ?pace (c : collection) name ~bytes =
+  reading t ?tx ?pace (fun w -> Option.fold ~none:([], true) ~some:(fun index -> Reader.alike w c index ~bytes) (index_named c name))
+
+(* what is said of it, by the names that it is described with *)
+let meant = function
+  | "unique", on -> [ ("unique", on); ("prepareUnique", Bson.Bool false) ]
+  | "forceNonUnique", _ -> [ ("unique", Bson.Bool false) ]
+  | change -> [ change ]
+
 let modify_index t (w : Write.work) (c : collection) given =
   let name = Option.value ~default:"" (Bson.get_string given "name") in
-  match List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes with
+  match index_named c name with
   | None -> Query.Refused.refuse 27 "cannot find index %s for ns %s" name c.name
   | Some i when not i.ready -> Query.Refused.refuse 117 "the index %s is being built" name
   | Some i ->
-    let changes = List.remove_assoc "name" (Bson.fields given) and described = Query.Key.description i.spec in
+    let given = List.remove_assoc "name" (Bson.fields given) and described = Query.Key.description i.spec in
+    let changes = List.concat_map meant given in
     let same = List.filter (fun (option, _) -> not (List.mem_assoc option changes)) described in
-    Catalog.set_spec t.catalog w c i (Query.Key.of_description (Document (same @ changes)));
+    let spec = Query.Key.of_description (Document (same @ changes)) in
+    if spec.unique && (not i.spec.unique) && fst (Reader.alike w c i ~bytes:1) <> [] then
+      Query.Refused.refuse 359 "Cannot convert the index to unique. Please resolve conflicting documents before running collMod again.";
+    Catalog.set_spec t.catalog w c i spec;
     let was (option, _) =
-      match List.assoc_opt option described with None when option = "hidden" -> Some (option, Bson.Bool false) | was -> Option.map (fun v -> (option, v)) was
+      match List.assoc_opt option described with
+      | None when List.mem option [ "hidden"; "prepareUnique" ] -> Some (option, Bson.Bool false)
+      | was -> Option.map (fun v -> (option, v)) was
     in
-    Bson.Document (List.filter_map was changes)
+    Bson.Document (List.filter_map was given)
 
 let modify_in t (w : Write.work) (c : collection) options =
   let kind = Kind.changed (Catalog.kind w c) options in

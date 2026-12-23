@@ -252,6 +252,29 @@ let count (w : _ Catalog.work) c ?(most = max_int) selector =
     in
     go 0
 
+(* The entries of one key lie side by side, and each has the key first and then where its document lies. *)
+let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
+  let left = ref bytes and groups = ref [] in
+  let id place =
+    let found = Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records place) in
+    let it = Option.fold ~none:(Bson.Document []) ~some:(Raw.decode ~only:[ "_id" ]) found in
+    left := !left - Codec.length it;
+    Option.value ~default:Bson.Null (Bson.get it "_id")
+  in
+  let close ids = if ids <> [] then groups := List.rev ids :: !groups in
+  let rec go key first ids entries =
+    match entries () with
+    | Seq.Nil -> close ids; true
+    | Cons _ when !left <= 0 -> close ids; false
+    | Cons ((entry, place), rest) ->
+      Catalog.keep_pace w;
+      let its = String.sub entry 0 (String.length entry - String.length place) in
+      if not (String.equal its key) then (close ids; go its place [] rest)
+      else go key first (id place :: (if ids = [] then [ id first ] else ids)) rest
+  in
+  let all = go "" "" [] (Store.entries_of w.txn index.table Store.everything) in
+  (List.rev !groups, all)
+
 let all_matching (w : _ Catalog.work) c ?limit selector =
   match Catalog.table w c with
   | None -> Seq.empty

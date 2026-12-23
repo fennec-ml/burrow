@@ -22,7 +22,7 @@ let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with
 (* [ns] and [dropDups] mean nothing any more *)
 let known =
   [ "key"; "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "v"; "ns"; "background"; "dropDups"; "collation"; "hidden"; "clustered";
-    "2dsphereIndexVersion"; "bits"; "min"; "max" ]
+    "prepareUnique"; "2dsphereIndexVersion"; "bits"; "min"; "max" ]
 
 let check_known d =
   let one (name, _) = if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Shown.value d) in
@@ -82,7 +82,7 @@ let spec d =
   check_known d;
   must_be_object "key" (field "key");
   check_name (field "name");
-  List.iter (check_flag d) [ "unique"; "sparse"; "background" ];
+  List.iter (check_flag d) [ "unique"; "prepareUnique"; "sparse"; "background" ];
   check_hidden (field "hidden");
   check_expiry (field "expireAfterSeconds");
   if field "partialFilterExpression" <> None then must_be_object "partialFilterExpression" (field "partialFilterExpression");
@@ -192,20 +192,43 @@ let drop (ask : Ask.t) =
 
 let change_fields = Fields.(make [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth); ("forceNonUnique", Truth) ])
 
-(* MongoDB makes one unique in two steps, the first of which Burrow does not have. *)
-let check_unique d (spec : Key.spec) =
+(* It is made unique in two steps: from the first on no document comes that is like another, and the second waits until those are gone
+   that were there before. *)
+let of_uniqueness d (spec : Key.spec) =
   let given option = if Fields.there d option then Some (Fields.flag d option) else None in
-  if given "unique" = Some false then Refused.refuse 2 "Cannot make index non-unique";
-  if given "forceNonUnique" = Some false then Refused.refuse 2 "'forceNonUnique: false' is not supported";
-  if given "unique" = Some true && not spec.unique then
-    Refused.refuse 72 "Cannot make index unique with 'prepareUnique=false'. Run collMod to set it first.";
-  if given "prepareUnique" = Some true && not spec.unique then Ask.refuse_option "prepareUnique";
-  if given "forceNonUnique" = Some true && spec.unique then Ask.refuse_option "forceNonUnique"
+  let becomes option = [ ((option, Bson.Bool true), [ (option ^ "_new", Bson.Bool true) ]) ] in
+  match (given "unique", given "forceNonUnique", given "prepareUnique") with
+  | Some false, _, _ -> Refused.refuse 2 "Cannot make index non-unique"
+  | _, Some false, _ -> Refused.refuse 2 "'forceNonUnique: false' is not supported"
+  | Some true, Some true, _ -> Refused.refuse 72 "collMod does not support 'unique' and 'forceNonUnique' options at the same time"
+  | Some true, _, _ when not (Key.guards spec) -> Refused.refuse 72 "Cannot make index unique with 'prepareUnique=false'. Run collMod to set it first."
+  | Some true, _, _ -> if Key.is_unique spec then [] else becomes "unique"
+  | _, Some true, _ -> if spec.unique then becomes "forceNonUnique" else []
+  | None, None, Some _ when Key.is_unique spec -> []
+  | None, None, Some _ when Fields.there d "expireAfterSeconds" || Fields.there d "hidden" ->
+    Refused.refuse 72 "prepareUnique cannot be combined with any other modification."
+  | None, None, Some on when on <> spec.prepare_unique ->
+    [ (("prepareUnique", Bson.Bool on), [ ("prepareUnique_old", Bson.Bool spec.prepare_unique); ("prepareUnique_new", Bool on) ]) ]
+  | None, None, _ -> []
+
+(* so many bytes are told of those that are in the way *)
+let most_told = 8 lsl 20
+
+let check_unlike e c options =
+  let name = match Bson.get (Document options) "index" with Some change when Fields.flag change "unique" -> Fields.text change "name" | _ -> None in
+  match Option.fold ~none:([], true) ~some:(Engine.alike e c ~bytes:most_told) name with
+  | [], _ -> ()
+  | groups, all ->
+    let why =
+      if all then "Please resolve conflicting documents before running collMod again."
+      else "Too many conflicting documents were detected. Please resolve them and rerun collMod."
+    in
+    let violations = Bson.Array (List.map (fun ids -> Bson.doc [ ("ids", Array ids) ]) groups) in
+    raise (Answer.Failed { code = 359; why = "Cannot convert the index to unique. " ^ why; more = [ ("violations", violations) ] })
 
 let check_change d (spec : Key.spec) =
   let on_id = spec.name = "_id_" in
   if on_id && Fields.flag d "hidden" then Refused.refuse 2 "can't hide _id index";
-  check_unique d spec;
   match Fields.number d "expireAfterSeconds" with
   | Some _ when on_id -> Refused.refuse 72 "the _id field does not support TTL indexes"
   | Some _ when List.compare_length_with spec.fields 1 <> 0 -> Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
@@ -239,5 +262,5 @@ let change ask c d =
     in
     let of_hidden hidden = (("hidden", Bson.Bool hidden), [ ("hidden_old", Bson.Bool spec.hidden); ("hidden_new", Bool hidden) ]) in
     let hidden = if Fields.there d "hidden" && Fields.flag d "hidden" <> spec.hidden then [ of_hidden (Fields.flag d "hidden") ] else [] in
-    let changes, answers = List.split (Option.to_list (Option.map of_expiry expiry) @ hidden) in
+    let changes, answers = List.split (Option.to_list (Option.map of_expiry expiry) @ hidden @ of_uniqueness d spec) in
     ((if changes = [] then [] else [ ("index", Bson.Document (("name", String spec.name) :: changes)) ]), List.concat answers)
