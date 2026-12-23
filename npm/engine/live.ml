@@ -54,7 +54,7 @@ let order l doc place (other : placed) =
     | Some distance when Query.Sorter.fields l.query.order = [] -> Float.compare (distance doc) (distance other.row.doc)
     | _ -> Query.Sorter.compare l.query.order doc other.row.doc
   in
-  if c <> 0 then c else Int.compare place other.place
+  if c <> 0 then c else if Query.Sorter.backwards l.query.order then Int.compare other.place place else Int.compare place other.place
 
 (* where a document is, or would be *)
 let find l doc place =

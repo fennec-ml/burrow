@@ -2,14 +2,7 @@
 
 type how = unit
 type t = { db : string option; into : string; how : how }
+type target = { indexes : Key.spec list; insert : Bson.t -> unit; update : Bson.t -> Modifier.t -> bool; clear : unit -> unit }
 
-type target = {
-  find : Bson.t -> Bson.t option;
-  insert : Bson.t -> unit;
-  replace : Bson.t -> Bson.t -> unit;
-  clear : unit -> unit;
-  unique : string list -> bool;
-}
-
-let split _ = Lite.without "pipelines"
+let read ?vars:_ _ _ = Lite.without "pipelines"
 let write _ _ _ = Lite.without "pipelines"

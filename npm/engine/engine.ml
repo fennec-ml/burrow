@@ -41,27 +41,29 @@ let outcome ?upserted changed =
        ("is", first (fun (_, is) -> any is)) |]
 
 let modify c selector change options new_id =
-  Options.(only change) options;
-  let q = Options.query selector options and change = Value.of_js change and filters = Options.filters options in
+  Choices.(only change) options;
+  let q = Choices.query selector options and change = Value.of_js change and filters = Choices.filters options in
+  let upsert = Choices.flag options "upsert" and selected = lazy (Query.Matcher.compile q.selector) in
+  if upsert then Query.Modifier.check_upsert (Lazy.force selected);
   match Live.write c (fun data -> Minimongo.modify data ?filters q change) with
-  | [] when Options.flag options "upsert" ->
-    let doc = with_id new_id Query.(Modifier.insert (Modifier.compile ?filters change) (Matcher.compile q.selector)) in
+  | [] when upsert ->
+    let doc = with_id new_id Query.Modifier.(insert (compile ?filters change) (Lazy.force selected)) in
     ignore (Live.write c (fun data -> Minimongo.insert data doc));
     outcome ~upserted:doc [ (None, doc) ]
   | changed -> outcome changed
 
 let take c selector options =
-  Options.(only take) options;
-  let taken = Live.write c (fun data -> Minimongo.take data (Options.query selector options)) in
+  Choices.(only take) options;
+  let taken = Live.write c (fun data -> Minimongo.take data (Choices.query selector options)) in
   obj [| ("count", int (List.length taken)); ("was", match taken with [] -> null | doc :: _ -> any doc) |]
 
 (* ---- reading ---------------------------------------------------------------------------------- *)
 
 let cursor c selector options =
-  Options.(only find) options;
-  any (Minimongo.of_query (Live.data c) (Options.query selector options))
+  Choices.(only find) options;
+  any (Minimongo.of_query (Live.data c) (Choices.query selector options))
 
-let show doc selector options big = value (Observer.project (Observer.query (Options.query selector options)) doc) big
+let show doc selector options big = value (Observer.project (Observer.query (Choices.query selector options)) doc) big
 let fetch cursor big = values big (Minimongo.fetch cursor)
 
 let how_many cursor =
@@ -80,7 +82,7 @@ let aggregate c stages other big =
     if not (List.memq c !seen) then seen := c :: !seen;
     Live.data c
   in
-  let docs = match Minimongo.aggregate ~others:find (Live.data c) (Options.documents stages) with docs -> Ok docs | exception e -> Error e in
+  let docs = match Minimongo.aggregate ~others:find (Live.data c) (Choices.documents stages) with docs -> Ok docs | exception e -> Error e in
   List.iter Live.let_know !seen;
   match docs with Ok docs -> values big docs | Error e -> raise e
 
@@ -89,14 +91,12 @@ let aggregate c stages other big =
 let id_index = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ]
 
 let create_index c keys options =
-  Options.only [ "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds" ] options;
-  match if is keys "string" || is_array keys then Options.sort keys else Value.document keys with
-  | Document [ ("_id", _) ] -> text "_id_"
-  | keys ->
-    let spec = Query.Key.of_description (Document (("key", keys) :: Bson.fields (Options.shape options))) in
-    Minimongo.ensure_index (Live.data c) ~name:spec.name ~keys:spec.keys ~unique:spec.unique ~sparse:spec.sparse
-      ?partial:(Option.map fst spec.partial) ?expire_after:spec.expire_after;
-    text spec.name
+  Choices.only [ "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds" ] options;
+  let keys = if is keys "string" || is_array keys then Choices.sort keys else Value.document keys in
+  let spec = Query.Key.of_description (Document (("key", keys) :: Bson.fields (Choices.shape options))) in
+  Minimongo.ensure_index (Live.data c) ~name:spec.name ~keys:spec.keys ~unique:spec.unique ~sparse:spec.sparse
+    ?partial:(Option.map fst spec.partial) ?expire_after:spec.expire_after;
+  text spec.name
 
 let drop_index c name =
   if String.equal (to_text name) "_id_" then Refused.refuse 72 "cannot drop _id index";
@@ -141,40 +141,41 @@ let matcher selector =
 
 (* what [$] stands for in a document, by the [selector] among the options *)
 let position options =
-  match Options.given options "selector" with
+  match Choices.given options "selector" with
   | v when nothing v -> fun _ -> None
   | v -> Query.Matcher.(position (compile (Value.selector v)))
 
 let updater change options =
-  Options.only [ "arrayFilters"; "selector"; "useBigInt64" ] options;
-  let change = Query.Modifier.compile ?filters:(Options.filters options) (Value.of_js change) and position = position options in
+  Choices.only [ "arrayFilters"; "selector"; "useBigInt64" ] options;
+  let change = Query.Modifier.compile ?filters:(Choices.filters options) (Value.of_js change) and position = position options in
   one (fun doc ->
       let doc = Value.document doc in
-      value (Query.Modifier.apply ?position:(position doc) change doc) (Options.given options "useBigInt64"))
+      value (Query.Modifier.apply ?position:(position doc) change doc) (Choices.given options "useBigInt64"))
 
 let projector projection options =
-  Options.only [ "selector"; "useBigInt64" ] options;
-  let projection = Query.Projection.compile (Options.shape projection) and position = position options in
+  Choices.only [ "selector"; "useBigInt64" ] options;
+  let projection = Query.Projection.compile (Choices.shape projection) and position = position options in
   one (fun doc ->
       let doc = Value.document doc in
-      value (Query.Projection.apply ?position:(position doc) projection doc) (Options.given options "useBigInt64"))
+      value (Query.Projection.apply ?position:(position doc) projection doc) (Choices.given options "useBigInt64"))
 
 (* The given objects themselves, in their new order. *)
 let sort docs order limit =
-  let order = Query.Sorter.compile (Options.sort order) in
+  let order = Query.Sorter.of_find (Choices.sort order) and docs = to_list docs in
   let top (path, _) = List.hd (String.split_on_char '.' path) in
   let keys = Value.part (Some (List.map top (Query.Sorter.fields order))) in
-  of_list (Query.Sorter.sort_by ?limit:(if nothing limit then None else Some (to_int limit)) order keys (List.to_seq (to_list docs)))
+  let docs = if Query.Sorter.backwards order then List.rev docs else docs in
+  of_list (Query.Sorter.sort_by ?limit:(if nothing limit then None else Some (to_int limit)) order keys (List.to_seq docs))
 
 let aggregate_documents docs stages collections big =
-  let stages = Options.documents stages in
+  let stages = Choices.documents stages in
   let read name =
-    let all = lazy (Options.documents (Options.given collections name)) in
+    let all = lazy (Choices.documents (Choices.given collections name)) in
     fun selector -> List.to_seq (List.filter Query.Matcher.(matches (compile selector)) (Lazy.force all))
   in
-  let pipeline = Query.Aggregate.compile ~read stages in
-  let part = Value.ordered_part (Query.Aggregate.fields stages) in
-  values big (List.of_seq (Query.Aggregate.run pipeline (Seq.map part (List.to_seq (to_list docs)))))
+  let pipeline = Query.Aggregate.compile stages in
+  let part = Value.ordered_part (Query.Aggregate.fields pipeline) in
+  values big (Query.Aggregate.run ~read pipeline (Seq.map part (List.to_seq (to_list docs))))
 
 let compare_values a b = int (Bson.compare (Value.of_js a) (Value.of_js b))
 let clone v = if is v "object" then Value.to_js ~big:true (Value.of_js v) else v
@@ -232,7 +233,7 @@ let () =
        ("start", one (fun c -> any (Live.start c)));
        ("commit", two (fun c t -> Live.commit c t; undefined));
        ("rollBack", two (fun c t -> Live.roll_back c t; undefined));
-       ("only", two (fun known options -> Options.only (List.map to_text (to_list known)) options; undefined));
+       ("only", two (fun known options -> Choices.only (List.map to_text (to_list known)) options; undefined));
        ("matcher", one matcher);
        ("updater", two updater);
        ("projector", two projector);

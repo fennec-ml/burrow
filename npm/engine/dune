@@ -1,8 +1,8 @@
 ; The pure part of Burrow for JavaScript. The sources are those of lib/core, compiled once more here, where stdlib/ has what
-; JavaScript brings along itself: that and the runtime below make it 90 KB instead of 120 when compressed.
+; JavaScript brings along itself. That and the runtime below make it a quarter smaller.
 
 (copy_files#
- (files ../../lib/core/{bson,decimal,base64,json,ejson,backend,fanout,observer,minimongo}.{ml,mli}))
+ (files ../../lib/core/*.{ml,mli}))
 
 (copy_files#
  (files ../../lib/core/query/*.{ml,mli}))
@@ -10,11 +10,18 @@
 (copy_files#
  (files stdlib/*.ml))
 
-; Key_codec is for indexes on a disk, and Query only names it.
+; What is left out is for a disk or a network. Query names Key_codec, and nothing here uses it.
 
 (executable
  (name engine)
- (modules :standard \ key_codec)
+ (modules
+  :standard
+  \
+  burrow_core
+  gridfs
+  key_codec
+  memory
+  url)
  (modes js)
  (flags
   (:standard -no-alias-deps -w -49))

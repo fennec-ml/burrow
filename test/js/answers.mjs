@@ -41,24 +41,26 @@ const said = (answer) => {
   }
 };
 
-// what the lite edition has to refuse: expressions, those that make a field of a projection too, and pipelines
-const computed = (field) => /^("|\{"\$(?!slice|elemMatch|number))/.test(JSON.stringify(field));
-const beyondLite = ({ q, u, fields = {} }) => /"\$expr"/.test(JSON.stringify(q)) || Array.isArray(u) || Object.values(fields).some(computed);
+// What the lite edition does not have: expressions, those that make a field of a projection too, and pipelines. Of these it says
+// so, unless something else is wrong with them as well. Beside a.$ a $slice is an expression too.
+const kept = (field) => /^(-?[\d.]+|true|false|\{"\$(elemMatch":.*|slice":(-?\d+|\[-?\d+,\d+\]))\})$/.test(JSON.stringify(field));
+const beyondLite = ({ q, u, fields = {} }) =>
+  /"\$expr"/.test(JSON.stringify(q)) || Array.isArray(u) || !Object.values(fields).every(kept) || /\.\$":.*"\$slice"/.test(JSON.stringify(fields));
 
 let asked = 0;
 const wrong = [];
 const ask = (what, topic, answer, part = (v) => v) => {
   for (const [question, answered] of questions(topic)) {
     asked++;
-    const parsed = JSON.parse(question), burrow = said(() => answer(typed(parsed)));
-    const mongod = lite && beyondLite(parsed) ? "refused with 224" : expected(answered, part);
-    if (burrow !== mongod) wrong.push(`${what}: ${question}\n    mongod ${mongod}\n    burrow ${burrow}`);
+    const parsed = JSON.parse(question), burrow = said(() => answer(typed(parsed))), mongod = expected(answered, part);
+    const missing = lite && burrow === "refused with 224" && beyondLite(parsed);
+    if (burrow !== mongod && !missing) wrong.push(`${what}: ${question}\n    mongod ${mongod}\n    burrow ${burrow}`);
   }
 };
 
 const documents = Object.fromEntries(Object.entries(JSON.parse(read("documents.json"))).map(([name, docs]) => [name, typed(docs)]));
 const db = new Database({ useBigInt64: true });
-for (const name of ["docs", "others", "values", "places"]) db.collection(name).insertMany(documents[name]);
+for (const name of ["docs", "others", "values", "places", "lists"]) db.collection(name).insertMany(documents[name]);
 
 // ---- finding
 
@@ -68,18 +70,39 @@ const query = (q) => {
 };
 const found = (q, docs) => (q.fields ? docs : docs.map((doc) => doc._id));
 
+const indexed = (name, fields) => {
+  const c = new Collection(name, { useBigInt64: true });
+  c.insertMany(documents[name]);
+  for (const field of fields) c.createIndex(field);
+  return c;
+};
+
 const finding = (topic, name, indexes) => {
-  ask(`${name}, bare`, topic, (q) => found(q, db.collection(name).find(...query(q)).fetch()));
-  const indexed = new Collection(name, { useBigInt64: true });
-  indexed.insertMany(documents[name]);
-  indexes.forEach((field) => indexed.createIndex(field));
-  ask(`${name}, with indexes`, topic, (q) => found(q, indexed.find(...query(q)).fetch()));
-  ask(`${name}, plain objects`, topic, (q) => found(q, find(documents[name], q.q ?? {}, { ...query(q)[1], useBigInt64: true })));
+  const bare = db.collection(name), quick = indexed(name, indexes);
+  ask(`${topic}, bare`, topic, (q) => found(q, bare.find(...query(q)).fetch()));
+  ask(`${topic}, with indexes`, topic, (q) => found(q, quick.find(...query(q)).fetch()));
+  ask(`${topic}, plain objects`, topic, (q) => found(q, find(documents[name], q.q ?? {}, { ...query(q)[1], useBigInt64: true })));
 };
 
 finding("values", "values", ["a"]);
 finding("find", "docs", ["age", "name", "tags", "addr.city", "emails.address", "n"]);
+finding("projection", "docs", ["n", "tags", "a.b"]);
+finding("sort", "lists", ["a.b", "a.c", "n"]);
 ask("places", "geo", (q) => found(q, db.collection("places").find(...query(q)).fetch()));
+for (const c of [db.collection("docs"), indexed("docs", ["age", "tags", "a.b"])]) ask("distinct", "distinct", ({ key, q = {} }) => c.distinct(key, q));
+
+const done = (f) => {
+  try {
+    f();
+    return true;
+  } catch (error) {
+    return error.code;
+  }
+};
+ask("what an index refuses", "indexes", ({ indexes, docs = [] }) => {
+  const c = new Collection("i");
+  return { indexes: indexes.map(({ key, ...options }) => done(() => c.createIndex(key, options))), docs: docs.map((d, _id) => done(() => c.insert({ _id, ...d }))) };
+});
 
 // ---- changing
 

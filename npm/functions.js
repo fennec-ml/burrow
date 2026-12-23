@@ -12,10 +12,11 @@ export const compare = (a, b) => engine.compare(a, b);
 export const find = (docs, selector, { sort: order, skip = 0, limit = 0, projection, useBigInt64, ...options } = {}) => {
   engine.only([], options);
   const end = limit ? skip + limit : undefined;
-  let found = [...docs].filter(engine.matcher(selector));
+  const isFound = engine.matcher(selector), shown = projection && engine.projector(projection, { selector, useBigInt64 });
+  let found = [...docs].filter(isFound);
   if (order) found = engine.sort(found, order, end);
   if (skip || limit) found = found.slice(skip, end);
-  return projection ? found.map(engine.projector(projection, { selector, useBigInt64 })) : found;
+  return shown ? found.map(shown) : found;
 };
 
 export const aggregate = (docs, stages, { collections, useBigInt64, ...options } = {}) => {

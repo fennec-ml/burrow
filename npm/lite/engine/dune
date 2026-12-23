@@ -6,7 +6,14 @@
 
 (executable
  (name engine)
- (modules :standard \ key_codec)
+ (modules
+  :standard
+  \
+  burrow_core
+  gridfs
+  key_codec
+  memory
+  url)
  (modes js)
  (flags
   (:standard -no-alias-deps -w -49))

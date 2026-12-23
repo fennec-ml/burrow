@@ -195,7 +195,7 @@ await test("indexes", () => {
   const c = filled();
   equal(c.createIndex("name", { unique: true }), "name_1");
   equal(c.createIndex({ age: -1, "in.city": 1 }), "age_-1_in.city_1");
-  same(c.createIndexes([{ key: { tags: 1 }, name: "t" }, { key: { _id: 1 } }]), ["t", "_id_"]);
+  same(c.createIndexes([{ key: { tags: 1 }, name: "t" }, { key: { _id: 1 } }]), ["t", "_id_1"]);
   same(c.indexes().map((index) => index.name).sort(), ["_id_", "age_-1_in.city_1", "name_1", "t"]);
   refused(11000, () => c.insert({ name: "Ada" }));
   refused(11000, () => c.update("g", { $set: { name: "Ada" } }));

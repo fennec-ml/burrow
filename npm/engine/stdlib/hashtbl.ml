@@ -9,6 +9,7 @@ let create (_ : int) : (string, 'v) t = Table.create ()
 let find_opt (t : (string, 'v) t) key = Table.find_opt t key
 let mem (t : (string, 'v) t) key = Table.mem t key
 let replace (t : (string, 'v) t) key v = Table.replace t key v
+let add = replace (* one for each key is all that is asked of it here *)
 let remove (t : (string, 'v) t) key = Table.remove t key
 let fold f (t : (string, 'v) t) acc = List.fold_left (fun acc (key, v) -> f key v acc) acc (Table.bindings t)
 
@@ -24,10 +25,13 @@ module type S = sig
   type 'v t
 
   val create : int -> 'v t
+  val find : 'v t -> key -> 'v
   val find_opt : 'v t -> key -> 'v option
   val mem : 'v t -> key -> bool
   val add : 'v t -> key -> 'v -> unit
   val replace : 'v t -> key -> 'v -> unit
+  val iter : (key -> 'v -> unit) -> 'v t -> unit
+  val fold : (key -> 'v -> 'acc -> 'acc) -> 'v t -> 'acc -> 'acc
 end
 
 module Make (Key : HashedType) : S with type key = Key.t = struct
@@ -37,7 +41,10 @@ module Make (Key : HashedType) : S with type key = Key.t = struct
   let create (_ : int) : 'v t = Table.create ()
   let alike (t : 'v t) key = Option.value ~default:[] (Table.find_opt t (Key.hash key))
   let find_opt t key = Option.map snd (List.find_opt (fun (k, _) -> Key.equal key k) (alike t key))
+  let find t key = match find_opt t key with Some v -> v | None -> raise Not_found
   let mem t key = List.exists (fun (k, _) -> Key.equal key k) (alike t key)
   let add t key v = Table.replace t (Key.hash key) ((key, v) :: alike t key)
   let replace t key v = Table.replace t (Key.hash key) ((key, v) :: List.filter (fun (k, _) -> not (Key.equal key k)) (alike t key))
+  let iter f t = List.iter (fun (_, alike) -> List.iter (fun (key, v) -> f key v) alike) (Table.bindings t)
+  let fold f t acc = List.fold_left (fun acc (_, alike) -> List.fold_left (fun acc (key, v) -> f key v acc) acc alike) acc (Table.bindings t)
 end
