@@ -3,8 +3,9 @@
 #ifndef BURROW_ARENA_H
 #define BURROW_ARENA_H
 
-#include <stdlib.h>
 #include <string.h>
+
+#include "held.h"
 
 typedef struct arena { struct arena *next; size_t used, room; unsigned char at[]; } arena;
 

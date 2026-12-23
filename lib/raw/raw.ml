@@ -6,6 +6,7 @@ external copy : int -> int -> string = "burrow_raw_copy"
 let document t = copy t.at t.size
 let key t = copy t.key t.key_size
 
+external held : unit -> int = "burrow_raw_held" [@@noalloc]
 external seed : int -> unit = "burrow_raw_seed" [@@noalloc]
 external decode_bytes : string array -> int -> int -> int -> string list option -> Bson.t = "burrow_raw_decode"
 

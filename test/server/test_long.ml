@@ -91,6 +91,21 @@ let%test_unit "a command makes the memory grow by so much and no more" =
       refused 146 (fun () -> run command);
       is "the next one" "ok" (Float 1.) (run [ ("ping", i 1) ]))
 
+(* to sort and to group is done in C, with memory that OCaml's collector knows nothing of *)
+let%test_unit "what a query holds outside of OCaml's heap counts, too" =
+  with_server ~max_command_memory:4_000_000 (fun server ->
+      let run = Client.run (server.connect ()) ~db:"t" in
+      let documents k = List.init 10_000 (fun n -> d [ ("_id", i ((10_000 * k) + n)); ("text", s (Printf.sprintf "%040d" (((10_000 * k) + n) * 7919 mod 100_003))) ]) in
+      let insert k = run [ ("insert", s "many"); ("documents", l (documents k)) ] in
+      for k = 0 to 9 do is "inserted" "n" (i 10_000) (insert k) done;
+      let first pipeline = [ ("aggregate", s "many"); ("pipeline", l (pipeline @ [ d [ ("$limit", i 1) ] ])); ("cursor", d []) ] in
+      let group field = d [ ("$group", d [ ("_id", field); ("n", d [ ("$sum", i 1) ]) ]) ] in
+      List.iter
+        (fun (what, command) -> check_raises what (function Query.Refused.Refused (146, _) -> true | _ -> false) (fun () -> run command))
+        [ ("a group", first [ group (s "$text") ]); ("a sort", [ ("find", s "many"); ("sort", d [ ("text", i 1); ("_id", i 1) ]) ]);
+          ("a distinct", [ ("distinct", s "many"); ("key", s "text") ]) ];
+      is "what holds little" "cursor.firstBatch.0.n" (i 100_000) (run (first [ group Null ])))
+
 let%test_unit "what is wide takes no longer for each of its fields" =
   with_client (fun _ run ->
       let n = 20_000 in

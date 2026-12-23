@@ -5,9 +5,9 @@
 #include <caml/memory.h>
 #include <errno.h>
 #include <stddef.h>
-#include <stdlib.h>
 
 #include "asked.h"
+#include "held.h"
 #include "key.h"
 #include "queue.h"
 #include "seen.h"

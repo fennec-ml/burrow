@@ -6,6 +6,7 @@
 
 #include "column.h"
 #include "filter.h"
+#include "held.h"
 #include "key.h"
 #include "scan.h"
 

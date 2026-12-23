@@ -82,6 +82,9 @@ val settle : t -> Clock.time -> bool
 val backup : t -> dir:string -> compact:bool -> unit
 (** A copy of the state of this moment into [dir], while others read and write. *)
 
+val held : unit -> int
+(** The bytes that queries in this domain hold outside of OCaml's heap, in whatever database: for their groups, and to sort. *)
+
 type usage = {
   used_bytes : int64;  (** what the file has grown to *)
   free_bytes : int64;  (** how much of that was freed, and is written to again before the file grows on *)

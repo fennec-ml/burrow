@@ -17,6 +17,7 @@ type t = {
   memory : int;
   mutable heap : int; (* when its turn began, or -1 in its first one *)
   mutable allocated : int; (* the same, by this domain so far *)
+  mutable held : int; (* and by its queries outside of the heap *)
   mutable grown : int; (* in all of its turns *)
   mutable over : bool;
 }
@@ -27,7 +28,7 @@ let start ?(takes_long = ignore) ?(memory = max_int) () =
   Pace.turns := 16;
   let now = Unix.gettimeofday () and ended, end_it = Eio.Promise.create () in
   { id = Atomic.fetch_and_add numbers 1; since = now; deadline = infinity; takes_long; long = false; ended; end_it; also = ignore; steps = 16; stride = 16;
-    looked = now; rested = now; waited = 0.; memory; heap = -1; allocated = 0; grown = 0; over = false }
+    looked = now; rested = now; waited = 0.; memory; heap = -1; allocated = 0; held = 0; grown = 0; over = false }
 
 let limit t seconds = t.deadline <- Float.min t.deadline (t.since +. seconds)
 
@@ -59,9 +60,9 @@ let heap () = (Gc.quick_stat ()).heap_words * word
 let allocated () = let _, _, words = Gc.counters () in int_of_float words * word
 
 (* What its turns add to the heap and nobody takes away again is what it holds, more or less: others allocate in turns of their own. Those in other domains
-   do so at the same time, but it cannot be more than was allocated here. *)
+   do so at the same time, but it cannot be more than was allocated here. What a sort or a group collects in C is not in the heap. *)
 let weigh t =
-  if t.heap >= 0 then t.grown <- max 0 (t.grown + min (heap () - t.heap) (allocated () - t.allocated));
+  if t.heap >= 0 then t.grown <- max 0 (t.grown + min (heap () - t.heap) (allocated () - t.allocated) + Burrow.Store.held () - t.held);
   if t.grown > t.memory then end_ t 146 (Printf.sprintf "the command would use more than %d MB of memory" (t.memory / 1024 / 1024))
 
 let make_room t =
@@ -72,6 +73,7 @@ let make_room t =
   Pace.turns := turns;
   t.heap <- heap ();
   t.allocated <- allocated ();
+  t.held <- Burrow.Store.held ();
   t.rested <- Unix.gettimeofday ();
   t.looked <- t.rested;
   check_at t t.rested

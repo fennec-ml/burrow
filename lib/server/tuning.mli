@@ -13,7 +13,7 @@ type t = {
   mutable sha256_rounds : int;  (** of the credentials that are made from now on *)
   mutable localhost_exception : bool;  (** while there is no user, whoever is at this machine can make the first one *)
   mutable needs_version : bool;  (** commands without an [apiVersion] are refused *)
-  mutable command_memory : int;  (** the bytes that one command may make the heap of this process grow by *)
+  mutable command_memory : int;  (** the bytes that one command may make this process grow by *)
   changed : Eio.Condition.t;  (** what waits for a time that is set here begins to wait anew *)
 }
 

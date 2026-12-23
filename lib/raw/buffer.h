@@ -4,8 +4,9 @@
 #define BURROW_BUFFER_H
 
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
+
+#include "held.h"
 
 typedef struct { uint8_t *at; size_t size, room; } buffer;
 

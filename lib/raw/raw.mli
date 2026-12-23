@@ -29,3 +29,6 @@ val document : t -> string
 (** The bytes of the document. *)
 
 val key : t -> string
+
+val held : unit -> int
+(** The bytes that this domain holds here, in the queries that it has begun and not ended: more or less, for they can go on in another one. *)

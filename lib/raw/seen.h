@@ -6,9 +6,8 @@
 #ifndef BURROW_SEEN_H
 #define BURROW_SEEN_H
 
-#include <stdlib.h>
-
 #include "hash.h"
+#include "held.h"
 #include "lmdb.h"
 
 typedef struct { bytes at; uint32_t size, hash; } known;

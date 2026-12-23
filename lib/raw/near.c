@@ -8,11 +8,11 @@
 #include <caml/fail.h>
 #include <caml/memory.h>
 #include <errno.h>
-#include <stdlib.h>
 
 #include "apart.h"
 #include "asked.h"
 #include "found.h"
+#include "held.h"
 #include "path.h"
 #include "queue.h"
 #include "seen.h"

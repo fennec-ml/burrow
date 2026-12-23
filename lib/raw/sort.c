@@ -8,9 +8,9 @@
 #include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/memory.h>
-#include <stdlib.h>
 
 #include "collate.h"
+#include "held.h"
 #include "key.h"
 #include "lines.h"
 #include "queue.h"

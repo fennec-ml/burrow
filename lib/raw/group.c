@@ -6,13 +6,13 @@
 #include <caml/fail.h>
 #include <caml/memory.h>
 #include <math.h>
-#include <stdlib.h>
 
 #include "arena.h"
 #include "collate.h"
 #include "compare.h"
 #include "found.h"
 #include "heap.h"
+#include "held.h"
 #include "key.h"
 #include "seen.h"
 

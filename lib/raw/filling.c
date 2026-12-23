@@ -9,13 +9,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 #include "arena.h"
 #include "collate.h"
 #include "env.h"
+#include "held.h"
 #include "key.h"
 #include "lines.h"
 #include "place.h"
