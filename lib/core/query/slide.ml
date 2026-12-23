@@ -1,0 +1,172 @@
+open Refused
+
+type t = { add : Bson.t -> unit; remove : Bson.t -> unit; result : unit -> Bson.t }
+
+let of_fold make () =
+  let f : Fold.t = make () in
+  { add = f.add; remove = ignore; result = f.result }
+
+(* ---- numbers -------------------------------------------------------------------------------- *)
+
+(* a sum of longs that fits is an int here *)
+let total result () =
+  let t = Total.make () in
+  { add = Total.add t; remove = Total.remove t; result = (fun () -> match result t with Bson.Int64 n -> Num.of_int64 n | v -> v) }
+
+let sum = total Total.sum
+let average = total (fun t -> if Total.count t = 0 then Null else Num.over (Total.sum t) (Int (Total.count t)))
+
+let count () =
+  let n = ref 0 in
+  { add = (fun _ -> incr n); remove = (fun _ -> decr n); result = (fun () -> Int !n) }
+
+let deviation ~sample () =
+  let sum = ref (Total.floats ()) and squares = ref (Total.floats ()) and n = ref 0. and wild = ref 0 in
+  let change by v =
+    match Bson.as_float v with
+    | Some x when Float.is_finite x ->
+      if !n +. by = 0. then (sum := Total.floats (); squares := Total.floats (); n := 0.)
+      else begin
+        let off = (!n *. x) -. Total.float !sum in
+        if !n > 0. then Total.add_float !squares (off *. off *. by /. (!n *. (!n +. by)));
+        Total.add_float !sum (x *. by);
+        n := !n +. by
+      end
+    | Some _ -> wild := !wild + int_of_float by
+    | None -> ()
+  in
+  let result () : Bson.t =
+    let by = if sample then !n -. 1. else !n in
+    if !wild > 0 || by <= 0. then Null else if !n = 1. then Int 0 else Float (sqrt (Float.max 0. (Total.float !squares) /. by))
+  in
+  { add = change 1.; remove = change (-1.); result }
+
+(* An infinity or NaN is no part of the means, and counts only for as long as it is there: {!Total} takes it away again. *)
+let covariance ~sample () =
+  let xs = Total.make () and ys = Total.make () and products = Total.make () and n = ref 0 in
+  let mean t : Bson.t = if !n = 0 then Int 0 else Num.over (Total.sum t) (Int !n) in
+  let is_finite v = match Bson.as_float v with Some f -> Float.is_finite f | None -> false in
+  let plain v = match Bson.as_float v with Some f when Float.is_nan f -> Bson.Float f | _ -> v in
+  let pair change wild = function
+    | Bson.Array [ x; y ] when Num.is_number x && Num.is_number y ->
+      if is_finite x && is_finite y then change x y else wild products (Num.plus (plain x) (plain y))
+    | _ -> ()
+  in
+  let add x y =
+    let off = Num.minus x (mean xs) in
+    incr n;
+    Total.add xs x;
+    Total.add ys y;
+    Total.add products (Num.times off (Num.minus y (mean ys)))
+  in
+  let remove x y =
+    let off = Num.minus y (mean ys) in
+    decr n;
+    Total.remove xs x;
+    Total.remove ys y;
+    Total.remove products (Num.times (Num.minus x (mean xs)) off)
+  in
+  let result () : Bson.t =
+    let by = if sample then !n - 1 else !n in
+    if by <= 0 then Null else if !n = 1 then Float 0. else Num.over (Total.sum products) (Int by)
+  in
+  { add = pair add Total.add; remove = pair remove Total.remove; result }
+
+(* ---- the ends of an order ------------------------------------------------------------------------ *)
+
+(* [each] gives what counts of a value *)
+let sorted ~each compare result () =
+  let all = Sorted.make compare in
+  { add = each (Sorted.add all); remove = each (Sorted.remove all); result = (fun () -> result all) }
+
+let known f v = if not (Fold.nothing v) then f v
+let some n all at : Bson.t = Array (List.init (Int.min n (Sorted.size all)) at)
+let min_n n = sorted ~each:known Bson.compare (fun all -> some n all (Sorted.get all))
+let max_n n = sorted ~each:known Bson.compare (fun all -> some n all (fun i -> Sorted.(get all (size all - 1 - i))))
+let alone slide () = let t = slide () in { t with result = (fun () -> match t.result () with Array (v :: _) -> v | _ -> Null) }
+let min = alone (min_n 1)
+let max = alone (max_n 1)
+
+let in_turn _ _ = 0
+let itself f v = f v
+let first ?(compare = in_turn) n f = sorted ~each:itself compare (fun all -> some n all (fun i -> f (Sorted.get all i)))
+
+let last ?(compare = in_turn) n f =
+  sorted ~each:itself compare (fun all ->
+      let size = Sorted.size all in
+      some n all (fun i -> f (Sorted.get all (size - Int.min n size + i))))
+
+let percentiles ps make =
+  let each f v = match Bson.as_float v with Some x when not (Float.is_nan x) -> f x | _ -> () in
+  sorted ~each Float.compare (fun all -> Fold.at_percentiles ps make (Sorted.size all) (Sorted.get all))
+
+(* ---- all of them ------------------------------------------------------------------------------------- *)
+
+let present f v = if v != Fold.missing then f v
+let items all = List.init (Sorted.size all) (Sorted.get all)
+let push = sorted ~each:present in_turn (fun all -> Array (items all))
+
+let distinct all : Bson.t =
+  let rec go = function a :: (b :: _ as rest) when Bson.equal a b -> go rest | a :: rest -> a :: go rest | [] -> [] in
+  Array (go (items all))
+
+let add_to_set = sorted ~each:present Bson.compare distinct
+let union = sorted ~each:(Fold.elements "$setUnion") Bson.compare distinct
+let concat = sorted ~each:(Fold.elements "$concatArrays") in_turn (fun all -> Array (items all))
+
+(* ---- curves ------------------------------------------------------------------------------------------------ *)
+
+let point : Bson.t -> Bson.t * Bson.t = function Array [ x; y ] -> (x, y) | _ -> (Null, Null)
+
+(* the x of both kinds as numbers, and a difference of dates in milliseconds *)
+let x_of op ~unit ~(codes : int * int * int) (x : Bson.t) : Bson.t =
+  let with_unit, date, neither = codes in
+  match (x, unit) with
+  | Date ms, Some _ -> Int64 ms
+  | _, Some _ -> refuse with_unit "%s with 'unit' expects the sortBy field to be a date" op
+  | Date _, None -> refuse date "%s where the sortBy is a date requires a 'unit'" op
+  | v, None -> if Num.is_number v then v else refuse neither "%s expects the sortBy field to be numeric" op
+
+let derivative ~unit () =
+  let points = Sorted.make in_turn in
+  let y_of (y : Bson.t) : Bson.t =
+    match y with
+    | Date ms -> Int64 ms
+    | y when Fold.nothing y -> refuse 5624903 "$derivative input must not be null or missing"
+    | y -> if Num.is_number y then y else refuse 14 "$derivative cannot subtract values of type %s" (Schema.type_name y)
+  in
+  let result () : Bson.t =
+    let size = Sorted.size points in
+    if size < 2 then Null
+    else begin
+      let x1, y1 = Sorted.get points 0 and x2, y2 = Sorted.get points (size - 1) in
+      let x = x_of "$derivative" ~unit ~codes:(5624900, 5624901, 5624902) in
+      let dx = Num.minus (x x2) (x x1) and dy = Num.minus (y_of y2) (y_of y1) in
+      if Bson.compare dx (Int 0) = 0 then Null else match unit with None -> Num.over dy dx | Some unit -> Num.(times (over dy dx) (Float unit))
+    end
+  in
+  { add = (fun v -> Sorted.add points (point v)); remove = (fun v -> Sorted.remove points (point v)); result }
+
+let integral ~unit () =
+  let points = Sorted.make in_turn and sum = Total.make () in
+  let area (x1, y1) (x2, y2) = Num.(over (times (minus x2 x1) (plus y1 y2)) (Int 2)) in
+  let read v =
+    let x, y = point v in
+    let x = x_of "$integral" ~unit ~codes:(5423901, 5423902, 5423902) x in
+    if not (Num.is_number y) then refuse 5423900 "The input value of $integral window function must be a number";
+    (x, y)
+  in
+  let add v =
+    let p = read v in
+    if Sorted.size points > 0 then Total.add sum (area (Sorted.get points (Sorted.size points - 1)) p);
+    Sorted.add points p
+  and remove v =
+    let p = read v in
+    if Sorted.size points > 1 then Total.remove sum (area p (Sorted.get points 1));
+    Sorted.remove points p
+  in
+  let result () =
+    let area : Bson.t = if Sorted.size points < 2 then Int 0 else Total.sum sum in
+    match unit with None -> area | Some unit -> Num.over area (Float unit)
+  in
+  { add; remove; result }

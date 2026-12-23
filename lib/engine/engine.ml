@@ -344,10 +344,14 @@ let distinct t ?tx ?pace c key selector =
   let selector = Query.Matcher.compile selector in
   reading t ?tx ?pace (fun w -> Reader.distinct w c selector key)
 
+let indexes ?tx (c : collection) =
+  let usable i = match tx with Some (Writing w) -> Catalog.usable w i | Some (Reading _) | None -> i.Catalog.ready in
+  List.filter_map (fun (i : Catalog.index) -> if usable i then Some i.spec else None) c.indexes
+
 let aggregate t ?tx ?pace ?vars c stages =
-  let stages, output = Query.Output.split stages in
-  let run w = Reader.aggregate ?most:t.most ?vars w t.catalog c stages in
-  match output with
+  let pipeline = Query.Aggregate.compile ?vars ~indexes:(indexes ?tx c) stages in
+  let run w = Reader.aggregate ?most:t.most ?vars w t.catalog c pipeline in
+  match Query.Aggregate.output pipeline with
   | None -> reading t ?tx ?pace run
   | Some o -> writing t ?tx ?pace (collection t o.into) (fun w -> Write.output t.write w o (run w)); []
 
@@ -382,10 +386,6 @@ let command t (w : Write.work) name what v =
   Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Some (Codec.encode (Bson.doc [ (what, v) ])))
 
 let specs (c : collection) = List.map (fun (i : Catalog.index) -> i.spec) c.indexes
-let indexes ?tx (c : collection) =
-  let usable i = match tx with Some (Writing w) -> Catalog.usable w i | Some (Reading _) | None -> i.Catalog.ready in
-  List.filter_map (fun (i : Catalog.index) -> if usable i then Some i.spec else None) c.indexes
-
 let index_names c = List.map (fun (s : Query.Key.spec) -> s.name) (specs c)
 let validation (c : collection) = c.validation
 let at_a_time = 1000

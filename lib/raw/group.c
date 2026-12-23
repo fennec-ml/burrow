@@ -72,7 +72,7 @@ static enum outcome at_path(value path, raw v, raw *found) {
     if (v.type == ARRAY || v.type == POINTER) return GIVEN_UP;
     int there = v.type == DOCUMENT ? lookup(inside(v), Field(path, 0), &x) : END;
     if (there == BROKEN) return GIVEN_UP;
-    if (there == END) x = (raw){ v.at, 0, NOTHING };
+    if (there == END) x = (raw){ v.at, 0, ABSENT };
     if (there == END || !Is_some(Field(path, 2))) {
       *found = x;
       return DONE;
@@ -104,6 +104,7 @@ static enum outcome step(table *t, state *s, value fold, raw doc) {
   int kind = Tag_val(fold), c;
   if (kind == COUNT) { s->total.sum += Long_val(Field(fold, 0)); s->total.ints++; return DONE; }
   if ((o = at_path(Field(fold, 0), doc, &v)) != DONE) return o;
+  if (v.type == ABSENT) v.type = NOTHING;
   switch (kind) {
     case SUM: case AVERAGE: return add_number(&s->total, v);
     case MIN: case MAX:
@@ -162,7 +163,9 @@ static enum outcome add(table *t, value by, value folds, raw doc) {
   t->key.size = 0;
   for (raw *v = t->found; by != Val_emptylist; by = Field(by, 1), v++) {
     if ((o = at_path(Field(by, 0), doc, v)) != DONE) return o;
-    if (!encode(&t->key, *v)) return GIVEN_UP;
+    raw key = *v;
+    if (t->by > 1 && key.type == ABSENT) key.type = EMPTY; /* not the same as null: a key that no other value has */
+    if (!encode(&t->key, key)) return GIVEN_UP;
   }
   group *g = place(t);
   if (!g) return NO_MEMORY;

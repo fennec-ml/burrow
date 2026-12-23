@@ -344,7 +344,7 @@ let compile ?vars ?filters:(specs = []) (update : Bson.t) =
   match update with
   | Array stages ->
     if specs <> [] then refuse 9 "arrayFilters may not be specified for pipeline-style updates";
-    Pipeline (Aggregate.update ?vars stages)
+    Pipeline (Stage.update ?vars stages)
   | Document fields -> (
     let filters = filters specs in
     match fields with

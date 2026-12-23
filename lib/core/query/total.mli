@@ -9,19 +9,13 @@
 
 type t
 
-type floats = { mutable sum : float; mutable lost : float; mutable plain : float }
-(** A sum, what rounding took from it, and the same without that care, which knows infinities. *)
-
 val make : unit -> t
-
-val given : floats -> ints:int -> longs:int -> doubles:int -> t
-(** Of so many numbers that were added elsewhere in the same way. *)
 
 val add : t -> Bson.t -> unit
 (** What is no number does not count. *)
 
 val remove : t -> Bson.t -> unit
-(** Takes away a number that was added. An infinity or a NaN never goes away again. *)
+(** Takes away a number that was added. *)
 
 val count : t -> int
 
@@ -30,3 +24,15 @@ val sum : t -> Bson.t
 
 val average : t -> Bson.t
 (** A double or a decimal; null without any number. *)
+
+(** {2 Doubles alone} *)
+
+type floats = { mutable sum : float; mutable lost : float; mutable plain : float }
+(** A sum, what rounding took from it, and the same without that care, which knows infinities. *)
+
+val floats : unit -> floats
+val add_float : floats -> float -> unit
+val float : floats -> float
+
+val given : floats -> ints:int -> longs:int -> doubles:int -> t
+(** Of so many numbers of each kind that were added elsewhere in the same way. *)
