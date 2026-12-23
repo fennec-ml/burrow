@@ -37,7 +37,7 @@ let about t : Change_event.about =
 
 (* The logs of those that are not known yet, from a place in each on. *)
 let sources_from t known ~at =
-  Logs.joined known (there t) (fun db engine -> let at = at engine in { db; engine; way = Listeners.hear t.listener ~db engine ~behind:at; at })
+  Logs.joined known (there t) (fun db engine -> let at = at engine in { db; engine; way = Listeners.hear t.listener ~db engine; at })
 
 (* ---- the events of an entry ------------------------------------------------------------------------------ *)
 
@@ -178,6 +178,7 @@ let read t batch sources ~now ~pace ~docs =
 let next t ?(pace = ignore) ~docs () =
   let batch = { events = []; room = docs; bytes = 0 } in
   if docs > 0 && not t.over then begin
+    Listeners.present t.listener @@ fun () ->
     let now = Clock.now () in
     let sources = sources t ~now in
     tell t batch t.rest;

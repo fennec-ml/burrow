@@ -4,10 +4,12 @@ open Support
 module Engine = Burrow.Engine
 module Databases = Burrow.Databases
 
-let with_databases ?(durability = Burrow.Store.No_sync) f =
+let with_databases ?(durability = Burrow.Store.No_sync) ?patience f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. @@ fun () ->
-  Eio.Switch.run @@ fun sw -> f (Databases.at ~sw ~durability (directory ())) (Listeners.make ~sw)
+  Eio.Switch.run @@ fun sw -> f (Databases.at ~sw ~durability (directory ())) (Listeners.make ?patience ~sw ())
+
+let insert dbs db id = let e = Databases.get dbs db in ignore (Engine.insert e (Engine.collection e "c") (d [ ("_id", i id) ]))
 
 type asked = { db : string; collection : string option; options : (string * Bson.t) list; collation : Bson.t option; stages : (string * Bson.t) list }
 
@@ -64,9 +66,25 @@ let happen dbs =
 
 let shown event = Bson.to_string (Codec.decode event)
 
+(* ---- what is heard, and when ---------------------------------------------------------------------------------- *)
+
+let everything = ask ~db:"admin" ~options:whole []
+let ids_of events = List.map (fun event -> Bson.to_string (get "documentKey._id" (Codec.decode event))) events
+let look stream = ids_of (Changes.next stream ~docs:10 ())
+let same_ids what expected got = check_eq what ~show:(String.concat ", ") ~expected:(List.map string_of_int expected) ~got
+
+(* A bell that nobody rings would be noticed only when the time is over. *)
+let hears what expected stream =
+  let start = Unix.gettimeofday () in
+  let some () = match look stream with [] -> None | some -> Some some in
+  let rec hear n = if n <= 0 then [] else match Changes.await stream ~seconds:20. some with None -> [] | Some some -> some @ hear (n - List.length some) in
+  same_ids what expected (hear (List.length expected));
+  let took = Unix.gettimeofday () -. start in
+  check (Printf.sprintf "%s, and at once: %.3f s" what took) (took < 10.)
+
 let%test_unit "each hears what it would have found by itself" =
-  let round (seed, durability) =
-    with_databases ~durability (fun dbs listeners ->
+  let round (seed, durability, patience) =
+    with_databases ~durability ?patience (fun dbs listeners ->
         Random.init seed;
         let begun = Bson.Timestamp { t = int_of_float (Unix.gettimeofday ()); i = 0 } in
         List.iter (fun db -> Engine.keep_log (Databases.get dbs db) (Some Burrow.Oplog.usual)) [ "t"; "u" ];
@@ -104,7 +122,8 @@ let%test_unit "each hears what it would have found by itself" =
             List.iter Changes.close [ stream; alone ])
           streams)
   in
-  List.iter round [ (1, No_sync); (2, No_sync); (3, No_sync); (4, No_sync); (5, Relaxed) ]
+  (* also if they are let go again and again *)
+  List.iter round [ (1, No_sync, None); (2, No_sync, None); (3, No_sync, Some 0.001); (4, No_sync, Some 0.001); (5, Relaxed, None); (6, Relaxed, Some 0.001) ]
 
 let%test_unit "nothing is told before the disk has it, and who only looks does not wait for that" =
   with_databases ~durability:Relaxed (fun dbs listeners ->
@@ -183,5 +202,25 @@ let%test_unit "only those wake up that something is for" =
       Eio.Fiber.all (write :: List.map hear streams);
       (* and each once more when its time is over *)
       check (Printf.sprintf "%d looks" (looks ())) (looks () < 210))
+
+let%test_unit "who has been away for long is not told any more, and misses nothing if he comes" =
+  with_databases ~patience:0.05 (fun dbs listeners ->
+      insert dbs "t" 0;
+      let away = open_ dbs listeners (ask ~collection:"c" []) and all = open_ dbs listeners everything in
+      let waits = open_ dbs listeners (ask ~collection:"c" [ matching [ ("documentKey._id", i 3) ] ]) in
+      List.iter (fun stream -> same_ids "nothing yet" [] (look stream)) [ away; all; waits ];
+      let come () =
+        insert dbs "t" 1;
+        while Listeners.listening listeners > 1 do Eio_unix.sleep 0.01 done;
+        insert dbs "t" 2;
+        same_ids "what was written before and after that" [ 1; 2 ] (look away);
+        check "and he is told again" (Listeners.listening listeners > 1);
+        same_ids "in all databases, too" [ 1; 2 ] (look all);
+        insert dbs "t" 3
+      in
+      Eio.Fiber.both come (fun () -> hears "who waits is there all the time" [ 3 ] waits);
+      hears "once" [ 3 ] away;
+      List.iter Changes.close [ away; all; waits ];
+      check_eq "nobody is left" ~show:string_of_int ~expected:0 ~got:(Listeners.listening listeners))
 
 let () = exit (run ())

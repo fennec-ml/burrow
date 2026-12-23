@@ -6,17 +6,19 @@ type part = { first : int; mutable last : Oplog.place }
 
 (* what a listener hears of one log *)
 type ear = {
-  stages : Change_stages.t;
-  bell : Bell.t;
+  listener : listener;
+  log : log;
+  audience : audience;
+  mutable route : ear Routes.route option; (* none if he is not told any more *)
   since : Oplog.place; (* up to there he has to look by himself *)
   told : part Queue.t;
   mutable newest : part option; (* the last of these *)
 }
 
 (* Those who ask something of an event are together if they see the same of it. To the others it is all one what they would see. *)
-type audience = { options : Change_event.options option; routes : ear Routes.t }
+and audience = { options : Change_event.options option; routes : ear Routes.t }
 
-type log = {
+and log = {
   db : string;
   engine : Engine.t;
   audiences : (string option, audience list) Hashtbl.t; (* by the collection, or none if they hear of all *)
@@ -28,20 +30,19 @@ type log = {
   desert : unit Eio.Promise.u;
 }
 
-type t = { sw : Eio.Switch.t; logs : (string, log) Hashtbl.t }
+and t = { sw : Eio.Switch.t; patience : float; logs : (string, log) Hashtbl.t }
 
-type place = { log : log; audience : audience; route : ear Routes.route }
-
-type listener = {
+and listener = {
   all : t;
   collection : string option;
   options : Change_event.options;
   stages : Change_stages.t;
   bell : Bell.t;
-  mutable places : place list; (* one in each log *)
+  mutable ears : ear ref list; (* one for each log *)
+  mutable seen : float; (* when he was here last: [infinity] as long as he is *)
 }
 
-let make ~sw = { sw; logs = Hashtbl.create 8 }
+let make ?(patience = 60.) ~sw () = { sw; patience; logs = Hashtbl.create 8 }
 
 (* ---- telling ------------------------------------------------------------------------------------------------ *)
 
@@ -53,13 +54,14 @@ let tell ((ear : ear), news) =
    | Some part when news.last.lsn <= part.last.lsn -> ()
    | Some part when news.first = part.last.lsn + 1 || Queue.length ear.told = most_parts -> part.last <- news.last
    | _ -> Queue.add news ear.told; ear.newest <- Some news);
-  Bell.ring ear.bell
+  Bell.ring ear.listener.bell
 
 let audiences log collection = Option.value ~default:[] (Hashtbl.find_opt log.audiences collection)
 let everybody log f = Hashtbl.iter (fun _ -> List.iter (fun { routes; _ } -> Routes.iter f routes)) log.audiences
 
 (* What goes wrong here goes wrong again where the stream reads it, which has to say so. *)
-let lets_pass event ~unknown (ear : ear) = match Change_stages.can_pass ear.stages ~unknown event with is -> is | exception Refused.Refused _ -> true
+let lets_pass event ~unknown { listener; _ } =
+  match Change_stages.can_pass listener.stages ~unknown event with is -> is | exception Refused.Refused _ -> true
 
 let find log e { options; routes } f =
   match Option.map (fun options -> Change_event.of_entry options ~about:Database ~db:log.db log.engine e) options with
@@ -138,20 +140,52 @@ let rec catch_up log ~until =
     catch_up log ~until
   end
 
+let let_go ear =
+  let { listener = { all; collection; _ }; log; audience; _ } = ear in
+  let leave route =
+    ear.route <- None;
+    Routes.remove audience.routes route;
+    if Routes.is_empty audience.routes then begin
+      match List.filter (fun other -> other != audience) (audiences log collection) with
+      | [] -> Hashtbl.remove log.audiences collection
+      | rest -> Hashtbl.replace log.audiences collection rest
+    end;
+    if Hashtbl.length log.audiences = 0 then begin
+      ignore (Eio.Promise.try_resolve log.desert ());
+      match Hashtbl.find_opt all.logs log.db with Some known when known == log -> Hashtbl.remove all.logs log.db | _ -> ()
+    end
+  in
+  Option.iter leave ear.route
+
+(* Most of those who have been away for so long never come again: a program that was killed leaves its streams behind, and like MongoDB
+   a server keeps them for half an hour. A write is not to pay for them all the time. *)
+let let_go_of_absent t log =
+  let before = Unix.gettimeofday () -. t.patience and absent = ref [] in
+  everybody log (fun ear -> if ear.listener.seen < before then absent := ear :: !absent);
+  List.iter let_go !absent
+
 (* What is wrong everybody finds out by himself, and can say so. *)
-let watch log =
+let watch t log =
   let rec go () =
-    match Engine.await log.engine ~seconds:infinity (fun () -> catch_up log ~until:max_int; None) with
-    | None | Some () -> go ()
+    match Engine.await log.engine ~seconds:t.patience (fun () -> catch_up log ~until:max_int; None) with
+    | None | Some () -> let_go_of_absent t log; go ()
     | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-    | exception _ -> everybody log (fun ear -> Bell.ring ear.bell); Eio_unix.sleep 1.; go ()
+    | exception _ -> everybody log (fun ear -> Bell.ring ear.listener.bell); Eio_unix.sleep 1.; go ()
   in
   Eio.Fiber.first go (fun () -> Eio.Promise.await log.deserted)
 
 (* ---- coming and going --------------------------------------------------------------------------------------------- *)
 
-let join all ~collection options stages = { all; collection; options; stages; bell = Bell.make (); places = [] }
-let await l ~seconds look = Bell.wait l.bell ~seconds look
+let join all ~collection options stages = { all; collection; options; stages; bell = Bell.make (); ears = []; seen = Unix.gettimeofday () }
+
+let present l f =
+  if l.seen = infinity then f ()
+  else begin
+    l.seen <- infinity;
+    Fun.protect f ~finally:(fun () -> l.seen <- Unix.gettimeofday ())
+  end
+
+let await l ~seconds look = present l (fun () -> Bell.wait l.bell ~seconds look)
 
 let log_of t ~db engine =
   match Hashtbl.find_opt t.logs db with
@@ -160,7 +194,7 @@ let log_of t ~db engine =
     let at = Engine.oplog_last engine and deserted, desert = Eio.Promise.create () in
     let log = { db; engine; audiences = Hashtbl.create 8; turn = Eio.Mutex.create (); news = Queue.create (); reached = at; at; deserted; desert } in
     Hashtbl.replace t.logs db log;
-    Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> watch log; `Stop_daemon));
+    Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw:t.sw (fun () -> watch t log; `Stop_daemon));
     log
 
 let audience_of log collection options =
@@ -172,19 +206,16 @@ let audience_of log collection options =
     Hashtbl.replace log.audiences collection (audience :: there);
     audience
 
-let leave_one { all; collection; _ } { log; audience; route } =
-  Routes.remove audience.routes route;
-  if Routes.is_empty audience.routes then begin
-    match List.filter (fun other -> other != audience) (audiences log collection) with
-    | [] -> Hashtbl.remove log.audiences collection
-    | rest -> Hashtbl.replace log.audiences collection rest
-  end;
-  if Hashtbl.length log.audiences = 0 then begin
-    ignore (Eio.Promise.try_resolve log.desert ());
-    match Hashtbl.find_opt all.logs log.db with Some known when known == log -> Hashtbl.remove all.logs log.db | _ -> ()
-  end
+(* He is told of what comes from now on. What is there already he looks through by himself. *)
+let enter l ~db engine =
+  let log = log_of l.all ~db engine and selector = Change_stages.selector l.stages in
+  let audience = audience_of log l.collection (if Matcher.is_all selector then None else Some l.options) in
+  let ear = { listener = l; log; audience; route = None; since = log.reached; told = Queue.create (); newest = None } in
+  ear.route <- Some (Routes.add audience.routes selector ear);
+  ear
 
-let leave l = List.iter (leave_one l) l.places; l.places <- []
+let leave l = List.iter (fun ear -> let_go !ear) l.ears; l.ears <- []
+let listening t = Hashtbl.fold (fun _ log n -> let n = ref n in everybody log (fun _ -> incr n); !n) t.logs 0
 
 (* ---- reading what was told ----------------------------------------------------------------------------------------- *)
 
@@ -198,28 +229,29 @@ let rec next_part ear ~after =
 
 let earlier (a : Oplog.place) (b : Oplog.place) = if a.lsn <= b.lsn then a else b
 
-(* This waits for the disk only if another log has something that is later than what is not told yet. *)
-let last log ear ~after ~until =
-  let has_something = after < ear.since.lsn || Option.is_some (next_part ear ~after) in
-  if not has_something then take_saved log;
+(* This waits for the disk only for what was there when he came, and if another log has something that is later than what is not told yet. *)
+let last ear ~after ~until =
+  let log = ear.log in
+  if after < ear.since.lsn then ignore (Engine.oplog_saved log.engine ~least:ear.since);
+  if Option.is_none (next_part ear ~after) then take_saved log;
   if log.at.time < until then catch_up log ~until;
   log.at
 
-let read log ear ~of_ ~after ~upto ~bytes most =
-  let look ~after ~upto = Engine.oplog_read log.engine ~after ~upto ?of_ ~bytes most in
+let read ear ~of_ ~after ~upto ~bytes most =
+  let look ~after ~upto = Engine.oplog_read ear.log.engine ~after ~upto ?of_ ~bytes most in
   if after < ear.since.lsn then look ~after ~upto:(earlier upto ear.since)
   else
     match next_part ear ~after with
     | Some part when part.first <= upto.lsn -> look ~after:(max after (part.first - 1)) ~upto:(earlier upto part.last)
     | _ -> Some ([], upto)
 
-let hear l ~db engine ~(behind : Oplog.place) : Logs.way =
-  let log = log_of l.all ~db engine in
-  let ear = { stages = l.stages; bell = l.bell; since = log.reached; told = Queue.create (); newest = None } in
-  let selector = Change_stages.selector l.stages in
-  let audience = audience_of log l.collection (if Matcher.is_all selector then None else Some l.options) in
-  l.places <- { log; audience; route = Routes.add audience.routes selector ear } :: l.places;
-  if behind.lsn < ear.since.lsn then ignore (Engine.oplog_saved engine ~least:ear.since);
+let hear l ~db engine : Logs.way =
+  let ear = ref (enter l ~db engine) in
+  l.ears <- ear :: l.ears;
   (* some of the names that one can ask for no collection can have *)
   let of_ = Option.bind l.collection (fun name -> match Engine.collection engine name with c -> Some c | exception Refused.Refused _ -> None) in
-  { last = last log ear; read = read log ear ~of_ }
+  let last ~after ~until =
+    if Option.is_none !ear.route then ear := enter l ~db engine;
+    last !ear ~after ~until
+  in
+  { last; read = (fun ~after ~upto ~bytes most -> read !ear ~of_ ~after ~upto ~bytes most) }

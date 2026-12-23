@@ -40,7 +40,7 @@ let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~
     defaults = (if replica_set = None then Defaults.none else Defaults.usual);
     failing = (if test_commands then Some (Failing.make ~topology) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
     snapshots = Snapshots.none (); ways = Hashtbl.create 8; counts = Counts.create (); metrics = Metrics.none (); uses = Index_uses.none ();
-    profiles = Profiles.make ~sw ~usual:profiling databases; listeners = Listeners.make ~sw; arrivals = Arrivals.make ~sw; frozen = Frozen.none (); top = None; ending; end_ }
+    profiles = Profiles.make ~sw ~usual:profiling databases; listeners = Listeners.make ~sw (); arrivals = Arrivals.make ~sw; frozen = Frozen.none (); top = None; ending; end_ }
 
 (* asking for a database that does not exist does not make it *)
 let find t db =
