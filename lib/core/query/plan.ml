@@ -91,7 +91,7 @@ type 'i candidate = {
 let most_points = 200
 
 (* [given]: what is said of every document in the index already *)
-let candidate (facts, all) source { spec; arrays; cut } ~unique ~partly ~given =
+let candidate (facts, all) source { spec; arrays; cut } ~partly ~given =
   let rec bounds taken = function
     | [] -> []
     | column :: rest -> (
@@ -135,7 +135,7 @@ let candidate (facts, all) source { spec; arrays; cut } ~unique ~partly ~given =
     ones = ones 0 bounds;
     in_order = (fun c -> c.arrays = 0 || (List.assq c columns = Anything && anywhere { name = ""; condition = Exists; elements = [] } c));
     narrow = partly || snd (List.hd bounds) <> None;
-    certain = unique && leading = List.length bounds;
+    certain = Key.is_unique spec && leading = List.length bounds;
     exact = all && (not cut) && List.for_all (fun f -> List.exists (fun (g, exact, _) -> f == g && exact) taken || given f) facts }
 
 (* ---- the order ----------------------------------------------------------------------------------------------
@@ -246,10 +246,10 @@ let rec ways t cost sort nodes =
   let of_index i =
     let { spec; cut; _ } as about = t.about i in
     if has_all facts spec then
-      Some (candidate said (Entries i) about ~unique:spec.unique ~partly:(spec.sparse || spec.partial <> None) ~given:(given spec), cut || t.long_ids)
+      Some (candidate said (Entries i) about ~partly:(spec.sparse || spec.partial <> None) ~given:(given spec), cut || t.long_ids)
     else None
   in
-  let records = candidate (if t.by_id then said else ([], nodes = [])) Records { spec = Key.id; arrays = [ 0 ]; cut = t.long_ids } ~unique:true ~partly:false ~given:(fun _ -> false) in
+  let records = candidate (if t.by_id then said else ([], nodes = [])) Records { spec = Key.id; arrays = [ 0 ]; cut = t.long_ids } ~partly:false ~given:(fun _ -> false) in
   let all = if records.certain then [] else List.filter_map of_index t.indexes in
   let plain = List.filter_map (fun ((c : _ candidate), _) -> if c.narrow then Some (way t sort c) else None) all in
   let in_order = if sort = [] then [] else List.filter_map (fun (c, cut) -> ordered t ~cut sort c) (if t.by_id then (records, t.long_ids) :: all else all) in
@@ -315,8 +315,8 @@ let choose t selector order ~reading ~wanted =
   in
   match nodes with
   (* the most frequent query of all, which needs no thought *)
-  | [ Field ("_id", Eq v) ] when t.by_id && (match v with Array _ -> false | _ -> true) -> of_records (point (Key_codec.encode v)) ~backwards:false ~exact:true ~whole:false
-  | _ when Sorter.backwards order || (nodes = [] && sort = []) ->
+  | [ Field ("_id", Eq v) ] when t.by_id && (match v with Array _ -> false | _ -> true) && not (Sorter.natural order) -> of_records (point (Key_codec.encode v)) ~backwards:false ~exact:true ~whole:false
+  | _ when Sorter.natural order || (nodes = [] && sort = []) ->
     of_records everything ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
   | _ -> search t nodes sort ~reading ~wanted
 

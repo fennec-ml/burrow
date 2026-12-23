@@ -261,9 +261,11 @@ let%test_unit "grouping and distinct" =
           let id = match Random.int 5 with 0 -> Bson.Null | 1 -> Bson.doc [ ("x", field ()); ("y", field ()) ] | _ -> field () in
           let fold n = (Printf.sprintf "f%d" n, Bson.doc [ (Random_bson.pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], field ()) ]) in
           let stage = Bson.doc [ ("$group", Bson.doc (("_id", id) :: ("n", Bson.doc [ ("$sum", Int 2) ]) :: List.init (Random.int 4) fold)) ] in
-          (match Query.Grouping.of_stages [ stage ] with
-           | Some (by, []) -> compare_with stage (Fields by) (fun () -> List.of_seq (Query.Aggregate.run (Query.Aggregate.compile [ stage ]) (List.to_seq docs)))
-           | _ -> ());
+          (match Query.Aggregate.compile [ stage ] with
+           | exception Query.Refused.Refused _ -> ()
+           | pipeline ->
+             let in_place (by, _) = compare_with stage (Fields by) (fun () -> Query.Aggregate.run pipeline (List.to_seq docs)) in
+             Option.iter in_place (Query.Aggregate.grouping pipeline));
           let path = Random_bson.path () in
           compare_with (String path) (Values (Query.Path.parse path)) (fun () -> Query.Distinct.values (Query.Path.parse path) (List.to_seq docs))
         done

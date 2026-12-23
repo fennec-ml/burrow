@@ -110,7 +110,11 @@ let changes q =
   let position = Query.Matcher.position (Query.Matcher.compile (field q "q")) before in
   let after = Query.Modifier.apply ?position change before in
   if after == before then B.Null
-  else match Query.Modifier.delta ?position change ~before ~after with Some delta -> Query.Delta.describe ~expanded:true delta | None -> B.str "replace"
+  else
+    match Query.Modifier.delta ?position change ~before ~after with
+    | Some delta when B.same (Query.Delta.apply delta before) after -> Query.Delta.describe ~expanded:true delta
+    | Some _ -> B.str "done again it makes another document"
+    | None -> B.str "replace"
 
 let expression e =
   let shape = B.doc [ ("_id", B.int 0); ("v", e); ("t", B.doc [ ("$type", e) ]) ] in

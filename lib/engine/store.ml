@@ -144,6 +144,16 @@ let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) 
   let scan = Scan.open_ txn.raw ~records how ~at_once parts in
   (scan, hold txn (fun () -> Scan.close scan))
 
+let walk txn db ?at_once ?(rev = false) range =
+  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ] } ]
+
+let first ?(rev = false) txn db =
+  let scan, close = walk txn db ~at_once:1 ~rev everything in
+  let rec go () = if Scan.at_end scan then None else match Scan.next scan None ~most:1 with raw :: _ -> Some raw | [] -> go () in
+  let found = go () in
+  close ();
+  found
+
 (* copied before the caller can write, which would move them; first a few, for often one is enough *)
 let entries_of txn db ?(rev = false) ?(most = max_int) range =
   let at_once = 64 in
@@ -153,4 +163,4 @@ let entries_of txn db ?(rev = false) ?(most = max_int) range =
       let found = List.map (fun raw -> (Raw.key raw, Raw.document raw)) (Scan.next scan None ~most:(min left next)) in
       Seq.append (List.to_seq found) (go (scan, close) (left - List.length found) (min at_once (2 * next))) ()
   in
-  fun () -> go (scan txn ~records:db ~at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ] } ]) most 1 ()
+  fun () -> go (walk txn db ~at_once ~rev range) most 1 ()

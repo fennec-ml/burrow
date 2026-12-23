@@ -123,6 +123,8 @@ let id =
   { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false } ];
     unique = false; sparse = false; partial = None; expire_after = None }
 
+let is_unique t = t.unique || t.name = id.name
+
 let known t all =
   let same a b = Bson.equal (Document (description a)) (Document (description b)) in
   (* two may have the same fields if they hold other documents or refuse others *)

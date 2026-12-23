@@ -21,5 +21,9 @@ val kill_users : Ask.t -> Answer.t
 val pattern_fields : Fields.t
 val kill_patterns : Ask.t -> Answer.t
 
-val listed : Ask.t -> Bson.t list
-(** For [$listLocalSessions]. *)
+val listed : Ask.t -> all:bool -> Bson.t list
+(** For [$listLocalSessions].
+    @param all those of others too *)
+
+val uuid : unit -> string
+(** A random one, of 16 bytes. *)

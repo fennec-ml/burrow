@@ -21,7 +21,7 @@ module Make (S : Backend.S) : sig
   (** Stores a file and returns its id, a new ObjectId. Several can have the same name. *)
 
   val write : t -> ?filename:string -> ?metadata:Bson.t -> (unit -> string option) -> string
-  (** The same for a file that comes in parts of any size, until [None]. Only one piece of it is in memory. It is there when all
+  (** The same for a file that comes in parts of any size, until [None]. About two megabytes of it are in memory. It is there when all
       of it is; if the function raises, nothing of it remains. *)
 
   val get : t -> string -> string option

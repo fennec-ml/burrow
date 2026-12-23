@@ -33,8 +33,11 @@ val nowhere : int
 val first : (Bson.t -> bool) -> Bson.t list -> int
 (** The number of the first that passes, or {!nowhere}. *)
 
-val get : Bson.t -> string -> Bson.t option
+val find : t -> Bson.t -> Bson.t option
 (** Through documents only; [None] when an array is in the way. *)
+
+val get : Bson.t -> string -> Bson.t option
+(** The same for a path that is not worth parsing. *)
 
 val keys : t -> Bson.t -> (Bson.t option -> unit) -> unit
 (** The values that [distinct] and [$lookup] find at the path: each element where there is an array, [None] where the field is
@@ -53,3 +56,7 @@ val arrays : t -> Bson.t -> int
 
 val empty : Bson.t
 (** Stands for the inside of an empty array, which sorts before null. Compare with [==]: [[[]]] has an ordinary one inside. *)
+
+val put : string list -> Bson.t -> Bson.t -> Bson.t
+(** [put names value doc]: with the value at that path, as a stage puts there what it makes. What is no document on the way is
+    replaced by one, an array too. *)

@@ -15,6 +15,12 @@ val centre : all:(string * Bson.t) list -> string * Bson.t -> centre
     the distance on the plane, or radians with [$nearSphere]. *)
 
 val near : centre -> Bson.t -> bool
+(** Of several places in a value the nearest has to be in range. *)
+
+val is_in_range : centre -> float -> bool
 
 val distance : centre -> Bson.t -> float
 (** To the nearest point of a shape; infinite for what is no place. *)
+
+val nearest : centre -> Bson.t -> float * Bson.t
+(** The same, and the place itself. *)

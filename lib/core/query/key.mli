@@ -33,7 +33,10 @@ val known : spec -> spec list -> bool
     @raise Refused.Refused if another has its name, or its keys *)
 
 val id : spec
-(** The one of the [_id]. It is unique, which MongoDB does not say of it either. *)
+(** The one of the [_id], which says nothing of being unique, as in MongoDB. *)
+
+val is_unique : spec -> bool
+(** Whether no two documents can have the same key, as with [unique] and for the [_id]. *)
 
 (** {2 What an index has for a document} *)
 
