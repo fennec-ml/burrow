@@ -78,6 +78,9 @@ val minus : string list -> string list -> string list
 val values : spec -> Bson.t -> of_key:(string -> bool) -> Bson.t list
 (** What the first of a document's keys that passes was made of: a value for each field. *)
 
+val named : spec -> Bson.t list -> (string * Bson.t) list
+(** These values with the names that the keys of the index have. In the place of its texts a text index has a term and its score. *)
+
 val duplicate : spec -> Bson.t list -> 'a
 (** Another document has this key already, which was made of these values.
     @raise Refused.Refused with 11000 *)

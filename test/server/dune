@@ -21,6 +21,7 @@
   test_snapshots
   test_strange
   test_streams
+  test_texts
   test_transactions
   test_users
   test_validation

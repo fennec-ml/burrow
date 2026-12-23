@@ -101,6 +101,7 @@ type t = {
       (** One that has changed goes and comes. Several at once are much less work than one by one. *)
   tidy : table -> bool;  (** after many have come: a part of what makes searching faster, until it says that nothing is left to do *)
   search : asked -> search;  (** @raise Refused.Refused for a language that there is not *)
+  everything : unit -> search;  (** what finds every document that is in it, without a [$text]: for who insists on this index *)
   memory : memory;  (** an empty one *)
 }
 

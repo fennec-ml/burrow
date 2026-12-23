@@ -1,0 +1,664 @@
+# Whole commands about texts, one after the other in one database. Of an answer that is an error there is its number, and of the others nothing that differs
+# from one time or machine to the next.
+
+# ---- making an index
+{"createIndexes": "a", "indexes": [{"key": {"a": "text"}, "name": "a_text"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"listIndexes": "a"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"name":"a_text","weights":{"a":{"$numberInt":"1"}},"default_language":"english","language_override":"language","textIndexVersion":{"$numberInt":"3"}}]}}
+{"createIndexes": "a", "indexes": [{"key": {"a": "text"}, "name": "a_text"}]}
+=> {"numIndexesBefore":{"$numberInt":"2"},"numIndexesAfter":{"$numberInt":"2"},"note":"all indexes already exist"}
+{"createIndexes": "a", "indexes": [{"key": {"_fts": "text", "_ftsx": 1}, "name": "a_text", "weights": {"a": 1}}]}
+=> {"numIndexesBefore":{"$numberInt":"2"},"numIndexesAfter":{"$numberInt":"2"},"note":"all indexes already exist"}
+{"createIndexes": "a", "indexes": [{"key": {"a": "text"}, "name": "other"}]}
+=> {"error":{"$numberInt":"85"}}
+{"createIndexes": "a", "indexes": [{"key": {"b": "text"}, "name": "b_text"}]}
+=> {"error":{"$numberInt":"85"}}
+{"createIndexes": "a", "indexes": [{"key": {"b": "text"}, "name": "a_text"}]}
+=> {"error":{"$numberInt":"85"}}
+{"createIndexes": "a", "indexes": [{"key": {"a": "text"}, "name": "a_text", "default_language": "german"}]}
+=> {"error":{"$numberInt":"85"}}
+{"createIndexes": "a", "indexes": [{"key": {"a": "text"}, "name": "a_text", "weights": {"a": 2}}]}
+=> {"error":{"$numberInt":"85"}}
+{"createIndexes": "a", "indexes": [{"key": {"a": "text", "b": 1}, "name": "a_text_b_1"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "a", "indexes": [{"key": {"a": "text"}, "name": "a_text", "hidden": true}]}
+=> {"error":{"$numberInt":"85"}}
+{"createIndexes": "b", "indexes": [{"key": {"x": 1, "subject": "text", "body.text": "text", "y": -1}, "name": "words", "weights": {"subject": 10, "extra": 3}, "default_language": "de", "language_override": "lang"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"listIndexes": "b"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"x":{"$numberInt":"1"},"_fts":"text","_ftsx":{"$numberInt":"1"},"y":{"$numberInt":"-1"}},"name":"words","weights":{"body.text":{"$numberInt":"1"},"extra":{"$numberInt":"3"},"subject":{"$numberInt":"10"}},"default_language":"de","language_override":"lang","textIndexVersion":{"$numberInt":"3"}}]}}
+{"createIndexes": "c", "indexes": [{"key": {"$**": "text"}, "name": "all"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"listIndexes": "c"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"name":"all","weights":{"$**":{"$numberInt":"1"}},"default_language":"english","language_override":"language","textIndexVersion":{"$numberInt":"3"}}]}}
+{"createIndexes": "d", "indexes": [{"key": {"$**": "text"}, "name": "all", "weights": {"a": 5}}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"listIndexes": "d"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"name":"all","weights":{"$**":{"$numberInt":"1"},"a":{"$numberInt":"5"}},"default_language":"english","language_override":"language","textIndexVersion":{"$numberInt":"3"}}]}}
+{"createIndexes": "e", "indexes": [{"key": {"a": "text", "b": "text"}, "name": "ab", "sparse": true, "background": true, "expireAfterSeconds": 10}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "e", "indexes": [{"key": {"a": "text"}, "name": "ab", "sparse": true, "background": true, "expireAfterSeconds": 10}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"listIndexes": "e"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"name":"ab","background":true,"sparse":true,"expireAfterSeconds":{"$numberInt":"10"},"weights":{"a":{"$numberInt":"1"}},"default_language":"english","language_override":"language","textIndexVersion":{"$numberInt":"3"}}]}}
+{"createIndexes": "f", "indexes": [{"key": {"a": "text"}, "name": "ab", "partialFilterExpression": {"x": 1}, "unique": true, "hidden": true}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"listIndexes": "f"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"name":"ab","unique":true,"hidden":true,"partialFilterExpression":{"x":{"$numberInt":"1"}},"weights":{"a":{"$numberInt":"1"}},"default_language":"english","language_override":"language","textIndexVersion":{"$numberInt":"3"}}]}}
+{"createIndexes": "g", "indexes": [{"key": {"a": "text"}, "name": "one"}, {"key": {"b": "text"}, "name": "two"}]}
+=> {"error":{"$numberInt":"85"}}
+{"createIndexes": "g", "indexes": [{"key": {"a": "text"}, "name": "one"}, {"key": {"a": "text"}, "name": "one"}]}
+=> {"error":{"$numberInt":"68"}}
+{"createIndexes": "g", "indexes": [{"key": {"_ftsx": 1}, "name": "ordinary"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"listIndexes": "g"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"_ftsx":{"$numberInt":"1"}},"name":"ordinary"}]}}
+
+# ---- what is refused of it
+{"createIndexes": "r", "indexes": [{"key": {"a": "text", "b": 1, "c": "text"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "weights": {"a": 0}}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "weights": {"a": 100000}}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "weights": {"a": 1.5}}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "weights": {"a": "x"}}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "weights": {"$a": 1}}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "weights": 5}]}
+=> {"error":{"$numberInt":"14"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "weights": "$**"}]}
+=> {"error":{"$numberInt":"85"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "default_language": "klingon"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "default_language": 5}]}
+=> {"error":{"$numberInt":"14"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "language_override": 5}]}
+=> {"error":{"$numberInt":"14"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "language_override": "$x"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "language_override": ""}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "textIndexVersion": 4}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "partialFilterExpression": {"x": 1}, "sparse": true}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text"}, "name": "n", "partialFilterExpression": {"$text": {"$search": "x"}}}]}
+=> {"error":{"$numberInt":"2"}}
+{"createIndexes": "r", "indexes": [{"key": {"x": 1, "a": "text"}, "name": "m", "expireAfterSeconds": 5}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text", "b": "hashed"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text", "b": "2dsphere"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"_fts": "text"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"_fts": "text", "_ftsx": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"_fts": "text", "_ftsx": 1, "a": "text"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "text", "$**": 1}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": "Text"}, "name": "n"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": 1}, "name": "n", "weights": {"a": 1}}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "r", "indexes": [{"key": {"a": 1}, "name": "n", "default_language": "german"}]}
+=> {"error":{"$numberInt":"86"}}
+{"create": "r2", "validator": {"$text": {"$search": "x"}}}
+=> {"error":{"$numberInt":"2"}}
+
+# ---- dropping and changing it
+{"dropIndexes": "g", "index": {"a": "text"}}
+=> {"nIndexesWas":{"$numberInt":"2"}}
+{"dropIndexes": "b", "index": {"x": 1, "_fts": "text", "_ftsx": 1, "y": -1}}
+=> {"nIndexesWas":{"$numberInt":"2"}}
+{"listIndexes": "b"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"}]}}
+{"dropIndexes": "d", "index": "all"}
+=> {"nIndexesWas":{"$numberInt":"2"}}
+{"listIndexes": "d"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"}]}}
+{"collMod": "a", "index": {"keyPattern": {"a": "text"}, "hidden": true}}
+=> {"error":{"$numberInt":"27"}}
+{"collMod": "a", "index": {"keyPattern": {"_fts": "text", "_ftsx": 1}, "hidden": true}}
+=> {"hidden_old":false,"hidden_new":true}
+{"collMod": "a", "index": {"name": "a_text", "hidden": false}}
+=> {"hidden_old":true,"hidden_new":false}
+{"collMod": "a", "index": {"name": "a_text", "expireAfterSeconds": 10}}
+=> {"error":{"$numberInt":"72"}}
+{"collMod": "e", "index": {"name": "ab", "expireAfterSeconds": 20}}
+=> {"expireAfterSeconds_old":{"$numberLong":"10"},"expireAfterSeconds_new":{"$numberLong":"20"}}
+{"listIndexes": "e"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"name":"ab","background":true,"sparse":true,"expireAfterSeconds":{"$numberInt":"20"},"weights":{"a":{"$numberInt":"1"}},"default_language":"english","language_override":"language","textIndexVersion":{"$numberInt":"3"}}]}}
+
+# ---- some mails
+{"insert": "mails", "documents": [{"_id": 1, "box": 1, "subject": "Coffee tomorrow", "body": "Shall we have a coffee tomorrow morning? The usual place.", "at": 5}, {"_id": 2, "box": 1, "subject": "Invoice 4711", "body": "Please find the invoice for the coffee machines attached. Payment is due in ten days.", "at": 4, "files": ["invoice-4711.pdf", "terms.pdf"]}, {"_id": 3, "box": 2, "subject": "Kaffee und Kuchen", "body": "Wir treffen uns am Sonntag zum Kaffee. Bringst du die Kuchen mit?", "language": "german", "at": 3}, {"_id": 4, "box": 2, "subject": "Re: Coffee tomorrow", "body": "Tomorrow morning is fine. See you at the usual place!", "at": 2}, {"_id": 5, "box": 3, "subject": "The machines", "body": "The coffee machine in the kitchen makes a strange noise, and nobody makes coffee.", "at": 1, "parts": [{"text": "Kaffeemaschinen gehen kaputt", "language": "de"}, {"text": "déjà vu"}]}]}
+=> {"n":{"$numberInt":"5"}}
+{"createIndexes": "mails", "indexes": [{"key": {"subject": "text", "body": "text", "files": "text", "parts.text": "text"}, "name": "words", "weights": {"subject": 3}}, {"key": {"at": 1}, "name": "at_1"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"3"},"createdCollectionAutomatically":false}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"score": {"$meta": "textScore"}}, "sort": {"score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"box":{"$numberInt":"1"},"subject":"Coffee tomorrow","body":"Shall we have a coffee tomorrow morning? The usual place.","at":{"$numberInt":"5"},"score":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"4"},"box":{"$numberInt":"2"},"subject":"Re: Coffee tomorrow","body":"Tomorrow morning is fine. See you at the usual place!","at":{"$numberInt":"2"},"score":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"5"},"box":{"$numberInt":"3"},"subject":"The machines","body":"The coffee machine in the kitchen makes a strange noise, and nobody makes coffee.","at":{"$numberInt":"1"},"parts":[{"text":"Kaffeemaschinen gehen kaputt","language":"de"},{"text":"déjà vu"}],"score":{"$numberDouble":"0.9166666666666667"}},{"_id":{"$numberInt":"2"},"box":{"$numberInt":"1"},"subject":"Invoice 4711","body":"Please find the invoice for the coffee machines attached. Payment is due in ten days.","at":{"$numberInt":"4"},"files":["invoice-4711.pdf","terms.pdf"],"score":{"$numberDouble":"0.55"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee machine"}}, "projection": {"subject": 1, "score": {"$meta": "textScore"}}, "sort": {"score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"},"subject":"The machines","score":{"$numberDouble":"4.472222222222222"}},{"_id":{"$numberInt":"1"},"subject":"Coffee tomorrow","score":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"4"},"subject":"Re: Coffee tomorrow","score":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"2"},"subject":"Invoice 4711","score":{"$numberDouble":"1.1"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee machine"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"score": {"$meta": "textScore"}}, "limit": 2}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"},"score":{"$numberDouble":"4.472222222222222"}},{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"2.8333333333333335"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee machine"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"score": {"$meta": "textScore"}}, "skip": 1, "limit": 2}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"2.0"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee machine"}}, "projection": {"_id": 1}, "sort": {"score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee machine"}}, "projection": {"_id": 1}, "sort": {"score": {"$meta": "textScore"}, "at": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee machine"}}, "projection": {"_id": 1}, "sort": {"at": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"1"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee machine"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"box": -1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"},"score":{"$numberDouble":"4.472222222222222"}},{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"1.1"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "\"usual place\" \"morning\""}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "\"coffee tomorrow\""}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee -invoice"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee -\"usual place\""}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "Kuchen"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "mails", "filter": {"$text": {"$search": "Kaffeemaschine", "$language": "german"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "Kaffeemaschine", "$language": "none"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "mails", "filter": {"$text": {"$search": "Deja"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"},"score":{"$numberDouble":"0.75"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "deja", "$diacriticSensitive": true}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "mails", "filter": {"$text": {"$search": "déjà", "$diacriticSensitive": true}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee", "$caseSensitive": true}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "Coffee", "$caseSensitive": true}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"2.0"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "terms.pdf"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "the and of"}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "mails", "filter": {"$text": {"$search": ""}}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "mails", "filter": {"$text": {"$search": "-coffee"}}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}, "box": 1}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "mails", "filter": {"$and": [{"$text": {"$search": "coffee"}}, {"at": {"$gt": 1}}], "box": {"$ne": 2}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "mails", "filter": {"$or": [{"$text": {"$search": "invoice"}}, {"at": 3}]}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "mails", "filter": {"$or": [{"$text": {"$search": "invoice"}}, {"at": {"$lte": 4}}]}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"score": {"$meta": "textScore"}, "_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"3.4666666666666663"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$or": [{"$text": {"$search": "invoice"}}, {"box": 2}]}}
+=> {"error":{"$numberInt":"291"}}
+{"find": "mails", "filter": {"$or": [{"$text": {"$search": "invoice"}}, {"_id": 5}], "box": {"$gt": 1}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"score": {"$meta": "textScore"}, "body": 0, "parts": 0, "files": 0}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"box":{"$numberInt":"1"},"subject":"Coffee tomorrow","at":{"$numberInt":"5"},"score":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"2"},"box":{"$numberInt":"1"},"subject":"Invoice 4711","at":{"$numberInt":"4"},"score":{"$numberDouble":"0.55"}},{"_id":{"$numberInt":"4"},"box":{"$numberInt":"2"},"subject":"Re: Coffee tomorrow","at":{"$numberInt":"2"},"score":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"5"},"box":{"$numberInt":"3"},"subject":"The machines","at":{"$numberInt":"1"},"score":{"$numberDouble":"0.9166666666666667"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": 0, "at": 1, "found": {"how": {"well": {"$meta": "textScore"}}}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"at":{"$numberInt":"5"},"found":{"how":{"well":{"$numberDouble":"2.8333333333333335"}}}},{"at":{"$numberInt":"4"},"found":{"how":{"well":{"$numberDouble":"0.55"}}}},{"at":{"$numberInt":"2"},"found":{"how":{"well":{"$numberDouble":"2.0"}}}},{"at":{"$numberInt":"1"},"found":{"how":{"well":{"$numberDouble":"0.9166666666666667"}}}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": 1, "twice": {"$multiply": [{"$meta": "textScore"}, 2]}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"twice":{"$numberDouble":"5.666666666666667"}},{"_id":{"$numberInt":"2"},"twice":{"$numberDouble":"1.1"}},{"_id":{"$numberInt":"4"},"twice":{"$numberDouble":"4.0"}},{"_id":{"$numberInt":"5"},"twice":{"$numberDouble":"1.8333333333333335"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "invoice"}}, "projection": {"_id": 1, "files": {"$elemMatch": {"$gt": "j"}}, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"files":["terms.pdf"],"score":{"$numberDouble":"3.4666666666666663"}}]}}
+{"count": "mails", "query": {"$text": {"$search": "coffee"}}}
+=> {"n":{"$numberInt":"4"}}
+{"count": "mails", "query": {"$text": {"$search": "coffee"}}, "skip": 1, "limit": 2}
+=> {"n":{"$numberInt":"2"}}
+{"count": "mails", "query": {"$text": {"$search": "\"coffee machine\""}}}
+=> {"n":{"$numberInt":"2"}}
+{"count": "mails", "query": {"$text": {"$search": "coffee"}, "box": 1}}
+=> {"n":{"$numberInt":"2"}}
+{"distinct": "mails", "key": "box", "query": {"$text": {"$search": "coffee"}}}
+=> {"values":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}]}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}, "$expr": {"$gt": ["$at", 2]}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}}
+
+# ---- what is refused of a search
+{"find": "mails", "filter": {"$text": "x"}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$text": {}}}
+=> {"error":{"$numberInt":"4"}}
+{"find": "mails", "filter": {"$text": {"$language": "none"}}}
+=> {"error":{"$numberInt":"4"}}
+{"find": "mails", "filter": {"$text": {"$search": 5}}}
+=> {"error":{"$numberInt":"14"}}
+{"find": "mails", "filter": {"$text": {"$search": null}}}
+=> {"error":{"$numberInt":"14"}}
+{"find": "mails", "filter": {"$text": {"$search": "x", "$language": 5}}}
+=> {"error":{"$numberInt":"14"}}
+{"find": "mails", "filter": {"$text": {"$search": "x", "$language": "klingon"}}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$text": {"$search": "x", "$caseSensitive": 1}}}
+=> {"error":{"$numberInt":"14"}}
+{"find": "mails", "filter": {"$text": {"$search": "x", "$diacriticSensitive": "yes"}}}
+=> {"error":{"$numberInt":"14"}}
+{"find": "mails", "filter": {"$text": {"$search": "x", "more": 1}}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$nor": [{"$text": {"$search": "x"}}]}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$nor": [{"$and": [{"$text": {"$search": "x"}}]}]}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"parts": {"$elemMatch": {"$text": {"$search": "x"}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"subject": {"$text": {"$search": "x"}}}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"subject": {"$not": {"$text": {"$search": "x"}}}}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$expr": {"$text": {"$search": "x"}}}}
+=> {"error":{"$numberInt":"168"}}
+{"find": "mails", "filter": {"$and": [{"$text": {"$search": "x"}}, {"$text": {"$search": "y"}}]}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$text": {"$search": "x"}}, "hint": "words"}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$text": {"$search": "x"}}, "hint": {"at": 1}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$text": {"$search": "x"}}, "hint": {"$natural": 1}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$text": {"$search": "x"}}, "sort": {"$natural": 1}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$text": {"$search": "x"}}, "tailable": true}
+=> {"error":{"$numberInt":"2"}}
+{"find": "mails", "filter": {"$text": {"$search": "x"}, "at": {"$near": [1, 2]}}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "nothing", "filter": {"$text": {"$search": "x"}}}
+=> {"error":{"$numberInt":"27"}}
+{"distinct": "nothing", "key": "a", "query": {"$text": {"$search": "x"}}}
+=> {"error":{"$numberInt":"27"}}
+{"aggregate": "nothing", "pipeline": [{"$match": {"$text": {"$search": "x"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"27"}}
+{"count": "nothing", "query": {"$text": {"$search": "x"}}}
+=> {"n":{"$numberInt":"0"}}
+{"find": "g", "filter": {"$text": {"$search": "x"}}}
+=> {"error":{"$numberInt":"27"}}
+{"find": "f", "filter": {"$text": {"$search": "x"}}}
+=> {"error":{"$numberInt":"291"}}
+{"find": "mails", "projection": {"score": {"$meta": "textScore"}}}
+=> {"error":{"$numberInt":"40218"}}
+{"find": "mails", "sort": {"score": {"$meta": "textScore"}}}
+=> {"error":{"$numberInt":"40218"}}
+{"find": "mails", "filter": {"$text": {"$search": "x"}}, "projection": {"score": {"$meta": "score"}}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "mails", "filter": {"$text": {"$search": "x"}}, "projection": {"score": {"$meta": 5}}}
+=> {"error":{"$numberInt":"17307"}}
+{"find": "mails", "filter": {"$text": {"$search": "x"}}, "sort": {"score": {"$meta": "score"}}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "mails", "filter": {"$text": {"$search": "x"}}, "sort": {"score": {"$meta": "textScore", "more": 1}}}
+=> {"error":{"$numberInt":"9"}}
+
+# ---- pipelines
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"score": {"$meta": "textScore"}}}, {"$project": {"subject": 1, "score": {"$meta": "textScore"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"subject":"Coffee tomorrow","score":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"4"},"subject":"Re: Coffee tomorrow","score":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"5"},"subject":"The machines","score":{"$numberDouble":"0.9166666666666667"}},{"_id":{"$numberInt":"2"},"subject":"Invoice 4711","score":{"$numberDouble":"0.55"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"score": {"$meta": "textScore"}}}, {"$limit": 2}, {"$project": {"score": {"$meta": "textScore"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"2.0"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$set": {"score": {"$meta": "textScore"}}}, {"$match": {"score": {"$gt": 2}}}, {"$sort": {"score": -1}}, {"$project": {"_id": 1, "score": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"2.8333333333333335"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$group": {"_id": "$box", "best": {"$max": {"$meta": "textScore"}}, "n": {"$sum": 1}}}, {"$sort": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"best":{"$numberDouble":"2.8333333333333335"},"n":{"$numberInt":"2"}},{"_id":{"$numberInt":"2"},"best":{"$numberDouble":"2.0"},"n":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"},"best":{"$numberDouble":"0.9166666666666667"},"n":{"$numberInt":"1"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$count": "n"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"4"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"at": 1}}, {"$unwind": "$files"}, {"$project": {"files": 1, "score": {"$meta": "textScore"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"files":"invoice-4711.pdf","score":{"$numberDouble":"0.55"}},{"_id":{"$numberInt":"2"},"files":"terms.pdf","score":{"$numberDouble":"0.55"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"_id": 1}}, {"$facet": {"one": [{"$project": {"score": {"$meta": "textScore"}}}], "two": [{"$count": "n"}]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"one":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"0.55"}},{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"5"},"score":{"$numberDouble":"0.9166666666666667"}}],"two":[{"n":{"$numberInt":"4"}}]}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$replaceRoot": {"newRoot": {"_id": "$_id", "score": {"$meta": "textScore"}}}}, {"$sort": {"_id": 1}}, {"$set": {"again": {"$meta": "textScore"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"2.8333333333333335"},"again":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"0.55"},"again":{"$numberDouble":"0.55"}},{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"2.0"},"again":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"5"},"score":{"$numberDouble":"0.9166666666666667"},"again":{"$numberDouble":"0.9166666666666667"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"_id": 2}}, {"$lookup": {"from": "mails", "pipeline": [{"$match": {"$text": {"$search": "tomorrow"}}}, {"$sort": {"_id": 1}}, {"$project": {"score": {"$meta": "textScore"}}}], "as": "others"}}, {"$project": {"others": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"others":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"2.8333333333333335"}},{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"2.5833333333333335"}}]}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "invoice"}}}, {"$project": {"score": {"$meta": "textScore"}}}, {"$unionWith": {"coll": "mails", "pipeline": [{"$match": {"$text": {"$search": "kitchen"}}}, {"$project": {"score": {"$meta": "textScore"}}}]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"3.4666666666666663"}},{"_id":{"$numberInt":"5"},"score":{"$numberDouble":"0.5555555555555556"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"at": 1}}, {"$match": {"$text": {"$search": "coffee"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"17313"}}
+{"aggregate": "mails", "pipeline": [{"$sort": {"at": 1}}, {"$match": {"$text": {"$search": "coffee"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"17313"}}
+{"aggregate": "mails", "pipeline": [{"$facet": {"one": [{"$match": {"$text": {"$search": "coffee"}}}]}}], "cursor": {}}
+=> {"error":{"$numberInt":"40218"}}
+{"aggregate": "mails", "pipeline": [{"$project": {"score": {"$meta": "textScore"}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40218"}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$expr": {"$gt": [{"$meta": "textScore"}, 1]}}}], "cursor": {}}
+=> {"error":{"$numberInt":"40218"}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"_id": 1}}, {"$out": "found"}], "cursor": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "found", "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+
+# ---- writing
+{"update": "mails", "updates": [{"q": {"$text": {"$search": "coffee"}, "box": 1}, "u": {"$set": {"seen": true}}, "multi": true}]}
+=> {"n":{"$numberInt":"2"},"nModified":{"$numberInt":"2"}}
+{"count": "mails", "query": {"seen": true}}
+=> {"n":{"$numberInt":"2"}}
+{"findAndModify": "mails", "query": {"$text": {"$search": "coffee"}}, "sort": {"score": {"$meta": "textScore"}}, "update": {"$set": {"best": true}}, "fields": {"_id": 1, "best": 1, "score": {"$meta": "textScore"}}, "new": true}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"1"},"best":true,"score":{"$numberDouble":"2.8333333333333335"}}}
+{"update": "mails", "updates": [{"q": {"$text": {"$search": "coffee"}, "_id": 1}, "u": {"$set": {"subject": "Tea", "body": "Tea instead"}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "mails", "filter": {"$text": {"$search": "tea"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"4.050000000000001"}}]}}
+{"count": "mails", "query": {"$text": {"$search": "coffee"}}}
+=> {"n":{"$numberInt":"3"}}
+{"delete": "mails", "deletes": [{"q": {"$text": {"$search": "tea"}}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"count": "mails", "query": {"$text": {"$search": "tea"}}}
+=> {"n":{"$numberInt":"0"}}
+{"update": "mails", "updates": [{"q": {"$text": {"$search": "nowhere"}, "_id": 9}, "u": {"$set": {"subject": "somewhere"}}, "upsert": true}]}
+=> {"n":{"$numberInt":"1"},"upserted":[{"index":{"$numberInt":"0"},"_id":{"$numberInt":"9"}}],"nModified":{"$numberInt":"0"}}
+{"count": "mails", "query": {"$text": {"$search": "somewhere"}}}
+=> {"n":{"$numberInt":"1"}}
+{"update": "mails", "updates": [{"q": {"$text": {"$search": "x"}}, "u": {"$set": {"a": 1}}, "hint": "words"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"2"}}],"nModified":{"$numberInt":"0"}}
+{"insert": "mails", "documents": [{"_id": 10, "subject": "x", "language": "klingon"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"17262"}}]}
+{"insert": "mails", "documents": [{"_id": 10, "language": 5}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"17261"}}]}
+{"insert": "mails", "documents": [{"_id": 10, "parts": [{"text": "x", "language": "klingon"}]}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"17262"}}]}
+{"insert": "mails", "documents": [{"_id": 10, "parts": {"other": {"language": "klingon"}}}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "mails", "updates": [{"q": {"_id": 9}, "u": {"$set": {"language": "klingon"}}}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"17262"}}],"nModified":{"$numberInt":"0"}}
+{"createIndexes": "found", "indexes": [{"key": {"subject": "text"}, "name": "words", "language_override": "subject"}]}
+=> {"error":{"$numberInt":"17262"}}
+
+# ---- fields before the texts, and behind them
+{"insert": "boxes", "documents": [{"_id": 1, "box": 1, "a": "green tea", "n": 1}, {"_id": 2, "box": 2, "a": "black tea", "n": 2}, {"_id": 3, "a": "tea", "n": 3}, {"_id": 4, "box": null, "a": "tea", "n": 4}, {"_id": 5, "box": {"x": 1}, "a": "tea"}]}
+=> {"n":{"$numberInt":"5"}}
+{"createIndexes": "boxes", "indexes": [{"key": {"box": 1, "a": "text", "n": 1}, "name": "words"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"find": "boxes", "filter": {"box": 1, "$text": {"$search": "tea"}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "boxes", "filter": {"box": {"$eq": 2}, "$text": {"$search": "tea"}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "boxes", "filter": {"box": {"$in": [2]}, "$text": {"$search": "tea"}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "boxes", "filter": {"box": null, "$text": {"$search": "tea"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "boxes", "filter": {"box": {"x": 1}, "$text": {"$search": "tea"}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "boxes", "filter": {"box": [1, 2], "$text": {"$search": "tea"}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "boxes", "filter": {"$and": [{"box": 1}, {"$text": {"$search": "tea"}}], "n": {"$gt": 0}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "boxes", "filter": {"box": {"$in": [1, 2]}, "$text": {"$search": "tea"}}}
+=> {"error":{"$numberInt":"291"}}
+{"find": "boxes", "filter": {"box": {"$gte": 1}, "$text": {"$search": "tea"}}}
+=> {"error":{"$numberInt":"291"}}
+{"find": "boxes", "filter": {"box": {"$exists": false}, "$text": {"$search": "tea"}}}
+=> {"error":{"$numberInt":"291"}}
+{"find": "boxes", "filter": {"$text": {"$search": "tea"}}}
+=> {"error":{"$numberInt":"291"}}
+{"find": "boxes", "filter": {"$or": [{"box": 1, "$text": {"$search": "tea"}}, {"_id": 5}]}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "boxes", "filter": {"$or": [{"$text": {"$search": "tea"}}, {"_id": 5}], "box": 1}}
+=> {"error":{"$numberInt":"291"}}
+{"insert": "boxes", "documents": [{"_id": 6, "box": [1, 2], "a": "tea"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"201"}}]}
+{"insert": "boxes", "documents": [{"_id": 6, "box": 1, "a": "tea", "n": [1]}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"201"}}]}
+{"insert": "boxes", "documents": [{"_id": 6, "box": [], "a": ["tea", "coffee"]}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"201"}}]}
+{"find": "boxes", "filter": {"box": 1}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "boxes", "filter": {"box": 1}, "hint": {"box": 1, "a": "text", "n": 1}}
+=> {"error":{"$numberInt":"2"}}
+
+# ---- unique, partial and hidden
+{"insert": "j", "documents": [{"_id": 1, "a": "tea"}, {"_id": 2, "a": "the"}, {"_id": 3, "a": "the"}]}
+=> {"n":{"$numberInt":"3"}}
+{"createIndexes": "j", "indexes": [{"key": {"a": "text"}, "name": "one", "unique": true}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"insert": "j", "documents": [{"_id": 4, "a": "tea"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"keyValue":{"_fts":"tea","_ftsx":{"$numberDouble":"1.1"}}}]}
+{"insert": "j", "documents": [{"_id": 4, "a": "green tea"}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "j", "documents": [{"_id": 5, "a": "a green tea"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"keyValue":{"_fts":"green","_ftsx":{"$numberDouble":"0.75"}}}]}
+{"insert": "j", "documents": [{"_id": 6, "a": "the"}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "j", "updates": [{"q": {"_id": 6}, "u": {"$set": {"a": "tea"}}}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"keyValue":{"_fts":"tea","_ftsx":{"$numberDouble":"1.1"}}}],"nModified":{"$numberInt":"0"}}
+{"insert": "p", "documents": [{"_id": 1, "x": 1, "a": "green tea"}, {"_id": 2, "x": 2, "a": "black tea"}]}
+=> {"n":{"$numberInt":"2"}}
+{"createIndexes": "p", "indexes": [{"key": {"a": "text"}, "name": "some", "partialFilterExpression": {"x": {"$gt": 1}}}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"find": "p", "filter": {"$text": {"$search": "tea"}, "x": 2}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "p", "filter": {"$text": {"$search": "tea"}, "x": {"$gt": 5}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "p", "filter": {"$text": {"$search": "tea"}}}
+=> {"error":{"$numberInt":"291"}}
+{"find": "p", "filter": {"$text": {"$search": "tea"}, "x": 1}}
+=> {"error":{"$numberInt":"291"}}
+{"collMod": "p", "index": {"name": "some", "hidden": true}}
+=> {"hidden_old":false,"hidden_new":true}
+{"find": "p", "filter": {"$text": {"$search": "tea"}, "x": 2}}
+=> {"error":{"$numberInt":"291"}}
+{"collMod": "p", "index": {"name": "some", "hidden": false}}
+=> {"hidden_old":true,"hidden_new":false}
+{"find": "p", "filter": {"$text": {"$search": "tea"}, "x": 2}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+
+# ---- everywhere in a document
+{"insert": "w", "documents": [{"_id": "tea", "a": {"b": ["coffee", {"c": "milk"}, ["sugar"]]}, "language": "english"}, {"_id": 2, "a": {"language": "de", "b": "Häuser"}, "b": "houses"}, {"_id": 3, "language": "french", "a": "les maisons"}]}
+=> {"n":{"$numberInt":"3"}}
+{"createIndexes": "w", "indexes": [{"key": {"$**": "text"}, "name": "all", "weights": {"a.b": 4}}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"find": "w", "filter": {"$text": {"$search": "tea"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":"tea","score":{"$numberDouble":"1.1"}}]}}
+{"find": "w", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":"tea","score":{"$numberDouble":"4.0"}}]}}
+{"find": "w", "filter": {"$text": {"$search": "milk"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":"tea","score":{"$numberDouble":"1.1"}}]}}
+{"find": "w", "filter": {"$text": {"$search": "sugar"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":"tea","score":{"$numberDouble":"4.4"}}]}}
+{"find": "w", "filter": {"$text": {"$search": "Haus", "$language": "german"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"4.0"}}]}}
+{"find": "w", "filter": {"$text": {"$search": "house"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"1.0"}}]}}
+{"find": "w", "filter": {"$text": {"$search": "maison", "$language": "fr"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"score":{"$numberDouble":"1.0"}}]}}
+{"find": "w", "filter": {"$text": {"$search": "french"}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"insert": "l", "documents": [{"_id": 1, "language": "german", "a": "Häuser"}]}
+=> {"n":{"$numberInt":"1"}}
+{"createIndexes": "l", "indexes": [{"key": {"language": "text", "a": "text"}, "name": "both"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"find": "l", "filter": {"$text": {"$search": "german", "$language": "de"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"1.1"}}]}}
+
+# ---- how it is found
+{"explain": {"find": "mails", "filter": {"$text": {"$search": "kitchen"}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"kitchen","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["kitchen"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}},"rejectedPlans":[]}}
+{"explain": {"find": "mails", "filter": {"$text": {"$search": "coffee \"usual place\" -tea -\"green tea\"", "$language": "en"}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee \"usual place\" -tea -\"green tea\"","$language":"en","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe","place","usual"],"negatedTerms":["tea"],"phrases":["usual place"],"negatedPhrases":["green tea"]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"OR","inputStages":[{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}},{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}},{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}]}}},"rejectedPlans":[]}}
+{"explain": {"find": "mails", "filter": {"$text": {"$search": "Coffee", "$caseSensitive": true, "$diacriticSensitive": true}, "at": {"$gt": 1}, "box": 1}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$and":[{"box":{"$eq":{"$numberInt":"1"}}},{"at":{"$gt":{"$numberInt":"1"}}},{"$text":{"$search":"Coffee","$language":"english","$caseSensitive":true,"$diacriticSensitive":true}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","filter":{"$and":[{"at":{"$gt":{"$numberInt":"1"}}},{"box":{"$eq":{"$numberInt":"1"}}}]},"inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["Coffe"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
+{"explain": {"find": "mails", "filter": {"$text": {"$search": "coffee tea"}}, "projection": {"score": {"$meta": "textScore"}}, "sort": {"score": {"$meta": "textScore"}}, "limit": 5, "skip": 2}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"PROJECTION_DEFAULT","transformBy":{"score":{"$meta":"textScore"}},"inputStage":{"stage":"SKIP","skipAmount":{"$numberInt":"2"},"inputStage":{"stage":"SORT","sortPattern":{"$computed0":{"$meta":"textScore"}},"limitAmount":{"$numberInt":"7"},"type":"default","inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe","tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"TEXT_OR","inputStages":[{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}},{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}]}}}}},"rejectedPlans":[]}}
+{"explain": {"find": "mails", "filter": {"$text": {"$search": "coffee tea"}}, "projection": {"at": 1}, "sort": {"at": 1}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"SORT","sortPattern":{"at":{"$numberInt":"1"}},"type":"simple","inputStage":{"stage":"PROJECTION_SIMPLE","transformBy":{"at":{"$numberInt":"1"}},"inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe","tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"OR","inputStages":[{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}},{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}]}}}}},"rejectedPlans":[]}}
+{"explain": {"find": "mails", "filter": {"$text": {"$search": "coffee tea"}}, "sort": {"at": 1, "score": {"$meta": "textScore"}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"SORT","sortPattern":{"at":{"$numberInt":"1"},"$computed1":{"$meta":"textScore"}},"type":"default","inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe","tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"TEXT_OR","inputStages":[{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}},{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}]}}},"rejectedPlans":[]}}
+{"explain": {"find": "mails", "filter": {"$or": [{"$text": {"$search": "coffee tea"}}, {"at": 1}]}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$or":[{"at":{"$eq":{"$numberInt":"1"}}},{"$text":{"$search":"coffee tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"SUBPLAN","inputStage":{"stage":"FETCH","inputStage":{"stage":"OR","inputStages":[{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe","tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"OR","inputStages":[{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}},{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}]}}},{"stage":"IXSCAN","keyPattern":{"at":{"$numberInt":"1"}},"indexName":"at_1","isMultiKey":false,"multiKeyPaths":{"at":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"at":["[1, 1]"]}}]}}},"rejectedPlans":[]}}
+{"explain": {"find": "mails", "filter": {"$or": [{"$text": {"$search": "coffee tea"}}, {"at": 1, "box": 2}], "seen": true}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$and":[{"$or":[{"$and":[{"at":{"$eq":{"$numberInt":"1"}}},{"box":{"$eq":{"$numberInt":"2"}}}]},{"$text":{"$search":"coffee tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}}]},{"seen":{"$eq":true}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","filter":{"seen":{"$eq":true}},"inputStage":{"stage":"OR","inputStages":[{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe","tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"OR","inputStages":[{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}},{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}]}}},{"stage":"FETCH","filter":{"box":{"$eq":{"$numberInt":"2"}}},"inputStage":{"stage":"IXSCAN","keyPattern":{"at":{"$numberInt":"1"}},"indexName":"at_1","isMultiKey":false,"multiKeyPaths":{"at":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"at":["[1, 1]"]}}}]}},"rejectedPlans":[]}}
+{"explain": {"find": "mails", "filter": {"$text": {"$search": ""}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":[],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"EOF","type":"predicateEvalsToFalse"}}},"rejectedPlans":[]}}
+{"explain": {"count": "mails", "query": {"$text": {"$search": "coffee"}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COUNT","inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
+{"explain": {"distinct": "mails", "key": "box", "query": {"$text": {"$search": "coffee"}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}},"rejectedPlans":[]}}
+{"explain": {"update": "mails", "updates": [{"q": {"$text": {"$search": "coffee"}}, "u": {"$set": {"z": 1}}, "multi": true}]}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"UPDATE","inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
+{"explain": {"delete": "mails", "deletes": [{"q": {"$text": {"$search": "coffee"}}, "limit": 1}]}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"DELETE","inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
+{"explain": {"findAndModify": "mails", "query": {"$text": {"$search": "coffee"}}, "sort": {"score": {"$meta": "textScore"}}, "remove": true, "fields": {"score": {"$meta": "textScore"}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"PROJECTION_DEFAULT","transformBy":{"score":{"$meta":"textScore"}},"inputStage":{"stage":"DELETE","inputStage":{"stage":"SORT","sortPattern":{"$computed0":{"$meta":"textScore"}},"limitAmount":{"$numberInt":"1"},"type":"default","inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"TEXT_OR","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}}}},"rejectedPlans":[]}}
+{"explain": {"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"score": {"$meta": "textScore"}}}, {"$limit": 3}], "cursor": {}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"optimizedPipeline":true,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"SORT","sortPattern":{"$computed0":{"$meta":"textScore"}},"limitAmount":{"$numberInt":"3"},"type":"default","inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"TEXT_OR","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
+{"explain": {"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$project": {"subject": 1, "score": {"$meta": "textScore"}}}], "cursor": {}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$text":{"$search":"coffee","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}},"indexFilterSet":false,"optimizedPipeline":true,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"PROJECTION_DEFAULT","transformBy":{"_id":true,"subject":true,"score":{"$meta":"textScore"}},"inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["coffe"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"TEXT_OR","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
+{"explain": {"find": "boxes", "filter": {"box": 1, "$text": {"$search": "tea"}, "_id": {"$gt": 0}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.boxes","parsedQuery":{"$and":[{"box":{"$eq":{"$numberInt":"1"}}},{"_id":{"$gt":{"$numberInt":"0"}}},{"$text":{"$search":"tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","filter":{"_id":{"$gt":{"$numberInt":"0"}}},"inputStage":{"stage":"TEXT_MATCH","indexPrefix":{"box":{"$numberInt":"1"}},"indexName":"words","parsedTextQuery":{"terms":["tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"box":{"$numberInt":"1"},"_fts":"text","_ftsx":{"$numberInt":"1"},"n":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"$text": {"$search": "tea"}, "x": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.p","parsedQuery":{"$and":[{"x":{"$eq":{"$numberInt":"2"}}},{"$text":{"$search":"tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","filter":{"x":{"$eq":{"$numberInt":"2"}}},"inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"some","parsedTextQuery":{"terms":["tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"some","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":true,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
+
+# ---- German mails of several boxes, with weights
+{"insert": "post", "documents": [{"_id": 1, "boxId": "a", "subject": "Rechnung für die Häuser", "body": "Sehr geehrte Damen und Herren, anbei die Rechnungen für beide Häuser.", "files": ["Rechnung.pdf"], "date": 3, "read": true}, {"_id": 2, "boxId": "a", "subject": "Hausschlüssel", "body": "Die Schlüssel liegen im Haus. Schöne Grüße!", "files": [], "date": 5}, {"_id": 3, "boxId": "b", "subject": "Haus", "body": "Das Haus gehört uns, und die Rechnung ist bezahlt.", "date": 4}, {"_id": 4, "boxId": "a", "subject": "Straße gesperrt", "body": "Wegen Bauarbeiten ist die Strasse bis Montag gesperrt.", "date": 1, "read": true}, {"_id": 5, "boxId": "a", "subject": "Invoice", "body": "The invoice for the houses", "language": "english", "date": 2}]}
+=> {"n":{"$numberInt":"5"}}
+{"createIndexes": "post", "indexes": [{"key": {"boxId": 1, "subject": "text", "body": "text", "files": "text"}, "name": "mails", "weights": {"subject": 10, "files": 5}, "default_language": "german"}, {"key": {"boxId": 1, "date": -1}, "name": "dates"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"3"},"createdCollectionAutomatically":false}
+{"find": "post", "filter": {"boxId": "a", "$text": {"$search": "Rechnung"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"11.821428571428571"}}]}}
+{"find": "post", "filter": {"boxId": "a", "$text": {"$search": "Haus Rechnungen"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"19.892857142857142"}},{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"0.6"}}]}}
+{"find": "post", "filter": {"boxId": "a", "$text": {"$search": "\"haus\" \"schlüssel\""}}, "projection": {"_id": 1}, "sort": {"date": -1}, "limit": 50}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "post", "filter": {"boxId": "a", "$text": {"$search": "\"rechnung\" \"häuser\""}}, "projection": {"_id": 1}, "sort": {"date": -1}, "limit": 50}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "post", "filter": {"boxId": "a", "$text": {"$search": "\"hauser\""}}, "projection": {"_id": 1}, "sort": {"date": -1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "post", "filter": {"boxId": "a", "$text": {"$search": "strasse"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"8.1"}}]}}
+{"find": "post", "filter": {"boxId": "a", "$text": {"$search": "straße"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"8.1"}}]}}
+{"find": "post", "filter": {"boxId": "a", "$text": {"$search": "house"}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "post", "filter": {"boxId": "a", "$text": {"$search": "house", "$language": "english"}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "post", "filter": {"boxId": {"$in": ["a", "b"]}, "$text": {"$search": "haus"}}}
+=> {"error":{"$numberInt":"291"}}
+{"find": "post", "filter": {"$or": [{"boxId": "a", "$text": {"$search": "haus"}}, {"boxId": "b", "$text": {"$search": "haus"}}]}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "post", "filter": {"boxId": "a", "read": {"$ne": true}, "date": {"$gte": 2}, "$text": {"$search": "haus rechnung invoice"}}, "projection": {"_id": 1}, "sort": {"date": -1}, "skip": 1}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"count": "post", "query": {"boxId": "a", "$text": {"$search": "haus -grüße"}}}
+=> {"n":{"$numberInt":"1"}}
+{"aggregate": "post", "pipeline": [{"$match": {"boxId": "a", "$text": {"$search": "haus rechnung"}}}, {"$sort": {"score": {"$meta": "textScore"}, "date": -1}}, {"$limit": 2}, {"$project": {"subject": 1, "score": {"$round": [{"$meta": "textScore"}, 2]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"subject":"Rechnung für die Häuser","score":{"$numberDouble":"19.89"}},{"_id":{"$numberInt":"2"},"subject":"Hausschlüssel","score":{"$numberDouble":"0.6"}}]}}
+{"aggregate": "post", "pipeline": [{"$match": {"boxId": "a", "$text": {"$search": "haus rechnung"}}}, {"$facet": {"mails": [{"$sort": {"date": -1}}, {"$limit": 1}, {"$project": {"_id": 1}}], "all": [{"$count": "n"}]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"mails":[{"_id":{"$numberInt":"2"}}],"all":[{"n":{"$numberInt":"2"}}]}]}}
+{"explain": {"find": "post", "filter": {"boxId": "a", "read": {"$ne": true}, "date": {"$gte": 2}, "$text": {"$search": "\"haus\" rechnung"}}, "sort": {"date": -1}, "limit": 50}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.post","parsedQuery":{"$and":[{"boxId":{"$eq":"a"}},{"date":{"$gte":{"$numberInt":"2"}}},{"read":{"$not":{"$eq":true}}},{"$text":{"$search":"\"haus\" rechnung","$language":"german","$caseSensitive":false,"$diacriticSensitive":false}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"SORT","sortPattern":{"date":{"$numberInt":"-1"}},"limitAmount":{"$numberInt":"50"},"type":"simple","inputStage":{"stage":"FETCH","filter":{"$and":[{"read":{"$not":{"$eq":true}}},{"date":{"$gte":{"$numberInt":"2"}}}]},"inputStage":{"stage":"TEXT_MATCH","indexPrefix":{"boxId":"a"},"indexName":"mails","parsedTextQuery":{"terms":["haus","rechnung"],"negatedTerms":[],"phrases":["haus"],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"OR","inputStages":[{"stage":"IXSCAN","keyPattern":{"boxId":{"$numberInt":"1"},"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"mails","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}},{"stage":"IXSCAN","keyPattern":{"boxId":{"$numberInt":"1"},"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"mails","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}]}}}}},"rejectedPlans":[]}}
+{"explain": {"count": "post", "query": {"boxId": "a", "$text": {"$search": "haus"}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.post","parsedQuery":{"$and":[{"boxId":{"$eq":"a"}},{"$text":{"$search":"haus","$language":"german","$caseSensitive":false,"$diacriticSensitive":false}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COUNT","inputStage":{"stage":"TEXT_MATCH","indexPrefix":{"boxId":"a"},"indexName":"mails","parsedTextQuery":{"terms":["haus"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"boxId":{"$numberInt":"1"},"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"mails","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
+{"explain": {"find": "post", "filter": {"boxId": "a", "$text": {"$search": "haus"}, "$or": [{"z": 1, "y": {"$gt": 1}}, {"b": 1}], "c": 1, "d": {"$not": {"$gt": 5}}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.post","parsedQuery":{"$and":[{"$or":[{"$and":[{"z":{"$eq":{"$numberInt":"1"}}},{"y":{"$gt":{"$numberInt":"1"}}}]},{"b":{"$eq":{"$numberInt":"1"}}}]},{"boxId":{"$eq":"a"}},{"c":{"$eq":{"$numberInt":"1"}}},{"d":{"$not":{"$gt":{"$numberInt":"5"}}}},{"$text":{"$search":"haus","$language":"german","$caseSensitive":false,"$diacriticSensitive":false}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","filter":{"$and":[{"$or":[{"$and":[{"y":{"$gt":{"$numberInt":"1"}}},{"z":{"$eq":{"$numberInt":"1"}}}]},{"b":{"$eq":{"$numberInt":"1"}}}]},{"d":{"$not":{"$gt":{"$numberInt":"5"}}}},{"c":{"$eq":{"$numberInt":"1"}}}]},"inputStage":{"stage":"TEXT_MATCH","indexPrefix":{"boxId":"a"},"indexName":"mails","parsedTextQuery":{"terms":["haus"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"boxId":{"$numberInt":"1"},"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"mails","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
+{"explain": {"find": "mails", "filter": {"$or": [{"at": 1}, {"$and": [{"$text": {"$search": "tea"}}, {"z": 1}, {"y": {"$gt": 1}}]}], "q": 1, "p": {"$gt": 1}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{"$and":[{"$or":[{"$and":[{"z":{"$eq":{"$numberInt":"1"}}},{"y":{"$gt":{"$numberInt":"1"}}},{"$text":{"$search":"tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}}]},{"at":{"$eq":{"$numberInt":"1"}}}]},{"q":{"$eq":{"$numberInt":"1"}}},{"p":{"$gt":{"$numberInt":"1"}}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","filter":{"$and":[{"p":{"$gt":{"$numberInt":"1"}}},{"q":{"$eq":{"$numberInt":"1"}}}]},"inputStage":{"stage":"OR","inputStages":[{"stage":"FETCH","filter":{"$and":[{"y":{"$gt":{"$numberInt":"1"}}},{"z":{"$eq":{"$numberInt":"1"}}}]},"inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},{"stage":"IXSCAN","keyPattern":{"at":{"$numberInt":"1"}},"indexName":"at_1","isMultiKey":false,"multiKeyPaths":{"at":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"at":["[1, 1]"]}}]}},"rejectedPlans":[]}}
+
+# ---- who insists on an index of texts without a search gets all documents that are in it
+{"find": "post", "filter": {"boxId": "a"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "hint": "mails"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "post", "projection": {"_id": 1}, "sort": {"_id": -1}, "hint": {"boxId": 1, "_fts": "text", "_ftsx": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"1"}}]}}
+{"find": "mails", "projection": {"_id": 1}, "sort": {"_id": 1}, "hint": "words"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"9"}}]}}
+{"find": "mails", "projection": {"_id": 1}, "sort": {"_id": 1}, "skip": 1, "limit": 2, "hint": "words"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "mails", "filter": {"$or": [{"_id": 2}, {"at": {"$gt": 3}}]}, "projection": {"_id": 1}, "sort": {"_id": 1}, "hint": "words"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"count": "mails", "hint": "words"}
+=> {"n":{"$numberInt":"5"}}
+{"count": "post", "query": {"boxId": "a"}, "hint": "mails"}
+=> {"n":{"$numberInt":"4"}}
+{"aggregate": "post", "pipeline": [{"$match": {"boxId": "a"}}, {"$sort": {"date": 1}}, {"$project": {"date": 1}}], "hint": "mails", "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"},"date":{"$numberInt":"1"}},{"_id":{"$numberInt":"5"},"date":{"$numberInt":"2"}},{"_id":{"$numberInt":"1"},"date":{"$numberInt":"3"}},{"_id":{"$numberInt":"2"},"date":{"$numberInt":"5"}}]}}
+{"aggregate": "post", "pipeline": [{"$group": {"_id": "$boxId", "n": {"$sum": 1}}}, {"$sort": {"_id": 1}}], "hint": "mails", "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"a","n":{"$numberInt":"4"}},{"_id":"b","n":{"$numberInt":"1"}}]}}
+{"update": "post", "updates": [{"q": {"boxId": "a"}, "u": {"$set": {"x": 1}}, "multi": true, "hint": "mails"}]}
+=> {"n":{"$numberInt":"4"},"nModified":{"$numberInt":"4"}}
+{"delete": "post", "deletes": [{"q": {"boxId": "z"}, "limit": 0, "hint": "mails"}]}
+=> {"n":{"$numberInt":"0"}}
+{"distinct": "post", "key": "boxId", "hint": "mails"}
+=> {"values":["a","b"]}
+{"find": "post", "projection": {"_id": 1}, "sort": {"$natural": 1}, "hint": "mails"}
+=> {"error":{"$numberInt":"2"}}
+{"find": "post", "projection": {"_id": 1}, "sort": {"s": {"$meta": "textScore"}}, "hint": "mails"}
+=> {"error":{"$numberInt":"40218"}}
+{"find": "post", "filter": {"boxId": "b"}, "projection": {"_id": 1}, "min": {"boxId": "a"}, "max": {"boxId": "c"}, "hint": "mails"}
+=> {"error":{"$numberInt":"51174"}}
+{"find": "post", "filter": {"boxId": "a", "$text": {"$search": "haus"}}, "projection": {"_id": 1}, "min": {"boxId": "a"}, "max": {"boxId": "c"}, "hint": "dates"}
+=> {"error":{"$numberInt":"2"}}
+{"explain": {"find": "post", "filter": {"date": {"$gt": 1}, "boxId": "a"}, "projection": {"_id": 1}, "hint": "mails"}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.post","parsedQuery":{"$and":[{"boxId":{"$eq":"a"}},{"date":{"$gt":{"$numberInt":"1"}}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"PROJECTION_SIMPLE","transformBy":{"_id":{"$numberInt":"1"}},"inputStage":{"stage":"FETCH","filter":{"$and":[{"boxId":{"$eq":"a"}},{"date":{"$gt":{"$numberInt":"1"}}}]},"inputStage":{"stage":"IXSCAN","keyPattern":{"boxId":{"$numberInt":"1"},"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"mails","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"boxId":["[MinKey, MaxKey]"],"_fts":["[MinKey, MaxKey]"],"_ftsx":["[MinKey, MaxKey]"]}}}},"rejectedPlans":[]}}
+{"explain": {"find": "mails", "sort": {"at": 1}, "limit": 2, "hint": "words"}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.mails","parsedQuery":{},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"SORT","sortPattern":{"at":{"$numberInt":"1"}},"limitAmount":{"$numberInt":"2"},"type":"simple","inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"_fts":["[MinKey, MaxKey]"],"_ftsx":["[MinKey, MaxKey]"]}}}},"rejectedPlans":[]}}
+{"insert": "down", "documents": [{"_id": 1, "n": 1, "s": "one"}, {"_id": 2, "n": 2, "s": "two words"}, {"_id": 3, "n": 3, "s": "the"}, {"_id": 4, "n": 4}]}
+=> {"n":{"$numberInt":"4"}}
+{"createIndexes": "down", "indexes": [{"key": {"n": -1, "s": "text", "m": 1}, "name": "some", "partialFilterExpression": {"n": {"$gt": 1}}}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"find": "down", "hint": "some"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"n":{"$numberInt":"2"},"s":"two words"}]}}
+{"explain": {"count": "down", "query": {"n": 2}, "hint": "some"}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"texts.down","parsedQuery":{"n":{"$eq":{"$numberInt":"2"}}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COUNT","inputStage":{"stage":"FETCH","filter":{"n":{"$eq":{"$numberInt":"2"}}},"inputStage":{"stage":"IXSCAN","keyPattern":{"n":{"$numberInt":"-1"},"_fts":"text","_ftsx":{"$numberInt":"1"},"m":{"$numberInt":"1"}},"indexName":"some","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":true,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"n":["[MaxKey, MinKey]"],"_fts":["[MinKey, MaxKey]"],"_ftsx":["[MinKey, MaxKey]"],"m":["[MinKey, MaxKey]"]}}}},"rejectedPlans":[]}}
+
+# ---- a text beside other conditions
+{"find": "mails", "filter": {"$text": {"$search": "coffee kitchen"}, "$comment": "why"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$and": [{"$and": [{"$text": {"$search": "coffee kitchen"}}]}, {"at": {"$gt": 1}}]}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "mails", "filter": {"$or": [{"$text": {"$search": "coffee"}}]}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$or": [{"$and": [{"$text": {"$search": "coffee"}}, {"at": 4}]}, {"at": 1}]}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$or": [{"$or": [{"$text": {"$search": "coffee"}}, {"at": 1}]}, {"at": 2}]}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}, "$or": [{"at": 4}, {"box": 2}]}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}, "_id": {"$in": []}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}, "$jsonSchema": {"required": ["files"]}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}, "$expr": {"$gt": [{"$meta": "textScore"}, 1]}}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"update": "mails", "updates": [{"q": {"$text": {"$search": "invoice"}, "files": "terms.pdf"}, "u": {"$set": {"files.$": "conditions.pdf"}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "mails", "filter": {"$text": {"$search": "conditions"}}, "projection": {"files": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"files":["invoice-4711.pdf","conditions.pdf"]}]}}
+
+# ---- the score in all places
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": 1, "textScore": {"$meta": "textScore"}}, "sort": {"other": {"$meta": "textScore"}, "_id": -1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"},"textScore":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"5"},"textScore":{"$numberDouble":"0.9166666666666667"}},{"_id":{"$numberInt":"2"},"textScore":{"$numberDouble":"0.55"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": 1, "a": {"b": {"$meta": "textScore"}}, "c": [{"$meta": "textScore"}]}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"a":{"b":{"$numberDouble":"0.55"}},"c":[{"$numberDouble":"0.55"}]},{"_id":{"$numberInt":"4"},"a":{"b":{"$numberDouble":"2.0"}},"c":[{"$numberDouble":"2.0"}]},{"_id":{"$numberInt":"5"},"a":{"b":{"$numberDouble":"0.9166666666666667"}},"c":[{"$numberDouble":"0.9166666666666667"}]}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": 1, "x": {"$cond": [{"$gte": [{"$meta": "textScore"}, 1]}, "good", "bad"]}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"x":"bad"},{"_id":{"$numberInt":"4"},"x":"good"},{"_id":{"$numberInt":"5"},"x":"bad"}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": {"$meta": "textScore"}}, "sort": {"_id": 1}, "limit": 1}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberDouble":"0.55"},"box":{"$numberInt":"1"},"subject":"Invoice 4711","body":"Please find the invoice for the coffee machines attached. Payment is due in ten days.","at":{"$numberInt":"4"},"files":["invoice-4711.pdf","conditions.pdf"],"seen":true}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": 1, "k": {"$meta": "indexKey"}}, "sort": {"_id": 1}, "limit": 1}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": 1, "k": {"$meta": "searchScore"}}, "sort": {"_id": 1}, "limit": 1}
+=> {"error":{"$numberInt":"40218"}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": 1}, "sort": {"score": {"$meta": "recordId"}}, "limit": 1}
+=> {"error":{"$numberInt":"31138"}}
+{"find": "mails", "filter": {"$text": {"$search": "coffee"}}, "projection": {"_id": 1}, "sort": {"score": {"$meta": "searchScore"}}, "limit": 1}
+=> {"error":{"$numberInt":"40218"}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"_id": 1}}, {"$redact": {"$cond": [{"$gt": [{"$meta": "textScore"}, 0.9]}, "$$DESCEND", "$$PRUNE"]}}, {"$project": {"_id": 1, "parts": 1, "s": {"$meta": "textScore"}, "same": {"$eq": ["$$ROOT", "$$CURRENT"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"s": {"$meta": "textScore"}, "_id": 1}}, {"$redact": {"$cond": [{"$gt": [{"$meta": "textScore"}, 0.9]}, "$$DESCEND", "$$PRUNE"]}}, {"$set": {"s": {"$meta": "textScore"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"},"box":{"$numberInt":"2"},"subject":"Re: Coffee tomorrow","body":"Tomorrow morning is fine. See you at the usual place!","at":{"$numberInt":"2"},"s":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"5"},"box":{"$numberInt":"3"},"subject":"The machines","body":"The coffee machine in the kitchen makes a strange noise, and nobody makes coffee.","at":{"$numberInt":"1"},"parts":[{"text":"Kaffeemaschinen gehen kaputt","language":"de"},{"text":"déjà vu"}],"s":{"$numberDouble":"0.9166666666666667"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"_id": 1}}, {"$redact": "$$KEEP"}, {"$project": {"s": {"$meta": "textScore"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"_id": 1}}, {"$unset": ["body", "files"]}, {"$redact": {"$cond": [{"$and": [{"$gt": [{"$meta": "textScore"}, 0.9]}, {"$ne": ["$$ROOT.box", 7]}]}, "$$DESCEND", "$$KEEP"]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"box":{"$numberInt":"1"},"subject":"Invoice 4711","at":{"$numberInt":"4"},"seen":true},{"_id":{"$numberInt":"4"},"box":{"$numberInt":"2"},"subject":"Re: Coffee tomorrow","at":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"},"box":{"$numberInt":"3"},"subject":"The machines","at":{"$numberInt":"1"},"parts":[{"text":"Kaffeemaschinen gehen kaputt","language":"de"},{"text":"déjà vu"}]}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"_id": 1}}, {"$addFields": {"s": {"$meta": "textScore"}}}, {"$group": {"_id": null, "s": {"$push": "$s"}, "t": {"$push": {"$meta": "textScore"}}}}, {"$set": {"after": {"$meta": "textScore"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":null,"s":[{"$numberDouble":"0.55"},{"$numberDouble":"2.0"},{"$numberDouble":"0.9166666666666667"}],"t":[{"$numberDouble":"0.55"},{"$numberDouble":"2.0"},{"$numberDouble":"0.9166666666666667"}]}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$match": {"$expr": {"$gt": [{"$meta": "textScore"}, 1]}}}, {"$sort": {"_id": 1}}, {"$project": {"_id": 1}}], "cursor": {}}
+=> {"error":{"$numberInt":"40218"}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sortByCount": {"$gt": [{"$meta": "textScore"}, 1]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":false,"count":{"$numberInt":"2"}},{"_id":true,"count":{"$numberInt":"1"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$setWindowFields": {"sortBy": {"_id": 1}, "output": {"sum": {"$sum": {"$meta": "textScore"}, "window": {"documents": ["unbounded", "current"]}}}}}, {"$project": {"_id": 1, "sum": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"sum":{"$numberDouble":"0.55"}},{"_id":{"$numberInt":"4"},"sum":{"$numberDouble":"2.55"}},{"_id":{"$numberInt":"5"},"sum":{"$numberDouble":"3.466666666666667"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$skip": 1}, {"$sort": {"s": {"$meta": "textScore"}}}, {"$group": {"_id": null, "n": {"$sum": 1}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":null,"n":{"$numberInt":"2"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"_id": 1}}, {"$unset": "body"}, {"$project": {"_id": 1, "at": 1, "s": {"$meta": "textScore"}}}, {"$redact": {"$cond": [{"$gt": [{"$meta": "textScore"}, 1]}, "$$KEEP", "$$PRUNE"]}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"},"at":{"$numberInt":"2"},"s":{"$numberDouble":"2.0"}}]}}
+{"aggregate": "mails", "pipeline": [{"$match": {"$text": {"$search": "coffee"}}}, {"$sort": {"_id": 1}}, {"$lookup": {"from": "boxes", "localField": "box", "foreignField": "box", "as": "b"}}, {"$project": {"b._id": 1, "s": {"$meta": "textScore"}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"b":[{"_id":{"$numberInt":"1"}}],"s":{"$numberDouble":"0.55"}},{"_id":{"$numberInt":"4"},"b":[{"_id":{"$numberInt":"2"}}],"s":{"$numberDouble":"2.0"}},{"_id":{"$numberInt":"5"},"b":[],"s":{"$numberDouble":"0.9166666666666667"}}]}}

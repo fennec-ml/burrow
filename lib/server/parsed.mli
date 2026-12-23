@@ -29,6 +29,9 @@ val apart : Bson.t -> Bson.t list
 val together : Bson.t list -> Bson.t
 val selector : Bson.t -> Bson.t
 
+val by_path : Bson.t -> Bson.t
+(** One like that, with its conditions in the order of their fields. So MongoDB has them once it has looked for indexes that know the fields. *)
+
 val in_place_of_text : string * Bson.t -> Bson.t -> Bson.t
 (** The selector with this in the place of its [$text]. *)
 

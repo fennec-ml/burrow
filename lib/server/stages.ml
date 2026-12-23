@@ -73,7 +73,12 @@ let described ({ spec; arrays; _ } as index : Plan.about) =
 (* MongoDB shows no bounds of a scan from one key to another, and asks all of each document then. *)
 let has_keys asked = asked.min <> None || asked.max <> None
 let bounds_of asked (index : Plan.about) selector scan = if has_keys asked then Index_bounds.none else Index_bounds.of_scan index.spec selector scan
-let filter asked (plan : plan) rest = if plan.exact && not (has_keys asked) then nothing else rest ()
+
+(* Where an index is of no use for what is asked, MongoDB has the conditions as they were read. *)
+let filter asked (plan : plan) rest =
+  if plan.exact && not (has_keys asked) then nothing
+  else if asked.hint <> None && List.for_all Plan.is_everything plan.scans then rest ()
+  else Parsed.by_path (rest ())
 
 (* a document that has several entries is given once *)
 let index_scan asked (index : Plan.about) bounds ~backwards ~read ~given =
@@ -138,7 +143,7 @@ let asked_again asked rest ~given input =
   if rest = [] then input
   else
     { (above "FETCH" [ ("nss", Bson.String asked.ns) ] input ~given ~counts:[ ("docsExamined", documents); ("alreadyHasObj", documents) ]) with
-      filter = Parsed.together rest }
+      filter = Parsed.by_path (Parsed.together rest) }
 
 (* A document that several have found is given once. *)
 let joined ?(tested = true) name about inputs ~given =
@@ -285,6 +290,11 @@ let with_words asked ({ index; search; met; _ } : Plan.about Text_way.t) conditi
   stage "TEXT_MATCH" about ~given ~steps:input.steps ~keys:read.entries.(search.words) ~counts:[ ("docsRejected", number (found - given)) ] ~inputs:[ input ]
   |> asked_again asked rest ~given:matched
 
+(* What insists on an index of texts for something else reads all of it. *)
+let through_all asked (index : Plan.about) read =
+  let entries = all_entries read in
+  fetched asked ~filter:(Parsed.selector asked.selector) read (index_scan asked index (Index_bounds.whole index.spec) ~backwards:false ~read:entries ~given:entries)
+
 let searched asked ({ words; others } : Plan.about Plan.searched) work read =
   let is_the_either : Bson.t -> bool = function Document [ ("$or", _) ] as condition -> Text_index.is_asked_in condition | _ -> false in
   match (others, List.partition is_the_either (Parsed.conditions asked.selector)) with
@@ -300,12 +310,13 @@ let searched asked ({ words; others } : Plan.about Plan.searched) work read =
       | other -> ([ other ], 0)
     in
     let given = max (given_of work) (max texts.given others.given) in
-    fetched asked ~filter:(Parsed.together beside) { read with looked_at = documents; matched = given } (joined "OR" [] (texts :: inputs) ~given)
+    fetched asked ~filter:(Parsed.by_path (Parsed.together beside)) { read with looked_at = documents; matched = given } (joined "OR" [] (texts :: inputs) ~given)
   | _, (_, conditions) -> with_words asked words conditions read ~matched:(max read.matched (given_of work))
 
 let scanned asked (plan : plan) work read =
   match plan with
   | { nearest = Some nearest; _ } -> approached asked nearest read
+  | { text = Some { words; _ }; _ } when not (Text_index.is_asked_in asked.selector) -> through_all asked words.index read
   | { text = Some text; _ } -> searched asked text work read
   | _ -> by_scans asked plan read
 
@@ -484,7 +495,7 @@ let change ?work ?(returns = false) asked change plan =
 let inputs shown t =
   match t.inputs with
   | [] -> []
-  | [ one ] when not (List.mem t.stage [ "OR"; "TEXT_OR"; "SORT_MERGE"; "GEO_NEAR_2D"; "GEO_NEAR_2DSPHERE" ]) -> [ ("inputStage", Bson.Document (shown one)) ]
+  | [ one ] when not (List.mem t.stage [ "OR"; "SORT_MERGE"; "GEO_NEAR_2D"; "GEO_NEAR_2DSPHERE" ]) -> [ ("inputStage", Bson.Document (shown one)) ]
   | several -> [ ("inputStages", Bson.Array (List.map (fun one -> Bson.Document (shown one)) several)) ]
 
 let named_stage t = ("stage", Bson.String t.stage) :: if t.filter = nothing then [] else [ ("filter", t.filter) ]

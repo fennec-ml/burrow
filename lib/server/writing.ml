@@ -16,7 +16,7 @@ let into ask name =
 
 (* A clustered collection has no index on [_id], and MongoDB does not name one. *)
 let duplicate into ((spec : Key.spec), key) : Answer.error =
-  let value = Bson.Document (List.map2 (fun (name, _) v -> (name, v)) (Bson.fields spec.keys) key) in
+  let value = Bson.Document (Key.named spec key) in
   let clustered = match Engine.kind into.collection with Clustered _ -> spec.name = "_id_" | _ -> false in
   let index = if clustered then "" else " index: " ^ spec.name in
   { code = Refused.duplicate_key;

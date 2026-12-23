@@ -16,6 +16,9 @@ val of_scan : Query.Key.spec -> Query.Matcher.t -> 'i Query.Plan.scan -> t
 
 val none : t
 
+val whole : Query.Key.spec -> t
+(** Of an index that is read from its beginning to its end. *)
+
 val narrows : t -> string -> bool
 (** Whether not all values of this field are read. *)
 

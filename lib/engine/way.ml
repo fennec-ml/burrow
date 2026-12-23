@@ -39,7 +39,7 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
 (* or nothing for that of the ids, by which the documents lie *)
 let named (w : _ Catalog.work) (c : Catalog.collection) (all : _ Plan.collection) name =
   let id_index = match Catalog.kind w c with Clustered { name; _ } -> name | _ -> Key.id.name in
-  match List.find_opt (fun (i : Catalog.index) -> String.equal i.spec.name name && not (i.spec.hidden || i.spec.kind = Text)) all.indexes with
+  match List.find_opt (fun (i : Catalog.index) -> String.equal i.spec.name name && not i.spec.hidden) all.indexes with
   | None when not (all.by_id && String.equal name id_index) -> Refused.refuse 2 "hint provided does not correspond to an existing index"
   | found -> found
 

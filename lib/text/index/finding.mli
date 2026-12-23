@@ -4,6 +4,7 @@ type query = {
   fields : Fields.t;
   search : Search.t;
   prefix : string;  (** what every word of the index begins with that counts here *)
+  every : bool;  (** whether all documents are looked for, and no word *)
 }
 
 val all : query -> scored:bool -> Query.Text_index.reading

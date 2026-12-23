@@ -86,7 +86,7 @@ let still t { key; number; score } raw =
   else
     let doc = Raw.decode raw in
     let has_prefix =
-      match Key.text_document t.words.index.spec t.text ~id:key doc with Some { prefix; _ } -> String.equal prefix t.words.prefix | None -> false
+      match Key.text_document t.words.index.spec t.text ~id:key doc with Some { prefix; _ } -> String.starts_with ~prefix:t.words.prefix prefix | None -> false
     in
     match t.words.search.score doc with
     | Some score when has_prefix && Matcher.matches t.words.beside doc -> Some (if t.scored then Some score else None)

@@ -59,6 +59,7 @@ type t = {
   write : table -> gone:string list -> come:document list -> unit;
   tidy : table -> bool;
   search : asked -> search;
+  everything : unit -> search;
   memory : memory;
 }
 
@@ -83,6 +84,7 @@ let unusable keys options =
     write = missing;
     tidy = missing;
     search = missing;
+    everything = missing;
     memory = ({ table; edited = missing } : memory) }
 
 let make ?(stored = false) keys ~options =

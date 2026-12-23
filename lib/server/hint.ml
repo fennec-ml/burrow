@@ -41,6 +41,8 @@ let keys cmd =
 let within ?tx c hint selector =
   if Option.is_some hint && Text_index.is_asked_in selector then Refused.refuse 2 "text and hint not allowed in same query";
   match index ?tx c hint with
+  (* one of texts tells by itself what is in it *)
+  | Some { kind = Text; _ } -> selector
   | Some { partial = Some (only, _); _ } -> both selector only
   | Some ({ sparse = true; _ } as spec) -> both selector (in_sparse spec)
   | Some _ | None -> selector

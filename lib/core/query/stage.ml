@@ -107,16 +107,17 @@ let unwind (spec : Bson.t) : Flow.stage =
     in
     { out with push }
 
-(* What the expression says of each document inside of a document. For it that one is the current one, the root stays. *)
-let redact ?(vars = []) e : Flow.stage =
-  let root = ref Bson.Null in
+(* What the expression says of each document inside of a document. For it that one is the current one, the root stays. The score is there if it was [asked]
+   for before. *)
+let redact ?(vars = []) ?(asked = false) e : Flow.stage =
+  let root = ref Bson.Null and whole = ref Bson.Null in
   let constant name = (name, ref (Bson.String (String.lowercase_ascii name))) in
   let decide = Expr.compile ~vars:(("ROOT", root) :: constant "KEEP" :: constant "PRUNE" :: constant "DESCEND" :: vars) e in
   let rec visible (v : Bson.t) =
     Pace.step ();
     match v with
     | Document fields -> (
-      match Expr.run decide v with
+      match Expr.run decide (Scored.carry !whole v) with
       | String "keep" -> Some v
       | String "prune" -> None
       | String "descend" -> Some (Document (List.filter_map (fun (name, v) -> Option.map (fun v -> (name, v)) (visible v)) fields))
@@ -124,7 +125,7 @@ let redact ?(vars = []) e : Flow.stage =
     | Array l -> Some (Array (List.filter_map visible l))
     | v -> Some v
   in
-  Flow.filter_map (fun doc -> let doc = Scored.bare doc in root := doc; visible doc)
+  Flow.filter_map (fun doc -> root := Scored.bare doc; whole := (if asked then doc else !root); visible !whole)
 
 (* The first so many in the order of what each is worth, or all of them. *)
 let first ?(prefix = Fun.const 0) compare worth most : Flow.stage =

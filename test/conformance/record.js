@@ -84,6 +84,20 @@ const events = (c) => {
   return { ...plain({ events, ...rest }), ...(refused.length ? { refused } : {}), ...(c.again ? { again: c.again.map(again) } : {}) };
 };
 
+// ---- whole commands, one after the other in a database of their own
+
+// what is another thing each time or for each machine, what only a member of a replica set says, and the words of a refusal
+const differs = [
+  "ok", "id", "ns", "nss", "errmsg", "$clusterTime", "operationTime", "opTime", "electionId", "commitQuorum", "command", "serverInfo", "serverParameters",
+  "explainVersion", "isCached", "memLimit", "optimizationTimeMillis", "queryHash", "queryShapeHash", "planCacheShapeHash", "planCacheKey",
+];
+const kept = (v) => {
+  if (Array.isArray(v)) return v.map(kept);
+  if (Object.prototype.toString.call(v) !== "[object Object]" || v._bsontype) return v;
+  return Object.fromEntries(Object.entries(v).filter(([name]) => !differs.includes(name)).map(([name, v]) => [name, kept(v)]));
+};
+const commands = (name) => { const on = db.getSiblingDB(name); on.dropDatabase(); return (cmd) => kept(on.runCommand(cmd, typed)); };
+
 const find = (name) => (c) => {
   const near = /"\$near/.test(JSON.stringify(c.q));
   const docs = batch({ find: name, filter: c.q || {}, ...(near ? {} : { sort: { _id: 1 } }), ...some(c, ["sort", "skip", "limit"]), projection: c.fields || {}, batchSize: 1000 });
@@ -135,6 +149,7 @@ const topics = {
   dates: computed,
   numbers: (e) => computed(e, typed),
   arrays: (e) => computed(e, typed),
+  texts: commands("texts"),
 };
 
 const documents = EJSON.parse(fs.readFileSync("documents.json", "utf8"), { relaxed: false });

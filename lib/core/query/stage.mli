@@ -30,7 +30,7 @@ val update : ?vars:Expr.vars -> Bson.t list -> Bson.t -> Bson.t
 (** {2 More of them, or fewer} *)
 
 val unwind : Bson.t -> Flow.stage
-val redact : ?vars:Expr.vars -> Bson.t -> Flow.stage
+val redact : ?vars:Expr.vars -> ?asked:bool -> Bson.t -> Flow.stage
 val count : Bson.t -> Flow.stage
 
 (** {2 In an order}
