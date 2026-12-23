@@ -109,10 +109,10 @@ static int add(filling *f, size_t from, const void *id, uint16_t id_size, int go
     if (!more) return 0;
     f->all = more, f->room = room;
   }
-  if (!put(&f->keys, id, id_size) || f->keys.size > UINT32_MAX) return 0;
-  f->all[f->count++] = line_of(f->keys.at, from, f->keys.size - from);
   const uint16_t end = id_size | (goes ? GOES : 0);
-  return put(&f->keys, &end, sizeof end);
+  if (!put(&f->keys, id, id_size) || !put(&f->keys, &end, sizeof end) || f->keys.size > UINT32_MAX) return 0;
+  f->all[f->count++] = line_of(f->keys.at, from, f->keys.size - sizeof end - from);
+  return 1;
 }
 
 static int has_bits(value path) {

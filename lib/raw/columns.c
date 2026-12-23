@@ -6,24 +6,44 @@
 
 #include "column.h"
 #include "filter.h"
+#include "hash.h"
 #include "held.h"
 #include "key.h"
 #include "scan.h"
 
 /* ---- writing ------------------------------------------------------------------------------------------ */
 
-/* Each column by itself, for all of them grow. */
+/* Each column by itself, for all of them grow. [slots] has twice as many places as there is room for columns, and says at the hash of a name
+   which one it is, as its number and one more. */
 typedef struct { buffer bytes; uint32_t name_size; } column;
-typedef struct { column *at; uint32_t count, room; } columns;
+typedef struct { column *at; uint32_t count, room, *slots; } columns;
 
-static column *new_column(columns *c, uint32_t name_size) {
-  if (c->count == c->room) {
-    uint32_t room = c->room ? 2 * c->room : 8;
-    column *at = realloc(c->at, room * sizeof(column));
-    if (!at) return NULL;
-    c->at = at;
-    c->room = room;
-  }
+static int is_called(const column *c, bytes name, uint32_t size) { return c->name_size == size && memcmp(name_of(c->bytes.at), name, size) == 0; }
+
+/* where the column of this name is, or 0 where it goes */
+static uint32_t *slot_of(const columns *c, bytes name, uint32_t size) {
+  const uint32_t mask = 2 * c->room - 1;
+  uint32_t i = (uint32_t)hash(name, size) & mask;
+  while (c->slots[i] && !is_called(&c->at[c->slots[i] - 1], name, size)) i = (i + 1) & mask;
+  return &c->slots[i];
+}
+
+static int make_room(columns *c) {
+  const uint32_t room = c->room ? 2 * c->room : 8;
+  column *at = realloc(c->at, room * sizeof(column));
+  if (!at) return 0;
+  c->at = at;
+  uint32_t *slots = calloc(2 * room, sizeof(uint32_t));
+  if (!slots) return 0;
+  free(c->slots);
+  c->slots = slots, c->room = room;
+  for (uint32_t i = 0; i < c->count; i++) *slot_of(c, name_of(at[i].bytes.at), at[i].name_size) = i + 1;
+  return 1;
+}
+
+static column *new_column(columns *c, bytes name, uint32_t name_size) {
+  if (c->count == c->room && !make_room(c)) return NULL;
+  *slot_of(c, name, name_size) = c->count + 1;
   c->at[c->count] = (column){ { NULL, 0, 0 }, name_size };
   return &c->at[c->count++];
 }
@@ -32,7 +52,7 @@ static int read_columns(columns *c, bytes p, bytes end) {
   head h;
   uint32_t name_size;
   for (; column_at(p, end, &h, &name_size); p += h.size) {
-    column *to = new_column(c, name_size);
+    column *to = new_column(c, name_of(p), name_size);
     if (!to || !put(&to->bytes, p, h.size)) return 0;
   }
   return 1;
@@ -40,11 +60,10 @@ static int read_columns(columns *c, bytes p, bytes end) {
 
 /* In one document after the other the fields come in the same order: it is most likely the one at [likely]. */
 static column *column_of(columns *c, uint32_t likely, bytes name, uint32_t size) {
-  for (uint32_t i = 0; i < c->count; i++) {
-    column *it = &c->at[(likely + i) % c->count];
-    if (it->name_size == size && memcmp(name_of(it->bytes.at), name, size) == 0) return it;
-  }
-  column *made = new_column(c, size);
+  if (likely < c->count && is_called(&c->at[likely], name, size)) return &c->at[likely];
+  const uint32_t known = c->count ? *slot_of(c, name, size) : 0;
+  if (known) return &c->at[known - 1];
+  column *made = new_column(c, name, size);
   return made && column_begin(&made->bytes, name, size) ? made : NULL;
 }
 
@@ -63,13 +82,14 @@ static int add_document(columns *c, uint32_t row, raw doc) {
 static void forget_columns(columns *c) {
   for (uint32_t i = 0; i < c->count; i++) free(c->at[i].bytes.at);
   free(c->at);
+  free(c->slots);
 }
 
 /* The columns of so many documents, and more of them, as BSON, behind these. */
 value burrow_columns_append(value old, value rows, value documents) {
   CAMLparam3(old, rows, documents);
   CAMLlocal1(all);
-  columns c = { NULL, 0, 0 };
+  columns c = { NULL, 0, 0, NULL };
   bytes from = (bytes)String_val(old);
   int done = read_columns(&c, from, from + string_size(old));
   uint32_t row = (uint32_t)Long_val(rows);
