@@ -211,7 +211,9 @@ let format zone spec ms =
   go 0;
   Buffer.contents b
 
-let iso = format utc "%Y-%m-%dT%H:%M:%S.%LZ"
+let iso ms =
+  let p = parts utc ms in
+  Printf.sprintf "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ" p.year p.month p.day p.hour p.minute p.second p.millisecond
 
 exception No
 
