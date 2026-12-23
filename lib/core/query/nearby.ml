@@ -3,6 +3,7 @@ open Options
 
 let name = "$geoNear"
 let not_first () = refuse 40603 "%s was not the first stage in the pipeline" name
+let no_collection ns = refuse 26 "%s needs a collection to run, but %s does not exist" name ns
 let known = [ "near"; "distanceField"; "spherical"; "maxDistance"; "minDistance"; "query"; "distanceMultiplier"; "includeLocs"; "key"; "uniqueDocs" ]
 let retired = [ ("limit", 50858); ("num", 50857); ("start", 50856) ]
 

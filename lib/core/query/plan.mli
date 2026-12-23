@@ -95,6 +95,9 @@ val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:in
 (** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all.
     @raise Refused.Refused with 291, see [by_distance] *)
 
+val nothing_near : unit -> 'a
+(** @raise Refused.Refused (291) for there is no index to look for what is near *)
+
 val towards : 'i collection -> Matcher.t -> 'i -> 'i t option
 (** By this index from near to far, if it can do that: for who has begun with it and wants more. *)
 

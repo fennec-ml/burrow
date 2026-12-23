@@ -477,10 +477,12 @@ let towards t selector i =
   let nodes = Facts.conjuncts (Matcher.simplified selector) in
   match Option.bind (Matcher.near selector) (fun near -> toward t nodes near i) with Some ((_, true, _, _), way) -> Some (by_nearest way) | _ -> None
 
+let nothing_near () = Refused.refuse 291 "unable to find index for $geoNear query"
+
 (* The nearest documents first, and if there are not enough among the first of them another index can know better which ones match. *)
 let from_near_to_far t nodes (near : Matcher.near) ~wanted =
   let ways = List.filter_map (toward t nodes near) t.indexes in
-  if ways = [] then Refused.refuse 291 "unable to find index for $geoNear query";
+  if ways = [] then nothing_near ();
   match List.sort (fun (a, _) (b, _) -> compare b a) (List.filter (fun ((_, begins, _, _), _) -> begins) ways) with
   | [] -> search t nodes [] ~reading:true ~wanted:max_int
   | (_, way) :: _ ->
@@ -514,8 +516,7 @@ let choose t selector order ~reading ~wanted =
     | _ -> (
       match Matcher.near selector with
       | Some near when t.by_distance && sort = [] && reading -> from_near_to_far t nodes near ~wanted
-      | Some near when t.by_distance && List.for_all (fun i -> Option.is_none (toward t nodes near i)) t.indexes ->
-        Refused.refuse 291 "unable to find index for $geoNear query"
+      | Some near when t.by_distance && List.for_all (fun i -> Option.is_none (toward t nodes near i)) t.indexes -> nothing_near ()
       | _ -> search t nodes sort ~reading ~wanted))
 
 let explain t { scans; nearest; merged; _ } : Bson.t =

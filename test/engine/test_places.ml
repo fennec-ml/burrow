@@ -165,6 +165,10 @@ let%test_unit "a partial one, one of two, and one that is unique" =
         (fun hint -> check_ids hint [ "2"; "6"; "10" ] (Engine.find db c (d [ ("c", i 2); near ]) ~hint ~limit:3))
         [ {|p_"2dsphere"|}; {|c_1_p_"2dsphere"|} ];
       refused 291 (fun () -> Engine.find db c (d [ near ]) ~hint:"_id_");
+      let nowhere = Engine.collection db "nowhere" in
+      check_ids "nothing is where there is no collection" [] (Engine.find db nowhere (d [ near ]));
+      refused 26 (fun () -> Engine.aggregate db nowhere [ d [ ("$geoNear", d [ ("near", point (7., 50.)); ("key", s "p") ]) ] ]);
+      refused 291 (fun () -> Engine.update db nowhere ~multi:false ~upsert:true (d [ near ]) (set [ ("a", i 1) ]));
       let unique = Engine.collection db "u" in
       index db unique [ ("p", sphere) ] ~unique:true;
       ignore (Engine.insert db unique (d [ ("p", point (7., 50.)) ]));

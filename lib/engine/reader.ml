@@ -353,26 +353,24 @@ let first ?vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
   Observer.query ?vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
 
-let no_collection name = Refused.refuse 26 "$geoNear needs a collection to run, but %s does not exist" name
-
 let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
   let other name = Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) in
   let read name selector =
     let q = Observer.query (Backend.query ~selector ()) in
     let is_near = Option.is_some (Matcher.near q.selector) in
     match other name with
-    | None -> if is_near then no_collection name else Seq.empty
+    | None -> if is_near then Nearby.no_collection name else Seq.empty
     | Some (c, []) -> decoded (found w c q)
     | Some _ when is_near -> Nearby.not_first ()
     | Some (c, stages) ->
       let pipeline = Aggregate.compile ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
       List.to_seq (aggregate ?most w catalog c pipeline)
   in
-  let indexes name = match other name with None -> no_collection name | Some (c, []) -> indexes w c | Some _ -> Nearby.not_first () in
+  let indexes name = match other name with None -> Nearby.no_collection name | Some (c, []) -> indexes w c | Some _ -> Nearby.not_first () in
   Aggregate.run ?most ?pace:w.pace ~read ~indexes pipeline docs
 
 and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
-  if Aggregate.is_near pipeline && Catalog.table w c = None then no_collection c.name;
+  if Aggregate.is_near pipeline && Catalog.table w c = None then Nearby.no_collection c.name;
   let find, rest = Aggregate.split pipeline in
   let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) w.effort in
   let q = first ?vars ?sort find in

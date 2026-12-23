@@ -62,6 +62,16 @@ let%test_unit "what is wrong is named as MongoDB does it" =
       told "Cannot do inclusion on field c in exclusion projection" (find [ ("projection", d [ ("a", i 0); ("b", d [ ("c", i 1) ]) ]) ]);
       told "BSON field 'maxTimeMS' value must be >= 0, actual value '-1'" (find [ ("maxTimeMS", i (-1)) ]))
 
+let%test_unit "what is near, where there is no index or not even a collection" =
+  let here = d [ ("type", s "Point"); ("coordinates", l [ i 1; i 1 ]) ] in
+  let near = d [ ("p", d [ ("$near", here) ]) ] in
+  let search name more = [ ("aggregate", s name); ("pipeline", l [ d [ ("$geoNear", d (("near", here) :: ("distanceField", s "far") :: more)) ] ]); ("cursor", d []) ] in
+  let key = [ ("key", s "p") ] in
+  all_refused
+    [ (291, find [ ("filter", near) ]); (291, [ ("count", s "c"); ("query", near) ]); (27, search "c" []); (291, search "c" key); (0, [ ("find", s "nope"); ("filter", near) ]);
+      (0, [ ("count", s "nope"); ("query", near) ]); (0, [ ("distinct", s "nope"); ("key", s "a"); ("query", near) ]); (26, search "nope" []); (26, search "nope" key);
+      (26, [ ("explain", d (search "nope" key)) ]) ]
+
 let%test_unit "names" =
   let distinct key = [ ("distinct", s "c"); ("key", s key); ("query", d [ ("b", d [ ("$exists", yes) ]) ]) ] in
   all_refused
