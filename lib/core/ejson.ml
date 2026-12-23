@@ -1,21 +1,14 @@
-(* Extended-JSON codec for [Bson.t] — the bridge to the C driver, which speaks MongoDB canonical/
-   relaxed extended JSON. Kept out of [bson.ml] so the value type stays minimal.
-
-   Writes emit CANONICAL extended JSON: every typed number is wrapped as a string ($numberInt /
-   $numberLong / $numberDouble), so precision survives regardless of how the JSON layer represents
-   numbers, and Decimal128 is simply {$numberDecimal: "..."} — a string libbson interprets, so no
-   decimal128 binary math lives here. Reads accept canonical AND relaxed forms (wrapped or bare),
-   and anything unmodelled degrades to a plain document rather than being dropped. *)
+(* MongoDB's extended JSON, as its specification has it. In the canonical form every number is a string with its type
+   ($numberInt, $numberLong, $numberDouble), so that nothing is lost whatever reads it. Both forms are read, and what is in
+   neither is a plain document. *)
 
 module J = Json
 open Bson
 
-(* canonical $numberDouble payload: special tokens for non-finite, else a round-trippable decimal *)
+(* 5.0 is no int *)
 let double_string f =
-  if Float.is_nan f then "NaN"
-  else if f = Float.infinity then "Infinity"
-  else if f = Float.neg_infinity then "-Infinity"
-  else Printf.sprintf "%.17g" f
+  let s = Num.float_to_string f in
+  if String.for_all (function '0' .. '9' | '-' -> true | _ -> false) s then s ^ ".0" else s
 
 (* ---- Bson.t -> canonical extended-JSON AST ------------------------------- *)
 
@@ -116,24 +109,28 @@ and of_assoc kvs =
       Code_with_scope (c, List.map (fun (k, v) -> (k, of_json v)) s)
   | _ -> Document (List.map (fun (k, v) -> (k, of_json v)) kvs)
 
-(* ---- Bson.t -> RELAXED extended-JSON AST ---------------------------------
-   The HUMAN/SERVICE dialect (what an HTTP API answers with): numbers are plain JSON numbers, not
-   $-wrapped strings. Precision stays honest — an integer beyond the float-exact range (|n| > 2^53)
-   and a non-finite double keep their canonical wrapped form rather than silently corrupting; the
-   non-scalar $-types (oid, date, binary, regex, …) have no plain-JSON shape, so they stay canonical
-   too (valid relaxed input for any extended-JSON reader). *)
+(* ---- Bson.t -> relaxed extended-JSON AST ---------------------------------
+   What an HTTP API answers with: a number is JSON's, and a date can be read. What JSON's numbers cannot hold exactly, integers
+   beyond 2^53 and what is not finite, stays canonical, and so does what has no form in JSON. *)
 
 let float_exact n = Int64.of_float (Int64.to_float n) = n
+
+(* the years that ISO 8601 writes with four digits, and fractions of a second only where there are some *)
+let readable_date ms =
+  if ms < 0L || ms >= 253_402_300_800_000L then None
+  else Some (if Int64.rem ms 1000L = 0L then Calendar.(format utc "%Y-%m-%dT%H:%M:%SZ") ms else Calendar.iso ms)
 
 let rec to_relaxed_json : t -> J.t = function
   | Int n -> if float_exact (Int64.of_int n) then J.Number (float_of_int n) else to_json (Int n)
   | Int64 n -> if float_exact n then J.Number (Int64.to_float n) else to_json (Int64 n)
   | Float f -> if Float.is_finite f then J.Number f else to_json (Float f)
+  | Date ms -> ( match readable_date ms with Some s -> J.Obj [ ("$date", J.String s) ] | None -> to_json (Date ms))
+  | Code_with_scope (c, kvs) -> J.Obj [ ("$code", J.String c); ("$scope", to_relaxed_json (Document kvs)) ]
   | Document kvs -> J.Obj (List.map (fun (k, v) -> (k, to_relaxed_json v)) kvs)
   | Array xs -> J.List (List.map to_relaxed_json xs)
   | other -> to_json other
 
-(* ---- string interop (what the C driver exchanges) ------------------------ *)
+(* ---- text ----------------------------------------------------------------- *)
 
 let to_string b = J.to_string (to_json b)
 let to_relaxed_string b = J.to_string (to_relaxed_json b)
