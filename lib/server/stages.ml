@@ -406,7 +406,7 @@ let named_stage t = ("stage", Bson.String t.stage) :: if t.filter = nothing then
 
 let rec shown t = named_stage t @ t.about @ inputs shown t
 
-let rec worked t =
+let rec worked ~named t =
   let n = number in
   let steps =
     if t.express then []
@@ -414,23 +414,29 @@ let rec worked t =
       [ ("nReturned", n t.given); ("executionTimeMillisEstimate", n 0); ("works", n (t.steps + 1)); ("advanced", n t.given); ("needTime", n (max 0 (t.steps - t.given)));
         ("needYield", n 0); ("saveState", n 0); ("restoreState", n 0); ("isEOF", n (if t.ended then 1 else 0)) ]
   in
-  named_stage t @ steps @ t.first @ t.about @ t.counts @ inputs worked t
+  let about = if named then t.about else List.remove_assoc "nss" t.about in
+  named_stage t @ steps @ t.first @ about @ t.counts @ inputs (worked ~named) t
 
 let top fields = Bson.Document (("isCached", Bson.Bool false) :: fields)
 let planned t = top (shown t)
-let executed t = top (worked t)
+let executed ?(named = true) t = top (worked ~named t)
 let rec fold f acc t = List.fold_left (fold f) (f acc t) t.inputs
 let name t = t.stage
 let given (t : t) = t.given
 let keys t = fold (fun n (t : t) -> n + t.keys) 0 t
 let documents t = fold (fun n (t : t) -> n + t.documents) 0 t
+
+let examined t effort =
+  match Effort.looks effort with
+  | first :: _ -> (keys t + Effort.keys effort - Effort.keys_of first, documents t + Effort.documents effort - first.documents)
+  | [] -> (keys t, documents t + Effort.documents effort)
+
 let sorts t = fold (fun sorts t -> sorts || t.stage = "SORT") false t
-let indexes t = List.sort_uniq String.compare (fold (fun names t -> match t.uses with Some (name, _) -> name :: names | None -> names) [] t)
-let express t = t.express
 
 let rec scans_of t =
   match (t.uses, t.inputs) with
   | _ when t.stage = "IDHACK" || t.stage = "EXPRESS_CLUSTERED_IXSCAN" -> [ t.stage ]
+  | Some (_, keys), _ when t.stage = "EXPRESS_UPDATE" || t.stage = "EXPRESS_DELETE" -> [ Printf.sprintf "EXPRESS_IXSCAN %s,%s" (Shown.value keys) t.stage ]
   | Some (_, keys), _ -> [ t.stage ^ " " ^ Shown.value keys ]
   | None, [] -> [ t.stage ]
   | None, inputs -> List.concat_map scans_of inputs

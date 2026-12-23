@@ -29,3 +29,5 @@
 => [{"$numberInt":"6"},{"c":{"$numberInt":"1"}}]
 {"key":"0"}
 => []
+{"key":"a\u0000b"}
+=> {"error":{"$numberInt":"9527900"}}

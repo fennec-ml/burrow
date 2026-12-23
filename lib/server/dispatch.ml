@@ -103,6 +103,9 @@ let with_concern (ask : Ask.t) (c : Commands.t) ~writes ~in_transaction f =
     | exception e -> ( match Answer.error e with Some e -> raise (Answer.Failed { e with more = e.more @ satisfied () }) | None -> raise e))
   | _ -> f ()
 
+(* only who profiles wants to know of each statement *)
+let begin_to_see server name = Seen.start ~each:(Profiler.is_on server && List.mem name [ "update"; "delete"; "bulkWrite" ]) ()
+
 let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Fields.check c.fields c.name cmd;
   Options.check cmd;
@@ -114,35 +117,45 @@ let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.sessions) session;
   { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; snapshot = None;
-    retry = None; seen = Seen.start ~each:false () }
+    retry = None; seen = begin_to_see server c.name }
+
+let perform (ask : Ask.t) (c : Commands.t) =
+  let { Ask.server; cmd; running; _ } = ask in
+  let part = part_of c cmd ~session:ask.session in
+  let writes = admit ask c in
+  if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
+  let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
+  Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction;
+  Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
+  if not in_transaction then Profiler.settle ask;
+  let answer =
+    with_concern ask c ~writes ~in_transaction (fun () ->
+        match part with
+        (* a cursor goes on in the one that it has *)
+        | Itself when Concerns.is_of_snapshot ask.cmd && c.name <> "getMore" -> in_one_state (fun () -> from_snapshot ask c)
+        | Itself -> wherever_it_is (fun () -> c.run ask)
+        | Numbered (key, number) -> wherever_it_is (fun () -> numbered ask c ~key ~number)
+        | Statement { session = key; number; first } -> in_one_state (fun () -> statement ask c ~writes ~key ~number ~first))
+  in
+  (* the documents of users and roles can be written as any other, which is how a dump is restored *)
+  if writes && ask.db = Accounts.home && List.mem Accounts.home (c.about ask) then Accounts.all_changed server.accounts;
+  answer
+
+let note_uses (ask : Ask.t) =
+  if ask.name <> "getMore" then List.iter (fun effort -> List.iter (Index_uses.note ask.server.uses) (Effort.looks effort)) (Seen.efforts ask.seen)
 
 let run server peer running ~size cmd =
-  match
-    let c = find cmd in
-    Access.check_login server peer ~name:c.name;
-    let ask = ask_of server peer running ~size cmd c in
-    let part = part_of c cmd ~session:ask.session in
-    let writes = admit ask c in
-    if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
-    let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
-    Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction;
-    Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
-    let answer =
-      with_concern ask c ~writes ~in_transaction (fun () ->
-          match part with
-          (* a cursor goes on in the one that it has *)
-          | Itself when Concerns.is_of_snapshot ask.cmd && c.name <> "getMore" -> in_one_state (fun () -> from_snapshot ask c)
-          | Itself -> wherever_it_is (fun () -> c.run ask)
-          | Numbered (key, number) -> wherever_it_is (fun () -> numbered ask c ~key ~number)
-          | Statement { session = key; number; first } -> in_one_state (fun () -> statement ask c ~writes ~key ~number ~first))
-    in
-    (* the documents of users and roles can be written as any other, which is how a dump is restored *)
-    if writes && ask.db = Accounts.home && List.mem Accounts.home (c.about ask) then Accounts.all_changed server.accounts;
-    answer
-  with
-  | answer -> answer @ Answer.values [ ("ok", Float 1.) ]
-  | exception Engine.Closed -> Answer.refused { code = 91; why = "the database is closed"; more = [] }
-  | exception e -> (
-    match Answer.error e with
-    | Some e -> Counts.refused server.counts; Answer.refused (Answer.labelled (Labels.of_error cmd e.code) e)
-    | None -> raise e)
+  let refused : exn -> Answer.error = function
+    | Engine.Closed -> { code = 91; why = "the database is closed"; more = [] }
+    | e -> (
+      match Answer.error e with
+      | Some e -> Counts.refused server.Server.counts; Answer.labelled (Labels.of_error cmd e.code) e
+      | None -> raise e)
+  in
+  let done_ ask c result = note_uses ask; Profiler.note ask ~about:c.Commands.about result in
+  match let c = find cmd in Access.check_login server peer ~name:c.name; (ask_of server peer running ~size cmd c, c) with
+  | exception e -> Answer.refused (refused e)
+  | ask, c -> (
+    match perform ask c with
+    | answer -> let answer = answer @ Answer.values [ ("ok", Float 1.) ] in done_ ask c (Ok answer); answer
+    | exception e -> let e = refused e in done_ ask c (Error e); Answer.refused e)

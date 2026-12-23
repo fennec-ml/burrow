@@ -15,7 +15,24 @@ let path t name = if valid_name name then Filename.concat t.dir name else raise 
 let open_already t name =
   match Names.find_opt name (Atomic.get t.asked) with Some engine when not (Engine.is_closed engine) -> Some engine | _ -> None
 
-let exists t name = Option.is_some (open_already t name) || (valid_name name && Sys.file_exists (Filename.concat (path t name) "data.mdb"))
+(* As in MongoDB there is no "Shop" beside "shop", since many a disk does not tell them apart. *)
+let differ_in_case a b = a <> b && String.equal (String.lowercase_ascii a) (String.lowercase_ascii b)
+
+let is_there t name =
+  valid_name name
+  && Sys.file_exists (Filename.concat (path t name) "data.mdb")
+  && match Unix.realpath (path t name) with dir -> not (differ_in_case name (Filename.basename dir)) | exception Unix.Unix_error (ENOENT, _, _) -> false
+
+let exists t name = Option.is_some (open_already t name) || is_there t name
+
+let names t =
+  match Sys.readdir t.dir with
+  | entries -> List.sort String.compare (List.filter (exists t) (Array.to_list entries))
+  | exception Sys_error _ -> []
+
+let check_case t name =
+  let refuse there = Query.Refused.refuse 13297 "db already exists with different case already have: [%s] trying to create [%s]" there name in
+  if not (is_there t name) then Option.iter refuse (List.find_opt (differ_in_case name) (names t))
 
 (* What this process has open, by the directory. Opening and closing one takes a while in which other fibers run, so no lock can
    be held meanwhile. Who comes then waits for a promise. *)
@@ -59,6 +76,7 @@ let get t name =
   match open_already t name with
   | Some engine -> engine
   | None ->
+    check_case t name;
     let dir = Store.directory (path t name) in
     Option.get (change t name dir (function None -> Some (open_in t dir) | found -> found))
 
@@ -75,8 +93,3 @@ let remove t name =
   match find t name with
   | None -> true
   | Some _ -> Option.is_none (at_its_place t name (function Some engine when Engine.destroy engine -> None | found -> found))
-
-let names t =
-  match Sys.readdir t.dir with
-  | entries -> List.sort String.compare (List.filter (exists t) (Array.to_list entries))
-  | exception Sys_error _ -> []

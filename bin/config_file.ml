@@ -105,7 +105,7 @@ let rec block indent = function
     in
     let more, rest = block indent rest in
     ((match more with Map fields -> Map ((name, value) :: fields) | _ -> Map [ (name, value) ]), rest)
-  | line :: _ when line.indent > indent -> wrong line.number "it stands further to the right than what is before it"
+  | line :: _ when line.indent > indent -> wrong line.number "no line above begins where it does"
   | rest -> (Map [], rest)
 
 (* ---- the forms that there are ------------------------------------------------------------------------------------ *)
@@ -115,7 +115,7 @@ let yaml text =
   | [] -> Map []
   | { text = first; number; _ } :: _ when first.[0] = '{' -> flow number (String.concat "\n" (List.map (fun l -> l.text) (lines text)))
   | first :: _ as all -> (
-    match block first.indent all with v, [] -> v | _, line :: _ -> wrong line.number "it stands further to the left than what is before it")
+    match block first.indent all with v, [] -> v | _, line :: _ -> wrong line.number "no line above begins where it does")
 
 (* as it was before MongoDB had YAML: the names of the command line *)
 let is_old text = match lines text with { text; _ } :: _ -> Re.execp (Re.compile (Re.Perl.re "^\\w+\\s*=")) text | [] -> false

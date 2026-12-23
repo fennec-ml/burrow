@@ -24,7 +24,7 @@ let make ?(alone = true) ?(natural = false) ?(backwards = false) fields =
 
 let none = make []
 
-let best_first = { name = Scored.field; path = Path.parse Scored.field; dir = -1 }
+let best_first = { name = Scored.field; path = Path.field Scored.field; dir = -1 }
 
 let compile ?alone ?(scored = false) (spec : Bson.t) =
   let field fields (name, (v : Bson.t)) =
