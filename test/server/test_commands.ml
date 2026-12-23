@@ -93,7 +93,6 @@ let%test_unit "pipelines" =
       check_eq "the rest" ~show:Bson.to_string ~expected:(l (List.init 6 (fun n -> i (n + 4)))) ~got:(ids (run [ ("getMore", cursor grouped); ("collection", s "c") ]));
       check "into another" (batch (aggregate [ [ ("$out", d [ ("db", s "t"); ("coll", s "copy") ]) ] ]) = []);
       is "which is there" "n" (i 30) (run [ ("count", s "copy") ]);
-      refused 40601 (fun () -> aggregate [ [ ("$out", d [ ("db", s "other"); ("coll", s "copy") ]) ] ]);
       is "from nothing" "cursor.firstBatch.0.x" (i 2) (aggregate ~from:(i 1) [ [ ("$documents", l [ d [ ("x", i 1) ]; d [ ("x", i 2) ] ]) ]; [ ("$match", d [ ("x", i 2) ]) ] ]);
       let made n = [ ("$documents", l (List.init n (fun k -> d [ ("_id", i k) ]))) ] in
       check "from nothing into a collection" (batch (aggregate ~from:(i 1) [ made 3; [ ("$merge", s "made") ] ]) = []);
@@ -105,6 +104,21 @@ let%test_unit "pipelines" =
       is "its size" "cursor.firstBatch.0.storageStats.count" (i 30) (aggregate [ [ ("$collStats", d [ ("storageStats", d []) ]) ] ]);
       is "its indexes" "cursor.firstBatch.0.name" (s "_id_") (aggregate [ [ ("$indexStats", d []) ] ]);
       refused 26 (fun () -> aggregate ~from:(s "none") [ [ ("$collStats", d [ ("count", d []) ]) ] ]))
+
+let%test_unit "a pipeline that writes into another database" =
+  with_client (fun server run ->
+      ignore (run (insert (numbered 3)));
+      let there = Client.run (server.connect ()) ~db:"other" in
+      let into name = d [ ("coll", s name); ("db", s "other") ] in
+      let aggregate from stages = ignore (run [ ("aggregate", from); ("pipeline", l (List.map d stages)); ("cursor", d []) ]) in
+      let own = [ ("$lookup", d [ ("from", s "c"); ("localField", s "_id"); ("foreignField", s "_id"); ("as", s "own") ]) ] in
+      aggregate (s "c") [ own; [ ("$out", into "a") ] ];
+      is "with what its own database has" "cursor.firstBatch.2.own.0._id" (i 2) (there [ ("find", s "a") ]);
+      aggregate (i 1) [ [ ("$documents", l [ d [ ("_id", i 1) ] ]) ]; own; [ ("$merge", d [ ("into", into "b") ]) ] ];
+      is "from no collection" "cursor.firstBatch.0.own.0._id" (i 1) (there [ ("find", s "b") ]);
+      refused 31321 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "admin"); ("coll", s "a") ]) ] ]);
+      refused 31320 (fun () -> aggregate (s "c") [ [ ("$merge", d [ ("into", d [ ("db", s "local"); ("coll", s "a") ]) ]) ] ]);
+      refused 73 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "a.b"); ("coll", s "a") ]) ] ]))
 
 let%test_unit "collections, indexes and how a query is run" =
   with_client (fun server run ->

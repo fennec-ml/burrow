@@ -11,33 +11,40 @@ let fields =
 
 let cursor_fields = Fields.make [ ("batchSize", Count) ]
 
-(* a pipeline can name the database that it is in *)
-let within (ask : Ask.t) (stages : Bson.t list) =
-  let place = function Bson.Document [ ("db", Bson.String db); ("coll", coll) ] when db = ask.db -> coll | into -> into in
-  let stage = function
-    | Bson.Document [ ("$out", v) ] -> Bson.Document [ ("$out", place v) ]
-    | Document [ ("$merge", Document fields) ] ->
-      Document [ ("$merge", Document (List.map (fun (k, v) -> (k, if k = "into" then place v else v)) fields)) ]
-    | stage -> stage
-  in
-  List.map stage stages
-
-let stages (ask : Ask.t) =
+let given (ask : Ask.t) =
   match Bson.get ask.cmd "pipeline" with
   | Some (Array stages) ->
     let is_stage = function Bson.Document _ -> () | _ -> Refused.refuse 14 "Each element of the 'pipeline' array must be an object" in
     List.iter is_stage stages;
-    within ask stages
+    stages
   | Some _ -> Refused.refuse 14 "A pipeline must be an array of objects"
   | None -> Fields.missing ask.name "pipeline"
 
 let name_of = function Bson.Document [ (name, _) ] -> name | _ -> Refused.refuse 40323 "A pipeline stage specification object must contain exactly one field."
 
+(* [$out] and [$merge] can name a database, but an engine knows only itself: so which one that is, and the stage without it *)
+let apart (stage : Bson.t) =
+  let place : Bson.t -> string option * Bson.t = function
+    | Document ([ ("db", String db); ("coll", into) ] | [ ("coll", into); ("db", String db) ]) -> (Some db, into)
+    | into -> (None, into)
+  in
+  match stage with
+  | Document [ ("$out", into) ] -> let db, into = place into in (db, Bson.Document [ ("$out", into) ])
+  | Document [ ("$merge", Document fields) ] ->
+    let db, into = place (Option.value ~default:Bson.Null (List.assoc_opt "into" fields)) in
+    (db, if db = None then stage else Document [ ("$merge", Document (List.map (fun (name, v) -> (name, if name = "into" then into else v)) fields)) ])
+  | stage -> (None, stage)
+
+let stages ask = List.map (fun stage -> snd (apart stage)) (given ask)
+
+(* where the last stage writes to *)
+let target (ask : Ask.t) = { ask with db = Option.value ~default:ask.db (List.find_map (fun stage -> fst (apart stage)) (given ask)) }
+
 (* a stream of what happens in all databases is about all of them *)
 let databases (ask : Ask.t) =
-  match Bson.get ask.cmd "pipeline" with
-  | Some (Array (Document [ ("$changeStream", spec) ] :: _)) when Bson.get spec "allChangesForCluster" = Some (Bool true) -> [ "*" ]
-  | _ -> [ ask.db ]
+  match given ask with
+  | Document [ ("$changeStream", spec) ] :: _ when Bson.get spec "allChangesForCluster" = Some (Bool true) -> [ "*" ]
+  | _ -> List.sort_uniq String.compare [ ask.db; (target ask).db ]
 
 let output_of stages = match List.rev stages with Bson.Document [ ((("$out" | "$merge") as name), _) ] :: _ -> Some name | _ -> None
 let writes ask = output_of (stages ask) <> None
@@ -68,18 +75,36 @@ let check_cursor (ask : Ask.t) =
   | Some _ -> Refused.refuse 14 "cursor field must be missing or an object"
   | None -> if not (explains ask) then Refused.refuse 9 "The 'cursor' option is required, except for aggregate with the explain argument"
 
+(* ---- writing what comes out ------------------------------------------------------------------------------- *)
+
 let written ask ~ns (output : Output.t) f =
-  let write () = Writing.as_one ask (Writing.into ask output.into) (fun tx -> ignore (f (Ask.engine ask) tx)) in
+  let there = target ask in
+  let write () = Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx)) in
   Batches.during ("aggregate command on namespace: " ^ ns) write;
   Batches.all ask ~ns []
 
+let internal (ask : Ask.t) name =
+  let db = (target ask).db in
+  if List.mem db [ "admin"; "config"; "local" ] then
+    if name = "$out" then Refused.refuse 31321 "Can't $out to internal database: %s" db else Refused.refuse 31320 "Cannot $merge to internal database: %s" db
+
+(* The last stage writes what [read] gives for the others. *)
+let read_first ask ~ns ?vars stages read =
+  let before = Int.max 0 (List.length stages - 1) in
+  let last = List.drop before stages in
+  match Aggregate.output (Aggregate.compile ?vars last) with
+  | None -> Batches.all ask ~ns (read stages)
+  | Some output ->
+    let docs = List.to_seq (read (List.take before stages)) in
+    written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ?vars docs last)
+
 (* over documents that are of no collection *)
 let over (ask : Ask.t) ~ns ?vars docs stages =
-  let pipeline = Aggregate.compile ?vars stages and pace = Ask.pace ask in
-  match (Aggregate.output pipeline, Ask.engine_opt ask) with
-  | Some output, _ -> written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace ?vars docs stages)
-  | None, Some e -> Batches.all ask ~ns (Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ?vars docs stages)
-  | None, None -> Batches.all ask ~ns (Aggregate.run ~pace pipeline docs)
+  let pace = Ask.pace ask in
+  read_first ask ~ns ?vars stages (fun stages ->
+      match Ask.engine_opt ask with
+      | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ?vars docs stages
+      | None -> Aggregate.run ~pace (Aggregate.compile ?vars stages) docs)
 
 (* ---- in a transaction --------------------------------------------------------------------------------------- *)
 
@@ -111,11 +136,10 @@ let of_collection ask (e, c) ?vars ~ns ~docs stages =
   let source = Staged.make ask (e, c) ?hint stages in
   match Aggregate.output (Staged.compile ask ?vars source) with
   | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e ?vars source)
-  | Some _ when ask.snapshot <> None ->
-    let before = List.length source.stages - 1 in
-    let read = Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ?vars ?sort:source.sort source.base (List.take before source.stages) in
-    over ask ~ns ?vars (List.to_seq read) (List.drop before source.stages)
-  | Some output -> written ask ~ns output (fun e tx -> Engine.aggregate e ~tx ~pace:(Ask.pace ask) ?vars ?sort:source.sort source.base source.stages)
+  | Some output ->
+    let read tx = Engine.aggregate e ?tx ~pace:(Ask.pace ask) ?vars ?sort:source.sort source.base in
+    if ask.snapshot = None && (target ask).db = ask.db then written ask ~ns output (fun _ tx -> read (Some tx) source.stages)
+    else read_first ask ~ns ?vars source.stages (read (Ask.tx ask))
 
 let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
 
@@ -143,6 +167,7 @@ let aggregate (ask : Ask.t) =
     | v -> Some (Ask.collection_name ask v)
   in
   let stages = stages ask in
+  Option.iter (internal ask) (output_of stages);
   check_cursor ask;
   check_concern ask stages;
   Ask.collation ask.cmd;
