@@ -18,8 +18,8 @@ let fresh = ref 0
 let new_id () = incr fresh; s (Printf.sprintf "o%d-%09d" (Unix.getpid ()) !fresh)
 let bump = d [ ("$inc", d [ ("score", i 1) ]) ]
 
-let commands client =
-  let run = Client.ask (Client.any client) ~db:"b" in
+let commands client ~db =
+  let run = Client.ask (Client.any client) ~db in
   let many n = ignore (run Read [ ("find", s "bench"); ("filter", d []); ("limit", i n); ("batchSize", i 1_000_000) ]) in
   [ ("find by _id", [ 3000; 10_000; 20_000 ], fun n -> ignore (run Read [ ("find", s "bench"); ("filter", d [ ("_id", id n) ]) ]));
     ("find 100", [ 2000; 5000; 10_000 ], fun _ -> many 100);
@@ -67,6 +67,7 @@ let show name cases =
     cases
 
 let measure uri =
+  let name = match Url.parse uri with Ok (Mongo { db; _ }) -> db | _ -> failwith "DRIVER_URI is not the address of a MongoDB server" in
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
   let db = Burrow_db.connect ~sw uri in
@@ -75,7 +76,7 @@ let measure uri =
     ignore (Burrow_db.remove c (d []));
     ignore (Burrow_db.insert_many c (List.init documents (fun n -> document (s (Printf.sprintf "u%07d" n)) n)))
   end;
-  show "Client" (commands (Client.connect ~sw uri));
+  show "Client" (commands (Client.connect ~sw uri) ~db:name);
   show "Burrow_db" (collections db)
 
 let () =
