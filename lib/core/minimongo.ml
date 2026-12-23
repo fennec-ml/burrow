@@ -68,11 +68,11 @@ let key_of s id = Key_codec.encode (Collation.entry s.collation id)
 let place_of s id = Entries.find (key_of s id) s.ids
 
 (* where the documents of these ids are, if a selector says so *)
-let rec by_id s (node : Matcher.node) =
+let rec by_id s (node : Selector.node) =
   let place id = Entries.find (Key_codec.encode id) s.ids in
   match node with
   | Field ("_id", c) -> (
-    match Matcher.values ?collation:s.collation c with
+    match Selector.values ?collation:s.collation c with
     | Some [ id ] -> Some (Option.to_list (place id))
     | ids -> Option.map (fun ids -> List.sort_uniq Int.compare (List.filter_map place ids)) ids)
   | And l -> List.find_map (by_id s) l

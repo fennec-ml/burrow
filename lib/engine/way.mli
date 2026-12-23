@@ -41,7 +41,7 @@ val whole : plan -> int
 val scan : _ Catalog.work -> Store.db -> ?at_once:int -> t -> Burrow_raw.Scan.t * (unit -> unit)
 (** What it leads to, see {!Store.scan}. *)
 
-val test : t -> Query.Matcher.t -> Query.Matcher.test option
+val test : t -> Query.Matcher.t -> Query.Selector.test option
 (** What is to be asked of the documents that a scan leads to, or nothing if they are those that match. *)
 
 val nearest :

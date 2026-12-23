@@ -12,7 +12,7 @@ type t = private {
   border : Bounds.t;
 }
 
-val asked : Cell.frame -> Matcher.condition -> (Area.t * bool) option
+val asked : Cell.frame -> Selector.condition -> (Area.t * bool) option
 (** Where the places have to be, if an index can say so, and whether a point there is all that is asked for. On the earth it knows
     circles and GeoJSON, on a plane circles and flat shapes, as MongoDB's do. *)
 

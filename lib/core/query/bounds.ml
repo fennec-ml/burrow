@@ -100,9 +100,9 @@ let of_type code =
   | 127 -> Some (value Max_key, true)
   | _ -> None
 
-let rec of_condition ?collation ~arrays c = Option.bind (Matcher.of_keys collation c) (of_keys ?collation ~arrays)
+let rec of_condition ?collation ~arrays c = Option.bind (Selector.of_keys collation c) (of_keys ?collation ~arrays)
 
-and of_keys ?collation ~arrays (c : Matcher.condition) =
+and of_keys ?collation ~arrays (c : Selector.condition) =
   let compared = compared ~arrays in
   match c with
   | Eq Null -> Some ([ value Null ], not arrays)
@@ -114,7 +114,7 @@ and of_keys ?collation ~arrays (c : Matcher.condition) =
   | Gt v -> compared v ~below:false ~with_it:false
   | Gte v -> compared v ~below:false ~with_it:true
   | In (values, patterns) ->
-    any (List.map (of_keys ~arrays) (List.map (fun v -> Matcher.Eq v) (Array.to_list values) @ List.map (fun p -> Matcher.Regex p) patterns))
+    any (List.map (of_keys ~arrays) (List.map (fun v -> Selector.Eq v) (Array.to_list values) @ List.map (fun p -> Selector.Regex p) patterns))
   | Regex p ->
     let pattern, options = Pattern.source p in
     let itself = value (Regex { pattern; options }) in

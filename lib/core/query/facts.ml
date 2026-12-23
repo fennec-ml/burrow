@@ -1,10 +1,10 @@
-type t = { name : string; condition : Matcher.condition; elements : (int * int) list }
+type t = { name : string; condition : Selector.condition; elements : (int * int) list }
 
-let rec conjuncts (node : Matcher.node) = match node with And l -> List.concat_map conjuncts l | Or [ n ] -> conjuncts n | n -> [ n ]
+let rec conjuncts (node : Selector.node) = match node with And l -> List.concat_map conjuncts l | Or [ n ] -> conjuncts n | n -> [ n ]
 
 let of_nodes nodes =
   let made = ref 0 and all = ref true in
-  let rec fact name elements (c : Matcher.condition) =
+  let rec fact name elements (c : Selector.condition) =
     match c with
     | Element { inner; _ } -> (
       incr made;
@@ -13,14 +13,14 @@ let of_nodes nodes =
       match inner with Itself l -> List.concat_map (fact name elements) l | Within test -> within name elements test)
     | condition -> [ { name; condition; elements } ]
   (* a number there means another element *)
-  and within name elements (test : Matcher.test) =
+  and within name elements (test : Selector.test) =
     match test with
     | At { path; condition; _ } when path.index < 0 -> fact (name ^ "." ^ Path.to_string path) elements condition
     | Not_all [ At { path; condition; _ } ] when path.index < 0 -> [ { name = name ^ "." ^ Path.to_string path; condition = Not [ condition ]; elements } ]
     | All l -> List.concat_map (within name elements) l
     | _ -> []
   in
-  let of_node (node : Matcher.node) =
+  let of_node (node : Selector.node) =
     match node with
     | Field (name, c) -> fact name [] c
     | Nor [ Field (name, c) ] -> [ { name; condition = Not [ c ]; elements = [] } ]
@@ -33,14 +33,14 @@ let of_nodes nodes =
    there is not. *)
 let ends_early { name; elements; _ } = List.length (String.split_on_char '.' name) > 1 + List.fold_left (fun n (names, _) -> max n names) 0 elements
 
-let implies ?collation ({ condition; _ } as fact) (wanted : Matcher.condition) =
-  let given, by = Matcher.written condition in
+let implies ?collation ({ condition; _ } as fact) (wanted : Selector.condition) =
+  let given, by = Selector.written condition in
   (* a value that is the same as another to a collation is so only to who compares by it as well *)
-  let alike = Option.is_none by || Collation.same by (snd (Matcher.written wanted)) in
-  let is_met v = alike && v <> Bson.Null && Matcher.holds [ wanted ] v in
+  let alike = Option.is_none by || Collation.same by (snd (Selector.written wanted)) in
+  let is_met v = alike && v <> Bson.Null && Selector.holds [ wanted ] v in
   match (given, wanted) with
   | Not _, Exists when ends_early fact -> false
-  | _, Exists -> not (Matcher.missing given)
+  | _, Exists -> not (Selector.missing given)
   | Type given, Type wanted -> List.for_all (fun code -> List.mem code wanted) given
   (* 0 is equal to numbers of other types *)
   | _, Type _ -> false
@@ -52,7 +52,7 @@ let implies ?collation ({ condition; _ } as fact) (wanted : Matcher.condition) =
     | Some (inner, _), Some (outer, true) -> Bounds.is_within inner outer
     | _ -> false)
 
-let rec implied ?collation facts (node : Matcher.node) =
+let rec implied ?collation facts (node : Selector.node) =
   match node with
   | And l -> List.for_all (implied ?collation facts) l
   | Or l -> List.exists (implied ?collation facts) l

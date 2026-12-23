@@ -1,0 +1,94 @@
+(** What a selector says when it has been read. {!Matcher} reads it, and there is how it is asked of documents.
+
+    The planner and upserts look into it, and lib/raw does from C: it knows the order of the constructors and of their fields. *)
+
+type condition =
+  | Eq of Bson.t
+  | Lt of Bson.t
+  | Lte of Bson.t
+  | Gt of Bson.t
+  | Gte of Bson.t
+  | In of Bson.t array * Pattern.t list  (** the values sorted and distinct *)
+  | Regex of Pattern.t
+  | Exists
+  | Type of int list  (** one of these, as {!Schema.type_code} numbers them *)
+  | Size of int
+  | Mod of { divisor : int64; remainder : int64 }
+  | Bits of { set : bool; all : bool; at : int list }  (** all of these bits, or any, are set, or clear *)
+  | Not of condition list  (** not all of them *)
+  | Element of { inner : inner; test : Bson.t -> bool }  (** an array with an element that passes [test], which is [inner] compiled *)
+  | Place of Geo.t  (** where on earth *)
+  | Near of Geo.centre  (** asked of a document, for the nearest of its places counts *)
+  | Never
+  | Collated of { by : Collation.t; condition : condition; keys : condition }
+      (** One of the first six, with a text in it, as it was written and with sort keys. Those are for what the collation sees of a value,
+          and the patterns of an [In] for the value itself. *)
+
+and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)
+
+(** A selector as it is run: every path is parsed, and what a missing field means is known. *)
+and test =
+  | At of {
+      path : Path.t;
+      opens : bool;  (** the elements of an array are asked too *)
+      missing : bool;  (** the answer when there is no such field *)
+      holds : Bson.t -> bool;  (** [condition], compiled *)
+      condition : condition;  (** never a [Not] *)
+    }
+  | All of test list
+  | Any of test list
+  | Not_all of test list
+  | None_of of test list
+  | Whole of (Bson.t -> bool)
+
+type node =
+  | Field of string * condition
+  | And of node list
+  | Or of node list
+  | Nor of node list
+  | Text of Text_index.asked  (** can be asked of a document {!Matcher.with_text} only *)
+  | Doc of { reads : string list option; holds : Bson.t -> bool }  (** only OCaml can ask it, and of these top-level fields if that is known *)
+
+val simplify : node -> node
+(** As MongoDB simplifies it: without the parts that do not matter, and [{$or: [{a: 1}, {a: 2}]}] is an [$in]. Every document
+    meets [And []] and none [Or []]. *)
+
+(** {2 A value against a condition} *)
+
+val meets : condition -> Bson.t -> bool
+(** Whether a value itself meets it, arrays not opened. What the condition alone says is found out once. *)
+
+val holds : condition list -> Bson.t -> bool
+(** Whether it meets them all. *)
+
+val missing : condition -> bool
+(** Whether a document without the field meets it. *)
+
+val opens : condition -> bool
+(** Whether the elements of an array are asked too. *)
+
+val truncated : Bson.t -> int64 option
+(** The whole number that a [Mod] sees. *)
+
+val bit : Bson.t -> (int -> bool) option
+(** What bit a value has at a position, if it has bits. A number goes on with its sign. *)
+
+(** {2 Texts in the order of a collation} *)
+
+val equal : Bson.t -> condition
+
+val compared : Collation.t option -> (Bson.t -> condition) -> Bson.t -> condition
+(** What this makes of a constant, for a value as the collation has it. *)
+
+val one_of : Collation.t option -> Bson.t list -> Pattern.t list -> condition
+(** An [In]. *)
+
+val written : condition -> condition * Collation.t option
+(** As it was written, and the collation that it compares by, if that matters. *)
+
+val of_keys : Collation.t option -> condition -> condition option
+(** The condition for values as an index with this collation has them, which are their sort keys instead of texts. [None] if it is about
+    texts and they are compared by something else. *)
+
+val values : ?collation:Collation.t -> condition -> Bson.t list option
+(** Those that it lets through and no others, if it names them, as {!of_keys} has it. *)

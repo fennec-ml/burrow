@@ -7,13 +7,13 @@
 #include "compare.h"
 #include "path.h"
 
-/* Matcher.condition, and the parts of Matcher.Collated */
+/* Selector.condition, and the parts of Selector.Collated */
 enum { Is, Lt, Lte, Gt, Gte, In, Pattern, Type, Size, Mod, Bits, Not, Element, Place, Near, Collated };
 enum { BY, KEYS = 2 };
 #define Exists Val_int(0)
 #define Never Val_int(1)
 
-/* Matcher.inner, the parts of Matcher.At, and Matcher.test */
+/* Selector.inner, the parts of Selector.At, and Selector.test */
 enum { Itself, Within };
 enum { PATH, OPENS, MISSING, HOLDS, CONDITION };
 enum { At, All, Any, Not_all, None_of, Whole };

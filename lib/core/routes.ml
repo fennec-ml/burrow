@@ -21,15 +21,15 @@ let column key = (key.name, Option.map Collation.to_bson key.collation)
 let compare_keys a b = match String.compare a.name b.name with 0 -> Bson.compare a.value b.value | c -> c
 
 (* a field that is not there is null too, and no value leads to it *)
-let of_field name (condition : Matcher.condition) =
-  let _, collation = Matcher.written condition in
-  match Matcher.values ?collation condition with
+let of_field name (condition : Selector.condition) =
+  let _, collation = Selector.written condition in
+  match Selector.values ?collation condition with
   | Some values when not (List.mem Bson.Null values) -> Some (List.map (fun value -> { name; collation; value }) values)
   | _ -> None
 
 (* The keys of which a matching document has at least one. There can be several ways to choose them, and [better] is one that
    says which. *)
-let rec keys ~better (node : Matcher.node) =
+let rec keys ~better (node : Selector.node) =
   match node with
   | Field (path, Element { inner = Within test; _ }) -> of_test ~better (path ^ ".") test
   | Field (path, condition) -> of_field path condition
@@ -37,7 +37,7 @@ let rec keys ~better (node : Matcher.node) =
   | Or (_ :: _ as nodes) -> each (List.map (keys ~better) nodes)
   | _ -> None
 
-and of_test ~better prefix (test : Matcher.test) =
+and of_test ~better prefix (test : Selector.test) =
   match test with
   | At { path; condition; _ } -> of_field (prefix ^ Path.to_string path) condition
   | All tests -> best ~better (List.map (of_test ~better prefix) tests)

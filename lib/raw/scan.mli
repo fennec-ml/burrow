@@ -45,16 +45,16 @@ val passed : t -> int array
 (** Each of these goes on for a while, but not for long, since other domains may have to wait for this one meanwhile. So less
     can come than was asked for, even nothing, before the end. *)
 
-val next : t -> Query.Matcher.test option -> most:int -> Raw.t list
+val next : t -> Query.Selector.test option -> most:int -> Raw.t list
 (** The test is for all that is not certain. *)
 
-val fill : t -> Query.Matcher.test option -> unit
+val fill : t -> Query.Selector.test option -> unit
 (** As [next], for others in C who use the batch where it is. *)
 
 val items : t -> Raw.t list
 (** What they left of it. *)
 
-val count : t -> Query.Matcher.test option -> int * Raw.t list
+val count : t -> Query.Selector.test option -> int * Raw.t list
 (** How many it is sure about, and the others. Documents that are certain are not looked at. *)
 
 val skip : t -> most:int -> int

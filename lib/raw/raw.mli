@@ -22,7 +22,7 @@ val decode : ?only:string list -> t -> Bson.t
 val value : at:int -> size:int -> kind:int -> Bson.t
 (** Some value inside of one, by its type in BSON; 0 for none is null. *)
 
-val test : Query.Matcher.t -> Query.Matcher.test
+val test : Query.Matcher.t -> Query.Selector.test
 (** What {!Scan} and {!Near} are to ask: the selector's own test, unless it is nested so deeply that C has to leave it to OCaml. *)
 
 val document : t -> string
