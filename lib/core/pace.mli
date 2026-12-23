@@ -11,7 +11,7 @@ val now : unit -> unit
 (** @raise e whatever ends the work that this is a part of *)
 
 val at : int -> unit
-(** {!now}, for every 256th turn of a loop. *)
+(** {!now}, once in so many {!turns} of a loop. *)
 
 val turns : int ref
 (** How many that are, which is a power of two. A turn can compare two numbers or go through a million, and who measures how long it is from
