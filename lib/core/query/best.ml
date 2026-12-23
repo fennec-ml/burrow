@@ -3,17 +3,18 @@
 type 'a t = {
   later : bool;
   most : int;
+  prefix : 'a -> int;
   compare : 'a -> 'a -> int;
   mutable kept : 'a list;
   mutable size : int;
   mutable last : 'a option;
 }
 
-let make ?(later = false) most compare = { later; most; compare; kept = []; size = 0; last = None }
+let make ?(later = false) ?(prefix = Fun.const 0) most compare = { later; most; prefix; compare; kept = []; size = 0; last = None }
 
 let list t =
-  let sorted = List.stable_sort t.compare (if t.later then t.kept else List.rev t.kept) in
-  let best = if t.size <= t.most then sorted else List.filteri (fun i _ -> i < t.most) sorted in
+  let sorted = Merge_sort.by ~prefix:t.prefix t.compare (Array.of_list (if t.later then t.kept else List.rev t.kept)) in
+  let best = Array.to_list (if t.size <= t.most then sorted else Array.sub sorted 0 t.most) in
   let from_last = List.rev best in
   t.kept <- (if t.later then best else from_last);
   if t.size >= t.most then begin

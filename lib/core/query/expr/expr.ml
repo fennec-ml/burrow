@@ -5,7 +5,7 @@ type nonrec vars = vars
 
 (* ---- paths ------------------------------------------------------------------------- *)
 
-let rec field name = function [] -> missing | (k, v) :: rest -> if String.equal k name then v else field name rest
+let rec field name = function [] -> missing | (k, v) :: rest -> if Bson.same_name k name then v else field name rest
 
 (* through arrays: what each document in them has there *)
 let rec at names (v : Bson.t) =

@@ -171,8 +171,8 @@ let bucket_auto ?vars spec : Flow.stage =
       let result () =
         let docs = Array.of_list (List.rev !docs) in
         let n = Array.length docs in
-        let order = Array.init n Fun.id in
-        Array.stable_sort (fun i j -> Bson.compare (fst docs.(i)) (fst docs.(j))) order;
+        let value i = fst docs.(i) in
+        let order = Merge_sort.by ~prefix:(fun i -> Bson.prefix (value i)) (fun i j -> Bson.compare (value i) (value j)) (Array.init n Fun.id) in
         let bucket { from; upto; bounds } =
           let own = Array.sub order from (upto - from) in
           let by_value = Array.map (fun i -> snd docs.(i)) own in

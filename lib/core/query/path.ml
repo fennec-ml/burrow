@@ -36,7 +36,7 @@ let rec exists path ~open_last ~missing test (v : Bson.t) =
 and in_fields path ~open_last ~missing test = function
   | [] -> missing
   | (k, v) :: more ->
-    if not (String.equal k path.name) then in_fields path ~open_last ~missing test more
+    if not (Bson.same_name k path.name) then in_fields path ~open_last ~missing test more
     else (
       match path.rest with
       | Some rest -> exists rest ~open_last ~missing test v
@@ -156,6 +156,17 @@ let enter elements = function
       | Some v when numbered = None -> follow path i p.rest v
       | Some _ -> Refused.refuse 16746 "Ambiguous field name found in array: '%s' is a field of an element, and an element" p.name)
 
+(* what most documents have: no array on the way, nor at the end *)
+let rec plain path (v : Bson.t) : Bson.t =
+  match v with
+  | Document fields -> (
+    match (Bson.field path.name fields, path.rest) with
+    | None, _ -> Null
+    | Some (Array _), _ -> raise_notrace Exit
+    | Some v, None -> v
+    | Some v, Some rest -> plain rest v)
+  | _ -> Null
+
 let tuples ?(sparse = false) ~parallel paths doc =
   let rec expand places =
     match List.find_opt (function Opens _ -> true | Value _ | Nothing -> false) places with
@@ -169,7 +180,8 @@ let tuples ?(sparse = false) ~parallel paths doc =
     | _ when sparse && List.for_all (fun place -> place = Nothing) places -> []
     | _ -> [ List.map (function Value v -> v | Nothing | Opens _ -> Bson.Null) places ]
   in
-  expand (List.map (fun path -> place path doc) paths)
+  try if sparse then raise_notrace Exit else [ List.map (fun path -> plain path doc) paths ]
+  with Exit -> expand (List.map (fun path -> place path doc) paths)
 
 let rec put names v (doc : Bson.t) : Bson.t =
   match names with
@@ -177,7 +189,7 @@ let rec put names v (doc : Bson.t) : Bson.t =
   | name :: rest ->
     let[@tail_mod_cons] rec go = function
       | [] -> [ (name, (put [@tailcall false]) rest v Null) ]
-      | (k, old) :: more when String.equal k name -> (k, (put [@tailcall false]) rest v old) :: more
+      | (k, old) :: more when Bson.same_name k name -> (k, (put [@tailcall false]) rest v old) :: more
       | field :: more -> field :: go more
     in
     Document (go (Bson.fields doc))
