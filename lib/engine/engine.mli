@@ -11,8 +11,8 @@
     is said by the [durability] that the database was opened with, see {!Url.durability}; {!sync} waits for the disk whatever
     that is. Others can read a write a moment before it is on the disk.
 
-    What MongoDB refuses raises {!Query.Refused.Refused}, and a full disk {!Store.Full_disk}; nothing of such a write remains.
-    After {!Store.Disk_failed} the database can only be read.
+    What MongoDB refuses raises {!Query.Refused.Refused}, a full disk {!Store.Full_disk}, and a damaged file {!Store.Damaged}; nothing
+    of such a write remains. After {!Store.Disk_failed} the database can only be read.
 
     Several processes can have one database open, and whoever observes hears of what each of them writes, but only once that is on
     the disk. *)
@@ -22,6 +22,7 @@ type collection = Catalog.collection
 
 val open_ :
   sw:Eio.Switch.t ->
+  ?name:string ->
   ?durability:Store.durability ->
   ?map_size:int ->
   ?max_dbs:int ->
@@ -31,6 +32,7 @@ val open_ :
   string ->
   t
 (** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}.
+    @param name what [$out] and [$merge] call this database, if they do; that of the directory unless given
     @param durability [Full] unless given
     @param map_size the most bytes the file can grow to, 64 terabytes
     @param max_dbs how many collections and indexes there can be, 4096
@@ -422,7 +424,12 @@ val keep_log : t -> Oplog.reach option -> unit
     ]} *)
 
 val oplog_last : ?tx:session -> t -> Oplog.place
-(** The newest entry that is on the disk, or the last one in that transaction. *)
+(** The newest entry, or the last one in that transaction. *)
+
+val oplog_saved : ?least:Oplog.place -> t -> Oplog.place
+(** The newest of those that are on the disk, as far as somebody has waited for it, or of all if this is [No_sync]. It is for whoever
+    takes entries to another machine: after a power failure he must not have what is not here any more.
+    @param least is waited for, and up to 20 milliseconds more if somebody has done so just now *)
 
 val oplog_settled : t -> now:Clock.time -> Clock.time
 (** All that has this time or an earlier one is on the disk, and nothing like that can come any more: [now], unless something is just
@@ -459,12 +466,11 @@ val oplog_at : t -> Clock.time -> Oplog.place option
 val oplog_transaction : t -> Clock.time -> int option
 (** The number of the first entry that has exactly this time. *)
 
-val oplog_read : t -> after:int -> ?of_:collection -> ?bytes:int -> ?durable:bool -> int -> (Oplog.entry list * Oplog.place) option
+val oplog_read : t -> after:int -> ?upto:Oplog.place -> ?of_:collection -> ?bytes:int -> int -> (Oplog.entry list * Oplog.place) option
 (** Looks at so many of the entries behind this one, or until those that it gives have so many bytes, and says how far it got; [None]
     if some of what came after it is not kept any more.
-    @param of_ gives only those of this collection, and all that are of the catalog
-    @param durable waits until they are on the disk, unless this is [No_sync]. It is for whoever takes them to another machine: after a
-    power failure he must not have what is not here any more *)
+    @param upto a place that {!oplog_last} has given: no further than that. Who reads on and on needs it, for others write meanwhile
+    @param of_ gives only those of this collection, and all that are of the catalog *)
 
 val oplog_apply : t -> Oplog.entry list -> unit
 (** What was written elsewhere. The entries become part of the log here with their numbers, in the same transaction, so

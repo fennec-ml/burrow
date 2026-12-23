@@ -25,6 +25,7 @@ type t = {
   metrics : Metrics.t;
   uses : Index_uses.t;
   profiles : Profiles.t;
+  listeners : Listeners.t;
   frozen : Frozen.t;
   mutable top : Top.t option;  (** once somebody has asked for it *)
   ending : unit Eio.Promise.t;  (** once it is resolved nobody comes in any more, and connections end after their next answer *)
@@ -57,6 +58,9 @@ val end_session : t -> string -> unit
 val look_after : t -> unit
 (** Ends sessions, transactions, cursors and snapshots that nobody uses, and connections that do not take what they are sent, as long as
     the switch lives. *)
+
+val interrupt : t -> Running.t -> unit
+(** Ends a command that begins, if this server has begun to {!finish}. *)
 
 val finish : t -> unit
 (** Ends what is being done for clients, and waits until they have their answers, but no longer than some seconds. *)

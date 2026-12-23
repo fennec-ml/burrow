@@ -94,9 +94,14 @@ let during ?(understood = ignore) what f =
 let command name ns = name ^ (if name = "find" then " command: " else " command on namespace: ") ^ ns
 
 let first (ask : Ask.t) ~ns ?(by = ask.name) ?(only = false) ?(no_timeout = false) ~docs source =
-  let some, ended, more = during (command by ns) (fun () -> next ask source ~docs ~wait:0.) in
-  let id = if ended || only then 0L else keep ask ~ns ~no_timeout source in
-  reply ~id ~ns ~first:true ~more ~as_of:(Ask.as_of ask) some
+  match
+    let some, ended, more = during (command by ns) (fun () -> next ask source ~docs ~wait:0.) in
+    (some, more, if ended || only then None else Some (keep ask ~ns ~no_timeout source))
+  with
+  | exception e -> Cursors.close source; raise e
+  | some, more, kept ->
+    if kept = None then Cursors.close source;
+    reply ~id:(Option.value ~default:0L kept) ~ns ~first:true ~more ~as_of:(Ask.as_of ask) some
 
 let of_cursor_option (ask : Ask.t) = Option.value ~default:usual (Fields.number (Fields.object_ ask.cmd "cursor") "batchSize")
 let listed ask ~ns docs = first ask ~ns ~docs:(of_cursor_option ask) (Listed { rest = encode docs })

@@ -19,7 +19,7 @@ let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
   let selector = Matcher.compile ~vars q.selector in
   let asked = Matcher.text selector in
   let can_be_scored = Option.is_some asked in
-  let vars = { vars with scored = can_be_scored } in
+  let vars = if can_be_scored then { vars with scored = true } else vars in
   let projection = Projection.compile ~vars q.fields in
   if Projection.positional projection then Matcher.check_positional selector;
   let order = Sorter.of_find ~vars q.sort in
@@ -32,7 +32,7 @@ let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
     match (asked, text) with
     | Some { asked; _ }, Some search ->
       let { Text_index.score; _ } = search asked in
-      (Matcher.with_text selector (Doc { reads = None; holds = (fun doc -> Option.is_some (score doc)) }), Some score)
+      (Matcher.with_text selector (Selector.whole (fun doc -> Option.is_some (score doc))), Some score)
     | _ -> (selector, None)
   in
   let far = if Sorter.fields order = [] then Option.map Matcher.distance near else None in

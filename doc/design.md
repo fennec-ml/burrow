@@ -52,9 +52,9 @@ sorts values, across all types, which makes every range of values a range of byt
 remembers that, because such an index still finds, but no longer sorts. The catalog and the log are tables too, so whatever changes them commits
 with the documents, or not at all.
 
-Vendored LMDB is 1.0, as it was released but for one line, which `lib/lmdb/dune` explains. `lmdb.c` takes it in as a whole and gives other answers to some
-of what it asks the system for: `disk.c` writes its pages, and its locks among processes are those of `lock.c`, which are free again when their holder is
-killed, and can be given back by another thread than the one that took them.
+Vendored LMDB is 1.0, as it was released but for a few lines, which `lib/lmdb/mdb.awk` puts in and explains. `lmdb.c` takes it in as a whole and gives
+other answers to some of what it asks the system for: `disk.c` writes its pages, and its locks among processes are those of `lock.c`, which are free again
+when their holder is killed, and can be given back by another thread than the one that took them.
 
 ## What a power failure leaves
 
@@ -65,11 +65,25 @@ of that state goes into another file, `sync.mdb`, and that to the disk, too. No 
 database first after the system was started anew puts that meta page back.
 
 So the three levels differ only in who waits. With `Full` a write returns when a state is saved that has it, and all that wait at a time wait for the same
-one. With `Relaxed` a thread saves one ten times a second, as long as there is something to save. With `No_sync` nobody does.
+one. With `Relaxed` a thread saves one ten times a second, as long as there is something to save, and up to fifty times if a change stream has to tell what
+was written, for that must not be lost any more. With `No_sync` nobody does.
 
 LMDB does not use a page again as long as somebody reads a state that is older than the page's end, and the state that is saved is always being read. But a
 tenth of a second of small writes writes the same few pages thousands of times. So `pages.c` knows when a page was written as well, and those that came
 and went after the last one who reads are used again at once.
+
+## What a damaged file does
+
+LMDB follows whatever number it finds in a page. In a file that a disk or another program has changed, that leads to where there is nothing, or round in a
+circle. So `sound.c` looks at each page when somebody comes to it for the first time after the file was opened: that it is the one that was looked for, that
+its entries fill it without a gap and their keys are in order, and that the pages they lead to are there. Two bits remember that for each page of the file.
+From then on it is only seen whether the page is still this one.
+
+The rest is found on the way. Every leaf is as deep as the record of its tree says, which rules out circles, and who goes from one page to the next has to
+come to greater keys. That a page is in two places at once only LMDB can notice, when it writes, and it would end the program: here this ends the call.
+A list of free pages is looked at when it is taken, and so is what `sync.mdb` says.
+
+There are no checksums. A letter that is another one now is still a letter.
 
 ## A write
 
@@ -139,7 +153,7 @@ not sure, and OCaml decides about that document, or does the whole of it. So a n
   memory of C to it.
 - A pointer into a value of OCaml does not outlive the call, for the collector moves values.
 - No call works on more than some thousand documents, since the other domains wait for it when they collect garbage.
-- No length that is read from a document is trusted.
+- No length that is read from a document is trusted, and no page is gone to but through `page_of_tree`, which has looked at it.
 
 ## For MongoDB's clients
 

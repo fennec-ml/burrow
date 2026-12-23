@@ -112,9 +112,8 @@ let kind ask name cmd =
 (* ---- its collation ------------------------------------------------------------------------------------------- *)
 
 let collation cmd =
-  let of_ d = Option.bind (Fields.object_opt d "collation") Collation.of_bson in
-  let all = of_ cmd and id_index = Fields.object_ cmd "idIndex" in
-  if Fields.there id_index "collation" && not (Collation.same (of_ id_index) all) then
+  let all = Option.bind (Fields.object_opt cmd "collation") Collation.of_collection in
+  if not (Collation.same (Indexes.collation ~usual:all (Fields.object_ cmd "idIndex")) all) then
     Refused.refuse 2 "'idIndex' must have the same collation as the collection.";
   all
 

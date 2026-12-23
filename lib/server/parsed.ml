@@ -36,12 +36,20 @@ let rec by_path : Bson.t -> Bson.t = function
 
 let never = doc "$alwaysFalse" (Int 1)
 let is_never = function [ one ] -> Bson.equal one never | _ -> false
-let distinct l =
+
+(* Those that a collation takes for one are one. A pattern is no text to it. *)
+let distinct by l =
   let module Known = Set.Make (String) in
-  let add (known, l) c = let key = Key_codec.encode c in if Known.mem key known then (known, l) else (Known.add key known, c :: l) in
+  let rec meant : Bson.t -> Bson.t = function
+    | Document (("$regex", _) :: _) as pattern -> pattern
+    | Document fields -> Document (List.map (fun (name, v) -> (name, meant v)) fields)
+    | Array l -> Array (List.map meant l)
+    | v -> Collation.value by v
+  in
+  let add (known, l) c = let key = Key_codec.encode (meant c) in if Known.mem key known then (known, l) else (Known.add key known, c :: l) in
   List.rev (snd (List.fold_left add (Known.empty, []) l))
 
-let all conditions = if List.exists (Bson.equal never) conditions then [ never ] else distinct (sorted conditions)
+let all by conditions = if List.exists (Bson.equal never) conditions then [ never ] else distinct by (sorted conditions)
 let apart : Bson.t -> Bson.t list = function Document [] -> [] | Document [ ("$and", Array l) ] -> l | one -> [ one ]
 
 (* what is not, about one field, or about several of its conditions *)
@@ -53,12 +61,14 @@ let not_ : Bson.t list -> Bson.t list = function
     [ on field "$not" condition ]
   | conditions -> [ doc "$nor" (Array [ together conditions ]) ]
 
-let none branches =
+let none by branches =
   match List.filter (fun branch -> not (is_never branch)) branches with
   | branches when List.mem [] branches -> [ never ]
   | [] -> []
-  | [ one ] -> not_ one
-  | several -> [ doc "$nor" (Array (List.map together several)) ]
+  | several -> (
+    match distinct by (sorted (List.map together several)) with
+    | [ one ] -> not_ (apart one)
+    | several -> [ doc "$nor" (Array several) ])
 
 let regex field pattern options = doc field (Bson.Document (("$regex", String pattern) :: if options = "" then [] else [ ("$options", String options) ]))
 
@@ -78,7 +88,7 @@ let one_of by field values =
   | [ v ] -> on field "$eq" v
   | several -> on field "$in" (Array several)
 
-(* Several values of one field are one condition. *)
+(* Several values of one field are one condition, which beside others stays an [$in] also if only one of them is left. *)
 let any by branches =
   let nested = function [ Bson.Document [ ("$or", Array inner) ] ] -> List.map apart inner | branch -> [ branch ] in
   let branches = List.filter (fun branch -> not (is_never branch)) (List.concat_map nested branches) in
@@ -92,8 +102,15 @@ let any by branches =
   else if List.mem [] branches then []
   else
     let values, others = List.partition_map value branches in
-    let of_field field = one_of by field (List.filter_map (fun (f, v) -> if String.equal f field then Some v else None) values) in
-    match distinct (sorted (List.map of_field (List.sort_uniq String.compare (List.map fst values)) @ others)) with
+    let fields = List.sort_uniq String.compare (List.map fst values) in
+    let is_alone = others = [] && List.length fields = 1 in
+    let of_field field =
+      let said = List.filter_map (fun (f, v) -> if String.equal f field then Some v else None) values in
+      match (said, in_order by said) with
+      | _ :: _ :: _, [ v ] when not is_alone -> on field "$in" (Array [ v ])
+      | _ -> one_of by field said
+    in
+    match distinct by (sorted (List.map of_field fields @ others)) with
     | [ one ] -> apart one
     | several -> [ doc "$or" (Array several) ]
 
@@ -110,7 +127,7 @@ let positions operator v =
   | Field (_, Bits { at; _ }) -> Bson.Array (List.map (fun bit -> Bson.Int bit) (List.sort_uniq Int.compare at))
   | _ -> v
 
-let rec conditions_by by selector = all (List.concat_map (part by) (Bson.fields selector))
+let rec conditions_by by selector = all by (List.concat_map (part by) (Bson.fields selector))
 
 and part by (name, (v : Bson.t)) : Bson.t list =
   match (name, v) with
@@ -118,7 +135,7 @@ and part by (name, (v : Bson.t)) : Bson.t list =
   | "$expr", Bool false -> [ never ]
   | "$and", Array l -> List.concat_map (conditions_by by) l
   | "$or", Array l -> any by (List.map (conditions_by by) l)
-  | "$nor", Array l -> none (List.map (conditions_by by) l)
+  | "$nor", Array l -> none by (List.map (conditions_by by) l)
   | name, v when Bson.is_operator_key name -> [ doc name v ]
   | field, Regex { pattern; options } -> [ regex field pattern options ]
   (* the distances beside it belong to it *)
@@ -138,7 +155,7 @@ and operator_of by field operators (operator, v) : Bson.t list =
   | "$all", Array [] -> [ never ]
   | "$all", Array l -> List.concat_map (function Bson.Document [ ("$elemMatch", _) ] as v -> part by (field, v) | v -> [ on field "$eq" v ]) l
   | "$exists", v -> if Expr.truthy v then [ on field "$exists" (Bool true) ] else [ on field "$not" (doc "$exists" (Bool true)) ]
-  | "$not", v -> not_ (all (part by (field, v)))
+  | "$not", v -> not_ (all by (part by (field, v)))
   | "$type", v -> [ on field "$type" (codes v) ]
   | ("$bitsAllSet" | "$bitsAllClear" | "$bitsAnySet" | "$bitsAnyClear"), v -> [ on field operator (positions operator v) ]
   | "$elemMatch", (Document ((inner, _) :: _) as v) when Bson.is_operator_key inner && not (List.mem inner [ "$and"; "$or"; "$nor"; "$expr" ]) ->

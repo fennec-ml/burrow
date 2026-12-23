@@ -17,6 +17,9 @@ type source =
   | Listed of { mutable rest : string list }  (** the same, where the client is told with the last one that it is the last *)
   | Changes of Changes.t
 
+val close : source -> unit
+(** For one that no cursor has. Those that have one are closed with it. *)
+
 type cursor = private {
   id : int64;
   ns : string;  (** what the client calls it *)

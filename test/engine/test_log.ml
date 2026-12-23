@@ -10,6 +10,7 @@ let show (e : Oplog.entry) =
     | Inserted doc -> "+" ^ Bson.to_string (Codec.decode doc)
     | Replaced doc -> "=" ^ Bson.to_string (Codec.decode doc)
     | Changed delta -> Bson.to_string e.id ^ " " ^ Bson.to_string (Query.Delta.describe delta)
+    | Measured rows -> "+" ^ Bson.to_string (Codec.decode rows)
     | Deleted -> "-" ^ Bson.to_string e.id
     | Command what -> fst (List.hd (Bson.fields what))
   in
@@ -188,6 +189,8 @@ let same what a b =
       (fun name -> let c = Engine.collection db name in (name, Engine.find db c ~sort:(d [ ("_id", up) ]) all, Engine.index_names c, Engine.options c, c.uuid))
       (Engine.collection_names db)
   in
+  let stored db = List.map (fun name -> let c = Engine.collection db name in check "it is sound" (Check.is_sound (Engine.check db c)); (Engine.sizes db c).documents) (Engine.collection_names db) in
+  check "in as many documents" (stored a = stored b);
   let show l = String.concat "\n" (List.map (fun (n, docs, ix, options, _) -> Printf.sprintf "%s [%s] %s\n%s" n (String.concat "," ix) (Bson.to_string options) (show_docs docs)) l) in
   check_eq what ~show ~expected:(contents a) ~got:(contents b)
 
@@ -209,7 +212,13 @@ let some_of_everything db =
   insert db (Engine.collection db "old") 1;
   insert db (Engine.collection db "new") 2;
   Engine.rename_collection db "old" ~replace:true ~into:"new";
-  Engine.drop_index db c ~name:"n_1"
+  Engine.drop_index db c ~name:"n_1";
+  let series = Engine.collection db "series" in
+  let measured n = d [ ("t", Bson.Date (Int64.of_int (n * 60_000))); ("m", i (n mod 3)); ("v", Float (float_of_int n /. 10.)); ("_id", i n) ] in
+  Engine.create_collection db series ~kind:(Kind.series ~meta:"m" "t") ();
+  List.iter (fun from -> ignore (Engine.insert_many db series (List.init 150 (fun n -> measured (from + n))))) [ 0; 100; 50 ];
+  ignore (Engine.update db series ~multi:true ~upsert:false (d [ ("m", i 1) ]) (set [ ("m", i 7) ]));
+  ignore (Engine.remove db series (d [ ("v", d [ ("$lt", Bson.Float 3.3) ]) ]))
 
 let%test_unit "a replica that follows from the beginning" =
   let dir = directory () in

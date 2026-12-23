@@ -62,19 +62,23 @@ let fork f =
   | 0 -> Random.init seed; end_with_parent (); (try f () with e -> Printf.eprintf "%s\n%!" (Printexc.to_string e)); Unix._exit 1
   | pid -> pid
 
-let kill pid = Unix.kill pid Sys.sigkill; ignore (Unix.waitpid [] pid)
+(* Until it is gone some of its threads go on, and one that begins to write then would keep the record to itself for ever. *)
+let kill pid = Recorder.at_rest (fun () -> Unix.kill pid Sys.sigkill; ignore (Unix.waitpid [] pid))
 let begin_ dir level = fork (fun () -> writes dir level)
 
 (* ---- several of them ----------------------------------------------------------------------------------------------------------- *)
 
-let within_ten_seconds what f =
-  let limit = Unix.gettimeofday () +. 10. in
+let wait_for what f =
+  let limit = Unix.gettimeofday () +. 60. in
   while not (f ()) do if Unix.gettimeofday () > limit then fail ("it takes too long: " ^ what); Unix.sleepf 0.0005 done
 
 let was_killed = function Unix.WSIGNALED s when s = Sys.sigkill -> () | _ -> fail "one ended by itself"
 
 (* moments between which a process must not think that the others know what it has done *)
 let moments = Recorder.[ (Written, Data); (Order_begun, Data); (Order_done, Data); (Written, Sync); (Written, Sync); (Sync_begun, Sync); (Sync_done, Sync) ]
+
+(* On a busy machine a process does not go on for a while, wherever it is just then. *)
+let hold_up pid = Unix.kill pid Sys.sigstop; Unix.sleepf (Random.float 0.03); Unix.kill pid Sys.sigcont
 
 (* The last of them does not want to be safe from anything. As long as one of the others has it open, too, it is all the same. *)
 let some_die dir ~times =
@@ -83,9 +87,10 @@ let some_die dir ~times =
   Fun.protect ~finally:(fun () -> List.iter (fun (pid, _) -> kill pid) !processes) @@ fun () ->
   for _ = 1 to times do
     Unix.sleepf (Random.float 0.03);
+    if Random.bool () then hold_up (fst (pick !processes));
     let what, file = pick moments in
     Recorder.kill what file;
-    within_ten_seconds "the moment" Recorder.killed;
+    wait_for "the moment" Recorder.killed;
     let pid, status = Unix.waitpid [] (-1) in
     was_killed status;
     replace pid
@@ -128,7 +133,7 @@ let begin_record state ~number =
 (* one more process has it open, and does nothing with it but to want it safe *)
 let kept_open dir f =
   let pid = fork (fun () -> ignore (Store.open_ ~durability:Relaxed dir); Recorder.safe 0; Unix.sleep 1000) in
-  Fun.protect ~finally:(fun () -> kill pid) (fun () -> within_ten_seconds "to open it" (fun () -> Array.exists is_safe (Recorder.events ())); f ())
+  Fun.protect ~finally:(fun () -> kill pid) (fun () -> wait_for "to open it" (fun () -> Array.exists is_safe (Recorder.events ())); f ())
 
 let session state ~number ~times ~images =
   let dir = begin_record state ~number in
@@ -163,19 +168,19 @@ let next_record events ~after =
 let one_leaves_a_record () =
   let dir = begin_record nothing ~number:0 in
   Recorder.slow 50_000;
-  let last = ref 0 in
+  let from = ref 0 in
+  let another () = next_record (Recorder.events ()) ~after:(!from - 1) in
   kept_open dir (fun () ->
       let pids = List.init 2 (fun _ -> fork (fun () -> writes dir ~pause:0.1 Store.Relaxed)) in
-      Unix.sleepf 0.2;
-      last := Recorder.position ();
-      Recorder.kill Written Sync;
-      within_ten_seconds "the moment" Recorder.killed;
-      within_ten_seconds "the next record" (fun () -> next_record (Recorder.events ()) ~after:(!last - 1) <> None);
-      List.iter kill pids);
+      Fun.protect ~finally:(fun () -> List.iter kill pids) (fun () ->
+          Unix.sleepf 0.2;
+          from := Recorder.position ();
+          Recorder.kill Written Sync;
+          wait_for "the moment" Recorder.killed;
+          wait_for "another record" (fun () -> Unix.sleepf 0.02; another () <> None)));
   Recorder.slow 0;
   Recorder.watch "";
-  let events = Recorder.events () in
-  let from, until = Option.get (next_record events ~after:(!last - 1)) in
+  let from, until = Option.get (another ()) and events = Recorder.events () in
   for _ = 1 to 20 do ignore (power_fails dir ~from ~until nothing events) done
 
 let%test_unit "one was killed before its record was on the disk" =
@@ -193,9 +198,9 @@ let someone_cares state ~images =
   Recorder.kill what file;
   let pids = List.init 2 (fun _ -> begin_ dir Store.No_sync) in
   Fun.protect ~finally:(fun () -> List.iter kill pids) (fun () ->
-      within_ten_seconds "the writes" (fun () -> Recorder.killed () || Recorder.position () > 300);
+      wait_for "the writes" (fun () -> Recorder.killed () || Recorder.position () > 300);
       if not (Recorder.killed ()) then Recorder.kill Written Data;
-      within_ten_seconds "the moment" Recorder.killed;
+      wait_for "the moment" Recorder.killed;
       Unix.sleepf (Random.float 0.02);
       kept_open dir (fun () -> Unix.sleepf (Random.float 0.03)));
   Recorder.watch "";

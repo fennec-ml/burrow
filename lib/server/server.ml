@@ -24,6 +24,7 @@ type t = {
   metrics : Metrics.t;
   uses : Index_uses.t;
   profiles : Profiles.t;
+  listeners : Listeners.t;
   frozen : Frozen.t;
   mutable top : Top.t option;
   ending : unit Eio.Promise.t;
@@ -38,7 +39,7 @@ let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~
     defaults = (if replica_set = None then Defaults.none else Defaults.usual);
     failing = (if test_commands then Some (Failing.make ~topology) else None); peers = Hashtbl.create 64; cursors = Cursors.create (); sessions = Session.none ();
     snapshots = Snapshots.none (); ways = Hashtbl.create 8; counts = Counts.create (); metrics = Metrics.none (); uses = Index_uses.none ();
-    profiles = Profiles.make ~sw ~usual:profiling databases; frozen = Frozen.none (); top = None; ending; end_ }
+    profiles = Profiles.make ~sw ~usual:profiling databases; listeners = Listeners.make ~sw; frozen = Frozen.none (); top = None; ending; end_ }
 
 (* asking for a database that does not exist does not make it *)
 let find t db =
@@ -81,9 +82,8 @@ let tidy t =
   Snapshots.expire t.snapshots ~in_use:(List.filter_map (fun (c : Cursors.cursor) -> c.snapshot) (Cursors.to_list t.cursors));
   List.iter Peer.must_go_on (List.of_seq (Hashtbl.to_seq_values t.peers))
 
-let in_each t f =
-  let one (db, engine) = try f db engine with Engine.Closed | Store.(Full_disk | Disk_failed _) -> () in
-  List.iter one (Databases.all t.databases)
+(* What is wrong with one database keeps nobody from the others. *)
+let in_each t f = List.iter (fun (db, engine) -> Hearer.contained (f db) engine) (Databases.all t.databases)
 
 (* a write that finds nothing makes a database as well *)
 let tidy_database t db engine =
@@ -92,11 +92,11 @@ let tidy_database t db engine =
 
 let now_and_then = 600.
 
-(* what is to be done in so many seconds, which someone can change meanwhile *)
+(* What is to be done in so many seconds, which someone can change meanwhile. If it goes wrong, the next time is as good, and the server goes on. *)
 let every t seconds f =
   let rec go () =
     Eio.Fiber.first (fun () -> Eio_unix.sleep (seconds ())) (fun () -> Eio.Condition.await_no_mutex t.tuning.changed);
-    f ();
+    Hearer.contained f ();
     go ()
   in
   Eio.Fiber.fork_daemon ~sw:t.sw go
@@ -112,11 +112,13 @@ let look_after t =
 
 let patience = 5.
 
+let interrupt t running = if Eio.Promise.is_resolved t.ending then Running.end_ running 11600 "interrupted at shutdown"
+
 let finish t =
   ignore (Eio.Promise.try_resolve t.end_ ());
   Frozen.end_ t.frozen;
   let busy () = List.filter_map (fun (p : Peer.t) -> p.doing) (List.of_seq (Hashtbl.to_seq_values t.peers)) in
-  List.iter (fun (doing : Peer.doing) -> Running.end_ doing.running 11600 "interrupted at shutdown") (busy ());
+  List.iter (fun (doing : Peer.doing) -> interrupt t doing.running) (busy ());
   let until = Unix.gettimeofday () +. patience in
   while busy () <> [] && Unix.gettimeofday () < until do Eio_unix.sleep 0.005 done;
   Eio.Fiber.first (fun () -> Profiles.settle t.profiles) (fun () -> Eio_unix.sleep 1.)

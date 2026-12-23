@@ -44,10 +44,9 @@ let check_at t now =
     Option.iter end_with (Eio.Promise.peek t.ended)
   end
 
-let work t f = Fun.protect f ~finally:(fun () -> t.over <- true)
-
-let also t f = t.also <- f
 let check t = check_at t (if t.deadline = infinity then 0. else Unix.gettimeofday ())
+let work t f = Fun.protect (fun () -> check t; f ()) ~finally:(fun () -> t.over <- true)
+let also t f = t.also <- f
 
 (* After two milliseconds others go on, or this does so elsewhere. *)
 let turn = 0.002

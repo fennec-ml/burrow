@@ -1,4 +1,4 @@
-type what = Inserted of string | Replaced of string | Changed of Query.Delta.t | Deleted | Command of Bson.t
+type what = Inserted of string | Replaced of string | Changed of Query.Delta.t | Measured of string | Deleted | Command of Bson.t
 
 type entry = {
   lsn : int;
@@ -47,6 +47,7 @@ let fields ~ns ~uuid ~id ?before what =
     | Inserted doc -> [ ("insert", Codec.Raw doc) ]
     | Replaced doc -> [ ("replace", Codec.Raw doc) ]
     | Changed delta -> [ v "id" id; v "update" delta ]
+    | Measured rows -> [ v "id" id; ("measured", Codec.Raw rows) ]
     | Deleted -> [ v "delete" id ]
     | Command c -> [ v "command" c ]
   in
@@ -56,12 +57,13 @@ let of_bytes bytes ~lsn ~index ~time ~session =
   let d = Codec.decode_fields [ "c"; "u"; "id"; "update"; "delete"; "command" ] bytes in
   let id_of doc = field (Codec.decode_fields [ "_id" ] doc) "_id" in
   let id, what =
-    match (Codec.within "insert" bytes, Codec.within "replace" bytes, Bson.get d "update", Bson.get d "command") with
-    | Some doc, _, _, _ -> (id_of doc, Inserted doc)
-    | _, Some doc, _, _ -> (id_of doc, Replaced doc)
-    | _, _, Some delta, _ -> (field d "id", Changed delta)
-    | _, _, _, Some command -> (Bson.Null, Command command)
-    | None, None, None, None -> (field d "delete", Deleted)
+    match (Codec.within "insert" bytes, Codec.within "replace" bytes, Codec.within "measured" bytes, Bson.get d "update", Bson.get d "command") with
+    | Some doc, _, _, _, _ -> (id_of doc, Inserted doc)
+    | _, Some doc, _, _, _ -> (id_of doc, Replaced doc)
+    | _, _, Some rows, _, _ -> (field d "id", Measured rows)
+    | _, _, _, Some delta, _ -> (field d "id", Changed delta)
+    | _, _, _, _, Some command -> (Bson.Null, Command command)
+    | None, None, None, None, None -> (field d "delete", Deleted)
   in
   let uuid = match field d "u" with Binary { data; _ } -> data | _ -> "" in
   { lsn; index; time; session; ns = Option.value ~default:"" (Bson.get_string d "c"); uuid; id; before = Codec.within "b" bytes; what }
@@ -92,8 +94,8 @@ type t = {
   mutable shrinks : bool; (* until there is some room again *)
 }
 
-let key lsn = let b = Bytes.create 8 in Bytes.set_int64_be b 0 (Int64.of_int lsn); Bytes.unsafe_to_string b
-let lsn_of raw = Int64.to_int (String.get_int64_be (Raw.key raw) 0)
+let key = Store.numbered
+let lsn_of raw = Store.number (Raw.key raw)
 let entry t txn lsn = Store.find txn t.table (key lsn)
 let begins raw = lsn_of raw - number (Raw.decode ~only:[ "i" ] raw) "i"
 
@@ -238,7 +240,7 @@ let keep t txn reach ~empty =
   (added t txn, fun () -> t.reach <- was; t.begun <- begun)
 
 let open_ ?new_with store =
-  let txn = Store.begin_write store in
+  Store.write store @@ fun txn ->
   let t =
     { store; meta = Store.db txn "meta"; table = Store.db txn "_oplog"; reach = None; begun = start; at = -1; front = 0; last = start; old = 0;
       spare = 0; look_again = Clock.none; shrinks = false }
@@ -246,7 +248,6 @@ let open_ ?new_with store =
   reload t txn;
   let nothing_but_its_format = Store.entries txn t.meta <= 1 in
   if new_with <> None && nothing_but_its_format then ignore (keep t txn new_with ~empty:true);
-  ignore (Store.commit txn);
   t
 
 (* ---- dropping old ones -------------------------------------------------------------------------------- *)

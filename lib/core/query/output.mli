@@ -3,7 +3,7 @@
     {[
       match (Query.Output.read "$merge" (Bson.doc [ ("into", Bson.str "totals"); ("whenMatched", Bson.str "replace") ])).how with
       | Merged merging -> Query.Output.(write (merge_into target merging) docs)
-      | Anew -> replace_all docs
+      | Anew _ -> replace_all docs
     ]} *)
 
 type merging
@@ -12,7 +12,8 @@ type merging
 type t = private { db : string option; into : string; how : how }
 
 and how =
-  | Anew  (** [$out]: these documents are all that the collection has from then on *)
+  | Anew of Bson.t option
+      (** [$out]: these documents are all that the collection has from then on, which may have to be a time series with these options *)
   | Merged of merging
 
 val read : ?vars:Vars.t -> string -> Bson.t -> t

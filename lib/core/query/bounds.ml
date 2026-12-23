@@ -82,6 +82,18 @@ let compared ~arrays (v : Bson.t) ~below ~with_it =
     in
     Some (intersect [ all ] [ half ], true)
 
+(* What an expression has there if no array is on the way: one value, or nothing. That comes before null, but not in an index. *)
+let beyond (bound : Bson.t) ~below ~equal =
+  let e = Key_codec.encode bound and unsure = bound = Null && below <> equal in
+  let ranges =
+    match (below, equal || unsure) with
+    | true, true -> [ Between ("", successor e) ]
+    | true, false -> [ Between ("", Some e) ]
+    | false, true -> [ Between (e, None) ]
+    | false, false -> Option.fold ~none:[] ~some:(fun next -> [ Between (next, None) ]) (successor e)
+  in
+  Some (ranges, not unsure)
+
 (* by the number of the type, and whether no other has the same place in the order *)
 let of_type code =
   match code with
@@ -100,17 +112,11 @@ let of_type code =
   | 127 -> Some (value Max_key, true)
   | _ -> None
 
-(* In an index with a collation texts have the places of their sort keys: its bounds are those of a condition with the same collation, and of
-   one that names no text. *)
-let rec of_condition ?collation ~arrays (c : Matcher.condition) =
+let rec of_condition ?collation ~arrays c = Option.bind (Selector.of_keys collation c) (of_keys ?collation ~arrays)
+
+and of_keys ?collation ~arrays (c : Selector.condition) =
   let compared = compared ~arrays in
-  let is_elsewhere v = Option.is_some collation && Collation.has_text v in
   match c with
-  | Collated { by; keys = In (_, []) | Eq _ | Lt _ | Lte _ | Gt _ | Gte _ as keys; _ } when Collation.same collation (Some by) -> of_condition ~arrays keys
-  | Collated _ -> None
-  | Eq v | Lt v | Lte v | Gt v | Gte v when is_elsewhere v -> None
-  | In (values, _) when Array.exists is_elsewhere values -> None
-  | Regex _ when Option.is_some collation -> None
   | Eq Null -> Some ([ value Null ], not arrays)
   (* it can be an element, too, and if it is the value itself then its first element has an entry *)
   | Eq (Array l as v) -> Some (union [ value v; value (match l with [] -> Path.empty | first :: _ -> first) ], false)
@@ -120,7 +126,7 @@ let rec of_condition ?collation ~arrays (c : Matcher.condition) =
   | Gt v -> compared v ~below:false ~with_it:false
   | Gte v -> compared v ~below:false ~with_it:true
   | In (values, patterns) ->
-    any (List.map (of_condition ?collation ~arrays) (List.map (fun v -> Matcher.Eq v) (Array.to_list values) @ List.map (fun p -> Matcher.Regex p) patterns))
+    any (List.map (of_keys ~arrays) (List.map (fun v -> Selector.Eq v) (Array.to_list values) @ List.map (fun p -> Selector.Regex p) patterns))
   | Regex p ->
     let pattern, options = Pattern.source p in
     let itself = value (Regex { pattern; options }) in
@@ -140,7 +146,8 @@ let rec of_condition ?collation ~arrays (c : Matcher.condition) =
   | Not l ->
     let opposite c = match of_condition ?collation ~arrays c with Some (ranges, true) -> Some (complement ranges, not arrays) | _ -> None in
     any (List.map opposite l)
-  | Exists | Size _ | Place _ | Near _ | Element _ -> None
+  | Beyond { bound; below; equal } when not arrays -> beyond bound ~below ~equal
+  | Exists | Size _ | Place _ | Near _ | Element _ | Collated _ | Beyond _ -> None
 
 and any l =
   if List.for_all Option.is_some l then

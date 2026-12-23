@@ -17,6 +17,8 @@ static size_t first_map(const char *dir, size_t most) {
   return size < most ? size : most;
 }
 
+static void outgrow(burrow_env *b, void *at, size_t size) { b->outgrown[b->outgrowns++] = (struct iovec){ at, size }; }
+
 /* If the system does not give as much, half of it will do, and with none at all LMDB says when the map is full. */
 static void enlarge(burrow_env *b, size_t wanted) {
   MDB_env *env = b->lmdb;
@@ -28,12 +30,13 @@ static void enlarge(burrow_env *b, size_t wanted) {
   if (size > b->most && wanted <= b->most) size = b->most;
   for (; size > now && size >= wanted; size /= 2)
     if ((map = mmap(NULL, size, PROT_READ, MAP_SHARED, env->me_fd, 0)) != MAP_FAILED) break;
-  if (map != MAP_FAILED) {
-    b->outgrown[b->outgrowns++] = (struct iovec){ env->me_map, now };
+  if (map != MAP_FAILED && make_sound(b, size / env->me_psize)) munmap(map, size);
+  else if (map != MAP_FAILED) {
+    outgrow(b, env->me_map, now);
     env->me_map = map;
     env->me_mapsize = size;
     for (int k = 0; k < NUM_METAS; k++) env->me_metas[k] = METADATA((char *)map + (size_t)k * env->me_psize);
-    atomic_thread_fence(memory_order_release); /* who finds that there are more pages finds the map that has them */
+    atomic_thread_fence(memory_order_release); /* who finds that there are more pages finds the map that has them, and [b->sound] */
     env->me_maxpg = size / env->me_psize;
   }
   pthread_mutex_unlock(&b->enlarging);

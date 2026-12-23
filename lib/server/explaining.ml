@@ -75,6 +75,7 @@ let as_shown (ask : Ask.t) ({ collation; _ } : Vars.t) : Bson.t -> string * Bson
   | Document [ ("$sort", keys) ] -> ("$sort", Bson.doc [ ("sortKey", keys) ])
   | Document [ ("$unwind", String path) ] -> ("$unwind", Bson.doc [ ("path", String path) ])
   | Document [ ("$out", String name) ] -> ("$out", Bson.doc [ ("coll", String name); ("db", String ask.db) ])
+  | Document [ ("$out", into) ] -> ("$out", Bson.doc (List.filter_map (fun name -> Option.map (fun v -> (name, v)) (Bson.get into name)) [ "coll"; "db"; "timeseries" ]))
   | Document [ stage ] -> stage
   | v -> ("", v)
 

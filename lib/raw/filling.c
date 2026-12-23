@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "arena.h"
+#include "collate.h"
 #include "env.h"
 #include "key.h"
 #include "lines.h"
@@ -133,7 +134,7 @@ static uint32_t arrays_at(value path, raw v, uint32_t bit) {
 }
 
 /* [cell]: of the place in field [place], already as it is in the key */
-typedef struct { filling *f; raw *values; int *down; uint32_t fields, open, place; uint64_t cell; int may_be_empty; const item *found; } product;
+typedef struct { filling *f; raw *values; int *down; uint32_t fields, open, place; uint64_t cell; int may_be_empty; value plain; const item *found; } product;
 
 /* one entry, for this value of the field that has several */
 static int entry_with(void *context, raw v) {
@@ -143,15 +144,15 @@ static int entry_with(void *context, raw v) {
   if (v.type == ABSENT && !p->may_be_empty) return 1;
   for (uint32_t i = 0; i < p->fields; i++) {
     size_t start = keys->size;
-    if (!(i == p->place ? put(keys, &p->cell, CELL) : encode(keys, i == p->open ? v : p->values[i]))) return 0;
+    if (!(i == p->place ? put(keys, &p->cell, CELL) : encode(keys, i == p->open ? v : p->values[i], p->plain))) return 0;
     if (p->down[i] && i != p->place) turn_around(keys, start);
   }
   return keys->size - from < WHOLE && add(p->f, from, p->found->key.mv_data, p->found->key.mv_size, 0);
 }
 
 /* what the entries of an index are made of, as in filling.ml */
-typedef struct { value fields; int sparse; frame frame; } kind;
-static kind kind_of(value v) { return (kind){ Field(v, 0), Bool_val(Field(v, 1)), frame_of(Field(v, 2)) }; }
+typedef struct { value fields; int sparse; frame frame; value plain; } kind;
+static kind kind_of(value v) { return (kind){ Field(v, 0), Bool_val(Field(v, 1)), frame_of(Field(v, 2)), plain_of(Field(v, 3)) }; }
 
 static int is_nothing(const raw *v) { return v->type == ABSENT || v->type == NOTHING; }
 
@@ -179,7 +180,7 @@ static int take_one(filling *f, const kind *kind, const item *found) {
     } else there |= values[n].type != ABSENT;
   }
   if (place < MOST_FIELDS && !cell) return 1;
-  product p = { f, values, down, n, open, place, big64(cell), !kind->sparse || there || cell, found };
+  product p = { f, values, down, n, open, place, big64(cell), !kind->sparse || there || cell, kind->plain, found };
   size_t before = f->count;
   if (open == MOST_FIELDS) return !p.may_be_empty || entry_with(&p, values[0]);
   if (!values_at(open_path, doc, entry_with, &p)) return 0;
@@ -192,6 +193,7 @@ value burrow_filling_take(value v, value from, value of) {
   filling *f = Filling_val(v);
   const kind kind = kind_of(of);
   batch *all = batch_of(from);
+  for (uint32_t i = 0; i < all->count; i++) if (all->items[i].key.mv_size > LONGEST_ID) check(MDB_CORRUPTED);
   if (all->count > 0) {
     const MDB_val *key = &all->items[all->count - 1].key;
     f->last_size = key->mv_size;
@@ -411,6 +413,21 @@ value burrow_filling_left_out(value v) {
 
 enum { DONE, MORE, TWICE };
 
+static int put_some(filling *f, MDB_cursor *c, int alone, int *what) {
+  for (int n = 0; n < PUT_AT_ONCE; n++) {
+    pair last = f->now, *e = &f->now;
+    if (!step(f)) { *what = DONE; break; }
+    size_t size = e->size - e->id_size;
+    if (last.at && last.size == e->size && memcmp(last.at, e->at, e->size) == 0) continue; /* a value that an array has twice */
+    if (alone && last.at && last.size - last.id_size == size && memcmp(last.at, e->at, size) == 0) { *what = TWICE; break; }
+    if (is_left_out(f, e)) continue;
+    MDB_val key = { e->size, (void *)e->at }, id = { e->id_size, (void *)(e->at + size) };
+    const int rc = mdb_cursor_put(c, &key, &id, 0);
+    if (rc != MDB_SUCCESS) return rc;
+  }
+  return MDB_SUCCESS;
+}
+
 /* The cursor stays where it was, and the next entry is close by. */
 value burrow_filling_put(value v, value txn, value table, value unique) {
   CAMLparam1(v);
@@ -423,16 +440,7 @@ value burrow_filling_put(value v, value txn, value table, value unique) {
   burrow_make_room(t, PUT_AT_ONCE * (LONGEST + LONGEST_ID));
   int rc = mdb_cursor_open(t, dbi, &c);
   if (rc == MDB_SUCCESS) {
-    for (int n = 0; n < PUT_AT_ONCE && rc == MDB_SUCCESS; n++) {
-      pair last = f->now, *e = &f->now;
-      if (!step(f)) { what = DONE; break; }
-      size_t size = e->size - e->id_size;
-      if (last.at && last.size == e->size && memcmp(last.at, e->at, e->size) == 0) continue; /* a value that an array has twice */
-      if (alone && last.at && last.size - last.id_size == size && memcmp(last.at, e->at, size) == 0) { what = TWICE; break; }
-      if (is_left_out(f, e)) continue;
-      MDB_val key = { e->size, (void *)e->at }, id = { e->id_size, (void *)(e->at + size) };
-      rc = mdb_cursor_put(c, &key, &id, 0);
-    }
+    rc = BURROW_WATCHED(t, put_some(f, c, alone, &what));
     mdb_cursor_close(c);
   }
   caml_leave_blocking_section();
@@ -459,6 +467,15 @@ static int settle_one(MDB_cursor *c, pair e, int goes) {
   return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc ? rc : mdb_cursor_del(c, 0);
 }
 
+static int settle(filling *f, MDB_cursor *c) {
+  int rc = MDB_SUCCESS;
+  for (size_t i = 0; i < f->count && rc == MDB_SUCCESS; i++) {
+    const line *l = last_word(f, &i);
+    rc = settle_one(c, entry_of(f, l), end_of(f, l) & GOES);
+  }
+  return rc;
+}
+
 value burrow_filling_put_down(value v, value txn, value table) {
   CAMLparam1(v);
   filling *f = Filling_val(v);
@@ -470,10 +487,7 @@ value burrow_filling_put_down(value v, value txn, value table) {
   int rc = mdb_cursor_open(t, dbi, &c);
   if (rc == MDB_SUCCESS) {
     sort_lines(f->keys.at, f->all, f->count);
-    for (size_t i = 0; i < f->count && rc == MDB_SUCCESS; i++) {
-      const line *l = last_word(f, &i);
-      rc = settle_one(c, entry_of(f, l), end_of(f, l) & GOES);
-    }
+    rc = BURROW_WATCHED(t, settle(f, c));
     mdb_cursor_close(c);
     clear(f);
   }

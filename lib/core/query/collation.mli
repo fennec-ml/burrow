@@ -18,11 +18,15 @@ val of_bson : Bson.t -> t option
 (** From [{locale: "en", strength: 2}] and its like. [None] is the order of the bytes, which is [{locale: "simple"}].
     @raise Refused.Refused where MongoDB refuses it, and (72) for all others where {!languages} are not known *)
 
+val of_collection : Bson.t -> t option
+(** The one that a collection or a view is made with. Some languages have their own way for what is not said, as capitals come first in
+    Danish. MongoDB does not ask them here, but for [backwards]: so [{locale: "da"}] is not the same to a collection as to a query. *)
+
 val to_bson : t -> Bson.t
 (** With all that was not said, as MongoDB shows it. *)
 
-val languages : (Bson.t -> t option) ref
-(** What {!of_bson} asks. [Burrow_system.install] sets it. *)
+val languages : (of_collection:bool -> Bson.t -> t option) ref
+(** What these two ask. [Burrow_system.install] sets it. *)
 
 (** {2 In the place of a text}
 
@@ -34,8 +38,12 @@ val value : t option -> Bson.t -> Bson.t
 val values : t option -> Bson.t list -> Bson.t list
 (** {!val-value} of each. *)
 
+val sorted : t option -> Bson.t -> Bson.t
+(** What a sort sees of it. As with MongoDB a [Symbol], which hardly anybody has any more, is no text to it. *)
+
 val entry : t option -> Bson.t -> Bson.t
-(** What a sort and an index see of it. As with MongoDB a [Symbol], which hardly anybody has any more, is no text to them. *)
+(** What an index has of it.
+    @raise Refused.Refused (201) for a [Symbol], as MongoDB does *)
 
 val compare : t option -> Bson.t -> Bson.t -> int
 (** {!Bson.compare} of what is seen of both. Who compares a value more than once takes {!value} of it before. *)

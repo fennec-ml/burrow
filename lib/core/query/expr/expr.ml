@@ -126,6 +126,7 @@ let compile ?(vars = Vars.none) ?(late = false) e =
 (* a few without a call of C *)
 let slots = function 0 -> [||] | 1 -> [| missing |] | 2 -> [| missing; missing |] | 3 -> [| missing; missing; missing |] | n -> Array.make n missing
 let run { term; size } root = value { root; slots = slots size; turns = 0 } term
+let constant { term; _ } = match term with Constant v when v != missing -> Some v | _ -> None
 let missing = missing
 let truthy = truthy
 

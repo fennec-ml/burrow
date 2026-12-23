@@ -5,7 +5,7 @@ type t
 val create : skip:int -> limit:int -> t
 val close : t -> unit
 
-val take : t -> Scan.t -> Query.Matcher.test option -> Query.Sorter.t -> Raw.t list
+val take : t -> Scan.t -> Query.Selector.test option -> Query.Sorter.t -> Raw.t list
 (** Takes in the next batch, and gives back those that C cannot decide about: [sure] says whether it is the selector or the
     key. *)
 

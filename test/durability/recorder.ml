@@ -1,8 +1,8 @@
 (* What was done to the files of one database, and what a power failure may leave of it. *)
 
-type what = Written | Order_begun | Order_done | Sync_begun | Sync_done | Names_done | Safe (* somebody was told that [at] is *)
+type what = Written | Order_begun | Order_done | Sync_begun | Sync_done | Names_done | Safe (* somebody was told that this change is *)
 type file = Data | New (* what will be the data file, under another name *) | Sync
-type event = { what : what; file : file; at : int; data : string }
+type event = { what : what; file : file; at : int; (* where, or which process *) data : string }
 
 external run : string -> unit = "power_run"
 (** the name of the time since the system was started *)
@@ -14,9 +14,10 @@ external watch : string -> unit = "power_watch"
 (** only the files in this directory *)
 
 external stop : unit -> unit = "power_stop"
-(** nothing is written until [go_on] *)
+(** Nothing is written until [go_on], and none of the processes is between a write and the note of it. *)
 
 external go_on : unit -> unit = "power_go_on"
+let at_rest f = stop (); Fun.protect ~finally:go_on f
 
 external saving : unit -> bool = "power_saving"
 (** a record was written and is not on the disk yet *)
@@ -48,10 +49,10 @@ let pick l = List.nth l (Random.int (List.length l))
 let after_power_failure how (before : files) (events : event array) : files =
   let pick l = match how with `Any -> pick l | `Worst -> List.hd l | `Best -> List.nth l (List.length l - 1) in
   let n = Array.length events in
-  (* where something begins and where it is done; there is never more than one at a time *)
+  (* where something begins and where it is done; a process never does more than one at a time *)
   let spans begun done_ =
-    let from = ref 0 and all = ref [] in
-    Array.iteri (fun k e -> if e.what = begun then from := k else if e.what = done_ then all := (e.file, !from, k) :: !all) events;
+    let from = Hashtbl.create 8 and all = ref [] in
+    Array.iteri (fun k e -> if e.what = begun then Hashtbl.replace from e.at k else if e.what = done_ then all := (e.file, Hashtbl.find from e.at, k) :: !all) events;
     List.rev !all
   in
   let orders = spans Order_begun Order_done and syncs = spans Sync_begun Sync_done in

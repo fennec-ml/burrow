@@ -92,7 +92,7 @@ let work run db ~level ~steps =
   let syncing = ref false and copied = ref before in
   let save () = let n = number db in Engine.sync db; promise run (Safe n) in
   let follow () =
-    let _, (upto : Oplog.place) = Option.get (Engine.oplog_read db ~after:!copied ~durable:true 20) in
+    let _, (upto : Oplog.place) = Option.get (Engine.oplog_read db ~after:!copied ~upto:(Engine.oplog_saved db ~least:(Engine.oplog_last db)) 20) in
     if upto.lsn > !copied then begin copied := upto.lsn; promise run (Safe upto.lsn) end
   in
   let sync () = syncing := true; if Random.bool () then save () else follow (); syncing := false in

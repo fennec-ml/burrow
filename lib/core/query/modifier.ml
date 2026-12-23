@@ -214,7 +214,7 @@ let compile ?(vars = Vars.none) ?filters:(specs = []) ?verbatim (update : Bson.t
 (* What a selector says that a document has. *)
 let equalities selector =
   let said = function
-    | Matcher.Field (path, c) -> ( match Matcher.written c with Eq v, _ -> Some (path, v) | _ -> None)
+    | Selector.Field (path, c) -> ( match Selector.written c with Eq v, _ -> Some (path, v) | _ -> None)
     | _ -> None
   in
   List.filter_map said (match Matcher.simplified selector with And l -> l | node -> [ node ])

@@ -1,4 +1,5 @@
 module Matcher = Matcher
+module Selector = Selector
 module Modifier = Modifier
 module Projection = Projection
 module Sorter = Sorter

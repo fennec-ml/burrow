@@ -22,10 +22,12 @@ type db = L.dbi
 
 exception Full_disk
 exception Disk_failed of string
+exception Damaged = L.Damaged
 
 let () =
   Printexc.register_printer (function
     | Full_disk -> Some "the disk is full"
+    | Damaged -> Some "the file of the database is damaged: a disk or another program has changed it"
     | Disk_failed why -> Some (Printf.sprintf "the disk did not take what was written (%s), and nothing more is written until the database is opened anew" why)
     | _ -> None)
 
@@ -61,8 +63,8 @@ let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
       if Hashtbl.mem opened dir then invalid_arg (dir ^ " is open in this process already");
       let env = open_env dir in
       Hashtbl.replace opened dir ();
-      { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None; inside = Atomic.make 0;
-        closing = Atomic.make false })
+      { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None;
+        inside = Atomic.make 0; closing = Atomic.make false })
 
 (* Only what is new asks whether there is a way in: a transaction that waits to be used again is counted already. *)
 let enter t =
@@ -104,10 +106,12 @@ let rec save t id =
             Atomic.set t.saved newest);
       save t id
 
-let sync ?upto t = within t (fun () -> save t (match upto with Some id -> id | None -> L.newest t.env))
+let sync t = within t (fun () -> save t (L.newest t.env))
 let confirm t id = if t.durability = Full then within t (fun () -> save t id)
+let is_saved t id = t.durability <> Relaxed || Atomic.get t.saved >= id
+
 let durability t = t.durability
-let saving t = Atomic.get t.saving <> None
+let saving t = t.durability = Full && Atomic.get t.saving <> None
 
 let newest t = within t (fun () -> L.newest t.env)
 let bell t = within t (fun () -> guarded L.bell t.env)
@@ -188,6 +192,10 @@ let commit txn =
   let commit () = guarded L.commit txn.raw in
   if txn.writes > 1000 then Waiting.aside commit else commit ()
 
+let write t f =
+  let txn = begin_write t in
+  match f txn with x -> ignore (commit txn); x | exception e -> abort txn; raise e
+
 (* ---- tables ------------------------------------------------------------------------- *)
 
 let existing txn name = L.dbi_open txn.raw name ~create:false
@@ -209,6 +217,9 @@ let arrange t filling = aside_if_large filling (fun () -> guarded (fun dir -> Fi
 let put_down txn db filling = aside_if_large filling (fun () -> guarded (Filling.put_down filling txn.raw) db)
 
 let clear txn db = writing txn (L.clear txn.raw) db
+
+let numbered n = let b = Bytes.create 8 in Bytes.set_int64_be b 0 (Int64.of_int n); Bytes.unsafe_to_string b
+let number ?(at = 0) s = if String.length s < at + 8 then raise Damaged else Int64.to_int (String.get_int64_be s at)
 
 type range = Scan.range = { lo : string; hi : string option }
 

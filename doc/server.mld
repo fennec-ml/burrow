@@ -57,7 +57,6 @@ follow it.
 {ul
 {- It is one server. There are no other members, no elections and no shards.}
 {- It runs no JavaScript: [$where], [$function], [$accumulator] and [mapReduce] are refused.}
-{- Texts are compared byte for byte. A collation other than [simple] is refused.}
 {- Encrypted fields are not there, nor is what only Atlas has, such as [$search] and [$vectorSearch].}
 {- A database lets one write happen at a time. They are short, and a read never waits for them.}
 {- A database has at most 4096 collections and indexes.}

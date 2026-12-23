@@ -138,12 +138,14 @@ let passed (plan : plan) counts =
   in
   Array.concat (List.map of_scan plan.scans)
 
-let scan (w : _ Catalog.work) records ?at_once { plan; look } =
+(* where there is nothing to look at the documents for, no key was cut *)
+let whole (plan : plan) = if plan.exact then max_int else Index.whole (Entries ())
+
+let scan (w : _ Catalog.work) records ?at_once ({ plan; look } : t) =
   let parts = if plan.merged then [ plan.scans ] else List.map (fun s -> [ s ]) (List.concat_map Plan.parts plan.scans) in
   let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
-  let whole = if plan.exact then max_int else Index.whole (Entries ()) in
   let tell look scan = Effort.read look (passed plan (Scan.passed scan)) ~documents:(Scan.documents scan) in
-  Store.scan w.txn ~records ~how:{ once; each = plan.each; whole } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
+  Store.scan w.txn ~records ~how:{ once; each = plan.each; whole = whole plan } ?at_once ?ending:(Option.map tell look) (List.map (part w records) parts)
 
 let nearest (w : _ Catalog.work) records ~at_once ?behind { look; _ } (n : Catalog.index Plan.nearest) centre =
   let way : Near.way =

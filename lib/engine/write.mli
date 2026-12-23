@@ -40,3 +40,15 @@ val make_room : t -> work -> Catalog.collection -> unit
 
 val replay : t -> work -> Oplog.entry -> unit
 (** Of a document, not a command; without the checks, which it has passed where it was written. *)
+
+(** {2 Piece by piece}
+
+    For {!Packing}, which writes the buckets of a time series. *)
+
+type found = { key : string;  (** it lies under this one *) doc : Bson.t; size : int; score : float option }
+(** A document that is there, and how well it answers a [$text]. *)
+
+val found : ?score:float -> Raw.t -> found
+val delete : t -> work -> Catalog.collection -> found -> unit
+val is_logged : t -> Catalog.collection -> bool
+val log : t -> work -> Catalog.collection -> id:Bson.t -> ?was:Bson.t -> Oplog.what -> unit

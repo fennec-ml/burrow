@@ -12,8 +12,9 @@ val below : Catalog.t -> _ Catalog.work -> Catalog.collection -> Catalog.collect
 (** The collection at the bottom of a view, and the stages of all the views above it. For a collection that is itself, and none.
     @raise Query.Refused.Refused (165) if there are too many above each other *)
 
-val vars : _ Catalog.work -> Catalog.collection -> Query.Vars.t -> Query.Vars.t
-(** For an operation on this collection: with its collation, unless another one is said. That of a view is for all that is asked of it.
+val vars : Kind.t -> Catalog.collection -> Query.Vars.t -> Query.Vars.t
+(** For an operation on this collection, which is of this kind now: with its collation, unless another one is said. That of a view is for
+    all that is asked of it.
     @raise Query.Refused.Refused (167) for another one there *)
 
 val others : Bson.t list -> string list
@@ -31,3 +32,6 @@ val check : Catalog.t -> _ Catalog.work -> ?shown:(string -> string) -> ?collati
 val refuse : _ Catalog.work -> Catalog.collection -> unit
 (** To be called before something is done to a collection that cannot be done to a view.
     @raise Query.Refused.Refused (166) *)
+
+val refuse_to_observe : _ Catalog.work -> Catalog.collection -> unit
+(** Neither a view nor a time series tells what changes in it. *)

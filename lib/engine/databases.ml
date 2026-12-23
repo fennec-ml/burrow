@@ -87,9 +87,10 @@ let change t name dir f =
 (* damaged, written by another version, or not ours to read *)
 let open_in t ?log name dir =
   let refuse why = Query.Refused.refuse 38 "the database %s cannot be opened: %s" name why in
-  match Engine.open_ ~sw:t.sw ~durability:t.durability ~above:bell ?log dir with
+  match Engine.open_ ~sw:t.sw ~name ~durability:t.durability ~above:bell ?log dir with
   | engine -> engine
   | exception (Burrow_lmdb.Error (_, why) | Engine.Other_format why | Query.Refused.Refused (_, why)) -> refuse why
+  | exception (Store.Damaged as e) -> refuse (Printexc.to_string e)
 
 (* the one whose log says what one that is made later has *)
 let home = "admin"

@@ -1,6 +1,6 @@
 open Query
 
-type t = { stages : Aggregate.t; asked : Bson.t list; split : bool }
+type t = { stages : Aggregate.t; asked : Bson.t list; selector : Matcher.t; split : bool }
 
 (* ---- which there can be --------------------------------------------------------------------------------- *)
 
@@ -40,8 +40,10 @@ let compile ?vars stages =
    | last :: before when List.exists is_splitting before || (parts <> [] && not (is_splitting last)) ->
      Refused.refuse 7182802 "%s must be the last stage in the pipeline" splitting
    | _ -> ());
-  { stages = compiled; asked = others; split = parts <> [] }
+  let selector = match others with Document [ ("$match", selector) ] :: _ -> Matcher.compile ?vars selector | _ -> Matcher.all in
+  { stages = compiled; asked = others; selector; split = parts <> [] }
 
+let selector t = t.selector
 let split t = t.split
 let of_each_event t = t.asked
 

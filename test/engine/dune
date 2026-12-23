@@ -6,6 +6,7 @@
   test_between
   test_capped
   test_catalog
+  test_collations
   test_conformance
   test_deep
   test_effort
@@ -18,6 +19,7 @@
   test_places
   test_plans
   test_random
+  test_series
   test_store
   test_elsewhere
   test_transactions

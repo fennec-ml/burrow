@@ -14,9 +14,9 @@ let with_both docs indexes f =
       let half = List.length docs / 2 in
       let insert docs = List.iter (function Ok _ -> () | Error e -> raise e) (Engine.insert_many db c docs) in
       (* some of the entries are made at once and the others one by one *)
-      insert (List.take half docs);
+      insert (take half docs);
       List.iter (fun (keys, partial) -> index db c ?partial keys) indexes;
-      insert (List.drop half docs);
+      insert (drop half docs);
       List.iter (fun x -> ignore (Minimongo.insert plain x)) docs;
       f { db; c; plain })
 
@@ -115,11 +115,11 @@ let%test_unit "what is near, whole and in parts" =
           let expected = Minimongo.fetch (Minimongo.find plain ~selector:q ()) in
           same "all of them" expected found;
           let few = 1 + Random.int 20 and skip = Random.int 10 in
-          same "some of them" (List.take few (List.drop skip expected)) (Engine.find db c q ~skip ~limit:few);
+          same "some of them" (take few (drop skip expected)) (Engine.find db c q ~skip ~limit:few);
           let cursor = Engine.cursor db c q ~skip ~limit:(5 * few) in
           let rec parts found = if Engine.at_end cursor then List.concat (List.rev found) else parts (Engine.next cursor few :: found) in
           let got = parts [] in
-          same "in parts" (List.take (5 * few) (List.drop skip expected)) got;
+          same "in parts" (take (5 * few) (drop skip expected)) got;
           check "none of them twice" (List.length (List.sort_uniq compare (ids got)) = List.length got)
       done)
 
@@ -194,7 +194,7 @@ let%test_unit "between two parts others can write" =
       let cursor = Engine.cursor db c q in
       let first = Engine.next cursor 50 in
       let id x = Option.get (Bson.get x "_id") in
-      let expected = ids (List.drop 50 (Engine.find db c q ~limit:150)) in
+      let expected = ids (drop 50 (Engine.find db c q ~limit:150)) in
       let move x at = ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", id x) ]) (set [ ("p", point at) ])) in
       (* one of those that were given goes away, and one that is far away comes to where the cursor has been *)
       ignore (Engine.remove db c (d [ ("_id", id (List.nth first 49)) ]));

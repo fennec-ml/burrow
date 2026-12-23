@@ -24,6 +24,8 @@ let%test_unit "what was read" =
       costs "some values but one" (200, 200) (find [ ("a", d [ ("$gt", i 6); ("$ne", i 8) ]) ]);
       costs "once for two entries" (201, 101) (find [ ("t", gt 899) ]);
       costs "of two indexes" (102, 102) (find [ ("$or", l [ d [ ("a", i 3) ]; d [ ("t", i 5) ] ]) ]);
+      costs "by an expression" (10, 10)
+        (find [ ("$expr", d [ ("$and", l [ d [ ("$eq", l [ s "$a"; i 3 ]) ]; d [ ("$lt", l [ i 900; s "$c" ]) ] ]) ]) ]);
       costs "without an index" (0, 1000) (find [ ("x", i 1) ]);
       costs "what nothing can match" (0, 0) (find [ ("x", d [ ("$in", l []) ]) ]);
       costs "counted in an index" (100, 0) (fun effort -> ignore (Engine.count db ~effort c (d [ ("a", i 3) ])));

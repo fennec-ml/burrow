@@ -60,8 +60,22 @@ let rec condition () : Bson.t =
   | 16 -> d [ ("$nin", l (List.init (Random.int 3) (fun _ -> scalar ()))) ]
   | _ -> d [ ("$not", d [ ("$gt", scalar ()) ]) ]
 
+(* what an expression compares with a constant, on either side of it *)
+let rec expression depth : Bson.t =
+  let path = s ("$" ^ field ()) and constant v = d [ ("$literal", v) ] in
+  match Random.int (if depth = 0 then 8 else 11) with
+  | 0 -> d [ ("$in", l [ path; constant (l (List.init (Random.int 4) (fun _ -> value ()))) ]) ]
+  | 1 -> d [ ("$not", l [ expression 0 ]) ]
+  | 8 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> expression (depth - 1)))) ]
+  | 9 | 10 -> d [ ("$and", l (List.init (1 + Random.int 3) (fun _ -> expression (depth - 1)))) ]
+  | _ ->
+    let operator = pick [ "$eq"; "$eq"; "$ne"; "$lt"; "$lte"; "$gt"; "$gte" ] and other = constant (if Random.int 4 = 0 then value () else scalar ()) in
+    d [ (operator, l (if Random.bool () then [ path; other ] else [ other; path ])) ]
+
 let rec selector depth : Bson.t =
-  match if depth = 0 then 0 else Random.int 9 with
+  match if depth = 0 then Random.int 7 else Random.int 9 with
+  | 0 -> d [ ("$expr", expression 1) ]
+  | 1 -> d [ (field (), condition ()); ("$expr", expression 1) ]
   | 7 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> selector (depth - 1)))) ]
   | 8 -> d [ ("$and", l [ selector (depth - 1); selector (depth - 1) ]) ]
   | _ -> d (uniq (List.init (1 + Random.int 3) (fun _ -> (field (), condition ()))))
@@ -103,7 +117,7 @@ let index_sets : (string * (Engine.t -> Engine.collection -> unit)) list =
     set "compound" [ on [ ("a", up); ("b", down) ]; on [ ("b", up); ("c", up); ("a", down) ] ];
     set "long compound" [ on [ ("a", down); ("b.k", up); ("c", down); ("_id", up) ]; on [ ("c", up); ("b.m", down); ("b.k", up); ("a.k", up) ] ];
     set "nested" [ on [ ("a.k", up); ("a.m", up) ]; on [ ("b.k", down); ("b.m", up); ("c", up) ]; on [ ("b.m", up); ("a", up) ] ];
-    set "sparse" [ on ~sparse:true [ ("a", up) ]; on ~sparse:true [ ("b", up); ("c", up) ] ];
+    set "sparse" [ on ~sparse:true [ ("a", up) ]; on ~sparse:true [ ("b", up); ("c", up) ]; on ~sparse:true [ ("b.k", up) ] ];
     set "dotted" [ on [ ("a.k", up) ]; on [ ("b.k", up); ("b.m", down) ]; on [ ("a.0", up) ] ];
     set "partial"
       [ on ~partial:(d [ ("b", d [ ("$gte", i 2) ]) ]) [ ("a", up) ]; on ~partial:(d [ ("c", d [ ("$exists", Bool true) ]) ]) [ ("c", up); ("a", up) ] ] ]

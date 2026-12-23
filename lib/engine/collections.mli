@@ -35,8 +35,9 @@ val cap : t -> work -> Catalog.collection -> size:int -> unit
 (** The newest documents that fit into so many bytes are all that it has from now on, and it has no more indexes than any other
     capped collection. *)
 
-val fill : t -> work -> Catalog.collection -> Query.Output.writing
+val fill : t -> work -> ?series:Bson.t -> Catalog.collection -> Query.Output.writing
 (** The documents that this takes are all that it has at the end. It keeps its indexes.
+    @param series it has to be a time series with these options, and is made if it is not there
     @raise Query.Refused.Refused (17152) if it is capped *)
 
 (** {2 Indexes} *)
