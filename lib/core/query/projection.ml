@@ -268,6 +268,38 @@ let apply ?position t (doc : Bson.t) =
     List.fold_left (cut position) (if t.others && t.tree.nodes = [] then doc else Document (fields t.others t.tree doc kvs)) t.cuts
   | v -> v
 
+(* ---- several $addFields, one after the other ------------------------------------------------------------------------------ *)
+
+(* It stands where one of them found nothing for a field, until another one sets it there or the last one is done. *)
+let hole = Bson.String "nothing yet"
+
+let rec with_holes tree =
+  let node = function
+    | Compute f -> Compute (fun root -> match f root with v when v == missing -> hole | v -> v)
+    | Tree tree -> Tree (with_holes tree)
+    | node -> node
+  in
+  { tree with nodes = List.map (fun (name, n) -> (name, node n)) tree.nodes }
+
+let rec has_hole : Bson.t -> bool = function
+  | Document kvs -> List.exists (fun (_, v) -> v == hole || has_hole v) kvs
+  | Array l -> List.exists has_hole l
+  | _ -> false
+
+let rec closed (v : Bson.t) : Bson.t =
+  match v with
+  | Document kvs when has_hole v -> Document (List.filter_map (fun (k, v) -> if v == hole then None else Some (k, closed v)) kvs)
+  | Array l when has_hole v -> Array (List.map closed l)
+  | v -> v
+
+let in_turn ts =
+  let names = List.concat_map (fun t -> List.map fst t.tree.nodes) ts in
+  if List.compare_lengths (List.sort_uniq String.compare names) names = 0 then fun doc -> List.fold_left (fun doc t -> apply t doc) doc ts
+  else
+    let set doc tree = Bson.Document (fields true tree (closed doc) (Bson.fields doc)) in
+    let trees = List.map (fun t -> with_holes t.tree) ts in
+    fun doc -> closed (List.fold_left set doc trees)
+
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 let fields t = t.reads
 let shows t name = match find name t.tree.nodes with None -> t.others | Some Drop -> false | Some _ -> true

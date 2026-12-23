@@ -478,6 +478,12 @@
 => {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
 {"q":{"a":7},"u":{"$set":{"_id.a":1,"_id.b":2}},"upsert":true}
 => {"error":{"$numberInt":"66"}}
+{"d":{"a":1,"x":1},"u":[{"$set":{"a":"$no"}},{"$set":{"b":1,"a":2}}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"},"x":{"$numberInt":"1"},"b":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":[{"$set":{"a":{"$no":1}}},{"$no":1}]}
+=> {"error":{"$numberInt":"40324"}}
+{"d":{"a":1},"u":[{"$match":{}},{"$unset":1}]}
+=> {"error":{"$numberInt":"31002"}}
 
 # what is constant is computed when there is a document, and only where it is needed
 {"d":{"a":1},"u":[{"$set":{"b":{"$add":["x",1]}}}]}
