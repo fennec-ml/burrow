@@ -8,11 +8,14 @@ let key_of n =
 
 let encode : Bson.t -> string = function Int64 n -> key_of n | v -> Key_codec.encode v
 
-(* what is at the end of a path, arrays as a whole *)
-let values path doc =
-  let found = ref [] in
-  ignore (Path.exists path ~open_last:false ~missing:false (fun v -> found := v :: !found; false) doc);
-  List.rev !found
+(* What is at the end of a path, arrays as a whole. Behind an array a number leads to an element, and to no field of one. *)
+let rec values (path : Path.t) (v : Bson.t) =
+  let behind = function None -> [] | Some v -> ( match path.rest with None -> [ v ] | Some rest -> values rest v) in
+  match v with
+  | Document fields -> behind (Bson.field path.name fields)
+  | Array elements when path.index >= 0 -> behind (List.nth_opt elements path.index)
+  | Array elements -> List.concat_map (function Bson.Document _ as e -> values path e | _ -> []) elements
+  | _ -> []
 
 let is_container : Bson.t -> bool = function Document _ | Array _ -> true | _ -> false
 

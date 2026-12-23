@@ -105,3 +105,8 @@
 # The one on the _id is always there, and nothing more can be said of it than its name.
 {"indexes":[{"key":{"_id":1},"name":"mine"},{"key":{"_id":1},"unique":false},{"key":{"_id":1},"background":true},{"key":{"_id":1},"bits":26}]}
 => {"indexes":[true,{"$numberInt":"197"},{"$numberInt":"197"},{"$numberInt":"197"}],"docs":[]}
+# Behind an array a number names an element for an index of places, and no field of one.
+{"indexes":[{"key":{"a.1":"2d"}}],"docs":[{"a":[{"1":{"b":"z"}}]},{"a":["x",{"1":{"1":5}}]},{"a":["x",[3,4]]},{"a":["x","y"]},{"a":{"1":{"b":"z"}}}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"13068"},true,true,{"$numberInt":"16804"}]}
+{"indexes":[{"key":{"a.1":"2dsphere"}}],"docs":[{"a":[{"1":{"b":"z"}}]},{"a":["x",{"b":"z"}]},{"a":["x",[3,4]]},{"a":["x","y"]},{"a":{"1":{"b":"z"}}}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"16755"},true,{"$numberInt":"16755"},{"$numberInt":"16755"}]}
