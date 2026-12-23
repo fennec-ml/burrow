@@ -30,10 +30,14 @@ let limits kind ~scale : (string * Bson.t) list =
   | Capped { size; most } -> [ ("capped", Bool true); ("max", Int (Option.value ~default:0 most)); ("maxSize", Int (size / scale)) ]
   | _ -> [ ("capped", Bool false) ]
 
+(* How many there are. In a time series these are its buckets, and nobody should take them for the measurements. *)
+let counted { kind; sizes = { Engine.documents; weight; _ }; _ } : (string * Bson.t) list =
+  let as_ number average = (number, Bson.Int documents) :: (if documents = 0 then [] else [ (average, Bson.Int (weight / documents)) ]) in
+  match kind with Series _ -> [ ("timeseries", Document (as_ "bucketCount" "avgBucketSize")) ] | _ -> as_ "count" "avgObjSize"
+
 let of_collection ~scale t : (string * Bson.t) list =
-  let scaled n = Bson.Int (n / scale) and { Engine.documents; weight; bytes; _ } = t.sizes in
-  [ ("size", scaled weight); ("count", Bson.Int documents) ]
-  @ (if documents = 0 then [] else [ ("avgObjSize", Bson.Int (weight / documents)) ])
+  let scaled n = Bson.Int (n / scale) and { Engine.weight; bytes; _ } = t.sizes in
+  (("size", scaled weight) :: counted t)
   @ [ ("numOrphanDocs", Bson.Int 0); ("storageSize", scaled bytes); ("freeStorageSize", Int 0) ]
   @ limits t.kind ~scale
   @ [ ("nindexes", Bson.Int (number t)); ("indexBuilds", Array (List.map Bson.str t.unfinished)); ("totalIndexSize", scaled (in_indexes t)); ("totalSize", scaled (bytes + in_indexes t));
