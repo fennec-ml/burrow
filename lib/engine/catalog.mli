@@ -109,7 +109,7 @@ val set_spec : t -> [ `W ] work -> collection -> index -> Query.Key.spec -> unit
 (** For an index that is ready, and a description that wants the same entries. *)
 
 val knows : index -> arrays:int list -> cut:bool -> bool
-(** Whether a document with such entries is nothing new to it. *)
+(** Whether it was noted that documents have arrays there, and values that were cut. *)
 
 val note : [ `W ] work -> t -> collection -> index -> arrays:int list -> cut:bool -> unit
 (** Remembers those that hold and were not known. *)

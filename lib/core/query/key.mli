@@ -18,15 +18,15 @@ type spec = private {
   sparse : bool;  (** says nothing of a document without any of the fields *)
   partial : (Bson.t * Matcher.t) option;  (** speaks only of documents that match *)
   expire_after : float option;  (** a document goes so many whole seconds after the date in its field *)
-  frame : Cell.frame;  (** what its places are on *)
-  options : (string * Bson.t) list;  (** what was said of them *)
   hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
   background : bool option;  (** means nothing any more, and is listed as it was given *)
+  frame : Cell.frame;  (** what its places are on *)
+  options : (string * Bson.t) list;  (** what was said of them *)
 }
 
 val spec :
-  ?unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool -> ?background:bool ->
-  name:string -> Bson.t -> spec
+  ?unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?hidden:bool -> ?background:bool -> ?options:(string * Bson.t) list -> name:string ->
+  Bson.t -> spec
 (** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max].
     @raise Refused.Refused for all that MongoDB does not take, and for [text], which Burrow does not have *)
 

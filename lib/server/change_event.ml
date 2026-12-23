@@ -91,9 +91,9 @@ let of_entry options ~about ~db ~find (e : Oplog.entry) =
       expanded "create" (described (Bson.fields given @ of_id) @ v "nsType" (String kind))
     | Document [ ("createIndex", spec) ] when ours -> expanded "createIndexes" (described [ ("indexes", Array [ spec ]) ])
     | Document [ ("dropIndex", spec) ] when ours -> expanded "dropIndexes" (described [ ("indexes", Array [ spec ]) ])
-    | Document (("modify", given) :: ("was", was) :: more) when ours ->
-      let of_index = match more with [ ("index", was) ] -> [ ("indexOptions", was) ] | _ -> [] in
-      let before = if Bson.get was "viewOn" = None then v "stateBeforeChange" (Bson.doc (("collectionOptions", was) :: of_index)) else [] in
+    | Document (("modify", given) :: ("was", was) :: index) when ours ->
+      let state = ("collectionOptions", was) :: List.map (fun (_, was) -> ("indexOptions", was)) index in
+      let before = if Bson.get was "viewOn" = None then v "stateBeforeChange" (Bson.doc state) else [] in
       expanded "modify" (described (Bson.fields given) @ before)
     | Document [ ("cap", _) ] when ours ->
       let into = place db e.ns in

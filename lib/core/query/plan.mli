@@ -47,6 +47,14 @@ type about = {
   cut : bool;  (** some keys are not whole, so that the entries are not quite in order *)
 }
 
+(** What there is to do for one document, where the step from one entry of an index to the next costs 1. *)
+type costs = {
+  lying : int;  (** to look at it where it lies among all of them *)
+  fetched : int;  (** to go to it from an entry *)
+  placed : int;  (** to bring it into the order of insertion, where that is wanted *)
+  sorted : int;  (** and into any other *)
+}
+
 (** What there is to choose from. *)
 type 'i collection = {
   indexes : 'i list;
@@ -57,6 +65,7 @@ type 'i collection = {
   as_inserted : bool;  (** a query without a sort wants that order; otherwise it takes any *)
   documents : int;
   estimate : 'i scan -> int;  (** about how many entries its ranges have; this is asked where several ways would do *)
+  costs : costs;
 }
 
 val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t

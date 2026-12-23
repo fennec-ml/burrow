@@ -61,7 +61,7 @@ val commit_txn : t -> session -> unit
 (** Whether it succeeds or fails, the session is over then, and using it raises [Invalid_argument]. *)
 
 val abort_txn : t -> session -> unit
-(** Nothing happens to one that is over already. *)
+(** Nothing happens to one that is over already, as one is that was open when its database was closed. *)
 
 val moment : session -> int
 (** The number of the last commit before it, which grows by one with each: if that of another one is the same, both began from

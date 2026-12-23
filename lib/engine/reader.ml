@@ -126,7 +126,8 @@ let choice (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collec
     ties_by_id = by_id;
     as_inserted = false;
     documents = Store.entries w.txn records;
-    estimate = estimate w.txn records }
+    estimate = estimate w.txn records;
+    costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
 
 (* with one index only, if somebody has said so: any way through it is better than one without *)
 let hinted (w : _ Catalog.work) (c : Catalog.collection) (all : _ Plan.collection) =
