@@ -16,6 +16,9 @@ and tree
 val make : weights:(string * float) list -> language:Language.t -> override:string -> t
 (** The weights by path. ["$**"] is every string there is, and counts 1. *)
 
+val first_names : t -> string list option
+(** The fields of a document that have to be known, or all of them. *)
+
 val iter : t -> Bson.t -> (string -> weight:int -> Language.t -> unit) -> unit
 (** In the order of the document. [weight] is a place in [counts].
     @raise Query.Refused.Refused for a language that there is not *)

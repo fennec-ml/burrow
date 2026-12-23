@@ -20,7 +20,7 @@ let rec is_asked_in (selector : Bson.t) =
 type table = { find : string -> string option; from : string -> (string * string) Seq.t; put : string -> string -> unit; remove : string -> unit }
 type memory = { table : table; edited : (table -> unit) -> memory }
 type lookup = { table : table; document : string -> Bson.t option; mutable passed : int }
-type found = { id : string; score : float }
+type found = { id : string; number : int; score : float }
 type reading = { next : lookup -> (found * reading) option }
 
 type search = {
@@ -45,9 +45,10 @@ type t = {
   ordinary : (string * Bson.t) list;
   before : int;
   options : (string * Bson.t) list;
+  reads : string list option;
   check : Bson.t -> unit;
   same : Bson.t -> Bson.t -> bool;
-  has : table -> string -> bool;
+  number : table -> string -> int option;
   write : table -> gone:string list -> come:document list -> unit;
   tidy : table -> bool;
   search : asked -> search;
@@ -67,9 +68,10 @@ let unusable keys options =
     ordinary = List.filter (fun key -> not (is_text key)) keys;
     before = Option.value ~default:0 (List.find_index is_text keys);
     options;
+    reads = None;
     check = missing;
     same = (fun a b -> a == b);
-    has = missing;
+    number = missing;
     write = missing;
     tidy = missing;
     search = missing;

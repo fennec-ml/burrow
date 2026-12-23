@@ -1,12 +1,14 @@
-(** What an index lies in: a table of strings in the order of their bytes. One on disk has it from the transaction that it is asked in, one in memory from a
-    map. *)
+(** What an index lies in: {!Query.Text_index.table}. *)
 
-type t = {
+type t = Query.Text_index.table = {
   find : string -> string option;
-  from : string -> (string * string) Seq.t;  (** the entries from this key on *)
+  from : string -> (string * string) Seq.t;
   put : string -> string -> unit;
   remove : string -> unit;
 }
+
+val in_memory : Query.Text_index.memory
+(** An empty one. *)
 
 val starting : t -> string -> (string * string) Seq.t
 (** The entries whose keys begin with this. *)

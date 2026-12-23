@@ -11,6 +11,9 @@ val save : Table.t -> t -> unit
 val parts : t -> Segment.t list
 (** From the first documents to the last. *)
 
+val next : t -> int
+(** The number that the next document gets. *)
+
 val languages : t -> string list
 (** Those that some document is or was in. *)
 

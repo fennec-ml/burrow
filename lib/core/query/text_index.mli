@@ -43,10 +43,14 @@ type memory = {
 type lookup = {
   table : table;
   document : string -> Bson.t option;  (** by its id, for what the index cannot tell *)
-  mutable passed : int;  (** goes up by one for each word of a document that is looked at *)
+  mutable passed : int;  (** goes up by one for each entry of the index that is looked at: a word of a document *)
 }
 
-type found = { id : string; score : float  (** zero if nobody asked for it *) }
+type found = {
+  id : string;
+  number : int;  (** which a document keeps as long as its texts stay the same, see {!type-t} *)
+  score : float;  (** zero if nobody asked for it *)
+}
 
 type reading = { next : lookup -> (found * reading) option }
 (** What is found, one after the other. With another lookup it goes on where it was, so that a cursor can wait while others write: what has come meanwhile is not
@@ -77,10 +81,11 @@ type t = {
   ordinary : (string * Bson.t) list;  (** the other fields *)
   before : int;  (** so many of them stand before the texts *)
   options : (string * Bson.t) list;  (** all that can be said of it, also what was not *)
+  reads : string list option;  (** the fields, by their first names, that the texts are in, or all *)
   check : Bson.t -> unit;
       (** @raise Refused.Refused for a document that no index can hold, since it says it is in a language that there is not *)
   same : Bson.t -> Bson.t -> bool;  (** whether two documents have the same texts *)
-  has : table -> string -> bool;  (** whether the document with this id is in it: one without any words is not *)
+  number : table -> string -> int option;  (** of the document with this id, if it is in it: one without any words is not *)
   write : table -> gone:string list -> come:document list -> unit;
       (** One that has changed goes and comes. Several at once are much less work than one by one. *)
   tidy : table -> bool;  (** after many have come: a part of what makes searching faster, until it says that nothing is left to do *)

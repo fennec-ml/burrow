@@ -15,6 +15,8 @@ let make ~weights ~language ~override =
   let paths = List.mapi (fun place (path, _) -> (String.split_on_char '.' path, place)) weights in
   { counts = Array.of_list (List.map (fun (path, weight) -> if path = every then 1. else weight) weights); language; override; tree = tree paths }
 
+let first_names t = if List.mem_assoc every t.tree.below then None else Some (t.override :: List.map fst t.tree.below)
+
 let nothing = { here = None; below = [] }
 
 let language_in t outer fields =

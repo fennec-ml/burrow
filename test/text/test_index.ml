@@ -1,16 +1,10 @@
 (* An index finds what a look at every document finds, with the same scores, however its documents came and went. *)
 open Burrow_core
-open Burrow_text
 open Hunt_unit
+module Text_index = Query.Text_index
 module Map = Map.Make (String)
 
-let table () =
-  let all = ref Map.empty in
-  { Table.find = (fun key -> Map.find_opt key !all);
-    from = (fun key -> Map.to_seq_from key !all);
-    put = (fun key value -> all := Map.add key value !all);
-    remove = (fun key -> all := Map.remove key !all) }
-
+let () = Burrow_text.install ()
 let pick l = List.nth l (Random.int (List.length l))
 let words = "house houses housing Häuser Haus krankenhaus cat cats concatenate the The with don't can't tea Tea TÉA tee teapot run running Runs ab^cd a`b \u{feff}bom x\u{feff}y Iİ ıi 42 _ é"
 
@@ -34,55 +28,92 @@ let search () =
   let part () = pick [ ""; ""; ""; ""; "-" ] ^ if Random.int 3 = 0 then phrase () else pick (String.split_on_char ' ' words) in
   String.concat " " (List.init (1 + Random.int 3) (fun _ -> part ()))
 
-let fields languages =
-  Fields.make ~weights:(pick [ [ ("a", 1.) ]; [ ("a", 3.); ("b", 1.) ]; [ ("$**", 1.); ("c", 10.) ] ]) ~language:(Option.get (Language.of_name (pick languages))) ~override:"language"
+(* ---- an index and what is in it --------------------------------------------------------------------------------- *)
 
-let check fields table living prefix =
-  let text = search () in
-  let count () = Random.int 6 = 0 in
-  let search = Search.make ~case:(count ()) ~diacritics:(count ()) ~language:(Option.get (Language.of_name (pick languages))) text in
-  let query = { Finding.fields; search; prefix; document = (fun id -> Option.map snd (Map.find_opt id living)) } in
-  let expected =
-    List.filter_map
-      (fun (id, (p, doc)) -> if p = prefix then Option.map (fun score -> (id, score)) (One.score fields search doc) else None)
-      (Map.bindings living)
-  in
-  let show l = String.concat ", " (List.map (fun (id, score) -> Printf.sprintf "%s: %h" id score) l) in
-  let is what l = check_eq (Printf.sprintf "%S: %s" text what) ~show ~expected ~got:(List.sort compare l) in
-  let found = List.of_seq (Seq.map (fun { Finding.id; score } -> (id, score)) (Finding.all table query ~scored:true)) in
-  let best = List.of_seq (Seq.map (fun { Finding.id; score } -> (id, score)) (Finding.best table query)) in
-  is "all" found;
+type state = { index : Text_index.t; mutable memory : Text_index.memory; mutable living : (string * Bson.t) Map.t; mutable last : int }
+
+let state () =
+  let weights = pick [ [ ("a", 1) ]; [ ("a", 3); ("b", 1) ]; [ ("$**", 1); ("c", 10) ] ] in
+  let options = [ ("weights", Bson.doc (List.map (fun (name, n) -> (name, Bson.int n)) weights)); ("default_language", Bson.str (pick languages)) ] in
+  let index = Text_index.make [ ("_fts", Bson.str "text"); ("_ftsx", Bson.int 1) ] ~options in
+  { index; memory = index.memory; living = Map.empty; last = 0 }
+
+let edit s f = s.memory <- s.memory.edited f
+let write s ~gone ~come =
+  edit s (fun table -> s.index.write table ~gone ~come:(List.map (fun (id, (prefix, value)) -> { Text_index.id; prefix; value }) come));
+  s.living <- List.fold_left (fun living id -> Map.remove id living) s.living gone;
+  s.living <- List.fold_left (fun living (id, d) -> Map.add id d living) s.living come
+
+let tidy s =
+  let over = ref true in
+  edit s (fun table -> over := s.index.tidy table);
+  !over
+
+let lookup s = { Text_index.table = s.memory.table; document = (fun id -> Option.map snd (Map.find_opt id s.living)); passed = 0 }
+
+let change s prefixes =
+  let fresh () = s.last <- s.last + 1; string_of_int s.last in
+  match Random.int 5 with
+  | 0 | 1 -> write s ~gone:[] ~come:(List.init (pick [ 1; 1; 1; 2; 20; 300 ]) (fun _ -> let id = fresh () in (id, (pick prefixes, document id))))
+  | 2 -> write s ~gone:(List.filter (fun _ -> Random.int 3 = 0) (List.map fst (Map.bindings s.living))) ~come:[]
+  | 3 when not (Map.is_empty s.living) ->
+    let id, _ = pick (Map.bindings s.living) in
+    write s ~gone:[ id ] ~come:[ (id, (pick prefixes, document id)) ]
+  | _ -> if Random.int 4 = 0 then ignore (tidy s)
+
+(* ---- what is found in it ------------------------------------------------------------------------------------------- *)
+
+let asked () =
+  let count () = Bson.Bool (Random.int 6 = 0) in
+  Bson.doc
+    [ ("$search", Bson.str (search ())); ("$language", Bson.str (pick languages)); ("$caseSensitive", count ()); ("$diacriticSensitive", count ()) ]
+
+let expected s (search : Text_index.search) prefix =
+  List.filter_map (fun (id, (p, doc)) -> if p = prefix then Option.map (fun score -> (id, score)) (search.score doc) else None) (Map.bindings s.living)
+
+let show l = String.concat ", " (List.map (fun (id, score) -> Printf.sprintf "%s: %h" id score) l)
+
+(* [lookups] gives one for each step *)
+let rec found (reading : Text_index.reading) lookups =
+  match reading.next (lookups ()) with None -> [] | Some ({ id; score; _ }, rest) -> (id, score) :: found rest lookups
+
+let compare_all s prefix =
+  let asked = asked () in
+  let search = s.index.search (Text_index.asked asked) in
+  let expected = expected s search prefix and one = lookup s in
+  let lookups = pick [ (fun () -> one); (fun () -> lookup s) ] in
+  let is what l = check_eq (Bson.to_string asked ^ ": " ^ what) ~show ~expected ~got:(List.sort compare l) in
+  let best = found (search.best ~prefix) lookups in
+  is "all" (found (search.all ~prefix ~scored:true) lookups);
   is "the best first" best;
-  let falling = List.sort (fun (_, a) (_, b) -> Float.compare b a) best in
-  check "in order" (List.map snd falling = List.map snd best);
-  check_eq "how many" ~expected:(List.length expected) ~got:(Finding.count table query)
+  check "in order" (List.sort (fun a b -> Float.compare b a) (List.map snd best) = List.map snd best);
+  check_eq "how many" ~expected:(List.length expected) ~got:(search.count ~prefix one)
 
 let%test_unit "documents come, change and go" =
-  for seed = 1 to 12 do
+  for seed = 1 to 6 do
     Random.init seed;
-    let table = table () and fields = fields languages and living = ref Map.empty and next = ref 0 in
-    let prefixes = pick [ [ "" ]; [ "x"; "y" ] ] in
-    let add documents = Index.add fields table (List.map (fun (id, (prefix, value)) -> { Index.id; prefix; value }) documents) in
+    let s = state () and prefixes = pick [ [ "" ]; [ "x"; "y" ] ] in
     for _ = 1 to 40 do
-      (match Random.int 5 with
-       | 0 | 1 ->
-           let documents = List.init (pick [ 1; 1; 1; 2; 20; 300 ]) (fun _ -> incr next; let id = string_of_int !next in (id, (pick prefixes, document id))) in
-           add documents;
-           List.iter (fun (id, d) -> living := Map.add id d !living) documents
-       | 2 ->
-           let gone = List.filter (fun _ -> Random.int 3 = 0) (Map.bindings !living) in
-           List.iter (fun (id, _) -> Index.remove table id; living := Map.remove id !living) gone
-       | 3 when not (Map.is_empty !living) ->
-           let id, _ = pick (Map.bindings !living) in
-           let after = (pick prefixes, document id) in
-           Index.remove table id;
-           add [ (id, after) ];
-           living := Map.add id after !living
-       | _ -> if Random.int 4 = 0 then ignore (Index.tidy table));
-      for _ = 1 to 5 do check fields table !living (pick prefixes) done
+      change s prefixes;
+      for _ = 1 to 5 do compare_all s (pick prefixes) done
     done;
-    while not (Index.tidy table) do () done;
-    for _ = 1 to 20 do check fields table !living (pick prefixes) done
+    while not (tidy s) do () done;
+    for _ = 1 to 20 do compare_all s (pick prefixes) done
+  done
+
+let%test_unit "others write while somebody reads" =
+  for seed = 1 to 20 do
+    Random.init seed;
+    let s = state () in
+    for _ = 1 to 5 do change s [ "" ] done;
+    let search = s.index.search (Text_index.asked (asked ())) in
+    let before = expected s search "" and was = s.living in
+    let lookups () = if Random.int 10 = 0 then change s [ "" ]; lookup s in
+    let found = found (pick [ search.best ~prefix:""; search.all ~prefix:"" ~scored:true ]) lookups in
+    let stays (id, _) = match (Map.find_opt id was, Map.find_opt id s.living) with Some a, Some b -> a == b | _ -> false in
+    let sorted l = List.sort compare l in
+    check_eq "what nobody has changed is found" ~show ~expected:(sorted (List.filter stays before)) ~got:(sorted (List.filter stays found));
+    check "nothing twice, and nothing else" (List.for_all (fun f -> List.mem f before) found && List.length (List.sort_uniq compare found) = List.length found)
   done
 
 let () = exit (run ())

@@ -28,6 +28,7 @@ let split name =
   | parts -> (List.rev parts, false)
 
 let check_name name =
+  if name = "_fts" then no_index "Index key contains an illegal field name: '_fts'";
   let wrong i part = part = "" || (Bson.is_operator_key part && not (i > 0 && Path.is_reference part)) in
   if List.exists Fun.id (List.mapi wrong (fst (split name))) then no_index "Index key contains an illegal field name: %S" name
 

@@ -9,6 +9,7 @@ type join = {
 type t = { next : int; next_part : int; parts : Segment.t list; joins : join list; languages : string list }
 
 let parts t = t.parts
+let next t = t.next
 let languages t = t.languages
 
 (* ---- in the table ------------------------------------------------------------------------------------------------- *)

@@ -1,4 +1,4 @@
-type document = { id : string; prefix : string; value : Bson.t }
+type document = Query.Text_index.document = { id : string; prefix : string; value : Bson.t }
 
 (* Those with the same prefix come one after the other: their numbers are close together then, and all their words before those of the next. *)
 let by_prefix documents =
@@ -47,8 +47,8 @@ let write fields vocabulary writer ~base known (prefix, documents) =
 (* The joining of parts keeps up with the documents that come, for each is joined a few times only. *)
 let work written = 65_536 + (8 * written)
 
-let add fields table documents =
-  let shelf = Shelf.read table and written = ref 0 in
+let add fields table shelf documents =
+  let written = ref 0 in
   let write writer ~first =
     let nothing = { next = first; documents = []; languages = [] } in
     let known = Vocabulary.use (fun vocabulary -> List.fold_left (write fields vocabulary writer ~base:first) nothing (by_prefix documents)) in
@@ -56,9 +56,29 @@ let add fields table documents =
     (List.rev known.documents, known.languages)
   in
   let shelf = Shelf.add table shelf write in
-  if !written > 0 then Shelf.save table (Shelf.settle table shelf ~work:(work !written))
+  if !written > 0 then Shelf.settle table shelf ~work:(work !written) else shelf
 
-let remove table id = Shelf.save table (Shelf.remove table (Shelf.read table) id)
+(* What is known of the words of one part is in memory until it is written. *)
+let together = 4 * 1024 * 1024
+
+let length fields { value; _ } =
+  let sum = ref 0 in
+  Fields.iter fields value (fun text ~weight:_ _ -> sum := !sum + String.length text);
+  !sum
+
+let in_parts fields documents =
+  let put document (parts, size) =
+    let length = length fields document in
+    match parts with part :: others when size + length <= together -> ((document :: part) :: others, size + length) | _ -> ([ document ] :: parts, length)
+  in
+  fst (List.fold_right put documents ([], 0))
+
+let write fields table ~gone ~come =
+  let parts = in_parts fields come in
+  let shelf = List.fold_left (Shelf.remove table) (Shelf.read table) gone in
+  Shelf.save table (List.fold_left (add fields table) shelf parts)
+
+let number = Documents.number
 let at_a_time = 16 * 1024 * 1024
 
 let tidy table =
