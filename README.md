@@ -57,6 +57,8 @@ when the program starts. MongoDB's C driver is built in: nothing has to be there
   are recorded in this repository, and memory, disk and JavaScript have to give the same.
 - **Writes that last.** A write that has returned survives a crash and a power failure. Those that wait at the same time share one
   trip to the disk.
+- **Damage that stays where it is.** Where a disk or another program has changed the file so that it does not fit together any
+  more, there is an error, and never a crash or an endless read. The rest goes on, and a damaged index can be made anew.
 - **Reads that never wait.** Each sees the state of one moment, from any domain, while others write.
 - **Indexes** on several fields, into arrays, unique, sparse, partial and expiring, built while others write. The planner uses them for ranges,
   sorting, `$or` and `$in`, and `explain` says how.

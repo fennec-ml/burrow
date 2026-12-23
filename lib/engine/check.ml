@@ -34,7 +34,8 @@ let result (w : _ Catalog.work) ~all { index; right; missing; unnoted; damaged }
       @ say "missing entries" missing @ say "entries of no document" strange @ say "documents with an array or a long value that is not noted" unnoted }
 
 let collection (w : _ Catalog.work) (c : Catalog.collection) =
-  let counted = List.filter_map (fun i -> if Catalog.usable w i then Some { index = i; right = 0; missing = 0; unnoted = 0; damaged = false } else None) c.indexes in
+  let count index = { index; right = 0; missing = 0; unnoted = 0; damaged = false } in
+  let counted = List.map count (List.filter (Catalog.usable w) c.indexes) in
   let documents = ref 0 and unreadable = ref 0 and invalid = ref 0 and misplaced = ref 0 in
   let by_id = Place.by_id w c and fits doc = Option.fold ~none:true ~some:(fun v -> Validation.judge v doc = Fits) c.validation in
   let one (place, bytes) =
