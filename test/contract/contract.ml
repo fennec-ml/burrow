@@ -269,7 +269,7 @@ let more_indexes c =
   refused "only among those it is about" 11000 (fun () -> add 1 true);
   equal "the others are found all the same" 3 (count c (doc [ ("no", int 1) ]));
   ensure_index c ~name:"at" ~keys:(doc [ ("at", int 1) ]) ~unique:false ~sparse:false ~expire_after:3600.;
-  equal "one that lets documents expire" true (List.mem "at" (index_names c));
+  equal "one that lets documents expire, and all in the order in which they were made" [ "no"; "at" ] (List.filter (( <> ) "_id_") (index_names c));
   refused "the same name for another index" 86 (fun () -> ensure_index c ~name:"at" ~keys ~unique:false ~sparse:false)
 
 (* along a street that goes to the east, a hundredth of a degree from one to the next *)

@@ -7,24 +7,26 @@ type query = {
   skip : int;
   limit : int;
   projection : Projection.t;
+  collation : Collation.t option;
   scored : bool;
   score : (Bson.t -> float option) option;
 }
 
 (* MongoDB looks at the projection before the sort, which shows in what it refuses, and does not sort what it looks up by its
    [_id] alone, even if that could not be sorted. *)
-let query ?vars ?text (q : Backend.query) =
-  let selector = Matcher.compile ?vars q.selector in
+let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
+  let vars = Vars.within collation (Vars.collated q.collation vars) in
+  let selector = Matcher.compile ~vars q.selector in
   let asked = Matcher.text selector in
   let can_be_scored = Option.is_some asked in
-  let vars = if can_be_scored then Some (Scored.known (Option.value ~default:[] vars)) else vars in
-  let projection = Projection.compile ?vars q.fields in
+  let vars = { vars with scored = can_be_scored } in
+  let projection = Projection.compile ~vars q.fields in
   if Projection.positional projection then Matcher.check_positional selector;
-  let order = Sorter.of_find ~scored:can_be_scored q.sort in
+  let order = Sorter.of_find ~vars q.sort in
   let near = Matcher.near selector in
   if Sorter.natural order && (can_be_scored || Option.is_some near) then
     Refused.refuse 2 "%s expression not allowed with $natural sort order" (if can_be_scored then "text" else "geoNear");
-  let order = if Matcher.id selector = None || Sorter.natural order then order else Sorter.none in
+  let order = if Matcher.id ?collation selector = None || Sorter.natural order then order else Sorter.none in
   let scored = can_be_scored && (Scored.is_asked q.fields || Scored.is_asked q.sort) in
   let selector, score =
     match (asked, text) with
@@ -34,13 +36,20 @@ let query ?vars ?text (q : Backend.query) =
     | _ -> (selector, None)
   in
   let far = if Sorter.fields order = [] then Option.map Matcher.distance near else None in
-  { selector; projection; order; far; skip = q.skip; limit = q.limit; scored; score = (if scored then score else None) }
+  { selector; projection; order; far; skip = q.skip; limit = q.limit; collation = vars.collation; scored; score = (if scored then score else None) }
 
-(* [max_int] stands for all *)
-let ( ++ ) a b = if a > max_int - b then max_int else a + b
-let wanted q = if q.limit = 0 then max_int else q.skip ++ q.limit
+let said collation (q : Backend.query) =
+  match q.collation with None | Some (Document []) -> { q with collation = Option.map Collation.to_bson collation } | Some _ -> q
 
-let with_score q doc = match Option.bind q.score (fun score -> score doc) with Some score -> Scored.put score doc | None -> doc
+let matching ?(limit = 0) selector =
+  { selector; order = Sorter.none; skip = 0; limit; projection = Projection.none; far = None; collation = None; scored = false; score = None }
+
+let wanted q = if q.limit = 0 then max_int else Num.sum q.skip q.limit
+
+let with_score q doc =
+  match q.score with
+  | Some score when Scored.find doc == Scored.none -> Scored.put (score doc) doc
+  | _ -> doc
 
 let project q =
   let position = if Projection.positional q.projection then Matcher.position q.selector else Fun.const None in
@@ -111,9 +120,10 @@ let is_window q = q.skip > 0 || q.limit > 0
 
 (* A window keeps as many behind it as it shows: that many can leave it before anything is read again. *)
 let reserve limit = max 10 limit
-let most q = wanted q ++ reserve q.limit
+let most q = Num.sum (wanted q) (reserve q.limit)
 
-let wide (q : Backend.query) = { q with skip = 0; limit = (if q.limit = 0 then 0 else q.skip ++ q.limit ++ reserve q.limit); fields = Document [] }
+let wide (q : Backend.query) =
+  { q with skip = 0; limit = (if q.limit = 0 then 0 else Num.sum (Num.sum q.skip q.limit) (reserve q.limit)); fields = Document [] }
 
 let show q ~remember rows =
   if is_window q then

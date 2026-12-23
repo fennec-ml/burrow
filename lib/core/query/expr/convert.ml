@@ -22,7 +22,7 @@ let bytes_of_text format subtype s =
   | "base64" -> of_base64 s
   | "base64url" -> of_base64_url s
   | "hex" -> of_hex s
-  | "utf8" -> s
+  | "utf8" when String.is_valid_utf_8 s -> s
   | "uuid" -> of_uuid s
   | _ -> unfit ()
 
@@ -99,7 +99,7 @@ let rec of_json : Json.t -> Bson.t = function
     | exception Unfit -> ( match float_of_string s with f when Float.is_finite f -> Float f | _ -> unfit ()))
   | String s -> String s
   | List l -> Array (List.map of_json l)
-  | Obj d -> Document (Objects.last_of_each (List.map (fun (name, v) -> if Text.has name '\000' then unfit () else (name, of_json v)) d))
+  | Obj d -> Document (Latest.of_list (List.map (fun (name, v) -> if Text.has name '\000' then unfit () else (name, of_json v)) d))
 
 let of_text s =
   let mark = "\u{feff}" in

@@ -4,7 +4,7 @@ type work = [ `W ] Catalog.work
 
 let duplicate (w : work) (spec : Key.spec) key =
   w.clash <- Some (spec, key);
-  Refused.duplicate ~index:spec.name key
+  Key.duplicate spec key
 
 let check_alone (w : work) (index : Catalog.index) ~id doc =
   List.iter (fun key ->
@@ -20,13 +20,13 @@ let leave (w : work) index ~id key = ignore (Store.del w.txn (Catalog.to_write i
 
 type move =
   | Waiting of Catalog.index * Filling.t  (** they are in there already *)
-  | Found of { index : Catalog.index; now : Index.entries; lost : string list; gained : string list }
+  | Found of { index : Catalog.index; now : Index.entries; lost : string list; gained : string list; texts : Texts.change option }
 
 type t = move list
 
 (* After a few documents there will be more, and then their entries wait for each other. But whether a key is in a unique index
-   has to be known before the next document, and an index that is being built hears of each by itself. *)
-let waits (w : work) (index : Catalog.index) = w.written >= 8 && index.building = None && not (Key.guards index.spec)
+   has to be known before the next document, and an index that is being built hears of each by itself. Texts wait elsewhere. *)
+let waits (w : work) (index : Catalog.index) = w.written >= 8 && index.building = None && index.spec.text = None && not (Key.guards index.spec)
 let most_bytes = 16 lsl 20
 
 let forget = List.iter (function Waiting (_, entries) -> Filling.back entries | Found _ -> ())
@@ -37,8 +37,12 @@ let of_new (w : work) (c : Catalog.collection) ~id doc ~encoded =
     match taken index with
     | Some entries when Filling.take_new entries index.spec ~id encoded -> Waiting (index, entries) :: moves
     | _ -> (
-      match let now = Index.entries index.spec doc in if Key.guards index.spec then check_alone w index ~id doc now.keys; now with
-      | now -> Found { index; now; lost = []; gained = now.keys } :: moves
+      match
+        let now = Index.entries index.spec doc and texts = Texts.of_change index ~id ~after:doc () in
+        if Key.guards index.spec then check_alone w index ~id doc now.keys;
+        (now, texts)
+      with
+      | now, texts -> Found { index; now; lost = []; gained = now.keys; texts } :: moves
       | exception e -> forget moves; raise e)
   in
   List.fold_left one [] c.indexes
@@ -53,16 +57,17 @@ let of_change (w : work) (c : Catalog.collection) ~check ~id ?before ?after () =
         let old = keys index before and now = keys index after in
         let gained = Key.minus now.keys old.keys in
         if check && Key.guards index.spec then Option.iter (fun doc -> check_alone w index ~id doc gained) after;
-        Some (Found { index; now; lost = Key.minus old.keys now.keys; gained }))
+        Some (Found { index; now; lost = Key.minus old.keys now.keys; gained; texts = Texts.of_change index ~id ?before ?after () }))
     c.indexes
 
 let write_one catalog (w : work) c ~id = function
   | Waiting (index, entries) ->
     let arrays = Filling.arrays entries (List.length index.spec.fields) in
     if arrays <> [] then Catalog.note w catalog c index ~arrays ~cut:false
-  | Found { index; now; lost; gained } ->
+  | Found { index; now; lost; gained; texts } ->
     Option.iter (fun filling -> Filling.leave_out filling id) index.building;
     note catalog w c index now;
+    Option.iter (Texts.write w index ~id) texts;
     if waits w index then begin
       let entries = Catalog.gathered w index in
       List.iter (fun key -> Filling.lose entries ~key ~id) lost;
@@ -88,7 +93,8 @@ let write catalog (w : work) c ~id moves =
 let enter_all catalog (w : work) c (index : Catalog.index) (id, doc, (e : Index.entries)) =
   if Key.is_unique index.spec then check_alone w index ~id doc e.keys;
   note catalog w c index e;
-  List.iter (enter w index ~id) e.keys
+  List.iter (enter w index ~id) e.keys;
+  Texts.enter w index ~id doc
 
 (* what one index has of a document *)
 let of_raw (index : Catalog.index) =
@@ -103,17 +109,26 @@ let has_twice (w : work) c (index : Catalog.index) ~key ~id =
   let doc = Raw.decode (Option.get (Store.find w.txn (Option.get (Catalog.table w c)) id)) in
   duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key))
 
+(* All the words of a document take much longer than what other indexes have of it. *)
+let most_text = 1024 * 1024
+
 let fill catalog (w : work) c (index : Catalog.index) ~from ~most =
   match Catalog.table w c with
   | None -> None
   | Some records ->
     let scan, close = Store.walk w.txn records { lo = from; hi = None } and read = of_raw index in
+    let at_once, bytes = if Option.is_some index.spec.text then (50, most_text) else (most, max_int) in
     (* where the documents lie, so nothing is written before all are read *)
-    let rec batches left =
-      if left = 0 || Scan.at_end scan then []
-      else let batch = List.map read (Scan.next scan None ~most:left) in batch :: batches (left - List.length batch)
+    let rec batches left bytes =
+      if left <= 0 || bytes <= 0 || Scan.at_end scan then []
+      else
+        let raws = Scan.next scan None ~most:(Int.min left at_once) in
+        let bytes = List.fold_left (fun bytes (raw : Raw.t) -> bytes - raw.size) bytes raws and batch = List.map read raws in
+        batch :: batches (left - List.length batch) bytes
     in
-    let found = List.concat (batches most) in
+    let found = List.concat (batches most bytes) in
+    let at_end = Scan.at_end scan in
     close ();
     List.iter (fun it -> Catalog.keep_pace w; enter_all catalog w c index it) found;
-    if List.compare_length_with found most < 0 then None else Option.map (fun (id, _, _) -> id ^ "\000") (List.nth_opt found (most - 1))
+    let next = match List.rev found with (id, _, _) :: _ -> id ^ "\000" | [] -> from in
+    if at_end && Texts.tidy w index then None else Some next

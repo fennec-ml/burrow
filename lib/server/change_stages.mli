@@ -7,7 +7,7 @@
 
 type t
 
-val compile : ?vars:Query.Expr.vars -> Bson.t list -> t
+val compile : ?vars:Query.Vars.t -> Bson.t list -> t
 (** @raise Query.Refused.Refused also for a stage that may not stand there *)
 
 val selector : t -> Query.Matcher.t

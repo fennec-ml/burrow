@@ -62,10 +62,12 @@ let rec grown t = of_nodes (List.rev_map (fun name -> (name, match Names.find na
 type reading = {
   stage : bool;  (* of $project, which has neither [$elemMatch] nor [a.$], and no [$slice] of its own *)
   compute : Bson.t -> Bson.t -> Bson.t;
+  collation : Collation.t option;
   mutable chosen : growing;
   mutable stay : bool option;  (* the other fields, once a field has told *)
   mutable cut : (string list * cut) list;
-  mutable id : bool;  (* [_id: 1], which tells if nothing else does *)
+  mutable id : bool;  (* [_id: 1], which tells if nothing else does, *)
+  mutable meta : bool;  (* and so does a [$meta] in a stage *)
   mutable element : bool;
 }
 
@@ -112,7 +114,7 @@ let element r path (v : Bson.t) =
   (match v with Document _ -> () | _ -> refuse 31274 "elemMatch: Invalid argument, object required, but got %s" (Schema.type_name v));
   if has_matched r then refuse 31255 "Cannot specify positional operator and $elemMatch";
   let name = match path with [ name ] -> name | _ -> refuse 31275 "Cannot use $elemMatch projection on a nested field" in
-  let test = Matcher.element v in
+  let test = Matcher.element ?collation:r.collation v in
   let found doc =
     match Option.map (List.find_opt test) (Bson.get_list doc name) with Some (Some e) -> Bson.Array [ e ] | _ -> missing
   in
@@ -139,7 +141,7 @@ let operator r path op operand =
   | "$elemMatch" -> if r.stage then refuse 168 "Cannot use $elemMatch in this context" else element r path operand
   (* whatever speaks against the $slice of find, it may still be the expression *)
   | "$slice" when not r.stage -> ( try sliced r path operand with Refused _ -> expression ())
-  | "$meta" -> put r path (Leaf (compute ()))
+  | "$meta" -> put r path (Leaf (compute ())); r.meta <- r.stage
   | _ -> expression ()
 
 let rec goes_on_after_place = function "$" :: _ :: _ -> true | _ :: rest -> goes_on_after_place rest | [] -> false
@@ -166,7 +168,7 @@ let rec field r before (name, (v : Bson.t)) =
     tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
 (* What is constant is computed when all has been read, so a mistake in it is told only if there is no other. *)
-let computing ?(vars = []) ?(late = false) read =
+let computing ~vars ?(late = false) read =
   let vars = Expr.at_one_time vars in
   let read ~late =
     let made = ref 0 in
@@ -181,18 +183,25 @@ let computing ?(vars = []) ?(late = false) read =
   in
   if late then read ~late else try read ~late with Refused _ as mistake -> ignore (read ~late:true); raise mistake
 
-let read ~stage compute fields =
-  let r = { stage; compute; chosen = seed; stay = None; cut = []; id = false; element = false } in
+(* the paths of all that is kept or made *)
+let rec paths_in tree =
+  let paths = function
+    | _, Drop -> []
+    | name, Tree sub -> ( match paths_in sub with [] -> [ name ] | paths -> List.map (fun path -> name ^ "." ^ path) paths)
+    | name, (Keep | Compute _) -> [ name ]
+  in
+  List.concat_map paths tree.nodes
+
+let read ~stage ?collation compute fields =
+  let r = { stage; compute; collation; chosen = seed; stay = None; cut = []; id = false; meta = false; element = false } in
   List.iter (field r []) fields;
-  let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
+  let others = match r.stay with Some stay -> stay | None -> not (r.id || r.meta || (r.element && r.cut = [])) in
   let chosen = grown r.chosen in
   let tree = if others || find "_id" chosen <> None then chosen else of_nodes (("_id", Keep) :: chosen.nodes) in
-  let stay = List.filter_map (function _, Drop -> None | name, _ -> Some name) tree.nodes in
-  let also names = List.sort_uniq String.compare (List.rev_append stay names) in
-  let reads = if others then None else Option.map also (Expr.fields (Document fields)) in
+  let reads = if others then None else Option.map (List.append (paths_in tree)) (Expr.paths (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
-let read_all ~stage ?vars ?late fields = computing ?vars ?late (fun compute -> read ~stage compute fields)
+let read_all ~stage ?(vars = Vars.none) ?late fields = computing ~vars ?late (fun compute -> read ~stage ?collation:vars.collation compute fields)
 
 let compile ?vars (spec : Bson.t) =
   Limits.check_asked spec;
@@ -244,11 +253,11 @@ let leaves fields =
 let rec longest there rest growth =
   match (there, rest) with Fork _, [] -> there | _, [] -> growth | _ -> Fork (insert ~meets:longest seed rest growth)
 
-let add_fields ?vars ?late (spec : Bson.t) =
+let add_fields ?(vars = Vars.none) ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
     let leaves = leaves fields in
-    computing ?vars ?late @@ fun compute ->
+    computing ~vars ?late @@ fun compute ->
     { none with tree = grown (List.fold_left (fun all (path, v) -> insert ~meets:longest all path (Leaf (Compute (compute v)))) seed leaves) }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
 
@@ -376,7 +385,8 @@ let in_turn ts =
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 
-let fields t = t.reads
+let paths t = t.reads
+let fields t = Option.map Path.tops t.reads
 let picks t = (not t.others) && t.cuts = [] && List.for_all (function _, (Keep | Drop) -> true | _, (Compute _ | Tree _) -> false) t.tree.nodes
 let shows t name = match find name t.tree with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree with None -> t.others | Some Keep -> true | Some _ -> false

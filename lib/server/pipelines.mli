@@ -14,7 +14,7 @@ val stages : Ask.t -> Bson.t list
 (** The pipeline of the command.
     @raise Query.Refused.Refused if it is none *)
 
-val stream : Ask.t -> string option -> ?vars:Query.Expr.vars -> Bson.t -> Bson.t list -> Change_options.t * Change_stages.t
+val stream : Ask.t -> string option -> Bson.t -> Bson.t list -> Change_options.t * Change_stages.t
 (** What a change stream is asked for, of a collection or of all: with what is given to [$changeStream], and the stages behind it.
     @raise Query.Refused.Refused *)
 

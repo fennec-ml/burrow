@@ -6,7 +6,7 @@ type collection = Catalog.collection
 
 let existing t w name = Catalog.existing ~within:w t.catalog name
 let described (spec : Key.spec) = Bson.doc (Key.description spec)
-let options ?temporary w (c : collection) = Create_options.all ?temporary (Catalog.kind w c) ~images:c.images c.validation
+let options ?temporary w (c : collection) = Create_options.all ?temporary ?collation:c.collation (Catalog.kind w c) ~images:c.images c.validation
 let uuid_value uuid = Bson.Binary { subtype = 4; data = uuid }
 
 (* ---- indexes --------------------------------------------------------------------------------------------------- *)
@@ -50,22 +50,23 @@ let drop_all t w =
 
 (* ---- making one ------------------------------------------------------------------------------------------------- *)
 
-let check_if_view t w (c : collection) = function Kind.View view -> Views.check t.catalog w c.name view | _ -> ()
+let check_if_view t w ?collation (c : collection) = function Kind.View view -> Views.check t.catalog w ?collation c.name view | _ -> ()
 
-let make t w (c : collection) validation ~images kind =
-  check_if_view t w c kind;
+let make t w (c : collection) ~collation validation ~images kind =
+  check_if_view t w ?collation c kind;
+  if Option.is_some collation then Catalog.set_collation t.catalog w c collation;
   Catalog.set_validation t.catalog w c validation;
   if images then Catalog.set_images t.catalog w c true;
   if kind <> Kind.ordinary then Catalog.set_kind t.catalog w c kind;
   let index spec = ignore (Catalog.add_index t.catalog w c spec ~ready:true) in
   match kind with
-  | Capped _ when Place.has_ids c -> index Key.id
-  | Series { time; meta = Some meta; _ } -> index (Key.spec ~name:(meta ^ "_1_" ^ time ^ "_1") (Bson.doc [ (meta, Int 1); (time, Int 1) ]))
+  | Capped _ when Place.has_ids c -> index (Key.id_in collation)
+  | Series { time; meta = Some meta; _ } -> index (Key.spec ~name:(meta ^ "_1_" ^ time ^ "_1") ?collation (Bson.doc [ (meta, Int 1); (time, Int 1) ]))
   | Ordinary | View _ | Capped _ | Clustered _ | Series _ -> ()
 
-let make_another t w c ?uuid validation ~images kind =
+let make_another t w c ?uuid ~collation validation ~images kind =
   Option.iter (Catalog.set_uuid w c) uuid;
-  make t w c validation ~images kind;
+  make t w c ~collation validation ~images kind;
   let uuid = if Write.uuid w c = "" then [ ("uuid", uuid_value c.uuid) ] else [] in
   Write.command t w c (("create", options w c) :: uuid)
 
@@ -103,7 +104,7 @@ let change_index t (w : work) (c : collection) given =
 
 let change t w (c : collection) options =
   let kind = Kind.changed (Catalog.kind w c) options in
-  check_if_view t w c kind;
+  check_if_view t w ?collation:c.collation c kind;
   let index = Option.map (change_index t w c) (Bson.get options "index") in
   Catalog.set_validation t.catalog w c (Validation.changed c.validation options);
   if Bson.get options Create_options.images <> None then Catalog.set_images t.catalog w c (Create_options.has_images options);
@@ -117,12 +118,11 @@ let modify t w c changes =
   let of_index = Option.fold ~none:[] ~some:(fun was -> [ ("indexWas", was) ]) (change t w c changes) in
   Write.command t w c ([ ("modify", changes); ("was", was) ] @ of_index)
 
-let create t w (c : collection) ?uuid validation ~images kind =
-  match existing t w c.name with
-  | None -> make_another t w c ?uuid validation ~images kind
-  | Some _ when Bson.same (Document (Kind.options (Catalog.kind w c))) (Document (Kind.options kind)) ->
-    if not (Bson.same (Validation.all validation) (Validation.all c.validation)) then modify t w c (Validation.all validation)
-  | Some _ -> Refused.refuse 48 "%s already exists, but with different options" c.name
+let create t w (c : collection) ?uuid ?collation validation ~images kind =
+  let is_alike () = Bson.same (Document (Kind.options (Catalog.kind w c))) (Document (Kind.options kind)) && Collation.same collation c.collation in
+  if existing t w c.name = None then make_another t w c ?uuid ~collation validation ~images kind
+  else if not (is_alike ()) then Refused.refuse 48 "%s already exists, but with different options" c.name
+  else if not (Bson.same (Validation.all validation) (Validation.all c.validation)) then modify t w c (Validation.all validation)
 
 (* ---- another name ------------------------------------------------------------------------------------------------ *)
 
@@ -152,7 +152,7 @@ let rename t w name ~replace (into : collection) =
    tell. Here nobody can see it before. *)
 let begin_anew t w name (like : collection) kind =
   let c = Catalog.passing t.catalog name in
-  make t w c like.validation ~images:like.images kind;
+  make t w c ~collation:like.collation like.validation ~images:like.images kind;
   Write.command t w c [ ("create", options ~temporary:true w c) ];
   c
 
@@ -170,7 +170,7 @@ let cap t w (c : collection) ~size =
   take_documents t w ~from:c capped;
   take_place t w capped ~of_:c [ ("filled", Bson.int size) ]
 
-let fill t w (into : collection) docs =
+let fill t w (into : collection) : Output.writing =
   Views.refuse w into;
   let kind = Catalog.kind w into in
   (match kind with
@@ -180,9 +180,11 @@ let fill t w (into : collection) docs =
   let specs = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) into.indexes in
   let specs = List.filter (fun spec -> not (Key.known spec (List.map (fun (i : Catalog.index) -> i.spec) c.indexes))) specs in
   List.iter (fun spec -> tell_of_indexes t w c [ spec ]) specs;
-  List.iter (fun doc -> Catalog.keep_pace w; ignore (Write.insert t w c doc)) docs;
-  List.iter (fun spec -> fill_index t w c (Catalog.add_index t.catalog w c spec ~ready:true)) specs;
-  take_place t w c ~of_:into []
+  let finish () =
+    List.iter (fun spec -> fill_index t w c (Catalog.add_index t.catalog w c spec ~ready:true)) specs;
+    take_place t w c ~of_:into []
+  in
+  { push = (fun doc -> Catalog.keep_pace w; ignore (Write.insert t w c doc); true); finish }
 
 (* ---- as the log says --------------------------------------------------------------------------------------------- *)
 
@@ -201,6 +203,6 @@ let replay t w (e : Oplog.entry) what =
   | ("create", options) :: _ ->
     let c = collection e.ns in
     Catalog.set_uuid w c (match Bson.get what "uuid" with Some (Binary { data; _ }) -> data | _ -> e.uuid);
-    make t w c (Validation.of_options options) ~images:(Create_options.has_images options) (Kind.of_options options)
+    make t w c ~collation:(Create_options.collation options) (Validation.of_options options) ~images:(Create_options.has_images options) (Kind.of_options options)
   | ("modify", options) :: _ -> ignore (change t w (collection e.ns) options)
   | _ -> ()

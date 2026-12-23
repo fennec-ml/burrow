@@ -88,19 +88,17 @@ let from_parts c =
   let parts = List.map (fun (name, e) -> (name, build c e)) written in
   let zone = zone c parts in
   unless_null parts "timezone" @@ fun () ->
-  let number ?(default = 1) name =
+  let read ?(default = 1) name number =
     let t = part_or (Int default) name parts in
-    fun env -> let v = given (value env t) in match Num.to_int64 v with Some n -> n | None -> needs 40515 name "a whole number" v
+    prepared [ t ] (fun env -> number name (given (value env t)))
   in
-  let small ?default name =
-    let number = number ?default name in
-    fun env -> match number env with n when n >= -32768L && n <= 32767L -> Int64.to_int n | n -> needs 31034 name "a number of 16 bits" (Int64 n)
-  in
+  let whole name v = match Num.to_int64 v with Some n -> n | None -> needs 40515 name "a whole number" v in
+  let small name v = match whole name v with n when n >= -32768L && n <= 32767L -> Int64.to_int n | _ -> needs 31034 name "a number of 16 bits" v in
   (* MongoDB counts microseconds here *)
   let limited n = if n > 9_223_372_036_854_775L || n < -9_223_372_036_854_775L then refuse 159 "%s gives a date that is out of range" c.op else n in
-  let year' = number year and month = small month and day = small day in
-  let hour = small ~default:0 "hour" and minute = small ~default:0 "minute" in
-  let second = number ~default:0 "second" and millisecond = number ~default:0 "millisecond" in
+  let year' = read year whole and month = read month small and day = read day small in
+  let hour = read ~default:0 "hour" small and minute = read ~default:0 "minute" small in
+  let second = read ~default:0 "second" whole and millisecond = read ~default:0 "millisecond" whole in
   computed c parts (fun env ->
       let hour = hour env in
       let minute = minute env in
@@ -216,12 +214,13 @@ let trunc c =
   in
   let bin = match part "binSize" parts with None -> fun _ -> 1L | Some t -> reading c parts t size in
   unless_null parts "binSize" @@ fun () ->
-  (* what does not depend on the date is worked out once *)
+  (* What does not depend on the date is worked out once. If the bin is too large, that is said of the first date. *)
   let trunc env =
     let bin = bin env in
     let unit = unit env in
     let week_start = week_start env unit in
-    Calendar.trunc (zone env) unit ~bin ~week_start
+    let zone = zone env in
+    match Calendar.trunc zone unit ~bin ~week_start with trunc -> trunc | exception (Refused _ as e) -> fun _ -> raise e
   in
   let trunc = if constants parts then trunc else once c (List.map snd (List.remove_assoc "date" parts)) trunc in
   computed c parts (fun env -> let v = given (value env given_date) in let trunc = trunc env in Date (trunc (moment 5166307 c.op v)))

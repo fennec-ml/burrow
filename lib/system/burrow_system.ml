@@ -179,4 +179,5 @@ let now () = Int64.of_float (Unix.gettimeofday () *. 1000.)
 let install () =
   Calendar.zones := zone;
   Calendar.now := now;
-  Pattern.properties := Unicode.property
+  Pattern.properties := Unicode.property;
+  Burrow_collation.Languages.install ()

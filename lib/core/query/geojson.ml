@@ -10,20 +10,23 @@ let shown = Bson.to_string
 
 let members : Bson.t -> Bson.t list = function Array l -> l | Document d -> List.map snd d | v -> wrong "Point must be an array or object, instead got type %s" (Schema.type_name v)
 
+let number : Bson.t -> float = function
+  | Float x -> x
+  | v when Num.is_number v -> Option.value ~default:Float.nan (Bson.as_float v)
+  | v -> wrong "Point must only contain numeric elements, instead got type %s" (Schema.type_name v)
+
 let pair ?(alone = false) v =
-  let number v = if Num.is_number v then Bson.as_float v else wrong "Point must only contain numeric elements, instead got type %s" (Schema.type_name v) in
   match members v with
-  | a :: b :: rest -> (
+  | a :: b :: rest ->
     if alone && rest <> [] then wrong "Point must only contain two numeric elements";
-    match (number a, number b) with
-    | Some x, Some y when Float.is_finite x && Float.is_finite y -> (x, y)
-    | _ -> wrong "Point coordinates must be finite numbers")
+    let x = number a and y = number b in
+    if Float.is_finite x && Float.is_finite y then (x, y) else wrong "Point coordinates must be finite numbers"
   | _ -> wrong "Point must only contain numeric elements, instead got type missing"
 
 (* ---- the parts of GeoJSON ------------------------------------------------------------------------------------ *)
 
-let on_earth (lng, lat) =
-  if Globe.is_on lng lat then (lng, lat) else wrong "Longitude/latitude is out of bounds, lng: %s lat: %s" (Num.float_to_string lng) (Num.float_to_string lat)
+let on_earth ((lng, lat) as at) =
+  if Globe.is_on lng lat then at else wrong "Longitude/latitude is out of bounds, lng: %s lat: %s" (Num.float_to_string lng) (Num.float_to_string lat)
 
 let corner : Bson.t -> Globe.t = function
   | Array _ as v -> let lng, lat = on_earth (pair v) in Globe.point lng lat
@@ -56,15 +59,10 @@ let ring v =
 
 let polygon ?(as_drawn = false) (v : Bson.t) =
   let rings = match v with Array [] -> wrong "Polygon has no loops." | v -> List.map ring (elements "Polygon coordinates" (Some v)) in
-  let shape =
-    match rings with
-    | [ ring ] when as_drawn -> Shape.drawn ring
-    | _ when as_drawn -> wrong "Only one simple loop is allowed in a big polygon, instead provided %d loops: %s" (List.length rings) (shown v)
-    | _ -> Shape.polygon rings
-  in
-  let figure = Area.figure shape in
-  Option.iter (fun why -> wrong "%s: %s" why (shown v)) (Flaw.find figure);
-  figure
+  match rings with
+  | [ ring ] when as_drawn -> Area.figure (Shape.drawn ring)
+  | _ when as_drawn -> wrong "Only one simple loop is allowed in a big polygon, instead provided %d loops: %s" (List.length rings) (shown v)
+  | _ -> Area.figure (Shape.polygon rings)
 
 (* whether the direction in which a polygon is drawn says what is inside of it *)
 let is_strict v =
@@ -112,11 +110,16 @@ let rec figures ~asked v =
 
 let kinds = [ "Point"; "LineString"; "Polygon"; "MultiPoint"; "MultiLineString"; "MultiPolygon"; "GeometryCollection" ]
 
+let flaw = function At _ -> None | Figures l -> List.find_map Flaw.find l
+
 let read ?(asked = false) (v : Bson.t) =
   let is_pair = match v with Document ((_, a) :: (_, b) :: _) -> Num.is_number a && Num.is_number b | Array _ -> true | _ -> false in
   match (v, Bson.get_string v "type") with
   | Document _, Some "Point" -> let x, y = point v in At (x, y)
-  | Document _, Some kind when List.mem kind kinds -> Figures (figures ~asked v)
+  | Document _, Some kind when List.mem kind kinds ->
+    let place = Figures (figures ~asked v) in
+    if asked then Option.iter (fun why -> wrong "%s: %s" why (shown v)) (flaw place);
+    place
   | Document _, _ when not is_pair -> wrong "unknown GeoJSON type: %s" (shown v)
   | (Document _ | Array _), _ -> let x, y = if asked then on_earth (pair ~alone:true v) else pair v in At (x, y)
   | v, _ -> wrong "geo element must be an array or object: %s" (shown v)

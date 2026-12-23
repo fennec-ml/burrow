@@ -113,7 +113,6 @@ let%test_unit "reading, in batches" =
       is "distinct" "values" (l (List.init 10 i)) (run [ ("distinct", s "c"); ("key", s "n") ]);
       check "nowhere" (batch (run (find ~from:"none" [])) = [] && batch (Client.run (server.connect ()) ~db:"none" (find [])) = []);
       check_eq "and asking made nothing" ~show:(String.concat " ") ~expected:[ "t" ] ~got:(Burrow.Databases.names server.databases);
-      refused 72 (fun () -> run (find [ ("collation", d [ ("locale", s "de") ]) ]));
       refused 14 (fun () -> run (find [ ("filter", i 5) ]));
       refused 73 (fun () -> Client.run (server.connect ()) ~db:"../up" (find []));
       refused 59 (fun () -> run [ ("nonsense", i 1) ]))
@@ -181,6 +180,9 @@ let%test_unit "a pipeline that writes into another database" =
       is "with what its own database has" "cursor.firstBatch.2.own.0._id" (i 2) (there [ ("find", s "a") ]);
       aggregate (i 1) [ [ ("$documents", l [ d [ ("_id", i 1) ] ]) ]; own; [ ("$merge", d [ ("into", into "b") ]) ] ];
       is "from no collection" "cursor.firstBatch.0.own.0._id" (i 1) (there [ ("find", s "b") ]);
+      ignore (run (insert ~into:"many" (numbered 2500)));
+      aggregate (s "many") [ [ ("$match", d [ ("_id", d [ ("$gte", i 100) ]) ]) ]; [ ("$out", into "many") ] ];
+      is "in several parts" "n" (i 2400) (there [ ("count", s "many") ]);
       refused 31321 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "admin"); ("coll", s "a") ]) ] ]);
       refused 31320 (fun () -> aggregate (s "c") [ [ ("$merge", d [ ("into", d [ ("db", s "local"); ("coll", s "a") ]) ]) ] ]);
       refused 73 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "a.b"); ("coll", s "a") ]) ] ]))

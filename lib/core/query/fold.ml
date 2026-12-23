@@ -13,6 +13,7 @@ type t = { add : Bson.t -> unit; result : unit -> Bson.t }
 
 let nothing (v : Bson.t) = match v with Null -> true | _ -> v == missing
 let or_null v = if v == missing then Bson.Null else v
+let seen collation v = if v == missing then v else Collation.value collation v
 
 (* ---- numbers ------------------------------------------------------------------------ *)
 
@@ -46,6 +47,8 @@ let count () =
   let n = ref 0 in
   { add = (fun _ -> incr n); result = (fun () -> Num.of_int64 (Int64.of_int !n)) }
 
+let is_share p = not (p < 0. || p > 1.)
+
 let at_percentiles ps make size get =
   let at p = if size = 0 then Bson.Null else Bson.Float (get (Int.max 0 (Int.min (size - 1) (int_of_float (ceil (p *. float_of_int size)) - 1)))) in
   make (List.map at ps)
@@ -57,32 +60,41 @@ let percentiles ps make () =
 
 (* ---- the smallest and the largest -------------------------------------------------------- *)
 
-let best sign () =
-  let best = ref Bson.Null in
-  let better v = match !best with Null -> true | b -> sign * Bson.compare v b < 0 in
-  { add = (fun v -> if (not (nothing v)) && better v then best := v); result = (fun () -> !best) }
+(* Each value goes with what the collation sees of it, which is what they are compared by. *)
+let by_seen (a, _) (b, _) = Bson.compare a b
+
+let best sign ?collation () =
+  let best = ref Bson.Null and seen_of_best = ref Bson.Null in
+  let add v =
+    let seen = Collation.value collation v in
+    if (match !best with Null -> true | _ -> sign * Bson.compare seen !seen_of_best < 0) then begin
+      best := v;
+      seen_of_best := seen
+    end
+  in
+  { add = (fun v -> if not (nothing v) then add v); result = (fun () -> !best) }
 
 let min = best 1
 let max = best (-1)
 
-let min_n n () =
-  let best = Best.make n Bson.compare in
-  { add = (fun v -> if not (nothing v) then Best.add best v); result = (fun () -> Array (Best.list best)) }
+let min_n ?collation n () =
+  let best = Best.make n by_seen in
+  { add = (fun v -> if not (nothing v) then Best.add best (Collation.value collation v, v)); result = (fun () -> Array (List.map snd (Best.list best))) }
 
-(* Of numbers that are equal the last comes first here, and the first makes room for a larger one. *)
-let max_n n () =
-  let best = Sorted.make Bson.compare in
+(* Of equal values the last comes first here, and the first makes room for a larger one. *)
+let max_n ?collation n () =
+  let best = Sorted.make by_seen in
   let add v =
     if Sorted.size best < n then Sorted.add best v
     else
       let least = Sorted.get best 0 in
-      if Bson.compare least v < 0 then begin
+      if by_seen least v < 0 then begin
         Sorted.remove best least;
         Sorted.add best v
       end
   in
-  let result () = let size = Sorted.size best in Bson.Array (List.init size (fun i -> Sorted.get best (size - 1 - i))) in
-  { add = (fun v -> if not (nothing v) then add v); result }
+  let result () = let size = Sorted.size best in Bson.Array (List.init size (fun i -> snd (Sorted.get best (size - 1 - i)))) in
+  { add = (fun v -> if not (nothing v) then add (Collation.value collation v, v)); result }
 
 (* ---- by place ------------------------------------------------------------------------------- *)
 
@@ -108,15 +120,16 @@ let push () =
   let l = ref [] in
   { add = (fun v -> if v != missing then l := v :: !l); result = (fun () -> Array (List.rev !l)) }
 
-let add_to_set () =
-  let seen = Table.create 8 and l = push () in
+let add_to_set ?collation () =
+  let known = Table.create 8 and l = push () in
   let add v =
-    if v != missing && not (Table.mem seen v) then begin
-      Table.add seen v ();
+    let seen = Collation.value collation v in
+    if not (Table.mem known seen) then begin
+      Table.add known seen ();
       l.add v
     end
   in
-  { l with add }
+  { l with add = (fun v -> if v != missing then add v) }
 
 let elements op f (v : Bson.t) =
   match v with
@@ -125,7 +138,7 @@ let elements op f (v : Bson.t) =
   | _ -> refuse 14 "%s takes arrays, not %s" op (Schema.type_name v)
 
 let concat () = let all = push () in { all with add = elements "$concatArrays" all.add }
-let union () = let all = add_to_set () in { all with add = elements "$setUnion" all.add }
+let union ?collation () = let all = add_to_set ?collation () in { all with add = elements "$setUnion" all.add }
 
 (* in the place of the field of that name, or behind the others *)
 let[@tail_mod_cons] rec put name v = function
@@ -134,29 +147,19 @@ let[@tail_mod_cons] rec put name v = function
   | field :: rest -> field :: put name v rest
 
 let merge () =
-  (* The first document as it is, then the names and values in the order in which they came. Mostly there are two, and the second
-     is small. A few names are found sooner one by one than in a table. *)
-  let first = ref [] and documents = ref 0 and fields = ref [] and size = ref 0 in
-  let table = lazy (let all = Hashtbl.create 64 in List.iter (fun (name, cell) -> Hashtbl.add all name cell) !fields; all) in
-  let rec find name = function [] -> None | (k, cell) :: rest -> if Bson.same_name k name then Some cell else find name rest in
-  let set (name, v) =
-    match if !size <= Wide.narrow then find name !fields else Hashtbl.find_opt (Lazy.force table) name with
-    | Some cell -> cell := v
-    | None ->
-      let cell = ref v in
-      if !size > Wide.narrow then Hashtbl.add (Lazy.force table) name cell;
-      fields := (name, cell) :: !fields;
-      incr size
-  in
+  (* A document stays as it is until others come. Mostly there is one more, and a small one. *)
+  let first = ref [] and documents = ref 0 and all = ref None in
   let add (v : Bson.t) =
-    match v with
-    | Document d when List.is_empty !first && List.is_empty !fields -> incr documents; first := d
-    | Document d when !documents = 1 && Wide.few d -> incr documents; first := List.fold_left (fun all (name, v) -> put name v all) !first d
-    | Document d ->
-      List.iter set !first;
-      first := [];
-      List.iter set d
-    | v when nothing v -> ()
-    | v -> refuse 40400 "$mergeObjects requires object inputs, but input %s is of type %s" (Bson.brief v) (Schema.type_name v)
+    match (v, !all) with
+    | Document d, Some all -> List.iter (Latest.set all) d
+    | Document d, None when List.is_empty !first -> incr documents; first := d
+    | Document d, None when !documents = 1 && Wide.few d -> incr documents; first := List.fold_left (fun all (name, v) -> put name v all) !first d
+    | Document d, None ->
+      let both = Latest.make () in
+      List.iter (Latest.set both) !first;
+      List.iter (Latest.set both) d;
+      all := Some both
+    | v, _ when nothing v -> ()
+    | v, _ -> refuse 40400 "$mergeObjects requires object inputs, but input %s is of type %s" (Bson.brief v) (Schema.type_name v)
   in
-  { add; result = (fun () -> Document (if List.is_empty !fields then !first else List.rev_map (fun (name, cell) -> (name, !cell)) !fields)) }
+  { add; result = (fun () -> Document (match !all with Some all -> Latest.fields all | None -> !first)) }

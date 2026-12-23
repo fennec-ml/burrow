@@ -41,27 +41,44 @@ static int read_record(burrow_env *b, int k, record *r) {
   return pread(b->file, r, sizeof *r, place(k)) == sizeof *r && r->kind == KIND && r->sum == sum_of(r);
 }
 
+static uint64_t synced(burrow_env *b) { return atomic_load(&b->shared->synced); }
+
+static int free_place(burrow_env *b) { return synced(b) && atomic_load(&b->shared->recorded[0]) == synced(b); }
+
+/* The record of this state was written, and from now on the disk has it. */
+static int make_certain(burrow_env *b, uint64_t id) {
+  int rc = synced(b) ? 0 : burrow_disk_sync_names(b->dir);
+  if (!rc) rc = burrow_disk_sync(b->file);
+  if (!rc) atomic_store(&b->shared->synced, id);
+  return rc;
+}
+
+/* If a process was killed in here, the disk may have its record or not. It is not to be written over before that is certain:
+   then it could still be there after a power failure, but the pages of its state would not be. */
 static int record_state(burrow_env *b, record *r) {
-  burrow_shared *s = b->shared;
+  record left;
   int rc = 0;
-  burrow_lock_take(&b->recorder, 1); /* what a process that was killed left half done is written over */
-  const uint64_t synced = atomic_load(&s->synced);
-  if (synced < r->state.id) {
-    const int k = synced && atomic_load(&s->recorded[0]) == synced;
+  burrow_lock_take(&b->recorder, 1);
+  int k = free_place(b);
+  const uint64_t there = atomic_load(&b->shared->recorded[k]);
+  if (there > synced(b) && read_record(b, k, &left) && left.state.id == there) {
+    rc = make_certain(b, there);
+    k = free_place(b);
+  }
+  if (!rc && synced(b) < r->state.id) {
     r->kind = KIND;
     r->sum = sum_of(r);
-    atomic_store(&s->recorded[k], r->state.id);
+    atomic_store(&b->shared->recorded[k], r->state.id);
     rc = burrow_disk_put(b->file, r, sizeof *r, place(k));
-    if (!rc && !synced) rc = burrow_disk_sync_names(b->dir);
-    if (!rc) rc = burrow_disk_sync(b->file);
-    if (!rc) atomic_store(&s->synced, r->state.id);
+    if (!rc) rc = make_certain(b, r->state.id);
   }
   burrow_lock_give(&b->recorder);
   return rc;
 }
 
 /* None of the records counts any more. Without them, the file has to be whole as it is; so it is synced first. And the
-   older one goes first, for its pages may have been used again since the other was made. */
+   older one goes first, for its pages may have been used again since the other was made. If this process is killed in here,
+   nothing is certain. */
 static int forget(burrow_env *b, int data) {
   static const record none;
   burrow_shared *s = b->shared;
@@ -70,11 +87,12 @@ static int forget(burrow_env *b, int data) {
   burrow_lock_take(&b->recorder, 1);
   const int first = read_record(b, 0, &r[0]), second = read_record(b, 1, &r[1]);
   if (first || second) {
-    const int older = first && second && r[1].state.id < r[0].state.id;
+    const int newer = second && (!first || r[1].state.id > r[0].state.id);
     rc = burrow_disk_sync(data);
-    if (!rc) rc = burrow_disk_put(b->file, &none, sizeof none, place(older));
+    if (!rc) rc = burrow_disk_put(b->file, &none, sizeof none, place(!newer));
     if (!rc) rc = burrow_disk_order(b->file);
-    if (!rc) rc = burrow_disk_put(b->file, &none, sizeof none, place(!older));
+    if (!rc) atomic_store(&s->synced, 0);
+    if (!rc) rc = burrow_disk_put(b->file, &none, sizeof none, place(newer));
     if (!rc) rc = burrow_disk_sync(b->file);
   }
   if (!rc) {
@@ -86,8 +104,6 @@ static int forget(burrow_env *b, int data) {
 }
 
 /* ---- saving a state ------------------------------------------------------------------------------------------------ */
-
-static uint64_t synced(burrow_env *b) { return atomic_load(&b->shared->synced); }
 
 static int data_file(burrow_env *b) {
   int fd;
@@ -401,7 +417,8 @@ int burrow_syncer_open(burrow_env *b, int locks, uint32_t me, int first) {
   b->writer = (burrow_lock){ &b->shared->writer, locks, me };
   b->recorder = (burrow_lock){ &b->shared->recorder, locks, me };
   const int rc = first ? first_of_all(b) : 0;
-  if (!rc && b->syncs) atomic_store(&b->shared->syncs, 1);
+  uint32_t none = 0;
+  if (!rc && b->syncs) atomic_compare_exchange_strong(&b->shared->syncs, &none, first && synced(b) ? BURROW_SAFE : BURROW_WANTED);
   return rc;
 }
 

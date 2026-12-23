@@ -46,6 +46,8 @@
 #define encode_for_sort burrow_encode_for_sort
 #define put burrow_put_bytes
 #define turn_around burrow_turn_around
+/* lines.h */
+#define sort_lines burrow_sort_lines
 /* path.h */
 #define values_at burrow_values_at
 /* scan.h */

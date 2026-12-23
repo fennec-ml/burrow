@@ -1,8 +1,8 @@
 open Refused
 open Options
 
-type matched = Replace | Keep | Merge | Fail | Pipeline of { lets : lets; change : Expr.vars -> Modifier.t; usual : Modifier.t Lazy.t }
-type merging = { on : string list; matched : matched; unmatched : [ `Insert | `Discard | `Fail ] }
+type matched = Replace | Keep | Merge | Fail | Pipeline of { lets : lets; change : (string * Bson.t ref) list -> Modifier.t; usual : Modifier.t Lazy.t }
+type merging = { on : string list; matched : matched; unmatched : [ `Insert | `Discard | `Fail ]; collation : Collation.t option }
 type t = { db : string option; into : string; how : how }
 and how = Anew | Merged of merging
 
@@ -44,7 +44,7 @@ let fields_of (v : Bson.t) =
     on
   | _ -> refuse 51186 "$merge 'on' field must be either a string or an array of strings, but found %s" (Schema.type_name v)
 
-let merge ?vars (spec : Bson.t) =
+let merge ~vars (spec : Bson.t) =
   let name = "$merge" in
   let o =
     match spec with
@@ -64,11 +64,11 @@ let merge ?vars (spec : Bson.t) =
     | Some (Array l as stages) ->
       let own = Bson.String "$$ROOT" and given = Option.fold ~none:[] ~some:Bson.fields given in
       if List.exists (fun (variable, e) -> variable = "new" && e <> own) given then refuse 51273 "'let' may not define a value for the reserved 'new' variable other than '$$ROOT'";
-      let lets = lets ?vars (Document (("new", own) :: List.remove_assoc "new" given)) in
+      let lets = lets ~vars (Document (("new", own) :: List.remove_assoc "new" given)) in
       List.iter (fun stage -> ignore (Stage.of_spec stage)) l;
-      let change own = Modifier.compile ~vars:(own @ Option.value ~default:[] vars) stages in
+      let change named = Modifier.compile ~vars:(Vars.and_ named vars) stages in
       (* what else is wrong with it is not found before there is something to write *)
-      Pipeline { lets; change; usual = lazy (change lets.vars) }
+      Pipeline { lets; change; usual = lazy (change lets.named) }
     | Some v -> refuse 51191 "$merge 'whenMatched' must be either a string or an array, but found %s" (Schema.type_name v)
   in
   (match matched with
@@ -84,15 +84,20 @@ let merge ?vars (spec : Bson.t) =
   (match (matched, unmatched) with
    | (Fail | Keep), (`Fail | `Discard) -> refuse 51181 "Combination of $merge modes 'whenMatched' and 'whenNotMatched' is not supported"
    | _ -> ());
-  { db; into; how = Merged { on; matched; unmatched } }
+  { db; into; how = Merged { on; matched; unmatched; collation = vars.Vars.collation } }
 
-let read ?vars name spec =
+let read ?(vars = Vars.none) name spec =
   let is_out = name = "$out" in
-  let t = if is_out then out spec else merge ?vars spec in
+  let t = if is_out then out spec else merge ~vars spec in
   if is_out then check_name name t.into ~reserved:20 ~special:17385 else check_name name t.into ~reserved:73 ~special:31319;
   t
 
-type target = { indexes : Key.spec list; insert : Bson.t -> unit; update : Bson.t -> Modifier.t Lazy.t option -> bool }
+type target = {
+  collation : Collation.t option;
+  indexes : Key.spec list;
+  insert : Bson.t -> unit;
+  update : Matcher.t -> Modifier.t Lazy.t option -> bool;
+}
 
 (* What tells which document of the target is meant: the one with the same values, whatever these would mean as conditions. *)
 let key on ~sparse doc =
@@ -109,15 +114,20 @@ let key on ~sparse doc =
   in
   Bson.Document (List.map same on)
 
+type writing = Flow.sink
+
 (* Each document becomes an update of the one that is there. If none is, it is inserted as it is. *)
-let merge_into target { on; matched; unmatched } docs =
+let merge_into target { on; matched; unmatched; collation } : writing =
   let supports (i : Key.spec) =
-    i.unique && i.partial = None && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.fields) = List.sort compare on
+    Key.is_unique i && i.partial = None && Collation.same i.collation collation
+    && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.fields) = List.sort compare on
   in
   let sparse =
-    on <> [ "_id" ]
-    && match List.find_opt supports target.indexes with Some i -> i.sparse | None -> refuse 51183 "Cannot find index to verify that join fields will be unique"
+    match List.find_opt supports (Key.id_in target.collation :: target.indexes) with
+    | Some i -> i.sparse
+    | None -> refuse 51183 "Cannot find index to verify that join fields will be unique"
   in
+  let vars = { Vars.none with collation } in
   (* names that cannot be paths do no harm to a document that is inserted *)
   let once_there_is_one change = if unmatched <> `Insert then ignore (Lazy.force change); Some change in
   let change doc =
@@ -128,18 +138,23 @@ let merge_into target { on; matched; unmatched } docs =
     | Pipeline { lets; change; usual } -> (
       lets.bind doc;
       (* a variable without a value is none *)
-      match List.partition (fun (_, value) -> !value == Expr.missing) lets.vars with
+      match List.partition (fun (_, value) -> !value == Expr.missing) lets.named with
       | [], _ -> ignore (Lazy.force usual); Some usual
       | _, defined -> Some (Lazy.from_val (change defined)))
   in
   (* whether there can be one like it: with 'fail' it has to be new, and nothing is like a document without an _id *)
   let is_sought doc = match matched with Fail -> false | _ -> not (List.mem "_id" on && Bson.get doc "_id" = None) in
+  let all_found = ref true in
   let one (key, doc) =
     let change = change doc in
-    let found = is_sought doc && target.update key change in
-    if (not found) && unmatched = `Insert then target.insert doc;
-    found
+    if not (is_sought doc && target.update (Matcher.compile ~vars key) change) then
+      match unmatched with `Insert -> target.insert doc | `Fail -> all_found := false | `Discard -> ()
   in
-  let found = List.map one (List.map (fun doc -> (key on ~sparse doc, doc)) docs) in
-  if unmatched = `Fail && List.mem false found then
-    refuse 13113 "$merge could not find a matching document in the target collection for at least one document in the source collection"
+  (* what is wrong with a key is found before the documents in front of it are written *)
+  let some docs = List.iter one (List.map (fun doc -> (key on ~sparse doc, doc)) docs); Seq.empty in
+  let finish () =
+    if not !all_found then refuse 13113 "$merge could not find a matching document in the target collection for at least one document in the source collection"
+  in
+  Flow.batches ~most:128 some { push = Fun.const true; finish }
+
+let write writing docs = Flow.feed (List.to_seq docs) writing

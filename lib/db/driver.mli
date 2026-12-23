@@ -1,20 +1,20 @@
 (** What a package provides so that [mongodb://] addresses work. [burrow-mongoc] does; a program that never connects to a MongoDB
     server need not build it. *)
 
-type source = Find of Backend.query | Pipeline of Bson.t list
+type source = Find of Backend.query | Pipeline of { stages : Bson.t list; collation : Bson.t option }
 
 (** What {!Backend.S} says of them holds here too. *)
 type ops = {
-  write : ordered:bool -> Backend.write list -> Backend.written;
+  write : ordered:bool -> ?collation:Bson.t -> Backend.write list -> Backend.written;
       (** what is inserted has its [_id]. It returns what was refused and does not raise it *)
   find_and_update :
-    sort:Bson.t -> fields:Bson.t -> filters:Bson.t list -> upsert:bool -> after:bool -> Bson.t -> Bson.t -> Bson.t option;
-  find_and_remove : sort:Bson.t -> fields:Bson.t -> Bson.t -> Bson.t option;
+    sort:Bson.t -> fields:Bson.t -> filters:Bson.t list -> upsert:bool -> after:bool -> ?collation:Bson.t -> Bson.t -> Bson.t -> Bson.t option;
+  find_and_remove : sort:Bson.t -> fields:Bson.t -> ?collation:Bson.t -> Bson.t -> Bson.t option;
   all : source -> Bson.t list;
   iter : source -> size:int -> (Bson.t -> unit) -> unit;
-  count : Bson.t -> int;
+  count : ?collation:Bson.t -> Bson.t -> int;
   estimated_count : unit -> int;
-  distinct : string -> Bson.t -> Bson.t list;
+  distinct : ?collation:Bson.t -> string -> Bson.t -> Bson.t list;
 }
 
 type raw = ..
@@ -31,10 +31,11 @@ type collection = {
   watch : (Backend.change -> unit) -> unit -> unit;
   fence : (unit -> unit) -> unit;
   ensure_index :
-    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit ->
-    unit;
+    ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?collation:Bson.t -> name:string -> keys:Bson.t -> unique:bool ->
+    sparse:bool -> unit -> unit;
   drop_index : name:string -> unit;
   index_names : unit -> string list;
+  ensure_collation : Bson.t -> unit;
   ensure_validator : Bson.t option -> unit;
 }
 

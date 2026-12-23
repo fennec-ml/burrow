@@ -60,6 +60,8 @@ when the program starts. MongoDB's C driver is built in: nothing has to be there
 - **Reads that never wait.** Each sees the state of one moment, from any domain, while others write.
 - **Indexes** on several fields, into arrays, unique, sparse, partial and expiring, built while others write. The planner uses them for ranges,
   sorting, `$or` and `$in`, and `explain` says how.
+- **Places**, as GeoJSON or as pairs: the nearest ones, and what is within a distance or inside of a polygon, through `2dsphere` and `2d` indexes, however
+  many millions there are.
 - **Live queries** on every kind of database, also with `sort` and `limit`: what is there now, and then what changes. With 10 000 of them on
   one collection, a write asks only those whose value it has.
 - **Transactions** as a plain function: `Burrow_db.transaction (fun () -> …)`.

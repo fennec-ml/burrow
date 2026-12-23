@@ -116,9 +116,11 @@ let step_down_fields = Fields.[ ("secondaryCatchUpPeriodSecs", Number); ("force"
 
 let step_down (ask : Ask.t) =
   ignore (set ask);
-  let seconds = Option.bind (Bson.get ask.cmd ask.name) Fields.whole in
-  if Option.value ~default:60 seconds <= Option.value ~default:10 (Fields.number ask.cmd "secondaryCatchUpPeriodSecs") then
+  let forced = Fields.flag ask.cmd "force" and seconds = Option.value ~default:60 (Option.bind (Bson.get ask.cmd ask.name) Fields.whole) in
+  if seconds < 0 then Refused.refuse 2 "stepdown period must be a positive integer";
+  if seconds < Option.value ~default:(if forced then 0 else 10) (Fields.number ask.cmd "secondaryCatchUpPeriodSecs") then
     Refused.refuse 2 "stepdown period must be longer than secondaryCatchUpPeriodSecs";
+  if forced then Refused.refuse 72 "The only member of a replica set of Burrow is its primary at all times, and does not step down";
   Refused.refuse 262 "No electable secondaries caught up: this is the only member of its replica set"
 
 let rollback_id ask = ignore (set ask); Answer.values [ ("rbid", Int 1) ]

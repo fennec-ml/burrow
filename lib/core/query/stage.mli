@@ -17,27 +17,27 @@ val check_length : Bson.t list -> unit
 type change = {
   apply : Bson.t -> Bson.t;
   keeps : string -> bool;  (** whether a top-level field comes out as it went in *)
-  reads : string list option;  (** the top-level fields that the result depends on, but for those that are kept with all others *)
+  reads : string list option;  (** the paths that the result depends on, but for what is kept with all other fields *)
 }
 
-val change : ?vars:Expr.vars -> ?late:bool -> string -> Bson.t -> change option
+val change : ?vars:Vars.t -> ?late:bool -> string -> Bson.t -> change option
 (** [$project], [$set], [$addFields], [$unset], [$replaceRoot] and [$replaceWith]; [None] for the others. For [late] see
     {!Expr.compile}. *)
 
-val update : ?vars:Expr.vars -> Bson.t list -> Bson.t -> Bson.t
+val update : ?vars:Vars.t -> Bson.t list -> Bson.t -> Bson.t
 (** An update given as a pipeline, which has only these. It computes nothing before it has a document. *)
 
 (** {2 More of them, or fewer} *)
 
 val unwind : Bson.t -> Flow.stage
-val redact : ?vars:Expr.vars -> Bson.t -> Flow.stage
+val redact : ?vars:Vars.t -> Bson.t -> Flow.stage
 val count : Bson.t -> Flow.stage
 
 (** {2 In an order}
 
     These are given how many documents are wanted, if that is known, and hold no more than twice as many. *)
 
-val sort : ?vars:Expr.vars -> Bson.t -> string list * (int option -> Flow.stage)
+val sort : ?vars:Vars.t -> Bson.t -> string list * (int option -> Flow.stage)
 (** With the paths that it sorts by. *)
 
 val sample : Bson.t -> Flow.stage

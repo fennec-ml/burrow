@@ -71,14 +71,14 @@ let rem tx db (c : Driver.collection) = match tx with Some tx -> c.within (Tx.in
 
 (* ---- writing ------------------------------------------------------------------------------------------ *)
 
-let written t ~ordered (writes : Backend.write list) =
+let written t ~ordered ?collation (writes : Backend.write list) =
   within @@ fun tx ->
   (* in a transaction nothing is left of the others *)
   Writes.settle ~ordered:(ordered || Option.is_some tx)
     (match t with
-     | Mem m -> Memory.write ~ordered (mem tx m.it) writes
-     | Rem (db, c, _) -> (rem tx db c).write ~ordered (List.map Ids.for_server writes)
-     | Emb (e, c) -> On_disk.write (e, c) ?tx:(session tx e) ~ordered writes)
+     | Mem m -> Memory.write ~ordered ?collation (mem tx m.it) writes
+     | Rem (db, c, _) -> (rem tx db c).write ~ordered ?collation (List.map Ids.for_server writes)
+     | Emb (e, c) -> On_disk.write (e, c) ?tx:(session tx e) ~ordered ?collation writes)
 
 let insert t d =
   let id, d = Ids.given d in
@@ -93,47 +93,47 @@ let insert_many t docs =
   if docs <> [] then ignore (written t ~ordered:true (List.map (fun d -> Backend.Insert d) docs));
   ids
 
-let write ?(ordered = true) t writes =
+let write ?(ordered = true) ?collation t writes =
   let with_id : Backend.write -> Backend.write = function Insert d -> Insert (snd (Ids.given d)) | w -> Writes.check w; w in
-  match List.map with_id writes with [] -> Writes.nothing | writes -> written t ~ordered writes
+  match List.map with_id writes with [] -> Writes.nothing | writes -> written t ~ordered ?collation writes
 
-let update t ~multi ~upsert ?filters selector change =
+let update t ~multi ~upsert ?filters ?collation selector change =
   match t with
-  | Mem m -> within (fun tx -> Minimongo.update (mem tx m.it) ~multi ~upsert ?filters selector change)
+  | Mem m -> within (fun tx -> Minimongo.update (mem tx m.it) ~multi ~upsert ?filters ?collation selector change)
   | Emb (e, c) ->
     let r =
       within (fun tx ->
           let tx = session tx e in
-          Engine.update e ?tx ?pace:(On_disk.pace tx) c ~multi ~upsert ?filters ~make_id:Ids.make selector change)
+          Engine.update e ?tx ?pace:(On_disk.pace tx) c ~multi ~upsert ?filters ~vars:(On_disk.collated collation) ~make_id:Ids.make selector change)
     in
     if r.upserted = None then r.matched else 1
   | Rem _ ->
-    let r = written t ~ordered:true [ Update { selector; change; multi; upsert; filters = Option.value ~default:[] filters } ] in
+    let r = written t ~ordered:true ?collation [ Update { selector; change; multi; upsert; filters = Option.value ~default:[] filters } ] in
     if r.upserted = [] then r.matched else 1
 
-let remove t selector =
+let remove ?collation t selector =
   match t with
-  | Mem m -> within (fun tx -> Minimongo.remove (mem tx m.it) selector)
-  | Emb (e, c) -> within (fun tx -> let tx = session tx e in Engine.remove e ?tx ?pace:(On_disk.pace tx) c selector)
-  | Rem _ -> (written t ~ordered:true [ Remove { selector; multi = true } ]).removed
+  | Mem m -> within (fun tx -> Minimongo.remove ?collation (mem tx m.it) selector)
+  | Emb (e, c) -> within (fun tx -> let tx = session tx e in Engine.remove e ?tx ?pace:(On_disk.pace tx) ~vars:(On_disk.collated collation) c selector)
+  | Rem _ -> (written t ~ordered:true ?collation [ Remove { selector; multi = true } ]).removed
 
 let none = Bson.Document []
 
-let find_and_update ?(sort = none) ?(fields = none) ?(filters = []) ?(upsert = false) ?(after = false) t selector change =
+let find_and_update ?(sort = none) ?(fields = none) ?(filters = []) ?(upsert = false) ?(after = false) ?collation t selector change =
   within @@ fun tx ->
   match t with
-  | Mem m -> Memory.find_and_update ~sort ~fields ~filters ~upsert ~after (mem tx m.it) selector change
-  | Emb (e, c) -> On_disk.find_and_update (e, c) ?tx:(session tx e) ~sort ~fields ~filters ~upsert ~after selector change
+  | Mem m -> Memory.find_and_update ~sort ~fields ~filters ~upsert ~after ?collation (mem tx m.it) selector change
+  | Emb (e, c) -> On_disk.find_and_update (e, c) ?tx:(session tx e) ~sort ~fields ~filters ~upsert ~after ?collation selector change
   | Rem (db, c, _) ->
     let change = if upsert then Ids.upserted ~filters selector change else change in
-    (rem tx db c).find_and_update ~sort ~fields ~filters ~upsert ~after selector change
+    (rem tx db c).find_and_update ~sort ~fields ~filters ~upsert ~after ?collation selector change
 
-let find_and_remove ?(sort = none) ?(fields = none) t selector =
+let find_and_remove ?(sort = none) ?(fields = none) ?collation t selector =
   within @@ fun tx ->
   match t with
-  | Mem m -> Memory.find_and_remove ~sort ~fields (mem tx m.it) selector
-  | Emb (e, c) -> On_disk.find_and_remove (e, c) ?tx:(session tx e) ~sort ~fields selector
-  | Rem (db, c, _) -> (rem tx db c).find_and_remove ~sort ~fields selector
+  | Mem m -> Memory.find_and_remove ~sort ~fields ?collation (mem tx m.it) selector
+  | Emb (e, c) -> On_disk.find_and_remove (e, c) ?tx:(session tx e) ~sort ~fields ?collation selector
+  | Rem (db, c, _) -> (rem tx db c).find_and_remove ~sort ~fields ?collation selector
 
 (* ---- reading ------------------------------------------------------------------------------------------- *)
 
@@ -144,7 +144,7 @@ let find t (q : Backend.query) =
   | Rem (db, c, _) -> (rem tx db c).all (Find q)
   | Emb (e, c) ->
     let tx = session tx e in
-    Engine.find e ?tx ?pace:(On_disk.pace tx) c ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields q.selector
+    Engine.find e ?tx ?pace:(On_disk.pace tx) c ~vars:(On_disk.collated q.collation) ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields q.selector
 
 let find_one t (q : Backend.query) = match find t { q with limit = 1 } with [] -> None | d :: _ -> Some d
 
@@ -155,12 +155,12 @@ let iter ?(size = 1000) t (q : Backend.query) f =
   | Rem (db, c, _) -> (rem tx db c).iter (Find q) ~size f
   | Emb (e, c) -> On_disk.iter (e, c) ?tx:(session tx e) ~size q f
 
-let count t selector =
+let count ?collation t selector =
   within @@ fun tx ->
   match t with
-  | Mem m -> Memory.count (mem tx m.it) selector
-  | Rem (db, c, _) -> (rem tx db c).count selector
-  | Emb (e, c) -> let tx = session tx e in Engine.count e ?tx ?pace:(On_disk.pace tx) c selector
+  | Mem m -> Memory.count ?collation (mem tx m.it) selector
+  | Rem (db, c, _) -> (rem tx db c).count ?collation selector
+  | Emb (e, c) -> let tx = session tx e in Engine.count e ?tx ?pace:(On_disk.pace tx) ~vars:(On_disk.collated collation) c selector
 
 let estimated_count t =
   match t with Rem (db, c, _) -> within (fun tx -> (rem tx db c).estimated_count ()) | Mem _ | Emb _ -> count t none
@@ -171,26 +171,26 @@ let refuse_output tx stages =
   | Bson.Document [ ((("$out" | "$merge") as name), _) ] :: _ -> Query.Refused.refuse 263 "%s cannot be used in a transaction" name
   | _ -> ()
 
-let aggregate t stages =
+let aggregate ?collation t stages =
   within @@ fun tx ->
   refuse_output tx stages;
   match t with
-  | Mem m -> Minimongo.aggregate ~others:(fun name -> mem tx (m.others name)) (mem tx m.it) stages
-  | Rem (db, c, _) -> (rem tx db c).all (Pipeline stages)
-  | Emb (e, c) -> let tx = session tx e in Engine.aggregate e ?tx ?pace:(On_disk.pace tx) c stages
+  | Mem m -> Minimongo.aggregate ~others:(fun name -> mem tx (m.others name)) ?collation (mem tx m.it) stages
+  | Rem (db, c, _) -> (rem tx db c).all (Pipeline { stages; collation })
+  | Emb (e, c) -> let tx = session tx e in Engine.aggregate e ?tx ?pace:(On_disk.pace tx) ~vars:(On_disk.collated collation) c stages
 
-let iter_aggregate ?(size = 1000) t stages f =
+let iter_aggregate ?(size = 1000) ?collation t stages f =
   match t with
-  | Mem _ -> List.iter f (aggregate t stages)
-  | Rem (db, c, _) -> within (fun tx -> (rem tx db c).iter (Pipeline stages) ~size f)
-  | Emb (e, c) -> within (fun tx -> refuse_output tx stages; On_disk.iter_aggregate (e, c) ?tx:(session tx e) ~size stages f)
+  | Mem _ -> List.iter f (aggregate ?collation t stages)
+  | Rem (db, c, _) -> within (fun tx -> (rem tx db c).iter (Pipeline { stages; collation }) ~size f)
+  | Emb (e, c) -> within (fun tx -> refuse_output tx stages; On_disk.iter_aggregate (e, c) ?tx:(session tx e) ~size ?collation stages f)
 
-let distinct t key selector =
+let distinct ?collation t key selector =
   within @@ fun tx ->
   match t with
-  | Mem m -> Memory.distinct (mem tx m.it) key selector
-  | Rem (db, c, _) -> (rem tx db c).distinct key selector
-  | Emb (e, c) -> let tx = session tx e in Engine.distinct e ?tx ?pace:(On_disk.pace tx) c key selector
+  | Mem m -> Memory.distinct ?collation (mem tx m.it) key selector
+  | Rem (db, c, _) -> (rem tx db c).distinct ?collation key selector
+  | Emb (e, c) -> let tx = session tx e in Engine.distinct e ?tx ?pace:(On_disk.pace tx) ~vars:(On_disk.collated collation) c key selector
 
 (* ---- live queries ---------------------------------------------------------------------------------------- *)
 
@@ -215,14 +215,15 @@ let fence t k = match t with Mem m -> Memory.fence m.it k | Rem (_, c, _) -> c.f
 
 let on_server what f = match Tx.current () with Some tx -> Tx.outside tx what f | None -> f ()
 
-let ensure_index ?partial ?expire_after ?options t ~name ~keys ~unique ~sparse =
+let ensure_index ?partial ?expire_after ?options ?collation t ~name ~keys ~unique ~sparse =
   within @@ fun tx ->
   match t with
-  | Mem m -> Memory.ensure_index ?partial ?expire_after ?options (mem tx m.it) ~name ~keys ~unique ~sparse
-  | Rem (_, c, coll) -> on_server (Printf.sprintf "index %s of %s" name coll) (c.ensure_index ?partial ?expire_after ?options ~name ~keys ~unique ~sparse)
+  | Mem m -> Memory.ensure_index ?partial ?expire_after ?options ?collation (mem tx m.it) ~name ~keys ~unique ~sparse
+  | Rem (_, c, coll) ->
+    on_server (Printf.sprintf "index %s of %s" name coll) (c.ensure_index ?partial ?expire_after ?options ?collation ~name ~keys ~unique ~sparse)
   | Emb (e, c) ->
     let tx = session tx e in
-    Engine.ensure_index ?partial ?expire_after ?options e ?tx ?pace:(On_disk.pace tx) c ~name ~keys ~unique ~sparse
+    Engine.ensure_index ?partial ?expire_after ?options ?collation e ?tx ?pace:(On_disk.pace tx) c ~name ~keys ~unique ~sparse
 
 let drop_index t ~name =
   within @@ fun tx ->
@@ -234,6 +235,13 @@ let drop_index t ~name =
 let index_names t =
   within @@ fun tx ->
   match t with Mem m -> Memory.index_names (mem tx m.it) | Rem (_, c, _) -> c.index_names () | Emb (_, c) -> Engine.index_names c
+
+let ensure_collation t collation =
+  within @@ fun tx ->
+  match t with
+  | Mem m -> Memory.ensure_collation (mem tx m.it) collation
+  | Rem (_, c, coll) -> on_server ("the collation of " ^ coll) (fun () -> c.ensure_collation collation)
+  | Emb (e, c) -> Engine.ensure_collation e ?tx:(session tx e) c collation
 
 let ensure_validator t validator =
   within @@ fun tx ->
@@ -267,5 +275,6 @@ module Files = Gridfs.Make (struct
   let ensure_index = ensure_index
   let drop_index = drop_index
   let index_names = index_names
+  let ensure_collation = ensure_collation
   let ensure_validator = ensure_validator
 end)

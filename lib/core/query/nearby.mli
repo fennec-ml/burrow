@@ -9,9 +9,12 @@
       Pipeline.arrange (Nearby.stages ~vars:[] ~indexes:(Fun.const []) near @ [ first 20 ])
     ]} *)
 
-val stages : vars:Expr.vars -> indexes:(Pipeline.host -> Key.spec list) -> Bson.t -> Pipeline.t
+val stages : vars:Vars.t -> indexes:(Pipeline.host -> Key.spec list) -> Bson.t -> Pipeline.t
 (** Without a [key] the only one of the [indexes] that is for places tells where these are; that is asked when the stages are run.
     @raise Refused.Refused *)
 
 val not_first : unit -> 'a
 (** @raise Refused.Refused for one behind other stages, where there is no index any more *)
+
+val no_collection : string -> 'a
+(** @raise Refused.Refused for one over a collection that is not there *)

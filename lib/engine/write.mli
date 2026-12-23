@@ -22,18 +22,18 @@ val insert : t -> work -> Catalog.collection -> ?make_id:(unit -> Bson.t) -> Bso
 (** Its id, made here if it has none. *)
 
 val update :
-  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list -> ?vars:Query.Vars.t ->
   ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated
 
-val remove : t -> work -> Catalog.collection -> multi:bool -> ?vars:Query.Expr.vars -> Bson.t -> int
+val remove : t -> work -> Catalog.collection -> multi:bool -> ?vars:Query.Vars.t -> Bson.t -> int
 
 val find_and_modify :
-  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Vars.t ->
   ?make_id:(unit -> Bson.t) -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
-(** The first document of the query, before and after. *)
+(** The first document of the query, before and after, both with the score that it was found with if the query asks for that. *)
 
-val merge : t -> work -> Catalog.collection -> Query.Output.merging -> Bson.t list -> unit
-(** What comes out of a pipeline into the collection that its last stage names. *)
+val merge : t -> work -> Catalog.collection -> Query.Output.merging -> Query.Output.writing
+(** What comes out of a pipeline goes into the collection that its last stage names. *)
 
 val make_room : t -> work -> Catalog.collection -> unit
 (** The oldest documents go from a capped collection that has more than it may. *)

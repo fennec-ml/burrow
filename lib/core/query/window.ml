@@ -26,19 +26,20 @@ let left_open = function Documents (low, _) | Range (low, _, _) -> low = Unbound
 let window_of ?vars spec =
   let o = read "'window'" [ "documents"; "range"; "unit" ] spec ~wrong:9 ~unknown:9 in
   let unit = Option.map Calendar.unit_ (string ~wrong:9 o "unit") in
-  let bound ~whole : Bson.t -> bound = function
+  let bound what : Bson.t -> bound = function
     | String "unbounded" -> Unbounded
     | String "current" -> Current
     | String _ -> refuse 9 "Window bounds must be 'unbounded', 'current', or a number"
     | e ->
       let v = constant ?vars 9 e in
       if not (Num.is_number v) then refuse 9 "Window bounds must be 'unbounded', 'current', or a number";
-      if whole && Num.to_int64 v = None then refuse 9 "Numeric window bounds must be an integer for documents, and with a 'unit'";
+      if (what = `Documents || unit <> None) && Num.to_int32 v = None then
+        refuse 9 (if unit = None then "Numeric document-based bounds must be an integer" else "With 'unit', range-based bounds must be an integer");
       By v
   in
-  let bounds ~whole = function
+  let bounds what = function
     | [ low; high ] ->
-      let low = bound ~whole low and high = bound ~whole high in
+      let low = bound what low and high = bound what high in
       (match (offset low, offset high) with
        | Some low, Some high when Bson.compare low high > 0 -> refuse 5339900 "Lower bound must not exceed upper bound"
        | _ -> ());
@@ -47,9 +48,9 @@ let window_of ?vars spec =
   in
   match (list ~wrong:9 o "documents", list ~wrong:9 o "range") with
   | Some _, Some _ -> refuse 9 "Window bounds can specify either 'documents' or 'range', not both"
-  | None, Some l -> let low, high = bounds ~whole:(unit <> None) l in Range (low, high, unit)
+  | None, Some l -> let low, high = bounds `Range l in Range (low, high, unit)
   | _, None when unit <> None -> refuse 9 "Window bounds can only specify 'unit' with range-based bounds"
-  | Some l, None -> let low, high = bounds ~whole:true l in Documents (low, high)
+  | Some l, None -> let low, high = bounds `Documents l in Documents (low, high)
   | None, None -> whole
 
 (* The window of each document: from this one up to, and without, that one. Neither goes back from one document to the next. *)
@@ -58,7 +59,7 @@ let edges window order : row array -> int -> int * int =
   | Documents (Unbounded, Unbounded) -> fun docs _ -> (0, Array.length docs)
   | Documents (low, high) ->
     if not order.is_given then refuse 5339901 "Document-based bounds require a sortBy";
-    let by ~unbounded bound = match offset bound with None -> unbounded | Some v -> Num.clamp (Option.get (Num.to_int64 v)) in
+    let by ~unbounded bound = match offset bound with None -> unbounded | Some v -> Option.get (Num.to_int32 v) in
     let low = by ~unbounded:(min_int / 2) low and high = by ~unbounded:(max_int / 2) high in
     fun docs ->
       let n = Array.length docs in
@@ -187,7 +188,7 @@ let min_max_scaler ?vars arg window order : output =
   (* where documents leave the window again, nothing is no mistake before it is the document's own *)
   let moving doc = match Expr.run input doc with v when Fold.nothing v -> Bson.Null | v -> if Num.is_number v then v else needs_number 9522903 in
   let end_ fold slide = over window order ~take:(if left_open window then own else moving) (gathering window fold slide) in
-  let least = end_ Fold.min Slide.min and greatest = end_ Fold.max Slide.max in
+  let least = end_ (Fold.min ?collation:None) (Slide.min ?collation:None) and greatest = end_ (Fold.max ?collation:None) (Slide.max ?collation:None) in
   fun docs ->
     let least = least docs and greatest = greatest docs and edges = edges docs in
     fun i ->
@@ -213,7 +214,8 @@ let ranked op arg order : output =
 let shift ?vars arg order : output =
   let o = read "$shift" [ "output"; "by"; "default" ] arg ~wrong:9 ~unknown:9 in
   let value = Expr.compile ?vars (need ~missing:9 any o "output") in
-  let by = match Num.to_int64 (need ~missing:9 any o "by") with Some n -> Num.clamp n | None -> refuse 9 "'$shift:by' field must be an integer" in
+  let by = need ~missing:9 any o "by" in
+  let by = match Num.to_int32 by with Some n -> n | None -> refuse 9 "'$shift:by' field must be an integer, but found  by: %s" (Bson.to_string by) in
   let default = Option.fold ~none:Bson.Null ~some:(constant ?vars 9) (any o "default") in
   if not order.is_given then refuse 9 "'$shift' requires a sortBy";
   fun docs i ->
@@ -228,10 +230,16 @@ let moving_average ?vars arg order : output =
   let one = Decimal.of_int64 1L in
   let alpha =
     match (any o "N", any o "alpha") with
-    | Some n, None -> (
-      match Num.to_int64 n with
-      | Some n when Int64.compare n 0L > 0 -> Decimal.(div (of_int64 2L) (add (of_int64 n) one))
-      | _ -> refuse 9 "'N' field must be an integer greater than zero")
+    | Some v, None ->
+      let n =
+        match (Num.to_int64 v, Bson.as_float v) with
+        | Some n, _ -> n
+        | None, Some f when Float.is_nan f -> 0L
+        | None, Some f when Float.abs f >= 0x1p63 -> if f > 0. then Int64.max_int else Int64.min_int
+        | _ -> refuse 9 "'N' field must be an integer, but found  N: %s. To use a non-integer, use the 'alpha' argument instead" (Bson.to_string v)
+      in
+      if Int64.compare n 0L <= 0 then refuse 9 "'N' must be greater than zero. Got %Ld" n;
+      Decimal.(div (of_int64 2L) (add (of_int64 n) one))
     | None, Some v ->
       if not (Num.is_number v && Bson.compare v (Int 0) > 0 && Bson.compare v (Int 1) < 0) then refuse 9 "'alpha' must be between 0 and 1 (exclusive)";
       Num.to_decimal v
@@ -329,7 +337,7 @@ let function_ ?vars order (name, (spec : Bson.t)) : output =
 let put paths =
   let cells = List.mapi (fun i path -> (path, ("v" ^ string_of_int i, ref Bson.Null))) paths in
   let spec = Bson.Document (List.map (fun (path, (name, _)) -> (path, Bson.String ("$$" ^ name))) cells) in
-  let t = Projection.add_fields ~vars:(List.map snd cells) spec in
+  let t = Projection.add_fields ~vars:(Vars.make (List.map snd cells)) spec in
   fun doc values ->
     List.iter2 (fun (_, (_, cell)) v -> cell := v) cells values;
     Projection.apply t doc
@@ -345,22 +353,22 @@ let check_paths paths =
   go (List.map Path.names paths)
 
 (* the partition of a document, unless there is only one *)
-let partition ?(vars = []) by =
+let partition ~(vars : Vars.t) by =
   let check : Bson.t -> Bson.t = function
     | Array _ -> refuse 14 "An expression used to partition cannot evaluate to value of type array"
     | key -> Fold.or_null key
   in
   match by with
   | None -> None
-  | Some e when Expr.fields e = Some [] && not (mentions (List.map fst vars) e) -> ignore (check (constant ~vars 14 e)); None
+  | Some e when Expr.fields e = Some [] && not (mentions (List.map fst vars.named) e) -> ignore (check (constant ~vars 14 e)); None
   | Some e -> let e = Expr.compile ~vars e in Some (fun doc -> check (Expr.run e doc))
 
-let set_fields ?vars spec : Flow.stage =
+let set_fields ?(vars = Vars.none) spec : Flow.stage =
   let o = read "$setWindowFields" [ "partitionBy"; "sortBy"; "output" ] spec ~wrong:9 in
-  let output = Bson.fields (need document o "output") and partition = partition ?vars (any o "partitionBy") in
+  let output = Bson.fields (need document o "output") and partition = partition ~vars (any o "partitionBy") in
   let sort_by = document o "sortBy" in
-  let sorter = Sorter.compile ~alone:(partition = None) (Option.value ~default:(Bson.Document []) sort_by) in
-  let functions = List.map (function_ ?vars { sorter; is_given = sort_by <> None }) output in
+  let sorter = Sorter.compile ~alone:(partition = None) ~vars (Option.value ~default:(Bson.Document []) sort_by) in
+  let functions = List.map (function_ ~vars { sorter; is_given = sort_by <> None }) output in
   let paths = List.map fst output in
   check_paths paths;
   let put = put paths in
@@ -374,7 +382,7 @@ let set_fields ?vars spec : Flow.stage =
   Flow.gather (fun () ->
       let partitions = Fold.Table.create 16 in
       let add doc =
-        let row = { doc; key = Sorter.key sorter doc } and by = match partition with None -> Bson.Null | Some partition -> partition doc in
+        let row = { doc; key = Sorter.key sorter doc } and by = match partition with None -> Bson.Null | Some partition -> Collation.value vars.collation (partition doc) in
         match Fold.Table.find_opt partitions by with Some rows -> rows := row :: !rows | None -> Fold.Table.add partitions by (ref [ row ])
       in
       let result () =

@@ -20,13 +20,24 @@ let with_both docs indexes f =
       List.iter (fun x -> ignore (Minimongo.insert plain x)) docs;
       f { db; c; plain })
 
+(* An index on a plane has all the pairs that are in a value, by whatever name. A selector does not see them all, and it counts. *)
+let on_plane ~points at =
+  let pair () = pair (at ()) in
+  match Random.int (if points then 10 else 12) with
+  | 0 -> d [ ("home", pair ()) ]
+  | 1 -> l [ pair () ]
+  | 2 -> let x, y = at () in d [ ("x", Bson.float x); ("y", Bson.float y) ]
+  | 10 -> d [ ("home", pair ()); ("work", pair ()) ]
+  | 11 -> l (some 3 pair)
+  | _ -> pair ()
+
 let documents n ~points towns =
   let at () = somewhere towns in
   let several f = if Random.int 6 = 0 then l (some 3 (fun () -> d [ ("p", f ()) ])) else d [ ("p", f ()) ] in
   List.init n (fun n ->
       d
         [ ("_id", i n); ("c", i (Random.int 6)); ("r", i (Random.int 100)); ("a", if points then d [ ("p", place ~points (at ())) ] else several (fun () -> place (at ())));
-          ("m", pair (let x, y = at () in (x, y))); ("s", s (String.make (Random.int 300) 'x')) ])
+          ("m", on_plane ~points at); ("s", s (String.make (Random.int 300) 'x')) ])
 
 (* what is asked beside the place *)
 let beside_it () =
@@ -52,15 +63,38 @@ let each_kind f =
       with_both (documents 400 ~points towns) (in_index kind) (f towns))
     (List.concat_map (fun kind -> [ (kind, true); (kind, false) ]) [ 0; 1; 2; 3 ])
 
-let%test_unit "what is in an area" =
-  each_kind (fun towns { db; c; plain } ->
-      for _ = 1 to 80 do
-        let at = somewhere towns in
-        let q = d (beside_it () @ [ (if Random.bool () then ("a.p", on_earth at) else ("m", on_map_only at)) ]) in
-        let expected = List.sort compare (ids (Minimongo.fetch (Minimongo.find plain ~selector:q ()))) in
-        check_eq (Bson.to_string q) ~show:(String.concat ",") ~expected ~got:(List.sort compare (ids (Engine.find db c q)));
-        check_eq ("how many: " ^ Bson.to_string q) ~show:string_of_int ~expected:(List.length expected) ~got:(Engine.count db c q)
-      done)
+let compare_areas times towns { db; c; plain } =
+  for _ = 1 to times do
+    let at = somewhere towns in
+    let q = d (beside_it () @ [ (if Random.bool () then ("a.p", on_earth at) else ("m", on_map_only at)) ]) in
+    let expected = List.sort compare (ids (Minimongo.fetch (Minimongo.find plain ~selector:q ()))) in
+    check_eq (Bson.to_string q) ~show:(String.concat ",") ~expected ~got:(List.sort compare (ids (Engine.find db c q)));
+    check_eq ("how many: " ^ Bson.to_string q) ~show:string_of_int ~expected:(List.length expected) ~got:(Engine.count db c q)
+  done
+
+let%test_unit "what is in an area" = each_kind (compare_areas 80)
+
+let%test_unit "what has moved is where it is now" =
+  each_kind (fun towns ({ db; c; plain } as both) ->
+      let elsewhere () = place (somewhere towns) in
+      let change () =
+        match Random.int 5 with
+        | 0 -> d [ ("$unset", d [ ("a", i 1) ]) ]
+        | 1 -> set [ ("a", l (some 3 (fun () -> d [ ("p", elsewhere ()) ]))) ]
+        | 2 -> set [ ("a", d [ ("p", elsewhere ()) ]) ]
+        | _ -> set [ ("m", pair (somewhere towns)); ("c", i (Random.int 6)) ]
+      in
+      for _ = 1 to 300 do
+        let one = d [ ("_id", i (Random.int 400)) ] in
+        if Random.int 6 = 0 then (ignore (Engine.remove db c one); ignore (Minimongo.remove plain one))
+        else
+          let change = change () in
+          ignore (Engine.update db c ~multi:false ~upsert:false one change);
+          ignore (Minimongo.update plain one change)
+      done;
+      let found = Engine.check db c in
+      check "the indexes are whole" (Check.is_sound found && List.length found.indexes > 1);
+      compare_areas 20 towns both)
 
 (* those that are as far away as another come in any order *)
 let distances selector docs = List.map (Query.Matcher.distance (Option.get (Query.Matcher.near (Query.Matcher.compile selector)))) docs
@@ -135,6 +169,25 @@ let%test_unit "no more is read than there has to be" =
       read "in a circle" ~keys:250 ~documents:100 (find [ within 0.5 ]);
       read "how many are in a circle" ~keys:250 ~documents:0 (fun effort -> ignore (Engine.count db c (d [ within 0.5 ]) ~effort)))
 
+(* three are in the same place each time *)
+let%test_unit "a page of $geoNear begins where the last one has ended" =
+  Random.init 8;
+  let spots = Array.init 1000 (fun _ -> point (beside (7.1, 50.7) 0.05)) in
+  with_docs (List.init 3000 (fun n -> d [ ("_id", i (n * 7 mod 3000)); ("p", spots.(n mod 1000)) ])) (fun db c ->
+      index db c [ ("p", sphere) ];
+      let near = d [ ("$geoNear", d [ ("near", point (7.1, 50.7)); ("distanceField", s "far"); ("distanceMultiplier", Float 0.001) ]) ] in
+      let page ?effort ?(behind = []) n = Engine.aggregate db c ?effort ((near :: behind) @ [ d [ ("$sort", d [ ("far", up); ("_id", up) ]) ]; d [ ("$limit", i n) ] ]) in
+      let next last =
+        let far = Option.get (Bson.get last "far") and id = Option.get (Bson.get last "_id") in
+        let behind = d [ ("$or", l [ d [ ("far", d [ ("$gt", far) ]) ]; d [ ("far", far); ("_id", d [ ("$gt", id) ]) ] ]) ] in
+        let effort = Effort.make () in
+        let found = page ~effort ~behind:[ d [ ("$match", behind) ] ] 20 in
+        check (Printf.sprintf "%d keys, %d documents" (Effort.keys effort) (Effort.documents effort)) (Effort.keys effort <= 1000 && Effort.documents effort <= 60);
+        found
+      in
+      let rec pages n found = if n = 0 then List.concat (List.rev found) else pages (n - 1) (next (List.nth (List.hd found) 19) :: found) in
+      check_ids "all pages" (ids (page 1000)) (pages 49 [ page 20 ]))
+
 let%test_unit "between two parts others can write" =
   in_town (fun db c ->
       let q = d [ near_town ] in
@@ -165,6 +218,10 @@ let%test_unit "a partial one, one of two, and one that is unique" =
         (fun hint -> check_ids hint [ "2"; "6"; "10" ] (Engine.find db c (d [ ("c", i 2); near ]) ~hint ~limit:3))
         [ {|p_"2dsphere"|}; {|c_1_p_"2dsphere"|} ];
       refused 291 (fun () -> Engine.find db c (d [ near ]) ~hint:"_id_");
+      let nowhere = Engine.collection db "nowhere" in
+      check_ids "nothing is where there is no collection" [] (Engine.find db nowhere (d [ near ]));
+      refused 26 (fun () -> Engine.aggregate db nowhere [ d [ ("$geoNear", d [ ("near", point (7., 50.)); ("key", s "p") ]) ] ]);
+      refused 291 (fun () -> Engine.update db nowhere ~multi:false ~upsert:true (d [ near ]) (set [ ("a", i 1) ]));
       let unique = Engine.collection db "u" in
       index db unique [ ("p", sphere) ] ~unique:true;
       ignore (Engine.insert db unique (d [ ("p", point (7., 50.)) ]));
@@ -198,5 +255,14 @@ let%test_unit "from where one can look for what is near" =
           refused 16433 (fun () -> near name (-10.1)))
         [ "$near"; "$nearSphere" ];
       refused 2 (fun () -> Engine.find db c (d [ ("p", d [ ("$near", pair (1., 0.)) ]) ]) ~sort:(d [ ("$natural", i 1) ])))
+
+let%test_unit "many are moved farther away, each once" =
+  let at n = point (7. +. (0.001 *. float_of_int n), 50.) in
+  with_docs (List.init 600 (fun n -> d [ ("_id", i n); ("p", at n) ])) (fun db c ->
+      index db c [ ("p", sphere) ];
+      let away = d [ ("$inc", d [ ("p.coordinates.0", Bson.Float 1.); ("moved", i 1) ]) ] in
+      let r = Engine.update db c ~multi:true ~upsert:false (d [ ("p", d [ ("$near", at 0) ]) ]) away in
+      check_eq "all of them" ~show:string_of_int ~expected:600 ~got:r.modified;
+      check_eq "once" ~show:string_of_int ~expected:600 ~got:(Engine.count db c (d [ ("moved", i 1) ])))
 
 let () = exit (run ())

@@ -2,7 +2,7 @@ open Refused
 open Options
 module Table = Fold.Table
 
-type context = { vars : Expr.vars; compile : vars:Expr.vars -> inside:string -> ?from:string -> Bson.t list -> Pipeline.t }
+type context = { vars : Vars.t; compile : vars:Vars.t -> inside:string -> ?from:string -> Bson.t list -> Pipeline.t }
 
 let everything = Bson.Document []
 let both a b = Pipeline.(together (conditions a @ conditions b))
@@ -14,7 +14,8 @@ type finder = {
   selector : unit -> Bson.t;
   field : string;
   values : Bson.t list -> (Bson.t -> unit) -> Bson.t -> unit;  (** which of the values that are asked for a document can be found by *)
-  known : (int * Bson.t) list Table.t;  (** what there is for each value that was asked for, in the order of the collection *)
+  collation : Collation.t option;
+  known : (int * Bson.t) list Table.t;  (** what there is for each value that was asked for, as the collation has it, in the order of the collection *)
 }
 
 (* All that an equality can meet at a path, and null for a document without it. *)
@@ -22,7 +23,8 @@ let equalities path _ f doc =
   ignore (Path.exists path ~open_last:true ~missing:false (fun v -> f v; false) doc);
   if Path.exists path ~open_last:true ~missing:true (fun _ -> false) doc then f Bson.Null
 
-let finder ?(values = equalities) read selector field = { read; selector; field; values = values (Path.parse field); known = Table.create 64 }
+let finder ?(values = equalities) ?collation read selector field =
+  { read; selector; field; values = values (Path.parse field); collation; known = Table.create 64 }
 
 (* In a selector an array and a document with an operator mean something else. *)
 let is_plain : Bson.t -> bool = function Array _ -> false | Document ((name, _) :: _) -> not (Bson.is_operator_key name) | _ -> true
@@ -32,13 +34,14 @@ let having field values selector = if List.for_all is_plain values then both sel
 
 (* All that is not known yet with one request. *)
 let ask t keys =
+  let seen = Collation.value t.collation in
   let asked = Table.create 64 in
-  List.iter (fun key -> if not (Table.mem t.known key) then Table.replace asked key (ref [])) keys;
-  let keys = Table.fold (fun key _ l -> key :: l) asked [] in
+  let is_new key = let key = seen key in (not (Table.mem t.known key || Table.mem asked key)) && (Table.add asked key (ref []); true) in
+  let keys = List.filter is_new keys in
   let values = t.values keys in
   let put place doc =
     let under v =
-      match Table.find_opt asked v with
+      match Table.find_opt asked (seen v) with
       | Some { contents = (last, _) :: _ } when last = place -> ()
       | Some found -> found := (place, doc) :: !found
       | None -> ()
@@ -48,7 +51,7 @@ let ask t keys =
   if keys <> [] then Seq.iteri put (t.read (having t.field keys (t.selector ())));
   Table.iter (fun key found -> Table.replace t.known key (List.rev !found)) asked
 
-let found t key = Table.find t.known key
+let found t key = Table.find t.known (Collation.value t.collation key)
 
 (* A document can have several of the keys. They must have been asked for together. *)
 let found_by_any t = function
@@ -79,15 +82,17 @@ let from name spec =
   | Some (String from) -> check_collection name from; Some from
   | Some v -> refuse 9 "%s: 'from' must be a string, not %s" name (Schema.type_name v)
 
+let at_once (host : Pipeline.host) from field = host.at_once (Option.value ~default:"" from) ~field
+
 let starts_with_documents = function Bson.Document [ ("$documents", _) ] :: _ -> true | _ -> false
 
 (* Where the documents come from, which takes a selector, and the stages that remain. *)
 let source vars name collection (stages : Bson.t list) =
   match (collection, stages) with
-  | Some collection, _ -> check_collection name collection; ((fun (host : Pipeline.host) -> host.read collection), stages)
+  | Some collection, _ -> check_collection name collection; ((fun (host : Pipeline.host) ?only selector -> host.read ?only collection selector), stages)
   | None, Document [ ("$documents", e) ] :: rest ->
     let docs = documents ~vars e in
-    ((fun _ selector -> Seq.filter (Matcher.matches (Matcher.compile selector)) (docs ())), rest)
+    ((fun _ ?only:_ selector -> Seq.filter (Matcher.matches (Matcher.compile ~vars selector)) (docs ())), rest)
   | None, _ -> refuse 9 "%s without a collection must have a pipeline with $documents as first stage" name
 
 (* What the pipeline asks the collection for, but for the conditions with variables, and the rest. *)
@@ -96,7 +101,7 @@ let selector_of vars stages : (Pipeline.host -> Bson.t) * Pipeline.t =
   let own, stages =
     match stages with
     | { kind = Match conditions; _ } :: rest ->
-      let bound, own = List.partition (mentions (List.map fst vars)) conditions in
+      let bound, own = List.partition (mentions (List.map fst vars.Vars.named)) conditions in
       (own, match bound with [] -> rest | _ -> Pipeline.matching ~vars bound :: rest)
     | _ -> ([], stages)
   in
@@ -150,9 +155,9 @@ let lookup context spec =
     refuse 9 "%s requires both or neither of 'localField' and 'foreignField' to be specified" name;
   let lets = document o "let" in
   if pipeline = None && lets <> None then refuse 9 "%s with a 'let' argument must also specify 'pipeline'" name;
-  let { vars = own; bind } = Options.lets ~vars:context.vars (Option.value ~default:everything lets) in
-  let vars = own @ context.vars in
-  let varies = mentions (List.map fst own) in
+  let { named; bind } = Options.lets ~vars:context.vars (Option.value ~default:everything lets) in
+  let vars = Vars.and_ named context.vars in
+  let varies = mentions (List.map fst named) in
   let pipeline = Option.value ~default:[] pipeline in
   let read, stages = source vars name from pipeline in
   let stages = context.compile ~vars ~inside:name ?from stages in
@@ -161,9 +166,10 @@ let lookup context spec =
   let selector, stages = selector_of vars stages in
   let through host = function [] -> Fun.id | stages -> let flow = Pipeline.flow stages host in fun docs -> Flow.run flow (List.to_seq docs) in
   let put doc found = Path.put as_ (Array found) doc in
+  let read ~asked ~by host = read host ?only:(Option.map (List.append by) (Pipeline.fields ?asked stages)) in
   (* its own $documents can be others for each document *)
   let source_varies = match pipeline with first :: _ when from = None -> varies first | _ -> false in
-  let join finder keys host =
+  let join field finder keys host =
     let rest = through host stages in
     let together docs =
       let finder = finder host in
@@ -171,9 +177,11 @@ let lookup context spec =
       ask finder (List.concat_map snd docs);
       List.map (fun (doc, keys) -> bind doc; put doc (rest (found_by_any finder keys))) docs
     in
-    if source_varies then Flow.map (fun doc -> List.hd (together [ doc ])) else Flow.batches (fun docs -> List.to_seq (together docs))
+    if source_varies then Flow.map (fun doc -> List.hd (together [ doc ])) else Flow.batches ~most:(at_once host from field) (fun docs -> List.to_seq (together docs))
   in
-  let finder ?values host = finder ?values (read host) (fun () -> selector host) in
+  let finder ?values field ~asked host =
+    finder ?values ?collation:vars.collation (read ~asked ~by:[ Path.top field ] host) (fun () -> selector host) field
+  in
   let equal =
     match stages with
     | { kind = Match conditions; _ } :: _ ->
@@ -181,17 +189,18 @@ let lookup context spec =
     | _ -> None
   in
   let now e = Fold.or_null (Expr.run e everything) in
+  fun ~asked ->
   match (local, foreign, equal) with
   | Some local, Some foreign, _ ->
     let path = Path.parse local in
-    join (fun host -> finder host foreign) (fun doc -> match looks_for path doc with [] -> [ Null ] | keys -> keys)
+    join foreign (finder foreign ~asked) (fun doc -> match looks_for path doc with [] -> [ Null ] | keys -> keys)
   (* what is near is read bit by bit until there is enough of it, for each document anew *)
   | _ when is_near && varies (Array pipeline) ->
-    let near host = let selector = selector host in read host (match equal with Some (field, _, e) -> having field [ now e ] selector | None -> selector) in
+    let near host = let selector = selector host in read ~asked ~by:[] host (match equal with Some (field, _, e) -> having field [ now e ] selector | None -> selector) in
     fun host -> let flow = Pipeline.flow stages host in Flow.map (fun doc -> bind doc; put doc (Flow.run flow (near host)))
   | _, _, Some (field, value, e) ->
     let values f doc = f (Fold.or_null (Expr.run value doc)) in
-    join (fun host -> finder ~values:(fun _ _ -> values) host field) (fun _ -> [ now e ])
+    join field (finder ~values:(fun _ _ -> values) field ~asked) (fun _ -> [ now e ])
   | _ ->
     let rec split fixed = function
       | (stage : Pipeline.stage) :: rest when not (varies stage.spec) -> split (stage :: fixed) rest
@@ -199,7 +208,7 @@ let lookup context spec =
     in
     let fixed, rest = split [] stages in
     fun host out ->
-      let begin_ () = Flow.run (Pipeline.flow fixed host) (read host (selector host)) and rest = through host rest in
+      let begin_ () = Flow.run (Pipeline.flow fixed host) (read ~asked ~by:[] host (selector host)) and rest = through host rest in
       let once = lazy (begin_ ()) in
       Flow.map (fun doc -> bind doc; put doc (rest (if source_varies then begin_ () else Lazy.force once))) out
 
@@ -208,7 +217,7 @@ let lookup context spec =
 (* The way of one document through the others. *)
 type walk = { doc : Bson.t; seen : unit Table.t; asked : unit Table.t; mutable found : Bson.t list; mutable keys : Bson.t list }
 
-let is_new table key = (not (Table.mem table key)) && (Table.add table key (); true)
+let is_new collation table key = let key = Collation.value collation key in (not (Table.mem table key)) && (Table.add table key (); true)
 
 (* No key leads to a document without the field, not even null. A pattern leads to the texts that it matches, as in [$in]. *)
 let ways_in path keys =
@@ -234,14 +243,22 @@ let graph context spec =
     | None -> max_int
     | Some v when Option.fold ~none:false ~some:(fun depth -> depth <= -1.) (Bson.as_float v) ->
       refuse 40101 "maxDepth requires a nonnegative argument, found: %s" (Bson.to_string v)
+    | Some (Float 0x1p63) -> max_int
     | Some v -> ( match Num.to_int64 v with Some n -> Num.clamp n | None -> refuse 40102 "maxDepth could not be represented as a long long: %s" (Bson.to_string v))
   in
   let restriction = Option.value ~default:everything (document ~wrong:40185 o "restrictSearchWithMatch") in
-  let restricts = selector ~vars:context.vars restriction and is_bound = mentions (List.map fst context.vars) restriction in
+  let restricts = selector ~vars:context.vars restriction and is_bound = mentions (List.map fst context.vars.named) restriction in
   (* a collection knows nothing of variables *)
-  let read (host : Pipeline.host) asked = if is_bound then Seq.filter (Matcher.matches restricts) (host.read from asked) else host.read from asked in
-  let asked () = if is_bound then everything else restriction in
+  let read ~asked (host : Pipeline.host) selector =
+    let ways = [ "_id"; Path.top into; Path.top (Path.to_string out) ] in
+    let only = Option.bind asked (fun asked -> Option.map (List.append (ways @ asked)) (if is_bound then Matcher.fields restricts else Some [])) in
+    let found = host.read ?only from selector in
+    if is_bound then Seq.filter (Matcher.matches restricts) found else found
+  in
+  let selector () = if is_bound then everything else restriction in
   let found_at level doc = match depth_field with None -> doc | Some field -> Path.put field (Int64 (Int64.of_int level)) doc in
+  let collation = context.vars.collation in
+  let is_new = is_new collation in
   let turns = ref 0 in
   let step finder level walk =
     let take keys (_, doc) =
@@ -272,4 +289,4 @@ let graph context spec =
     go 0 walks;
     Seq.map (fun walk -> Path.put as_ (Array (List.rev walk.found)) walk.doc) (List.to_seq walks)
   in
-  fun host -> Flow.batches (fun docs -> from_all (finder ~values:ways_in (read host) asked into) docs)
+  fun ~asked host -> Flow.batches ~most:(at_once host (Some from) into) (fun docs -> from_all (finder ~values:ways_in ?collation (read ~asked host) selector into) docs)

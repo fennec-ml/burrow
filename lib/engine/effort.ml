@@ -31,7 +31,7 @@ let keys_of look =
     let runs = List.length scan.runs in
     (at + runs, match scan.source with Records when Plan.is_everything scan -> n | _ -> Array.fold_left ( + ) n (Array.sub look.passed at runs))
   in
-  if Option.is_some look.plan.nearest then look.passed.(0) else snd (List.fold_left of_scan (0, 0) look.plan.scans)
+  if List.is_empty look.plan.scans then Array.fold_left ( + ) 0 look.passed else snd (List.fold_left of_scan (0, 0) look.plan.scans)
 
 let keys t = sum keys_of t
 let documents t = t.fetched + sum (fun look -> look.documents) t
@@ -52,9 +52,12 @@ let alike (a : Plan.about Plan.t) (b : Plan.about Plan.t) =
     | _ -> false
   in
   let near (a : Plan.about Plan.nearest) (b : Plan.about Plan.nearest) = a.index.spec == b.index.spec in
-  List.equal same a.scans b.scans && Option.equal near a.nearest b.nearest
+  let text (a : Plan.about Plan.searched) (b : Plan.about Plan.searched) = a.words.index.spec == b.words.index.spec && a.words.search.words = b.words.search.words in
+  List.equal same a.scans b.scans && Option.equal near a.nearest b.nearest && Option.equal text a.text b.text
 
-let places (plan : _ Plan.t) = List.fold_left (fun n (s : _ Plan.scan) -> n + List.length s.runs) (if Option.is_some plan.nearest then 1 else 0) plan.scans
+let places (plan : _ Plan.t) =
+  let of_scan n (s : _ Plan.scan) = n + List.length s.runs and of_text (text : _ Plan.searched) = Text_index.places text.words.search in
+  List.fold_left of_scan (if Option.is_some plan.nearest then 1 else Option.fold ~none:0 ~some:of_text plan.text) plan.scans
 
 let look t ~uuid collection plan =
   match List.find_opt (fun look -> String.equal look.uuid uuid && alike look.plan plan) t.looks with

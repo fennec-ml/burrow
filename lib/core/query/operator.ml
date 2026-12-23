@@ -25,7 +25,10 @@ let id c = Option.fold ~none:"no id" ~some:(fun id -> "_id: " ^ Bson.to_string i
 (* ---- values ------------------------------------------------------------------------- *)
 
 let put v old = if old != missing && Bson.same v old then None else Some v
-let keep_if better v old = if old == missing || better (Bson.compare v old) then Some v else None
+
+let keep_if better collation v =
+  let seen = Collation.value collation v in
+  fun old -> if old == missing || better (Bson.compare seen (Collation.value collation old)) then Some v else None
 
 (* A number stays what it was if the new one is of the same kind and equal to it. NaN equals nothing. *)
 let number (v : Bson.t) (old : Bson.t) =
@@ -108,10 +111,10 @@ let rec uses name (selector : Bson.t) =
   | Array l -> List.exists (uses name) l
   | _ -> false
 
-let selector spec =
+let selector ?collation spec =
   let ban code name = refuse code "%s is not allowed in this context" name in
   List.iter (fun (name, code) -> if uses name spec then ban code name) [ ("$expr", 224); ("$jsonSchema", 224); ("$text", 2) ];
-  let selector = Matcher.compile spec in
+  let selector = Matcher.compile ~vars:{ Vars.none with collation } spec in
   if Matcher.near selector <> None then ban 5626500 "$near";
   selector
 
@@ -126,7 +129,7 @@ let rec at names (v : Bson.t) =
   | name :: rest, Array l when index name >= 0 && string_of_int (index name) = name -> below rest (List.nth_opt l (index name))
   | _ -> Null
 
-let sorting (order : Bson.t) =
+let sorting collation (order : Bson.t) =
   let direction what v =
     match Bson.as_float v with Some 1. -> Fun.id | Some -1. -> Int.neg | _ -> refuse 2 "The %s element value must be either 1 or -1" what
   in
@@ -141,7 +144,7 @@ let sorting (order : Bson.t) =
       (names, direction "sort" v)
     in
     let fields = List.map field fields in
-    let key (e : Bson.t) = List.map (fun (names, _) -> match e with Document _ -> at names e | _ -> Bson.Null) fields in
+    let key (e : Bson.t) = Collation.values collation (List.map (fun (names, _) -> match e with Document _ -> at names e | _ -> Bson.Null) fields) in
     let rec compare fields a b =
       match (fields, a, b) with
       | (_, turn) :: fields, x :: a, y :: b -> ( match Bson.compare x y with 0 -> compare fields a b | c -> turn c)
@@ -150,7 +153,8 @@ let sorting (order : Bson.t) =
     fun l -> List.map (fun e -> (key e, e)) l |> List.stable_sort (fun (a, _) (b, _) -> compare fields a b) |> List.map snd
   | v when Num.is_number v ->
     let turn = direction "$sort" v in
-    List.stable_sort (fun a b -> turn (Bson.compare a b))
+    let sort seen l = List.stable_sort (fun a b -> turn (Bson.compare (seen a) (seen b))) l in
+    if Option.is_none collation then sort Fun.id else fun l -> List.map snd (sort fst (List.map (fun e -> (Collation.value collation e, e)) l))
   | _ -> refuse 2 "The $sort is invalid: use 1/-1 to sort the whole element, or {field:1/-1} to sort embedded fields"
 
 let count ~wrong v =
@@ -172,7 +176,7 @@ let rec check_clauses before = function
     check_clauses (name :: before) rest
   | (name, _) :: _ -> refuse 2 "Unrecognized clause in $push: %s" name
 
-let push (operand : Bson.t) =
+let push collation (operand : Bson.t) =
   let values, clauses =
     match operand with
     | Document d when List.mem_assoc "$each" d ->
@@ -182,7 +186,7 @@ let push (operand : Bson.t) =
   in
   let clause name read = Option.map read (List.assoc_opt name clauses) in
   let slice = clause "$slice" (count ~wrong:(fun kind -> refuse 2 "The value for $slice must be an integer value but was given type: %s" kind)) in
-  let sort = clause "$sort" sorting in
+  let sort = clause "$sort" (sorting collation) in
   let position = clause "$position" (count ~wrong:(fun kind -> refuse 2 "The value for $position must be an integer value, not of type: %s" kind)) in
   let more = List.length values in
   let cuts n = match slice with Some most -> n + more > abs most | None -> false in
@@ -200,7 +204,7 @@ let push (operand : Bson.t) =
   let at_end n = n > 0 && Option.is_none sort && (match position with Some p -> p > n | None -> true) && not (cuts n) in
   { change; kind = Pushes at_end }
 
-let add_to_set (operand : Bson.t) =
+let add_to_set collation (operand : Bson.t) =
   let values =
     match operand with
     | Document [ ("$each", v) ] -> each ~wrong:(fun kind -> refuse 14 "The argument to $each in $addToSet must be an array but it was of type %s" kind) v
@@ -208,13 +212,15 @@ let add_to_set (operand : Bson.t) =
     | v -> [ v ]
   in
   let wrong _ place = refuse 2 "Cannot apply $addToSet to non-array field. Field named '%s' has non-array type %s" (name place) in
+  let values = List.map (fun v -> (Collation.value collation v, v)) values in
   let new_in l =
+    let l = Collation.values collation l in
     if Wide.few values then
-      let add added v = if List.exists (Bson.equal v) l || List.exists (Bson.equal v) added then added else v :: added in
-      List.rev (List.fold_left add [] values)
+      let add added ((seen, _) as v) = if List.exists (Bson.equal seen) l || List.exists (fun (other, _) -> Bson.equal seen other) added then added else v :: added in
+      List.rev_map snd (List.fold_left add [] values)
     else
       let there = Fold.table l in
-      List.filter (fun v -> (not (Fold.Table.mem there v)) && (Fold.Table.add there v (); true)) values
+      List.filter_map (fun (seen, v) -> if Fold.Table.mem there seen then None else (Fold.Table.add there seen (); Some v)) values
   in
   let change c place v =
     let l = elements ~wrong c place v in
@@ -233,28 +239,31 @@ let taking ~wrong f =
 let without test = taking ~wrong:(fun _ _ _ -> refuse 2 "Cannot apply $pull to a non-array value") (List.filter (fun e -> not (test e)))
 
 (* A condition is asked of a field that holds the element, a selector of an element that is a document. *)
-let pull (operand : Bson.t) =
+let pull collation (operand : Bson.t) =
+  let selector = selector ?collation in
   without
     (match operand with
      | _ when Matcher.is_condition operand -> let field = selector (Document [ ("", operand) ]) in fun e -> Matcher.matches field (Document [ ("", e) ])
      | Document _ -> let selector = selector operand in (function Bson.Document _ as e -> Matcher.matches selector e | _ -> false)
-     | _ -> Bson.equal operand)
+     | _ -> let seen = Collation.value collation operand in fun e -> Bson.equal seen (Collation.value collation e))
 
-let pull_all : Bson.t -> t = function
-  | Array l -> without (if Wide.few l then fun e -> List.exists (Bson.equal e) l else Fold.Table.mem (Fold.table l))
+let pull_all collation : Bson.t -> t = function
+  | Array l ->
+    let l = Collation.values collation l in
+    let is_one = if Wide.few l then fun e -> List.exists (Bson.equal e) l else Fold.Table.mem (Fold.table l) in
+    without (fun e -> is_one (Collation.value collation e))
   | v -> refuse 2 "$pullAll requires an array argument but was given a %s" (type_name v)
 
 let pop ~path:asked (operand : Bson.t) =
   let wrong _ place = refuse 14 "Path '%s' contains an element of non-array type '%s'" (path place) in
-  match Bson.as_float operand with
-  | Some 1. -> taking ~wrong (fun l -> take (List.length l - 1) l)
-  | Some -1. -> taking ~wrong (drop 1)
-  | Some n when Float.is_integer n -> refuse 9 "$pop expects 1 or -1, found: %s" (Bson.to_string operand)
-  | n -> refuse 9 "Expected %s: %s: %s" (if n = None then "a number in" else "an integer") asked (Bson.to_string operand)
+  match Num.exactly asked operand with
+  | 1L -> taking ~wrong (fun l -> take (List.length l - 1) l)
+  | -1L -> taking ~wrong (drop 1)
+  | _ -> refuse 9 "$pop expects 1 or -1, found: %s" (Bson.to_string operand)
 
 (* ---- all of them --------------------------------------------------------------------------- *)
 
-let compile ?now name : path:string -> Bson.t -> t =
+let compile ?now ?collation name : path:string -> Bson.t -> t =
   let anywhere f ~path:_ v = f v in
   match name with
   | "$set" -> anywhere (fun v -> puts (put v))
@@ -262,14 +271,14 @@ let compile ?now name : path:string -> Bson.t -> t =
   | "$unset" -> anywhere (fun _ -> puts (fun _ -> Some missing))
   | "$inc" -> fun ~path v -> arithmetic name ~verb:"increment" ~path Num.add v v
   | "$mul" -> fun ~path v -> arithmetic name ~verb:"multiply" ~path Num.mul (Option.value ~default:(Bson.Int 0) (Num.mul v (Int 0))) v
-  | "$min" -> anywhere (fun v -> puts (keep_if (fun c -> c < 0) v))
-  | "$max" -> anywhere (fun v -> puts (keep_if (fun c -> c > 0) v))
+  | "$min" -> anywhere (fun v -> puts (keep_if (fun c -> c < 0) collation v))
+  | "$max" -> anywhere (fun v -> puts (keep_if (fun c -> c > 0) collation v))
   | "$bit" -> anywhere bit
   | "$currentDate" -> anywhere (fun v -> puts (current_date now v))
-  | "$push" -> anywhere push
-  | "$addToSet" -> anywhere add_to_set
-  | "$pull" -> anywhere pull
-  | "$pullAll" -> anywhere pull_all
+  | "$push" -> anywhere (push collation)
+  | "$addToSet" -> anywhere (add_to_set collation)
+  | "$pull" -> anywhere (pull collation)
+  | "$pullAll" -> anywhere (pull_all collation)
   | "$pop" -> pop
   | _ -> refuse 9 "Unknown modifier: %s. Expected a valid update modifier or pipeline-style update specified as an array" name
 

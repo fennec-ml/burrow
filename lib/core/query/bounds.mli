@@ -6,9 +6,10 @@ type range = Point of string | Between of string * string option  (** up to and 
 type t = range list
 (** In their order, and apart. *)
 
-val of_condition : arrays:bool -> Matcher.condition -> (t * bool) option
+val of_condition : ?collation:Collation.t -> arrays:bool -> Matcher.condition -> (t * bool) option
 (** Where some value of every document is that meets the condition, and whether each document with one there does. [arrays]: a
-    document can have several values. [None] if an index does not help, as for the size of an array. *)
+    document can have several values. [None] if an index with this collation does not help, as for the size of an array, or for a text that
+    is compared by another collation. *)
 
 val everything : t
 val union : range list -> t
@@ -18,6 +19,10 @@ val turned : t -> t
 (** The same values in a key that goes down. *)
 
 val points : t -> bool
+
+val has_text : t -> bool
+(** Whether a value there can be a text, or have one in it. *)
+
 val includes : t -> Bson.t -> bool
 val is_within : t -> t -> bool
 

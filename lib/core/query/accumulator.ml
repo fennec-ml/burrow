@@ -6,18 +6,16 @@ type t = { take : Bson.t -> Bson.t; make : Bson.t -> Fold.t; slide : unit -> Sli
 let run e = fun doc -> Expr.run e doc
 let no_key = Bson.Document []
 
-(* The [n] of [$firstN] and the like. The key of the group stands for the document that it is computed from. A window has none,
-   nor does it round. *)
+(* The [n] of [$firstN] and the like. The key of the group stands for the document that it is computed from. A window has none. *)
 let size ?vars ~window e =
   let e = Expr.compile ?vars e in
   let of_key (key : Bson.t) =
     let v = Expr.run e (match key with Document _ -> key | _ -> no_key) in
-    match Num.to_long v with
-    | None when Num.is_number v -> refuse 31109 "Can't coerce out of range value %s to long" (Bson.to_string v)
-    | None -> refuse 5787902 "Value for 'n' must be of integral type, but found %s" (Bson.brief (Fold.or_null v))
-    | Some _ when window && Num.to_int64 v = None -> refuse 5787903 "Value for 'n' must be of integral type, but found %s" (Bson.to_string v)
-    | Some n when Int64.compare n 0L <= 0 -> refuse 5787908 "'n' must be greater than 0, found %s" (Bson.to_string v)
-    | Some n -> Num.clamp n
+    match (v, Num.to_int64 v) with
+    | _, Some n when Int64.compare n 0L <= 0 -> refuse 5787908 "'n' must be greater than 0, found %s" (Bson.to_string v)
+    | _, Some n -> Num.clamp n
+    | Float _, None when Num.to_long v = None -> refuse 31109 "Can't coerce out of range value %s to long" (Bson.to_string v)
+    | _ -> refuse (if Num.is_number v then 5787903 else 5787902) "Value for 'n' must be of integral type, but found %s" (Bson.brief (Fold.or_null v))
   in
   if window then Fun.const (of_key no_key) else of_key
 
@@ -44,7 +42,7 @@ let ranked ?vars o n ~last =
   let order =
     match need ~missing:5788005 (document ~wrong:10065) o "sortBy" with
     | Document [] -> refuse 9657900 "Value for 'sortBy' must be a non-empty object"
-    | v -> Sorter.of_top v
+    | v -> Sorter.of_top ?vars v
   in
   let compare (a : Bson.t) (b : Bson.t) = match (a, b) with Array (_ :: a), Array (_ :: b) -> Sorter.compare_keys order a b | _ -> 0 in
   let output_of = function Bson.Array (v :: _) -> v | v -> v in
@@ -62,7 +60,7 @@ let percentiles ?vars op arg =
   let input = Expr.compile ?vars (need any o "input") in
   let share p =
     match Bson.as_float p with
-    | Some f when f >= 0. && f <= 1. -> f
+    | Some f when Fold.is_share f -> f
     | Some _ -> refuse 7750303 "'p' must be numbers from 0 to 1, not %s" (Bson.brief p)
     | None -> refuse 7750302 "'p' must be numbers from 0 to 1, not %s" (Bson.brief p)
   in
@@ -77,6 +75,7 @@ let percentiles ?vars op arg =
   { take = run input; make = (fun _ -> Fold.percentiles ps make ()); slide = Slide.percentiles ps make }
 
 let compile ?vars ?(window = false) op (arg : Bson.t) =
+  let collation = Option.bind vars (fun (v : Vars.t) -> v.collation) in
   let value fold slide = { take = run (Expr.compile ?vars arg); make = (fun _ -> fold ()); slide } in
   let size = size ?vars ~window in
   let input ~wrong f =
@@ -92,24 +91,24 @@ let compile ?vars ?(window = false) op (arg : Bson.t) =
   match op with
   | "$sum" -> value Fold.sum Slide.sum
   | "$avg" -> value Fold.average Slide.average
-  | "$min" -> value Fold.min Slide.min
-  | "$max" -> value Fold.max Slide.max
+  | "$min" -> value (Fold.min ?collation) (Slide.min ?collation)
+  | "$max" -> value (Fold.max ?collation) (Slide.max ?collation)
   | "$stdDevPop" -> value (Fold.deviation ~sample:false) (Slide.deviation ~sample:false)
   | "$stdDevSamp" -> value (Fold.deviation ~sample:true) (Slide.deviation ~sample:true)
   | "$first" -> alone (first (Fun.const 1) (Expr.compile ?vars arg))
   | "$last" -> { (alone (several Fold.last_n last (Fun.const 1) (Expr.compile ?vars arg))) with make = (fun _ -> Fold.last ()) }
   | "$push" -> value Fold.push Slide.push
-  | "$addToSet" -> value Fold.add_to_set Slide.add_to_set
+  | "$addToSet" -> value (Fold.add_to_set ?collation) (Slide.add_to_set ?collation)
   | "$concatArrays" -> value Fold.concat Slide.concat
-  | "$setUnion" -> value Fold.union Slide.union
+  | "$setUnion" -> value (Fold.union ?collation) (Slide.union ?collation)
   | "$mergeObjects" -> value Fold.merge (fun () -> refuse 5461500 "$mergeObjects is not supported with a removable window")
   | "$count" ->
     if arg <> Document [] then refuse (if window then 9 else 14) "$count takes no arguments, i.e. $count:{}";
     { take = Fun.id; make = (fun _ -> Fold.count ()); slide = Slide.count }
   | "$firstN" -> input ~wrong:5787801 first
   | "$lastN" -> input ~wrong:5787801 (several Fold.last_n last)
-  | "$minN" -> input ~wrong:5787900 (several Fold.min_n Slide.min_n)
-  | "$maxN" -> input ~wrong:5787900 (several Fold.max_n Slide.max_n)
+  | "$minN" -> input ~wrong:5787900 (several (Fold.min_n ?collation) (Slide.min_n ?collation))
+  | "$maxN" -> input ~wrong:5787900 (several (Fold.max_n ?collation) (Slide.max_n ?collation))
   | "$top" -> ranked ~many:false ~last:false
   | "$topN" -> ranked ~many:true ~last:false
   | "$bottom" -> ranked ~many:false ~last:true

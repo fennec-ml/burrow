@@ -84,6 +84,11 @@ Where one transaction writes many documents, what they have in the indexes waits
 ends. Then it goes down in the order of the index: each page is written once, and gets full. An index that lets a key be there once cannot wait, for the next
 document has to know.
 
+`$out` and `$merge` write while the pipeline still reads, so that a large result is never in memory as a whole. Only a pipeline that reads what its
+`$merge` writes, or what its transaction has written before, comes to its end first. An update or a removal of many reads some
+of them, writes those, and goes on behind them. Where an index leads to them, in which a change can move them, it knows the keys of all before it changes the
+first.
+
 A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context,
 or by its thread where there is no scheduler.
 
@@ -101,6 +106,26 @@ match, the plan has a second one, for when that takes too long.
 `Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only the
 fields they name. Those that are equal in an order come as the index has them, for MongoDB promises nothing there; in memory they come as they were inserted.
 
+## Places
+
+An index of places is like all others, with the number of a square as its key. The earth is put on the faces of a cube, each face is divided into four
+squares, each of these into four again, and so on 28 times, down to some centimetres. `Cell` numbers them so that all that is in a square has numbers
+next to each other: a square is a range of keys. A `2d` index is the same with a single face, which counts in degrees or in whatever a program measures
+in. A point is one entry, that of the smallest square it is in. What is no point has an entry for each of a few squares that cover it, which also says
+whether it has all of that square.
+
+- **Inside of an area.** `Area` is a circle, a box or a polygon, prepared for many questions. `Cover` divides squares until they fit it well, and
+  `Covered` makes ranges of them, more of them if the first few have many entries. What is in a square that is wholly inside is not looked at any more,
+  so a count of many places reads hardly a document. The others are tested one by one.
+- **From near to far.** `lib/raw/near.c` has a heap of squares, entries and documents, each with the least distance that anything in it can have. The
+  nearest is taken out again and again: for a square come its parts or its entries, for an entry its document, and a document is the next one of the
+  answer. So the first twenty cost about as much among a million as among a thousand. With `{category: 1, place: "2dsphere"}` a search begins at each
+  category that is asked for, all in one heap. A cursor needs the last distance and key and nothing else to go on behind them.
+
+What is on a border is decided as MongoDB does it, which was found out by asking it. A point counts as a square of a centimetre there, edges are great
+circles, and on which side of an edge a point is never stays open (`Side`, `Ring`, `Leaf`). C decides about what is clearly away from every border, and
+leaves the rest to `Geo`. Distances are rounded alike on every machine and in JavaScript (`Globe.products`), or two places could change their order.
+
 ## In C
 
 `lib/raw` does the work of a read where the documents lie, in the map of the file: it walks an index or a collection by the leaf, looks the
@@ -111,7 +136,8 @@ what is to be done, and C reads them. When it comes to something that it does no
 not sure, and OCaml decides about that document, or does the whole of it. So a new operator is written once, and told to C when it is worth it.
 `test/raw` gives both the same random documents and selectors and compares.
 
-- A pointer into the map is good until the transaction ends, and in one that writes until its next write. `Store.hold` ties the memory of C to it.
+- A pointer into the map is good until the transaction ends, but into what that has written itself only until its next write. `Store.hold` ties the
+  memory of C to it.
 - A pointer into a value of OCaml does not outlive the call, for the collector moves values.
 - No call works on more than some thousand documents, since the other domains wait for it when they collect garbage.
 - No length that is read from a document is trusted.
@@ -200,6 +226,6 @@ That makes it a quarter smaller than a page of OCaml with the same.
 | `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. And processes are killed while they write. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |
-| `test/js` | The browser: a page of OCaml, and the npm package with its types. `@test/js/registry` installs it beside TypeScript, a bundler and `bson`, for which it needs the network, and `@test/js/speed` compares it with mingo. |
+| `test/js` | The browser: a page of OCaml, and the npm package with its types. `driver.mjs` is a program for MongoDB's driver, and `driver.txt` what that answered it. `@test/js/registry` installs it beside TypeScript, a bundler and `bson`, for which it needs the network, and `@test/js/speed` compares it with mingo. |
 
 What needs a `mongod`, `mongosh` or Node.js is skipped where there is none.

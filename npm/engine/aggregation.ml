@@ -13,7 +13,7 @@ let of_collection c stages ~named =
   match docs with Ok docs -> docs | Error e -> raise e
 
 let of_objects objects stages ~named =
-  let read name =
+  let read ?only:_ name =
     let all = lazy (named name) in
     fun selector -> List.to_seq (List.filter Query.Matcher.(matches (compile selector)) (Lazy.force all))
   in

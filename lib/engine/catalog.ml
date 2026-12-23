@@ -18,6 +18,7 @@ type collection = {
   mutable life : int;
   mutable long_ids : bool;
   mutable indexes : index list;
+  mutable collation : Query.Collation.t option;
   mutable validation : Validation.t option;
   mutable kind : Kind.t;
   mutable images : bool;
@@ -38,7 +39,7 @@ type t = {
   mutable generation : string;
 }
 
-type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option }
+type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option; collation : Query.Collation.t option }
 
 type +'m work = {
   txn : 'm Store.txn;
@@ -49,6 +50,7 @@ type +'m work = {
   mutable log : Oplog.added;
   mutable touched : (collection * Live.written list option) list;
   mutable kept : int;
+  mutable texts : Text_writer.t;
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
@@ -65,7 +67,7 @@ type +'m work = {
   constraint 'm = [< `R | `W ]
 
 let work ?(log = Oplog.nothing) txn =
-  { txn; created = []; gone = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None;
+  { txn; created = []; gone = []; kinds = []; built = []; log; touched = []; kept = 0; texts = Text_writer.none; undo = []; after = []; pace = None; effort = None; hint = None;
     clash = None; invalid = None; misfit = None; unchecked = false; verbatim = false; written = 0; gathered = [] }
 
 (* ---- what has changed -------------------------------------------------------------------------------- *)
@@ -90,6 +92,12 @@ let changed w c ?before ?after () =
     | _ -> touch w c None)
 
 let changed_much w c = touch w c None
+
+let write_texts w =
+  if w.texts != Text_writer.none then begin
+    Text_writer.write w.texts;
+    w.texts <- Text_writer.none
+  end
 
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
@@ -155,7 +163,7 @@ let announce t w =
 (* [c] as it is in this transaction, or under another name *)
 let save_collection t w ?name c =
   let own = [ ("table", Bson.Int c.number); ("longIds", Bool c.long_ids); ("uuid", Binary { subtype = 4; data = c.uuid }) ] in
-  let options = Bson.fields (Create_options.all (kind w c) ~images:c.images c.validation) in
+  let options = Bson.fields (Create_options.all ?collation:c.collation (kind w c) ~images:c.images c.validation) in
   Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options)));
   announce t w
 
@@ -176,8 +184,8 @@ let new_uuid () =
   Bytes.unsafe_to_string bytes
 
 let nothing t name =
-  { name; records = None; number = 0; listed = false; life = 0; long_ids = false; indexes = []; validation = None; kind = Kind.ordinary; images = false; uuid = new_uuid ();
-    live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0 }
+  { name; records = None; number = 0; listed = false; life = 0; long_ids = false; indexes = []; collation = None; validation = None; kind = Kind.ordinary;
+    images = false; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0 }
 
 let existing ?within t name =
   let is_there c = match within with Some w -> is_there w c | None -> c.listed in
@@ -200,6 +208,7 @@ let forget c =
   c.listed <- false;
   c.records <- None;
   c.indexes <- [];
+  c.collation <- None;
   c.validation <- None;
   c.kind <- Kind.ordinary;
   c.images <- false;
@@ -226,7 +235,8 @@ let load t txn =
         c.records <- Store.existing txn (documents_table c.number);
         Option.iter (know t c.number) c.records;
         c.long_ids <- flag doc "longIds";
-        c.validation <- Validation.of_options doc;
+        c.collation <- Create_options.collation doc;
+        c.validation <- Option.map (Validation.collated c.collation) (Validation.of_options doc);
         c.kind <- Kind.of_options doc;
         c.images <- Create_options.has_images doc;
         c.uuid <- (match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid);
@@ -243,7 +253,7 @@ let load t txn =
       match List.find_opt (fun (c, _) -> c.name = coll) listed with
       | None -> ()
       | Some (_, indexes) ->
-        let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
+        let spec = Query.Key.of_description ~stored:true (part "spec") and flags = part "flags" in
         let number = number_in doc in
         let table = Option.get (Store.existing txn (entries_table number)) in
         let arrays = List.map (function Bson.Int n -> n | _ -> -1) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
@@ -290,6 +300,10 @@ let create t w c =
     w.after <- after :: w.after;
     table
 
+let clear_index w index =
+  w.texts <- Text_writer.without w.texts index.table;
+  Store.clear w.txn index.table
+
 (* its table and those of its indexes are another's then, or empty *)
 let strike t w c =
   List.iter (fun i -> ignore (Store.del w.txn t.meta (index_key c.name i.spec.name))) c.indexes;
@@ -302,14 +316,14 @@ let strike t w c =
 let drop t w c =
   settle w;
   Option.iter (Store.clear w.txn) (table w c);
-  List.iter (fun i -> Store.clear w.txn i.table) c.indexes;
+  List.iter (clear_index w) c.indexes;
   strike t w c
 
 (* The indexes are usable, and [into] is not listed, or dropped in the same transaction. *)
 let rename t w c into =
   if is_there w into then refuse_gone w into;
   let table = create t w c and kind = kind w c in
-  let { number; long_ids; validation; images; uuid; indexes; _ } = c in
+  let { number; long_ids; collation; validation; images; uuid; indexes; _ } = c in
   Option.iter (Store.put w.txn t.meta (tally_key into.name)) (Store.get w.txn t.meta (tally_key c.name));
   save_collection t w ~name:into.name c;
   List.iter (save_index t w into ~ready:true) indexes;
@@ -320,6 +334,7 @@ let rename t w c into =
     into.records <- Some table;
     into.number <- number;
     into.long_ids <- long_ids;
+    into.collation <- collation;
     into.validation <- validation;
     into.kind <- kind;
     into.images <- images;
@@ -329,24 +344,23 @@ let rename t w c into =
   in
   w.after <- after :: w.after
 
-let set_validation t w c v =
+(* [now] is one of its options, which only writers go by *)
+let set t w c ~was ~now assign =
   ignore (create t w c);
-  let was = c.validation in
-  c.validation <- v;
-  w.undo <- (fun () -> c.validation <- was) :: w.undo;
+  assign now;
+  w.undo <- (fun () -> assign was) :: w.undo;
   save_collection t w c
+
+let set_validation t w c v = set t w c ~was:c.validation ~now:(Option.map (Validation.collated c.collation) v) (fun v -> c.validation <- v)
+let set_images t w c images = set t w c ~was:c.images ~now:images (fun images -> c.images <- images)
+
+(* before anybody else knows of the collection *)
+let set_collation t w c collation = set t w c ~was:c.collation ~now:collation (fun collation -> c.collation <- collation)
 
 let set_uuid w c uuid =
   let was = c.uuid in
   c.uuid <- uuid;
   w.undo <- (fun () -> c.uuid <- was) :: w.undo
-
-let set_images t w c images =
-  ignore (create t w c);
-  let was = c.images in
-  c.images <- images;
-  w.undo <- (fun () -> c.images <- was) :: w.undo;
-  save_collection t w c
 
 (* Readers go by it, so it is known to this transaction alone until that is committed. *)
 let set_kind t w c kind =
@@ -402,7 +416,7 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
 
 let empty_index t w c index =
   settle w;
-  Store.clear w.txn index.table;
+  clear_index w index;
   let empty = { index with arrays = List.map (fun _ -> 0) index.spec.fields; cut = false; ready = false } in
   save_index t w c empty ~ready:true;
   set_indexes w c (List.map (fun i -> if i == index then empty else i) c.indexes);
@@ -411,10 +425,12 @@ let empty_index t w c index =
 
 let drop_index t w c index =
   settle w;
-  Store.clear w.txn index.table;
+  clear_index w index;
   ignore (Store.del w.txn t.meta (index_key c.name index.spec.name));
   announce t w;
-  set_indexes w c (List.filter (fun i -> i != index) c.indexes)
+  set_indexes w c (List.filter (fun i -> i != index) c.indexes);
+  (* for a cursor that goes on with it *)
+  w.after <- (fun () -> index.ready <- false) :: w.after
 
 (* Its entries stay: this is for what they do not depend on. *)
 let set_spec t w c index spec =

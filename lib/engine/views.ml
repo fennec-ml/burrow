@@ -12,6 +12,11 @@ let below catalog w c =
   in
   go 1 c []
 
+let vars w (c : Catalog.collection) vars =
+  let vars = Vars.within c.collation vars in
+  if is_one w c && not (Collation.same vars.collation c.collation) then Refused.refuse 167 "Cannot override a view's default collation";
+  { vars with said = true }
+
 let refuse w (c : Catalog.collection) = if is_one w c then Refused.refuse 166 "%s is a view, not a collection" c.name
 
 (* ---- what there can be ----------------------------------------------------------------------------- *)
@@ -28,6 +33,18 @@ and read_by : Bson.t -> string list = function
 
 and within spec = others (Option.value ~default:[] (Bson.get_list spec "pipeline"))
 
+let read_from (view : Kind.view) = view.on :: others view.pipeline
+
+let all_read catalog w names =
+  let rec add known name =
+    if List.mem name known then known
+    else
+      match Option.map (Catalog.kind w) (Catalog.existing ~within:w catalog name) with
+      | Some (View view) -> List.fold_left add (name :: known) (read_from view)
+      | _ -> name :: known
+  in
+  List.fold_left add [] names
+
 let check_stages ~shown name pipeline =
   let writes n : Bson.t -> unit = function
     | Document [ (("$out" | "$merge") as stage, _) ] ->
@@ -35,17 +52,35 @@ let check_stages ~shown name pipeline =
         stage n (shown name)
     | _ -> ()
   in
-  List.iteri writes pipeline;
-  (match pipeline with
-   | Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 167 "$changeStream cannot be used in a view definition"
-   | _ -> ());
-  ignore (Aggregate.compile pipeline)
+  let compiled () =
+    List.iteri writes pipeline;
+    (match pipeline with
+     | Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 167 "$changeStream cannot be used in a view definition"
+     | _ -> ());
+    Aggregate.compile pipeline
+  in
+  match compiled () with
+  | _ -> ()
+  | exception Refused.Refused (code, why) when code <> 40324 -> Refused.refuse code "Invalid pipeline for view %s :: caused by :: %s" (shown name) why
 
-let check catalog w ?(shown = Fun.id) root (view : Kind.view) =
+(* Views that read from each other have the same collation. *)
+let check_collation catalog w ~shown root view collation =
+  let is_other (c : Catalog.collection) = c.name <> root && not (Collation.same c.collation collation) in
+  let refuse_if why reads =
+    let refuse (c : Catalog.collection) =
+      match Catalog.kind w c with View other when is_other c && reads c.name other -> Refused.refuse 167 "View %s has %s view %s" (shown root) why (shown c.name) | _ -> ()
+    in
+    List.iter refuse (Catalog.all catalog)
+  in
+  refuse_if "conflicting collation with" (fun name _ -> List.mem name (read_from view));
+  refuse_if "a collation that does not match the collation of" (fun _ other -> List.mem root (read_from other))
+
+let check catalog w ?(shown = Fun.id) ?collation root (view : Kind.view) =
   check_stages ~shown root view.pipeline;
+  check_collation catalog w ~shown root view collation;
   let known = Hashtbl.create 8 in
   (* how many views are above each other from here down; [path] is how it came here, the last first *)
-  let rec height path (view : Kind.view) = 1 + List.fold_left (fun n name -> max n (height_of path name)) 0 (view.on :: others view.pipeline)
+  let rec height path (view : Kind.view) = 1 + List.fold_left (fun n name -> max n (height_of path name)) 0 (read_from view)
   and height_of path name =
     if List.mem name path then Refused.refuse 5 "View cycle detected: %s" (String.concat " => " (List.map shown (root :: name :: path)));
     match Hashtbl.find_opt known name with
