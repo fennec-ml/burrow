@@ -51,12 +51,16 @@ type reading = {
 }
 
 let put r path node =
-  let meets rest = refuse (if rest = [] then 31250 else 31249) "Path collision at %s" (String.concat "." path) in
+  let joined = String.concat "." in
+  let meets = function
+    | [] -> refuse 31250 "Path collision at %s" (joined path)
+    | rest -> refuse 31249 "Path collision at %s remaining portion %s" (joined path) (joined rest)
+  in
   r.chosen <- insert ~meets r.chosen path node
 
-let tells r stay ~else_ why = if r.stay = Some (not stay) then refuse else_ "%s projection" why else r.stay <- Some stay
-let includes r = tells r false ~else_:31253 "Cannot do inclusion in exclusion"
-let excludes r = tells r true ~else_:31254 "Cannot do exclusion in inclusion"
+let tells r stay refused = if r.stay = Some (not stay) then refused () else r.stay <- Some stay
+let includes r name = tells r false (fun () -> refuse 31253 "Cannot do inclusion on field %s in exclusion projection" name)
+let excludes r name = tells r true (fun () -> refuse 31254 "Cannot do exclusion on field %s in inclusion projection" name)
 let has_matched r = List.exists (fun (_, cut) -> cut = Matched) r.cut
 
 (* a double loses its fraction and a decimal is rounded; no array has more than a billion elements *)
@@ -80,7 +84,7 @@ let matched r before name (v : Bson.t) =
   if name = "" then refuse 5392900 "Projection on field .$ is invalid";
   let path = before @ Path.names name in
   put r path Keep;
-  includes r;
+  includes r (name ^ ".$");
   r.cut <- (path, Matched) :: r.cut
 
 let element r path (v : Bson.t) =
@@ -108,7 +112,7 @@ let operator r path op operand =
     if not (exists op) then refuse 31325 "Unknown expression %s" op;
     if r.stay = Some true then refuse 31252 "Cannot use expression other than $meta in exclusion projection";
     put r path (compute ());
-    includes r
+    r.stay <- Some false
   in
   match op with
   | "$elemMatch" -> if r.stage then refuse 168 "Cannot use $elemMatch in this context" else element r path operand
@@ -127,7 +131,7 @@ let rec field r before (name, (v : Bson.t)) =
   | Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _ ->
     let path = path () and keep = Expr.truthy v in
     put r path (if keep then Keep else Drop);
-    if path = [ "_id" ] then r.id <- keep else if keep then includes r else excludes r
+    if path = [ "_id" ] then r.id <- keep else if keep then includes r name else excludes r name
   | Document [] -> refuse 51270 "Invalid empty sub-projection: %s" name
   | Document [ (op, operand) ] when Bson.is_operator_key op && not (Path.is_reference (Path.top op)) -> operator r (path ()) op operand
   | Document fields ->
@@ -137,7 +141,7 @@ let rec field r before (name, (v : Bson.t)) =
   | v ->
     let value = r.compute v in
     put r (path ()) (Compute value);
-    tells r false ~else_:31310 "Cannot use an expression in an exclusion"
+    tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
 let computed ?(vars = []) ?late () =
   let vars = Expr.at_one_time vars in

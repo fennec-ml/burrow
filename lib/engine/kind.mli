@@ -18,6 +18,10 @@ type series = { time : string; meta : string option; span : span; expire_after :
 
 type t = private Ordinary | View of view | Capped of capped | Clustered of clustered | Series of series
 
+val profile : string
+(** The name ["system.profile"]. What has been done to the others is written down there. Its documents have no [_id], as those of
+    MongoDB, and nothing in the log tells of them. *)
+
 (** {2 Making one}
 
     @raise Query.Refused.Refused for what MongoDB refuses in itself, but not for what it depends on, as the collections that a

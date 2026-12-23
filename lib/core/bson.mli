@@ -14,7 +14,7 @@ type t =
   | String of string
   | Document of (string * t) list  (** ordered fields, [name → value] *)
   | Array of t list
-  | Object_id of string  (** a 24-character hex string *)
+  | Object_id of string  (** 24 hexadecimal digits, whose letters are small: see {!oid} *)
   | Date of int64  (** milliseconds since the Unix epoch *)
   | Timestamp of { t : int; i : int }  (** BSON timestamp: seconds [t] + ordinal [i] *)
   | Binary of { subtype : int; data : string }  (** [data] is the bytes themselves *)
@@ -39,7 +39,7 @@ val null : t
 val date : int64 -> t
 
 val oid : string -> t
-(** Not checked, unlike {!object_id_of_string}. *)
+(** An ObjectId from its digits. They are not checked, unlike by {!object_id_of_string}. *)
 
 val object_id_of_string : string -> t option
 (** [None] unless it is 24 hexadecimal digits. *)

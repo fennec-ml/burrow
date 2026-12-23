@@ -16,7 +16,7 @@ let patience = 2.
 let in_time limit job wait =
   Eio.Fiber.first wait (fun () ->
       Eio_unix.sleep limit;
-      if Raw.waits job then unreachable "all connections were busy for too long";
+      if Raw.take_back job then unreachable "all connections were busy for too long";
       Eio.Fiber.await_cancel ())
 
 let connect ~sw address =
@@ -48,8 +48,7 @@ let refusal d = Query.Refused.Refused (number d "code", Option.value ~default:"t
 
 (* What it says of single writes is part of the answer. A transaction can be done again as long as its end is not in doubt, also if
    it was a new connection that broke at once, of which libmongoc says no more than that. *)
-let understood t ~within (o : Raw.outcome) =
-  let answer = Codec.decode o.answer in
+let understood t ~within ({ answer; _ } as o : Raw.outcome) =
   heard t (stamp answer "operationTime");
   let error =
     match (o.whose, Bson.get answer "writeConcernError") with

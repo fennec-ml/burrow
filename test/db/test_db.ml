@@ -17,14 +17,39 @@ let some = doc [ ("n", Bson.int 1) ]
 let every = doc []
 
 let%test_unit "the contract, in memory" = (let db = in_memory () in Contract.run db; Contract.undone db)
-let%test_unit "the contract, in memory, under a scheduler" = Eio_main.run (fun _ -> Contract.run (in_memory ()))
-let%test_unit "the contract, on disk" = on_disk (fun ~dir:_ db -> Contract.run db; Contract.undone db)
+let%test_unit "the contract, in memory, under a scheduler" = Eio_main.run (fun _ -> let db = in_memory () in Contract.run db; Contract.together db)
+let%test_unit "the contract, on disk" = on_disk (fun ~dir:_ db -> Contract.run db; Contract.undone db; Contract.together db)
 
 let%test_unit "a collection is the same one however often it is opened" =
   let db = in_memory () in
   ignore (insert (collection db "a") some);
   equal "seen through another handle" 1 (count (collection db "a") every);
   equal "another database is another one" 0 (count (collection (in_memory ()) "a") every)
+
+(* [inside] is a transaction that waits, after it has written, until [meanwhile] is over *)
+let while_open c ~inside ~meanwhile =
+  let written, tell_written = Eio.Promise.create () and go_on, let_go = Eio.Promise.create () in
+  Eio.Fiber.both
+    (fun () -> transaction (fun () -> ignore (insert c some); Eio.Promise.resolve tell_written (); Eio.Promise.await go_on; inside ()))
+    (fun () -> Eio.Promise.await written; meanwhile (); Eio.Promise.resolve let_go ())
+
+let%test_unit "in memory several transactions are open at the same time, and none sees what another one writes" =
+  Eio_main.run @@ fun _ ->
+  let c = collection (in_memory ()) "a" in
+  while_open c
+    ~inside:(fun () -> equal "its own, and nothing that came later" 1 (count c every))
+    ~meanwhile:(fun () ->
+      equal "nothing of an open one" 0 (count c every);
+      transaction (fun () -> ignore (insert c some); equal "nor in another" 1 (count c every));
+      ignore (insert c some));
+  equal "all of them are there" 3 (count c every)
+
+let%test_unit "one that fails takes nothing with it that others have written" =
+  Eio_main.run @@ fun _ ->
+  let c = collection (in_memory ()) "a" in
+  let kept = doc [ ("_id", Bson.str "kept") ] in
+  (try while_open c ~inside:(fun () -> raise Exit) ~meanwhile:(fun () -> ignore (insert c kept)) with Exit -> ());
+  equal "only its own is gone" [ kept ] (find c (Backend.query ()))
 
 let%test_unit "a transaction does not reach into a second database on disk" =
   on_disk (fun ~dir db ->

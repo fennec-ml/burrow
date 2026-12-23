@@ -2,12 +2,14 @@
  (names
   test_changes
   test_commands
+  test_databases
   test_explain
   test_failing
   test_frame
   test_indexes
   test_login
   test_mongosh
+  test_profiler
   test_replication
   test_refusals
   test_replica_set

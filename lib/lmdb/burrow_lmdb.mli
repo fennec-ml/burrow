@@ -19,6 +19,10 @@ external env_open : string -> map_size:int -> max_dbs:int -> max_readers:int -> 
 external env_close : env -> unit = "burrow_env_close"
 (** Also when it raises: then what was written last did not come to the disk. *)
 
+external env_destroy : env -> next:int -> bool = "burrow_env_destroy"
+(** Closes it, and deletes its files unless another process has them open, or somebody has written since the next transaction
+    was to have the number [next]. *)
+
 external newest : env -> int = "burrow_env_newest"
 (** The number of the last transaction that wrote something. *)
 

@@ -15,11 +15,11 @@ val next : string -> int -> int
 
 val previous : string -> int -> int
 
-val points : string -> int -> int
-(** The number of characters before a byte. *)
+val points : ?from:int -> string -> int -> int
+(** The number of characters before a byte, counted from the beginning or from another one. *)
 
-val offset : string -> int -> int
-(** The byte at which a character begins, counted from 0; the text's length when there are not that many. *)
+val offset : ?from:int -> string -> int -> int
+(** The byte at which a character begins, counted alike; the text's length when there are not that many. *)
 
 val is_at : string -> string -> int -> bool
 
