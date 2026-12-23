@@ -156,4 +156,23 @@ let%test_unit "what was being done when a document got in the way is told" =
     (fun command -> check_raises "nothing was being done yet" is_plain (fun () -> run command))
     [ [ ("count", s "c"); ("query", unknown) ]; [ ("find", s "c"); ("filter", unknown) ]; [ ("count", s "v"); ("query", unknown) ] ]
 
+let%test_unit "why a document could not be merged" =
+  with_client @@ fun _ run ->
+  let doc id a = d [ ("_id", i id); ("a", i a) ] in
+  ignore (run [ ("insert", s "from"); ("documents", l [ doc 1 1 ]) ]);
+  ignore (run [ ("insert", s "into"); ("documents", l [ doc 1 5; doc 2 1 ]) ]);
+  ignore (run [ ("createIndexes", s "into"); ("indexes", l [ d [ ("key", d [ ("a", i 1) ]); ("name", s "a_1"); ("unique", Bool true) ] ]) ]);
+  let says code expected ?(before = []) how =
+    let merge = d [ ("$merge", d (("into", s "into") :: how)) ] in
+    let expected = "Executor error during aggregate command on namespace: t.from :: caused by :: $merge " ^ expected in
+    check_raises expected
+      (function Query.Refused.Refused (c, why) -> (c = code && String.starts_with ~prefix:expected why) || fail why | _ -> false)
+      (fun () -> run [ ("aggregate", s "from"); ("pipeline", l (before @ [ merge ])); ("cursor", d []) ])
+  in
+  says 11000 "with whenMatched: fail found an existing document with the same values for the 'on' fields :: caused by :: E11000" [ ("whenMatched", s "fail") ];
+  let new_id = [ d [ ("$set", d [ ("_id", i 9) ]) ] ] in
+  says 11000 "failed due to a DuplicateKey error :: caused by :: E11000" ~before:new_id [ ("whenMatched", s "fail") ];
+  says 11000 "failed due to a DuplicateKey error :: caused by :: Plan executor error during update :: caused by :: E11000" [];
+  says 66 "failed to update the matching document, did you attempt to modify the _id or the shard key?" [ ("on", s "a") ]
+
 let () = exit (run ())

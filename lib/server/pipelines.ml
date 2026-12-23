@@ -46,7 +46,8 @@ let databases (ask : Ask.t) =
   | Document [ ("$changeStream", spec) ] :: _ when Bson.get spec "allChangesForCluster" = Some (Bool true) -> [ "*" ]
   | _ -> List.sort_uniq String.compare [ ask.db; (target ask).db ]
 
-let output_of stages = match List.rev stages with Bson.Document [ ((("$out" | "$merge") as name), _) ] :: _ -> Some name | _ -> None
+let last stages = match List.rev stages with [] -> Bson.Document [] | last :: _ -> last
+let output_of stages = match last stages with Document [ ((("$out" | "$merge") as name), _) ] -> Some name | _ -> None
 let writes ask = output_of (stages ask) <> None
 
 (* the levels that stages go with *)
@@ -77,19 +78,7 @@ let check_cursor (ask : Ask.t) =
 
 (* ---- writing what comes out ------------------------------------------------------------------------------- *)
 
-let refuse_capped ask c =
-  match Engine.kind c with Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" (Ask.namespace ask (Engine.name c)) | _ -> ()
-
-let written ask ~ns (output : Output.t) f =
-  let there = target ask and stage = output_of (stages ask) in
-  let is_there = Option.map snd (Ask.existing there output.into) in
-  if stage = Some "$merge" then Option.iter (Ask.no_view there) is_there;
-  let write () =
-    if stage = Some "$out" then Option.iter (refuse_capped there) is_there;
-    Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx))
-  in
-  Batches.during ("aggregate command on namespace: " ^ ns) write;
-  Batches.made ask ~ns []
+let written ask ~ns output f = Written.by (target ask) ~ns (last (stages ask)) output f; Batches.made ask ~ns []
 
 let internal (ask : Ask.t) name =
   let db = (target ask).db in
@@ -98,11 +87,11 @@ let internal (ask : Ask.t) name =
 
 (* The last stage writes what [read] gives for the others. *)
 let read_first ask ~ns ?vars stages read =
-  let last, before = match List.rev stages with [] -> ([], []) | last :: before -> ([ last ], List.rev before) in
+  let before, last = match List.rev stages with [] -> ([], []) | last :: before -> (List.rev before, [ last ]) in
   match Aggregate.output (Aggregate.compile ?vars last) with
   | None ->
     let understood () = ignore (Aggregate.compile ?vars stages) in
-    Batches.made ask ~ns (Batches.during ("aggregate command on namespace: " ^ ns) ~understood (fun () -> read stages))
+    Batches.made ask ~ns (Batches.during (Batches.command "aggregate" ns) ~understood (fun () -> read stages))
   | Some output ->
     let docs = List.to_seq (read before) in
     written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)

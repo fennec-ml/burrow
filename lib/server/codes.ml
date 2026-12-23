@@ -16,7 +16,7 @@ let names =
     (166, "CommandNotSupportedOnView"); (167, "OptionNotSupportedOnView"); (168, "InvalidPipelineOperator"); (171, "CannotIndexParallelArrays");
     (175, "QueryPlanKilled"); (181, "AmbiguousIndexKeyPattern"); (182, "InvalidViewDefinition"); (183, "ClientMetadataMissingField");
     (184, "ClientMetadataAppNameTooLarge"); (185, "ClientMetadataDocumentTooLarge"); (186, "ClientMetadataCannotBeMutated"); (189, "PrimarySteppedDown");
-    (197, "InvalidIndexSpecificationOption"); (205, "ClusterTimeFailsRateLimiter"); (206, "NoSuchSession"); (207, "InvalidUUID"); (211, "KeyNotFound");
+    (197, "InvalidIndexSpecificationOption"); (203, "ShardingStateNotInitialized"); (205, "ClusterTimeFailsRateLimiter"); (206, "NoSuchSession"); (207, "InvalidUUID"); (211, "KeyNotFound");
     (217, "IncompleteTransactionHistory"); (222, "CloseChangeStream"); (223, "IllegalOpMsgFlag"); (224, "QueryFeatureNotAllowed");
     (225, "TransactionTooOld"); (234, "RetryChangeStream"); (237, "CursorKilled"); (238, "NotImplemented"); (241, "ConversionFailure");
     (246, "SnapshotUnavailable"); (251, "NoSuchTransaction"); (256, "TransactionCommitted"); (257, "TransactionTooLarge");

@@ -99,7 +99,7 @@ let count_limit cmd =
 (* of a command that gives no cursor *)
 let over_documents (ask : Ask.t) query f =
   let understood () = ignore (Matcher.compile query) in
-  Batches.during (Printf.sprintf "%s command on namespace: %s" ask.name (Ask.namespace ask (Ask.collection ask))) ~understood f
+  Batches.during (Batches.command ask.name (Ask.namespace ask (Ask.collection ask))) ~understood f
 
 let counting query ~skip ~limit = Aggregate.of_find ~skip ~limit query @ [ Bson.doc [ ("$count", Bson.str "n") ] ]
 let counted = function doc :: _ -> Option.value ~default:0 (Bson.get_int doc "n") | [] -> 0
