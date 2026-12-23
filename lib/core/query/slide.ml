@@ -8,13 +8,24 @@ let of_fold make () =
 
 (* ---- numbers -------------------------------------------------------------------------------- *)
 
-(* a sum of longs that fits is an int here *)
+(* A sum that was a double once, or is no long, is whole again as soon as all its numbers are, but no more exact than that double.
+   It is an int if it fits. *)
 let total result () =
-  let t = Total.make () in
-  { add = Total.add t; remove = Total.remove t; result = (fun () -> match result t with Bson.Int64 n -> Num.of_int64 n | v -> v) }
+  let t = Total.make () and widest = ref 0 in
+  let add (v : Bson.t) =
+    widest := Int.max !widest (match v with Decimal128 _ -> 2 | Float _ -> 1 | _ -> 0);
+    Total.add t v
+  in
+  let sum () =
+    if not (Total.is_whole t) then Total.sum t
+    else
+      let sum = if !widest = 1 then Bson.Float (Total.double t) else Total.sum t in
+      Option.fold ~none:sum ~some:Num.of_int64 (Num.to_long sum)
+  in
+  { add; remove = Total.remove t; result = (fun () -> result t (sum ())) }
 
-let sum = total Total.sum
-let average = total (fun t -> if Total.count t = 0 then Null else Num.over (Total.sum t) (Int (Total.count t)))
+let sum = total (fun _ sum -> sum)
+let average = total (fun t sum -> match Total.count t with 0 -> Null | n -> Num.over sum (Int n))
 
 let count () =
   let n = ref 0 in
@@ -37,7 +48,13 @@ let deviation ~sample () =
   in
   let result () : Bson.t =
     let by = if sample then !n -. 1. else !n in
-    if !wild > 0 || by <= 0. then Null else if !n = 1. then Int 0 else Float (sqrt (Float.max 0. (Total.float !squares) /. by))
+    if !wild > 0 || by <= 0. then Null
+    else if !n = 1. || Total.float !squares < 0. then begin
+      (* what is left there came from rounding *)
+      squares := Total.floats ();
+      Int 0
+    end
+    else Float (sqrt (Total.float !squares /. by))
   in
   { add = change 1.; remove = change (-1.); result }
 
@@ -137,7 +154,7 @@ let derivative ~unit () =
   in
   let result () : Bson.t =
     let size = Sorted.size points in
-    if size < 2 then Null
+    if size = 0 then Null
     else begin
       let x1, y1 = Sorted.get points 0 and x2, y2 = Sorted.get points (size - 1) in
       let x = x_of "$derivative" ~unit ~codes:(5624900, 5624901, 5624902) in
@@ -165,8 +182,8 @@ let integral ~unit () =
     if Sorted.size points > 1 then Total.remove sum (area p (Sorted.get points 1));
     Sorted.remove points p
   in
-  let result () =
-    let area : Bson.t = if Sorted.size points < 2 then Int 0 else Total.sum sum in
-    match unit with None -> area | Some unit -> Num.over area (Float unit)
+  let result () : Bson.t =
+    let area = match Sorted.size points with 0 -> Fold.missing | 1 -> Int 0 | _ -> Total.sum sum in
+    match unit with _ when area == Fold.missing -> Null | None -> area | Some unit -> Num.over area (Float unit)
   in
   { add; remove; result }

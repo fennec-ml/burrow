@@ -150,18 +150,19 @@ let min_max_scaler ?vars arg window order : output =
    | Documents (By low, _) | Range (By low, _, _) when Bson.compare low (Int 0) > 0 -> refuse 9 "The window of $minMaxScaler must contain the current document"
    | Documents (_, By high) | Range (_, By high, _) when Bson.compare high (Int 0) < 0 -> refuse 9 "The window of $minMaxScaler must contain the current document"
    | _ -> ());
+  let wrong = match window with Documents (Unbounded, _) -> 10487001 | Range (Unbounded, _, _) -> 10487004 | _ -> 10487000 in
   let take doc =
     let v = Expr.run input doc in
-    if Num.is_number v then v else refuse 10487001 "'input' argument to $minMaxScaler must evaluate to a number"
+    if Num.is_number v then v else refuse wrong "'input' argument to $minMaxScaler must evaluate to a number"
   in
   let end_ pick = over window order ~take pick in
   let least = end_ Slide.min and greatest = end_ Slide.max in
   fun docs ->
     let least = least docs and greatest = greatest docs in
     fun i ->
-      let least = least i and range = Num.minus (greatest i) (least i) in
-      if Bson.compare range (Int 0) = 0 then low
-      else Num.(plus (times (over (minus (take docs.(i)) least) range) (minus high low)) low)
+      let least = least i and greatest = greatest i in
+      if Bson.compare least greatest = 0 then low
+      else Num.(plus (times (over (minus (take docs.(i)) least) (minus greatest least)) (minus high low)) low)
 
 (* ---- what does not take a window ------------------------------------------------------------------------- *)
 
@@ -334,8 +335,7 @@ let set_fields ?vars spec : Flow.stage =
       let docs = ref [] in
       { add = (fun doc -> docs := doc :: !docs); result = (fun () -> Seq.concat_map computed (List.to_seq (partitions (List.rev !docs)))) })
 
-(* Methods are functions of [$setWindowFields], and values are what [$addFields] puts where there is nothing. *)
-let fill ?vars spec : Flow.stage =
+let fill ?vars spec =
   let o = read "$fill" [ "partitionBy"; "partitionByFields"; "sortBy"; "output" ] spec ~wrong:9 in
   let output = Bson.fields (need document o "output") in
   if output = [] then refuse 6050203 "The output field in '$fill' must contain an object with at least one element";
@@ -344,13 +344,7 @@ let fill ?vars spec : Flow.stage =
     | Some _, Some _ -> refuse 6050204 "Maximum one of 'partitionBy' and 'partitionByFields' can be specified in '$fill'"
     | Some (String _ | Document _), None -> any o "partitionBy"
     | Some _, None -> refuse 14 "$fill: 'partitionBy' must be an object or a string"
-    | None, (None | Some []) -> None
-    | None, Some fields ->
-      let field i : Bson.t -> string * Bson.t = function
-        | String path -> ignore (Path.names path); (string_of_int i, String ("$" ^ path))
-        | _ -> refuse 14 "$fill: 'partitionByFields' must be strings"
-      in
-      Some (Document (List.mapi field fields))
+    | None, _ -> ( match paths o "partitionByFields" with [] -> None | paths -> Some (at_paths paths))
   in
   let filled (path, how) =
     let old = Bson.String ("$" ^ path) in
@@ -365,6 +359,7 @@ let fill ?vars spec : Flow.stage =
   in
   let methods, values = List.partition_map Fun.id (List.filter_map filled output) in
   let given name = Option.fold ~none:[] ~some:(fun v -> [ (name, v) ]) in
-  let windows = set_fields ?vars (Bson.doc (given "partitionBy" by @ given "sortBy" (document o "sortBy") @ [ ("output", Bson.doc methods) ])) in
-  let set = Flow.map (Projection.apply (Projection.add_fields ?vars (Bson.doc values))) in
-  Flow.compose [ (if methods = [] then Fun.id else windows); set ]
+  let windows = Bson.doc (given "partitionBy" by @ given "sortBy" (document o "sortBy") @ [ ("output", Bson.doc methods) ]) in
+  (* what it is told of the order has to be right, also if no method needs it *)
+  if methods = [] then ignore (set_fields ?vars windows : Flow.stage);
+  (if methods = [] then [] else [ ("$setWindowFields", windows) ]) @ if values = [] then [] else [ ("$addFields", Bson.doc values) ]

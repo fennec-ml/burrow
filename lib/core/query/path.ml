@@ -25,6 +25,8 @@ let parse path =
   in
   Option.get (go (String.split_on_char '.' path))
 
+let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
+
 let rec exists path ~open_last ~missing test (v : Bson.t) =
   match v with
   | Document fields -> in_fields path ~open_last ~missing test fields

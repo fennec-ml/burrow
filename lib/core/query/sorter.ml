@@ -2,7 +2,7 @@ open Refused
 
 (* lib/raw/sort.c reads these *)
 type field = { name : string; path : Path.t; dir : int }
-type t = { fields : field list; paths : Path.t list; backwards : bool }
+type t = { fields : field list; paths : Path.t list; backwards : bool; whole : bool }
 
 let direction name (v : Bson.t) =
   match v with
@@ -17,7 +17,10 @@ let direction name (v : Bson.t) =
     | None when not (Num.is_number v) -> refuse 15974 "Illegal key in $sort specification: %s: %s" name (Bson.to_string v)
     | _ -> refuse 15975 "$sort key ordering must be 1 (for ascending) or -1 (for descending)")
 
-let make ?(backwards = false) fields = { fields; paths = List.map (fun f -> f.path) fields; backwards }
+(* In a collection an _id is no array. Where a stage makes one of it, an order by nothing else does not look into it. *)
+let make ?(backwards = false) fields =
+  { fields; paths = List.map (fun f -> f.path) fields; backwards; whole = (match fields with [ { name; _ } ] -> name = "_id" | _ -> false) }
+
 
 let compile (spec : Bson.t) =
   let field fields (name, v) =
@@ -30,6 +33,11 @@ let compile (spec : Bson.t) =
   | Document fields when List.compare_length_with fields 32 > 0 -> refuse 13103 "too many compound keys"
   | Document fields -> make (List.rev (List.fold_left field [] fields))
   | _ -> refuse 15973 "the $sort key specification must be an object"
+
+let of_top spec =
+  let t = compile spec in
+  let fields = List.map (fun f -> { f with path = Path.unnumbered f.path }) t.fields in
+  { t with fields; paths = List.map (fun f -> f.path) fields; whole = false }
 
 let of_find (spec : Bson.t) =
   match spec with
@@ -57,10 +65,12 @@ let compare_keys t a b =
   go t.fields a b
 
 let key t doc =
-  match Path.tuples ~parallel:2 t.paths doc with
-  | [ key ] -> key
-  | first :: others -> List.fold_left (fun best key -> if compare_keys t key best < 0 then key else best) first others
-  | [] -> []
+  if t.whole then [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
+  else
+    match Path.tuples ~parallel:2 t.paths doc with
+    | [ key ] -> key
+    | first :: others -> List.fold_left (fun best key -> if compare_keys t key best < 0 then key else best) first others
+    | [] -> []
 
 let keys t doc = List.map2 (fun v f -> (v, f.dir < 0)) (key t doc) t.fields
 let compare t a b = compare_keys t (key t a) (key t b)

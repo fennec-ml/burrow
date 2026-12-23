@@ -63,7 +63,7 @@ let group ?vars (spec : Bson.t) =
 (* ---- $bucket ------------------------------------------------------------------------------ *)
 
 let is_computed : Bson.t -> bool = function
-  | String s -> Bson.is_operator_key s
+  | String s -> String.length s > 1 && s.[0] = '$'
   | Document ((op, _) :: _) -> Bson.is_operator_key op
   | _ -> false
 
@@ -74,11 +74,11 @@ let by_count (by : Bson.t) =
     refuse (match by with String _ -> 40148 | Document _ -> 40147 | _ -> 40149) "the sortByCount field must be defined as a $-prefixed path or an expression";
   Bson.doc [ ("_id", by); one_each ]
 
-let or_count ?vars = function
-  | None -> outputs [ one_each ]
+let or_count = function
+  | None -> [ one_each ]
   | Some fields ->
     if Bson.get fields "_id" <> None then refuse 15948 "a group's _id may only be specified once";
-    outputs ?vars (Bson.fields fields)
+    Bson.fields fields
 
 let ascending bounds =
   let check i bound =
@@ -101,7 +101,7 @@ let bucket ?vars spec =
   let within v = Bson.compare v bounds.(0) >= 0 && Bson.compare v bounds.(last) < 0 in
   let default = Option.map (constant ?vars 40195) (any o "default") in
   if Option.fold ~none:false ~some:within default then refuse 40199 "The $bucket 'default' field must be less than the lowest boundary or greater than or equal to the highest boundary";
-  let outputs = or_count ?vars (document ~wrong:40196 o "output") and value = Expr.compile ?vars by_ in
+  let outputs = outputs ?vars (or_count (document ~wrong:40196 o "output")) and value = Expr.compile ?vars by_ in
   let rec below v low high =
     if high - low = 1 then bounds.(low)
     else
@@ -117,29 +117,35 @@ let bucket ?vars spec =
 
 (* ---- $bucketAuto ---------------------------------------------------------------------------- *)
 
-(* [sorted] are the documents with their values. A bucket takes its share of them, and those that would lie below its upper bound. *)
-let rec shared outputs round sorted ~share ~buckets ?lower from () =
-  let n = Array.length sorted in
-  if from = n then Seq.Nil
+type bucket = { from : int; upto : int; bounds : Bson.t }
+
+(* A bucket takes its share of the values, which are sorted, and those that would lie below its upper bound. *)
+let rec shared round values ~share ~buckets ?lower from =
+  let n = Array.length values in
+  if from = n then []
   else begin
-    let value i = fst sorted.(i) in
     let upto = if buckets = 1 then n else Int.min n (from + share) in
-    let bound = match round with None -> value (upto - 1) | Some round -> round `Up (value (upto - 1)) in
-    let belongs v = let c = Bson.compare v bound in c < 0 || (c = 0 && round = None) in
-    let rec extend i = if i < n && belongs (value i) then extend (i + 1) else i in
+    let bound = match round with None -> values.(upto - 1) | Some round -> round `Up values.(upto - 1) in
+    (* there is no next number above zero, which is its own bound *)
+    let is_zero = Bson.as_float bound = Some 0. in
+    let belongs v = let c = Bson.compare v bound in c < 0 || (c = 0 && (round = None || is_zero)) in
+    let rec extend i = if i < n && belongs values.(i) then extend (i + 1) else i in
     let upto = extend upto in
     let upper =
       match round with
-      | None when upto < n -> value upto
-      (* zero has no number above it that is the next one *)
-      | Some round when upto < n && Bson.as_float bound = Some 0. -> round `Down (value upto)
+      | None -> values.(Int.min upto (n - 1))
+      | Some round when upto < n && is_zero -> round `Down values.(upto)
       | _ -> bound
     in
-    let lower = match (lower, round) with Some lower, _ -> lower | None, None -> value from | None, Some round -> round `Down (value from) in
-    let g = start outputs (Document [ ("min", lower); ("max", upper) ]) in
-    for i = from to upto - 1 do add outputs g (snd sorted.(i)) done;
-    Seq.Cons (finish outputs g, shared outputs round sorted ~share ~buckets:(buckets - 1) ~lower:upper upto)
+    let lower = match (lower, round) with Some lower, _ -> lower | None, None -> values.(from) | None, Some round -> round `Down values.(from) in
+    { from; upto; bounds = Document [ ("min", lower); ("max", upper) ] } :: shared round values ~share ~buckets:(buckets - 1) ~lower:upper upto
   end
+
+(* These see the documents of a bucket in the order in which they came, and the others in that of their values. *)
+let in_turn (_, (spec : Bson.t)) =
+  match spec with
+  | Document [ (("$push" | "$first" | "$last" | "$firstN" | "$lastN" | "$concatArrays" | "$mergeObjects"), _) ] -> true
+  | _ -> false
 
 let bucket_auto ?vars spec : Flow.stage =
   let o = read "$bucketAuto" [ "groupBy"; "buckets"; "output"; "granularity" ] spec ~wrong:40240 ~unknown:40245 in
@@ -152,13 +158,27 @@ let bucket_auto ?vars spec : Flow.stage =
     | _ -> refuse 40242 "The $bucketAuto 'buckets' field must be representable as a 32-bit integer"
   in
   let output = document ~wrong:40244 o "output" in
-  let outputs = or_count ?vars (if output = Some (Document []) then None else output) and value = Expr.compile ?vars by_ in
+  let fields = or_count (if output = Some (Document []) then None else output) in
+  let outputs = outputs ?vars fields and in_turn = Array.of_list (List.map in_turn fields) and value = Expr.compile ?vars by_ in
   let round = Option.map Granularity.find (string ~wrong:40261 o "granularity") in
   Flow.gather (fun () ->
       let docs = ref [] in
       let result () =
-        let sorted = Array.of_list (List.stable_sort (fun (a, _) (b, _) -> Bson.compare a b) (List.rev !docs)) in
-        let share = Int.max 1 (int_of_float (Float.round (float_of_int (Array.length sorted) /. float_of_int buckets))) in
-        shared outputs round sorted ~share ~buckets 0
+        let docs = Array.of_list (List.rev !docs) in
+        let n = Array.length docs in
+        let order = Array.init n Fun.id in
+        Array.stable_sort (fun i j -> Bson.compare (fst docs.(i)) (fst docs.(j))) order;
+        let bucket { from; upto; bounds } =
+          let own = Array.sub order from (upto - from) in
+          let by_value = Array.map (fun i -> snd docs.(i)) own in
+          Array.sort Int.compare own;
+          let by_turn = Array.map (fun i -> snd docs.(i)) own in
+          let g = start outputs bounds in
+          let tell i (_, (a : Accumulator.t)) = Array.iter (fun doc -> g.folds.(i).add (a.take doc)) (if in_turn.(i) then by_turn else by_value) in
+          Array.iteri tell outputs;
+          finish outputs g
+        in
+        let share = Int.max 1 (int_of_float (Float.round (float_of_int n /. float_of_int buckets))) in
+        Seq.map bucket (List.to_seq (shared round (Array.map (fun i -> fst docs.(i)) order) ~share ~buckets 0))
       in
       { add = (fun doc -> docs := (Fold.or_null (Expr.run value doc), doc) :: !docs); result })

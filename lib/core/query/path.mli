@@ -5,6 +5,9 @@ type t = private { name : string; index : int;  (** -1 unless [name] is a number
 
 val parse : string -> t
 
+val unnumbered : t -> t
+(** The same path, where a number is nothing but the name of a field, as in an expression. *)
+
 val names : string -> string list
 (** The parts of a path that a projection, a sort or a stage names.
     @raise Refused.Refused for the names MongoDB does not allow there: empty ones, and those that begin with [$] *)

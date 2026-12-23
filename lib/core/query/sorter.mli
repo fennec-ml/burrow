@@ -1,7 +1,8 @@
 (** The order a sort specification asks for: [{age: -1, name: 1}].
 
     A document with an array sorts by the element that puts it furthest to the front, as in MongoDB: the smallest going up, the
-    largest going down. All the fields inside of the array are those of one element.
+    largest going down. All the fields inside of the array are those of one element. An array that a stage made the [_id] is
+    taken as a whole, if there is no other field.
 
     {[
       let oldest_first = Query.Sorter.compile (Bson.doc [ ("age", Bson.int (-1)) ]) in
@@ -15,6 +16,9 @@ val compile : Bson.t -> t
 
 val of_find : Bson.t -> t
 (** The [sort] of a query, which may also be [{$natural: 1}], as the documents lie in the collection, or [{$natural: -1}]. *)
+
+val of_top : Bson.t -> t
+(** The order of [$topN] and the like: the [_id] is no exception there, and a number in a path nothing but the name of a field. *)
 
 val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)
