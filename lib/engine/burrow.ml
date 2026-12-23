@@ -4,6 +4,7 @@ module Bell = Bell
 module Clock = Clock
 module Engine = Engine
 module Databases = Databases
+module Effort = Effort
 module Kind = Kind
 module Oplog = Oplog
 module Replica = Replica

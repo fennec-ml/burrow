@@ -3,19 +3,10 @@
 #include "between.h"
 
 #include <caml/alloc.h>
-#include <caml/callback.h>
-#include <caml/fail.h>
 
 #include "scan.h"
 
 #define Between_val(v) ((between *)Nativeint_val(v))
-
-static void check(int rc) {
-  if (rc == MDB_SUCCESS) return;
-  value args[2] = { Val_int(rc), Val_unit };
-  args[1] = caml_copy_string(mdb_strerror(rc));
-  caml_raise_with_args(*caml_named_value("burrow_lmdb_error"), 2, args);
-}
 
 value burrow_between_open(value was, value now, value table) {
   between *b;

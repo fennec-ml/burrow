@@ -119,6 +119,7 @@ people.find().observe({ addedAt: (doc, i, before) => [doc.name, i, before], chan
 people.find().observeChanges({ added: (id, fields) => [id.length, fields.name?.length], changed: (id, { age }) => age, removed: (id) => id }).stop();
 is<string[]>()(people.distinct("name"));
 is<string[]>()(people.distinct("tags"));
+is<string>()(people.find().explain().queryPlanner.winningPlan.stage);
 
 // ---- pipelines, databases and transactions
 

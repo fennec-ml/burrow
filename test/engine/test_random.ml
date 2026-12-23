@@ -78,6 +78,22 @@ let sort () =
   let names = List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> pick [ "a"; "b"; "c"; "a.k"; "b.k"; "b.m" ])) in
   d (List.map (fun n -> (n, pick [ up; down ])) (if Random.bool () then names else List.rev names) @ [ ("_id", pick [ up; down ]) ])
 
+(* The next page of a sorted list, as programs ask for it: what comes behind in the first field, or is the same there and comes
+   behind in the second, and so on. Some write that as one [$or], and some as one inside the other. And there are lists that go on
+   at two places. *)
+let rec next_page sort : Bson.t =
+  let behind dir v = d [ ((if dir = up then "$gt" else "$lt"), v) ] in
+  let last = List.map (fun (name, dir) -> (name, dir, if name = "_id" then i (Random.int (!next + 1)) else scalar ())) (Bson.fields sort) in
+  let rec flat same = function (name, dir, v) :: rest -> d (same @ [ (name, behind dir v) ]) :: flat (same @ [ (name, v) ]) rest | [] -> [] in
+  let rec inside = function
+    | (name, dir, v) :: rest when rest <> [] -> d [ ("$or", l [ d [ (name, behind dir v) ]; the_same name v rest ]) ]
+    | last -> d (List.map (fun (name, dir, v) -> (name, behind dir v)) last)
+  and the_same name v rest = d ((name, v) :: Bson.fields (inside rest)) in
+  match (Random.int 3, last) with
+  | 0, _ -> d [ ("$or", l (flat [] last)) ]
+  | 1, (name, _, v) :: rest when rest <> [] -> d [ ("$or", l [ the_same name v rest; next_page sort ]) ]
+  | _ -> inside last
+
 let try_ f = match f () with v -> Ok v | exception Refused.Refused (n, _) -> Error n
 
 let index_sets : (string * (Engine.t -> Engine.collection -> unit)) list =
@@ -149,8 +165,14 @@ let run_one name indexes seed ~arrays =
           compare_both "find" text (try_ (fun () -> by_id (Engine.find db c q))) (try_ (fun () -> by_id (Minimongo.fetch (Minimongo.find m ~selector:q ()))));
           let count = try_ (fun () -> [ d [ ("n", i (Engine.count db c q)) ] ]) in
           compare_both "count" text count (try_ (fun () -> [ d [ ("n", i (Minimongo.count (Minimongo.find m ~selector:q ()))) ] ]));
-          let q = if Random.int 3 = 0 then all else q in
           let sort = sort () and skip = Random.int 4 and limit = Random.int 6 in
+          let q =
+            match Random.int 6 with
+            | 0 | 1 -> all
+            | 2 -> next_page sort
+            | 3 -> d [ ("$and", l [ next_page sort; selector 1 ]) ]
+            | _ -> q
+          in
           compare_both "sorted"
             (Printf.sprintf "%s sort %s skip %d limit %d: %s" (Bson.to_string q) (Bson.to_string sort) skip limit (Bson.to_string (Engine.explain db ~sort ~limit c q)))
             (try_ (fun () -> Engine.find db c ~sort ~skip ~limit q))

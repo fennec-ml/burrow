@@ -91,9 +91,15 @@ type node =
 val node : t -> node
 val test : t -> test
 
+val id : t -> Bson.t option
+(** The [_id] that it asks for, if it asks for nothing else. *)
+
 val simplified : t -> node
 (** As MongoDB simplifies it: without the parts that do not matter, and [{$or: [{a: 1}, {a: 2}]}] is an [$in]. Every document
     meets [And []] and none [Or []]. *)
+
+val is_condition : Bson.t -> bool
+(** Whether it asks something of a value, as a pattern and [{$gt: 1}] do, and is no selector and no value to equal. *)
 
 val condition : Bson.t -> condition list
 (** What the operand of a field asks: [{$gt: 1}], a pattern, or a value to equal.  *)

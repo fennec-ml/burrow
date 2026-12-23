@@ -1,0 +1,185 @@
+open Burrow
+open Query
+
+type end_ = Bson.t * bool
+type interval = { from : end_; upto : end_ }
+type t = (string * interval list) list
+
+let none = []
+
+(* ---- the values that a selector names --------------------------------------------------------------------- *)
+
+(* one of each kind, for where all of them are read *)
+let rank = Bson.type_rank
+let numbers = Bson.Int 0
+let bytes = Bson.Binary { subtype = 0; data = "" }
+
+let of_type : int -> Bson.t = function
+  | 1 | 16 | 18 | 19 -> numbers
+  | 2 | 14 -> String ""
+  | 3 -> Document []
+  | 5 -> bytes
+  | 7 -> Object_id (String.make 24 '0')
+  | 8 -> Bool false
+  | 9 -> Date 0L
+  | 11 -> Regex { pattern = ""; options = "" }
+  | 13 -> Code ""
+  | 17 -> Timestamp { t = 0; i = 0 }
+  | -1 -> Min_key
+  | 127 -> Max_key
+  | _ -> Null
+
+let rec of_condition : Matcher.condition -> Bson.t list = function
+  | Eq (Array []) -> [ Array []; Path.empty ]
+  | Eq (Array (first :: _) as v) -> [ v; first ]
+  | Eq v | Lt v | Lte v | Gt v | Gte v -> [ v ]
+  | Type codes -> List.map of_type codes
+  | Mod _ -> [ numbers ]
+  | Bits _ -> [ numbers; bytes ]
+  | Exists -> [ Null ]
+  | In (values, patterns) -> List.concat_map (fun v -> of_condition (Eq v)) (Array.to_list values) @ List.concat_map (fun p -> of_condition (Regex p)) patterns
+  | Regex p ->
+    let pattern, options = Pattern.source p in
+    let behind prefix = Option.map (fun next -> Bson.String next) (Key_codec.successor prefix) in
+    let prefix = match Pattern.prefix p with Some (prefix, _) -> Bson.String prefix :: Option.to_list (behind prefix) | None -> [ String "" ] in
+    Regex { pattern; options } :: prefix
+  | Not conditions | Element { inner = Itself conditions; _ } -> List.concat_map of_condition conditions
+  | Element { inner = Within test; _ } -> of_test test
+  | Size _ | Place _ | Near _ | Never -> []
+
+and of_test : Matcher.test -> Bson.t list = function
+  | At { condition; _ } -> of_condition condition
+  | All tests | Any tests | Not_all tests | None_of tests -> List.concat_map of_test tests
+  | Whole _ -> []
+
+let rec named : Matcher.node -> Bson.t list = function
+  | Field (_, condition) -> of_condition condition
+  | And nodes | Or nodes | Nor nodes -> List.concat_map named nodes
+  | Doc _ -> []
+
+(* ---- where they lie --------------------------------------------------------------------------------------------- *)
+
+module Keys = Map.Make (String)
+
+(* What begins at a place in the keys, and what ends there: a value, and whether it belongs to that. In a field that goes down the two
+   change places. *)
+type side = { begins : end_ Keys.t; ends : end_ Keys.t }
+type places = { values : Bson.t Keys.t; up : side; down : side }
+
+(* the values of one kind: the first, and where they end *)
+let kind_of (v : Bson.t) : (Bson.t * end_) option =
+  let id c = Bson.Object_id (String.make 24 c) in
+  match v with
+  | Int _ | Int64 _ | Float _ | Decimal128 _ -> Some (Float neg_infinity, (Float infinity, true))
+  | String _ | Symbol _ -> Some (String "", (Document [], false))
+  | Document _ -> Some (Document [], (Array [], false))
+  | Binary _ -> Some (bytes, (id '0', false))
+  | Object_id _ -> Some (id '0', (id 'f', true))
+  | Bool _ -> Some (Bool false, (Bool true, true))
+  | Date _ -> Some (Date Int64.min_int, (Date Int64.max_int, true))
+  | Timestamp _ -> let most = 0xffff_ffff in Some (Timestamp { t = 0; i = 0 }, (Timestamp { t = most; i = most }, true))
+  | Regex _ -> Some (Regex { pattern = ""; options = "" }, (Code "", false))
+  | Code _ -> Some (Code "", (Code_with_scope ("", []), false))
+  | _ -> None
+
+let places values =
+  let complement = Key_codec.complement and after s = Option.value ~default:"" (Key_codec.successor s) in
+  let once place end_ map = if Keys.mem place map then map else Keys.add place end_ map in
+  let begins place end_ all =
+    { all with up = { all.up with begins = once place end_ all.up.begins }; down = { all.down with ends = once (after (complement place)) end_ all.down.ends } }
+  in
+  let ends place end_ all =
+    { all with up = { all.up with ends = once place end_ all.up.ends }; down = { all.down with begins = once (after (complement place)) end_ all.down.begins } }
+  in
+  let value all v =
+    let e = Key_codec.encode v in
+    let all = { all with values = Keys.add e v all.values; down = { all.down with begins = once (complement e) (v, true) all.down.begins } } in
+    let all = all |> begins e (v, true) |> ends e (v, false) |> begins (after e) (v, false) |> ends (after e) (v, true) in
+    (* the strings that begin with one end where the next begins that does not *)
+    match v with Bson.String _ -> let e = String.sub e 0 (String.length e - 2) in all |> begins e (v, true) |> ends e (v, false) | _ -> all
+  in
+  let kinds = List.filter_map (fun v -> Option.map (fun (first, last) -> (Key_codec.bracket (rank v), first, last)) (kind_of v)) values in
+  let is_number v = rank v = rank numbers in
+  let kind all (bracket, first, last) =
+    let all = ends (after bracket) last all in
+    if is_number first then all |> begins bracket (Bson.Float nan, true) |> begins (after Key_codec.nan) (first, true) else begins bracket (first, true) all
+  in
+  (* and what is beside them *)
+  let others all (bracket, first, (last, included)) =
+    all |> begins (after bracket) (last, not included) |> ends (if is_number first then after Key_codec.nan else bracket) (first, false)
+  in
+  let nothing = { begins = Keys.empty; ends = Keys.empty } in
+  let all = List.fold_left value { values = Keys.empty; up = nothing; down = nothing } values in
+  List.fold_left others (List.fold_left kind all kinds) kinds
+
+(* ---- from bytes to values ----------------------------------------------------------------------------------------- *)
+
+let behind n s = String.sub s n (String.length s - n)
+let everything down = if down then { from = (Max_key, true); upto = (Min_key, true) } else { from = (Min_key, true); upto = (Max_key, true) }
+
+(* no encoding begins another, so the last one before the key is the one that it begins with, if there is one *)
+let first_value ~down places key =
+  let key = if down then Key_codec.complement key else key in
+  match Keys.find_last_opt (fun e -> String.compare e key <= 0) places.values with
+  | Some (e, v) when String.starts_with ~prefix:e key -> Some ((if down then Key_codec.complement e else e), v)
+  | _ -> None
+
+let interval places ~down (r : Plan.range) =
+  let side = if down then places.down else places.up and all = everything down in
+  let upto = Option.bind r.hi (fun hi -> Keys.find_opt hi side.ends) in
+  { from = Option.value ~default:all.from (Keys.find_opt r.lo side.begins); upto = Option.value ~default:all.upto upto }
+
+(* the cells of a place, by their numbers: they are eight bytes, of which a range can leave out the last ones *)
+let cells (r : Plan.range) =
+  let number key = Int64.to_int (String.get_int64_be (key ^ String.make Cell.size '\000') 0) in
+  let last hi = if String.length hi > Cell.size then number hi else number hi - 1 in
+  match r.hi with Some hi when r.lo <> "" -> { from = (Int (number r.lo), true); upto = (Int (last hi), true) } | _ -> everything false
+
+let rec intervals places (fields : Key.field list) (r : Plan.range) =
+  match fields with
+  | [] -> []
+  | { is_place = true; _ } :: others -> cells r :: List.map (fun (f : Key.field) -> everything f.down) others
+  | { down; _ } :: others -> (
+    let within e = match r.hi with None -> false | Some hi -> String.starts_with ~prefix:e hi || Key_codec.successor e = r.hi in
+    match first_value ~down places r.lo with
+    | Some (e, v) when within e ->
+      let n = String.length e in
+      let hi = match r.hi with Some hi when String.starts_with ~prefix:e hi -> Some (behind n hi) | _ -> None in
+      { from = (v, true); upto = (v, true) } :: intervals places others { lo = behind n r.lo; hi }
+    | _ -> interval places ~down r :: List.map (fun (f : Key.field) -> everything f.down) others)
+
+let of_scan (spec : Key.spec) selector (scan : _ Plan.scan) =
+  let places = places (named (Matcher.node selector)) in
+  let in_order (a : Plan.range) (b : Plan.range) = String.compare a.lo b.lo in
+  let ranges = List.concat_map (fun (run : Plan.run) -> if run.inside = [] then run.ranges else List.merge in_order run.ranges run.inside) scan.runs in
+  let rows = List.map (intervals places spec.fields) ranges in
+  let distinct l =
+    let key { from = v, first; upto = w, last } = (Key_codec.encode v, first, Key_codec.encode w, last) and known = Hashtbl.create 16 in
+    List.filter (fun i -> let key = key i in if Hashtbl.mem known key then false else (Hashtbl.add known key (); true)) l
+  in
+  let not_empty { from = v, first; upto = w, last } = (first && last) || not (Bson.equal v w) in
+  let turn i = if scan.backwards then { from = i.upto; upto = i.from } else i in
+  let read i (f : Key.field) =
+    match List.nth_opt scan.values i with
+    | Some { within = _ :: _ as within; _ } -> (if scan.backwards then List.rev else Fun.id) (List.map (interval places ~down:f.down) within)
+    | _ -> List.map (fun row -> List.nth row i) rows
+  in
+  List.mapi (fun i (f : Key.field) -> (f.name, distinct (List.filter not_empty (List.map turn (read i f))))) spec.fields
+
+let is_everything i = match (i.from, i.upto) with ((Bson.Min_key, _), (Max_key, _)) | ((Max_key, _), (Min_key, _)) -> true | _ -> false
+let narrows t field = match List.assoc_opt field t with Some [ i ] -> not (is_everything i) | Some _ -> true | None -> false
+
+let same field a b = List.assoc_opt field a = List.assoc_opt field b
+
+let ends t =
+  let of_field (field, intervals) =
+    match intervals with [] -> None | first :: _ -> Some (field, first.from, (List.nth intervals (List.length intervals - 1)).upto)
+  in
+  List.filter_map of_field t
+
+let shown t =
+  let value v = if v == Path.empty then "undefined" else Shown.value v in
+  let text { from = from, first; upto = upto, last } =
+    Bson.String (Printf.sprintf "%s%s, %s%s" (if first then "[" else "(") (value from) (value upto) (if last then "]" else ")"))
+  in
+  Bson.Document (List.map (fun (field, l) -> (field, Bson.Array (List.map text l))) t)

@@ -1,0 +1,123 @@
+#include "asked.h"
+
+#include <caml/memory.h>
+
+#include "area.h"
+#include "compare.h"
+#include "key.h"
+
+typedef enum answer answer;
+
+/* ---- copying ------------------------------------------------------------------------------------- */
+
+void count_ranges(counted *n, value ranges) {
+  for_each(r, ranges) {
+    n->ranges++;
+    n->text += string_size(Field(r, 0)) + 1;
+    if (Is_some(Field(r, 1))) n->text += string_size(Some_val(Field(r, 1))) + 1;
+  }
+}
+
+void count_values(counted *n, value values) {
+  for_each(v, values) {
+    n->values++;
+    count_ranges(n, Field(v, 1));
+    n->places += Is_some(Field(v, 2));
+  }
+}
+
+size_t size_of(const counted *n) { return n->ranges * sizeof(range) + n->values * sizeof(asked) + n->places * sizeof(located) + n->text; }
+
+void begin_copy(questions *q, const counted *n, void *at) {
+  q->ranges = at;
+  q->values = (asked *)(q->ranges + n->ranges);
+  q->places = (located *)(q->values + n->values);
+  q->text = (char *)(q->places + n->places);
+  q->n_ranges = q->n_values = q->n_places = 0;
+}
+
+static MDB_val copied(questions *q, value v) {
+  MDB_val s = { string_size(v), q->text };
+  memcpy(q->text, String_val(v), s.mv_size);
+  q->text += s.mv_size + 1; /* so that no two are at one place, and none is nowhere */
+  return s;
+}
+
+void copy_ranges(questions *q, value ranges) {
+  for_each(r, ranges) {
+    range *in = &q->ranges[q->n_ranges++];
+    in->lo = copied(q, Field(r, 0));
+    in->hi = Is_some(Field(r, 1)) ? copied(q, Some_val(Field(r, 1))) : (MDB_val){ 0, NULL };
+  }
+}
+
+/* a Plan.place */
+static const located *locate(questions *q, value place) {
+  located *l = &q->places[q->n_places++];
+  l->frame = frame_of(Field(place, 0));
+  l->areas = Field(place, 1);
+  caml_register_generational_global_root(&l->areas);
+  return l;
+}
+
+void copy_values(questions *q, value values) {
+  for_each(v, values) {
+    asked *a = &q->values[q->n_values++];
+    a->turn = Bool_val(Field(v, 0)) ? 255 : 0;
+    a->at = q->n_ranges;
+    copy_ranges(q, Field(v, 1));
+    a->end = q->n_ranges;
+    a->place = Is_some(Field(v, 2)) ? locate(q, Some_val(Field(v, 2))) : NULL;
+  }
+}
+
+void let_go(questions *q) {
+  for (uint32_t i = 0; i < q->n_places; i++) caml_remove_generational_global_root(&q->places[i].areas);
+}
+
+/* ---- asking ------------------------------------------------------------------------------------------ */
+
+static int is_before(const MDB_val *s, bytes value, size_t n) { return compare_text(s->mv_data, s->mv_size, value, n) <= 0; }
+
+/* The key of what is no point is about a part of it, of which it says for sure only that it is elsewhere. */
+static answer is_there(const located *l, bytes p, bytes end) {
+  if (end - p != CELL) return NO;
+  uint64_t cell = load_cell(p);
+  square s = square_of_key(&l->frame, cell);
+  answer all = is_area(cell) ? MAYBE : YES;
+  for_each(area, l->areas) {
+    answer a = area_has(area, s);
+    if (a == NO) return NO;
+    if (a == MAYBE) all = MAYBE;
+  }
+  return all;
+}
+
+answer fits(const questions *q, uint32_t first, uint32_t last, const entry *e, int backwards, miss *m) {
+  bytes start = e->key.mv_data, end = start + e->key.mv_size - e->data.mv_size, p = start, next;
+  answer all = YES;
+  if ((size_t)(end - start) >= q->whole) return MAYBE;
+  for (const asked *a = &q->values[first]; a < &q->values[last]; a++, p = next) {
+    if (!(next = behind(p, end, a->turn))) return MAYBE;
+    if (a->place) {
+      answer b = is_there(a->place, p, next);
+      m->unknown = 1;
+      if (b == NO) return NO;
+      if (b == MAYBE) all = MAYBE;
+    }
+    if (a->at == a->end) continue;
+    /* the first range that does not end before the value */
+    uint32_t in = a->at;
+    for (uint32_t n = a->end - a->at; n > 0;) {
+      const MDB_val *hi = &q->ranges[in + n / 2].hi;
+      if (hi->mv_data && is_before(hi, p, next - p)) in += n / 2 + 1, n -= n / 2 + 1;
+      else n /= 2;
+    }
+    if (in < a->end && is_before(&q->ranges[in].lo, p, next - p)) continue;
+    *m = (miss){ p - start, NULL, 0 };
+    if (backwards) m->bound = in > a->at ? &q->ranges[in - 1].hi : NULL;
+    else m->bound = in < a->end ? &q->ranges[in].lo : NULL;
+    return NO;
+  }
+  return all;
+}

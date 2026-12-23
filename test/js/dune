@@ -54,7 +54,8 @@
  (action
   (progn
    (run node %{dep:collection.mjs})
-   (run node %{dep:live.mjs}))))
+   (run node %{dep:live.mjs})
+   (run node --stack-size=80 %{dep:wide.mjs}))))
 
 (rule
  (alias runtest)
@@ -67,7 +68,20 @@
  (action
   (run node %{dep:package.mjs})))
 
+; What it has instead of OCaml's printf.
+
+(copy_files#
+ (files ../../npm/engine/stdlib/printf.ml))
+
+(test
+ (name test_printf)
+ (modules test_printf printf)
+ (flags
+  (:standard \ -open Burrow_core))
+ (package burrow))
+
 ; With TypeScript, a bundler and the `bson` package, which come over the network.
+
 (rule
  (alias registry)
  (enabled_if

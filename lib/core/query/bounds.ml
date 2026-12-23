@@ -14,7 +14,7 @@ let greatest a b = match (a, b) with Some x, Some y -> if String.compare x y >= 
 let everything = [ Between ("", None) ]
 
 let union ranges =
-  let rec join = function
+  let[@tail_mod_cons] rec join = function
     | a :: b :: rest when below (lo b) (hi a) -> join ((if a = b then a else Between (lo a, greatest (hi a) (hi b))) :: rest)
     | a :: rest -> a :: join rest
     | [] -> []
@@ -32,11 +32,13 @@ let intersect a b =
   List.concat_map (fun x -> List.filter_map (meet x) b) a
 
 let complement ranges =
-  let rec go from = function
+  let[@tail_mod_cons] rec go from = function
     | [] -> [ Between (from, None) ]
-    | r :: rest ->
-      let gap = if String.compare from (lo r) < 0 then [ Between (from, Some (lo r)) ] else [] in
-      gap @ (match hi r with Some hi -> go hi rest | None -> [])
+    | r :: rest -> (
+      let is_gap = String.compare from (lo r) < 0 in
+      match hi r with
+      | Some hi -> if is_gap then Between (from, Some (lo r)) :: go hi rest else go hi rest
+      | None -> if is_gap then [ Between (from, Some (lo r)) ] else [])
   in
   go "" ranges
 

@@ -23,13 +23,17 @@ val unsubscribe : 'e t -> 'e sub -> unit
 val count : 'e t -> int
 
 val waiting : 'e t -> int
-(** How many events are enqueued that nobody was told yet. *)
+(** How many times something was enqueued that nobody was told of yet. *)
 
 val is_quiet : 'e t -> bool
 (** Whether all that is enqueued has been told. *)
 
 val enqueue : 'e t -> 'e -> unit
 (** Tells nobody yet, so it can be called under any lock. *)
+
+val enqueue_all : 'e t -> 'e Seq.t -> unit
+(** Many events, which need not be there yet: one is made when all have been told of the one before it. They are read once, up to
+    where that raises. *)
 
 val enqueue_or : 'e t -> most:int -> instead:'e -> 'e -> unit
 (** The same, unless a subscriber holds up the others and so many events wait already: then all of them are forgotten, and only

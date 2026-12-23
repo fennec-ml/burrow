@@ -11,6 +11,7 @@ type t = private {
   base : Engine.collection;  (** never a view *)
   stages : Bson.t list;  (** those of the views as well *)
   sort : Bson.t option;  (** [{$natural: -1}], for documents that no stage begins to sort *)
+  hint : string option;  (** the index that the client wants *)
 }
 
 val make : Ask.t -> Engine.t * Engine.collection -> ?hint:Bson.t -> ?sort:Bson.t -> Bson.t list -> t
@@ -19,8 +20,11 @@ val make : Ask.t -> Engine.t * Engine.collection -> ?hint:Bson.t -> ?sort:Bson.t
 
 val compile : Ask.t -> ?vars:Query.Expr.vars -> t -> Query.Aggregate.t
 
+val needed : Query.Aggregate.t -> Bson.t
+(** The projection that leaves what these stages ask for. *)
+
 val cursor : Ask.t -> Engine.t -> ?vars:Query.Expr.vars -> t -> Cursors.source
 (** Which reads only what is asked for, if the stages take one document after the other. *)
 
 val all : Ask.t -> Engine.t -> ?vars:Query.Expr.vars -> t -> Bson.t list
-(** At once, or what comes out is written by the last stage. *)
+(** At once. *)

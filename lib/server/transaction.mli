@@ -44,4 +44,5 @@ val commit : sw:Eio.Switch.t -> t -> Running.t -> by:Bson.t -> note:(Engine.t ->
 val abort : t -> string -> unit
 (** At any time, by anyone. A statement that is under way ends with this error. *)
 
-val engine : t -> Engine.t option
+val where : t -> way option
+(** The database that it is in, once a statement was about one. *)

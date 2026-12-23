@@ -1,0 +1,31 @@
+(** Which values of an index a query reads, as MongoDB writes it.
+
+    {[
+      Index_bounds.shown (Index_bounds.of_scan spec selector scan)
+      (* { city: [ "[\"Bonn\", \"Bonn\"]" ], age: [ "(18, inf]" ] } *)
+    ]}
+
+    An index has the values as bytes from which nobody can tell what they were. But a search begins and ends at values that the
+    selector names, or where all values of a kind do, so these are compared with them. *)
+
+open Burrow
+
+type t
+
+val of_scan : Query.Key.spec -> Query.Matcher.t -> 'i Query.Plan.scan -> t
+
+val none : t
+
+val narrows : t -> string -> bool
+(** Whether not all values of this field are read. *)
+
+val same : string -> t -> t -> bool
+(** Whether they read the same values of this field. *)
+
+type end_ = Bson.t * bool
+(** A value, and whether it belongs to what is read. *)
+
+val ends : t -> (string * end_ * end_) list
+(** The first and the last value of each field. *)
+
+val shown : t -> Bson.t

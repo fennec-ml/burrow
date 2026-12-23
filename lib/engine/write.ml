@@ -5,7 +5,12 @@ type work = [ `W ] Catalog.work
 type updated = { matched : int; modified : int; upserted : Bson.t option }
 
 let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
+let is_date = function Some (Bson.Date _) -> true | _ -> false
+
 let validate (w : work) (c : Catalog.collection) ?before doc =
+  (match Catalog.kind w c with
+   | Series { time; _ } when not (is_date (Bson.get doc time)) -> Refused.refuse 2 "'%s' must be present and contain a valid BSON UTC datetime value" time
+   | _ -> ());
   match c.validation with
   | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
   | _ -> ()
@@ -18,7 +23,9 @@ let log t (w : work) (c : Catalog.collection) ~id ?was what =
     let before = match was with Some doc when c.images -> Some (Codec.encode doc) | _ -> None in
     w.log <- Oplog.append t.log w.txn w.log ~ns:c.name ~uuid:(uuid w c) ~id ?before what
 
-let command t w c what = log t w c ~id:Bson.Null (Command (Bson.doc what))
+let command t w c what =
+  log t w c ~id:Bson.Null (Command (Bson.doc what));
+  Catalog.is_about w c
 
 let command_for_all t (w : work) what =
   if Oplog.kept t.log then w.log <- Oplog.append t.log w.txn w.log ~ns:"" ~uuid:"" ~id:Bson.Null (Command (Bson.doc what))
@@ -67,7 +74,8 @@ let move t w c ~id moves =
       note t w c index now;
       List.iter (leave w index ~id) lost;
       List.iter (enter w index ~id) gained)
-    moves
+    moves;
+  Option.iter (fun effort -> List.iter (fun (_, _, lost, gained) -> Effort.move effort ~entered:(List.length gained) ~left:(List.length lost)) moves) w.effort
 
 (* ---- single documents ---------------------------------------------------------------------------------- *)
 
@@ -231,16 +239,20 @@ let fill t (w : work) c (index : Catalog.index) ~from ~most =
   match Catalog.table w c with
   | None -> None
   | Some records ->
-    let n = ref 0 and last = ref from in
-    Seq.iter
-      (fun (id, data) ->
+    let scan, close = Store.walk w.txn records { lo = from; hi = None } and decode = Raw.decode ?only:(Key.reads index.spec) in
+    let read raw = let doc = decode raw in (Raw.key raw, doc, Index.entries index.spec doc) in
+    (* where the documents lie, so nothing is written before all are read *)
+    let rec batches left =
+      if left = 0 || Scan.at_end scan then []
+      else let batch = List.map read (Scan.next scan None ~most:left) in batch :: batches (left - List.length batch)
+    in
+    let found = List.concat (batches most) in
+    close ();
+    List.iter
+      (fun (id, doc, (e : Index.entries)) ->
         Catalog.keep_pace w;
-        let doc = Codec.decode data in
-        let e = Index.entries index.spec doc in
         check_unique w index ~id doc e.keys;
         note t w c index e;
-        List.iter (enter w index ~id) e.keys;
-        incr n;
-        last := id)
-      (Store.entries_of w.txn records ~most { lo = from; hi = None });
-    if !n < most then None else Some (!last ^ "\000")
+        List.iter (enter w index ~id) e.keys)
+      found;
+    if List.compare_length_with found most < 0 then None else Option.map (fun (id, _, _) -> id ^ "\000") (List.nth_opt found (most - 1))

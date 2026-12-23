@@ -43,6 +43,20 @@ let%test_unit "one that is hidden" =
       is "is listed" "cursor.firstBatch.1.hidden" yes (run [ ("listIndexes", s "c") ]);
       is "is not used" "queryPlanner.winningPlan.stage" (s "COLLSCAN") (run [ ("explain", d find) ]);
       refused 2 (fun () -> run (find @ [ ("hint", s "n_1") ]));
-      is "but obeyed" "writeErrors.0.code" (i 11000) (run [ ("insert", s "c"); ("documents", l [ d [ ("n", i 1) ] ]) ]))
+      is "but obeyed" "writeErrors.0.code" (i 11000) (run [ ("insert", s "c"); ("documents", l [ d [ ("n", i 1) ] ]) ]);
+      let show = run [ ("collMod", s "c"); ("index", d [ ("keyPattern", d [ ("n", i 1) ]); ("hidden", no) ]) ] in
+      is "it was" "hidden_old" yes show;
+      is "and is no more" "hidden_new" no show;
+      check "used again" (get "queryPlanner.winningPlan.stage" (run [ ("explain", d find) ]) <> s "COLLSCAN"))
+
+let%test_unit "a stream is told what changed of one" =
+  with_client (fun _ run ->
+      ignore (make run [ ("n", "n_1", [ expiring ]) ]);
+      let stream = run [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$changeStream", d [ ("showExpandedEvents", yes) ]) ] ]); ("cursor", d []) ] in
+      ignore (run [ ("collMod", s "c"); ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 5); ("hidden", yes) ]); ("validationLevel", s "moderate") ]);
+      let event = List.hd (batch (run [ ("getMore", cursor stream); ("collection", s "c") ])) in
+      is "what" "operationDescription"
+        (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 5); ("hidden", yes) ]); ("validationLevel", s "moderate") ]) event;
+      is "how it was" "stateBeforeChange.indexOptions" (d [ ("expireAfterSeconds", i 60); ("hidden", no) ]) event)
 
 let () = exit (run ())

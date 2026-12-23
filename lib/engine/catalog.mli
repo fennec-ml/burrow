@@ -36,6 +36,13 @@ val open_ : bell:Bell.t -> Store.t -> t
 
 (** {2 Working in a transaction} *)
 
+type hint = {
+  on : string;  (** a collection *)
+  index : string;  (** the one of its indexes that is to be used *)
+  min : Bson.t option;  (** from this key of the index, as {!Query.Key.key} takes it *)
+  max : Bson.t option;  (** up to and without this one *)
+}
+
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
@@ -49,6 +56,8 @@ type +'m work = {
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
+  mutable effort : Effort.t option;  (** who wants to know what was read *)
+  mutable hint : hint option;
   mutable clash : (Query.Key.spec * Bson.t list) option;  (** what the last duplicate was one of: the index and its key *)
   mutable invalid : Bson.t option;  (** the last document that the validation did not take *)
   mutable unchecked : bool;  (** documents are written without validation *)
@@ -62,6 +71,9 @@ val keep_pace : _ work -> unit
 
 val changed : [ `W ] work -> collection -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
 (** For those who observe the collection or wait for something in it. They hear of it when it is committed. *)
+
+val is_about : [ `W ] work -> collection -> unit
+(** Something else than its documents: whoever reads the log has to look. *)
 
 val is_there : _ work -> collection -> bool
 (** Also if it is this transaction that has made it. *)
@@ -141,7 +153,7 @@ val set_spec : t -> [ `W ] work -> collection -> index -> Query.Key.spec -> unit
 (** For an index that is ready, and a description that wants the same entries. *)
 
 val knows : index -> arrays:int list -> cut:bool -> bool
-(** Whether it was noted that documents have arrays there, and values that were cut. *)
+(** Whether a document with such entries is nothing new to it. *)
 
 val note : [ `W ] work -> t -> collection -> index -> arrays:int list -> cut:bool -> unit
 (** Remembers those that hold and were not known. *)

@@ -1,6 +1,6 @@
 open Query
 
-type last = Unknown | Written | Open of Transaction.t | Committed | Aborted
+type last = Unknown | Written | Open of Transaction.t * Bson.t | Committed | Aborted
 type t = { key : string; lock : Eio.Mutex.t; mutable number : int64; mutable last : last; mutable used : float }
 
 (* ---- names ---------------------------------------------------------------------------------------- *)
@@ -40,7 +40,7 @@ let get (all : all) key =
     s
 
 let use all key = Option.iter (fun s -> s.used <- Unix.gettimeofday ()) (find all key)
-let abort s why = match s.last with Open t -> Transaction.abort t why; if Transaction.is_over t then s.last <- Aborted | _ -> ()
+let abort s why = match s.last with Open (t, _) -> Transaction.abort t why; if Transaction.is_over t then s.last <- Aborted | _ -> ()
 
 let end_ (all : all) key =
   Option.iter (fun s -> abort s "the session has ended") (find all key);
@@ -48,7 +48,7 @@ let end_ (all : all) key =
 
 let expire (all : all) ~transactions_after =
   let now = Unix.gettimeofday () in
-  let late s = match s.last with Open t -> now -. Transaction.began t > float_of_int transactions_after | _ -> false in
+  let late s = match s.last with Open (t, _) -> now -. Transaction.began t > float_of_int transactions_after | _ -> false in
   let sessions = List.of_seq (Hashtbl.to_seq_values all) in
   List.iter (fun s -> if late s then abort s (Printf.sprintf "the transaction has taken longer than %d seconds" transactions_after)) sessions;
   let ended = List.filter (fun s -> now -. s.used > lifetime) sessions in
@@ -78,11 +78,11 @@ let move s number last =
   s.number <- number;
   s.last <- last
 
-let begin_transaction s number =
+let begin_transaction s number cmd =
   if number < s.number then too_old s number;
   if number = s.number then Refused.refuse 117 "Only servers in a sharded cluster can start a new transaction at the active transaction number";
   let t = Transaction.start () in
-  move s number (Open t);
+  move s number (Open (t, Stable.asked cmd));
   t
 
 let unknown s number =
@@ -90,11 +90,11 @@ let unknown s number =
     "Given transaction number %Ld on session %s using txnRetryCounter 0 does not match any in-progress transactions. The active transaction number is %Ld" number
     (shown s.key) s.number
 
-let open_transaction s number =
+let open_transaction s number cmd =
   if number < s.number then too_old s number;
   if number > s.number then unknown s number;
   match s.last with
-  | Open t when not (Transaction.is_over t) -> t
+  | Open (t, asked) when not (Transaction.is_over t) -> Stable.check_same cmd ~by:"the transaction's first command" asked; t
   | Open _ | Aborted -> Refused.refuse 251 "%s has been aborted." (transaction number)
   | Committed -> Refused.refuse 256 "%s has been committed." (transaction number)
   | Unknown | Written -> unknown s number

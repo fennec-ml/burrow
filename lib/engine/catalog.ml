@@ -27,6 +27,8 @@ module Names = Map.Make (String)
 (* Looking up a collection takes no lock: the map is replaced, never changed. *)
 type t = { meta : Store.db; bell : Bell.t; collections : collection Names.t Atomic.t; mutable generation : string }
 
+type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option }
+
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;
@@ -38,6 +40,8 @@ type +'m work = {
   mutable undo : (unit -> unit) list;
   mutable after : (unit -> unit) list;
   mutable pace : (unit -> unit) option;
+  mutable effort : Effort.t option;
+  mutable hint : hint option;
   mutable clash : (Query.Key.spec * Bson.t list) option;
   mutable invalid : Bson.t option;
   mutable unchecked : bool;
@@ -46,8 +50,8 @@ type +'m work = {
   constraint 'm = [< `R | `W ]
 
 let work ?(log = Oplog.nothing) txn =
-  { txn; created = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false;
-    verbatim = false }
+  { txn; created = []; kinds = []; built = []; log; touched = []; kept = 0; undo = []; after = []; pace = None; effort = None; hint = None; clash = None;
+    invalid = None; unchecked = false; verbatim = false }
 
 (* ---- what has changed -------------------------------------------------------------------------------- *)
 
@@ -57,11 +61,14 @@ let most_kept = 1000
 let touch w c changes =
   w.touched <- (match w.touched with [] -> [ (c, changes) ] | (last, _) :: rest when last == c -> (c, changes) :: rest | all -> (c, changes) :: List.remove_assq c all)
 
+let nothing_yet c = if Live.is_observed c.live then Some [] else None
+let is_about w c = if not (List.mem_assq c w.touched) then touch w c (nothing_yet c)
+
 let changed w c ?before ?after () =
   match w.touched with
   | (last, None) :: _ when last == c -> ()
   | all -> (
-    match Option.value ~default:(if Live.is_observed c.live then Some [] else None) (List.assq_opt c all) with
+    match Option.value ~default:(nothing_yet c) (List.assq_opt c all) with
     | Some changes when w.kept < most_kept ->
       w.kept <- w.kept + 1;
       touch w c (Some (Live.written ?before ?after () :: changes))

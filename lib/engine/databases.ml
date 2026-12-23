@@ -11,10 +11,6 @@ type t = {
   found : found option Atomic.t;
 }
 
-(* What a process has open is the same for all who ask. *)
-let lock = Mutex.create ()
-let opened : (string, Engine.t) Hashtbl.t = Hashtbl.create 8
-
 (* for whatever happens in any of them *)
 let bell = Bell.make ()
 
@@ -36,34 +32,49 @@ let open_already t name =
 
 let exists t name = Option.is_some (open_already t name) || is_there t name
 
-let rec note t name engine =
-  let asked = Atomic.get t.asked in
-  if not (Atomic.compare_and_set t.asked asked (Names.add name engine asked)) then note t name engine
+(* What this process has open, by the directory. Opening one takes a while in which other fibers run, so no lock can be held
+   meanwhile. Who comes then waits for a promise. *)
+type state = Open of Engine.t | Changing of unit Eio.Promise.t
 
-(* with the lock *)
-let engine t ?log name =
-  let dir = Store.directory (path t name) in
-  match Hashtbl.find_opt opened dir with
-  | Some engine when not (Engine.is_closed engine) -> engine
-  | _ ->
-    let engine = Engine.open_ ~sw:t.sw ~durability:t.durability ~above:bell ?log dir in
-    Hashtbl.replace opened dir engine;
-    engine
+let lock = Mutex.create ()
+let states : (string, state) Hashtbl.t = Hashtbl.create 8
+
+let settle dir state over =
+  Mutex.protect lock (fun () -> match state with Some state -> Hashtbl.replace states dir state | None -> Hashtbl.remove states dir);
+  Eio.Promise.resolve over ()
+
+let rec open_in t ?log dir =
+  let changing, over = Eio.Promise.create () in
+  let before =
+    Mutex.protect lock (fun () ->
+        match Hashtbl.find_opt states dir with
+        | Some (Open engine) when Engine.is_closed engine -> Hashtbl.replace states dir (Changing changing); None
+        | None -> Hashtbl.replace states dir (Changing changing); None
+        | there -> there)
+  in
+  match before with
+  | Some (Open engine) -> engine
+  | Some (Changing other) -> Waiting.await other; open_in t ?log dir
+  | None -> (
+    match Engine.open_ ~sw:t.sw ~durability:t.durability ~above:bell ?log dir with
+    | engine -> settle dir (Some (Open engine)) over; engine
+    | exception e -> settle dir None over; raise e)
+
+let rec remember t name engine =
+  let asked = Atomic.get t.asked in
+  if not (Atomic.compare_and_set t.asked asked (Names.add name engine asked)) then remember t name engine
 
 (* the one whose log says what one that is made later has *)
 let home = "admin"
 
-let open_ t name =
-  let engine =
-    Mutex.protect lock (fun () ->
-        let log = if is_there t name || not (is_there t home) then None else Engine.log (engine t home) in
-        engine t ?log name)
-  in
-  note t name engine;
+let rec open_ t name =
+  let log = if is_there t name || not (is_there t home) then None else Engine.log (get t home) in
+  let engine = open_in t ?log (Store.directory (path t name)) in
+  remember t name engine;
   Bell.ring bell;
   engine
 
-let get t name = match open_already t name with Some engine -> engine | None -> open_ t name
+and get t name = match open_already t name with Some engine -> engine | None -> open_ t name
 let find t name = match open_already t name with None when exists t name -> Some (open_ t name) | found -> found
 
 (* ---- all of them ------------------------------------------------------------------------------------------- *)

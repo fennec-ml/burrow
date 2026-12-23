@@ -96,14 +96,14 @@ let read_first ask ~ns ?vars stages read =
   | None -> Batches.all ask ~ns (read stages)
   | Some output ->
     let docs = List.to_seq (read (List.take before stages)) in
-    written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ?vars docs last)
+    written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)
 
 (* over documents that are of no collection *)
 let over (ask : Ask.t) ~ns ?vars docs stages =
   let pace = Ask.pace ask in
   read_first ask ~ns ?vars stages (fun stages ->
       match Ask.engine_opt ask with
-      | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ?vars docs stages
+      | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ~effort:(Ask.effort ask) ?vars docs stages
       | None -> Aggregate.run ~pace (Aggregate.compile ?vars stages) docs)
 
 (* ---- in a transaction --------------------------------------------------------------------------------------- *)
@@ -137,7 +137,7 @@ let of_collection ask (e, c) ?vars ~ns ~docs stages =
   match Aggregate.output (Staged.compile ask ?vars source) with
   | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e ?vars source)
   | Some output ->
-    let read tx = Engine.aggregate e ?tx ~pace:(Ask.pace ask) ?vars ?sort:source.sort source.base in
+    let read tx = Engine.aggregate e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:source.hint ?vars ?sort:source.sort source.base in
     if ask.snapshot = None && (target ask).db = ask.db then written ask ~ns output (fun _ tx -> read (Some tx) source.stages)
     else read_first ask ~ns ?vars source.stages (read (Ask.tx ask))
 
@@ -159,7 +159,7 @@ let run (ask : Ask.t) only stages =
       | Some there -> of_collection ask there ?vars ~ns ~docs stages
       | None -> over ask ~ns ?vars (List.to_seq (Option.value ~default:[] (Derived.documents ask name))) stages))
 
-let aggregate (ask : Ask.t) =
+let aggregate ~explain (ask : Ask.t) =
   let only =
     match Bson.get ask.cmd ask.name with
     | Some v when Bson.as_float v = Some 1. -> None
@@ -172,4 +172,4 @@ let aggregate (ask : Ask.t) =
   check_concern ask stages;
   Ask.collation ask.cmd;
   if ask.place <> None then refuse_in_transaction stages;
-  if explains ask then Explaining.explain ask ask.cmd ~verbosity:"queryPlanner" else run ask only stages
+  if explains ask then explain ask else run ask only stages

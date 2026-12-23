@@ -90,4 +90,5 @@ static void *clean(size_t size) {
 
 #include "leaves.c"
 #include "between.c"
+#include "map.c"
 #include "pages.c"

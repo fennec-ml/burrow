@@ -7,6 +7,11 @@
 
 #include "leaves.h"
 
+/* so they are called in the program, see leaves.h */
+#define between_close burrow_close_between
+#define between_next burrow_next_between
+#define between_open burrow_open_between
+
 typedef struct between between;
 
 /* [*b] is NULL if nothing has changed. A state in which the table was not known yet has nothing in it. */

@@ -31,11 +31,11 @@ static void check(int rc) {
 
 /* ---- the environment ---------------------------------------------------- */
 
-value burrow_env_open(value path, value map_size, value max_dbs, value max_readers, value syncs) {
-  CAMLparam5(path, map_size, max_dbs, max_readers, syncs);
+value burrow_env_open(value path, value most, value max_dbs, value max_readers, value syncs) {
+  CAMLparam5(path, most, max_dbs, max_readers, syncs);
   burrow_env *env;
   char *dir = caml_stat_strdup(String_val(path));
-  const size_t size = (size_t)Long_val(map_size);
+  const size_t size = (size_t)Long_val(most);
   caml_enter_blocking_section();
   int rc = burrow_open(dir, size, (unsigned)Int_val(max_dbs), (unsigned)Int_val(max_readers), Bool_val(syncs), &env);
   caml_leave_blocking_section();
@@ -85,7 +85,7 @@ value burrow_env_usage(value v) {
   check(mdb_env_stat(Env_val(v)->lmdb, &stat));
   pair = caml_alloc_tuple(2);
   Store_field(pair, 0, caml_copy_int64((int64_t)(info.me_last_pgno + 1) * stat.ms_psize));
-  Store_field(pair, 1, caml_copy_int64((int64_t)info.me_mapsize));
+  Store_field(pair, 1, caml_copy_int64((int64_t)Env_val(v)->most));
   CAMLreturn(pair);
 }
 
@@ -208,12 +208,14 @@ value burrow_bytes(value txn, value dbi) {
 
 value burrow_put(value txn, value dbi, value key, value data) {
   MDB_val k = Slice_val(key), d = Slice_val(data);
+  burrow_make_room(Txn_val(txn));
   check(mdb_put(Txn_val(txn), Dbi_val(dbi), &k, &d, 0));
   return Val_unit;
 }
 
 value burrow_add(value txn, value dbi, value key, value data) {
   MDB_val k = Slice_val(key), d = Slice_val(data);
+  burrow_make_room(Txn_val(txn));
   int rc = mdb_put(Txn_val(txn), Dbi_val(dbi), &k, &d, MDB_NOOVERWRITE);
   if (rc == MDB_KEYEXIST) return Val_false;
   check(rc);

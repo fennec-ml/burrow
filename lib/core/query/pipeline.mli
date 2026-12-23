@@ -7,12 +7,16 @@
     ]} *)
 
 type host = {
-  read : string -> Bson.t -> Bson.t Seq.t;  (** the documents of another collection that match a selector *)
+  read : string -> Bson.t -> Bson.t Seq.t;  (** the documents of another collection that match a selector, from near to far if it has a [$near] *)
+  indexes : string -> Key.spec list;  (** those of another collection *)
   pace : (unit -> unit) option;  (** called for each document that a stage gives *)
 }
 (** What a pipeline needs of who runs it. *)
 
 type kind =
+  | Near of (host -> asked:Bson.t list -> Bson.t)
+      (** The documents from near to far, always as the first stage. Who has them can find them by this condition, to which [asked] are the
+          conditions of a [$match] on what the stage says of the distance. *)
   | Match of Bson.t list  (** conditions, all of which have to hold *)
   | Sort of (int option -> Flow.stage)  (** given how many documents are wanted, if that is known *)
   | Ordering  (** brings the documents into an order of its own, whatever the one before was *)
@@ -63,6 +67,12 @@ type find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 
 val split : t -> find * t
 (** The first stages as a find, and the others. *)
+
+val first : t -> (host -> Bson.t list) * t
+(** What a first stage [Near] looks for, or nothing, and the others. *)
+
+val nobody : host
+(** Who has no other collections. *)
 
 val fields : t -> string list option
 (** The top-level fields that it asks for; [None] for the whole document. *)

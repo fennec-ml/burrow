@@ -15,6 +15,7 @@ type cursor = {
   session : string option;
   transaction : int64 option;
   snapshot : Snapshots.state option;
+  asked : Bson.t;
   source : source;
   bytes : int;
   no_timeout : bool;
@@ -49,7 +50,7 @@ let kill t c =
   Option.iter (fun running -> Running.end_ running 237 "operation was interrupted") c.busy;
   remove t c
 
-let add t ~id ~ns ~owner ?session ?transaction ?snapshot ?(no_timeout = false) ?(left = infinity) source =
+let add t ~id ~ns ~owner ?session ?transaction ?snapshot ~asked ?(no_timeout = false) ?(left = infinity) source =
   let bytes = match source with Ready { rest } -> List.fold_left (fun n doc -> n + String.length doc) 0 rest | Found _ | Piped _ | Tail _ | Changes _ -> 0 in
   (* a statement that is done again has the cursor that it had *)
   Option.iter (remove t) (Hashtbl.find_opt t.table id);
@@ -57,7 +58,7 @@ let add t ~id ~ns ~owner ?session ?transaction ?snapshot ?(no_timeout = false) ?
   if t.bytes + bytes > most_bytes then Refused.refuse 146 "the results that open cursors keep are too large in all";
   t.bytes <- t.bytes + bytes;
   Hashtbl.replace t.table id
-    { id; ns; owner; session; transaction; snapshot; source; bytes; no_timeout; left; used = Unix.gettimeofday (); busy = None }
+    { id; ns; owner; session; transaction; snapshot; asked; source; bytes; no_timeout; left; used = Unix.gettimeofday (); busy = None }
 
 (* ---- using one ----------------------------------------------------------------------------------------- *)
 

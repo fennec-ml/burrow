@@ -78,3 +78,33 @@
 => {"error":{"$numberInt":"52"}}
 [{"$match":{"_id":1}},{"$replaceWith":{"$literal":{"k":"b","_id":1}}},{"$merge":{"into":"target","on":"k"}}]
 => {"error":{"$numberInt":"66"}}
+[{"$match":{"_id":{"$lte":2}}},{"$group":{"_id":"$_id","n":{"$sum":"$age"}}},{"$merge":{"into":"target","whenMatched":[{"$set":{"n":{"$add":["$n","$$new.n"]}}}]}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"31"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"27"},"deep":{"x":{"$numberInt":"1"}}},{"_id":{"$numberInt":"3"},"k":"c"}]
+[{"$match":{"_id":2}},{"$merge":{"into":"target","let":{"who":"$name"},"whenMatched":[{"$replaceWith":{"$mergeObjects":["$$ROOT",{"who":"$$who","new":"$$new.age"}]}}]}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}},"who":"bob","new":{"$numberInt":"25"}},{"_id":{"$numberInt":"3"},"k":"c"}]
+[{"$match":{"_id":2}},{"$merge":{"into":"target","let":{"who":"$nope"},"whenMatched":[{"$set":{"who":"$$who"}}]}}]
+=> {"error":{"$numberInt":"17276"}}
+[{"$match":{"_id":9}},{"$merge":{"into":"target","whenMatched":[{"$set":{"who":"$$who"}}]}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}}},{"_id":{"$numberInt":"3"},"k":"c"}]
+[{"$match":{"_id":2}},{"$project":{"k":null}},{"$merge":{"into":"target","on":"k"}}]
+=> {"error":{"$numberInt":"51132"}}
+[{"$project":{"age":1}},{"$merge":{"into":"target","on":null,"let":null,"whenMatched":null,"whenNotMatched":null}}]
+=> {"error":{"$numberInt":"51186"}}
+[{"$merge":{"into":"target","whenMatched":"keepExisting","whenNotMatched":"discard"}}]
+=> {"error":{"$numberInt":"51181"}}
+[{"$merge":{"into":"target","on":["_id","k"]}}]
+=> {"error":{"$numberInt":"51183"}}
+[{"$merge":{"into":"target","on":["k","k"]}}]
+=> {"error":{"$numberInt":"31465"}}
+[{"$merge":{"into":"system.target"}}]
+=> {"error":{"$numberInt":"31319"}}
+[{"$merge":{"into":""}}]
+=> {"error":{"$numberInt":"5786800"}}
+[{"$merge":{"into":{"db":"conformance"}}}]
+=> {"error":{"$numberInt":"5786801"}}
+[{"$out":{"coll":"target"}}]
+=> {"error":{"$numberInt":"40414"}}
+[{"$out":"system.target"}]
+=> {"error":{"$numberInt":"17385"}}
+[{"$facet":{"a":[{"$merge":"target"}]}}]
+=> {"error":{"$numberInt":"40600"}}

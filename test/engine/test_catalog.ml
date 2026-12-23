@@ -53,7 +53,10 @@ let%test_unit "one engine to a directory" =
       check_raises "not by itself" (function Invalid_argument _ -> true | _ -> false) (fun () -> Engine.open_ ~sw (Filename.concat dir "main"));
       List.iter (fun name -> check_raises name (( = ) (Databases.Invalid_name name)) (fun () -> Databases.get dbs name)) [ ""; "../x"; "a.b"; String.make 64 'x' ];
       Engine.close main;
-      check "opened anew" (Databases.get dbs "main" != main))
+      check "opened anew" (Databases.get dbs "main" != main);
+      let dbs = Databases.at ~sw dir in
+      let one, other = Eio.Fiber.pair (fun () -> Databases.get dbs "new") (fun () -> Databases.get dbs "new") in
+      check "one for two who ask at a time, while it waits for the disk" (one == other))
 
 let%test_unit "a collection under another name" =
   let dir = directory () in

@@ -1,7 +1,7 @@
 ; LMDB 1.0 (mdb.c, midl.c) as it is, and what is added to it. lmdb.c takes in mdb.c, for only from there it can be gone beyond
-; its interface: leaves.c reads by the leaf, between.c finds what has changed between two states, and pages.c writes the pages,
-; and uses them again. disk.c is what talks to the disk, syncer.c decides when, lock.c is the lock among processes, bell.c wakes
-; those that wait, and lmdb_stubs.c is the binding.
+; its interface: leaves.c reads by the leaf, between.c finds what has changed between two states, map.c gives the file more
+; addresses as it grows, and pages.c writes the pages, and uses them again. disk.c is what talks to the disk, syncer.c decides
+; when, lock.c is the lock among processes, bell.c wakes those that wait, and lmdb_stubs.c is the binding.
 
 ; LMDB 1.0 gives a key of odd length one byte more, and does not count that where it splits a page. So one half could be too
 ; small for what goes there, and an ordinary put failed with MDB_PAGE_FULL.
@@ -18,6 +18,6 @@
  (foreign_stubs
   (language c)
   (names bell disk lmdb lmdb_stubs lock midl syncer)
-  (extra_deps mdb_padded.c leaves.c between.c pages.c)
+  (extra_deps mdb_padded.c leaves.c between.c map.c pages.c)
   (flags
    (:standard -O2 -w))))

@@ -18,15 +18,15 @@ type spec = private {
   sparse : bool;  (** says nothing of a document without any of the fields *)
   partial : (Bson.t * Matcher.t) option;  (** speaks only of documents that match *)
   expire_after : float option;  (** a document goes so many whole seconds after the date in its field *)
-  hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
-  background : bool option;  (** means nothing any more, and is listed as it was given *)
   frame : Cell.frame;  (** what its places are on *)
   options : (string * Bson.t) list;  (** what was said of them *)
+  hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
+  background : bool option;  (** means nothing any more, and is listed as it was given *)
 }
 
 val spec :
-  ?unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?hidden:bool -> ?background:bool -> ?options:(string * Bson.t) list -> name:string ->
-  Bson.t -> spec
+  ?unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool -> ?background:bool ->
+  name:string -> Bson.t -> spec
 (** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max].
     @raise Refused.Refused for all that MongoDB does not take, and for [text], which Burrow does not have *)
 
@@ -47,10 +47,13 @@ val is_unique : spec -> bool
 
 (** {2 What an index has for a document} *)
 
+val key : spec -> Bson.t list -> string
+(** That of an entry with these values, one for each field: as {!Key_codec.encode} has them one behind the other, turned around where a
+    field goes down. *)
+
 type entries = {
   keys : string list;
-      (** the values of the fields one behind the other, as {!Key_codec.encode} has them, turned around where a field goes down.
-          Distinct, in order; none for a document that the index says nothing of *)
+      (** distinct, in order; none for a document that the index says nothing of *)
   arrays : int list;
       (** {!Path.arrays} of each field, or nothing if there are none. Of an array the index knows the elements and not the whole. *)
 }
@@ -65,6 +68,9 @@ val minus : string list -> string list -> string list
 
 val values : spec -> Bson.t -> of_key:(string -> bool) -> Bson.t list
 (** What the first of a document's keys that passes was made of: a value for each field. *)
+
+val reads : spec -> string list option
+(** The top-level fields of a document that its entries depend on; [None] if that is all of it. *)
 
 val untouched : spec -> Bson.t -> Bson.t -> bool
 (** Whether an update left alone all that the index looks at. Says no when in doubt. *)

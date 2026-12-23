@@ -2,7 +2,7 @@ type state = { id : int; place : Oplog.place }
 type news = Live.news Fanout.t list
 
 (* The states are let go of when the observers have heard it. *)
-type for_observers = { of_ : Catalog.collection; what : Live.news; states : Snapshot.t list }
+type for_observers = { of_ : Catalog.collection; what : Live.news Seq.t; states : Snapshot.t list }
 type step = { state : state; about : Catalog.collection list; news : for_observers list }
 
 type t = {
@@ -30,16 +30,16 @@ let nothing_since t (c : Catalog.collection) lsn = lsn >= max c.logged t.since
 
 (* ---- what has changed between two states ------------------------------------------------------------------ *)
 
-let written at (before, after) = { (Live.written ?before ?after ()) with at }
+let written at changes = Live.Written (at, List.map (fun (before, after) -> Live.written ?before ?after ()) changes)
 
 (* The catalog in memory is that of [now]. If it was another one, a document can lie in another place by now, and what is gone from
    its old one has to be told first. *)
 let difference t ~was ~now (c : Catalog.collection) =
   let read () = Option.bind c.records (Snapshot.between ~was ~now) in
-  let is_gone (_, after) = Option.is_none after in
-  let what_is_there () = Seq.filter (fun change -> not (is_gone change)) (Option.value ~default:Seq.empty (read ())) () in
+  let only ~gone = Seq.map (List.filter (fun (_, after) -> Option.is_none after = gone)) in
+  let what_is_there () = only ~gone:false (Option.value ~default:Seq.empty (read ())) () in
   let same_catalog = Snapshot.read was (Catalog.fresh t.catalog) in
-  let changes = Option.map (fun all -> if same_catalog then all else Seq.append (Seq.filter is_gone all) what_is_there) (read ()) in
+  let changes = Option.map (fun all -> if same_catalog then all else Seq.append (only ~gone:true all) what_is_there) (read ()) in
   Option.map (Seq.map (written (Snapshot.id now))) changes
 
 (* With so many commits before them they are slow. All that comes after those they hear in one piece, once they are there. *)
@@ -64,14 +64,12 @@ let for_observers t ~was ~now ((c : Catalog.collection), changes) =
   if Fanout.count fan = 0 || List.mem_assq c t.slow then None
   else if Fanout.waiting fan >= most_waiting then begin
     t.slow <- (c, Snapshot.share was) :: t.slow;
-    Some { of_ = c; what = Many (the_rest t c); states = [] }
+    Some { of_ = c; what = the_rest t c; states = [] }
   end
   else
     match changes with
-    | Some [ change ] -> Some { of_ = c; what = Written { change with at }; states = [] }
-    | Some changes -> Some { of_ = c; what = Many (Seq.map (fun w -> { w with Live.at }) (List.to_seq (List.rev changes))); states = [] }
-    | None ->
-      Option.map (fun changes -> { of_ = c; what = Live.Many changes; states = [ Snapshot.share was; Snapshot.share now ] }) (difference t ~was ~now c)
+    | Some changes -> Some { of_ = c; what = Seq.return (Live.Written (at, List.rev changes)); states = [] }
+    | None -> Option.map (fun what -> { of_ = c; what; states = [ Snapshot.share was; Snapshot.share now ] }) (difference t ~was ~now c)
 
 (* ---- one after the other ------------------------------------------------------------------------------------ *)
 
@@ -103,7 +101,7 @@ let add t state touched =
 
 let tell fans { of_; what; states } =
   let fan = Live.fan of_.live in
-  Fanout.enqueue fan what;
+  Fanout.enqueue_all fan what;
   if states <> [] then Fanout.on_drained fan (fun () -> List.iter Snapshot.release states);
   if List.memq fan fans then fans else fan :: fans
 

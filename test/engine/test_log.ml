@@ -199,7 +199,7 @@ let some_of_everything db =
   ignore (Engine.update db c ~multi:true ~upsert:false (d [ ("n", i 3) ]) (set [ ("n", i 9) ]));
   ignore (Engine.remove db c (d [ ("n", i 1) ]));
   (try index db c [ ("n", up); ("x", up) ]; index ~unique:true db c [ ("n", down) ] with Refused.Refused (11000, _) -> ());
-  Engine.modify db c (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 1_000_000) ]) ]);
+  Engine.modify db c (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", Float 1e6); ("hidden", Bson.bool true) ]) ]);
   Engine.set_validation db u (Validation.make ~level:Moderate (d [ ("a", i 1) ]));
   ignore (Engine.insert db u (doc 1 [ ("a", i 1) ]));
   Engine.modify db u (d [ (Catalog.images, d [ ("enabled", Bool true) ]) ]);
@@ -245,10 +245,12 @@ let%test_unit "observers of a replica hear of it" =
               let r = Replica.create copy in
               let pull ~after = Some (tail source ~after) in
               insert source s 1;
+              let go_on () = ignore (Replica.step r ~pull) in
+              go_on ();
               ignore (Engine.update source s ~multi:false ~upsert:false all (set [ ("n", i 1) ]));
-              ignore (Replica.step r ~pull);
+              go_on ();
               ignore (Engine.remove source s all);
-              ignore (Replica.step r ~pull);
+              go_on ();
               check_eq "all of it" ~show:(String.concat " ") ~expected:[ "+1"; "~1"; "-1" ] ~got:(List.rev !heard))))
 
 let () = exit (run ())

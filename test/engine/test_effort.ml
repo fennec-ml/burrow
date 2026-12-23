@@ -1,0 +1,150 @@
+(* What it takes to answer, and an index that somebody insists on. *)
+open Support
+
+let docs = List.init 1000 (fun n -> d [ ("_id", i n); ("a", i (n mod 10)); ("c", i n); ("t", l [ i n; i (n + 1) ]) ])
+let gt n = d [ ("$gt", i n) ]
+
+let%test_unit "what was read" =
+  with_docs docs (fun db c ->
+      List.iter (index db c) [ [ ("a", up) ]; [ ("a", up); ("c", down) ]; [ ("t", up) ] ];
+      let costs what (keys, documents) f =
+        let effort = Effort.make () in
+        f effort;
+        check_eq what ~show:(fun (k, d) -> Printf.sprintf "%d keys, %d documents" k d) ~expected:(keys, documents) ~got:(Effort.keys effort, Effort.documents effort)
+      in
+      let find ?sort ?skip ?limit q effort = ignore (Engine.find db ~effort ?sort:(Option.map d sort) ?skip ?limit c (d q)) in
+      costs "one by its id" (1, 1) (find [ ("_id", i 7) ]);
+      costs "one that is not there" (0, 0) (find [ ("_id", i 7000) ]);
+      costs "some by their ids" (9, 9) (find [ ("_id", gt 990) ]);
+      costs "all" (0, 1000) (find []);
+      costs "all of one value" (100, 100) (find [ ("a", i 3) ]);
+      costs "the first of them" (5, 5) (find ~sort:[ ("c", up) ] ~limit:5 [ ("a", i 3) ]);
+      costs "not the first of them" (8, 5) (find ~skip:3 ~limit:5 [ ("a", i 3) ]);
+      costs "in another order" (100, 100) (find ~sort:[ ("x", up) ] ~limit:5 [ ("a", i 3) ]);
+      costs "some values but one" (200, 200) (find [ ("a", d [ ("$gt", i 6); ("$ne", i 8) ]) ]);
+      costs "once for two entries" (201, 101) (find [ ("t", gt 899) ]);
+      costs "of two indexes" (102, 102) (find [ ("$or", l [ d [ ("a", i 3) ]; d [ ("t", i 5) ] ]) ]);
+      costs "without an index" (0, 1000) (find [ ("x", i 1) ]);
+      costs "what nothing can match" (0, 0) (find [ ("x", d [ ("$in", l []) ]) ]);
+      costs "counted in an index" (100, 0) (fun effort -> ignore (Engine.count db ~effort c (d [ ("a", i 3) ])));
+      costs "no further than needed" (5, 0) (fun effort -> ignore (Engine.count db ~effort ~most:5 c (d [ ("a", i 3) ])));
+      costs "all counted" (0, 0) (fun effort -> ignore (Engine.count db ~effort c all));
+      costs "different values" (100, 100) (fun effort -> ignore (Engine.distinct db ~effort c "c" (d [ ("a", i 3) ])));
+      costs "one of them updated" (1, 1) (fun effort -> ignore (Engine.update db ~effort c ~multi:false ~upsert:false (d [ ("a", i 3) ]) (set [ ("z", i 1) ])));
+      costs "all of them removed" (100, 100) (fun effort -> ignore (Engine.remove db ~effort c (d [ ("a", i 3) ])));
+      (* the first looks for all, and the others for what it found *)
+      costs "in parts" (100, 193) (fun effort ->
+          let cursor = Engine.cursor db c (d [ ("a", i 4) ]) in
+          while not (Engine.at_end cursor) do ignore (Engine.next ~effort cursor 7) done))
+
+let%test_unit "what a pipeline takes" =
+  with_docs docs (fun db c ->
+      index db c [ ("a", up) ];
+      let match_ q = d [ ("$match", d q) ] and other = Engine.collection db "other" in
+      ignore (Engine.insert_many db other (List.init 10 (fun n -> d [ ("_id", i n); ("c", i n) ])));
+      let effort = Effort.make ~stages:true () in
+      let joined = d [ ("$lookup", d [ ("from", s "t"); ("localField", s "c"); ("foreignField", s "_id"); ("as", s "x") ]) ] in
+      ignore (Engine.aggregate db ~effort other [ match_ [ ("c", gt 6) ]; joined; d [ ("$unwind", s "$x") ]; d [ ("$limit", i 2) ] ]);
+      check_eq "every collection by itself" ~show:(fun l -> String.concat ", " (List.map (fun (name, times, documents) -> Printf.sprintf "%s %d %d" name times documents) l))
+        ~expected:[ ("other", 1, 10); ("t", 1, 3) ]
+        ~got:(List.map (fun (look : Effort.look) -> (look.collection, look.times, look.documents)) (Effort.looks effort));
+      check_eq "what comes to each stage" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 3; 2; 2 ] ~got:(List.map snd (Effort.stages effort));
+      let effort = Effort.make ~stages:true () in
+      ignore (Engine.aggregate db ~effort c [ match_ [ ("a", i 1) ]; d [ ("$group", d [ ("_id", Null); ("n", d [ ("$sum", i 1) ]) ]) ] ]);
+      check "also if they are counted where they lie" (List.map snd (Effort.stages effort) = [ 100 ]))
+
+let%test_unit "entries that are written" =
+  with_docs docs (fun db c ->
+      List.iter (index db c) [ [ ("a", up) ]; [ ("t", up) ] ];
+      let effort = Effort.make () in
+      ignore (Engine.update db ~effort c ~multi:false ~upsert:false (d [ ("_id", i 5) ]) (set [ ("t", l [ i 5; i 7; i 8 ]) ]));
+      check_eq "in and out" ~show:(fun (a, b) -> Printf.sprintf "%d in, %d out" a b) ~expected:(2, 1) ~got:(Effort.entered effort, Effort.left effort))
+
+let%test_unit "an index by its name" =
+  with_docs docs (fun db c ->
+      List.iter (index db c) [ [ ("a", up) ]; [ ("c", up) ]; [ ("t", up) ] ];
+      let q = d [ ("a", i 3); ("c", d [ ("$lt", i 100) ]) ] in
+      let uses hint =
+        let effort = Effort.make () in
+        let found = Engine.find db ~effort ?hint c q in
+        check_ids "the same documents" (List.init 10 (fun n -> string_of_int ((10 * n) + 3))) (List.sort (fun a b -> Bson.compare (Option.get (Bson.get a "_id")) (Option.get (Bson.get b "_id"))) found);
+        Effort.keys effort
+      in
+      check_eq "how much is read" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 100; 100; 100; 2000; 0 ]
+        ~got:(List.map uses [ None; Some "a_1"; Some "c_1"; Some "t_1"; Some "_id_" ]);
+      check_docs "one that keeps the order" [ d [ ("_id", i 999) ] ]
+        (Engine.find db ~hint:"a_1" ~sort:(d [ ("c", down) ]) ~limit:1 ~fields:(d [ ("_id", i 1) ]) c all);
+      refused 2 (fun () -> Engine.find db ~hint:"nope" c q);
+      refused 2 (fun () -> Engine.count db ~hint:"nope" c q);
+      refused 2 (fun () -> Engine.update db ~hint:"nope" c ~multi:false ~upsert:false q (set [ ("z", i 1) ])))
+
+(* As a mongod 8.3 answers it: what such an index does not have is not found either. *)
+let%test_unit "an index that leaves some documents out" =
+  let place x y = l [ i x; i y ] in
+  let docs =
+    [ d [ ("_id", i 1); ("a", i 1); ("b", i 5); ("g", place 1 1) ]; d [ ("_id", i 2); ("b", i 2); ("s", i 1); ("g", place 2 2) ];
+      d [ ("_id", i 3); ("a", i 3); ("b", i 1); ("s", i 2) ]; d [ ("_id", i 4); ("a", l [ i 7; i 8 ]); ("b", i 9) ]; d [ ("_id", i 5); ("s", i 5); ("p", i 1) ] ]
+  in
+  with_docs docs (fun db c ->
+      let index ?sparse ?partial ?hidden name keys = Engine.create_indexes db c [ Query.Key.spec ?sparse ?partial ?hidden ~name (d keys) ] in
+      index "a" [ ("a", up) ];
+      index "s" ~sparse:true [ ("s", up) ];
+      index "partial" ~partial:(d [ ("b", gt 1) ]) [ ("b", up) ];
+      index "hashed" [ ("h", s "hashed") ];
+      index "place" [ ("g", s "2dsphere") ];
+      index "hidden" ~hidden:true [ ("b", up); ("a", up) ];
+      let finds what hint ?sort q ids = check_ids what (List.map string_of_int ids) (Engine.find db ~hint ?sort:(Option.map d sort) c (d q)) in
+      finds "all that it has" "s" [] [ 2; 3; 5 ];
+      finds "and that match" "s" [ ("b", gt 1) ] [ 2 ];
+      finds "none without a value" "s" [ ("s", Null) ] [];
+      finds "in its order" "s" ~sort:[ ("s", down) ] [] [ 5; 3; 2 ];
+      finds "more than it promises to have" "partial" [ ("b", gt 0) ] [ 2; 1; 4 ];
+      finds "all of these" "partial" [] [ 2; 1; 4 ];
+      finds "a hash for each" "hashed" [] [ 1; 2; 3; 4; 5 ];
+      finds "no order in them" "hashed" [ ("h", gt 1) ] [];
+      finds "a place" "place" [ ("b", i 5) ] [ 1 ];
+      finds "one of two values" "a" [ ("$or", l [ d [ ("a", i 1) ]; d [ ("b", i 9) ] ]) ] [ 1; 4 ];
+      finds "every document once" "a" [] [ 2; 5; 1; 3; 4 ];
+      refused 2 (fun () -> Engine.find db ~hint:"hidden" c all);
+      refused 291 (fun () -> Engine.find db ~hint:"a" c (d [ ("g", d [ ("$near", place 1 1) ]) ])))
+let%test_unit "from one of its keys to another" =
+  with_docs docs (fun db c ->
+      List.iter (index db c) [ [ ("c", up) ]; [ ("a", up); ("c", down) ]; [ ("t", up) ] ];
+      let cursor ?hint ?min ?max ?sort ?limit q = Engine.cursor db ?hint ?min:(Option.map d min) ?max:(Option.map d max) ?sort:(Option.map d sort) ?limit c (d q) in
+      let all cursor =
+        let rec go () = if Engine.at_end cursor then [] else let some = Engine.next cursor 3 in some @ go () in
+        go ()
+      in
+      let gives what expected cursor = check_ids what (List.map string_of_int expected) (all cursor) in
+      gives "with the first and without the last" [ 3; 4; 5; 6 ] (cursor ~hint:"c_1" ~min:[ ("c", i 3) ] ~max:[ ("c", i 7) ] []);
+      gives "to the end, those that match" [ 996; 997 ] (cursor ~hint:"c_1" ~min:[ ("c", i 996) ] [ ("c", d [ ("$lt", i 998) ]) ]);
+      gives "by the ids" [ 0; 1 ] (cursor ~hint:"_id_" ~max:[ ("_id", i 2) ] []);
+      gives "of two fields, one of which goes down" [ 23; 13; 3; 994; 984 ] (cursor ~hint:"a_1_c_-1" ~min:[ ("a", i 3); ("c", i 23) ] ~max:[ ("a", i 4); ("c", i 974) ] []);
+      gives "backwards" [ 6; 5 ] (cursor ~hint:"c_1" ~min:[ ("c", i 3) ] ~max:[ ("c", i 7) ] ~sort:[ ("c", down) ] ~limit:2 []);
+      gives "in another order" [ 10; 20; 11; 12 ] (cursor ~hint:"c_1" ~min:[ ("c", i 10) ] ~max:[ ("c", i 21) ] ~sort:[ ("a", up); ("c", up) ] ~limit:4 []);
+      gives "each once" [ 9; 10; 11; 12 ] (cursor ~hint:"t_1" ~min:[ ("t", i 10) ] ~max:[ ("t", i 13) ] []);
+      let refuses code ?hint ?min ?max () = refused code (fun () -> Engine.next (cursor ?hint ?min ?max []) 1) in
+      refuses 291 ~min:[ ("c", i 1) ] ();
+      refuses 51174 ~hint:"c_1" ~min:[ ("a", i 1) ] ();
+      refuses 51174 ~hint:"a_1_c_-1" ~max:[ ("c", i 1); ("a", i 1) ] ();
+      refuses 51175 ~hint:"c_1" ~min:[ ("c", i 1) ] ~max:[ ("c", i 1) ] ();
+      refuses 72 ~hint:"c_1" ~min:[ ("c", s (String.make 2000 'x')) ] ())
+
+let%test_unit "a plan without doing it" =
+  with_docs docs (fun db c ->
+      index db c [ ("a", up) ];
+      let source ?hint q =
+        match (Option.get (Engine.plan db ?hint c (d q))).scans with
+        | [ { source = Records; _ } ] -> "records"
+        | [ { source = Entries facts; _ } ] -> facts.spec.name
+        | l -> string_of_int (List.length l)
+      in
+      let is expected got = check_eq "from" ~show:Fun.id ~expected ~got in
+      is "a_1" (source [ ("a", i 1) ]);
+      is "records" (source [ ("c", i 1) ]);
+      is "records" (source ~hint:"_id_" [ ("a", i 1) ]);
+      let v = Engine.collection db "v" in
+      Engine.create_collection db v ~kind:(Kind.view ~on:"t" []) ();
+      refused 166 (fun () -> Engine.plan db v all))
+
+let () = exit (run ())

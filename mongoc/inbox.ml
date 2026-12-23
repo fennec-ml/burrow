@@ -76,16 +76,16 @@ let mine =
       Domain.at_exit (fun () -> give_back t);
       t)
 
-let through t send ~quiet =
+let through ?(around = fun _ wait -> wait ()) t send ~quiet =
   let ticket, letter = expect t in
   match send t.raw ticket with
   | exception e -> forget t ticket letter; raise e
   | job -> (
-    match wait t letter ~quiet with
+    match around job (fun () -> wait t letter ~quiet) with
     | () -> forget t ticket letter; Raw.answer job
     | exception e -> forget t ticket letter; Raw.drop job; raise e)
 
-let ask send = through (Domain.DLS.get mine) send ~quiet:Eio_unix.await_readable
+let ask ?around send = through ?around (Domain.DLS.get mine) send ~quiet:Eio_unix.await_readable
 
 let rec block_until_readable fd = try ignore (Unix.select [ fd ] [] [] (-1.)) with Unix.Unix_error (EINTR, _, _) -> block_until_readable fd
 

@@ -31,6 +31,11 @@ let of_format format =
     in
     match all_day with Some answer -> answer | None -> ask ms
 
+(* JavaScript takes "europe/berlin" for "Europe/Berlin", and MongoDB does not *)
+let is_written_so format name =
+  let known = Js.(to_text (get (meth format "resolvedOptions" [||]) (text "timeZone"))) in
+  String.equal known name || not (String.equal (String.lowercase_ascii known) (String.lowercase_ascii name))
+
 let zones = Table.create ()
 
 let find name =
@@ -39,8 +44,8 @@ let find name =
   | None ->
     let zone =
       match Js.(make (expr "Intl.DateTimeFormat") [| text "en"; obj [| ("timeZone", text name); ("timeZoneName", text "longOffset") |] |]) with
-      | format -> Some (of_format format)
-      | exception _ -> None
+      | format when is_written_so format name -> Some (of_format format)
+      | _ | (exception _) -> None
     in
     Table.replace zones name zone;
     zone

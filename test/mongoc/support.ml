@@ -23,16 +23,40 @@ let within ?(seconds = 30.) f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) seconds @@ fun () -> f env
 
+let connected env uri name f =
+  Eio.Switch.run @@ fun sw ->
+  f { env; sw; uri; name; db = Burrow_db.connect ~sw uri; admin = Client.run (Client.connect ~sw uri) ~db:"admin" }
+
 let on_server ?seconds f =
   need_mongod ();
   let server = Lazy.force server in
   incr databases;
   let name = Printf.sprintf "t%d" !databases in
-  let uri = Mongod.uri ~db:name server in
-  within ?seconds @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let client = Client.connect ~sw uri in
-  f { env; sw; uri; name; db = Burrow_db.connect ~sw uri; admin = Client.run client ~db:"admin" }
+  within ?seconds @@ fun env -> connected env (Mongod.uri ~db:name server) name f
+
+(* a Burrow with an endpoint, on the port that this returns *)
+let serve ~env ~sw ?users ?tls ?replica_set ?test_commands () =
+  let port = ref 0 in
+  let net = Eio.Stdenv.net env in
+  Eio.Switch.run (fun sw ->
+      match Eio.Net.listening_addr (Eio.Net.listen ~sw ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))) with
+      | `Tcp (_, p) -> port := p
+      | `Unix _ -> ());
+  let dir = Filename.temp_dir "burrow" "" in
+  Eio.Switch.on_release sw (fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)));
+  Burrow_server.serve ~sw ~net ~addr:(`Tcp (Eio.Net.Ipaddr.V4.loopback, !port)) ?users ?tls ?replica_set ?test_commands
+    (Burrow.Databases.at ~sw ~durability:No_sync dir);
+  !port
+
+(* what a program goes through is the same with a server of ours and with MongoDB's, where there is one *)
+let on_both ?seconds f =
+  need_ports ();
+  within ?seconds (fun env ->
+      Eio.Switch.run @@ fun sw ->
+      let port = serve ~env ~sw ~replica_set:(Burrow_server.replica_set "one") ~test_commands:true () in
+      (* the clients go first *)
+      connected env (Printf.sprintf "mongodb://127.0.0.1:%d/t?directConnection=true" port) "t" f);
+  if Mongod.find () <> None then on_server ?seconds f
 
 let d = Bson.doc
 let i = Bson.int

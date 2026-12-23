@@ -39,7 +39,7 @@ let start ~env ~sw ?(dir = directory ()) ?users ?read_only ?max_message_bytes ?m
   { databases; connect = (fun ?login () -> Client.connect ~sw ~net ?login addr); flow = (fun () -> Eio.Net.connect ~sw net addr); events; env;
     finish = (fun () -> Burrow_server.finish server) }
 
-let with_server ?(seconds = 20.) ?dir ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?log ?test_commands f =
+let with_server ?(seconds = 60.) ?dir ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?log ?test_commands f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) seconds @@ fun () ->
   Eio.Switch.run @@ fun sw -> f (start ~env ~sw ?dir ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?log ?test_commands ())

@@ -87,15 +87,17 @@ let elements ?(code = 2) name (v : Bson.t) =
   | _ when v == missing -> []
   | _ -> refuse code "Cannot apply %s to a value of non-array type %s" name (type_name v)
 
+let rec uses name (selector : Bson.t) =
+  match selector with
+  | Document l -> List.exists (fun (k, v) -> match k with "$and" | "$or" | "$nor" -> uses name v | _ -> String.equal k name) l
+  | Array l -> List.exists (uses name) l
+  | _ -> false
+
 let selector spec =
+  let ban code name = refuse code "%s is not allowed here: %s" name (Bson.to_string spec) in
+  List.iter (fun (name, code) -> if uses name spec then ban code name) [ ("$expr", 224); ("$jsonSchema", 224); ("$text", 2) ];
   let selector = Matcher.compile spec in
-  let rec check = function
-    | Matcher.Doc _ -> refuse 224 "$expr and $jsonSchema are not allowed here: %s" (Bson.to_string spec)
-    | And l | Or l | Nor l -> List.iter check l
-    | Field _ -> ()
-  in
-  check (Matcher.node selector);
-  if Matcher.near selector <> None then refuse 5626500 "$near is not allowed here: %s" (Bson.to_string spec);
+  if Matcher.near selector <> None then ban 5626500 "$near";
   selector
 
 let each name code : Bson.t -> Bson.t list = function
@@ -196,15 +198,11 @@ let taking ?code name f =
 
 let without name test = taking name (List.filter (fun e -> not (test e)))
 
-(* These begin a selector, and no condition. *)
-let of_documents = [ "$and"; "$or"; "$nor"; "$not"; "$expr"; "$jsonSchema"; "$where"; "$text"; "$comment"; "$ref"; "$id"; "$db" ]
-
 (* A condition is asked of a field that holds the element, a selector of an element that is a document. *)
 let pull (operand : Bson.t) =
-  let asks = match operand with Document ((k, _) :: _) -> Bson.is_operator_key k && not (List.mem k of_documents) | Regex _ -> true | _ -> false in
   without "$pull"
     (match operand with
-     | _ when asks -> let field = selector (Document [ ("", operand) ]) in fun e -> Matcher.matches field (Document [ ("", e) ])
+     | _ when Matcher.is_condition operand -> let field = selector (Document [ ("", operand) ]) in fun e -> Matcher.matches field (Document [ ("", e) ])
      | Document _ -> let selector = selector operand in (function Bson.Document _ as e -> Matcher.matches selector e | _ -> false)
      | _ -> Bson.equal operand)
 
