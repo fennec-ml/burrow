@@ -12,11 +12,12 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
 
 let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
 
-(* MongoDB's limit, which its drivers rely on *)
+(* MongoDB's limits, which its drivers rely on *)
 let largest = 16 * 1024 * 1024
+let deepest = 180
 
 let encode doc =
-  let s = Codec.encode doc in
+  let s = Codec.encode ~deepest doc in
   if String.length s > largest then Refused.refuse 10334 "BSONObj size: %d is invalid. Size must be between 0 and 16793600(16MB)" (String.length s);
   s
 
@@ -75,14 +76,14 @@ let new_id () = Bson.Object_id (Id.object_id ())
 
 let with_id make_id doc =
   match Bson.get doc "_id" with
-  | Some id -> (id, doc)
+  | Some id -> (id, Id.first doc)
   | None ->
     let id = make_id () in
     (id, Bson.Document (("_id", id) :: Bson.fields doc))
 
 let ids = Key.spec ~unique:true ~name:"_id_" (Bson.doc [ ("_id", Bson.Int 1) ])
 
-let insert t (w : work) c ?(make_id = new_id) doc =
+let add t (w : work) c ?(make_id = new_id) doc =
   let id, doc = with_id make_id doc in
   let key = Index.id id in
   validate w c doc;
@@ -95,6 +96,8 @@ let insert t (w : work) c ?(make_id = new_id) doc =
   Oplog.append t.log w.txn Insert ~ns:c.name ~id (Some encoded);
   changed w c ~after:doc ();
   id
+
+let insert t w c ?make_id doc = add t w c ?make_id (Calendar.stamp doc)
 
 let replace t (w : work) c ~before doc =
   let id = id_of before in
@@ -131,13 +134,15 @@ let modify t w c selector change before =
   if after != before then replace t w c ~before after;
   after
 
-let upsert t w c ?(make_id = new_id) selector change =
-  let doc = snd (with_id make_id (Modifier.insert change selector)) in
-  let id = insert t w c doc in
-  (doc, { matched = 0; modified = 0; upserted = Some id })
+let upsert t w c ?make_id selector change =
+  let doc = Modifier.insert change selector in
+  let id = add t w c ?make_id doc in
+  (Bson.Document (("_id", id) :: List.remove_assoc "_id" (Bson.fields doc)), { matched = 0; modified = 0; upserted = Some id })
 
 let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector change =
-  let selector = Matcher.compile ?vars selector and change = Modifier.compile ?filters ?vars change in
+  let change = Modifier.compile ?vars ?filters change in
+  let selector = Matcher.compile ?vars selector in
+  if wanted then Modifier.check_upsert selector;
   match targets w c (query ?sort ~multi selector) with
   | [] when wanted -> snd (upsert t w c ?make_id selector change)
   | found ->
@@ -156,7 +161,8 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
   | `Remove, Some d -> delete t w c d; (Some d, None, { matched = 1; modified = 1; upserted = None })
   | `Update change, _ -> (
-    let change = Modifier.compile ?filters ?vars change in
+    let change = Modifier.compile ?vars ?filters change in
+    if wanted then Modifier.check_upsert q.selector;
     match found with
     | Some before ->
       let after = modify t w c q.selector change before in
@@ -167,21 +173,17 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
 let output t w (o : Output.t) docs =
   if o.db <> None then Refused.refuse 40601 "a pipeline can only write into its own database here";
   let c = Catalog.collection t.catalog o.into in
-  let q selector = query ~multi:false (Matcher.compile selector) in
-  let unique names =
-    let same (i : Catalog.index) =
-      Catalog.usable w i && i.spec.unique && i.spec.partial = None
-      && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.spec.fields) = List.sort compare names
-    in
-    List.exists same c.indexes
+  let update selector change =
+    let selector = Matcher.compile selector in
+    match targets w c (query ~multi:false selector) with
+    | before :: _ -> ignore (modify t w c selector change before); true
+    | [] -> false
   in
-  let find selector = match targets w c (q selector) with d :: _ -> Some d | [] -> None in
   let into : Output.target =
-    { find;
+    { indexes = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) c.indexes;
       insert = (fun d -> ignore (insert t w c d));
-      replace = (fun selector d -> Option.iter (fun before -> replace t w c ~before (Modifier.apply (Modifier.compile d) before)) (find selector));
-      clear = (fun () -> ignore (remove t w c ~multi:true nothing));
-      unique }
+      update;
+      clear = (fun () -> ignore (remove t w c ~multi:true nothing)) }
   in
   Output.write o into docs
 

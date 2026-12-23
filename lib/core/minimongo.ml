@@ -160,7 +160,7 @@ let event op ?new_doc ?old_doc doc = { op; id = Diff.id_to_string (id_of doc); n
 
 let with_id t doc =
   match Bson.get doc "_id" with
-  | Some id -> Id.check id; doc
+  | Some id -> Id.check id; Id.first doc
   | None -> Bson.Document (("_id", String (t.gen_id ())) :: Bson.fields doc)
 
 let store s at doc = { s with docs = Docs.add at doc s.docs; indexes = List.map (remember ~check:true at doc) s.indexes }
@@ -176,7 +176,7 @@ let adding s doc =
 
 let insert t doc =
   commit t (fun s ->
-      let doc = with_id t doc in
+      let doc = Calendar.stamp (with_id t doc) in
       (adding s doc, [ event Insert ~new_doc:doc doc ], Diff.id_to_string (id_of doc)))
 
 let put t doc =
@@ -189,8 +189,7 @@ let put t doc =
         if Bson.same old doc then (s, [], ())
         else (replacing s at old doc, [ event Update ~new_doc:doc ~old_doc:old doc ], ()))
 
-let update t ?(multi = false) ?(upsert = false) ?filters selector change =
-  let selector = Matcher.compile selector and change = Modifier.compile ?filters change in
+let modify t ~multi ~upsert selector change =
   let positional = Modifier.positional change in
   commit t (fun s ->
       let found = matching s selector in
@@ -210,6 +209,12 @@ let update t ?(multi = false) ?(upsert = false) ?filters selector change =
         in
         let s, events = List.fold_left one (s, []) found in
         (s, List.rev events, List.length found))
+
+let update t ?(multi = false) ?(upsert = false) ?filters selector change =
+  let change = Modifier.compile ?filters change in
+  let selector = Matcher.compile selector in
+  if upsert then Modifier.check_upsert selector;
+  modify t ~multi ~upsert selector change
 
 let removing (s, events) (at, old) =
   ( { s with docs = Docs.remove at s.docs; ids = By_value.remove (id_of old) s.ids; indexes = List.map (forget at old) s.indexes },
@@ -313,16 +318,11 @@ let aggregate ?others t stages =
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
     let before = tx_snapshot target in
-    let unique fields =
-      let same (_, i) = i.spec.unique && i.spec.partial = None && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.spec.fields) = List.sort compare fields in
-      List.exists same (state (find target ())).indexes
-    in
     let ops =
-      { Output.find = (fun selector -> find_one target ~selector ());
+      { Output.indexes = List.map (fun (_, i) -> i.spec) (Atomic.get target.state).indexes;
         insert = (fun d -> ignore (insert target d));
-        replace = (fun selector d -> ignore (update target selector d));
-        clear = (fun () -> ignore (remove target (Document [])));
-        unique }
+        update = (fun selector change -> modify target ~multi:false ~upsert:false (Matcher.compile selector) change > 0);
+        clear = (fun () -> ignore (remove target (Document []))) }
     in
     (try Output.write o ops docs with e -> tx_restore target before; raise e);
     []

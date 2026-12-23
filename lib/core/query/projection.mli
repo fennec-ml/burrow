@@ -9,7 +9,11 @@ val none : t
 (** Gives documents back as they are. *)
 
 val compile : ?vars:Expr.vars -> Bson.t -> t
-(** @raise Refused.Refused where MongoDB does: keeping one field and leaving out another. *)
+(** Of a find.
+    @raise Refused.Refused where MongoDB does: keeping one field and leaving out another *)
+
+val project : ?vars:Expr.vars -> Bson.t -> t
+(** [$project], which has neither [$elemMatch] nor [emails.$], and the [$slice] of expressions. *)
 
 val add_fields : ?vars:Expr.vars -> Bson.t -> t
 val remove : string list -> t

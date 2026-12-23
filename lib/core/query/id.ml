@@ -19,7 +19,26 @@ let object_id () =
   let seconds = match !Calendar.now () with ms -> Int64.div ms 1000L | exception Refused.Refused _ -> Int64.of_int (default_rng 0x3fffffff) in
   Printf.sprintf "%08Lx%s%06x" (Int64.logand seconds 0xffffffffL) machine !count
 
+(* a name with a dollar is for a reference *)
+let rec plain : Bson.t -> unit = function
+  | Document (("$ref", String _) :: ("$id", _) :: ("$db", String _) :: fields | ("$ref", String _) :: ("$id", _) :: fields | fields) ->
+    let field (name, v) =
+      if Bson.is_operator_key name then Refused.refuse 52 "_id fields may not contain '$'-prefixed fields: %s is not valid for storage." name;
+      plain v
+    in
+    List.iter field fields
+  | Array l -> List.iter plain l
+  | _ -> ()
+
 let check : Bson.t -> unit = function
   | Array _ -> Refused.refuse 53 "The '_id' value cannot be of type array"
   | Regex _ -> Refused.refuse 53 "The '_id' value cannot be of type regex"
-  | _ -> ()
+  | id -> plain id
+
+let first (doc : Bson.t) : Bson.t =
+  match doc with
+  | Document ((name, _) :: rest) when name <> "_id" -> (
+    match List.assoc_opt "_id" rest with
+    | Some id -> Document (("_id", id) :: List.filter (fun (name, _) -> name <> "_id") (Bson.fields doc))
+    | None -> doc)
+  | _ -> doc

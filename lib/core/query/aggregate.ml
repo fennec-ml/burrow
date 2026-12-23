@@ -45,19 +45,22 @@ let path name = function
 
 let single ?vars name (spec : Bson.t) =
   match name with
-  | "$project" -> (
-    match spec with
-    | Document (_ :: _) ->
-      let p = Projection.compile ?vars spec in
-      if Projection.positional p then refuse 31324 "Cannot use positional projection in aggregation projection";
-      Some (fun d -> Projection.apply p d)
-    | _ -> refuse 51272 "$project specification must have at least one field")
+  | "$project" ->
+    let p = Projection.project ?vars spec in
+    Some (fun d -> Projection.apply p d)
   | "$addFields" | "$set" ->
     let p = Projection.add_fields ?vars spec in
     Some (fun d -> Projection.apply p d)
   | "$unset" ->
-    let field = string "$unset" "field" in
-    let p = Projection.remove (match spec with Array (_ :: _ as l) -> List.map field l | v -> [ field v ]) in
+    let name = function Bson.String s -> s | _ -> refuse 31120 "$unset specification must be a string or an array containing only string values" in
+    let names =
+      match spec with
+      | String s -> [ s ]
+      | Array [] -> refuse 31119 "$unset specification must be a string or an array with at least one field"
+      | Array l -> List.map name l
+      | _ -> refuse 31002 "$unset specification must be a string or an array"
+    in
+    let p = Projection.remove names in
     Some (fun d -> Projection.apply p d)
   | "$replaceRoot" | "$replaceWith" ->
     let e = if name = "$replaceWith" then spec else need name (options name [ "newRoot" ] spec) "newRoot" in
@@ -493,7 +496,7 @@ let fields stages =
        | "$group" | "$sortByCount" | "$bucket" | "$bucketAuto" | "$replaceRoot" | "$replaceWith" -> reads ()
        | "$project" ->
          let* names = reads () in
-         let left_out = Projection.(shows (compile spec) "\000") in
+         let left_out = Projection.(shows (project spec) "\000") in
          if left_out then go names rest else Some ("_id" :: also names keys)
        | _ -> None)
   in
