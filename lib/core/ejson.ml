@@ -82,14 +82,14 @@ let rec of_json : J.t -> t = function
 
 and of_assoc kvs =
   match kvs with
-  | [ ("$oid", J.String s) ] -> Object_id s
+  | [ ("$oid", J.String s) ] -> oid s
   | [ ("$date", J.Obj [ ("$numberLong", n) ]) ] -> Date (int64_of_json n)
   | [ ("$date", J.Number ms) ] -> Date (Int64.of_float ms)
   | [ ("$date", J.String s) ] when Option.is_some (Date_text.read Calendar.utc s) -> Date (Option.get (Date_text.read Calendar.utc s))
   | [ ("$numberLong", n) ] -> Int64 (int64_of_json n)
   | [ ("$numberInt", n) ] -> Int (int_of_json n)
   | [ ("$numberDouble", n) ] -> Float (float_of_json n)
-  | [ ("$numberDecimal", J.String s) ] -> Decimal128 s
+  | [ ("$numberDecimal", J.String s) ] -> Decimal128 (Option.fold ~none:s ~some:Decimal.to_string (Decimal.of_string s))
   | [ ("$symbol", J.String s) ] -> Symbol s
   | [ ("$timestamp", J.Obj ts) ] ->
       let g k = match List.assoc_opt k ts with Some v -> int_of_json v | None -> 0 in

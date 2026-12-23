@@ -60,12 +60,14 @@ let rec remove path =
 
 let prefix = "burrow-memory-"
 
-(* What others have left behind that were killed. *)
+(* What others have left behind that were killed. One that was made just now may be about to be locked. *)
 let sweep parent =
   let is_left path =
     match Unix.lstat path with
-    | { st_kind = S_DIR; st_uid; _ } when st_uid = Unix.geteuid () -> (match lock path with fd -> Unix.close fd; true | exception Unusable _ -> false)
+    | { st_kind = S_DIR; st_uid; st_mtime; _ } when st_uid = Unix.geteuid () && Unix.gettimeofday () -. st_mtime > 60. -> (
+      match lock path with fd -> Unix.close fd; true | exception Unusable _ -> false)
     | _ -> false
+    | exception Unix.Unix_error (ENOENT, _, _) -> false
   in
   let names = try Sys.readdir parent with Sys_error _ -> [||] in
   Array.iter (fun name -> if String.starts_with ~prefix name && is_left (parent / name) then try remove (parent / name) with Unix.Unix_error _ | Sys_error _ -> ()) names

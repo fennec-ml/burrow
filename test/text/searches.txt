@@ -1,0 +1,96 @@
+# What is searched for, and below it how a mongod understands it. record.sh asks again.
+
+{"$search": "coffee -tea"}
+=> {"terms":["coffe"],"negatedTerms":["tea"],"phrases":[],"negatedPhrases":[]}
+{"$search": "coffee --tea"}
+=> {"terms":["coffe"],"negatedTerms":["tea"],"phrases":[],"negatedPhrases":[]}
+{"$search": "coffee - tea"}
+=> {"terms":["coffe","tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "coffee-tea"}
+=> {"terms":["coffe","tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "coffee -tea-cup"}
+=> {"terms":["coffe"],"negatedTerms":["cup","tea"],"phrases":[],"negatedPhrases":[]}
+{"$search": "coffee -tea.cup pot"}
+=> {"terms":["coffe","pot"],"negatedTerms":["cup","tea"],"phrases":[],"negatedPhrases":[]}
+{"$search": "coffee\t-tea"}
+=> {"terms":["coffe","tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "coffee\n-tea"}
+=> {"terms":["coffe"],"negatedTerms":["tea"],"phrases":[],"negatedPhrases":[]}
+{"$search": "coffee (-tea)"}
+=> {"terms":["coffe","tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "\"iced coffee\""}
+=> {"terms":["coffe","ice"],"negatedTerms":[],"phrases":["iced coffee"],"negatedPhrases":[]}
+{"$search": "tea \"iced coffee\" -\"hot milk\""}
+=> {"terms":["coffe","ice","tea"],"negatedTerms":[],"phrases":["iced coffee"],"negatedPhrases":["hot milk"]}
+{"$search": "\"iced coffee"}
+=> {"terms":["coffe","ice"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "coffee\"iced tea\"cup"}
+=> {"terms":["coffe","cup","ice","tea"],"negatedTerms":[],"phrases":["iced tea"],"negatedPhrases":[]}
+{"$search": "-\"iced tea\"cup"}
+=> {"terms":[],"negatedTerms":["cup"],"phrases":[],"negatedPhrases":["iced tea"]}
+{"$search": "-cup\"iced tea\""}
+=> {"terms":[],"negatedTerms":["cup"],"phrases":[],"negatedPhrases":["iced tea"]}
+{"$search": "- \"iced tea\""}
+=> {"terms":["ice","tea"],"negatedTerms":[],"phrases":["iced tea"],"negatedPhrases":[]}
+{"$search": "\"tea\" \"tea\" tea tea"}
+=> {"terms":["tea"],"negatedTerms":[],"phrases":["tea","tea"],"negatedPhrases":[]}
+{"$search": "\"\""}
+=> {"terms":[],"negatedTerms":[],"phrases":[""],"negatedPhrases":[]}
+{"$search": "-\"\""}
+=> {"terms":[],"negatedTerms":[],"phrases":[],"negatedPhrases":[""]}
+{"$search": "\"the\""}
+=> {"terms":[],"negatedTerms":[],"phrases":["the"],"negatedPhrases":[]}
+{"$search": "the"}
+=> {"terms":[],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": ""}
+=> {"terms":[],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "   "}
+=> {"terms":[],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "\"tea -milk\""}
+=> {"terms":["milk","tea"],"negatedTerms":[],"phrases":["tea -milk"],"negatedPhrases":[]}
+{"$search": "the running of the bulls"}
+=> {"terms":["bull","run"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "O'Neill's don't can't"}
+=> {"terms":["o'neil"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "'quoted'"}
+=> {"terms":["quot"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "tea\\\"cup\\\""}
+=> {"terms":["cup","tea"],"negatedTerms":[],"phrases":["cup\\"],"negatedPhrases":[]}
+{"$search": "naïve Café"}
+=> {"terms":["cafe","naiv"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "STRASSE straße"}
+=> {"terms":["strass","straße"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "a^b `c`"}
+=> {"terms":["b","c"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "mail@example.com http://example.com/a?b=c"}
+=> {"terms":["b","c","com","exampl","http","mail"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "3.14 1,000 #42 C++ C#"}
+=> {"terms":["000","1","14","3","42","c"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "😀 tea😀"}
+=> {"terms":["tea😀","😀"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "中文 テスト"}
+=> {"terms":["テスト","中文"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "-"}
+=> {"terms":[],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "\"-\""}
+=> {"terms":[],"negatedTerms":[],"phrases":["-"],"negatedPhrases":[]}
+
+# in other languages
+{"$search": "die Häuser und der Garten", "$language": "german"}
+=> {"terms":["gart","haus"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "die Häuser und der Garten", "$language": "de"}
+=> {"terms":["gart","haus"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "die Häuser und der Garten", "$language": "none"}
+=> {"terms":["der","die","garten","hauser","und"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "L'été, aujourd'hui et demain", "$language": "french"}
+=> {"terms":["aujourd","demain","hui"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+{"$search": "Işık ILIK İĞNE", "$language": "turkish"}
+=> {"terms":["igne","ılık","ısık"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]}
+
+# when case and diacritics count
+{"$search": "The Cafés Running \"In the Cafés\" -Teas", "$caseSensitive": true}
+=> {"terms":["Cafe","Run"],"negatedTerms":["Tea"],"phrases":["In the Cafés"],"negatedPhrases":[]}
+{"$search": "The Cafés Running \"In the Cafés\" -Teas", "$diacriticSensitive": true}
+=> {"terms":["café","run"],"negatedTerms":["tea"],"phrases":["In the Cafés"],"negatedPhrases":[]}
+{"$search": "The Cafés Running \"In the Cafés\" -Teas", "$caseSensitive": true, "$diacriticSensitive": true}
+=> {"terms":["Café","Run"],"negatedTerms":["Tea"],"phrases":["In the Cafés"],"negatedPhrases":[]}

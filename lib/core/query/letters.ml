@@ -44,16 +44,19 @@ let ascii = function
   | "xdigit" -> Some [ (48, 57); (65, 70); (97, 102) ]
   | _ -> None
 
-let categories = ref (fun (_ : string) -> None)
+let properties = ref (fun (_ : string) -> None)
 
-let rec property = function
-  | "" -> None
-  | "Any" -> Some [ (0, last) ]
-  | "Lc" | "L&" -> union [ "Lu"; "Ll"; "Lt" ] []
-  | "Xan" -> union [ "L"; "N" ] []
-  | "Xwd" -> union [ "L"; "N" ] [ (95, 95) ]
-  | "Xsp" | "Xps" -> union [] (horizontal @ vertical)
-  | name -> Option.map normal (!categories name)
+(* names may have any case, and blanks, _ and - anywhere *)
+let bare name = String.of_seq (Seq.filter (fun c -> not (String.contains "_- \t" c)) (String.to_seq (String.lowercase_ascii name)))
+
+let rec property name =
+  match bare name with
+  | "any" -> Some [ (0, last) ]
+  | "lc" | "l&" -> union [ "Lu"; "Ll"; "Lt" ] []
+  | "xan" -> union [ "L"; "N" ] []
+  | "xwd" -> union [ "L"; "N" ] [ (95, 95) ]
+  | "xsp" | "xps" -> union [] (horizontal @ vertical)
+  | _ -> Option.map normal (!properties name)
 
 and union names more =
   let sets = List.filter_map property names in
@@ -126,7 +129,11 @@ let lead step set =
   List.iter (fun (a, b) -> go a b 0) set;
   normal !found
 
-let any_case set = lead (-1) (lead 1 set)
+let any_case = function
+  (* most often it is one letter of ASCII, where only k and s have more than two forms *)
+  | [ (c, d) ] as set when c = d && c < 128 && c <> 75 && c <> 107 && c <> 83 && c <> 115 ->
+    if has [ (65, 90); (97, 122) ] c then [ (c land 95, c land 95); (c lor 32, c lor 32) ] else set
+  | set -> lead (-1) (lead 1 set)
 
 let small c =
   let rec go i =

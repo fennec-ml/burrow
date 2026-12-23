@@ -73,19 +73,16 @@ let switch c =
     | v -> needs 40060 c.op "an object" v
   in
   if branches = [] then refuse 40068 "%s has no branches" c.op;
-  let rec kept = function
-    | [] -> ([], default)
+  let rec kept before = function
+    | [] -> (List.rev before, default)
     | (case, result) :: rest -> (
       match keep c case with
-      | Constant v when truthy v -> ([], Some (keep c result))
-      | Constant _ -> kept rest
-      | Computed case ->
-        let result = keep c result in
-        let rest, default = kept rest in
-        ((case, result) :: rest, default))
+      | Constant v when truthy v -> (List.rev before, Some (keep c result))
+      | Constant _ -> kept before rest
+      | Computed case -> kept ((case, keep c result) :: before) rest)
   in
   let none code = refuse code "no branch of %s is true, and it has no default" c.op in
-  match kept branches with
+  match kept [] branches with
   | [], Some default -> default
   | [], None -> combine c [] (fun _ -> none 40069)
   | branches, default ->
@@ -129,6 +126,7 @@ let meta c =
   | String
       ( "searchScoreDetails" | "searchHighlights" | "searchSequenceToken" | "indexKey" | "randVal" | "timeseriesBucketMinTime" | "timeseriesBucketMaxTime" ) ->
     Constant missing
+  | String "textScore" when Scored.is_known c.scope.vars -> Computed (fun env -> Scored.find env.root)
   | String
       (("textScore" | "searchScore" | "vectorSearchScore" | "score" | "scoreDetails" | "geoNearDistance" | "geoNearPoint" | "recordId") as name) ->
     refuse 40218 "%s: there is no '%s' here" c.op name

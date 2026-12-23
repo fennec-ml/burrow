@@ -1,8 +1,9 @@
-(** A collection that goes into another database, with all that belongs to it. *)
+(** [renameCollection] from one database into another. *)
 
 open Burrow
 
-val move : pace:(unit -> unit) -> string * Engine.t * Engine.collection -> into:string * Engine.t * string -> replace:bool -> unit
-(** From the database with this name into the other one, where the last string is what it is called from then on. Nobody writes into
-    either meanwhile. If the process ends at the wrong moment it is in both, and never in none.
-    @param replace the collection that has the name there; without, that is refused (48) *)
+val move : Ask.t -> Engine.t -> Engine.collection -> into:Ask.t * string -> replace:bool -> unit
+(** With its options, documents and indexes. They are all in the other database before they go from this one, and nobody writes
+    here meanwhile, so that whatever happens nothing is lost.
+    @param into is asked of the other database, for a collection with this name
+    @raise Query.Refused.Refused (48) if there is one already, and it is not to be replaced *)

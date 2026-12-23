@@ -33,14 +33,13 @@ let bool b = Bool b
 let array xs = Array xs
 let null = Null
 let date ms = Date ms
-let oid s = Object_id s
+let oid s = Object_id (String.lowercase_ascii s)
 
 let is_hex_char c =
   (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 let object_id_of_string s =
-  if String.length s = 24 && String.for_all is_hex_char s then Some (Object_id s)
-  else None
+  if String.length s = 24 && String.for_all is_hex_char s then Some (oid s) else None
 
 (* a top-level field key that names a Mongo operator ($-prefixed) *)
 let is_operator_key k = String.length k > 0 && k.[0] = '$'
@@ -166,7 +165,13 @@ and compare_fields a b =
     | 0 -> ( match String.compare k l with 0 -> ( match compare x y with 0 -> compare_fields a b | c -> c) | c -> c)
     | c -> c)
 
-let equal a b = a == b || compare a b = 0
+let equal a b =
+  a == b
+  ||
+  match (a, b) with
+  | Int x, Int y -> Int.equal x y
+  | (String x | Symbol x), (String y | Symbol y) -> String.equal x y
+  | _ -> compare a b = 0
 
 let rec same a b =
   a == b
@@ -185,7 +190,7 @@ let rec hash v =
   | Int _ | Int64 _ | Float _ | Decimal128 _ -> (
     match as_float v with Some f -> Hashtbl.hash (if f = 0. then 0. else f) | None -> 2)
   | String s | Symbol s | Object_id s | Code s -> Hashtbl.hash s
-  | Document d -> List.fold_left (fun h (k, v) -> (((h * 31) + Hashtbl.hash k) * 31) + hash v) 4 d
+  | Document d | Code_with_scope (_, d) -> List.fold_left (fun h (k, v) -> (((h * 31) + Hashtbl.hash k) * 31) + hash v) 4 d
   | Array l -> List.fold_left (fun h v -> (h * 31) + hash v) 5 l
   | v -> Hashtbl.hash v
 

@@ -1,40 +1,39 @@
 open Burrow
 open Query
 
-(* a copy, so that what is large is not in memory at once *)
-let docs = 10_000
-let bytes = 16 * 1024 * 1024
+let at_a_time = 1000
 
-let copy ~pace e tx c there tx_there target =
-  Engine.create_collection there ~tx:tx_there target ?validation:(Engine.validation c) ~kind:(Engine.kind c) ();
-  let cursor = Engine.cursor e c (Document []) in
-  let insert these tx = List.iter (function Ok _ -> () | Error e -> raise e) (Engine.insert_many there ~tx target (List.map Codec.decode these)) in
-  let rec go () =
-    match Engine.next_encoded ~tx ~pace cursor ~docs ~bytes with
-    | [] -> ()
-    | these -> Engine.unchecked tx_there (fun tx -> Engine.verbatim tx (insert these)); go ()
+let copy ask (from, tx, c) (there, tx') name =
+  let target = Engine.collection there name in
+  Engine.create_collection there ~tx:tx' target ?validation:(Engine.validation c) ~kind:(Engine.kind c) ();
+  List.iter (Engine.create_index there ~tx:tx' target) (Engine.indexes ~tx c);
+  let documents = Engine.cursor from c (Bson.doc []) in
+  while not (Engine.at_end documents) do
+    let some = Engine.next ~tx ~pace:(Ask.pace ask) documents at_a_time in
+    List.iter (Result.iter_error raise) (Engine.insert_many there ~tx:tx' target some)
+  done
+
+(* Two that go opposite ways would each have one writer and wait for the other. *)
+let one_at_a_time = Eio.Mutex.create ()
+
+let move ask from c ~into:(there, into) ~replace =
+  let target = Ask.engine there in
+  Eio.Mutex.use_ro one_at_a_time @@ fun () ->
+  let tx = Engine.begin_txn from in
+  let write tx' =
+    let copy name = Engine.unchecked tx' (fun tx' -> Engine.verbatim tx' (fun tx' -> copy ask (from, tx, c) (target, tx') name)) in
+    if Engine.collection_opt target ~tx:tx' into = None then copy into
+    else if not replace then Refused.refuse 48 "target namespace exists"
+    else begin
+      let meanwhile = "tmp" ^ Id.random_id ~n:5 () ^ ".renameCollection" in
+      copy meanwhile;
+      Engine.rename_collection target ~tx:tx' ~replace meanwhile ~into
+    end
   in
-  go ();
-  List.iter (Engine.create_index there ~tx:tx_there ~pace target) (Engine.indexes ~tx c)
-
-(* Two that go in opposite directions would wait for each other, were they not to begin with the same database. *)
-let both (db, e) (other, there) =
-  let begin_both a b =
-    let tx = Engine.begin_txn a in
-    match Engine.begin_txn b with tx_b -> (tx, tx_b) | exception e -> Engine.abort_txn a tx; raise e
-  in
-  if db < other then begin_both e there else let tx_there, tx = begin_both there e in (tx, tx_there)
-
-let move ~pace (db, e, c) ~into:(other, there, into) ~replace =
-  let tx, tx_there = both (db, e) (other, there) in
-  try
-    let is_taken = Engine.collection_opt there ~tx:tx_there into <> None in
-    if is_taken && not replace then Refused.refuse 48 "target namespace exists";
-    (* what is there stays until all has come *)
-    let name = if is_taken then Printf.sprintf "tmp%s.renameCollection" (Id.random_id ~n:5 ()) else into in
-    copy ~pace e tx c there tx_there (Engine.collection there name);
-    if is_taken then Engine.rename_collection there ~tx:tx_there ~replace name ~into;
-    Engine.drop_collection e ~tx (Engine.name c);
-    Engine.commit_txn there tx_there;
-    Engine.commit_txn e tx
-  with failure -> Engine.abort_txn there tx_there; Engine.abort_txn e tx; raise failure
+  match
+    Engine.together target ~alone:true write;
+    Engine.drop_collection from ~tx (Engine.name c);
+    Engine.commit_txn from tx
+  with
+  | () -> ()
+  | exception e -> Engine.abort_txn from tx; raise e

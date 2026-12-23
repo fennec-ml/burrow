@@ -28,4 +28,7 @@ val reply : message -> ?nth:int -> ?more:bool -> (string * Codec.part) list -> b
     @param nth its number if there are several, from 0 on
     @param more whether another one follows *)
 
+val size : (string * Codec.part) list -> int
+(** How long the message is that answers so. *)
+
 val request : id:int -> Bson.t -> string

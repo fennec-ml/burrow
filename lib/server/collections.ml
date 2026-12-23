@@ -7,10 +7,13 @@ let drop ask =
   let name = Ask.collection ask in
   if List.mem name [ "system.users"; "system.roles"; "system.version"; "system.replset"; "system.backup_users" ] then
     Refused.refuse 20 "cannot drop system collection %s" (Ask.namespace ask name);
+  if name = Kind.profile && (Profiles.of_ ask.server.profiles ask.db).level > 0 then
+    Refused.refuse 20 "turn off profiling before dropping system.profile collection";
   match Ask.existing ask name with
   | None -> Derived.drop ask name; []
   | Some (e, c) ->
     let was = if Engine.is_view c then [] else [ ("nIndexesWas", Bson.Int (Indexes.number c)) ] in
+    Index_uses.gone ask.server.uses ~collection:(Engine.uuid c);
     Engine.drop_collection e name;
     Answer.values (was @ [ ("ns", String (Ask.namespace ask name)) ])
 
@@ -19,7 +22,13 @@ let drop_database_fields = Fields.[ ("dropDatabase", Any) ]
 let drop_database (ask : Ask.t) =
   if Option.bind (Bson.get ask.cmd ask.name) Fields.whole <> Some 1 then Refused.refuse 5255100 "Have to pass 1 as 'drop' parameter";
   if ask.db = "admin" then Refused.refuse 20 "Dropping the 'admin' database is prohibited.";
-  Option.iter Engine.drop_all (Ask.engine_opt ask);
+  let drop e =
+    List.iter (fun name -> Index_uses.gone ask.server.uses ~collection:(Engine.uuid (Engine.collection e name))) (Engine.collection_names e);
+    Engine.drop_all e;
+    Server.dropped ask.server ask.db e
+  in
+  Option.iter drop (Ask.engine_opt ask);
+  Profiles.over ask.server.profiles ask.db;
   []
 
 let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag) ]
@@ -34,19 +43,25 @@ let renamed_to (ask : Ask.t) = split "target" (Option.value ~default:"" (Fields.
 
 (* asked of admin, about any database *)
 let rename (ask : Ask.t) =
-  let db, name = renamed ask and into_db, into = renamed_to ask and replace = Fields.flag ask.cmd "dropTarget" in
-  if (db, name) = (into_db, into) then Refused.refuse 20 "Can't rename a collection to itself";
-  let of_db = { ask with db } and there = { ask with db = into_db } in
-  (try ignore (Ask.to_write there (Ask.collection_name there (Some (String into))))
-   with Refused.Refused (73, why) -> Refused.refuse 20 "error with target namespace: %s" why);
-  let is_view = function Some (_, c) -> Engine.is_view c | None -> false in
-  match Ask.existing of_db name with
+  let db, name = renamed ask and into_db, into = renamed_to ask in
+  let here = { ask with db } and there = { ask with db = into_db } in
+  if db = into_db && name = into then Refused.refuse 20 "Can't rename a collection to itself";
+  if not (Databases.valid_name into_db) then Refused.refuse 73 "Invalid target namespace: %s.%s" into_db into;
+  let check what (ask : Ask.t) name =
+    try ignore (Ask.to_write ask (Ask.collection_name ask (Some (String name)))) with
+    | Refused.Refused (73, why) -> Refused.refuse 20 "error with %s namespace: %s" what why
+  in
+  check "source" here name;
+  check "target" there into;
+  let is_view (_, c) = Engine.is_view c and replace = Fields.flag ask.cmd "dropTarget" in
+  match Ask.existing here name with
   | None when db = into_db -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
   | None -> Refused.refuse 26 "source namespace does not exist"
-  | found when is_view found -> Refused.refuse 166 "cannot rename view: %s.%s" db name
-  | Some _ when is_view (Ask.existing there into) -> Refused.refuse 48 "a view already exists with that name: %s.%s" into_db into
+  | Some (_, c) when match Engine.kind c with View _ | Series _ -> true | Ordinary | Capped _ | Clustered _ -> false ->
+    Refused.refuse 166 "cannot rename view: %s.%s" db name
+  | Some _ when Option.fold ~none:false ~some:is_view (Ask.existing there into) -> Refused.refuse 48 "a view already exists with that name: %s.%s" into_db into
   | Some (e, _) when db = into_db -> Engine.rename_collection e ~replace name ~into; []
-  | Some (e, c) -> Moving.move ~pace:(Ask.pace ask) (db, e, c) ~into:(into_db, Ask.engine there, into) ~replace; []
+  | Some (e, c) -> Moving.move ask e c ~into:(there, into) ~replace; []
 
 (* ---- what there is ------------------------------------------------------------------------------------------------ *)
 
@@ -63,7 +78,7 @@ let type_of (c : Engine.collection) = match Engine.kind c with View _ -> "view" 
 let described (ask : Ask.t) c =
   let info = [ ("readOnly", Bson.Bool (ask.server.read_only || Engine.is_view c)) ] in
   let uuid = match Engine.kind c with View _ | Series _ -> [] | _ -> [ ("uuid", Bson.Binary { subtype = 4; data = Engine.uuid c }) ] in
-  let on_id = match Engine.kind c with Ordinary | Capped _ -> [ ("idIndex", Indexes.of_id) ] | View _ | Clustered _ | Series _ -> [] in
+  let on_id = match Engine.kind c with Ordinary | Capped _ -> List.map (fun index -> ("idIndex", index)) (Indexes.on_id c) | View _ | Clustered _ | Series _ -> [] in
   [ ("options", Engine.options c); ("info", Bson.Document (info @ uuid)) ] @ on_id
 
 let list (ask : Ask.t) =

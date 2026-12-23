@@ -47,6 +47,10 @@ exception Closed
 
 val is_closed : t -> bool
 
+val destroy : t -> bool
+(** Closes a database without collections, and deletes its files. [false], and they stay, if there is a collection, or another
+    process has the database open. *)
+
 (** {2 Transactions} *)
 
 type session
@@ -133,15 +137,15 @@ val uuid : collection -> string
 (** 16 bytes. Another one if it is dropped and comes back. *)
 
 val drop_collection : t -> ?tx:session -> string -> unit
-(** With its indexes and validation. The {!type-collection} can still be used, and is then new. In a transaction it must be the last
-    that is done with it, for there it goes when that is committed. *)
+(** With its indexes and validation. The {!type-collection} can still be used, and is then new: in a transaction once that is
+    committed, and what is written into it before is gone as well. *)
 
 val drop_all : t -> unit
 (** Every collection. Change streams hear of the end of the database. *)
 
 val rename_collection : t -> ?tx:session -> ?replace:bool -> string -> into:string -> unit
 (** With its indexes and validation, which takes a copy of it all. An observer sees the documents go from one and come to the
-    other. In a transaction it must be the last that is done with the two.
+    other.
     @param replace drops the collection that has the name. Without, that is refused (48) *)
 
 (** {2 Documents} *)
@@ -157,7 +161,7 @@ type updated = Write.updated = { matched : int; modified : int; upserted : Bson.
     - [effort], which is told what was read for it;
     - [hint], the name of the one index that it is to use, whether another would be better or not. *)
 
-val insert : t -> ?tx:session -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
+val insert : t -> ?tx:session -> ?effort:Effort.t -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
 (** Gives back the [_id], an ObjectId made here if there was none. *)
 
 val insert_many : t -> ?tx:session -> ?ordered:bool -> collection -> Bson.t list -> (Bson.t, exn) result list

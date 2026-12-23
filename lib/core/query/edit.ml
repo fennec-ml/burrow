@@ -18,7 +18,7 @@ let compare_names a b =
 let compare_filters a b = String.compare a.identifier b.identifier
 
 (* what is under a key becomes what [f] makes of it *)
-let rec alter compare key f = function
+let[@tail_mod_cons] rec alter compare key f = function
   | [] -> [ (key, f None) ]
   | ((k, v) as e) :: rest as l -> (
     match compare key k with
@@ -73,17 +73,18 @@ let rec positional t =
 
 let rec field_of name = function [] -> None | ((k, _) as field) :: rest -> if String.equal k name then Some field else field_of name rest
 
-(* The fields, of which some have [changed] to another value or to none, and behind them those that were [added], last to first. *)
-let[@tail_mod_cons] rec with_fields changed added fields =
-  match (changed, added, fields) with
-  | [], [], _ -> fields
+(* The fields, of which some have [changed] to another value or to none, and behind them those that were [added], last to first.
+   So many of the changed ones are [to_come]. *)
+let[@tail_mod_cons] rec with_fields changed ~to_come added fields =
+  match (to_come, added, fields) with
+  | 0, [], _ -> fields
   | _, _, [] -> List.rev added
   | _, _, ((name, _) as field) :: rest -> (
-    match List.assq_opt field changed with
-    | None -> field :: with_fields changed added rest
+    match if to_come = 0 then None else List.assq_opt field changed with
+    | None -> field :: with_fields changed ~to_come added rest
     | Some v ->
-      let changed = List.remove_assq field changed in
-      if v == missing then with_fields changed added rest else (name, v) :: with_fields changed added rest)
+      let to_come = to_come - 1 in
+      if v == missing then with_fields changed ~to_come added rest else (name, v) :: with_fields changed ~to_come added rest)
 
 let[@tail_mod_cons] rec set_element i v = function
   | _ :: rest when i = 0 -> v :: rest
@@ -130,7 +131,7 @@ let rec change c place tree (v : Bson.t) : Bson.t =
 
 and apply c t fields =
   let rec ask changed added = function
-    | [] -> with_fields changed added fields
+    | [] -> with_fields changed ~to_come:(List.length changed) added fields
     | (name, tree) :: rest -> (
       match field_of name fields with
       | Some ((_, old) as field) -> ( match change c name tree old with v when v == old -> ask changed added rest | v -> ask ((field, v) :: changed) added rest)
@@ -188,7 +189,7 @@ let rec below c tree (before : Bson.t) (after : Bson.t) : Delta.change =
   | Elements { picked; array }, Array old, Array elements -> (
     (* the only one that a filter picked is told by itself, the only one of several that is another one now as a whole *)
     let element i (v, w) = Option.map (fun tree -> (i, (tree, v, w))) (picks array v picked) in
-    let matched = List.filter_map Fun.id (List.mapi element (List.combine old elements)) in
+    let matched = List.filter_map Fun.id (List.mapi element (List.map2 (fun v w -> (v, w)) old elements)) in
     match (matched, List.filter (fun (_, (tree, v, w)) -> not (stayed c tree v w)) matched) with
     | [ (i, (tree, v, w)) ], _ -> Within (Delta.elements [ (i, below c tree v w) ])
     | _, [ (i, (_, _, w)) ] -> Within (Delta.elements [ (i, Is w) ])
