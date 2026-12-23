@@ -67,8 +67,9 @@ let no_pairs () = { n = 0; xs = Total.make (); ys = Total.make (); products = To
    is left. *)
 let covariance ~sample () =
   let pairs = ref (no_pairs ()) in
+  let mean p t : Bson.t = if p.n = 0 then Int 0 else Num.over (Total.sum t) (Int p.n) in
+  (* by a double: among decimals that has other digits than a whole number *)
   let share t by = Num.over (Total.sum t) (Float (float_of_int by)) in
-  let mean p t : Bson.t = if p.n = 0 then Int 0 else share t p.n in
   let is_finite v = Float.is_finite (Num.to_float v) in
   let plain v : Bson.t = if Float.is_nan (Num.to_float v) then Float Float.nan else v in
   let pair change change_wild = function
