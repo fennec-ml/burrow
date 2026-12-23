@@ -445,7 +445,9 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
     for_each(r, Field(p, 1)) {
       runs++;
       count_ranges(&asked, Field(r, 3));
+      size_t before = asked.values;
       count_values(&asked, Field(r, 4));
+      if (asked.values - before < (size_t)Long_val(Field(how, 1))) caml_invalid_argument("Scan.open_: each");
     }
     n_runs += runs;
     if (runs > 1 && runs > merging) merging = runs;

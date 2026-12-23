@@ -30,6 +30,8 @@ let%test_unit "what was read" =
       costs "no further than needed" (5, 0) (fun effort -> ignore (Engine.count db ~effort ~most:5 c (d [ ("a", i 3) ])));
       costs "all counted" (0, 0) (fun effort -> ignore (Engine.count db ~effort c all));
       costs "different values" (100, 100) (fun effort -> ignore (Engine.distinct db ~effort c "c" (d [ ("a", i 3) ])));
+      costs "different values, by jumps" (10, 10) (fun effort -> ignore (Engine.distinct db ~effort c "a" all));
+      costs "some of them" (3, 3) (fun effort -> ignore (Engine.distinct db ~effort c "a" (d [ ("a", gt 6) ])));
       costs "one of them updated" (1, 1) (fun effort -> ignore (Engine.update db ~effort c ~multi:false ~upsert:false (d [ ("a", i 3) ]) (set [ ("z", i 1) ])));
       costs "all of them removed" (100, 100) (fun effort -> ignore (Engine.remove db ~effort c (d [ ("a", i 3) ])));
       costs "no further than a batch needs" (0, 1) (fun effort -> ignore (Engine.next ~effort (Engine.cursor db c (d [ ("c", i 0) ])) 1));

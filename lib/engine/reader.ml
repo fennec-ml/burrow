@@ -97,7 +97,14 @@ let soon (w : _ Catalog.work) s ~skip ~limit ~most =
   in
   go (up_to skip limit) []
 
-(* the same, in another order *)
+(* the same, for who wants no more of it *)
+let only_soon w records selector way ~skip ~limit ~most =
+  let source = source w records selector ~wanted:(up_to skip limit) way in
+  let found = soon w source ~skip ~limit ~most in
+  source.close ();
+  found
+
+(* all of them, in another order *)
 let sorted (w : _ Catalog.work) records selector order ~skip ~limit way : Raw.t list Seq.t =
  fun () ->
   let matches = matches w selector and test = test selector way in
@@ -149,10 +156,7 @@ let rec follow ?most w records (q : Observer.query) (way : Way.t) =
        match way.plan.instead with
        | None -> matching w records q.selector way ~skip:q.skip ~limit
        | Some (enough, other) -> (
-         let source = source w records q.selector ~wanted:(up_to q.skip limit) way in
-         let found = soon w source ~skip:q.skip ~limit ~most:enough in
-         source.close ();
-         match found with
+         match only_soon w records q.selector way ~skip:q.skip ~limit ~most:enough with
          | Some found -> Seq.return found
          | None -> follow ?most w records q (Way.instead w way other)))
      (* one more than there may be is enough to refuse *)
@@ -326,12 +330,26 @@ let grouped (w : _ Catalog.work) by batches ~give =
 (* One after the other, so that most are gone before the next batch comes. *)
 let decoded ?only batches = Seq.concat_map (fun batch -> Seq.map (Raw.decode ?only) (List.to_seq batch)) batches
 
+(* the documents that match, or only one for each value of the field if an index leads from one value to the next *)
+let one_of_each (w : _ Catalog.work) c selector key =
+  let plan = Option.bind (Catalog.table w c) (fun records -> Option.map (fun plan -> (records, plan)) (Way.one_of_each w c records selector key)) in
+  match plan with
+  | Some (records, ({ instead = Some (enough, other); _ } as plan)) -> (
+    let way = Way.again w c plan in
+    let null = Matcher.both selector (Matcher.compile (Bson.doc [ (key, Bson.doc [ ("$type", Bson.str "null") ]) ])) in
+    let with_null () = only_soon w records null (Way.choose w c records null Sorter.none ~reading:true ~wanted:1) ~skip:0 ~limit:1 ~most:enough in
+    let some = Option.bind (only_soon w records selector way ~skip:0 ~limit:max_int ~most:enough) (fun some -> Option.map (List.append some) (with_null ())) in
+    match some with
+    | Some found -> Seq.return found
+    | None -> matching w records selector (Way.instead w way other))
+  | _ -> all_matching w c selector
+
 let distinct w c selector key =
   let path = Distinct.path key in
-  match grouped w (Values path) (all_matching w c selector) ~give:List.of_seq with
+  match grouped w (Values path) (one_of_each w c selector key) ~give:List.of_seq with
   | Some values -> List.sort Bson.compare values
   | None ->
-    let batches = all_matching w c selector in
+    let batches = one_of_each w c selector key in
     Distinct.values path (decoded ~only:[ path.name ] batches)
 
 let weighed = 100_000
@@ -391,7 +409,12 @@ and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
     | Some docs -> came_together !arrived; docs
     | None -> run rest (decoded ?only:(Aggregate.fields rest) found))
 
-let plan w c q = Option.map (fun records -> Way.shown (planned Way.plan w c records q)) (Catalog.table w c)
+let plan w c ?distinct (q : Observer.query) =
+  let of_ records =
+    let one_of_each = Option.bind distinct (Way.one_of_each w c records q.selector) in
+    Way.shown (match one_of_each with Some plan -> plan | None -> planned Way.plan w c records q)
+  in
+  Option.map of_ (Catalog.table w c)
 
 let explain w c q =
   match Catalog.table w c with

@@ -222,9 +222,11 @@ val aggregate_over :
 (** The same over documents that are in no collection, as those of [$documents]. *)
 
 val plan :
-  t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> collection -> Bson.t ->
+  t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int ->
+  ?distinct:string -> collection -> Bson.t ->
   Query.Plan.about Query.Plan.t option
-(** How a query would be answered: which indexes it reads, from where to where. [None] if the collection is not there.
+(** How a query would be answered, or {!distinct} for this field: which indexes it reads, from where to where. [None] if the collection is not
+    there.
     @raise Query.Refused.Refused (166) for a view: ask with its pipeline, see {!below} *)
 
 val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t

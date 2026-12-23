@@ -123,23 +123,23 @@ let count ask = Answer.values [ ("n", Int (all_of ask)) ]
 
 let distinct_fields = shared @ Fields.[ ("key", Text); ("query", Object) ]
 
-let distinct (ask : Ask.t) =
+let different_values (ask : Ask.t) =
   let cmd = ask.cmd in
   let key = Option.get (Fields.text cmd "key") and query = Fields.object_ cmd "query" and hint = Bson.get cmd "hint" in
   if String.contains key '\000' then Refused.refuse 9527900 "Key field cannot contain an embedded null byte";
   ignore (Path.names key);
   Ask.collation cmd;
   Hint.check hint;
-  let values =
-    match Ask.existing ask (Ask.collection ask) with
-    | None -> ignore (Matcher.compile query); []
-    | Some (e, c) when Engine.is_view c ->
-      Distinct.values (Distinct.path key) (List.to_seq (Staged.results ask e (Staged.make ask (e, c) ?hint (Aggregate.of_find query))))
-    | Some (e, c) ->
-      let tx = Ask.tx ask in
-      let query = Hint.within ?tx c hint query and hint = Hint.name ?tx c hint in
-      over_documents ask query (fun () -> Engine.distinct e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint c key query)
-  in
-  let answer = [ ("values", Bson.Array values) ] in
+  match Ask.existing ask (Ask.collection ask) with
+  | None -> ignore (Matcher.compile query); []
+  | Some (e, c) when Engine.is_view c ->
+    Distinct.values (Distinct.path key) (List.to_seq (Staged.results ask e (Staged.make ask (e, c) ?hint (Aggregate.of_find query))))
+  | Some (e, c) ->
+    let tx = Ask.tx ask in
+    let query = Hint.within ?tx c hint query and hint = Hint.name ?tx c hint in
+    over_documents ask query (fun () -> Engine.distinct e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint c key query)
+
+let distinct ask =
+  let answer = [ ("values", Bson.Array (different_values ask)) ] in
   if String.length (Codec.encode (Bson.doc answer)) > Batches.most_bytes then Refused.refuse 17217 "distinct too big, 16mb cap";
   Answer.values (answer @ Ask.as_of ask)

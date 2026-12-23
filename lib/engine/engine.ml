@@ -432,9 +432,9 @@ let aggregate_over t ?tx ?pace ?effort ?vars docs stages =
   let run w = Reader.aggregate_over ?most:t.most w t.catalog docs pipeline in
   match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace ?effort run | Some o -> write_out t ?tx ?pace ?effort o run
 
-let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit c selector =
+let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit ?distinct c selector =
   let q = query ?vars ?sort ?skip ?limit selector in
-  reading t ?tx ?hint:(index_of ?min ?max c hint) (fun w -> Views.refuse w c; Reader.plan w c q)
+  reading t ?tx ?hint:(index_of ?min ?max c hint) (fun w -> Views.refuse w c; Reader.plan w c ?distinct q)
 
 let explain t ?sort ?limit c selector =
   reading t (fun w ->
