@@ -76,17 +76,7 @@ let explain cursor = value Bson.(doc [ ("queryPlanner", doc [ ("winningPlan", Mi
 let distinct c key selector big =
   values big (Minimongo.distinct (Lists.data c) ~key:(to_text key) ~selector:(Value.selector selector) ())
 
-(* [other] knows the collections by name. A pipeline can write to every one that it can read. *)
-let aggregate c stages other big =
-  let seen = ref [ c ] in
-  let find name =
-    let c = own (call other [| text name |]) in
-    if not (List.memq c !seen) then seen := c :: !seen;
-    Lists.data c
-  in
-  let docs = match Minimongo.aggregate ~others:find (Lists.data c) (Choices.documents stages) with docs -> Ok docs | exception e -> Error e in
-  List.iter Lists.let_know !seen;
-  match docs with Ok docs -> values big docs | Error e -> raise e
+let aggregate c stages other big = values big (Aggregation.of_collection c (Choices.documents stages) ~named:(fun name -> own (call other [| text name |])))
 
 let set_validator c v = Minimongo.set_validator (Lists.data c) (if nothing v then None else Some (Value.document v)); undefined
 
@@ -147,14 +137,7 @@ let sort docs order limit =
   of_list (Query.Sorter.sort_by ?limit:(if nothing limit then None else Some (to_int limit)) order keys (List.to_seq docs))
 
 let aggregate_documents docs stages collections big =
-  let stages = Choices.documents stages in
-  let read name =
-    let all = lazy (Choices.documents (Choices.given collections name)) in
-    fun selector -> List.to_seq (List.filter Query.Matcher.(matches (compile selector)) (Lazy.force all))
-  in
-  let pipeline = Query.Aggregate.compile stages in
-  let part = Value.ordered_part (Query.Aggregate.fields pipeline) in
-  values big (Query.Aggregate.run ~read pipeline (Seq.map part (List.to_seq (to_list docs))))
+  values big (Aggregation.of_objects (to_list docs) (Choices.documents stages) ~named:(fun name -> Choices.documents (Choices.given collections name)))
 
 let compare_values a b = int (Bson.compare (Value.of_js a) (Value.of_js b))
 let clone v = if is v "object" then Value.to_js ~big:true (Value.of_js v) else v

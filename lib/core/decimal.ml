@@ -41,7 +41,7 @@ let make ?(precision = digits_kept) ?(mode = `Even) ~neg ~digits ~exp () =
 
 (* ---- as text ----------------------------------------------------------------- *)
 
-let of_string s =
+let of_string ?(exact = false) s =
   let n = String.length s in
   let char i = if i < n then s.[i] else '\000' in
   let rec digits i = match char i with '0' .. '9' -> digits (i + 1) | _ -> i in
@@ -58,9 +58,9 @@ let of_string s =
     let all = if part = 0 then before else before ^ String.sub s (point + 1) part in
     let finished exp =
       let exp = exp - part in
+      let loses n = n > 0 && not (is_zero (String.sub all (String.length all - n) n)) in
       (* one that is out of reach is none *)
-      let dropped = Int.min (String.length all) (least - exp) in
-      if dropped > 0 && not (is_zero (String.sub all (String.length all - dropped) dropped)) then None
+      if loses (Int.min (String.length all) (least - exp)) || (exact && loses (String.length (strip all) - digits_kept)) then None
       else match make ~mode:`Down ~neg ~digits:all ~exp () with Finite _ as d -> Some d | _ -> None
     in
     if last = n then finished 0

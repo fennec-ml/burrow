@@ -10,7 +10,12 @@ val format : string -> Calendar.zone -> int64 -> string
     @raise Refused.Refused with 18535 and 18536 for a format that is none, and with 18537 for a year that has not four digits. *)
 
 val iso : int64 -> string
-(** ["2026-03-04T05:06:07.089Z"]. *)
+(** ["2026-03-04T05:06:07.089Z"].
+    @raise Refused.Refused with 18537 if the year has not four digits. *)
+
+val read_iso : string -> int64 option
+(** What {!iso} writes, also with another fraction of a second or none, without seconds, or without a time at all, and with the
+    distance to UTC in place of the [Z]: [+01:00], [+0100] or [+01]. *)
 
 val read_format : string -> Calendar.zone -> string -> int64 option
 (** The date in a text that is written like the format: all of {!format}'s but [%w] and [%U]. The zone is that of a text without one; if a
