@@ -264,7 +264,8 @@ One of the fibers that wait there reads the inbox for all. The answer is decoded
 
 From sixteen fibers on a small command takes as long as in C, and a large answer as long as it takes to make OCaml's values of it. With one fiber alone a
 Mac is slower than it has to be, and that is not ours: before `eio_posix` runs a fiber whose file is ready it polls once more, and on macOS a poll that
-finds nothing takes 14 µs. Each request that comes to our own server pays for that as well.
+finds nothing takes 14 µs, and more when the machine is busy. Each request that comes to a server within an application pays for that as well. The program
+`burrow` has nothing else to do: it waits itself for a client that asks one thing after the other (`arrivals.ml`), which takes half as long.
 
 - Whatever belongs together goes through one connection: a transaction with all that is in it, and a cursor. Others stay away from that connection
   while there is room, and only reads go there if there is none: a write could wait for the transaction, and its commit for the write.

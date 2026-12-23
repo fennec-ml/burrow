@@ -94,7 +94,11 @@ let serve log (settings : Settings.t) data databases told ~arguments ~ready ~sw 
   control log 8314100 "Shutdown: Closing listener sockets" [];
   Burrow_server.finish server
 
+(* So many words are room for a part of ten thousand documents, which then need not be moved about before they are sent: a quarter less work. *)
+let young = 512 * 1024
+
 let live log (settings : Settings.t) data ~arguments ~first ~ready =
+  Gc.set { (Gc.get ()) with minor_heap_size = young };
   let told = Told.make () in
   told.at_once <- (fun () -> Data.abandon data);
   Told.listen told;
