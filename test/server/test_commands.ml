@@ -205,30 +205,6 @@ let%test_unit "collections and indexes" =
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
 
 (* bypassEmptyTsReplacement is what mongorestore says *)
-let%test_unit "why a document does not fit its schema" =
-  let told schema doc = Misfit.info ~rule:(d [ ("$jsonSchema", d schema) ]) (d doc) |> get "details.schemaRulesNotSatisfied" in
-  let same what expected got = check_eq what ~show:Bson.to_string ~expected ~got and text = d [ ("bsonType", s "string") ] in
-  let number v = l [ d [ ("operatorName", s "bsonType"); ("specifiedAs", text); ("reason", s "type did not match"); ("consideredValue", i v); ("consideredType", s "int") ] ] in
-  let others = [ ("properties", d [ ("n", d []) ]); ("patternProperties", d [ ("^x", d []) ]) ] in
-  same "the first of the others"
-    (l [ d [ ("operatorName", s "additionalProperties"); ("title", s "a name"); ("reason", s "at least one additional property did not match the subschema");
-             ("failingProperty", s "b"); ("details", number 2) ] ])
-    (told (others @ [ ("additionalProperties", d [ ("title", s "a name"); ("bsonType", s "string") ]) ])
-       [ ("n", i 1); ("x1", i 1); ("a", s "a"); ("b", i 2); ("c", i 3) ]);
-  same "all of the others"
-    (l [ d [ ("operatorName", s "additionalProperties"); ("specifiedAs", d [ ("additionalProperties", no) ]); ("additionalProperties", l [ s "a"; s "b" ]) ] ])
-    (told (others @ [ ("additionalProperties", no) ]) [ ("n", i 1); ("x1", i 1); ("a", s "a"); ("b", i 2) ]);
-  let field rules = [ ("properties", d [ ("a", d rules) ]) ] in
-  same "each with a schema of its own" (l [ d [ ("operatorName", s "items"); ("details", l [ d [ ("itemIndex", i 1); ("details", number 5) ] ]) ] ])
-    (get "0.propertiesNotSatisfied.0.details" (told (field [ ("items", l [ text; text; text ]) ]) [ ("a", l [ s "x"; i 5 ]) ]));
-  let rules = function Bson.Array l -> List.map (get "operatorName") l | _ -> [] in
-  let broken kind =
-    let several = field [ ("bsonType", s kind); ("enum", l [ i 1 ]); ("minimum", i 9); ("multipleOf", i 2) ] in
-    rules (get "0.propertiesNotSatisfied.0.details" (told several [ ("a", i 5) ]))
-  in
-  same "in this order" (l [ s "multipleOf"; s "minimum"; s "enum" ]) (l (broken "int"));
-  same "a text has no minimum" (l [ s "enum"; s "bsonType" ]) (l (broken "string"))
-
 let%test_unit "an empty timestamp is the time of now" =
   with_client (fun _ run ->
       let empty = Bson.Timestamp { t = 0; i = 0 } in

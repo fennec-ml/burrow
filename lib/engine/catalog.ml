@@ -40,6 +40,7 @@ type +'m work = {
   mutable hint : hint option;
   mutable clash : (Query.Key.spec * Bson.t list) option;
   mutable invalid : Bson.t option;
+  mutable misfit : (Bson.t -> unit) option;
   mutable unchecked : bool;
   mutable verbatim : bool;
 }
@@ -47,7 +48,7 @@ type +'m work = {
 
 let work txn =
   { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; effort = None; hint = None; clash = None; invalid = None;
-    unchecked = false; verbatim = false }
+    misfit = None; unchecked = false; verbatim = false }
 
 let changed w c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
 
@@ -82,8 +83,8 @@ let touch t w =
 
 (* [c] as it is in this transaction, or under another name *)
 let save_collection t w ?name c =
-  let options = Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation @ Kind.options (kind w c) in
   let own = [ ("longIds", Bson.Bool c.long_ids); ("uuid", Bson.Binary { subtype = 4; data = c.uuid }) ] in
+  let options = Bson.fields (Validation.beside (kind w c) c.validation) in
   Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options)));
   touch t w
 

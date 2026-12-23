@@ -81,10 +81,10 @@ let commit t (w : Write.work) =
 let inside (w : Write.work) body =
   let child =
     { (Catalog.work (Store.child w.txn)) with created = w.created; kinds = w.kinds; built = w.built; pace = w.pace; effort = w.effort; hint = w.hint;
-      unchecked = w.unchecked; verbatim = w.verbatim }
+      misfit = w.misfit; unchecked = w.unchecked; verbatim = w.verbatim }
   in
   match body child with
-  | exception e -> w.clash <- child.clash; give_up child; raise e
+  | exception e -> w.clash <- child.clash; w.invalid <- child.invalid; give_up child; raise e
   | v ->
     (match Store.commit_child child.txn ~into:w.txn with
      | () -> ()
@@ -237,6 +237,12 @@ let together t ?(alone = false) f = submit t ~alone (fun w -> f (Writing w))
 let part tx f = inside (to_write tx) (fun w -> f (Writing w))
 let clash tx = (to_write tx).clash
 let invalid tx = (to_write tx).invalid
+
+let on_misfit tx tell f =
+  let w = to_write tx in
+  let before = w.misfit in
+  w.misfit <- Some tell;
+  Fun.protect (fun () -> f tx) ~finally:(fun () -> w.misfit <- before)
 
 let unchecked tx f =
   let w = to_write tx in
@@ -530,7 +536,7 @@ let validation (c : collection) = c.validation
 let kind (c : collection) = c.kind
 let is_view (c : collection) = match c.kind with View _ -> true | Ordinary | Capped _ | Clustered _ | Series _ -> false
 let uuid (c : collection) = c.uuid
-let options (c : collection) = Bson.Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation @ Kind.options c.kind)
+let options (c : collection) = Validation.beside c.kind c.validation
 let at_a_time = 1000
 
 let command t w name what v = Write.command t.write w name what v
@@ -687,8 +693,7 @@ let rename_collection t ?tx ?(replace = false) name ~into =
 
 (* ---- its options ------------------------------------------------------------------------------------- *)
 
-let options_of (w : _ Catalog.work) (c : collection) =
-  Bson.Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation @ Kind.options (Catalog.kind w c))
+let options_of (w : _ Catalog.work) (c : collection) = Validation.beside (Catalog.kind w c) c.validation
 
 let check_view t ?(shown = Fun.id) name view = reading t (fun w -> Views.check t.catalog w ~shown name view)
 let check_if_view t w (c : collection) = function Kind.View view -> Views.check t.catalog w c.name view | _ -> ()

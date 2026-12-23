@@ -154,6 +154,10 @@ let note_what_it_read (ask : Ask.t) =
     List.iter (fun effort -> List.iter (Index_uses.note server.uses ~tailable) (Effort.looks effort)) efforts
   end
 
+let tell_what_does_not_fit (ask : Ask.t) =
+  let tell (m : Seen.misfit) = Peer.tell ask.peer (Unfit { ns = m.ns; document = m.document; why = Misfit.info ~rule:m.rule m.document; taken = m.taken }) in
+  List.iter tell (Seen.misfits ask.seen)
+
 let run server peer running ~size cmd =
   let refused : exn -> Answer.error = function
     | Engine.Closed -> { code = 91; why = "the database is closed"; more = [] }
@@ -162,7 +166,7 @@ let run server peer running ~size cmd =
       | Some e -> Answer.labelled (Labels.of_error cmd e.code) e
       | None -> raise e)
   in
-  let done_ ask c result = note_what_it_read ask; Profiler.note ask ~about:c.Commands.about result in
+  let done_ ask c result = note_what_it_read ask; tell_what_does_not_fit ask; Profiler.note ask ~about:c.Commands.about result in
   match let c = find cmd in Access.check_login server peer ~name:c.name; (ask_of server peer running ~size cmd c, c) with
   | exception e -> Answer.refused (refused e)
   | ask, c -> (

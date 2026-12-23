@@ -91,6 +91,9 @@ val clash : session -> (Query.Key.spec * Bson.t list) option
 val invalid : session -> Bson.t option
 (** The last document in it that the validation of its collection did not take (121). *)
 
+val on_misfit : session -> (Bson.t -> unit) -> (session -> 'a) -> 'a
+(** Hears of each document that is written although it does not fit, for that is what {!Validation.Warn} asks for. Others wait meanwhile. *)
+
 val unchecked : session -> (session -> 'a) -> 'a
 (** What the function writes is not validated. *)
 

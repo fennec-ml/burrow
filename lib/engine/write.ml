@@ -12,8 +12,14 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
    | Series { time; _ } when not (is_date (Bson.get doc time)) -> Refused.refuse 2 "'%s' must be present and contain a valid BSON UTC datetime value" time
    | _ -> ());
   match c.validation with
-  | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
-  | _ -> ()
+  | None -> ()
+  | Some _ when w.unchecked -> ()
+  | Some v when w.misfit = None && Validation.takes_all v -> ()
+  | Some v -> (
+    match Validation.judge v ?before doc with
+    | Fits -> ()
+    | Taken -> if Validation.is_told v then Option.iter (fun tell -> tell doc) w.misfit
+    | Not_taken -> w.invalid <- Some doc; Refused.invalid doc)
 
 let command t (w : work) name what v = Oplog.append t.log w.txn Command ~ns:name ~id:Bson.Null (Document (Codec.encode (Bson.doc [ (what, v) ])))
 

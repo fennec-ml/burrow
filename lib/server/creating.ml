@@ -139,9 +139,7 @@ let create (ask : Ask.t) =
   check_levels ask;
   let validation () = match kind with View _ -> None | _ -> Validation.of_options cmd in
   let has_these_options there =
-    match validation () with
-    | rule -> Bson.same (Engine.options there) (Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) rule @ Kind.options kind))
-    | exception Refused.Refused _ -> false
+    match validation () with rule -> Bson.same (Engine.options there) (Validation.beside kind rule) | exception Refused.Refused _ -> false
   in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;
