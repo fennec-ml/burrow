@@ -28,7 +28,7 @@ let path t name = if valid_name name then Filename.concat t.dir name else raise 
 let open_already t name =
   match Names.find_opt name (Atomic.get t.asked) with Some engine when not (Engine.is_closed engine) -> Some engine | _ -> None
 
-let entries t = match Sys.readdir t.dir with entries -> entries | exception Sys_error _ -> [||]
+let entries t = if Sys.file_exists t.dir then Sys.readdir t.dir else [||]
 
 (* Many a disk takes "Shop" for "shop", and some "strasse" for "straße": what counts is what the directory is called, or a link to it. *)
 let is_called t name dir = Filename.basename dir = name || Array.mem name (entries t)
@@ -92,11 +92,14 @@ let change t name dir f =
   Bell.ring bell;
   engine
 
-(* damaged, written by another version, or not ours to read *)
+let too_many_files = 264
+
+(* damaged, written by another version, or not ours to read; or this process has as many files open as it may *)
 let open_in t ?log name dir =
-  let refuse why = Query.Refused.refuse 38 "the database %s cannot be opened: %s" name why in
+  let refuse ?(code = 38) why = Query.Refused.refuse code "the database %s cannot be opened: %s" name why in
   match Engine.open_ ~sw:t.sw ~name ~durability:t.durability ~above:bell ?log dir with
   | engine -> engine
+  | exception Burrow_lmdb.Error ((23 | 24) (* ENFILE and EMFILE *), why) -> refuse ~code:too_many_files why
   | exception (Burrow_lmdb.Error (_, why) | Engine.Other_format why | Query.Refused.Refused (_, why)) -> refuse why
   | exception (Store.Damaged as e) -> refuse (Printexc.to_string e)
 
@@ -144,6 +147,7 @@ let all t =
     let one name =
       match find t name with
       | found -> Option.map (fun engine -> (name, engine)) found
+      | exception ((Query.Refused.Refused (code, _)) as e) when code = too_many_files -> raise e
       | exception (Query.Refused.Refused _ | Store.Full_disk | Store.Disk_failed _) -> until := now +. some_seconds; None
     in
     let all = List.filter_map one (names t) in

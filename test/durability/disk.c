@@ -173,9 +173,10 @@ int burrow_disk_sync_names(const char *dir) {
   return 0;
 }
 
-void burrow_disk_run(int fd, char name[BURROW_RUN]) {
+int burrow_disk_run(int fd, char name[BURROW_RUN]) {
   (void)fd;
   memcpy(name, run, BURROW_RUN);
+  return 0;
 }
 
 /* ---- for recorder.ml ---------------------------------------------------------------------------------------------------- */

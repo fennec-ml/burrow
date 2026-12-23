@@ -1,4 +1,4 @@
-external raise_open_files : unit -> int = "burrow_raise_open_files"
+external raise_open_files : unit -> unit = "burrow_raise_open_files"
 
 let wrong_options = 2
 let say fmt = Printf.printf (fmt ^^ "\n%!")
@@ -47,7 +47,7 @@ let end_server (settings : Settings.t) =
 let refuse (code, why) = Serve.refuse (Log.make Settings.usual_log) (code, why)
 
 let serve ?first ~arguments settings =
-  ignore (raise_open_files ());
+  raise_open_files ();
   Burrow_text.install ();
   Burrow.Elsewhere.use (max 0 (min 8 (Domain.recommended_domain_count () - 1)));
   let run ~ready = try Serve.run ?first settings ~arguments ~ready with Settings.Refused (code, why) -> refuse (code, why) in

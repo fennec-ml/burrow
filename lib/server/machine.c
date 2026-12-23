@@ -28,6 +28,12 @@ value burrow_machine_memory(value unit)
   return Val_long(sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE));
 }
 
+value burrow_machine_open_files(value unit)
+{
+  struct rlimit limit;
+  return Val_long(getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < 1L << 30 ? (long)limit.rlim_cur : 1L << 30);
+}
+
 value burrow_machine_usage(value unit)
 {
   CAMLparam1(unit);

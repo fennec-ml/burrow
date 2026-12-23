@@ -41,6 +41,6 @@ int burrow_disk_sync_names(const char *dir);
 /* Names the file, its device, and the time from one start of the system to the next. As long as the name is the same,
    what was written to the file is there, be it on the disk or in the memory of the system. Empty if there is no telling. */
 enum { BURROW_RUN = 80 };
-void burrow_disk_run(int fd, char name[BURROW_RUN]);
+int burrow_disk_run(int fd, char name[BURROW_RUN]);
 
 #endif

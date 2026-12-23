@@ -47,8 +47,7 @@ static int free_place(burrow_env *b) { return synced(b) && atomic_load(&b->share
 
 /* The record of this state was written, and from now on the disk has it. */
 static int make_certain(burrow_env *b, uint64_t id) {
-  int rc = synced(b) ? 0 : burrow_disk_sync_names(b->dir);
-  if (!rc) rc = burrow_disk_sync(b->file);
+  const int rc = burrow_disk_sync(b->file);
   if (!rc) atomic_store(&b->shared->synced, id);
   return rc;
 }
@@ -201,7 +200,7 @@ static int start(burrow_env *b) {
   const int rc = pthread_create(&b->thread, NULL, syncing, b);
   pthread_sigmask(SIG_SETMASK, &before, NULL);
   b->life = rc ? NONE : RUNNING;
-  return rc;
+  return rc ? ENOMEM : 0;
 }
 
 static int failed(burrow_env *b) { return (int)atomic_load(&b->shared->error); }
@@ -337,8 +336,7 @@ static int make_data(burrow_env *b) {
   close(file);
   snprintf(from, sizeof from, "%s/new.mdb", b->dir);
   snprintf(to, sizeof to, "%s/data.mdb", b->dir);
-  if (!rc && rename(from, to)) rc = errno;
-  return !rc && b->syncs ? burrow_disk_sync_names(b->dir) : rc;
+  return !rc && rename(from, to) ? errno : rc;
 }
 
 /* Nobody else has the file open. */
@@ -361,8 +359,7 @@ static int first_of_all(burrow_env *b) {
     data = open_in(b->dir, "data.mdb", 0);
   }
   if (data < 0) return errno;
-  burrow_disk_run(data, run);
-  rc = come_back(b, data, run);
+  if (!(rc = burrow_disk_run(data, run))) rc = come_back(b, data, run);
   if (!rc) rc = burrow_state_look(data, b->most);
   close(data);
   if (!rc) memcpy(s->run, run, sizeof run);
@@ -424,7 +421,10 @@ int burrow_syncer_open(burrow_env *b, int locks, uint32_t me, int first) {
   b->readers = (burrow_lock){ &b->shared->readers, locks, me };
   b->writer = (burrow_lock){ &b->shared->writer, locks, me };
   b->recorder = (burrow_lock){ &b->shared->recorder, locks, me };
-  const int rc = first ? first_of_all(b) : 0;
+  int rc = first ? first_of_all(b) : 0;
+  /* As long as nothing was saved, the names of the files are not certain either. That takes an open directory, and there may be no
+     room for that among the files of the process when somebody waits for the disk. */
+  if (!rc && b->syncs && !synced(b)) rc = burrow_disk_sync_names(b->dir);
   uint32_t none = 0;
   if (!rc && b->syncs) atomic_compare_exchange_strong(&b->shared->syncs, &none, first && synced(b) ? BURROW_SAFE : BURROW_WANTED);
   return rc;

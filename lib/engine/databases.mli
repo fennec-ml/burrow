@@ -24,14 +24,15 @@ val get : t -> string -> Engine.t
 (** Opens the database, creating it if it is new.
     @raise Invalid_name
     @raise Query.Refused.Refused (13297) if there is one whose name differs only in upper and lower case, or in what the disk does not tell
-    apart, and (38) if its files are damaged, not to be read, or of another version of Burrow *)
+    apart, (38) if its files are damaged, not to be read, or of another version of Burrow, and (264) if this process has as many files open as it may *)
 
 val find : t -> string -> Engine.t option
 (** The database if it exists. Creates nothing.
-    @raise Query.Refused.Refused (38) as {!get} does *)
+    @raise Query.Refused.Refused (38) and (264) as {!get} does *)
 
 val all : t -> (string * Engine.t) list
-(** Those that can be opened: one that cannot is no hindrance for the others. *)
+(** Those that can be opened: one that cannot is no hindrance for the others.
+    @raise Query.Refused.Refused (264) if there is no room for all of them among the open files of this process, for some would not be all *)
 
 val opened : t -> (string * Engine.t) list
 (** Those that were asked for already, by their names. *)

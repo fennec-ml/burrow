@@ -137,6 +137,34 @@ let%test_unit "a replica set of one" =
           is "its name" (s "rs0") (get "setName" hello);
           is "it can be written to" (Bson.bool true) (get "isWritablePrimary" hello)))
 
+(* Four fifths of them are for connections, and the databases have what is left. *)
+let%test_unit "when it may not have more files open it goes on, and says nothing that is not so" =
+  serving ~files:120 [ "--memory"; "--replSet"; "rs0" ] (fun t port ->
+      with_client port (fun ask ->
+          ignore (ask "admin" [ ("replSetInitiate", d []) ]);
+          ignore (await_line t 21331);
+          ignore (insert ask "shop" some_docs);
+          let other _ = let socket = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in Unix.connect socket (ADDR_INET (Unix.inet_addr_loopback, port)); socket in
+          let others = List.init 100 other in
+          let available () = get "connections.available" (ask "admin" [ ("serverStatus", i 1) ]) in
+          until t "it takes no more connections" (fun () -> if available () = i 0 then Some () else None);
+          let rec fill n = match insert ask (Printf.sprintf "shop%d" n) some_docs with _ -> fill (n + 1) | exception Query.Refused.Refused (264, _) -> n in
+          let made = fill 0 in
+          let has name database = Bson.get database "name" = Some (s name) in
+          (match get "databases" (ask "admin" [ ("listDatabases", i 1) ]) with
+           | Array all -> check "all of them" (List.for_all (fun n -> List.exists (has (Printf.sprintf "shop%d" n)) all) (List.init made Fun.id))
+           | _ -> fail "it lists no databases"
+           | exception Query.Refused.Refused _ -> ());
+          (* it wants to hear of what other processes write, and there is no file for that *)
+          let stream = ask "shop" [ ("aggregate", s "c"); ("pipeline", Array [ d [ ("$changeStream", d []) ] ]); ("cursor", d []) ] in
+          let next () = get "cursor.nextBatch" (ask "shop" [ ("getMore", get "cursor.id" stream); ("collection", s "c"); ("maxTimeMS", i 100) ]) in
+          is "nothing yet" (Array []) (next ());
+          ignore (insert ask "shop" [ d [ ("_id", i 3) ] ]);
+          until t "the stream tells it" (fun () -> match next () with Array (_ :: _) -> Some () | _ -> None);
+          List.iter Unix.close others;
+          until t "there is room again" (fun () -> match insert ask "another" some_docs with _ -> Some () | exception Query.Refused.Refused (264, _) -> None));
+      ends_well t)
+
 let%test_unit "a database that is dropped gives its room back" =
   let dir = directory () in
   let there () = Sys.file_exists (Filename.concat dir "shop") in

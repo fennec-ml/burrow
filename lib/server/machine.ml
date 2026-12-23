@@ -3,6 +3,7 @@ type usage = { resident : int; addresses : int; faults : int }
 
 external system : unit -> system = "burrow_machine_system"
 external memory : unit -> int = "burrow_machine_memory"
+external open_files : unit -> int = "burrow_machine_open_files"
 external usage : unit -> usage = "burrow_machine_usage"
 
 let system = system ()

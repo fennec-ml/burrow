@@ -38,11 +38,17 @@ type t = { pid : int; said : string; mutable code : int option }
 
 let program = Filename.concat (Sys.getcwd ()) "../../bin/main.exe"
 
-let start ?(called = "burrow") ?(env = []) args =
+(** @param files how many it may have open, connections among them *)
+let start ?(called = "burrow") ?(env = []) ?files args =
   let said = Filename.concat (directory ()) "said" in
   let output = Unix.openfile said [ O_CREAT; O_WRONLY; O_APPEND; O_CLOEXEC ] 0o600 and nothing = Unix.openfile "/dev/null" [ O_RDONLY; O_CLOEXEC ] 0 in
   let set = List.map (fun (name, value) -> name ^ "=" ^ value) env in
-  let pid = Unix.create_process_env program (Array.of_list (called :: args)) (Array.append (Array.of_list set) (Unix.environment ())) nothing output output in
+  let program, args =
+    match files with
+    | None -> (program, called :: args)
+    | Some n -> ("/bin/sh", "sh" :: "-c" :: Printf.sprintf "ulimit -n %d && exec \"$0\" \"$@\"" n :: program :: args)
+  in
+  let pid = Unix.create_process_env program (Array.of_list args) (Array.append (Array.of_list set) (Unix.environment ())) nothing output output in
   List.iter Unix.close [ output; nothing ];
   { pid; said; code = None }
 
@@ -105,9 +111,9 @@ let may_listen () =
 let need_ports () = if Sys.getenv_opt "OPAM_PACKAGE_NAME" <> None && not (may_listen ()) then skip "needs a port"
 
 (** It has a port that the system chooses, and no socket in the file system. *)
-let serving ?called ?env ?(before = []) args f =
+let serving ?called ?env ?files ?(before = []) args f =
   need_ports ();
-  let t = start ?called ?env (before @ [ "--port"; "0"; "--nounixsocket" ] @ args) in
+  let t = start ?called ?env ?files (before @ [ "--port"; "0"; "--nounixsocket" ] @ args) in
   Fun.protect ~finally:(fun () -> signal t Sys.sigkill; ignore (code t)) (fun () -> f t (port t))
 
 let ends_well t =

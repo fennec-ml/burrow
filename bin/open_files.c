@@ -1,5 +1,7 @@
-#include <limits.h>
 #include <sys/resource.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include <caml/mlvalues.h>
 
 /* Each connection and each database is an open file. macOS lets a program have 256 and some Linux 1024 at a time unless it asks
@@ -7,13 +9,16 @@
 value burrow_raise_open_files(value unit)
 {
   struct rlimit limit;
-  if (getrlimit(RLIMIT_NOFILE, &limit) == 0 && limit.rlim_cur < limit.rlim_max) {
-    limit.rlim_cur = limit.rlim_max;
-#ifdef __APPLE__
-    if (limit.rlim_cur > OPEN_MAX) limit.rlim_cur = OPEN_MAX;
+  if (getrlimit(RLIMIT_NOFILE, &limit)) return Val_unit;
+  rlim_t most = limit.rlim_max;
+#ifdef __APPLE__ /* it says that there is no limit, and has one */
+  int each;
+  size_t size = sizeof each;
+  if (sysctlbyname("kern.maxfilesperproc", &each, &size, NULL, 0) == 0 && most > (rlim_t)each) most = (rlim_t)each;
 #endif
+  if (limit.rlim_cur < most) {
+    limit.rlim_cur = most;
     setrlimit(RLIMIT_NOFILE, &limit);
   }
-  getrlimit(RLIMIT_NOFILE, &limit);
-  return Val_long(limit.rlim_cur > 1L << 30 ? 1L << 30 : (long)limit.rlim_cur);
+  return Val_unit;
 }

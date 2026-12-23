@@ -51,10 +51,10 @@ let%test_unit "what cannot be sent twice is not, and the program hears that it m
 
 let%test_unit "a write may take as long as it takes, if only the server lives [budget 30s: it starts a mongod]" =
   on_server (fun t ->
-      let soon = "&heartbeatFrequencyMS=500&connectTimeoutMS=500&serverSelectionTimeoutMS=500" in
+      let soon = "&heartbeatFrequencyMS=500&connectTimeoutMS=1000&serverSelectionTimeoutMS=3000" in
       let c = collection (with_options t soon) "c" in
       ignore (insert c (one "a"));
-      let slowly = d [ ("_id", s "a"); ("$where", s "sleep(3000) || true") ] in
+      let slowly = d [ ("_id", s "a"); ("$where", s "sleep(5000) || true") ] in
       check_eq "updated" ~expected:1 ~got:(update c ~multi:false ~upsert:false slowly (more 1));
       check_eq "once" ~expected:(Some 1) ~got:(number c "a"))
 

@@ -230,30 +230,32 @@ int burrow_disk_sync_names(const char *dir) {
 
 /* ---- the system ---------------------------------------------------------------------------------------------------- */
 
-/* what this start of the system is known by */
+/* What this start of the system is known by, if it is. A process that has no room for another open file does not know it now, and must not
+   take that for a system that does not say it. */
 static int name_of_start(char name[40]) {
 #if defined(__linux__)
   const int file = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
-  if (file < 0) return 0;
-  const ssize_t n = read(file, name, 36);
+  if (file < 0) return errno == EMFILE || errno == ENFILE ? errno : 0;
+  if (read(file, name, 36) != 36) name[0] = 0;
   close(file);
-  return n == 36;
 #elif defined(__APPLE__)
   size_t size = 40;
-  return sysctlbyname("kern.bootsessionuuid", name, &size, NULL, 0) == 0;
+  if (sysctlbyname("kern.bootsessionuuid", name, &size, NULL, 0)) name[0] = 0;
 #else /* If somebody sets the clock it is another one: a killed process may then lose what it did not wait for, and no more. */
   static const int when[] = { CTL_KERN, KERN_BOOTTIME };
   struct timeval t;
   size_t size = sizeof t;
-  if (sysctl(when, 2, &t, &size, NULL, 0)) return 0;
-  return snprintf(name, 40, "%lld.%06ld", (long long)t.tv_sec, (long)t.tv_usec) > 0;
+  if (sysctl(when, 2, &t, &size, NULL, 0) == 0) snprintf(name, 40, "%lld.%06ld", (long long)t.tv_sec, (long)t.tv_usec);
 #endif
+  return 0;
 }
 
-void burrow_disk_run(int fd, char name[BURROW_RUN]) {
+int burrow_disk_run(int fd, char name[BURROW_RUN]) {
   char start[40] = "";
   struct stat s;
   memset(name, 0, BURROW_RUN);
-  if (!name_of_start(start) || fstat(fd, &s)) return;
-  snprintf(name, BURROW_RUN, "%s %llx %llx", start, (unsigned long long)s.st_dev, (unsigned long long)s.st_ino);
+  const int rc = name_of_start(start);
+  if (!rc && start[0] && fstat(fd, &s) == 0)
+    snprintf(name, BURROW_RUN, "%s %llx %llx", start, (unsigned long long)s.st_dev, (unsigned long long)s.st_ino);
+  return rc;
 }

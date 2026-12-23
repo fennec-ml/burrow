@@ -33,13 +33,16 @@ let account (tuning : Tuning.t) u =
   Account.can_log_in account (Account.with_password ~mechanisms:[ Sha256 ] ~rounds:(fun _ -> tuning.sha256_rounds) ~user:u.name u.password);
   (account, u.roles)
 
+(* As many of the files that a process may have open are left for its databases, and for whatever else it does, as MongoDB leaves. *)
+let for_connections () = 4 * Machine.open_files () / 5
+
 let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica_set ?log ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000)
     ?max_command_memory ?(test_commands = false) ?(on_event = ignore) ?slow_ms ?(profiling = profiling `Nothing) ?program databases =
   Lazy.force seeded;
   let tuning = { (Tuning.usual ?slow_ms ?command_memory:max_command_memory ()) with sample_rate = profiling.sample_rate } in
   let accounts = Accounts.make databases ~given:(List.map (account tuning) users) ~required:login_needed in
   let server =
-    Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ~profiling:profiling.settings ?replica_set ?log ?program
+    Server.make ~sw ~read_only ~max_message_bytes ~most_connections:(min max_connections (for_connections ())) ~accounts ~tuning ~profiling:profiling.settings ?replica_set ?log ?program
       ~test_commands databases
   in
   Member.resume server;

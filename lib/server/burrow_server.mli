@@ -52,6 +52,8 @@ val serve :
     [createUser], which stay.
     @param tls encrypts every connection. Clients have to connect by a host name: some drivers send an address as the name they
     expect, which is not allowed in TLS and refused, and so is a name with an underscore.
+    @param max_connections more at a time are turned away: 10 000 if it is not given, and never more than four fifths of the files that this process may have
+    open (see [ulimit -n]), for its databases need some as well
     @param max_command_memory the bytes that one command may make the heap of this process grow by, as a group with millions of keys
     does, before it is refused with MongoDB's number for that (146). 1 GB, if it is not given
     @param test_commands clients can make commands fail with [configureFailPoint], as with [enableTestCommands] of a mongod: to

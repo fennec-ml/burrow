@@ -28,6 +28,9 @@ processes on one machine can have it open, and if one of them wants to be safe f
 
 [data.mdb] grows as needed and is not made smaller: space of what was deleted is used again. A copy with [~compact:true] is as small as can be.
 
+An open database takes three of the files that a process may have open at a time ([ulimit -n]), and a connection to a port takes one. Connections get no more
+than four fifths of them. When there is none left, no other database can be opened, and those that are open go on.
+
 A disk that is full refuses writes with {!Burrow.Store.Full_disk}. Reading and deleting go on. If a disk fails to save something, nobody knows what it has of
 it, and all writing ends with {!Burrow.Store.Disk_failed}. Reading goes on. Opened anew, the database is as it was when it was last saved.
 

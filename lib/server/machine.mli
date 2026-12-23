@@ -15,6 +15,9 @@ val memory : int
 val cores : int
 (** Those that this process may use. *)
 
+val open_files : unit -> int
+(** How many this process may have at a time. A connection is one, too. *)
+
 type usage = {
   resident : int;  (** bytes of memory, and what of the databases is mapped into it *)
   addresses : int;  (** bytes that have an address *)
