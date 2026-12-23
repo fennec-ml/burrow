@@ -35,7 +35,7 @@ let holds fields (search : Search.t) doc =
 
 let terms (fields : Fields.t) ?(only = Fun.const true) doc =
   let found = ref [] in
-  let word (word : Vocabulary.word) places = if only word.stem then found := (word.stem, places) :: !found in
+  let word ({ key; _ } : Vocabulary.word) places = if only key then found := (Term.stem key, places) :: !found in
   let { Analysis.strings; _ } = Vocabulary.use (fun vocabulary -> Analysis.document vocabulary fields doc word) in
   (* a term has one place in the order for each of its forms *)
   let rec scores = function
@@ -46,6 +46,9 @@ let terms (fields : Fields.t) ?(only = Fun.const true) doc =
   let found = List.map (fun (term, places) -> (term, Score.places strings places)) !found in
   scores (List.sort (fun (a, _) (b, _) -> String.compare a b) found)
 
-let score fields (search : Search.t) doc =
-  let found = terms fields ~only:(fun term -> List.mem term search.terms) doc in
-  if found <> [] && holds fields search doc then Some (List.fold_left (fun sum (_, score) -> sum +. score) 0. found) else None
+let score fields (search : Search.t) =
+  let stems = List.map Term.of_stem search.terms in
+  let only key = List.exists (fun stem -> String.starts_with ~prefix:stem key) stems in
+  fun doc ->
+    let found = terms fields ~only doc in
+    if found <> [] && holds fields search doc then Some (List.fold_left (fun sum (_, score) -> sum +. score) 0. found) else None

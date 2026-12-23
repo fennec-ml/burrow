@@ -44,7 +44,12 @@ let step_3 r1 r2 word =
       | `Keit -> ( match ending before_keit short with Some (at, ()) when at >= r2 -> upto short at | _ -> short))
   | _ -> word
 
+let without_sharp_s = replace [ ("ß", "ss") ]
+let without_umlauts = replace [ ("ä", "a"); ("ö", "o"); ("ü", "u") ]
+let mark = consonants ~between:"uy" vowels
+let unmark = vowels_again "UY"
+
 let stem word =
-  let word = consonants ~between:"uy" vowels (replace [ ("ß", "ss") ] word) in
+  let word = mark (without_sharp_s word) in
   let r1, r2 = regions word in
-  step_1 r1 word |> step_2 r1 |> step_3 r1 r2 |> vowels_again "UY" |> replace [ ("ä", "a"); ("ö", "o"); ("ü", "u") ]
+  step_1 r1 word |> step_2 r1 |> step_3 r1 r2 |> unmark |> without_umlauts

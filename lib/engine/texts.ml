@@ -18,9 +18,7 @@ let inspect (w : _ Catalog.work) (index : Catalog.index) (text : Text_index.t) =
   let table = Text_writer.table w.txn (Catalog.to_read w index) and paced x = Catalog.keep_pace w; x in
   text.inspect { table with find = (fun key -> table.find (paced key)); from = (fun key -> Seq.map paced (table.from key)) }
 
-let tidy (w : [ `W ] Catalog.work) (index : Catalog.index) =
-  let tidy (text : Text_index.t) =
-    Catalog.write_texts w;
-    text.tidy (Text_writer.writable w.txn (Catalog.to_write index))
-  in
-  Option.fold ~none:true ~some:tidy index.spec.text
+(* what waits for the same index comes first *)
+let to_write (w : [ `W ] Catalog.work) index = Catalog.write_texts w; Text_writer.writable w.txn (Catalog.to_write index)
+let gather (text : Text_index.t) ~pause documents = let put = text.gather ~pause documents in fun w index ~without -> put (to_write w index) ~without
+let tidy w (index : Catalog.index) ~all = Option.fold ~none:true ~some:(fun (text : Text_index.t) -> text.tidy (to_write w index) ~all) index.spec.text

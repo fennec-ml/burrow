@@ -77,31 +77,30 @@ let put_words w =
 
 let put_list w = w.table.put (lists_of w.id ^ Table.number ((w.at - 1) / page_of_lists)) (Buffer.contents w.lists)
 
-let rec add_list w bytes from =
-  let length = Int.min (Buffer.length bytes - from) (page_of_lists - Buffer.length w.lists) in
-  Buffer.add_string w.lists (Buffer.sub bytes from length);
+let rec add_list w list from =
+  let length = Int.min (Postings.length list - from) (page_of_lists - Buffer.length w.lists) in
+  Buffer.add_subbytes w.lists (Postings.bytes list) from length;
   w.at <- w.at + length;
   if Buffer.length w.lists = page_of_lists then begin
     put_list w;
     Buffer.clear w.lists
   end;
-  if from + length < Buffer.length bytes then add_list w bytes (from + length)
+  if from + length < Postings.length list then add_list w list (from + length)
 
 let rec shared a b n =
   if n < String.length a && n < String.length b && String.unsafe_get a n = String.unsafe_get b n then shared a b (n + 1) else n
 
-let add w word postings =
-  let bytes = Postings.bytes postings in
+let add w word list =
   if Buffer.length w.words + String.length word > page_of_words then put_words w;
   if Buffer.length w.words = 0 then Varint.add w.words w.at;
   let shared = shared w.last word 0 in
   Varint.add w.words shared;
   Varint.add_string w.words (String.sub word shared (String.length word - shared));
-  Varint.add w.words (Postings.documents postings);
-  Varint.add w.words (Buffer.length bytes);
+  Varint.add w.words (Postings.documents list);
+  Varint.add w.words (Postings.length list);
   w.last <- word;
-  w.written <- w.written + String.length word + Buffer.length bytes;
-  add_list w bytes 0
+  w.written <- w.written + String.length word + Postings.length list;
+  add_list w list 0
 
 let written w = w.written
 

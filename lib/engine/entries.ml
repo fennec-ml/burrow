@@ -131,4 +131,4 @@ let fill catalog (w : work) c (index : Catalog.index) ~from ~most =
     close ();
     List.iter (fun it -> Catalog.keep_pace w; enter_all catalog w c index it) found;
     let next = match List.rev found with (id, _, _) :: _ -> id ^ "\000" | [] -> from in
-    if at_end && Texts.tidy w index then None else Some next
+    if at_end && Texts.tidy w index ~all:true then None else Some next

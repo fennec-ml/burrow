@@ -57,10 +57,14 @@ let step_4 word =
     else word
   else word
 
-let accents = [ ("ä", "a"); ("á", "a"); ("ë", "e"); ("é", "e"); ("ï", "i"); ("í", "i"); ("ö", "o"); ("ó", "o"); ("ü", "u"); ("ú", "u") ]
+let without_accents =
+  replace [ ("ä", "a"); ("á", "a"); ("ë", "e"); ("é", "e"); ("ï", "i"); ("í", "i"); ("ö", "o"); ("ó", "o"); ("ü", "u"); ("ú", "u") ]
+
+let mark = consonants ~first:"y" ~between:"i" ~after:"y" vowels
+let unmark = vowels_again "IY"
 
 let stem word =
-  let word = consonants ~first:"y" ~between:"i" ~after:"y" vowels (replace accents word) in
+  let word = mark (without_accents word) in
   let r1, r2 = regions word in
   let e_found, word = step_1 r1 word |> e_ending r1 in
-  step_3a r1 r2 word |> step_3b r1 r2 e_found |> step_4 |> vowels_again "IY"
+  step_3a r1 r2 word |> step_3b r1 r2 e_found |> step_4 |> unmark

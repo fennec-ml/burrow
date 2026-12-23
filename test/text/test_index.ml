@@ -46,7 +46,7 @@ let write s ~gone ~come =
 
 let tidy s =
   let over = ref true in
-  edit s (fun table -> over := s.index.tidy table);
+  edit s (fun table -> over := s.index.tidy table ~all:true);
   !over
 
 let lookup s search = Text_index.lookup search s.memory.table (fun id -> Option.map snd (Map.find_opt id s.living))

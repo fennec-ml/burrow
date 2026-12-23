@@ -1,7 +1,7 @@
 (** A search in one document, without an index. *)
 
 val terms : Fields.t -> ?only:(string -> bool) -> Bson.t -> (string * float) list
-(** Each term in it, or some, and what it adds to the score of a search for it, in their order. *)
+(** Each term in it, or some by their {!Term.key}, and what it adds to the score of a search for it, in their order. *)
 
 val score : Fields.t -> Search.t -> Bson.t -> float option
 (** How well the document answers it, if it does. *)

@@ -104,7 +104,12 @@ type t = {
   number : table -> string -> int option;  (** of the document with this id, if it is in it: one without any words is not *)
   write : table -> gone:string list -> come:document list -> unit;
       (** One that has changed goes and comes. Several at once are much less work than one by one. *)
-  tidy : table -> bool;  (** after many have come: a part of what makes searching faster, until it says that nothing is left to do *)
+  gather : pause:(unit -> unit) -> document list -> table -> without:(string -> bool) -> unit;
+      (** [gather ~pause documents] is most of the work for many new ones and needs no table; [pause] is called about every millisecond. What it gives puts
+          them there, but for some that have changed since, by their ids. *)
+  tidy : table -> all:bool -> bool;
+      (** A piece of what makes searching faster, until it says that nothing is left to do. With [all] it is as fast as can be then, and without it more can be
+          gathered before that. *)
   inspect : table -> inspection;  (** whether it is as it should be. This reads all of it *)
   search : asked -> search;  (** @raise Refused.Refused for a language that there is not *)
   everything : unit -> search;  (** what finds every document that is in it, without a [$text]: for who insists on this index *)

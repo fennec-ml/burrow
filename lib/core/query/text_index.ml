@@ -59,7 +59,8 @@ type t = {
   same : Bson.t -> Bson.t -> bool;
   number : table -> string -> int option;
   write : table -> gone:string list -> come:document list -> unit;
-  tidy : table -> bool;
+  gather : pause:(unit -> unit) -> document list -> table -> without:(string -> bool) -> unit;
+  tidy : table -> all:bool -> bool;
   inspect : table -> inspection;
   search : asked -> search;
   everything : unit -> search;
@@ -85,6 +86,7 @@ let unusable keys options =
     same = (fun a b -> a == b);
     number = missing;
     write = missing;
+    gather = (fun ~pause:_ -> missing);
     tidy = missing;
     inspect = missing;
     search = missing;

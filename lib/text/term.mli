@@ -12,6 +12,9 @@ val key : stem:string -> form:string -> string
 val of_stem : string -> string
 (** What the keys of all its forms begin with, and no others. *)
 
+val stem : string -> string
+(** Of a key, as {!longest} says. *)
+
 val form : string -> string
 
 val longest : int
