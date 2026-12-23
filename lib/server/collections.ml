@@ -37,9 +37,14 @@ let drop_database (ask : Ask.t) =
 let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag) ]
 
 let split what ns =
+  let invalid ns = Refused.refuse 73 "Invalid %s namespace: %s" what ns in
   match String.index_opt ns '.' with
-  | Some i when i > 0 && i < String.length ns - 1 -> (String.sub ns 0 i, String.sub ns (i + 1) (String.length ns - i - 1))
-  | _ -> Refused.refuse 73 "Invalid %s namespace: %s" what ns
+  | None | Some 0 -> invalid ns
+  | Some i -> (
+    match (String.sub ns 0 i, String.sub ns (i + 1) (String.length ns - i - 1)) with
+    | db, "" -> invalid db
+    | _, name when name.[0] = '.' -> Refused.refuse 73 "Collection names cannot start with '.': %s" name
+    | place -> place)
 
 let renamed (ask : Ask.t) = split "source" (Option.value ~default:"" (Fields.text ask.cmd ask.name))
 let renamed_to (ask : Ask.t) = split "target" (Option.value ~default:"" (Fields.text ask.cmd "to"))
@@ -49,6 +54,7 @@ let rename (ask : Ask.t) =
   let db, name = renamed ask and into_db, into = renamed_to ask in
   let here = { ask with db } and there = { ask with db = into_db } in
   if db = into_db && name = into then Refused.refuse 20 "Can't rename a collection to itself";
+  if List.mem "system.js" [ name; into ] then Refused.refuse 20 "renaming system.js collection or renaming to system.js is not allowed";
   if not (Databases.valid_name into_db) then Refused.refuse 73 "Invalid target namespace: %s.%s" into_db into;
   let check what (ask : Ask.t) name =
     try ignore (Ask.to_write ask (Ask.collection_name ask (Some (String name)))) with

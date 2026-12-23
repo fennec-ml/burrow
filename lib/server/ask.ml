@@ -54,6 +54,9 @@ let collection_name ask (v : Bson.t option) =
 
 let collection ask = match ask.cmd with Document ((_, v) :: _) -> collection_name ask (Some v) | _ -> collection_name ask None
 
+(* with that of its database *)
+let longest = 255
+
 (* Some of the system's own collections can be written as any other, for whom has the right to: a dump of users is restored so. *)
 let to_write ask name =
   let known = function
@@ -68,6 +71,8 @@ let to_write ask name =
     if name = "system.views" || name = "system.profile" then Refused.refuse 73 "cannot write to %s" (namespace ask name);
     Refused.refuse 73 "Invalid system namespace: %s" (namespace ask name)
   end;
+  if String.length (namespace ask name) > longest then
+    Refused.refuse 73 "Fully qualified namespace is too long. Namespace: %s Max: %d" (namespace ask name) longest;
   name
 
 (* ---- where ------------------------------------------------------------------------------------------ *)

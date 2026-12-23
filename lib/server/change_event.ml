@@ -77,6 +77,10 @@ let made name given =
   | Clustered _ -> (Bson.fields given, "collection")
   | Ordinary | Capped _ -> (Bson.fields given @ [ on_id ], "collection")
 
+(* these seconds have 64 bits *)
+let of_index (index : Bson.t) : Bson.t =
+  Document (List.map (function "expireAfterSeconds", Bson.Int seconds -> ("expireAfterSeconds", Bson.Int64 (Int64.of_int seconds)) | field -> field) (Bson.fields index))
+
 (* Of a time series one hears only that its buckets are longer, for that is in the view. *)
 let modified (e : Oplog.entry) given what =
   let was = Option.value ~default:(Bson.doc []) (Bson.get what "was") in
@@ -85,9 +89,10 @@ let modified (e : Oplog.entry) given what =
     match (Kind.changed kind given, Bson.get given "timeseries") with Series series, Some _ -> Some (as_a_view e.ns series, []) | _ -> None)
   | View _ -> Some (Bson.fields given, [])
   | Ordinary | Capped _ | Clustered _ ->
-    let index = Option.fold ~none:[] ~some:(fun was -> [ ("indexOptions", was) ]) (Bson.get what "indexWas") in
+    let index = Option.fold ~none:[] ~some:(fun was -> [ ("indexOptions", of_index was) ]) (Bson.get what "indexWas") in
     let state = ("collectionOptions", Bson.Document (("uuid", uuid e.uuid) :: Bson.fields was)) :: index in
-    Some (Bson.fields given, [ v "stateBeforeChange" (Bson.doc state) ])
+    let given = List.map (function "index", index -> ("index", of_index index) | option -> option) (Bson.fields given) in
+    Some (given, [ v "stateBeforeChange" (Bson.doc state) ])
 
 (* ---- all of them --------------------------------------------------------------------------------------------- *)
 

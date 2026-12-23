@@ -127,6 +127,9 @@ let forget_cursor t (cmd : Bson.t) =
   | Document (("getMore", Int64 id) :: _) -> Option.iter (Cursors.kill t.server.cursors) (Cursors.find t.server.cursors ~owner:t.peer.owner id)
   | _ -> ()
 
+let refused code why =
+  if code = Frame.no_more then Answer.values [ ("$err", String why); ("code", Int code); ("ok", Float 0.) ] else Answer.refused { code; why; more = [] }
+
 let is_ending t = Eio.Promise.is_resolved t.server.ending
 
 let exchange t (message : Frame.message) cmd =
@@ -158,7 +161,7 @@ let serve (server : Server.t) flow ~local ~reached ~hear address =
         let message = receive t in
         (match message.command with
          | Ok cmd -> exchange t message cmd
-         | Error (code, why) -> if not message.no_reply then send t (Frame.reply message (Answer.refused { code; why; more = [] })));
+         | Error (code, why) -> if not message.no_reply then send t (Frame.reply message (refused code why)));
         if not (is_ending t) then go ()
       in
       try Burrow.Turns.taking step go with
