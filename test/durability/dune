@@ -5,21 +5,27 @@
   (:standard -open Burrow_core -open Burrow__))
  (libraries burrow))
 
-; disk.c here takes the place of lib/lmdb/disk.c: the linker finds its functions first, and leaves the other in its archive.
+; disk.c here takes the place of lib/lmdb/disk.c: this library comes before the one that it needs when a program is linked,
+; so that its functions are found first, and the others stay in their archive.
 
-(test
- (name test_power)
- (modules recorder test_power)
- (package burrow)
+(library
+ (name recorder)
+ (modules recorder)
  (foreign_stubs
   (language c)
   (names disk)
   (include_dirs ../../lib/lmdb)
   (flags
    (:standard -O2)))
+ (libraries burrow))
+
+(test
+ (name test_power)
+ (modules test_power)
+ (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow__))
- (libraries burrow eio_main hunt.unit threads.posix unix whole)
+ (libraries burrow eio_main hunt.unit recorder threads.posix unix whole)
  (preprocess
   (pps hunt.ppx)))
 
