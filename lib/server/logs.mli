@@ -21,7 +21,7 @@ val whole : at:(Engine.t -> Oplog.place) -> string -> Engine.t -> source
 (** The log of the database with this name, all of it from a place on. *)
 
 val joined : source list -> (string * Engine.t) list -> (string -> Engine.t -> source) -> source list
-(** These, and those of the databases that are not among them. *)
+(** These, and those of the databases that are not among them, all in the order of their names. *)
 
 type t
 (** What there is at one moment. *)
@@ -29,18 +29,16 @@ type t
 val read : ?now:Clock.time -> docs:int -> source list -> t
 (** @param docs so many are read at first, and more later *)
 
-val settled : t -> Clock.time
-(** What is later than this is not told yet, for another log may still get something that is earlier. *)
-
 val peek : ?pace:(unit -> unit) -> t -> (source * Oplog.entry) option
-(** The earliest that is not done with. *)
+(** The earliest that is not done with. If another log has something that is earlier and just being written, or on its way to the disk, this waits
+    for it. *)
+
+val next : ?pace:(unit -> unit) -> t -> (source * Oplog.entry) option
+(** The same, and it is done with. If two databases have the same time they are in the order of their names.
+    @raise Query.Refused.Refused (136) if it is not kept any more *)
 
 val told : t -> Clock.time
 (** When there is no {!next}: all that has this time or an earlier one is done with, and nothing like that can come any more. *)
 
 val latest : t -> Clock.time
 (** When the last of what is done with was written. *)
-
-val next : ?pace:(unit -> unit) -> t -> (source * Oplog.entry) option
-(** The same, and it is done with. If two databases have the same time they are in the order in which they were given.
-    @raise Query.Refused.Refused (136) if it is not kept any more *)

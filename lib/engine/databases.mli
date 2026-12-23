@@ -56,3 +56,7 @@ val logs : t -> Oplog.reach option
 val await : t -> seconds:float -> (unit -> 'a option) -> 'a option
 (** Looks, and again after each write to any of them, until there is something or so much time has passed; see {!Engine.await}. That
     another process has made a database is noticed within a second. *)
+
+val noticing : t -> (unit -> unit) -> (unit -> 'a) -> 'a
+(** Does the second, and calls the first whenever a database has come or gone meanwhile, which is noticed within a second if it was another
+    process. *)

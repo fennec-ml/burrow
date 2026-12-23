@@ -186,15 +186,24 @@ let next t ?(pace = ignore) ~docs () =
   end;
   List.rev batch.events
 
-(* Of several logs one can hold up the others, and a database that is still to come tells nobody. When the time is over it looks once more,
-   for the token is to say until when nothing has happened. *)
+(* so many seconds before it begins, if that is yet to come *)
+let begins_in t =
+  let seconds () = Int64.to_float (Clock.milliseconds t.beginning.time) /. 1000. -. Unix.gettimeofday () in
+  if t.sources = None then Float.max 0. (seconds ()) +. 0.001 else infinity
+
+(* What is for it wakes it, and a database that it does not know yet. When the time is over it looks once more, for the token is to say until when
+   nothing has happened. *)
 let await t ~seconds look =
-  let found =
-    match (t.asked.scope, t.sources) with
-    | (Database _ | Collection _), Some [ _ ] -> Listeners.await t.listener ~seconds look
-    | _ -> Databases.await t.databases ~seconds look
+  let until = Unix.gettimeofday () +. seconds in
+  let rec go () =
+    let left = until -. Unix.gettimeofday () and before = begins_in t in
+    match Listeners.await t.listener ~seconds:(Float.min left before) look with
+    | None -> if before < left then go () else look ()
+    | found -> found
   in
-  if Option.is_none found then look () else found
+  match (t.asked.scope, t.sources) with
+  | (Database _ | Collection _), Some [ _ ] -> go ()
+  | _ -> Databases.noticing t.databases (fun () -> Listeners.wake t.listener) go
 
 let token t = Resume_token.to_bson t.token
 let at_end t = t.over

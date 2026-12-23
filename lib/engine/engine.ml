@@ -981,11 +981,6 @@ let oplog_at t time =
 
 let oplog_transaction t time = reading t (fun w -> Oplog.transaction t.log w.txn time)
 
-let oplog_settled t ~now =
-  let settled = Store.settle (store t) now in
-  let { Commits.id; place } = sure t in
-  if settled && Store.newest t.store = id then max now place.time else place.time
-
 (* In a copy what is still to come may have been written long ago. *)
 let is_settled t now = Store.settle (store t) now && not (Oplog.follows t.log)
 

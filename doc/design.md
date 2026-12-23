@@ -249,8 +249,8 @@ tokens sort like what they stand for, are good after a restart as well, and the 
   each time. So on behalf of the streams that happens fifty times a second at most, and they hear earlier if a write waits for the disk anyway.
 - **Several logs are read in the order of their times**, for a stream of the whole deployment. Before an event is told, nothing earlier may still come from
   another database. So who commits says in the memory that all processes share when he takes his time, and `Store.settle` makes sure that whatever is written
-  from now on is later than some time. An answer without an event says by its token until when that was so: who waits for his own write knows then that
-  there was nothing.
+  from now on is later than some time. What is earlier and has it already, or is on its way to the disk, is waited for, and nothing else. An answer without
+  an event says by its token until when that was so: who waits for his own write knows then that there was nothing.
 - **Other processes** that wait are told through the lock file, which the system watches for them (`bell.c`). Nothing is looked at again and again.
 
 A copy that follows another database (`Replica`) has the same log, with the same numbers and times. It does nothing by itself that would be in it, like

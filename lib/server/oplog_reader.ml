@@ -71,10 +71,9 @@ let rec blocks_before db engine lsn ~of_ () =
 
 let backwards databases ~since =
   let all = Databases.all databases in
-  let since = from all since and settled = Logs.settled (Logs.read ~docs:1 (Logs.joined [] all (Logs.whole ~at:Engine.oplog_last))) in
+  let since = from all since and newest = List.fold_left (fun time (_, engine) -> max time (Engine.oplog_last engine).time) Clock.none all in
   let blocks (db, engine) =
-    let last = if settled = max_int then Some (Engine.oplog_last engine) else Engine.oplog_at engine settled in
-    match last with Some { lsn; _ } -> blocks_before db engine lsn ~of_:None | None -> Seq.empty
+    match Engine.oplog_at engine newest with Some { lsn; _ } -> blocks_before db engine lsn ~of_:None | None -> Seq.empty
   in
   let later a b = Int.compare (time b) (time a) in
   let left = ref (List.fold_left (fun merged database -> Seq.sorted_merge later merged (blocks database)) Seq.empty all) in
