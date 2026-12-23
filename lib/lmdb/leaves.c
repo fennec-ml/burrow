@@ -123,31 +123,40 @@ int walk_skip(walk *w, size_t most, size_t *passed) {
    take each step together: what the next step needs of all of them is on its way when the first one comes to it. */
 enum { TOGETHER = 32 };
 
-typedef struct { MDB_page *page; int low, high; } search;
+/* The entry looked for is among the [among] from [at] on. [first] and [last] are the ends of the key, eight bytes each. */
+typedef struct { MDB_page *page; uint32_t at, among; uint64_t first, last; } search;
 
 static void await(const void *p) {
   __builtin_prefetch(p);
   __builtin_prefetch((const char *)p + 64);
 }
 
-/* [high] becomes the last entry of the page that is not after the key, or [from - 1] */
-static void in_page(search *s, const entry *wanted, uint32_t n, int from) {
-  int open = 0;
+/* Whether the node is not after the key. Most keys are of 8 to 16 bytes, and then there is no branch that could be guessed
+   wrong, which it would be every other time. */
+static inline uint32_t reached(const search *s, const MDB_val *key, const MDB_node *node) {
+  size_t n = key->mv_size;
+  if (n != NODEKSZ(node) || n < 8 || n > 16) return compare(key, node) >= 0;
+  uint64_t first = first_bytes(NODEKEY(node)), last = first_bytes((char *)NODEKEY(node) + n - 8);
+  return (s->first > first) | ((s->first == first) & (s->last >= last));
+}
+
+/* [at] becomes the last entry of the page that is not after the key, or the first one if all are */
+static void in_page(search *s, const entry *wanted, uint32_t n) {
+  uint32_t most = 0;
   for (uint32_t i = 0; i < n; i++) {
-    s[i].low = from;
-    s[i].high = (int)NUMKEYS(s[i].page) - 1;
-    if (s[i].low <= s[i].high) await(NODEPTR(s[i].page, (s[i].low + s[i].high) / 2)), open = 1;
+    s[i].at = 0;
+    s[i].among = NUMKEYS(s[i].page);
+    if (s[i].among > most) most = s[i].among;
+    if (s[i].among > 1) await(NODEPTR(s[i].page, s[i].among / 2));
   }
-  while (open) {
-    open = 0;
+  for (; most > 1; most -= most / 2)
     for (uint32_t i = 0; i < n; i++) {
-      if (s[i].low > s[i].high) continue;
-      int middle = (s[i].low + s[i].high) / 2;
-      if (compare(&wanted[i].key, NODEPTR(s[i].page, middle)) >= 0) s[i].low = middle + 1;
-      else s[i].high = middle - 1;
-      if (s[i].low <= s[i].high) await(NODEPTR(s[i].page, (s[i].low + s[i].high) / 2)), open = 1;
+      uint32_t half = s[i].among / 2;
+      if (half == 0) continue;
+      s[i].at += half & -reached(&s[i], &wanted[i].key, NODEPTR(s[i].page, s[i].at + half));
+      s[i].among -= half;
+      if (s[i].among > 1) await(NODEPTR(s[i].page, s[i].at + s[i].among / 2));
     }
-  }
 }
 
 int find_all(MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n) {
@@ -164,17 +173,21 @@ int find_all(MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n) {
   if (rc != MDB_SUCCESS) return rc;
   for (uint32_t m; n > 0; wanted += m, n -= m) {
     m = n < TOGETHER ? n : TOGETHER;
-    for (uint32_t i = 0; i < m; i++) s[i].page = c.mc_pg[0];
-    while (IS_BRANCH(s[0].page)) { /* all leaves are equally deep */
-      in_page(s, wanted, m, 1);
+    for (uint32_t i = 0; i < m; i++) {
+      const MDB_val *key = &wanted[i].key;
+      s[i].page = c.mc_pg[0];
+      if (key->mv_size >= 8) s[i].first = first_bytes(key->mv_data), s[i].last = first_bytes((char *)key->mv_data + key->mv_size - 8);
+    }
+    while (IS_BRANCH(s[0].page)) { /* all leaves are equally deep; the first entry of a branch has no key, and is before all */
+      in_page(s, wanted, m);
       for (uint32_t i = 0; i < m; i++) {
-        if ((rc = MDB_PAGE_GET(&c, NODEPGNO(NODEPTR(s[i].page, s[i].high)), 1, &s[i].page)) != MDB_SUCCESS) return rc;
+        if ((rc = MDB_PAGE_GET(&c, NODEPGNO(NODEPTR(s[i].page, s[i].at)), 1, &s[i].page)) != MDB_SUCCESS) return rc;
         await(s[i].page);
       }
     }
-    in_page(s, wanted, m, 0);
+    in_page(s, wanted, m);
     for (uint32_t i = 0; i < m; i++) {
-      MDB_node *node = s[i].high >= 0 ? NODEPTR(s[i].page, s[i].high) : NULL;
+      MDB_node *node = NUMKEYS(s[i].page) ? NODEPTR(s[i].page, s[i].at) : NULL;
       if (!node || compare(&wanted[i].key, node) != 0) wanted[i].data = (MDB_val){ 0, NULL };
       else if ((rc = read_node(&c, node, &wanted[i])) != MDB_SUCCESS) return rc;
       else await(wanted[i].data.mv_data);

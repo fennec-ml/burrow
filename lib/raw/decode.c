@@ -16,8 +16,9 @@ enum { FEW = 64, DEEPEST = 200, LONGEST = 200 /* words of a string that is made 
 
 typedef struct {
   uint32_t name, name_size, at, size; /* from the beginning of the document, which the collector can move */
+  uint32_t words;
+  uint16_t depth;
   uint8_t type, named;
-  uint16_t depth, words;
 } entry;
 
 typedef struct {
@@ -27,34 +28,48 @@ typedef struct {
   entry *all, few[FEW];
 } notes;
 
-static void note(notes *n, const field *f, int named, int depth, size_t words) {
-  if (n->count == n->room) {
-    entry *more = malloc(2 * n->room * sizeof(entry));
-    if (!more) caml_raise_out_of_memory();
-    memcpy(more, n->all, n->count * sizeof(entry));
-    if (n->all != n->few) free(n->all);
-    n->all = more;
-    n->room *= 2;
-  }
-  n->all[n->count++] = (entry){ (uint32_t)(f->name - n->base), f->name_size, (uint32_t)(f->value.at - n->base), f->value.size, f->value.type, named, depth, words };
-  n->words += words;
-  if (depth > n->deepest) n->deepest = depth;
+static void start(notes *n, bytes base) {
+  n->base = base;
+  n->count = 0;
+  n->room = FEW;
+  n->words = 0;
+  n->deepest = 0;
+  n->all = n->few;
 }
 
-static inline size_t string_room(size_t size) { return string_words(size) > LONGEST ? 0 : string_words(size) + 1; }
+static void finish(notes *n) {
+  if (n->all != n->few) free(n->all);
+}
 
-/* the words for a value, or 0 if it is broken or so rare that Codec makes it */
-static size_t needs(const raw *v) {
-  switch (v->type) {
-    case STRING: case SYMBOL: case CODE: return v->size < 5 || v->at[v->size - 1] != 0 ? 0 : 2 + string_room(text_size(*v));
-    case BINARY: return v->at[4] == 2 ? 0 : 3 + string_room(v->size - 5);
-    case DOUBLE: return 2 + 2;
-    case DATE: case INT64: return 2 + 3;
-    case OBJECT_ID: return 2 + 5;
-    case TIMESTAMP: return 3;
-    case REGEX: case POINTER: case CODE_WITH_SCOPE: case DECIMAL: return 0;
-    default: return 2;
-  }
+static void grow(notes *n) {
+  entry *more = malloc(2 * n->room * sizeof(entry));
+  if (!more) caml_raise_out_of_memory();
+  memcpy(more, n->all, n->count * sizeof(entry));
+  finish(n);
+  n->all = more;
+  n->room *= 2;
+}
+
+static inline void note(notes *n, const field *f, int named, int depth, size_t words) {
+  if (n->count == n->room) grow(n);
+  n->all[n->count++] = (entry){ (uint32_t)(f->name - n->base), f->name_size, (uint32_t)(f->value.at - n->base), f->value.size, (uint32_t)words, (uint16_t)depth, f->value.type, (uint8_t)named };
+  n->words += words;
+}
+
+/* The words for a value of each type, without those of its text. Codec makes the rare ones, which are not here. */
+enum { TEXT = 0x80 };
+static const uint8_t rooms[256] = {
+  [DOUBLE] = 4, [STRING] = TEXT | 2, [DOCUMENT] = 2, [ARRAY] = 2, [BINARY] = TEXT | 3, [UNDEFINED] = 2, [OBJECT_ID] = 7, [BOOL] = 2, [DATE] = 5,
+  [NOTHING] = 2, [CODE] = TEXT | 2, [SYMBOL] = TEXT | 2, [INT32] = 2, [TIMESTAMP] = 3, [INT64] = 5, [MAX_KEY] = 2, [MIN_KEY] = 2
+};
+
+/* 0 if Codec has to make it, or to say what is wrong with it */
+static inline size_t needs(const raw *v) {
+  size_t words = rooms[v->type];
+  if (!(words & TEXT)) return words;
+  if (v->size < 5 || (v->type == BINARY ? v->at[4] == 2 : v->at[v->size - 1] != 0)) return 0;
+  size_t text = string_words(v->size - 5);
+  return (words & ~TEXT) + (text > LONGEST ? 0 : text + 1);
 }
 
 static int is_one_of(value names, const field *f, bytes end) {
@@ -70,6 +85,7 @@ static int look(notes *n, raw doc, int depth, value wanted) {
   int found = FOUND, named = doc.type == DOCUMENT, left = -1;
   field f;
   if (depth > DEEPEST) return 0;
+  if (depth > n->deepest) n->deepest = depth;
   if (Is_some(wanted)) {
     left = 0;
     for (value l = Some_val(wanted); l != Val_emptylist; l = Field(l, 1)) left++;
@@ -137,8 +153,6 @@ static inline value made(heap *h, const raw *v, value long_text, bytes end) {
   }
 }
 
-static int has_text(int type) { return type == STRING || type == SYMBOL || type == CODE || type == BINARY; }
-
 /* [source] is the string that the document lies in, or a unit if it lies in the file */
 static value make(notes *n, value names, value source, size_t size) {
   CAMLparam2(names, source);
@@ -150,7 +164,7 @@ static value make(notes *n, value names, value source, size_t size) {
   begin(&h, left);
   for (size_t i = n->count; i-- > 0;) {
     entry *e = &n->all[i];
-    if (has_text(e->type) && string_words(e->size - 5) > LONGEST) {
+    if (rooms[e->type] & TEXT && string_words(e->size - 5) > LONGEST) {
       if (source != Val_unit) n->base = (bytes)String_val(source);
       long_text = caml_alloc_initialized_string(e->size - 5, (const char *)n->base + e->at + (e->type == BINARY ? 5 : 4));
       h.at = h.end; /* the collector may have been here, so the piece is not ours any more */
@@ -172,10 +186,11 @@ static value make(notes *n, value names, value source, size_t size) {
 
 /* Null if Codec has to do it */
 static value decode(value names, value source, bytes at, size_t size, value wanted) {
-  notes n = { .base = at, .count = 0, .room = FEW, .words = 0, .deepest = 0, .all = n.few };
+  notes n;
+  start(&n, at);
   raw doc = { at, (uint32_t)size, DOCUMENT };
   value fields = look(&n, doc, 0, wanted) ? make(&n, names, source, size) : Val_unit;
-  if (n.all != n.few) free(n.all);
+  finish(&n);
   if (fields == Val_unit) return Null;
   CAMLparam1(fields);
   value v = caml_alloc_small(1, Document);
@@ -194,7 +209,8 @@ value burrow_raw_decode_string(value names, value s, value wanted) {
 /* one value; Null, which it can be, also if Codec has to do it */
 value burrow_raw_decode_value(value names, value at, value size, value type) {
   raw v = { (bytes)Long_val(at), (uint32_t)Long_val(size), (uint8_t)Long_val(type) };
-  notes n = { .base = v.at, .count = 0, .room = FEW, .words = 0, .deepest = 0, .all = n.few };
+  notes n;
+  start(&n, v.at);
   field f = { v.at, 0, v };
   size_t words = needs(&v);
   value one = Val_emptylist;
@@ -202,6 +218,6 @@ value burrow_raw_decode_value(value names, value at, value size, value type) {
     note(&n, &f, 0, 0, words + 3);
     if ((v.type != DOCUMENT && v.type != ARRAY) || look(&n, v, 1, Val_none)) one = make(&n, names, Val_unit, v.size);
   }
-  if (n.all != n.few) free(n.all);
+  finish(&n);
   return one == Val_emptylist ? Null : Field(one, 0);
 }
