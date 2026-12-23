@@ -15,7 +15,7 @@ type t
 
 val connect : sw:Eio.Switch.t -> ?net:_ Eio.Net.t -> string -> t
 (** Opens it for as long as [sw] lives. An address with a host and port, [burrow://ops:secret@127.0.0.1:27017/var/lib/app/main],
-    also lets mongosh in there, and that takes [net].
+    also lets mongosh in there, and that takes [net]. A server need not be there yet.
     @raise Invalid_argument if the address has a mistake *)
 
 val connect_to : sw:Eio.Switch.t -> ?net:_ Eio.Net.t -> Burrow_core.Url.t -> t
@@ -36,23 +36,48 @@ val collection : t -> string -> collection
 (** Nothing is written for a new one before its first document. *)
 
 include Burrow_core.Backend.S with type collection := collection
+(** A document without an [_id] gets a string, whatever the database, that of an upsert too. *)
+
+(** {1 What can go wrong}
+
+    What a database refuses is {!Burrow_core.Query.Refused.Refused} with MongoDB's number, the same everywhere: 11000 for a key that
+    is there already, 121 for a document that the validator does not let in, 18 and 13 for who may not enter or do this. A server can
+    be away as well. *)
+
+exception Unreachable of { why : string; maybe_done : bool }
+(** No server is there, or the connection to it broke. By then it has been looked for, and what can be sent twice has been sent again,
+    for the 30 seconds of [serverSelectionTimeoutMS]: a cluster whose primary fails has a new one after about ten. So it is for the
+    operator, or to be told to who waits.
+
+    With [maybe_done] it was sent and the answer did not come, so it is done or it is not. An insert with an [_id] made before can
+    then simply be repeated: 11000 says that it was done.
+    {[
+      let order = Bson.doc [ ("_id", Bson.str (Query.Id.random_id ())); ("item", Bson.str "shovel") ] in
+      let rec save () =
+        match Burrow_db.insert orders order with
+        | _ | (exception Query.Refused.Refused (11000, _)) -> ()
+        | exception Burrow_db.Unreachable _ -> Eio.Time.sleep clock 1.; save ()
+    ]} *)
 
 (** {1 Transactions} *)
 
 val transaction : (unit -> 'a) -> 'a
-(** What it writes is there when it returns and gone if it raises. It reads its own writes. A transaction in a transaction is
-    part of the outer one. They run one after another, so keep them short.
-
-    On a server, another program can come in the way. Then the function runs again, and what it wrote before is gone: anything else
-    it does belongs into {!on_commit}.
-
-    Indexes and validators made in it are part of it too, except on a server, which cannot do that: there they are made first, and
-    the function runs again.
+(** What it writes is there when it returns and gone if it raises. It reads its own writes, and nobody else sees them before. A
+    transaction in a transaction is part of the outer one.
     {[
       Burrow_db.transaction (fun () ->
           ignore (Burrow_db.update stock ~multi:false ~upsert:false item take_one);
           Burrow_db.insert orders order)
-    ]} *)
+    ]}
+    On disk they run one after another, so keep them short. On a server, and in memory, they run at the same time, and one can come in
+    the way of another. Then its function runs again, and what it wrote before is gone: anything else it does belongs into
+    {!on_commit}.
+
+    What is refused in it is the end of it, as on a server: even if the function catches that, nothing is written, and
+    [transaction] raises it again. What may be there already is therefore looked for, or written by an upsert.
+
+    Indexes and validators made in it are part of it too, except on a server, which cannot do that: there they are made first, and
+    the function runs again. *)
 
 val on_commit : (unit -> unit) -> unit
 (** Runs this after the outermost transaction has committed, never if it rolls back; at once outside a transaction. For what cannot

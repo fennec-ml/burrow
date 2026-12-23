@@ -38,6 +38,13 @@ val remove : t -> doc -> int
 
 val remove_id : t -> string -> bool
 
+val modify : t -> ?upsert:bool -> ?filters:doc list -> Backend.query -> doc -> (doc option * doc) list
+(** As {!update}, for all that a query finds with its [sort], [skip] and [limit]. Gives back each document as it was before,
+    [None] for the one of an [upsert], and as it is now: the very same, by [==], where nothing changed. *)
+
+val take : t -> Backend.query -> doc list
+(** Removes all that a query finds, and gives it back. *)
+
 (** {2 Reading} *)
 
 type cursor
@@ -47,16 +54,25 @@ val find : t -> ?selector:doc -> ?sort:doc -> ?skip:int -> ?limit:int -> ?fields
 (** Without a [sort] they come in the order in which they were inserted. *)
 
 val of_query : t -> Backend.query -> cursor
+val query : cursor -> Observer.query
 val fetch : cursor -> doc list
 val first : cursor -> doc option
 val for_each : cursor -> (doc -> unit) -> unit
 val map : cursor -> (doc -> 'a) -> 'a list
+
+val rows : cursor -> (int * doc) list
+(** The documents as they are, without the projection, each with its place in the order in which all were inserted. It keeps that
+    place for good, and among documents that a [sort] finds equal the lower place comes first. *)
 
 val count : cursor -> int
 (** How many match the selector, whatever [skip] and [limit] say. *)
 
 val is_empty : cursor -> bool
 (** Whether none does. *)
+
+val explain : cursor -> doc
+(** How it is run: the [stage] is [IDHACK] for a look at the [_id], [IXSCAN] with the [indexName], [OR] with several
+    [inputStages], or [COLLSCAN] for one at every document. *)
 
 val find_one : t -> ?selector:doc -> ?sort:doc -> ?skip:int -> ?fields:doc -> unit -> doc option
 
@@ -83,10 +99,13 @@ val observe_changes :
 
 val observe :
   cursor -> ?added:(doc -> unit) -> ?changed:(doc -> doc -> unit) -> ?removed:(doc -> unit) -> unit -> handle
-(** The same with whole documents, [changed now before]. It looks at the collection on every change. *)
+(** The same with whole documents, [changed now before]. *)
+
+val follow : cursor -> (Observer.move -> unit) -> handle
+(** What both of these are made of. *)
 
 type change_op = Insert | Update | Remove
-type change = { op : change_op; id : string; new_doc : doc option; old_doc : doc option }
+type change = { op : change_op; id : string; place : int  (** see {!rows} *); new_doc : doc option; old_doc : doc option }
 
 val watch : t -> (change -> unit) -> handle
 (** Every single write. *)
@@ -96,14 +115,17 @@ val on_drained : t -> (unit -> unit) -> unit
 
 (** {2 Indexes and rules} *)
 
-val ensure_index : ?partial:doc -> ?expire_after:float -> t -> name:string -> keys:doc -> unique:bool -> sparse:bool -> unit
-(** Over fields, dotted paths and arrays included. It answers equality and [$in] on its first field, and a [unique] one refuses a
-    second document with the same key. [partial] is a selector: other documents are not in the index. [expire_after] is only
-    remembered; nothing expires here.
+val ensure_index :
+  ?partial:doc -> ?expire_after:float -> ?options:(string * Bson.t) list -> t -> name:string -> keys:doc -> unique:bool -> sparse:bool -> unit
+(** Over fields, dotted paths and arrays included. It serves what one of a MongoDB server does: equality, ranges, [$in] and the
+    branches of an [$or], on its first fields, and a sort by them; {!explain} tells. A [unique] one refuses a second document with
+    the same key. [partial] is a selector: other documents are not in the index. [expire_after] is only remembered; nothing expires
+    here.
     @raise Query.Refused.Refused if [unique] and there are such documents already, or for another index of that name *)
 
 val drop_index : t -> name:string -> unit
 val index_names : t -> string list
+val indexes : t -> Query.Key.spec list
 
 val set_validator : t -> doc option -> unit
 (** Refuses what does not match this, usually a [{$jsonSchema: …}]. A document that did not match before can still be changed. *)
@@ -117,3 +139,27 @@ val tx_snapshot : t -> snapshot
 
 val tx_restore : t -> snapshot -> unit
 (** Makes everything as it was. Observers hear of that as of any other change. *)
+
+(** {2 Several changes as one}
+
+    {[
+      let d = Minimongo.draft tasks in
+      ignore (Minimongo.insert (Minimongo.view d) task);
+      ignore (Minimongo.remove (Minimongo.view d) done_ones);
+      if not (Minimongo.publish [ d ]) then try_again ()
+    ]} *)
+
+type draft
+
+val draft : t -> draft
+(** Costs nothing, however much there is. *)
+
+val view : draft -> t
+(** The collection as it was when the draft was made, with what is written here, which nobody else sees yet. *)
+
+val publish : draft list -> bool
+(** Does all of it at once. Nothing happens, and it is [false], if somebody else has changed one of the same documents since, taken
+    a key that has to be unique, or changed the indexes or the validator. *)
+
+val overwrite : draft -> unit
+(** Does it document by document, whatever others have done to them. *)

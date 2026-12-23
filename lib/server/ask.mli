@@ -1,0 +1,79 @@
+(** A command that is being answered, and what all of them need to know. *)
+
+open Burrow
+
+type retry = { number : int64; perhaps : bool  (** it may have been done before *) }
+(** What a driver sends with a write, so that it can send it again if it hears nothing of it. *)
+
+type t = {
+  server : Server.t;
+  peer : Peer.t;
+  running : Running.t;
+  db : string;
+  name : string;  (** as the client wrote it, which is the name of its first field *)
+  cmd : Bson.t;
+  size : int;  (** the bytes that the message had *)
+  session : string option;  (** see {!Session.key} *)
+  place : Transaction.place option;  (** in the transaction of a client *)
+  snapshot : Snapshots.state option;  (** what to read from outside of one *)
+  retry : retry option;
+  seen : Seen.t;
+}
+
+val pace : t -> unit -> unit
+(** For everything in the engine that may take long. *)
+
+val effort : t -> Effort.t
+(** Likewise, to be told what was read. *)
+
+val tx : t -> Engine.session option
+(** Where to read. *)
+
+val within : t -> Snapshots.state option -> (t -> 'a) -> 'a
+(** Reads from this snapshot, if it is one. *)
+
+val as_of : t -> (string * Bson.t) list
+(** What tells the client the time of the snapshot, if it reads from one. *)
+
+val made : t -> (unit -> Bson.t) -> Bson.t
+(** Something new, or in a transaction that is done again what was new then. *)
+
+val done_before : t -> Engine.t -> Retries.what option
+(** What this write did in that database when it came for the first time. *)
+
+(** {1 Where} *)
+
+val namespace : t -> string -> string
+
+val collection_name : t -> Bson.t option -> string
+(** @raise Query.Refused.Refused (73) if it is none that a collection can have *)
+
+val collection : t -> string
+(** The one that the command names first, as in [{find: "people"}]. *)
+
+val to_write : t -> string -> string
+(** For a collection that is written to.
+    @raise Query.Refused.Refused (73) for the names that MongoDB keeps for itself, and those with a [$] *)
+
+val engine : t -> Engine.t
+(** Of the database, which is made if it is not there. *)
+
+val engine_opt : t -> Engine.t option
+val existing : t -> string -> (Engine.t * Engine.collection) option
+
+val there : t -> string -> Engine.t * Engine.collection
+(** @raise Query.Refused.Refused (26) if there is no such collection *)
+
+val no_view : t -> Engine.collection -> unit
+(** @raise Query.Refused.Refused (166) if it is one *)
+
+(** {1 Options that several commands have} *)
+
+val refuse_option : string -> 'a
+(** 72: one that would change the answer, and that Burrow does not have. *)
+
+val collation : Bson.t -> unit
+(** Refuses all but the one there is, which compares bytes. *)
+
+val vars : t -> Bson.t -> Query.Expr.vars option
+(** What [let] says, and in a transaction the time that it is. *)

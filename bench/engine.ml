@@ -9,7 +9,7 @@ let update db c q u = ignore (Engine.update db c ~multi:false ~upsert:false q u)
 let aggregate db c l = Engine.aggregate db c l
 
 let observe db c selector =
-  ignore (Engine.observe_changes db c (Backend.query ~selector ()) ~added:(fun _ _ -> ()) ~changed:(fun _ _ _ -> ()) ~removed:ignore : unit -> unit)
+  ignore (Engine.observe db c (Backend.query ~selector ()) ignore : unit -> unit)
 (* ---- *)
 
 let d = Bson.doc

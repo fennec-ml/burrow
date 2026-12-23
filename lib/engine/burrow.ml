@@ -1,6 +1,11 @@
 include Burrow_core
+module Check = Check
+module Clock = Clock
 module Engine = Engine
 module Databases = Databases
+module Effort = Effort
+module Kind = Kind
 module Oplog = Oplog
 module Replica = Replica
 module Store = Store
+module Validation = Validation

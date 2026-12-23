@@ -82,8 +82,8 @@ let decimal_at s at =
 
 (* ---- writing ------------------------------------------------------------------------------ *)
 
-(* One growing buffer; a length is written once what it counts is there. *)
-type out = { mutable bytes : Bytes.t; mutable at : int }
+(* One growing buffer; a length is written once what it counts is there. [level] is how many documents and arrays are open. *)
+type out = { mutable bytes : Bytes.t; mutable at : int; mutable level : int; deepest : int }
 
 let room o n =
   let have = Bytes.length o.bytes in
@@ -102,15 +102,25 @@ let add_int64 o n = let at = room o 8 in Bytes.set_int64_le o.bytes at n
 let add_raw o s = let n = String.length s in let at = room o n in Bytes.blit_string s 0 o.bytes at n
 let add_string o s = add_int32 o (String.length s + 1); add_raw o s; add_byte o 0
 
+let rec has_zero s at = at < String.length s && (String.unsafe_get s at = '\000' || has_zero s (at + 1))
+
 let add_name o s =
-  if String.contains s '\000' then invalid_arg "Codec: a zero byte in a name";
+  if has_zero s 0 then invalid_arg "Codec: a zero byte in a name";
   add_raw o s;
   add_byte o 0
 
+let too_deep deepest = Refused.refuse 15 "object exceeds %d levels of nesting" deepest
+
 let measured o write =
   let from = room o 4 in
+  o.level <- o.level + 1;
   write ();
+  (* an empty one, of five bytes, does not count *)
+  if o.level > o.deepest && o.at > from + 5 then too_deep o.deepest;
+  o.level <- o.level - 1;
   Bytes.set_int32_le o.bytes from (Int32.of_int (o.at - from))
+
+let in_order options = String.of_seq (List.to_seq (List.sort Char.compare (List.of_seq (String.to_seq options))))
 
 let tag : Bson.t -> int = function
   | Float _ -> 0x01
@@ -135,6 +145,13 @@ let tag : Bson.t -> int = function
 
 let start o tag name = add_byte o tag; add_name o name
 
+(* The elements of an array have their numbers for names. *)
+let rec add_digits o n =
+  if n >= 10 then add_digits o (n / 10);
+  add_byte o (48 + (n mod 10))
+
+let start_nth o tag n = add_byte o tag; add_digits o n; add_byte o 0
+
 let rec add_field o name v = start o (tag v) name; add_value o v
 and add_fields o d = List.iter (fun (name, v) -> add_field o name v) d; add_byte o 0
 and add_document o d = measured o (fun () -> add_fields o d)
@@ -144,7 +161,7 @@ and add_value o (v : Bson.t) =
   | Float f -> add_int64 o (Int64.bits_of_float f)
   | String s | Code s | Symbol s -> add_string o s
   | Document d -> add_document o d
-  | Array l -> measured o (fun () -> List.iteri (fun i v -> add_field o (string_of_int i) v) l; add_byte o 0)
+  | Array l -> measured o (fun () -> List.iteri (fun i v -> start_nth o (tag v) i; add_value o v) l; add_byte o 0)
   | Binary { subtype; data } ->
     add_int32 o (String.length data + if subtype = 2 then 4 else 0);
     add_byte o subtype;
@@ -154,7 +171,7 @@ and add_value o (v : Bson.t) =
   | Bool x -> add_byte o (Bool.to_int x)
   | Date ms | Int64 ms -> add_int64 o ms
   | Null | Min_key | Max_key -> ()
-  | Regex { pattern; options } -> add_name o pattern; add_name o options
+  | Regex { pattern; options } -> add_name o pattern; add_name o (in_order options)
   | Code_with_scope (code, scope) -> measured o (fun () -> add_string o code; add_document o scope)
   | Int n -> if Bson.is_int32 n then add_int32 o n else add_int64 o (Int64.of_int n)
   | Timestamp { t; i } -> add_int32 o i; add_int32 o t
@@ -171,20 +188,55 @@ let rec add_part o name = function
   | Parts l -> start o 0x03 name; add_parts o l
   | Raws docs ->
     start o 0x04 name;
-    measured o (fun () -> List.iteri (fun i doc -> add_part o (string_of_int i) (Raw doc)) docs; add_byte o 0)
+    measured o (fun () -> List.iteri (fun i doc -> start_nth o 0x03 i; add_raw o doc) docs; add_byte o 0)
 
 and add_parts o l = measured o (fun () -> List.iter (fun (name, p) -> add_part o name p) l; add_byte o 0)
 
-let written write =
-  let o = { bytes = Bytes.create 256; at = 0 } in
+let written ?(deepest = max_int) write =
+  let o = { bytes = Bytes.create 256; at = 0; level = 0; deepest } in
   write o;
   Bytes.sub_string o.bytes 0 o.at
 
-let encode : Bson.t -> string = function
-  | Document d -> written (fun o -> add_document o d)
+let encode ?deepest (doc : Bson.t) =
+  match doc with
+  | Document d -> written ?deepest (fun o -> add_document o d)
   | _ -> invalid_arg "Codec: only a document can stand alone"
 
+(* The same without the writing. A [level] is how many documents and arrays are around a value. *)
+let length ?(deepest = max_int) doc =
+  let rec digits i = if i < 10 then 1 else 1 + digits (i / 10) in
+  let rec value level n (v : Bson.t) =
+    if level > deepest then too_deep deepest;
+    match v with
+    | Null | Min_key | Max_key -> n
+    | Bool _ -> n + 1
+    | Int i -> if Bson.is_int32 i then n + 4 else n + 8
+    | Int64 _ | Float _ | Date _ | Timestamp _ -> n + 8
+    | Object_id _ -> n + 12
+    | Decimal128 _ -> n + 16
+    | String s | Code s | Symbol s -> n + 5 + String.length s
+    | Binary { subtype; data } -> n + 5 + String.length data + if subtype = 2 then 4 else 0
+    | Regex { pattern; options } -> n + 2 + String.length pattern + String.length options
+    | Document fields -> named (level + 1) (n + 5) fields
+    | Array elements -> numbered (level + 1) (n + 5) 0 elements
+    | Code_with_scope (code, scope) -> named (level + 2) (n + 14 + String.length code) scope
+  and named level n = function [] -> n | (name, v) :: rest -> named level (value level (n + 2 + String.length name) v) rest
+  and numbered level n i = function [] -> n | v :: rest -> numbered level (value level (n + 2 + digits i) v) (i + 1) rest in
+  value 0 0 doc
+
 let assemble parts = written (fun o -> add_parts o parts)
+
+(* about as much as it takes, so that the buffer need not grow *)
+let rec likely = function
+  | Value _ -> 32
+  | Raw doc -> String.length doc + 16
+  | Raws docs -> List.fold_left (fun n doc -> n + String.length doc + 10) 16 docs
+  | Parts parts -> List.fold_left (fun n (_, part) -> n + likely part) 32 parts
+
+let assemble_after n parts =
+  let o = { bytes = Bytes.create (n + likely (Parts parts) + 128); at = n; level = 0; deepest = max_int } in
+  add_parts o parts;
+  (o.bytes, o.at)
 
 (* ---- reading ---------------------------------------------------------------------------------
 
@@ -241,10 +293,12 @@ let rec value s tag at stop depth : Bson.t =
   | 0x04 -> Array (elements s at stop depth)
   | 0x05 ->
     let n = int32 s at stop and subtype = Char.code s.[at + 4] in
-    if subtype = 2 && n >= 4 then Binary { subtype; data = String.sub s (at + 9) (n - 4) }
-    else Binary { subtype; data = String.sub s (at + 5) n }
+    let from = at + 5 in
+    if subtype <> 2 then Binary { subtype; data = String.sub s from n }
+    else if n < 4 || int32 s from stop <> n - 4 then malformed "an old binary with two lengths"
+    else Binary { subtype; data = String.sub s (from + 4) (n - 4) }
   | 0x07 -> Object_id (hex s at)
-  | 0x08 -> Bool (s.[at] <> '\000')
+  | 0x08 -> ( match s.[at] with '\000' -> Bool false | '\001' -> Bool true | _ -> malformed "neither true nor false")
   | 0x09 -> Date (String.get_int64_le s at)
   | 0x06 | 0x0a -> Null
   | 0x0b ->
@@ -296,7 +350,10 @@ and elements s at stop depth =
 
 let length_at s at = int32 s at (String.length s)
 let decode_at s at : Bson.t * int = (Document (document s at (String.length s) 0), at + length_at s at)
-let decode s : Bson.t = Document (document s 0 (String.length s) 0)
+
+let decode s : Bson.t =
+  if length_at s 0 <> String.length s then malformed "a length that is not that of the document";
+  Document (document s 0 (String.length s) 0)
 
 let is_name s at stop name =
   let n = String.length name in
@@ -319,3 +376,15 @@ let decode_fields names s : Bson.t =
       | None -> go (e + 1 + n) left all
   in
   Document (go 4 (List.length names) [])
+
+let within name s =
+  let stop = inner s 0 (String.length s) - 1 in
+  let rec go at =
+    if at >= stop then None
+    else
+      let tag = Char.code s.[at] in
+      let e = name_end s (at + 1) stop in
+      let n = size s tag (e + 1) stop in
+      if tag = 0x03 && is_name s (at + 1) e name then Some (String.sub s (e + 1) n) else go (e + 1 + n)
+  in
+  go 4

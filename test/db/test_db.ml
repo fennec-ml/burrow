@@ -52,6 +52,19 @@ let%test_unit "a fiber that outlives the transaction it began in writes for itse
       equal "both writes are there" 2 (count c every);
       transaction (fun () -> ignore (insert c some)))
 
+let%test_unit "and so does one that writes while it is committed" =
+  on_disk (fun ~dir _ ->
+      Eio.Switch.run @@ fun sw ->
+      let c = collection (connect ~sw ("burrow://" ^ dir ^ "/waits?sync=full")) "a" in
+      let other =
+        transaction (fun () ->
+            ignore (insert c some);
+            Eio.Fiber.fork_promise ~sw (fun () -> Eio.Fiber.yield (); ignore (insert c some)))
+      in
+      Eio.Promise.await_exn other;
+      ignore (insert c some);
+      equal "all of them are there" 3 (count c every))
+
 let%test_unit "an address with a mistake, or a server without its driver, is refused with the reason" =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->

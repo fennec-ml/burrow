@@ -3,8 +3,10 @@
 (tests
  (names
   test_backup
+  test_capped
   test_catalog
   test_conformance
+  test_effort
   test_indexes
   test_log
   test_observe
@@ -12,6 +14,7 @@
   test_random
   test_store
   test_transactions
+  test_views
   test_writes)
  (modules :standard)
  (package burrow)

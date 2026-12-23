@@ -29,21 +29,33 @@ let rec plain : B.t -> B.t = function
   | v -> v
 
 let show v = Ejson.to_string (plain v)
-let said f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
-let expected v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v
+
+(* of these it has the types of the numbers too *)
+let shown topic = if List.mem topic [ "update"; "changes"; "output" ] then Ejson.to_string else show
+
+let said show f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
+let expected show v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v
 
 type row = { asked : string; mongod : string; burrow : string }
 
 (* what is asked, in rows *)
-let ask topic f = List.map (fun (q, answer) -> { asked = show q; mongod = expected answer; burrow = said (fun () -> f q) }) (questions topic)
+let ask topic f =
+  let show = shown topic in
+  List.map (fun (q, answer) -> { asked = show q; mongod = expected show answer; burrow = said show (fun () -> f q) }) (questions topic)
 
-(* a browser and a small Linux do not know time zones by name *)
+(* a small Linux does not know time zones by name, and a browser neither these nor the categories of letters *)
 let zones = lazy (match Query.Calendar.zone "Europe/Berlin" 0L with (_ : int64) -> true | exception Refused.Refused _ -> false)
-let zoned r = List.mem "Europe" (String.split_on_char '"' (String.map (function '/' -> '"' | c -> c) r.asked))
+let categories = lazy (!Query.Pattern.categories "L" <> None)
+
+let mentions part r =
+  let n = String.length part in
+  List.exists (fun i -> String.sub r.asked i n = part) (List.init (max 0 (String.length r.asked - n + 1)) Fun.id)
+
+let answerable r = (Lazy.force zones || not (mentions "Europe/" r)) && (Lazy.force categories || not (mentions "\\p{" r || mentions "(*UCP)" r))
 
 (* every difference in one report, or nothing *)
 let differences rows =
-  match List.filter (fun r -> r.mongod <> r.burrow && (Lazy.force zones || not (zoned r))) rows with
+  match List.filter (fun r -> r.mongod <> r.burrow && answerable r) rows with
   | [] -> None
   | wrong ->
     let line r = Printf.sprintf "\n    %s\n      mongod %s\n      burrow %s" r.asked r.mongod r.burrow in
@@ -56,6 +68,8 @@ type 'c kind = {
   insert : 'c -> B.t -> unit;
   update : 'c -> upsert:bool -> ?filters:B.t list -> B.t -> B.t -> int * int;  (** how many matched and how many changed *)
   aggregate : 'c -> B.t list -> B.t list;
+  distinct : 'c -> string -> B.t -> B.t list;
+  index : 'c -> Query.Key.spec -> unit;
   clear : 'c -> unit;
 }
 
@@ -64,10 +78,27 @@ let ids docs = B.array (List.map (fun d -> field d "_id") docs)
 
 let find kind c q =
   let selector = field q "q" and fields = B.get q "fields" in
-  let near = Query.(Matcher.nearest (Matcher.compile selector)) <> None in
+  let near = Query.(Matcher.near (Matcher.compile selector)) <> None in
   let sort = match B.get q "sort" with None when not near -> Some by_id | sort -> sort in
   let found = kind.find c (Backend.query ~selector ?sort ?skip:(B.get_int q "skip") ?limit:(B.get_int q "limit") ?fields ()) in
   if fields = None then ids found else B.array found
+
+(* the documents come with the question *)
+let matching kind c q =
+  kind.clear c;
+  List.iteri (fun i d -> kind.insert c (B.Document (("_id", B.int i) :: B.fields d))) (Option.get (B.get_list q "docs"));
+  find kind c q
+
+let distinct kind c q = B.array (kind.distinct c (Option.get (B.get_string q "key")) (field q "q"))
+
+(* whether each index can be made, and each document goes in then *)
+let indexes kind ~fresh q =
+  let c = fresh () in
+  let list name = Option.value ~default:[] (B.get_list q name) in
+  let said f x : B.t = match f x with () -> Bool true | exception Refused.Refused (code, _) -> Int code in
+  let made = List.map (said (fun d -> kind.index c (Query.Key.of_description d))) (list "indexes") in
+  let docs = List.mapi (fun i d -> said (kind.insert c) (B.Document (("_id", B.int i) :: B.fields d))) (list "docs") in
+  B.doc [ ("indexes", B.array made); ("docs", B.array docs) ]
 
 let stages = function B.Array l -> l | _ -> failwith "a pipeline is an array"
 let aggregate kind c q = B.array (kind.aggregate c (stages q))
@@ -84,9 +115,26 @@ let output kind ~from ~target q =
   ignore (kind.aggregate from (stages q));
   B.array (kind.find target (Backend.query ~sort:by_id ()))
 
+(* What an update makes of a document, and what is said of that. A replica is told no more, and has to have the same one then. *)
+let update_of ?filters selector u before =
+  let change = Query.Modifier.compile ?filters u in
+  let position = Query.Matcher.position (Query.Matcher.compile selector) before in
+  let after = Query.Modifier.apply ?position change before in
+  let delta = Query.Modifier.delta ?position change ~before ~after in
+  Option.iter (fun delta -> if not (B.same (Query.Delta.apply delta before) after) then failwith "a replica has another document then") delta;
+  (after, delta)
+
+(* what a change stream says of an update *)
+let changes q =
+  let before = B.Document (("_id", B.int 1) :: B.fields (field q "d")) in
+  match update_of ?filters:(B.get_list q "filters") (field q "q") (field q "u") before with
+  | after, _ when after == before -> B.Null
+  | _, Some delta -> Query.Delta.describe ~expanded:true delta
+  | _, None -> B.str "replace"
+
 let expression e =
   let shape = B.doc [ ("_id", B.int 0); ("v", e); ("t", B.doc [ ("$type", e) ]) ] in
-  Query.Projection.(apply (compile shape)) (List.hd (docs "one"))
+  Query.Projection.(apply (project shape)) (List.hd (docs "one"))
 
 (* ---- in memory ----------------------------------------------------------------------------------- *)
 
@@ -98,11 +146,13 @@ let memory =
     insert = (fun c d -> ignore (Minimongo.insert c d));
     update =
       (fun c ~upsert ?filters q u ->
-        let before = Minimongo.(fetch (find c ())) in
-        let n = Minimongo.update c ~upsert ?filters q u in
-        let after = Minimongo.(fetch (find c ())) in
-        (n, if before = [] || List.equal Bson.same before after then 0 else 1));
+        let changed = Minimongo.modify c ~upsert ?filters (Backend.query ~selector:q ~limit:1 ()) u in
+        let is_changed = function Some was, is -> ignore (update_of ?filters q u was); was != is | None, _ -> false in
+        (List.length changed, List.length (List.filter is_changed changed)));
     aggregate = (fun c stages -> Minimongo.aggregate ~others:other c stages);
+    distinct = (fun c key selector -> Minimongo.distinct c ~key ~selector ());
+    index =
+      (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after ~options:s.options);
     clear = (fun c -> ignore (Minimongo.remove c (B.doc []))) }
 
 let filled ?(indexes = []) name =
@@ -112,16 +162,23 @@ let filled ?(indexes = []) name =
   c
 
 (* an index must not change an answer *)
-let found name indexes topic () =
+let both name indexes topic f () =
   let bare = filled name and indexed = filled name ~indexes in
-  ask topic (fun q -> find memory bare q)
-  @ if indexes = [] then [] else ask topic (fun q -> find memory indexed q)
+  ask topic (f memory bare) @ if indexes = [] then [] else ask topic (f memory indexed)
+
+let found name indexes topic = both name indexes topic find
 
 let topics =
   [ ("every operator between every pair of types", found "values" [ "a" ] "values");
     ("find", found "docs" [ "age"; "name"; "tags"; "addr.city"; "emails.address"; "n" ] "find");
+    ("projections", found "docs" [ "n"; "tags"; "a.b" ] "projection");
+    ("sorting", found "lists" [ "a.b"; "a.c"; "n" ] "sort");
+    ("distinct", both "docs" [ "age"; "tags"; "a.b" ] "distinct" distinct);
+    ("what an index refuses", fun () -> ask "indexes" (indexes memory ~fresh:Minimongo.create));
     ("places", found "places" [] "geo");
+    ("matching", fun () -> ask "matching" (matching memory (filled "values")) @ ask "matching" (matching memory (filled "values" ~indexes:[ "a" ])));
     ("update", fun () -> ask "update" (update memory (Minimongo.create ())));
+    ("change streams", fun () -> ask "changes" changes);
     ("aggregate", fun () -> Hashtbl.replace others "others" (filled "others"); ask "aggregate" (aggregate memory (filled "docs")));
     ("$out and $merge",
      fun () ->

@@ -16,10 +16,11 @@ Compare a benchmark only with another run on the same machine, a moment before o
 - An answer that differs from MongoDB's is a bug. Do not guess what it says: add the question as a line to its topic in `test/conformance/*.txt` and run
   `record.sh`, which asks a real `mongod` and writes the answer below it. An option that Burrow does not have is refused, with MongoDB's number, never passed over.
 - What every kind of database can do is tested in `test/contract`, once for all of them. `test/engine` is for what only the engine has.
-- `lib/core` runs in the browser: no C, no Unix, no Eio, no dependency but `re`, and `Int` has 32 bits there. `test/js` compares its answers and its size.
+- `lib/core` runs in the browser: no C, no Unix, no Eio, no dependency, and `Int` has 32 bits there. `test/js` compares its answers and its size.
 - The tests of this package are in `test`, not beside the code: what is built into `lib` is built into every program and page.
 - A feature that is not used costs nothing on the way of a query or a write.
 - Nothing calls an observer, or waits, while it holds a lock.
-- `lib/lmdb` and `mongoc/mongoc_stubs.c` are the only C of our own. A pointer there never outlives the switch, and nothing blocks the scheduler.
+- `lib/lmdb`, `lib/raw` and `mongoc/mongoc_stubs.c` are the only C of our own. A pointer there never outlives the switch, and nothing blocks the scheduler.
+  What `lib/raw` does is said in OCaml too, which decides whatever C is not sure about: `test/raw` compares the two.
 - LMDB is vendored as it is: do not edit `mdb.c` and `midl.c`.
 - Every public module has an `.mli` with an example in it. One concept per file.

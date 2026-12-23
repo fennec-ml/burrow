@@ -11,7 +11,8 @@ let beside =
   "\001" ^ int32 (4 + String.length data) ^ data
 
 let parsed bytes = Frame.parse bytes
-let show (m : Frame.message) = Bson.to_string m.command
+let answered m parts = let bytes, length = Frame.reply m parts in Bytes.sub_string bytes 0 length
+let show (m : Frame.message) = match m.command with Ok command -> Bson.to_string command | Error (code, why) -> Printf.sprintf "%d %s" code why
 let same what expected m = check_eq what ~expected:(Bson.to_string expected) ~got:(show m)
 
 let%test_unit "a command" =
@@ -30,17 +31,17 @@ let%test_unit "the old kind of query, which some drivers begin with" =
   let old = message 2004 (int32 0 ^ "admin.$cmd\000" ^ int32 0 ^ int32 (-1) ^ Codec.encode (d [ ("isMaster", i 1) ])) in
   let m = parsed old in
   same "names its database apart" (d [ ("isMaster", i 1); ("$db", s "admin") ]) m;
-  let answer = Frame.reply m [ ("ok", Value (i 1)) ] in
+  let answer = answered m [ ("ok", Value (i 1)) ] in
   check_eq "is answered in kind" ~show:string_of_int ~expected:1 ~got:(Int32.to_int (String.get_int32_le answer 12));
   check_eq "with one document" ~expected:"{ok: 1}" ~got:(Bson.to_string (fst (Codec.decode_at answer 36)))
 
 let%test_unit "a reply is a message, too" =
-  let answer = Frame.reply (parsed (message 2013 (int32 0 ^ body))) [ ("a", Raws [ Codec.encode (List.hd docs) ]); ("ok", Value (i 1)) ] in
-  check_eq "its length" ~show:string_of_int ~expected:(String.length answer) ~got:(Frame.length answer);
+  let answer = answered (parsed (message 2013 (int32 0 ^ body))) [ ("a", Raws [ Codec.encode (List.hd docs) ]); ("ok", Value (i 1)) ] in
+  check_eq "its length" ~show:string_of_int ~expected:(String.length answer) ~got:(Frame.length (Bytes.of_string answer) 0);
   check_eq "to the question" ~show:string_of_int ~expected:7 ~got:(Int32.to_int (String.get_int32_le answer 8));
   same "what it says" (d [ ("a", l [ d [ ("x", i 1) ] ]); ("ok", i 1) ]) (parsed answer)
 
-let malformed bytes = match parsed bytes with _ -> false | exception Frame.Malformed _ -> true
+let malformed bytes = match parsed bytes with { command = Ok _; _ } -> false | { command = Error _; _ } | (exception Frame.Malformed _) -> true
 
 let%test_unit "any part of a message, or a changed byte, is refused and never read beyond" =
   let whole = message 2013 (int32 0 ^ body ^ beside) in
@@ -57,7 +58,32 @@ let%test_unit "any part of a message, or a changed byte, is refused and never re
         ignore (malformed (Bytes.to_string b)))
       [ '\000'; '\001'; '\127'; '\255' ]
   done;
-  check "an operation that is none" (malformed (message 2012 body));
-  check "no command" (malformed (message 2013 (int32 0)))
+  check "an operation that is none" (malformed (message 2012 body))
+
+(* The numbers are those of a mongod 8.3. Where there is none it closes the connection. *)
+let%test_unit "what is wrong with a message" =
+  let code bytes = match parsed bytes with { command = Ok _; _ } -> 0 | { command = Error (code, _); _ } -> code | exception Frame.Malformed _ -> -1 in
+  let is what expected bytes = check_eq what ~show:string_of_int ~expected ~got:(code bytes) in
+  let msg ?(flags = 0) sections = message 2013 (int32 flags ^ String.concat "" sections) in
+  let longer n = String.mapi (fun i c -> if i = 1 then Char.chr (Char.code c + n) else c) in
+  is "one that may have more answers" 0 (msg ~flags:0x10000 [ body ]);
+  is "a flag for those who know it" (-1) (msg ~flags:4 [ body ]);
+  is "no operation" (-1) (message 2012 (int32 0 ^ body));
+  is "no command" 40587 (msg []);
+  is "only documents" 40587 (msg [ beside ]);
+  is "two commands" 40430 (msg [ body; body ]);
+  is "another kind of section" 40432 (msg [ body; "\009" ]);
+  is "documents twice" 40431 (msg [ body; beside; beside ]);
+  is "documents in it and beside it" 40433 (msg [ "\000" ^ Codec.encode (d (Bson.fields command @ [ ("documents", l docs) ])); beside ]);
+  is "a sequence that is too long" 15 (msg [ body; longer 5 beside ]);
+  is "one that ends within a document" 22 (msg [ body; longer (-5) beside; body ]);
+  is "a document that is too long" 22 (msg [ longer 5 body ]);
+  let rec deep n = if n = 0 then d [] else d [ ("a", deep (n - 1)) ] in
+  is "deep enough" 0 (msg [ "\000" ^ Codec.encode (deep 199) ]);
+  is "too deep" 22 (msg [ "\000" ^ Codec.encode (deep 201) ]);
+  let many n = let data = "documents\000" ^ String.concat "" (List.init n (fun _ -> Codec.encode (d []))) in "\001" ^ int32 (4 + String.length data) ^ data in
+  match (parsed (msg [ body; many 150_000 ])).command with
+  | Ok command -> check "as many as show that there are too many" (List.length (Fields.list command "documents") = 100_001)
+  | Error (_, why) -> fail why
 
 let () = exit (run ())

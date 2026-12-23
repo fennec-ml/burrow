@@ -1,4 +1,4 @@
-#include "mdb.c"
+/* a part of lmdb.c */
 
 #include "leaves.h"
 
@@ -117,37 +117,103 @@ int walk_skip(walk *w, size_t most, size_t *passed) {
   return rc;
 }
 
+/* If it is not in this leaf, the way begins anew at the root, which is as short as any. */
+int walk_to(walk *w, MDB_val key, int *far) {
+  MDB_cursor *c = Cursor(w);
+  MDB_page *leaf = c->mc_pg[c->mc_top];
+  uint32_t left = w->end - w->at;
+  *far = 1;
+  if (w->at < w->end) {
+    int here = w->backwards ? compare(&key, NODEPTR(leaf, w->at)) > 0 : compare(&key, NODEPTR(leaf, w->end - 1)) <= 0;
+    if (here) {
+      uint32_t to = place(c, &key);
+      if (w->backwards && to < w->end) w->end = to;
+      if (!w->backwards && to > w->at) w->at = to;
+      *far = left - (w->end - w->at) >= 8;
+      return MDB_SUCCESS;
+    }
+  }
+  w->at = w->end;
+  if (!w->more) return MDB_SUCCESS;
+  return w->backwards ? walk_start(w, c->mc_txn, c->mc_dbi, w->lo, key, 1) : walk_start(w, c->mc_txn, c->mc_dbi, key, w->hi, 0);
+}
+
+/* To the first entry that is not before the key, or without a key to one of the ends of the table. */
+static int descend(MDB_cursor *c, MDB_val *key, int end) {
+  int rc = mdb_page_search(c, key, end);
+  if (rc != MDB_SUCCESS) return rc;
+  if (end == 0) place(c, key);
+  else c->mc_ki[c->mc_top] = end == MDB_PS_LAST ? NUMKEYS(c->mc_pg[c->mc_top]) : 0;
+  return MDB_SUCCESS;
+}
+
+/* Two ways down the tree, and on each level how far they are from one another. The pages between them are not looked at: they are
+   taken for the average of their level, which is known. So it is exact as long as there are none between them. */
+int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n) {
+  MDB_cursor from, to;
+  int rc = usable(txn, table);
+  *n = 0;
+  if (rc != MDB_SUCCESS) return rc;
+  mdb_cursor_init(&from, txn, table, NULL);
+  mdb_cursor_init(&to, txn, table, NULL);
+  if ((rc = descend(&from, &lo, lo.mv_size ? 0 : MDB_PS_FIRST)) == MDB_SUCCESS) rc = descend(&to, &hi, hi.mv_data ? 0 : MDB_PS_LAST);
+  if (rc != MDB_SUCCESS) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
+  MDB_db *all = &txn->mt_dbs[table];
+  double pages = 1, above = 0, far = 0; /* pages of this level, and of those above it */
+  for (int i = 0, leaf = from.mc_top; i <= leaf; i++) {
+    MDB_page *a = from.mc_pg[i], *b = to.mc_pg[i];
+    above += pages;
+    double below = i == leaf ? all->md_entries : i == leaf - 1 ? all->md_leaf_pages : i == leaf - 2 ? all->md_branch_pages - above
+                 : pages * (NUMKEYS(a) + NUMKEYS(b)) / 2;
+    double between = far > 1 && pages > 2 ? (far - 1) * (below - NUMKEYS(a) - NUMKEYS(b)) / (pages - 2) : 0;
+    far = a == b ? (double)to.mc_ki[i] - from.mc_ki[i] : NUMKEYS(a) - from.mc_ki[i] + between + to.mc_ki[i];
+    if (far < 0) return MDB_SUCCESS;
+    pages = below;
+  }
+  *n = (size_t)(far + 0.5);
+  return MDB_SUCCESS;
+}
+
 /* ---- many at once --------------------------------------------------------------------------- */
 
 /* Looking up one key is waiting for memory, a few times over, and nothing else can go on meanwhile. So as many keys as this
    take each step together: what the next step needs of all of them is on its way when the first one comes to it. */
 enum { TOGETHER = 32 };
 
-typedef struct { MDB_page *page; int low, high; } search;
+/* The entry looked for is among the [among] from [at] on. [first] and [last] are the ends of the key, eight bytes each. */
+typedef struct { MDB_page *page; uint32_t at, among; uint64_t first, last; } search;
 
 static void await(const void *p) {
   __builtin_prefetch(p);
   __builtin_prefetch((const char *)p + 64);
 }
 
-/* [high] becomes the last entry of the page that is not after the key, or [from - 1] */
-static void in_page(search *s, const entry *wanted, uint32_t n, int from) {
-  int open = 0;
+/* Whether the node is not after the key. Most keys are of 8 to 16 bytes, and then there is no branch that could be guessed
+   wrong, which it would be every other time. */
+static inline uint32_t reached(const search *s, const MDB_val *key, const MDB_node *node) {
+  size_t n = key->mv_size;
+  if (n != NODEKSZ(node) || n < 8 || n > 16) return compare(key, node) >= 0;
+  uint64_t first = first_bytes(NODEKEY(node)), last = first_bytes((char *)NODEKEY(node) + n - 8);
+  return (s->first > first) | ((s->first == first) & (s->last >= last));
+}
+
+/* [at] becomes the last entry of the page that is not after the key, or the first one if all are */
+static void in_page(search *s, const entry *wanted, uint32_t n) {
+  uint32_t most = 0;
   for (uint32_t i = 0; i < n; i++) {
-    s[i].low = from;
-    s[i].high = (int)NUMKEYS(s[i].page) - 1;
-    if (s[i].low <= s[i].high) await(NODEPTR(s[i].page, (s[i].low + s[i].high) / 2)), open = 1;
+    s[i].at = 0;
+    s[i].among = NUMKEYS(s[i].page);
+    if (s[i].among > most) most = s[i].among;
+    if (s[i].among > 1) await(NODEPTR(s[i].page, s[i].among / 2));
   }
-  while (open) {
-    open = 0;
+  for (; most > 1; most -= most / 2)
     for (uint32_t i = 0; i < n; i++) {
-      if (s[i].low > s[i].high) continue;
-      int middle = (s[i].low + s[i].high) / 2;
-      if (compare(&wanted[i].key, NODEPTR(s[i].page, middle)) >= 0) s[i].low = middle + 1;
-      else s[i].high = middle - 1;
-      if (s[i].low <= s[i].high) await(NODEPTR(s[i].page, (s[i].low + s[i].high) / 2)), open = 1;
+      uint32_t half = s[i].among / 2;
+      if (half == 0) continue;
+      s[i].at += half & -reached(&s[i], &wanted[i].key, NODEPTR(s[i].page, s[i].at + half));
+      s[i].among -= half;
+      if (s[i].among > 1) await(NODEPTR(s[i].page, s[i].at + s[i].among / 2));
     }
-  }
 }
 
 int find_all(MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n) {
@@ -164,17 +230,21 @@ int find_all(MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n) {
   if (rc != MDB_SUCCESS) return rc;
   for (uint32_t m; n > 0; wanted += m, n -= m) {
     m = n < TOGETHER ? n : TOGETHER;
-    for (uint32_t i = 0; i < m; i++) s[i].page = c.mc_pg[0];
-    while (IS_BRANCH(s[0].page)) { /* all leaves are equally deep */
-      in_page(s, wanted, m, 1);
+    for (uint32_t i = 0; i < m; i++) {
+      const MDB_val *key = &wanted[i].key;
+      s[i].page = c.mc_pg[0];
+      if (key->mv_size >= 8) s[i].first = first_bytes(key->mv_data), s[i].last = first_bytes((char *)key->mv_data + key->mv_size - 8);
+    }
+    while (IS_BRANCH(s[0].page)) { /* all leaves are equally deep; the first entry of a branch has no key, and is before all */
+      in_page(s, wanted, m);
       for (uint32_t i = 0; i < m; i++) {
-        if ((rc = MDB_PAGE_GET(&c, NODEPGNO(NODEPTR(s[i].page, s[i].high)), 1, &s[i].page)) != MDB_SUCCESS) return rc;
+        if ((rc = MDB_PAGE_GET(&c, NODEPGNO(NODEPTR(s[i].page, s[i].at)), 1, &s[i].page)) != MDB_SUCCESS) return rc;
         await(s[i].page);
       }
     }
-    in_page(s, wanted, m, 0);
+    in_page(s, wanted, m);
     for (uint32_t i = 0; i < m; i++) {
-      MDB_node *node = s[i].high >= 0 ? NODEPTR(s[i].page, s[i].high) : NULL;
+      MDB_node *node = NUMKEYS(s[i].page) ? NODEPTR(s[i].page, s[i].at) : NULL;
       if (!node || compare(&wanted[i].key, node) != 0) wanted[i].data = (MDB_val){ 0, NULL };
       else if ((rc = read_node(&c, node, &wanted[i])) != MDB_SUCCESS) return rc;
       else await(wanted[i].data.mv_data);

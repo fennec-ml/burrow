@@ -39,10 +39,8 @@ let int_cutoff = 1e15
 let number_to_string (f : float) : string =
   (* JSON has no NaN/Infinity; match JSON.stringify and emit null rather than invalid wire bytes *)
   if not (Float.is_finite f) then "null"
-  else if Float.is_integer f && Float.abs f < int_cutoff then string_of_int (int_of_float f)
-  else
-    (* shortest round-trippable-ish form; protocol numbers are small/simple *)
-    Printf.sprintf "%.17g" f
+  else if Float.is_integer f && Float.abs f < int_cutoff then Int64.to_string (Int64.of_float f) (* an [int] has 32 bits in JavaScript *)
+  else Num.float_to_string f
 
 let rec write (buf : Buffer.t) (j : t) =
   match j with
@@ -75,7 +73,7 @@ let to_string (j : t) : string =
 
 exception Parse_error of string
 
-let parse (s : string) : t =
+let parse ?(number = fun s -> Number (float_of_string s)) ?(half = fun () -> 0xFFFD) (s : string) : t =
   let n = String.length s in
   let pos = ref 0 in
   let depth = ref 0 in
@@ -144,7 +142,7 @@ let parse (s : string) : t =
               let cp = hex4 () in
               let cp =
                 if cp >= 0xD800 && cp <= 0xDBFF then (
-                  (* high surrogate; expect a \uXXXX low surrogate, else the replacement char *)
+                  (* high surrogate; expect a \uXXXX low surrogate *)
                   if peek () = '\\' then (
                     adv ();
                     if peek () = 'u' then (
@@ -152,15 +150,16 @@ let parse (s : string) : t =
                       let lo = hex4 () in
                       if lo >= 0xDC00 && lo <= 0xDFFF then
                         0x10000 + ((cp - 0xD800) lsl 10) + (lo - 0xDC00)
-                      else 0xFFFD)
-                    else 0xFFFD)
-                  else 0xFFFD)
-                else if cp >= 0xDC00 && cp <= 0xDFFF then 0xFFFD (* lone low surrogate *)
+                      else half ())
+                    else half ())
+                  else half ())
+                else if cp >= 0xDC00 && cp <= 0xDFFF then half () (* lone low surrogate *)
                 else cp
               in
               add_utf8 buf cp;
               loop ()
           | _ -> fail "bad escape")
+      | c when c < ' ' -> fail "control character"
       | c -> Buffer.add_char buf c; loop ()
     in
     loop ();
@@ -183,20 +182,15 @@ let parse (s : string) : t =
     else fail ("expected " ^ word)
   and parse_number () =
     let start = !pos in
+    let is_digit c = c >= '0' && c <= '9' in
+    let digits () = if is_digit (peek ()) then while is_digit (peek ()) do adv () done else fail "expected a digit" in
     if peek () = '-' then adv ();
-    while (match peek () with '0' .. '9' -> true | _ -> false) do adv () done;
-    if peek () = '.' then (
-      adv ();
-      while (match peek () with '0' .. '9' -> true | _ -> false) do adv () done);
+    if peek () = '0' then adv () else digits ();
+    if peek () = '.' then (adv (); digits ());
     (match peek () with
-    | 'e' | 'E' ->
-        adv ();
-        (match peek () with '+' | '-' -> adv () | _ -> ());
-        while (match peek () with '0' .. '9' -> true | _ -> false) do adv () done
+    | 'e' | 'E' -> adv (); (match peek () with '+' | '-' -> adv () | _ -> ()); digits ()
     | _ -> ());
-    (match float_of_string_opt (String.sub s start (!pos - start)) with
-     | Some f -> Number f
-     | None -> fail "invalid number")
+    number (String.sub s start (!pos - start))
   and parse_arr () =
     expect '[';
     skip_ws ();

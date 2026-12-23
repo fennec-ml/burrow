@@ -72,7 +72,7 @@ static enum outcome at_path(value path, raw v, raw *found) {
     if (v.type == ARRAY || v.type == POINTER) return GIVEN_UP;
     int there = v.type == DOCUMENT ? lookup(inside(v), Field(path, 0), &x) : END;
     if (there == BROKEN) return GIVEN_UP;
-    if (there == END) x = (raw){ v.at, 0, NOTHING };
+    if (there == END) x = (raw){ v.at, 0, ABSENT };
     if (there == END || !Is_some(Field(path, 2))) {
       *found = x;
       return DONE;
@@ -104,6 +104,7 @@ static enum outcome step(table *t, state *s, value fold, raw doc) {
   int kind = Tag_val(fold), c;
   if (kind == COUNT) { s->total.sum += Long_val(Field(fold, 0)); s->total.ints++; return DONE; }
   if ((o = at_path(Field(fold, 0), doc, &v)) != DONE) return o;
+  if (v.type == ABSENT) v.type = NOTHING;
   switch (kind) {
     case SUM: case AVERAGE: return add_number(&s->total, v);
     case MIN: case MAX:
@@ -162,7 +163,9 @@ static enum outcome add(table *t, value by, value folds, raw doc) {
   t->key.size = 0;
   for (raw *v = t->found; by != Val_emptylist; by = Field(by, 1), v++) {
     if ((o = at_path(Field(by, 0), doc, v)) != DONE) return o;
-    if (!encode(&t->key, *v)) return GIVEN_UP;
+    raw key = *v;
+    if (t->by > 1 && key.type == ABSENT) key.type = EMPTY; /* not the same as null: a key that no other value has */
+    if (!encode(&t->key, key)) return GIVEN_UP;
   }
   group *g = place(t);
   if (!g) return NO_MEMORY;
@@ -232,7 +235,8 @@ value burrow_group_add_values(value v, value path, value raws) {
 
 value burrow_group_ended(value v) { return Val_bool(Table_val(v)->given == Table_val(v)->count); }
 
-enum { AT_ONCE = 256, PLACE = 3, TOTAL = 4, FLOATS = 3 };
+enum { AT_ONCE = 256, PLACE = 3, TOTAL = 4, FLOATS = 3, LINK = 3, PAIR = 3 };
+enum { OF_VALUE = LINK + PLACE + 1, OF_STATE = LINK + TOTAL + 1 + FLOATS + 1, OF_GROUP = LINK + PAIR };
 
 static value place_of(heap *h, raw v) {
   value p = block(h, PLACE, 0);
@@ -254,24 +258,31 @@ static value total_of(heap *h, const total *t) {
   return v;
 }
 
-/* the next groups, each a list of its values and then of its states */
+/* The next groups, each with the values that it is for, and its states. One can be larger than a piece, so there is room for
+   one part after the other. */
 value burrow_group_next(value v) {
   CAMLparam0();
-  CAMLlocal1(list);
+  CAMLlocal3(list, values, states);
   table *t = Table_val(v);
-  size_t words = 3 + t->by * (3 + PLACE + 1) + t->folds * (3 + TOTAL + 1 + FLOATS + 1);
+  size_t words = OF_GROUP + (size_t)t->by * OF_VALUE + (size_t)t->folds * OF_STATE;
   uint32_t n = t->count - t->given < AT_ONCE ? t->count - t->given : AT_ONCE;
-  heap h;
+  size_t left = n * words;
+  heap h = { NULL, NULL };
   list = Val_emptylist;
-  if (n) begin(&h, n * words);
-  for (uint32_t i = t->given + n; i-- > t->given;) {
-    room(&h, words, (i - t->given + 1) * words);
+  for (uint32_t i = t->given + n; i-- > t->given; left -= OF_GROUP) {
     group *g = group_at(t, i);
     state *s = states_of(t, g);
-    value parts = Val_emptylist;
-    for (uint32_t f = t->folds; f-- > 0;) parts = block2(&h, 0, t->kinds[f] <= AVERAGE ? total_of(&h, &s[f].total) : place_of(&h, s[f].value), parts);
-    for (uint32_t b = t->by; b-- > 0;) parts = block2(&h, 0, place_of(&h, values_of(g)[b]), parts);
-    list = block2(&h, 0, parts, list);
+    values = states = Val_emptylist;
+    for (uint32_t f = t->folds; f-- > 0; left -= OF_STATE) {
+      room(&h, OF_STATE, left);
+      states = block2(&h, 0, t->kinds[f] <= AVERAGE ? total_of(&h, &s[f].total) : place_of(&h, s[f].value), states);
+    }
+    for (uint32_t b = t->by; b-- > 0; left -= OF_VALUE) {
+      room(&h, OF_VALUE, left);
+      values = block2(&h, 0, place_of(&h, values_of(g)[b]), values);
+    }
+    room(&h, OF_GROUP, left);
+    list = block2(&h, 0, block2(&h, 0, values, states), list);
   }
   t->given += n;
   CAMLreturn(list);

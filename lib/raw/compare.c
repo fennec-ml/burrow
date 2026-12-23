@@ -75,14 +75,13 @@ static int compare_object_id(bytes a, value b) {
   return 0;
 }
 
+/* The data of subtype 2 begin with their own length, which counts here and which OCaml leaves out. */
 static int compare_binary(raw a, value b) {
   value subtype = Field(b, 0), data = Field(b, 1);
-  bytes at = a.at + 5;
-  uint32_t size = a.size - 5;
-  if (a.at[4] == 2 && size >= 4) at += 4, size -= 4;
-  int c = compare_long(size, string_size(data));
+  uint32_t length = subtype == Val_int(2) ? 4 : 0;
+  int c = compare_long(a.size - 5, string_size(data) + length);
   if (!c) c = compare_long(a.at[4], Long_val(subtype));
-  return c ? c : compare_string(at, size, data);
+  return c ? c : compare_string(a.at + 5 + length, a.size - 5 - length, data);
 }
 
 static int compare_regex(raw a, value b) {
@@ -103,8 +102,8 @@ int compare(raw a, value b) {
     case BOOL: return compare_long(*a.at != 0, Bool_val(Argument(b)));
     case DATE: return compare_long(load64(a.at), Int64_val(Argument(b)));
     case TIMESTAMP: {
-      int t = compare_long(load32(a.at + 4), Long_val(Field(b, 0)));
-      return t ? t : compare_long(load32(a.at), Long_val(Field(b, 1)));
+      int t = compare_long(load32(a.at + 4), (uint32_t)Long_val(Field(b, 0)));
+      return t ? t : compare_long(load32(a.at), (uint32_t)Long_val(Field(b, 1)));
     }
     case BINARY: return compare_binary(a, b);
     case REGEX: return compare_regex(a, b);

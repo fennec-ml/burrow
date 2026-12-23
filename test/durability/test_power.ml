@@ -1,0 +1,272 @@
+(* Power failures, by the thousand. The engine works on its files, and a record is kept of all that it writes and of what it
+   tells the disk; see recorder.ml. From that, files are made as a power failure could leave them at any moment, opened, and
+   looked at: they have to be as they were after some transaction, whole, and not one from before what was said to be safe. *)
+include Hunt_unit
+
+let d = Bson.doc
+let i = Bson.int
+let all = d []
+let pick = Recorder.pick
+
+let rec remove path =
+  if Sys.is_directory path then begin
+    Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);
+    Unix.rmdir path
+  end
+  else Sys.remove path
+
+let home = lazy (let dir = Unix.realpath (Filename.temp_dir "burrow-power" "") in at_exit (fun () -> remove dir); dir)
+let made = ref 0
+let directory () = incr made; let dir = Filename.concat (Lazy.force home) (string_of_int !made) in Unix.mkdir dir 0o700; dir
+
+type promise =
+  | Safe of int (* this change is there *)
+  | Written of int (* it is if the system has brought everything to the disk by itself *)
+
+type run = {
+  mutable dir : string;
+  mutable before : Recorder.files; (* what the disk had when the record began *)
+  mutable system : int; (* how many times it was started *)
+  states : (int, Bson.t list) Hashtbl.t; (* the documents after each transaction, by the number of its last change *)
+  mutable promises : (int * promise) list; (* from which place in the record on; the latest first *)
+  mutable begun : int; (* where in the record the session began *)
+}
+
+let begin_run () =
+  Recorder.forget ();
+  Recorder.slow 0;
+  let dir = directory () in
+  Recorder.watch dir;
+  { dir; before = { data = None; sync = None }; system = 1; states = Hashtbl.create 256; promises = []; begun = 0 }
+
+let end_run run = Recorder.watch ""; remove run.dir
+let open_ ~sw run level = Recorder.run (string_of_int run.system); Engine.open_ ~sw ~durability:level run.dir
+
+(* ---- a program that writes ---------------------------------------------------------------------------------------------- *)
+
+let text () = match Random.int 15 with 0 -> String.make (2000 + Random.int 9000) 'l' | 1 | 2 -> String.make (Random.int 1500) 'm' | _ -> String.make (Random.int 60) 's'
+let doc id = d [ ("_id", i id); ("a", i (Random.int 10)); ("b", Bson.str (string_of_int (Random.int 50))); ("t", Bson.str (text ())) ]
+let key () = Random.int 80
+let one id = d [ ("_id", i id) ]
+let some () = let n = Random.int 10 in d [ ("a", d [ ("$gte", i n); ("$lt", i (n + 2)) ]) ]
+let change () = d [ ("$set", d [ ("b", Bson.str (string_of_int (Random.int 50))); ("t", Bson.str (text ())) ]); ("$inc", d [ ("a", i 1) ]) ]
+
+let write ?tx db c =
+  match Random.int 12 with
+  | 0 | 1 | 2 | 3 -> ( try ignore (Engine.insert db ?tx c (doc (key ()))) with Query.Refused.Refused _ -> ())
+  | 4 | 5 | 6 -> ignore (Engine.update db ?tx c ~multi:false ~upsert:(Random.bool ()) (one (key ())) (change ()))
+  | 7 | 8 -> ignore (Engine.remove db ?tx c (one (key ())))
+  | 9 -> ignore (Engine.insert_many db ?tx ~ordered:false c (List.init (Random.int 30) (fun _ -> doc (key ()))))
+  | 10 -> ignore (Engine.update db ?tx c ~multi:true ~upsert:false (some ()) (change ()))
+  | _ -> ignore (Engine.remove db ?tx c (some ()))
+
+let transaction db c =
+  let tx = Engine.begin_txn db in
+  for _ = 0 to Random.int 6 do write ~tx db c done;
+  if Random.int 4 = 0 then Engine.abort_txn db tx else Engine.commit_txn db tx
+
+let number db = Int64.to_int (Engine.oplog_lsn db)
+let content ?tx db = Engine.find db ?tx (Engine.collection db "t") ~sort:(one 1) all
+let same = List.equal Bson.same
+
+let indexes db =
+  let index name keys = Engine.ensure_index db (Engine.collection db "t") ~name ~keys:(d keys) ~unique:false ~sparse:false in
+  [ (fun () -> Engine.create_collection db (Engine.collection db "t") ()); (fun () -> index "a" [ ("a", i 1) ]); (fun () -> index "b_a" [ ("b", i (-1)); ("a", i 1) ]) ]
+
+let promise run p = run.promises <- (Recorder.position (), p) :: run.promises
+let promised run place = match List.find_opt (fun (from, _) -> from <= place) run.promises with Some (_, p) -> p | None -> Safe 0
+
+let work run db ~level ~steps =
+  let before = number db in
+  let note () =
+    let n = number db in
+    Hashtbl.replace run.states n (content db);
+    match level with Store.Full when n > before -> promise run (Safe n) | No_sync -> promise run (Written n) | _ -> ()
+  in
+  let syncing = ref false in
+  let sync () = syncing := true; let n = number db in Engine.sync db; promise run (Safe n); syncing := false in
+  note ();
+  List.iter (fun make -> make (); note ()) (indexes db);
+  let c = Engine.collection db "t" in
+  let views = ref [] in
+  let look (tx, docs) = if not (same docs (content ~tx db)) then fail "a snapshot has changed"; Engine.abort_txn db tx in
+  Eio.Switch.run (fun sw ->
+      for _ = 1 to steps do
+        if Random.int 5 = 0 then transaction db c else write db c;
+        note ();
+        if level <> No_sync && (not !syncing) && Random.int 4 = 0 then Eio.Fiber.fork ~sw sync;
+        if Random.int 40 = 0 then views := (Engine.begin_txn ~snapshot:true db, content db) :: !views;
+        if Random.int 30 = 0 then (List.iter look !views; views := []);
+        if Random.int 3 = 0 then Unix.sleepf (Random.float 0.0004);
+        Eio.Fiber.yield ()
+      done);
+  List.iter look !views
+
+(* ---- what is left of it ------------------------------------------------------------------------------------------------- *)
+
+let look_at run ~least dir what =
+  let n, found = Whole.check dir in
+  let docs = Option.value ~default:[] (List.assoc_opt "t" found) in
+  if n < least then fail (Printf.sprintf "%s: change %d is there, but %d was safe" what n least);
+  let expected = match Hashtbl.find_opt run.states n with Some docs -> docs | None when n = 0 -> [] | None -> fail (Printf.sprintf "%s: change %d is not the last of a transaction" what n) in
+  if not (same expected docs) then fail (Printf.sprintf "%s: other documents than after change %d" what n);
+  n
+
+(* where the files are put that are looked at *)
+let elsewhere = lazy (directory ())
+
+(* Opens these files where nothing is recorded, after the system was started so many times; 0 if that cannot be found out. *)
+let look_after run ~least ~system files what =
+  let dir = Lazy.force elsewhere in
+  Recorder.write dir files;
+  Recorder.run (if system = 0 then "" else string_of_int system);
+  look_at run ~least dir what
+
+let fail_at ?(how = `Any) run events place =
+  let how, least = match promised run place with Safe n -> (how, n) | Written n -> (`Best, n) in
+  let files = Recorder.after_power_failure how run.before (Array.sub events 0 place) in
+  let files = if Random.bool () then Recorder.with_memory_of run.dir files else files in
+  let what = Printf.sprintf "a power failure at %d of %d" place (Array.length events) in
+  (files, look_after run ~least ~system:(if Random.int 8 = 0 then 0 else run.system + 1) files what)
+
+(* much is different when a session has just begun *)
+let some_place run events =
+  let n = Array.length events in
+  if Random.int 4 = 0 then min n (run.begun + Random.int 100) else Random.int (n + 1)
+
+let failures run ~images =
+  let events = Recorder.events 0 in
+  for _ = 1 to images do ignore (fail_at run events (some_place run events)) done;
+  Array.length events
+
+(* the database goes on with these files, and what is still written to the others does not count *)
+let leave run db files =
+  let old = run.dir in
+  run.dir <- directory ();
+  Recorder.write run.dir files;
+  Recorder.watch run.dir;
+  fun () -> Engine.close db; remove old
+
+let end_by_closing run db =
+  let n = number db in
+  Engine.close db;
+  match promised run max_int with Safe _ -> promise run (Safe n) | Written _ -> ()
+
+(* The system still has all that was written. If it can be, the process is just saving something. *)
+let end_by_killing run db =
+  write db (Engine.collection db "t");
+  let n = number db in
+  Hashtbl.replace run.states n (content db);
+  let limit = Unix.gettimeofday () +. Random.float 0.2 in
+  Recorder.stop ();
+  while (not (Recorder.saving ())) && Unix.gettimeofday () < limit do Recorder.go_on (); Unix.sleepf 0.0001; Recorder.stop () done;
+  let files = Recorder.read run.dir in
+  let let_go = leave run db files in
+  Recorder.go_on ();
+  let_go ();
+  ignore (look_after run ~least:n ~system:run.system files "killed")
+
+let end_by_power_failure run db =
+  let events = Recorder.events 0 in
+  let files, n = fail_at run events (some_place run events) in
+  let let_go = leave run db files in
+  Recorder.forget ();
+  let_go ();
+  run.before <- files;
+  run.system <- run.system + 1;
+  run.promises <- [ (0, Safe n) ];
+  Hashtbl.filter_map_inplace (fun k docs -> if k <= n then Some docs else None) run.states
+
+let session run ~steps ~images =
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let level = pick [ Store.Relaxed; Relaxed; Relaxed; Full; Full; No_sync ] in
+  run.begun <- Recorder.position ();
+  if level = No_sync then promise run (Written (match promised run max_int with Safe n | Written n -> n));
+  let db = open_ ~sw run level in
+  work run db ~level ~steps;
+  let events = failures run ~images in
+  (match Random.int 3 with 0 -> end_by_closing run db | 1 -> end_by_killing run db | _ -> end_by_power_failure run db);
+  events
+
+let simulate seed ~sessions ~steps ~images =
+  Random.init seed;
+  let run = begin_run () in
+  match List.init sessions (fun _ -> Recorder.slow (pick [ 0; 200; 1000 ]); session run ~steps ~images) with
+  | events -> end_run run; List.fold_left ( + ) 0 events
+  | exception e -> Printf.eprintf "seed %d\n%!" seed; raise e
+
+let%test_unit "power failures" = List.iter (fun seed -> ignore (simulate seed ~sessions:4 ~steps:40 ~images:25)) (List.init 8 succ)
+
+(* ---- single cases --------------------------------------------------------------------------------------------------------- *)
+
+let with_db ?(level = Store.Relaxed) run f = Eio_main.run (fun _ -> Eio.Switch.run (fun sw -> let db = open_ ~sw run level in f db))
+let insert db n = ignore (Engine.insert db (Engine.collection db "t") (one n))
+let is what expected got = check_eq what ~show:string_of_int ~expected ~got
+
+let within_ten_seconds what f =
+  let limit = Unix.gettimeofday () +. 10. in
+  while not (f ()) do if Unix.gettimeofday () > limit then fail ("it takes too long: " ^ what); Eio_unix.sleep 0.01 done
+
+let%test_unit "what was written is safe soon, and nobody has to ask for it" =
+  let run = begin_run () in
+  with_db run (fun db ->
+      let note n = Hashtbl.replace run.states (number db) (List.init n (fun k -> one (k + 1))) in
+      note 0;
+      for n = 1 to 50 do insert db n; note n done;
+      let last = number db in
+      within_ten_seconds "saving" (fun () -> let events = Recorder.events 0 in snd (fail_at ~how:`Worst run events (Array.length events)) = last);
+      Engine.close db);
+  end_run run
+
+let%test_unit "a disk that fails is told, and what it had is there again" =
+  let run = begin_run () in
+  let docs () = with_db run (fun db -> let n = List.length (content db) in Engine.close db; n) in
+  with_db run (fun db ->
+      insert db 1;
+      Engine.sync db;
+      Recorder.broken true;
+      let n = ref 1 in
+      let failed f = match f () with () -> false | exception Store.Disk_failed _ -> true in
+      within_ten_seconds "the failure" (fun () -> incr n; failed (fun () -> insert db !n));
+      check "who waits for the disk hears of it" (failed (fun () -> Engine.sync db));
+      check "and whoever writes" (failed (fun () -> insert db 1000));
+      is "all that was written can be read" (!n - 1) (List.length (content db));
+      check "it is told at the end, too" (failed (fun () -> Engine.close db)));
+  Recorder.broken false;
+  is "what was safe is there" 1 (docs ());
+  with_db run (fun db -> insert db 2; Engine.close db);
+  is "and it goes on from there" 2 (docs ());
+  end_run run
+
+let%test_unit "a data file in the place of another" =
+  let run = begin_run () in
+  let data () = (Recorder.read run.dir).data in
+  let docs () = Option.fold ~none:0 ~some:List.length (List.assoc_opt "t" (snd (Whole.check run.dir))) in
+  let write n = with_db run (fun db -> insert db n; Engine.close db) in
+  write 1;
+  let old = data () in
+  write 2;
+  let put data = Recorder.write run.dir { (Recorder.read run.dir) with data } in
+  let newer = data () in
+  put old;
+  is "an older one" 1 (docs ());
+  write 3;
+  put newer;
+  run.system <- 2;
+  Recorder.run "2";
+  is "a newer one, and the system was started anew" 2 (docs ());
+  put (Some "");
+  is "an empty one" 0 (docs ());
+  end_run run
+
+(* "test_power.exe soak 1 100" is a long run, with these seeds *)
+let () =
+  match Sys.argv with
+  | [| _; "soak"; from; seeds |] ->
+    let from = int_of_string from and events = ref 0 in
+    for seed = from to from + int_of_string seeds - 1 do
+      events := !events + simulate seed ~sessions:6 ~steps:150 ~images:60;
+      if seed mod 10 = 0 then Printf.printf "%d (%d events)\n%!" seed !events
+    done
+  | _ -> exit (run ())

@@ -12,10 +12,14 @@ static inline uint64_t mix(uint64_t a, uint64_t b) {
   return (uint64_t)m ^ (uint64_t)(m >> 64);
 }
 
+/* the last bytes are read together with those before them, or twice, so that there is one way for all lengths */
 static inline uint64_t hash(bytes p, size_t n) {
-  uint64_t h = burrow_seed ^ n, last = 0;
-  for (; n >= 8; p += 8, n -= 8) h = mix(h ^ load64(p), 0x9e3779b97f4a7c15ull);
-  memcpy(&last, p, n);
+  uint64_t h = burrow_seed ^ n, last;
+  if (n >= 8) {
+    last = load64(p + n - 8);
+    for (; n > 8; p += 8, n -= 8) h = mix(h ^ load64(p), 0x9e3779b97f4a7c15ull);
+  } else if (n >= 4) last = (uint64_t)load32(p) << 32 | load32(p + n - 4);
+  else last = n > 0 ? (uint64_t)p[0] << 16 | (uint64_t)p[n / 2] << 8 | p[n - 1] : 0;
   return mix(h ^ last, 0xd6e8feb86659fd93ull);
 }
 

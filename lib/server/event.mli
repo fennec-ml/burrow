@@ -1,16 +1,23 @@
 (** What happens at the endpoint that someone may want to know of. *)
 
 type what =
+  | Came
+  | Turned_away  (** for there are as many as there may be *)
+  | Says of Bson.t  (** which program it is, by the driver's word *)
   | Logged_in
   | Login_failed
   | Denied of { command : string; db : string }
-  | Slow of { command : string; db : string; seconds : float }
+  | Slow of { command : string; db : string; seconds : float; asked : Bson.t  (** all of it, but for a password *) }
+  | Failed of { command : string; db : string; error : exn }  (** not refused but gone wrong, which is a mistake in here *)
   | Broken of exn  (** a connection that did not end as it should *)
+  | Configured of { first : bool;  (** the replica set begins *) configuration : Bson.t }
+  | Went
 
 type t = {
   at : float;
+  connection : int;  (** its number, which no other one has *)
   peer : string;
-  user : string option;  (** after a failed login the one that was tried *)
+  user : string option;  (** as ["ada@admin"]; after a failed login the one that was tried *)
   what : what;
 }
 

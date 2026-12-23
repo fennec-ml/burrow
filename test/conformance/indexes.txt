@@ -1,0 +1,104 @@
+# Whether an index can be made, one after the other in one collection, and whether it lets a document in.
+
+# Names and directions
+{"indexes":[{"key":{"a":1}},{"key":{"a.b":-1}},{"key":{"a":2.5}},{"key":{"a":"hashed"}},{"key":{"a":"2dsphere"}},{"key":{"a":"2d"}},{"key":{"$**":1}},{"key":{"a.$**":1}},{"key":{"a.$id":1}}]}
+=> {"indexes":[true,true,true,true,true,true,true,true,true],"docs":[]}
+{"indexes":[{"key":{}},{"key":{"a":0}},{"key":{"a":{"$numberDouble":"NaN"}}},{"key":{"a":true}},{"key":{"a":{"b":1}}},{"key":{"a":"x"}},{"key":{"a":""}}]}
+=> {"indexes":[{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"}],"docs":[]}
+{"indexes":[{"key":{"":1}},{"key":{"a.":1}},{"key":{"a..b":1}},{"key":{"$a":1}},{"key":{"$id":1}},{"key":{"a.$b":1}},{"key":{"$**.a":1}}]}
+=> {"indexes":[{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"}],"docs":[]}
+{"indexes":[{"key":{"a":1},"name":""},{"key":{"a":1},"name":"*"},{"key":{"a":1},"name":"_id_"}]}
+=> {"indexes":[{"$numberInt":"67"},{"$numberInt":"2"},{"$numberInt":"2"}],"docs":[]}
+{"indexes":[{"key":{"_id":1}},{"key":{"_id":-1}},{"key":{"_id":1},"unique":true},{"key":{"_id":1,"a":1}},{"key":{"_id":"hashed"}}]}
+=> {"indexes":[true,{"$numberInt":"2"},{"$numberInt":"197"},true,true],"docs":[]}
+
+# What does not go together
+{"indexes":[{"key":{"a":"hashed","b":"hashed"}},{"key":{"a":"hashed"},"unique":true},{"key":{"a":"hashed","b":"2dsphere"}},{"key":{"a":1,"b":"2d"}},{"key":{"a":"2d","b":"2d"}},{"key":{"a":"2dsphere","b":"2d"}}]}
+=> {"indexes":[{"$numberInt":"31303"},{"$numberInt":"16764"},{"$numberInt":"67"},{"$numberInt":"16801"},{"$numberInt":"16800"},{"$numberInt":"67"}],"docs":[]}
+{"indexes":[{"key":{"$**":1},"unique":true},{"key":{"$**":1},"sparse":true},{"key":{"$**":1,"a":1}},{"key":{"a.$**":1,"b.$**":1}},{"key":{"a.$**":1,"a.b":1}},{"key":{"a.$**":1,"b":1}}]}
+=> {"indexes":[{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"7246201"},{"$numberInt":"7246204"},true],"docs":[]}
+{"indexes":[{"key":{"a":1},"expireAfterSeconds":2.5},{"key":{"b":1},"expireAfterSeconds":-1},{"key":{"b":1},"expireAfterSeconds":3000000000},{"key":{"a":1,"b":1},"expireAfterSeconds":1}]}
+=> {"indexes":[true,{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"}],"docs":[]}
+
+# Which documents a partial one can ask for
+{"indexes":[{"key":{"a":1},"partialFilterExpression":{"a":{"$gt":1,"$lte":9},"b":{"$exists":true},"c":{"$type":"int"},"d":{"$in":[1,2]},"$or":[{"e":1},{"f":{"$eq":null}}]}}]}
+=> {"indexes":[true],"docs":[]}
+{"indexes":[{"key":{"a":1},"partialFilterExpression":{"a":{"$ne":1}}},{"key":{"a":1},"partialFilterExpression":{"a":{"$exists":false}}},{"key":{"a":1},"partialFilterExpression":{"$nor":[{"a":1}]}},{"key":{"a":1},"partialFilterExpression":{"a":{"$regex":"^x"}}},{"key":{"a":1},"partialFilterExpression":{"a":{"$size":1}}}]}
+=> {"indexes":[{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"67"}],"docs":[]}
+{"indexes":[{"key":{"a":1},"partialFilterExpression":{"$expr":{"$gt":["$a",1]}}},{"key":{"a":1},"partialFilterExpression":{"$x":1}},{"key":{"a":1},"partialFilterExpression":{"a":{"$near":[1,1]}}},{"key":{"a":1},"partialFilterExpression":{"a":1},"sparse":true}]}
+=> {"indexes":[{"$numberInt":"224"},{"$numberInt":"2"},{"$numberInt":"5626500"},{"$numberInt":"67"}],"docs":[]}
+
+# One that is there already, and one that is in the way
+{"indexes":[{"key":{"a":1}},{"key":{"a":1}},{"key":{"a":1},"name":"b"},{"key":{"a":1},"unique":true},{"key":{"a":1},"unique":true,"name":"b"},{"key":{"b":1},"name":"a_1"},{"key":{"a":1},"expireAfterSeconds":5},{"key":{"a":2}}]}
+=> {"indexes":[true,true,{"$numberInt":"85"},{"$numberInt":"86"},true,{"$numberInt":"86"},{"$numberInt":"85"},true],"docs":[]}
+{"indexes":[{"key":{"a":1},"partialFilterExpression":{"b":1}},{"key":{"a":1},"partialFilterExpression":{"b":2}},{"key":{"a":1},"partialFilterExpression":{"b":2},"name":"b"},{"key":{"a":1},"partialFilterExpression":{"b":1},"name":"c"}]}
+=> {"indexes":[true,{"$numberInt":"86"},true,{"$numberInt":"85"}],"docs":[]}
+
+# Unique: a missing field counts as null, an array with each element, and an empty one is unlike null.
+{"indexes":[{"key":{"a":1},"unique":true}],"docs":[{"a":1},{"a":1.0},{"a":{"$numberDecimal":"1.0"}},{"a":"1"},{},{"a":null},{"a":[]},{"a":[]},{"a":[[]]},{"a":[2,2]},{"a":[3,2]},{"a":[[2,3]]},{"a":{"b":1,"c":2}},{"a":{"c":2,"b":1}},{"a":{"b":1,"c":2.0}}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"11000"},{"$numberInt":"11000"},true,true,{"$numberInt":"11000"},true,{"$numberInt":"11000"},true,true,{"$numberInt":"11000"},true,true,true,{"$numberInt":"11000"}]}
+{"indexes":[{"key":{"a":1},"unique":true,"sparse":true}],"docs":[{},{},{"a":null},{"a":null}]}
+=> {"indexes":[true],"docs":[true,true,true,{"$numberInt":"11000"}]}
+{"indexes":[{"key":{"a.b":1},"unique":true}],"docs":[{"a":[{"b":1},{"c":2}]},{"a":[{"b":3},{"c":4}]},{"a":5},{"a":[{"b":[4,5]}]},{"a":{"b":5}}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"11000"},{"$numberInt":"11000"},true,{"$numberInt":"11000"}]}
+{"indexes":[{"key":{"a.b":1},"unique":true,"sparse":true}],"docs":[{"a":[{"b":1},{"c":2}]},{"a":[{"b":3},{"c":4}]},{"a":5},{"a":[1,{"b":3}]}]}
+=> {"indexes":[true],"docs":[true,true,true,{"$numberInt":"11000"}]}
+{"indexes":[{"key":{"a.b":1,"a.c":-1},"unique":true,"sparse":true}],"docs":[{"a":[{"b":1},{"c":1}]},{"a":[{"b":1,"c":1},{}]},{"a":[{},{"d":1}]},{"a":[{},{"d":2}]},{"a":{"c":1}}]}
+=> {"indexes":[true],"docs":[true,true,true,true,{"$numberInt":"11000"}]}
+{"indexes":[{"key":{"a":1,"b":1},"unique":true}],"docs":[{"a":1,"b":1},{"a":1,"b":[2,1]},{"a":[1,2],"b":2},{"a":[1,3],"b":2},{"a":[1],"b":[1]},{"a":[],"b":[]},{"a":2},{"a":2,"b":null}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"11000"},true,{"$numberInt":"11000"},{"$numberInt":"171"},{"$numberInt":"171"},true,{"$numberInt":"11000"}]}
+{"indexes":[{"key":{"a":1},"unique":true,"partialFilterExpression":{"b":{"$gt":0}}}],"docs":[{"a":1},{"a":1},{"a":1,"b":1},{"a":1,"b":0},{"a":1,"b":2}]}
+=> {"indexes":[true],"docs":[true,true,true,true,{"$numberInt":"11000"}]}
+
+# A number names an element, which is not opened, and cannot be a field of an element too.
+{"indexes":[{"key":{"a.0":1},"unique":true}],"docs":[{"a":[1,2]},{"a":[1,3]},{"a":[[1,2]]},{"a":[[1,2],3]},{"a":[[2,1]]},{"a":{"0":1}},{"a":{"0":[1,5]}},{"a":[{"0":1}]},{"a":[[]]},{"a":[]}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"11000"},true,{"$numberInt":"11000"},true,{"$numberInt":"11000"},{"$numberInt":"11000"},{"$numberInt":"16746"},true,true]}
+{"indexes":[{"key":{"a.0":1,"a.1":1}}],"docs":[{"a":[1,2]},{"a":[[1],2]},{"a":[[1],[2]]}]}
+=> {"indexes":[true],"docs":[true,true,{"$numberInt":"171"}]}
+
+# Hashed ones have no arrays.
+{"indexes":[{"key":{"a.b":"hashed"}}],"docs":[{"a":{"b":1}},{"a":{"b":[1]}},{"a":[{"b":1}]},{"a":[]},{"a":{"b":{"c":[1]}}},{}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"16766"},{"$numberInt":"16766"},{"$numberInt":"16766"},true,true]}
+
+# An index of places has what is one, or nothing, and refuses a document with anything else there.
+{"indexes":[{"key":{"p":"2dsphere"}}],"docs":[{"p":null},{"p":[]},{"p":{}},{"p":[1,2]},{"p":[1]},{"p":[1,2,3]},{"p":[1,2,"a"]},{"p":{"x":1,"y":2}},{"p":{"lng":1,"lat":2,"z":3}},{"p":{"x":1}},{"p":"a"},{"p":5},{"p":true},{"p":["a","b"]},{"p":[1,"b"]},{"p":{"a":"x","b":"y"}},{"p":[200,2]},{"p":[1,100]},{"p":[180,90]},{"p":[-180,-90]},{"p":[{"$numberDouble":"NaN"},0]},{"p":[{"$numberDouble":"Infinity"},0]},{"p":[1,2,[3,4]]},{"p":[[1,2],[3,4]]},{"p":[{"type":"Point","coordinates":[1,2]},{"type":"Point","coordinates":[3,4]}]},{"p":[null]},{"p":[{}]},{"p":[{"$numberDecimal":"1.5"},{"$numberLong":"2"}]},{"q":1}]}
+=> {"indexes":[true],"docs":[true,true,true,true,{"$numberInt":"16755"},true,true,true,true,{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},true,true,{"$numberInt":"16755"},{"$numberInt":"16755"},true,{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},true,true]}
+{"indexes":[{"key":{"p":"2dsphere"}}],"docs":[{"p":{"type":"Point","coordinates":[1,2]}},{"p":{"type":"Point","coordinates":[1,2,"x"]}},{"p":{"type":"Point","coordinates":[1]}},{"p":{"type":"Point","coordinates":[]}},{"p":{"type":"Point"}},{"p":{"type":"Point","coordinates":{"lng":1,"lat":2}}},{"p":{"type":"Point","coordinates":[200,2]}},{"p":{"coordinates":[1,2],"type":"Point"}},{"p":{"name":"x","type":"Point","coordinates":[1,2]}},{"p":{"type":"point","coordinates":[1,2]}},{"p":{"type":5,"coordinates":[1,2]}},{"p":{"coordinates":[1,2]}},{"p":{"type":"Point","coordinates":[1,2],"crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:OGC:1.3:CRS84"}}}},{"p":{"type":"Point","coordinates":[1,2],"crs":{"type":"name","properties":{"name":"EPSG:4326"}}}},{"p":{"type":"Point","coordinates":[1,2],"crs":{"type":"name","properties":{"name":"EPSG:1"}}}},{"p":{"type":"Point","coordinates":[1,2],"crs":null}},{"p":{"type":"Point","coordinates":[1,2],"crs":{"type":"name","properties":{"name":"urn:x-mongodb:crs:strictwinding:EPSG:4326"}}}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1],[1,0],[0,0]]],"crs":{"type":"name","properties":{"name":"urn:x-mongodb:crs:strictwinding:EPSG:4326"}}}}]}
+=> {"indexes":[true],"docs":[true,true,{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},true,{"$numberInt":"16755"},true,true,{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},true,true,{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"}]}
+{"indexes":[{"key":{"p":"2dsphere"}}],"docs":[{"p":{"type":"LineString","coordinates":[[1,2],[3,4]]}},{"p":{"type":"LineString","coordinates":[[1,2]]}},{"p":{"type":"LineString","coordinates":[[1,2],[1,2]]}},{"p":{"type":"LineString","coordinates":[[1,2],[1,2],[3,4]]}},{"p":{"type":"LineString","coordinates":[[0,0],[180,0]]}},{"p":{"type":"LineString","coordinates":[]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1],[1,0],[0,0]]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1],[1,0]]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,1],[0,0]]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[1,1],[1,0],[0,1],[0,0]]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,1],[0,1],[1,1],[1,0],[0,0]]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,1],[1,1],[0,0],[1,0],[0,0]]]}},{"p":{"type":"Polygon","coordinates":[]}},{"p":{"type":"Polygon","coordinates":[[]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,3],[3,3],[3,0],[0,0]],[[1,1],[1,2],[2,2],[2,1],[1,1]]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,3],[3,3],[3,0],[0,0]],[[5,5],[5,6],[6,6],[6,5],[5,5]]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,3],[3,3],[3,0],[0,0]],[[2,2],[2,5],[5,5],[5,2],[2,2]]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,3],[3,3],[3,0],[0,0]],[[0,0],[1,2],[2,1],[0,0]]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,3],[3,3],[3,0],[0,0]],[[0,0],[0,3],[2,1],[0,0]]]}},{"p":{"type":"Polygon","coordinates":[[[0,0],[0,3],[3,3],[3,0],[0,0]],[[0,0],[0,3],[3,3],[3,0],[0,0]]]}}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"16755"},{"$numberInt":"16755"},true,true,{"$numberInt":"16755"},true,{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},true,{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},true,{"$numberInt":"16755"},{"$numberInt":"16755"},true,{"$numberInt":"16755"},{"$numberInt":"16755"}]}
+{"indexes":[{"key":{"p":"2dsphere"}}],"docs":[{"p":{"type":"MultiPoint","coordinates":[[1,2],[3,4]]}},{"p":{"type":"MultiPoint","coordinates":[]}},{"p":{"type":"MultiLineString","coordinates":[[[1,2],[3,4]],[[5,6],[7,8]]]}},{"p":{"type":"MultiLineString","coordinates":[]}},{"p":{"type":"MultiPolygon","coordinates":[[[[0,0],[0,1],[1,1],[1,0],[0,0]]],[[[5,5],[5,7],[7,7],[7,5],[5,5]]]]}},{"p":{"type":"MultiPolygon","coordinates":[]}},{"p":{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[1,2]},{"type":"LineString","coordinates":[[1,2],[3,4]]}]}},{"p":{"type":"GeometryCollection","geometries":[]}},{"p":{"type":"GeometryCollection","geometries":[{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[1,2]}]}]}},{"p":{"type":"GeometryCollection"}},{"p":{"type":"GeometryCollection","geometries":[[1,2]]}}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"16755"},true,{"$numberInt":"16755"},true,{"$numberInt":"16755"},true,{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"},{"$numberInt":"16755"}]}
+# Of several values at the path each has to be one.
+{"indexes":[{"key":{"a.p":"2dsphere"}}],"docs":[{"a":[{"p":{"type":"Point","coordinates":[1,1]}},{"p":[]}]},{"a":[{"p":{"type":"Point","coordinates":[1,1]}},{"p":{}}]},{"a":[{"p":null},{"p":null}]},{"a":[{"p":[]},{"p":null}]},{"a":[{"p":null},{"p":{"type":"Point","coordinates":[1,1]}}]},{"a":[{"p":{"type":"Point","coordinates":[1,1]}},{}]},{"a":[[{"p":5}]]},{"a":{"p":[[1,1]]}},{"a":[{"p":5}]},{"a":[{"p":{"type":"Point","coordinates":[1,1]}},5]},{"a":[{"p":[1,1]},{"p":[2,2]}]},{"a":5},{"a":[]}]}
+=> {"indexes":[true],"docs":[{"$numberInt":"16755"},{"$numberInt":"16755"},true,{"$numberInt":"16755"},{"$numberInt":"16755"},true,true,{"$numberInt":"16755"},{"$numberInt":"16755"},true,true,true,true]}
+# On a plane there are pairs, alone or in an array.
+{"indexes":[{"key":{"p":"2d"}}],"docs":[{"p":null},{"p":[]},{"p":{}},{"p":[1,2]},{"p":[1]},{"p":[1,2,3]},{"p":[1,2,"a"]},{"p":{"x":1,"y":2}},{"p":{"x":1}},{"p":"a"},{"p":5},{"p":true},{"p":["a","b"]},{"p":[1,"b"]},{"p":[1,null]},{"p":{"a":"x","b":"y"}},{"p":{"type":"Point","coordinates":[1,2]}},{"p":{"coordinates":[1,2]}},{"p":{"type":5,"coordinates":[1,2]}},{"p":[200,2]},{"p":[1,100]},{"p":[180,180]},{"p":[180.0000001,0]},{"p":[{"$numberDouble":"NaN"},0]},{"p":[{"$numberDouble":"Infinity"},0]}]}
+=> {"indexes":[true],"docs":[true,true,true,true,{"$numberInt":"13068"},true,true,true,{"$numberInt":"13068"},true,true,true,{"$numberInt":"16804"},{"$numberInt":"13026"},{"$numberInt":"13026"},{"$numberInt":"16804"},{"$numberInt":"16804"},true,{"$numberInt":"13026"},{"$numberInt":"13027"},true,true,{"$numberInt":"13027"},{"$numberInt":"13027"},{"$numberInt":"13027"}]}
+{"indexes":[{"key":{"p":"2d"}}],"docs":[{"p":[[1,2],[3,4]]},{"p":[{"x":1,"y":2},{"x":3,"y":4}]},{"p":[[]]},{"p":[{}]},{"p":[[1,2],{}]},{"p":[[1,2],"x"]},{"p":["x",[1,2]]},{"p":[[1,2],null]},{"p":[null]},{"p":[[[1,2]]]},{"p":[[1,2],3]},{"p":[{"type":"Point","coordinates":[1,2]},{"type":"Point","coordinates":[3,4]}]},{"p":{"a":[1,1],"b":[2,2]}}]}
+=> {"indexes":[true],"docs":[true,true,true,true,true,{"$numberInt":"16804"},{"$numberInt":"16804"},{"$numberInt":"16804"},{"$numberInt":"16804"},{"$numberInt":"13068"},{"$numberInt":"16804"},{"$numberInt":"13026"},true]}
+{"indexes":[{"key":{"a.p":"2d"}}],"docs":[{"a":[{"p":[1,1]},{"p":null}]},{"a":[{"p":[1,1]},{"p":5}]},{"a":[{"p":[1,1]},{"p":[5]}]},{"a":[{"p":[[1,1],[2,2]]},{"p":[3,3]}]},{"a":{"p":{"x":1,"y":1}}}]}
+=> {"indexes":[true],"docs":[true,true,{"$numberInt":"13068"},true,true]}
+{"indexes":[{"key":{"p":"2d"},"min":0,"max":10}],"docs":[{"p":[0,0]},{"p":[10,10]},{"p":[10.0001,10]},{"p":[-0.0001,1]}]}
+=> {"indexes":[true],"docs":[true,true,{"$numberInt":"13027"},{"$numberInt":"13027"}]}
+# Beside other fields, and only for some documents.
+{"indexes":[{"key":{"p":"2dsphere","c":1,"d":1}}],"docs":[{"p":{"type":"Point","coordinates":[1,1]},"c":[1,2],"d":[3,4]},{"p":{"type":"Point","coordinates":[1,1]}},{"c":[1],"d":[2]},{"p":5,"c":1}]}
+=> {"indexes":[true],"docs":[true,true,true,{"$numberInt":"16755"}]}
+{"indexes":[{"key":{"c":-1,"p":"2dsphere","q":"2dsphere"}}],"docs":[{"p":{"type":"Point","coordinates":[1,1]}},{"q":{"type":"Point","coordinates":[1,1]}},{"c":1},{"p":null,"q":{"type":"Point","coordinates":[2,2]}},{"p":5,"q":{"type":"Point","coordinates":[1,1]}},{"p":{"type":"Point","coordinates":[1,1]},"q":[]}]}
+=> {"indexes":[true],"docs":[true,true,true,true,{"$numberInt":"16755"},true]}
+{"indexes":[{"key":{"p":"2dsphere"},"partialFilterExpression":{"c":1}}],"docs":[{"p":5},{"p":5,"c":1},{"p":{"type":"Point","coordinates":[1,1]},"c":1}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"16755"},true]}
+{"indexes":[{"key":{"p":"2dsphere"},"sparse":true}],"docs":[{"c":1},{"p":5}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"16755"}]}
+# Unique: a second document in the same cell of the smallest ones, which are some centimetres.
+{"indexes":[{"key":{"p":"2dsphere"},"unique":true}],"docs":[{"p":{"type":"Point","coordinates":[1,1]}},{"p":{"type":"Point","coordinates":[1,1]}},{"p":[1,1]},{"p":{"type":"Point","coordinates":[1,1.00001]}},{},{},{"p":{"type":"Polygon","coordinates":[[[1,1],[1,2],[2,2],[2,1],[1,1]]]}},{"p":{"type":"Polygon","coordinates":[[[1,1],[1,2],[2,2],[2,1],[1,1]]]}}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"11000"},{"$numberInt":"11000"},true,true,true,true,{"$numberInt":"11000"}]}
+{"indexes":[{"key":{"c":1,"p":"2dsphere"},"unique":true}],"docs":[{"p":{"type":"Point","coordinates":[1,1]},"c":1},{"p":{"type":"Point","coordinates":[1,1]},"c":1},{"p":{"type":"Point","coordinates":[1,1]},"c":2},{"c":1},{"c":1}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"11000"},true,true,true]}
+{"indexes":[{"key":{"p":"2d","c":1},"unique":true}],"docs":[{"p":[1,1],"c":[1,2]},{"p":[1,1],"c":[1,2]},{"p":[1,1],"c":[1,3]},{"p":[1,1.00001],"c":[1,2]},{"c":1},{"c":1}]}
+=> {"indexes":[true],"docs":[true,{"$numberInt":"11000"},true,true,true,true]}
+# What can be said of them
+{"indexes":[{"key":{"p":"2dsphere"},"2dsphereIndexVersion":2},{"key":{"p":"2dsphere"},"2dsphereIndexVersion":3},{"key":{"p":"2dsphere"}},{"key":{"q":"2dsphere"},"2dsphereIndexVersion":5},{"key":{"q":"2dsphere"},"2dsphereIndexVersion":0},{"key":{"q":"2dsphere"},"2dsphereIndexVersion":"3"},{"key":{"r":"2dsphere"},"bits":40,"min":5,"max":1},{"key":{"o":1},"bits":99}]}
+=> {"indexes":[true,true,true,{"$numberInt":"67"},{"$numberInt":"67"},{"$numberInt":"14"},true,true],"docs":[]}
+{"indexes":[{"key":{"p":"2d"},"bits":26,"min":-10,"max":10.5},{"key":{"p":"2d"},"bits":26,"min":-10,"max":10.5},{"key":{"p":"2d"},"bits":20},{"key":{"q":"2d"},"bits":33},{"key":{"q":"2d"},"bits":0},{"key":{"q":"2d"},"bits":"x"},{"key":{"q":"2d"},"min":10,"max":0},{"key":{"q":"2d"},"min":"a"},{"key":{"q":"2d"},"min":{"$numberDouble":"-Infinity"}},{"key":{"q":"2d"},"min":0},{"key":{"r":"2d"},"max":10},{"key":{"s":"2d"},"bits":26.7}]}
+=> {"indexes":[true,true,{"$numberInt":"85"},{"$numberInt":"72"},{"$numberInt":"72"},{"$numberInt":"14"},{"$numberInt":"72"},{"$numberInt":"14"},{"$numberInt":"72"},true,true,true],"docs":[]}

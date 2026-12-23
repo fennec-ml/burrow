@@ -1,134 +1,151 @@
-type endpoint = {
-  server : Commands.server;
-  logins : (string, Scram.credential * Role.t list) Hashtbl.t;
-  secret : string;
-  slow_ms : int option;
-  heard : Event.t -> unit;
-  open_ : int Atomic.t;
+type t = {
+  server : Server.t;
+  peer : Peer.t;
+  login : Login.t;
+  sw : Eio.Switch.t;
+  wire : Wire.t;
+  mutable listening : unit Eio.Promise.or_exn option;
 }
 
-type t = { endpoint : endpoint; peer : string; number : int; mutable login : (string * Role.t list) option; mutable trying : (string * Scram.t) option }
-
-let numbers = Atomic.make 1
-let tell t ?user what = t.endpoint.heard { at = Unix.gettimeofday (); peer = t.peer; user = (if user = None then Option.map fst t.login else user); what }
-
-(* ---- the login ------------------------------------------------------------------------------- *)
-
-let mechanism = "SCRAM-SHA-256"
-let nonce () = Base64.encode (Mirage_crypto_rng.generate 24)
-
-let payload cmd =
-  match Bson.get cmd "payload" with Some (Binary { data; _ }) -> data | Some (String s) -> s | _ -> raise Scram.Failed
-
-let step ~over payload =
-  Commands.values [ ("conversationId", Int 1); ("done", Bool over); ("payload", Binary { subtype = 0; data = payload }) ]
-
-let begin_login t cmd =
-  if Bson.get_string cmd "mechanism" <> Some mechanism then Query.Refused.refuse 334 "only %s is supported" mechanism;
-  let first = payload cmd in
-  let user = Scram.user first in
-  let credential = match Hashtbl.find_opt t.endpoint.logins user with Some (c, _) -> c | None -> Scram.nobody ~secret:t.endpoint.secret user in
-  let state, answer = Scram.challenge credential ~nonce:(nonce ()) first in
-  t.trying <- Some (user, state);
-  step ~over:false answer
-
-let end_login t cmd =
-  match t.trying with
-  | None -> Query.Refused.refuse 17 "no login has begun"
-  | Some (user, state) -> (
-    t.trying <- None;
-    match Scram.verify state (payload cmd) with
-    | exception Scram.Failed -> tell t ~user Login_failed; raise Scram.Failed
-    | answer ->
-      t.login <- Some (user, snd (Hashtbl.find t.endpoint.logins user));
-      tell t Logged_in;
-      step ~over:true answer)
-
-(* ---- commands ----------------------------------------------------------------------------------- *)
-
-let must_log_in t = Hashtbl.length t.endpoint.logins > 0
-let before_login = [ "hello"; "isMaster"; "ismaster"; "ping"; "buildInfo"; "buildinfo"; "saslStart"; "saslContinue"; "logout"; "endSessions" ]
-
-(* a driver can begin its login with its first message, which saves one *)
-let hello t cmd reply =
-  if not (must_log_in t) then reply
-  else
-    let begun =
-      match Bson.get cmd "speculativeAuthenticate" with
-      | Some login -> ( match begin_login t login with parts -> [ ("speculativeAuthenticate", Codec.Parts parts) ] | exception (Scram.Failed | Query.Refused.Refused _) -> [])
-      | None -> []
-    in
-    reply @ Commands.values [ ("saslSupportedMechs", Array [ String mechanism ]) ] @ begun
-
-let answer t name cmd =
-  if must_log_in t && t.login = None && not (List.mem name before_login) then Query.Refused.refuse 13 "Command %s requires authentication" name;
-  match name with
-  | "saslStart" -> begin_login t cmd
-  | "saslContinue" -> end_login t cmd
-  | "logout" -> t.login <- None; []
-  | _ ->
-    let user, roles = match t.login with Some (user, roles) -> (Some user, roles) | None -> (None, []) in
-    let reply = Commands.run t.endpoint.server { user; roles; peer = t.peer; connection = t.number } cmd in
-    if List.mem name [ "hello"; "isMaster"; "ismaster" ] then hello t cmd reply
-    else if name = "serverStatus" then
-      reply @ Commands.values [ ("connections", Bson.doc [ ("current", Int (Atomic.get t.endpoint.open_)); ("totalCreated", Int (Atomic.get numbers - 1)) ]) ]
-    else reply
-
-let names =
-  [ (2, "BadValue"); (9, "FailedToParse"); (13, "Unauthorized"); (14, "TypeMismatch"); (18, "AuthenticationFailed"); (26, "NamespaceNotFound");
-    (27, "IndexNotFound"); (43, "CursorNotFound"); (48, "NamespaceExists"); (59, "CommandNotFound"); (72, "InvalidOptions"); (73, "InvalidNamespace");
-    (85, "IndexOptionsConflict"); (86, "IndexKeySpecsConflict"); (91, "ShutdownInProgress"); (121, "DocumentValidationFailure");
-    (286, "ChangeStreamHistoryLost"); (11000, "DuplicateKey") ]
-
-let failed code why =
-  let name = Option.value ~default:(Printf.sprintf "Location%d" code) (List.assoc_opt code names) in
-  Commands.values [ ("ok", Float 0.); ("errmsg", String why); ("code", Int code); ("codeName", String name) ]
-
-let reply t cmd =
-  let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in
-  let db = Option.value ~default:"" (Bson.get_string cmd "$db") in
-  let start = Unix.gettimeofday () in
-  let reply =
-    match answer t name cmd with
-    | parts -> parts @ Commands.values [ ("ok", Float 1.) ]
-    | exception Scram.Failed -> failed 18 "Authentication failed."
-    | exception Commands.Denied ->
-      tell t (Denied { command = name; db });
-      failed 13 (Printf.sprintf "not authorized on %s to execute command %s" db name)
-    | exception Burrow.Engine.Closed -> failed 91 "the database is closed"
-    | exception ((Eio.Cancel.Cancelled _ | Out_of_memory) as e) -> raise e
-    | exception e -> ( match Commands.why e with Some (code, why) -> failed code why | None -> failed 1 (Printexc.to_string e))
-  in
-  let seconds = Unix.gettimeofday () -. start in
-  (match t.endpoint.slow_ms with
-   (* one that waits for changes is meant to *)
-   | Some ms when name <> "getMore" && seconds *. 1000. >= float_of_int ms -> tell t (Slow { command = name; db; seconds })
-   | _ -> ());
-  reply
+(* ---- in --------------------------------------------------------------------------------------------- *)
 
 (* who has not logged in cannot make the server hold much *)
-let largest t = if must_log_in t && t.login = None then 65_536 else t.endpoint.server.max_message_bytes
+let largest t = if Login.missing t.login then 65_536 else t.server.max_message_bytes
 
-let receive t from =
-  Eio.Buf_read.ensure from 4;
-  let length = Frame.length (Cstruct.to_string (Eio.Buf_read.peek from) ~len:4) in
-  if length < 16 || length > largest t then raise (Frame.Malformed (Printf.sprintf "a message of %d bytes" length));
-  Frame.parse (Eio.Buf_read.take length from)
+let receive t =
+  Option.iter (fun listening -> t.listening <- None; Eio.Promise.await_exn listening) t.listening;
+  let message = Wire.message t.wire ~largest:(largest t) in
+  Counts.received t.server.counts (String.length message);
+  Frame.parse message
 
-let serve endpoint flow ~peer =
-  let t = { endpoint; peer; number = Atomic.fetch_and_add numbers 1; login = None; trying = None } in
-  let from = Eio.Buf_read.of_flow flow ~max_size:(endpoint.server.max_message_bytes + 1024) in
-  Atomic.incr endpoint.open_;
-  Fun.protect
-    ~finally:(fun () -> Atomic.decr endpoint.open_)
-    (fun () ->
+(* A client sends nothing more until it is answered. So when something comes, or nothing can come any more, while a command
+   takes long, that is mostly the end of the client, and then nobody wants the answer. *)
+let listen t =
+  let heard, tell = Eio.Promise.create () in
+  t.listening <- Some heard;
+  let gone e =
+    Option.iter (fun (doing : Peer.doing) -> Running.end_ doing.running 279 "the client is gone") t.peer.doing;
+    Eio.Promise.resolve_error tell e
+  in
+  Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
+      (match Wire.wait t.wire with () -> Eio.Promise.resolve_ok tell () | exception (End_of_file as e) -> gone e);
+      `Stop_daemon)
+
+let is_gone t = match Option.bind t.listening Eio.Promise.peek with Some (Error e) -> raise e | Some (Ok ()) | None -> ()
+
+(* ---- out ---------------------------------------------------------------------------------------------- *)
+
+let send t (bytes, length) =
+  Counts.sent t.server.counts length;
+  Peer.is_sent t.peer (Some length);
+  Wire.send t.wire bytes ~length;
+  Peer.is_sent t.peer None
+
+(* ---- commands ------------------------------------------------------------------------------------------- *)
+
+let do_ t running ~size ~name (cmd : Bson.t) =
+  let ok answer = answer @ Answer.values [ ("ok", Float 1.) ] in
+  match name with
+  | "saslStart" -> ok (Login.begin_ t.login cmd)
+  | "saslContinue" -> ok (Login.go_on t.login cmd)
+  | "logout" -> Login.out t.login; ok []
+  | "hello" | "isMaster" | "ismaster" -> Dispatch.run t.server t.peer running ~size cmd @ Login.with_hello t.login cmd
+  | _ -> Dispatch.run t.server t.peer running ~size cmd
+
+(* Who reads, and then watches for changes from the time of the answer on, is to miss none. *)
+let time name ~before = match Commands.find name with Some { levels = All | All_but_snapshot; _ } -> before | _ -> Burrow.Clock.now ()
+
+let do_ t running ~size ~name ~db cmd =
+  match t.server.failing with
+  | None -> do_ t running ~size ~name cmd
+  | Some failing ->
+    let names = match Commands.find name with Some c -> c.name :: c.also | None -> [ name ] in
+    Failing.command failing t.peer running ~names ~db cmd (fun () -> do_ t running ~size ~name cmd)
+
+let without_password cmd = Bson.Document (List.map (fun (name, v) -> (name, if name = "pwd" then Bson.String "xxx" else v)) (Bson.fields cmd))
+
+(* A command as it is told to who may not give it: not all of a large one. *)
+let shown (cmd : Bson.t) =
+  let text = Shown.value (without_password cmd) and most = 10_000 in
+  if String.length text <= most then text else String.sub text 0 most ^ "..."
+
+let answer t ~size cmd =
+  let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in
+  let db = Option.value ~default:"" (Fields.text cmd "$db") in
+  let running = Running.start ~takes_long:(fun _ -> if t.listening = None then listen t) () and before = Burrow.Clock.now () in
+  Peer.does t.peer (Some { running; db; command = cmd; session = None });
+  let server = t.server in
+  let refused e = Counts.refused server.counts; Answer.refused e in
+  let refuse code why = refused { code; why; more = [] } in
+  let answer =
+    match do_ t running ~size ~name ~db cmd with
+    | answer -> answer
+    | exception Scram.Failed -> refuse 18 "Authentication failed."
+    | exception Access.Denied ->
+      Peer.tell t.peer (Denied { command = name; db });
+      refuse 13 (Printf.sprintf "not authorized on %s to execute command %s" db (shown cmd))
+    | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Failing.Closed) as e) -> raise e
+    | exception e -> (
+      match Answer.error e with
+      | Some e -> refused e
+      | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refuse 1 (Printexc.to_string e))
+  in
+  let seconds = Running.worked running in
+  let is_a_write = match Commands.find name with Some { kind = Writes; _ } -> true | _ -> false in
+  Option.iter (fun top -> Top.note top ~db cmd ~writes:is_a_write ~seconds) t.server.top;
+  if Tuning.is_slow t.server.tuning seconds then Peer.tell t.peer (Slow { command = name; db; seconds; asked = without_password cmd });
+  answer @ Hello.times t.server (time name ~before)
+
+(* ---- several answers to one message ------------------------------------------------------------------------ *)
+
+(* What the client would ask next: for the rest of a cursor, and for the state of this server after the one that it knows now. *)
+let next (cmd : Bson.t) (answer : Answer.t) =
+  let part name = List.assoc_opt name answer in
+  let at version (name, v) = (name, if name = "topologyVersion" then version else v) in
+  match (cmd, part "cursor", part "topologyVersion") with
+  | Document (("getMore", _) :: _), Some (Parts cursor), _ when List.assoc_opt "id" cursor <> Some (Value (Int64 0L)) -> Some cmd
+  | Document fields, _, Some (Value version) when List.mem_assoc "topologyVersion" fields && part "code" = None ->
+    Some (Bson.Document (List.map (at version) fields))
+  | _ -> None
+
+let forget_cursor t (cmd : Bson.t) =
+  match cmd with
+  | Document (("getMore", Int64 id) :: _) -> Option.iter (Cursors.kill t.server.cursors) (Cursors.find t.server.cursors ~owner:t.peer.owner id)
+  | _ -> ()
+
+let is_ending t = Eio.Promise.is_resolved t.server.ending
+
+let exchange t (message : Frame.message) cmd =
+  let rec go nth cmd =
+    let answer = answer t ~size:message.size cmd in
+    let next = if message.goes_on then next cmd answer else None in
+    if not message.no_reply then send t (Frame.reply message ~nth ~more:(next <> None) answer);
+    Peer.does t.peer None;
+    match next with
+    | Some cmd when not (is_ending t) ->
+      Eio.Fiber.yield ();
+      is_gone t;
+      go (nth + 1) cmd
+    | _ -> ()
+  in
+  (* a client that does not want the rest ends its connection *)
+  try go 0 cmd with e when message.goes_on -> forget_cursor t cmd; raise e
+
+let serve (server : Server.t) flow ~local ~reached ~hear address =
+  Eio.Switch.run ~name:"connection" (fun sw ->
+      let peer = Peer.make ~local ~reached ~hear ~stop:(Eio.Switch.fail sw) address in
+      let t = { server; peer; login = Login.start server peer; sw; wire = Wire.over flow; listening = None } in
+      Hashtbl.replace server.peers peer.number peer;
+      Peer.tell peer Came;
+      Eio.Switch.on_release sw (fun () -> Hashtbl.remove server.peers peer.number; Peer.tell peer Went);
       let rec go () =
-        let message = receive t from in
-        let parts = reply t message.command in
-        if not message.no_reply then Eio.Flow.copy_string (Frame.reply message parts) flow;
-        go ()
+        let message = receive t in
+        (match message.command with
+         | Ok cmd -> exchange t message cmd
+         | Error (code, why) -> if not message.no_reply then send t (Frame.reply message (Answer.refused { code; why; more = [] })));
+        if not (is_ending t) then go ()
       in
       try go () with
-      | End_of_file | Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()
+      | End_of_file | Failing.Closed -> ()
       | Eio.Cancel.Cancelled _ as e -> raise e
-      | e -> tell t (Broken e))
+      | e -> Peer.tell peer (Broken e))

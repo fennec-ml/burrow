@@ -39,6 +39,57 @@ let%test_unit "an aborted one leaves nothing, in memory neither" =
       ignore (Engine.insert db c (doc 1 []));
       count "the new one again" 1 (Engine.count db c all))
 
+let%test_unit "a session that is over is not used again" =
+  with_docs [ d [ ("_id", i 1) ] ] (fun db c ->
+      let insert ?tx n = ignore (Engine.insert db ?tx c (d [ ("_id", i n) ])) in
+      let over what f = check_raises what (function Invalid_argument _ -> true | _ -> false) f in
+      let ended ?snapshot end_ = let tx = Engine.begin_txn ?snapshot db in end_ db tx; tx in
+      let committed = ended Engine.commit_txn and aborted = ended Engine.abort_txn and read = ended ~snapshot:true Engine.commit_txn in
+      List.iter (Engine.abort_txn db) [ committed; aborted; read ];
+      let open_ = Engine.begin_txn db in
+      insert ~tx:open_ 2;
+      List.iter
+        (fun tx ->
+          over "a write" (fun () -> insert ~tx 3);
+          over "a second end" (fun () -> Engine.commit_txn db tx);
+          over "a read" (fun () -> Engine.count db ~tx c all))
+        [ committed; aborted ];
+      over "a snapshot" (fun () -> Engine.count db ~tx:read c all);
+      Engine.commit_txn db open_;
+      insert 4;
+      check_ids "the others are as they were" [ "1"; "2"; "4" ] (Engine.find db c all))
+
+let%test_unit "it is closed when nobody uses it any more" =
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync (directory ()) in
+      let c = Engine.collection db "t" in
+      ignore (Engine.insert_many db c (List.init 5000 (fun n -> d [ ("_id", i n); ("x", i n) ])));
+      let begun = Atomic.make 0 in
+      let until_closed f = Domain.spawn (fun () -> match while true do f (); Atomic.incr begun done with () -> 0 | exception Engine.Closed -> 1) in
+      let read () = check "all of them" (Engine.count db c (d [ ("x", d [ ("$gte", i 0) ]) ]) >= 5000) in
+      let ids = Atomic.make 5000 in
+      let write () = ignore (Engine.insert db c (d [ ("_id", i (Atomic.fetch_and_add ids 1)) ])) in
+      let others = List.map until_closed [ read; read; write ] in
+      let snapshot = Engine.begin_txn ~snapshot:true db in
+      while Atomic.get begun < 20 do Eio_unix.sleep 0.001 done;
+      Engine.close db;
+      check "each is told" (List.fold_left (fun n other -> n + Domain.join other) 0 others = 3);
+      let closed f = check_raises "closed" (( = ) Engine.Closed) f in
+      List.iter closed
+        [ (fun () -> ignore (Engine.find db c all)); (fun () -> ignore (Engine.count db ~tx:snapshot c all)); (fun () -> ignore (Engine.begin_txn db));
+          (fun () -> ignore (Engine.usage db)); (fun () -> Engine.sync db); (fun () -> Engine.backup db (directory ())); (fun () -> ignore (Engine.oplog_lsn db)) ];
+      Engine.abort_txn db snapshot;
+      Engine.close db)
+
+let%test_unit "a transaction that nobody ends is given up with the database" =
+  let dir = directory () in
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync dir in
+      let c = Engine.collection db "t" in
+      ignore (Engine.insert db c (d [ ("_id", i 1) ]));
+      ignore (Engine.insert db ~tx:(Engine.begin_txn db) c (d [ ("_id", i 2) ])));
+  with_db ~dir (fun db -> check_ids "it left nothing" [ "1" ] (Engine.find db (Engine.collection db "t") all))
+
 let%test_unit "a refused write does not end the session" =
   with_docs [ doc 1 [] ] (fun db c ->
       let tx = Engine.begin_txn db in
@@ -84,6 +135,119 @@ let%test_unit "readers in other domains while the catalog changes" =
       Eio_unix.run_in_systhread (fun () -> List.iter Domain.join writers);
       count "written from there" 200 (Engine.count db c (d [ ("w", d [ ("$gte", i 0) ]) ])))
 
+let%test_unit "a snapshot stays as it was, and stops nobody" =
+  with_docs [ doc 1 []; doc 2 [] ] (fun db c ->
+      let at = Engine.begin_txn ~snapshot:true db in
+      ignore (Engine.insert db c (doc 3 []));
+      ignore (Engine.remove db c (d [ ("_id", i 1) ]));
+      check_ids "as it was" [ "1"; "2" ] (Engine.find db ~tx:at c all);
+      check_ids "as it is" [ "2"; "3" ] (Engine.find db c all);
+      let cursor = Engine.cursor db c all in
+      check_ids "in parts" [ "1" ] (Engine.next ~tx:at cursor 1);
+      check_ids "as well" [ "2" ] (Engine.next ~tx:at cursor 5);
+      refused 20 (fun () -> Engine.insert db ~tx:at c (doc 4 []));
+      index db c [ ("n", up) ];
+      refused 246 (fun () -> Engine.find db ~tx:at c all);
+      Engine.abort_txn db at;
+      let at = Engine.begin_txn ~snapshot:true db in
+      check_ids "a new one" [ "2"; "3" ] (Engine.find db ~tx:at c all);
+      Engine.commit_txn db at;
+      (* one that is left open does not keep the database from closing *)
+      ignore (Engine.begin_txn ~snapshot:true db))
+
+let%test_unit "several writes as one, each of which can fail alone" =
+  with_docs [ doc 1 [ ("n", i 1) ]; doc 2 [ ("n", i 2) ]; doc 3 [ ("n", i 3) ] ] (fun db c ->
+      index ~unique:true db c [ ("n", up) ];
+      let add tx = Engine.update db ~tx c ~multi:true ~upsert:false all (d [ ("$inc", d [ ("n", i 1) ]) ]) in
+      let more tx =
+        ignore (Engine.insert db ~tx c (doc 4 [ ("n", i 10) ]));
+        (* it gets as far as the second document *)
+        refused 11000 (fun () -> Engine.part tx (fun tx -> ignore (Engine.remove db ~tx c (d [ ("_id", i 3) ])); add tx));
+        let index, key = Option.get (Engine.clash tx) in
+        check "what was in the way" (index.name = "n_1" && key = [ i 2 ]);
+        Engine.part tx (fun tx -> ignore (Engine.insert db ~tx c (doc 5 [ ("n", i 11) ])))
+      in
+      Engine.together db more;
+      check_docs "all but the part that failed"
+        [ doc 1 [ ("n", i 1) ]; doc 2 [ ("n", i 2) ]; doc 3 [ ("n", i 3) ]; doc 4 [ ("n", i 10) ]; doc 5 [ ("n", i 11) ] ]
+        (Engine.find db c all);
+      check_ids "in the index too" [ "4"; "5" ] (Engine.find db c (d [ ("n", d [ ("$gt", i 5) ]) ]));
+      check_raises "one that raises" (( = ) Exit) (fun () -> Engine.together db (fun tx -> ignore (Engine.remove db ~tx c all); raise Exit));
+      count "writes nothing" 5 (Engine.count db c all);
+      let fresh = Engine.collection db "fresh" in
+      Engine.together db ~alone:true (fun tx ->
+          Engine.create_collection db ~tx fresh ();
+          Engine.part tx (fun tx -> ignore (Engine.insert db ~tx fresh (doc 1 []))));
+      count "in a collection made there" 1 (Engine.count db fresh all))
+
+let%test_unit "who holds the database can see that others wait" =
+  with_docs [ doc 1 [] ] (fun db c ->
+      let tx = Engine.begin_txn db in
+      check "nobody yet" (not (Engine.others_wait db));
+      Eio.Fiber.both
+        (fun () -> ignore (Engine.insert db c (doc 2 [])))
+        (fun () ->
+          Eio.Fiber.yield ();
+          check "a write" (Engine.others_wait db);
+          Engine.abort_txn db tx);
+      check "not any more" (not (Engine.others_wait db));
+      let tx = Engine.begin_txn db in
+      Eio.Fiber.both
+        (fun () -> Engine.abort_txn db (Engine.begin_txn db))
+        (fun () ->
+          Eio.Fiber.yield ();
+          check "a transaction" (Engine.others_wait db);
+          Engine.abort_txn db tx);
+      count "written meanwhile" 2 (Engine.count db c all))
+
+let%test_unit "whoever asks for much can be paced" =
+  with_docs (List.init 100 (fun n -> doc n [ ("n", i (n mod 10)) ])) (fun db c ->
+      let steps = ref 0 in
+      let pace () = incr steps; if !steps > 50 then raise Exit in
+      let stepped what least f = steps := 0; ignore (f ()); check what (!steps >= least) in
+      stepped "a scan" 1 (fun () -> Engine.count db ~pace c (d [ ("n", d [ ("$gt", i 1) ]) ]));
+      stepped "values" 1 (fun () -> Engine.distinct db ~pace c "n" all);
+      stepped "a page" 1 (fun () -> Engine.next_encoded ~pace (Engine.cursor db c all) ~docs:10 ~bytes:max_int);
+      stepped "a write" 10 (fun () -> Engine.update db ~pace c ~multi:true ~upsert:false (d [ ("n", i 1) ]) (set [ ("x", i 1) ]));
+      let many = [ d [ ("$match", d [ ("_id", i 1) ]) ]; d [ ("$set", d [ ("l", d [ ("$range", l [ i 0; i 1000 ]) ]) ]) ]; d [ ("$unwind", s "$l") ]; d [ ("$match", d [ ("l", i (-1)) ]) ] ] in
+      steps := 0;
+      check_raises "documents that a stage makes" (( = ) Exit) (fun () -> Engine.aggregate db ~pace c many);
+      steps := 0;
+      check_raises "a write that is stopped" (( = ) Exit) (fun () -> Engine.remove db ~pace c all);
+      count "has not begun" 100 (Engine.count db c all);
+      check "without it there is none" (Engine.count db c all = 100 && !steps = 51))
+
+let%test_unit "notes are written with the rest or not at all" =
+  let dir = directory () in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      Engine.note db "a" (Some "1");
+      Engine.together db ~alone:true (fun tx -> ignore (Engine.insert db ~tx c (doc 1 [])); Engine.note db ~tx "b" (Some "2"));
+      check_raises "given up" (( = ) Exit) (fun () -> Engine.together db (fun tx -> Engine.note db ~tx "a" None; Engine.note db ~tx "c" (Some "3"); raise Exit));
+      check "there" (Engine.notes db (fun key v -> Some (key, v)) = [ ("a", "1"); ("b", "2") ]);
+      check "none of it is a collection" (Engine.collection_names db = [ "t" ]));
+  with_db ~dir (fun db ->
+      check "and still" (Engine.noted db "a" = Some "1");
+      Engine.note db "a" None;
+      check "gone" (Engine.noted db "a" = None))
+
+let%test_unit "variables, and which one is updated" =
+  with_docs [ doc 1 [ ("n", i 1) ]; doc 2 [ ("n", i 2) ]; doc 3 [ ("n", i 2) ] ] (fun db c ->
+      let vars = [ ("x", ref (i 2)); ("NOW", ref (Bson.Date 5L)) ] in
+      let same = d [ ("$expr", d [ ("$eq", l [ s "$n"; s "$$x" ]) ]) ] in
+      check_docs "in a selector and a projection" [ d [ ("_id", i 2); ("y", i 2) ]; d [ ("_id", i 3); ("y", i 2) ] ]
+        (Engine.next (Engine.cursor db ~vars ~fields:(d [ ("y", s "$$x") ]) c same) 10);
+      let update ?sort q u = ignore (Engine.update db ~vars c ~multi:false ~upsert:false ?sort q u) in
+      update ~sort:(d [ ("_id", down) ]) same (d [ ("$currentDate", d [ ("at", Bson.bool true) ]) ]);
+      update (d [ ("_id", i 1) ]) (l [ d [ ("$set", d [ ("x", s "$$x"); ("at", s "$$NOW") ]) ] ]);
+      check_docs "in updates"
+        [ doc 1 [ ("n", i 1); ("x", i 2); ("at", Date 5L) ]; doc 2 [ ("n", i 2) ]; doc 3 [ ("n", i 2); ("at", Date 5L) ] ]
+        (Engine.find db c all);
+      count "in a pipeline" 2 (List.length (Engine.aggregate db ~vars c [ d [ ("$match", same) ] ]));
+      let _, after, _ = Engine.find_and_modify db ~vars ~upsert:true ~make_id:(fun () -> s "mine") c (d [ ("n", i 7) ]) (`Update (l [ d [ ("$set", d [ ("x", s "$$x") ]) ] ])) in
+      check_docs "a new one" [ d [ ("_id", s "mine"); ("n", i 7); ("x", i 2) ] ] (Option.to_list after);
+      count "removed" 2 (Engine.remove db ~vars c same))
+
 (* ---- other processes ------------------------------------------------------------------------------- *)
 
 (* this program again, as another process *)
@@ -119,14 +283,17 @@ let%test_unit "a killed process loses nothing that it was told is written" =
   let dir = directory () in
   Unix.mkdir dir 0o700;
   let pid = spawn (dir ^ ":killed") in
-  let told () = try In_channel.with_open_bin (Filename.concat dir "told") In_channel.input_all |> String.split_on_char '\n' with Sys_error _ -> [] in
+  let told () =
+    try In_channel.with_open_bin (Filename.concat dir "told") In_channel.input_all |> String.split_on_char '\n' |> List.filter_map int_of_string_opt
+    with Sys_error _ -> []
+  in
   let limit = Unix.gettimeofday () +. 20. in
   while List.compare_length_with (told ()) 200 < 0 && Unix.gettimeofday () < limit do Unix.sleepf 0.01 done;
   Unix.kill pid Sys.sigkill;
   ignore (ended pid);
   with_db ~dir (fun db ->
       let c = Engine.collection db "t" in
-      let ids = List.filter_map int_of_string_opt (told ()) in
+      let ids = told () in
       check "it got somewhere" (List.length ids >= 200);
       List.iter (fun id -> check (Printf.sprintf "%d is there" id) (Engine.find_one db c (d [ ("_id", i id) ]) <> None)) ids;
       let all_docs = Engine.find db c all in

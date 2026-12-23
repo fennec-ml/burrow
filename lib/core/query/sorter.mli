@@ -1,16 +1,40 @@
 (** The order a sort specification asks for: [{age: -1, name: 1}].
 
-    A field that holds an array sorts by its smallest element going up and its largest going down, as in MongoDB. *)
+    A document with an array sorts by the element that puts it furthest to the front, as in MongoDB: the smallest going up, the
+    largest going down. All the fields inside of the array are those of one element. An array that a stage made the [_id] is
+    taken as a whole, if there is no other field.
+
+    {[
+      let oldest_first = Query.Sorter.compile (Bson.doc [ ("age", Bson.int (-1)) ]) in
+      Query.Sorter.sort ~limit:10 oldest_first people
+    ]} *)
 
 type t
 
-val compile : Bson.t -> t
-(** @raise Refused.Refused for a direction other than 1 and -1. *)
+val compile : ?alone:bool -> Bson.t -> t
+(** [alone] is false for an order that comes behind another one, as inside of the partitions of a window.
+    @raise Refused.Refused for a direction other than 1 and -1, and for a name that is none *)
+
+val of_find : Bson.t -> t
+(** The [sort] of a query, which may also be [{$natural: 1}], as the documents lie in the collection, or [{$natural: -1}]. *)
+
+val none : t
+(** No order: everything stays as it comes. *)
+
+val of_top : Bson.t -> t
+(** The order of [$topN] and the like, where the [_id] is no exception and a number in a path nothing but the name of a field. *)
 
 val fields : t -> (string * int) list
 (** Each field with 1 or -1. *)
 
+val natural : t -> bool
+(** For [{$natural: 1}] and [{$natural: -1}]. There are no fields then, and the functions below leave everything as it comes. *)
+
+val backwards : t -> bool
+(** For [{$natural: -1}]. *)
+
 val compare : t -> Bson.t -> Bson.t -> int
+(** @raise Refused.Refused for a document that has two arrays among the fields, as {!Path.tuples} *)
 
 val sort : ?limit:int -> t -> Bson.t list -> Bson.t list
 (** Stable. With [limit], only the first so many, and at the price of only so many. *)
@@ -19,4 +43,11 @@ val keys : t -> Bson.t -> (Bson.t * bool) list
 (** The value that a document goes by for each field, and whether that one goes down. *)
 
 val sort_by : ?limit:int -> t -> ('a -> Bson.t) -> 'a Seq.t -> 'a list
-(** The same for anything that has a document to sort by. With [limit] it keeps no more than so many at a time. *)
+(** The same for anything that has a document to sort by. With [limit] it keeps no more than twice as many at a time. *)
+
+(** {2 The key of a document}
+
+    What {!compare} goes by, to be taken out once for many comparisons. *)
+
+val key : t -> Bson.t -> Bson.t list
+val compare_keys : t -> Bson.t list -> Bson.t list -> int

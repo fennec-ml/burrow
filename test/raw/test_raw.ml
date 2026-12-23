@@ -2,22 +2,26 @@
 open Hunt_unit
 module L = Burrow_lmdb
 
+let d = Bson.doc
+
 let with_table f =
   let dir = Filename.temp_dir "burrow-raw" "" in
-  let env = L.env_open dir ~flags:(L.no_sync lor L.no_tls) ~map_size:(Int64.shift_left 1L 32) ~max_dbs:4 ~max_readers:10 in
-  let txn = L.txn_begin env ~read_only:false in
+  let env = L.env_open dir ~map_size:(1 lsl 32) ~max_dbs:4 ~max_readers:10 ~syncs:false in
+  let txn = Option.get (L.write env) in
   let table = Option.get (L.dbi_open txn "t" ~create:true) in
   Fun.protect (fun () -> f txn table) ~finally:(fun () ->
-      L.txn_abort txn;
+      L.abort txn;
       L.env_close env;
       Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir);
       Unix.rmdir dir)
 
 let key n = Printf.sprintf "%06d" n
-let everything table : Scan.part = { table; entries = false; backwards = false; runs = [ { prefix = 0; ranges = [ { lo = ""; hi = None } ] } ] }
+let how ?(each = 0) once : Scan.how = { once; each; whole = max_int }
+let records ?(backwards = false) table ranges : Scan.part = { backwards; runs = [ { table; index = false; prefix = 0; ranges; values = [] } ] }
+let everything = { Scan.lo = ""; hi = None }
 
 let all txn table ?test () =
-  let scan = Scan.open_ txn ~records:table ~once:false ~at_once:64 [ everything table ] in
+  let scan = Scan.open_ txn ~records:table (how false) ~at_once:64 [ records table [ everything ] ] in
   let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (Scan.next scan test ~most:max_int :: found) in
   let found = go [] in
   Scan.close scan;
@@ -40,10 +44,25 @@ let%test_unit "documents are decoded alike" =
           check "key" (Raw.key raw = key n);
           check "bytes" (Raw.document raw = bytes);
           same "whole" ~expected ~got:(Raw.decode raw);
-          same "from a string" ~expected ~got:(Raw.decode_string bytes);
           let wanted = [ "a"; "k"; "eighty88" ] in
           same "in part" ~expected:(Codec.decode_fields wanted bytes) ~got:(Raw.decode ~only:wanted raw))
         (List.combine docs found))
+
+let%test_unit "names and texts of every length are decoded alike" =
+  let around n = List.init 24 (fun k -> n - 12 + k) in
+  with_table (fun txn table ->
+      let expected =
+        List.concat_map
+          (fun name ->
+            List.map
+              (fun text -> d [ ("a", Bson.Int 1); (String.make name 'n', String (String.make text 't')); ("list", Array [ String (String.make text 'u'); Null ]); ("z", Bool true) ])
+              ((0 :: 9 :: around 1568) @ around 1650))
+          ((1 :: 9 :: around 392) @ around 430)
+      in
+      List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) expected;
+      let got = List.map Raw.decode (all txn table ()) in
+      Gc.compact ();
+      List.iter2 (fun expected got -> same "whole" ~expected ~got) expected got)
 
 let%test_unit "selectors say the same [budget 10s: it asks a million times]" =
   Random.init 2;
@@ -99,18 +118,18 @@ let%test_unit "scans" =
           let points = List.sort_uniq compare (List.init (2 * (1 + Random.int 3)) (fun _ -> bound ())) in
           let rec ranges : string list -> Scan.range list = function lo :: hi :: rest -> { lo; hi = Some hi } :: ranges rest | _ -> [] in
           let whole : Scan.range = { lo = String.make 1 letter; hi = Some (String.make 1 (Char.chr (Char.code letter + 1))) } in
-          { prefix = 1; ranges = turned (if Random.int 3 = 0 then [ whole ] else ranges points) }
+          { table = index; index = true; prefix = 1; ranges = turned (if Random.int 3 = 0 then [ whole ] else ranges points); values = [] }
         in
         let letters = List.filter (fun _ -> Random.int 3 > 0) [ 'a'; 'b'; 'c' ] in
-        let part : Scan.part = { table = index; entries = true; backwards; runs = List.map run letters } in
+        let part : Scan.part = { backwards; runs = List.map run letters } in
         (* records by their keys, of which some are gone *)
         let wanted = turned (List.sort_uniq compare (List.init (Random.int 90) (fun _ -> key (Random.int 800)))) in
-        let single = { (everything table) with backwards; runs = [ { prefix = 0; ranges = List.map (fun k : Scan.range -> { lo = k; hi = Some (k ^ "\000") }) wanted } ] } in
-        let parts = part :: (match Random.int 6 with 0 -> [ { (everything table) with backwards } ] | 1 | 2 -> [ single ] | _ -> []) in
+        let single = records table ~backwards (List.map (fun k : Scan.range -> { lo = k; hi = Some (k ^ "\000") }) wanted) in
+        let parts = part :: (match Random.int 6 with 0 -> [ records table ~backwards [ everything ] ] | 1 | 2 -> [ single ] | _ -> []) in
         let inside (r : Scan.range) e = e >= r.lo && match r.hi with None -> true | Some hi -> e < hi in
         let ids_of (p : Scan.part) =
           if p == single then List.filter (Hashtbl.mem there) wanted
-          else if not p.entries then turned keys
+          else if p != part then turned keys
           else
             List.concat_map (fun (r : Scan.run) -> List.concat_map (fun range -> List.filter (inside range) entries) r.ranges) p.runs
             |> List.sort (fun a b -> compare (without_first_letter a, a) (without_first_letter b, b))
@@ -122,7 +141,7 @@ let%test_unit "scans" =
         let expected = if once then List.filter (fun id -> (not (Hashtbl.mem seen id)) && (Hashtbl.add seen id (); true)) expected else expected in
         (* what is passed over is not looked up, so it would count even if it is gone *)
         let skip = if index == fst good && not (List.memq single parts) then Random_bson.pick [ 0; 1; 40; 500 ] else 0 in
-        let scan = Scan.open_ txn ~records:table ~once ~at_once:(1 + Random.int 70) parts in
+        let scan = Scan.open_ txn ~records:table (how once) ~at_once:(1 + Random.int 70) parts in
         let rec pass n = if n > 0 && not (Scan.at_end scan) then pass (n - Scan.skip scan ~most:n) in
         let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (Scan.next scan None ~most:(1 + Random.int 100) :: found) in
         pass skip;
@@ -131,6 +150,83 @@ let%test_unit "scans" =
         if found <> List.of_seq (Seq.drop skip (List.to_seq expected)) then
           fail (Printf.sprintf "%d found, %d expected (%s, %s)" (List.length found) (List.length expected) (if backwards then "backwards" else "forwards") (if once then "once" else "all"))
       done)
+
+(* entries of several values, some of them turned around, of which some have to be in ranges *)
+let%test_unit "values in keys" =
+  Random.init 6;
+  with_table (fun txn table ->
+      let index = Option.get (L.dbi_open txn "entries" ~create:true) in
+      let ids = List.init 400 key in
+      let is_there id = int_of_string id mod 7 <> 0 in
+      List.iter (fun id -> if is_there id then L.put txn table id (Codec.encode (Bson.doc [ ("k", Bson.str id) ]))) ids;
+      for _ = 1 to 150 do
+        L.clear txn index;
+        let turned = List.init (1 + Random.int 3) (fun _ -> Random.bool ()) in
+        let values = List.init (1 + Random.int 12) (fun _ -> Random_bson.value 2) in
+        let encode turned v = let e = Query.Key_codec.encode v in if turned then Query.Key_codec.complement e else e in
+        let entries =
+          List.init (Random.int 1500) (fun _ -> (List.map (fun down -> encode down (Random_bson.pick values)) turned, Random_bson.pick ids))
+          |> List.filter (fun (values, _) -> List.fold_left (fun n v -> n + String.length v) 0 values < 1900)
+          |> List.sort_uniq (fun (a, x) (b, y) -> compare (String.concat "" a ^ x) (String.concat "" b ^ y))
+        in
+        List.iter (fun (values, id) -> L.put txn index (String.concat "" values ^ id) id) entries;
+        for _ = 1 to 40 do
+          let asked turned : Scan.value =
+            let bounds = List.sort_uniq compare (List.init (2 * Random.int 4) (fun _ -> encode turned (Random_bson.pick (Random_bson.value 1 :: values)))) in
+            let rec ranges : string list -> Scan.range list = function
+              | [ lo; _ ] when Random.int 4 = 0 -> [ { lo; hi = None } ]
+              | lo :: hi :: rest -> { lo; hi = Some hi } :: ranges rest
+              | _ -> []
+            in
+            { turned; within = ranges bounds }
+          in
+          let fits (v : Scan.value) e = v.within = [] || List.exists (fun (r : Scan.range) -> r.lo <= e && match r.hi with None -> true | Some hi -> e < hi) v.within in
+          let asked = List.map asked turned and backwards = Random.bool () and once = Random.bool () in
+          let each = if once || Random.bool () then 0 else 1 + Random.int (List.length turned) in
+          let found ~whole =
+            let part : Scan.part = { backwards; runs = [ { table = index; index = true; prefix = 0; ranges = [ everything ]; values = asked } ] } in
+            let scan = Scan.open_ txn ~records:table { once; each; whole } ~at_once:(1 + Random.int 70) [ part ] in
+            let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (Scan.next scan None ~most:(1 + Random.int 100) :: found) in
+            let found = List.map Raw.key (go []) in
+            Scan.close scan;
+            found
+          in
+          let good = List.filter (fun (values, id) -> is_there id && List.for_all2 fits asked values) entries in
+          let good = if backwards then List.rev good else good in
+          let first by l = List.rev (List.fold_left (fun l x -> if List.exists (fun y -> by x = by y) l then l else x :: l) [] l) in
+          let start (values, _) = List.filteri (fun i _ -> i < each) values in
+          let ids = List.map snd (if each > 0 then first start good else good) in
+          let expected = if once then first Fun.id ids else ids and got = found ~whole:max_int in
+          let wrong what = fail (Printf.sprintf "%s: %d found, %d expected of %d (%s, each %d)" what (List.length got) (List.length expected) (List.length entries) (if backwards then "backwards" else "forwards") each) in
+          if got <> expected then wrong "all";
+          (* a long key counts as one that may fit, unless what is known of it says no *)
+          if each = 0 && not once then begin
+            let rec among found = function [] -> true | id :: rest as ids -> ( match found with [] -> false | f :: found -> among found (if f = id then rest else ids)) in
+            if not (among (found ~whole:(Random_bson.pick [ 20; 60 ])) ids) then wrong "with long keys"
+          end
+        done
+      done)
+
+let%test_unit "estimates" =
+  Random.init 5;
+  let n = 20_000 in
+  let in_any_order = List.map snd (List.sort Stdlib.compare (List.init n (fun n -> (Random.bits (), n)))) in
+  List.iter
+    (fun numbers ->
+      with_table (fun txn table ->
+          List.iter (fun n -> L.put txn table (key n) (String.make 40 'x')) numbers;
+          let estimate from to_ = Scan.estimate txn table { lo = key from; hi = Some (key to_) } in
+          let near from to_ =
+            let got = estimate from to_ and real = to_ - from in
+            check (Printf.sprintf "%d from %d: %d" real from got) (abs (got - real) <= real / 3)
+          in
+          List.iter (fun (from, to_) -> near from to_) [ (0, 5); (17, 17); (100, 110); (5, 900); (400, 9000); (0, 20_000); (19_000, 20_000); (10_000, 10_010) ];
+          for _ = 1 to 200 do let from = Random.int n in near from (from + Random.int (n - from)) done;
+          check_eq "the other way round" ~show:string_of_int ~expected:0 ~got:(estimate 900 5);
+          check "all" (abs (Scan.estimate txn table everything - n) <= 1)))
+    [ List.init n Fun.id; in_any_order ]
+
+let answer f = match f () with ids -> Ok ids | exception Query.Refused.Refused (code, _) -> Error code
 
 let%test_unit "sorting" =
   Random.init 4;
@@ -148,19 +244,43 @@ let%test_unit "sorting" =
           | exception Query.Refused.Refused _ -> ()
           | order ->
             let skip = Random_bson.pick [ 0; 0; 3 ] and limit = Random_bson.pick [ max_int; 1; 7; 500; 5000 ] in
-            let expected = List.map fst (List.stable_sort (fun (_, a) (_, b) -> Query.Sorter.compare order a b) docs) in
-            let expected = List.of_seq (Seq.take limit (Seq.drop skip (List.to_seq expected))) in
-            let scan = Scan.open_ txn ~records:table ~once:false ~at_once:64 [ everything table ] and sort = Sort.create ~skip ~limit in
+            let sorted () = List.map fst (Query.Sorter.sort_by order snd (List.to_seq docs)) in
+            let expected = answer (fun () -> List.of_seq (Seq.take limit (Seq.drop skip (List.to_seq (sorted ()))))) in
+            let scan = Scan.open_ txn ~records:table (how false) ~at_once:64 [ records table [ everything ] ] and sort = Sort.create ~skip ~limit in
             let turned (v, down) = let e = Query.Key_codec.encode v in if down then Query.Key_codec.complement e else e in
             let by raw = String.concat "" (List.map turned (Query.Sorter.keys order (Raw.decode raw))) in
-            while not (Scan.at_end scan) do List.iter (fun raw -> Sort.add sort raw ~key:(by raw)) (Sort.take sort scan None order) done;
             let rec go found = if Sort.at_end sort then List.concat (List.rev found) else go (Sort.next sort ~most:max_int :: found) in
-            let found = List.map Raw.key (go []) in
+            let found =
+              answer (fun () ->
+                  while not (Scan.at_end scan) do List.iter (fun raw -> Sort.add sort raw ~key:(by raw)) (Sort.take sort scan None order) done;
+                  List.map Raw.key (go []))
+            in
             Scan.close scan;
             Sort.close sort;
             if found <> expected then fail (Printf.sprintf "%d documents by %s, skip %d limit %d" n (show (Bson.Document fields)) skip limit)
         done
       done)
+
+let grouped raws by =
+  let group = Group.create by in
+  Fun.protect ~finally:(fun () -> Group.close group) (fun () -> if Group.add group raws then Some (List.of_seq (Group.result group)) else None)
+
+let%test_unit "groups of many fields, with many sums" =
+  with_table (fun txn table ->
+      let docs = List.init 700 (fun n -> d [ ("a", Bson.Int (n mod 300)); ("b", String (string_of_int (n mod 7))); ("c", Float (float_of_int n)) ]) in
+      List.iteri (fun n doc -> L.put txn table (key n) (Codec.encode doc)) docs;
+      let raws = all txn table () in
+      let some n from kind = List.init n (fun k -> (Printf.sprintf "%s%d" from k, kind (Bson.String [| "$a"; "$b"; "$c"; "$no" |].(k mod 4)))) in
+      let fold k v = d [ ([| "$sum"; "$avg"; "$max"; "$first" |].(k mod 4), v) ] in
+      List.iter
+        (fun (fields, sums) ->
+          let stage = d [ ("$group", d (("_id", if fields = 0 then Bson.Null else Bson.Document (some fields "x" Fun.id)) :: List.mapi (fun k (name, v) -> (name, fold (k / 4) v)) (some sums "y" Fun.id))) ] in
+          let pipeline = Query.Aggregate.compile [ stage ] in
+          let by, _ = Option.get (Query.Aggregate.grouping pipeline) in
+          let got = Option.get (grouped raws (Fields by)) in
+          Gc.compact ();
+          same (Printf.sprintf "%d fields, %d sums" fields sums) ~expected:(Array (Query.Aggregate.run pipeline (List.to_seq docs))) ~got:(Array got))
+        [ (0, 21); (1, 20); (1, 21); (1, 22); (1, 100); (36, 1); (37, 0); (40, 3); (150, 150) ])
 
 let%test_unit "grouping and distinct" =
   Random.init 5;
@@ -172,27 +292,26 @@ let%test_unit "grouping and distinct" =
         let raws = all txn table () in
         let docs = List.map Raw.decode raws in
         let compare_with what by expected =
-          let group = Group.create by in
           incr asked;
-          if Group.add group raws then begin
+          let compare got =
             incr in_c;
-            same (show what) ~expected:(Array (expected ())) ~got:(Array (List.of_seq (Group.result group)))
-          end;
-          Group.close group
+            let got = match by with Group.Values _ -> List.sort Bson.compare got | Fields _ -> got in
+            same (show what) ~expected:(Array (expected ())) ~got:(Array got)
+          in
+          Option.iter compare (grouped raws by)
         in
         for _ = 1 to 20 do
           let field () = Bson.String ("$" ^ Random_bson.path ()) in
           let id = match Random.int 5 with 0 -> Bson.Null | 1 -> Bson.doc [ ("x", field ()); ("y", field ()) ] | _ -> field () in
           let fold n = (Printf.sprintf "f%d" n, Bson.doc [ (Random_bson.pick [ "$sum"; "$avg"; "$min"; "$max"; "$first"; "$last" ], field ()) ]) in
           let stage = Bson.doc [ ("$group", Bson.doc (("_id", id) :: ("n", Bson.doc [ ("$sum", Int 2) ]) :: List.init (Random.int 4) fold)) ] in
-          (match Query.Grouping.of_stages [ stage ] with
-           | Some (by, []) -> compare_with stage (Fields by) (fun () -> List.of_seq (Query.Aggregate.run (Query.Aggregate.compile [ stage ]) (List.to_seq docs)))
-           | _ -> ());
+          (match Query.Aggregate.compile [ stage ] with
+           | exception Query.Refused.Refused _ -> ()
+           | pipeline ->
+             let in_place (by, _) = compare_with stage (Fields by) (fun () -> Query.Aggregate.run pipeline (List.to_seq docs)) in
+             Option.iter in_place (Query.Aggregate.grouping pipeline));
           let path = Random_bson.path () in
-          compare_with (String path) (Values (Query.Path.parse path)) (fun () ->
-              let values = Query.Fold.add_to_set () in
-              List.iter (fun doc -> Query.Path.keys (Query.Path.parse path) doc (function Some v when v != Query.Path.empty -> values.add v | _ -> ())) docs;
-              match values.result () with Array l -> l | _ -> [])
+          compare_with (String path) (Values (Query.Path.parse path)) (fun () -> Query.Distinct.values (Query.Path.parse path) (List.to_seq docs))
         done
       done);
   check (Printf.sprintf "C did %d of %d" !in_c !asked) (2 * !in_c > !asked)

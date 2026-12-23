@@ -1,86 +1,86 @@
-type t = (string * Path.t * int) list
+open Refused
 
-let direction (v : Bson.t) =
-  match Bson.as_float v with
-  | Some 1. -> 1
-  | Some -1. -> -1
-  | Some _ -> Refused.refuse 15975 "$sort key ordering must be 1 (for ascending) or -1 (for descending)"
-  | None -> Refused.refuse 15974 "Illegal key in $sort specification: %s" (Bson.to_string v)
+(* lib/raw/sort.c reads these *)
+type field = { name : string; path : Path.t; dir : int }
+type t = { fields : field list; paths : Path.t list; backwards : bool; natural : bool; whole : bool }
 
-let compile (spec : Bson.t) =
+let direction name (v : Bson.t) =
+  match v with
+  | Document [ ("$meta", String "textScore") ] -> refuse 40218 "there is no text score to sort by without $text"
+  | Document [ ("$meta", kind) ] -> refuse 31138 "Illegal $meta sort: %s" (Bson.to_string kind)
+  | Document (_ :: _ :: _ as l) when List.mem_assoc "$meta" l -> refuse 9 "Cannot have additional keys in a $meta sort specification"
+  | Document _ -> refuse 17312 "$meta is the only expression supported by $sort"
+  | _ -> (
+    match Num.to_long v with
+    | Some 1L -> 1
+    | Some -1L -> -1
+    | None when not (Num.is_number v) -> refuse 15974 "Illegal key in $sort specification: %s: %s" name (Bson.to_string v)
+    | _ -> refuse 15975 "$sort key ordering must be 1 (for ascending) or -1 (for descending)")
+
+(* In a collection an _id is no array. Where a stage makes one of it, an order by nothing else does not look into it. *)
+let make ?(alone = true) ?(natural = false) ?(backwards = false) fields =
+  let whole = alone && match fields with [ { name; _ } ] -> name = "_id" | _ -> false in
+  { fields; paths = List.map (fun f -> f.path) fields; backwards; natural; whole }
+
+let none = make []
+
+let compile ?alone (spec : Bson.t) =
+  let field fields (name, v) =
+    if List.exists (fun f -> f.name = name) fields then refuse 7472500 "$sort key must not contain duplicate keys: '%s'" name;
+    let dir = direction name v in
+    ignore (Path.names name);
+    { name; path = Path.parse name; dir } :: fields
+  in
   match spec with
-  | Document keys ->
-    List.map
-      (fun (name, v) ->
-        if name = "" || Bson.is_operator_key name then Refused.refuse 16410 "bad sort key: %s" name;
-        (name, Path.parse name, direction v))
-      keys
-  | _ -> Refused.refuse 15973 "the $sort key specification must be an object"
+  | Document fields when List.compare_length_with fields 32 > 0 -> refuse 13103 "too many compound keys"
+  | Document fields -> make ?alone (List.rev (List.fold_left field [] fields))
+  | _ -> refuse 15973 "the $sort key specification must be an object"
 
-let fields t = List.map (fun (name, _, dir) -> (name, dir)) t
+let of_top spec = make ~alone:false (List.map (fun f -> { f with path = Path.unnumbered f.path }) (compile spec).fields)
 
-let empty = Path.empty
+let of_find (spec : Bson.t) =
+  match spec with
+  | Document [ ("$natural", v) ] when Bson.as_float v = Some 1. -> make ~natural:true []
+  | Document [ ("$natural", v) ] when Bson.as_float v = Some (-1.) -> make ~natural:true ~backwards:true []
+  | Document l when List.mem_assoc "$natural" l -> refuse 2 "$natural sort cannot be set to a value other than -1 or 1, nor have other fields beside it"
+  | Document _ -> compile spec
+  | _ -> refuse 14 "Expected field sort to be of type object"
+
+let fields t = List.map (fun f -> (f.name, f.dir)) t.fields
+let backwards t = t.backwards
+let natural t = t.natural
 
 (* nothing else sorts before null but MinKey *)
-let compare_keys a b =
-  if a == empty then if b == empty then 0 else if b = Bson.Min_key then 1 else -1
-  else if b == empty then if a = Bson.Min_key then -1 else 1
+let compare_values (a : Bson.t) (b : Bson.t) =
+  if a == Path.empty then if b == Path.empty then 0 else if b = Min_key then 1 else -1
+  else if b == Path.empty then if a = Min_key then -1 else 1
   else Bson.compare a b
 
-let key path dir doc =
-  let best = ref None in
-  Path.keys path doc (fun v ->
-      let v = Option.value ~default:Bson.Null v in
-      match !best with Some b when dir * compare_keys v b >= 0 -> () | _ -> best := Some v);
-  Option.value ~default:Bson.Null !best
-
-let keys t doc = List.map (fun (_, path, dir) -> (key path dir doc, dir < 0)) t
-
-let rec compare t a b =
-  match t with
-  | [] -> 0
-  | (_, path, dir) :: rest -> ( match compare_keys (key path dir a) (key path dir b) with 0 -> compare rest a b | c -> dir * c)
-
-(* the keys of every document are taken out once *)
-let keyed t doc x = (List.map (fun (_, path, dir) -> key path dir (doc x)) t, x)
-
-let compare_keyed t (a, _) (b, _) =
-  let rec go t a b =
-    match (t, a, b) with
-    | (_, _, dir) :: t, x :: a, y :: b -> ( match compare_keys x y with 0 -> go t a b | c -> dir * c)
+let compare_keys t a b =
+  let rec go fields a b =
+    match (fields, a, b) with
+    | f :: fields, x :: a, y :: b -> ( match compare_values x y with 0 -> go fields a b | c -> f.dir * c)
     | _ -> 0
   in
-  go t a b
+  go t.fields a b
 
-(* The best [limit] so far, unordered until there are twice as many. Every other document then costs one comparison, or is
-   dropped with half of the rest in one sort. *)
-let top t limit doc xs =
-  let compare = compare_keyed t in
-  let shorten l = List.filteri (fun i _ -> i < limit) (List.stable_sort compare (List.rev l)) in
-  let worst = ref None and kept = ref [] and n = ref 0 in
-  Seq.iter
-    (fun x ->
-      let x = keyed t doc x in
-      match !worst with
-      | Some w when compare x w >= 0 -> ()
-      | _ ->
-        kept := x :: !kept;
-        incr n;
-        if !n >= 2 * limit then begin
-          let best = shorten !kept in
-          kept := List.rev best;
-          n := limit;
-          worst := Some (List.hd !kept)
-        end)
-    xs;
-  List.map snd (shorten !kept)
+let key t doc =
+  if t.whole then [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
+  else
+    match Path.tuples ~parallel:2 t.paths doc with
+    | [ key ] -> key
+    | first :: others -> List.fold_left (fun best key -> if compare_keys t key best < 0 then key else best) first others
+    | [] -> []
 
-let sort_by ?limit t doc xs =
-  match (t, limit) with
-  | _, Some 0 -> []
-  | [], None -> List.of_seq xs
-  | [], Some n -> List.of_seq (Seq.take n xs)
-  | _, Some n when n < max_int / 2 -> top t n doc xs
-  | _ -> List.of_seq (Seq.map (keyed t doc) xs) |> List.stable_sort (compare_keyed t) |> List.map snd
+let keys t doc = List.map2 (fun v f -> (v, f.dir < 0)) (key t doc) t.fields
+let compare t a b = compare_keys t (key t a) (key t b)
 
-let sort ?limit t docs = if t = [] && limit = None then docs else sort_by ?limit t Fun.id (List.to_seq docs)
+let sort_by ?(limit = max_int) t doc xs =
+  if t.fields = [] || limit = 0 then List.of_seq (Seq.take limit xs)
+  else begin
+    let best = Best.make limit (fun (a, _) (b, _) -> compare_keys t a b) in
+    Seq.iter (fun x -> Best.add best (key t (doc x), x)) xs;
+    List.map snd (Best.list best)
+  end
+
+let sort ?limit t docs = if t.fields = [] && limit = None then docs else sort_by ?limit t Fun.id (List.to_seq docs)

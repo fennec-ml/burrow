@@ -1,5 +1,5 @@
-(** Which changes of a collection an observer of a query hears of, and as what. Shared by the collections in memory and those on
-    disk: they say what was written, and this says what that means for the query. *)
+(** What a live query shows, and what a change of the collection means for it. Shared by the collections in memory, those on disk
+    and those on a server. Nothing is read here: {!Live} does that, and tells the observers. *)
 
 type query = {
   selector : Query.Matcher.t;
@@ -9,35 +9,68 @@ type query = {
   projection : Query.Projection.t;
 }
 
-val query : Backend.query -> query
+val query : ?vars:Query.Expr.vars -> Backend.query -> query
 (** @raise Query.Refused.Refused *)
+
+val wanted : query -> int
+(** How many of the documents in order it needs to know at most, [max_int] for all. *)
 
 val project : query -> Bson.t -> Bson.t
 
-type t
+(** {2 Moves} *)
 
-val create :
-  query ->
-  window:(unit -> Bson.t list) ->
-  added:(string -> Bson.t -> unit) ->
-  changed:(string -> Bson.t -> string list -> unit) ->
-  removed:(string -> unit) ->
-  t
-(** [window] reads the documents of the query as they are now, without the projection. It is only asked where one document can
-    push out another or let it in, that is with [skip] or [limit]. *)
+type move =
+  | Added of { id : string; doc : Bson.t; fields : Bson.t  (** without the [_id] *) }
+  | Changed of { id : string; was : Bson.t; now : Bson.t; set : Bson.t; cleared : string list }
+  | Removed of { id : string; was : Bson.t }
 
-val start : t -> Bson.t list -> unit
-(** The documents of the query to begin with: all are [added]. *)
+(** The two ways to listen, as {!Backend.S} describes them. *)
 
-val change : t -> before:Bson.t option -> after:Bson.t option -> unit
-(** One document was written. Costs one or two tests of the selector where it does not concern the query. *)
+val by_fields :
+  added:(string -> Bson.t -> unit) -> changed:(string -> Bson.t -> string list -> unit) -> removed:(string -> unit) -> move -> unit
 
-(** {2 For who does not know how a document was}
+val by_document : added:(Bson.t -> unit) -> changed:(Bson.t -> Bson.t -> unit) -> removed:(Bson.t -> unit) -> move -> unit
 
-    As with the change streams of a server. The observer then remembers everything it was told, and begins with {!show}. *)
+(** {2 What it shows} *)
 
-val show : t -> Bson.t list -> unit
-(** The documents of the query as they are now, all of them: it is told what is new to it, changed or gone. *)
+type row
+(** A document that was found, with what the query needs to know of it. *)
 
-val follow : t -> string -> Bson.t option -> bool
-(** One document as it is now, by its id. [true] if it may have moved the window, which then has to be read and {!show}n. *)
+val row : query -> int * Bson.t -> row
+(** With the place that the document has among those that the sort finds equal, or {!nowhere}. *)
+
+val nowhere : int
+val added : row -> move
+
+type shown
+
+val is_window : query -> bool
+(** Whether one document can push out another or let it in: with [skip] or [limit]. *)
+
+val wide : Backend.query -> Backend.query
+(** What to read for {!show}: whole documents, and for a window all from the first one on and some more than it shows. When one
+    leaves it, the next one is known then. *)
+
+val show : query -> remember:bool -> row list -> shown
+(** Of what {!wide} has found. With [remember] all that is shown is kept, for who does not hear how a document was before a
+    change. A window is always kept. *)
+
+val rows : query -> shown -> row list
+(** What is shown now, in the order of the query. Nothing if it is not kept. *)
+
+val holds : shown -> string -> bool
+(** Whether it is kept, shown or next to be shown. *)
+
+val held : shown -> string list
+
+type change = { shown : shown; moves : move list; let_go : string list  (** what was kept, and is no longer *) }
+
+exception Read_again
+(** What is shown now cannot be known from what was. *)
+
+val change : query -> shown -> id:Bson.t -> place:int -> before:Bson.t option -> after:Bson.t option -> change
+(** One document was written. [before] does not matter where what is shown is kept.
+    @raise Read_again if a window has lost more than was kept behind it, or a document may be on either side of its edge *)
+
+val moves : query -> was:shown -> now:shown -> move list
+(** What leads from one to the other. *)

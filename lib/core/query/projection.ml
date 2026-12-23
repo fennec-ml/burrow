@@ -3,161 +3,268 @@ open Refused
 type node =
   | Keep
   | Drop
-  | Compute of Expr.t
-  | Tree of (string * node) list
-  | Slice of int option * int
-  | Element of (Bson.t -> bool)
-  | Matched
+  | Compute of (Bson.t -> Bson.t)  (* from the whole document *)
+  | Tree of tree
 
-type mode = Include | Exclude | Add
-type t = { mode : mode; tree : (string * node) list }
+(* [computes]: a field is made, and so can appear where there was none *)
+and tree = { nodes : (string * node) list; computes : bool }
 
-let none = { mode = Exclude; tree = [] }
+(* what becomes of an array once the fields are chosen *)
+type cut = Slice of { skip : int; most : int } | Matched
 
-let rec insert tree path node =
-  match path with
-  | [] -> tree
-  | [ name ] -> if List.mem_assoc name tree then refuse 31250 "Path collision at %s" name else tree @ [ (name, node) ]
-  | name :: rest -> (
-    match List.assoc_opt name tree with
-    | None -> tree @ [ (name, Tree (insert [] rest node)) ]
-    | Some (Tree sub) -> List.map (fun (k, n) -> if k = name then (k, Tree (insert sub rest node)) else (k, n)) tree
-    | Some _ -> refuse 31249 "Path collision at %s" name)
+type t = {
+  others : bool;  (* whether the fields without a node stay *)
+  tree : tree;
+  cuts : (string list * cut) list;
+  reads : string list option;
+}
 
-let split path =
-  let parts = String.split_on_char '.' path in
-  if List.mem "" parts then refuse 40352 "FieldPath cannot be constructed with empty string: '%s'" path;
-  parts
+let missing = Expr.missing
+let computes = function Compute _ -> true | Tree t -> t.computes | Keep | Drop -> false
+let tree nodes = { nodes; computes = List.exists (fun (_, n) -> computes n) nodes }
+let empty = tree []
+let none = { others = true; tree = empty; cuts = []; reads = None }
+let rec find name = function [] -> None | (k, n) :: rest -> if String.equal k name then Some n else find name rest
+
+(* [meets] gets what is left of the path where it runs into another *)
+let rec insert ~meets { nodes; _ } path node =
+  let name = List.hd path and rest = List.tl path in
+  match (find name nodes, rest) with
+  | None, [] -> tree (nodes @ [ (name, node) ])
+  | None, _ -> tree (nodes @ [ (name, Tree (insert ~meets empty rest node)) ])
+  | Some (Tree sub), _ :: _ ->
+    let sub = Tree (insert ~meets sub rest node) in
+    tree (List.map (fun (k, n) -> (k, if k = name then sub else n)) nodes)
+  | Some (Tree _), [] when (match node with Tree _ -> true | _ -> false) -> tree nodes
+  | Some _, _ -> meets rest; tree nodes
+
+(* ---- find and $project: read from left to right, and the first thing that is wrong is refused, as MongoDB does ---- *)
+
+type reading = {
+  stage : bool;  (* of $project, which has neither [$elemMatch] nor [a.$], and no [$slice] of its own *)
+  vars : Expr.vars option;
+  mutable chosen : tree;
+  mutable stay : bool option;  (* the other fields, once a field has told *)
+  mutable cut : (string list * cut) list;
+  mutable id : bool;  (* [_id: 1], which tells if nothing else does *)
+  mutable element : bool;
+}
+
+let put r path node =
+  let meets rest = refuse (if rest = [] then 31250 else 31249) "Path collision at %s" (String.concat "." path) in
+  r.chosen <- insert ~meets r.chosen path node
+
+let tells r stay ~else_ why = if r.stay = Some (not stay) then refuse else_ "%s projection" why else r.stay <- Some stay
+let includes r = tells r false ~else_:31253 "Cannot do inclusion in exclusion"
+let excludes r = tells r true ~else_:31254 "Cannot do exclusion in inclusion"
+let has_matched r = List.exists (fun (_, cut) -> cut = Matched) r.cut
+
+(* a double loses its fraction and a decimal is rounded; no array has more than a billion elements *)
+let count (v : Bson.t) =
+  let whole = match v with Decimal128 _ -> Some Decimal.(to_float (rescale `Even ~places:0 (Bson.decimal v))) | _ -> Bson.as_float v in
+  Option.map (fun f -> if Float.is_nan f then 0 else int_of_float (Float.min 1e9 (Float.max (-1e9) f))) whole
 
 let slice (v : Bson.t) =
-  let whole v = match Num.to_int64 v with Some n -> Int64.to_int n | None -> refuse 28667 "$slice needs whole numbers" in
   match v with
-  | Array [ skip; n ] ->
-    let n = whole n in
-    if n <= 0 then refuse 28724 "$slice limit must be positive";
-    Slice (Some (whole skip), n)
-  | v -> Slice (None, whole v)
+  | Array [ skip; most ] -> ( match (count skip, count most) with Some skip, Some most when most > 0 -> Slice { skip; most } | _ -> refuse 31272 "[skip, limit]")
+  | v -> ( match count v with Some n when n < 0 -> Slice { skip = n; most = max_int } | Some most -> Slice { skip = 0; most } | None -> refuse 31273 "numbers")
 
-(* every leaf of the specification with its path, {a: {b: 1}} being {"a.b": 1} *)
-let rec leaves ?vars ~add prefix (fields : (string * Bson.t) list) =
-  List.concat_map
-    (fun (name, (v : Bson.t)) ->
-      if Bson.is_operator_key name then refuse 16410 "FieldPath field names may not start with '$': %s" name;
-      let matched = (not add) && String.ends_with ~suffix:".$" name in
-      let name = if matched then String.sub name 0 (String.length name - 2) else name in
-      let path = prefix @ split name in
-      match v with
-      | _ when matched -> [ (path, Matched) ]
-      | (Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _) when not add -> [ (path, if Expr.truthy v then Keep else Drop) ]
-      | Document [ ("$slice", ((Int _ | Int64 _ | Float _ | Array [ (Int _ | Int64 _ | Float _); _ ]) as v)) ] when not add -> [ (path, slice v) ]
-      | Document [ ("$elemMatch", v) ] when not add -> [ (path, Element (Matcher.element ?vars v)) ]
-      | Document [ (op, _) ] when Bson.is_operator_key op -> [ (path, Compute (Expr.compile ?vars v)) ]
-      | Document (_ :: _ as sub) -> leaves ?vars ~add path sub
-      | Document [] when not add -> refuse 51270 "An empty sub-projection is not a valid value"
-      | v -> [ (path, Compute (Expr.compile ?vars v)) ])
-    fields
+let matched r before name (v : Bson.t) =
+  if r.stage then refuse 31324 "Cannot use positional projection in aggregation projection";
+  (match v with
+   | Document _ -> refuse 31271 "positional projection cannot be used with an expression or sub object"
+   | Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _ -> if not (Expr.truthy v) then refuse 31395 "positional projection cannot be used with exclusion"
+   | _ -> refuse 31308 "positional projection cannot be used with a literal");
+  if r.element then refuse 31256 "Cannot specify positional operator and $elemMatch";
+  if has_matched r then refuse 31276 "Cannot specify more than one positional projection per query";
+  if name = "" then refuse 5392900 "Projection on field .$ is invalid";
+  let path = before @ Path.names name in
+  put r path Keep;
+  includes r;
+  r.cut <- (path, Matched) :: r.cut
 
-let tree leaves = List.fold_left (fun t (path, node) -> insert t path node) [] leaves
+let element r path (v : Bson.t) =
+  (match v with Document _ -> () | _ -> refuse 31274 "elemMatch: Invalid argument, object required, but got %s" (Schema.type_name v));
+  if has_matched r then refuse 31255 "Cannot specify positional operator and $elemMatch";
+  let name = match path with [ name ] -> name | _ -> refuse 31275 "Cannot use $elemMatch projection on a nested field" in
+  let test = Matcher.element v in
+  let found doc =
+    match Option.map (List.find_opt test) (Bson.get_list doc name) with Some (Some e) -> Bson.Array [ e ] | _ -> missing
+  in
+  put r path (Compute found);
+  r.element <- true
+
+(* with nothing to compute from, only what does not exist can be refused like this *)
+let exists op = match Expr.compile (Document [ (op, Null) ]) with exception Refused ((168 | 31325), _) -> false | _ | (exception Refused _) -> true
+
+let sliced r path operand =
+  let cut = slice operand in
+  put r path Keep;
+  r.cut <- (path, cut) :: r.cut
+
+let operator r path op operand =
+  let compute () = Compute (Expr.run (Expr.compile ?vars:r.vars (Document [ (op, operand) ]))) in
+  let expression () =
+    if not (exists op) then refuse 31325 "Unknown expression %s" op;
+    if r.stay = Some true then refuse 31252 "Cannot use expression other than $meta in exclusion projection";
+    put r path (compute ());
+    includes r
+  in
+  match op with
+  | "$elemMatch" -> if r.stage then refuse 168 "Cannot use $elemMatch in this context" else element r path operand
+  (* whatever speaks against the $slice of find, it may still be the expression *)
+  | "$slice" when not r.stage -> ( try sliced r path operand with Refused _ -> expression ())
+  | "$meta" -> put r path (compute ())
+  | _ -> expression ()
+
+let rec goes_on_after_place = function "$" :: _ :: _ -> true | _ :: rest -> goes_on_after_place rest | [] -> false
+
+let rec field r before (name, (v : Bson.t)) =
+  if goes_on_after_place (List.tl (String.split_on_char '.' name)) then refuse 31394 "it's illegal to specify positional operator in the middle of a path: %s" name;
+  let path () = before @ Path.names name in
+  match v with
+  | _ when String.ends_with ~suffix:".$" name -> matched r before (String.sub name 0 (String.length name - 2)) v
+  | Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _ ->
+    let path = path () and keep = Expr.truthy v in
+    put r path (if keep then Keep else Drop);
+    if path = [ "_id" ] then r.id <- keep else if keep then includes r else excludes r
+  | Document [] -> refuse 51270 "Invalid empty sub-projection: %s" name
+  | Document [ (op, operand) ] when Bson.is_operator_key op && not (Path.is_reference (Path.top op)) -> operator r (path ()) op operand
+  | Document fields ->
+    let path = path () in
+    put r path (Tree empty);
+    List.iter (field r path) fields
+  | v ->
+    let value = Expr.compile ?vars:r.vars v in
+    put r (path ()) (Compute (Expr.run value));
+    tells r false ~else_:31310 "Cannot use an expression in an exclusion"
+
+let read ~stage ?vars fields =
+  let r = { stage; vars; chosen = empty; stay = None; cut = []; id = false; element = false } in
+  List.iter (field r []) fields;
+  let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
+  let tree = if others || find "_id" r.chosen.nodes <> None then r.chosen else tree (("_id", Keep) :: r.chosen.nodes) in
+  let also names more = List.fold_left (fun names (n, _) -> if List.mem n names then names else n :: names) names more in
+  let reads = if others then None else Option.map (fun names -> also names tree.nodes) (Expr.fields (Document fields)) in
+  { others; tree; cuts = List.rev r.cut; reads }
 
 let compile ?vars (spec : Bson.t) =
   match spec with
   | Document [] -> none
-  | Document fields ->
-    let leaves = leaves ?vars ~add:false [] fields in
-    let ids, others = List.partition (fun (path, _) -> path = [ "_id" ]) leaves in
-    let any p l = List.exists (fun (_, n) -> p n) l in
-    let drops = any (function Drop -> true | _ -> false) others in
-    let includes = any (function Keep | Compute _ | Element _ | Matched -> true | _ -> false) others in
-    if drops && includes then refuse 31254 "Cannot do exclusion and inclusion in one projection";
-    let mode =
-      if drops then Exclude
-      else if includes || any (function Keep | Compute _ -> true | _ -> false) ids then Include
-      else Exclude
-    in
-    let ids = match (mode, ids) with Include, [] -> [ ([ "_id" ], Keep) ] | Include, [ (_, Drop) ] -> [] | Exclude, [ (_, Keep) ] -> [] | _ -> ids in
-    { mode; tree = tree (ids @ others) }
-  | _ -> refuse 14 "a projection must be an object"
+  | Document fields -> read ~stage:false ?vars fields
+  | _ -> refuse 14 "BSON field 'projection' is the wrong type '%s', expected type 'object'" (Schema.type_name spec)
+
+let project ?vars (spec : Bson.t) =
+  match spec with
+  | Document [] -> refuse 51272 "projection specification must have at least one field"
+  | Document fields -> read ~stage:true ?vars fields
+  | _ -> refuse 15969 "$project specification must be an object"
+
+let remove names = read ~stage:true (List.map (fun name -> (name, Bson.Bool false)) names)
+
+(* ---- $addFields ------------------------------------------------------------------------------------------------ *)
+
+let rec below path other = match (path, other) with a :: path, b :: other -> a = b && below path other | [], _ :: _ -> true | _, [] -> false
+
+(* Every value with its path. In a nested object a name with a [$] is an operator, which stands alone. An empty object may
+   meet other paths, and then the longer one counts. *)
+let leaves fields =
+  let seen = ref empty and found = ref [] in
+  let meets _ = refuse 40176 "specification contains two conflicting paths" in
+  let leaf path v =
+    if v <> Bson.Document [] then seen := insert ~meets !seen path Keep;
+    found := (path, v) :: !found
+  in
+  let rec nested path (v : Bson.t) =
+    match v with
+    | Document (_ :: _ as fields) when not (List.exists (fun (name, _) -> Bson.is_operator_key name) fields) ->
+      List.iter
+        (fun (name, v) ->
+          if String.contains name '.' then refuse 40183 "cannot use dotted field name '%s' in a sub object" name;
+          if name = "" then refuse 40353 "FieldPath must not end with a '.'";
+          nested (path @ [ name ]) v)
+        fields
+    | Document (_ :: _ :: _) -> refuse 40181 "an expression specification must contain exactly one field, the name of the expression"
+    | v -> leaf path v
+  in
+  List.iter (fun (name, v) -> nested (Path.names name) v) fields;
+  List.rev !found
 
 let add_fields ?vars (spec : Bson.t) =
   match spec with
-  | Document (_ :: _ as fields) -> { mode = Add; tree = tree (leaves ?vars ~add:true [] fields) }
-  | _ -> refuse 40272 "$addFields specification stage must be a non-empty object"
+  | Document fields ->
+    let leaves = leaves fields in
+    let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (Expr.run (Expr.compile ?vars v)) in
+    { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
+  | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
 
-let remove names = { mode = Exclude; tree = tree (List.map (fun n -> (split n, Drop)) names) }
+(* ---- applying -------------------------------------------------------------------------------------------------------- *)
 
-let rec computes = function Compute _ -> true | Tree t -> List.exists (fun (_, n) -> computes n) t | _ -> false
+(* What is kept stays where it was. What is made takes the place of what it replaces, or if the others go it follows what is kept. *)
+let rec fields others tree root kvs =
+  let[@tail_mod_cons] rec go = function
+    | [] -> if tree.computes then (made [@tailcall false]) others tree root kvs else []
+    | ((k, v) as field) :: rest -> (
+      match find k tree.nodes with
+      | None -> if others then field :: go rest else go rest
+      | Some Keep -> field :: go rest
+      | Some Drop -> go rest
+      | Some (Compute _) when not others -> go rest
+      | Some node -> ( match value others node root v with w when w == missing -> go rest | w -> (if w == v then field else (k, w)) :: go rest))
+  in
+  go kvs
+
+and made others tree root kvs =
+  List.filter_map
+    (fun (k, node) ->
+      let wanted = match node with Compute _ when not others -> true | _ -> computes node && Option.is_none (Bson.field k kvs) in
+      if not wanted then None else match value others node root missing with v when v == missing -> None | v -> Some (k, v))
+    tree.nodes
+
+and value others node root v =
+  match node with
+  | Keep -> v
+  | Drop -> missing
+  | Compute f -> f root
+  | Tree tree -> inside others tree root v
+
+and inside others tree root (v : Bson.t) =
+  match v with
+  | Document kvs -> Document (fields others tree root kvs)
+  | Array l -> Array (List.filter_map (fun v -> match inside others tree root v with v when v == missing -> None | v -> Some v) l)
+  | _ when tree.computes -> Document (fields others tree root [])
+  | v -> if others then v else missing
+
 let rec take n = function x :: l when n > 0 -> x :: take (n - 1) l | _ -> []
 let rec drop n = function _ :: l when n > 0 -> drop (n - 1) l | l -> l
 
-let cut skip n l =
-  let len () = List.length l in
-  match skip with
-  | Some s -> take n (drop (if s < 0 then max 0 (len () + s) else s) l)
-  | None -> if n >= 0 then take n l else drop (max 0 (len () + n)) l
+(* [f] gets the first array on the path, and what is left of the path there *)
+let rec array_on path f (v : Bson.t) =
+  match (path, v) with
+  | _, Array l -> f path l
+  | name :: rest, Document kvs -> Bson.Document (List.map (fun ((k, v) as field) -> if String.equal k name then (k, array_on rest f v) else field) kvs)
+  | _ -> v
 
-let missing = Fold.missing
+let rec shorten skip most path l =
+  match path with
+  | [] -> Bson.Array (take most (drop (if skip < 0 then List.length l + skip else skip) l))
+  | _ -> Array (List.map (function Bson.Document _ as d -> array_on path (shorten skip most) d | v -> v) l)
 
-let rec fields ~root ~position mode tree kvs =
-  let kept =
-    List.filter_map
-      (fun ((k, v) as field) ->
-        match List.assoc_opt k tree with
-        | None -> if mode = Include then None else Some field
-        | Some (Compute _) when mode = Include -> None
-        | Some n -> ( match node ~root ~position mode n v with w when w == missing -> None | w -> if w == v then Some field else Some (k, w)))
-      kvs
-  in
-  if not (List.exists (fun (_, n) -> computes n) tree) then kept
-  else
-    let made =
-      List.filter_map
-        (fun (k, n) ->
-          let wanted = match n with Compute _ when mode = Include -> true | n -> computes n && Option.is_none (Bson.field k kvs) in
-          if not wanted then None
-          else match node ~root ~position mode n missing with v when v == missing -> None | v -> Some (k, v))
-        tree
-    in
-    (* a computed _id stays in front *)
-    let ids, made = if mode = Include then List.partition (fun (k, _) -> k = "_id") made else ([], made) in
-    ids @ kept @ made
+let only position _ l =
+  match Option.map (List.nth_opt l) position with
+  | Some (Some e) -> Bson.Array [ e ]
+  | Some None -> refuse 51247 "positional operator '.$' element mismatch"
+  | None -> refuse 51246 "positional operator '.$' couldn't find a matching element in the array"
 
-and node ~root ~position mode n (v : Bson.t) =
-  match (n, v) with
-  | Keep, _ -> v
-  | Drop, _ -> missing
-  | Compute e, _ -> Expr.run e root
-  | Tree tree, Document kvs -> Document (fields ~root ~position mode tree kvs)
-  | Tree tree, Array l ->
-    let makes = computes n in
-    Array
-      (List.filter_map
-         (fun (v : Bson.t) ->
-           match v with
-           | Document _ | Array _ -> Some (node ~root ~position mode n v)
-           | _ when makes -> Some (Bson.Document (fields ~root ~position mode tree []))
-           | v -> if mode = Include then None else Some v)
-         l)
-  | Tree tree, v ->
-    if computes n then Document (fields ~root ~position mode tree []) else if mode = Include then missing else v
-  | Slice (skip, n), Array l -> Array (cut skip n l)
-  | Slice _, v -> v
-  | Element test, Array l -> ( match List.find_opt test l with Some e -> Array [ e ] | None -> missing)
-  | Element _, _ -> missing
-  | Matched, Array l -> (
-    match Option.bind position (List.nth_opt l) with
-    | Some e -> Array [ e ]
-    | None -> refuse 51246 "Executor error during find command :: caused by :: positional operator '.$' couldn't find a matching element in the array")
-  | Matched, v -> v
+let cut position doc (path, how) = array_on path (match how with Slice { skip; most } -> shorten skip most | Matched -> only position) doc
 
 let apply ?position t (doc : Bson.t) =
-  if t.mode <> Include && List.is_empty t.tree then doc
-  else match doc with Document kvs -> Document (fields ~root:doc ~position t.mode t.tree kvs) | v -> v
+  match doc with
+  | Document kvs when t != none ->
+    List.fold_left (cut position) (if t.others && t.tree.nodes = [] then doc else Document (fields t.others t.tree doc kvs)) t.cuts
+  | v -> v
 
-let rec has_matched = function Matched -> true | Tree t -> List.exists (fun (_, n) -> has_matched n) t | _ -> false
-let positional t = List.exists (fun (_, n) -> has_matched n) t.tree
-
-let fields t =
-  if t.mode <> Include || List.exists (fun (_, n) -> computes n) t.tree then None else Some (List.map fst t.tree)
-
-let shows t name =
-  match (t.mode, List.assoc_opt name t.tree) with Include, n -> Option.is_some n | _, Some Drop -> false | _ -> true
+let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
+let fields t = t.reads
+let shows t name = match find name t.tree.nodes with None -> t.others | Some Drop -> false | Some _ -> true
+let keeps t name = match find name t.tree.nodes with None -> t.others | Some Keep -> true | Some _ -> false

@@ -18,7 +18,7 @@ several places are what a MongoDB server is for.
 - A read takes no lock and waits for nobody.
 - Whoever wants to know something asks for it. The engine keeps no statistics on the way.
 - Observers are called without a lock, in the order of the commits.
-- `burrow.core` runs in a browser: no C, no Unix, no Eio, and `re` as its only dependency.
+- `burrow.core` runs in a browser: no C, no Unix, no Eio, and no dependency.
 
 ## The layers
 
@@ -27,6 +27,7 @@ several places are what a MongoDB server is for.
    │        ├──────────── burrow-mongoc    libmongoc; change streams become live queries
    │        ├── burrow.server              MongoDB's protocol
    │        └── burrow                     the engine
+   │              ├── lib/raw              the inner loop, in C
    │              └── lib/lmdb             pages on disk
    └── burrow.core                         values, queries, the collection in memory
 ```
@@ -64,6 +65,21 @@ the transaction's number shows it, and the catalog is read again.
 for. `Reader` follows it. Documents are looked at in their encoded form as long as possible: a filter, a sort, a projection and a pipeline decode only
 the fields they name.
 
+## In C
+
+`lib/raw` does the work of a read where the documents lie, in the map of the file: it walks an index or a collection by the leaf, looks the
+documents up many at a time, tests them, counts, sorts and groups them, and makes OCaml's values of those that are left.
+
+What a query means is written in OCaml, in `lib/core`, and only there. `Matcher.test`, `Sorter.keys`, `Grouping.t` and `Path.t` are data that say
+what is to be done, and C reads them. When it comes to something that it does not know, like a regular expression or a decimal, it says that it is
+not sure, and OCaml decides about that document, or does the whole of it. So a new operator is written once, and told to C when it is worth it.
+`test/raw` gives both the same random documents and selectors and compares.
+
+- A pointer into the map is good until the transaction ends, and in one that writes until its next write. `Store.hold` ties the memory of C to it.
+- A pointer into a value of OCaml does not outlive the call, for the collector moves values.
+- No call works on more than some thousand documents, since the other domains wait for it when they collect garbage.
+- No length that is read from a document is trusted.
+
 ## Live queries
 
 `Observer` keeps what a query has told so far. It is given each change, says whether the document came, changed or went, and only reads the window
@@ -78,6 +94,7 @@ there is one for each database however many queries are observed.
 |---|---|
 | `test/conformance` | The `*.txt` files have questions, and below each what a real `mongod` said. Memory has to give the same answers, with and without indexes; so do the engine, with five kinds of index, and JavaScript. `record.sh` asks again. |
 | `test/contract` | What every kind of database can do, as one program that runs on all of them: memory, disk, `mongod`, and the driver against our own server. |
+| `test/raw` | C against OCaml. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |
 | `test/js` | The browser. |

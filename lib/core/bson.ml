@@ -114,6 +114,17 @@ let compare_int64_float n f =
 
 let compare_float (x : float) y = if x = y then 0 else Float.compare x y
 
+let payload ~subtype data =
+  if subtype <> 2 then data
+  else begin
+    let length = Bytes.create 4 in
+    Bytes.set_int32_le length 0 (Int32.of_int (String.length data));
+    Bytes.to_string length ^ data
+  end
+
+(* of 32 bits, which JavaScript has turned negative *)
+let compare_unsigned a b = Int.compare (a + min_int) (b + min_int)
+
 let rec compare a b =
   match (a, b) with
   | Int x, Int y -> Int.compare x y
@@ -127,15 +138,17 @@ let rec compare a b =
   | Int64 x, Float y -> compare_int64_float x y
   | Float x, Int y -> -compare_int64_float (Int64.of_int y) x
   | Float x, Int64 y -> -compare_int64_float y x
-  | Decimal128 _, (Int _ | Int64 _ | Float _ | Decimal128 _) | (Int _ | Int64 _ | Float _), Decimal128 _ ->
-    Decimal.compare (decimal a) (decimal b)
+  | Decimal128 _, Float y -> Decimal.compare_float (decimal a) y
+  | Float x, Decimal128 _ -> -Decimal.compare_float (decimal b) x
+  | Decimal128 _, (Int _ | Int64 _ | Decimal128 _) | (Int _ | Int64 _), Decimal128 _ -> Decimal.compare (decimal a) (decimal b)
   | Bool x, Bool y -> Bool.compare x y
   | Document x, Document y -> compare_fields x y
   | Array x, Array y -> List.compare compare x y
-  | Timestamp x, Timestamp y -> ( match Int.compare x.t y.t with 0 -> Int.compare x.i y.i | c -> c)
-  | Binary x, Binary y -> (
-    match Int.compare (String.length x.data) (String.length y.data) with
-    | 0 -> ( match Int.compare x.subtype y.subtype with 0 -> String.compare x.data y.data | c -> c)
+  | Timestamp x, Timestamp y -> ( match compare_unsigned x.t y.t with 0 -> compare_unsigned x.i y.i | c -> c)
+  | Binary { subtype; data }, Binary y -> (
+    let data = payload ~subtype data and data' = payload ~subtype:y.subtype y.data in
+    match Int.compare (String.length data) (String.length data') with
+    | 0 -> ( match Int.compare subtype y.subtype with 0 -> String.compare data data' | c -> c)
     | c -> c)
   | Regex x, Regex y -> ( match String.compare x.pattern y.pattern with 0 -> String.compare x.options y.options | c -> c)
   | Code x, Code y -> String.compare x y
@@ -154,7 +167,18 @@ and compare_fields a b =
     | c -> c)
 
 let equal a b = a == b || compare a b = 0
-let same (a : t) b = Stdlib.compare a b = 0
+
+let rec same a b =
+  a == b
+  ||
+  match (a, b) with
+  | String x, String y -> String.equal x y
+  | Int x, Int y -> Int.equal x y
+  | Document x, Document y -> List.equal (fun (k, v) (l, w) -> String.equal k l && same v w) x y
+  | Array x, Array y -> List.equal same x y
+  | Float x, Float y -> Int64.equal (Int64.bits_of_float x) (Int64.bits_of_float y) || (Float.is_nan x && Float.is_nan y)
+  | (Int n, Int64 l | Int64 l, Int n) -> (not (is_int32 n)) && Int64.equal (Int64.of_int n) l
+  | _ -> Stdlib.compare a b = 0
 
 let rec hash v =
   match v with

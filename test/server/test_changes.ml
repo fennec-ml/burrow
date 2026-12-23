@@ -5,7 +5,7 @@ let insert ?(into = "c") id = [ ("insert", s into); ("documents", l [ d [ ("_id"
 let watch ?(from = s "c") ?(more = []) ?(stages = []) run =
   run [ ("aggregate", from); ("pipeline", l (d [ ("$changeStream", d more) ] :: stages)); ("cursor", d []) ]
 
-let next ?(wait = 0) run id = run [ ("getMore", id); ("collection", s "c"); ("maxTimeMS", i wait) ]
+let next ?(from = "c") ?(wait = 0) run id = run [ ("getMore", id); ("collection", s from); ("maxTimeMS", i wait) ]
 let kinds answer = List.map (fun e -> match (get "operationType" e, get "documentKey._id" e) with String k, Null -> k | String k, id -> k ^ " " ^ Bson.to_string id | _ -> "?") (batch answer)
 let same what expected got = check_eq what ~show:(String.concat ", ") ~expected ~got
 
@@ -16,32 +16,72 @@ let%test_unit "what happens to a collection" =
       same "nothing yet" [] (kinds (next run id));
       ignore (run (insert (i 1)));
       ignore (run (insert ~into:"other" (i 5)));
-      ignore (run [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i 1) ]); ("u", d [ ("$set", d [ ("n", i 2) ]) ]) ] ]) ]);
+      let update u = ignore (run [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i 1) ]); ("u", d u) ] ]) ]) in
+      update [ ("$set", d [ ("n", i 2); ("in", d [ ("a", l [ i 1; i 2 ]) ]) ]) ];
+      update [ ("$push", d [ ("in.a", i 3) ]); ("$unset", d [ ("n", i 1) ]) ];
+      update [ ("whole", yes) ];
       ignore (run [ ("delete", s "c"); ("deletes", l [ d [ ("q", d [ ("_id", i 0) ]); ("limit", i 1) ] ]) ]);
       let events = next run id in
-      same "all of it" [ "insert 1"; "update 1"; "delete 0" ] (kinds events);
+      same "all of it" [ "insert 1"; "update 1"; "update 1"; "replace 1"; "delete 0" ] (kinds events);
       is "where" "cursor.nextBatch.0.ns" (d [ ("db", s "t"); ("coll", s "c") ]) events;
-      is "the document" "cursor.nextBatch.1.fullDocument.n" (i 2) events;
-      is "and what is new of it" "cursor.nextBatch.1.updateDescription.updatedFields.n" (i 2) events;
-      is "gone" "cursor.nextBatch.2.fullDocument" Null events;
-      let after n = watch run ~more:[ ("resumeAfter", get (Printf.sprintf "cursor.nextBatch.%d._id" n) events) ] in
-      same "from an event on" [ "update 1"; "delete 0" ] (kinds (after 0));
-      same "from the last" [] (kinds (after 2));
+      is "the document" "cursor.nextBatch.0.fullDocument" (d [ ("_id", i 1); ("n", i 1) ]) events;
+      is "what is new of it" "cursor.nextBatch.1.updateDescription.updatedFields" (d [ ("n", i 2); ("in", d [ ("a", l [ i 1; i 2 ]) ]) ]) events;
+      is "an element" "cursor.nextBatch.2.updateDescription.updatedFields" (d [ ("in.a.2", i 3) ]) events;
+      is "what is gone" "cursor.nextBatch.2.updateDescription.removedFields" (l [ s "n" ]) events;
+      is "not the document, for who has not asked" "cursor.nextBatch.2.fullDocument" Null events;
+      is "another in its place" "cursor.nextBatch.3.fullDocument" (d [ ("_id", i 1); ("whole", yes) ]) events;
+      let after ?more n = watch run ~more:(("resumeAfter", get (Printf.sprintf "cursor.nextBatch.%d._id" n) events) :: Option.to_list more) in
+      same "from an event on" [ "update 1"; "replace 1"; "delete 0" ] (kinds (after 1));
+      same "from the last" [] (kinds (after 4));
+      is "with the document as it is now" "cursor.firstBatch.0.fullDocument" (d [ ("_id", i 1); ("whole", yes) ]) (after 0 ~more:("fullDocument", s "updateLookup"));
       same "from the token of the batch" [] (kinds (watch run ~more:[ ("startAfter", get "cursor.postBatchResumeToken" events) ]));
+      same "from the time of an event" [ "replace 1"; "delete 0" ] (kinds (watch run ~more:[ ("startAtOperationTime", get "cursor.nextBatch.3.clusterTime" events) ]));
       let at seconds = watch run ~more:[ ("startAtOperationTime", Bson.Timestamp { t = int_of_float (Unix.gettimeofday () +. seconds); i = 1 }) ] in
-      check_eq "from a time on" ~show:string_of_int ~expected:4 ~got:(List.length (batch (at (-60.))));
-      same "from later on" [] (kinds (at 60.));
-      same "only some" [ "delete 0" ]
-        (kinds (watch run ~more:[ ("resumeAfter", get "cursor.nextBatch.0._id" events) ] ~stages:[ d [ ("$match", d [ ("operationType", s "delete") ]) ] ]));
+      check_eq "from long ago" ~show:string_of_int ~expected:6 ~got:(List.length (batch (at (-60.))));
+      let later = cursor (at 60.) in
+      let only stage = kinds (watch run ~more:[ ("resumeAfter", get "cursor.nextBatch.0._id" events) ] ~stages:[ d [ stage ] ]) in
+      same "only some" [ "delete 0" ] (only ("$match", d [ ("operationType", s "delete") ]));
+      refused 280 (fun () -> only ("$unset", s "_id"));
+      refused 20 (fun () -> only ("$sort", d [ ("_id", i 1) ]));
       let all = cursor (watch ~from:(i 1) run) in
       ignore (run (insert ~into:"other" (i 6)));
       ignore (run [ ("drop", s "c") ]);
-      same "of the database" [ "insert 6"; "drop" ] (kinds (next run all));
+      same "of the database" [ "insert 6"; "drop" ] (kinds (next run all ~from:"$cmd.aggregate"));
+      same "nothing of it, if it was to begin later" [] (kinds (next run later));
       let last = next run id in
       same "the end" [ "drop"; "invalidate" ] (kinds last);
       is "is one" "cursor.id" (i 0) last;
-      refused 50811 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("_data", s "82") ]); ("startAfter", d []) ] |> fun _ -> watch run ~more:[ ("resumeAfter", d [ ("x", i 1) ]) ]);
-      refused 72 (fun () -> watch run ~more:[ ("fullDocumentBeforeChange", s "required") ]))
+      let from name n = kinds (watch run ~more:[ (name, get (Printf.sprintf "cursor.nextBatch.%d._id" n) last) ]) in
+      same "which comes again after the drop" [ "invalidate" ] (from "resumeAfter" 0);
+      refused 260 (fun () -> from "resumeAfter" 1);
+      let new_one = watch run ~more:[ ("startAfter", get "cursor.nextBatch.1._id" last) ] in
+      same "after which a new one can begin" [] (kinds new_one);
+      ignore (run (insert (i 7)));
+      same "and again, from where it was" [ "insert 7" ] (kinds (watch run ~more:[ ("startAfter", get "cursor.postBatchResumeToken" new_one) ]));
+      refused 40647 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("x", i 1) ]) ]);
+      refused 9 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("_data", s "xy") ]) ]))
+
+let%test_unit "in all databases" =
+  with_server (fun server ->
+      let client = server.connect () in
+      let run ?(db = "t") command = Client.run client ~db command in
+      ignore (run (insert (i 1)));
+      let watch more = run ~db:"admin" [ ("aggregate", i 1); ("pipeline", l [ d [ ("$changeStream", d (("allChangesForCluster", yes) :: more)) ] ]); ("cursor", d []) ] in
+      let id = cursor (watch []) in
+      let next () = run ~db:"admin" [ ("getMore", id); ("collection", s "$cmd.aggregate"); ("maxTimeMS", i 1000) ] in
+      ignore (run ~db:"new" (insert (i 2)));
+      let first = next () in
+      same "of one that is new" [ "insert 2" ] (kinds first);
+      ignore (run (insert (i 3)));
+      ignore (run ~db:"new" (insert (i 4)));
+      ignore (run (insert (i 5)));
+      let second = next () in
+      let second = kinds second @ if List.length (batch second) < 3 then kinds (next ()) else [] in
+      same "one after the other" [ "insert 3"; "insert 4"; "insert 5" ] second;
+      same "each goes on where it was" second (kinds (watch [ ("resumeAfter", get "cursor.nextBatch.0._id" first) ]));
+      ignore (run ~db:"new" [ ("dropDatabase", i 1) ]);
+      same "the end of one is not that of all" [ "drop"; "dropDatabase" ] (kinds (next ()));
+      refused 72 (fun () -> run [ ("aggregate", i 1); ("pipeline", l [ d [ ("$changeStream", d [ ("allChangesForCluster", yes) ]) ] ]); ("cursor", d []) ]))
 
 let%test_unit "it waits for something to happen" =
   with_server (fun server ->
@@ -55,20 +95,33 @@ let%test_unit "it waits for something to happen" =
         (fun () -> same "and no longer" [ "insert 1" ] (kinds (next one id ~wait:10_000)))
         (fun () ->
           Eio_unix.sleep 0.05;
-          refused 12051 (fun () -> next other id);
+          refused 143 (fun () -> next other id);
           ignore (other (insert (i 1)))))
+
+let%test_unit "it hears at once, also of what another process writes" =
+  with_server (fun server ->
+      let one = Client.run (server.connect ()) ~db:"t" and other = Client.run (server.connect ()) ~db:"t" in
+      ignore (one (insert (i 0)));
+      let ids = List.init 50 (fun _ -> cursor (watch one)) in
+      let heard = List.map (fun id -> (Client.run (server.connect ()) ~db:"t", id)) ids in
+      let took = ref 0. in
+      Eio.Fiber.both
+        (fun () -> Eio.Fiber.List.iter (fun (run, id) -> same "every one of them" [ "insert 1" ] (kinds (next run id ~wait:10_000))) heard; took := Unix.gettimeofday () -. !took)
+        (fun () -> Eio_unix.sleep 0.1; took := Unix.gettimeofday (); ignore (other (insert (i 1))));
+      check (Printf.sprintf "it took %.3f s" !took) (!took < 5.))
 
 let%test_unit "what the log does not have any more" =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
-  let e = Burrow.Engine.open_ ~sw ~durability:No_sync ~oplog_keep:5 (directory ()) in
+  let dbs = Burrow.Databases.at ~sw ~durability:No_sync (directory ()) in
+  let e = Burrow.Databases.get dbs "t" in
   let c = Burrow.Engine.collection e "c" in
   let write n = List.iter (fun n -> ignore (Burrow.Engine.insert e c (d [ ("_id", i n) ]))) (List.init n Fun.id) in
+  let open_ more = Changes.open_ dbs (Database "t") (d more) [] in
   write 1;
-  let first = Changes.resume_token (Changes.open_ e ~db:"t" ~only:None (d []) []) in
-  let all = cursor in ignore all;
+  let first = Changes.resume_token (open_ []) in
   ignore (Burrow.Engine.remove e c (d []));
   write 20;
-  refused 286 (fun () -> Changes.open_ e ~db:"t" ~only:None (d [ ("resumeAfter", first) ]) [])
+  check "it goes on while the log does" (List.length (Changes.next (open_ [ ("resumeAfter", first) ]) ~docs:100 ~wait:0. ()) = 21)
 
 let () = exit (run ())

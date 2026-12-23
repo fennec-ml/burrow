@@ -1,17 +1,5 @@
 (* MongoDB's own C driver as a client of a Burrow: it is a judge of the protocol that does not know us. *)
 
-let serve ~env ~sw ?users ?tls () =
-  let port = ref 0 in
-  let net = Eio.Stdenv.net env in
-  Eio.Switch.run (fun sw ->
-      match Eio.Net.listening_addr (Eio.Net.listen ~sw ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))) with
-      | `Tcp (_, p) -> port := p
-      | `Unix _ -> ());
-  let dir = Filename.temp_dir "burrow" "" in
-  Eio.Switch.on_release sw (fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)));
-  Burrow_server.serve ~sw ~net ~addr:(`Tcp (Eio.Net.Ipaddr.V4.loopback, !port)) ?users ?tls (Burrow.Databases.at ~sw ~durability:No_sync dir);
-  !port
-
 let self_signed () =
   Mirage_crypto_rng_unix.use_default ();
   let key = X509.Private_key.generate ~bits:2048 `RSA in
@@ -20,9 +8,17 @@ let self_signed () =
   let certificate = Result.get_ok (X509.Signing_request.sign request ~valid_from:(at (-1.)) ~valid_until:(at 1.) key []) in
   Result.get_ok (Tls.Config.server ~certificates:(`Single ([ certificate ], key)) ())
 
-let users = [ Burrow_server.user "ada" ~password:"love lace"; Burrow_server.user "reader" ~password:"pw" ~roles:[ Read "contract" ] ]
+let users = [ Burrow_server.user "ada" ~password:"love lace"; Burrow_server.user "reader" ~password:"pw" ~roles:[ Burrow_server.Role.read "contract" ] ]
 
-let%test_unit "the contract, through the driver, logged in" =
+let%test_unit "the contract, through the driver" =
+  need_ports ();
+  within (fun env ->
+      Eio.Switch.run @@ fun outer ->
+      let port = serve ~env ~sw:outer ~replica_set:(Burrow_server.replica_set "one") () in
+      Eio.Switch.run @@ fun sw ->
+      Contract.run (Burrow_db.connect ~sw (Printf.sprintf "mongodb://127.0.0.1:%d/contract?replicaSet=one&serverSelectionTimeoutMS=3000" port)) ~settle)
+
+let%test_unit "logged in, and without transactions" =
   need_ports ();
   within (fun env ->
       Eio.Switch.run @@ fun outer ->
@@ -37,7 +33,7 @@ let%test_unit "the contract, through the driver, logged in" =
       check_eq "a reader reads" ~expected:1 ~got:(Burrow_db.count read_only (d []));
       refused 13 (fun () -> Burrow_db.insert read_only (d []));
       let stranger = Burrow_db.collection (connect "ada:wrong") "c" in
-      check_raises "a wrong password" (function Client.Unreachable _ -> true | _ -> false) (fun () -> Burrow_db.insert stranger (d [])))
+      refused 18 (fun () -> Burrow_db.insert stranger (d [])))
 
 let%test_unit "encrypted" =
   need_ports ();

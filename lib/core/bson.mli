@@ -76,6 +76,10 @@ val decimal : t -> Decimal.t
 val is_int32 : int -> bool
 (** Whether MongoDB would store this [Int] in 32 bits. A larger one is an int64 there. *)
 
+val payload : subtype:int -> string -> string
+(** The bytes of a [Binary] as MongoDB stores and compares them. In subtype 2, which is old, the length of the data comes
+    first once more. *)
+
 (** {2 Order} *)
 
 val compare : t -> t -> int
@@ -86,7 +90,8 @@ val equal : t -> t -> bool
 (** [equal a b] is [compare a b = 0]: [Int 1] equals [Float 1.0]. *)
 
 val same : t -> t -> bool
-(** Equal down to the kinds of the numbers, so [Int 1] and [Float 1.0] are not the same: there is nothing to write or to tell. *)
+(** Whether they are stored alike, so [Int 1] and [Float 1.0] are not the same, and neither are the two zeros. If they are,
+    there is nothing to write or to tell. *)
 
 val hash : t -> int
 (** Equal values have equal hashes. *)

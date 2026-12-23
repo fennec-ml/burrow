@@ -5,33 +5,54 @@
         Query.Aggregate.compile
           [ Bson.doc [ ("$match", Bson.doc [ ("active", Bson.bool true) ]) ]; Bson.doc [ ("$sortByCount", Bson.str "$city") ] ]
       in
-      List.of_seq (Query.Aggregate.run by_city (List.to_seq people))
+      Query.Aggregate.run by_city (List.to_seq people)
     ]}
 
-    Documents flow through one at a time where the stages allow it, so a [$limit] ends the reading. *)
+    Every stage of MongoDB's that works on documents is here. They flow through one at a time where a stage allows it, so that
+    nothing holds all of them that need not, and a [$limit] ends the reading. *)
 
 type t
 
-type read = string -> Bson.t -> Bson.t Seq.t
-(** The documents of another collection that match a selector, for [$lookup], [$graphLookup] and [$unionWith]. *)
-
-val compile : ?vars:Expr.vars -> ?read:read -> Bson.t list -> t
-(** Every stage of MongoDB's that works on documents. Without [read] the other collections are empty.
+val compile : ?vars:Expr.vars -> ?indexes:Key.spec list -> Bson.t list -> t
+(** Reads all the stages, checks that each stands where it may, and arranges them as {!Pipeline.arrange} says.
+    @param indexes those of the collection, one of which tells [$geoNear] the field
     @raise Refused.Refused *)
 
-val run : t -> Bson.t Seq.t -> Bson.t Seq.t
-(** To be consumed once.
-    @raise Refused.Refused while it is consumed, where MongoDB fails on a document *)
+val run : ?most:int -> ?pace:(unit -> unit) -> ?read:(string -> Bson.t -> Bson.t Seq.t) -> t -> Bson.t Seq.t -> Bson.t list
+(** All that comes out, but for what {!output} says of it.
+    @param most see {!Flow.run}
+    @param pace called for each document that a stage gives, by who wants to end what takes too long, or let others go on
+    @param read the documents of another collection that match a selector, for [$lookup] and its like; without it there are none
+    @raise Refused.Refused where MongoDB fails on a document *)
 
-val update : ?vars:Expr.vars -> Bson.t list -> Bson.t -> Bson.t
-(** An update given as a pipeline: only the stages that turn one document into one. *)
+val documents : ?vars:Expr.vars -> Bson.t -> Bson.t Seq.t
+(** What [$documents] gives, which stands in the place of a collection: the stages after it are {!run} over them.
+    @raise Refused.Refused if that is not an array of documents *)
+
+val output : t -> Output.t option
+(** Of a last stage [$out] or [$merge]. *)
 
 (** {2 For a storage engine} *)
 
-type head = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option; rest : Bson.t list }
+type find = Pipeline.find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 
-val fields : Bson.t list -> string list option
-(** The top-level fields that a pipeline reads; [None] for the whole document. *)
+val split : t -> find * t
+(** The first stages as a find that an index can answer, and the others. *)
 
-val split : Bson.t list -> head
-(** The first stages as a find that an index can answer, and the rest. *)
+val of_find : ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> Bson.t -> Bson.t list
+(** The stages that do the same as a find with this selector. An order as [{$natural: 1}] is none that a stage could make. *)
+
+val is_empty : t -> bool
+(** Whether documents come out as they go in. *)
+
+val fields : t -> string list option
+(** The top-level fields that it asks for; [None] for the whole document. *)
+
+val grouping : t -> (Grouping.t * t) option
+(** If it begins with a [$group] that can be done where the documents lie: that, and the stages after it. *)
+
+val counted : t -> (Bson.t * int ref) list * t
+(** The same, and its stages as they were arranged, each with how many documents came to it. *)
+
+val goes_one_by_one : t -> bool
+(** Whether each document goes its own way, so that some of them can go through now and others later. *)

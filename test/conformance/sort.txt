@@ -1,0 +1,93 @@
+# In which order a find gives the documents "lists", which have arrays where it sorts.
+
+# An array counts with one element, the smallest going up and the largest going down; one inside of it is a value.
+{"sort":{"n":1,"_id":1}}
+=> [{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"8"},{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"9"},{"$numberInt":"7"}]
+{"sort":{"n":-1,"_id":1}}
+=> [{"$numberInt":"3"},{"$numberInt":"5"},{"$numberInt":"7"},{"$numberInt":"9"},{"$numberInt":"1"},{"$numberInt":"6"},{"$numberInt":"4"},{"$numberInt":"8"},{"$numberInt":"2"}]
+{"sort":{"a":1,"_id":1}}
+=> [{"$numberInt":"5"},{"$numberInt":"9"},{"$numberInt":"6"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"3"},{"$numberInt":"8"},{"$numberInt":"7"}]
+{"sort":{"a.b":1,"_id":1}}
+=> [{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"9"},{"$numberInt":"8"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"3"}]
+{"sort":{"a.b":-1,"_id":1}}
+=> [{"$numberInt":"8"},{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"9"}]
+
+# Several fields in one array are those of the same element.
+{"sort":{"a.b":1,"a.c":1,"_id":1}}
+=> [{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"9"},{"$numberInt":"8"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"3"}]
+{"sort":{"a.b":-1,"a.c":1,"_id":1}}
+=> [{"$numberInt":"8"},{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"2"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"9"}]
+{"sort":{"a.c":1,"a.b":-1,"_id":1}}
+=> [{"$numberInt":"3"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"9"},{"$numberInt":"2"},{"$numberInt":"1"},{"$numberInt":"4"},{"$numberInt":"8"}]
+{"sort":{"a":-1,"a.b":1,"_id":1}}
+=> [{"$numberInt":"7"},{"$numberInt":"8"},{"$numberInt":"6"},{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"9"},{"$numberInt":"5"}]
+{"q":{"n":{"$exists":true}},"sort":{"a.c":-1,"a.b":1,"_id":-1},"skip":2,"limit":3}
+=> [{"$numberInt":"6"},{"$numberInt":"4"},{"$numberInt":"9"}]
+
+# An array that a number names stays whole, unless it is empty. The number cannot be a field of the elements as well.
+{"q":{"_id":{"$ne":7}},"sort":{"n.0":1,"_id":1}}
+=> [{"$numberInt":"5"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"8"},{"$numberInt":"1"},{"$numberInt":"9"},{"$numberInt":"3"}]
+{"q":{"_id":{"$ne":7}},"sort":{"n.0":-1,"_id":1}}
+=> [{"$numberInt":"3"},{"$numberInt":"9"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"8"},{"$numberInt":"5"}]
+{"q":{"_id":{"$ne":7}},"sort":{"n.0":1,"n.0.1":-1,"_id":1}}
+=> [{"$numberInt":"5"},{"$numberInt":"2"},{"$numberInt":"4"},{"$numberInt":"6"},{"$numberInt":"8"},{"$numberInt":"1"},{"$numberInt":"9"},{"$numberInt":"3"}]
+{"sort":{"n.5":1,"_id":1}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"8"},{"$numberInt":"9"}]
+{"sort":{"n.0":1}}
+=> {"error":{"$numberInt":"16746"}}
+
+# Two arrays side by side, in a document that is found
+{"sort":{"a":1,"n":1}}
+=> {"error":{"$numberInt":"2"}}
+{"sort":{"m":1,"a.b":1}}
+=> {"error":{"$numberInt":"2"}}
+{"q":{"_id":{"$in":[4,6,9]}},"sort":{"a":1,"n":1}}
+=> [{"$numberInt":"9"},{"$numberInt":"6"},{"$numberInt":"4"}]
+{"q":{"_id":3},"sort":{"n.0":1,"n.1":1}}
+=> [{"$numberInt":"3"}]
+
+# As they lie there
+{"sort":{"$natural":1}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"8"},{"$numberInt":"9"}]
+{"sort":{"$natural":-1},"skip":1,"limit":2}
+=> [{"$numberInt":"8"},{"$numberInt":"7"}]
+{"q":{"_id":{"$gt":3}},"sort":{"$natural":-1}}
+=> [{"$numberInt":"9"},{"$numberInt":"8"},{"$numberInt":"7"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"4"}]
+{"sort":{"$natural":2}}
+=> {"error":{"$numberInt":"2"}}
+{"sort":{"$natural":1,"_id":1}}
+=> {"error":{"$numberInt":"2"}}
+
+# What is no order
+{"sort":{}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"8"},{"$numberInt":"9"}]
+{"sort":{"_id":-1.9}}
+=> [{"$numberInt":"9"},{"$numberInt":"8"},{"$numberInt":"7"},{"$numberInt":"6"},{"$numberInt":"5"},{"$numberInt":"4"},{"$numberInt":"3"},{"$numberInt":"2"},{"$numberInt":"1"}]
+{"sort":{"_id":0.5}}
+=> {"error":{"$numberInt":"15975"}}
+{"sort":{"_id":2}}
+=> {"error":{"$numberInt":"15975"}}
+{"sort":{"_id":true}}
+=> {"error":{"$numberInt":"15974"}}
+{"sort":{"_id":{"a":1}}}
+=> {"error":{"$numberInt":"17312"}}
+{"sort":{"_id":{"$meta":"textScore"}}}
+=> {"error":{"$numberInt":"40218"}}
+{"sort":{"_id":{"$meta":"x"}}}
+=> {"error":{"$numberInt":"31138"}}
+{"sort":{"":1}}
+=> {"error":{"$numberInt":"40352"}}
+{"sort":{"a.":1}}
+=> {"error":{"$numberInt":"40353"}}
+{"sort":{"a..b":1}}
+=> {"error":{"$numberInt":"15998"}}
+{"sort":{"$a":1}}
+=> {"error":{"$numberInt":"16410"}}
+{"sort":{"a.$id":1,"_id":1}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"},{"$numberInt":"6"},{"$numberInt":"7"},{"$numberInt":"8"},{"$numberInt":"9"}]
+
+# The first thing that is wrong: the selector, the projection, the sort
+{"q":{"$x":1},"fields":{"":1},"sort":{"":1}}
+=> {"error":{"$numberInt":"2"}}
+{"fields":{"":1},"sort":{"a":2}}
+=> {"error":{"$numberInt":"40352"}}

@@ -1,152 +1,159 @@
 open Query
-module Docs = Map.Make (Int)
-module By_value = Map.Make (Bson)
-module Places = Set.Make (Int)
 
 type doc = Bson.t
 type change_op = Insert | Update | Remove
-type change = { op : change_op; id : string; new_doc : doc option; old_doc : doc option }
-
-(* the key is an array of one value per field, which sorts right behind its beginnings *)
-type index = { spec : Key.spec; entries : Places.t By_value.t }
+type change = { op : change_op; id : string; place : int; new_doc : doc option; old_doc : doc option }
 
 (* Everything a collection holds, as one value that never changes: a reader takes it and needs no lock, and a transaction
-   keeps the old one. A document's number is its place in the order of insertion. *)
+   keeps the old one. *)
 type snapshot = {
-  docs : doc Docs.t;
-  ids : int By_value.t;
-  next : int;
+  docs : Docs.t;
+  ids : Entries.t;
   version : int;
-  indexes : (string * index) list;
+  indexes : Indexes.t option;
   validator : (Bson.t * Matcher.t) option;
 }
 
-type t = { writing : Mutex.t; state : snapshot Atomic.t; fan : (int * change) Fanout.t; gen_id : unit -> string }
+type t = { number : int; writing : Mutex.t; state : snapshot Atomic.t; live : Live.t; gen_id : unit -> string }
 
-let empty = { docs = Docs.empty; ids = By_value.empty; next = 0; version = 0; indexes = []; validator = None }
-
-let create ?(gen_id = fun () -> Id.random_id ()) () =
-  { writing = Mutex.create (); state = Atomic.make empty; fan = Fanout.create (); gen_id }
+let empty = { docs = Docs.empty; ids = Entries.empty; version = 0; indexes = None; validator = None }
+let made = Atomic.make 0
+let holding state gen_id = { number = Atomic.fetch_and_add made 1; writing = Mutex.create (); state = Atomic.make state; live = Live.create (); gen_id }
+let create ?(gen_id = fun () -> Id.random_id ()) () = holding empty gen_id
 
 (* The events go into the queue together with the new state, and out to the observers after the lock. *)
+let become t state events =
+  let version = state.version + 1 in
+  Atomic.set t.state { state with version };
+  let fan = Live.fan t.live in
+  if Fanout.count fan > 0 then List.iter (fun written -> Fanout.enqueue fan (Live.Written { written with at = version })) events
+
 let commit t f =
   let result =
     Mutex.protect t.writing (fun () ->
         let state, events, result = f (Atomic.get t.state) in
-        let version = state.version + 1 in
-        Atomic.set t.state { state with version };
-        List.iter (fun e -> Fanout.enqueue t.fan (version, e)) events;
+        become t state events;
         result)
   in
-  Fanout.pump t.fan;
+  Fanout.pump (Live.fan t.live);
   result
 
 let changing t f = commit t (fun s -> (f s, [], ()))
 
+type handle = { stop : unit -> unit }
+
+let listen t f =
+  let fan = Live.fan t.live in
+  let sub = Fanout.subscribe fan (function Live.Written w -> f w | Many _ | Again _ -> ()) in
+  { stop = (fun () -> Fanout.unsubscribe fan sub) }
+
 (* ---- indexes ------------------------------------------------------------------ *)
 
-let forget at doc (name, index) =
-  let without entries key =
-    By_value.update (Bson.Array key)
-      (function Some set -> ( match Places.remove at set with s when Places.is_empty s -> None | s -> Some s) | None -> None)
-      entries
-  in
-  (name, { index with entries = List.fold_left without index.entries (Key.of_document index.spec doc) })
+let specs s = Option.fold ~none:[] ~some:Indexes.specs s.indexes
 
-let remember ~check at doc (name, index) =
-  let with_ entries key =
-    let add = function
-      | None -> Some (Places.singleton at)
-      | Some set ->
-        if check && index.spec.unique && not (Places.is_empty (Places.remove at set)) then Refused.duplicate ~index:name key;
-        Some (Places.add at set)
-    in
-    By_value.update (Bson.Array key) add entries
-  in
-  (name, { index with entries = List.fold_left with_ index.entries (Key.of_document index.spec doc) })
+let ensure_index ?partial ?expire_after ?options t ~name ~keys ~unique ~sparse =
+  let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options keys in
+  changing t (fun s -> if Key.known spec (specs s) then s else { s with indexes = Some (Indexes.add s.indexes spec (Docs.to_seq (Fun.const true) s.docs)) })
 
-let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
-  let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after keys in
-  changing t (fun s ->
-      if Key.known spec (List.map (fun (_, i) -> i.spec) s.indexes) then s
-      else { s with indexes = Docs.fold (remember ~check:true) s.docs (name, { spec; entries = By_value.empty }) :: s.indexes })
-
-let drop_index t ~name = changing t (fun s -> { s with indexes = List.remove_assoc name s.indexes })
-let index_names t = List.map fst (Atomic.get t.state).indexes
+let drop_index t ~name = changing t (fun s -> { s with indexes = Option.bind s.indexes (fun i -> Indexes.drop i name) })
+let indexes t = specs (Atomic.get t.state)
+let index_names t = List.map (fun (i : Key.spec) -> i.name) (indexes t)
 
 (* ---- reading --------------------------------------------------------------------- *)
 
-let of_value index v =
-  By_value.to_seq_from (Bson.Array [ v ]) index.entries
-  |> Seq.take_while (function Bson.Array (w :: _), _ -> Bson.equal v w | _ -> false)
-  |> Seq.fold_left (fun all (_, set) -> Places.union all set) Places.empty
+let place_of s id = Entries.find (Key_codec.encode id) s.ids
 
-(* the places where a selector can match, if an index or the _id says so *)
-let candidates s selector =
-  let rec look = function
-    | Matcher.Field ("_id", Eq v) -> Some (match By_value.find_opt v s.ids with Some at -> Places.singleton at | None -> Places.empty)
-    | Field ("_id", In (vs, [])) -> Some (Array.fold_left (fun all v -> match By_value.find_opt v s.ids with Some at -> Places.add at all | None -> all) Places.empty vs)
-    | Field (name, Eq v) -> by_index name [| v |]
-    | Field (name, In (vs, [])) -> by_index name vs
-    | And l -> List.find_map look l
-    | _ -> None
-  and by_index name vs =
-    (* an index knows the elements of an array and not the array, and a sparse one does not know what is missing *)
-    let usable (_, i) =
-      match i.spec.fields with
-      | field :: _ when i.spec.kind = Ordered && i.spec.partial = None ->
-        field.name = name && Array.for_all (function Bson.Array _ -> false | Null -> not i.spec.sparse | _ -> true) vs
-      | _ -> false
-    in
-    Option.map
-      (fun (_, i) -> Array.fold_left (fun all v -> Places.union all (of_value i v)) Places.empty vs)
-      (List.find_opt usable s.indexes)
+(* where the documents of these ids are, if a selector says so *)
+let rec by_id s (node : Matcher.node) =
+  match node with
+  | Field ("_id", Eq v) -> Some (Option.to_list (place_of s v))
+  | Field ("_id", In (vs, [])) -> Some (List.sort_uniq Int.compare (List.filter_map (place_of s) (Array.to_list vs)))
+  | And l -> List.find_map (by_id s) l
+  | _ -> None
+
+let look ?(reading = true) s selector order ~wanted : Indexes.found =
+  let backwards = Sorter.backwards order and node = Matcher.node selector in
+  let of_places places : Indexes.found =
+    { docs = List.to_seq (List.map (fun at -> (at, Docs.find s.docs at)) places);
+      sorted = false;
+      exact = (match node with Field _ -> true | _ -> false);
+      count = (fun () -> List.length places);
+      stages = (fun () -> Bson.doc [ ("stage", Bson.str "IDHACK") ]) }
   in
-  look (Matcher.node selector)
+  let of_index () = Option.bind s.indexes (fun (i : Indexes.t) -> i.find ~ids:s.ids ~docs:s.docs selector order ~reading ~wanted) in
+  match if backwards then None else match by_id s node with Some places -> Some (of_places places) | None -> of_index () with
+  | Some found -> found
+  | None ->
+    let docs = Docs.to_seq ~backwards (Matcher.matches selector) s.docs in
+    let direction = if backwards then "backward" else "forward" in
+    { docs;
+      sorted = false;
+      exact = true;
+      count = (fun () -> if Matcher.is_all selector then Entries.size s.ids else Seq.length docs);
+      stages = (fun () -> Bson.doc [ ("stage", Bson.str "COLLSCAN"); ("direction", Bson.str direction) ]) }
 
-let matching s selector =
-  let docs =
-    match candidates s selector with
-    | Some places -> Seq.filter_map (fun at -> Option.map (fun d -> (at, d)) (Docs.find_opt at s.docs)) (Places.to_seq places)
-    | None -> Docs.to_seq s.docs
-  in
-  if Matcher.is_all selector then docs else Seq.filter (fun (_, d) -> Matcher.matches selector d) docs
+(* those that match, after the first [skip] of them and no more than [limit] *)
+let rec part keep ~skip ~limit docs () =
+  if limit = 0 then Seq.Nil
+  else
+    match docs () with
+    | Seq.Nil -> Seq.Nil
+    | Cons ((_, doc), rest) when not (keep doc) -> part keep ~skip ~limit rest ()
+    | Cons (_, rest) when skip > 0 -> part keep ~skip:(skip - 1) ~limit rest ()
+    | Cons (found, rest) -> Seq.Cons (found, part keep ~skip ~limit:(limit - 1) rest)
 
-type cursor = { coll : t; query : Observer.query }
+let matching selector (found : Indexes.found) ~skip ~limit =
+  if found.exact && skip = 0 && limit = max_int then found.docs
+  else part (if found.exact then Fun.const true else Matcher.matches selector) found.docs ~skip ~limit
 
-let of_query coll q = { coll; query = Observer.query q }
+type cursor = { coll : t; asked : Backend.query; query : Observer.query }
+
+let of_query coll asked = { coll; asked; query = Observer.query asked }
 let find t ?selector ?sort ?skip ?limit ?fields () = of_query t (Backend.query ?selector ?sort ?skip ?limit ?fields ())
 
-let window s { query = cur; _ } =
-  let docs = Seq.map snd (matching s cur.selector) in
-  let docs =
-    match Matcher.nearest cur.selector with
-    | Some distance when Sorter.fields cur.order = [] ->
-      List.of_seq docs |> List.map (fun d -> (distance d, d)) |> List.stable_sort (fun (a, _) (b, _) -> Float.compare a b)
-      |> List.to_seq |> Seq.map snd
-    | _ when Sorter.fields cur.order = [] -> docs
-    | _ -> List.to_seq (Sorter.sort ?limit:(if cur.limit = 0 then None else Some (cur.skip + cur.limit)) cur.order (List.of_seq docs))
-  in
-  let docs = if cur.skip = 0 then docs else Seq.drop cur.skip docs in
-  if cur.limit = 0 then docs else Seq.take cur.limit docs
+let from_near_to_far s ~limit (near : Matcher.near) =
+  let nearest = Best.make limit (fun (a, _) (b, _) -> Float.compare a b) and distance = Matcher.distance near in
+  let add ((_, doc) as placed) = let d = distance doc in if Geo.is_in_range near.centre d then Best.add nearest (d, placed) in
+  Seq.iter add (matching near.others (look s near.others Sorter.none ~wanted:max_int) ~skip:0 ~limit:max_int);
+  List.map snd (Best.list nearest)
 
+(* what a query finds, each document with its place *)
+let placed s (q : Observer.query) =
+  let wanted = Observer.wanted q in
+  let part_of docs = part (Fun.const true) ~skip:q.skip ~limit:(wanted - q.skip) (List.to_seq docs) in
+  match Matcher.near q.selector with
+  | Some near when Sorter.fields q.order = [] -> part_of (from_near_to_far s near ~limit:wanted)
+  | _ ->
+    let found = look s q.selector q.order ~wanted in
+    if found.sorted || Sorter.fields q.order = [] then matching q.selector found ~skip:q.skip ~limit:(wanted - q.skip)
+    else part_of (Sorter.sort_by ~limit:wanted q.order snd (matching q.selector found ~skip:0 ~limit:max_int))
+
+let window s cur = Seq.map snd (placed s cur.query)
+let listed s cur = List.map snd (List.of_seq (placed s cur.query))
+let query cur = cur.query
 let project cur doc = Observer.project cur.query doc
 let state cur = Atomic.get cur.coll.state
-let fetch cur = List.of_seq (Seq.map (project cur) (window (state cur) cur))
-let selected cur = matching (state cur) cur.query.selector
-let count cur = if Matcher.is_all cur.query.selector then Docs.cardinal (state cur).docs else Seq.length (selected cur)
-let is_empty cur = Seq.is_empty (selected cur)
+let rows cur = List.of_seq (placed (state cur) cur.query)
+let fetch cur = List.map (project cur) (listed (state cur) cur)
+
+(* all that match the selector, whatever the rest of the query says *)
+let selected cur = placed (state cur) { cur.query with order = Sorter.none; skip = 0; limit = 0 }
+
+let count cur =
+  let selector = cur.query.selector in
+  let found = look (state cur) selector Sorter.none ~reading:false ~wanted:max_int in
+  if found.exact then found.count () else Seq.length (matching selector found ~skip:0 ~limit:max_int)
+
+let is_empty cur = Seq.is_empty (placed (state cur) { cur.query with order = Sorter.none; skip = 0; limit = 1 })
 let for_each cur f = List.iter f (fetch cur)
 let map cur f = List.map f (fetch cur)
+let explain cur = (look (state cur) cur.query.selector cur.query.order ~wanted:(Observer.wanted cur.query)).stages ()
 let first cur = Option.map (fun (d, _) -> project cur d) (Seq.uncons (window (state cur) { cur with query = { cur.query with limit = 1 } }))
 let find_one t ?selector ?sort ?skip ?fields () = first (find t ?selector ?sort ?skip ?fields ())
+
 let distinct t ~key ?selector () =
-  let path = Path.parse key and values = Fold.add_to_set () in
   let cur = find t ?selector () in
-  Seq.iter
-    (fun d -> Path.keys path d (function Some v when v != Path.empty -> values.add v | _ -> ()))
-    (window (state cur) cur);
-  match values.result () with Array l -> l | _ -> []
+  Distinct.values (Path.parse key) (Seq.map snd (selected cur))
 
 (* ---- writing ------------------------------------------------------------------------ *)
 
@@ -156,155 +163,206 @@ let set_validator t v =
 
 let valid s doc = match s.validator with None -> true | Some (_, m) -> Matcher.matches m doc
 let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
-let event op ?new_doc ?old_doc doc = { op; id = Diff.id_to_string (id_of doc); new_doc; old_doc }
+
+let inserted place doc = Live.written ~place ~after:doc ()
+let updated place old doc = Live.written ~place ~before:old ~after:doc ()
+let removed place old = Live.written ~place ~before:old ()
 
 let with_id t doc =
   match Bson.get doc "_id" with
-  | Some id -> Id.check id; doc
+  | Some id -> Id.check id; Id.first doc
   | None -> Bson.Document (("_id", String (t.gen_id ())) :: Bson.fields doc)
 
-let store s at doc = { s with docs = Docs.add at doc s.docs; indexes = List.map (remember ~check:true at doc) s.indexes }
+let move s at ?before ?after () = Option.map (fun (i : Indexes.t) -> i.move ~at ~before ~after) s.indexes
+let replacing s at before after = { s with docs = Docs.replace at after s.docs; indexes = move s at ~before ~after () }
 
-let replacing s at old doc = store { s with indexes = List.map (forget at old) s.indexes } at doc
+let placing s key doc = { s with docs = Docs.add doc s.docs; ids = Entries.add key (Docs.next s.docs) s.ids; indexes = move s (Docs.next s.docs) ~after:doc () }
 
 let adding s doc =
-  let id = id_of doc in
-  if By_value.mem id s.ids then Refused.duplicate ~index:"_id_" [ id ];
+  Limits.check doc;
   if not (valid s doc) then Refused.invalid doc;
-  let s' = store s s.next doc in
-  { s' with ids = By_value.add id s.next s'.ids; next = s.next + 1 }
+  let id = id_of doc in
+  let key = Key_codec.encode id in
+  if Entries.find key s.ids <> None then Refused.duplicate ~index:"_id_" [ id ];
+  placing s key doc
 
 let insert t doc =
   commit t (fun s ->
-      let doc = with_id t doc in
-      (adding s doc, [ event Insert ~new_doc:doc doc ], Diff.id_to_string (id_of doc)))
+      let doc = Calendar.stamp (with_id t doc) in
+      (adding s doc, [ inserted (Docs.next s.docs) doc ], Diff.id_to_string (id_of doc)))
 
 let put t doc =
   commit t (fun s ->
       let doc = with_id t doc in
-      match By_value.find_opt (id_of doc) s.ids with
-      | None -> (adding s doc, [ event Insert ~new_doc:doc doc ], ())
+      match place_of s (id_of doc) with
+      | None -> (adding s doc, [ inserted (Docs.next s.docs) doc ], ())
       | Some at ->
-        let old = Docs.find at s.docs in
+        let old = Docs.find s.docs at in
         if Bson.same old doc then (s, [], ())
-        else (replacing s at old doc, [ event Update ~new_doc:doc ~old_doc:old doc ], ()))
+        else (replacing s at old doc, [ updated at old doc ], ()))
 
-let update t ?(multi = false) ?(upsert = false) ?filters selector change =
-  let selector = Matcher.compile selector and change = Modifier.compile ?filters change in
-  let positional = Modifier.positional change in
+(* the documents a query finds, changed: each as it was, if it was there, and as it is *)
+let rewrite t ?insert (q : Observer.query) change =
   commit t (fun s ->
-      let found = matching s selector in
-      let found = List.of_seq (if multi then found else Seq.take 1 found) in
-      if found = [] && upsert then
-        let doc = with_id t (Modifier.insert change selector) in
-        (adding s doc, [ event Insert ~new_doc:doc doc ], 1)
-      else
-        let one (s, events) (at, old) =
-          let doc = Modifier.apply ?position:(if positional then Matcher.position selector old else None) change old in
-          if doc == old then (s, events)
+      match (List.of_seq (placed s q), insert) with
+      | [], Some insert ->
+        let doc = with_id t (insert ()) in
+        (adding s doc, [ inserted (Docs.next s.docs) doc ], [ (None, doc) ])
+      | found, _ ->
+        let one (s, events, changed) (at, old) =
+          let doc = change old in
+          let changed = (Some old, doc) :: changed in
+          if doc == old then (s, events, changed)
           else begin
+            Limits.check doc;
             (* what was not valid before may stay so *)
             if valid s old && not (valid s doc) then Refused.invalid doc;
-            (replacing s at old doc, event Update ~new_doc:doc ~old_doc:old doc :: events)
+            (replacing s at old doc, updated at old doc :: events, changed)
           end
         in
-        let s, events = List.fold_left one (s, []) found in
-        (s, List.rev events, List.length found))
+        let s, events, changed = List.fold_left one (s, [], []) found in
+        (s, List.rev events, List.rev changed))
+
+let modify t ?(upsert = false) ?filters query change =
+  let change = Modifier.compile ?filters change in
+  let q = Observer.query query in
+  if upsert then Modifier.check_upsert q.selector;
+  let position = if Modifier.positional change then Matcher.position q.selector else fun _ -> None in
+  let insert = if upsert then Some (fun () -> Modifier.insert change q.selector) else None in
+  rewrite t ?insert q (fun old -> Modifier.apply ?position:(position old) change old)
+
+let one_or_all ~multi selector = Backend.query ~selector ~limit:(if multi then 0 else 1) ()
+let update t ?(multi = false) ?upsert ?filters selector change = List.length (modify t ?upsert ?filters (one_or_all ~multi selector) change)
 
 let removing (s, events) (at, old) =
-  ( { s with docs = Docs.remove at s.docs; ids = By_value.remove (id_of old) s.ids; indexes = List.map (forget at old) s.indexes },
-    event Remove ~old_doc:old old :: events )
+  ( { s with docs = Docs.remove at s.docs; ids = Entries.remove (Key_codec.encode (id_of old)) at s.ids; indexes = move s at ~before:old () },
+    removed at old :: events )
 
-let remove t selector =
-  let selector = Matcher.compile selector in
+let take t query =
+  let q = Observer.query query in
   commit t (fun s ->
-      let found = List.of_seq (matching s selector) in
+      let found = List.of_seq (placed s q) in
       let s, events = List.fold_left removing (s, []) found in
-      (s, List.rev events, List.length found))
+      (s, List.rev events, List.map snd found))
+
+let remove t selector = List.length (take t (Backend.query ~selector ()))
 
 let remove_id t id =
+  let object_id = match Codec.object_id_bytes id with _ -> [ Bson.Object_id id ] | exception Invalid_argument _ -> [] in
   commit t (fun s ->
-      let known = List.find_map (fun id -> By_value.find_opt id s.ids) [ Bson.String id; Object_id id ] in
-      match known with
+      match List.find_map (place_of s) (Bson.String id :: object_id) with
       | None -> (s, [], false)
       | Some at ->
-        let s, events = removing (s, []) (at, Docs.find at s.docs) in
+        let s, events = removing (s, []) (at, Docs.find s.docs at) in
         (s, events, true))
 
-(* ---- transactions -------------------------------------------------------------------- *)
+(* ---- going back ---------------------------------------------------------------------- *)
 
 let tx_snapshot t = Atomic.get t.state
 
 let tx_restore t before =
   commit t (fun now ->
-      let undo _ is was =
-        match (is, was) with
-        | Some d, None -> Some (event Remove ~old_doc:d d)
-        | None, Some d -> Some (event Insert ~new_doc:d d)
-        | Some d, Some e when d != e -> Some (event Update ~new_doc:e ~old_doc:d e)
-        | _ -> None
+      let undo (at, (is, was)) =
+        if was == Bson.Null then removed at is else if is == Bson.Null then inserted at was else updated at is was
       in
-      ({ before with version = now.version }, List.map snd (Docs.bindings (Docs.merge undo now.docs before.docs)), ()))
+      ({ before with version = now.version }, List.map undo (Docs.changes now.docs before.docs), ()))
+
+(* ---- drafts --------------------------------------------------------------------------- *)
+
+(* [log] is what was written into it, the last first *)
+type draft = { original : t; view : t; since : snapshot; log : Live.written list ref }
+
+let draft original =
+  let since = Atomic.get original.state and log = ref [] in
+  let view = holding since original.gen_id in
+  ignore (listen view (fun written -> log := written :: !log));
+  { original; view; since; log }
+
+let view d = d.view
+
+exception Conflict
+
+module Places = Map.Make (Int)
+
+let same_rules a b = a.validator == b.validator && List.equal ( == ) (specs a) (specs b)
+
+(* One change once more, where others may have written meanwhile. [places] has the new ones of documents that are new. *)
+let again (s, places, events) (w : Live.written) =
+  let at = Option.value ~default:w.place (Places.find_opt w.place places) in
+  let is_there old = Docs.find s.docs at == old in
+  match (w.before, w.after) with
+  | None, Some doc when place_of s w.id = None ->
+    let place = Docs.next s.docs in
+    (placing s (Key_codec.encode w.id) doc, Places.add w.place place places, { w with place } :: events)
+  | Some old, Some doc when is_there old -> (replacing s at old doc, places, { w with place = at } :: events)
+  | Some old, None when is_there old -> (fst (removing (s, []) (at, old)), places, { w with place = at } :: events)
+  | _ -> raise Conflict
+
+(* what a draft makes of the collection as it is now, and the changes in their order *)
+let onto now d =
+  let mine = Atomic.get d.view.state and log = List.rev !(d.log) in
+  if now == d.since then (mine, log)
+  else if not (same_rules now d.since && same_rules mine d.since) then raise Conflict
+  else
+    let s, _, events = List.fold_left again (now, Places.empty, []) log in
+    (s, List.rev events)
+
+let publish drafts =
+  let written = List.filter (fun d -> Atomic.get d.view.state != d.since) drafts in
+  let rec all = function
+    | [] -> ()
+    | d :: rest ->
+      Mutex.protect d.original.writing (fun () ->
+          let state, events = onto (Atomic.get d.original.state) d in
+          all rest;
+          become d.original state events)
+  in
+  (* one order for all, so that two who publish do not wait for each other *)
+  match all (List.sort (fun a b -> Int.compare a.original.number b.original.number) written) with
+  | () -> List.iter (fun d -> Fanout.pump (Live.fan d.original.live)) written; true
+  | exception (Conflict | Refused.Refused _) -> false
+
+let overwrite d =
+  let one (w : Live.written) = match w.after with Some doc -> put d.original doc | None -> ignore (remove d.original (Bson.Document [ ("_id", w.id) ])) in
+  List.iter one (List.rev !(d.log))
 
 (* ---- observing ------------------------------------------------------------------------ *)
 
-type handle = { stop : unit -> unit }
-
 let watch t f =
-  let sub = Fanout.subscribe t.fan ~ready:true (fun (_, change) -> f change) in
-  { stop = (fun () -> Fanout.unsubscribe t.fan sub) }
+  let op before after = match (before, after) with None, _ -> Insert | Some _, Some _ -> Update | Some _, None -> Remove in
+  listen t (fun { id; place; before; after; _ } ->
+      f { op = op before after; id = Diff.id_to_string id; place; new_doc = after; old_doc = before })
 
-let on_drained t k = Fanout.on_drained t.fan k
+let on_drained t k = Fanout.on_drained (Live.fan t.live) k
 
-(* The observer is registered together with the state it starts from. What changes while it is told of that state waits for
-   it, and what that state already had is not told again. *)
-let observing cur ~start route =
-  let since = ref max_int in
-  let sub, initial =
-    Mutex.protect cur.coll.writing (fun () ->
-        since := (state cur).version;
-        (Fanout.subscribe cur.coll.fan ~ready:false (fun (version, change) -> if version > !since then route change), state cur))
+let follow cur tell =
+  let read asked =
+    let q = Observer.query asked in
+    (* the places say nothing of an order by distance *)
+    let by_place = Matcher.near q.selector = None in
+    fun () ->
+      let s = state cur in
+      (s.version, List.of_seq (Seq.map (fun (at, d) -> ((if by_place then at else Observer.nowhere), d)) (placed s q)))
   in
-  start (List.of_seq (window initial cur));
-  Fanout.ready cur.coll.fan sub;
-  { stop = (fun () -> Fanout.unsubscribe cur.coll.fan sub) }
+  { stop = Live.observe cur.coll.live ~read cur.asked tell }
 
 let observe_changes cur ?(added = fun _ _ -> ()) ?(changed = fun _ _ _ -> ()) ?(removed = fun _ -> ()) () =
-  let now () = List.of_seq (window (state cur) cur) in
-  let observer = Observer.create cur.query ~window:now ~added ~changed ~removed in
-  observing cur ~start:(Observer.start observer) (fun ch -> Observer.change observer ~before:ch.old_doc ~after:ch.new_doc)
+  follow cur (Observer.by_fields ~added ~changed ~removed)
 
 let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fun _ -> ()) () =
-  let shown = ref [] in
-  let show docs =
-    let docs = List.map (fun d -> (Diff.doc_id d, d)) docs in
-    let table l =
-      let t = Hashtbl.create 64 in
-      List.iter (fun (id, d) -> Hashtbl.replace t id d) l;
-      t
-    in
-    let was = table !shown and now = table docs in
-    List.iter (fun (id, d) -> if not (Hashtbl.mem now id) then removed d) !shown;
-    List.iter
-      (fun (id, d) ->
-        match Hashtbl.find_opt was id with None -> added d | Some old -> if not (old == d || Bson.same old d) then changed d old)
-      docs;
-    shown := docs
-  in
-  observing cur ~start:show (fun _ -> show (List.of_seq (window (state cur) cur)))
+  follow cur (Observer.by_document ~added ~changed ~removed)
 
 (* ---- pipelines ----------------------------------------------------------------------------- *)
 
 let aggregate ?others t stages =
-  let stages, output = Output.split stages in
-  let head = Aggregate.split stages in
+  let pipeline = Aggregate.compile ~indexes:(indexes t) stages in
+  let first, rest = Aggregate.split pipeline in
   let read =
     Option.map (fun other name selector () -> (let c = other name in window (Atomic.get c.state) (find c ~selector ())) ()) others
   in
-  let rest = Aggregate.compile ?read head.rest in
-  let cur = find t ~selector:head.selector ~sort:head.sort ~skip:head.skip ?limit:head.limit () in
-  let docs = List.of_seq (Aggregate.run rest (window (state cur) cur)) in
-  match output with
+  let cur = find t ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
+  let docs = Aggregate.run ?read rest (window (state cur) cur) in
+  match Aggregate.output pipeline with
   | None -> docs
   | Some o ->
     let target =
@@ -312,17 +370,16 @@ let aggregate ?others t stages =
       | Some other when o.db = None -> other o.into
       | _ -> Refused.refuse 40601 "there is no collection %S to write to here" o.into
     in
-    let before = tx_snapshot target in
-    let unique fields =
-      let same (_, i) = i.spec.unique && i.spec.partial = None && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.spec.fields) = List.sort compare fields in
-      List.exists same (state (find target ())).indexes
-    in
-    let ops =
-      { Output.find = (fun selector -> find_one target ~selector ());
+    let ops target =
+      { Output.indexes = indexes target;
         insert = (fun d -> ignore (insert target d));
-        replace = (fun selector d -> ignore (update target selector d));
-        clear = (fun () -> ignore (remove target (Document [])));
-        unique }
+        update = (fun selector change -> rewrite target (Observer.query (one_or_all ~multi:false selector)) change <> []);
+        clear = (fun () -> ignore (remove target (Document []))) }
     in
-    (try Output.write o ops docs with e -> tx_restore target before; raise e);
+    let rec write () =
+      let d = draft target in
+      Output.write o (ops d.view) docs;
+      if not (publish [ d ]) then write ()
+    in
+    write ();
     []

@@ -2,75 +2,187 @@ open Query
 
 type query = { selector : Matcher.t; order : Sorter.t; skip : int; limit : int; projection : Projection.t }
 
-let query (q : Backend.query) =
-  { selector = Matcher.compile q.selector;
-    order = Sorter.compile q.sort;
-    skip = max 0 q.skip;
-    limit = abs q.limit;
-    projection = Projection.compile q.fields }
+(* MongoDB looks at the projection before the sort, which shows in what it refuses *)
+let query ?vars (q : Backend.query) =
+  let selector = Matcher.compile ?vars q.selector in
+  let projection = Projection.compile ?vars q.fields in
+  { selector; projection; order = Sorter.of_find q.sort; skip = Int.max 0 q.skip; limit = abs q.limit }
+
+let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 
 let project q doc =
   if Projection.positional q.projection then Projection.apply ?position:(Matcher.position q.selector doc) q.projection doc
   else Projection.apply q.projection doc
 
-type t = {
-  query : query;
-  window : unit -> Bson.t list;
-  added : string -> Bson.t -> unit;
-  changed : string -> Bson.t -> string list -> unit;
-  removed : string -> unit;
-  shown : (string, Bson.t) Hashtbl.t; (* what the observer has been told, where that is needed to know what is new *)
-  mutable last : Bson.t option;
-}
+(* ---- moves -------------------------------------------------------------------------------------------- *)
 
-let create query ~window ~added ~changed ~removed = { query; window; added; changed; removed; shown = Hashtbl.create 16; last = None }
-let bounded t = t.query.skip > 0 || t.query.limit > 0
-let fields t doc = Diff.fields_without_id (project t.query doc)
+type move =
+  | Added of { id : string; doc : Bson.t; fields : Bson.t }
+  | Changed of { id : string; was : Bson.t; now : Bson.t; set : Bson.t; cleared : string list }
+  | Removed of { id : string; was : Bson.t }
 
-let tell_change t id ~was ~now =
-  match Diff.diff_fields ~old_doc:was ~new_doc:now with [], [] -> () | set, cleared -> t.changed id (Bson.Document set) cleared
+let by_fields ~added ~changed ~removed = function
+  | Added { id; fields; _ } -> added id fields
+  | Changed { id; set; cleared; _ } -> changed id set cleared
+  | Removed { id; _ } -> removed id
 
-(* The last document of a full window is remembered: what sorts behind it cannot come in, and that is most of what is
-   written. *)
-let show t docs =
-  let { skip; limit; _ } = t.query in
-  t.last <- (if skip = 0 && limit > 0 && List.compare_length_with docs limit = 0 then List.nth_opt docs (limit - 1) else None);
-  let docs = List.map (fun d -> (Diff.doc_id d, fields t d)) docs in
-  let now = Hashtbl.create 64 in
-  List.iter (fun (id, _) -> Hashtbl.replace now id ()) docs;
-  let gone = Hashtbl.fold (fun id _ gone -> if Hashtbl.mem now id then gone else id :: gone) t.shown [] in
-  List.iter (fun id -> Hashtbl.remove t.shown id; t.removed id) gone;
-  List.iter
-    (fun (id, now) ->
-      let was = Hashtbl.find_opt t.shown id in
-      Hashtbl.replace t.shown id now;
-      match was with None -> t.added id now | Some was -> tell_change t id ~was ~now)
-    docs
+let by_document ~added ~changed ~removed = function
+  | Added { doc; _ } -> added doc
+  | Changed { was; now; _ } -> changed now was
+  | Removed { was; _ } -> removed was
 
-let start t docs = if bounded t then show t docs else List.iter (fun d -> t.added (Diff.doc_id d) (fields t d)) docs
+let come id doc = Added { id; doc; fields = Diff.fields_without_id doc }
 
-let matching t = function Some d when Matcher.matches t.query.selector d -> Some d | _ -> None
-let enters t now = match (t.last, now) with Some last, Some d -> Sorter.compare t.query.order d last <= 0 | _, now -> now <> None
+let move id was now =
+  match (was, now) with
+  | None, None -> []
+  | None, Some doc -> [ come id doc ]
+  | Some was, None -> [ Removed { id; was } ]
+  | Some was, Some now -> (
+    match Diff.diff_fields ~old_doc:was ~new_doc:now with
+    | [], [] -> []
+    | set, cleared -> [ Changed { id; was; now; set = Document set; cleared } ])
 
-let change t ~before ~after =
-  match (matching t before, matching t after) with
-  | None, None -> ()
-  | was, now when bounded t ->
-    let inside = function Some d -> t.query.skip > 0 || Hashtbl.mem t.shown (Diff.doc_id d) | None -> false in
-    if inside was || inside now || enters t now then show t (t.window ())
-  | None, Some d -> t.added (Diff.doc_id d) (fields t d)
-  | Some d, None -> t.removed (Diff.doc_id d)
-  | Some a, Some b -> tell_change t (Diff.doc_id b) ~was:(fields t a) ~now:(fields t b)
+(* ---- what is shown ------------------------------------------------------------------------------------- *)
 
-let follow t id after =
-  let now = matching t after in
-  if bounded t then t.query.skip > 0 || Hashtbl.mem t.shown id || enters t now
-  else begin
-    (match (Hashtbl.find_opt t.shown id, Option.map (fields t) now) with
-     | None, None -> ()
-     | was, Some now ->
-       Hashtbl.replace t.shown id now;
-       (match was with None -> t.added id now | Some was -> tell_change t id ~was ~now)
-     | Some _, None -> Hashtbl.remove t.shown id; t.removed id);
-    false
-  end
+module Ids = Map.Make (String)
+
+type row = { id : string; doc : Bson.t; key : Bson.t list; place : int }
+
+type shown =
+  | Not_kept
+  | All of row Ids.t
+  | First of { first : row array; more : bool } (* of a window, in order. There are [more] behind them *)
+
+let nowhere = -1
+let row q (place, doc) = { id = Diff.doc_id doc; doc = project q doc; key = Sorter.key q.order doc; place }
+let added r = come r.id r.doc
+
+(* none for documents of which only the collection knows which comes first *)
+let compare_rows q a b =
+  match Sorter.compare_keys q.order a.key b.key with
+  | 0 when a.place = nowhere || b.place = nowhere -> 0
+  | 0 -> if Sorter.backwards q.order then Int.compare b.place a.place else Int.compare a.place b.place
+  | c -> c
+
+let is_window q = q.skip > 0 || q.limit > 0
+
+(* A window keeps as many behind it as it shows: that many can leave it before anything is read again. *)
+let reserve limit = max 10 limit
+let most q = if q.limit = 0 then max_int else q.skip + q.limit + reserve q.limit
+let last q = if q.limit = 0 then max_int else q.skip + q.limit
+
+let wide (q : Backend.query) =
+  let skip = max 0 q.skip and limit = abs q.limit in
+  let limit = if limit = 0 then 0 else skip + limit + reserve limit in
+  { q with skip = 0; limit; fields = Document [] }
+
+let show q ~remember rows =
+  if is_window q then
+    let first = Array.of_list rows in
+    First { first; more = Array.length first >= most q }
+  else if remember then All (List.fold_left (fun all r -> Ids.add r.id r all) Ids.empty rows)
+  else Not_kept
+
+let window q first =
+  let from = min q.skip (Array.length first) in
+  Array.to_list (Array.sub first from (min (last q) (Array.length first) - from))
+
+let rows q = function
+  | Not_kept -> []
+  | First { first; _ } -> window q first
+  | All shown -> List.stable_sort (compare_rows q) (List.map snd (Ids.bindings shown))
+
+let place_of first id =
+  let rec go i = if i = Array.length first then -1 else if String.equal first.(i).id id then i else go (i + 1) in
+  go 0
+
+let holds shown id = match shown with Not_kept -> false | All shown -> Ids.mem id shown | First { first; _ } -> place_of first id >= 0
+let held = function Not_kept -> [] | All shown -> List.map fst (Ids.bindings shown) | First { first; _ } -> List.map (fun r -> r.id) (Array.to_list first)
+
+let moves q ~was ~now =
+  let table shown = List.fold_left (fun all r -> Ids.add r.id r all) Ids.empty (rows q shown) in
+  let old = table was and current = table now in
+  let gone = List.filter (fun r -> not (Ids.mem r.id current)) (rows q was) in
+  List.map (fun r -> Removed { id = r.id; was = r.doc }) gone
+  @ List.concat_map (fun r -> move r.id (Option.map (fun old -> old.doc) (Ids.find_opt r.id old)) (Some r.doc)) (rows q now)
+
+(* ---- changes -------------------------------------------------------------------------------------------- *)
+
+type change = { shown : shown; moves : move list; let_go : string list }
+
+exception Read_again
+
+let without i rows = Array.append (Array.sub rows 0 i) (Array.sub rows (i + 1) (Array.length rows - i - 1))
+let with_ row i rows = Array.concat [ Array.sub rows 0 i; [| row |]; Array.sub rows i (Array.length rows - i) ]
+
+let find_place q row rows =
+  let rec go lo hi =
+    if lo = hi then lo
+    else
+      let mid = (lo + hi) / 2 in
+      match compare_rows q row rows.(mid) with 0 -> raise Read_again | c -> if c < 0 then go lo mid else go (mid + 1) hi
+  in
+  go 0 (Array.length rows)
+
+let in_window q i = i >= q.skip && i < last q
+
+(* A document has left the place [out] and come to the place [into], where -1 is none. Besides itself only those at the edges of
+   the window can have crossed them, and by one place. *)
+let crossed q first ~out ~into =
+  let now i =
+    let i = if out >= 0 && i > out then i - 1 else i in
+    if into >= 0 && i >= into then i + 1 else i
+  in
+  let at i =
+    if i < 0 || i >= Array.length first || i = out || in_window q i = in_window q (now i) then None
+    else Some (if in_window q i then Either.Left (Removed { id = first.(i).id; was = first.(i).doc }) else Right (added first.(i)))
+  in
+  List.partition_map Fun.id (List.filter_map at (List.sort_uniq Int.compare [ q.skip - 1; q.skip; last q - 1; last q ]))
+
+let shown_at q i rows = if in_window q i then Some rows.(i).doc else None
+
+let move_in_window q ~first ~more id now =
+  let out = place_of first id in
+  let rest = if out < 0 then first else without out first in
+  let kept = Array.length rest in
+  let into =
+    match now with
+    (* what comes behind the last one that is known may have others before it *)
+    | Some row when not (more && (kept = 0 || compare_rows q row rest.(kept - 1) > 0)) -> find_place q row rest
+    | _ -> -1
+  in
+  let next = match now with Some row when into >= 0 -> with_ row into rest | _ -> rest in
+  if more && Array.length next < last q then raise Read_again;
+  let gone, come = crossed q first ~out ~into in
+  let moves = gone @ move id (shown_at q out first) (shown_at q into next) @ come in
+  let let_go = if out >= 0 && into < 0 then [ id ] else [] in
+  if Array.length next <= most q then { shown = First { first = next; more }; moves; let_go }
+  else { shown = First { first = Array.sub next 0 (most q); more = true }; moves; let_go = next.(most q).id :: let_go }
+
+let change_window q ~first ~more id now =
+  let at = place_of first id in
+  match now with
+  | None when at < 0 -> { shown = First { first; more }; moves = []; let_go = [] }
+  | Some row when at >= 0 && Sorter.compare_keys q.order row.key first.(at).key = 0 ->
+    let next = Array.copy first in
+    next.(at) <- row;
+    { shown = First { first = next; more }; moves = move id (shown_at q at first) (shown_at q at next); let_go = [] }
+  | _ -> move_in_window q ~first ~more id now
+
+let change q shown ~id ~place ~before ~after =
+  let matching = function Some d when Matcher.matches q.selector d -> Some d | _ -> None in
+  let id = Diff.id_to_string id and after = matching after in
+  match shown with
+  | Not_kept ->
+    let moves = match (matching before, after) with None, None -> [] | was, now -> move id (Option.map (project q) was) (Option.map (project q) now) in
+    { shown; moves; let_go = [] }
+  | All all -> (
+    let was = Option.map (fun r -> r.doc) (Ids.find_opt id all) in
+    match after with
+    | None when was = None -> { shown; moves = []; let_go = [] }
+    | None -> { shown = All (Ids.remove id all); moves = move id was None; let_go = [ id ] }
+    | Some doc ->
+      let now = row q (place, doc) in
+      { shown = All (Ids.add id now all); moves = move id was (Some now.doc); let_go = [] })
+  | First { first; more } -> change_window q ~first ~more id (Option.map (fun doc -> row q (place, doc)) after)

@@ -1,0 +1,16 @@
+(** The stages that bring in other collections: [$lookup], [$graphLookup] and [$unionWith].
+
+    What they need is asked for in batches, so that a join without an index reads the other collection a few times and not once
+    for each document. *)
+
+type context = {
+  vars : Expr.vars;  (** the variables of the pipelines around this one *)
+  compile : vars:Expr.vars -> inside:string -> Bson.t list -> Pipeline.t;  (** a pipeline inside of the stage of this name *)
+}
+
+val documents : ?vars:Expr.vars -> Bson.t -> unit -> Bson.t Seq.t
+(** The value of [$documents], which can be another one for each value of the variables. *)
+
+val lookup : context -> Bson.t -> Pipeline.host -> Flow.stage
+val graph : context -> Bson.t -> Pipeline.host -> Flow.stage
+val union : context -> Bson.t -> Pipeline.host -> Flow.stage
