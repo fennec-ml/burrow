@@ -473,8 +473,8 @@ let next ?tx ?pace ?effort cursor docs =
   next_with ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~make:Fun.id ~size:(fun _ -> 0)
 
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
-  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Codec.encode (Reader.project cursor.q raw) in
-  next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Codec.encode ~size:String.length
+  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Limits.encode_made (Reader.project cursor.q raw) in
+  next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make:Limits.encode_made ~size:String.length
 
 let on_scan = Way.on_scan
 

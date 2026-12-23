@@ -120,6 +120,7 @@ let step name : Edit.step =
   else Field name
 
 let steps path =
+  Path.check_length path;
   let steps = List.map step (String.split_on_char '.' path) in
   let matched = function Edit.Matched -> true | _ -> false in
   if List.exists (function Edit.Field "" -> true | _ -> false) steps then

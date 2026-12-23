@@ -29,4 +29,4 @@ let cursor (ask : Ask.t) e ?vars t : Cursors.source =
     let from = Engine.cursor e ?hint:t.hint ?vars ~sort ~skip:first.skip ?limit:first.limit ~fields:(needed rest) t.base first.selector in
     if Aggregate.is_empty rest then Found from else Piped { from; through = rest; over = [] }
   end
-  else Ready { rest = List.map Codec.encode (all ask e ?vars t) }
+  else Ready { rest = List.map Limits.encode_made (all ask e ?vars t) }

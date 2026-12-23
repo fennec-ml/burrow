@@ -121,6 +121,7 @@ let sorting (order : Bson.t) =
   | Document [] -> refuse 2 "The $sort pattern is empty when it should be a set of fields."
   | Document fields ->
     let field (path, v) =
+      Path.check_length path;
       let names = String.split_on_char '.' path in
       if List.mem "" names then refuse 2 "The $sort field '%s' has an empty part" path;
       (names, direction v)

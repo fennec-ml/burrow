@@ -177,8 +177,8 @@ let replacing s at before after = { s with docs = Docs.replace at after s.docs; 
 
 let placing s key doc = { s with docs = Docs.add doc s.docs; ids = Entries.add key (Docs.next s.docs) s.ids; indexes = move s (Docs.next s.docs) ~after:doc () }
 
-let adding s doc =
-  Limits.check doc;
+let adding way s doc =
+  Limits.check way doc;
   if not (valid s doc) then Refused.invalid doc;
   let id = id_of doc in
   let key = Key_codec.encode id in
@@ -188,13 +188,13 @@ let adding s doc =
 let insert t doc =
   commit t (fun s ->
       let doc = Calendar.stamp (with_id t doc) in
-      (adding s doc, [ inserted (Docs.next s.docs) doc ], Diff.id_to_string (id_of doc)))
+      (adding Insert s doc, [ inserted (Docs.next s.docs) doc ], Diff.id_to_string (id_of doc)))
 
 let put t doc =
   commit t (fun s ->
       let doc = with_id t doc in
       match place_of s (id_of doc) with
-      | None -> (adding s doc, [ inserted (Docs.next s.docs) doc ], ())
+      | None -> (adding Insert s doc, [ inserted (Docs.next s.docs) doc ], ())
       | Some at ->
         let old = Docs.find s.docs at in
         if Bson.same old doc then (s, [], ())
@@ -206,14 +206,14 @@ let rewrite t ?insert (q : Observer.query) change =
       match (List.of_seq (placed s q), insert) with
       | [], Some insert ->
         let doc = with_id t (insert ()) in
-        (adding s doc, [ inserted (Docs.next s.docs) doc ], [ (None, doc) ])
+        (adding Upsert s doc, [ inserted (Docs.next s.docs) doc ], [ (None, doc) ])
       | found, _ ->
         let one (s, events, changed) (at, old) =
           let doc = change old in
           let changed = (Some old, doc) :: changed in
           if doc == old then (s, events, changed)
           else begin
-            Limits.check doc;
+            Limits.check Update doc;
             (* what was not valid before may stay so *)
             if valid s old && not (valid s doc) then Refused.invalid doc;
             (replacing s at old doc, updated at old doc :: events, changed)

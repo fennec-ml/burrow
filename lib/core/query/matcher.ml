@@ -318,7 +318,10 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
       List.map (function Bson.Document _ as s -> read ~nested ?vars s | _ -> refuse 2 "%s argument's entries must be objects" name) l
     | _ -> refuse 2 "%s argument must be a non-empty array" name
   in
-  let field () = match condition v with [ c ] -> Field (name, c) | cs -> And (List.map (fun c -> Field (name, c)) cs) in
+  let field () =
+    if Path.is_longer name ~than:180 then refuse 5729100 "FieldPath is too long";
+    match condition v with [ c ] -> Field (name, c) | cs -> And (List.map (fun c -> Field (name, c)) cs)
+  in
   match name with
   | "$and" -> And (list ())
   | "$or" -> Or (list ())
@@ -376,6 +379,7 @@ let near_of selector node =
   | _ -> refuse 2 "Too many geoNear expressions"
 
 let compile ?vars selector =
+  Limits.check_asked selector;
   let node = read ?vars selector in
   { node; test = prepare node; selector; near = (if has_near node then near_of selector node else None) }
 
@@ -434,7 +438,11 @@ let position t =
     | _, Array l when opened -> ( match Path.first (holds_one c) l with i when i = Path.nowhere -> itself () | i -> i)
     | _ -> itself ()
   in
-  let find ((_, path), c) = Path.position (Path.parse path) ~missing:(if holds_missing c then Path.alone else Path.nowhere) ~at_end:(at_end c) in
+  let find ((_, path), c) =
+    let missing = holds_missing c in
+    let holds path = Path.exists path ~open_last:(opens c) ~missing (holds_one c) in
+    Path.position (Path.parse path) ~holds ~missing:(if missing then Path.alone else Path.nowhere) ~at_end:(at_end c)
+  in
   let asked = function Field (_, Not _) -> None | Field (path, c) -> Some ((turn c, path), c) | _ -> None in
   let conditions = List.filter_map asked (match simplify t.node with And l -> l | node -> [ node ]) in
   let finds = List.map find (List.stable_sort (fun (a, _) (b, _) -> Stdlib.compare b a) (List.rev conditions)) in

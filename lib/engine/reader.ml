@@ -7,7 +7,7 @@ let matches w selector =
   let only = Matcher.fields selector in
   fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Raw.decode ?only raw) end
 
-let test selector (way : Way.t) = if way.plan.exact then None else Some (Matcher.test selector)
+let test selector (way : Way.t) = if way.plan.exact then None else Some (Raw.test selector)
 
 (* ---- the documents bit by bit ---------------------------------------------------------------------- *)
 
@@ -33,7 +33,7 @@ let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted way (n : 
   let search, close = Way.nearest w.txn records ~at_once:(min at_once wanted) way n near.centre in
   let most = ref (if wanted <= at_once then wanted else 32) in
   let next wanted =
-    let found = Near.next search ~path ~certain:n.certain ~others:(Matcher.test near.others) ~most:(min wanted !most) ~measure in
+    let found = Near.next search ~path ~certain:n.certain ~others:(Raw.test near.others) ~most:(min wanted !most) ~measure in
     most := min at_once (2 * !most);
     found
   in

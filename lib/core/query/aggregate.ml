@@ -137,7 +137,10 @@ and check place ~last i name =
 
 (* As MongoDB does it: first the names of all, then what each is given, and then where they stand. *)
 and compile place specs =
+  Stage.check_length specs;
   let specs = List.map Stage.of_spec specs in
+  if List.compare_length_with (List.filter (( <> ) "$facet") place.inside) 20 > 0 then
+    refuse 232 "Maximum number of nested sub-pipelines exceeded. Limit is 20";
   let stages = List.concat_map (fun (name, spec) -> read place name spec) specs in
   List.iteri (fun i (name, _) -> check place ~last:(List.length specs - 1) i name) specs;
   let does_something = function { kind = Match [] | Skip 0; _ } -> false | _ -> true in
@@ -148,6 +151,7 @@ and compile place specs =
 type t = { stages : Pipeline.t; output : Output.t option }
 
 let compile ?(vars = []) ?(indexes = []) specs =
+  Limits.check_asked (Array specs);
   let vars = Expr.at_one_time vars in
   let stages = compile { vars; inside = []; indexes = Fun.const indexes } specs in
   let written name = Bson.field name (List.concat_map Bson.fields specs) in
