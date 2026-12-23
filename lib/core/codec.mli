@@ -33,6 +33,9 @@ val within : string -> string -> string option
 val length_at : string -> int -> int
 (** How long the document that starts there says it is. *)
 
+val in_order : string -> string
+(** The options of a pattern as BSON has them: by the alphabet. *)
+
 val decimal_bytes : Decimal.t -> string
 (** The 16 bytes of a Decimal128. *)
 
