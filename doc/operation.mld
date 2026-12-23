@@ -31,6 +31,20 @@ processes on one machine can have it open, and if one of them wants to be safe f
 A disk that is full refuses writes with {!Burrow.Store.Full_disk}. Reading and deleting go on. If a disk fails to save something, nobody knows what it has of
 it, and all writing ends with {!Burrow.Store.Disk_failed}. Reading goes on. Opened anew, the database is as it was when it was last saved.
 
+{1 A damaged file}
+
+If a disk or another program has changed a part of the file, whatever needs this part raises {!Burrow.Store.Damaged}, and nothing of a write remains. The rest
+goes on. Damage does not end the program, and it makes no read go on for ever.
+
+{!Burrow.Engine.check} says for a collection which documents and entries cannot be reached or do not agree. An index is made anew by
+{!Burrow.Engine.rebuild_indexes}, and a collection can be dropped, however damaged they are. What they had in the file is not used any more, and a compact copy
+is without it. For documents that are lost there are the last copy and the log, as told below.
+
+This is not promised:
+
+- A byte within a document or a key that is another one now is not noticed as long as the document can be read. There are no checksums.
+- A file that is changed or cut off while it is open can end the program. So can a place that the disk cannot read, for the file is read as memory.
+
 {1 Copies}
 
 Do not copy the files while the database is open. {!Burrow.Engine.backup} makes a consistent copy while others write, and the copy is a database:

@@ -22,10 +22,18 @@
 
 static value handle(void *p) { return caml_copy_nativeint((intnat)p); }
 
-static void check(int rc) {
+/* The file is not as LMDB leaves it. */
+static int is_damage(int rc) {
+  static const int all[] = { MDB_CORRUPTED, MDB_PAGE_NOTFOUND, MDB_CURSOR_FULL, MDB_PAGE_FULL, MDB_INCOMPATIBLE, MDB_PROBLEM, BURROW_GIVEN_UP };
+  for (size_t k = 0; k < sizeof all / sizeof *all; k++) if (rc == all[k]) return 1;
+  return 0;
+}
+
+void check(int rc) {
   if (rc == MDB_SUCCESS) return;
-  value args[2];
-  args[0] = Val_int(rc);
+  if (rc == ENOMEM) caml_raise_out_of_memory();
+  if (is_damage(rc)) caml_raise_constant(*caml_named_value("burrow_lmdb_damaged"));
+  value args[2] = { Val_int(rc), Val_unit };
   args[1] = caml_copy_string(mdb_strerror(rc));
   caml_raise_with_args(*caml_named_value("burrow_lmdb_error"), 2, args);
 }
@@ -187,7 +195,7 @@ value burrow_txn_commit(value v) {
 }
 
 value burrow_txn_commit_child(value txn) {
-  check(mdb_txn_commit(Txn_val(txn)));
+  check(burrow_commit_child(Txn_val(txn)));
   return Val_unit;
 }
 
@@ -200,16 +208,22 @@ value burrow_txn_id(value txn) { return Val_long((intnat)mdb_txn_id(Txn_val(txn)
 
 /* ---- databases -------------------------------------------------------------- */
 
-value burrow_dbi_open(value txn, value name, value create) {
+value burrow_dbi_open(value v, value name, value create) {
+  MDB_txn *txn = Txn_val(v);
   MDB_dbi dbi;
-  int rc = mdb_dbi_open(Txn_val(txn), String_val(name), Bool_val(create) ? MDB_CREATE : 0, &dbi);
+  int rc = BURROW_WATCHED(txn, mdb_dbi_open(txn, String_val(name), Bool_val(create) ? MDB_CREATE : 0, &dbi));
   if (rc == MDB_NOTFOUND) return Val_none;
   check(rc);
   return caml_alloc_some(Val_int(dbi));
 }
 
-value burrow_clear(value txn, value dbi) {
-  check(mdb_drop(Txn_val(txn), Dbi_val(dbi), 0));
+value burrow_clear(value v, value dbi) {
+  MDB_txn *txn = Txn_val(v);
+  const MDB_dbi table = Dbi_val(dbi);
+  caml_enter_blocking_section();
+  const int rc = burrow_empty(txn, table);
+  caml_leave_blocking_section();
+  check(rc);
   return Val_unit;
 }
 
@@ -227,34 +241,46 @@ value burrow_bytes(value txn, value dbi) {
 
 /* What was freed, and can be written to again once nobody reads it any more: LMDB keeps it in a table of its own, in lists
    that begin with their length. */
-value burrow_free_bytes(value txn) {
+static int free_pages(MDB_txn *txn, size_t *pages) {
   MDB_cursor *cursor;
-  MDB_stat stat;
   MDB_val key, list;
-  size_t pages = 0, length;
-  int rc;
-  check(mdb_env_stat(mdb_txn_env(Txn_val(txn)), &stat));
-  check(mdb_cursor_open(Txn_val(txn), 0, &cursor));
+  size_t length;
+  int rc = mdb_cursor_open(txn, 0, &cursor);
+  if (rc) return rc;
   while ((rc = mdb_cursor_get(cursor, &key, &list, MDB_NEXT)) == 0) {
     memcpy(&length, list.mv_data, sizeof length);
-    pages += length;
+    if (length >= list.mv_size / sizeof length) { rc = MDB_CORRUPTED; break; }
+    *pages += length;
   }
   mdb_cursor_close(cursor);
-  if (rc != MDB_NOTFOUND) check(rc);
+  return rc == MDB_NOTFOUND ? 0 : rc;
+}
+
+value burrow_free_bytes(value v) {
+  MDB_txn *txn = Txn_val(v);
+  MDB_stat stat;
+  size_t pages = 0;
+  caml_enter_blocking_section();
+  int rc = free_pages(txn, &pages);
+  caml_leave_blocking_section();
+  check(rc);
+  check(mdb_env_stat(mdb_txn_env(txn), &stat));
   return Val_long(pages * stat.ms_psize);
 }
 
-value burrow_put(value txn, value dbi, value key, value data) {
+static int put(MDB_txn *txn, value dbi, value key, value data, unsigned flags) {
   MDB_val k = Slice_val(key), d = Slice_val(data);
-  burrow_make_room(Txn_val(txn), k.mv_size + d.mv_size);
-  check(mdb_put(Txn_val(txn), Dbi_val(dbi), &k, &d, 0));
+  burrow_make_room(txn, k.mv_size + d.mv_size);
+  return BURROW_WATCHED(txn, mdb_put(txn, Dbi_val(dbi), &k, &d, flags));
+}
+
+value burrow_put(value txn, value dbi, value key, value data) {
+  check(put(Txn_val(txn), dbi, key, data, 0));
   return Val_unit;
 }
 
 value burrow_add(value txn, value dbi, value key, value data) {
-  MDB_val k = Slice_val(key), d = Slice_val(data);
-  burrow_make_room(Txn_val(txn), k.mv_size + d.mv_size);
-  int rc = mdb_put(Txn_val(txn), Dbi_val(dbi), &k, &d, MDB_NOOVERWRITE);
+  int rc = put(Txn_val(txn), dbi, key, data, MDB_NOOVERWRITE);
   if (rc == MDB_KEYEXIST) return Val_false;
   check(rc);
   return Val_true;
@@ -268,9 +294,10 @@ value burrow_get(value txn, value dbi, value key) {
   return caml_alloc_some(caml_alloc_initialized_string(d.mv_size, d.mv_data));
 }
 
-value burrow_del(value txn, value dbi, value key) {
+value burrow_del(value v, value dbi, value key) {
+  MDB_txn *txn = Txn_val(v);
   MDB_val k = Slice_val(key);
-  int rc = mdb_del(Txn_val(txn), Dbi_val(dbi), &k, NULL);
+  int rc = BURROW_WATCHED(txn, mdb_del(txn, Dbi_val(dbi), &k, NULL));
   if (rc == MDB_NOTFOUND) return Val_false;
   check(rc);
   return Val_true;

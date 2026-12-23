@@ -29,7 +29,7 @@ let take t (w : _ Catalog.work) (c : Catalog.collection) ~from =
     let records = Catalog.create t w c in
     let put (tally : Catalog.tally) (_, data) : Catalog.tally =
       Catalog.keep_pace w;
-      Store.put w.txn records (Place.numbered tally.next) data;
+      Store.put w.txn records (Store.numbered tally.next) data;
       { next = tally.next + 1; bytes = tally.bytes + String.length data }
     in
     Catalog.set_tally t w c (Seq.fold_left put { next = 1; bytes = 0 } (Store.entries_of w.txn theirs { lo = first_that_fits w theirs size; hi = None }))

@@ -82,9 +82,8 @@ let tidy t =
   Snapshots.expire t.snapshots ~in_use:(List.filter_map (fun (c : Cursors.cursor) -> c.snapshot) (Cursors.to_list t.cursors));
   List.iter Peer.must_go_on (List.of_seq (Hashtbl.to_seq_values t.peers))
 
-let in_each t f =
-  let one (db, engine) = try f db engine with Engine.Closed | Store.(Full_disk | Disk_failed _) -> () in
-  List.iter one (Databases.all t.databases)
+(* What is wrong with one database keeps nobody from the others. *)
+let in_each t f = List.iter (fun (db, engine) -> Hearer.contained (f db) engine) (Databases.all t.databases)
 
 (* a write that finds nothing makes a database as well *)
 let tidy_database t db engine =
@@ -93,11 +92,11 @@ let tidy_database t db engine =
 
 let now_and_then = 600.
 
-(* what is to be done in so many seconds, which someone can change meanwhile *)
+(* What is to be done in so many seconds, which someone can change meanwhile. If it goes wrong, the next time is as good, and the server goes on. *)
 let every t seconds f =
   let rec go () =
     Eio.Fiber.first (fun () -> Eio_unix.sleep (seconds ())) (fun () -> Eio.Condition.await_no_mutex t.tuning.changed);
-    f ();
+    Hearer.contained f ();
     go ()
   in
   Eio.Fiber.fork_daemon ~sw:t.sw go

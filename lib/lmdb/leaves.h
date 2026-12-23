@@ -9,6 +9,7 @@
 #include "lmdb.h"
 
 /* so they are called in the program, which can have functions with such names of its own */
+#define check burrow_check
 #define find_all burrow_find_all
 #define walk_around burrow_walk_around
 #define walk_estimate burrow_walk_estimate
@@ -24,6 +25,7 @@ enum { LONGEST_KEY = 4096 /* longer than any that LMDB takes */, TOGETHER = 32 /
 /* A way through a table. LMDB does not know of it, so there is nothing to close. One with only zeros in it is at its end. */
 typedef struct {
   uint64_t cursor[52];
+  uint64_t left; /* so many leaves it can still come to */
   MDB_val lo, hi;
   uint32_t at, end; /* what is left of the leaf */
   int backwards, more; /* more: the next leaf counts, too */
@@ -59,5 +61,8 @@ typedef struct {
 
 /* The data for each key, and where the key itself lies; data.mv_data is NULL if there is no such record. */
 int find_all(finder *f, MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n);
+
+/* Raises in OCaml what the number says, if it is not 0; see lmdb_stubs.c. */
+void check(int rc);
 
 #endif

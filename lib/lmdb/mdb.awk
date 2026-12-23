@@ -1,0 +1,37 @@
+# What is otherwise in mdb.c than LMDB 1.0 has it. It fails with an LMDB that does not have these lines any more.
+
+function put(from, to,    at) {
+  at = index($0, from)
+  if (!at) return
+  $0 = substr($0, 1, at - 1) to substr($0, at + length(from))
+  changes++
+}
+
+{
+  # A key of odd length gets one byte more, and that is not counted where a page is split. So one half could be too small for what goes
+  # there, and an ordinary put failed with MDB_PAGE_FULL. page_full.c shows it, for LMDB's authors.
+  put("psize += NODESIZE + NODEKSZ(node)", "psize += NODESIZE + EVEN(NODEKSZ(node))")
+
+  # Its pages are looked at before they are used, see sound.c.
+  put("static int  MDB_PAGE_GET(MDB_cursor *mc, pgno_t pgno, int numpgs, MDB_page **mp);", "#include \"sound.h\"")
+  put("mdb_page_get(mc, pg, numpgs, mp)", "page_of_tree(mc, pg, mp)")
+  put("MDB_PAGE_GET(mc, ovp.op_pgno, ovp.op_pages, &omp)", "page_of_value(mc, &ovp, &omp)")
+  put("MDB_PAGE_GET(&mc, ovp.op_pgno, ovp.op_pages, &omp)", "page_of_value(&mc, &ovp, &omp)")
+  put("MDB_PAGE_GET(mc, NODEPGNO(indx), 1, &mp)", "page_beside(mc, NODEPGNO(indx), move_right, &mp)")
+  put("MDB_PAGE_GET(&mc, pg, 1, &mp)", "page_beside(&mc, pg, 1, &mp)")
+  put("rc = mdb_cursor_sibling(mc, 1);", "rc = page_behind(mc);")
+  put("MDB_PAGE_GET(mc, NODEPGNO(node), 1, &mn.mc_pg[mn.mc_top])", "page_alike(mc, NODEPGNO(node), &mn.mc_pg[mn.mc_top])")
+  put("if (!IS_LEAF(mp)) {", "if (!is_leaf_reached(mc)) {")
+  put("mdb_midl_sort(free_pgs);", "mdb_midl_sort(free_pgs); if (!is_list(txn, free_pgs, MDB_IDL_SIZEOF(free_pgs))) return MDB_CORRUPTED;")
+  put("i = idl[0];", "if (!is_list(txn, idl, data.mv_size)) { rc = MDB_CORRUPTED; goto fail; } i = idl[0];")
+  put("last = *(txnid_t*)key.mv_data;", "if (*(txnid_t *)key.mv_data < last) { rc = MDB_CORRUPTED; goto fail; } last = *(txnid_t *)key.mv_data;")
+
+  # Tables are in the first one only, and not in one another.
+  put("rc = mdb_env_cwalk(my, &db.md_root, ni->mn_flags & F_DUPDATA);", "rc = flags ? MDB_CORRUPTED : mdb_env_cwalk(my, &db.md_root, F_SUBDATA);")
+
+  # There can be pages that nobody uses, and burrow_copy says how many the copy has.
+  put("rc = MDB_INCOMPATIBLE;	/* page leak or corrupt DB */", "rc = MDB_SUCCESS;")
+  print
+}
+
+END { exit changes != 18 }

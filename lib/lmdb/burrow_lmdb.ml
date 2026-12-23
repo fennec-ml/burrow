@@ -1,6 +1,9 @@
 exception Error of int * string
+exception Damaged
 
-let () = Callback.register_exception "burrow_lmdb_error" (Error (0, ""))
+let () =
+  Callback.register_exception "burrow_lmdb_error" (Error (0, ""));
+  Callback.register_exception "burrow_lmdb_damaged" Damaged
 
 type env = nativeint
 type txn = nativeint

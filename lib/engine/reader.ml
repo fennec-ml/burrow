@@ -257,7 +257,7 @@ let check_place (w : _ Catalog.work) c records ~tail key =
   if key <> "" && (not (Place.by_id w c)) && Store.find w.txn records key = None then
     Refused.refuse 136 "CollectionScan died due to %s. Last seen record id: RecordId(%d)"
       (if tail then "failure to restore tailable cursor position" else "position in capped collection being deleted")
-      (Place.number key)
+      (Store.number key)
 
 (* From there on, and where that ends. One with a [tail] has no end: it goes on with what is written later. *)
 let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~writing ~docs ~take ~look place =
@@ -416,6 +416,7 @@ let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
     | Cons _ when !left <= 0 -> close ids; false
     | Cons ((entry, place), rest) ->
       Catalog.keep_pace w;
+      if not (String.ends_with ~suffix:place entry) then raise Store.Damaged;
       let its = String.sub entry 0 (String.length entry - String.length place) in
       if not (String.equal its key) then (close ids; go its place [] rest)
       else go key first (id place :: (if ids = [] then [ id first ] else ids)) rest

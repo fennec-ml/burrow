@@ -16,7 +16,3 @@ val next : Catalog.t -> _ Catalog.work -> Catalog.collection -> Bson.t -> string
 
 val find : _ Catalog.work -> Catalog.collection -> Bson.t -> string option
 (** Of the document with this [_id]. If they lie by it, that is known without looking whether there is one. *)
-
-val numbered : int -> string
-val number : string -> int
-(** The key that a number makes, and back. *)
