@@ -497,6 +497,7 @@ let transactions c =
       on_commit (later "first");
       transaction (fun () -> on_commit (later "second"));
       on_commit (fun () -> failwith "one that fails");
+      on_commit (fun () -> raise Out_of_memory);
       equal "nothing runs before the commit" [] !ran);
   equal "after the commit, in order" [ "first"; "second" ] (List.rev !ran);
   on_commit (later "third");

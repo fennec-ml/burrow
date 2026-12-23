@@ -45,6 +45,14 @@ let%test "a re-entrant publish from inside a delivery is delivered after, not lo
   F.publish f 1;
   List.rev !got = [ 1; 99 ]
 
+let%test "whatever one of them raises, all are told of what comes" =
+  let f = F.create () in
+  let got = ref [] in
+  let _ = F.subscribe f (function 1 -> raise Out_of_memory | 2 -> raise Stack_overflow | 3 -> failwith "three" | _ -> ()) in
+  let _ = F.subscribe f (fun e -> got := e :: !got) in
+  List.iter (F.publish f) [ 1; 2; 3; 4 ];
+  List.rev !got = [ 1; 2; 3; 4 ] && F.is_quiet f
+
 let%test "a fence waits for what came before it, and not for what comes after" =
   let f = F.create () in
   let order = ref [] in

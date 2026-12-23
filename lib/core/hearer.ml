@@ -5,7 +5,7 @@ type 'e state =
 
 type 'e t = { told : 'e -> unit; state : 'e state Atomic.t }
 
-let contained f x = try f x with (Stack_overflow | Out_of_memory) as e -> raise e | _ -> ()
+let contained f x = try f x with _ -> ()
 let create told = { told = contained told; state = Atomic.make (Waiting []) }
 
 let rec tell t e =

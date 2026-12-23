@@ -36,12 +36,12 @@ let nothing_since t (c : Catalog.collection) lsn = lsn >= max c.logged t.since
 
 let written at changes = Live.Written (at, List.map (fun (before, after) -> Live.written ?before ?after ()) changes)
 
-(* Changes that cannot be read, as in a damaged file, are not passed over in silence: the observers have to look for themselves. *)
+(* Changes that cannot be read, as in a damaged file or without memory for it, are not passed over in silence: the observers have to
+   look for themselves. *)
 let rec or_again at changes () =
   match changes () with
   | Seq.Cons (some, rest) -> Seq.Cons (some, or_again at rest)
   | Seq.Nil -> Seq.Nil
-  | exception ((Stack_overflow | Out_of_memory) as e) -> raise e
   | exception _ -> Seq.return (Live.Again at) ()
 
 (* The catalog in memory is that of [now]. If it was another one, the collection may have had another table, or none. A document can

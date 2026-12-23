@@ -104,7 +104,7 @@ let outside tx what f =
   end
 
 let on_commit f = match current () with Some tx -> tx.on_commit <- f :: tx.on_commit | None -> f ()
-let after f = try f () with (Stack_overflow | Out_of_memory | Eio.Cancel.Cancelled _) as e -> raise e | _ -> ()
+let after f = try f () with Eio.Cancel.Cancelled _ as e -> raise e | _ -> ()
 
 (* for a transaction that others keep getting in the way of; what the drivers of MongoDB do is similar *)
 let patience = 60.

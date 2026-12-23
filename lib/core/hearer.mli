@@ -15,7 +15,7 @@ val create : ('e -> unit) -> 'e t
 (** Not ready. The function is {!contained}. *)
 
 val contained : ('a -> unit) -> 'a -> unit
-(** What it raises is dropped, for that is not the fault of who tells, nor of the others who are told. *)
+(** What it raises is dropped, whatever it is, for that is not the fault of who tells, nor of the others who are told. *)
 
 val tell : 'e t -> 'e -> unit
 (** By one fiber at a time. *)
