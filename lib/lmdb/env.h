@@ -11,6 +11,7 @@
 #include "disk.h"
 #include "lmdb.h"
 #include "lock.h"
+#include "midl.h"
 
 /* A state of the database is what a transaction leaves behind: the meta page that everything in it is reached from. Whether
    a file has this state is told by the number of the file, and by a sum over the first pages of the two trees. */
@@ -49,8 +50,14 @@ typedef struct {
   burrow_lock readers, writer;
   burrow_disk *disk;
   burrow_birth *births; /* which transaction wrote a page, for pages written lately */
-  uint64_t looked_at;   /* what was freed up to this transaction was looked through */
+  struct { uint64_t *at; unsigned n; } older; /* the states before the last one that somebody is at */
+  MDB_IDL kept;         /* of the pages that the last transaction freed, those that they see */
+  int taken;            /* the others are taken */
+  MDB_txn *hold;        /* a reader that keeps LMDB from taking pages, for a moment */
+  int fenced;           /* the record behind all others is there */
+  uint64_t again;       /* from this transaction on there are some that were kept, or 0 */
   uint64_t held_back;   /* how many transactions found a reader of an older state */
+  struct { uint64_t at; unsigned n; unsigned char *flags; } tables; /* what LMDB knew of them after its last transaction */
 
   /* syncer.c */
   int file; /* sync.mdb */
@@ -70,8 +77,9 @@ typedef struct {
 
 /* ---- map.c ---- */
 
-/* To be called before something is written: from then on there are addresses for as much again as the file has. */
-void burrow_make_room(MDB_txn *);
+/* To be called before so many bytes are written: from then on there are addresses for them, and for as much again as the file
+   has. */
+void burrow_make_room(MDB_txn *, size_t bytes);
 
 /* ---- pages.c ---- */
 

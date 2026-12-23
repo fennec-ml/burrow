@@ -15,6 +15,7 @@
 
 #include "arena.h"
 #include "compare.h"
+#include "env.h"
 #include "hash.h"
 #include "key.h"
 #include "scan.h"
@@ -490,6 +491,7 @@ value burrow_filling_put(value v, value txn, value table, value unique) {
   int alone = Bool_val(unique), what = MORE;
   caml_enter_blocking_section();
   MDB_cursor *c;
+  burrow_make_room(t, AT_ONCE * (LONGEST + LONGEST_ID));
   int rc = mdb_cursor_open(t, dbi, &c);
   if (rc == MDB_SUCCESS) {
     for (int n = 0; n < AT_ONCE && rc == MDB_SUCCESS; n++) {
