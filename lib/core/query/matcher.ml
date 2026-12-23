@@ -199,7 +199,7 @@ let in_ (v : Bson.t) =
       List.partition_map
         (fun (v : Bson.t) ->
           match v with
-          | Regex { pattern; options } -> Right (Pattern.compile ~options pattern)
+          | Regex { pattern; options } -> Right (Pace.now (); Pattern.compile ~options pattern)
           | v when is_operators v -> refuse 2 "cannot nest $ under $in"
           | v -> Left v)
         l
@@ -237,7 +237,7 @@ let rec condition (v : Bson.t) =
     List.iter (fun (name, _) -> if not (known name) then refuse 34413 "invalid argument in geo near query: %s" name) all;
     [ Near (Geo.centre ~all (name, v)) ]
   | Document operators when is_operators v -> List.concat_map (operator operators) operators
-  | Regex { pattern; options } -> [ Regex (Pattern.compile ~options pattern) ]
+  | Regex { pattern; options } -> Pace.now (); [ Regex (Pattern.compile ~options pattern) ]
   | v -> [ Eq v ]
 
 and operator all (name, (v : Bson.t)) =

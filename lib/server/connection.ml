@@ -92,7 +92,7 @@ let answer t ~size cmd =
   let refuse code why = refused { code; why; more = [] } in
   let answer =
     with_times t ~db @@ fun () ->
-    match do_ t running ~size ~name ~db cmd with
+    match Running.work running (fun () -> do_ t running ~size ~name ~db cmd) with
     | answer -> answer
     | exception Scram.Failed -> refuse 18 "Authentication failed."
     | exception Access.Denied ->
