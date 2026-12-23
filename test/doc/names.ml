@@ -9,7 +9,7 @@ let ( here, hint, id, inserted, item, jobs, jpeg, last, lines_of, listeners, loc
 let ( measure, measurements, members, message, messages, meta, metrics, mine, net, next, now, ns, of_age, old, on_message, one_less ) = Obj.magic 0
 let ( options, order, orders, others, out, parsed, password, path, people, person, pipeline, place, plan, posts, prices, print ) = Obj.magic 0
 let ( profiles, q, query, queue, read, records, refresh, refuse, removed, replace_all, replica, response, rooms, rotate, scan, search ) = Obj.magic 0
-let ( seconds, seen, selector, send, series, server, sessions, shoe, shop, snapshots, sock, sold_out, sorted, source, spec, stages ) = Obj.magic 0
+let ( seconds, secret, seen, selector, send, series, server, sessions, shoe, shop, snapshots, sock, sold_out, sorted, source, spec, stages ) = Obj.magic 0
 let ( stock, store, sw, t, table, take_one, taken, target, task, tasks, tell_all_who_wait, tell_the_room, text, there, there_is_more ) = Obj.magic 0
 let ( tiergarten, time, token, touched, try_again, twice, txn, unpack, user, users, uses, uuid, vars, w, was, way, words, write ) = Obj.magic 0
 

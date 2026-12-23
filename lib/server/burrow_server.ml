@@ -160,17 +160,18 @@ let address_of net (e : Url.endpoint) =
   | address :: _ -> address
   | [] -> failwith (Printf.sprintf "%S is not the name or address of this machine" e.host)
 
-let tls_of_files (cert, key) =
+let tls ~cert ~key =
+  let wrong fmt = Printf.ksprintf failwith fmt in
   let read what decode file =
-    match decode (In_channel.with_open_bin file In_channel.input_all) with
-    | Ok v -> v
-    | Error (`Msg why) -> failwith (Printf.sprintf "%s is not a %s in PEM: %s" file what why)
+    match decode (In_channel.with_open_bin file In_channel.input_all) with Ok v -> v | Error (`Msg why) -> wrong "%s is not a %s in PEM: %s" file what why
   in
-  let chain = read "certificate" X509.Certificate.decode_pem_multiple cert in
-  let key = read "private key" X509.Private_key.decode_pem key in
-  match Tls.Config.server ~certificates:(`Single (chain, key)) () with Ok config -> config | Error (`Msg why) -> failwith why
+  let chain = match read "certificate" X509.Certificate.decode_pem_multiple cert with [] -> wrong "%s has no certificate in PEM" cert | chain -> chain in
+  let its_key = read "private key" X509.Private_key.decode_pem key in
+  match Tls.Config.server ~certificates:(`Single (chain, its_key)) () with
+  | Ok config -> config
+  | Error (`Msg why) -> wrong "the key in %s and the certificate in %s do not go together: %s" key cert why
 
 let serve_endpoint ~sw ~net ?on_event ?slow_ms (e : Url.endpoint) databases =
   let users = match e.login with Some (name, password) -> [ user name ~password ] | None -> [] in
-  serve ~sw ~net ~addr:(address_of net e) ~users ~read_only:e.read_only ?replica_set:(Option.map replica_set e.replica_set) ?tls:(Option.map tls_of_files e.tls)
+  serve ~sw ~net ~addr:(address_of net e) ~users ~read_only:e.read_only ?replica_set:(Option.map replica_set e.replica_set) ?tls:(Option.map (fun (cert, key) -> tls ~cert ~key) e.tls)
     ?on_event ?slow_ms databases

@@ -1,8 +1,14 @@
 (** Lets mongosh, Compass and MongoDB drivers in, over MongoDB's own protocol.
 
+    For one user an address says it all, as [burrow://ops:secret@127.0.0.1:27017/var/lib/app/main] does to {!Burrow_db.connect}, see {!Burrow_core.Url}. For
+    more than that a program opens the directory with its databases, and uses them itself as well:
+
     {[
       let dbs = Burrow.Databases.at ~sw "/var/lib/app" in
-      Burrow_server.serve ~sw ~net ~users:[ Burrow_server.user "ops" ~password ] dbs
+      let db = Burrow_db.embedded (Burrow.Databases.get dbs "main") in
+      let users = Burrow_server.[ user "ops" ~password; user "reports" ~password:secret ~roles:[ Role.read "main" ] ] in
+      Burrow_server.serve ~sw ~net ~users dbs;
+      ignore (Burrow_db.insert (Burrow_db.collection db "orders") (Bson.doc [ ("paid", Bson.bool false) ]))
     ]}
 
     {v mongosh mongodb://ops:…@localhost:27017/main v}
@@ -18,8 +24,8 @@ module Failing = Failing
 type user
 
 val user : ?roles:Role.t list -> string -> password:string -> user
-(** Without [roles] it may do everything.
-    @raise Invalid_argument for a password that no client could log in with, because SASLprep would change it *)
+(** Without [roles] it may do everything. Raises [Invalid_argument] for a password that no client could log in with, because SASLprep would
+    change it. *)
 
 type replica_set
 
@@ -46,20 +52,32 @@ val serve :
   ?slow_ms:int ->
   Burrow.Databases.t ->
   unit
-(** Listens until [sw] ends, and returns at once. By default on port 27017 for this machine alone.
+(** Listens until [sw] ends, and returns at once. By default on port 27017 for this machine alone. Raises [Unix.Unix_error] if the
+    address is taken.
 
     With [users] a client has to log in; without, whoever reaches the port may do everything. One that may can make others with
     [createUser], which stay.
-    @param tls encrypts every connection. Clients have to connect by a host name: some drivers send an address as the name they
+    @param addr for clients on other machines [`Tcp (Eio.Net.Ipaddr.V4.any, 27017)]. They need [users] and [tls] then
+    @param tls encrypts every connection, see {!val-tls}. Clients have to connect by a host name: some drivers send an address as the name they
     expect, which is not allowed in TLS and refused, and so is a name with an underscore.
+    @param replica_set for libraries that want one before they use transactions and change streams
+    @param log how far back a change stream can begin. The databases keep a log then, as they do for a [replica_set], with {!Burrow.Oplog.usual} if nothing
+    is said
     @param max_connections more at a time are turned away: 10 000 if it is not given, and never more than four fifths of the files that this process may have
     open (see [ulimit -n]), for its databases need some as well
     @param max_command_memory the bytes that one command may make this process grow by, as a group with millions of keys does, before it is
     refused with MongoDB's number for that (146). 1 GB, if it is not given
     @param test_commands clients can make commands fail with [configureFailPoint], as with [enableTestCommands] of a mongod: to
     see how a program bears it, see {!Failing}. Nothing for an endpoint that others use
-    @param on_event hears of connections, logins, refusals, and commands that took [slow_ms] or longer
-    @raise Eio.Io if the address is taken *)
+    @param on_event hears of connections, logins, refusals, and commands that took [slow_ms] or longer *)
+
+val tls : cert:string -> key:string -> Tls.Config.server
+(** From two files in PEM, as [openssl] and Let's Encrypt make them: the certificate, with those that vouch for it behind it, and its private key.
+    Raises [Sys_error] or [Failure], which say what is wrong with them. They are read now, and not again when there are new ones.
+    {[
+      let tls = Burrow_server.tls ~cert:"/etc/app/fullchain.pem" ~key:"/etc/app/privkey.pem" in
+      Burrow_server.serve ~sw ~net ~addr:(`Tcp (Eio.Net.Ipaddr.V4.any, 27017)) ~users ~tls dbs
+    ]} *)
 
 val serve_endpoint :
   sw:Eio.Switch.t -> net:_ Eio.Net.t -> ?on_event:(Event.t -> unit) -> ?slow_ms:int -> Burrow_core.Url.endpoint -> Burrow.Databases.t -> unit
@@ -118,8 +136,8 @@ val configuration : t -> Bson.t option
 
 val listen : t -> net:_ Eio.Net.t -> ?tls:Tls.Config.server -> ?plain_too:bool -> Eio.Net.Sockaddr.stream -> Eio.Net.Sockaddr.stream
 (** From now on clients can come. Returns the address with the port, if that was 0 and the system chose one.
-    @param plain_too with [tls]: also those who do not encrypt are let in
-    @raise Eio.Io if the address is taken, or not one of this machine *)
+    Raises [Unix.Unix_error] if the address is taken, or not one of this machine.
+    @param plain_too with [tls]: also those who do not encrypt are let in *)
 
 val addresses : _ Eio.Net.t -> string -> port:int -> Eio.Net.Sockaddr.stream list
 (** Of a name or an address of this machine; none if nobody knows it. *)
