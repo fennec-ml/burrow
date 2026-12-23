@@ -139,7 +139,7 @@ enum place { VALUE, OPENS, UNKNOWN_PLACE };
 static enum place at_path(value path, raw v, raw *found, int *there) {
   for (;;) {
     raw x;
-    if (v.type == ARRAY) return Long_val(Field(path, 1)) >= 0 ? UNKNOWN_PLACE : OPENS;
+    if (v.type == ARRAY) return has_number(path) ? UNKNOWN_PLACE : OPENS;
     int is = v.type == DOCUMENT ? lookup(inside(v), Field(path, 0), &x) : END;
     if (is == BROKEN) return UNKNOWN_PLACE;
     if (is == END) { *found = (raw){ v.at, 0, NOTHING }; return VALUE; }

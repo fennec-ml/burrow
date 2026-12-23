@@ -218,7 +218,7 @@ static int better(void *context, raw v) {
   return 1;
 }
 
-static int has_number(value path) {
+int has_number(value path) {
   while (path && Long_val(Field(path, 1)) < 0) path = Is_some(Field(path, 2)) ? Some_val(Field(path, 2)) : 0;
   return path != 0;
 }
