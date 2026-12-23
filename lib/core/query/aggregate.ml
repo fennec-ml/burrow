@@ -205,6 +205,13 @@ let scored t = t.scored
 let split ?(host = nobody) ?conditions t = let find, stages = split host ?conditions t.stages in (find, { t with stages })
 let fields t = Option.map (List.filter (( != ) Scored.field)) (fields ?asked:t.asked t.stages)
 let is_empty t = t.stages = []
+
+(* What it reads is what comes out, as it was. *)
+let only_picks t =
+  match t.stages with
+  | [ { name = "$project"; reads = Some paths; keeps; _ } ] -> (not t.scored) && t.asked = None && (not (keeps "")) && List.for_all keeps (Path.tops paths)
+  | _ -> false
+
 let is_near t = match t.stages with { kind = Near _; _ } :: _ -> true | _ -> false
 
 let grouping t =

@@ -614,8 +614,10 @@ let next_gathered ?tx ?pace ?effort cursor ~docs ~bytes =
   (* one after the other, so that none waits for the others in the heap *)
   let one encode = fun batch ~most:_ -> match batch with it :: _ -> Bool.to_int (Gathered.put_text all (encode it) ~bytes) | [] -> 0 in
   let put =
-    if is_whole cursor then fun ?score:_ batch ~most -> Gathered.put all batch ~most ~bytes
-    else let encode = encoding cursor in fun ?score -> one (fun raw -> encode ?score raw)
+    match Reader.picked cursor.q with
+    | _ when is_whole cursor -> fun ?score:_ batch ~most -> Gathered.put all batch ~most ~bytes
+    | Some names -> fun ?score:_ batch ~most -> Gathered.pick all names batch ~most ~bytes
+    | None -> let encode = encoding cursor in fun ?score -> one (fun raw -> encode ?score raw)
   in
   let encoded document = ignore (Gathered.put_text all document ~bytes:max_int) in
   match next_with ?tx ?pace ?effort cursor ~docs ~bytes ~put ~made:(one Limits.encode_made) ~encoded with

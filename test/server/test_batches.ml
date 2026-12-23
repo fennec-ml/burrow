@@ -47,6 +47,25 @@ let%test_unit "documents of any size, in any order, some or all at once" =
       same "through no stage" all (List.concat (through []));
       same "through one" shown (List.concat (through [ d [ ("$unset", s "t") ] ])))
 
+let%test_unit "some of their fields" =
+  with_client (fun _ run ->
+      let nested k = d [ ("_id", i k); ("a", i (k mod 3)); ("b", d [ ("a", i k); ("c", l [ d [ ("a", i 1) ]; i 2 ]) ]); ("t", s (String.make (k * 10) 't')) ] in
+      let all = List.init 500 nested in
+      insert run "c" all;
+      let of_stages stages = Query.Aggregate.(run (compile stages) (List.to_seq all)) in
+      let through stages = List.concat (batches run "c" [ ("aggregate", s "c"); ("pipeline", l stages); ("cursor", d [ ("batchSize", i 150) ]) ]) in
+      let first = [ d [ ("$match", d [ ("a", i 1) ]) ]; d [ ("$sort", d [ ("_id", i (-1)) ]) ]; d [ ("$skip", i 3) ]; d [ ("$limit", i 90) ] ] in
+      List.iter
+        (fun fields ->
+          let spec = d fields in
+          let stage = d [ ("$project", spec) ] and what = Bson.to_string spec in
+          same ("of a find: " ^ what) (of_stages [ stage ]) (List.concat (batches run "c" [ ("find", s "c"); ("projection", spec) ]));
+          same ("by a stage: " ^ what) (of_stages [ stage ]) (through [ stage ]);
+          same ("behind others: " ^ what) (of_stages (first @ [ stage ])) (through (first @ [ stage ]));
+          same ("before another: " ^ what) (of_stages [ stage; d [ ("$set", d [ ("a", i 5) ]) ] ]) (through [ stage; d [ ("$set", d [ ("a", i 5) ]) ] ]))
+        [ [ ("a", i 1) ]; [ ("_id", i 0); ("t", Bool true); ("none", i 1) ]; [ ("_id", i 1) ]; [ ("a", i 0) ]; [ ("b.a", i 1) ]; [ ("a", i 1); ("m", s "$a") ];
+          [ ("b", i 1); ("a", d [ ("$add", l [ s "$a"; i 1 ]) ]) ]; [ ("_id", i 0); ("a", d [ ("$literal", i 1) ]) ] ])
+
 let%test_unit "a batch has 16 MB, or one document" =
   with_client (fun _ run ->
       let mega = 1024 * 1024 in
@@ -54,6 +73,10 @@ let%test_unit "a batch has 16 MB, or one document" =
       insert run "c" all;
       let found = batches run "c" [ ("find", s "c") ] in
       same "all of them" all (List.concat found);
-      check_eq "how many each" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 2; 1; 1; 3 ] ~got:(List.map List.length found))
+      check_eq "how many each" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 2; 1; 1; 3 ] ~got:(List.map List.length found);
+      let some = List.map (fun doc -> d [ ("_id", Option.get (Bson.get doc "_id")); ("t", Option.get (Bson.get doc "t")) ]) all in
+      let found = batches run "c" [ ("find", s "c"); ("projection", d [ ("t", i 1) ]) ] in
+      same "with a field" some (List.concat found);
+      check_eq "how many of these" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 2; 1; 1; 3 ] ~got:(List.map List.length found))
 
 let () = exit (run ())

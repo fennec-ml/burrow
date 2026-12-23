@@ -16,6 +16,9 @@ val put : t -> Raw.t list -> most:int -> bytes:int -> int
 (** Copies the first ones, no more than so many, and says how many. That can be fewer, and is none only if all that it has would be more than so many
     [bytes] with the next one. The first of all has always room. *)
 
+val pick : t -> string list -> Raw.t list -> most:int -> bytes:int -> int
+(** The same with only the fields that have one of these names, as {!Raw.decode} reads them. *)
+
 val put_text : t -> string -> bytes:int -> bool
 (** The same for one that is encoded already. *)
 

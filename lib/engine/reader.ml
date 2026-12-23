@@ -197,6 +197,9 @@ let project ?(scored = false) (q : Observer.query) =
   else if Projection.picks q.projection then fun ?score:_ raw -> decode raw
   else fun ?score:_ raw -> Projection.apply q.projection (decode raw)
 
+(* the fields, if a document is shown as nothing but these *)
+let picked (q : Observer.query) = if Projection.picks q.projection && not q.scored then Projection.fields q.projection else None
+
 (* ---- in parts --------------------------------------------------------------------------------------------- *)
 
 (* Behind this key of the collection, or of the index that the plan reads, or from the beginning if it is empty, with what is still to be

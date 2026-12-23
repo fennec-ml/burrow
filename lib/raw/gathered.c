@@ -36,34 +36,98 @@ static inline uint8_t *digits(uint8_t *end, uintnat n) {
   return end;
 }
 
-/* Puts one more into the piece, or says that it is full. */
-static inline int put_one(value t, const void *document, size_t size) {
+/* The place for one more in the piece, or NULL if it is full. */
+static inline uint8_t *place_for(value t, size_t size) {
   const struct caml_ba_array *piece = Caml_ba_array_val(Field(t, PIECE));
   const intnat taken = Long_val(Field(t, TAKEN)), documents = Long_val(Field(t, DOCUMENTS));
   uint8_t name[24] = { 0 }, *const end = name + sizeof name, *const from = digits(end - 1, documents);
   const size_t named = end - from;
-  if ((size_t)(piece->dim[0] - taken) < 1 + named + size) return 0;
+  if ((size_t)(piece->dim[0] - taken) < 1 + named + size) return NULL;
   uint8_t *at = (uint8_t *)piece->data + taken;
   *at++ = DOCUMENT;
   memcpy(at, from, named);
-  memcpy(at + named, document, size);
   Field(t, TAKEN) = Val_long(taken + 1 + named + size);
   Field(t, DOCUMENTS) = Val_long(documents + 1);
   Field(t, WEIGHT) = Val_long(Long_val(Field(t, WEIGHT)) + size);
-  return 1;
+  return at + named;
 }
 
-/* A list of Raw.t, as many of them as the piece has room for, with fewer than so many bytes in all, but for the first one: how many these are */
+static inline int put_one(value t, const void *document, size_t size) {
+  uint8_t *at = place_for(t, size);
+  if (at) memcpy(at, document, size);
+  return at != NULL;
+}
+
+static inline int is_enough(value t, size_t size, value bytes) {
+  return Field(t, DOCUMENTS) != Val_long(0) && Long_val(Field(t, WEIGHT)) + size > (size_t)Long_val(bytes);
+}
+
+/* A list of Raw.t, as many of them as the piece has room for, with no more than so many bytes in all, but for the first one: how many these are */
 value burrow_gathered_add(value t, value raws, value most, value bytes) {
   intnat n = 0;
   for (; raws != Val_emptylist && n < Long_val(most); raws = Field(raws, 1), n++) {
     const item found = item_of(Field(raws, 0));
     const size_t size = found.document.mv_size;
-    if (Field(t, DOCUMENTS) != Val_long(0) && Long_val(Field(t, WEIGHT)) + size > (size_t)Long_val(bytes)) break;
-    if (!put_one(t, found.document.mv_data, size)) break;
+    if (is_enough(t, size, bytes) || !put_one(t, found.document.mv_data, size)) break;
   }
   return Val_long(n);
 }
+
+/* ---- some of their fields ---------------------------------------------------------------------------------- */
+
+/* So many names are looked for. A name is compared with each field, so the work is as the names times the bytes: more of it than ONE is not done for
+   one document here, and no more than ALL in one call. */
+enum { NAMES = 64, ONE = 1 << 20, ALL = 1 << 22 };
+enum { IS_FULL = -1, NOT_HERE = -2 };
+
+typedef struct { bytes at; size_t size; } part;
+
+static inline int is_among(value names, const field *f) {
+  for (; names != Val_emptylist; names = Field(names, 1))
+    if (string_size(Field(names, 0)) == f->name_size && memcmp(String_val(Field(names, 0)), f->name, f->name_size) == 0) return 1;
+  return 0;
+}
+
+/* The fields with these names, no more than there are names, as Raw.decode has them: how many, or -1 if the document is broken. */
+static int find_parts(raw document, value names, int most, part *parts) {
+  rest r = inside(document);
+  field f;
+  int n = 0, found = FOUND;
+  while (n < most && (found = next(&r, &f)) == FOUND)
+    if (is_among(names, &f)) parts[n++] = (part){ f.name - 1, r.at - (f.name - 1) };
+  return found == BROKEN ? -1 : n;
+}
+
+static void write_parts(uint8_t *at, const part *parts, int n, uint32_t size) {
+  memcpy(at, &size, 4);
+  at += 4;
+  for (int i = 0; i < n; at += parts[i++].size) memcpy(at, parts[i].at, parts[i].size);
+  *at = 0;
+}
+
+/* The same with only the fields that have one of these names. If it is none: whether the piece is full, or the first one is for OCaml. */
+value burrow_gathered_pick(value t, value raws, value names, value most, value bytes) {
+  const uint32_t named = length(names);
+  part parts[NAMES];
+  size_t work = 0;
+  intnat n = 0;
+  for (; raws != Val_emptylist && n < Long_val(most) && work < ALL; raws = Field(raws, 1), n++) {
+    const item found = item_of(Field(raws, 0));
+    const size_t its = found.document.mv_size * named;
+    const int there = named > NAMES || its > ONE ? -1 : find_parts(document(&found), names, named, parts);
+    if (there < 0) return Val_long(n ? n : NOT_HERE);
+    size_t size = 5;
+    for (int i = 0; i < there; i++) size += parts[i].size;
+    if (is_enough(t, size, bytes)) break;
+    uint8_t *at = place_for(t, size);
+    if (!at) return Val_long(n ? n : IS_FULL);
+    write_parts(at, parts, there, (uint32_t)size);
+    work += its;
+  }
+  return Val_long(n);
+}
+
+/* ---- and others ------------------------------------------------------------------------------------------------ */
 
 value burrow_gathered_add_text(value t, value document) { return Val_bool(put_one(t, String_val(document), caml_string_length(document))); }
 

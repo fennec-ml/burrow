@@ -56,6 +56,9 @@ val with_score : ?only:string list -> ?score:float -> Raw.t -> Bson.t
 val project : ?scored:bool -> Observer.query -> ?score:float -> Raw.t -> Bson.t
 (** @param scored the score stays with it, as with {!with_score} *)
 
+val picked : Observer.query -> string list option
+(** The fields that a document is shown as, if these come as they are and there is nothing else. *)
+
 val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t -> int
 (** @param most counts no further than that *)
 
