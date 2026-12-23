@@ -170,18 +170,18 @@ let go_on table t join ~work =
     | Seq.Nil -> None
     | Cons (entry, rest) -> Some { place; lists = Segment.postings table part; entry; rest }
   in
-  let heads = Ranking.heap order (Array.of_list (List.filter_map Fun.id (List.mapi start parts))) in
+  let heads = Heap.make order (Array.of_list (List.filter_map Fun.id (List.mapi start parts))) in
   let rec each_word after work =
-    match Ranking.first heads with
+    match Heap.first heads with
     | None -> (None, work)
     | Some _ when work <= 0 -> (Some after, 0)
     | Some { entry = { word; _ }; _ } ->
         Postings.restart list ~base;
         let rec of_each_part () =
-          match Ranking.first heads with
+          match Heap.first heads with
           | Some ({ lists; entry; rest; _ } as head) when String.equal entry.word word ->
               copy (lists entry);
-              (match rest () with Seq.Nil -> Ranking.drop heads | Cons (entry, rest) -> Ranking.replace heads { head with entry; rest });
+              (match rest () with Seq.Nil -> Heap.drop heads | Cons (entry, rest) -> Heap.replace heads { head with entry; rest });
               of_each_part ()
           | _ -> ()
         in

@@ -1,9 +1,14 @@
-type places = (int * int) list
+type places = { longest : int; others : (int * int) list }
 
-let rec join (a : places) (b : places) =
+let once = { longest = 1; others = [] }
+
+let rec join_others a b =
   match (a, b) with
-  | [], places | places, [] -> places
-  | ((s, n) as first) :: a', ((s', n') as second) :: b' -> if s < s' then first :: join a' b else if s > s' then second :: join a b' else (s, n + n') :: join a' b'
+  | [], others | others, [] -> others
+  | ((s, n) as first) :: a', ((s', n') as second) :: b' ->
+      if s < s' then first :: join_others a' b else if s > s' then second :: join_others a b' else (s, n + n') :: join_others a' b'
+
+let join a b = { longest = a.longest + b.longest; others = join_others a.others b.others }
 
 (* Every word has one of these, and most of them stay small. *)
 type writer = { mutable bytes : Bytes.t; mutable length : int; mutable last : int; mutable documents : int }
@@ -28,17 +33,20 @@ let rec add_number w n =
   end
 
 (* A string and how often, if that is less than eight times, and whether another follows. Otherwise the number is behind it. *)
-let rec add_places w = function
+let rec add_others w = function
   | [] -> ()
   | (string, times) :: rest ->
       let few = if times < 8 then times else 0 in
       add_number w ((((string lsl 3) lor few) lsl 1) lor if rest = [] then 0 else 1);
       if few = 0 then add_number w times;
-      add_places w rest
+      add_others w rest
 
-let add w document places =
-  add_number w (((document - w.last) lsl 1) lor if places = [] then 0 else 1);
-  add_places w places;
+(* The distance and whether anything follows, for a document that has it just once. *)
+let add w document { longest; others } =
+  let is_once = longest = 1 && others = [] in
+  add_number w (((document - w.last) lsl 1) lor if is_once then 0 else 1);
+  if not is_once then add_number w ((longest lsl 1) lor if others = [] then 0 else 1);
+  add_others w others;
   w.last <- document;
   w.documents <- w.documents + 1
 
@@ -52,7 +60,8 @@ type reader = {
   mutable left : int;  (* of the bytes of the list, from [at] on *)
   more : unit -> string;
   mutable document : int;
-  mutable places : places;
+  mutable longest : int;
+  mutable others : (int * int) list;
 }
 
 let rec byte r =
@@ -68,29 +77,55 @@ let rec byte r =
     byte r
   end
 
-let rec number r shift n =
+let rec go_on r shift n =
   let c = byte r in
   let n = n lor ((c land 127) lsl shift) in
-  if c < 128 then n else number r (shift + 7) n
+  if c < 128 then n else go_on r (shift + 7) n
 
-let rec read_places r =
-  let n = number r 0 0 in
+(* nearly all are one byte *)
+let[@inline] number r =
+  let at = r.at in
+  if at < String.length r.text && String.unsafe_get r.text at < '\128' then begin
+    r.at <- at + 1;
+    r.left <- r.left - 1;
+    Char.code (String.unsafe_get r.text at)
+  end
+  else go_on r 0 0
+
+let rec read_others r =
+  let n = number r in
   let string = n lsr 4 and few = (n lsr 1) land 7 in
-  let times = if few = 0 then number r 0 0 else few in
-  (string, times) :: (if n land 1 = 1 then read_places r else [])
+  let times = if few = 0 then number r else few in
+  (string, times) :: (if n land 1 = 1 then read_others r else [])
 
 let next r =
   if r.left = 0 then r.document <- max_int
   else begin
-    let n = number r 0 0 in
+    let n = number r in
     r.document <- r.document + (n lsr 1);
-    if n land 1 = 1 then r.places <- read_places r else r.places <- []
+    if r.others != [] then r.others <- [];
+    if n land 1 = 0 then r.longest <- 1
+    else begin
+      let n = number r in
+      r.longest <- n lsr 1;
+      if n land 1 = 1 then r.others <- read_others r
+    end
   end
 
 let reader ~base ~length ~at text more =
-  let r = { text; at; left = length; more; document = base; places = [] } in
+  let r = { text; at; left = length; more; document = base; longest = 0; others = [] } in
   next r;
   r
 
+let skip r document =
+  let skipped = ref 0 in
+  while r.document < document do
+    incr skipped;
+    next r
+  done;
+  !skipped
+
 let document r = r.document
-let places r = r.places
+let longest r = r.longest
+let others r = r.others
+let places ({ longest; others; _ } : reader) = if longest = 1 && others = [] then once else { longest; others }

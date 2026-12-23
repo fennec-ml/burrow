@@ -4,7 +4,7 @@ type word = {
   head : int;
   mutable string : int;
   mutable times : int;
-  mutable before : Postings.places;
+  mutable before : (int * int) list;
   mutable list : Postings.writer;
 }
 

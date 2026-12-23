@@ -35,7 +35,7 @@ let of_keys (w : _ Catalog.work) (index : Catalog.index) =
 
 (* MongoDB counts an entry for each term of a document *)
 let of_texts w (index : Catalog.index) text =
-  let there = Texts.inspect w index text and entries = ref 0 and several = ref false and wrong = ref 0 in
+  let there = text.Text_index.inspect (Texts.table w index) and entries = ref 0 and several = ref false and wrong = ref 0 in
   let look ~place doc =
     match Option.map there.terms (Key.text_document index.spec text ~id:place doc) with
     | None -> ()

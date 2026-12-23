@@ -1,4 +1,4 @@
-type 'a heap = { compare : 'a -> 'a -> int; items : 'a array; mutable size : int }
+type 'a t = { compare : 'a -> 'a -> int; items : 'a array; mutable size : int }
 
 (* nothing at [i] comes after what is at [2i + 1] and [2i + 2] *)
 let rec sink ({ compare; items; size } as heap) at =
@@ -13,7 +13,7 @@ let rec sink ({ compare; items; size } as heap) at =
     end
   end
 
-let heap compare items =
+let make compare items =
   let heap = { compare; items; size = Array.length items } in
   for at = (heap.size / 2) - 1 downto 0 do sink heap at done;
   heap
@@ -27,12 +27,3 @@ let replace heap item =
 let drop heap =
   heap.size <- heap.size - 1;
   if heap.size > 0 then replace heap heap.items.(heap.size)
-
-let in_order compare items =
-  let heap = heap compare items in
-  let next () =
-    let next = first heap in
-    if next <> None then drop heap;
-    next
-  in
-  Seq.of_dispenser next

@@ -1,19 +1,35 @@
-type string_ = { weight : int; length : int; whole : bool }
+(* How many words, twice, with one more if they are all of it, and below that the place of the weight. *)
+type string_ = int
 
-(* 1 + 1/2 + 1/4 ... *)
-let of_times times = 2. -. ldexp 1. (1 - times)
-
-(* The product is not rounded before it is added, which is how the last digits come out as MongoDB's. *)
-let add weights strings score (string, times) =
-  let { weight; length; whole } = strings.(string) in
-  let part = (0.5 *. float times /. float length) +. 0.5 in
-  Float.fma (weights.(weight) *. of_times times *. part) (if whole then 1.1 else 1.) score
-
-let of_places weights strings places = List.fold_left (add weights strings) 0. places
+let bits = 20
+let string_ ~weight ~length ~whole = (((length lsl 1) lor Bool.to_int whole) lsl bits) lor weight
+let weight string = string land ((1 lsl bits) - 1)
+let length string = string lsr (bits + 1)
+let is_whole string = (string lsr bits) land 1 = 1
 
 let longest strings =
   let best = ref 0 in
-  Array.iteri (fun place { length; _ } -> if length > strings.(!best).length then best := place) strings;
+  for at = 1 to Array.length strings - 1 do if length strings.(at) > length strings.(!best) then best := at done;
   !best
 
-let places strings = function [] -> [ (longest strings, 1) ] | places -> places
+(* 1 + 1/2 + 1/4 ..., which soon is 2 *)
+let sums = Array.init 54 (fun times -> 2. -. ldexp 1. (1 - times))
+let of_times times = if times < Array.length sums then sums.(times) else 2.
+
+(* The product is not rounded before it is added, which is how the last digits come out as MongoDB's. *)
+let add weights score string times =
+  let part = (0.5 *. float times /. float (length string)) +. 0.5 in
+  Float.fma (weights.(weight string) *. of_times times *. part) (if is_whole string then 1.1 else 1.) score
+
+let of_string weights string times = add weights 0. string times
+
+(* The last bit depends on the order: it is that of the strings. *)
+let of_places weights strings { Postings.longest = times; others } =
+  let longest = longest strings in
+  let rec go score times others =
+    match others with
+    | (string, n) :: others when times = 0 || string < longest -> go (add weights score strings.(string) n) times others
+    | _ when times > 0 -> go (add weights score strings.(longest) times) 0 others
+    | _ -> score
+  in
+  go 0. times others

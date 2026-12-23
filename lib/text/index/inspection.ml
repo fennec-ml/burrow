@@ -3,7 +3,8 @@ let mix sum n =
   sum lxor (sum lsr 32)
 
 let add_word sum word = String.fold_left (fun sum letter -> mix sum (Char.code letter)) sum word
-let add_places sum places = List.fold_left (fun sum (string, times) -> mix (mix sum string) times) sum places
+
+let add_places sum { Postings.longest; others } = List.fold_left (fun sum (string, times) -> mix (mix sum string) times) (mix sum longest) others
 
 (* ---- what the index says of each document ------------------------------------------------------------------------------ *)
 
@@ -44,12 +45,14 @@ type own = { sum : int; terms : int; strings : Score.string_ array }
 let own fields ({ prefix; value; _ } : Query.Text_index.document) =
   let before = add_word 0 prefix in
   let sum = ref 0 and stems = ref [] in
+  let add key places = sum := !sum + add_places (add_word before key) places in
   let gather (word : Vocabulary.word) places =
-    sum := !sum + add_places (add_word before word.key) places;
+    add word.key places;
     stems := Term.stem word.key :: !stems
   in
   let { Analysis.strings; odd; _ } = Vocabulary.use (fun vocabulary -> Analysis.document vocabulary fields value gather) in
-  { sum = (if odd then !sum + add_word before Term.odd else !sum); terms = List.length (List.sort_uniq String.compare !stems); strings }
+  if odd then add Term.odd Postings.once;
+  { sum = !sum; terms = List.length (List.sort_uniq String.compare !stems); strings }
 
 let inspect fields table : Query.Text_index.inspection =
   let around = Documents.near table and asked = ref 0 in

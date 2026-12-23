@@ -4,15 +4,9 @@ type query = { fields : Fields.t; search : Search.t; prefix : string; every : bo
 
 (* ---- what is asked of the index --------------------------------------------------------------------------------- *)
 
-(* A phrase, folded if that is the same for all documents and nothing but letters counts, and its bit in what a document shows. *)
-type phrase = { folded : string option; bit : int }
-
-(* What was found out on the way about the documents of a part, which never changes. *)
-type learned = {
-  names : string list;  (* the languages there were *)
-  evidence : (int, Evidence.t list) Hashtbl.t;  (* by the number of the part, of the phrases and then of the excluded ones *)
-  mutable checked : int;  (* documents that were read to be sure *)
-}
+(* A phrase, folded if that is the same for all documents and nothing but letters counts; what a word says that has all of it inside; and what forms say that
+   do something of what it needs. *)
+type phrase = { folded : string option; shown : int; needs : (Evidence.need * int) list }
 
 type t = {
   lookup : lookup;
@@ -22,9 +16,12 @@ type t = {
   languages : Language.t list;
   phrases : phrase list;
   not_phrases : phrase list;
+  terms : (string * int) list;  (* and what the forms of each say *)
+  in_phrases : int;  (* what those say that are in a phrase *)
   told : bool;  (* whether the index knows of every excluded term where it is, and case and diacritics do not count *)
-  learned : learned;
-  mutable around : Documents.t;  (* the last document that was asked for *)
+  names : string list;  (* the languages there were *)
+  evidence : (int, Evidence.t) Hashtbl.t;  (* about each part, by its number, if documents in it were read in vain: a part never changes *)
+  documents : int -> Documents.t;
 }
 
 let start ?before lookup query ~scored =
@@ -38,233 +35,209 @@ let start ?before lookup query ~scored =
     else if List.compare_lengths turkish languages = 0 then Some phrase.turkish
     else None
   in
-  (* there are 62 bits, and no document shows a phrase without one *)
-  let phrase behind at phrase = { folded = folded phrase; bit = (if behind + at < 62 then 1 lsl (behind + at) else 0) } in
+  let bits = ref 0 in
+  let bit () = incr bits; Window.bit (!bits - 1) in
+  let phrase phrase = { folded = folded phrase; shown = bit (); needs = [] } in
+  let with_needs phrase = { phrase with needs = List.map (fun need -> (need, bit ())) (Option.fold ~none:[] ~some:Evidence.needs phrase.folded) } in
+  let phrases = List.map phrase search.phrases and not_phrases = List.map phrase search.not_phrases in
+  let terms = List.map (fun term -> (term, bit ())) search.terms in
+  let is_in_phrase term = List.exists (fun (phrase : Search.phrase) -> List.mem term phrase.terms) search.phrases in
   (* a word that one language leaves out, and the index with it, may be excluded in another *)
   let leaves_out (l : Language.t) =
     l.name <> search.language.name && Array.exists (fun word -> List.mem (Language.stem l word) search.not_terms) l.stop_words
-  in
-  let learned =
-    match before with
-    | Some { learned; _ } when learned.names = names -> learned
-    | _ -> { names; evidence = Hashtbl.create 8; checked = 0 }
   in
   { lookup;
     query;
     scored;
     shelf;
     languages;
-    phrases = List.mapi (phrase 0) search.phrases;
-    not_phrases = List.mapi (phrase (List.length search.phrases)) search.not_phrases;
+    phrases = List.map with_needs phrases;
+    not_phrases;
+    terms;
+    in_phrases = List.fold_left (fun all (term, bit) -> if is_in_phrase term then all lor bit else all) 0 terms;
     told = search.exact = None && (search.not_terms = [] || not (List.exists leaves_out languages));
-    learned;
-    around = Documents.around lookup.table 0 }
+    names;
+    evidence = (match before with Some { evidence; names = same; _ } when same = names -> evidence | _ -> Hashtbl.create 8);
+    documents = Documents.near lookup.table }
 
-let around t number =
-  if number / Documents.at_once <> Documents.first t.around / Documents.at_once then t.around <- Documents.around t.lookup.table number;
-  t.around
-
-(* ---- one part ----------------------------------------------------------------------------------------------------------- *)
-
-type part = {
-  terms : (Postings.reader * int) list list;  (* for each term, the documents of each form, and what this shows *)
-  not_terms : Postings.reader list;
-}
-
-let open_part t segment =
-  let { search; prefix; _ } = t.query in
-  let postings = Segment.postings t.lookup.table segment in
-  let forms term = Segment.starting t.lookup.table segment (prefix ^ Term.of_stem term) in
-  let before = String.length prefix in
-  let shown (entry : Segment.entry) =
-    let form = Term.form (String.sub entry.word before (String.length entry.word - before)) in
-    let add shown { folded; bit } = match folded with Some phrase when Evidence.shows ~form phrase -> shown lor bit | _ -> shown in
-    List.fold_left add 0 (t.phrases @ t.not_phrases)
-  in
-  { terms = List.map (fun term -> List.map (fun entry -> (postings entry, shown entry)) (forms term)) search.terms;
-    not_terms = List.concat_map (fun term -> List.map postings (forms term)) (if search.exact = None then search.not_terms else []) }
-
-(* ---- 256 documents at a time ------------------------------------------------------------------------------------------------ *)
+(* ---- those that have a term, 64 at a time ------------------------------------------------------------------------- *)
 
 let at_once = Documents.at_once
 
-type window = {
-  scores : float array;  (* below zero for one without any of the terms *)
-  shown : int array;
-  places : Postings.places array;
-  strings : Score.string_ array array;
-}
+(* The next candidates, and the number from which on it goes on behind them. *)
+type window = { candidates : Window.candidate list; next : int }
 
-let window () =
-  { scores = Array.make at_once 0.; shown = Array.make at_once 0; places = Array.make at_once []; strings = Array.make at_once [||] }
-
-(* of the word that is [at] this place among those that are looked for *)
-let each_until lookup ~at next f reader =
-  while Postings.document reader < next do
-    lookup.passed.(at) <- lookup.passed.(at) + 1;
-    f (Postings.document reader);
-    Postings.next reader
-  done
-
-(* Several forms of a term may be in one document, and what it adds to the score depends on all of them. *)
-let add_term t w documents at forms =
-  let first = Documents.first documents in
-  let touched = ref [] in
-  let add_places slot (places : Postings.places) =
-    let strings = w.strings.(slot) in
-    if strings <> [||] then begin
-      if w.places.(slot) = [] then touched := slot :: !touched;
-      w.places.(slot) <- Postings.join w.places.(slot) (if places = [] then [ (Score.longest strings, 1) ] else places)
-    end
+(* The forms of each term, and those of the excluded ones, from a document on. Most likely those documents have the phrases that have all their words, and in
+   the same form if there are any with that. *)
+let open_part t segment ~from =
+  let { search; prefix; _ } = t.query in
+  let postings = Segment.postings t.lookup.table segment in
+  let phrases = t.phrases @ t.not_phrases and needs = List.concat_map (fun phrase -> phrase.needs) t.phrases in
+  let form ~at says (entry : Segment.entry) =
+    let form = Term.form ~from:(String.length prefix) entry.word in
+    let show says { folded; shown; _ } = match folded with Some phrase when Evidence.shows form phrase -> says lor shown | _ -> says in
+    let meet says (need, bit) = if Evidence.meets form need then says lor bit else says in
+    let postings = postings entry in
+    ignore (Postings.skip postings from);
+    { Window.postings; at; says = List.fold_left meet (List.fold_left show says phrases) needs }
   in
-  let read (reader, shown) =
-    let see number =
-      let slot = number - first in
-      w.shown.(slot) <- w.shown.(slot) lor shown;
-      if t.scored then begin
-        if w.strings.(slot) = [||] then w.strings.(slot) <- Documents.strings documents number;
-        add_places slot (Postings.places reader)
-      end
-      else if Documents.is_there documents number then w.scores.(slot) <- 0.
-    in
-    each_until t.lookup ~at (first + at_once) see reader
-  in
-  List.iter read forms;
-  let score slot =
-    w.scores.(slot) <- Float.max 0. w.scores.(slot) +. Score.of_places t.query.fields.counts w.strings.(slot) w.places.(slot);
-    w.places.(slot) <- []
-  in
-  List.iter score !touched
+  let forms ~at says term = List.map (form ~at says) (Segment.starting t.lookup.table segment (prefix ^ Term.of_stem term)) in
+  let terms = List.mapi (fun at (term, bit) -> forms ~at (Window.met lor bit) term) t.terms in
+  let excluded = if search.exact = None then List.concat_map (forms ~at:(List.length search.terms) Window.excluded) search.not_terms else [] in
+  let can = List.fold_left (List.fold_left (fun can (word : Window.word) -> can lor word.says)) 0 terms in
+  (terms, excluded, List.fold_left (fun likely (_, bit) -> likely lor (can land bit)) t.in_phrases needs)
 
-(* One that has a term. *)
-type candidate = { number : int; score : float; shown : int }
-
-let shows shown { bit; _ } = shown land bit <> 0
-
-(* the candidates around the next document that has a term *)
-let next_window t part w =
-  let next = List.fold_left (List.fold_left (fun next (reader, _) -> Int.min next (Postings.document reader))) max_int part.terms in
-  if next = max_int then None
-  else begin
-    let documents = Documents.around t.lookup.table next in
-    let first = Documents.first documents in
-    Array.fill w.scores 0 at_once (-1.);
-    Array.fill w.shown 0 at_once 0;
-    Array.fill w.strings 0 at_once [||];
-    List.iteri (add_term t w documents) part.terms;
-    let exclude number = if number >= first then w.scores.(number - first) <- -1. in
-    List.iter (each_until t.lookup ~at:(List.length part.terms) (first + at_once) exclude) part.not_terms;
-    let candidate slot =
-      let score = w.scores.(slot) and shown = w.shown.(slot) in
-      if score < 0. || List.exists (shows shown) t.not_phrases then None else Some { number = first + slot; score; shown }
-    in
-    Some (List.filter_map candidate (List.init at_once Fun.id))
-  end
-
-(* those after a number that have one of the terms *)
-let with_terms ~after t =
-  let w = window () in
-  let of_part (segment : Segment.t) =
-    let part = open_part t segment in
-    let begins = (after + 1) / at_once * at_once in
-    let skip reader = while Postings.document reader < begins do Postings.next reader done in
-    List.iter (List.iter (fun (reader, _) -> skip reader)) part.terms;
-    Seq.concat_map List.to_seq (Seq.of_dispenser (fun () -> next_window t part w))
-  in
-  let parts = List.filter (fun (segment : Segment.t) -> segment.next > after + 1) (Shelf.parts t.shelf) in
-  Seq.drop_while (fun { number; _ } -> number <= after) (Seq.concat_map of_part (List.to_seq parts))
-
-(* or all that are there *)
-let every ~after t =
-  let one number =
-    if not (Documents.is_there (around t number) number) then None
+let windows_of_part t room ~from (segment : Segment.t) =
+  let terms, excluded, likely = open_part t segment ~from in
+  let weights = if t.scored then Some t.query.fields.counts else None in
+  let window () =
+    let next = List.fold_left (List.fold_left (fun next (word : Window.word) -> Int.min next (Postings.document word.postings))) max_int terms in
+    if next = max_int then None
     else begin
-      t.lookup.passed.(0) <- t.lookup.passed.(0) + 1;
-      Some { number; score = 0.; shown = 0 }
+      let first = next / at_once * at_once in
+      let candidates =
+        Window.read room (lazy (t.documents first)) ~first ~weights ~removed:(segment.removed > 0) ~passed:t.lookup.passed ~likely (terms @ [ excluded ])
+      in
+      Some { candidates; next = Int.min (first + at_once) segment.next }
     end
   in
-  Seq.filter_map one (Seq.take (Shelf.next t.shelf - after - 1) (Seq.ints (after + 1)))
+  Seq.of_dispenser window
 
-let candidates ~after t = if t.query.every then every ~after t else with_terms ~after t
+(* or all documents that are there *)
+let every t ~from =
+  let window first =
+    let documents = t.documents first in
+    let add found number =
+      if number < from || not (Documents.is_there documents number) then found else { Window.number; score = 0.; said = Window.met; is_likely = true } :: found
+    in
+    let candidates = List.fold_left add [] (List.init at_once (fun at -> first + at_once - 1 - at)) in
+    t.lookup.passed.(0) <- t.lookup.passed.(0) + List.length candidates;
+    { candidates; next = first + at_once }
+  in
+  Seq.map window (Seq.take_while (fun first -> first < Shelf.next t.shelf) (Seq.iterate (( + ) at_once) (from / at_once * at_once)))
+
+let windows t ~from =
+  if t.query.every then every t ~from
+  else
+    let parts = List.filter (fun (segment : Segment.t) -> segment.next > from) (Shelf.parts t.shelf) in
+    Seq.concat_map (windows_of_part t (Window.make ()) ~from) (List.to_seq parts)
 
 (* ---- which of them it is about ---------------------------------------------------------------------------------------------- *)
 
-(* So many documents are read before all the words of the index are. *)
-let enough = 256
-
-let evidence t number =
-  let part = List.find (fun (part : Segment.t) -> number < part.next) (Shelf.parts t.shelf) in
-  match Hashtbl.find_opt t.learned.evidence part.id with
-  | Some evidence -> evidence
-  | None ->
-      let phrases = List.map (fun phrase -> phrase.folded) (t.phrases @ t.not_phrases) in
-      let evidence = Evidence.read t.lookup.table part ~prefix:t.query.prefix ~languages:t.languages phrases in
-      Hashtbl.replace t.learned.evidence part.id evidence;
-      evidence
+let shows said { shown; _ } = said land shown <> 0
 
 (* what the index itself says of the phrases *)
-let told t { number; shown; _ } =
-  if List.for_all (shows shown) t.phrases && t.not_phrases = [] then Evidence.Yes
-  else if t.learned.checked < enough then Unsure
-  else begin
-    let answer phrase evidence = if shows shown phrase then Evidence.Yes else Evidence.ask evidence number in
-    let turned : Evidence.answer -> Evidence.answer = function Yes -> No | No -> Yes | Unsure -> Unsure in
-    let answers = List.map2 answer (t.phrases @ t.not_phrases) (evidence t number) in
-    let phrases = List.length t.phrases in
-    let answers = List.mapi (fun at answer -> if at < phrases then answer else turned answer) answers in
-    if List.mem Evidence.No answers then No else if List.mem Evidence.Unsure answers then Unsure else Yes
-  end
+let answer t { Window.number; said; _ } evidence =
+  if t.not_phrases = [] && List.for_all (shows said) t.phrases then Evidence.Yes
+  else
+    match evidence with
+    | None -> Unsure
+    | Some evidence ->
+        let answer phrase answer = if shows said phrase then Evidence.Yes else answer in
+        let turned : Evidence.answer -> Evidence.answer = function Yes -> No | No -> Yes | Unsure -> Unsure in
+        let phrases = List.length t.phrases in
+        let answers = List.map2 answer (t.phrases @ t.not_phrases) (Evidence.ask evidence number) in
+        let answers = List.mapi (fun at answer -> if at < phrases then answer else turned answer) answers in
+        if List.mem Evidence.No answers then No else if List.mem Evidence.Unsure answers then Unsure else Yes
 
-let holds t id =
-  t.learned.checked <- t.learned.checked + 1;
-  match t.lookup.document id with Some doc -> One.holds t.query.fields t.query.search doc | None -> false
+(* Of one that has all the words the others say nothing. *)
+let read_in_vain t (part : Segment.t) evidence =
+  let prefix = t.query.prefix in
+  let evidence =
+    match evidence with
+    | Some evidence -> evidence
+    | None ->
+        let phrases = List.map (fun phrase -> phrase.folded) (t.phrases @ t.not_phrases) in
+        let evidence = Evidence.start t.lookup.table part ~prefix ~languages:t.languages phrases in
+        Hashtbl.add t.evidence part.id evidence;
+        evidence
+  in
+  Evidence.go_on t.lookup.table part ~prefix evidence
 
-(* one that has gone since it was a candidate has none *)
-let id t number = Documents.id (around t number) number
-
-let is_one t candidate =
-  match told t candidate with
+let has_phrases t (candidate : Window.candidate) id =
+  let part = List.find (fun (part : Segment.t) -> candidate.number < part.next) (Shelf.parts t.shelf) in
+  let evidence = Hashtbl.find_opt t.evidence part.id in
+  match answer t candidate evidence with
   | No -> false
   | Yes when t.told -> true
-  | Yes | Unsure -> Option.fold ~none:false ~some:(holds t) (id t candidate.number)
+  | Yes | Unsure ->
+      let holds = match t.lookup.document id with Some doc -> One.holds t.query.fields t.query.search doc | None -> false in
+      if not (holds || candidate.is_likely) then read_in_vain t part evidence;
+      holds
 
-let found t ({ number; score; _ } as candidate) =
-  if is_one t candidate then Option.map (fun id -> { id; number; score }) (id t number) else None
+(* whether a term is all that is asked for *)
+let is_simple t = t.told && t.phrases = [] && t.not_phrases = []
 
-(* ---- the answers ----------------------------------------------------------------------------------------------------------------- *)
+(* one that has gone since it was a candidate has no id *)
+let found t ({ number; score; _ } as candidate : Window.candidate) =
+  match Documents.id (t.documents number) number with
+  | Some id when is_simple t || has_phrases t candidate id -> Some { id; number; score }
+  | _ -> None
+
+(* ---- one after the other ------------------------------------------------------------------------------------------------------- *)
+
+(* Candidates that are known, and how it goes on with the lookup of that time. What comes meanwhile has a number from [until] on. *)
+type coming = { known : Window.candidate list; more : t -> coming option }
+
+let rec reading t { known; more } =
+  let next lookup =
+    let t = if lookup == t.lookup then t else start ~before:t lookup t.query ~scored:t.scored in
+    let rec go known more =
+      match known with
+      | candidate :: known -> ( match found t candidate with Some found -> Some (found, reading t { known; more }) | None -> go known more)
+      | [] -> Option.bind (more t) (fun { known; more } -> go known more)
+    in
+    go known more
+  in
+  { next }
+
+let first query ~scored coming =
+  let next lookup =
+    let t = start lookup query ~scored in
+    (reading t (coming t)).next lookup
+  in
+  { next }
+
+(* First those that are likely, and then the others, if there are any. *)
+let all query ~scored =
+  let coming start =
+    let until = Shelf.next start.shelf and others = ref false in
+    let rec pass ~likely t windows_of_t ~from now =
+      match (if now == t then windows_of_t else windows now ~from) () with
+      | Seq.Cons (window, rest) ->
+          let mine, not_mine = List.partition (fun (candidate : Window.candidate) -> candidate.is_likely = likely) window.candidates in
+          if not_mine <> [] then others := true;
+          Some { known = List.filter (fun (candidate : Window.candidate) -> candidate.number < until) mine; more = pass ~likely now rest ~from:window.next }
+      | Nil -> if likely && !others then pass ~likely:false now (windows now ~from:0) ~from:0 now else None
+    in
+    { known = []; more = pass ~likely:true start (windows start ~from:0) ~from:0 }
+  in
+  first query ~scored coming
+
+let better (a : Window.candidate) (b : Window.candidate) =
+  match Float.compare b.score a.score with 0 -> Int.compare a.number b.number | order -> order
+
+(* a number that is the smaller the better the score, but for its last bit *)
+let prefix (candidate : Window.candidate) = -Int64.to_int (Int64.shift_right (Int64.bits_of_float candidate.score) 1)
+
+(* Whoever wants more than the first ones gets four times as many the next time. *)
+let best query =
+  let coming start =
+    let until = Shelf.next start.shelf in
+    let rec best many after t =
+      let first = Query.Best.make ~prefix many better in
+      let is_next (candidate : Window.candidate) = candidate.number < until && match after with Some last -> better last candidate < 0 | None -> true in
+      let add candidate = if is_next candidate then Query.Best.add first candidate in
+      Seq.iter (fun { candidates; _ } -> List.iter add candidates) (windows t ~from:0);
+      match Query.Best.list first with
+      | [] -> None
+      | known -> Some { known; more = (match List.nth_opt known (many - 1) with None -> Fun.const None | last -> best (4 * many) last) }
+    in
+    { known = []; more = best 256 None }
+  in
+  first query ~scored:true coming
 
 let count query lookup =
   let t = start lookup query ~scored:false in
-  Seq.fold_left (fun n candidate -> if is_one t candidate then n + 1 else n) 0 (candidates t ~after:(-1))
-
-(* [again] says how it goes on with another lookup, behind the number of the last candidate. *)
-let rec reading t coming ~again ~after =
-  let next lookup =
-    let here = lookup == t.lookup in
-    let t = if here then t else start ~before:t lookup t.query ~scored:t.scored in
-    let rec go coming =
-      match coming () with
-      | Seq.Nil -> None
-      | Cons (candidate, rest) -> (
-          match found t candidate with Some found -> Some (found, reading t rest ~again ~after:candidate.number) | None -> go rest)
-    in
-    go (if here then coming else again t coming ~after)
-  in
-  { next }
-
-let first query ~scored coming ~again =
-  let next lookup =
-    let t = start lookup query ~scored in
-    (reading t (coming t) ~again:(again t) ~after:(-1)).next lookup
-  in
-  { next }
-
-(* What comes meanwhile has a number from the next one on. *)
-let all query ~scored =
-  let before { shelf; _ } candidates = Seq.take_while (fun { number; _ } -> number < Shelf.next shelf) candidates in
-  first query ~scored (candidates ~after:(-1)) ~again:(fun first t _ ~after -> before first (candidates t ~after))
-
-let best query =
-  let better a b = match Float.compare b.score a.score with 0 -> Int.compare a.number b.number | order -> order in
-  let in_order t = Seq.memoize (Ranking.in_order better (Array.of_seq (candidates t ~after:(-1)))) in
-  first query ~scored:true in_order ~again:(fun _ _ coming ~after:_ -> coming)
+  let those = if is_simple t then List.length else fun candidates -> List.length (List.filter_map (found t) candidates) in
+  Seq.fold_left (fun count { candidates; _ } -> count + those candidates) 0 (windows t ~from:0)
