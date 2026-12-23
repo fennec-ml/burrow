@@ -6,14 +6,16 @@
     for that queue.
 
     {[
-      let arrivals = Arrivals.make ~sw in
+      let arrivals = Arrivals.make ~sw ~alone:false in
       Arrivals.await arrivals fd;
       Unix.read fd bytes 0 1000
     ]} *)
 
 type t
 
-val make : sw:Eio.Switch.t -> t
+val make : sw:Eio.Switch.t -> alone:bool -> t
+(** @param alone nothing else is done in this domain than to serve these clients. Then others can wait for a fifth of a millisecond while it is
+    looked whether the one that was served last says something again at once, which is most of what a small command takes on a Mac. *)
 
 val await : t -> Unix.file_descr -> unit
 (** Until there is something to read, or it is known that there will be nothing any more. *)

@@ -124,9 +124,12 @@ let message t ~largest =
 
 (* ---- out ---------------------------------------------------------------------------------------------------- *)
 
+(* Others go on after so much of a long one. The system takes 64 KB at a time, in less time than Eio needs to see who the others are. *)
+let turn = 1024 * 1024
+
 let send t bytes ~length =
-  let rec go at =
+  let rec go at ~until =
     let at = at + t.way.write bytes at (length - at) in
-    if at < length then begin Eio.Fiber.yield (); go at end
+    if at >= length then () else if at < until then go at ~until else begin Eio.Fiber.yield (); go at ~until:(at + turn) end
   in
-  go 0
+  go 0 ~until:turn

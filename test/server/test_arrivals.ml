@@ -26,7 +26,7 @@ let talk arrivals rng text =
 let with_arrivals f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 60. @@ fun () ->
-  Eio.Switch.run @@ fun sw -> f (Arrivals.make ~sw)
+  Eio.Switch.run @@ fun sw -> List.iter (fun alone -> f (Arrivals.make ~sw ~alone)) [ false; true ]
 
 let%test_unit "each hears what arrives at his own" =
   with_arrivals (fun arrivals ->
