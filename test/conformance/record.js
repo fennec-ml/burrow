@@ -55,6 +55,7 @@ const topics = {
     }
   },
   aggregate: (p) => batch({ aggregate: "docs", pipeline: p, cursor: {} }),
+  stages: (c) => batch({ aggregate: c.from, pipeline: c.ask, cursor: {} }, typed),
   output: (p) => {
     fill("target", documents.target);
     t.target.createIndex({ k: 1 }, { unique: true, sparse: true });

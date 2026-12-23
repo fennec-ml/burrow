@@ -62,6 +62,16 @@ let%test_unit "update" = with_db (fun db -> compare (Answers.ask "update" (Answe
 let%test_unit "aggregate" =
   everywhere "docs" [ "age"; "name"; "tags" ] "aggregate" ~only:(fun kind -> kind = "without an index" || kind = "with an index") Answers.aggregate
 
+let%test_unit "stages" =
+  with_db (fun db ->
+      let others = filled db "others" in
+      let collection name =
+        let c = Engine.collection db name in
+        if Engine.count db c all = 0 then filled db name else c
+      in
+      compare (Answers.ask "stages" (Answers.aggregate_of (kind db) collection));
+      ignore (others : Engine.collection))
+
 let%test_unit "$out and $merge" =
   with_db (fun db ->
       let from = filled db "docs" and target = Engine.collection db "target" in

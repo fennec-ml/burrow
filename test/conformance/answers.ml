@@ -31,7 +31,7 @@ let rec plain : B.t -> B.t = function
 let show v = Ejson.to_string (plain v)
 
 (* of these it has the types of the numbers too *)
-let shown topic = if List.mem topic [ "update"; "changes"; "output" ] then Ejson.to_string else show
+let shown topic = if List.mem topic [ "update"; "changes"; "output"; "stages" ] then Ejson.to_string else show
 
 let said show f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
 let expected show v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v
@@ -90,6 +90,7 @@ let indexes kind ~fresh q =
 
 let stages = function B.Array l -> l | _ -> failwith "a pipeline is an array"
 let aggregate kind c q = B.array (kind.aggregate c (stages q))
+let aggregate_of kind collection q = aggregate kind (collection (Option.get (B.get_string q "from"))) (field q "ask")
 
 let update kind c q =
   kind.clear c;
@@ -160,6 +161,7 @@ let topics =
     ("update", fun () -> ask "update" (update memory (Minimongo.create ())));
     ("change streams", fun () -> ask "changes" changes);
     ("aggregate", fun () -> Hashtbl.replace others "others" (filled "others"); ask "aggregate" (aggregate memory (filled "docs")));
+    ("stages", fun () -> Hashtbl.replace others "others" (filled "others"); ask "stages" (aggregate_of memory filled));
     ("$out and $merge",
      fun () ->
        let target = Minimongo.create () in
