@@ -41,9 +41,10 @@ let%test_unit "a table of many entries, to its end" =
   with_store (fun store ->
       let all = List.init 20_000 (Printf.sprintf "%05d") in
       let t = write store (fun txn -> let t = Store.db txn "t" in List.iter (fun k -> Store.put txn t k k) all; t) in
-      let read ?rev () = Store.read store (fun txn -> List.of_seq (Seq.map fst (Store.entries_of txn t ?rev Store.everything))) in
+      let read ?rev ?most () = Store.read store (fun txn -> List.of_seq (Seq.map fst (Store.entries_of txn t ?rev ?most Store.everything))) in
       check "forwards" (read () = all);
-      check "backwards" (read ~rev:true () = List.rev all))
+      check "backwards" (read ~rev:true () = List.rev all);
+      check "the first of them" (read ~most:777 () = List.filteri (fun i _ -> i < 777) all))
 
 let%test_unit "a reader keeps its state, and is used again" =
   with_store (fun store ->

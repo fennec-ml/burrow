@@ -87,7 +87,7 @@ let with_id make_id doc =
     let id = make_id () in
     (id, Bson.Document (("_id", id) :: Bson.fields doc))
 
-let ids = Key.spec ~unique:true ~name:"_id_" (Bson.doc [ ("_id", Bson.Int 1) ])
+let ids = Key.spec ~name:"_id_" (Bson.doc [ ("_id", Bson.Int 1) ])
 
 let add t (w : work) c ?(make_id = new_id) doc =
   let id, doc = with_id make_id doc in
@@ -233,5 +233,5 @@ let fill t (w : work) c (index : Catalog.index) ~from ~most =
         List.iter (enter w index ~id) e.keys;
         incr n;
         last := id)
-      (Seq.take most (Store.entries_of w.txn records { lo = from; hi = None }));
+      (Store.entries_of w.txn records ~most { lo = from; hi = None });
     if !n < most then None else Some (!last ^ "\000")

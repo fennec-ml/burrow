@@ -17,3 +17,7 @@ val to_int64 : Bson.t -> int64 option
 
 val float_to_string : float -> string
 (** As few digits as read back to the same number. *)
+
+val to_long : Bson.t -> int64 option
+(** As MongoDB makes a long of a number for its own use: a double loses its fraction, a decimal is rounded. [None] if it does
+    not fit. *)

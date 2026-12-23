@@ -98,22 +98,73 @@ let empty = Bson.Array (Sys.opaque_identity [])
 
 let rec keys path (v : Bson.t) f =
   match v with
-  | Document fields -> (
-    match (Bson.field path.name fields, path.rest) with
-    | None, _ -> f None
-    | Some v, Some rest -> keys rest v f
-    | Some (Array (_ :: _ as elements)), None -> List.iter (fun v -> f (Some v)) elements
-    | Some (Array []), None -> f (Some empty)
-    | found, None -> f found)
+  | Document fields -> ( match Bson.field path.name fields with Some v -> behind path v f | None -> f None)
   | Array [] -> f None
-  | Array elements -> (
-    (* a number means the element, unless the elements are documents that have such a field *)
-    match if path.index < 0 then None else List.nth_opt elements path.index with
-    | Some v when not (List.exists (fun e -> Bson.get e path.name <> None) elements) -> (
-      match (path.rest, v) with
-      | Some rest, _ -> keys rest v f
-      | None, Array (_ :: _ as inner) -> List.iter (fun v -> f (Some v)) inner
-      | None, Array [] -> f (Some empty)
-      | None, _ -> f (Some v))
-    | _ -> List.iter (fun v -> match (v : Bson.t) with Document _ -> keys path v f | _ -> f None) elements)
+  | Array elements when path.index >= 0 -> ( match List.nth_opt elements path.index with Some v -> behind path v f | None -> f None)
+  | Array elements -> List.iter (fun v -> match (v : Bson.t) with Document _ -> keys path v f | _ -> f None) elements
   | _ -> f None
+
+and behind path v f =
+  match (path.rest, v) with
+  | Some rest, _ -> keys rest v f
+  | None, Array [] -> f (Some empty)
+  | None, Array elements -> List.iter (fun v -> f (Some v)) elements
+  | None, _ -> f (Some v)
+
+(* Where one of several paths has led: to a value, to nothing, or to an array, in whose elements the [rest] goes on. The array
+   is the one that the names from [start] to [rest] lead to in the element with this number, or in the document (-1). *)
+type place = Value of Bson.t | Nothing | Opens of { elements : Bson.t list; rest : t option; start : t option; element : int; whole : bool }
+
+let rec follow start element path (v : Bson.t) =
+  match (v, path) with
+  | Array elements, rest -> Opens { elements; rest; start; element; whole = false }
+  | _, None -> Value v
+  | Document fields, Some p -> ( match Bson.field p.name fields with Some v -> follow start element p.rest v | None -> Nothing)
+  | _ -> Nothing
+
+let place path doc = let path = Some path in follow path (-1) path doc
+let opens path doc = match place path doc with Opens _ -> true | Value _ | Nothing -> false
+
+let same_array a b =
+  match (a, b) with
+  | Opens a, Opens b ->
+    let rec same p q =
+      match (p, q) with
+      | _ when p == a.rest || q == b.rest -> p == a.rest && q == b.rest
+      | Some p, Some q -> String.equal p.name q.name && same p.rest q.rest
+      | _ -> false
+    in
+    a.element = b.element && same a.start b.start
+  | _ -> true
+
+(* An element is not opened again. One that the path names by its number at the end stays whole, whichever element is asked. *)
+let enter elements = function
+  | (Value _ | Nothing) as place -> fun _ _ -> place
+  | Opens { rest = None; whole; _ } -> fun _ e -> Value (if whole then Array elements else e)
+  | Opens { rest = Some p as path; _ } -> (
+    let numbered = if p.index < 0 then None else List.nth_opt elements p.index in
+    let there =
+      match Option.fold ~none:Nothing ~some:(follow p.rest p.index p.rest) numbered with
+      | Opens o when p.rest = None -> Opens { o with whole = true }
+      | place -> place
+    in
+    fun i e ->
+      match match e with Bson.Document fields -> Bson.field p.name fields | _ -> None with
+      | None -> there
+      | Some v when numbered = None -> follow path i p.rest v
+      | Some _ -> Refused.refuse 16746 "Ambiguous field name found in array: '%s' is a field of an element, and an element" p.name)
+
+let tuples ?(sparse = false) ~parallel paths doc =
+  let rec expand places =
+    match List.find_opt (function Opens _ -> true | Value _ | Nothing -> false) places with
+    | Some (Opens { elements; _ } as first) ->
+      if not (List.for_all (same_array first) places) then Refused.refuse parallel "cannot index parallel arrays, nor sort by them";
+      let empty = function Opens { rest = None; _ } -> Value empty | Opens _ -> Nothing | place -> place in
+      if elements = [] then expand (List.map empty places)
+      else
+        let enter = List.map (enter elements) places in
+        List.concat (List.mapi (fun i e -> expand (List.map (fun enter -> enter i e) enter)) elements)
+    | _ when sparse && List.for_all (fun place -> place = Nothing) places -> []
+    | _ -> [ List.map (function Value v -> v | Nothing | Opens _ -> Bson.Null) places ]
+  in
+  expand (List.map (fun path -> place path doc) paths)

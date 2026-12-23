@@ -46,6 +46,33 @@ let%test "update $set mutates the stored document" =
   (match C.find_one c ~selector:(d [ ("_id", Bson.str id) ]) () with
    | Some doc -> Bson.get doc "v" = Some (Bson.Int 2)
    | None -> false)
+let%test "modify changes what a query finds, sort and limit included, and tells before and after" =
+  let c = C.create () in
+  List.iter (fun n -> ignore (C.insert c (d [ ("v", i n) ]))) [ 2; 3; 1 ];
+  let top = Backend.query ~sort:(d [ ("v", i (-1)) ]) ~limit:2 () in
+  let was_and_is = List.map (fun (was, is) -> (vals (Option.to_list was), vals [ is ])) (C.modify c top (d [ ("$inc", d [ ("v", i 10) ]) ])) in
+  let same = C.modify c (Backend.query ~selector:(d [ ("v", i 1) ]) ()) (d [ ("$set", d [ ("v", i 1) ]) ]) in
+  let made = C.modify c ~upsert:true (Backend.query ~selector:(d [ ("v", i 9) ]) ()) (d [ ("$set", d [ ("w", i 1) ]) ]) in
+  was_and_is = [ ([ 3 ], [ 13 ]); ([ 2 ], [ 12 ]) ]
+  && (match same with [ (Some was, is) ] -> was == is | _ -> false)
+  && (match made with [ (None, is) ] -> vals [ is ] = [ 9 ] | _ -> false)
+  && vals (C.fetch (C.find c ())) = [ 12; 13; 1; 9 ]
+let%test "take removes what a query finds and gives it back" =
+  let c = C.create () in
+  List.iter (fun n -> ignore (C.insert c (d [ ("v", i n) ]))) [ 2; 3; 1 ];
+  vals (C.take c (Backend.query ~sort:(d [ ("v", i 1) ]) ~limit:1 ())) = [ 1 ] && vals (C.fetch (C.find c ())) = [ 2; 3 ]
+let%test "a document keeps its place, also when it is changed or comes back" =
+  let c = C.create () in
+  let told = ref [] in
+  let ids = List.map (fun n -> C.insert c (d [ ("v", i n) ])) [ 5; 6; 7 ] in
+  let _ = C.watch c (fun change -> told := change.C.place :: !told) in
+  let before = C.tx_snapshot c in
+  let _ = C.update c (d [ ("v", i 6) ]) (d [ ("$set", d [ ("v", i 60) ]) ]) in
+  let _ = C.remove_id c (List.nth ids 2) in
+  let _ = C.insert c (d [ ("v", i 8) ]) in
+  C.tx_restore c before;
+  let places = List.map (fun (at, x) -> (at, vals [ x ])) (C.rows (C.find c ~sort:(d [ ("v", i (-1)) ]) ())) in
+  List.rev !told = [ 1; 2; 3; 1; 2; 3 ] && places = [ (2, [ 7 ]); (1, [ 6 ]); (0, [ 5 ]) ]
 let%test "_id point-lookup fast path agrees with the scan (hit, miss, and extra-field cases)" =
   let c = C.create () in
   let id = C.insert c (d [ ("v", i 1) ]) in

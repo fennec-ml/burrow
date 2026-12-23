@@ -132,6 +132,8 @@ let%test_unit "scans" =
           fail (Printf.sprintf "%d found, %d expected (%s, %s)" (List.length found) (List.length expected) (if backwards then "backwards" else "forwards") (if once then "once" else "all"))
       done)
 
+let answer f = match f () with ids -> Ok ids | exception Query.Refused.Refused (code, _) -> Error code
+
 let%test_unit "sorting" =
   Random.init 4;
   with_table (fun txn table ->
@@ -148,14 +150,17 @@ let%test_unit "sorting" =
           | exception Query.Refused.Refused _ -> ()
           | order ->
             let skip = Random_bson.pick [ 0; 0; 3 ] and limit = Random_bson.pick [ max_int; 1; 7; 500; 5000 ] in
-            let expected = List.map fst (List.stable_sort (fun (_, a) (_, b) -> Query.Sorter.compare order a b) docs) in
-            let expected = List.of_seq (Seq.take limit (Seq.drop skip (List.to_seq expected))) in
+            let sorted () = List.map fst (Query.Sorter.sort_by order snd (List.to_seq docs)) in
+            let expected = answer (fun () -> List.of_seq (Seq.take limit (Seq.drop skip (List.to_seq (sorted ()))))) in
             let scan = Scan.open_ txn ~records:table ~once:false ~at_once:64 [ everything table ] and sort = Sort.create ~skip ~limit in
             let turned (v, down) = let e = Query.Key_codec.encode v in if down then Query.Key_codec.complement e else e in
             let by raw = String.concat "" (List.map turned (Query.Sorter.keys order (Raw.decode raw))) in
-            while not (Scan.at_end scan) do List.iter (fun raw -> Sort.add sort raw ~key:(by raw)) (Sort.take sort scan None order) done;
             let rec go found = if Sort.at_end sort then List.concat (List.rev found) else go (Sort.next sort ~most:max_int :: found) in
-            let found = List.map Raw.key (go []) in
+            let found =
+              answer (fun () ->
+                  while not (Scan.at_end scan) do List.iter (fun raw -> Sort.add sort raw ~key:(by raw)) (Sort.take sort scan None order) done;
+                  List.map Raw.key (go []))
+            in
             Scan.close scan;
             Sort.close sort;
             if found <> expected then fail (Printf.sprintf "%d documents by %s, skip %d limit %d" n (show (Bson.Document fields)) skip limit)
@@ -176,7 +181,9 @@ let%test_unit "grouping and distinct" =
           incr asked;
           if Group.add group raws then begin
             incr in_c;
-            same (show what) ~expected:(Array (expected ())) ~got:(Array (List.of_seq (Group.result group)))
+            let got = List.of_seq (Group.result group) in
+            let got = match by with Values _ -> List.sort Bson.compare got | Fields _ -> got in
+            same (show what) ~expected:(Array (expected ())) ~got:(Array got)
           end;
           Group.close group
         in
@@ -189,10 +196,7 @@ let%test_unit "grouping and distinct" =
            | Some (by, []) -> compare_with stage (Fields by) (fun () -> List.of_seq (Query.Aggregate.run (Query.Aggregate.compile [ stage ]) (List.to_seq docs)))
            | _ -> ());
           let path = Random_bson.path () in
-          compare_with (String path) (Values (Query.Path.parse path)) (fun () ->
-              let values = Query.Fold.add_to_set () in
-              List.iter (fun doc -> Query.Path.keys (Query.Path.parse path) doc (function Some v when v != Query.Path.empty -> values.add v | _ -> ())) docs;
-              match values.result () with Array l -> l | _ -> [])
+          compare_with (String path) (Values (Query.Path.parse path)) (fun () -> Query.Distinct.values (Query.Path.parse path) (List.to_seq docs))
         done
       done);
   check (Printf.sprintf "C did %d of %d" !in_c !asked) (2 * !in_c > !asked)

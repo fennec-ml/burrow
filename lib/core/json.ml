@@ -39,10 +39,8 @@ let int_cutoff = 1e15
 let number_to_string (f : float) : string =
   (* JSON has no NaN/Infinity; match JSON.stringify and emit null rather than invalid wire bytes *)
   if not (Float.is_finite f) then "null"
-  else if Float.is_integer f && Float.abs f < int_cutoff then string_of_int (int_of_float f)
-  else
-    (* shortest round-trippable-ish form; protocol numbers are small/simple *)
-    Printf.sprintf "%.17g" f
+  else if Float.is_integer f && Float.abs f < int_cutoff then Int64.to_string (Int64.of_float f) (* an [int] has 32 bits in JavaScript *)
+  else Num.float_to_string f
 
 let rec write (buf : Buffer.t) (j : t) =
   match j with

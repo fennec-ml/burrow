@@ -203,12 +203,10 @@ let grouped (w : _ Catalog.work) by batches ~give =
 let distinct w c selector key =
   let path = Path.parse key in
   match grouped w (Values path) (all_matching w c selector) ~give:List.of_seq with
-  | Some values -> values
-  | None -> (
-    let values = Fold.add_to_set () in
-    let add raw = Path.keys path (Raw.decode ~only:[ path.name ] raw) (function Some v when v != Path.empty -> values.add v | _ -> ()) in
-    Seq.iter (List.iter add) (all_matching w c selector);
-    match values.result () with Array l -> l | _ -> [])
+  | Some values -> List.sort Bson.compare values
+  | None ->
+    let batches = all_matching w c selector in
+    Distinct.values path (Seq.concat_map (fun batch -> List.to_seq (List.map (Raw.decode ~only:[ path.name ]) batch)) batches)
 
 let get (w : _ Catalog.work) c id =
   Option.bind (Catalog.table w c) (fun records -> Option.map Raw.decode (Store.find w.txn records (Index.id id)))
