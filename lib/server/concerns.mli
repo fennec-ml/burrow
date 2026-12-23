@@ -20,6 +20,6 @@ type write
 val of_write : Server.t -> Bson.t -> write option
 (** @raise Query.Refused.Refused before anything is written, for what this server can never do *)
 
-val satisfy : write -> Server.t -> string list -> Answer.t
+val satisfy : write -> Server.t -> string list -> (string * Bson.t) list
 (** After a write to these databases, or to any if the list is empty. A [writeConcernError] if there would have to be more
     members. *)

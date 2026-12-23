@@ -77,13 +77,12 @@ let unsatisfied t =
   | Some (Document ((tag, _) :: _)) -> Some (4, Printf.sprintf "No replica set tag key %s in config" tag)
   | Some w -> if Option.value ~default:0. (Bson.as_float w) > 1. then Some (100, "Not enough data-bearing nodes") else None
 
-let satisfy t server dbs : Answer.t =
+let satisfy t server dbs =
   let sync db = Option.iter Engine.sync (Server.find server db) in
   if t.durable then if dbs = [] then Server.each_database server Engine.sync else List.iter sync dbs;
   match (unsatisfied t, t.w) with
   | Some (code, why), Some w ->
     let asked = Bson.doc [ ("w", w); ("wtimeout", Int t.wtimeout); ("provenance", String "clientSupplied") ] in
-    Answer.values
-      [ ("writeConcernError",
-         Bson.doc [ ("code", Int code); ("codeName", String (Codes.name code)); ("errmsg", String why); ("errInfo", Bson.doc [ ("writeConcern", asked) ]) ]) ]
+    [ ("writeConcernError",
+       Bson.doc [ ("code", Int code); ("codeName", String (Codes.name code)); ("errmsg", String why); ("errInfo", Bson.doc [ ("writeConcern", asked) ]) ]) ]
   | _ -> []

@@ -88,9 +88,12 @@ let with_concern (ask : Ask.t) (c : Commands.t) ~writes f =
   | None -> f ()
   | Some _ when not (writes || c.transaction = Ends || match c.kind with Perhaps_writes _ -> true | Reads | Writes -> false) ->
     Refused.refuse 72 "Command does not support writeConcern"
-  | Some concern ->
-    let answer = f () in
-    answer @ Concerns.satisfy concern ask.server (c.about ask)
+  | Some concern -> (
+    let satisfied () = Concerns.satisfy concern ask.server (c.about ask) in
+    match f () with
+    | answer -> answer @ Answer.values (satisfied ())
+    (* a part of it may have been done *)
+    | exception e -> ( match Answer.error e with Some e -> raise (Answer.Failed { e with more = e.more @ satisfied () }) | None -> raise e))
 
 let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Fields.check c.fields c.name cmd;

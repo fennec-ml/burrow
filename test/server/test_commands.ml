@@ -158,6 +158,16 @@ let%test_unit "read only" =
       List.iter (fun command -> refused 13 (fun () -> run command))
         [ insert []; [ ("drop", s "c") ]; [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$out", s "x") ] ]) ] ])
 
+let%test_unit "a write concern that cannot be had is told of, also with an error" =
+  with_server ~replica_set:(Burrow_server.replica_set "rs") (fun server ->
+      let ask command = Client.ask (server.connect ()) ~db:"t" (command @ [ ("writeConcern", d [ ("w", i 2) ]) ]) in
+      let done_ = ask (insert (numbered 1)) in
+      is "done" "n" (i 1) done_;
+      is "by one" "writeConcernError.code" (i 100) done_;
+      let refused = ask [ ("dropIndexes", s "nothing"); ("index", s "x_1") ] in
+      is "refused" "code" (i 26) refused;
+      is "by one" "writeConcernError.code" (i 100) refused)
+
 let%test_unit "a client that sends nonsense harms itself alone" =
   with_server ~max_message_bytes:1000 (fun server ->
       let one = server.connect () and other = server.connect () in
