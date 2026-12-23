@@ -110,6 +110,12 @@
 => [{"_id":{"$numberInt":"1"},"c":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"c":{"$numberInt":"3"}},{"_id":"rest","c":{"$numberInt":"3"}}]
 [{"$bucket":{"groupBy":"$_id","boundaries":[1,3]}}]
 => {"error":{"$numberInt":"7158303"}}
+[{"$facet":{"a":[{"$bucket":{"groupBy":"$_id","boundaries":[1,3]}}]}}]
+=> {"error":{"$numberInt":"40066"}}
+[{"$lookup":{"from":"others","pipeline":[{"$bucket":{"groupBy":"$_id","boundaries":[1,3]}}],"as":"o"}}]
+=> {"error":{"$numberInt":"40066"}}
+[{"$unionWith":{"coll":"others","pipeline":[{"$bucket":{"groupBy":"$_id","boundaries":[1,3]}}]}}]
+=> {"error":{"$numberInt":"7158303"}}
 [{"$bucketAuto":{"groupBy":"$_id","buckets":3}}]
 => [{"_id":{"min":{"$numberInt":"1"},"max":{"$numberInt":"4"}},"count":{"$numberInt":"3"}},{"_id":{"min":{"$numberInt":"4"},"max":{"$numberInt":"7"}},"count":{"$numberInt":"3"}},{"_id":{"min":{"$numberInt":"7"},"max":{"$numberInt":"8"}},"count":{"$numberInt":"2"}}]
 [{"$sort":{"_id":1}},{"$lookup":{"from":"others","localField":"tags","foreignField":"tag","as":"o"}},{"$project":{"o":1}}]
