@@ -66,7 +66,8 @@ static answer matches(raw v, value pattern) {
   size_t n = string_size(wanted);
   if (n > text_size(v)) return NO;
   if (Bool_val(Field(Some_val(plain), 1))) return yes(memcmp(text(v), String_val(wanted), n) == 0);
-  return yes(memmem(text(v), text_size(v), String_val(wanted), n) != NULL);
+  /* where nothing is looked for, some memmem find nothing */
+  return yes(n == 0 || memmem(text(v), text_size(v), String_val(wanted), n) != NULL);
 }
 
 static answer has_type(raw v, value codes) {
@@ -229,10 +230,13 @@ static answer in_array(raw array, value path, value at, int forks) {
   return a != YES && found == BROKEN ? MAYBE : a;
 }
 
+/* Path.is_over */
+static int is_over(value path) { return string_size(Field(path, 0)) == 0 && Is_none(Field(path, 2)); }
+
 static answer on_path(raw v, value path, value at, int forks) {
   switch (v.type) {
     case DOCUMENT: return in_document(v, path, at, forks);
-    case ARRAY: return in_array(v, path, at, forks);
+    case ARRAY: return is_over(path) ? at_end(v, at) : in_array(v, path, at, forks);
     case POINTER: return MAYBE;
     default: return yes(Bool_val(Field(at, MISSING)));
   }

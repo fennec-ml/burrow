@@ -171,6 +171,7 @@ type run = {
   mutable base : int;
   mutable extra : int;  (* for [Fewer] the least position, for [More] how many characters more it may take *)
   mutable left : int;  (* how many steps may still be done *)
+  mutable rest : int;  (* how many there are to be when others go on next *)
   mutable failed : Bytes.t;  (* where which loop is known to fail; made only for a match that takes long *)
 }
 
@@ -180,9 +181,14 @@ let patience = 10_000_000
 let lost = min_int  (* to note that a loop fails *)
 let kept = min_int + 1  (* to put back the start *)
 
+let make_room r =
+  if r.left < 0 then Refused.refuse 51156 "Regular expression took too long";
+  r.rest <- max 0 (r.left - 5_000);
+  Pace.now ()
+
 let spend r steps =
   r.left <- r.left - steps;
-  if r.left < 0 then Refused.refuse 51156 "Regular expression took too long"
+  if r.left < r.rest then make_room r
 
 let push r a b c =
   let top = r.top in
@@ -354,11 +360,16 @@ let plain_of (node : Regex.node) =
   let at_start, rest = match node with Seq (At Start :: rest) -> (true, rest) | Seq l -> (false, l) | node -> (false, [ node ]) in
   match rest with [] -> Some { text = ""; at_start } | [ Text text ] -> Some { text; at_start } | _ -> None
 
-let found { text; at_start } s =
-  let n = String.length text in
-  let last = if at_start then min 0 (String.length s - n) else String.length s - n in
-  let rec from i = i <= last && (stands text n 0 s i || from (i + 1)) in
-  from 0
+(* the first [c] from [i] on and before [n] *)
+let rec seek c s n i = if i < n && String.unsafe_get s i <> c then seek c s n (i + 1) else i
+
+let rec found text s last i =
+  let i = seek (String.unsafe_get text 0) s (last + 1) i in
+  i <= last && (stands text (String.length text) 1 s i || found text s last (i + 1))
+
+let has_text { text; at_start } s =
+  let last = String.length s - String.length text in
+  if text = "" then true else if at_start then last >= 0 && stands text (String.length text) 0 s 0 else found text s last 0
 
 let compile ?(options = "") pattern =
   String.iter (function 'i' | 'm' | 's' | 'x' | 'u' -> () | c -> Refused.refuse 51108 "invalid flag in regex options: %c" c) options;
@@ -369,14 +380,14 @@ let compile ?(options = "") pattern =
   let first = build b ~free:(not regex.refers) regex.node matched in
   { pattern; options; plain = plain_of regex.node; regex; once = once regex.node; steps = b.steps; first; leads = leads b.firsts.(first); numbers = b.numbers; memos = b.memos }
 
-let categories = Letters.categories
+let properties = Letters.properties
 let source t = (t.pattern, t.options)
 let prefix t = match t.regex.node with Seq (At Start :: Text s :: rest) -> Some (s, rest = []) | _ -> None
 
 let run t ~from text =
   let length = String.length text in
   { steps = t.steps; text; length; from; start = from; memos = t.memos; memory = (if t.numbers = 0 then [||] else Array.make (t.numbers + 30) (-1)); top = t.numbers;
-    base = t.numbers; extra = 0; left = patience + (16 * length); failed = Bytes.empty }
+    base = t.numbers; extra = 0; left = patience + (16 * length); rest = patience + (16 * length) - 5_000; failed = Bytes.empty }
 
 (* where the first match ends, or -1 *)
 let search t r =
@@ -388,7 +399,7 @@ let search t r =
   in
   from r.from
 
-let matches t text = match t.plain with Some plain -> found plain text | None -> search t (run t ~from:0 text) >= 0
+let matches t text = match t.plain with Some plain -> has_text plain text | None -> search t (run t ~from:0 text) >= 0
 
 let exec t ~from text =
   let r = run t ~from text in

@@ -15,15 +15,7 @@ let refuse way = function
   | 15 -> Refused.refuse 15 "Document exceeds maximum nesting depth of %d" deepest
   | _ -> too_large way Codec.most_bytes
 
-let rec is_deeper than : Bson.t -> bool = function
-  | Document fields -> than = 0 || has_deeper_fields (than - 1) fields
-  | Array l -> than = 0 || has_deeper (than - 1) l
-  | _ -> false
-
-and has_deeper_fields than = function [] -> false | (_, v) :: rest -> is_deeper than v || has_deeper_fields than rest
-and has_deeper than = function [] -> false | v :: rest -> is_deeper than v || has_deeper than rest
-
-let check_asked v = if is_deeper Codec.deepest v then Codec.too_deep ()
+let check_asked v = ignore (Codec.length ~deepest:Codec.deepest v)
 
 let check way doc =
   match Codec.length ~deepest doc with

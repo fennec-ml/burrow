@@ -1,8 +1,12 @@
 type t = { name : string; index : int; rest : t option }
 
-let index_of s =
+(* a number that no array has so many elements for *)
+let beyond = 999_999_999
+
+let index_of ~digits s =
   let n = String.length s in
-  if n = 0 || n > 9 || (n > 1 && s.[0] = '0') || not (String.for_all (fun c -> c >= '0' && c <= '9') s) then -1
+  if n = 0 || not (String.for_all (fun c -> c >= '0' && c <= '9') s) then -1
+  else if n > 9 || (n > 1 && s.[0] = '0') then if digits then beyond else -1
   else int_of_string s
 
 let is_reference name = name = "$ref" || name = "$id" || name = "$db"
@@ -24,30 +28,37 @@ let names ?(most = most) path =
   List.iter check_name names;
   names
 
-let parse path =
+let parse ?(digits = false) path =
+  if String.contains path '\000' then Refused.refuse 9527900 "a path with a zero byte, which is in no name: %S" path;
   let rec go = function
     | [] -> None
-    | name :: rest -> Some { name; index = index_of name; rest = go rest }
+    | name :: rest -> Some { name; index = index_of ~digits name; rest = go rest }
   in
   Option.get (go (String.split_on_char '.' path))
+
+let of_name name = { name; index = -1; rest = None }
 
 let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
 let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
 
+(* A path that ends with a dot has no name behind it. So it leads to an array, but not into it. *)
+let is_over path = path.name = "" && path.rest = None
+
+(* the fields from the one called [name] on *)
+let rec from name = function (k, _) :: more when not (String.equal k name) -> from name more | rest -> rest
+
+let at_end ~open_last test (v : Bson.t) = (match v with Array elements when open_last -> List.exists test elements | _ -> false) || test v
+
 let rec exists path ~open_last ~missing test (v : Bson.t) =
   match v with
-  | Document fields -> in_fields path ~open_last ~missing test fields
+  | Document fields -> (
+    match (from path.name fields, path.rest) with
+    | [], _ -> missing
+    | (_, v) :: _, Some rest -> exists rest ~open_last ~missing test v
+    | (_, v) :: _, None -> at_end ~open_last test v)
+  | Array _ when is_over path -> at_end ~open_last test v
   | Array elements -> in_elements path ~open_last ~missing test 0 elements
   | _ -> missing
-
-and in_fields path ~open_last ~missing test = function
-  | [] -> missing
-  | (k, v) :: more ->
-    if not (String.equal k path.name) then in_fields path ~open_last ~missing test more
-    else (
-      match path.rest with
-      | Some rest -> exists rest ~open_last ~missing test v
-      | None -> ( match v with Array elements when open_last -> List.exists test elements || test v | _ -> test v))
 
 and in_elements path ~open_last ~missing test i = function
   | [] -> false
@@ -56,7 +67,7 @@ and in_elements path ~open_last ~missing test i = function
 and element path ~open_last ~missing test i (v : Bson.t) =
   match (v, path.rest) with
   | Document _, Some rest when i = path.index -> along_all [ path; rest ] ~open_last ~missing test v
-  | Document fields, _ -> in_fields path ~open_last ~missing test fields || (i = path.index && test v)
+  | Document _, _ -> exists path ~open_last ~missing test v || (i = path.index && test v)
   | _, None -> i = path.index && test v
   | Array _, Some rest -> i = path.index && exists rest ~open_last ~missing test v
   | _, Some _ -> false
@@ -65,21 +76,20 @@ and element path ~open_last ~missing test i (v : Bson.t) =
    what it leads to again, and again there, the ways become more than anyone can try. So all that lead through a value go on
    together. *)
 and along_all paths ~open_last ~missing test (v : Bson.t) =
-  let on = List.filter_map (fun p -> p.rest) and end_here = List.exists (fun p -> Option.is_none p.rest) in
+  let end_here = List.exists (fun p -> p.rest = None) and on = List.filter_map (fun p -> p.rest) in
   match (paths, v) with
-  | [], _ -> false
-  | [ path ], _ -> exists path ~open_last ~missing test v
+  | ([] | [ _ ]), _ -> List.exists (fun path -> exists path ~open_last ~missing test v) paths
   | _, Document fields ->
-    let leads name =
-      match Bson.field name fields with
-      | None -> missing
-      | Some v ->
-        let here = List.filter (fun p -> String.equal p.name name) paths in
-        (end_here here && (match v with Array elements when open_last -> List.exists test elements || test v | _ -> test v))
-        || along_all (on here) ~open_last ~missing test v
+    let leads path =
+      match from path.name fields with
+      | [] -> missing
+      | (_, v) :: _ ->
+        let here = List.filter (fun p -> String.equal p.name path.name) paths in
+        List.hd here == path && ((end_here here && at_end ~open_last test v) || along_all (on here) ~open_last ~missing test v)
     in
-    List.exists leads (List.sort_uniq String.compare (List.map (fun p -> p.name) paths))
+    List.exists leads paths
   | _, Array elements ->
+    let over, paths = List.partition is_over paths in
     let leads i (e : Bson.t) =
       let here = List.filter (fun p -> p.index = i) paths in
       (end_here here && test e)
@@ -90,7 +100,7 @@ and along_all paths ~open_last ~missing test (v : Bson.t) =
       | _ -> false
     in
     let rec go i = function [] -> false | e :: more -> leads i e || go (i + 1) more in
-    go 0 elements
+    (over <> [] && at_end ~open_last test v) || go 0 elements
   | _ -> missing
 
 let alone = -1 and nowhere = -2
@@ -107,6 +117,7 @@ let rec position path ~holds ~missing ~at_end (v : Bson.t) =
     | None, _ -> missing
     | Some v, None -> at_end ~opened:true v
     | Some v, Some rest -> position rest ~holds ~missing ~at_end v)
+  | Array _ when is_over path -> at_end ~opened:true v
   | Array elements ->
     let named i (e : Bson.t) =
       match (path.rest, e) with

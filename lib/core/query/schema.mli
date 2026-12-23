@@ -15,3 +15,6 @@ val pattern : ?options:string -> string -> Pattern.t
 
 val natural : ?code:int -> string -> Bson.t -> int64
 (** The operand of [name] as a whole number that is not negative, of whatever kind. [code] is the number of the refusal: 9. *)
+
+val all : (Bson.t -> bool) list -> Bson.t -> bool
+(** Whether a value passes all of these tests. *)

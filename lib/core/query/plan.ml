@@ -182,8 +182,8 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
       lead (List.concat_map (fun prefix -> List.map (more prefix) values) prefixes) (n + 1) rest
     | rest -> (prefixes, n, rest)
   in
-  let prefixes, leading, rest = lead [ ("", []) ] 0 bounds in
-  let prefixes, ends = List.split prefixes in
+  let begins, leading, rest = lead [ ("", []) ] 0 bounds in
+  let prefixes = List.map fst begins in
   let led, covered, run =
     match rest with
     | ((column, Some (ranges, _)) as bound) :: _ -> (
@@ -222,7 +222,7 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
   { scan = (match covered with Some covered when not nothing -> refined covered | _ -> scan);
     columns;
     ones = ones 0 bounds;
-    ends = (if nothing then [] else List.map List.rev ends);
+    ends = (if nothing then [] else List.map (fun (_, ends) -> List.rev ends) begins);
     in_order =
       (fun c ->
         (not c.field.is_place)
@@ -356,7 +356,7 @@ let has_all facts (spec : Key.spec) =
       | Ordered | Hashed -> (not spec.sparse) || asked (fun field _ -> Facts.implied facts (Field (field.name, Exists)))
       (* without a place a document is not in it *)
       | Sphere | Plane -> asked (fun field at -> field.is_place && List.exists (fun f -> at f && Covered.asked spec.frame f.condition <> None) facts)
-      | Wildcard -> false)
+      | Wildcard | Text -> false)
   && match spec.partial with None -> true | Some (_, filter) -> Facts.implied facts (Matcher.node filter)
 
 (* what is said of each document in it, so that nobody has to ask again *)

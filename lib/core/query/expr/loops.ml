@@ -19,6 +19,7 @@ let input_and body c parts ~same =
   let body = c.scope.build scope (get body parts) in
   let counted = is_used c index in
   let compute env i v =
+    turn env;
     assign env item v;
     if counted then assign env index (int i);
     value env body
@@ -28,11 +29,11 @@ let input_and body c parts ~same =
 let map c =
   let parts = unread c ~needed:[ (16880, "input"); (16882, "in") ] ~not_object:16878 ~unknown:16879 [ "input"; "as"; "arrayIndexAs"; "in" ] in
   let input, body = input_and "in" c parts ~same:9375801 in
-  Computed
-    (fun env ->
-      match value env input with
-      | v when nothing v -> Null
-      | v -> Array (List.mapi (fun i v -> or_null (body env i v)) (elements 16883 c.op v)))
+  let[@tail_mod_cons] rec go env i left = function
+    | [] -> []
+    | v :: rest -> let v = or_null (body env i v) in let left = spend c.op left v in v :: go env (i + 1) left rest
+  in
+  Computed (fun env -> match value env input with v when nothing v -> Null | v -> Array (go env 0 room (elements 16883 c.op v)))
 
 let limit op v =
   let wrong code = needs code op "a positive limit of 32 bits" v in
@@ -66,9 +67,12 @@ let reduce c =
   let body = c.scope.build scope (get "in" parts) in
   let counted = is_used c index in
   let step env i v =
+    turn env;
     assign env item v;
     if counted then assign env index (int i);
-    assign env result (value env body)
+    let v = value env body in
+    ignore (spend c.op room v);
+    assign env result v
   in
   Computed
     (fun env ->

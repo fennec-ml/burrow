@@ -37,7 +37,7 @@ val count : Bson.t -> Flow.stage
 
     These are given how many documents are wanted, if that is known, and hold no more than twice as many. *)
 
-val sort : Bson.t -> string list * (int option -> Flow.stage)
+val sort : ?vars:Expr.vars -> Bson.t -> string list * (int option -> Flow.stage)
 (** With the paths that it sorts by. *)
 
 val sample : Bson.t -> Flow.stage
