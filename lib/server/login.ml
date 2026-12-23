@@ -4,8 +4,8 @@ let start server peer = { server; peer; trying = None }
 let missing t = not (Need.is_free t.server) && Need.rights t.server t.peer = None
 let nonce () = Base64.encode (Mirage_crypto_rng.generate 24)
 
-let payload cmd =
-  match Bson.get cmd "payload" with Some (Binary { data; _ }) -> data | Some (String s) -> s | _ -> raise Scram.Failed
+let payload cmd ~of_ =
+  match Bson.get cmd "payload" with Some (Binary { data; _ }) -> data | Some (String s) -> s | Some _ -> raise Scram.Failed | None -> Fields.missing of_ "payload"
 
 let step ~over payload =
   Answer.values [ ("conversationId", Int 1); ("done", Bool over); ("payload", Binary { subtype = 0; data = payload }) ]
@@ -18,13 +18,13 @@ let mechanism cmd =
 
 (* A user that there is not is let go on like the others, and fails like them at the end. *)
 let begin_ t cmd =
-  let mechanism = mechanism cmd and first = payload cmd in
+  let mechanism = mechanism cmd and first = payload cmd ~of_:"saslStart" in
   let db = match Fields.text cmd "db" with Some db -> db | None -> Option.value ~default:Accounts.home (Fields.text cmd "$db") in
   let user = Scram.user first in
   let account = Accounts.find t.server.accounts ~db user in
   let credential =
     match account with
-    | None -> Scram.nobody ~mechanism ~secret:t.server.secret (Account.shown ~db user)
+    | None | Some { credentials = []; _ } -> Scram.nobody ~mechanism ~secret:t.server.secret (Account.shown ~db user)
     | Some a -> (
       match List.find_opt (fun (c : Scram.credential) -> c.mechanism = mechanism) a.credentials with
       | Some credential -> credential
@@ -41,7 +41,7 @@ let go_on t cmd =
   | None -> Query.Refused.refuse 17 "No SASL session state found"
   | Some (user, account, state) -> (
     t.trying <- None;
-    match (Scram.verify state (payload cmd), account) with
+    match (Scram.verify state (payload cmd ~of_:"saslContinue"), account) with
     | answer, Some account when account.there ->
       Peer.is t.peer (Some account);
       Peer.tell t.peer Logged_in;

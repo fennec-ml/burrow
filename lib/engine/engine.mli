@@ -237,11 +237,13 @@ val fence : collection -> (unit -> unit) -> unit
 (** {2 Indexes and validation} *)
 
 val ensure_index :
-  ?partial:Bson.t -> ?expire_after:float -> t -> ?tx:session -> collection -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
+  ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> t -> ?tx:session -> collection -> name:string -> keys:Bson.t ->
+  unique:bool -> sparse:bool -> unit
 (** Does nothing if there is this index already. Others write while it is built, except for a [unique] one. If the process ends
     meanwhile, it is built when the database is opened again. One that is made in a transaction is built in it.
     @param partial only documents that match are in it
-    @param expire_after documents are removed so many seconds after the date in the field *)
+    @param expire_after documents are removed so many seconds after the date in the field
+    @param options see {!Query.Key.spec} *)
 
 val create_index : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec -> unit
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit

@@ -27,8 +27,10 @@ val bson : t -> Bson.t
 
 (** {1 Credentials} *)
 
-val with_password : ?mechanisms:Scram.mechanism list -> ?digested:bool -> rounds:(Scram.mechanism -> int) -> user:string -> string -> Scram.credential list
-(** @param digested the password is the {!Scram.old_password} already *)
+val with_password :
+  ?mechanisms:Scram.mechanism list -> ?digested:bool -> ?pace:(unit -> unit) -> rounds:(Scram.mechanism -> int) -> user:string -> string -> Scram.credential list
+(** @param digested the password is the {!Scram.old_password} already
+    @param pace see {!Scram.credential} *)
 
 val credentials_bson : Scram.credential list -> Bson.t
 (** As they stand in [admin.system.users], here and in MongoDB. *)

@@ -5,6 +5,8 @@ open Query
 
 let drop ask =
   let name = Ask.collection ask in
+  if List.mem name [ "system.users"; "system.roles"; "system.version"; "system.replset"; "system.backup_users" ] then
+    Refused.refuse 20 "cannot drop system collection %s" (Ask.namespace ask name);
   match Ask.existing ask name with
   | None -> Derived.drop ask name; []
   | Some (e, c) ->
@@ -37,7 +39,7 @@ let rename (ask : Ask.t) =
   if name = into then Refused.refuse 20 "Can't rename a collection to itself";
   let of_db = { ask with db } in
   ignore (Ask.collection_name of_db (Some (String into)));
-  Creating.not_of_the_system of_db into;
+  (try ignore (Ask.not_system of_db into) with Refused.Refused (_, why) -> Refused.refuse 20 "error with target namespace: %s" why);
   let is_view = function Some (_, c) -> Engine.is_view c | None -> false in
   match Ask.existing of_db name with
   | None -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
