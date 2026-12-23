@@ -156,6 +156,28 @@ let%test_unit "a snapshot stays as it was, and stops nobody" =
       (* one that is left open does not keep the database from closing *)
       ignore (Engine.begin_txn ~snapshot:true db))
 
+let%test_unit "with no place for another reader a write is done, and once, and a read waits" =
+  with_docs [ doc 1 [ ("n", i 0) ] ] (fun db c ->
+      let last = ref 0 in
+      let stop = Engine.watch db c (function Updated doc -> last := Option.value ~default:0 (Bson.get_int doc "n") | _ -> ()) in
+      let too_many = 1030 and there = ref [] in
+      Eio.Switch.run (fun sw ->
+          for _ = 1 to too_many do Eio.Fiber.fork ~sw (fun () -> let tx = Engine.begin_txn ~snapshot:true db in there := tx :: !there) done;
+          let rec until_full before = Eio_unix.sleep 0.005; let now = List.length !there in if now > before then until_full now else now in
+          check "some wait" (until_full 0 < too_many);
+          let plus () = ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i 1) ]) (d [ ("$inc", d [ ("n", i 1) ]) ])) in
+          Eio.Fiber.all (List.init 5 (fun _ -> plus));
+          (* as many as they are in all could not read at a time *)
+          let give_up tx = Engine.abort_txn db tx in
+          List.iter give_up (take 20 !there);
+          there := drop 20 !there;
+          check "each write is done once" (Engine.find_one db c (d [ ("_id", i 1) ]) = Some (doc 1 [ ("n", i 5) ]));
+          let rec until what is_so tries = if not (is_so ()) then if tries = 0 then fail what else begin Eio_unix.sleep 0.005; until what is_so (tries - 1) end in
+          until "it is not told" (fun () -> !last = 5) 2000;
+          until "those who waited do not read" (fun () -> List.length !there = too_many - 20) 2000;
+          List.iter give_up !there);
+      stop ())
+
 let%test_unit "several writes as one, each of which can fail alone" =
   with_docs [ doc 1 [ ("n", i 1) ]; doc 2 [ ("n", i 2) ]; doc 3 [ ("n", i 3) ] ] (fun db c ->
       index ~unique:true db c [ ("n", up) ];

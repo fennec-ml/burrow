@@ -61,6 +61,20 @@ let%test_unit "an error ends it" =
       is "changes nothing" "ok" (i 1) (a ~db:"admin" (commit @ next x 2));
       check "and it is all there" (n_of here 1 = Some 1))
 
+let%test_unit "thousands that have read and think do not keep others from reading" =
+  with_two (fun _ a b _ ->
+      let first_find x = a (find [ ("_id", i 2) ] @ first x 1) and more x = a (find [ ("_id", i 3) ] @ next x 1) in
+      let sessions = List.init 1100 (fun _ -> session ()) in
+      let begun = List.map first_find sessions in
+      check "all of them have" (List.for_all (fun answer -> List.length (batch answer) = 1) begun);
+      is "others read" "cursor.firstBatch.0.n" (i 0) (b (find [ ("_id", i 1) ]));
+      check "each goes on" (List.for_all (fun x -> List.length (batch (more x)) = 1) sessions);
+      ignore (b (set 2 [ ("n", i 5) ]));
+      (* what they saw is not so any more, and the first ones have no snapshot in which it is *)
+      let again x = a (find [ ("_id", i 2) ] @ next x 1) in
+      is "the last one sees it as it was" "cursor.firstBatch.0.n" (i 0) (again (List.nth sessions 1099));
+      is "the first one begins anew" "code" (i 112) (again (List.hd sessions)))
+
 let%test_unit "what others write meanwhile" =
   with_two (fun _ a b (e, c) ->
       let x = session () and y = session () in

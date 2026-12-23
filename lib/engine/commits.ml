@@ -61,12 +61,13 @@ let difference t ~was ~now (c : Catalog.collection) =
     | there -> Some there
   in
   let what_is_there () = Seq.map (List.filter_map there) (Option.value ~default:Seq.empty (read ())) () in
-  let same_catalog = Snapshot.read was (Catalog.fresh t.catalog) in
-  let all_of changes = if same_catalog then changes else Seq.append (Seq.map (List.filter_map gone) changes) what_is_there in
+  let all_of changes =
+    if Snapshot.read was (Catalog.fresh t.catalog) then changes else Seq.append (Seq.map (List.filter_map gone) changes) what_is_there
+  in
   let at = Snapshot.id now in
-  match read () with
-  | changes -> Option.map (fun changes -> or_again at (Seq.map (written at) (all_of changes))) changes
-  | exception Store.Damaged -> Some (Seq.return (Live.Again at))
+  match Option.map all_of (read ()) with
+  | changes -> Option.map (fun changes -> or_again at (Seq.map (written at) changes)) changes
+  | exception _ -> Some (Seq.return (Live.Again at))
 
 (* With so many commits before them they are slow. All that comes after those they hear in one piece, once they are there. *)
 let most_waiting = 1000
@@ -123,10 +124,10 @@ let add t state touched =
       if state.id <= t.last.id then true
       else if state.id > t.last.id + 1 then false
       else
-        let now = if t.observers > 0 then Some (Snapshot.take t.store) else None in
-        match now with
+        match if t.observers > 0 then Some (Snapshot.take ~wait:false t.store) else None with
+        | exception _ -> false (* it is committed all the same *)
         | Some later when Snapshot.id later > state.id -> Snapshot.release later; false
-        | _ -> push t state ?now ~about:(List.map fst touched) touched; true)
+        | now -> push t state ?now ~about:(List.map fst touched) touched; true)
 
 let tell fans { of_; what; states } =
   let fan = Live.fan of_.live in
@@ -152,10 +153,10 @@ let confirm t id =
 
 let needs_base t = t.observers > 0 && Option.is_none t.base
 
-let rec catch_up t ~refresh =
+let rec catch_up ?wait t ~refresh =
   if Store.newest t.store <= t.last.id && not (needs_base t) then []
   else begin
-    let now = Snapshot.take t.store in
+    let now = Snapshot.take ?wait t.store in
     let news =
       Fun.protect ~finally:(fun () -> Snapshot.release now) (fun () ->
           if Snapshot.read now (Catalog.fresh t.catalog) then begin
@@ -167,8 +168,8 @@ let rec catch_up t ~refresh =
           else None)
     in
     match news with
-    | Some news -> if needs_base t then news @ catch_up t ~refresh else news
-    | None -> refresh (); catch_up t ~refresh
+    | Some news -> if needs_base t then news @ catch_up ?wait t ~refresh else news
+    | None -> refresh (); catch_up ?wait t ~refresh
   end
 
 (* ---- the disk --------------------------------------------------------------------------------------------------- *)

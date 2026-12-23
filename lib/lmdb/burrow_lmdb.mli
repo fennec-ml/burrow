@@ -11,6 +11,7 @@ exception Damaged
 
 val map_full : int
 val tables_full : int
+val readers_full : int
 
 type env
 type txn

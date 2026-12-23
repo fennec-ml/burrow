@@ -93,8 +93,10 @@ val usage : t -> usage
 
 val read : t -> ([ `R ] txn -> 'a) -> 'a
 
-val begin_read : t -> [ `R ] txn
-(** One that goes on until {!end_read}. The pages that it sees are not used again before. *)
+val begin_read : ?wait:bool -> t -> [ `R ] txn
+(** One that goes on until {!end_read}. The pages that it sees are not used again before.
+    @param wait for a place if 1024 transactions read already, which is so unless said otherwise, and for half a minute
+    @raise Query.Refused.Refused (365) if there was none in this time *)
 
 val go_on : t -> [ `R ] txn -> ([ `R ] txn -> 'a) -> 'a
 (** To read in it, which {!close} waits for. *)

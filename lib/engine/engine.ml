@@ -87,16 +87,18 @@ let lock t =
 (* What goes wrong there does not end the switch, which is the application's: who needs the same finds out himself. *)
 let in_background ~sw f = Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw (fun () -> Hearer.contained f (); `Stop_daemon))
 
-(* In a fiber of their own, for an observer may write, and this one may have to do it. *)
-let tell t news =
-  let pump () = List.iter Fanout.pump news in
-  if news <> [] then if Domain.self () = t.domain && Waiting.in_fiber () then in_background ~sw:t.sw pump else Turns.alone pump
+let beside t f = if Domain.self () = t.domain && Waiting.in_fiber () then in_background ~sw:t.sw f else Turns.alone (Hearer.contained f)
 
-(* What is left to be done when the lock is free: to wait for the disk, and to tell of it. *)
+(* In a fiber of their own, for an observer may write, and this one may have to do it. *)
+let tell t news = if news <> [] then beside t (fun () -> List.iter Fanout.pump news)
+
+(* What is left to be done when the lock is free: to wait for the disk, and to tell of it. The transaction is there by now, so that it
+   cannot be looked at what it has changed, for want of memory or of a place among the readers, is not told to whoever wrote it. *)
 let after t { id; known; _ } =
   if id > 0 then begin
     let refresh () = lock t; Fun.protect (fun () -> give_up (begin_ t)) ~finally:(fun () -> Eio.Mutex.unlock t.lock) in
-    if not known then tell t (Commits.catch_up t.commits ~refresh);
+    let look ?wait () = tell t (Commits.catch_up t.commits ?wait ~refresh) in
+    if not known then (try look ~wait:false () with _ -> beside t look);
     tell t (Commits.confirm t.commits id);
     Store.ring t.store
   end

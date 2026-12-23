@@ -362,9 +362,10 @@ static int renew(MDB_txn *txn) {
 }
 
 int burrow_begin_read(burrow_env *b, MDB_txn **txn) {
-  for (;;) {
+  for (int dead = 0;;) {
     int rc = *txn ? renew(*txn) : mdb_txn_begin(b->lmdb, NULL, MDB_RDONLY, txn);
     if (rc == MDB_MAP_RESIZED && !(rc = follow(b))) continue;
+    if (rc == MDB_READERS_FULL && !dead && !mdb_reader_check(b->lmdb, &dead) && dead) continue; /* those of processes that were killed */
     if (rc || !late(*txn)) return rc;
     mdb_txn_reset(*txn);
   }

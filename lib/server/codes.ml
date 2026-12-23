@@ -25,7 +25,7 @@ let names =
     (279, "ClientDisconnect"); (280, "ChangeStreamFatalError"); (286, "ChangeStreamHistoryLost"); (290, "TransactionExceededLifetimeLimitSeconds");
     (291, "NoQueryExecutionPlans"); (292, "QueryExceededMemoryLimitNoDiskUseAllowed"); (317, "ConnectionPoolExpired"); (322, "APIVersionError");
     (323, "APIStrictError"); (324, "APIDeprecationError"); (334, "MechanismUnavailable"); (347, "APIMismatchError");
-    (358, "InternalTransactionNotSupported"); (359, "CannotConvertIndexToUnique"); (361, "CollectionUUIDMismatch"); (384, "ConnectionError");
+    (358, "InternalTransactionNotSupported"); (359, "CannotConvertIndexToUnique"); (361, "CollectionUUIDMismatch"); (365, "TemporarilyUnavailable"); (384, "ConnectionError");
     (391, "ReauthenticationRequired"); (412, "UpdatesStillPending"); (462, "IngressRequestRateLimitExceeded"); (9001, "SocketException");
     (10003, "CannotGrowDocumentInCappedNamespace"); (10058, "LegacyNotPrimary"); (10107, "NotWritablePrimary"); (10334, "BSONObjectTooLarge");
     (11000, "DuplicateKey"); (11600, "InterruptedAtShutdown"); (11601, "Interrupted"); (11602, "InterruptedDueToReplStateChange");

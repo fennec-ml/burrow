@@ -1,6 +1,6 @@
 type t = { store : Store.t; txn : [ `R ] Store.txn; lock : Mutex.t; users : int Atomic.t }
 
-let take store = { store; txn = Store.begin_read store; lock = Mutex.create (); users = Atomic.make 1 }
+let take ?wait store = { store; txn = Store.begin_read ?wait store; lock = Mutex.create (); users = Atomic.make 1 }
 let share t = Atomic.incr t.users; t
 let release t = if Atomic.fetch_and_add t.users (-1) = 1 then Store.end_read t.store t.txn
 let id t = Store.id t.txn

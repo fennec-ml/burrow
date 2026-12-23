@@ -47,6 +47,9 @@ let rec directory ?(sync = false) dir =
   end;
   match Unix.realpath dir with dir -> dir | exception Unix.Unix_error (ENOENT, _, _) -> directory ~sync dir (* somebody has just removed it *)
 
+(* at a time, of all processes together *)
+let most_readers = 1024
+
 (* LMDB's locks are lost if a process opens a file twice *)
 let opened : (string, unit) Hashtbl.t = Hashtbl.create 8
 let opening = Mutex.create ()
@@ -54,7 +57,7 @@ let opening = Mutex.create ()
 let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
   let syncs = durability <> No_sync in
   let rec open_env dir =
-    match L.env_open dir ~map_size ~max_dbs ~max_readers:1024 ~syncs with
+    match L.env_open dir ~map_size ~max_dbs ~max_readers:most_readers ~syncs with
     | env -> env
     | exception L.Error _ when not (Sys.file_exists dir) -> open_env (directory ~sync:syncs dir) (* another process has just removed it *)
   in
@@ -141,16 +144,36 @@ let reading t =
   | None -> enter t; ( match L.read t.env with txn -> txn | exception e -> leave t; raise e)
   | Some txn -> ( match L.renew t.env txn with () -> txn | exception e -> L.abort txn; leave t; raise e)
 
+(* Who reads for a moment only soon gives his place to another one. *)
+let patience = 30.
+
+let rec with_a_place ?(until = infinity) f x =
+  match f x with
+  | v -> v
+  | exception L.Error (n, _) when n = L.readers_full ->
+    let now = Unix.gettimeofday () in
+    if now > until then Query.Refused.refuse 365 "there are %d transactions that read in this database, and there is no room for more" most_readers;
+    Query.Pace.now ();
+    Waiting.a_moment ();
+    with_a_place ~until:(Float.min until (now +. patience)) f x
+
 let fresh raw = { raw; held = []; writes = 0; over = false }
 
 (* a child may write, and what was held lies elsewhere then *)
 let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
 let end_ txn = let_go txn; txn.over <- true
 let is_over txn = txn.over
-let recycle t txn = end_ txn; L.reset txn.raw; push t.idle txn.raw
+
+(* each takes some 50 KB and a place *)
+let most_idle = 64
+
+let recycle t txn =
+  end_ txn;
+  if List.compare_length_with (Atomic.get t.idle) most_idle < 0 then begin L.reset txn.raw; push t.idle txn.raw end
+  else begin L.abort txn.raw; leave t end
 
 let read t f =
-  let txn = fresh (reading t) in
+  let txn = fresh (with_a_place reading t) in
   match f txn with x -> recycle t txn; x | exception e -> recycle t txn; raise e
 
 type usage = { used_bytes : int64; free_bytes : int64; map_bytes : int64; disk_bytes : int64; disk_free_bytes : int64 }
@@ -160,7 +183,7 @@ let usage t =
       let used_bytes, map_bytes, disk_bytes, disk_free_bytes = L.env_usage t.env in
       { used_bytes; free_bytes = Int64.of_int (L.free_bytes txn.raw); map_bytes; disk_bytes; disk_free_bytes })
 
-let begin_read t = let txn = fresh (reading t) in push t.kept txn.raw; txn
+let begin_read ?(wait = true) t = let txn = fresh (if wait then with_a_place reading t else reading t) in push t.kept txn.raw; txn
 let go_on t txn f = within t (fun () -> f txn)
 
 let rec take_one kept txn =
@@ -173,9 +196,12 @@ let end_read t txn = if take_one t.kept txn.raw then recycle t txn
 let id txn = L.id txn.raw
 let writes txn = txn.writes
 
+(* the first one of a process needs a place, too: it reads what is on the disk already *)
+let the_writer t = match not_failed L.write t.env with Some raw -> raw | None -> Waiting.aside (fun () -> not_failed L.write_waiting t.env)
+
 let begin_write t =
   if Atomic.get t.closing then raise Closed;
-  fresh (match not_failed L.write t.env with Some raw -> raw | None -> Waiting.aside (fun () -> not_failed L.write_waiting t.env))
+  fresh (with_a_place the_writer t)
 
 let child txn = let_go txn; fresh (L.child txn.raw)
 

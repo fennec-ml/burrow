@@ -10,8 +10,8 @@
 
 type t
 
-val take : Store.t -> t
-(** The newest. *)
+val take : ?wait:bool -> Store.t -> t
+(** The newest, see {!Store.begin_read}. *)
 
 val share : t -> t
 val release : t -> unit

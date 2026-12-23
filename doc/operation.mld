@@ -107,6 +107,8 @@ plane. With other fields before the place, as in [{category: 1, place: "2dsphere
 {- A database has at most 4096 collections and indexes, and 64 terabytes. [max_dbs] and [map_size] of {!Burrow.Engine.open_} change that. One more
    collection is refused with 264. A single collection has at most 64 indexes, as in MongoDB (67).}
 {- One write happens at a time. Hundreds of small ones that wait share a trip to the disk, but one that changes a million documents makes the others wait.}
+{- A database has places for 1024 who read at a time, of all processes together, and {!Burrow.Engine.begin_txn} with [~snapshot:true] keeps one. Without a
+   place one waits, for half a minute (365).}
 {- A read that lasts keeps what it sees, so the file grows by all that is changed or deleted meanwhile. Cursors and {!Burrow_db.iter} read in parts for that
    reason.}
 {- A result has to fit into memory unless it is read in parts. [query_limit] refuses what is larger.}

@@ -25,13 +25,14 @@ val make : bell:Bell.t -> Store.t -> Catalog.t -> Oplog.t -> t
 
 val add : t -> state -> (Catalog.collection * Live.written list option) list -> bool
 (** One that this process has committed just now, with what it has touched. [false] if others have written before it, and not all
-    of that is known. *)
+    of that is known, or if that could not be looked at now. *)
 
 val confirm : t -> int -> news
 (** Waits until the transaction with this number is on the disk, and wakes those that wait for something in it. *)
 
-val catch_up : t -> refresh:(unit -> unit) -> news
+val catch_up : ?wait:bool -> t -> refresh:(unit -> unit) -> news
 (** Looks whether there is something that is not known here, and does the same for that.
+    @param wait see {!Store.begin_read}
     @param refresh has the catalog read again, which another process has changed *)
 
 val sure : t -> state

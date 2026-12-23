@@ -1,30 +1,20 @@
 open Burrow
 open Query
 
-(* ---- the way to the writer ---------------------------------------------------------------------------
-
-   A database has one writer, which the program needs too. The transactions of clients queue at a gate of their own, so that
-   never more than one of them is before the program. *)
-
-type way = { name : string; engine : Engine.t; patience : unit -> float; gate : Eio.Mutex.t; at_gate : int Atomic.t }
-
-let way ~patience name engine = { name; engine; patience; gate = Eio.Mutex.create (); at_gate = Atomic.make 0 }
-let wanted way = Atomic.get way.at_gate > 0 || Engine.others_wait way.engine
-
-let enter way =
-  Atomic.incr way.at_gate;
-  Fun.protect (fun () -> Eio.Mutex.lock way.gate) ~finally:(fun () -> Atomic.decr way.at_gate);
-  match Engine.begin_txn way.engine with
-  | tx -> tx
-  | exception e -> Eio.Mutex.unlock way.gate; raise e
-
-(* ---- a transaction ------------------------------------------------------------------------------------ *)
-
 type place = { tx : Engine.session; running : Running.t; made : Made.t; now : Bson.t }
 type statement = { again : place -> Answer.t; what : Made.t; at : Bson.t; answered : Digest.t }
 type ground = Nowhere | Snapshot of Engine.session | Writer of Engine.session
 
-type t = {
+type way = {
+  name : string;
+  engine : Engine.t;
+  patience : unit -> float;
+  gate : Eio.Mutex.t;
+  at_gate : int Atomic.t;
+  mutable readers : t list; (* with a snapshot of this database *)
+}
+
+and t = {
   began : float;
   mutable way : way option; (* the first statement says which *)
   mutable ground : ground;
@@ -40,6 +30,23 @@ type t = {
   mutable replay : float; (* how long it last took to do all again *)
   mutable over : bool;
 }
+
+(* ---- the way to the writer ---------------------------------------------------------------------------
+
+   A database has one writer, which the program needs too. The transactions of clients queue at a gate of their own, so that
+   never more than one of them is before the program. *)
+
+let way ~patience name engine = { name; engine; patience; gate = Eio.Mutex.create (); at_gate = Atomic.make 0; readers = [] }
+let wanted way = Atomic.get way.at_gate > 0 || Engine.others_wait way.engine
+
+let enter way =
+  Atomic.incr way.at_gate;
+  Fun.protect (fun () -> Eio.Mutex.lock way.gate) ~finally:(fun () -> Atomic.decr way.at_gate);
+  match Engine.begin_txn way.engine with
+  | tx -> tx
+  | exception e -> Eio.Mutex.unlock way.gate; raise e
+
+(* ---- a transaction ------------------------------------------------------------------------------------ *)
 
 let start () =
   let now = Unix.gettimeofday () in
@@ -65,7 +72,9 @@ let leave t =
   let ground = t.ground in
   t.ground <- Nowhere;
   match (ground, t.way) with
-  | Snapshot tx, Some way -> Engine.abort_txn way.engine tx
+  | Snapshot tx, Some way ->
+    way.readers <- List.filter (( != ) t) way.readers;
+    Engine.abort_txn way.engine tx
   | Writer tx, Some way -> t.moment <- -1; give_back way tx
   | _ -> ()
 
@@ -107,9 +116,20 @@ let take_writer ~sw t way =
     tx
   | _ -> Answer.conflict "others have been writing for too long. Please retry your operation or multi-document transaction."
 
+(* A database has places for 1024 who read, and others need some, too. So the one whose client has been silent for the longest time gives
+   his up, and is given another snapshot when he goes on. *)
+let most_readers = 500
+
+let silent_for_longest way =
+  match List.filter (fun t -> t.busy = None) way.readers with
+  | [] -> None
+  | t :: rest -> Some (List.fold_left (fun t other -> if other.last < t.last then other else t) t rest)
+
 let take_snapshot t way =
+  if List.compare_length_with way.readers most_readers >= 0 then Option.iter make_room (silent_for_longest way);
   let tx = Engine.begin_txn ~snapshot:true way.engine in
   t.ground <- Snapshot tx;
+  way.readers <- t :: way.readers;
   tx
 
 let digest answer = Digest.string (Codec.assemble answer)
