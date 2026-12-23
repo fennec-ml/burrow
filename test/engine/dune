@@ -6,6 +6,7 @@
   test_between
   test_capped
   test_catalog
+  test_collations
   test_conformance
   test_deep
   test_effort

@@ -3,11 +3,13 @@
 #include <math.h>
 
 #include "area.h"
+#include "collate.h"
 #include "compare.h"
 #include "path.h"
 
-/* Matcher.condition */
-enum { Is, Lt, Lte, Gt, Gte, In, Pattern, Type, Size, Mod, Bits, Not, Element, Place };
+/* Matcher.condition, and the parts of Matcher.Collated */
+enum { Is, Lt, Lte, Gt, Gte, In, Pattern, Type, Size, Mod, Bits, Not, Element, Place, Near, Collated };
+enum { BY, KEYS = 2 };
 #define Exists Val_int(0)
 #define Never Val_int(1)
 
@@ -124,7 +126,14 @@ static answer has_size(raw v, intnat size) {
   return found == BROKEN ? MAYBE : yes(size == 0);
 }
 
+static answer among_or_like(raw v, raw as_text, value c) {
+  answer a = among(v, Argument(c));
+  for (value l = Field(c, 1); a != YES && l != Val_emptylist; l = Field(l, 1)) a = either(a, matches(as_text, Field(l, 0)));
+  return a;
+}
+
 static answer holds_all(raw v, value conditions);
+static answer collated(raw v, value plain, value keys);
 
 static answer holds(raw v, value c) {
   if (Is_long(c)) return yes(c == Exists);
@@ -135,16 +144,13 @@ static answer holds(raw v, value c) {
     case Lte: return ordered(v, x, 1, 1);
     case Gt: return ordered(v, x, 0, 0);
     case Gte: return ordered(v, x, 0, 1);
-    case In: {
-      answer a = among(v, x);
-      for (value l = Field(c, 1); a != YES && l != Val_emptylist; l = Field(l, 1)) a = either(a, matches(v, Field(l, 0)));
-      return a;
-    }
+    case In: return among_or_like(v, v, c);
     case Pattern: return matches(v, x);
     case Type: return has_type(v, x);
     case Size: return has_size(v, Long_val(x));
     case Not: return opposite(holds_all(v, x));
     case Place: return place_in(x, v);
+    case Collated: return collated(v, Field(Field(c, BY), 2), Field(c, KEYS));
     case Element: {
       if (v.type != ARRAY) return NO;
       rest r = inside(v);
@@ -163,6 +169,22 @@ static answer holds(raw v, value c) {
     }
     default: return MAYBE;
   }
+}
+
+/* What is asked with sort keys, of a value whose texts are written as such. That of a longer text would take much of the stack; not inlined,
+   it is there once, however deep [holds] is. */
+enum { LONGEST_TEXT = 500 };
+
+static __attribute__((noinline)) answer collated(raw v, value plain, value keys) {
+  const int several = Tag_val(keys) == In, rank = raw_rank(v.type);
+  if (!several && value_rank(Argument(keys)) != rank) return holds(v, keys);
+  if (rank != raw_rank(STRING)) return v.type == DOCUMENT || v.type == ARRAY || v.type == POINTER ? MAYBE : holds(v, keys);
+  uint8_t key[4 + 4 * LONGEST_TEXT + 8];
+  const size_t n = text_size(v), first = several ? 0 : first_letter(plain, text(v), n, Argument(Argument(keys)), key + 4);
+  const ptrdiff_t size = first ? (ptrdiff_t)first : n <= LONGEST_TEXT ? collate(plain, text(v), n, key + 4) : -1;
+  if (size < 0) return MAYBE;
+  const raw as_key = { key, size + 5, STRING };
+  return several ? among_or_like(as_key, v, keys) : holds(as_key, keys);
 }
 
 static answer holds_all(raw v, value conditions) {

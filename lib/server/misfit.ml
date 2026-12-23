@@ -1,7 +1,7 @@
 open Query
 
 let empty = Bson.Document []
-let matches selector doc = Matcher.matches (Matcher.compile selector) doc
+let matches ?vars selector doc = Matcher.matches (Matcher.compile ?vars selector) doc
 let because why = ("reason", Bson.str why)
 let never_met = because "expression always evaluates to false"
 let error code why = Bson.doc [ ("code", Int code); ("codeName", String (Codes.name code)); ("errmsg", String why) ]
@@ -200,9 +200,9 @@ let reason op arg ~holds =
 
 let say op fields = Bson.Document (("operatorName", Bson.str op) :: fields)
 
-let expression ~holds specified e doc =
+let expression ~vars ~holds specified e doc =
   let why =
-    match Expr.run (Expr.compile e) doc with
+    match Expr.run (Expr.compile ~vars e) doc with
     | exception Refused.Refused (code, why) -> [ because "failed to evaluate aggregation expression"; ("details", error code why) ]
     | v ->
       because (if holds then "expression did match" else "expression did not match") :: (if v == Expr.missing then [] else [ ("expressionResult", v) ])
@@ -215,28 +215,28 @@ let is_never_met s =
   not (wanted "bsonType" && wanted "type")
 
 (* [holds] if that it matches is what is wrong, as below [$not] *)
-let rec details ~holds selector doc =
+let rec details ~vars ~holds selector doc =
   match clauses selector with
-  | [ one ] -> clause ~holds one doc
-  | several -> say "$and" [ (if holds then "clausesSatisfied" else "clausesNotSatisfied"), those ~holds several doc ]
+  | [ one ] -> clause ~vars ~holds one doc
+  | several -> say "$and" [ (if holds then "clausesSatisfied" else "clausesNotSatisfied"), those ~vars ~holds several doc ]
 
-and those ~holds selectors doc =
-  let is_wrong s = match matches s doc with met -> met = holds | exception Refused.Refused _ -> true in
+and those ~vars ~holds selectors doc =
+  let is_wrong s = match matches ~vars s doc with met -> met = holds | exception Refused.Refused _ -> true in
   let title : Bson.t -> _ = function Document [ ("$jsonSchema", s) ] -> told s | _ -> [] in
-  let one (i, s) = if is_wrong s then Some (entry "details" ~told:(title s) (i, details ~holds s doc)) else None in
+  let one (i, s) = if is_wrong s then Some (entry "details" ~told:(title s) (i, details ~vars ~holds s doc)) else None in
   Bson.Array (List.filter_map one (numbered selectors))
 
-and clause ~holds selector doc =
+and clause ~vars ~holds selector doc =
   let specified = ("specifiedAs", selector) in
   match selector with
-  | Document [ (("$and" | "$or") as op, Array l) ] -> say op [ ((if holds then "clausesSatisfied" else "clausesNotSatisfied"), those ~holds l doc) ]
-  | Document [ ("$nor", Array l) ] -> say "$nor" [ ((if holds then "clausesNotSatisfied" else "clausesSatisfied"), those ~holds:(not holds) l doc) ]
+  | Document [ (("$and" | "$or") as op, Array l) ] -> say op [ ((if holds then "clausesSatisfied" else "clausesNotSatisfied"), those ~vars ~holds l doc) ]
+  | Document [ ("$nor", Array l) ] -> say "$nor" [ ((if holds then "clausesNotSatisfied" else "clausesSatisfied"), those ~vars ~holds:(not holds) l doc) ]
   | Document [ ("$jsonSchema", _) ] when holds -> say "$jsonSchema" [ because "schema matched" ]
   | Document [ ("$jsonSchema", s) ] when is_never_met s -> say "$jsonSchema" [ specified; never_met ]
   | Document [ ("$jsonSchema", s) ] -> say "$jsonSchema" (told s @ [ ("schemaRulesNotSatisfied", Array (schema s doc)) ])
-  | Document [ ("$expr", e) ] -> expression ~holds specified e doc
+  | Document [ ("$expr", e) ] -> expression ~vars ~holds specified e doc
   | Document [ (_, Document [ (("$all" as op), Array []) ]) ] -> say op [ specified; never_met ]
-  | Document [ (path, Document [ ("$not", condition) ]) ] -> say "$not" [ ("details", details ~holds:(not holds) (Document [ (path, condition) ]) doc) ]
+  | Document [ (path, Document [ ("$not", condition) ]) ] -> say "$not" [ ("details", details ~vars ~holds:(not holds) (Document [ (path, condition) ]) doc) ]
   | Document [ (path, condition) ] -> (
     let op, arg =
       match condition with
@@ -267,10 +267,10 @@ let rec constant selector =
   in
   List.find_map of_clause (clauses selector)
 
-let info ~rule doc =
+let info ?collation ~rule doc =
   let why =
     match constant rule with
-    | None -> [ ("details", details ~holds:false rule doc) ]
+    | None -> [ ("details", details ~vars:{ Vars.none with collation } ~holds:false rule doc) ]
     | Some clause ->
       [ ("note", Bson.str "failed to generate document validation error");
         ("details", error 4994600 ("Cannot generate validation error details: no annotation found for expression " ^ Shown.value clause)) ]

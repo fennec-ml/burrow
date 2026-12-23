@@ -10,16 +10,19 @@ let rec has_text : Bson.t -> bool = function
   | Document fields -> List.exists (fun (_, v) -> has_text v) fields
   | _ -> false
 
-let rec replaced ~symbols t (v : Bson.t) : Bson.t =
+let rec replaced symbol t (v : Bson.t) : Bson.t =
   match v with
   | String s -> String (t.key s)
-  | Symbol s when symbols -> Symbol (t.key s)
-  | Array (_ :: _ as l) -> Array (List.map (replaced ~symbols t) l)
-  | Document fields -> Document (List.map (fun (name, v) -> (name, replaced ~symbols t v)) fields)
+  | Symbol s -> symbol s
+  | Array (_ :: _ as l) -> Array (List.map (replaced symbol t) l)
+  | Document fields -> Document (List.map (fun (name, v) -> (name, replaced symbol t v)) fields)
   | _ -> v
 
-let value by v = match by with None -> v | Some t -> replaced ~symbols:true t v
+let itself s = Bson.Symbol s
+let refused s = Refused.refuse 201 "Cannot index type Symbol with a collation: %S" s
+let value by v = match by with None -> v | Some t -> replaced (fun s -> Symbol (t.key s)) t v
 let values by l = if Option.is_none by then l else List.map (value by) l
-let entry by v = match by with None -> v | Some t -> replaced ~symbols:false t v
+let sorted by v = match by with None -> v | Some t -> replaced itself t v
+let entry by v = match by with None -> v | Some t -> replaced refused t v
 let compare = function None -> Bson.compare | by -> fun a b -> Bson.compare (value by a) (value by b)
 let same a b = match (a, b) with None, None -> true | Some a, Some b -> a == b || Bson.same a.document b.document | _ -> false

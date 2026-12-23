@@ -50,7 +50,7 @@ let kind_of name (v : Bson.t) =
 let rec is_filter (node : Matcher.node) =
   match node with
   | And l | Or l -> List.for_all is_filter l
-  | Field (_, (Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In _ | Exists | Type _ | Place _ | Never)) -> true
+  | Field (_, (Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In _ | Collated _ | Exists | Type _ | Place _ | Never)) -> true
   | Field _ | Nor _ | Text _ | Doc _ -> false
 
 let rec names_in (v : Bson.t) =
@@ -207,13 +207,15 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
 let description t : (string * Bson.t) list =
   let given name = function None -> [] | Some v -> [ (name, v) ] in
   let flag name on = given name (if on then Some (Bson.Bool true) else None) in
+  let last, options = List.partition (fun (name, _) -> name = projection) t.options in
   [ ("v", Bson.Int 2); ("key", t.keys); ("name", String t.name) ]
   @ given "background" (Option.map Bson.bool t.background)
   @ flag "unique" t.unique @ flag "hidden" t.hidden @ flag "sparse" t.sparse
   @ given "partialFilterExpression" (Option.map fst t.partial)
   @ given "expireAfterSeconds" (Option.map (fun s -> Bson.Int (int_of_float s)) t.expire_after)
-  @ t.options @ flag "prepareUnique" t.prepare_unique
+  @ options
   @ given "collation" (Option.map Collation.to_bson t.collation)
+  @ flag "prepareUnique" t.prepare_unique @ last
 
 let truth d name = match Bson.get d name with Some (Bool b) -> b | Some v -> Bson.as_float v |> Option.fold ~none:false ~some:(fun f -> f <> 0.) | None -> false
 
@@ -235,7 +237,7 @@ let id =
     unique = false; prepare_unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; text = None; options = [];
     hidden = false; background = None; collation = None }
 
-let id_in ?(name = id.name) collation = { id with name; collation }
+let id_in ?name collation = if name = None && collation = None then id else { id with name = Option.value ~default:id.name name; collation }
 
 let is_unique t = t.unique || t.name = id.name
 let guards t = is_unique t || t.prepare_unique

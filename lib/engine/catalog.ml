@@ -256,6 +256,10 @@ let load t txn =
     Seq.map
       (fun (key, data) ->
         let c = collection t (after 2 key) and doc = Codec.decode data in
+        let uuid = match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid in
+        (* somebody else can have dropped it and made it again *)
+        if c.listed && uuid <> c.uuid then c.life <- c.life + 1;
+        c.uuid <- uuid;
         c.number <- number_in doc;
         c.records <- Store.existing txn (documents_table c.number);
         Option.iter (know t c.number) c.records;
@@ -264,7 +268,6 @@ let load t txn =
         c.validation <- Option.map (Validation.collated c.collation) (Validation.of_options doc);
         c.kind <- Kind.of_options doc;
         c.images <- Create_options.has_images doc;
-        c.uuid <- (match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid);
         (c, ref []))
       (entries "c")
     |> List.of_seq

@@ -7,7 +7,7 @@
   (:standard -open Burrow_core))
  (foreign_stubs
   (language c)
-  (names apart area asked between column columns compare decode filling filter found group key lines near path place polygon scan sort)
+  (names apart area asked between collate column columns compare decode filling filter found group key lines near path place polygon scan sort)
   (include_dirs ../lmdb)
   (flags
    (:standard -O2)))

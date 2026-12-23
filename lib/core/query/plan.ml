@@ -260,7 +260,6 @@ let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
 
 let id_column = { field = List.hd Key.id.fields; arrays = 0 }
 
-
 (* Whether to go backwards, whether more fields come behind the order, and what it is made of: the fields in the keys, with an
    empty name for one between them that does not count, and those that have one value. Where that is the same without a gap the
    keys of two indexes can be compared. With [compared] a field that has one value is followed like any other. And how many

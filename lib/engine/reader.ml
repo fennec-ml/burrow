@@ -424,8 +424,8 @@ let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
 let all_matching w c ?limit selector = found w c (Observer.matching ?limit selector)
 
 (* where the documents lie; [None] if one of them has something that only OCaml knows *)
-let grouped (w : _ Catalog.work) ?passing by batches ~give =
-  let group = Group.create ?passing by in
+let grouped (w : _ Catalog.work) ?collation ?passing by batches ~give =
+  let group = Group.create ?collation ?passing by in
   let close = Store.hold w.txn (fun () -> Group.close group) in
   let found = if Seq.for_all (Group.add group) batches then Some (give (Group.result group)) else None in
   close ();
@@ -469,20 +469,20 @@ let one_of_each (w : _ Catalog.work) c ?collation selector key =
   | _ -> all_matching w c selector
 
 (* there can be as many as documents *)
-let in_order w values =
+let in_order w ?collation values =
   let compared = ref 0 in
-  let compare a b =
+  let compare (a, _) (b, _) =
     incr compared;
     if !compared land 1023 = 0 then Catalog.keep_pace w;
     Bson.compare a b
   in
-  List.sort compare (List.of_seq values)
+  List.map snd (List.sort compare (List.of_seq (Seq.map (fun v -> (Collation.value collation v, v)) values)))
 
 let distinct w c ?collation selector key =
   let path = Distinct.path key in
   let only = [ path.name ] and series = Catalog.series w c in
   let batches () = match series with Some series -> measured ~only w c series (Observer.matching selector) | None -> one_of_each w c ?collation selector key in
-  match if collation = None then grouped w ~passing:(series <> None) (Values path) (batches ()) ~give:(in_order w) else None with
+  match grouped w ?collation ~passing:(series <> None) (Values path) (batches ()) ~give:(in_order w ?collation) with
   | Some values -> values
   | None -> Distinct.values ?collation path (decoded ~only (batches ()))
 
@@ -520,7 +520,7 @@ let rec aggregate_over ?most ~(vars : Vars.t) ?into (w : _ Catalog.work) catalog
   (* nothing may be written once it reads *)
   Catalog.write_texts w;
   let vars = { Vars.none with collation = vars.collation; said = true } in
-  let other name = Option.map (fun c -> ignore (Views.vars w c vars); Views.below catalog w c) (Catalog.existing ~within:w catalog name) in
+  let other name = Option.map (fun c -> ignore (Views.vars (Catalog.kind w c) c vars); Views.below catalog w c) (Catalog.existing ~within:w catalog name) in
   let read ?only name selector =
     let q = Observer.query ~vars (Backend.query ~selector ()) in
     let is_near = Option.is_some (Matcher.near q.selector) in
@@ -558,8 +558,8 @@ and aggregate ?most ~vars ?sort ?into (w : _ Catalog.work) catalog c pipeline =
       let found = match series with Some series -> measured ?only w c series q | None -> found w c q in
       Seq.map (fun batch -> if w.effort <> None then arrived := !arrived + List.length batch; batch) found
     in
-    let grouped (by, after) = grouped w ~passing:(series <> None) (Fields by) (arriving ()) ~give:(run after) in
-    match if vars.collation = None && not (in_parts q) then Option.bind (Aggregate.grouping rest) grouped else None with
+    let grouped (by, after) = grouped w ?collation:vars.collation ~passing:(series <> None) (Fields by) (arriving ()) ~give:(run after) in
+    match if in_parts q then None else Option.bind (Aggregate.grouping rest) grouped with
     | Some docs -> came_together !arrived; docs
     | None -> run rest (documents ?only w c q))
 

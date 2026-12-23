@@ -37,6 +37,7 @@ type misfit = {
   ns : string;
   document : Bson.t;
   rule : Bson.t;  (** that it does not fit *)
+  collation : Query.Collation.t option;  (** of the collection *)
   taken : bool;  (** nevertheless *)
 }
 

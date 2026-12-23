@@ -334,6 +334,14 @@ let rec within t ~using f =
     submit t ~alone:true ignore;
     within t ~using f
 
+(* What the catalog says alone needs no transaction if nobody has written since the last one that is known here, as is nearly always so. *)
+let at_hand t look =
+  let turn = Atomic.get t.turn in
+  let undisturbed () = turn land 1 = 0 && Atomic.get t.turn = turn in
+  match if undisturbed () && Store.newest t.store = t.seen then Some (look ()) else None with
+  | found -> if undisturbed () then found else None
+  | exception e -> if undisturbed () then raise e else None
+
 let reading t ?tx ?pace ?effort ?hint (f : [ `R | `W ] Catalog.work -> 'a) : 'a =
   if Atomic.get t.closed then raise Closed;
   (* nothing has to be put back into a transaction that is over right after *)
@@ -364,7 +372,7 @@ let collection_names t = List.map (fun (c : collection) -> c.name) (Catalog.all 
 let name (c : collection) = c.name
 
 (* Another process can have made the collection, and only within a transaction it is sure that this is known here. *)
-let vars_in w c vars = Views.vars w c (Option.value ~default:Query.Vars.none vars)
+let vars_in w c vars = Views.vars (Catalog.kind w c) c (Option.value ~default:Query.Vars.none vars)
 
 let insert_in t w ?make_id c doc =
   match Catalog.series w c with None -> Write.insert t.write w c ?make_id doc | Some series -> Packing.insert t.write w c series doc
@@ -395,7 +403,12 @@ let remove t ?tx ?pace ?effort ?hint ?(multi = true) ?vars c selector =
       | None -> Write.remove t.write w c ~multi ?vars selector
       | Some series -> Packing.remove t.write w c series ~multi (Query.Matcher.compile ~vars:(vars_in w c vars) selector))
 
-let vars t ?tx c vars = reading t ?tx (fun w -> Views.vars w c vars)
+let vars t ?tx (c : collection) vars =
+  let of_ kind = Views.vars kind c vars in
+  match if tx = None then at_hand t (fun () -> of_ c.kind) else None with
+  | Some vars -> vars
+  | None -> reading t ?tx (fun w -> of_ (Catalog.kind w c))
+
 let vars_of t ?tx c given = vars t ?tx c (Option.value ~default:Query.Vars.none given)
 
 let query ~vars ?sort ?skip ?limit ?fields selector = Observer.query ~vars (Backend.query ~selector ?sort ?skip ?limit ?fields ())
@@ -550,8 +563,10 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~unpack ~size =
       (taken, match rest with None -> Nothing | Some rest -> Rest rest)
   in
   let reading f =
-    if of_.life <> life then Query.Refused.refuse 175 "the collection was dropped while a cursor was reading it: %s" of_.name;
-    reading engine ?tx ?pace ?effort ?hint f
+    reading engine ?tx ?pace ?effort ?hint (fun w ->
+        (* another process can have done it, which is known by now *)
+        if of_.life <> life then Query.Refused.refuse 175 "the collection was dropped while a cursor was reading it: %s" of_.name;
+        f w)
   in
   let taken, rest =
     match rest with
@@ -926,16 +941,18 @@ let open_ ~sw ?name ?durability ?map_size ?max_dbs ?query_limit ?above ?log dir 
     let txn = Store.begin_write store in
     let notes = Store.db txn "_notes" in
     ignore (Store.commit txn);
-    (catalog, log, notes)
+    let seen = Store.read store (fun txn -> if Catalog.fresh catalog txn then Store.id txn else -1) in
+    (catalog, log, notes, seen)
   with
   | exception e -> Store.close store; raise e
-  | catalog, log, notes ->
+  | catalog, log, notes, seen ->
     let ended, ending = Eio.Promise.create () in
     let commits = Commits.make ~bell store catalog log in
     let heard = ref ignore in
     let t =
-      { name = Option.value ~default:(Filename.basename dir) name; store; catalog; log; notes; write = { store; catalog; log }; most = query_limit; sw; domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0;
-        queue = Eio.Stream.create 4096; closed = Atomic.make false; ended; crowded = false; at_once = 0; seen = -1; elsewhere = 0; turn = Atomic.make 0; commits;
+      { name = Option.value ~default:(Filename.basename dir) name; store; catalog; log; notes; write = { store; catalog; log }; most = query_limit; sw;
+        domain = Domain.self (); lock = Eio.Mutex.create (); waiting = Atomic.make 0; queue = Eio.Stream.create 4096; closed = Atomic.make false; ended;
+        crowded = false; at_once = 0; seen; elsewhere = 0; turn = Atomic.make 0; commits;
         others = Others.make ~sw store ~heard:(fun () -> !heard ()); bell; held = None; expiring = false; passes = 0; expired = 0 }
     in
     heard := (fun () -> try catch_up t with Closed -> ());
