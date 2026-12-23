@@ -74,15 +74,14 @@ let spend c seconds = c.left <- c.left -. seconds
 
 (* ---- the end of them ------------------------------------------------------------------------------------- *)
 
-let idle = 600.
 let those t which = List.filter which (to_list t)
 let end_session t key = List.iter (kill t) (those t (fun c -> c.session = Some key))
 let end_transaction t key = List.iter (remove t) (those t (fun c -> c.transaction <> None && c.session = Some key))
 
 (* one of a session lasts as long as that *)
-let expire t ~known =
+let expire t ~known ~unused_ms =
   let now = Unix.gettimeofday () in
   let ended c =
-    c.busy = None && match c.session with Some key -> not (known key) | None -> (not c.no_timeout) && now -. c.used > idle
+    c.busy = None && match c.session with Some key -> not (known key) | None -> (not c.no_timeout) && now -. c.used > float_of_int unused_ms /. 1000.
   in
   List.iter (remove t) (those t ended)
