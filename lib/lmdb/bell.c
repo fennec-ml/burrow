@@ -82,14 +82,23 @@ void burrow_bell_ring(burrow_env *b) {
 }
 
 uint64_t burrow_time_give(burrow_env *b) {
-  atomic_store(&b->shared->giving, 1);
+  atomic_store(&b->shared->giving, b->writer.me);
   return atomic_load(&b->shared->settled);
 }
 
-void burrow_time_given(burrow_env *b) { atomic_store(&b->shared->giving, 0); }
+/* The lock is given back before that, and the next writer may have said so already. */
+void burrow_time_given(burrow_env *b) {
+  uint32_t me = b->writer.me;
+  atomic_compare_exchange_strong(&b->shared->giving, &me, 0);
+}
 
 int burrow_time_settle(burrow_env *b, uint64_t time) {
   uint64_t settled = atomic_load(&b->shared->settled);
   while (settled < time && !atomic_compare_exchange_weak(&b->shared->settled, &settled, time)) {}
-  return !atomic_load(&b->shared->giving);
+  uint32_t who = atomic_load(&b->shared->giving);
+  if (who == 0) return 1;
+  if (who == b->writer.me || burrow_lock_alive(&b->writer, who)) return 0;
+  /* what one had written who was killed is there, or never will be */
+  atomic_compare_exchange_strong(&b->shared->giving, &who, 0);
+  return 1;
 }

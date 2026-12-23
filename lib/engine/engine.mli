@@ -439,12 +439,13 @@ val oplog_settled : t -> now:Clock.time -> Clock.time
     being written. For who reads several logs in the order of their times. *)
 
 val oplog_known : t -> upto:Oplog.place -> now:Clock.time -> Clock.time
-(** The same for who has read the log up to that place: [now], or the time of the place if there is something behind it, or if this is a
-    copy, see {!oplog_follow}. *)
+(** For who has read the log up to that place: all that has this time or an earlier one he has read, and nothing like that can come any more. It is
+    [now], or the time of the place if there is something behind it or something is just being written, or if this is a copy, see
+    {!oplog_follow}. *)
 
 val settle : t -> Clock.time -> unit
-(** Waits until that is so for this time, which is not later than the present. If somebody was killed when he was just writing, this
-    finds out. *)
+(** From then on all that has this time or an earlier one can be read, and nothing like that can come any more. It waits for who is just
+    ending a transaction, and for no other. The time is no later than the present, or than what another database has. *)
 
 val present : t -> Clock.time
 (** All that was written up to this time is seen by who reads from now on. *)

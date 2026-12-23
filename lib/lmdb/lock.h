@@ -22,6 +22,9 @@ typedef struct {
 int burrow_lock_take(burrow_lock *, int wait);
 void burrow_lock_give(burrow_lock *);
 
+/* Whether there still is the process with this number, which is another one. */
+int burrow_lock_alive(const burrow_lock *, uint32_t process);
+
 /* For a process that has just begun: one before it, which had its number, may have been killed with the lock. */
 void burrow_lock_disown(burrow_lock *);
 
