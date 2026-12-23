@@ -472,6 +472,12 @@
 => {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},[{"$numberInt":"2"}]]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
 {"d":{"a":[1]},"u":{"$pull":{"a":{"$text":{"$search":"x"}}}}}
 => {"error":{"$numberInt":"2"}}
+{"d":{},"u":{}}
+=> {"docs":[{"_id":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":1},"u":{"a":1}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"q":{"a":7},"u":{"$set":{"_id.a":1,"_id.b":2}},"upsert":true}
+=> {"error":{"$numberInt":"66"}}
 
 # what is constant is computed when there is a document, and only where it is needed
 {"d":{"a":1},"u":[{"$set":{"b":{"$add":["x",1]}}}]}
