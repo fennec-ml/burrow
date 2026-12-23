@@ -22,25 +22,25 @@ let write ((e, c) as place) ?tx ~ordered writes =
 
 let find_and_modify (e, c) ?tx ~sort ~fields ?filters ?upsert ~after selector what =
   (* a projection that is none is refused before anything is changed *)
-  let shown = Observer.query (Backend.query ~selector ~sort ~fields ()) in
+  let show = Observer.(project_changed ~after (query (Backend.query ~selector ~sort ~fields ()))) in
   let was, is, _ = Engine.find_and_modify e ?tx ~sort ~fields ?upsert ?filters ~make_id:Ids.make c selector what in
-  Option.map (Observer.project shown) (if after then is else was)
+  Option.map show (if after then is else was)
 
 let find_and_update place ?tx ~sort ~fields ~filters ~upsert ~after selector change =
   find_and_modify place ?tx ~sort ~fields ~filters ~upsert ~after selector (`Update change)
 
 let find_and_remove place ?tx ~sort ~fields selector = find_and_modify place ?tx ~sort ~fields ~after:false selector `Remove
 
-let rec parts cursor size f =
-  f (Engine.next cursor size);
-  if not (Engine.at_end cursor) then parts cursor size f
+let rec parts ?tx cursor size f =
+  f (Engine.next ?tx cursor size);
+  if not (Engine.at_end cursor) then parts ?tx cursor size f
 
-let iter (e, c) ~size (q : Backend.query) f =
-  parts (Engine.cursor e ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
+let iter (e, c) ?tx ~size (q : Backend.query) f =
+  parts ?tx (Engine.cursor e ~sort:q.sort ~skip:q.skip ~limit:q.limit ~fields:q.fields c q.selector) size (List.iter f)
 
-let iter_aggregate (e, c) ~size stages f =
+let iter_aggregate (e, c) ?tx ~size stages f =
   let first, rest = Aggregate.split (Aggregate.compile ~indexes:(Engine.indexes c) stages) in
   if Aggregate.goes_one_by_one rest then
     let from = Engine.cursor e ~sort:first.sort ~skip:first.skip ?limit:first.limit ~scored:(Aggregate.scored rest) c first.selector in
-    parts from size (fun docs -> List.iter f (Aggregate.run rest (List.to_seq docs)))
-  else List.iter f (Engine.aggregate e c stages)
+    parts ?tx from size (fun docs -> List.iter f (Aggregate.run rest (List.to_seq docs)))
+  else List.iter f (Engine.aggregate e ?tx c stages)

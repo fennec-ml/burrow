@@ -48,11 +48,11 @@ const said = (answer) => {
   }
 };
 
-// What the lite edition does not have: places, expressions, those that make a field of a projection too, and pipelines. Of these it
-// says so, unless something else is wrong with them as well. Beside a.$ a $slice is an expression too.
+// What the lite edition does not have: places, schemas, expressions, those that make a field of a projection too, and pipelines. Of
+// these it says so, unless something else is wrong with them as well. Beside a.$ a $slice is an expression too.
 const kept = (field) => /^(-?[\d.]+|true|false|\{"\$(elemMatch":.*|slice":(-?\d+|\[-?\d+,\d+\]))\})$/.test(JSON.stringify(field));
 const beyondLite = ({ q, u, fields = {} }) =>
-  /"\$(expr|geoWithin|within|geoIntersects|near|nearSphere)"/.test(JSON.stringify(q)) || Array.isArray(u) || !Object.values(fields).every(kept) || /\.\$":.*"\$slice"/.test(JSON.stringify(fields));
+  /"\$(expr|jsonSchema|geoWithin|within|geoIntersects|near|nearSphere)"/.test(JSON.stringify(q)) || Array.isArray(u) || !Object.values(fields).every(kept) || /\.\$":.*"\$slice"/.test(JSON.stringify(fields));
 
 let asked = 0;
 const wrong = [];
@@ -169,8 +169,9 @@ if (!lite) {
   });
 }
 
-// a selector and an update alone say nothing of what a change stream would tell
+// a selector and an update alone say nothing of what a change stream would tell, and only a server has those
 topics.delete("changes");
+topics.delete("events");
 if (lite) for (const topic of ["indexes", "expr", "numbers", "arrays", "strings", "dates", "aggregate", "stages", "nearby", "output"]) topics.delete(topic);
 if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 

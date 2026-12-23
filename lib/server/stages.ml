@@ -92,7 +92,7 @@ let said (index : Plan.about) bounds (condition : Bson.t) =
     let spec = Key.spec ~name:field (Bson.doc [ (field, Int 1) ]) and matcher = Matcher.compile condition in
     let alone : _ Plan.collection =
       { indexes = [ spec ]; about = (fun spec -> { spec; arrays = [ 0 ]; cut = false }); insisted = false; by_id = false; long_ids = false; ties_by_id = false;
-        as_inserted = false; by_distance = false; documents = 0; estimate = (fun _ -> 1); costs = { lying = 1; fetched = 1; placed = 1; sorted = 1 } }
+        as_inserted = false; documents = 0; estimate = (fun _ -> 1); costs = { lying = 1; fetched = 1; placed = 1; sorted = 1 } }
     in
     let plan = Plan.choose alone matcher Sorter.none ~reading:true ~wanted:max_int in
     (* of an array each entry is another element, and only one of the conditions is met by those that are read *)

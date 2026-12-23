@@ -12,6 +12,6 @@ val find_and_update :
 
 val find_and_remove : place -> ?tx:Engine.session -> sort:Bson.t -> fields:Bson.t -> Bson.t -> Bson.t option
 
-val iter : place -> size:int -> Backend.query -> (Bson.t -> unit) -> unit
-val iter_aggregate : place -> size:int -> Bson.t list -> (Bson.t -> unit) -> unit
+val iter : place -> ?tx:Engine.session -> size:int -> Backend.query -> (Bson.t -> unit) -> unit
+val iter_aggregate : place -> ?tx:Engine.session -> size:int -> Bson.t list -> (Bson.t -> unit) -> unit
 (* some at a time, with nothing held in between *)

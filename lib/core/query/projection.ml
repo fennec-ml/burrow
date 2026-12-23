@@ -151,16 +151,24 @@ let rec field r before (name, (v : Bson.t)) =
     put r (path ()) (Compute value);
     tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
-let computed ?(vars = []) ?late () =
-  let vars = Expr.at_one_time vars and made = ref 0 in
-  fun e ->
-    let run = Expr.run (Expr.compile ~vars ?late e) in
-    incr made;
-    (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
-    if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
+(* What is constant is computed when all has been read, so a mistake in it is told only if there is no other. *)
+let computing ?(vars = []) ?(late = false) read =
+  let vars = Expr.at_one_time vars in
+  let read ~late =
+    let made = ref 0 in
+    let compute e =
+      let run = Expr.run (Expr.compile ~vars ~late e) in
+      incr made;
+      (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
+      if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
+    in
+    read compute
+  in
+  if late then read ~late else try read ~late with Refused _ as mistake -> ignore (read ~late:true); raise mistake
 
 let read ~stage ?vars ?late fields =
-  let r = { stage; compute = computed ?vars ?late (); chosen = empty; stay = None; cut = []; id = false; meta = false; element = false } in
+  computing ?vars ?late @@ fun compute ->
+  let r = { stage; compute; chosen = empty; stay = None; cut = []; id = false; meta = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || r.meta || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen <> None then r.chosen else add "_id" Keep r.chosen in
@@ -215,7 +223,8 @@ let leaves fields =
 let add_fields ?vars ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
-    let leaves = leaves fields and compute = computed ?vars ?late () in
+    let leaves = leaves fields in
+    computing ?vars ?late @@ fun compute ->
     let node path v = if v = Bson.Document [] && List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (compute v) in
     { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
@@ -327,11 +336,6 @@ let in_turn ts =
     fun doc -> closed (List.fold_left set doc trees)
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
-
-let position t selector =
-  if not (positional t) then Fun.const None
-  else if Matcher.is_of_fields (Lazy.force selector) then Matcher.position (Lazy.force selector)
-  else refuse 224 "$expr and $jsonSchema are not allowed with a positional projection"
 
 let fields t = t.reads
 let picks t = (not t.others) && t.cuts = [] && Names.for_all (fun _ -> function Keep | Drop -> true | Compute _ | Tree _ -> false) t.tree.nodes

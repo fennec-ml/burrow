@@ -36,7 +36,7 @@ let fetch t key =
 let start (w : _ Catalog.work) records ({ plan; look } : Way.t) ~scored =
   let words = (searched plan).words in
   let txn = (w.txn : _ Store.txn :> [ `R | `W ] Store.txn) and text = Option.get words.index.spec.text in
-  let table = Text_writer.table txn words.index.table and passed = Array.make (Text_index.places words.search) 0 and only = Matcher.fields words.beside in
+  let table = Text_writer.table txn (Catalog.to_read w words.index) and passed = Array.make (Text_index.places words.search) 0 and only = Matcher.fields words.beside in
   let rec t =
     { txn;
       records;

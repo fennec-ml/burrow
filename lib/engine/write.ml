@@ -1,6 +1,6 @@
 open Query
 
-type t = { catalog : Catalog.t; log : Oplog.t }
+type t = { store : Store.t; catalog : Catalog.t; log : Oplog.t }
 type work = [ `W ] Catalog.work
 type updated = { matched : int; modified : int; upserted : Bson.t option }
 
@@ -43,61 +43,6 @@ let records t w (c : Catalog.collection) =
   if not (Catalog.is_there w c) then command t w c [ ("create", Document []) ];
   Catalog.create t.catalog w c
 
-(* ---- index entries -------------------------------------------------------------------------------- *)
-
-let note t (w : work) c index (e : Index.entries) = Catalog.note w t.catalog c index ~arrays:e.arrays ~cut:e.cut
-
-let duplicate (w : work) (spec : Key.spec) key =
-  w.clash <- Some (spec, key);
-  Refused.duplicate ~index:spec.name key
-
-let check_unique (w : work) (index : Catalog.index) ~id doc =
-  List.iter (fun key ->
-      let same = Store.entries_of w.txn index.table (Plan.point key) in
-      if Seq.exists (fun (_, other) -> not (String.equal other id)) same then
-        duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key)))
-
-let enter (w : work) (index : Catalog.index) ~id key = Store.put w.txn index.table (key ^ id) id
-let leave (w : work) (index : Catalog.index) ~id key = ignore (Store.del w.txn index.table (key ^ id))
-
-let tell (w : work) (index : Catalog.index) text ~id document = w.texts <- Text_writer.add w.texts w.txn index.table text ~id document
-
-(* What an index loses and gains, and what it has to know of the texts of the document. *)
-type move = {
-  index : Catalog.index;
-  now : Index.entries;
-  lost : string list;
-  gained : string list;
-  texts : (Text_index.t * Text_index.document option) option;
-}
-
-(* all of that, checked before anything is written *)
-let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
-  let keys (index : Catalog.index) = function Some doc -> Index.entries index.spec doc | None -> { keys = []; arrays = []; cut = false } in
-  List.filter_map
-    (fun (index : Catalog.index) ->
-      match (before, after) with
-      | Some a, Some b when Key.untouched index.spec a b -> None
-      | _ ->
-        let old = keys index before and now = keys index after in
-        let gained = Key.minus now.keys old.keys in
-        if check && Key.guards index.spec then Option.iter (fun doc -> check_unique w index ~id doc gained) after;
-        let texts text = Option.map (fun document -> (text, document)) (Key.text_change index.spec text ~id ?before ?after ()) in
-        Some { index; now; lost = Key.minus old.keys now.keys; gained; texts = Option.bind index.spec.text texts })
-    c.indexes
-
-let move t w c ~id moves =
-  List.iter
-    (fun { index; now; lost; gained; texts } ->
-      Option.iter (fun filling -> Filling.leave_out filling id) index.building;
-      note t w c index now;
-      List.iter (leave w index ~id) lost;
-      List.iter (enter w index ~id) gained;
-      Option.iter (fun (text, document) -> tell w index text ~id document) texts)
-    moves;
-  let all of_ = List.fold_left (fun n move -> n + List.length (of_ move)) 0 moves in
-  Option.iter (fun effort -> Effort.write effort ~entered:(all (fun move -> move.gained)) ~left:(all (fun move -> move.lost))) w.effort
-
 (* ---- single documents ---------------------------------------------------------------------------------- *)
 
 let new_id () = Bson.Object_id (Id.object_id ())
@@ -118,16 +63,16 @@ let with_score it doc = Option.fold ~none:doc ~some:(fun score -> Scored.put sco
 let replace t (w : work) c ~before:({ key; doc = before; size; _ } : found) ?delta doc =
   let encoded = Limits.encode Update doc in
   validate w c ~before doc;
-  let moves = moves w c ~check:true ~id:key ~before ~after:doc () in
+  let entries = Entries.of_change w c ~check:true ~id:key ~before ~after:doc () in
   Store.put w.txn (records t w c) key encoded;
-  move t w c ~id:key moves;
+  Entries.write t.catalog w c ~id:key entries;
   Capped.grown t.catalog w c (String.length encoded - size);
   log t w c ~id:(id_of before) ~was:before (match delta with Some delta -> Changed delta | None -> Replaced encoded);
   Catalog.changed w c ~before ~after:doc ()
 
 let delete t (w : work) c { key; doc; size; _ } =
   Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
-  move t w c ~id:key (moves w c ~check:false ~id:key ~before:doc ());
+  Entries.write t.catalog w c ~id:key (Entries.of_change w c ~check:false ~id:key ~before:doc ());
   Capped.grown t.catalog w c (-size);
   log t w c ~id:(id_of doc) ~was:doc Deleted;
   Catalog.changed w c ~before:doc ()
@@ -140,11 +85,12 @@ let add t (w : work) c way ?(make_id = new_id) doc =
   let encoded = Limits.encode way doc in
   validate w c doc;
   let there () = Option.is_some (Reader.get w c id ~give:ignore) in
-  let moves = try moves w c ~check:true ~id:key ~after:doc () with Refused.Refused (11000, _) when there () -> duplicate w Key.id [ id ] in
+  let twice () = Entries.duplicate w Key.id [ id ] in
+  let entries = try Entries.of_new w c ~id:key doc ~encoded with Refused.Refused (11000, _) when there () -> twice () in
   let records = records t w c in
-  if not (Store.add w.txn records key encoded) then duplicate w Key.id [ id ];
+  if not (Store.add w.txn records key encoded) then begin Entries.forget entries; twice () end;
   if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
-  move t w c ~id:key moves;
+  Entries.write t.catalog w c ~id:key entries;
   Capped.entered t.catalog w c (String.length encoded);
   log t w c ~id (Inserted encoded);
   Catalog.changed w c ~after:doc ();
@@ -161,8 +107,10 @@ let query ?(sort = nothing) ~multi selector =
   let scored = Option.is_some (Matcher.text selector) in
   { (Observer.matching ~limit:(if multi then 0 else 1) selector) with order = Sorter.compile ~scored sort; scored = scored && Scored.is_asked sort }
 
-(* read to the end before the first of them is written *)
-let targets w c q = Reader.find w c q ~give:found
+(* Read to the end before the first of them is written. One that is asked for by its id is found without an index. *)
+let targets w c (q : Observer.query) =
+  if w.Catalog.gathered <> [] && not (Place.by_id w c && Matcher.id q.selector <> None) then Catalog.settle w;
+  Reader.find w c q ~give:found
 
 let modify t w c selector change (before : found) =
   let position = if Modifier.positional change then Matcher.position selector before.doc else None in
@@ -207,29 +155,17 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
     | None when wanted -> let doc, updated = upsert t w c ?make_id q.selector change in (None, Some doc, updated)
     | None -> (None, None, { matched = 0; modified = 0; upserted = None }))
 
-let output t w (o : Output.t) docs =
-  if o.db <> None then Refused.refuse 40601 "a pipeline can only write into its own database here";
-  let c = Catalog.collection t.catalog o.into in
+let merge t w c merging docs =
   let update selector change =
-    match targets w c (query ~multi:false (Matcher.compile selector)) with
-    | before :: _ -> let after = change before.doc in if after != before.doc then replace t w c ~before after; true
+    let matcher = Matcher.compile selector in
+    match targets w c (query ~multi:false matcher) with
+    | before :: _ -> Option.iter (fun change -> ignore (modify t w c matcher (Lazy.force change) before)) change; true
     | [] -> false
   in
-  let clear () =
-    (match Catalog.kind w c with
-     | Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" c.name
-     | Ordinary | View _ | Clustered _ | Series _ -> ());
-    ignore (remove t w c ~multi:true nothing)
-  in
-  let into : Output.target =
-    { indexes = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) c.indexes;
-      insert = (fun d -> ignore (insert t w c d));
-      update;
-      clear }
-  in
-  Output.write o into docs
+  let into : Output.target = { indexes = Reader.indexes w c; insert = (fun d -> ignore (insert t w c d)); update } in
+  Output.merge_into into merging docs
 
-(* ---- replay and filling --------------------------------------------------------------------------------------- *)
+(* ---- replay --------------------------------------------------------------------------------------- *)
 
 (* As it was written elsewhere. A document has the same place there and here only where they lie by their ids. *)
 let replay t (w : work) (e : Oplog.entry) =
@@ -244,7 +180,7 @@ let replay t (w : work) (e : Oplog.entry) =
   in
   let key = match before with Some it -> it.key | None -> Place.next t.catalog w c e.id in
   let old = Option.map (fun it -> it.doc) before and size = Option.fold ~none:0 ~some:(fun it -> it.size) before in
-  let moves = moves w c ~check:false ~id:key ?before:old ?after () in
+  let entries = Entries.of_change w c ~check:false ~id:key ?before:old ?after () in
   (match after with
    | Some doc ->
      let encoded = Codec.encode doc in
@@ -254,46 +190,6 @@ let replay t (w : work) (e : Oplog.entry) =
    | None ->
      Option.iter (fun records -> ignore (Store.del w.txn records key)) (Catalog.table w c);
      Capped.grown t.catalog w c (-size));
-  move t w c ~id:key moves;
+  Entries.write t.catalog w c ~id:key entries;
   if before <> None || after <> None then Catalog.changed w c ?before:old ?after ();
   w.log <- Oplog.copy t.log w.txn e
-
-let enter_all t (w : work) c (index : Catalog.index) ~id doc =
-  let e = Index.entries index.spec doc in
-  if Key.is_unique index.spec then check_unique w index ~id doc e.keys;
-  note t w c index e;
-  List.iter (enter w index ~id) e.keys;
-  (* one with words has been written since, and has the right ones *)
-  let is_new (text : Text_index.t) = text.number (Text_writer.table w.txn index.table) id = None in
-  let tell_all text = Option.iter (fun document -> tell w index text ~id (Some document)) (Key.text_document index.spec text ~id doc) in
-  Option.iter (fun text -> if is_new text then tell_all text) index.spec.text
-
-let enter_again t (w : work) c index id =
-  Option.iter (fun raw -> enter_all t w c index ~id (Raw.decode raw)) (Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records id))
-
-let has_twice (w : work) c (index : Catalog.index) ~key ~id =
-  let doc = Raw.decode (Option.get (Store.find w.txn (Option.get (Catalog.table w c)) id)) in
-  duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key))
-
-(* a part of what makes a new index of texts faster, and whether that is all of it *)
-let tidy (w : work) (index : Catalog.index) (text : Text_index.t) =
-  Catalog.write_texts w;
-  text.tidy (Text_writer.writable w.txn index.table)
-
-(* so many bytes of documents, or a few more *)
-let at_a_time = 1024 * 1024
-
-let fill t (w : work) c (index : Catalog.index) ~from =
-  Option.bind (Catalog.table w c) @@ fun records ->
-  let scan, close = Store.walk w.txn records { lo = from; hi = None } and decode = Raw.decode ?only:(Key.reads index.spec) in
-  (* where the documents lie, so nothing is written before all are read *)
-  let size = ref 0 in
-  let read (raw : Raw.t) = size := !size + raw.size; (Raw.key raw, decode raw) in
-  let rec batches found = if !size >= at_a_time || Scan.at_end scan then found else batches (List.rev_append (List.map read (Scan.next scan None ~most:50)) found) in
-  let found = batches [] in
-  let at_end = Scan.at_end scan in
-  close ();
-  List.iter (fun (id, doc) -> Catalog.keep_pace w; enter_all t w c index ~id doc) (List.rev found);
-  let next = match found with (id, _) :: _ -> id ^ "\000" | [] -> from in
-  let is_done = at_end && Option.fold ~none:true ~some:(tidy w index) index.spec.text in
-  if is_done then None else Some next

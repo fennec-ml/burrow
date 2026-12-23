@@ -1,5 +1,5 @@
-(** Shapes against shapes. As in MongoDB, polygons that only touch have nothing in common, and a line along the border of a
-    polygon is in it if it has the inside to its left.
+(** Shapes against shapes, as MongoDB decides it with the help of S2: see {!Side} for what lies on a border, and {!Leaf} for
+    points.
 
     {[
       Overlap.within (Area.figure berlin) (Area.figure tiergarten) (* tiergarten is in berlin *)
@@ -9,3 +9,4 @@ val within : Area.figure -> Area.figure -> bool
 (** Whether the second is wholly in the first, a polygon. *)
 
 val meet : Area.figure -> Area.figure -> bool
+(** Whether they have something in common. *)
