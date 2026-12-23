@@ -47,6 +47,12 @@ val is_reference : string -> bool
 val top : string -> string
 (** What comes before the first dot. *)
 
+val tops : string list -> string list
+(** The same of several, each once. *)
+
+val length_of : string -> string
+(** Stands for the number of elements that an array at this path has, where it is said what is read: nothing that is in them. *)
+
 val exists : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -> bool
 (** [exists path ~open_last ~missing test doc]: whether [test] holds for some value at the path. [open_last] also offers the
     elements of an array found there. [missing] answers for a document without the field. *)

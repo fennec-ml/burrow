@@ -22,7 +22,7 @@ let number t = List.length (indexes t) + match t.kind with Clustered _ -> 1 | _ 
 let scale options =
   match Fields.number options "scale" with
   | None -> 1
-  | Some n when n >= 1 -> n
+  | Some n when n >= 1 -> min n 0x7fffffff
   | Some n -> Refused.refuse 2 "BSON field 'scale' value must be >= 1, actual value '%d'" n
 
 let limits kind ~scale : (string * Bson.t) list =

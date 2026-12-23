@@ -140,3 +140,59 @@
 # Its restriction knows the variables around it.
 {"from":"links","ask":[{"$match":{"_id":{"$lte":2}}},{"$sort":{"_id":1}},{"$lookup":{"from":"others","let":{"n":"$_id"},"pipeline":[{"$match":{"_id":101}},{"$graphLookup":{"from":"others","startWith":[1,2],"connectFromField":"next","connectToField":"owner","as":"o","restrictSearchWithMatch":{"$expr":{"$ne":["$owner","$$n"]}}}},{"$project":{"o":{"$sortArray":{"input":"$o._id","sortBy":1}}}}],"as":"l"}}]}
 => [{"_id":{"$numberInt":"1"},"k":[{"$numberInt":"1"},{"$numberInt":"5"}],"l":[{"_id":{"$numberInt":"101"},"o":[{"$numberInt":"102"},{"$numberInt":"103"},{"$numberInt":"104"}]}]},{"_id":{"$numberInt":"2"},"l":[{"_id":{"$numberInt":"101"},"o":[{"$numberInt":"101"},{"$numberInt":"104"}]}]}]
+
+# Numbers at the edge: how many documents a window has, and how far it shifts, are of 32 bits.
+{"from":"ties","ask":[{"$setWindowFields":{"sortBy":{"_id":1},"output":{"x":{"$sum":"$_id","window":{"documents":[{"$numberLong":"-2147483647"},{"$numberDouble":"2147483647.0"}]}},"y":{"$shift":{"output":"$_id","by":{"$numberLong":"2147483647"}}}}}},{"$sort":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"1"},"v":{"$numberInt":"5"},"t":{"$numberInt":"10"},"x":{"$numberInt":"15"},"y":null},{"_id":{"$numberInt":"2"},"v":{"$numberDouble":"5.0"},"t":{"$numberInt":"10"},"x":{"$numberInt":"15"},"y":null},{"_id":{"$numberInt":"3"},"v":{"$numberInt":"2"},"t":{"$numberInt":"9"},"x":{"$numberInt":"15"},"y":null},{"_id":{"$numberInt":"4"},"t":{"$numberInt":"8"},"x":{"$numberInt":"15"},"y":null},{"_id":{"$numberInt":"5"},"v":{"$numberInt":"7"},"t":{"$numberInt":"8"},"x":{"$numberInt":"15"},"y":null}]
+{"from":"ties","ask":[{"$setWindowFields":{"sortBy":{"_id":1},"output":{"x":{"$sum":"$_id","window":{"documents":["current",{"$numberLong":"2147483648"}]}}}}}]}
+=> {"error":{"$numberInt":"9"}}
+{"from":"ties","ask":[{"$setWindowFields":{"sortBy":{"_id":1},"output":{"x":{"$sum":"$_id","window":{"documents":[{"$numberDouble":"-0.5"},"current"]}}}}}]}
+=> {"error":{"$numberInt":"9"}}
+{"from":"ties","ask":[{"$setWindowFields":{"sortBy":{"_id":1},"output":{"x":{"$shift":{"output":"$_id","by":{"$numberLong":"2147483648"}}}}}}]}
+=> {"error":{"$numberInt":"9"}}
+{"from":"ties","ask":[{"$set":{"d":{"$toDate":{"$toLong":"$_id"}}}},{"$setWindowFields":{"sortBy":{"d":1},"output":{"x":{"$sum":"$_id","window":{"range":["current",{"$numberLong":"2147483648"}],"unit":"day"}}}}}]}
+=> {"error":{"$numberInt":"9"}}
+
+# An average that moves takes any number of documents, and NaN for none.
+{"from":"series","ask":[{"$setWindowFields":{"sortBy":{"t":1},"output":{"n":{"$expMovingAvg":{"input":"$v","N":{"$numberDouble":"9223372036854775808.0"}}}}}}]}
+=> [{"_id":{"$numberInt":"1"},"t":{"$numberInt":"1"},"v":{"$numberInt":"1"},"n":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"2"},"t":{"$numberInt":"2"},"n":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"3"},"t":{"$numberInt":"5"},"v":{"$numberInt":"4"},"n":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"4"},"t":{"$numberInt":"6"},"v":null,"n":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"5"},"t":{"$numberInt":"9"},"v":{"$numberLong":"10"},"n":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"6"},"t":{"$numberInt":"10"},"n":{"$numberDouble":"1.0"}}]
+{"from":"series","ask":[{"$setWindowFields":{"sortBy":{"t":1},"output":{"n":{"$expMovingAvg":{"input":"$v","N":{"$numberDouble":"NaN"}}}}}}]}
+=> {"error":{"$numberInt":"9"}}
+{"from":"series","ask":[{"$setWindowFields":{"sortBy":{"t":1},"output":{"n":{"$expMovingAvg":{"input":"$v","N":2.5}}}}}]}
+=> {"error":{"$numberInt":"9"}}
+
+# How many are kept is a whole number.
+{"from":"ties","ask":[{"$bucketAuto":{"groupBy":"$_id","buckets":1,"output":{"x":{"$firstN":{"input":"$_id","n":{"$numberDouble":"3.0"}}}}}}]}
+=> [{"_id":{"min":{"$numberInt":"1"},"max":{"$numberInt":"5"}},"x":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}]}]
+{"from":"ties","ask":[{"$bucketAuto":{"groupBy":"$_id","buckets":1,"output":{"x":{"$firstN":{"input":"$_id","n":2.5}}}}}]}
+=> {"error":{"$numberInt":"5787903"}}
+{"from":"ties","ask":[{"$bucketAuto":{"groupBy":"$_id","buckets":1,"output":{"x":{"$maxN":{"input":"$_id","n":{"$numberDecimal":"Infinity"}}}}}}]}
+=> {"error":{"$numberInt":"5787903"}}
+{"from":"ties","ask":[{"$bucketAuto":{"groupBy":"$_id","buckets":1,"output":{"x":{"$topN":{"output":"$_id","sortBy":{"t":1},"n":{"$numberDouble":"9223372036854775808.0"}}}}}}]}
+=> {"error":{"$numberInt":"31109"}}
+{"from":"ties","ask":[{"$bucketAuto":{"groupBy":"$_id","buckets":1,"output":{"x":{"$lastN":{"input":"$_id","n":"2"}}}}}]}
+=> {"error":{"$numberInt":"5787902"}}
+{"from":"ties","ask":[{"$setWindowFields":{"sortBy":{"_id":1},"output":{"x":{"$minN":{"input":"$_id","n":{"$numberDecimal":"NaN"}}}}}}]}
+=> {"error":{"$numberInt":"5787903"}}
+{"from":"ties","ask":[{"$setWindowFields":{"sortBy":{"_id":1},"output":{"x":{"$minN":{"input":"$_id","n":{"$numberDouble":"NaN"}}}}}}]}
+=> {"error":{"$numberInt":"31109"}}
+
+# How deep one looks, and how many documents are passed over, taken or given by chance.
+{"from":"links","ask":[{"$match":{"_id":1}},{"$graphLookup":{"from":"others","startWith":"$k","connectFromField":"next","connectToField":"owner","as":"o","maxDepth":{"$numberDouble":"9223372036854775808.0"}}},{"$project":{"n":{"$size":"$o"}}}]}
+=> [{"_id":{"$numberInt":"1"},"n":{"$numberInt":"4"}}]
+{"from":"links","ask":[{"$match":{"_id":1}},{"$graphLookup":{"from":"others","startWith":"$k","connectFromField":"next","connectToField":"owner","as":"o","maxDepth":{"$numberDouble":"NaN"}}}]}
+=> {"error":{"$numberInt":"40102"}}
+{"from":"links","ask":[{"$match":{"_id":1}},{"$graphLookup":{"from":"others","startWith":"$k","connectFromField":"next","connectToField":"owner","as":"o","maxDepth":2.5}}]}
+=> {"error":{"$numberInt":"40102"}}
+{"from":"ties","ask":[{"$sort":{"_id":1}},{"$skip":3},{"$limit":{"$numberLong":"9223372036854775807"}},{"$project":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]
+{"from":"ties","ask":[{"$sort":{"_id":1}},{"$skip":{"$numberLong":"9223372036854775807"}},{"$skip":{"$numberLong":"9223372036854775807"}},{"$limit":1}]}
+=> []
+{"from":"ties","ask":[{"$limit":{"$numberDouble":"9223372036854775808.0"}}]}
+=> {"error":{"$numberInt":"5107201"}}
+{"from":"ties","ask":[{"$skip":2.5}]}
+=> {"error":{"$numberInt":"5107200"}}
+{"from":"ties","ask":[{"$sample":{"size":{"$numberDouble":"1e300"}}},{"$sort":{"_id":1}},{"$project":{"_id":1}}]}
+=> [{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]
+{"from":"ties","ask":[{"$sample":{"size":{"$numberDouble":"NaN"}}}]}
+=> {"error":{"$numberInt":"28747"}}

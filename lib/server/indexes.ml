@@ -63,10 +63,11 @@ let check_version d =
   match Bson.get d "v" with
   | None -> ()
   | Some v -> (
-    match Fields.whole v with
+    match Num.to_int32 v with
     | Some 1 when Fields.there d "collation" ->
       Refused.refuse 67 "Invalid index specification %s; cannot create an index with the 'collation' option and v=1" (Shown.value d)
     | Some (1 | 2) -> ()
+    | None -> Refused.refuse 2 "Index version must be representable as a 32-bit integer, but got %s" (Shown.value v)
     | _ -> Refused.refuse 67 "Invalid index specification %s; cannot create an index with v=%s" (Shown.value d) (Shown.value v))
 
 let check_expiry = function

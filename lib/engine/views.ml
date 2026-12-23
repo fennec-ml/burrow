@@ -35,6 +35,16 @@ and within spec = others (Option.value ~default:[] (Bson.get_list spec "pipeline
 
 let read_from (view : Kind.view) = view.on :: others view.pipeline
 
+let all_read catalog w names =
+  let rec add known name =
+    if List.mem name known then known
+    else
+      match Option.map (Catalog.kind w) (Catalog.existing ~within:w catalog name) with
+      | Some (View view) -> List.fold_left add (name :: known) (read_from view)
+      | _ -> name :: known
+  in
+  List.fold_left add [] names
+
 let check_stages ~shown name pipeline =
   let writes n : Bson.t -> unit = function
     | Document [ (("$out" | "$merge") as stage, _) ] ->

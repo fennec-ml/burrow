@@ -285,7 +285,7 @@ let express name asked (spec : Key.spec) ~fields ~counts ~given read =
 (* ---- the order, and which of them ----------------------------------------------------------------------------- *)
 
 let sorted asked ~given ?(simple = true) input =
-  let most = Option.map (fun limit -> asked.skip + limit) asked.limit in
+  let most = Option.map (Num.sum asked.skip) asked.limit in
   let about =
     [ ("sortPattern", asked.sort); ("memLimit", number (100 * 1024 * 1024)) ]
     @ (match most with Some n -> [ ("limitAmount", number n) ] | None -> [])

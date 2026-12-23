@@ -25,7 +25,7 @@ type t = private {
 }
 
 val specs : t -> Query.Key.spec list
-(** The latest first. *)
+(** In the order in which they were made. *)
 
 val add : t option -> Query.Key.spec -> (int * Bson.t) Seq.t -> t
 (** Another one, for the documents of the collection with their places.

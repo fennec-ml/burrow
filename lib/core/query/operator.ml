@@ -256,11 +256,10 @@ let pull_all collation : Bson.t -> t = function
 
 let pop ~path:asked (operand : Bson.t) =
   let wrong _ place = refuse 14 "Path '%s' contains an element of non-array type '%s'" (path place) in
-  match Bson.as_float operand with
-  | Some 1. -> taking ~wrong (fun l -> take (List.length l - 1) l)
-  | Some -1. -> taking ~wrong (drop 1)
-  | Some n when Float.is_integer n -> refuse 9 "$pop expects 1 or -1, found: %s" (Bson.to_string operand)
-  | n -> refuse 9 "Expected %s: %s: %s" (if n = None then "a number in" else "an integer") asked (Bson.to_string operand)
+  match Num.exactly asked operand with
+  | 1L -> taking ~wrong (fun l -> take (List.length l - 1) l)
+  | -1L -> taking ~wrong (drop 1)
+  | _ -> refuse 9 "$pop expects 1 or -1, found: %s" (Bson.to_string operand)
 
 (* ---- all of them --------------------------------------------------------------------------- *)
 

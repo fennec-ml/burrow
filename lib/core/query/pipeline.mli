@@ -7,8 +7,11 @@
     ]} *)
 
 type host = {
-  read : string -> Bson.t -> Bson.t Seq.t;  (** the documents of another collection that match a selector, from near to far if it has a [$near] *)
+  read : ?only:string list -> string -> Bson.t -> Bson.t Seq.t;
+      (** the documents of another collection that match a selector, from near to far if it has a [$near]. Only these fields of theirs
+          are looked at, so others need not be there. *)
   indexes : string -> Key.spec list;  (** those of another collection *)
+  at_once : string -> field:string -> int;  (** with how many values of a field another collection is best asked for its documents *)
   pace : (unit -> unit) option;  (** called for each document that a stage gives *)
 }
 (** What a pipeline needs of who runs it. *)
@@ -23,7 +26,8 @@ type kind =
   | Skip of int
   | Limit of int
   | Change  (** makes one document of each, and so does a [Join] *)
-  | Join
+  | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
+      (** puts documents of another collection at a path, and is given which of their fields the stages behind it ask for *)
   | Unwind
   | Other
 
@@ -31,7 +35,7 @@ type stage = {
   name : string;
   spec : Bson.t;
   kind : kind;
-  reads : string list option;  (** the top-level fields that it asks for; [None] for the whole document *)
+  reads : string list option;  (** the paths that it asks for, see {!Expr.paths}; [None] for the whole document *)
   keeps : string -> bool;  (** whether a top-level field comes out as it went in *)
   flow : host -> Flow.stage;
 }
@@ -74,5 +78,6 @@ val first : t -> (host -> Bson.t list) * t
 val nobody : host
 (** Who has no other collections. *)
 
-val fields : t -> string list option
-(** The top-level fields that it asks for; [None] for the whole document. *)
+val fields : ?asked:string list -> t -> string list option
+(** The top-level fields that it asks for; [None] for the whole document.
+    @param asked those that somebody asks for of what comes out, if it is not all of it *)

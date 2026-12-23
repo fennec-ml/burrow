@@ -2,7 +2,7 @@
 
     {[
       match (Query.Output.read "$merge" (Bson.doc [ ("into", Bson.str "totals"); ("whenMatched", Bson.str "replace") ])).how with
-      | Merged merging -> Query.Output.merge_into target merging docs
+      | Merged merging -> Query.Output.(write (merge_into target merging) docs)
       | Anew -> replace_all docs
     ]} *)
 
@@ -27,5 +27,12 @@ type target = {
   update : Matcher.t -> Modifier.t Lazy.t option -> bool;  (** changes the document that matches, if anything; whether there is one *)
 }
 
-val merge_into : target -> merging -> Bson.t list -> unit
-(** Is to be part of a transaction: a document can be refused after others were written. *)
+type writing = Flow.sink
+(** Takes the documents while they come, see {!Aggregate.run}. It is to be part of a transaction: one can be refused after others were
+    written. *)
+
+val merge_into : target -> merging -> writing
+(** @raise Refused.Refused if the target has no index that this needs *)
+
+val write : writing -> Bson.t list -> unit
+(** Those that are all there: a pipeline that reads what it writes has to come to its end first. *)

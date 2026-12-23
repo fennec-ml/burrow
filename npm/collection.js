@@ -13,10 +13,10 @@ const whole = (doc) => (hasOperators(doc) ? refuse("this is for a whole document
 
 const outcome = ({ matched, modified, upserted }) => ({
   acknowledged: true,
-  matchedCount: matched,
   modifiedCount: modified,
-  upsertedCount: upserted === undefined ? 0 : 1,
   upsertedId: upserted ?? null,
+  upsertedCount: upserted === undefined ? 0 : 1,
+  matchedCount: matched,
 });
 
 // What a collection has that is in no Database.

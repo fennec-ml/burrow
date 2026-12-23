@@ -82,6 +82,10 @@ val minus : string list -> string list -> string list
 val values : spec -> Bson.t -> of_key:(string -> bool) -> Bson.t list
 (** What the first of a document's keys that passes was made of: a value for each field. *)
 
+val duplicate : spec -> Bson.t list -> 'a
+(** Another document has this key already, which was made of these values.
+    @raise Refused.Refused with 11000 *)
+
 val reads : spec -> string list option
 (** The top-level fields of a document that its entries depend on; [None] if that is all of it. *)
 

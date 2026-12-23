@@ -32,5 +32,8 @@ val cursor : Ask.t -> Engine.t -> t -> Cursors.source
 val all : Ask.t -> Engine.t -> t -> Bson.t list
 (** At once. *)
 
+val read : Ask.t -> Engine.t -> t -> Bson.t Seq.t
+(** One part after the other when it is asked for, if the stages take one document after the other. In between others can write. *)
+
 val results : Ask.t -> Engine.t -> t -> Bson.t list
 (** The same, and what goes wrong is refused as in {!Batches.during}. *)

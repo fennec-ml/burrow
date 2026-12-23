@@ -5,10 +5,14 @@ open Options
 
 type change = { apply : Bson.t -> Bson.t; keeps : string -> bool; reads : string list option }
 
-let fields spec p =
-  let named = List.map (fun (name, _) -> Path.top name) (Bson.fields spec) in
-  let reads = match Projection.fields p with None when Projection.keeps p "" -> Option.map (List.append named) (Expr.fields spec) | reads -> reads in
+(* [spec] says what is computed. What changes something inside of a field needs that one. *)
+let fields ?(spec = Bson.Null) p ~changed =
+  let reads =
+    match Projection.paths p with None when Projection.keeps p "" -> Option.map (List.append (Path.tops changed)) (Expr.paths spec) | reads -> reads
+  in
   { apply = Projection.apply p; keeps = Projection.keeps p; reads }
+
+let inside = List.filter (fun path -> String.contains path '.')
 
 let root ?vars ?late e =
   let value = Expr.compile ?vars ?late e in
@@ -17,7 +21,7 @@ let root ?vars ?late e =
     | Document _ as doc -> doc
     | v -> refuse 40228 "'newRoot' expression must evaluate to an object, but resulting value was: %s" (Bson.brief (Fold.or_null v))
   in
-  { apply; keeps = Fun.const false; reads = Expr.fields e }
+  { apply; keeps = Fun.const false; reads = Expr.paths e }
 
 let unset : Bson.t -> string list = function
   | String name -> [ name ]
@@ -31,10 +35,12 @@ let scored (vars : Vars.t) change =
   else { change with apply = (fun doc -> Scored.carry doc (change.apply doc)); keeps = (fun name -> name == Scored.field || change.keeps name) }
 
 let change ?(vars = Vars.none) ?late name spec =
+  let names spec = List.map fst (Bson.fields spec) in
   match name with
-  | "$project" -> Some (scored vars (fields spec (Projection.project ~vars ?late spec)))
-  | "$addFields" | "$set" -> Some (fields spec (Projection.add_fields ~vars ?late spec))
-  | "$unset" -> Some (fields spec (Projection.remove (unset spec)))
+  | "$project" -> Some (scored vars (fields ~spec (Projection.project ~vars ?late spec) ~changed:(inside (names spec))))
+  (* a field that is there keeps its place *)
+  | "$addFields" | "$set" -> Some (fields ~spec (Projection.add_fields ~vars ?late spec) ~changed:(names spec))
+  | "$unset" -> let paths = unset spec in Some (fields (Projection.remove paths) ~changed:(inside paths))
   | "$replaceRoot" -> Some (scored vars (root ~vars ?late (need any (read name [ "newRoot" ] spec ~wrong:40229) "newRoot")))
   | "$replaceWith" -> Some (scored vars (root ~vars ?late spec))
   | _ -> None

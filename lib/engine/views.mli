@@ -16,6 +16,12 @@ val vars : _ Catalog.work -> Catalog.collection -> Query.Vars.t -> Query.Vars.t
 (** For an operation on this collection: with its collation, unless another one is said. That of a view is for all that is asked of it.
     @raise Query.Refused.Refused (167) for another one there *)
 
+val others : Bson.t list -> string list
+(** The collections that stages read besides the one they begin with. *)
+
+val all_read : Catalog.t -> _ Catalog.work -> string list -> string list
+(** These collections and, for the views among them, all that those are made of. *)
+
 val check : Catalog.t -> _ Catalog.work -> ?shown:(string -> string) -> ?collation:Query.Collation.t -> string -> Kind.view -> unit
 (** Whether there can be such a view with this name.
     @param shown the names of collections in what is refused
