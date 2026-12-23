@@ -24,13 +24,13 @@ type spec = private {
   text : Text_index.t option;  (** if it is a [Text] *)
   options : (string * Bson.t) list;  (** what was said of its places or texts, or of the fields that a wildcard stands for *)
   hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
-  background : bool option;  (** means nothing any more, and is listed as it was given *)
+  listed : (string * bool) list;  (** what means nothing and is listed as it was given: [background], and that it is not [sparse] *)
   collation : Collation.t option;  (** its keys have the sort keys of texts, and its [partial] compares by it *)
 }
 
 val spec :
   ?unique:bool -> ?prepare_unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool ->
-  ?background:bool -> ?collation:Collation.t -> ?stored:bool -> name:string -> Bson.t -> spec
+  ?listed:(string * bool) list -> ?collation:Collation.t -> ?stored:bool -> name:string -> Bson.t -> spec
 (** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; those of texts: [weights], [default_language], [language_override]; and the
     [wildcardProjection].
     @param stored see {!Text_index.make}

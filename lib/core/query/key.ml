@@ -15,7 +15,7 @@ type spec = {
   text : Text_index.t option;
   options : (string * Bson.t) list;
   hidden : bool;
-  background : bool option;
+  listed : (string * bool) list;
   collation : Collation.t option;
 }
 
@@ -146,7 +146,7 @@ let about_wildcard fields given =
 
 let option_names = [ projection; "2dsphereIndexVersion"; "bits"; "min"; "max" ] @ Text_index.option_names
 
-let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?background ?collation ?stored ~name keys =
+let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?(listed = []) ?collation ?stored ~name keys =
   let given = match (keys : Bson.t) with Document l -> l | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v) in
   let text = if Text_index.is_one given then Some (Text_index.make ?stored given ~options) else None in
   let fields = match text with Some text -> text.ordinary | None -> given in
@@ -199,19 +199,19 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
     text;
     options = (match text with Some text -> text.options | None -> about_wildcard @ about_places @ about_texts options);
     hidden;
-    background;
+    listed;
     collation }
 
 (* ---- as MongoDB writes it ------------------------------------------------------- *)
 
 let description t : (string * Bson.t) list =
   let given name = function None -> [] | Some v -> [ (name, v) ] in
-  let flag name on = given name (if on then Some (Bson.Bool true) else None) in
+  let flag name on = given name (if on then Some (Bson.Bool true) else None) and listed name = given name (Option.map Bson.bool (List.assoc_opt name t.listed)) in
   let last, options = List.partition (fun (name, _) -> name = projection) t.options in
   [ ("v", Bson.Int 2); ("key", t.keys); ("name", String t.name) ]
-  @ given "background" (Option.map Bson.bool t.background)
-  @ flag "unique" t.unique @ flag "hidden" t.hidden @ flag "sparse" t.sparse
+  @ listed "background" @ flag "unique" t.unique @ flag "hidden" t.hidden
   @ given "partialFilterExpression" (Option.map fst t.partial)
+  @ flag "sparse" t.sparse @ listed "sparse"
   @ given "expireAfterSeconds" (Option.map (fun s -> Bson.Int (int_of_float s)) t.expire_after)
   @ options
   @ given "collation" (Option.map Collation.to_bson t.collation)
@@ -224,18 +224,19 @@ let of_description ?stored d =
   let default (name, v) = name ^ "_" ^ match (v : Bson.t) with String s -> s | v -> ( match Bson.as_float v with Some f -> Printf.sprintf "%g" f | None -> "") in
   let name = match Bson.get_string d "name" with Some n -> n | None -> String.concat "_" (List.map default (Bson.fields keys)) in
   if id_goes_up keys = Some true && not (List.for_all says_nothing (Bson.fields d)) then Refused.refuse 197 "%s" no_option;
+  let listed name = Option.map (fun _ -> (name, truth d name)) (Bson.get d name) in
   spec ?stored ~name keys ~unique:(truth d "unique") ~prepare_unique:(truth d "prepareUnique") ~sparse:(truth d "sparse")
     ?partial:(Bson.get d "partialFilterExpression")
     ?expire_after:(Option.bind (Bson.get d "expireAfterSeconds") Bson.as_float)
     ~options:(List.filter (fun (name, _) -> List.mem name option_names) (Bson.fields d))
     ~hidden:(truth d "hidden")
-    ?background:(Option.map (fun _ -> truth d "background") (Bson.get d "background"))
+    ~listed:(List.filter (( <> ) ("sparse", true)) (List.filter_map listed [ "background"; "sparse" ]))
     ?collation:(Option.bind (Bson.get d "collation") Collation.of_bson)
 
 let id =
   { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
     unique = false; prepare_unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; text = None; options = [];
-    hidden = false; background = None; collation = None }
+    hidden = false; listed = []; collation = None }
 
 let id_in ?name collation = if name = None && collation = None then id else { id with name = Option.value ~default:id.name name; collation }
 
@@ -243,10 +244,10 @@ let is_unique t = t.unique || t.name = id.name
 let guards t = is_unique t || t.prepare_unique
 
 let known t all =
-  let written t = Bson.Document (description { t with background = None }) in
+  let written t = Bson.Document (description { t with listed = List.remove_assoc "background" t.listed }) in
   let paths (t : spec) = Option.map chosen (List.assoc_opt projection t.options) in
   (* the version of an index says how MongoDB has its keys, and the same paths can be written in many ways *)
-  let others t = Bson.Document (List.filter (fun (name, _) -> name <> "2dsphereIndexVersion" && name <> projection) (Bson.fields (written t))) in
+  let others t = Bson.Document (List.filter (fun (name, _) -> name <> "2dsphereIndexVersion" && name <> projection) (description { t with listed = [] })) in
   let same a b = paths a = paths b && Bson.equal (others a) (others b) in
   (* two may have the same fields if they hold other documents, refuse others, stand for others or have another order *)
   let alike (a : spec) (b : spec) =
