@@ -31,6 +31,10 @@ processes on one machine can have it open, and if one of them wants to be safe f
 An open database takes three of the files that a process may have open at a time ([ulimit -n]), and a connection to a port takes one. Connections get no more
 than four fifths of them. When there is none left, no other database can be opened, and those that are open go on.
 
+The file says in which format it is. A version of Burrow that reads another one refuses to open it with {!Burrow.Engine.Other_format} and leaves it as it was, and
+the changes of a version say when the format is a new one. The data comes over with MongoDB's tools then: [burrow --dbpath] of the old version serves the
+directory for a [mongodump], and that of the new one for the [mongorestore].
+
 A disk that is full refuses writes with {!Burrow.Store.Full_disk}. Reading and deleting go on. If a disk fails to save something, nobody knows what it has of
 it, and all writing ends with {!Burrow.Store.Disk_failed}. Reading goes on. Opened anew, the database is as it was when it was last saved.
 

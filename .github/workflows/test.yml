@@ -1,12 +1,18 @@
 name: test
-# By hand, for as long as the repository is private: a run takes about fifty of the minutes that GitHub gives for free, since those on macOS
-# count tenfold.
+# Only by hand for as long as the repository is private: a run takes about fifty of the minutes that GitHub gives for free then, since those
+# on macOS count tenfold.
 on:
-  workflow_dispatch:
+  push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   test:
+    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     strategy:
       fail-fast: false
       matrix:
@@ -14,11 +20,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/burrow-mongoc
           key: libmongoc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mongoc/vendor/build.sh') }}
@@ -35,20 +41,23 @@ jobs:
       - run: opam pin add --no-action hunt.0.1.3 https://github.com/fennec-ml/hunt.git#0.1.3
       - run: opam install . --deps-only --with-test
       - run: opam exec -- dune build @default @runtest
-      - run: opam exec -- dune build --profile release @install
-      # the npm package beside TypeScript, a bundler and MongoDB's classes, as they are today
+      - run: opam exec -- sh test/installed.sh
+      # the npm package beside TypeScript, a bundler, React, Svelte, Vue and MongoDB's classes, as they are today
       - run: opam exec -- dune build @test/js/registry
         if: runner.os == 'Linux'
 
   lower-bounds:
+    if: github.event_name == 'workflow_dispatch' || !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.2"
       - run: opam pin add --no-action hunt.0.1.3 https://github.com/fennec-ml/hunt.git#0.1.3
       # exactly the versions the packages name as the lowest
-      - run: opam install $(sed -nE 's/^  "([^"]+)" \{>= "([^"]+)".*/\1.\2/p' burrow.opam burrow-mongoc.opam | grep -vE '^(ocaml|dune)\.' | sort -u) conf-cmake conf-libssl conf-pkg-config dune-configurator
+      - run: |
+          sed -nE 's/^  "([^"]+)" \{>= "([^"]+)".*/\1.\2/p' burrow.opam burrow-mongoc.opam | grep -vE '^(ocaml|dune)\.' | sort -u |
+            xargs opam install conf-cmake conf-libssl conf-pkg-config dune-configurator
       - run: opam exec -- dune build @default @runtest

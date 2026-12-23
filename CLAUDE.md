@@ -1,7 +1,7 @@
 # burrow
 
 MongoDB's documents, queries and live queries inside an OCaml program. [doc/design.md](doc/design.md) says how it works and what must stay true; read it
-before changing the engine.
+before changing the engine. [doc/release.md](doc/release.md) says how a version is published.
 
 ```sh
 dune build @default @runtest             # everything, about 20 seconds; green before every commit

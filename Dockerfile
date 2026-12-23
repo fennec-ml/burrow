@@ -9,7 +9,8 @@
 
 FROM ocaml/opam:alpine-ocaml-5.4 AS build
 WORKDIR /home/opam/burrow
-RUN sudo apk add --no-cache gmp-dev gmp-static
+# this version of GNU MP, for bin/NOTICES speaks of it and the release has its source
+RUN sudo apk add --no-cache gmp-dev 'gmp-static~6.3.0'
 COPY --chown=opam burrow.opam .
 RUN opam update --quiet && opam install --yes --confirm-level=unsafe-yes --deps-only ./burrow.opam
 COPY --chown=opam . .
@@ -23,8 +24,9 @@ RUN if [ -n "$VERSION" ]; then echo "(version $VERSION)" >> dune-project; fi \
 FROM scratch AS program
 COPY --from=build /out/burrow /
 
-# what the server finds around it: the names under which others look for it, a user, the time zones, and room for the data
+# what the server finds around it: the names under which others look for it, a user, the time zones, room for the data, and the licenses
 FROM alpine:3 AS around
+COPY LICENSE bin/NOTICES /image/usr/share/doc/burrow/
 RUN apk add --no-cache tzdata \
  && mkdir -p /image/usr/bin /image/usr/local/bin /image/usr/share /image/etc /image/data/db /image/data/configdb /image/docker-entrypoint-initdb.d \
  && ln -s /usr/local/bin/burrow /image/usr/bin/mongod && ln -s /usr/local/bin/burrow /image/usr/local/bin/docker-entrypoint.sh \
@@ -39,7 +41,9 @@ RUN apk add --no-cache bash openssl tzdata && npm install --global --no-fund --n
  && ln -s "$(command -v mongosh)" /usr/local/bin/mongo && ln -sf /usr/local/bin/burrow /usr/local/bin/docker-entrypoint.sh \
  && ln -s /usr/local/bin/burrow /usr/bin/mongod && mkdir /docker-entrypoint-initdb.d
 COPY --from=around /image/data /data
+COPY --from=around /image/usr/share/doc /usr/share/doc
 COPY --from=build /out/burrow /usr/local/bin/
+LABEL org.opencontainers.image.source=https://github.com/fennec-ml/burrow
 VOLUME ["/data/db", "/data/configdb"]
 EXPOSE 27017
 ENTRYPOINT ["/usr/local/bin/burrow", "container"]
@@ -48,6 +52,7 @@ CMD ["mongod"]
 FROM scratch AS server
 COPY --from=around /image /
 COPY --from=build /out/burrow /usr/local/bin/
+LABEL org.opencontainers.image.source=https://github.com/fennec-ml/burrow
 ENV PATH=/usr/local/bin:/usr/bin
 VOLUME ["/data/db", "/data/configdb"]
 EXPOSE 27017

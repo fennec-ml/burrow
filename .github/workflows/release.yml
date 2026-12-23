@@ -1,14 +1,24 @@
-# For a tag such as 0.1.0: the server as one file for each kind of machine, with checksums in the release of that tag, and as an image.
+# A tag such as 0.1.0 publishes that version: the server as one file for each kind of machine and as an image, the source for opam, and the
+# npm package. A rehearsal makes all of it, and publishes nothing:
+#
+#   gh workflow run release.yml --field version=0.1.0
+#
+# What comes before the tag and after it is in doc/release.md.
 name: release
 on:
   push:
     tags: ["[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: the version that it is a rehearsal for
+        required: true
 
 permissions:
   contents: read
 
 env:
-  VERSION: ${{ github.ref_name }}
+  VERSION: ${{ inputs.version || github.ref_name }}
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
@@ -17,32 +27,47 @@ jobs:
       matrix:
         include:
           - { runner: ubuntu-latest, machine: x86_64 }
-          - { runner: ubuntu-24.04-arm, machine: arm64 }
+          - { runner: ubuntu-24.04-arm, machine: aarch64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-    env:
-      MACHINE: ${{ matrix.machine }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - run: docker buildx create --use
       # it fails if the program is not static
-      - run: docker build --build-arg "VERSION=$VERSION" --target program --output out .
-      - run: mv out/burrow "out/burrow-$VERSION-linux-$MACHINE"
-      - uses: actions/upload-artifact@v4
+      - run: docker buildx build --build-arg "VERSION=$VERSION" --target program --output made .
+      - uses: actions/upload-artifact@v7
         with:
-          name: linux-${{ matrix.machine }}
-          path: out/burrow-*
-      - name: its images
+          name: Linux-${{ matrix.machine }}
+          path: made
+      - name: the images start and answer
+        run: |
+          for target in server mongosh; do
+            docker buildx build --build-arg "VERSION=$VERSION" --target "$target" --load --tag "burrow:$target" .
+            docker run --detach --name "$target" "burrow:$target"
+            timeout 60 sh -c "until docker exec $target burrow ping; do sleep 1; done"
+          done
+          docker exec mongosh mongosh --quiet --eval 'db.version()'
+      # without a name: they get one when everything else is there
+      - name: the images
+        if: github.event_name == 'push'
         env:
           TOKEN: ${{ github.token }}
         run: |
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          mkdir images
           for target in server mongosh; do
-            docker build --build-arg "VERSION=$VERSION" --target "$target" --tag "$IMAGE:$VERSION-$target-$MACHINE" .
-            docker push "$IMAGE:$VERSION-$target-$MACHINE"
+            docker buildx build --build-arg "VERSION=$VERSION" --target "$target" --provenance=false --metadata-file pushed.json \
+              --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" .
+            jq --raw-output '.["containerimage.digest"]' pushed.json > "images/$target"
           done
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: images-${{ matrix.machine }}
+          path: images
 
   macos:
     strategy:
@@ -53,54 +78,137 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
-      MACHINE: ${{ matrix.machine }}
       MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.4"
-      - run: brew install gmp
+      # the source of this version of it is among the files of the release, and bin/NOTICES speaks of it
+      - run: brew install gmp pkgconf && test "$(pkg-config --modversion gmp)" = 6.3.0
       - run: opam install ./burrow.opam --deps-only
       - name: build
         run: |
-          program="out/burrow-$VERSION-macos-$MACHINE"
           echo "(version $VERSION)" >> dune-project
           opam exec -- dune build --profile static bin/main.exe
-          mkdir out && install -m 755 _build/default/bin/main.exe "$program"
-          strip "$program"
-          "$program" --version
-          # it needs nothing but what every Mac has
-          if otool -L "$program" | tail -n +2 | grep -v '^[[:space:]]*/usr/lib/'; then exit 1; fi
-      - uses: actions/upload-artifact@v4
+          mkdir made && install -m 755 _build/default/bin/main.exe made/burrow
+          strip made/burrow
+      - name: it starts and answers, and needs nothing but what every Mac has
+        run: |
+          made/burrow --version
+          made/burrow --memory --port 27117 > log & server=$!
+          for _ in 1 2 3 4 5 6 7 8 9; do made/burrow ping --port 27117 && break; sleep 1; done
+          made/burrow ping --port 27117
+          kill $server && wait $server
+          if otool -L made/burrow | tail -n +2 | grep -v '^[[:space:]]*/usr/lib/'; then exit 1; fi
+      - uses: actions/upload-artifact@v7
         with:
-          name: macos-${{ matrix.machine }}
-          path: out/burrow-*
+          name: Darwin-${{ matrix.machine }}
+          path: made
 
-  release:
-    needs: [linux, macos]
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.4"
+      - run: opam install dune js_of_ocaml-compiler
+      - run: opam exec -- dune build @npm/package
+      - run: npm pack ./_build/default/npm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm
+          path: fennec-ml-burrow-*.tgz
+
+  files:
+    needs: [linux, macos, npm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: made
+      - name: what is new
+        run: |
+          if [ "$(head -1 CHANGES.md)" != "# $VERSION" ]; then echo "CHANGES.md does not begin with $VERSION" >&2; exit 1; fi
+          if [ ! -f "made/npm/fennec-ml-burrow-$VERSION.tgz" ]; then echo "npm/package.json has another version than $VERSION" >&2; exit 1; fi
+          mkdir -p release/files
+          {
+            sed -n '2,${ /^# /q; p; }' CHANGES.md
+            echo
+            echo "\`burrow-<system>-<machine>.tar.gz\` has the server, \`burrow-$VERSION.tar.gz\` is the source, and \`gmp-6.3.0.tar.xz\` that of GNU MP, which is"
+            echo "built into the server. \`gh attestation verify FILE --repo $GITHUB_REPOSITORY\` says whether a file is from here."
+          } > release/notes.md
+      - name: the server
+        run: |
+          for machine in Linux-x86_64 Linux-aarch64 Darwin-x86_64 Darwin-arm64; do
+            mkdir burrow
+            install -m 755 "made/$machine/burrow" burrow
+            install -m 644 LICENSE bin/NOTICES burrow
+            tar czf "release/files/burrow-$machine.tar.gz" burrow
+            rm -r burrow
+          done
+      # the same bytes each time, for opam has their checksum
+      - name: the source, which knows its version
+        run: |
+          echo "(version $VERSION)" >> dune-project
+          git add dune-project
+          git archive --prefix="burrow-$VERSION/" --mtime="$(git log -1 --format=%cI)" --output="release/files/burrow-$VERSION.tar.gz" "$(git write-tree)"
+      - name: the source of GNU MP, as its license asks
+        working-directory: release/files
+        run: |
+          curl -fsSLO --retry 5 --retry-all-errors https://ftpmirror.gnu.org/gmp/gmp-6.3.0.tar.xz
+          echo "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898  gmp-6.3.0.tar.xz" | sha256sum -c -
+      - run: sha256sum -- * > SHA256SUMS
+        working-directory: release/files
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release
+
+  publish:
+    if: github.event_name == 'push'
+    needs: files
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
       packages: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
-          path: out
-          merge-multiple: true
-      - name: the files
-        working-directory: out
-        run: |
-          sha256sum burrow-* > SHA256SUMS
-          gh release view "$VERSION" > /dev/null 2>&1 || gh release create "$VERSION" --verify-tag --title "$VERSION" --generate-notes
-          gh release upload "$VERSION" burrow-* SHA256SUMS --clobber
+          path: made
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/attest@v4
+        with:
+          subject-path: made/release/files/*
       - name: one image for both kinds of machines
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          both() { docker buildx imagetools create --tag "$IMAGE:$1" --tag "$IMAGE:$2" "$IMAGE:$VERSION-$3-x86_64" "$IMAGE:$VERSION-$3-arm64"; }
-          both "$VERSION" latest server
-          both "$VERSION-mongosh" mongosh mongosh
+          both() {
+            sed "s|^|$IMAGE@|" made/images-*/"$1" | xargs docker buildx imagetools create --tag "$IMAGE:$2" --tag "$IMAGE:$3" \
+              --annotation "index:org.opencontainers.image.description=A database that takes the place of a MongoDB server, in one program"
+          }
+          both server "$VERSION" latest
+          both mongosh "$VERSION-mongosh" mongosh
+      # npm trusts this workflow, so there is no token
+      - name: the npm package
+        run: |
+          if npm view "@fennec-ml/burrow@$VERSION" version; then exit; fi
+          if ! npm view @fennec-ml/burrow version; then echo "::notice::npm does not have the package yet: see doc/release.md"; exit; fi
+          npm publish "made/npm/fennec-ml-burrow-$VERSION.tgz"
+      # At last, and with all its files at once. None of them is ever changed.
+      - name: the release
+        run: |
+          if gh release view "$VERSION"; then exit; fi
+          gh release create "$VERSION" --verify-tag --title "$VERSION" --notes-file made/release/notes.md made/release/files/*
