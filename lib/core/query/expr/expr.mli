@@ -19,7 +19,7 @@ val compile : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
     @raise Refused.Refused for an operator that does not exist or arguments it does not take *)
 
 val constant : t -> Bson.t option
-(** Its value, if that needs no document and is not {!missing}. *)
+(** Its value, or {!missing}, if that needs no document. *)
 
 val run : t -> Bson.t -> Bson.t
 (** The value for a document, or {!missing}.

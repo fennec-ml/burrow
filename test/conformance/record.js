@@ -141,6 +141,7 @@ const topics = {
   events,
   aggregate: (p) => batch({ aggregate: "docs", pipeline: p, cursor: {} }),
   stages: (c) => batch({ aggregate: c.from, pipeline: c.ask, cursor: {} }, typed),
+  joins: (c) => batch({ aggregate: c.from, pipeline: c.ask, cursor: {} }, typed),
   nearby: (p) => batch({ aggregate: "places", pipeline: p, cursor: {} }),
   output: (p) => {
     refill("target", documents.target);

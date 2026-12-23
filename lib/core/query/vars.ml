@@ -1,6 +1,6 @@
-type t = { named : (string * Bson.t ref) list; collation : Collation.t option; said : bool; scored : bool }
+type t = { named : (string * Bson.t ref) list; fixed : bool; collation : Collation.t option; said : bool; scored : bool }
 
-let none = { named = []; collation = None; said = false; scored = false }
+let none = { named = []; fixed = false; collation = None; said = false; scored = false }
 
 let collated spec t =
   match spec with None | Some (Bson.Document []) -> t | Some spec -> { t with collation = Collation.of_bson spec; said = true }

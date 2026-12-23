@@ -242,6 +242,11 @@ let id_in ?name collation = if name = None && collation = None then id else { id
 let is_unique t = t.unique || t.name = id.name
 let guards t = is_unique t || t.prepare_unique
 
+let leads_to ?collation field = function
+  | { kind = Ordered | Hashed; partial = None; sparse = false; hidden = false; fields = first :: _; collation = its; _ } ->
+    String.equal first.name field && Collation.same its collation
+  | _ -> false
+
 let known t all =
   let written t = Bson.Document (description { t with background = None }) in
   let paths (t : spec) = Option.map chosen (List.assoc_opt projection t.options) in

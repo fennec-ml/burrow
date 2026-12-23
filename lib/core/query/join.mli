@@ -16,4 +16,4 @@ val lookup : context -> Bson.t -> asked:string list option -> Pipeline.host -> F
 val graph : context -> Bson.t -> asked:string list option -> Pipeline.host -> Flow.stage
 (** [asked]: the only fields of the documents they find that anybody asks for. *)
 
-val union : context -> Bson.t -> Pipeline.host -> Flow.stage
+val union : context -> Bson.t -> asked:string list option -> Pipeline.host -> Flow.stage

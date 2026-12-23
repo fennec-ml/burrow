@@ -376,17 +376,27 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 
 (* The collation is one for all that a pipeline reads, whatever the default of another collection is. *)
 let aggregate ?others ?collation t stages =
-  let vars = Vars.within (Atomic.get t.state).collation (Vars.make ?collation []) in
-  let vars = { vars with said = true } in
-  let of_find coll asked = { coll; asked; query = Observer.query ~vars ?collation:(Atomic.get coll.state).collation asked } in
+  let vars = { (Vars.within (Atomic.get t.state).collation (Vars.make ?collation [])) with said = true } in
   let pipeline = Aggregate.compile ~vars ~indexes:(indexes t) stages in
-  let first, rest = Aggregate.split pipeline in
-  let scored cur scored = { cur with query = { cur.query with scored } } in
-  let look other name selector () = let c = other name in window (Atomic.get c.state) (scored (of_find c (Backend.query ~selector ())) true) () in
-  let read = Option.map (fun other ?only:_ -> look other) others in
-  let of_other = Option.map (fun other name -> indexes (other name)) others in
-  let cur = of_find t (Backend.query ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit ()) in
-  let docs = lazy (Aggregate.run ?read ?indexes:of_other rest (window (state cur) (scored cur (Aggregate.scored rest)))) in
+  let over host ?conditions ?into ~vars coll pipeline =
+    let first, rest = Aggregate.split ~host ?conditions pipeline and s = Atomic.get coll.state in
+    let query = Backend.query ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
+    let query = { (Observer.query ~vars ?collation:s.collation query) with scored = Aggregate.scored rest } in
+    Aggregate.run ~host ?into rest (Seq.map snd (placed s query))
+  in
+  let with_others other =
+    let rec host : Aggregate.host =
+      { run =
+          (fun ~vars name ->
+            let coll = other name in
+            fun ?asked conditions stages out -> ignore (over host ~conditions ~into:out ~vars coll (Aggregate.part ?asked ~vars stages)));
+        indexes = (fun name -> let coll = other name in Key.id_in (Atomic.get coll.state).collation :: indexes coll);
+        view = Fun.const [];
+        pace = None }
+    in
+    host
+  in
+  let docs = lazy (over (Option.fold ~none:Aggregate.nobody ~some:with_others others) ~vars t pipeline) in
   match Aggregate.output pipeline with
   | None -> Lazy.force docs
   | Some o ->

@@ -11,6 +11,7 @@
   test_minimongo
   test_paths
   test_indexes
+  test_joins
   test_pace
   test_places
   test_ejson

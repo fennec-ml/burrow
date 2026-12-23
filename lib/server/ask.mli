@@ -23,6 +23,9 @@ type t = {
 val pace : t -> unit -> unit
 (** For everything in the engine that may take long. *)
 
+val host : t -> Query.Aggregate.host
+(** For a pipeline that nothing but the documents that it is given has to do with. *)
+
 val effort : t -> Effort.t
 (** Likewise, to be told what was read. *)
 

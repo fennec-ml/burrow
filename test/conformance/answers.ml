@@ -31,7 +31,7 @@ let rec plain : B.t -> B.t = function
 let show v = Ejson.to_string (plain v)
 
 (* of these it has the types of the numbers too *)
-let shown topic = if List.mem topic [ "update"; "changes"; "events"; "output"; "stages"; "numbers"; "arrays"; "texts"; "collations" ] then Ejson.to_string else show
+let shown topic = if List.mem topic [ "update"; "changes"; "events"; "output"; "stages"; "joins"; "numbers"; "arrays"; "texts"; "collations" ] then Ejson.to_string else show
 
 let said show f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
 let expected show v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v
@@ -140,23 +140,6 @@ let expressions topic () =
 
 (* ---- in memory ----------------------------------------------------------------------------------- *)
 
-let others : (string, Minimongo.t) Hashtbl.t = Hashtbl.create 4
-let other name = match Hashtbl.find_opt others name with Some c -> c | None -> Minimongo.create ()
-
-let memory =
-  { find = (fun c q -> Minimongo.(fetch (of_query c q)));
-    insert = (fun c d -> ignore (Minimongo.insert c d));
-    update =
-      (fun c ~upsert ?filters q u ->
-        let changed = Minimongo.modify c ~upsert ?filters (Backend.query ~selector:q ~limit:1 ()) u in
-        let is_changed = function Some was, is -> ignore (update_of ?filters q u was); was != is | None, _ -> false in
-        (List.length changed, List.length (List.filter is_changed changed)));
-    aggregate = (fun c stages -> Minimongo.aggregate ~others:other c stages);
-    distinct = (fun c key selector -> Minimongo.distinct c ~key ~selector ());
-    index =
-      (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after ~options:s.options);
-    clear = (fun c -> ignore (Minimongo.remove c (B.doc []))) }
-
 let filled ?(indexes = []) ?(places = []) name =
   let c = Minimongo.create () in
   List.iter (fun d -> ignore (Minimongo.insert c d)) (docs name);
@@ -165,12 +148,41 @@ let filled ?(indexes = []) ?(places = []) name =
   List.iter (fun (f, kind) -> index (B.str kind) f) places;
   c
 
+(* every collection by its name, and one without documents for a name that is not there *)
+let all ?(indexes = []) () =
+  let known = Hashtbl.create 16 in
+  let make name = if B.get (Lazy.force documents) name = None then Minimongo.create () else filled name ~indexes:(Option.value ~default:[] (List.assoc_opt name indexes)) in
+  fun name -> match Hashtbl.find_opt known name with Some c -> c | None -> let c = make name in Hashtbl.add known name c; c
+
+let bare = all ()
+
+let memory_with others =
+  { find = (fun c q -> Minimongo.(fetch (of_query c q)));
+    insert = (fun c d -> ignore (Minimongo.insert c d));
+    update =
+      (fun c ~upsert ?filters q u ->
+        let changed = Minimongo.modify c ~upsert ?filters (Backend.query ~selector:q ~limit:1 ()) u in
+        let is_changed = function Some was, is -> ignore (update_of ?filters q u was); was != is | None, _ -> false in
+        (List.length changed, List.length (List.filter is_changed changed)));
+    aggregate = (fun c stages -> Minimongo.aggregate ~others c stages);
+    distinct = (fun c key selector -> Minimongo.distinct c ~key ~selector ());
+    index =
+      (fun c s -> Minimongo.ensure_index c ~name:s.name ~keys:s.keys ~unique:s.unique ~sparse:s.sparse ?partial:(Option.map fst s.partial) ?expire_after:s.expire_after ~options:s.options);
+    clear = (fun c -> ignore (Minimongo.remove c (B.doc []))) }
+
+let memory = memory_with bare
+
 (* an index must not change an answer *)
 let both name indexes topic f () =
   let bare = filled name and indexed = filled name ~indexes in
   ask topic (f memory bare) @ if indexes = [] then [] else ask topic (f memory indexed)
 
 let found name indexes topic = both name indexes topic find
+
+(* The fields by which joins look for others. *)
+let looked_for =
+  [ ("docs", [ "age"; "n"; "r"; "tags"; "addr.city"; "emails.address" ]); ("others", [ "tag"; "owner"; "next" ]); ("scores", [ "g"; "v" ]); ("links", [ "k" ]);
+    ("lists", [ "a.b"; "a.0.b" ]); ("values", [ "a" ]); ("pairs", [ "a" ]); ("parts", [ "v" ]) ]
 
 let topics =
   [ ("every operator between every pair of types", found "values" [ "a" ] "values");
@@ -183,20 +195,20 @@ let topics =
     ("from near to far",
      fun () ->
        let c = filled "places" ~places:[ ("at", "2dsphere"); ("p", "2d") ] in
-       List.iter (fun (name, c) -> Hashtbl.replace others name c) [ ("places", c); ("docs", filled "docs") ];
+       let memory = memory_with (function "places" -> c | name -> bare name) in
        (* in memory nothing needs an index, and every collection is there *)
        List.filter (fun r -> not (List.mem r.mongod [ "refused with 291"; "refused with 26" ])) (ask "nearby" (aggregate memory c)));
     ("matching", fun () -> ask "matching" (matching memory (filled "values")) @ ask "matching" (matching memory (filled "values" ~indexes:[ "a" ])));
     ("update", fun () -> ask "update" (update memory (Minimongo.create ())));
     ("change streams", fun () -> ask "changes" changes);
-    ("aggregate", fun () -> Hashtbl.replace others "others" (filled "others"); ask "aggregate" (aggregate memory (filled "docs")));
-    ("stages", fun () -> Hashtbl.replace others "others" (filled "others"); ask "stages" (aggregate_of memory filled));
+    ("aggregate", fun () -> ask "aggregate" (aggregate memory (bare "docs")));
+    ("stages", fun () -> ask "stages" (aggregate_of memory bare));
+    ("joins", fun () -> List.concat_map (fun all -> ask "joins" (aggregate_of (memory_with all) all)) [ bare; all ~indexes:looked_for () ]);
     ("$out and $merge",
      fun () ->
        let target = Minimongo.create () in
        Minimongo.ensure_index target ~name:"k" ~keys:(B.doc [ ("k", B.int 1) ]) ~unique:true ~sparse:true;
-       Hashtbl.replace others "target" target;
-       ask "output" (output memory ~from:(filled "docs") ~target));
+       ask "output" (output (memory_with (function "target" -> target | name -> bare name)) ~from:(bare "docs") ~target));
     ("expressions", expressions "expr");
     ("numbers", expressions "numbers");
     ("arrays", expressions "arrays");
