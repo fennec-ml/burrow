@@ -8,7 +8,6 @@ let key t = copy t.key t.key_size
 
 external seed : int -> unit = "burrow_raw_seed" [@@noalloc]
 external decode : string array -> int -> int -> string list option -> Bson.t = "burrow_raw_decode"
-external decode_string : string array -> string -> string list option -> Bson.t = "burrow_raw_decode_string"
 
 (* the names of fields that came by last, so that each is made once; the length has to be a power of two *)
 let names = Array.make 2048 ""
@@ -38,5 +37,3 @@ let value ~at ~size ~kind =
   match decode_value names at size kind with
   | Null when kind <> 0 -> ( match Codec.decode (as_field kind (copy at size)) with Document [ (_, v) ] -> v | _ -> Null)
   | v -> v
-
-let decode_string s = match decode_string names s None with Null -> Codec.decode s | doc -> doc

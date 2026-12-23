@@ -10,10 +10,10 @@ type spec = {
   sparse : bool;
   partial : (Bson.t * Matcher.t) option;
   expire_after : float option;
-  hidden : bool;
-  background : bool option;
   frame : Cell.frame;
   options : (string * Bson.t) list;
+  hidden : bool;
+  background : bool option;
 }
 
 let no_index format = Refused.refuse 67 format
@@ -91,7 +91,7 @@ let about_places kind given =
 
 let place_options = [ "2dsphereIndexVersion"; "bits"; "min"; "max" ]
 
-let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ?(hidden = false) ?background ?(options = []) ~name keys =
+let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?background ~name keys =
   let fields = match (keys : Bson.t) with Document l -> l | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v) in
   let kinds = List.map (fun (name, v) -> check_name name; kind_of name v) fields in
   let partial = Option.map filter partial in
@@ -133,10 +133,10 @@ let spec ?(unique = false) ?(sparse = false) ?partial ?expire_after ?(hidden = f
     sparse;
     partial;
     expire_after = Option.map Float.trunc expire_after;
-    hidden;
-    background;
     frame;
-    options }
+    options;
+    hidden;
+    background }
 
 (* ---- as MongoDB writes it ------------------------------------------------------- *)
 
@@ -147,9 +147,9 @@ let description t : (string * Bson.t) list =
   @ flag "unique" t.unique @ flag "sparse" t.sparse
   @ given "partialFilterExpression" (Option.map fst t.partial)
   @ given "expireAfterSeconds" (Option.map (fun s -> Bson.Int (int_of_float s)) t.expire_after)
+  @ t.options
   @ flag "hidden" t.hidden
   @ given "background" (Option.map Bson.bool t.background)
-  @ t.options
 
 let truth d name = match Bson.get d name with Some (Bool b) -> b | Some v -> Bson.as_float v |> Option.fold ~none:false ~some:(fun f -> f <> 0.) | None -> false
 
@@ -160,13 +160,13 @@ let of_description d =
   spec ~name keys ~unique:(truth d "unique") ~sparse:(truth d "sparse")
     ?partial:(Bson.get d "partialFilterExpression")
     ?expire_after:(Option.bind (Bson.get d "expireAfterSeconds") Bson.as_float)
+    ~options:(List.filter (fun (name, _) -> List.mem name place_options) (Bson.fields d))
     ~hidden:(truth d "hidden")
     ?background:(Option.map (fun _ -> truth d "background") (Bson.get d "background"))
-    ~options:(List.filter (fun (name, _) -> List.mem name place_options) (Bson.fields d))
 
 let id =
   { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
-    unique = false; sparse = false; partial = None; expire_after = None; hidden = false; background = None; frame = Cell.sphere; options = [] }
+    unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; options = []; hidden = false; background = None }
 
 let is_unique t = t.unique || t.name = id.name
 

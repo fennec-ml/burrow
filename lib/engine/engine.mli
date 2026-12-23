@@ -39,8 +39,9 @@ val open_ :
 exception Other_format of string
 
 val close : t -> unit
-(** After what is waiting has been written and, unless it is [No_sync], is on the disk. The end of [sw] does it as well. Using it
-    afterwards raises {!Closed}. *)
+(** After what is waiting has been written and, unless it is [No_sync], is on the disk, and once nobody reads any more: a function
+    that is called while documents are read must not call this. The end of [sw] does it as well. Using it afterwards raises
+    {!Closed}. *)
 
 exception Closed
 
@@ -57,10 +58,10 @@ val begin_txn : ?snapshot:bool -> t -> session
     kept meanwhile, in the file, also if it was changed or removed since. *)
 
 val commit_txn : t -> session -> unit
+(** Whether it succeeds or fails, the session is over then, and using it raises [Invalid_argument]. *)
 
 val abort_txn : t -> session -> unit
-(** One that is open when the switch of its database ends is given up then. This is still to be called, and nothing else with it can
-    be done: it raises {!Closed}. *)
+(** Nothing happens to one that is over already. *)
 
 val moment : session -> int
 (** The number of the last commit before it, which grows by one with each: if that of another one is the same, both began from

@@ -4,6 +4,9 @@
       Text.points "Köln" 5 = 4 && Text.offset "Köln" 2 = 3 && Text.index "Köln" "ln" ~from:0 ~until:5 = 3
     ]} *)
 
+val has : string -> char -> bool
+(** Whether this byte is in it. {!String.contains} says the same by an exception, which is slow in JavaScript. *)
+
 val is_lead : char -> bool
 (** Whether a character begins with this byte. *)
 

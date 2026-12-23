@@ -2,7 +2,6 @@ open Refused
 open Term
 
 let comparison test = binary (fun _ a b -> bool (test (compare a b)))
-let sign n = int (if n < 0 then -1 else if n > 0 then 1 else 0)
 
 (* A constant can decide the answer when the expression is read, whatever the others are; one that does not is dropped. *)
 let junction ~decides c =
@@ -54,14 +53,10 @@ let if_null c =
 (* A constant case decides when the expression is read whether its branch is dropped, or the ones after it. *)
 let switch c =
   let part = apart c (build c) in
-  let branch (b : Bson.t) =
-    match b with
-    | Document d ->
-      let read (k, e) = if k = "case" || k = "then" then (k, part e) else refuse 40063 "a branch of %s has no '%s'" c.op k in
-      let parts = List.map read d in
-      let case = need c 40064 "case" parts in
-      (case, need c 40065 "then" parts)
-    | b -> needs 40062 c.op "objects as branches" b
+  let branch arg =
+    let parts = named_by (fun _ -> part) { c with arg } ~not_object:40062 ~unknown:40063 [ "case"; "then" ] in
+    let case = need c 40064 "case" parts in
+    (case, need c 40065 "then" parts)
   in
   let branches, default =
     match c.arg with
@@ -104,14 +99,12 @@ let switch c =
 
 (* A variable that is a constant is replaced by it, and one that nothing uses is not computed. *)
 let let_ c =
-  let parts = unread c ~not_object:16874 ~unknown:16875 [ "vars"; "in" ] in
-  let vars = need c 16876 "vars" parts in
-  let body = need c 16877 "in" parts in
-  let vars = match vars with Document d -> d | v -> needs 10065 c.op "an object as 'vars'" v in
+  let parts = unread c ~needed:[ (16876, "vars"); (16877, "in") ] ~not_object:16874 ~unknown:16875 [ "vars"; "in" ] in
+  let vars = match get "vars" parts with Document d -> d | v -> needs 10065 c.op "an object as 'vars'" v in
   let add (inner, vars) (name, e) =
-    if name <> "CURRENT" then check_name name;
     (* not where the variable before it is kept *)
     let part = apart c (c.scope.build { c.scope with depth = inner.depth }) e in
+    check_name name;
     match part.term with
     | Constant _ ->
       keep_error c part;
@@ -119,7 +112,7 @@ let let_ c =
     | Computed f -> let inner, variable = bind inner name in (inner, (variable, part, f) :: vars)
   in
   let inner, vars = List.fold_left add (c.scope, []) vars in
-  let body = c.scope.build inner body in
+  let body = c.scope.build inner (get "in" parts) in
   let vars = List.filter (fun (variable, part, _) -> keep_error c part; is_used c variable) (List.rev vars) in
   List.iter (fun (_, part, _) -> ignore (keep c part)) vars;
   if vars = [] then body
@@ -129,14 +122,17 @@ let let_ c =
         List.iter (fun (variable, _, f) -> assign env variable (f env)) vars;
         value env body)
 
-(* Documents here never carry any of it, but the names are known. *)
+(* Nothing is kept beside a document. MongoDB refuses what no stage has said of it, and leaves out what is only there at times. *)
 let meta c =
   match c.arg with
   | String
-      ( "textScore" | "searchScore" | "vectorSearchScore" | "score" | "scoreDetails" | "searchScoreDetails" | "searchHighlights" | "searchSequenceToken" | "indexKey"
-      | "sortKey" | "recordId" | "randVal" | "geoNearDistance" | "geoNearPoint" | "timeseriesBucketMinTime" | "timeseriesBucketMaxTime" ) ->
+      ( "searchScoreDetails" | "searchHighlights" | "searchSequenceToken" | "indexKey" | "randVal" | "timeseriesBucketMinTime" | "timeseriesBucketMaxTime" ) ->
     Constant missing
-  | String s -> refuse 17308 "%s knows nothing of '%s'" c.op s
+  | String
+      (("textScore" | "searchScore" | "vectorSearchScore" | "score" | "scoreDetails" | "geoNearDistance" | "geoNearPoint" | "recordId") as name) ->
+    refuse 40218 "%s: there is no '%s' here" c.op name
+  | String "sortKey" -> refuse 2 "%s: there is no 'sortKey' here" c.op
+  | String name -> refuse 17308 "%s knows no '%s'" c.op name
   | v -> needs 17307 c.op "a name" v
 
 let find : string -> (call -> t) option = function

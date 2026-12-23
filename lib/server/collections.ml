@@ -38,8 +38,8 @@ let rename (ask : Ask.t) =
   if db <> into_db then Refused.refuse 72 "Burrow renames within a database only";
   if name = into then Refused.refuse 20 "Can't rename a collection to itself";
   let of_db = { ask with db } in
-  let into = Ask.collection_name of_db (Some (String into)) in
-  (try ignore (Ask.to_write of_db into) with Refused.Refused (73, why) -> Refused.refuse 20 "error with target namespace: %s" why);
+  (try ignore (Ask.to_write of_db (Ask.collection_name of_db (Some (String into))))
+   with Refused.Refused (73, why) -> Refused.refuse 20 "error with target namespace: %s" why);
   let is_view = function Some (_, c) -> Engine.is_view c | None -> false in
   match Ask.existing of_db name with
   | None -> Refused.refuse 26 "Source collection %s.%s does not exist" db name

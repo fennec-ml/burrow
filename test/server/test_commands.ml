@@ -169,22 +169,6 @@ let%test_unit "collections, indexes and how a query is run" =
       ignore (run [ ("dropDatabase", i 1) ]);
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
 
-let%test_unit "a client that wants only what is stable" =
-  with_client (fun server run ->
-      let strict = [ ("apiVersion", s "1"); ("apiStrict", yes) ] in
-      ignore (run (insert (numbered 3) @ strict));
-      let aggregate stages = run ([ ("aggregate", s "c"); ("pipeline", l (List.map d stages)); ("cursor", d []) ] @ strict) in
-      is "what is" "cursor.firstBatch.0.n" (i 3) (aggregate [ [ ("$collStats", d [ ("count", d []) ]) ]; [ ("$project", d [ ("n", s "$count") ]) ] ]);
-      List.iter (fun command -> refused 323 (fun () -> run (command @ strict)))
-        [ [ ("distinct", s "c"); ("key", s "n") ]; [ ("isMaster", i 1) ]; [ ("findandmodify", s "c"); ("remove", yes) ]; find [ ("tailable", Bool false) ];
-          [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
-      List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
-        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
-      let admin = Client.run (server.connect ()) ~db:"admin" in
-      ignore (admin [ ("setParameter", i 1); ("requireApiVersion", yes) ]);
-      refused 498870 (fun () -> run [ ("ping", i 1) ]);
-      ignore (run (("ping", i 1) :: strict)))
-
 (* bypassEmptyTsReplacement is what mongorestore says *)
 let%test_unit "an empty timestamp is the time of now" =
   with_client (fun _ run ->
@@ -227,6 +211,21 @@ let%test_unit "what tools ask of a server" =
       is "without a login" "commands.ping.requiresAuth" (Bool false) commands;
       refused 7369100 (fun () -> admin [ ("setFeatureCompatibilityVersion", s Status.compatibility) ]);
       refused 4926900 (fun () -> admin [ ("setFeatureCompatibilityVersion", s "9.0"); ("confirm", yes) ]))
+let%test_unit "a client that wants only what is stable" =
+  with_client (fun server run ->
+      let strict = [ ("apiVersion", s "1"); ("apiStrict", yes) ] in
+      ignore (run (insert (numbered 3) @ strict));
+      let aggregate stages = run ([ ("aggregate", s "c"); ("pipeline", l (List.map d stages)); ("cursor", d []) ] @ strict) in
+      is "what is" "cursor.firstBatch.0.n" (i 3) (aggregate [ [ ("$collStats", d [ ("count", d []) ]) ]; [ ("$project", d [ ("n", s "$count") ]) ] ]);
+      List.iter (fun command -> refused 323 (fun () -> run (command @ strict)))
+        [ [ ("distinct", s "c"); ("key", s "n") ]; [ ("isMaster", i 1) ]; [ ("findandmodify", s "c"); ("remove", yes) ]; find [ ("tailable", Bool false) ];
+          [ ("update", s "c"); ("updates", l [ d [ ("q", d []); ("u", d [ ("$set", d [ ("a", i 1) ]) ]); ("sort", d [ ("n", i 1) ]) ] ]) ] ];
+      List.iter (fun stage -> refused 323 (fun () -> aggregate [ stage ]))
+        [ [ ("$indexStats", d []) ]; [ ("$collStats", d [ ("storageStats", d []) ]) ]; [ ("$facet", d [ ("a", l [ d [ ("$indexStats", d []) ] ]) ]) ] ];
+      let admin = Client.run (server.connect ()) ~db:"admin" in
+      ignore (admin [ ("setParameter", i 1); ("requireApiVersion", yes) ]);
+      refused 498870 (fun () -> run [ ("ping", i 1) ]);
+      ignore (run (("ping", i 1) :: strict)))
 
 let%test_unit "read only" =
   with_server ~read_only:true (fun server ->
