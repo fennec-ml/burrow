@@ -10,6 +10,7 @@ module Minimongo = Minimongo
 module Fanout = Fanout
 module Gridfs = Gridfs
 module Backend = Backend
+module Writes = Writes
 module Observer = Observer
 module Memory = Memory
 module Url = Url

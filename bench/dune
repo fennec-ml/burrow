@@ -3,7 +3,7 @@
 ; dune exec --release bench/large.exe 1000000 a shop with so many orders, on Burrow and on a mongod
 
 (executables
- (names engine databases large)
+ (names engine databases large driver)
  (flags
   (:standard -open Burrow_core))
  (libraries burrow burrow.db burrow-mongoc eio_main unix))

@@ -386,6 +386,17 @@ let observe_changes t (c : collection) q ~added ~changed ~removed =
   | () -> Fanout.ready c.fan sub; fun () -> Fanout.unsubscribe c.fan sub
   | exception e -> Fanout.unsubscribe c.fan sub; raise e
 
+let watch (c : collection) f =
+  let tell (_, (change : Catalog.change)) =
+    match (change.before, change.after) with
+    | None, Some d -> f (Backend.Inserted d)
+    | Some _, Some d -> f (Updated d)
+    | Some d, None -> Option.iter (fun id -> f (Backend.Removed id)) (Bson.get d "_id")
+    | None, None -> ()
+  in
+  let sub = Fanout.subscribe c.fan ~ready:true tell in
+  fun () -> Fanout.unsubscribe c.fan sub
+
 let fence (c : collection) k = Fanout.on_drained c.fan k
 
 (* ---- the catalog ---------------------------------------------------------------------------------------------- *)

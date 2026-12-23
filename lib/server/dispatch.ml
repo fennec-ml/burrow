@@ -1,8 +1,6 @@
 open Burrow
 open Query
 
-exception Denied
-
 (* ---- what a command belongs to ------------------------------------------------------------------------- *)
 
 type part = Itself | Numbered of string * int64 | Statement of { session : string; number : int64; first : bool }
@@ -31,10 +29,10 @@ let part_of (c : Commands.t) cmd ~session =
 
 (* and whether it writes *)
 let admit (ask : Ask.t) (c : Commands.t) =
-  let writes = match c.access with Of_writer -> true | Of_either writes -> writes ask | Anyone | Of_reader -> false in
-  if c.access <> Anyone && not (List.for_all (fun db -> Peer.may ask.peer ~write:writes ~db) (c.about ask)) then raise Denied;
-  if writes && ask.server.read_only then Refused.refuse 13 "this endpoint is read only";
+  let writes = match c.kind with Writes -> true | Perhaps_writes writes -> writes ask | Reads -> false in
   if c.admin && ask.db <> "admin" then Refused.refuse 13 "%s may only be run against the admin database." c.name;
+  Access.check ask ~name:c.name;
+  if writes && ask.server.read_only then Refused.refuse 13 "this endpoint is read only";
   writes
 
 (* ---- in a transaction ------------------------------------------------------------------------------------------ *)
@@ -75,7 +73,7 @@ let find cmd =
 let with_concern (ask : Ask.t) (c : Commands.t) ~writes f =
   match Concerns.of_write ask.server ask.cmd with
   | None -> f ()
-  | Some _ when not (writes || c.transaction = Ends || match c.access with Of_either _ -> true | _ -> false) ->
+  | Some _ when not (writes || c.transaction = Ends || match c.kind with Perhaps_writes _ -> true | Reads | Writes -> false) ->
     Refused.refuse 72 "Command does not support writeConcern"
   | Some concern ->
     let answer = f () in
@@ -93,6 +91,7 @@ let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
 let run server peer running ~size cmd =
   match
     let c = find cmd in
+    Access.check_login server peer ~name:c.name;
     let ask = ask_of server peer running ~size cmd c in
     let part = part_of c cmd ~session:ask.session in
     let writes = admit ask c in

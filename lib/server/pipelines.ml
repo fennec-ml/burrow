@@ -98,8 +98,8 @@ let index_stats ask name =
 (* What such a pipeline begins with, if it does. *)
 let source ask ?vars only : Bson.t list -> (Bson.t Seq.t * Bson.t list) option = function
   | Document [ ("$documents", docs) ] :: rest when only = None -> Some (Aggregate.documents ?vars docs, rest)
-  | Document [ ("$currentOp", _) ] :: rest when only = None -> Some (List.to_seq (Operations.in_progress ask), rest)
-  | Document [ (("$listLocalSessions" | "$listSessions"), _) ] :: rest -> Some (List.to_seq (Sessions.listed ask), rest)
+  | Document [ ("$currentOp", spec) ] :: rest when only = None -> Some (List.to_seq (Operations.in_progress ask ~all:(Fields.flag spec "allUsers")), rest)
+  | Document [ (("$listLocalSessions" | "$listSessions"), spec) ] :: rest -> Some (List.to_seq (Sessions.listed ask ~all:(Fields.flag spec "allUsers")), rest)
   | Document [ ("$collStats", spec) ] :: rest -> Option.map (fun name -> (Seq.return (collection_stats ask name spec), rest)) only
   | Document [ ("$indexStats", _) ] :: rest -> Option.map (fun name -> (List.to_seq (index_stats ask name), rest)) only
   | Document [ ("$planCacheStats", _) ] :: rest -> Option.map (fun _ -> (Seq.empty, rest)) only
@@ -137,7 +137,8 @@ let of_collection ask (e, c) ?vars pipeline stages : Cursors.source =
 let hinted (ask : Ask.t) c stages =
   let hint = Bson.get ask.cmd "hint" in
   Hint.check hint;
-  let selector = Hint.within ?tx:(Ask.tx ask) c hint (Document []) and order = Hint.order hint (Document []) in
+  let tx = Ask.tx ask in
+  let selector = Hint.within ?tx c hint (Document []) and order = Hint.order ?tx (Some c) hint (Document []) in
   let first name = function Bson.Document [] -> [] | v -> [ Bson.doc [ (name, v) ] ] in
   first "$match" selector @ first "$sort" order @ stages
 

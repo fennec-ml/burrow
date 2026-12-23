@@ -21,33 +21,33 @@ module Make (S : Backend.S) = struct
     ignore (S.remove t.files (file id));
     ignore (S.remove t.chunks (Document [ of_file id ]))
 
-  let write_chunk t id n data =
-    ignore
-      (S.insert t.chunks
-         (Document [ ("_id", Object_id (Query.Id.object_id ())); of_file id; ("n", Int n); ("data", Binary { subtype = 0; data }) ]))
+  let chunk id n data : Bson.t =
+    Document [ ("_id", Object_id (Query.Id.object_id ())); of_file id; ("n", Int n); ("data", Binary { subtype = 0; data }) ]
+
+  (* Several go together, for each way to a server and each wait for the disk has its price. This much is in memory meanwhile. *)
+  let together ~size bytes = max 1 (min 1000 (bytes / size))
 
   let write t ?filename ?metadata next =
     let id = Query.Id.object_id () in
-    let waiting = Buffer.create (min t.chunk_size 65536) in
-    let rec go n length =
-      match next () with
-      | None ->
-        if Buffer.length waiting > 0 then write_chunk t id n (Buffer.contents waiting);
-        length
-      | Some part ->
-        let rec cut n at =
-          let free = t.chunk_size - Buffer.length waiting and left = String.length part - at in
-          if left < free then (Buffer.add_substring waiting part at left; n)
-          else begin
-            Buffer.add_substring waiting part at free;
-            write_chunk t id n (Buffer.contents waiting);
-            Buffer.clear waiting;
-            cut (n + 1) (at + free)
-          end
-        in
-        let n = cut n 0 in
-        go n (length + String.length part)
+    let waiting = Buffer.create (min t.chunk_size 65536) and full = together ~size:t.chunk_size 2_000_000 * t.chunk_size in
+    (* all that waits, as the chunks from the [n]th on; then which one is next *)
+    let send n =
+      let length = Buffer.length waiting in
+      let many = (length + t.chunk_size - 1) / t.chunk_size in
+      let nth i = let at = i * t.chunk_size in chunk id (n + i) (Buffer.sub waiting at (min t.chunk_size (length - at))) in
+      ignore (S.insert_many t.chunks (List.init many nth));
+      Buffer.clear waiting;
+      n + many
     in
+    let rec add n part at =
+      let free = full - Buffer.length waiting and left = String.length part - at in
+      if left < free then (Buffer.add_substring waiting part at left; n)
+      else begin
+        Buffer.add_substring waiting part at free;
+        add (send n) part (at + free)
+      end
+    in
+    let rec go n length = match next () with None -> ignore (send n); length | Some part -> go (add n part 0) (length + String.length part) in
     let some name = Option.fold ~none:[] ~some:(fun v -> [ (name, v) ]) in
     match
       let length = go 0 0 in
@@ -84,18 +84,21 @@ module Make (S : Backend.S) = struct
       let total = Option.value ~default:0 (number d "length") and size = Option.value ~default:t.chunk_size (number d "chunkSize") in
       let from = max 0 from in
       let until = match length with Some l -> min total (from + max 0 l) | None -> total in
+      let some first last : Bson.t = Document [ of_file id; ("n", Document [ ("$gte", Int first); ("$lte", Int last) ]) ] in
+      let give at chunk =
+        let n = at / size in
+        let data = match (Bson.get_int chunk "n", Bson.get chunk "data") with Some i, Some (Binary { data; _ }) when i = n -> data | _ -> "" in
+        let first = at - (n * size) and last = min size (until - (n * size)) in
+        if String.length data < last then failwith (Printf.sprintf "GridFS: piece %d of the file %s is missing or too short" n id);
+        f (if first = 0 && last = String.length data then data else String.sub data first (last - first));
+        (n * size) + last
+      in
       let rec go at =
         if at < until then begin
           let n = at / size in
-          let data =
-            match S.find_one t.chunks (Backend.query ~selector:(Document [ of_file id; ("n", Int n) ]) ()) with
-            | Some chunk -> ( match Bson.get chunk "data" with Some (Binary { data; _ }) -> data | _ -> "")
-            | None -> ""
-          in
-          let first = at - (n * size) and last = min size (until - (n * size)) in
-          if String.length data < last then failwith (Printf.sprintf "GridFS: piece %d of the file %s is missing or too short" n id);
-          f (if first = 0 && last = String.length data then data else String.sub data first (last - first));
-          go ((n * size) + last)
+          let last = min ((until - 1) / size) (n + together ~size 1_000_000 - 1) in
+          let found = S.find t.chunks (Backend.query ~selector:(some n last) ~sort:(Document [ ("n", Int 1) ]) ()) in
+          go (List.fold_left give at (if found = [] then [ Bson.Null ] else found))
         end
       in
       go from;

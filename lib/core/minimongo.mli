@@ -130,3 +130,27 @@ val tx_snapshot : t -> snapshot
 
 val tx_restore : t -> snapshot -> unit
 (** Makes everything as it was. Observers hear of that as of any other change. *)
+
+(** {2 Several changes as one}
+
+    {[
+      let d = Minimongo.draft tasks in
+      ignore (Minimongo.insert (Minimongo.view d) task);
+      ignore (Minimongo.remove (Minimongo.view d) done_ones);
+      if not (Minimongo.publish [ d ]) then try_again ()
+    ]} *)
+
+type draft
+
+val draft : t -> draft
+(** Costs nothing, however much there is. *)
+
+val view : draft -> t
+(** The collection as it was when the draft was made, with what is written here, which nobody else sees yet. *)
+
+val publish : draft list -> bool
+(** Does all of it at once. Nothing happens, and it is [false], if somebody else has changed one of the same documents since, taken
+    a key that has to be unique, or changed the indexes or the validator. *)
+
+val overwrite : draft -> unit
+(** Does it document by document, whatever others have done to them. *)
