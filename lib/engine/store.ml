@@ -9,7 +9,8 @@ type t = {
   idle : L.txn list Atomic.t; (* read transactions that wait to be used again *)
 }
 
-type +'m txn = { raw : L.txn; mutable scans : Scan.t list; mutable writes : int } constraint 'm = [< `R | `W ]
+type +'m txn = { raw : L.txn; mutable held : held list; mutable writes : int } constraint 'm = [< `R | `W ]
+and held = { release : unit -> unit }
 type db = L.dbi
 
 exception Full_disk
@@ -70,21 +71,21 @@ let reading t =
   | Some txn -> ( match L.txn_renew txn with () -> txn | exception e -> L.txn_abort txn; raise e)
 
 let read t f =
-  let txn = { raw = reading t; scans = []; writes = 0 } in
+  let txn = { raw = reading t; held = []; writes = 0 } in
   let finish () =
-    List.iter Scan.close txn.scans;
+    List.iter (fun h -> h.release ()) txn.held;
     L.txn_reset txn.raw;
     push t.idle txn.raw
   in
   match f txn with x -> finish (); x | exception e -> finish (); raise e
 
 let id txn = L.txn_id txn.raw
-let fresh raw = { raw; scans = []; writes = 0 }
+let fresh raw = { raw; held = []; writes = 0 }
 let writes txn = txn.writes
 let begin_write t = fresh (L.txn_begin t.env ~read_only:false)
 
 (* LMDB wants no open cursor of a parent that has a child, and forgets them all at the end *)
-let let_go txn = List.iter Scan.close txn.scans; txn.scans <- []
+let let_go txn = List.iter (fun h -> h.release ()) txn.held; txn.held <- []
 let child txn = let_go txn; fresh (L.txn_begin_child txn.raw)
 let commit_child txn = let_go txn; guarded L.txn_commit txn.raw
 let abort txn = let_go txn; L.txn_abort txn.raw
@@ -115,23 +116,25 @@ let everything = { lo = ""; hi = None }
 (* LMDB has no empty key *)
 let count txn db ?(most = max_int) { lo; hi } = L.count txn.raw db ~lo:(if lo = "" then "\000" else lo) ~hi ~most
 
+let hold txn release =
+  let held = { release } in
+  txn.held <- held :: txn.held;
+  fun () ->
+    if List.memq held txn.held then begin
+      txn.held <- List.filter (fun h -> h != held) txn.held;
+      release ()
+    end
+
 let scan txn ~records ?(once = false) ?(at_once = 256) parts =
   let scan = Scan.open_ txn.raw ~records ~once ~at_once parts in
-  txn.scans <- scan :: txn.scans;
-  scan
-
-let end_scan txn scan =
-  if List.memq scan txn.scans then begin
-    txn.scans <- List.filter (fun s -> s != scan) txn.scans;
-    Scan.close scan
-  end
+  (scan, hold txn (fun () -> Scan.close scan))
 
 (* copied before the caller can write, which would move them; first a few, for often one is enough *)
 let entries_of txn db ?(rev = false) range =
-  let rec go scan most () =
-    if Scan.at_end scan then (end_scan txn scan; Seq.Nil)
+  let rec go (scan, close) most () =
+    if Scan.at_end scan then (close (); Seq.Nil)
     else
       let found = List.map (fun raw -> (Raw.key raw, Raw.document raw)) (Scan.next scan None ~most) in
-      Seq.append (List.to_seq found) (go scan (2 * most)) ()
+      Seq.append (List.to_seq found) (go (scan, close) (2 * most)) ()
   in
   fun () -> go (scan txn ~records:db ~at_once:64 [ { table = db; entries = false; backwards = rev; runs = [ { prefix = 0; ranges = [ range ] } ] } ]) 1 ()

@@ -27,6 +27,12 @@ val at_end : t -> bool
 
 val next : t -> Query.Matcher.test option -> most:int -> Raw.t list
 
+val fill : t -> Query.Matcher.test option -> unit
+(** As [next], for others in C who use the batch where it is. *)
+
+val items : t -> Raw.t list
+(** What they left of it. *)
+
 val count : t -> Query.Matcher.test option -> int * Raw.t list
 (** How many it is sure about, and the others. *)
 

@@ -10,6 +10,7 @@ module Geo = Geo
 module Diff = Diff
 module Path = Path
 module Key = Key
+module Key_codec = Key_codec
 module Id = Id
 module Fold = Fold
 module Calendar = Calendar

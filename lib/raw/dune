@@ -7,7 +7,7 @@
   (:standard -open Burrow_core))
  (foreign_stubs
   (language c)
-  (names compare decode filter scan)
+  (names compare decode filter key scan sort)
   (include_dirs ../lmdb)
   (flags
    (:standard -O2)))

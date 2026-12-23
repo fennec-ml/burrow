@@ -89,8 +89,8 @@ val entries_of : _ txn -> db -> ?rev:bool -> range -> (string * string) Seq.t
 
 val find : _ txn -> db -> string -> Raw.t option
 
-val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> Scan.part list -> Scan.t
-(** See {!Scan.open_}. It is closed with the transaction. *)
+val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
+(** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
 
-val end_scan : _ txn -> Scan.t -> unit
-(** Before that, if there can be many. *)
+val hold : _ txn -> (unit -> unit) -> unit -> unit
+(** The same for anything else that has to be released: what it is given is called once. *)

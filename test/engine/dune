@@ -6,7 +6,6 @@
   test_catalog
   test_conformance
   test_indexes
-  test_key_codec
   test_log
   test_observe
   test_plans

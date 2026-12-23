@@ -11,7 +11,7 @@
 #include <caml/mlvalues.h>
 #include <caml/threads.h>
 
-#include "lmdb.h"
+#include "leaves.h"
 
 #define Env_val(v) ((MDB_env *)Nativeint_val(v))
 #define Txn_val(v) ((MDB_txn *)Nativeint_val(v))
@@ -200,24 +200,12 @@ value burrow_del(value txn, value dbi, value key) {
   return Val_true;
 }
 
-static int before(const MDB_val *a, const char *b, size_t b_size) {
-  int c = memcmp(a->mv_data, b, a->mv_size < b_size ? a->mv_size : b_size);
-  return c < 0 || (c == 0 && a->mv_size < b_size);
-}
-
 value burrow_count(value txn, value dbi, value lo, value hi, value most) {
-  MDB_cursor *cursor;
-  MDB_val k = Slice_val(lo), d;
-  const char *end = Is_some(hi) ? String_val(Some_val(hi)) : NULL;
-  size_t end_size = end ? caml_string_length(Some_val(hi)) : 0;
-  intnat n = 0, limit = Long_val(most);
-  check(mdb_cursor_open(Txn_val(txn), Dbi_val(dbi), &cursor));
-  int rc = mdb_cursor_get(cursor, &k, &d, MDB_SET_RANGE);
-  while (rc == MDB_SUCCESS && n < limit && (!end || before(&k, end, end_size))) {
-    n++;
-    rc = mdb_cursor_get(cursor, &k, &d, MDB_NEXT);
-  }
-  mdb_cursor_close(cursor);
-  if (rc != MDB_NOTFOUND) check(rc);
+  walk w;
+  MDB_val from = Slice_val(lo), to = { 0, NULL };
+  size_t n;
+  if (Is_some(hi)) to = (MDB_val)Slice_val(Some_val(hi));
+  check(walk_start(&w, Txn_val(txn), Dbi_val(dbi), from, to, 0));
+  check(walk_skip(&w, Long_val(most), &n));
   return Val_long(n);
 }

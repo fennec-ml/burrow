@@ -7,7 +7,8 @@
   test_minimongo
   test_ejson
   test_url
-  test_gridfs)
+  test_gridfs
+  test_key_codec)
  (package burrow)
  (libraries burrow.core hunt.unit hunt.prop)
  (preprocess
