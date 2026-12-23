@@ -10,8 +10,8 @@ let fields spec p =
   let reads = match Projection.fields p with None when Projection.keeps p "" -> Option.map (List.append named) (Expr.fields spec) | reads -> reads in
   { apply = Projection.apply p; keeps = Projection.keeps p; reads }
 
-let root ?vars e =
-  let value = Expr.compile ?vars e in
+let root ?vars ?late e =
+  let value = Expr.compile ?vars ?late e in
   let apply doc =
     match Expr.run value doc with
     | Document _ as doc -> doc
@@ -25,13 +25,13 @@ let unset : Bson.t -> string list = function
   | Array l -> List.map (function Bson.String name -> name | _ -> refuse 31120 "$unset specification must be an array of strings") l
   | _ -> refuse 31002 "$unset specification must be a string or an array"
 
-let change ?vars name spec =
+let change ?vars ?late name spec =
   match name with
-  | "$project" -> Some (fields spec (Projection.project ?vars spec))
-  | "$addFields" | "$set" -> Some (fields spec (Projection.add_fields ?vars spec))
+  | "$project" -> Some (fields spec (Projection.project ?vars ?late spec))
+  | "$addFields" | "$set" -> Some (fields spec (Projection.add_fields ?vars ?late spec))
   | "$unset" -> Some (fields spec (Projection.remove (unset spec)))
-  | "$replaceRoot" -> Some (root ?vars (need any (read name [ "newRoot" ] spec ~wrong:40229) "newRoot"))
-  | "$replaceWith" -> Some (root ?vars spec)
+  | "$replaceRoot" -> Some (root ?vars ?late (need any (read name [ "newRoot" ] spec ~wrong:40229) "newRoot"))
+  | "$replaceWith" -> Some (root ?vars ?late spec)
   | _ -> None
 
 let names =
@@ -206,7 +206,7 @@ let geo_near ?vars ?(indexes = []) spec =
 let update ?vars stages =
   let read spec =
     let name, spec = of_spec spec in
-    match change ?vars name spec with
+    match change ?vars ~late:true name spec with
     | Some change -> change.apply
     | None -> refuse 72 "%s is not allowed to be used within an update" name
   in

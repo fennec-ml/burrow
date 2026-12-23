@@ -138,7 +138,9 @@ ask("update of plain objects", "update", ({ d, q = {}, u, filters, upsert }) => 
 if (!lite) {
   ask("expressions", "expr", (e) => project(documents.one[0], { _id: 0, v: e, t: { $type: e } }, { useBigInt64: true }));
   ask("pipelines", "aggregate", (stages) => db.collection("docs").aggregate(stages).fetch());
-  ask("pipelines, plain objects", "aggregate", (stages) => aggregate(documents.docs, stages, { collections: documents, useBigInt64: true }));
+  const over = (from, stages) => aggregate(documents[from], stages, { collections: documents, useBigInt64: true });
+  ask("pipelines, plain objects", "aggregate", (stages) => over("docs", stages));
+  ask("pipelines over documents of their own", "stages", ({ from, ask }) => over(from, ask));
 
   const target = db.collection("target");
   target.createIndex({ k: 1 }, { unique: true, sparse: true });
@@ -152,7 +154,7 @@ if (!lite) {
 
 // a selector and an update alone say nothing of what a change stream would tell
 topics.delete("changes");
-if (lite) for (const topic of ["indexes", "expr", "aggregate", "output"]) topics.delete(topic);
+if (lite) for (const topic of ["indexes", "expr", "aggregate", "stages", "output"]) topics.delete(topic);
 if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 
 if (wrong.length) {

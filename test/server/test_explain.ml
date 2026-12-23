@@ -47,6 +47,8 @@ let%test_unit "a find" =
       shows "two values of one field" {|FETCH {s: {$eq: "x3"}} 8 docs (IXSCAN n_1 "[3, 3]" "[5, 5]" 8 keys)|}
         [ filter [ ("$or", l [ d [ ("n", i 3) ]; d [ ("n", i 5) ] ]); ("s", s "x3") ] ];
       shows "by an index that has all of them" {|FETCH {n: {$eq: 3}} 40 docs (IXSCAN t_1 "[MinKey, MaxKey]" 80 keys)|} [ filter [ ("n", i 3) ]; ("hint", s "t_1") ];
+      shows "from one key to another" {|FETCH {n: {$gte: 5}} 4 docs (IXSCAN n_1_m_-1 4 keys)|}
+        [ filter [ ("n", d [ ("$gte", i 5) ]) ]; ("hint", s "n_1_m_-1"); ("min", d [ ("n", i 5); ("m", i 25) ]); ("max", d [ ("n", i 6); ("m", i 26) ]) ];
       shows "without an index" {|COLLSCAN {n: {$eq: 3}} 40 docs|} [ filter [ ("n", i 3) ]; ("hint", d [ ("$natural", i 1) ]) ];
       shows "what nothing can match" "EOF predicateEvalsToFalse" [ filter [ ("n", d [ ("$in", l []) ]) ] ];
       check_eq "where there is nothing" ~show:Fun.id ~expected:"EOF nonExistentNamespace"

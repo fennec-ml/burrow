@@ -57,6 +57,17 @@ let rec map f plan =
   { plan with scans = List.map scan plan.scans; nearest = Option.map (fun n -> { n with index = f n.index }) plan.nearest;
     instead = Option.map (fun (most, other) -> (most, map f other)) plan.instead }
 
+let rec within range plan =
+  let scan s =
+    let { lo; hi } = range s in
+    let both r =
+      let lo = max r.lo lo and hi = match (r.hi, hi) with Some a, Some b -> Some (min a b) | None, one | one, None -> one in
+      match hi with Some hi when String.compare hi lo <= 0 -> None | _ -> Some { lo; hi }
+    in
+    { s with runs = List.map (fun r -> { r with ranges = List.filter_map both r.ranges; inside = List.filter_map both r.inside }) s.runs }
+  in
+  { plan with scans = List.map scan plan.scans; instead = Option.map (fun (most, other) -> (most, within range other)) plan.instead }
+
 (* What is inside of an area need not be asked about its place. That is the value where the runs end, of which nothing else is asked. *)
 let parts scan =
   let rec without = function { within = []; place = Some _; _ } as v :: rest -> { v with place = None } :: rest | v :: rest -> v :: without rest | [] -> [] in

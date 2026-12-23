@@ -221,7 +221,7 @@ let tuples (spec : spec) doc =
   | { kind = Hashed; _ } when arrays spec doc <> [] -> Refused.refuse 16766 "hashed indexes do not currently support array values"
   | { sparse; fields; _ } -> Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc
 
-let encode (spec : spec) values =
+let key (spec : spec) values =
   let one (f : field) v = if f.is_place then Placed.encode v else let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
   match (spec.fields, values) with [ f ], [ v ] -> one f v | fields, _ -> String.concat "" (List.map2 one fields values)
 
@@ -233,9 +233,9 @@ let entries spec doc =
   match tuples spec doc with
   | [] -> none
   | several when spec.kind = Sphere || spec.kind = Plane ->
-    { keys = List.sort_uniq String.compare (List.map (encode spec) several); arrays = Placed.arrays (placed spec) several doc }
-  | [ values ] -> { keys = [ encode spec values ]; arrays = arrays spec doc }
-  | several -> { keys = List.sort_uniq String.compare (List.map (encode spec) several); arrays = arrays spec doc }
+    { keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = Placed.arrays (placed spec) several doc }
+  | [ values ] -> { keys = [ key spec values ]; arrays = arrays spec doc }
+  | several -> { keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = arrays spec doc }
 
 let rec minus a b =
   match (a, b) with
@@ -243,7 +243,7 @@ let rec minus a b =
   | l, [] -> l
   | x :: a', y :: b' -> ( match String.compare x y with 0 -> minus a' b' | c when c < 0 -> x :: minus a' b | _ -> minus a b')
 
-let values spec doc ~of_key = List.find (fun values -> of_key (encode spec values)) (tuples spec doc)
+let values spec doc ~of_key = List.find (fun values -> of_key (key spec values)) (tuples spec doc)
 
 (* ---- what a text index has for one -------------------------------------------------- *)
 

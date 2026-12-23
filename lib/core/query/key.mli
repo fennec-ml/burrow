@@ -52,10 +52,13 @@ val is_unique : spec -> bool
 
 (** {2 What an index has for a document} *)
 
+val key : spec -> Bson.t list -> string
+(** That of an entry with these values, one for each field: as {!Key_codec.encode} has them one behind the other, turned around where a
+    field goes down. *)
+
 type entries = {
   keys : string list;
-      (** the values of the fields one behind the other, as {!Key_codec.encode} has them, turned around where a field goes down.
-          Distinct, in order; none for a document that the index says nothing of *)
+      (** distinct, in order; none for a document that the index says nothing of *)
   arrays : int list;
       (** {!Path.arrays} of each field, or nothing if there are none. Of an array the index knows the elements and not the whole. *)
 }
