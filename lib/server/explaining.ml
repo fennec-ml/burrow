@@ -103,8 +103,9 @@ let tell (ask : Ask.t) (asked : Asked.t) ~verbosity shown =
   if is_a_find asked then whole ask found
   else
     (* a projection that is shown as a part of the find was run as the first stage behind it *)
-    let arrived = List.map snd (Effort.stages (Ask.effort ask)) in
-    let arrived = List.drop (List.length arrived - List.length asked.rest) arrived in
+    let all = List.map snd (Effort.stages (Ask.effort ask)) in
+    let before = List.length all - List.length asked.rest in
+    let arrived = List.filteri (fun i _ -> i >= before) all in
     let work = Option.map (fun ran -> (arrived, ran.given)) ran in
     let cursor = if asked.near then "$geoNearCursor" else "$cursor" in
     whole ask [ ("stages", in_stages ask (cursor, Bson.Document found) asked.rest ?output:asked.output work) ]

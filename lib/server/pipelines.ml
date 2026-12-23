@@ -90,12 +90,11 @@ let internal (ask : Ask.t) name =
 
 (* The last stage writes what [read] gives for the others. *)
 let read_first ask ~ns ?vars stages read =
-  let before = Int.max 0 (List.length stages - 1) in
-  let last = List.drop before stages in
+  let last, before = match List.rev stages with [] -> ([], []) | last :: before -> ([ last ], List.rev before) in
   match Aggregate.output (Aggregate.compile ?vars last) with
   | None -> Batches.made ask ~ns (read stages)
   | Some output ->
-    let docs = List.to_seq (read (List.take before stages)) in
+    let docs = List.to_seq (read before) in
     written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)
 
 (* over documents that are of no collection *)
@@ -144,7 +143,9 @@ let of_collection ask (e, c) ?vars ~ns ~docs stages =
 let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
 
 let run (ask : Ask.t) only stages =
-  if List.exists is_stream (List.drop 1 stages) then Refused.refuse 40602 "$changeStream is only valid as the first stage in a pipeline";
+  (match stages with
+   | _ :: later when List.exists is_stream later -> Refused.refuse 40602 "$changeStream is only valid as the first stage in a pipeline"
+   | _ -> ());
   let ns = Ask.namespace ask (Option.value ~default:"$cmd.aggregate" only) in
   let vars = Ask.vars ask ask.cmd in
   let docs = Batches.of_cursor_option ask in
