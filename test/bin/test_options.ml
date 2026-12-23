@@ -84,7 +84,7 @@ net:
   port: 27018
   bindIp: 127.0.0.1,::1
 processManagement:
-  timeZoneInfo: '/usr/share/zoneinfo'
+  timeZoneInfo: '/usr/share/it''s here'
 security: {authorization: enabled}
 replication:
   replSetName: "rs0"
@@ -100,7 +100,7 @@ let%test_unit "a configuration file" =
   check "the log" (got.log = { file = Some "/var/log/mongodb/mongod.log"; append = true; reopen = false; utc = false });
   check "login" got.login_needed;
   check "the replica set" (got.replica_set = Some "rs0");
-  check "the time zones" (got.time_zones = Some "/usr/share/zoneinfo");
+  check "the time zones" (got.time_zones = Some "/usr/share/it's here");
   check "parameters" (got.parameters = [ ("ttlMonitorSleepSecs", "5") ]);
   is "all as it was given" (Bson.Float 0.5) (get "storage.wiredTiger.engineConfig.cacheSizeGB" got.given);
   check "what makes no difference is said" (List.mem_assoc "storage.wiredTiger.engineConfig.cacheSizeGB" got.without_effect);

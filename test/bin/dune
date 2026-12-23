@@ -2,7 +2,7 @@
  (name started)
  (modules started)
  (wrapped false)
- (libraries burrow burrow.server eio_main hunt.unit re unix))
+ (libraries burrow burrow.server eio_main hunt.unit unix))
 
 (tests
  (names test_container test_options test_program test_secrets)

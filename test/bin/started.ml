@@ -12,7 +12,7 @@ let get path v =
   Option.value ~default:Bson.Null (List.fold_left (fun v name -> Option.bind v (fun v -> Bson.get v name)) (Some v) (String.split_on_char '.' path))
 
 let is what expected got = check_eq what ~show:Bson.to_string ~equal:Bson.equal ~expected ~got
-let contains part text = Re.execp (Re.compile (Re.str part)) text
+let contains part text = Text.contains text part
 let says what part text = check (Printf.sprintf "%s: %S is in %S" what part text) (contains part text)
 
 (* ---- files ------------------------------------------------------------------------------------------ *)

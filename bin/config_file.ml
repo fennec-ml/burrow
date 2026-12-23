@@ -6,6 +6,14 @@ let wrong line fmt = Printf.ksprintf (fun why -> Options.wrong "Error parsing YA
 
 let is_space c = c = ' ' || c = '\t' || c = '\r'
 
+(* where [part] is in a text, from there on *)
+let rec place part text at =
+  if at + String.length part > String.length text then None
+  else if String.sub text at (String.length part) = part then Some at
+  else place part text (at + 1)
+
+let from text at = String.sub text at (String.length text - at)
+
 (* where what stands in quotes ends *)
 let rec closing text quote at =
   if at >= String.length text then None
@@ -26,9 +34,11 @@ let without_comment line =
   in
   go 0
 
+(* a quote within single ones is written twice *)
+let rec single text = match place "''" text 0 with Some at -> String.sub text 0 (at + 1) ^ single (from text (at + 2)) | None -> text
+
 let unquoted number text =
-  let inside = String.sub text 1 (String.length text - 2) in
-  if text.[0] = '\'' then String.concat "'" (Re.split_delim (Re.compile (Re.str "''")) inside)
+  if text.[0] = '\'' then single (String.sub text 1 (String.length text - 2))
   else match Ejson.of_string text with Bson.String s -> s | _ | (exception _) -> wrong number "%s is not a text" text
 
 (* ---- what stands in braces, as in JSON -------------------------------------------------------------------- *)
@@ -95,7 +105,7 @@ let split { number; text; _ } =
 (* Only in braces does a comma end a text without quotes. *)
 let on_its_line number text =
   if String.contains "{[\"'" text.[0] then flow number text
-  else if Re.execp (Re.compile (Re.str ": ")) text then wrong number "\"%s\" needs quotes, for there is a colon in it" text
+  else if place ": " text 0 <> None then wrong number "\"%s\" needs quotes, for there is a colon in it" text
   else Scalar text
 
 let rec block indent = function
@@ -124,7 +134,11 @@ let yaml text =
     match block first.indent all with v, [] -> v | _, line :: _ -> wrong line.number "no line above begins where it does")
 
 (* as it was before MongoDB had YAML: the names of the command line *)
-let is_old text = match lines text with { text; _ } :: _ -> Re.execp (Re.compile (Re.Perl.re "^\\w+\\s*=")) text | [] -> false
+let is_old text =
+  let is_name = String.for_all (function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false) in
+  match lines text with
+  | { text; _ } :: _ -> ( match String.index_opt text '=' with Some at -> is_name (String.trim (String.sub text 0 at)) | None -> false)
+  | [] -> false
 
 let old text =
   let one line =
