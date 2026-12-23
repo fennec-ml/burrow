@@ -32,6 +32,9 @@ val home : string
 val users : string
 val roles : string
 
+val version : string * string
+(** The database and the collection that say in which version of MongoDB's form the others are. *)
+
 val id : db:string -> string -> string
 val all : t -> string -> Bson.t list
 val user : t -> db:string -> string -> Bson.t option

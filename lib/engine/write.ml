@@ -120,7 +120,7 @@ let add t (w : work) c ?(make_id = new_id) doc =
   make_room t w c;
   id
 
-let insert t w c ?make_id doc = add t w c ?make_id (Calendar.stamp doc)
+let insert t w c ?make_id doc = add t w c ?make_id (if w.Catalog.verbatim then doc else Calendar.stamp doc)
 
 (* ---- by selector ------------------------------------------------------------------------------------------ *)
 
@@ -145,7 +145,7 @@ let upsert t w c ?make_id selector change =
   (Bson.Document (("_id", id) :: List.remove_assoc "_id" (Bson.fields doc)), { matched = 0; modified = 0; upserted = Some id })
 
 let update t w c ~multi ~upsert:wanted ?sort ?filters ?vars ?make_id selector change =
-  let change = Modifier.compile ?vars ?filters change in
+  let change = Modifier.compile ?vars ?filters ~verbatim:w.Catalog.verbatim change in
   let selector = Matcher.compile ?vars selector in
   if wanted then Modifier.check_upsert selector;
   match targets w c (query ?sort ~multi selector) with
@@ -166,7 +166,7 @@ let find_and_modify t w c (q : Observer.query) ~upsert:wanted ?filters ?vars ?ma
   | `Remove, None -> (None, None, { matched = 0; modified = 0; upserted = None })
   | `Remove, Some it -> delete t w c it; (Some it.doc, None, { matched = 1; modified = 1; upserted = None })
   | `Update change, _ -> (
-    let change = Modifier.compile ?vars ?filters change in
+    let change = Modifier.compile ?vars ?filters ~verbatim:w.Catalog.verbatim change in
     if wanted then Modifier.check_upsert q.selector;
     match found with
     | Some before ->

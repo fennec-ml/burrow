@@ -11,6 +11,7 @@ type t = {
 let home = "admin"
 let users = "system.users"
 let roles = "system.roles"
+let version = (home, "system.version")
 let id ~db name = db ^ "." ^ name
 
 (* ---- what is written down --------------------------------------------------------------------------------- *)

@@ -71,6 +71,7 @@ let rec save t id =
 
 let sync t = save t (L.newest t.env)
 let confirm t id = if t.durability = Full then save t id
+let durability t = t.durability
 let saving t = Atomic.get t.saving <> None
 
 let backup t ~dir ~compact =

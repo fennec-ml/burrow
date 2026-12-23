@@ -44,6 +44,7 @@ type +'m work = {
   mutable clash : (Query.Key.spec * Bson.t list) option;  (** what the last duplicate was one of: the index and its key *)
   mutable invalid : Bson.t option;  (** the last document that the validation did not take *)
   mutable unchecked : bool;  (** documents are written without validation *)
+  mutable verbatim : bool;  (** empty timestamps in them stay empty *)
 }
   constraint 'm = [< `R | `W ]
 

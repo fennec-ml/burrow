@@ -86,6 +86,9 @@ val invalid : session -> Bson.t option
 val unchecked : session -> (session -> 'a) -> 'a
 (** What the function writes is not validated. *)
 
+val verbatim : session -> (session -> 'a) -> 'a
+(** An empty timestamp in a new document stays one. Otherwise it stands for the time of this moment, as in MongoDB. *)
+
 (** {2 Collections} *)
 
 val collection : t -> string -> collection
@@ -297,6 +300,8 @@ val sync : t -> unit
     ]}
 
     @raise Store.Disk_failed *)
+
+val durability : t -> Store.durability
 
 val has_log : t -> bool
 (** Unless it was opened with [oplog_keep] zero. *)

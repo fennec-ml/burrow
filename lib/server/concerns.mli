@@ -5,11 +5,10 @@
 val check_read : Server.t -> Bson.t -> name:string -> reads:bool -> in_transaction:bool -> unit
 (** @param reads whether it is one of the commands that can have any level *)
 
-type write
+val of_write : Server.t -> Bson.t -> Write_concern.t option
+(** What the command says, or else what counts for all.
+    @raise Query.Refused.Refused before anything is written, for what this server can never do *)
 
-val of_write : Server.t -> Bson.t -> write option
-(** @raise Query.Refused.Refused before anything is written, for what this server can never do *)
-
-val satisfy : write -> Server.t -> string list -> Answer.t
+val satisfy : Write_concern.t -> Server.t -> string list -> Answer.t
 (** After a write to these databases, or to any if the list is empty. A [writeConcernError] if there would have to be more
     members. *)

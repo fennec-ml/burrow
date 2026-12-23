@@ -43,4 +43,26 @@ let%test_unit "without a configuration each client is told where it came by" =
       check_eq "what it says of itself" ~show:Bson.to_string ~equal:Bson.equal ~expected:(get "me" answer) ~got:(get "me" (hello run));
       is "is not written down" "cursor.firstBatch.0.members.0.host" Null (Client.run (server.connect ()) ~db:"local" [ ("find", s "system.replset") ]))
 
+let set what = [ ("setDefaultRWConcern", i 1); ("defaultWriteConcern", d what) ]
+
+let%test_unit "what counts for a write that says nothing" =
+  let dir = directory () and shown = [ ("getDefaultRWConcern", i 1) ] in
+  with_server ~dir ~replica_set:(rs ()) (fun server ->
+      let run = admin server in
+      let first = run shown in
+      is "of a set" "defaultWriteConcern.w" (s "majority") first;
+      is "nobody chose it" "defaultWriteConcernSource" (s "implicit") first;
+      refused 2 (fun () -> run (set [ ("w", i 0) ]));
+      refused 2 (fun () -> run (set [ ("j", yes) ]));
+      (* there is never a second member *)
+      refused 100 (fun () -> run (set [ ("w", i 2) ]));
+      is "there is nothing to forget yet" "defaultWriteConcernSource" (s "implicit") (run (set []));
+      is "is told" "defaultWriteConcern.w" (i 1) (run (set [ ("w", i 1) ]));
+      refused 20 (fun () -> run (set [])));
+  with_server ~dir ~replica_set:(rs ()) (fun server ->
+      let again = admin server shown in
+      is "is kept" "defaultWriteConcern.w" (i 1) again;
+      is "somebody chose it" "defaultWriteConcernSource" (s "global") again);
+  with_server (fun server -> refused 51300 (fun () -> admin server shown); refused 51300 (fun () -> admin server (set [ ("w", i 1) ])))
+
 let () = exit (run ())

@@ -5,14 +5,18 @@ open Query
 
 let unique name = Bson.doc [ (name, Int 1); ("db", Int 1) ]
 
+let by_id id = Bson.doc [ ("_id", String id) ]
+
 let kept (ask : Ask.t) collection =
   let e = Server.get ask.server Accounts.home in
   let c = Engine.collection e collection in
   let name = if collection = Accounts.users then "user" else "role" in
   Engine.ensure_index e c ~name:(name ^ "_1_db_1") ~keys:(unique name) ~unique:true ~sparse:false;
+  (* mongodump and mongorestore take only those along that have this *)
+  let version = by_id "authSchema" in
+  if Kept.find ask.server Accounts.version version = None then
+    Kept.write ask.server Accounts.version ~instead_of:version (Bson.doc [ ("_id", String "authSchema"); ("currentVersion", Int 5) ]);
   (e, c)
-
-let by_id id = Bson.doc [ ("_id", String id) ]
 
 (* reads the document, and writes what has become of it, with nothing between *)
 let change (ask : Ask.t) collection id f =

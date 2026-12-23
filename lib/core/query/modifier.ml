@@ -354,15 +354,15 @@ let operators ?now filters tree (name, (operands : Bson.t)) =
   | v ->
     refuse 9 "Modifiers operate on fields but we found type %s instead. For example: {$mod: {<field>: ...}} not {%s: %s}" (Schema.type_name v) name (Bson.to_string v)
 
-let replace (doc : Bson.t) =
+let replace ?(verbatim = false) (doc : Bson.t) =
   let fields = Bson.fields doc in
   let dollars = List.exists (fun (name, _) -> Bson.is_operator_key name) fields in
   Replacement
     (fun ~insert ->
       if dollars && not insert then scan (fun before name v rest -> if name = "_id" then check_id v else check_name before name v rest) fields;
-      Calendar.stamp doc)
+      if verbatim then doc else Calendar.stamp doc)
 
-let compile ?vars ?filters:(specs = []) (update : Bson.t) =
+let compile ?vars ?filters:(specs = []) ?verbatim (update : Bson.t) =
   match update with
   | Array stages ->
     if specs <> [] then refuse 9 "arrayFilters may not be specified for pipeline-style updates";
@@ -376,7 +376,7 @@ let compile ?vars ?filters:(specs = []) (update : Bson.t) =
       List.iter (fun f -> if not f.used then refuse 9 "The array filter for identifier '%s' was not used in the update" f.identifier) filters;
       let children = match tree with Some (Fields f) -> f.named | _ -> [] in
       Operators { children; guarded = List.exists is_guarded children }
-    | _ -> replace update)
+    | _ -> replace ?verbatim update)
   | _ -> refuse 9 "Update argument must be either an object or an array"
 
 (* ---- a new document ------------------------------------------------------------------------------------------ *)
