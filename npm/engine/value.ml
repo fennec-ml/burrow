@@ -151,10 +151,22 @@ let part names v =
     Bson.Document (List.filter_map field names)
   | _ -> document v
 
-let ordered_part names v =
-  match names with
-  | Some names when one_by_one v -> part (Some (List.filter (fun name -> List.mem name names) (List.map to_text (to_list (keys v))))) v
-  | _ -> document v
+let ordered_part = function
+  | None -> document
+  | Some names ->
+    let wanted = make (expr "Set") [| of_list (List.map text names) |] in
+    let rec go v names i rest =
+      if i < 0 then rest
+      else
+        let name = item names i in
+        let x = if to_bool (meth wanted "has" [| name |]) then get v name else undefined in
+        go v names (i - 1) (if absent x then rest else (to_text name, read ~absent_too:false 2 x) :: rest)
+    in
+    fun v ->
+      if one_by_one v then
+        let names = keys v in
+        Document (go v names (length names - 1) [])
+      else document v
 
 (* ---- to JavaScript ------------------------------------------------------------------------ *)
 

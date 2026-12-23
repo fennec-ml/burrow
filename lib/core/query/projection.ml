@@ -7,7 +7,7 @@ type node =
   | Tree of tree
 
 (* [computes]: a field is made, and so can appear where there was none *)
-and tree = { nodes : (string * node) list; computes : bool }
+and tree = { nodes : (string * node) list; size : int; computes : bool }
 
 (* what becomes of an array once the fields are chosen *)
 type cut = Slice of { skip : int; most : int } | Matched
@@ -21,10 +21,10 @@ type t = {
 
 let missing = Expr.missing
 let computes = function Compute _ -> true | Tree t -> t.computes | Keep | Drop -> false
-let tree nodes = { nodes; computes = List.exists (fun (_, n) -> computes n) nodes }
+let tree nodes = { nodes; size = List.length nodes; computes = List.exists (fun (_, n) -> computes n) nodes }
 let empty = tree []
 let none = { others = true; tree = empty; cuts = []; reads = None }
-let rec find name = function [] -> None | (k, n) :: rest -> if String.equal k name then Some n else find name rest
+let rec find name = function [] -> None | (k, n) :: rest -> if Bson.same_name k name then Some n else find name rest
 
 (* [meets] gets what is left of the path where it runs into another *)
 let rec insert ~meets { nodes; _ } path node =
@@ -51,12 +51,16 @@ type reading = {
 }
 
 let put r path node =
-  let meets rest = refuse (if rest = [] then 31250 else 31249) "Path collision at %s" (String.concat "." path) in
+  let joined = String.concat "." in
+  let meets = function
+    | [] -> refuse 31250 "Path collision at %s" (joined path)
+    | rest -> refuse 31249 "Path collision at %s remaining portion %s" (joined path) (joined rest)
+  in
   r.chosen <- insert ~meets r.chosen path node
 
-let tells r stay ~else_ why = if r.stay = Some (not stay) then refuse else_ "%s projection" why else r.stay <- Some stay
-let includes r = tells r false ~else_:31253 "Cannot do inclusion in exclusion"
-let excludes r = tells r true ~else_:31254 "Cannot do exclusion in inclusion"
+let tells r stay refused = if r.stay = Some (not stay) then refused () else r.stay <- Some stay
+let includes r name = tells r false (fun () -> refuse 31253 "Cannot do inclusion on field %s in exclusion projection" name)
+let excludes r name = tells r true (fun () -> refuse 31254 "Cannot do exclusion on field %s in inclusion projection" name)
 let has_matched r = List.exists (fun (_, cut) -> cut = Matched) r.cut
 
 (* a double loses its fraction and a decimal is rounded; no array has more than a billion elements *)
@@ -80,7 +84,7 @@ let matched r before name (v : Bson.t) =
   if name = "" then refuse 5392900 "Projection on field .$ is invalid";
   let path = before @ Path.names name in
   put r path Keep;
-  includes r;
+  includes r (name ^ ".$");
   r.cut <- (path, Matched) :: r.cut
 
 let element r path (v : Bson.t) =
@@ -108,7 +112,7 @@ let operator r path op operand =
     if not (exists op) then refuse 31325 "Unknown expression %s" op;
     if r.stay = Some true then refuse 31252 "Cannot use expression other than $meta in exclusion projection";
     put r path (compute ());
-    includes r
+    r.stay <- Some false
   in
   match op with
   | "$elemMatch" -> if r.stage then refuse 168 "Cannot use $elemMatch in this context" else element r path operand
@@ -127,7 +131,7 @@ let rec field r before (name, (v : Bson.t)) =
   | Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _ ->
     let path = path () and keep = Expr.truthy v in
     put r path (if keep then Keep else Drop);
-    if path = [ "_id" ] then r.id <- keep else if keep then includes r else excludes r
+    if path = [ "_id" ] then r.id <- keep else if keep then includes r name else excludes r name
   | Document [] -> refuse 51270 "Invalid empty sub-projection: %s" name
   | Document [ (op, operand) ] when Bson.is_operator_key op && not (Path.is_reference (Path.top op)) -> operator r (path ()) op operand
   | Document fields ->
@@ -137,12 +141,14 @@ let rec field r before (name, (v : Bson.t)) =
   | v ->
     let value = r.compute v in
     put r (path ()) (Compute value);
-    tells r false ~else_:31310 "Cannot use an expression in an exclusion"
+    tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
-let computed ?vars ?late e = Expr.run (Expr.compile ?vars ?late e)
+let computed ?(vars = []) ?late () =
+  let vars = Expr.at_one_time vars in
+  fun e -> Expr.run (Expr.compile ~vars ?late e)
 
 let read ~stage ?vars ?late fields =
-  let r = { stage; compute = computed ?vars ?late; chosen = empty; stay = None; cut = []; id = false; element = false } in
+  let r = { stage; compute = computed ?vars ?late (); chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen.nodes <> None then r.chosen else tree (("_id", Keep) :: r.chosen.nodes) in
@@ -195,26 +201,32 @@ let leaves fields =
 let add_fields ?vars ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
-    let leaves = leaves fields in
-    let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (computed ?vars ?late v) in
+    let leaves = leaves fields and compute = computed ?vars ?late () in
+    let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (compute v) in
     { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
 
 (* ---- applying -------------------------------------------------------------------------------------------------------- *)
 
-(* What is kept stays where it was. What is made takes the place of what it replaces, or if the others go it follows what is kept. *)
+(* What is kept stays where it was. What is made takes the place of what it replaces, or if the others go it follows what is kept.
+   When all nodes have met their fields, only the others are left. *)
 let rec fields others tree root kvs =
-  let[@tail_mod_cons] rec go = function
-    | [] -> if tree.computes then (made [@tailcall false]) others tree root kvs else []
-    | ((k, v) as field) :: rest -> (
+  let[@tail_mod_cons] rec go left kvs' =
+    match kvs' with
+    | _ when left = 0 && others -> kvs'
+    | ((k, v) as field) :: rest when left > 0 -> (
       match find k tree.nodes with
-      | None -> if others then field :: go rest else go rest
-      | Some Keep -> field :: go rest
-      | Some Drop -> go rest
-      | Some (Compute _) when not others -> go rest
-      | Some node -> ( match value others node root v with w when w == missing -> go rest | w -> (if w == v then field else (k, w)) :: go rest))
+      | None -> if others then field :: go left rest else go left rest
+      | Some Keep -> field :: go (left - 1) rest
+      | Some Drop -> go (left - 1) rest
+      | Some (Compute _) when not others -> go (left - 1) rest
+      | Some node -> (
+        match value others node root v with
+        | w when w == missing -> go (left - 1) rest
+        | w -> (if w == v then field else (k, w)) :: go (left - 1) rest))
+    | _ -> if tree.computes then (made [@tailcall false]) others tree root (if left = tree.size then [] else kvs) else []
   in
-  go kvs
+  go tree.size kvs
 
 and made others tree root kvs =
   List.filter_map
@@ -237,7 +249,7 @@ and inside others tree root (v : Bson.t) =
   | _ when tree.computes -> Document (fields others tree root [])
   | v -> if others then v else missing
 
-let rec take n = function x :: l when n > 0 -> x :: take (n - 1) l | _ -> []
+let[@tail_mod_cons] rec take n = function x :: l when n > 0 -> x :: take (n - 1) l | _ -> []
 let rec drop n = function _ :: l when n > 0 -> drop (n - 1) l | l -> l
 
 (* [f] gets the first array on the path, and what is left of the path there *)
@@ -266,7 +278,45 @@ let apply ?position t (doc : Bson.t) =
     List.fold_left (cut position) (if t.others && t.tree.nodes = [] then doc else Document (fields t.others t.tree doc kvs)) t.cuts
   | v -> v
 
+(* ---- several $addFields, one after the other ------------------------------------------------------------------------------ *)
+
+(* It stands where one of them found nothing for a field, until another one sets it there or the last one is done. *)
+let hole = Bson.String "nothing yet"
+
+let rec with_holes tree =
+  let node = function
+    | Compute f -> Compute (fun root -> match f root with v when v == missing -> hole | v -> v)
+    | Tree tree -> Tree (with_holes tree)
+    | node -> node
+  in
+  { tree with nodes = List.map (fun (name, n) -> (name, node n)) tree.nodes }
+
+let rec has_hole : Bson.t -> bool = function
+  | Document kvs -> List.exists (fun (_, v) -> v == hole || has_hole v) kvs
+  | Array l -> List.exists has_hole l
+  | _ -> false
+
+let rec closed (v : Bson.t) : Bson.t =
+  match v with
+  | Document kvs when has_hole v -> Document (List.filter_map (fun (k, v) -> if v == hole then None else Some (k, closed v)) kvs)
+  | Array l when has_hole v -> Array (List.map closed l)
+  | v -> v
+
+let in_turn ts =
+  let names = List.concat_map (fun t -> List.map fst t.tree.nodes) ts in
+  if List.compare_lengths (List.sort_uniq String.compare names) names = 0 then fun doc -> List.fold_left (fun doc t -> apply t doc) doc ts
+  else
+    let set doc tree = Bson.Document (fields true tree (closed doc) (Bson.fields doc)) in
+    let trees = List.map (fun t -> with_holes t.tree) ts in
+    fun doc -> closed (List.fold_left set doc trees)
+
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
+
+let position t selector =
+  if not (positional t) then Fun.const None
+  else if Matcher.is_of_fields (Lazy.force selector) then Matcher.position (Lazy.force selector)
+  else refuse 224 "$expr and $jsonSchema are not allowed with a positional projection"
+
 let fields t = t.reads
 let shows t name = match find name t.tree.nodes with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree.nodes with None -> t.others | Some Keep -> true | Some _ -> false

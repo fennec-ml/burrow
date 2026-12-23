@@ -3,6 +3,7 @@
 type 'a t = {
   later : bool;
   most : int;
+  prefix : 'a -> int;
   compare : 'a -> 'a -> int;
   mutable best : 'a list;
   mutable fresh : 'a list;
@@ -10,7 +11,7 @@ type 'a t = {
   mutable last : 'a option;
 }
 
-let make ?(later = false) most compare = { later; most; compare; best = []; fresh = []; waiting = 0; last = None }
+let make ?(later = false) ?(prefix = Fun.const 0) most compare = { later; most; prefix; compare; best = []; fresh = []; waiting = 0; last = None }
 
 (* Documents often come by in the order that is asked for, or in the opposite one, and a look tells. *)
 let in_order t fresh =
@@ -18,7 +19,7 @@ let in_order t fresh =
   let as_equals, other = if t.later then (fresh, List.rev fresh) else (List.rev fresh, fresh) in
   if goes ~equal:true as_equals then as_equals
   else if goes ~equal:false other then other
-  else List.stable_sort t.compare as_equals
+  else Array.to_list (Merge_sort.by ~prefix:t.prefix t.compare (Array.of_list as_equals))
 
 (* the first so many of both; of equals those of [a] go first *)
 let[@tail_mod_cons] rec merged t most a b =

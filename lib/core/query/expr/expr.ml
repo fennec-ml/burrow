@@ -5,7 +5,7 @@ type nonrec vars = vars
 
 (* ---- paths ------------------------------------------------------------------------- *)
 
-let rec field name = function [] -> missing | (k, v) :: rest -> if String.equal k name then v else field name rest
+let rec field name = function [] -> missing | (k, v) :: rest -> if Bson.same_name k name then v else field name rest
 
 (* through arrays: what each document in them has there *)
 let rec at names (v : Bson.t) =
@@ -26,19 +26,28 @@ let along names = function
   | Constant v -> Constant (at names v)
   | Computed f -> ( match names with [] -> Computed f | _ -> Computed (fun env -> at names (f env)))
 
+(* The clock is asked once, when the time is first wanted. *)
+let at_one_time vars = if List.mem_assoc "NOW" vars then vars else ("NOW", ref missing) :: vars
+
+let now scope =
+  let time = List.assoc "NOW" scope.vars in
+  match !time with
+  | Date ms -> ms
+  | _ -> let ms = !Calendar.now () in time := Date ms; ms
+
 let variable scope name =
-  match (List.assoc_opt name scope.locals, List.assoc_opt name scope.vars) with
-  | Some t, _ ->
+  match List.assoc_opt name scope.locals with
+  | Some t ->
     scope.frame.used <- t :: scope.frame.used;
     t
-  | None, Some cell -> Computed (fun _ -> !cell)
-  | None, None -> (
-    match name with
-    | "ROOT" | "CURRENT" -> Computed (fun env -> env.root)
-    | "REMOVE" -> Constant missing
-    | "NOW" -> Constant (Date (!Calendar.now ()))
-    | "CLUSTER_TIME" -> Constant (Timestamp { t = Int64.to_int (Int64.div (!Calendar.now ()) 1000L); i = 1 })
-    | "USER_ROLES" -> Constant (Array [])
+  | None -> (
+    match (name, List.assoc_opt name scope.vars) with
+    | "NOW", _ -> Constant (Date (now scope))
+    | _, Some cell -> Computed (fun _ -> !cell)
+    | ("ROOT" | "CURRENT"), None -> if Scored.is_known scope.vars then Computed (fun env -> Scored.bare env.root) else Computed (fun env -> env.root)
+    | "REMOVE", None -> Constant missing
+    | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
+    | "USER_ROLES", None -> Constant (Array [])
     | _ -> refuse 17276 "there is no variable '%s'" name)
 
 let path scope s =
@@ -100,21 +109,23 @@ type t = { term : Term.t; size : int }
 
 let compile ?(vars = []) ?(late = false) e =
   let frame = { size = 0; failed = None; used = [] } in
-  let term = build { vars; locals = []; depth = 0; late; frame; build } e in
+  let term = build { vars = at_one_time vars; locals = []; depth = 0; late; frame; build } e in
   Option.iter raise frame.failed;
   { term; size = frame.size }
 
-let run { term; size } root = value { root; slots = (if size = 0 then [||] else Array.make size missing) } term
+let run { term; size } root = value { root; slots = (if size = 0 then [||] else Array.make size missing); turns = 0 } term
 let missing = missing
 let truthy = truthy
 
 (* It is enough to look at the text of an expression: what is no path is a constant, or the name of something. *)
 let fields e =
   let exception Whole in
+  (* [$redact] descends into all of it *)
+  let is_whole s = List.exists (fun variable -> String.starts_with ~prefix:variable s) [ "$$ROOT"; "$$CURRENT"; "$$DESCEND" ] in
   let add name found = let top = Path.top name in if List.mem top found then found else top :: found in
   let rec go found (e : Bson.t) =
     match e with
-    | String s when String.starts_with ~prefix:"$$ROOT" s || String.starts_with ~prefix:"$$CURRENT" s -> raise Whole
+    | String s when is_whole s -> raise Whole
     | String s when Bson.is_operator_key s && not (String.starts_with ~prefix:"$$" s) -> add (String.sub s 1 (String.length s - 1)) found
     | Array l -> List.fold_left go found l
     | Document d ->

@@ -42,6 +42,8 @@ let%test_unit "any two values, and what follows them" =
     let x = Key_codec.encode a and y = Key_codec.encode b in
     if sign (String.compare x y) <> sign (Bson.compare a b) then
       fail (Printf.sprintf "%s and %s are %d but %s and %s" (Bson.to_string a) (Bson.to_string b) (Bson.compare a b) (hex x) (hex y));
+    let rough = Int.compare (Bson.prefix a) (Bson.prefix b) in
+    if rough <> 0 && sign rough <> sign (Bson.compare a b) then fail (Printf.sprintf "the prefixes of %s and %s" (Bson.to_string a) (Bson.to_string b));
     if x <> y && (String.starts_with ~prefix:x y || String.starts_with ~prefix:y x) then
       fail (Printf.sprintf "%s begins %s" (Bson.to_string a) (Bson.to_string b));
     if sign (String.compare (Key_codec.complement x) (Key_codec.complement y)) <> sign (Bson.compare b a) then fail "turned around"

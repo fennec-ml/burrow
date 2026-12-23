@@ -1,0 +1,279 @@
+# Arrays, sets and objects, asked like numbers.txt.
+
+# from the end with negative numbers; what lies outside is empty or missing
+{"$slice":["$list",-2,1]}
+=> {"v":[{"$numberInt":"1"}],"t":"array"}
+{"$slice":["$list",-9,1]}
+=> {"v":[{"$numberInt":"3"}],"t":"array"}
+{"$slice":["$list",9,1]}
+=> {"v":[],"t":"array"}
+{"$slice":["$list",1,0]}
+=> {"error":{"$numberInt":"28729"}}
+{"$slice":["$list",1,-1]}
+=> {"error":{"$numberInt":"28729"}}
+{"$slice":["$list",1.5]}
+=> {"error":{"$numberInt":"28726"}}
+{"$slice":["$list","$nope"]}
+=> {"v":null,"t":"null"}
+{"$slice":["$one",1]}
+=> {"error":{"$numberInt":"28724"}}
+{"$arrayElemAt":["$list",{"$numberLong":"1"}]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$arrayElemAt":["$list",1.5]}
+=> {"error":{"$numberInt":"28691"}}
+{"$arrayElemAt":["$nope",0]}
+=> {"v":null,"t":"null"}
+{"$arrayElemAt":["$one",0]}
+=> {"error":{"$numberInt":"28689"}}
+{"$last":[[]]}
+=> {"t":"missing"}
+{"$first":"$one"}
+=> {"error":{"$numberInt":"28689"}}
+{"$firstN":{"input":"$list","n":1.5}}
+=> {"error":{"$numberInt":"5787903"}}
+{"$firstN":{"input":"$list","n":0}}
+=> {"error":{"$numberInt":"5787908"}}
+{"$lastN":{"input":"$nope","n":1}}
+=> {"error":{"$numberInt":"5788200"}}
+{"$size":"$one"}
+=> {"error":{"$numberInt":"17124"}}
+# which of equal values it is can be seen by its type
+{"$maxN":{"input":[1,{"$numberLong":"1"},2,3],"n":3}}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"2"},{"$numberLong":"1"}],"t":"array"}
+{"$minN":{"input":[1,{"$numberLong":"1"},{"$numberLong":"2"},2],"n":3}}
+=> {"v":[{"$numberInt":"1"},{"$numberLong":"1"},{"$numberLong":"2"}],"t":"array"}
+{"$maxN":{"input":["a",null,2,"$nope"],"n":3}}
+=> {"v":["a",{"$numberInt":"2"}],"t":"array"}
+{"$sortArray":{"input":[{"$numberLong":"2"},"b",null,2,{"a":1},[1],true,"$when"],"sortBy":1}}
+=> {"v":[null,{"$numberLong":"2"},{"$numberInt":"2"},"b",{"a":{"$numberInt":"1"}},[{"$numberInt":"1"}],true,{"$date":{"$numberLong":"1772600767089"}}],"t":"array"}
+{"$sortArray":{"input":[{"a":[3,1]},{"a":2},{"b":1},{"a":[]},5],"sortBy":{"a":-1}}}
+=> {"v":[{"a":[{"$numberInt":"3"},{"$numberInt":"1"}]},{"a":[]},{"a":{"$numberInt":"2"}},{"b":{"$numberInt":"1"}},{"$numberInt":"5"}],"t":"array"}
+{"$sortArray":{"input":[{"a":{"b":2},"c":1},{"a":{"b":1},"c":1}],"sortBy":{"c":1,"a.b":1}}}
+=> {"v":[{"a":{"b":{"$numberInt":"1"}},"c":{"$numberInt":"1"}},{"a":{"b":{"$numberInt":"2"}},"c":{"$numberInt":"1"}}],"t":"array"}
+{"$sortArray":{"input":"$list","sortBy":2}}
+=> {"error":{"$numberInt":"2942506"}}
+{"$sortArray":{"input":"$list","sortBy":{}}}
+=> {"error":{"$numberInt":"2942505"}}
+{"$sortArray":{"input":"$nope","sortBy":1}}
+=> {"v":null,"t":"null"}
+# places in an array
+{"$in":["$nope",[null]]}
+=> {"v":false,"t":"bool"}
+{"$in":[1,[{"$numberDecimal":"1.0"}]]}
+=> {"v":true,"t":"bool"}
+{"$in":[1,"$nope"]}
+=> {"error":{"$numberInt":"40081"}}
+{"$in":["$list",["$list"]]}
+=> {"v":true,"t":"bool"}
+{"$indexOfArray":[[1,2,1],1,1]}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+{"$indexOfArray":[[1,2,1],1,1,2]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$indexOfArray":[[1,2,1],1,2,1]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$indexOfArray":[[1,2,1],1,-1]}
+=> {"error":{"$numberInt":"9711601"}}
+{"$indexOfArray":["$nope",1]}
+=> {"v":null,"t":"null"}
+{"$indexOfArray":["$one",1]}
+=> {"error":{"$numberInt":"40090"}}
+{"$indexOfArray":[[null],"$nope"]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+# whole numbers from one to another
+{"$range":[0,3]}
+=> {"v":[{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"2"}],"t":"array"}
+{"$range":[0,3,-1]}
+=> {"v":[],"t":"array"}
+{"$range":[0,3,0]}
+=> {"error":{"$numberInt":"34449"}}
+{"$range":[0,{"$numberDouble":"2.0"}]}
+=> {"v":[{"$numberInt":"0"},{"$numberInt":"1"}],"t":"array"}
+{"$range":[0,2.5]}
+=> {"error":{"$numberInt":"34446"}}
+{"$range":["x",3]}
+=> {"error":{"$numberInt":"34443"}}
+{"$range":[0,{"$numberLong":"3000000000"}]}
+=> {"error":{"$numberInt":"34446"}}
+# loops
+{"$map":{"input":"$list","in":{"$add":["$$this",1]}}}
+=> {"v":[{"$numberInt":"4"},{"$numberInt":"2"},{"$numberInt":"3"}],"t":"array"}
+{"$map":{"input":"$list","as":"x","arrayIndexAs":"i","in":["$$i","$$x"]}}
+=> {"v":[[{"$numberInt":"0"},{"$numberInt":"3"}],[{"$numberInt":"1"},{"$numberInt":"1"}],[{"$numberInt":"2"},{"$numberInt":"2"}]],"t":"array"}
+{"$map":{"input":"$list","in":"$nope"}}
+=> {"v":[null,null,null],"t":"array"}
+{"$map":{"input":"$nope","in":1}}
+=> {"v":null,"t":"null"}
+{"$map":{"input":"$one","in":1}}
+=> {"error":{"$numberInt":"16883"}}
+{"$map":{"input":"$list","as":"X","in":1}}
+=> {"error":{"$numberInt":"9"}}
+{"$map":{"input":"$list","as":"x","in":"$$this"}}
+=> {"error":{"$numberInt":"17276"}}
+{"$filter":{"input":"$list","cond":"$$this","limit":0}}
+=> {"error":{"$numberInt":"327392"}}
+{"$filter":{"input":"$list","cond":true,"limit":"$nope"}}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"1"},{"$numberInt":"2"}],"t":"array"}
+{"$filter":{"input":"$list","cond":true,"limit":{"$numberLong":"2"}}}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"1"}],"t":"array"}
+{"$filter":{"input":"$one","cond":true}}
+=> {"error":{"$numberInt":"28651"}}
+{"$reduce":{"input":"$list","initialValue":[],"in":{"$concatArrays":[["$$this"],"$$value"]}}}
+=> {"v":[{"$numberInt":"2"},{"$numberInt":"1"},{"$numberInt":"3"}],"t":"array"}
+{"$reduce":{"input":"$nope","initialValue":0,"in":1}}
+=> {"v":null,"t":"null"}
+{"$reduce":{"input":[],"initialValue":"$nope","in":1}}
+=> {"t":"missing"}
+{"$reduce":{"input":"$list","initialValue":0}}
+=> {"error":{"$numberInt":"40079"}}
+# side by side
+{"$zip":{"inputs":["$list",["a"]]}}
+=> {"v":[[{"$numberInt":"3"},"a"]],"t":"array"}
+{"$zip":{"inputs":["$list",["a"]],"useLongestLength":true}}
+=> {"v":[[{"$numberInt":"3"},"a"],[{"$numberInt":"1"},null],[{"$numberInt":"2"},null]],"t":"array"}
+{"$zip":{"inputs":["$list","$nope"]}}
+=> {"v":null,"t":"null"}
+{"$zip":{"inputs":["$list","$one"]}}
+=> {"error":{"$numberInt":"34468"}}
+{"$zip":{"inputs":["$list"],"defaults":[0]}}
+=> {"error":{"$numberInt":"34466"}}
+{"$zip":{"inputs":["$list"],"useLongestLength":true,"defaults":[0,1]}}
+=> {"error":{"$numberInt":"34467"}}
+{"$zip":{"inputs":[]}}
+=> {"error":{"$numberInt":"34465"}}
+{"$concatArrays":[]}
+=> {"v":[],"t":"array"}
+{"$concatArrays":["$list","$one"]}
+=> {"error":{"$numberInt":"28664"}}
+{"$concatArrays":["$nope","$one"]}
+=> {"v":null,"t":"null"}
+{"$reverseArray":"$nope"}
+=> {"v":null,"t":"null"}
+{"$reverseArray":"$one"}
+=> {"error":{"$numberInt":"34435"}}
+# sets are sorted, each value once; the order of what is in a value counts
+{"$setUnion":["$list",["b",null,"a",3]]}
+=> {"v":[null,{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},"a","b"],"t":"array"}
+{"$setUnion":["$list","$nope"]}
+=> {"v":null,"t":"null"}
+{"$setUnion":["$list","$one"]}
+=> {"error":{"$numberInt":"17043"}}
+{"$setDifference":[[3,1,1,2,3],[2]]}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"1"}],"t":"array"}
+{"$setIntersection":[[[1,2],[2,1]],[[2,1]]]}
+=> {"v":[[{"$numberInt":"2"},{"$numberInt":"1"}]],"t":"array"}
+{"$setIntersection":[]}
+=> {"v":[],"t":"array"}
+{"$setEquals":["$list","$nope"]}
+=> {"error":{"$numberInt":"17044"}}
+{"$setIsSubset":[[1,1],[1]]}
+=> {"v":true,"t":"bool"}
+{"$setIsSubset":["$nope",[1]]}
+=> {"error":{"$numberInt":"17046"}}
+{"$allElementsTrue":[[]]}
+=> {"v":true,"t":"bool"}
+{"$anyElementTrue":[["$nope"]]}
+=> {"v":false,"t":"bool"}
+{"$anyElementTrue":["$nope"]}
+=> {"error":{"$numberInt":"17041"}}
+{"$anyElementTrue":"$list"}
+=> {"v":true,"t":"bool"}
+# objects: the last value of a name counts, at the place of the first
+{"$arrayToObject":[[["a",1],["b",2],["a",3]]]}
+=> {"v":{"a":{"$numberInt":"3"},"b":{"$numberInt":"2"}},"t":"object"}
+{"$arrayToObject":[[{"k":"a","v":1},["b",2]]]}
+=> {"error":{"$numberInt":"40391"}}
+{"$arrayToObject":[[["a",1],{"k":"b","v":2}]]}
+=> {"error":{"$numberInt":"40396"}}
+{"$arrayToObject":[[["a"]]]}
+=> {"error":{"$numberInt":"40397"}}
+{"$arrayToObject":[[[1,2]]]}
+=> {"error":{"$numberInt":"40395"}}
+{"$arrayToObject":[[{"k":"a"}]]}
+=> {"error":{"$numberInt":"40392"}}
+{"$arrayToObject":[[{"k":"a","w":1}]]}
+=> {"error":{"$numberInt":"40393"}}
+{"$arrayToObject":"$nope"}
+=> {"v":null,"t":"null"}
+{"$arrayToObject":"$one"}
+=> {"error":{"$numberInt":"40386"}}
+{"$objectToArray":"$nope"}
+=> {"v":null,"t":"null"}
+{"$objectToArray":"$list"}
+=> {"error":{"$numberInt":"40390"}}
+{"$mergeObjects":[{"a":1,"b":2},null,{"b":"$nope","c":3,"a":4}]}
+=> {"v":{"a":{"$numberInt":"4"},"b":{"$numberInt":"2"},"c":{"$numberInt":"3"}},"t":"object"}
+{"$mergeObjects":"$objs"}
+=> {"error":{"$numberInt":"40400"}}
+{"$mergeObjects":[]}
+=> {"v":{},"t":"object"}
+{"$mergeObjects":["$obj",1]}
+=> {"error":{"$numberInt":"40400"}}
+{"$getField":{"field":"a.b","input":{"$setField":{"field":"a.b","input":{},"value":1}}}}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$getField":{"field":{"$literal":"$x"},"input":{"$literal":{"$x":1}}}}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$getField":{"field":"x","input":"$one"}}
+=> {"t":"missing"}
+{"$getField":{"field":1,"input":"$obj"}}
+=> {"error":{"$numberInt":"3041704"}}
+{"$getField":{"field":"$word"}}
+=> {"error":{"$numberInt":"3041703"}}
+{"$setField":{"field":"x","input":null,"value":1}}
+=> {"v":null,"t":"null"}
+{"$setField":{"field":"x","input":"$one","value":1}}
+=> {"error":{"$numberInt":"4161105"}}
+{"$setField":{"field":"$word","input":"$obj","value":1}}
+=> {"error":{"$numberInt":"4161108"}}
+{"$setField":{"field":{},"input":"$obj","value":1}}
+=> {"error":{"$numberInt":"4161107"}}
+{"$setField":{"field":"x","input":"$obj"}}
+=> {"error":{"$numberInt":"4161103"}}
+{"$unsetField":{"field":"nope","input":"$obj"}}
+=> {"v":{"x":{"$numberInt":"1"},"y":{"z":{"$numberInt":"2"}}},"t":"object"}
+{"$bsonSize":"$one"}
+=> {"error":{"$numberInt":"31393"}}
+{"$bsonSize":"$nope"}
+=> {"v":null,"t":"null"}
+{"$binarySize":"aé"}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$binarySize":"$list"}
+=> {"error":{"$numberInt":"51276"}}
+# the middle, and what so many of a hundred are not larger than
+{"$median":{"input":["a",3,1,null],"method":"approximate"}}
+=> {"v":{"$numberDouble":"1.0"},"t":"double"}
+{"$median":{"input":[],"method":"approximate"}}
+=> {"v":null,"t":"null"}
+{"$percentile":{"input":"$list","p":[0,0.34,1],"method":"approximate"}}
+=> {"v":[{"$numberDouble":"1.0"},{"$numberDouble":"2.0"},{"$numberDouble":"3.0"}],"t":"array"}
+{"$percentile":{"input":"$one","p":[1.5],"method":"approximate"}}
+=> {"error":{"$numberInt":"7750303"}}
+{"$percentile":{"input":"$list","p":[0.5],"method":"exact"}}
+=> {"error":{"$numberInt":"2"}}
+# numbers that lead to a shard, and marks of texts
+{"$toHashedIndexKey":"$one"}
+=> {"v":{"$numberLong":"5902408780260971510"},"t":"long"}
+{"$toHashedIndexKey":{"$numberDouble":"1.9"}}
+=> {"v":{"$numberLong":"5902408780260971510"},"t":"long"}
+{"$toHashedIndexKey":"$nope"}
+=> {"v":{"$numberLong":"2338878944348059895"},"t":"long"}
+{"$toHashedIndexKey":"$obj"}
+=> {"v":{"$numberLong":"8268851237486005600"},"t":"long"}
+{"$hexHash":{"input":"abc","algorithm":"md5"}}
+=> {"v":"900150983CD24FB0D6963F7D28E17F72","t":"string"}
+{"$hash":{"input":"abc","algorithm":"xxh64"}}
+=> {"v":{"$binary":{"base64":"RLws9a13CZk=","subType":"00"}},"t":"binData"}
+{"$hexHash":{"input":"abc","algorithm":"sha256"}}
+=> {"v":"BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD","t":"string"}
+{"$hexHash":{"input":"$nope","algorithm":"sha256"}}
+=> {"v":null,"t":"null"}
+{"$hexHash":{"input":"abc","algorithm":"crc"}}
+=> {"error":{"$numberInt":"10754002"}}
+# how close two lists of numbers are to each other
+{"$similarityDotProduct":[[1,2],[3,4]]}
+=> {"v":{"$numberDouble":"11.0"},"t":"double"}
+{"$similarityEuclidean":{"vectors":[[1,2],[4,6]],"score":true}}
+=> {"v":{"$numberDouble":"0.16666666666666666"},"t":"double"}
+{"$similarityCosine":[[1,0],[1,2,3]]}
+=> {"error":{"$numberInt":"10413202"}}
+{"$similarityCosine":[["a"],[1]]}
+=> {"error":{"$numberInt":"10413203"}}

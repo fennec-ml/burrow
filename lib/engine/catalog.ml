@@ -4,6 +4,7 @@ type index = {
   mutable arrays : int list;
   mutable cut : bool;
   mutable ready : bool;
+  mutable building : Filling.t option;
 }
 
 type collection = {
@@ -130,6 +131,8 @@ let forget c =
   c.uuid <- new_uuid ();
   c.long_ids <- false
 
+let filling ~ready = if ready then None else Some (Filling.create ())
+
 let load t txn =
   t.generation <- generation t.meta txn;
   let flag doc name = Bson.get_bool doc name = Some true in
@@ -160,7 +163,8 @@ let load t txn =
         let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
         let table = Option.get (Store.existing txn (index_table coll spec.name)) in
         let arrays = List.map (function Bson.Int n -> n | _ -> 0) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
-        indexes := { spec; table; arrays; cut = flag flags "cut"; ready = flag flags "ready" } :: !indexes)
+        let ready = flag flags "ready" in
+        indexes := { spec; table; arrays; cut = flag flags "cut"; ready; building = filling ~ready } :: !indexes)
     (entries "i");
   List.iter (fun (c, indexes) -> c.indexes <- List.rev !indexes) listed;
   Names.iter (fun _ c -> if List.exists (fun (l, _) -> l == c) listed then c.listed <- true else forget c) (Atomic.get t.collections)
@@ -214,7 +218,7 @@ let copy (w : [ `W ] work) from into =
   Store.clear w.txn into;
   Seq.iter (fun (key, data) -> Store.put w.txn into key data) (Store.entries_of w.txn from Store.everything)
 
-(* [into] is not listed, or dropped in the same transaction *)
+(* The indexes are usable, and [into] is not listed, or dropped in the same transaction. *)
 let rename t w c into =
   let records = Store.db w.txn (records_table into.name) in
   Option.iter (fun from -> copy w from records) (table w c);
@@ -224,8 +228,8 @@ let rename t w c into =
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
-    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:i.ready;
-    { i with table }
+    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:true;
+    { i with table; ready = true }
   in
   let indexes = List.map index c.indexes in
   drop t w c;
@@ -291,7 +295,7 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   Store.clear w.txn table;
   let arrays = List.map (fun _ -> 0) spec.fields in
   save_index t w c spec ~arrays ~cut:false ~ready;
-  let index = { spec; table; arrays; cut = false; ready = false } in
+  let index = { spec; table; arrays; cut = false; ready = false; building = filling ~ready } in
   set_indexes w c (c.indexes @ [ index ]);
   (* others may not ask it before it is on disk *)
   if ready then begin

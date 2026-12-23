@@ -51,7 +51,7 @@ let open_stream t names ~after =
 (* What it means for the collection, if anything: when a document is gone by the time it is looked up, that is what comes next. *)
 let news event ~at =
   let id = Option.bind (Bson.get event "documentKey") (fun key -> Bson.get key "_id") in
-  let written is_new after = Option.map (fun id -> Live.Written { at; id; place = Observer.nowhere; is_new; before = None; after }) id in
+  let written is_new after = Option.map (fun id -> Live.Written (at, [ { id; place = Observer.nowhere; is_new; before = None; after } ])) id in
   match (Bson.get_string event "operationType", Bson.get event "fullDocument") with
   | Some "insert", (Some (Document _) as doc) -> written true doc
   | Some ("update" | "replace"), (Some (Document _) as doc) -> written false doc

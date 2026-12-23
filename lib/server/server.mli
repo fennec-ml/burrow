@@ -22,6 +22,8 @@ type t = {
   snapshots : Snapshots.t;
   ways : (string, Transaction.way) Hashtbl.t;
   counts : Counts.t;
+  uses : Index_uses.t;
+  profiles : Profiles.t;
   mutable top : Top.t option;  (** once somebody has asked for it *)
   ending : unit Eio.Promise.t;  (** once it is resolved nobody comes in any more, and connections end after their next answer *)
   end_ : unit Eio.Promise.u;
@@ -29,7 +31,7 @@ type t = {
 
 val make :
   sw:Eio.Switch.t -> read_only:bool -> max_message_bytes:int -> most_connections:int -> accounts:Accounts.t -> tuning:Tuning.t ->
-  ?replica_set:Replica_set.t -> ?program:Program.t -> test_commands:bool -> Databases.t -> t
+  profiling:Profiles.settings -> ?replica_set:Replica_set.t -> ?program:Program.t -> test_commands:bool -> Databases.t -> t
 
 (** {1 Databases} *)
 
@@ -39,7 +41,8 @@ val find : t -> string -> Engine.t option
 
 val get : t -> string -> Engine.t
 val way : t -> string -> Transaction.way
-val each_database : t -> (Engine.t -> unit) -> unit
+val dropped : t -> string -> Engine.t -> unit
+(** To be called once there are no collections in it any more. *)
 
 (** {1 What ends} *)
 

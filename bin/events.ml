@@ -53,9 +53,15 @@ let log log (e : Burrow_server.Event.t) =
   | Denied { command; db } ->
     let why = Printf.sprintf "not authorized on %s to execute command %s" db command in
     say "ACCESS" 20436 "Checking authorization failed" (who e @ [ ("error", Document [ ("code", Int 13); ("codeName", String "Unauthorized"); ("errmsg", String why) ]) ])
-  | Slow { db; seconds; asked; _ } ->
+  | Slow { db; seconds; asked; origin; plan; keys; documents; returned; error; _ } ->
+    let given name f = Option.fold ~none:[] ~some:(fun v -> [ (name, f v) ]) in
+    let examined plan = [ ("planSummary", String plan); ("keysExamined", Int keys); ("docsExamined", Int documents) ] in
+    let failure (code, why) = [ ("ok", Int 0); ("errMsg", String why); ("errName", String (Burrow_server.error_name code)); ("errCode", Int code) ] in
     say "COMMAND" 51803 "Slow query"
-      [ ("type", String "command"); ("ns", String (namespace db asked)); ("command", brief asked); ("remote", String e.peer); ("durationMillis", Int (int_of_float (seconds *. 1000.))) ]
+      ([ ("type", String "command"); ("ns", String (namespace db asked)); ("command", brief asked) ]
+      @ given "originatingCommand" brief origin @ Option.fold ~none:[] ~some:examined plan
+      @ given "nreturned" (fun n -> Int n) returned @ Option.fold ~none:[] ~some:failure error
+      @ [ ("remote", String e.peer); ("durationMillis", Int (int_of_float (seconds *. 1000.))) ])
   | Failed { command; db; error = e } ->
     say ~severity:Error "COMMAND" 5 "A command went wrong, which is a mistake in Burrow" [ ("command", String command); ("db", String db); ("error", String (error e)) ]
   | Configured { first; configuration } ->

@@ -6,7 +6,11 @@
     ]} *)
 
 type parts = { year : int; month : int; day : int; hour : int; minute : int; second : int; millisecond : int }
-type zone = int64 -> int64  (** the milliseconds a zone is ahead of UTC at a time *)
+
+type zone = {
+  ahead : int64 -> int;  (** by how many milliseconds its clocks are ahead of UTC at a time *)
+  is_summer : int64 -> bool;  (** whether they show summer time then *)
+}
 
 val utc : zone
 
@@ -34,9 +38,10 @@ val parts : zone -> int64 -> parts
 val of_parts : zone -> parts -> int64
 (** A month 13 is January of the next year, and so on for every part. *)
 
-val global : zone -> int64 -> int64
-(** When clocks in the zone show a time, which is given as if it were in UTC. Of two such times it is the later; if there is none, because
-    clocks were put forward, it is what they would have shown without that. *)
+val global : from:int64 -> zone -> int64 -> int64
+(** When clocks in the zone show a time, which is given as if it were in UTC. If they do so twice, because summer ends, it is the one that
+    is in summer or not just as [from] is: the date that something is added to, or 1970-01-01 for one that is made of its parts. If they
+    never do, because they were put forward, it is what they would have shown without that. *)
 
 val days_of : int -> int -> int -> int
 (** [days_of year month day]: how many days that is after 1970-01-01. *)

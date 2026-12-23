@@ -8,34 +8,36 @@ let l = Bson.array
 let check_eq = Hunt_unit.check_eq
 
 (* someone who observes, with what he has been told of. Being told of what cannot be is an error *)
-type view = { query : Backend.query; shown : (string, Bson.t) Hashtbl.t; stop : unit -> unit }
+type view = { query : Backend.query; shown : (string, Bson.t) Hashtbl.t; told : int ref; stop : unit -> unit }
 
 let by_fields c query =
-  let shown = Hashtbl.create 16 in
+  let shown = Hashtbl.create 16 and told = ref 0 in
   let known id = if not (Hashtbl.mem shown id) then Hunt_unit.check (id ^ " is known") false in
   let h =
     C.observe_changes (C.of_query c query)
-      ~added:(fun id doc -> Hunt_unit.check (id ^ " is new") (not (Hashtbl.mem shown id)); Hashtbl.replace shown id doc)
+      ~added:(fun id doc -> incr told; Hunt_unit.check (id ^ " is new") (not (Hashtbl.mem shown id)); Hashtbl.replace shown id doc)
       ~changed:(fun id set cleared ->
+        incr told;
         known id;
         Hashtbl.replace shown id (Query.Diff.merge_doc (Hashtbl.find shown id) ~updated:(Bson.fields set) ~removed:cleared))
-      ~removed:(fun id -> known id; Hashtbl.remove shown id)
+      ~removed:(fun id -> incr told; known id; Hashtbl.remove shown id)
       ()
   in
-  { query; shown; stop = h.stop }
+  { query; shown; told; stop = h.stop }
 
 let by_document c query =
-  let shown = Hashtbl.create 16 in
+  let shown = Hashtbl.create 16 and told = ref 0 in
   let h =
     C.observe (C.of_query c query)
-      ~added:(fun doc -> Hashtbl.replace shown (Query.Diff.doc_id doc) doc)
+      ~added:(fun doc -> incr told; Hashtbl.replace shown (Query.Diff.doc_id doc) doc)
       ~changed:(fun now was ->
+        incr told;
         Hunt_unit.check "as it was" (Bson.same was (Hashtbl.find shown (Query.Diff.doc_id was)));
         Hashtbl.replace shown (Query.Diff.doc_id now) now)
-      ~removed:(fun was -> Hashtbl.remove shown (Query.Diff.doc_id was))
+      ~removed:(fun was -> incr told; Hashtbl.remove shown (Query.Diff.doc_id was))
       ()
   in
-  { query; shown; stop = h.stop }
+  { query; shown; told; stop = h.stop }
 
 let sorted doc = Bson.to_string (Document (List.sort compare (List.remove_assoc "_id" (Bson.fields doc))))
 let state view = List.sort compare (Hashtbl.fold (fun id doc all -> (id, sorted doc) :: all) view.shown [])
@@ -51,7 +53,11 @@ let queries =
     q ~selector:(d [ ("room", i 2) ]) ~sort:(d [ ("n", i 1); ("m", i (-1)) ]) ~limit:15 ~fields:(d [ ("m", i 1) ]) ();
     q ~selector:(d [ ("$or", l [ d [ ("room", i 1) ]; d [ ("m", i 2) ] ]) ]) ~sort:(by 1) ~limit:2 () ]
 
-let%test_unit "every query shows what a find gives, after every write" =
+(* how many messages lead from one to the other *)
+let least was now =
+  List.length (List.filter (fun (id, _) -> not (List.mem_assoc id now)) was) + List.length (List.filter (fun one -> not (List.mem one was)) now)
+
+let%test_unit "every query shows what a find gives, after every write, and hears no more of it than it has to" =
   let random = Random.State.make [| 11 |] in
   let any n = Random.State.int random n in
   let c = C.create () in
@@ -67,7 +73,7 @@ let%test_unit "every query shows what a find gives, after every write" =
     | _ ->
       let draft = C.draft c in
       ignore (C.remove (C.view draft) (d [ ("n", i (any 12)) ]));
-      C.put (C.view draft) (d (("_id", i (any 40)) :: fields ()));
+      for _ = 1 to 3 do C.put (C.view draft) (d (("_id", i (any 40)) :: fields ())) done;
       ignore (C.publish [ draft ])
   in
   let views = ref [] in
@@ -79,15 +85,46 @@ let%test_unit "every query shows what a find gives, after every write" =
       gone.stop ();
       views := List.filter (( != ) gone) !views
     end;
+    let before = List.map (fun v -> v.told := 0; (v, state v)) !views in
     write ();
     List.iter
-      (fun v ->
+      (fun (v, was) ->
         let got = state v and expected = found c v.query in
+        check_eq "as few messages as can be" ~expected:(least was got) ~got:!(v.told);
         if got <> expected then
           Hunt_unit.check_eq (Printf.sprintf "round %d, sort %s skip %d limit %d" round (Bson.to_string v.query.sort) v.query.skip v.query.limit) ~expected ~got)
-      !views
+      before
   done;
   List.iter (fun v -> v.stop ()) !views
+
+let%test_unit "what is undone goes before it comes back, also where it was inserted anew" =
+  let c = C.create () in
+  let doc id n = d [ ("_id", i id); ("n", i n) ] in
+  List.iter (C.put c) [ doc 1 1; doc 2 2 ];
+  let views = [ by_fields c (Backend.query ()); by_document c (Backend.query ~limit:2 ()) ] in
+  let before = C.tx_snapshot c in
+  ignore (C.remove c (d [ ("_id", i 1) ]));
+  C.put c (doc 1 7);
+  C.put c (doc 3 3);
+  C.tx_restore c before;
+  List.iter (fun v -> check_eq "as it was" ~expected:(found c v.query) ~got:(state v); v.stop ()) views
+
+let%test_unit "a document that cannot be sorted is not shown as long as that is so" =
+  let c = C.create () in
+  let put id a b = C.put c (d [ ("_id", i id); ("a", a); ("b", b) ]) in
+  List.iter (fun id -> put id (i id) (i 0)) [ 1; 2; 3; 4 ];
+  let view = by_fields c (Backend.query ~sort:(d [ ("a", i 1); ("b", i 1) ]) ~limit:3 ()) in
+  let shows what ids = check_eq what ~expected:ids ~got:(List.map fst (state view)) in
+  shows "all can be" [ "1"; "2"; "3" ];
+  put 2 (l [ i 1; i 2 ]) (l [ i 1 ]);
+  shows "two arrays side by side" [ "1"; "3"; "4" ];
+  put 2 (l [ i 1; i 2 ]) (i 1);
+  shows "one is enough of them" [ "1"; "2"; "3" ];
+  view.stop ();
+  let alone = by_fields c (Backend.query ~selector:(d [ ("_id", i 1) ]) ~sort:(d [ ("a", i 1); ("b", i 1) ]) ()) in
+  put 1 (l [ i 1 ]) (l [ i 1 ]);
+  check_eq "what is looked up by its _id is not sorted" ~expected:(found c alone.query) ~got:(state alone);
+  alone.stop ()
 
 let counting c query =
   let reads = ref 0 in
@@ -95,7 +132,7 @@ let counting c query =
   let read q () = incr reads; (0, List.mapi (fun at doc -> (at, doc)) (C.fetch (C.of_query c q))) in
   (live, reads, fun tell -> Live.observe live ~read query tell)
 
-let written ?before ?after at id place = Live.Written { at; id = i id; place; is_new = before = None; before; after }
+let written ?before ?after at id place = Live.Written (at, [ { id = i id; place; is_new = before = None; before; after } ])
 
 let%test_unit "the same query is one, however many observe it" =
   let c = C.create () in
@@ -156,7 +193,7 @@ let behind ~looked_up =
     | None -> ()
     | Some (at, id, doc) ->
       let after = if looked_up then Hashtbl.find_opt docs id else doc in
-      Fanout.publish (Live.fan live) (Live.Written { at; id = i id; place = Observer.nowhere; is_new = false; before = None; after })
+      Fanout.publish (Live.fan live) (written ?after at id Observer.nowhere)
   in
   (* and much can happen until the answer is there *)
   let read q () =

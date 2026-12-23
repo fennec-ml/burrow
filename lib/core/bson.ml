@@ -33,14 +33,13 @@ let bool b = Bool b
 let array xs = Array xs
 let null = Null
 let date ms = Date ms
-let oid s = Object_id s
+let oid s = Object_id (String.lowercase_ascii s)
 
 let is_hex_char c =
   (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 let object_id_of_string s =
-  if String.length s = 24 && String.for_all is_hex_char s then Some (Object_id s)
-  else None
+  if String.length s = 24 && String.for_all is_hex_char s then Some (oid s) else None
 
 (* a top-level field key that names a Mongo operator ($-prefixed) *)
 let is_operator_key k = String.length k > 0 && k.[0] = '$'
@@ -48,9 +47,13 @@ let is_operator_key k = String.length k > 0 && k.[0] = '$'
 (* ---- access -------------------------------------------------------------- *)
 
 let fields = function Document kvs -> kvs | _ -> []
+
+(* Most names differ in their first byte. An empty one has a byte there as well: the one that ends it. *)
+let[@inline] same_name a b = a == b || (String.unsafe_get a 0 = String.unsafe_get b 0 && String.equal a b)
+
 let rec field key = function
   | [] -> None
-  | (k, v) :: rest -> if String.equal k key then Some v else field key rest
+  | (k, v) :: rest -> if same_name k key then Some v else field key rest
 
 let get t key = match t with Document kvs -> field key kvs | _ -> None
 let get_string t key = match get t key with Some (String s) -> Some s | _ -> None
@@ -166,7 +169,39 @@ and compare_fields a b =
     | 0 -> ( match String.compare k l with 0 -> ( match compare x y with 0 -> compare_fields a b | c -> c) | c -> c)
     | c -> c)
 
-let equal a b = a == b || compare a b = 0
+(* The type, and behind it as much of the value as finds room: the first bytes of a string, or the upper bits of the number that is
+   nearest. An [int] has 32 bits in JavaScript. *)
+let room = Sys.int_size - 5
+
+let prefix v =
+  let number f =
+    let bits = Int64.bits_of_float (f +. 0.) in
+    if Float.is_nan f then 0 else Int64.(to_int (shift_right_logical (if bits < 0L then lognot bits else logxor bits min_int) (64 - room)))
+  in
+  let first_of s =
+    let bytes = ref 0 in
+    for i = 0 to (room / 8) - 1 do bytes := (!bytes lsl 8) lor if i < String.length s then Char.code (String.unsafe_get s i) else 0 done;
+    !bytes
+  in
+  let part =
+    match v with
+    | Int n -> number (float_of_int n)
+    | Date n | Int64 n -> number (Int64.to_float n)
+    | Float f -> number f
+    | Decimal128 _ -> number (Option.get (as_float v))
+    | String s | Symbol s | Object_id s -> first_of s
+    | Bool b -> Bool.to_int b
+    | _ -> 0
+  in
+  (type_rank v lsl room) lor part
+
+let equal a b =
+  a == b
+  ||
+  match (a, b) with
+  | Int x, Int y -> Int.equal x y
+  | (String x | Symbol x), (String y | Symbol y) | Object_id x, Object_id y -> String.equal x y
+  | _ -> compare a b = 0
 
 let rec same a b =
   a == b
@@ -180,12 +215,21 @@ let rec same a b =
   | (Int n, Int64 l | Int64 l, Int n) -> (not (is_int32 n)) && Int64.equal (Int64.of_int n) l
   | _ -> Stdlib.compare a b = 0
 
+(* Four bytes at a time. A table looks at the lower bits, which multiplying never fills from above. *)
+let hash_string s =
+  let n = String.length s in
+  let h = ref n in
+  let mix x = h := (!h lxor x) * 0x2545F491 in
+  for i = 0 to (n / 4) - 1 do mix (Int32.to_int (String.get_int32_le s (4 * i))) done;
+  for i = n land lnot 3 to n - 1 do mix (Char.code (String.unsafe_get s i)) done;
+  !h lxor (!h lsr 15) lxor (!h lsr 30)
+
 let rec hash v =
   match v with
   | Int _ | Int64 _ | Float _ | Decimal128 _ -> (
     match as_float v with Some f -> Hashtbl.hash (if f = 0. then 0. else f) | None -> 2)
-  | String s | Symbol s | Object_id s | Code s -> Hashtbl.hash s
-  | Document d -> List.fold_left (fun h (k, v) -> (((h * 31) + Hashtbl.hash k) * 31) + hash v) 4 d
+  | String s | Symbol s | Object_id s | Code s -> hash_string s
+  | Document d | Code_with_scope (_, d) -> List.fold_left (fun h (k, v) -> (((h * 31) + String.length k) * 31) + hash v) 4 d
   | Array l -> List.fold_left (fun h v -> (h * 31) + hash v) 5 l
   | v -> Hashtbl.hash v
 
@@ -198,7 +242,7 @@ let rec to_string = function
   | Int64 n -> Int64.to_string n ^ "L"
   | Float f -> Printf.sprintf "%g" f
   | String s -> "\"" ^ s ^ "\""
-  | Object_id s -> "ObjectId(" ^ s ^ ")"
+  | Object_id s -> "ObjectId('" ^ s ^ "')"
   | Date d -> "Date(" ^ Int64.to_string d ^ ")"
   | Timestamp { t; i } -> Printf.sprintf "Timestamp(%d,%d)" t i
   | Binary { subtype; data } -> Printf.sprintf "Binary(%d,%S)" subtype data

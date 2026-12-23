@@ -50,7 +50,8 @@ let format spec =
     let p = Calendar.parts zone ms and b = Buffer.create 24 in
     let padded = padded b in
     let year y = if y < 0 || y > 9999 then refuse 18537 "the year %d has more than four digits" y else padded 4 y in
-    let ahead () = Int64.to_int (Int64.div (zone ms) 60_000L) in
+    (* MongoDB looks at the whole second, which before 1970 is the next one *)
+    let ahead () = zone.Calendar.ahead (Int64.mul (Int64.div ms 1000L) 1000L) / 60_000 in
     let field = function
       | 'Y' -> year p.year
       | 'm' -> padded 2 p.month
@@ -70,8 +71,7 @@ let format spec =
       | 'Z' -> Buffer.add_string b (string_of_int (ahead ()))
       | 'z' ->
         let minutes = ahead () in
-        Buffer.add_char b (if minutes < 0 then '-' else '+');
-        padded 4 ((abs minutes / 60 * 100) + (abs minutes mod 60))
+        Printf.bprintf b "%c%04d" (if minutes < 0 then '-' else '+') ((abs minutes / 60 * 100) + (abs minutes mod 60))
       | c -> Buffer.add_char b c
     in
     each spec ~text:(Buffer.add_char b) ~field;
@@ -198,7 +198,7 @@ let result told zone =
   let time = (((hour * 60) + minute) * 60) + second in
   let local = Int64.add (Int64.mul (Int64.of_int days) 86_400_000L) (Int64.of_int (1000 * time)) in
   let ms =
-    if not (is offset) then Calendar.global zone local
+    if not (is offset) then Calendar.global ~from:0L zone local
     else if zone != Calendar.utc then raise_notrace Unlike
     else Int64.sub local (Int64.mul (Int64.of_int told.(offset)) 1000L)
   in
@@ -254,11 +254,11 @@ let shapes =
     "?h:i"; "?h:i:s"; "?h:i:s.f"; "?HIS"; "th"; "g a"; "g:I a"; "g:i:S a"; "g;I;S:fa"; "4?HI";
     (* dates *)
     "Y-m-d"; "Y-m1"; "y-m-d"; "Y/m/d"; "Y/M/D/"; "YMD"; "e-M-D"; "m/d/y"; "m/d"; "d.m.Y"; "d.m.2"; "d-m-Y"; "Yj"; "Y-j"; "Y.j";
-    "dn~b~y"; "dn~b"; "b~dn,y"; "b~dn|"; "b~Y1"; "Y~b1"; "y-B-D"; "B-D-y";
+    "dn~b~y"; "dn~b"; "b~d,y"; "b~d,"; "b~Y1"; "Y~b1"; "y-B-D"; "B-D-y";
     "G-WV"; "G-WV-u"; "G-WVu"; "GWV"; "GWVu"; "GWV-u";
     "w"; "#"; "Y"; "z"; "(Z)";
     (* both, some of which end where the date and the time alone would go on *)
-    "Y-m-dTh:i:s"; "Y-M-DTH:I:S.f"; "YMDTh:I:S"; "b~dn,h:i"; "b~dn,h:i:s"; "b~dn,g:I a"; "b~dn,g:i:S a"; "Y;M;D H;I;S"; "d/B/Y;H;I;S z" ]
+    "Y-m-dTh:i:s"; "Y-M-DTH:I:S.f"; "YMDTh:I:S"; "b~d,h:i"; "b~d,h:i:s"; "b~d,g:I a"; "b~d,g:i:S a"; "Y;M;D H;I;S"; "d/B/Y;H;I;S z" ]
 
 let part tell r = function
   | 'Y' -> tell year (number ~least:4 4 r)
@@ -313,12 +313,12 @@ let part tell r = function
   | 'Z' -> tell offset (named_offset (word r))
   | ' ' -> blanks r
   | '~' -> skip r " \t.-"
-  | ',' -> expect r ",. \t"; skip r ",. \t"
+  (* a day ends with the text or with some of these, among which are the letters of 1st, 2nd, 3rd and 4th *)
+  | ',' -> if r.at < String.length r.text then begin expect r ",.stndrh \t"; skip r ",.stndrh \t" end
   | 'n' -> (
     match String.sub r.text r.at 2 with
     | "st" | "nd" | "rd" | "th" -> r.at <- r.at + 2
     | _ | (exception Invalid_argument _) -> ())
-  | '|' -> ( match peek r with '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' -> raise_notrace Unlike | _ -> ())
   | '?' -> ignore (accept r "tT")
   | 't' -> expect r "tT"
   | ':' -> expect r ":."

@@ -7,14 +7,13 @@
     {[
       let live = Live.create () in
       let stop = Live.observe live query ~read (Observer.by_fields ~added ~changed ~removed) in
-      Fanout.publish (Live.fan live) (Written { at = 7; id; place = Observer.nowhere; is_new = false; before = Some old; after = Some doc });
+      Fanout.publish (Live.fan live) (Written (7, [ Live.written ~before:old ~after:doc () ]));
       stop ()
     ]} *)
 
 type t
 
 type written = {
-  at : int;  (** the number of the commit, or its time. Several changes can have the same *)
   id : Bson.t;
   place : int;  (** as for {!Observer.row} *)
   is_new : bool;  (** no document had this [id] *)
@@ -23,12 +22,13 @@ type written = {
 }
 
 val written : ?place:int -> ?before:Bson.t -> ?after:Bson.t -> unit -> written
-(** Of the document that is given. [at] is to be set when all is written. *)
+(** Of a document, as it was and as it is. *)
 
 type news =
-  | Written of written
-  | Many of written Seq.t  (** read while they are told, once *)
-  | Again of int  (** what happened up to then is not known. Only with [remember] *)
+  | Written of int * written list
+      (** The number of a commit, or its time, and what it has written, in order. Who observes is told of all that at once, and only of
+          what came of it. If not all of it is known yet, the rest can follow under the same number. *)
+  | Again of int  (** What happened up to then is not known. Only with [remember]. *)
 
 val create : ?remember:bool -> ?each:((unit -> unit) list -> unit) -> ?failed:(exn -> bool) -> unit -> t
 (** With [remember], [before] is not known and always [None]. What the queries show is kept then, which it is otherwise only for those
