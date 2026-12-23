@@ -103,7 +103,7 @@ let within (c : Catalog.collection) vars = Vars.within c.collation (Option.value
 let query ?(sort = nothing) ~(vars : Vars.t) ~multi selector : Observer.query =
   let scored = Option.is_some (Matcher.text selector) in
   { (Observer.matching ~limit:(if multi then 0 else 1) selector) with
-    order = Sorter.compile ~vars:{ vars with scored } sort; collation = vars.collation; scored = scored && Scored.is_asked sort }
+    order = Sorter.compile ~vars:(if scored then { vars with meta = Scores } else vars) sort; collation = vars.collation; scored = scored && Scored.is_asked sort }
 
 (* One that is asked for by its id is found without an index. *)
 let settle (w : work) c (q : Observer.query) =

@@ -8,8 +8,11 @@ val met : int
 val excluded : int
 (** It has one that it must not have. *)
 
+val bits : int
+(** How many others a word can say. *)
+
 val bit : int -> int
-(** Others that a word can say, from the one with the number zero on. There are 60, and zero for any more, which says nothing. *)
+(** The one with this number, from zero on. One for which there is no room is zero, and says nothing. *)
 
 type word = {
   postings : Postings.reader;

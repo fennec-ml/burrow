@@ -15,6 +15,11 @@ val of_stem : string -> string
 val stem : string -> string
 (** Of a key, as {!longest} says. *)
 
+module Set : Set.S with type elt = string
+
+val is_of_one : Set.t -> string -> bool
+(** Whether a key is of one of these stems. *)
+
 type form
 (** The form in a key, where it lies: to look at it needs no string of its own. *)
 

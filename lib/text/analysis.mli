@@ -6,7 +6,7 @@
     ]} *)
 
 type t = {
-  strings : Score.string_ array;  (** those with words that count, in the order of the document *)
+  strings : Score.strings;  (** those with words that count, in the order of the document *)
   odd : bool;  (** a phrase may be in the document that none of the words shows, see {!Term.odd} *)
   languages : Language.t list;  (** the ones its strings are in *)
 }

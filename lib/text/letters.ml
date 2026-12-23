@@ -145,6 +145,13 @@ let rec next bytes text at stop first second =
       let behind = String.unsafe_get bytes (Char.code (String.unsafe_get text (at + 1))) in
       if behind = second || behind = '\000' then at else next bytes text (at + 1) stop first second
 
+let rec is_anything_left folding text at =
+  at < String.length text
+  && text.[at] <> '\000'
+  &&
+  let decoded = String.get_utf_8_uchar text at in
+  letter folding (Uchar.to_int (Uchar.utf_decode_uchar decoded)) <> nothing || is_anything_left folding text (at + Uchar.utf_decode_length decoded)
+
 let has ~turkish ~case ~diacritics text phrase =
   let folding = folding ~turkish ~case ~diacritics and stop = String.length text in
   let byte at = if at < String.length phrase then phrase.[at] else '\000' in
@@ -154,4 +161,4 @@ let has ~turkish ~case ~diacritics text phrase =
     && text.[at] <> '\000'
     && (goes_on folding text at phrase 0 || from (if text.[at] < '\128' then at + 1 else at + Uchar.utf_decode_length (String.get_utf_8_uchar text at)))
   in
-  phrase = "" || from 0
+  if phrase = "" then is_anything_left folding text 0 else from 0

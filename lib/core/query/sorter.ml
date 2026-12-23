@@ -31,7 +31,7 @@ let compile ?alone ?(vars = Vars.none) (spec : Bson.t) =
   let field fields (name, (v : Bson.t)) =
     if List.exists (fun f -> f.name = name) fields then refuse 7472500 "$sort key must not contain duplicate keys: '%s'" name;
     match v with
-    | Document [ ("$meta", String name) ] when vars.scored && Scored.is_name name -> best_first :: fields
+    | Document [ ("$meta", String name) ] when vars.meta = Scores && Scored.is_name name -> best_first :: fields
     | _ ->
       let dir = direction name v in
       ignore (Path.names name);

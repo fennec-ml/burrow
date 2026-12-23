@@ -305,7 +305,8 @@ let of_terms spec (text : Text_index.t) doc =
 
 let tuples (spec : spec) doc =
   match spec with
-  | { kind = Wildcard; _ } | { kind = Text; unique = false; _ } -> []
+  | { kind = Wildcard; _ } -> []
+  | { kind = Text; _ } when not (guards spec) -> []
   | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
   | { text = Some text; _ } -> of_terms spec text doc
   | { kind = Sphere | Plane; frame; _ } -> Placed.tuples frame (placed spec) doc
@@ -361,7 +362,8 @@ let text_document (spec : spec) (text : Text_index.t) ~id doc =
 let text_change (spec : spec) (text : Text_index.t) ~id ?before ?after () =
   let told doc = Option.bind doc (text_document spec text ~id) in
   (* one that no index can hold may have been there before this one, which nobody uses yet then *)
-  match ((try told before with Refused.Refused _ -> None), told after) with
+  let before = try told before with Refused.Refused (code, _) when code <> Text_index.no_library -> None in
+  match (before, told after) with
   | None, None -> None
   | Some a, Some b when String.equal a.prefix b.prefix && text.same a.value b.value -> None
   | _, now -> Some now

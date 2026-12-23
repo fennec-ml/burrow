@@ -40,5 +40,13 @@ let all txn table ?test () =
   Scan.close scan;
   found
 
+(* what some steps through these entries of an index say of them *)
+let trial txn index ?(backwards = false) ~steps range values =
+  let run : Scan.run = { table = index; index = true; prefix = 0; ranges = [ range ]; values } in
+  let scan = Scan.open_ txn ~records:index (how false) ~at_once:0 [ { backwards; runs = [ run ]; certain = true } ] in
+  let found = Scan.try_ scan ~steps in
+  Scan.close scan;
+  found
+
 let show = Bson.to_string
 let same = check_eq ~show ~equal:Bson.same

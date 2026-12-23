@@ -18,8 +18,9 @@ let to_string = Bytes.to_string
 let put set place = Bytes.set_uint8 set (place / 8) (Bytes.get_uint8 set (place / 8) lor (1 lsl (place land 7)))
 let mem set place = String.get_uint8 set (place / 8) land (1 lsl (place land 7)) <> 0
 
+(* Nothing is left of a word that is only an accent, and so there may be none. *)
 let rec letter_before key at =
-  if at = 0 then 0
+  if at <= 0 then 0
   else
     let byte = String.get_uint8 key (at - 1) in
     if is_letter byte then byte else letter_before key (at - 1)

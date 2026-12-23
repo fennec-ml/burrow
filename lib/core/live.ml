@@ -11,14 +11,15 @@ module Numbers = Map.Make (Int)
 
 module Ids = Hashtbl.Make (Bson)
 
+(* The index of the texts is a part of a query with a [$text]: by another one others are found. *)
 module Queries = Hashtbl.Make (struct
-  type t = Backend.query
+  type t = Backend.query * Query.Text_index.t option
 
-  let equal (a : t) (b : t) =
+  let equal ((a, by) : t) ((b, also) : t) =
     a.skip = b.skip && a.limit = b.limit && Bson.same a.selector b.selector && Bson.same a.sort b.sort && Bson.same a.fields b.fields
-    && Option.equal Bson.same a.collation b.collation
+    && Option.equal Bson.same a.collation b.collation && Option.equal ( == ) by also
 
-  let hash (q : t) = Bson.hash (Array [ q.selector; q.sort; q.fields; Int q.skip; Int q.limit ])
+  let hash ((q, _) : t) = Bson.hash (Array [ q.selector; q.sort; q.fields; Int q.skip; Int q.limit ])
 end)
 
 type told = { at : int; moves : Observer.move list }
@@ -30,9 +31,12 @@ type listener = { count : int; mutable seen : int; mutable over : bool; hearer :
    the news wait, and from then on by the one that tells the news of the collection. *)
 type group = {
   number : int;
-  name : Backend.query;
-  query : Observer.query;
+  name : Queries.key;
+  text : unit -> Query.Text_index.t option;
+  mutable words : Query.Text_index.t option; (* by which [query] asks a document *)
+  mutable query : Observer.query;
   read : unit -> found;
+  kept : bool; (* what it shows, if that cannot be told of a document alone *)
   mutable shown : Observer.shown option; (* once it is read *)
   mutable at : int; (* as of when it was read *)
   mutable behind : bool; (* it has to be read, and that has not succeeded yet *)
@@ -75,6 +79,14 @@ let hold t g id = if not (List.memq g (holders t id)) then Hashtbl.replace t.hol
 let let_go t g id =
   match List.filter (( != ) g) (holders t id) with [] -> Hashtbl.remove t.holders id | others -> Hashtbl.replace t.holders id others
 
+(* ---- what is asked --------------------------------------------------------------------------------------- *)
+
+let asking (name : Backend.query) (words : Query.Text_index.t option) = Observer.query ?text:(Option.map (fun (w : Query.Text_index.t) -> w.search) words) name
+
+(* As long as there is none it goes on by the one that there was. *)
+let other_words g = match (g.text (), g.words) with (Some now as others), Some words when now != words -> others | _ -> None
+let renew g words = g.words <- Some words; g.query <- asking (fst g.name) g.words
+
 (* ---- the news ------------------------------------------------------------------------------------------- *)
 
 (* with the lock held *)
@@ -87,10 +99,11 @@ let becomes t g shown change = tell (locked t (fun () -> change (); g.shown <- S
 
 let rec read_again t g =
   locked t (fun () -> g.behind <- true; t.tardy <- Numbers.add g.number g t.tardy);
+  Option.iter (renew g) (other_words g);
   match g.read () with
   | exception e when g.members > 0 && t.failed e -> read_again t g
   | at, found ->
-    let was = Option.get g.shown and now = Observer.show g.query ~remember:t.remember (List.map (Observer.row g.query) found) in
+    let was = Option.get g.shown and now = Observer.show g.query ~remember:g.kept (List.map (Observer.row g.query) found) in
     let change () =
       g.at <- at;
       g.behind <- false;
@@ -132,7 +145,7 @@ let changed g writes : Observer.change =
       let_go = List.filter (fun id -> not (Observer.holds shown id)) gone }
 
 let evaluate t g news =
-  if g.behind then read_again t g;
+  if g.behind || Option.is_some (other_words g) then read_again t g;
   match news with
   | Again at -> if at > g.at then read_again t g; line_up t g at
   | Written (at, writes) ->
@@ -193,14 +206,18 @@ let hear t news =
 
 let count t = t.next <- t.next + 1; t.next
 
-let join t name ~read =
+let join t (asked : Backend.query) ~text ~read =
+  let is_text = Query.Text_index.is_asked_in asked.selector in
+  let text = if is_text then text else Fun.const None in
+  let words = text () in
+  let name = (asked, words) in
   match Queries.find_opt t.groups name with
   | Some g -> g.members <- g.members + 1; g
   | None ->
-    let query = Observer.query name in
-    let kept = t.remember || Observer.is_window query in
+    let query = asking asked words in
+    let kept = t.remember || is_text || Observer.is_window query in
     let g =
-      { number = count t; name; query; read = read (Observer.wide name); shown = (if kept then None else Some (Observer.show query ~remember:false []));
+      { number = count t; name; text; words; query; read = read (Observer.wide asked); kept; shown = (if kept then None else Some (Observer.show query ~remember:false []));
         at = min_int; behind = false; members = 1; listeners = Numbers.empty; late = []; news = Hearer.create ignore; route = None; due = [] }
     in
     g.news <- Hearer.create (evaluate t g);
@@ -250,11 +267,10 @@ let begin_with t g l ~at ~known own =
     (own, false)
 
 let find t g l ~known =
-  let kept = t.remember || Observer.is_window g.query in
   let others_know =
     locked t (fun () ->
         match g.shown with
-        | Some shown when (not kept) || known g.at -> g.listeners <- Numbers.add l.count l g.listeners; if kept then Some shown else None
+        | Some shown when (not g.kept) || known g.at -> g.listeners <- Numbers.add l.count l g.listeners; if g.kept then Some shown else None
         | _ -> None)
   in
   match others_know with
@@ -262,22 +278,22 @@ let find t g l ~known =
   | None ->
     let at, found = g.read () in
     let rows = List.map (Observer.row g.query) found in
-    if not kept then begin
+    if not g.kept then begin
       l.seen <- at;
       rows
     end
     else begin
-      let own = Observer.show g.query ~remember:t.remember rows in
+      let own = Observer.show g.query ~remember:true rows in
       let shown, first = locked t (fun () -> begin_with t g l ~at ~known own) in
       if first then Hearer.ready g.news;
       Observer.rows g.query shown
     end
 
-let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ~read name tell =
+let observe t ?(known = fun _ -> Fanout.is_quiet t.fan) ?(text = Fun.const None) ~read asked tell =
   let hear l (told : told) = if told.at > l.seen then List.iter (Hearer.contained tell) told.moves in
   let g, l =
     locked t (fun () ->
-        let g = join t name ~read in
+        let g = join t asked ~text ~read in
         let rec l = lazy { count = count t; seen = min_int; over = false; hearer = Hearer.create (fun told -> hear (Lazy.force l) told) } in
         (g, Lazy.force l))
   in

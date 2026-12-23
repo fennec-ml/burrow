@@ -26,6 +26,7 @@ type t = {
   uses : Index_uses.t;
   profiles : Profiles.t;
   listeners : Listeners.t;
+  arrivals : Arrivals.t;
   frozen : Frozen.t;
   mutable top : Top.t option;  (** once somebody has asked for it *)
   ending : unit Eio.Promise.t;  (** once it is resolved nobody comes in any more, and connections end after their next answer *)

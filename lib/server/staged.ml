@@ -12,7 +12,11 @@ let make (ask : Ask.t) (e, c) ~vars ?hint ?(sort = Bson.Document []) stages =
   { ns = Ask.namespace ask (Engine.name c); base; stages = first @ below @ stages; vars; sort = (if Hint.is_natural order then Some order else None);
     hint = Hint.name ?tx base hint }
 
-let compile (ask : Ask.t) t = Aggregate.compile ~vars:t.vars ~indexes:(Engine.indexes ?tx:(Ask.tx ask) t.base) t.stages
+let compile (ask : Ask.t) t =
+  let pipeline = Aggregate.compile ~vars:t.vars ~indexes:(Engine.indexes ?tx:(Ask.tx ask) t.base) t.stages in
+  match Engine.kind t.base with
+  | Series _ when Text_index.is_asked_in (fst (Aggregate.split pipeline)).selector -> Text_index.not_first ()
+  | _ -> pipeline
 
 let all (ask : Ask.t) e t =
   Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:t.hint ~vars:t.vars ?sort:t.sort t.base t.stages

@@ -14,12 +14,24 @@ type query = {
 
 (* MongoDB looks at the projection before the sort, which shows in what it refuses, and does not sort what it looks up by its
    [_id] alone, even if that could not be sorted. *)
+(* It is asked of the same document by the selector, the order and the projection. *)
+let remembering score =
+  let last = ref (Bson.Null, None) in
+  fun doc ->
+    let same, known = !last in
+    if same == doc then known
+    else begin
+      let found = score doc in
+      last := (doc, found);
+      found
+    end
+
 let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
   let vars = Vars.within collation (Vars.collated q.collation vars) in
   let selector = Matcher.compile ~vars q.selector in
   let asked = Matcher.text selector in
   let can_be_scored = Option.is_some asked in
-  let vars = if can_be_scored then { vars with scored = true } else vars in
+  let vars = if can_be_scored then { vars with meta = Scores } else vars in
   let projection = Projection.compile ~vars q.fields in
   if Projection.positional projection then Matcher.check_positional selector;
   let order = Sorter.of_find ~vars q.sort in
@@ -31,7 +43,7 @@ let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
   let selector, score =
     match (asked, text) with
     | Some { asked; _ }, Some search ->
-      let { Text_index.score; _ } = search asked in
+      let score = remembering (search asked).Text_index.score in
       (Matcher.with_text selector (Selector.whole (fun doc -> Option.is_some (score doc))), Some score)
     | _ -> (selector, None)
   in

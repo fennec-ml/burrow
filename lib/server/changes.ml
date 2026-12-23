@@ -43,9 +43,9 @@ let sources_from t known ~at =
 
 let told t (source : Logs.source) e = Change_event.of_entry t.asked.events ~about:(about t) ~db:source.db source.engine e
 
-let to_send t e ({ fields; ends } : Change_event.t) =
+let to_send t e ({ ends; _ } as event : Change_event.t) =
   let token = Resume_token.of_entry e ~ends in
-  match Change_stages.run t.stages ~token:(Resume_token.to_bson token) fields with
+  match Change_stages.run t.stages ~token:(Resume_token.to_bson token) event with
   | None -> [ { token; sent = None } ]
   | Some fields when Change_stages.split t.stages && Fragments.are_needed fields ->
     let token fragment = Resume_token.of_entry e ~fragment ~ends in
@@ -124,7 +124,7 @@ let open_ databases listeners (asked : Change_options.t) stages =
      Refused.refuse 280 "To resume from a split event, the $changeStream pipeline must include a $changeStreamSplitLargeEvent stage"
    | _ -> ());
   let collection = match asked.scope with Collection (_, name) -> Some name | Database _ | Everything -> None in
-  let listener = Listeners.join listeners ~collection asked.events (Change_stages.selector stages) in
+  let listener = Listeners.join listeners ~collection asked.events stages in
   { databases; listener; asked; beginning; stages; sources = None; missing = None; rest = []; token = beginning; over = false }
 
 (* The databases as they are by now. One that was made meanwhile has nothing that is earlier than what was told. *)
@@ -166,9 +166,12 @@ let read t batch sources ~now ~pace ~docs =
       tell t batch (check_found t e (events t source e));
       if batch.room > 0 && t.rest = [] && not t.over then go ()
     | None ->
-      (* what has been looked at since the last event was not for this stream *)
-      let last = List.fold_left (fun last (source : Logs.source) -> max last source.at.time) Clock.none sources in
-      if last > t.token.time || (last = t.token.time && t.token.event = None) then t.token <- { time = last + 1; event = None }
+      (* What came behind the last event was not for this stream. An answer without one says until when nothing has happened: so who waits for
+         something that has not happened after all finds out, too, for he knows a time of the server, and this is later at some time. After
+         an event it is no later than what was written, as from a MongoDB server: if that was all, the token is that of the event. *)
+      let told = Logs.told logs in
+      let until = if batch.events = [] then told else min told (Logs.latest logs) in
+      if until > t.token.time then t.token <- { time = until; event = None }
   in
   go ()
 
@@ -182,11 +185,15 @@ let next t ?(pace = ignore) ~docs () =
   end;
   List.rev batch.events
 
-(* Of several logs one can hold up the others, and a database that is still to come tells nobody. *)
+(* Of several logs one can hold up the others, and a database that is still to come tells nobody. When the time is over it looks once more,
+   for the token is to say until when nothing has happened. *)
 let await t ~seconds look =
-  match (t.asked.scope, t.sources) with
-  | (Database _ | Collection _), Some [ _ ] -> Listeners.await t.listener ~seconds look
-  | _ -> Databases.await t.databases ~seconds look
+  let found =
+    match (t.asked.scope, t.sources) with
+    | (Database _ | Collection _), Some [ _ ] -> Listeners.await t.listener ~seconds look
+    | _ -> Databases.await t.databases ~seconds look
+  in
+  if Option.is_none found then look () else found
 
 let token t = Resume_token.to_bson t.token
 let at_end t = t.over

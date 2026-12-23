@@ -34,6 +34,10 @@ static inline uint64_t first_eight(bytes p, size_t size) {
 
 /* a text comes before the longer ones that begin with it */
 static inline int compare_text(const void *a, size_t n, const void *b, size_t m) {
+  if (n >= 8 && m >= 8) {
+    uint64_t x = load_big(a), y = load_big(b);
+    if (x != y) return x < y ? -1 : 1;
+  }
   int c = memcmp(a, b, n < m ? n : m);
   return c ? (c > 0) - (c < 0) : (n > m) - (n < m);
 }

@@ -23,7 +23,7 @@ let language_in t outer fields =
   match Bson.field t.override fields with
   | None -> outer
   | Some (String name) -> (
-      match Language.of_name name with Some language -> language | None -> Query.Refused.refuse 17262 "language override unsupported: %s" name)
+    match Language.of_name name with Some language -> language | None -> Query.Refused.refuse 17262 "language override unsupported: %s" name)
   | Some _ -> Query.Refused.refuse 17261 "found language override field in document with non-string type"
 
 let iter t doc found =

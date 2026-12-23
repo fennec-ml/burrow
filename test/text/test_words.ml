@@ -4,7 +4,7 @@ open Hunt_unit
 
 let () = Burrow_text.install ()
 let index = Query.Text_index.make [ ("a", Bson.str "text") ] ~options:[]
-let explained asked = (index.search (Query.Text_index.asked asked)).explained
+let explained asked = (index.search (Query.Text_index.asked asked)).explained ()
 
 (* the questions of a file, each with the answer below it *)
 let questions file =

@@ -6,7 +6,9 @@ module Map = Map.Make (String)
 
 let () = Burrow_text.install ()
 let pick l = List.nth l (Random.int (List.length l))
-let words = "house houses housing Häuser Haus krankenhaus cat cats concatenate the The with don't can't tea Tea TÉA tee teapot run running Runs ab^cd a`b \u{feff}bom x\u{feff}y Iİ ıi 42 _ é"
+let words =
+  "house houses housing Häuser Haus krankenhaus cat cats concatenate the The with don't can't tea Tea TÉA tee teapot run running Runs ab^cd a`b \u{feff}bom \
+   x\u{feff}yz xyz Iİ ıi 42 _ é \u{301} ´ \u{feff} \u{301}\u{feff}"
 
 let text () =
   let word () = pick (String.split_on_char ' ' words) in
@@ -32,11 +34,12 @@ let search () =
 
 type state = { index : Text_index.t; mutable memory : Text_index.memory; mutable living : (string * Bson.t) Map.t; mutable last : int }
 
-let state () =
-  let weights = pick [ [ ("a", 1) ]; [ ("a", 3); ("b", 1) ]; [ ("$**", 1); ("c", 10) ] ] in
-  let options = [ ("weights", Bson.doc (List.map (fun (name, n) -> (name, Bson.int n)) weights)); ("default_language", Bson.str (pick languages)) ] in
+let with_weights weights language =
+  let options = [ ("weights", Bson.doc (List.map (fun (name, n) -> (name, Bson.int n)) weights)); ("default_language", Bson.str language) ] in
   let index = Text_index.make [ ("_fts", Bson.str "text"); ("_ftsx", Bson.int 1) ] ~options in
   { index; memory = index.memory; living = Map.empty; last = 0 }
+
+let state () = with_weights (pick [ [ ("a", 1) ]; [ ("a", 3); ("b", 1) ]; [ ("$**", 1); ("c", 10) ] ]) (pick languages)
 
 let edit s f = s.memory <- s.memory.edited f
 let write s ~gone ~come =
@@ -77,13 +80,16 @@ let show l = String.concat ", " (List.map (fun (id, score) -> Printf.sprintf "%s
 let rec found (reading : Text_index.reading) lookups =
   match reading.next (lookups ()) with None -> [] | Some ({ id; score; _ }, rest) -> (id, score) :: found rest lookups
 
+(* all of them, however few were said to be enough *)
+let best (search : Text_index.search) ~prefix = search.best ~prefix ~enough:(pick [ None; Some 1; Some 3; Some max_int ])
+
 let compare_all s prefix =
   let asked = asked () in
   let search = s.index.search (Text_index.asked asked) in
   let expected = expected s search prefix and one = lookup s search in
   let lookups = pick [ (fun () -> one); (fun () -> lookup s search) ] in
   let is what l = check_eq (Bson.to_string asked ^ ": " ^ what) ~show ~expected ~got:(List.sort compare l) in
-  let best = found (search.best ~prefix) lookups in
+  let best = found (best search ~prefix) lookups in
   is "all" (found (search.all ~prefix ~scored:true) lookups);
   is "the best first" best;
   check "in order" (List.sort (fun a b -> Float.compare b a) (List.map snd best) = List.map snd best);
@@ -108,8 +114,9 @@ let%test_unit "others write while somebody reads" =
     for _ = 1 to 5 do change s [ "" ] done;
     let search = s.index.search (Text_index.asked (asked ())) in
     let before = expected s search "" and was = s.living in
-    let lookups () = if Random.int 10 = 0 then change s [ "" ]; lookup s search in
-    let found = found (pick [ search.best ~prefix:""; search.all ~prefix:"" ~scored:true ]) lookups in
+    let has_begun = ref false in
+    let lookups () = if !has_begun && Random.int 10 = 0 then change s [ "" ]; has_begun := true; lookup s search in
+    let found = found (pick [ best search ~prefix:""; search.all ~prefix:"" ~scored:true ]) lookups in
     let stays (id, _) = match (Map.find_opt id was, Map.find_opt id s.living) with Some a, Some b -> a == b | _ -> false in
     let sorted l = List.sort compare l in
     check_eq "what nobody has changed is found" ~show ~expected:(sorted (List.filter stays before)) ~got:(sorted (List.filter stays found));
@@ -163,7 +170,7 @@ let%test_unit "whatever becomes of it, there is an answer or an error, and an en
     let ask (search : Text_index.search) prefix =
       let all reading = attempt (fun () -> found reading (fun () -> lookup s search)) in
       all (search.all ~prefix ~scored:true);
-      all (search.best ~prefix);
+      all (best search ~prefix);
       attempt (fun () -> search.count ~prefix (lookup s search))
     in
     ask (s.index.everything ()) "";
@@ -182,5 +189,34 @@ let%test_unit "one that another version wrote is not asked, and seen as wrong" =
   let search = s.index.search (Text_index.asked (Bson.doc [ ("$search", Bson.str "house") ])) in
   check "refused" (match search.count ~prefix:"x" (lookup s search) with _ -> false | exception Query.Refused.Refused (38, _) -> true);
   check "wrong" (inspected s = ([ None ], 0))
+
+(* What has ten times as many words takes ten times as long, and others go on meanwhile. *)
+let%test_unit "very long texts and searches [budget 20s: fifty thousand words in each]" =
+  let n = 50_000 and s = with_weights [ ("a", 1) ] "english" in
+  let words = List.init n (Printf.sprintf "w%dq") in
+  let each f = String.concat " " (List.map f words) and quoted text = "\"" ^ text ^ "\"" in
+  let turns = ref 0 in
+  let others_go_on what f =
+    turns := 0;
+    f ();
+    check (Printf.sprintf "%s: others had %d turns" what !turns) (!turns >= n / 256)
+  in
+  let comes id text = others_go_on id (fun () -> write s ~gone:[] ~come:[ (id, ("", Bson.doc [ ("a", text) ])) ]) in
+  let finds what text ids =
+    let search = s.index.search (Text_index.asked (Bson.doc [ ("$search", Bson.str text) ])) in
+    others_go_on what (fun () ->
+        let found = found (search.all ~prefix:"" ~scored:true) (fun () -> lookup s search) in
+        check_eq what ~show:(String.concat ", ") ~expected:ids ~got:(List.sort compare (List.map fst found)))
+  in
+  Query.Pace.make_room := (fun () -> incr turns);
+  Fun.protect ~finally:(fun () -> Query.Pace.make_room := ignore) @@ fun () ->
+  comes "a long text" (Bson.str (each Fun.id));
+  comes "many texts" (Bson.array (List.map Bson.str words));
+  write s ~gone:[] ~come:[ ("tea", ("", Bson.doc [ ("a", Bson.str "tea") ])) ];
+  finds "words" (each Fun.id) [ "a long text"; "many texts" ];
+  finds "a phrase" (quoted (each Fun.id)) [ "a long text" ];
+  finds "phrases" ("tea " ^ each (fun word -> quoted ("x" ^ word))) [];
+  finds "excluded words" ("tea " ^ each (( ^ ) "-")) [ "tea" ];
+  finds "excluded phrases" ("tea " ^ each (fun word -> "-" ^ quoted word)) [ "tea" ]
 
 let () = exit (run ())

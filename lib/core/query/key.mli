@@ -86,6 +86,9 @@ val entries : spec -> Bson.t -> entries
 
 val none : entries
 
+val key_of_term : string
+(** What the entry of a term begins with. A text index has these beside its own ones only if it {!guards} them. *)
+
 val minus : string list -> string list -> string list
 (** The keys that only the first has, both in order. *)
 

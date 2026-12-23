@@ -32,5 +32,5 @@ let tidy table ~all =
   match Shelf.tidy table (Shelf.read table) ~all ~work:at_a_time with
   | None -> true
   | Some shelf ->
-      Shelf.save table shelf;
-      false
+    Shelf.save table shelf;
+    false

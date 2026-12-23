@@ -60,7 +60,7 @@ let in_pipeline (ask : Ask.t) (e, c) ~vars ?hint ?sort stages =
       skip = first.skip; limit = first.limit; fields; hint = staged.hint; min = None; max = None; scored }
   in
   let is_all = first.skip = 0 && first.limit = None in
-  let single = if is_all then Option.map fst (Aggregate.single behind (Sorter.of_find ~vars sort)) else None in
+  let single = if is_all && not scored then Option.map fst (Aggregate.single behind (Sorter.of_find ~vars sort)) else None in
   { purpose = Find; base = Some (e, staged.base); looks_for; selector = first.selector; staged = Some staged; near = Aggregate.is_near pipeline; rest; output; single }
 
 let some_limit = function Some 0 | None -> None | limit -> limit

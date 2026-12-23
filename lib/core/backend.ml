@@ -143,7 +143,8 @@ module type S = sig
     unique:bool -> sparse:bool -> unit
   (** Nothing happens if there is the same one already. A [partial] index has only the documents that match, and
       [expire_after] removes a document that many seconds after the date in its field; in memory they stay. [options] are for places on
-      a plane, a key with ["2d"]: [min] and [max] of both coordinates, unless they are degrees.
+      a plane, a key with ["2d"]: [min] and [max] of both coordinates, unless they are degrees. And for texts, a key with ["text"]:
+      [weights], [default_language], and in [language_override] the field in which a document says its own one.
 
       With a [collation] a [unique] index refuses what is the same to it, and it finds texts for the queries that have the same one:
       {[ ensure_index users ~name:"email" ~keys:(doc [ ("email", int 1) ]) ~unique:true ~sparse:false ~collation:but_for_case ]} *)

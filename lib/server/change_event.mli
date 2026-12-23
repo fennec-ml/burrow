@@ -26,12 +26,21 @@ type options = {
 
 val usual : options
 
-type t = { fields : Answer.t; ends : bool  (** the stream, which gets nothing more *) }
+(** A document that is required and was not kept. *)
+type lack = {
+  unknown : string list;  (** the fields that nobody can ask for then *)
+  why : string Lazy.t;  (** as MongoDB says it, with the number 47 *)
+}
+
+type t = {
+  fields : Answer.t;
+  ends : bool;  (** the stream, which gets nothing more *)
+  lacks : lack option;  (** which is an error unless a stage leaves the event out without looking for it *)
+}
 
 val is_of_the_system : string -> bool
 (** Of a collection with this name nobody hears. *)
 
 val of_entry : options -> about:about -> db:string -> Burrow.Engine.t -> Burrow.Oplog.entry -> t list
 (** @param about what the stream is asked about
-    @param db the name of the database that the entry is from
-    @raise Query.Refused.Refused (47) if the options require a document that is not kept *)
+    @param db the name of the database that the entry is from *)

@@ -31,7 +31,7 @@ let unset : Bson.t -> string list = function
 
 (* What is made of a document has its score. *)
 let scored (vars : Vars.t) change =
-  if not vars.scored then change
+  if vars.meta <> Scores then change
   else { change with apply = (fun doc -> Scored.carry doc (change.apply doc)); keeps = (fun name -> name == Scored.field || change.keeps name) }
 
 let change ?(vars = Vars.none) ?late name spec =
@@ -170,7 +170,7 @@ let count (spec : Bson.t) : Flow.stage =
 (* As with an aggregation, the names of all come first and then what each is given; what is not for updates comes last. *)
 let update ?(vars = Vars.none) stages =
   check_length stages;
-  let vars = Expr.at_one_time vars in
+  let vars = Expr.at_one_time { vars with meta = Missing } in
   let read (name, spec) =
     match name with
     | "$set" | "$addFields" -> `Sets [ Projection.add_fields ~vars ~late:true spec ]

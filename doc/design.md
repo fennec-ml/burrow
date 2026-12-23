@@ -157,6 +157,31 @@ through it once, a value of a document only where it meets a text, and what an i
 - `lib/collation/generate` writes both. It needs a MongoDB server and nothing else, for that says the sort key of any text. It asks for each character that there
   is, finds out which ones are one letter when they stand together, and takes only what makes the same keys then.
 
+## Texts
+
+`burrow.core` knows of a text index only what everybody has to know (`Text_index`, `Text_way`): a record of functions, which `Burrow_text.install` brings.
+So the stems of fifteen languages are in no program that searches no texts. Without them no such index can be made (67), and a collection that has one already can be
+read past it, and changed only where the index would not have to know of it. JavaScript has none: `lib/text` counts with 63 bits.
+
+- **The words** are those of version 3 of MongoDB's text indexes. Which letters separate words, what is left of one without its case and its diacritics
+  (`Letters`), and which words a language leaves out was found out by asking a server about each of them. The stems are those of Snowball. Most of a text is
+  made of few words, so what one is known by is found out once (`Vocabulary`).
+- **A document has a number**, in the order in which they come, and gets a new one when its texts change. Under it the index has the `_id`, and how many words
+  each string of the document has. The list of a word has the numbers of its documents, as distances, and how often it is there: one byte or two for most.
+  The score is worked out from that by who asks for it, and is MongoDB's to the last bit.
+- **Parts.** The lists of the documents that come together are a part of the index, written once from the first word to the last and never changed (`Segment`).
+  Eight parts of about the same size become one, a piece of that with each write, so that nobody waits for it (`Shelf`). What a transaction writes waits until it
+  ends or somebody searches in it, for many documents together are less work (`Text_writer`). For documents that are there already, large parts are gathered
+  and sorted outside of any transaction, and only written in one.
+- **A search** goes through the lists of its words in windows of 64 documents, and each word says with some bits what it knows of each of them (`Window`).
+  For the best twenty no more than the best twenty are kept, or 1024 if there are other conditions beside the words, and sixteen times as many for who goes on.
+- **A phrase** is a piece of the text, and not a row of words: "ten a" is in "often a". Beside its stem the index has each word as it was written, without case
+  and diacritics. So it knows which documents have words with such an end and such a beginning, and only these are read (`Evidence`).
+- **A cursor** holds no transaction. It goes on by the numbers (`Text_index.reading`), whichever parts there are by then.
+
+The first record says in which format the index is. One of another version is refused (38): it has to be made again, by whoever drops it or lets `validate`
+repair it.
+
 ## In C
 
 `lib/raw` does the work of a read where the documents lie, in the map of the file: it walks an index or a collection by the leaf, looks the
@@ -189,8 +214,36 @@ called after what they are about. They only turn a question into one to the engi
   (`Running`). `Turns` in the engine says in whose name a fiber works just then, since one often writes for others and must not end with them.
 - Every length that comes from a client is checked before anything is made for it, and there is a most of whatever a client can leave behind: cursors,
   sessions, statements of a transaction, answers that nobody fetches.
+- Thousands of clients may be connected that say nothing. They wait in a queue of the system, and Eio for all of them as for one file (`Arrivals`): on
+  macOS and in most containers it looks at each file that somebody waits for whenever something comes.
 
 A mongod is asked for each answer first, for the documentation does not say which mistake is told first, nor with which number.
+
+## The log and change streams
+
+A database keeps a log if somebody has asked for it: a program, a server that is a replica set, or the first change stream. Then each write also puts what it
+did into a table, in its own transaction: the new document, or the one that took the place of another, what has changed in one (`Delta`, as in MongoDB's own
+log), which one has gone, or what became of a collection. How a document was before is there only if its collection asks for it. Later writes take away what
+has become too old or too much.
+
+All that a transaction has written has one time, later than all before it. This time and the place in the transaction are the token of a change stream. So
+tokens sort like what they stand for, are good after a restart as well, and the server has to remember nothing of who has one.
+
+- **Everybody reads for himself.** `Logs` goes through the log from where a stream was, and `Changes` makes the events of it that the stream asks for. So one
+  who is slow holds up nobody and takes no memory. If the log does not reach back to him any more, he hears that.
+- **Nobody looks for nothing.** Of hundreds of streams one or two want to hear of a write. So `Listeners` reads each entry once for all who wait, finds those
+  that it can concern by the values that their conditions ask for, as `Live` does it for live queries, and wakes them. This is no more than a hint: what a
+  stream tells, `Changes` alone decides.
+- **What is told is on the disk**, for who has heard of it must not find it gone after a power failure. To save a state writes the same few pages again
+  each time. So on behalf of the streams that happens fifty times a second at most, and they hear earlier if a write waits for the disk anyway.
+- **Several logs are read in the order of their times**, for a stream of the whole deployment. Before an event is told, nothing earlier may still come from
+  another database. So who commits says in the memory that all processes share when he takes his time, and `Store.settle` makes sure that whatever is written
+  from now on is later than some time. An answer without an event says by its token until when that was so: who waits for his own write knows then that
+  there was nothing.
+- **Other processes** that wait are told through the lock file, which the system watches for them (`bell.c`). Nothing is looked at again and again.
+
+A copy that follows another database (`Replica`) has the same log, with the same numbers and times. It does nothing by itself that would be in it, like
+letting documents expire, until something else is written into it.
 
 ## On a MongoDB server
 
@@ -213,8 +266,9 @@ finds nothing takes 14 µs. Each request that comes to our own server pays for t
   protocol, TLS, logins, and which server is the primary.
 
 `Batch` puts many writes into few commands. `Changes` turns a change stream into the news that `Live` takes: a query is read as of a time, and
-what the stream tells of is in it, or not, by its time. The stream goes on from its last token when it breaks, and if the server does not remember that
-far back, all is read again and compared.
+what the stream tells of is in it, or not, by its time. A server that keeps no earlier states, like our own, reads what there is by now, and then `Observer`
+finds that some of the news is none. The stream goes on from its last token when it breaks, and if the server does not remember that far back, all is read
+again and compared.
 
 A transaction that got in the way of another one runs again, as in memory. A server makes no index in a transaction, so `Tx.outside` gives it up,
 makes the index, and begins again.
@@ -230,9 +284,12 @@ gets the documents of a change stream, of which there is one for each database h
 - `Observer` says what the change means for a query: which document came, changed or went. For that it keeps nothing, except on a server, whose change
   stream does not say how a document was, and where there is a `skip` or a `limit`. Of such a window it keeps the documents up to its end and as many
   behind it, and reads again only when more than those have left.
+- A `$text` is asked of the document that has changed, by the index but not in it: that takes some 20 µs for a mail and a search. What was found is kept,
+  for if the index is made anew with other weights or fields, all is read again and compared.
 - A commit is told at once, with what came of it, and not what went in and out again meanwhile.
 
-`fence` answers the question that comes up after a write: have my observers heard of it?
+`fence` answers the question that comes up after a write: have my observers heard of it? On a server they have when the change stream has come to the time
+of the write.
 
 ## The npm package
 

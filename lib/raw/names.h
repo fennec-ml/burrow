@@ -47,7 +47,7 @@
 /* found.h */
 #define raw_list burrow_raw_list
 /* key.h */
-#define behind burrow_behind
+#define behind_any burrow_behind_any
 #define encode burrow_encode
 #define encode_for_sort burrow_encode_for_sort
 #define turn_around burrow_turn_around

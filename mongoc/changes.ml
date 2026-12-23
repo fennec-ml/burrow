@@ -22,8 +22,9 @@ let locked t f = Mutex.protect t.lock f
 
 (* ---- the stream ------------------------------------------------------------------------------------- *)
 
-(* How long the server waits for a change before it answers that there is none, in ms. *)
-let patience = 1000
+(* How long the server waits for a change before it answers that there is none, in ms. A fence behind a write that has found something and
+   changed nothing opens only then. *)
+let patience = 250
 
 (* Before something that failed is tried again, in s. *)
 let pause = 0.5

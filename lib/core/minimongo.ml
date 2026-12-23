@@ -368,7 +368,8 @@ let follow cur tell =
     let q = prepared (state cur) asked in
     fun () -> let s = state cur in (s.version, List.of_seq (placed s q))
   in
-  { stop = Live.observe cur.coll.live ~read (Observer.said (state cur).collation cur.asked) tell }
+  let text () = Option.bind (state cur).indexes Indexes.text in
+  { stop = Live.observe cur.coll.live ~text ~read (Observer.said (state cur).collation cur.asked) tell }
 
 let observe_changes cur ?(added = fun _ _ -> ()) ?(changed = fun _ _ _ -> ()) ?(removed = fun _ -> ()) () =
   follow cur (Observer.by_fields ~added ~changed ~removed)

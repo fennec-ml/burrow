@@ -38,7 +38,7 @@ let sums table =
 
 (* ---- and what it says itself --------------------------------------------------------------------------------------------- *)
 
-type own = { sum : int; terms : int; strings : Score.string_ array }
+type own = { sum : int; terms : int; strings : Score.strings }
 
 let own fields ({ prefix; value; _ } : Query.Text_index.document) =
   let before = add_word 0 prefix in
@@ -63,7 +63,7 @@ let inspect fields table : Query.Text_index.inspection =
     let is_as_it_is number = incr asked; is_right sums document.id number own in
     match Option.map is_as_it_is (Documents.number table document.id) with
     | Some true -> Some own.terms
-    | None when own.strings = [||] -> Some 0
+    | None when own.strings.each = [||] -> Some 0
     | _ | (exception Codec.Malformed _) -> None
   in
   match sums table with

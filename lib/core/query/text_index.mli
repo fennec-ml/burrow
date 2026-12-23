@@ -65,9 +65,9 @@ type search = {
   score : Bson.t -> float option;  (** how well a document answers, if it does: this looks at the document and at no index *)
   count : prefix:string -> lookup -> int;
   all : prefix:string -> scored:bool -> reading;  (** in an order that says nothing: first come those that are found soonest *)
-  best : prefix:string -> reading;  (** the best first *)
+  best : prefix:string -> enough:int option -> reading;  (** the best first. [enough] says how many will do, if every one that is found is taken *)
   in_full : Bson.t;  (** what [$text] was given, with what it can be given besides as the index has it *)
-  explained : Bson.t;  (** as MongoDB shows how it understood it *)
+  explained : unit -> Bson.t;  (** as MongoDB shows how it understood it *)
 }
 (** A [$text] as one index understands it. The prefix is the one of {!type-document}. *)
 
@@ -75,7 +75,7 @@ val lookup : search -> table -> (string -> Bson.t option) -> lookup
 (** In which nothing was looked at yet. *)
 
 val places : search -> int
-(** How many numbers {!lookup} has in [passed]. *)
+(** How many numbers {!type-lookup} has in [passed]. *)
 
 (** {2 An index} *)
 
@@ -126,9 +126,13 @@ val is_one : (string * Bson.t) list -> bool
 val library : ((string * Bson.t) list -> options:(string * Bson.t) list -> t) option ref
 (** What [Burrow_text.install] puts here. *)
 
+val no_library : int
+(** The number of the refusal without it. *)
+
 val make : ?stored:bool -> (string * Bson.t) list -> options:(string * Bson.t) list -> t
 (** Of its keys, and what was said of it.
-    @param stored it is there already. Without the library everything but this index can be used then
+    @param stored it is there already. Without the library it can be dropped then, and its collection be read without it: but whatever the index would have
+    to be told of is refused
     @raise Refused.Refused for what MongoDB does not take, and without the library *)
 
 val option_names : string list

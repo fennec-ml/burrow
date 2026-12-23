@@ -16,7 +16,15 @@ void turn_around(buffer *b, size_t from);
 
 /* What comes behind the value at p, whose bytes are all turned around if [turn] is 255 and not 0. NULL if it does not end, or is
    nested too deeply. */
-bytes behind(bytes p, bytes end, uint8_t turn);
+bytes behind_any(bytes p, bytes end, uint8_t turn);
+
+/* The same, soon for those that always have as many bytes. Only a number that is no double has more, and says so. */
+static inline bytes behind(bytes p, bytes end, uint8_t turn) {
+  static const uint8_t sizes[256] = { [1] = 1, [2] = 1, [3] = 1, [4] = 10, [9] = 13, [10] = 2, [11] = 9, [12] = 9, [16] = 1 };
+  size_t size = p < end ? sizes[*p ^ turn] : 0;
+  if (size == 0 || (size_t)(end - p) < size || (size == 10 && p[9] != turn)) return behind_any(p, end, turn);
+  return p + size;
+}
 
 /* Whether a value that begins with this byte is null, or stands for nothing: a key does not tell them apart. */
 static inline int is_null(uint8_t first, uint8_t turn) { return (first ^ turn) == 2 || (first ^ turn) == 3; }

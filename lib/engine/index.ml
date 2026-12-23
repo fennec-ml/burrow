@@ -57,6 +57,6 @@ let rec fitting (plan : _ Plan.t) =
 and fitting_scans (plan : _ Plan.t) =
   let scans = List.map fit plan.scans in
   let fits = List.for_all2 ( == ) scans plan.scans in
-  let fitting_all plans = Option.map (fun (of_, p) -> (of_, fitting p)) plans in
-  { plan with scans; merged = plan.merged && fits; sorted = plan.sorted && fits; exact = plan.exact && fits; instead = fitting_all plan.instead;
-    text = Option.map (fun (s : _ Plan.searched) -> { s with others = fitting_all s.others }) plan.text }
+  { plan with scans; merged = plan.merged && fits; sorted = plan.sorted && fits; exact = plan.exact && fits;
+    instead = Option.map (fun (most, other) -> (most, lazy (fitting (Lazy.force other)))) plan.instead;
+    text = Option.map (fun (s : _ Plan.searched) -> { s with others = Option.map (fun (selector, other) -> (selector, fitting other)) s.others }) plan.text }
