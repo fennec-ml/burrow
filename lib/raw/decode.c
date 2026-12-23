@@ -1,113 +1,24 @@
-/* Documents as OCaml's values, the same ones that Codec.decode makes. A first look at a document notes its fields and how much
-   room they need. Then they are made from the last to the first, so that each is put in front of a list that is there.
+/* Documents as OCaml's values, the same ones that Codec.decode makes. The list of the fields grows at its end: each cell is put behind the
+   last one.
 
-   Names repeat from document to document and are made once: [names] has the latest, by their hash. Other domains write to it
-   at any time, so what was read from it is checked and not read again. */
-
-#include <caml/fail.h>
-#include <stdlib.h>
+   Names repeat from document to document and are made once: [names] has the latest, by their hash. Other domains write to it at any time, so
+   what was read from it is checked and not read again. */
 
 #include "hash.h"
 #include "heap.h"
 
-/* ---- the first look ------------------------------------------------------------------------ */
+/* [most]: the words of all fields that are wanted, about. [end]: of what is read. Nothing behind it is touched. */
+typedef struct { heap h; const value *names; size_t most; bytes end; } task;
 
-enum { FEW = 64, SPARE = 8 };
+/* the words of a field without its name and its value, the most of a value that is not a text, and the most of a name */
+enum { FIELD = 6, VALUE = 7, NAME = 48 };
+_Static_assert(FIELD + VALUE + NAME <= PIECE, "a field is one piece, but for its text");
 
-/* the most words of a text, and of a name, that is made with the rest of its field; that has to be one piece */
-enum { LONGEST = 196, LONGEST_NAME = LONGEST / 4 };
-_Static_assert(6 + LONGEST_NAME + 1 + 3 + LONGEST + 1 <= PIECE, "a field is one piece");
-
-typedef struct {
-  uint32_t name, name_size, at, size; /* from the beginning of the document */
-  uint32_t words;
-  uint16_t depth;
-  uint8_t type, named;
-} entry;
-
-typedef struct {
-  bytes base;
-  size_t count, room, words;
-  int deepest;
-  entry *all, few[FEW];
-} notes;
-
-static void start(notes *n, bytes base) {
-  n->base = base;
-  n->count = 0;
-  n->room = FEW;
-  n->words = 0;
-  n->deepest = 0;
-  n->all = n->few;
+/* the words of what follows, about: half of its bytes */
+static inline size_t about(const task *t, bytes p) {
+  size_t words = (t->end - p) / 2 + VALUE;
+  return words < t->most ? words : t->most;
 }
-
-static void finish(notes *n) {
-  if (n->all != n->few) free(n->all);
-}
-
-static void grow(notes *n) {
-  entry *more = malloc(2 * n->room * sizeof(entry));
-  if (more) memcpy(more, n->all, n->count * sizeof(entry));
-  finish(n);
-  if (!more) caml_raise_out_of_memory();
-  n->all = more;
-  n->room *= 2;
-}
-
-static inline void note(notes *n, const field *f, int named, int depth, size_t words) {
-  if (n->count == n->room) grow(n);
-  n->all[n->count++] = (entry){ (uint32_t)(f->name - n->base), f->name_size, (uint32_t)(f->value.at - n->base), f->value.size, (uint32_t)words, (uint16_t)depth, f->value.type, (uint8_t)named };
-  n->words += words;
-}
-
-/* The words for a value of each type, without those of its text. Codec makes the rare ones, which are not here. */
-enum { TEXT = 0x80 };
-static const uint8_t rooms[256] = {
-  [DOUBLE] = 4, [STRING] = TEXT | 2, [DOCUMENT] = 2, [ARRAY] = 2, [BINARY] = TEXT | 3, [UNDEFINED] = 2, [OBJECT_ID] = 7, [BOOL] = 2, [DATE] = 5,
-  [NOTHING] = 2, [CODE] = TEXT | 2, [SYMBOL] = TEXT | 2, [INT32] = 2, [TIMESTAMP] = 3, [INT64] = 5, [MAX_KEY] = 2, [MIN_KEY] = 2
-};
-
-/* 0 if Codec has to make it, or to say what is wrong with it */
-static inline size_t needs(const raw *v) {
-  size_t words = rooms[v->type];
-  if (!(words & TEXT)) return v->type == BOOL && *v->at > 1 ? 0 : words;
-  if (v->size < 5 || (v->type == BINARY ? v->at[4] == 2 : v->at[v->size - 1] != 0)) return 0;
-  size_t text = string_words(v->size - 5);
-  return (words & ~TEXT) + (text > LONGEST ? 0 : text + 1);
-}
-
-static int is_one_of(value names, const field *f, bytes end) {
-  for (; names != Val_emptylist; names = Field(names, 1))
-    if (is_string(Field(names, 0), f->name, f->name_size, end)) return 1;
-  return 0;
-}
-
-/* Whether all of it can be made here. [wanted] are the names of the only fields that count, if it is some. */
-static int look(notes *n, raw doc, int depth, value wanted) {
-  rest r = inside(doc);
-  bytes end = doc.at + doc.size;
-  int found = FOUND, named = doc.type == DOCUMENT, left = -1;
-  field f;
-  if (depth > LEVELS) return 0;
-  if (depth > n->deepest) n->deepest = depth;
-  if (Is_some(wanted)) {
-    left = 0;
-    for (value l = Some_val(wanted); l != Val_emptylist; l = Field(l, 1)) left++;
-  }
-  while (left != 0 && (found = next(&r, &f)) == FOUND) {
-    if (left > 0) {
-      if (!is_one_of(Some_val(wanted), &f, end)) continue;
-      left--;
-    }
-    size_t words = needs(&f.value);
-    if (words == 0 || (named && string_words(f.name_size) > LONGEST_NAME)) return 0;
-    note(n, &f, named, depth, words + (named ? 6 : 3));
-    if ((f.value.type == DOCUMENT || f.value.type == ARRAY) && !look(n, f.value, depth + 1, Val_none)) return 0;
-  }
-  return found != BROKEN;
-}
-
-/* ---- making them ------------------------------------------------------------------------------ */
 
 /* eight hexadecimal digits, the first of them in the lowest byte */
 static inline uint64_t hex(uint32_t n) {
@@ -126,91 +37,102 @@ static inline value object_id(heap *h, bytes p) {
   return (value)s;
 }
 
-static inline value name(heap *h, value names, bytes p, size_t n, bytes end) {
-  mlsize_t slot = hash(p, n) & (Wosize_val(names) - 1);
-  value s = Field(names, slot);
-  if (is_string(s, p, n, end)) return s;
-  s = string(h, p, n, end);
-  Store_field(names, slot, s);
+static inline value name(task *t, const field *f, uint64_t last) {
+  mlsize_t slot = hash_until(f->name, f->name_size, last) & (Wosize_val(*t->names) - 1);
+  value s = Field(*t->names, slot);
+  if (is_string(s, f->name, f->name_size, last)) return s;
+  s = string(&t->h, f->name, f->name_size, last);
+  Store_field(*t->names, slot, s);
   return s;
 }
 
-static inline value made(heap *h, const raw *v, value long_text, bytes end) {
-  value s;
+static int is_one_of(value names, const field *f, uint64_t last) {
+  for (; names != Val_emptylist; names = Field(names, 1))
+    if (is_string(Field(names, 0), f->name, f->name_size, last)) return 1;
+  return 0;
+}
+
+/* ---- values, with room for [more] words behind them; 0 if Codec has to make one, or to say what is wrong with it ---- */
+
+static value long_text(task *t, bytes p, size_t n, size_t more) {
+  CAMLparam0();
+  CAMLlocal1(s);
+  s = caml_alloc_initialized_string(n, (const char *)p);
+  begin(&t->h, more + about(t, p + n));
+  CAMLreturn(s);
+}
+
+static inline value text_of(task *t, bytes p, size_t n, size_t more) {
+  size_t words = string_words(n) + 1 + more;
+  if (words > PIECE) return long_text(t, p, n, more);
+  room(&t->h, words, words + about(t, p + n));
+  return string(&t->h, p, n, last_word(p, n, t->end));
+}
+
+/* one without others inside */
+static inline value plain(task *t, const raw *v, size_t more) {
+  heap *h = &t->h;
+  room(h, VALUE + more, more + about(t, v->at));
   switch (v->type) {
-    case STRING: case SYMBOL: case CODE:
-      s = long_text != Val_unit ? long_text : string(h, text(*v), text_size(*v), end);
-      return block1(h, v->type == STRING ? String : v->type == SYMBOL ? Symbol : Code, s);
-    case BINARY:
-      s = long_text != Val_unit ? long_text : string(h, v->at + 5, v->size - 5, end);
-      return block2(h, Binary, Val_long(v->at[4]), s);
     case INT32: return block1(h, Int, Val_long((int32_t)load32(v->at)));
     case DOUBLE: return block1(h, Float, number(h, load_double(v->at)));
     case INT64: return block1(h, Int64, int64(h, load64(v->at)));
     case DATE: return block1(h, Date, int64(h, load64(v->at)));
-    case BOOL: return block1(h, Bool, Val_bool(*v->at));
+    case BOOL: return *v->at > 1 ? 0 : block1(h, Bool, Val_bool(*v->at));
     case OBJECT_ID: return block1(h, Object_id, object_id(h, v->at));
     case TIMESTAMP: return block2(h, Timestamp, Val_long(load32(v->at + 4)), Val_long(load32(v->at)));
+    case NOTHING: case UNDEFINED: return Null;
     case MIN_KEY: return Min_key;
     case MAX_KEY: return Max_key;
-    default: return Null;
+    case STRING: case SYMBOL: case CODE:
+      if (v->size < 5 || v->at[v->size - 1] != 0) return 0;
+      return block1(h, v->type == STRING ? String : v->type == SYMBOL ? Symbol : Code, text_of(t, text(*v), text_size(*v), more + 2));
+    case BINARY:
+      if (v->size < 5 || v->at[4] == 2) return 0;
+      return block2(h, Binary, Val_long(v->at[4]), text_of(t, v->at + 5, v->size - 5, more + 3));
+    default: return 0;
   }
 }
 
-static value make(const notes *n, value names, size_t size) {
-  CAMLparam1(names);
-  CAMLlocal1(long_text);
-  CAMLlocalN(lists, n->deepest + 2); /* what there is so far of the documents that this field is in */
-  size_t left = n->words + 2 + SPARE;
-  heap h;
-  for (int i = 0; i < n->deepest + 2; i++) lists[i] = Val_emptylist;
-  begin(&h, left);
-  for (size_t i = n->count; i-- > 0;) {
-    entry *e = &n->all[i];
-    if (rooms[e->type] & TEXT && string_words(e->size - 5) > LONGEST) {
-      long_text = caml_alloc_initialized_string(e->size - 5, (const char *)n->base + e->at + (e->type == BINARY ? 5 : 4));
-      h.at = h.end; /* the collector may have been here, so the piece is not ours any more */
-    } else long_text = Val_unit;
-    room(&h, e->words + (e->named ? string_words(e->name_size) + 1 : 0), left);
-    left -= e->words;
-    raw v = { n->base + e->at, e->size, e->type };
-    value x;
-    if (e->type == DOCUMENT || e->type == ARRAY) {
-      x = block1(&h, e->type == DOCUMENT ? Document : Array, lists[e->depth + 1]);
-      lists[e->depth + 1] = Val_emptylist;
-    } else x = made(&h, &v, long_text, n->base + size);
-    if (e->named) x = block2(&h, 0, name(&h, names, n->base + e->name, e->name_size, n->base + size), x);
-    lists[e->depth] = block2(&h, 0, x, lists[e->depth]);
+/* a document or an array, or what it has of the fields that are [wanted], which are [left] ones */
+static value fields(task *t, raw v, int levels, const value *wanted, int left, size_t more) {
+  CAMLparam0();
+  CAMLlocal2(list, tail);
+  rest r = inside(v);
+  int found = levels > 0 ? FOUND : BROKEN, named = v.type == DOCUMENT;
+  field f;
+  list = tail = Val_emptylist;
+  while (found == FOUND && left != 0 && (found = next(&r, &f)) == FOUND) {
+    uint64_t last = last_word(f.name, f.name_size, t->end);
+    if (wanted && !is_one_of(*wanted, &f, last)) continue;
+    size_t words = FIELD + (named ? string_words(f.name_size) + 1 : 0);
+    if (words > FIELD + NAME) CAMLreturn(0);
+    value x = f.value.type == DOCUMENT || f.value.type == ARRAY ? fields(t, f.value, levels - 1, NULL, -1, words) : plain(t, &f.value, words);
+    if (!x) CAMLreturn(0);
+    if (named) x = block2(&t->h, 0, name(t, &f, last), x);
+    x = block2(&t->h, 0, x, Val_emptylist);
+    if (tail == Val_emptylist) list = x;
+    else if (is_in(&t->h, tail)) Field(tail, 1) = x;
+    else Store_field(tail, 1, x);
+    tail = x;
+    left--;
   }
-  CAMLreturn(lists[0]);
+  if (found == BROKEN) CAMLreturn(0);
+  room(&t->h, 2 + more, more + about(t, r.at));
+  CAMLreturn(block1(&t->h, named ? Document : Array, list));
 }
 
-/* Null if Codec has to do it */
-value burrow_raw_decode(value names, value at, value size, value wanted) {
-  raw doc = { (bytes)Long_val(at), (uint32_t)Long_val(size), DOCUMENT };
-  notes n;
-  start(&n, doc.at);
-  value fields = look(&n, doc, 0, wanted) ? make(&n, names, doc.size) : Val_unit;
-  finish(&n);
-  if (fields == Val_unit) return Null;
-  CAMLparam1(fields);
-  value v = caml_alloc_small(1, Document);
-  Argument(v) = fields;
-  CAMLreturn(v);
-}
-
-/* one value; Null, which it can be, also if Codec has to do it */
-value burrow_raw_decode_value(value names, value at, value size, value type) {
+/* Null, which it can be, also if Codec has to make it */
+value burrow_raw_decode(value names, value at, value size, value type, value wanted) {
+  CAMLparam2(names, wanted);
   raw v = { (bytes)Long_val(at), (uint32_t)Long_val(size), (uint8_t)Long_val(type) };
-  notes n;
-  start(&n, v.at);
-  field f = { v.at, 0, v };
-  size_t words = needs(&v);
-  value one = Val_emptylist;
-  if (words > 0) {
-    note(&n, &f, 0, 0, words + 3);
-    if ((v.type != DOCUMENT && v.type != ARRAY) || look(&n, v, 1, Val_none)) one = make(&n, names, v.size);
+  task t = { { NULL, NULL, NULL }, &names, PIECE, v.at + v.size };
+  int all = Is_none(wanted), left = -1;
+  if (!all) {
+    left = 0;
+    for (value l = wanted = Some_val(wanted); l != Val_emptylist; l = Field(l, 1)) left++;
+    t.most = left * (FIELD + VALUE) + VALUE;
   }
-  finish(&n);
-  return one == Val_emptylist ? Null : Field(one, 0);
+  value made = v.type == DOCUMENT || v.type == ARRAY ? fields(&t, v, LEVELS, all ? NULL : &wanted, left, 0) : plain(&t, &v, 0);
+  CAMLreturn(made ? made : Null);
 }
