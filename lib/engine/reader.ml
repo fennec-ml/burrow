@@ -6,16 +6,16 @@ let on_scan : (string -> selector:Bson.t -> unit) ref = ref (fun _ ~selector:_ -
 
 type plan = Catalog.index Plan.t
 
-(* there is room for one key only in the range of an id *)
-let only (r : Plan.range) = if Index.is_id r then { r with hi = Some (r.lo ^ "\000") } else r
-let one_id : _ Plan.scan -> _ = function { source = Records; runs = [ { ranges = [ r ]; _ } ]; _ } when Index.is_id r -> Some r.lo | _ -> None
+let one_id : _ Plan.scan -> _ = function { source = Records; points = true; runs = [ { ranges = [ { lo; _ } ]; _ } ]; _ } -> Some lo | _ -> None
 
 let table records (s : Catalog.index Plan.scan) = match s.source with Records -> records | Entries i -> i.table
 
 let open_ txn records ?at_once (plan : plan) =
   let run (s : _ Plan.scan) (r : Plan.run) : Scan.run =
     let index = match s.source with Records -> false | Entries _ -> true in
-    { table = table records s; index; prefix = r.prefix; ranges = (if index then r.ranges else List.map only r.ranges); values = s.values }
+    (* in the range of an id there is room for one key *)
+    let only (r : Plan.range) = { r with hi = Some (r.lo ^ "\000") } in
+    { table = table records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values }
   in
   let part scans : Scan.part =
     { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans; runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run s) s.runs) scans }

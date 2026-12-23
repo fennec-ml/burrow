@@ -96,16 +96,17 @@ let find all ~ids ~docs selector order ~wanted =
     let many = List.fold_left (fun n scan -> n + count scan) 0 scans > next / 64 in
     if is_all scans then Docs.to_seq (Fun.const true) docs () else List.to_seq (as_inserted doc each ~many ~next) ()
   in
+  (* Nobody looks at the values in a key here, since the document is at hand. With arrays it comes up with other values, too. *)
+  let strays (scan : _ Plan.scan) = scan.values <> [] && match scan.source with Entries i -> List.exists (( <> ) 0) i.arrays | Records -> false in
   let in_order () =
-    let docs = Entries.read (List.map (fun s -> (table s, s)) scans) doc in
-    let docs = if List.exists (fun (s : _ Plan.scan) -> s.once) scans then once docs else docs in
-    if loose then equal_as_inserted order docs else docs
+    let docs = Entries.read (List.map (fun s -> (table s, s)) scans) doc and strays = List.exists strays scans in
+    let docs = if strays || List.exists (fun (s : _ Plan.scan) -> s.once) scans then once docs else docs in
+    if strays || loose then equal_as_inserted order docs else docs
   in
   let found ~sorted ~exact docs =
     let count () = match scans with [ s ] when not s.once -> count s | _ -> Seq.length (as_inserted scans) in
     Some { docs; sorted; exact; count; stages = (fun () -> Plan.explain choice plan) }
   in
-  (* the values in a key are not looked at here *)
   let exact = plan.exact && List.for_all (fun (s : _ Plan.scan) -> s.values = []) scans in
   match instead with
   | _ when is_all scans && not (sorted && Sorter.fields order <> []) -> None

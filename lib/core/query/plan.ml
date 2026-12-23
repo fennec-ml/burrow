@@ -2,7 +2,7 @@ type range = { lo : string; hi : string option }
 type run = { prefix : int; ranges : range list }
 type value = { turned : bool; within : range list }
 type 'i source = Records | Entries of 'i
-type 'i scan = { source : 'i source; runs : run list; values : value list; backwards : bool; once : bool }
+type 'i scan = { source : 'i source; runs : run list; points : bool; values : value list; backwards : bool; once : bool }
 
 type 'i t = {
   scans : 'i scan list;
@@ -130,12 +130,13 @@ let candidate (facts, all) source { spec; arrays; cut } ~partly ~given =
   let taken = List.concat_map (function column, Some (_, by) -> List.map (fun (f, exact) -> (f, exact, column)) by | _, None -> []) bounds in
   let rec ones n = function (_, Some ([ Bounds.Point e ], _)) :: rest -> ones (n + String.length e) rest | _ -> n in
   let anywhere (f : Facts.t) column = List.for_all (fun (g, _, other) -> together (f, column) (g, other)) taken in
-  { scan = { source; runs = (if nothing then [] else runs); values; backwards = false; once = List.exists (function _, One _ -> false | c, _ -> c.arrays <> 0) columns };
+  let once = List.exists (function _, One _ -> false | c, _ -> c.arrays <> 0) columns and points = leading = List.length bounds in
+  { scan = { source; runs = (if nothing then [] else runs); points; values; backwards = false; once };
     columns;
     ones = ones 0 bounds;
     in_order = (fun c -> c.arrays = 0 || (List.assq c columns = Anything && anywhere { name = ""; condition = Exists; elements = [] } c));
     narrow = partly || snd (List.hd bounds) <> None;
-    certain = Key.is_unique spec && leading = List.length bounds;
+    certain = Key.is_unique spec && points;
     exact = all && (not cut) && List.for_all (fun f -> List.exists (fun (g, exact, _) -> f == g && exact) taken || given f) facts }
 
 (* ---- the order ----------------------------------------------------------------------------------------------
@@ -314,15 +315,15 @@ let search t nodes sort ~reading ~wanted =
 
 let choose t selector order ~reading ~wanted =
   let nodes = Facts.conjuncts (Matcher.node selector) and sort = Sorter.fields order in
-  let of_records range ~backwards ~exact ~whole =
-    { scans = [ { source = Records; runs = [ { prefix = 0; ranges = [ range ] } ]; values = []; backwards; once = false } ];
+  let of_records range ~points ~backwards ~exact ~whole =
+    { scans = [ { source = Records; runs = [ { prefix = 0; ranges = [ range ] } ]; points; values = []; backwards; once = false } ];
       merged = false; sorted = true; loose = false; exact; whole; instead = None }
   in
   match nodes with
   (* the most frequent query of all, which needs no thought *)
-  | [ Field ("_id", Eq v) ] when t.by_id && (match v with Array _ -> false | _ -> true) && not (Sorter.natural order) -> of_records (point (Key_codec.encode v)) ~backwards:false ~exact:true ~whole:false
+  | [ Field ("_id", Eq v) ] when t.by_id && (match v with Array _ -> false | _ -> true) && not (Sorter.natural order) -> of_records (point (Key_codec.encode v)) ~points:true ~backwards:false ~exact:true ~whole:false
   | _ when Sorter.natural order || (nodes = [] && sort = []) ->
-    of_records everything ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
+    of_records everything ~points:false ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
   | _ -> search t nodes sort ~reading ~wanted
 
 let explain t { scans; merged; _ } : Bson.t =

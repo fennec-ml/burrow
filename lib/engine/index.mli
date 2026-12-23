@@ -28,6 +28,3 @@ val fit : 'i Query.Plan.scan -> 'i Query.Plan.scan
 
 val fitting : 'i Query.Plan.t -> 'i Query.Plan.t
 (** The same with these scans. *)
-
-val is_id : Query.Plan.range -> bool
-(** Of the records: whether this is one id, of which the key says all. *)
