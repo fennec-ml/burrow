@@ -70,6 +70,13 @@ let%test_unit "places" =
   ask "with other fields behind" [ [ ("at", sphere); ("_id", down); ("p", sphere) ]; [ ("p", plane); ("_id", up) ] ] ~all:true;
   ask "with other fields before" [ [ ("_id", up); ("at", sphere) ] ]
 
+
+let%test_unit "from near to far" =
+  with_db (fun db ->
+      ignore (filled db "docs");
+      let c = filled db "places" ~indexes:[ (false, [ ("at", s "2dsphere") ]); (false, [ ("p", s "2d") ]) ] in
+      compare (Answers.ask "nearby" (Answers.aggregate (kind db) c)))
+
 let%test_unit "matching" = everywhere "values" [ "a" ] "matching" Answers.matching
 let%test_unit "update" = with_db (fun db -> compare (Answers.ask "update" (Answers.update (kind db) (Engine.collection db "u"))))
 

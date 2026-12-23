@@ -40,6 +40,9 @@ val selector : ?vars:Expr.vars -> Bson.t -> Matcher.t
 val constant : ?vars:Expr.vars -> int -> Bson.t -> Bson.t
 (** The value of an expression that must not depend on a document, or else is refused with this number. *)
 
+val mentions : string list -> Bson.t -> bool
+(** Whether an expression, or all that holds some, speaks of one of these variables. *)
+
 val or_null : 'a reader -> 'a reader
 (** Null is no value either. *)
 

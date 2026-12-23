@@ -193,10 +193,8 @@ let rec follow ?most w records (q : Observer.query) (plan : plan) =
      (* one more than there may be is enough to refuse *)
      | _ -> sorted w records q.selector q.order plan ~skip:q.skip ~limit:(match most with Some most when most < limit -> most + 1 | _ -> limit))
 
-let find ?most w c q ~give =
-  match Catalog.table w c with
-  | None -> []
-  | Some records -> List.concat (List.of_seq (Seq.map (List.map give) (follow ?most w records q (planned w c records q))))
+let found ?most w c q = match Catalog.table w c with None -> Seq.empty | Some records -> follow ?most w records q (planned w c records q)
+let find ?most w c q ~give = List.concat (List.of_seq (Seq.map (List.map give) (found ?most w c q)))
 
 let project (q : Observer.query) raw =
   if Projection.positional q.projection then Observer.project q (Raw.decode raw)
@@ -335,21 +333,29 @@ let first ?vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
   Observer.query ?vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
 
+let no_collection name = Refused.refuse 26 "$geoNear needs a collection to run, but %s does not exist" name
+
 let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
+  let other name = Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) in
   let read name selector =
-    match Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) with
-    | None -> Seq.empty
-    | Some (c, []) -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (all_matching w c (Matcher.compile selector))
+    let q = Observer.query (Backend.query ~selector ()) in
+    let is_near = Option.is_some (Matcher.near q.selector) in
+    match other name with
+    | None -> if is_near then no_collection name else Seq.empty
+    | Some (c, []) -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (found w c q)
+    | Some _ when is_near -> Nearby.not_first ()
     | Some (c, stages) ->
       let pipeline = Aggregate.compile ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
       List.to_seq (aggregate ?most w catalog c pipeline)
   in
-  Aggregate.run ?most ?pace:w.pace ~read pipeline docs
+  let indexes name = match other name with None -> no_collection name | Some (c, []) -> indexes w c | Some _ -> Nearby.not_first () in
+  Aggregate.run ?most ?pace:w.pace ~read ~indexes pipeline docs
 
 and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
+  if Aggregate.is_near pipeline && Catalog.table w c = None then no_collection c.name;
   let find, rest = Aggregate.split pipeline in
   let q = first ?vars ?sort find in
-  let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (planned w c records q) in
+  let found = found w c q in
   let run stages docs = aggregate_over ?most w catalog docs stages in
   match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) found ~give:(run after)) with
   | Some docs -> docs

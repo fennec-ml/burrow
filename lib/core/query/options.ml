@@ -42,6 +42,13 @@ let constant ?vars code e =
   if Expr.fields e <> Some [] then refuse code "%s must be a constant" (Bson.to_string e);
   Expr.run (Expr.compile ?vars e) (Document [])
 
+let rec mentions names (v : Bson.t) =
+  match v with
+  | String s -> String.starts_with ~prefix:"$$" s && List.mem (Path.top (String.sub s 2 (String.length s - 2))) names
+  | Array l -> List.exists (mentions names) l
+  | Document fields -> List.exists (fun (_, v) -> mentions names v) fields
+  | _ -> false
+
 let or_null reader o name = if any o name = Some Bson.Null then None else reader o name
 
 type lets = { vars : Expr.vars; bind : Bson.t -> unit }

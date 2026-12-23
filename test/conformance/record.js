@@ -61,6 +61,7 @@ const topics = {
     }
   },
   aggregate: (p) => batch({ aggregate: "docs", pipeline: p, cursor: {} }),
+  nearby: (p) => batch({ aggregate: "places", pipeline: p, cursor: {} }),
   output: (p) => {
     refill("target", documents.target);
     run({ aggregate: "docs", pipeline: p, cursor: {} });

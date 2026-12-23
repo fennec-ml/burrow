@@ -2,7 +2,7 @@ open Refused
 open Options
 module Table = Fold.Table
 
-type context = { vars : Expr.vars; compile : vars:Expr.vars -> inside:string -> Bson.t list -> Pipeline.t }
+type context = { vars : Expr.vars; compile : vars:Expr.vars -> inside:string -> ?from:string -> Bson.t list -> Pipeline.t }
 
 let everything = Bson.Document []
 let both a b = Pipeline.(together (conditions a @ conditions b))
@@ -11,7 +11,7 @@ let both a b = Pipeline.(together (conditions a @ conditions b))
 
 type finder = {
   read : Bson.t -> Bson.t Seq.t;
-  selector : Bson.t;
+  selector : unit -> Bson.t;
   field : string;
   values : (Bson.t -> unit) -> Bson.t -> unit;  (** what a document can be found by *)
   known : (int * Bson.t) list Table.t;  (** what there is for each value that was asked for, in the order of the collection *)
@@ -27,6 +27,9 @@ let finder ?(values = equalities) read selector field = { read; selector; field;
 (* In a selector an array and a document with an operator mean something else. *)
 let is_plain : Bson.t -> bool = function Array _ -> false | Document ((name, _) :: _) -> not (Bson.is_operator_key name) | _ -> true
 
+(* what can have one of the values there *)
+let having field values selector = if List.for_all is_plain values then both selector (Document [ (field, Document [ ("$in", Array values) ]) ]) else selector
+
 (* All that is not known yet with one request. *)
 let ask t keys =
   let asked = Table.create 64 in
@@ -41,8 +44,7 @@ let ask t keys =
     in
     t.values under doc
   in
-  if keys <> [] then
-    Seq.iteri put (t.read (if List.for_all is_plain keys then both t.selector (Document [ (t.field, Document [ ("$in", Array keys) ]) ]) else t.selector));
+  if keys <> [] then Seq.iteri put (t.read (having t.field keys (t.selector ())));
   Table.iter (fun key found -> Table.replace t.known key (List.rev !found)) asked
 
 let found t key = Table.find t.known key
@@ -79,19 +81,17 @@ let source vars name collection (stages : Bson.t list) =
     ((fun _ selector -> Seq.filter (Matcher.matches (Matcher.compile selector)) (docs ())), rest)
   | None, _ -> refuse 9 "%s without a collection must have a pipeline with $documents as first stage" name
 
-let rec mentions names (v : Bson.t) =
-  match v with
-  | String s -> String.starts_with ~prefix:"$$" s && List.mem (Path.top (String.sub s 2 (String.length s - 2))) names
-  | Array l -> List.exists (mentions names) l
-  | Document fields -> List.exists (fun (_, v) -> mentions names v) fields
-  | _ -> false
-
 (* What the pipeline asks the collection for, but for the conditions with variables, and the rest. *)
-let selector_of vars : Pipeline.t -> Bson.t * Pipeline.t = function
-  | { kind = Match conditions; _ } :: rest -> (
-    let bound, own = List.partition (mentions (List.map fst vars)) conditions in
-    (Pipeline.together own, match bound with [] -> rest | _ -> Pipeline.matching ~vars bound :: rest))
-  | stages -> (everything, stages)
+let selector_of vars stages : (Pipeline.host -> Bson.t) * Pipeline.t =
+  let near, stages = Pipeline.first stages in
+  let own, stages =
+    match stages with
+    | { kind = Match conditions; _ } :: rest ->
+      let bound, own = List.partition (mentions (List.map fst vars)) conditions in
+      (own, match bound with [] -> rest | _ -> Pipeline.matching ~vars bound :: rest)
+    | _ -> ([], stages)
+  in
+  ((fun host -> Pipeline.together (near host @ own)), stages)
 
 let union context spec =
   let name = "$unionWith" in
@@ -103,12 +103,12 @@ let union context spec =
       (string o "coll", Option.value ~default:[] (list o "pipeline"))
   in
   let read, stages = source context.vars name collection stages in
-  let selector, stages = selector_of context.vars (context.compile ~vars:context.vars ~inside:name stages) in
+  let selector, stages = selector_of context.vars (context.compile ~vars:context.vars ~inside:name ?from:collection stages) in
   fun host (out : Flow.sink) : Flow.sink ->
     let wants = ref true in
     let push doc = wants := out.push doc; !wants in
     let finish () =
-      if !wants then Flow.feed (read host selector) (Pipeline.flow stages host { out with finish = ignore });
+      if !wants then Flow.feed (read host (selector host)) (Pipeline.flow stages host { out with finish = ignore });
       out.finish ()
     in
     { push; finish }
@@ -142,7 +142,10 @@ let lookup context spec =
   let varies = mentions (List.map fst own) in
   let pipeline = Option.value ~default:[] pipeline in
   let read, stages = source vars name from pipeline in
-  let selector, stages = selector_of vars (context.compile ~vars ~inside:name stages) in
+  let stages = context.compile ~vars ~inside:name ?from stages in
+  let is_near = match stages with { kind = Near _; _ } :: _ -> true | _ -> false in
+  if is_near && (from = None || local <> None) then Nearby.not_first ();
+  let selector, stages = selector_of vars stages in
   let through host = function [] -> Fun.id | stages -> let flow = Pipeline.flow stages host in fun docs -> Flow.run flow (List.to_seq docs) in
   let put doc found = Path.put as_ (Array found) doc in
   (* its own $documents can be others for each document *)
@@ -157,16 +160,25 @@ let lookup context spec =
     in
     if source_varies then Flow.map (fun doc -> List.hd (together [ doc ])) else Flow.batches (fun docs -> List.to_seq (together docs))
   in
-  let bound = match stages with { kind = Match conditions; _ } :: _ -> conditions | _ -> [] in
-  match (local, foreign, equality bound) with
+  let finder ?values host = finder ?values (read host) (fun () -> selector host) in
+  let equal =
+    match stages with
+    | { kind = Match conditions; _ } :: _ ->
+      Option.map (fun (field, e) -> (String.sub field 1 (String.length field - 1), Expr.compile (String field), Expr.compile ~vars e)) (equality conditions)
+    | _ -> None
+  in
+  let now e = Fold.or_null (Expr.run e everything) in
+  match (local, foreign, equal) with
   | Some local, Some foreign, _ ->
     let path = Path.parse local in
-    join (fun host -> finder (read host) selector foreign) (fun doc -> match looks_for path doc with [] -> [ Null ] | keys -> keys)
-  | _, _, Some (field, e) ->
-    let value = Expr.compile (String field) and e = Expr.compile ~vars e in
+    join (fun host -> finder host foreign) (fun doc -> match looks_for path doc with [] -> [ Null ] | keys -> keys)
+  (* what is near is read bit by bit until there is enough of it, for each document anew *)
+  | _ when is_near && varies (Array pipeline) ->
+    let near host = let selector = selector host in read host (match equal with Some (field, _, e) -> having field [ now e ] selector | None -> selector) in
+    fun host -> let flow = Pipeline.flow stages host in Flow.map (fun doc -> bind doc; put doc (Flow.run flow (near host)))
+  | _, _, Some (field, value, e) ->
     let values f doc = f (Fold.or_null (Expr.run value doc)) in
-    let field = String.sub field 1 (String.length field - 1) in
-    join (fun host -> finder ~values:(fun _ -> values) (read host) selector field) (fun _ -> [ Fold.or_null (Expr.run e everything) ])
+    join (fun host -> finder ~values:(fun _ -> values) host field) (fun _ -> [ now e ])
   | _ ->
     let rec split fixed = function
       | (stage : Pipeline.stage) :: rest when not (varies stage.spec) -> split (stage :: fixed) rest
@@ -174,7 +186,7 @@ let lookup context spec =
     in
     let fixed, rest = split [] stages in
     fun host out ->
-      let begin_ () = Flow.run (Pipeline.flow fixed host) (read host selector) and rest = through host rest in
+      let begin_ () = Flow.run (Pipeline.flow fixed host) (read host (selector host)) and rest = through host rest in
       let once = lazy (begin_ ()) in
       Flow.map (fun doc -> bind doc; put doc (rest (if source_varies then begin_ () else Lazy.force once))) out
 
@@ -234,4 +246,4 @@ let graph context spec =
     go 0 walks;
     Seq.map (fun walk -> Path.put as_ (Array (List.rev walk.found)) walk.doc) (List.to_seq walks)
   in
-  fun (host : Pipeline.host) -> Flow.batches (fun docs -> from_all (finder ~values:ways_in (host.read from) restriction into) docs)
+  fun (host : Pipeline.host) -> Flow.batches (fun docs -> from_all (finder ~values:ways_in (host.read from) (Fun.const restriction) into) docs)
