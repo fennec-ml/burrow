@@ -114,12 +114,13 @@ let add_int64 o n = let at = room o 8 in Bytes.set_int64_le o.bytes at n
 let add_raw o s = let n = String.length s in let at = room o n in Bytes.blit_string s 0 o.bytes at n
 let add_string o s = add_int32 o (String.length s + 1); add_raw o s; add_byte o 0
 
-let rec has_zero s at = at < String.length s && (String.unsafe_get s at = '\000' || has_zero s (at + 1))
-
-let add_name o s =
-  if has_zero s 0 then invalid_arg "Codec: a zero byte in a name";
-  add_raw o s;
-  add_byte o 0
+(* A name and a pattern end with a zero byte, and so none can be in them. *)
+let rec has_zero s last = last >= 0 && (String.unsafe_get s last = '\000' || has_zero s (last - 1))
+let has_zero s = has_zero s (String.length s - 1)
+let check_name s = if has_zero s then Refused.refuse 9867600 "Field name can't contain null bytes"
+let check_pattern s = if has_zero s then Refused.refuse 51109 "Regular expression cannot contain a null byte"
+let add_ended o s = add_raw o s; add_byte o 0
+let add_name o s = check_name s; add_ended o s
 
 let measured o write =
   Pace.step ();
@@ -183,7 +184,7 @@ and add_value o (v : Bson.t) =
   | Bool x -> add_byte o (Bool.to_int x)
   | Date ms | Int64 ms -> add_int64 o ms
   | Null | Min_key | Max_key -> ()
-  | Regex { pattern; options } -> add_name o pattern; add_name o (in_order options)
+  | Regex { pattern; options } -> check_pattern pattern; check_pattern options; add_ended o pattern; add_ended o (in_order options)
   | Code_with_scope (code, scope) -> measured o (fun () -> add_string o code; add_document o scope)
   | Int n -> if Bson.is_int32 n then add_int32 o n else add_int64 o (Int64.of_int n)
   | Timestamp { t; i } -> add_int32 o i; add_int32 o t
@@ -225,7 +226,7 @@ let encode ?(deepest = deepest) (doc : Bson.t) =
   | _ -> invalid_arg "Codec: only a document can stand alone"
 
 (* The same without the writing. A [level] is how many documents and arrays are around a value. *)
-let length ?(deepest = max_int) doc =
+let length ?(deepest = max_int) ?(strict = false) doc =
   let rec digits i = if i < 10 then 1 else 1 + digits (i / 10) in
   let rec value level n (v : Bson.t) =
     if level > deepest then too_deep ();
@@ -239,13 +240,18 @@ let length ?(deepest = max_int) doc =
     | Decimal128 _ -> n + 16
     | String s | Code s | Symbol s -> n + 5 + String.length s
     | Binary { subtype; data } -> n + 5 + String.length data + if subtype = 2 then 4 else 0
-    | Regex { pattern; options } -> n + 2 + String.length pattern + String.length options
+    | Regex { pattern; options } ->
+      if strict then begin check_pattern pattern; check_pattern options end;
+      n + 2 + String.length pattern + String.length options
     | Document fields -> named (level + 1) (n + 5) 0 fields
     | Array elements -> numbered (level + 1) (n + 5) 0 elements
     | Code_with_scope (code, scope) -> named (level + 2) (n + 14 + String.length code) 0 scope
   and named level n i = function
     | [] -> Pace.step (); n
-    | (name, v) :: rest -> Pace.at i; named level (value level (n + 2 + String.length name) v) (i + 1) rest
+    | (name, v) :: rest ->
+      Pace.at i;
+      if strict then check_name name;
+      named level (value level (n + 2 + String.length name) v) (i + 1) rest
   and numbered level n i = function
     | [] -> Pace.step (); n
     | v :: rest -> Pace.at i; numbered level (value level (n + 2 + digits i) v) (i + 1) rest

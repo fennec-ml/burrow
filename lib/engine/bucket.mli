@@ -26,7 +26,7 @@ val by_name : Bson.t -> Bson.t
 val meta_of : Kind.series -> Bson.t -> Bson.t option
 (** What the document says of where it was measured, {!by_name}. *)
 
-type range = private { mutable least : Bson.t; mutable greatest : Bson.t }
+type range = private { mutable least : Bson.t; mutable greatest : Bson.t; mutable row : int  (** the last that had the field *) }
 
 type t = {
   id : Bson.t;
@@ -44,6 +44,7 @@ val begun : id:Bson.t -> Bson.t option -> t
 (** One with this meta, that has no measurements yet. *)
 
 val add : t -> measurement list -> t
+(** @raise Query.Refused.Refused (12602102) if a field is there twice *)
 
 val takes : Kind.series -> t -> measurement -> bool
 (** Whether there is room for this one, and its time is one of the bucket's. *)

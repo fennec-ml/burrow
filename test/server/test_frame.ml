@@ -32,8 +32,7 @@ let%test_unit "a command" =
 let%test_unit "documents beside the command become part of it" =
   let whole = Bson.Document (Bson.fields command @ [ ("documents", l docs) ]) in
   same "after it" whole (parsed (message 2013 (int32 0 ^ body ^ beside)));
-  same "before it" whole (parsed (message 2013 (int32 0 ^ beside ^ body)));
-  same "with a checksum" whole (parsed (message 2013 (int32 1 ^ body ^ beside ^ "\001\002\003\004")))
+  same "before it" whole (parsed (message 2013 (int32 0 ^ beside ^ body)))
 
 let%test_unit "the old kind of query, which some drivers begin with" =
   let old = message 2004 (int32 0 ^ "admin.$cmd\000" ^ int32 0 ^ int32 (-1) ^ Codec.encode (d [ ("isMaster", i 1) ])) in
@@ -90,9 +89,32 @@ let%test_unit "any part of a message, or a changed byte, is refused and never re
   check "an operation that is none" (malformed (message 2012 body))
 
 (* The numbers are those of a mongod 8.3. Where there is none it closes the connection. *)
+let code bytes = match parsed bytes with { command = Ok _; _ } -> 0 | { command = Error (code, _); _ } -> code | exception Frame.Malformed _ -> -1
+let is what expected bytes = check_eq what ~show:string_of_int ~expected ~got:(code bytes)
+
+(* as CRC-32C is defined, bit by bit *)
+let checksum text =
+  let bit sum _ = if sum land 1 = 1 then (sum lsr 1) lxor 0x82f63b78 else sum lsr 1 in
+  String.fold_left (fun sum c -> List.fold_left bit (sum lxor Char.code c) (List.init 8 Fun.id)) 0xffffffff text lxor 0xffffffff
+
+let%test_unit "a checksum" =
+  check "the one that all have" (checksum "123456789" = 0xe3069283);
+  let summed ?(wrong = 0) sections =
+    let whole = message 2013 (int32 1 ^ sections ^ int32 0) in
+    let before = String.sub whole 0 (String.length whole - 4) in
+    before ^ int32 (checksum before lxor wrong)
+  in
+  same "is not part of the command" command (parsed (summed body));
+  for n = 0 to 20 do
+    let body = "\000" ^ Codec.encode (d [ ("ping", s (String.init n (fun i -> Char.chr (255 - i)))) ]) in
+    is "of any length" 0 (summed body);
+    is "a wrong one" (-1) (summed ~wrong:(1 lsl n) body)
+  done;
+  is "after what else is wrong" 40432 (summed ~wrong:1 (body ^ "\009"));
+  is "without a command" 51252 (summed "");
+  is "without room" 51252 (message 2013 (int32 1 ^ "\000\000"))
+
 let%test_unit "what is wrong with a message" =
-  let code bytes = match parsed bytes with { command = Ok _; _ } -> 0 | { command = Error (code, _); _ } -> code | exception Frame.Malformed _ -> -1 in
-  let is what expected bytes = check_eq what ~show:string_of_int ~expected ~got:(code bytes) in
   let msg ?(flags = 0) sections = message 2013 (int32 flags ^ String.concat "" sections) in
   let longer n = String.mapi (fun i c -> if i = 1 then Char.chr (Char.code c + n) else c) in
   is "one that may have more answers" 0 (msg ~flags:0x10000 [ body ]);

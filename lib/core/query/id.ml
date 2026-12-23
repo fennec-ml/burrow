@@ -35,11 +35,13 @@ let check : Bson.t -> unit = function
   | Regex _ -> Refused.refuse 53 "The '_id' value cannot be of type regex"
   | id -> plain id
 
+(* This is asked of every new document, and few names are so short. *)
+let rec has_id = function [] -> false | (name, _) :: rest -> (String.length name = 3 && String.equal name "_id") || has_id rest
+
 let first (doc : Bson.t) : Bson.t =
-  let is_id (name, _) = String.equal name "_id" in
   match doc with
-  | Document (field :: rest) when List.exists is_id rest -> (
-    match List.partition is_id (field :: rest) with
+  | Document (field :: rest) when has_id rest -> (
+    match List.partition (fun (name, _) -> String.equal name "_id") (field :: rest) with
     | [ id ], others -> Document (id :: others)
     | _ -> Refused.refuse 2 "can't have multiple _id fields in one document")
   | _ -> doc

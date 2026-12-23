@@ -15,7 +15,8 @@ val check_asked : Bson.t -> unit
     @raise Refused.Refused if there are more than 200 in it (15) *)
 
 val check : way -> Bson.t -> unit
-(** @raise Refused.Refused if it is larger (10334), or if there are more than 180 levels of documents and arrays in it (15) *)
+(** @raise Refused.Refused if it is larger (10334), if there are more than 180 levels of documents and arrays in it (15), or if a zero byte is in the
+    name of a field (9867600) or in a regular expression (51109) *)
 
 val encode : way -> Bson.t -> string
 (** The same for one that is written: its bytes. *)

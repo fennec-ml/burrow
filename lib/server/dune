@@ -5,7 +5,7 @@
   (:standard -open Burrow_core))
  (foreign_stubs
   (language c)
-  (names arrivals machine))
+  (names arrivals checksum machine))
  (libraries
   burrow
   digestif

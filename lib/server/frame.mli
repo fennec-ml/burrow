@@ -14,8 +14,8 @@ type message = {
 }
 
 val parse : string -> message
-(** Whatever the bytes are, none beyond them is read. A checksum is not looked at.
-    @raise Malformed for another operation, unknown flags or a length that is not true *)
+(** Whatever the bytes are, none beyond them is read.
+    @raise Malformed for another operation, unknown flags, or a length or a checksum that is not true *)
 
 val no_more : int
 (** The number for a query of the old kind that is not a command. Who still asks so finds what is wrong with it in ["$err"]. *)
