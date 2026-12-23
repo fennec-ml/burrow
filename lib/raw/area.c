@@ -13,6 +13,9 @@ typedef enum answer answer;
 /* what is lost when numbers around 1 are calculated with, and more */
 #define ROUNDED 1e-11
 
+/* Area.near: how wide the border of a circle on the earth is */
+#define BORDER 2.5e-9
+
 /* between which two numbers something is, against the bounds of an area */
 static inline answer between(double nearest, double farthest, double least, double most) {
   if (nearest > most || farthest < least) return NO;
@@ -40,7 +43,7 @@ static answer cap_has(value cap, point p, double radius) {
   point centre = { Double_flat_field(cap, 0), Double_flat_field(cap, 1), Double_flat_field(cap, 2) };
   double far = sqrt(chord(p, centre));
   radius += ROUNDED;
-  return between(far > radius ? far - radius : 0, fmin(far + radius, 2), sqrt(Double_flat_field(cap, 3)), sqrt(Double_flat_field(cap, 4)));
+  return between(far > radius ? far - radius : 0, fmin(far + radius + BORDER, 2), sqrt(Double_flat_field(cap, 3)), sqrt(Double_flat_field(cap, 4)));
 }
 
 static answer cap_has_square(value cap, square s) {
@@ -55,7 +58,7 @@ static answer cap_has_square(value cap, square s) {
   return cap_has(cap, from_face(s.face, s.u * z, s.v * z, z), M_SQRT2 * s.half * (z + 0.55 * s.half));
 }
 
-/* ---- polygons: Area.look, and whether an edge comes near ------------------------------------------------ */
+/* ---- polygons: Area.in_piece, and whether an edge comes near ------------------------------------------------ */
 
 static inline int64_t band(double u, double from, double width, int64_t bands) {
   double k = (u - from) / width;
