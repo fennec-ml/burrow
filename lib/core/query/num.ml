@@ -51,3 +51,11 @@ let float_to_string f =
       if digits >= 17 || float_of_string s = f then s else go (digits + 1)
     in
     go 15
+
+let to_long v =
+  let even f = let r = Float.round f in if Float.abs (r -. f) = 0.5 then 2. *. Float.round (f /. 2.) else r in
+  match (v, as_float v) with
+  | (Int _ | Int64 _), _ -> Some (long v)
+  | Decimal128 _, Some f -> to_int64 (Float (even f))
+  | _, Some f -> to_int64 (Float (Float.trunc f))
+  | _, None -> None

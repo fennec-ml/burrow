@@ -36,8 +36,19 @@ val get : Bson.t -> string -> Bson.t option
 (** Through documents only; [None] when an array is in the way. *)
 
 val keys : t -> Bson.t -> (Bson.t option -> unit) -> unit
-(** The values an index has for the document: each element where there is an array, [None] where the field is missing. An
-    empty array at the end of the path gives {!empty}. *)
+(** The values that [distinct] and [$lookup] find at the path: each element where there is an array, [None] where the field is
+    missing. An empty array at the end of the path gives {!empty}. *)
+
+val tuples : ?sparse:bool -> parallel:int -> t list -> Bson.t -> Bson.t list list
+(** What an index has for a document, and what a sort goes by: a value for each path, null where there is none, and one such
+    tuple for each element of an array on the way. All the paths into an array stand at the same element, and an array that a
+    number at the end of a path names is a value. [sparse] leaves out the tuples of nothing but missing fields.
+    @raise Refused.Refused
+      with the number [parallel] if two paths lead to two arrays, and with 16746 where a number is an element of an array and
+      a field of its elements *)
+
+val opens : t -> Bson.t -> bool
+(** Whether there is an array at the path or on the way. *)
 
 val empty : Bson.t
 (** Stands for the inside of an empty array, which sorts before null. Compare with [==]: [[[]]] has an ordinary one inside. *)
