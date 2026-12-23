@@ -103,7 +103,8 @@ let rec block indent = function
     let name, after = split line in
     let value, rest =
       match (after, rest) with
-      | "", next :: _ when String.starts_with ~prefix:"- " next.text || next.text = "-" -> (List, List.filter (fun l -> l.number > next.number && l.indent < next.indent) rest)
+      | "", next :: _ when String.starts_with ~prefix:"- " next.text || next.text = "-" ->
+        (List, List.filter (fun l -> l.number > next.number && l.indent < next.indent) rest)
       | "", next :: _ when next.indent > indent -> block next.indent rest
       | "", _ -> (Nothing, rest)
       | text, _ -> (on_its_line line.number text, rest)

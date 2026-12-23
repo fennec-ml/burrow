@@ -52,7 +52,8 @@ let log log (e : Burrow_server.Event.t) =
   | Login_failed -> say "ACCESS" 5286307 "Failed to authenticate" (who e @ [ ("result", Int 18) ])
   | Denied { command; db } ->
     let why = Printf.sprintf "not authorized on %s to execute command %s" db command in
-    say "ACCESS" 20436 "Checking authorization failed" (who e @ [ ("error", Document [ ("code", Int 13); ("codeName", String "Unauthorized"); ("errmsg", String why) ]) ])
+    let error = Document [ ("code", Int 13); ("codeName", String "Unauthorized"); ("errmsg", String why) ] in
+    say "ACCESS" 20436 "Checking authorization failed" (who e @ [ ("error", error) ])
   | Slow { db; seconds; asked; origin; plan; keys; documents; returned; error; _ } ->
     let given name f = Option.fold ~none:[] ~some:(fun v -> [ (name, f v) ]) in
     let examined plan = [ ("planSummary", String plan); ("keysExamined", Int keys); ("docsExamined", Int documents) ] in
@@ -63,8 +64,10 @@ let log log (e : Burrow_server.Event.t) =
       @ given "nreturned" (fun n -> Int n) returned @ Option.fold ~none:[] ~some:failure error
       @ [ ("remote", String e.peer); ("durationMillis", Int (int_of_float (seconds *. 1000.))) ])
   | Failed { command; db; error = e } ->
-    say ~severity:Error "COMMAND" 5 "A command went wrong, which is a mistake in Burrow" [ ("command", String command); ("db", String db); ("error", String (error e)) ]
+    say ~severity:Error "COMMAND" 5 "A command went wrong, which is a mistake in Burrow"
+      [ ("command", String command); ("db", String db); ("error", String (error e)) ]
   | Configured { first; configuration } ->
-    say "REPL" (if first then 21356 else 21352) (Printf.sprintf "%s admin command received from client" (if first then "replSetInitiate" else "replSetReconfig")) [];
+    let id, command = if first then (21356, "replSetInitiate") else (21352, "replSetReconfig") in
+    say "REPL" id (command ^ " admin command received from client") [];
     Replication.in_use log ~context ~first configuration
   | Broken e -> say "NETWORK" 6 "A connection broke" (("error", String (error e)) :: remote)

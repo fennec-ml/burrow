@@ -40,7 +40,8 @@ let encryption =
     used "net.tls.certificateKeyFile" [ "tlsCertificateKeyFile"; "sslPEMKeyFile" ] Text "a certificate and its key in one file, in PEM";
     used "net.tls.CAFile" [ "tlsCAFile"; "sslCAFile" ] Text "clients have to show a certificate that one of these has signed";
     used "net.tls.clusterCAFile" [ "tlsClusterCAFile"; "sslClusterCAFile" ] Text "these instead, if given";
-    used "net.tls.allowConnectionsWithoutCertificates" [ "tlsAllowConnectionsWithoutCertificates"; "sslAllowConnectionsWithoutCertificates" ] Flag "clients without a certificate are let in too";
+    used "net.tls.allowConnectionsWithoutCertificates" [ "tlsAllowConnectionsWithoutCertificates"; "sslAllowConnectionsWithoutCertificates" ] Flag
+      "clients without a certificate are let in too";
     used "net.tls.allowInvalidCertificates" [ "tlsAllowInvalidCertificates"; "sslAllowInvalidCertificates" ] Flag "so are those with any";
     used "net.tls.disabledProtocols" [ "tlsDisabledProtocols"; "sslDisabledProtocols" ] Text "of TLS1_2 and TLS1_3 those that are not to be spoken" ]
 
@@ -110,7 +111,8 @@ let not_here =
     refused "Burrow does not refuse queries for which there is no index" "notablescan" [ "notablescan" ] Flag;
     refused "Burrow writes its log to a file or to the standard output" "systemLog.syslogFacility" [ "syslogFacility" ] Text;
     refused "Burrow cannot let clients in who failed to log in" "security.transitionToAuth" [ "transitionToAuth" ] Flag;
-    refused "Burrow does not read a key that is locked with a password" "net.tls.certificateKeyFilePassword" [ "tlsCertificateKeyFilePassword"; "sslPEMKeyPassword" ] Text;
+    refused "Burrow does not read a key that is locked with a password" "net.tls.certificateKeyFilePassword"
+      [ "tlsCertificateKeyFilePassword"; "sslPEMKeyPassword" ] Text;
     refused "Burrow does not know which certificates were revoked" "net.tls.CRLFile" [ "tlsCRLFile"; "sslCRLFile" ] Text;
     refused "Burrow reads its certificate from a file" "net.tls.certificateSelector" [ "tlsCertificateSelector"; "sslCertificateSelector" ] Text;
     refused "Burrow's TLS is not certified" "net.tls.FIPSMode" [ "tlsFIPSMode"; "sslFIPSMode" ] Flag;
