@@ -1,16 +1,23 @@
 // Asks a real mongod every question and writes its answer below it. Run by record.sh.
 const fs = require("fs");
+// only a replica set has change streams
+rs.initiate({ _id: "alone", members: [{ _id: 0, host }] });
+while (!db.hello().isWritablePrimary) sleep(50);
 const t = db.getSiblingDB("conformance");
 t.dropDatabase();
 const fill = (name, docs) => { t[name].drop(); t.createCollection(name); if (docs.length) t.runCommand({ insert: name, documents: docs }).ok || quit(1); };
-const run = (cmd) => {
-  const r = t.runCommand(cmd);
+const run = (cmd, options) => {
+  const r = t.runCommand(cmd, options);
   if (r.writeErrors) throw Object.assign(new Error(r.writeErrors[0].errmsg), { code: r.writeErrors[0].code });
   return r;
 };
-const batch = (cmd) => run(cmd).cursor.firstBatch;
+const batch = (cmd, options) => run(cmd, options).cursor.firstBatch;
+// numbers keep their types, which are all the same number to the shell otherwise
+const typed = { promoteValues: false };
 const ids = (docs) => docs.map((d) => d._id);
 const some = (q, names) => Object.fromEntries(names.filter((k) => q[k] !== undefined).map((k) => [k, q[k]]));
+
+const update = (c) => run({ update: "u", updates: [{ q: c.q || {}, u: c.u, upsert: !!c.upsert, ...(c.filters ? { arrayFilters: c.filters } : {}) }] });
 
 const find = (name) => (c) => {
   const near = /"\$near/.test(JSON.stringify(c.q));
@@ -24,15 +31,24 @@ const topics = {
   geo: find("places"),
   update: (c) => {
     fill("u", c.d ? [Object.assign({ _id: 1 }, c.d)] : []);
-    const r = run({ update: "u", updates: [{ q: c.q || {}, u: c.u, upsert: !!c.upsert, ...(c.filters ? { arrayFilters: c.filters } : {}) }] });
-    return { docs: batch({ find: "u" }), n: r.n, nModified: r.nModified };
+    const r = update(c);
+    return { docs: batch({ find: "u" }, typed), n: r.n, nModified: r.nModified };
+  },
+  changes: (c) => {
+    fill("u", [Object.assign({ _id: 1 }, c.d)]);
+    const stream = t.u.watch([], { showExpandedEvents: true, ...typed });
+    if (update(c).nModified === 0) return null;
+    for (;;) {
+      const e = stream.tryNext();
+      if (e) { stream.close(); return e.operationType === "update" ? e.updateDescription : e.operationType; }
+    }
   },
   aggregate: (p) => batch({ aggregate: "docs", pipeline: p, cursor: {} }),
   output: (p) => {
     fill("target", documents.target);
     t.target.createIndex({ k: 1 }, { unique: true, sparse: true });
     run({ aggregate: "docs", pipeline: p, cursor: {} });
-    return batch({ find: "target", sort: { _id: 1 } });
+    return batch({ find: "target", sort: { _id: 1 } }, typed);
   },
   expr: (e) => batch({ aggregate: "one", pipeline: [{ $project: { _id: 0, v: e, t: { $type: e } } }], cursor: {} })[0],
 };

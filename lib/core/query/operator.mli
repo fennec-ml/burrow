@@ -5,11 +5,11 @@ type context = { doc : Bson.t;  (** as it was before the update *) insert : bool
 type kind =
   | Puts  (** a value *)
   | Takes  (** elements out of an array *)
-  | Pushes of (int -> bool)  (** elements into an array: whether one of so many gets them all at its end *)
+  | Pushes of (int -> bool)  (** elements into an array: whether one of so many is said to have got them at its end, or to be a new one *)
 
 type t = {
-  change : context -> Bson.t -> Bson.t;
-      (** From the value, or {!Fold.missing}, to the new one. It is the very same, by [==], when there is nothing to do. *)
+  change : context -> Bson.t -> Bson.t option;
+      (** From the value, or {!Fold.missing}, to the new one, which can be missing too. [None] when there is nothing to do. *)
   kind : kind;
 }
 

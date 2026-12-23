@@ -4,7 +4,7 @@ let missing = Fold.missing
 
 type context = { doc : Bson.t; insert : bool; matched : int option }
 type kind = Puts | Takes | Pushes of (int -> bool)
-type t = { change : context -> Bson.t -> Bson.t; kind : kind }
+type t = { change : context -> Bson.t -> Bson.t option; kind : kind }
 
 let index name =
   let digit n c = (n *. 10.) +. float (Char.code c - 48) in
@@ -16,8 +16,8 @@ let type_name v = if v == missing then "missing" else Schema.type_name v
 
 (* ---- values ------------------------------------------------------------------------- *)
 
-let put v old = if old != missing && Bson.same v old then old else v
-let keep_if better v old = if old == missing || better (Bson.compare v old) then v else old
+let put v old = if old != missing && Bson.same v old then None else Some v
+let keep_if better v old = if old == missing || better (Bson.compare v old) then Some v else None
 
 (* A number stays what it was if the new one is of the same kind and equal to it. NaN equals nothing. *)
 let number (v : Bson.t) (old : Bson.t) =
@@ -27,12 +27,12 @@ let number (v : Bson.t) (old : Bson.t) =
     | Decimal128 a, Decimal128 _ -> a <> "NaN" && Bson.equal v old
     | _ -> Bson.same v old
   in
-  if equal then old else v
+  if equal then None else Some v
 
 let arithmetic name combine absent by =
   if not (Num.is_number by) then refuse 14 "Cannot %s with non-numeric argument: %s" name (Bson.to_string by);
   fun v ->
-    if v == missing then absent
+    if v == missing then Some absent
     else if not (Num.is_number v) then refuse 14 "Cannot apply %s to a value of non-numeric type %s" name (type_name v)
     else match combine v by with Some w -> number w v | None -> refuse 2 "Failed to apply %s: the result is not a 64-bit integer" name
 
@@ -55,8 +55,8 @@ let bit (operand : Bson.t) =
 
 let current_date (operand : Bson.t) =
   match operand with
-  | Bool _ | Document [ ("$type", String "date") ] -> fun _ -> Bson.Date (!Calendar.now ())
-  | Document [ ("$type", String "timestamp") ] -> fun _ -> Calendar.timestamp ()
+  | Bool _ | Document [ ("$type", String "date") ] -> fun _ -> Some (Bson.Date (!Calendar.now ()))
+  | Document [ ("$type", String "timestamp") ] -> fun _ -> Some (Calendar.timestamp ())
   | _ -> refuse 2 "$currentDate takes true, {$type: 'date'} or {$type: 'timestamp'}, but was given %s" (Bson.to_string operand)
 
 (* ---- arrays ---------------------------------------------------------------------------- *)
@@ -130,10 +130,10 @@ let push (operand : Bson.t) =
   let position = count "$position" and slice = count "$slice" and sort = Option.map sorting (List.assoc_opt "$sort" clauses) in
   let more = List.length values in
   let cuts n = match slice with Some s -> n + more > abs s | None -> false in
-  let change (v : Bson.t) : Bson.t =
+  let change (v : Bson.t) =
     let l = match v with Array l -> l | _ when v == missing -> [] | _ -> refuse 2 "The field must be an array for $push but is of type %s" (type_name v) in
     let n = List.length l in
-    if more = 0 && (n = 0 || Option.is_none sort) && (not (cuts n)) && v != missing then v
+    if more = 0 && (n = 0 || Option.is_none sort) && (not (cuts n)) && v != missing then None
     else begin
       let l =
         match position with
@@ -143,10 +143,10 @@ let push (operand : Bson.t) =
         | _ -> l @ values
       in
       let l = match sort with Some sort -> sort l | None -> l in
-      Array (match slice with Some s when cuts n -> if s < 0 then drop (n + more + s) l else take s l | _ -> l)
+      Some (Bson.Array (match slice with Some s when cuts n -> if s < 0 then drop (n + more + s) l else take s l | _ -> l))
     end
   in
-  let at_end n = Option.is_none sort && (match position with Some p -> p > n | None -> true) && not (cuts n) in
+  let at_end n = n > 0 && Option.is_none sort && (match position with Some p -> p > n | None -> true) && not (cuts n) in
   { change = (fun _ v -> change v); kind = Pushes at_end }
 
 let add_to_set (operand : Bson.t) =
@@ -159,15 +159,15 @@ let add_to_set (operand : Bson.t) =
   let change (v : Bson.t) =
     let l = match v with Array l -> l | _ when v == missing -> [] | _ -> refuse 2 "Cannot apply $addToSet to a value of non-array type %s" (type_name v) in
     let add added v = if List.exists (Bson.equal v) l || List.exists (Bson.equal v) added then added else v :: added in
-    match List.fold_left add [] values with [] when v != missing -> v | added -> Array (l @ List.rev added)
+    match List.fold_left add [] values with [] when v != missing -> None | added -> Some (Bson.Array (l @ List.rev added))
   in
   { change = (fun _ v -> change v); kind = Pushes (fun _ -> true) }
 
 let taking ?(code = 2) name f =
   let change (v : Bson.t) =
     match v with
-    | Array l -> let kept = f l in if List.compare_lengths l kept = 0 then v else Array kept
-    | _ when v == missing -> v
+    | Array l -> let kept = f l in if List.compare_lengths l kept = 0 then None else Some (Bson.Array kept)
+    | _ when v == missing -> None
     | _ -> refuse code "Cannot apply %s to a value of non-array type %s" name (type_name v)
   in
   { change = (fun _ v -> change v); kind = Takes }
@@ -200,8 +200,8 @@ let pop (operand : Bson.t) =
 let compile name : Bson.t -> t =
   match name with
   | "$set" -> fun v -> puts (put v)
-  | "$setOnInsert" -> fun v -> { change = (fun c old -> if c.insert then put v old else old); kind = Puts }
-  | "$unset" -> fun _ -> puts (fun _ -> missing)
+  | "$setOnInsert" -> fun v -> { change = (fun c old -> if c.insert then put v old else None); kind = Puts }
+  | "$unset" -> fun _ -> puts (fun _ -> Some missing)
   | "$inc" -> fun v -> puts (arithmetic name Num.add v v)
   | "$mul" -> fun v -> puts (arithmetic name Num.mul (Option.value ~default:(Bson.Int 0) (Num.mul v (Int 0))) v)
   | "$min" -> fun v -> puts (keep_if (fun c -> c < 0) v)
@@ -230,12 +230,12 @@ let rec through_array names (v : Bson.t) =
 
 let rename ~from ~into =
   let source = String.split_on_char '.' from and target = String.split_on_char '.' into in
-  let change c old =
+  let change c _ =
     match find from source c.doc with
-    | v when v == missing -> old
+    | v when v == missing -> None
     | v ->
       if through_array source c.doc then refuse 2 "The source field cannot be an array element, '%s'" from;
       if through_array target c.doc then refuse 2 "The destination field cannot be an array element, '%s'" into;
-      v
+      Some v
   in
   { change; kind = Puts }
