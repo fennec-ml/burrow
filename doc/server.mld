@@ -52,6 +52,9 @@ All commands about users and roles are there, with MongoDB's built-in roles. Of 
 They need a replica set, as with a [mongod]: [--replSet main], and once [rs.initiate()] in [mongosh]. It has one member. [local.oplog.rs] is there for programs that
 follow it.
 
+How far back a change stream can begin is said by [--oplogSize] and [--oplogMinRetentionHours], or later by the command [replSetResizeOplog], for each database
+by itself. Without them it is three days, and no more than a gigabyte. Pre- and post-images are kept as long as that, and have no time of their own.
+
 {1 What is different}
 
 {ul

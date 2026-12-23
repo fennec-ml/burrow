@@ -27,7 +27,7 @@ type reading = {
   mutable upto : Oplog.place;
 }
 
-type t = { readings : reading list; settled : Clock.time }
+type t = { readings : reading list; now : Clock.time; settled : Clock.time }
 
 let least_bytes = 1024 * 1024
 let most_bytes = 16 * 1024 * 1024
@@ -45,9 +45,15 @@ let read ?(now = Clock.now ()) ~docs sources =
     { source; bytes = max least_bytes (most_bytes / among); last = source.way.last ~after:source.at.lsn ~until;
       at_once = 1 + (min docs most_at_once / among); entries = []; upto = source.at }
   in
-  { readings = List.map begin_ sources; settled }
+  { readings = List.map begin_ sources; now; settled }
 
 let settled t = t.settled
+
+let told t =
+  let known { source = { engine; at; _ }; _ } = Engine.oplog_known engine ~upto:at ~now:t.now in
+  match List.map known t.readings with [] -> Clock.none | first :: rest -> List.fold_left min first rest
+
+let latest t = List.fold_left (fun latest { source; _ } -> max latest source.at.time) Clock.none t.readings
 
 let left_behind (at : Oplog.place) =
   Refused.refuse 136

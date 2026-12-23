@@ -58,10 +58,13 @@ database with [sync=none].
 
 {1 Back to a moment}
 
-A database keeps a log of what is written if you ask it to, with {!Burrow.Engine.keep_log}, which also says how far back. A copy that is opened says with
-{!Burrow.Engine.oplog_last} how far it goes. What came after is in the log of the original, and {!Burrow.Engine.oplog_apply} brings the copy forward as far as you
-like, entry by entry, each with its time. {!Burrow.Replica} does this again and again, which makes a second machine that follows the first.
-{!Burrow_server.Replication} is the way there over the network.
+A database keeps a log of what is written if you ask it to, with {!Burrow.Engine.keep_log}, which also says how far back: three days and no more than a gigabyte
+if you take {!Burrow.Oplog.usual}. A copy that is opened says with {!Burrow.Engine.oplog_last} how far it goes. What came after is in the log of the
+original, and {!Burrow.Engine.oplog_apply} brings the copy forward as far as you like, entry by entry, each with its time. {!Burrow.Replica} does this again and
+again, which makes a second machine that follows the first. {!Burrow_server.Replication} is the way there over the network.
+
+A copy that follows another database lets no documents expire, for it hears of that. With the first write of its own it is a database like any other, and cannot
+follow any more.
 
 {1 Letting others in}
 

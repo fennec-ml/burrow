@@ -14,14 +14,42 @@ let rec at_once fd ~wait f =
   | exception Unix.Unix_error ((EAGAIN | EWOULDBLOCK), _, _) -> wait fd; at_once fd ~wait f
   | exception Unix.Unix_error ((ECONNRESET | EPIPE | ENOTCONN | ETIMEDOUT), _, _) -> raise End_of_file
 
-let socket fd =
-  let on what f = Eio_unix.Fd.use_exn what fd f in
-  on "prepare" Unix.set_nonblock;
-  { ready = (fun () -> on "wait" Eio_unix.await_readable);
-    read = (fun b at n -> on "read" (fun fd -> at_once fd ~wait:Eio_unix.await_readable (fun fd -> Unix.read fd b at n)));
-    write = (fun b at n -> on "write" (fun fd -> at_once fd ~wait:Eio_unix.await_writable (fun fd -> Unix.single_write fd b at n))) }
+let reads arrivals fd f = Eio_unix.Fd.use_exn "read" fd (fun fd -> at_once fd ~wait:(Arrivals.await arrivals) f)
+
+let socket arrivals fd =
+  Eio_unix.Fd.use_exn "prepare" fd Unix.set_nonblock;
+  { ready = (fun () -> Eio_unix.Fd.use_exn "wait" fd (Arrivals.await arrivals));
+    read = (fun b at n -> reads arrivals fd (fun fd -> Unix.read fd b at n));
+    write =
+      (fun b at n -> Eio_unix.Fd.use_exn "write" fd (fun fd -> at_once fd ~wait:Eio_unix.await_writable (fun fd -> Unix.single_write fd b at n))) }
 
 (* ---- TLS, and what else there may be ------------------------------------------------------------------------ *)
+
+type beneath = [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
+
+(* It is Eio's flow, but for the waiting. *)
+module Beneath = struct
+  type t = { arrivals : Arrivals.t; fd : Eio_unix.Fd.t; flow : beneath }
+
+  let read_methods = []
+
+  let single_read t (b : Cstruct.t) =
+    Eio.Fiber.yield ();
+    match reads t.arrivals t.fd (fun fd -> Unix.read_bigarray fd b.buffer b.off b.len) with 0 -> raise End_of_file | n -> n
+
+  let single_write t = Eio.Flow.single_write t.flow
+  let copy t ~src = Eio.Flow.copy src t.flow
+  let shutdown t = Eio.Flow.shutdown t.flow
+  let close t = Eio.Resource.close t.flow
+end
+
+let handler = Eio.Resource.handler (H (Eio.Resource.Close, Beneath.close) :: Eio.Resource.bindings (Eio.Flow.Pi.two_way (module Beneath)))
+
+let beneath_tls arrivals flow : beneath =
+  let flow = (flow :> beneath) in
+  match Eio_unix.Resource.fd_opt flow with
+  | None -> flow
+  | Some fd -> Eio_unix.Fd.use_exn "prepare" fd Unix.set_nonblock; Eio.Resource.T ({ Beneath.arrivals; fd; flow }, handler)
 
 (* TLS sends each part as a record, and there are clients that do not take one of the full 16 KB. *)
 let record = (16 * 1024) - 256
@@ -45,8 +73,8 @@ let flow flow =
 
 let room = 8 * 1024
 
-let over f =
-  let way = match Eio_unix.Resource.fd_opt f with Some fd -> socket fd | None -> flow f in
+let over arrivals f =
+  let way = match Eio_unix.Resource.fd_opt f with Some fd -> socket arrivals fd | None -> flow f in
   { way; room = Bytes.create room; from = 0; until = 0 }
 
 let there t = t.until - t.from

@@ -1,5 +1,6 @@
 (tests
  (names
+  test_arrivals
   test_care
   test_changes
   test_collations
