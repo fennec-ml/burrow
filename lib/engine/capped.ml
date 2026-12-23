@@ -35,7 +35,7 @@ let take_over t (w : _ Catalog.work) (c : Catalog.collection) ~size =
       Store.put w.txn records (Place.numbered !tally.next) data;
       tally := { next = !tally.next + 1; bytes = !tally.bytes + String.length data }
     end
-    else if Live.is_observed c.live then w.changes <- (c, Live.written ~before:(Codec.decode data) ()) :: w.changes
+    else if Live.is_observed c.live then Catalog.changed w c ~before:(Codec.decode data) ()
   in
   let rec go from =
     match List.of_seq (Store.entries_of w.txn records ~most:at_a_time { lo = from; hi = None }) with

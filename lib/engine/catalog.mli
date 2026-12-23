@@ -51,6 +51,9 @@ val work : 'm Store.txn -> 'm work
 val keep_pace : _ work -> unit
 (** For each document that is written, and each batch that is read. *)
 
+val changed : [ `W ] work -> collection -> ?before:Bson.t -> ?after:Bson.t -> unit -> unit
+(** For those who observe it, who hear of it when it is committed. *)
+
 val table : _ work -> collection -> Store.db option
 val kind : _ work -> collection -> Kind.t
 val usable : _ work -> index -> bool

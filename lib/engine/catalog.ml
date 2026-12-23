@@ -42,6 +42,8 @@ type +'m work = {
 let work txn =
   { txn; created = []; kinds = []; built = []; changes = []; undo = []; after = []; pace = None; clash = None; invalid = None; unchecked = false }
 
+let changed w c ?before ?after () = w.changes <- (c, Live.written ?before ?after ()) :: w.changes
+
 let keep_pace w = match w.pace with Some pace -> pace () | None -> ()
 let usable w index = index.ready || List.memq index w.built
 let table w c = match c.records with Some _ as r -> r | None -> List.assq_opt c w.created

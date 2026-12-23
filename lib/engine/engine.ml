@@ -584,7 +584,7 @@ let drop_in t (w : Write.work) name =
   match Catalog.existing ~within:w t.catalog name with
   | None -> false
   | Some c ->
-    if observed c then List.iter (fun doc -> Write.changed w c ~before:doc ()) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
+    if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
     Catalog.drop t.catalog w c;
     true
 
@@ -607,8 +607,8 @@ let rename_in t (w : Write.work) name into =
     let target = Catalog.collection t.catalog into in
     let docs = if observed c || observed target then Reader.find w c (query (Bson.doc [])) ~give:Raw.decode else [] in
     Catalog.rename t.catalog w c target;
-    if observed c then List.iter (fun doc -> Write.changed w c ~before:doc ()) docs;
-    if observed target then List.iter (fun doc -> Write.changed w target ~after:doc ()) docs
+    if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) docs;
+    if observed target then List.iter (fun doc -> Catalog.changed w target ~after:doc ()) docs
 
 let rename_collection t ?(replace = false) name ~into =
   let c = collection t into in
