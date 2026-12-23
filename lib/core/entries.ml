@@ -72,7 +72,7 @@ let rec before key = function
 
 let count t (scan : _ Plan.scan) =
   let range n (r : Plan.range) = n + (match r.hi with None -> size t | Some hi -> before hi t) - before r.lo t in
-  List.fold_left (fun n (r : Plan.run) -> List.fold_left range n r.ranges) 0 scan.runs
+  List.fold_left (fun n run -> List.fold_left range n (Plan.all_ranges run)) 0 scan.runs
 
 let iter f t (scan : _ Plan.scan) =
   let range (r : Plan.range) =
@@ -88,7 +88,7 @@ let iter f t (scan : _ Plan.scan) =
     in
     go t ~from:false ~upto:false
   in
-  List.iter (fun (r : Plan.run) -> List.iter range r.ranges) scan.runs
+  List.iter (fun run -> List.iter range (Plan.all_ranges run)) scan.runs
 
 (* [entry] of what is in the range, and then the [next]. The way down to where it begins is kept as the nodes that follow, with
    the far side of each. *)
@@ -116,7 +116,7 @@ let walk t ~backwards entry (r : Plan.range) next =
 
 let read scans of_place =
   let backwards = List.exists (fun (_, (s : _ Plan.scan)) -> s.backwards) scans in
-  let entries entry (t, (r : Plan.run)) = List.fold_right (walk t ~backwards entry) r.ranges Seq.empty in
+  let entries entry (t, (r : Plan.run)) = List.fold_right (walk t ~backwards entry) (Plan.all_ranges r) Seq.empty in
   match List.concat_map (fun (t, (s : _ Plan.scan)) -> List.map (fun run -> (t, run)) s.runs) scans with
   | [ run ] -> entries (fun _ at -> of_place at) run
   | runs ->

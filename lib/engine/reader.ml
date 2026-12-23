@@ -17,12 +17,13 @@ let open_ txn records ?at_once (plan : plan) =
     let only (r : Plan.range) = { r with hi = Some (r.lo ^ "\000") } in
     { table = table records s; index; prefix = r.prefix; ranges = (if s.points && not index then List.map only r.ranges else r.ranges); values = s.values }
   in
-  let part scans : Scan.part =
-    { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans; runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run s) s.runs) scans }
+  let part (scans : _ Plan.scan list) : Scan.part =
+    { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans; runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run s) s.runs) scans;
+      certain = List.for_all (fun (s : _ Plan.scan) -> s.certain) scans }
   in
-  let once = match plan.scans with [ s ] -> s.once | _ -> true in
+  let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
   let whole = if plan.exact then max_int else Index.whole (Entries ()) in
-  Store.scan txn ~records ~how:{ once; each = 0; whole } ?at_once (if plan.merged then [ part plan.scans ] else List.map (fun s -> part [ s ]) plan.scans)
+  Store.scan txn ~records ~how:{ once; each = 0; whole } ?at_once (if plan.merged then [ part plan.scans ] else List.map (fun s -> part [ s ]) (List.concat_map Plan.parts plan.scans))
 
 (* what C is not sure about; a document can take long, so others go on after each *)
 let matches w selector =
@@ -30,43 +31,83 @@ let matches w selector =
   fun (raw : Raw.t) -> raw.sure || begin Catalog.keep_pace w; Matcher.matches selector (Raw.decode ?only raw) end
 
 let test selector (plan : plan) = if plan.exact then None else Some (Matcher.test selector)
+
+(* ---- the documents bit by bit ---------------------------------------------------------------------- *)
+
 let at_once = 256
+
+(* [next] gives those that match, no more than so many, and can give none before the end. [pass] is there if nobody has to look at them. *)
+type source = { next : int -> Raw.t list; pass : (int -> int) option; at_end : unit -> bool; documents : unit -> int; close : unit -> unit }
+
+let scanning (w : _ Catalog.work) records selector ~wanted (plan : plan) =
+  let matches = matches w selector and test = test selector plan in
+  let scan, close = open_ w.txn records plan ~at_once:(min at_once wanted) in
+  { next = (fun most -> let batch = Scan.next scan test ~most in if plan.exact then batch else List.filter matches batch);
+    pass = (if plan.exact then Some (fun most -> Scan.skip scan ~most) else None);
+    at_end = (fun () -> Scan.at_end scan);
+    documents = (fun () -> Scan.documents scan);
+    close }
+
+(* If nobody knows how many are wanted, it begins with a few. *)
+let nearing (w : _ Catalog.work) records (near : Matcher.near) ~wanted (n : Catalog.index Plan.nearest) =
+  let path = Path.parse near.field and matches = matches w near.others and distance = Matcher.distance near in
+  let measure raw =
+    if not (matches raw) then None
+    else let d = distance (Raw.decode ~only:[ path.name ] raw) in if Geo.is_in_range near.centre d then Some d else None
+  in
+  let way : Near.way =
+    { table = n.index.table; begins = n.begins; values = n.beside; frame = n.frame; points = n.points; once = n.again; whole = Index.whole (Entries n.index) }
+  in
+  let search, close = Store.nearest w.txn ~records ~at_once:(min at_once wanted) way near.centre in
+  let most = ref (if wanted <= at_once then wanted else 32) in
+  let next wanted =
+    let found = Near.next search ~path ~certain:n.certain ~others:(Matcher.test near.others) ~most:(min wanted !most) ~measure in
+    most := min at_once (2 * !most);
+    found
+  in
+  { next; pass = None; at_end = (fun () -> Near.at_end search); documents = (fun () -> Near.documents search); close }
+
+let source w records selector ~wanted (plan : plan) =
+  match (plan.nearest, Matcher.near selector) with
+  | Some way, Some near -> nearing w records near ~wanted way
+  | _ -> scanning w records selector ~wanted plan
+
+let rec drop skip = function _ :: rest when skip > 0 -> drop (skip - 1) rest | batch -> (batch, skip)
 
 (* The documents that match, [limit] of them but for the first [skip], in batches. *)
 let matching (w : _ Catalog.work) records selector ?(skip = 0) ?(limit = max_int) (plan : plan) : Raw.t list Seq.t =
-  let matches = matches w selector and test = test selector plan in
   match plan.scans with
   | [ s ] when one_id s <> None ->
     let found = Option.bind (one_id s) (Store.find w.txn records) in
-    let found = List.filter (fun raw -> plan.exact || matches { raw with sure = false }) (Option.to_list found) in
+    let found = List.filter (fun raw -> plan.exact || matches w selector { raw with sure = false }) (Option.to_list found) in
     if skip = 0 && found <> [] then Seq.return found else Seq.empty
   | _ ->
-    let rec go ((scan, close) as s) skip limit () =
+    let wanted = if limit > max_int - skip then max_int else skip + limit in
+    let rec go s skip limit () =
       Catalog.keep_pace w;
-      if limit = 0 || Scan.at_end scan then (close (); Seq.Nil)
-      else if skip > 0 && plan.exact then go s (skip - Scan.skip scan ~most:skip) limit ()
+      if limit = 0 || s.at_end () then (s.close (); Seq.Nil)
       else
-        let batch = Scan.next scan test ~most:(if limit > at_once - skip then at_once else skip + limit) in
-        match drop skip (if plan.exact then batch else List.filter matches batch) with
-        | [], skip -> go s skip limit ()
-        | batch, _ -> Seq.Cons (batch, go s 0 (limit - List.length batch))
-    and drop skip = function _ :: rest when skip > 0 -> drop (skip - 1) rest | batch -> (batch, skip) in
-    fun () -> go (open_ w.txn records plan ~at_once:(if limit > at_once - skip then at_once else skip + limit)) skip limit ()
+        match s.pass with
+        | Some pass when skip > 0 -> go s (skip - pass skip) limit ()
+        | _ -> (
+          match drop skip (s.next (if limit > at_once - skip then at_once else skip + limit)) with
+          | [], skip -> go s skip limit ()
+          | batch, _ -> Seq.Cons (batch, go s 0 (limit - List.length batch)))
+    in
+    fun () -> go (source w records selector ~wanted plan) skip limit ()
 
 (* The first of them, if they are among so many documents. *)
 let soon (w : _ Catalog.work) records selector ~skip ~limit ~most (plan : plan) =
-  let matches = matches w selector and test = test selector plan and wanted = skip + limit in
-  let scan, close = open_ w.txn records plan ~at_once:(min at_once wanted) in
+  let wanted = skip + limit in
+  let s = source w records selector ~wanted plan in
   let rec go left found =
     Catalog.keep_pace w;
-    if left = 0 || Scan.at_end scan then Some (List.of_seq (Seq.drop skip (List.to_seq (List.concat (List.rev found)))))
-    else if Scan.documents scan > most then None
-    else
-      let batch = List.filter matches (Scan.next scan test ~most:left) in
-      go (left - List.length batch) (batch :: found)
+    if left = 0 || s.at_end () then Some (List.of_seq (Seq.drop skip (List.to_seq (List.concat (List.rev found)))))
+    else if s.documents () > most then None
+    else let batch = s.next left in go (left - List.length batch) (batch :: found)
   in
   let found = go wanted [] in
-  close ();
+  s.close ();
   found
 
 (* the same, in another order *)
@@ -91,7 +132,7 @@ let sorted (w : _ Catalog.work) records selector order ~skip ~limit (plan : plan
 
 (* of many ranges only some are looked at *)
 let estimate txn records scan =
-  let ranges = List.concat_map (fun (r : Plan.run) -> r.ranges) (Index.fit scan).runs and table = table records scan in
+  let ranges = List.concat_map Plan.all_ranges (Index.fit scan).runs and table = table records scan in
   let count = List.fold_left (fun n range -> n + Store.estimate txn table range) 0 in
   let all = List.length ranges and most = 16 in
   if all <= most then count ranges
@@ -107,6 +148,7 @@ let choice (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collec
     long_ids = c.long_ids;
     ties_by_id = by_id;
     as_inserted = false;
+    by_distance = true;
     documents = Store.entries w.txn records;
     estimate = estimate w.txn records }
 
@@ -127,15 +169,19 @@ let limited_to most batches =
 
 let planned w c records (q : Observer.query) = told c q.selector (plan w c records q.selector q.order ~reading:true ~wanted:(Observer.wanted q))
 
+(* from near to far, where no index gives them so *)
+let by_distance ?most w records (q : Observer.query) near plan =
+  let distance = Matcher.distance near and only = Matcher.fields q.selector in
+  let nearest = Best.make (Observer.wanted q) (fun (a, _) (b, _) -> Float.compare a b) in
+  let add raw = Best.add nearest (distance (Raw.decode ?only raw), raw) in
+  Seq.iter (List.iter add) (limited_to (if q.limit = 0 then most else None) (matching w records q.selector plan));
+  Seq.return (List.of_seq (Seq.drop q.skip (Seq.map snd (List.to_seq (Best.list nearest)))))
+
 let rec follow ?most w records (q : Observer.query) (plan : plan) =
   let limit = if q.limit = 0 then max_int else q.limit and any_order = Sorter.fields q.order = [] in
   limited_to most
     (match Matcher.near q.selector with
-     | Some near when any_order ->
-       let distance = Matcher.distance near in
-       let all = Seq.concat_map List.to_seq (limited_to most (matching w records q.selector plan)) in
-       let by_distance = List.stable_sort (fun (a, _) (b, _) -> Float.compare a b) (List.of_seq (Seq.map (fun raw -> (distance (Raw.decode raw), raw)) all)) in
-       Seq.return (List.of_seq (Seq.take limit (Seq.drop q.skip (Seq.map snd (List.to_seq by_distance)))))
+     | Some near when any_order && Option.is_none plan.nearest -> by_distance ?most w records q near plan
      | _ when any_order || plan.sorted -> (
        match plan.instead with
        | None -> matching w records q.selector plan ~skip:q.skip ~limit
@@ -242,7 +288,6 @@ let count (w : _ Catalog.work) c selector =
     let rec go n =
       Catalog.keep_pace w;
       if Scan.at_end scan then (close (); n)
-      else if plan.exact then go (n + Scan.skip scan ~most:max_int)
       else
         let sure, others = Scan.count scan test in
         go (n + sure + List.length (List.filter matches others))
