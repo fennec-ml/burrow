@@ -13,7 +13,8 @@ open Burrow
 
 type t
 
-val of_scan : Query.Key.spec -> Query.Matcher.t -> 'i Query.Plan.scan -> t
+val of_scan : ?told:(Bson.t -> Bson.t) -> Query.Key.spec -> Query.Matcher.t -> 'i Query.Plan.scan -> t
+(** @param told what a value is shown as *)
 
 val none : t
 

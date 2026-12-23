@@ -73,4 +73,23 @@ let%test_unit "a few bytes do not become as many measurements as they like" =
       is "what it can have is taken" "n" (i 1) (run (into "series" [ bucket 5 ] @ [ raw ]));
       is "with all that is in it" "n" (i 9601) (run [ ("count", s "series") ]))
 
+let%test_unit "a plan tells how far in time the buckets are read" =
+  with_client (fun _ run ->
+      ignore (run (series ()));
+      ignore (run (into "series" (List.init 2000 measured)));
+      let planned filter = get "queryPlanner.winningPlan" (run [ ("explain", d [ ("find", s "series"); ("filter", d filter) ]); ("verbosity", s "queryPlanner") ]) in
+      let time = ("at", d [ ("$gte", at 1000); ("$lt", at 1010) ]) in
+      let is_bounded what plan =
+        match get "inputStage.indexBounds._id" plan with
+        | Array [ String bounds ] ->
+          let whole = String.starts_with ~prefix:"[new Date(1699" bounds && String.ends_with ~suffix:"new Date(1700001010001))" bounds in
+          check (what ^ ": " ^ bounds) whole
+        | other -> fail (what ^ ": " ^ Bson.to_string other)
+      in
+      is_bounded "all of a time" (planned [ time ]);
+      let of_one = planned [ time; ("of", i 2); ("_id", i 1) ] in
+      is_bounded "of one place" of_one;
+      is "the place" "inputStage.indexBounds.meta" (l [ s "[2, 2]" ]) of_one;
+      check "and what is asked of each measurement is told" (match get "filter.$and" of_one with Array all -> List.length all = 4 | _ -> false))
+
 let () = exit (run ())

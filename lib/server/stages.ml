@@ -76,9 +76,15 @@ let described ({ spec; arrays; _ } as index : Plan.about) =
   @ (if not has_paths then [] else [ ("multiKeyPaths", Bson.Document (List.map2 paths_of spec.fields arrays)) ])
   @ [ ("isUnique", Bson.Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse); ("isPartial", Bool (spec.partial <> None)); ("indexVersion", Int 2) ]
 
-(* MongoDB shows no bounds of a scan from one key to another, and asks all of each document then. *)
+(* MongoDB shows no bounds of a scan from one key to another, and asks all of each document then. Of a time series it is the buckets that are looked
+   for. *)
 let has_keys asked = asked.min <> None || asked.max <> None
-let bounds_of asked (index : Plan.about) selector scan = if has_keys asked then Index_bounds.none else Index_bounds.of_scan index.spec selector scan
+
+let bounds_of asked (index : Plan.about) selector scan =
+  match asked.kind with
+  | _ when has_keys asked -> Index_bounds.none
+  | Series series -> Index_bounds.of_scan ~told:Bucket_query.told index.spec (Bucket_query.maybe series selector) scan
+  | _ -> Index_bounds.of_scan index.spec selector scan
 
 (* Where an index is of no use for what is asked, MongoDB has the conditions as they were read. *)
 let filter asked (plan : plan) rest =
@@ -103,10 +109,12 @@ let distinct_scan (index : Plan.about) bounds ~backwards ~entries ~documents ~gi
     ~counts:[ ("keysExamined", number entries); ("docsExamined", number documents) ]
     (described index @ [ ("isFetching", Bson.Bool true); direction backwards; ("indexBounds", Index_bounds.shown bounds) ])
 
-(* Whether the entries of an index say all that a condition asks, so that nobody has to look at the document for it. *)
+(* Whether the entries of an index say all that a condition asks, so that nobody has to look at the document for it. Those of a time series do not say it
+   of each measurement. *)
 let said asked (index : Plan.about) bounds (condition : Bson.t) =
-  match condition with
-  | Document [ (field, _) ] when Index_bounds.narrows bounds field ->
+  match (asked.kind, condition) with
+  | Series _, _ -> false
+  | _, Document [ (field, _) ] when Index_bounds.narrows bounds field ->
     let spec = Key.spec ~name:field ?collation:index.spec.collation (Bson.doc [ (field, Int 1) ]) and matcher = Matcher.compile ~vars:asked.vars condition in
     let alone : _ Plan.collection =
       { collation = None; indexes = [ spec ]; about = (fun spec -> { spec; arrays = [ 0 ]; cut = false }); insisted = false; by_id = false; long_ids = false; ties_by_id = false;

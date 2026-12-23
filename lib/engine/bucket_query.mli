@@ -28,6 +28,9 @@ val order : Kind.series -> Sorter.t -> Sorter.t option
 val around : Kind.series -> Bson.t option -> int64 -> Matcher.t
 (** Those with this meta that a measurement of this time could come into. *)
 
+val told : Bson.t -> Bson.t
+(** Of a value that one of these selectors names: the id of a bucket as the time that it begins with, and any other as it is. *)
+
 val past : Kind.series -> int64 -> Matcher.t option -> Matcher.t
 (** Those of which all measurements are before this time, and match. *)
 

@@ -96,6 +96,8 @@ let around (series : Kind.series) meta time =
   let earliest = Bucket.earlier time (Int64.pred (Bucket.span series)) in
   Matcher.of_nodes no_source (of_meta @ [ Field ("_id", Gte (Bucket.first_id earliest)); Field ("_id", Lt (Bucket.first_id (Bucket.later time 1L))) ])
 
+let told : Bson.t -> Bson.t = function Binary { data; _ } as id when String.length data = 16 -> Date (Bucket.time_of id) | v -> v
+
 let past (series : Kind.series) time filter =
   let and_those = Option.to_list (Option.map (fun filter -> Matcher.simplified (surely series filter)) filter) in
   Matcher.of_nodes no_source ([ Field ("_id", Lt (Bucket.first_id time)); Field (greatest series.time, Lt (Date time)) ] @ and_those)

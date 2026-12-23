@@ -84,7 +84,7 @@ let kind_of (v : Bson.t) : (Bson.t * end_) option =
   | Code _ -> Some (Code "", (Code_with_scope ("", []), false))
   | _ -> None
 
-let places values =
+let places ~told values =
   let complement = Key_codec.complement and after s = Option.value ~default:"" (Key_codec.successor s) in
   let once place end_ map = if Keys.mem place map then map else Keys.add place end_ map in
   let begins place end_ all =
@@ -94,7 +94,7 @@ let places values =
     { all with up = { all.up with ends = once place end_ all.up.ends }; down = { all.down with begins = once (after (complement place)) end_ all.down.begins } }
   in
   let value all v =
-    let e = Key_codec.encode v in
+    let e = Key_codec.encode v and v = told v in
     let all = { all with values = Keys.add e v all.values; down = { all.down with begins = once (complement e) (v, true) all.down.begins } } in
     let all = all |> begins e (v, true) |> ends e (v, false) |> begins (after e) (v, false) |> ends (after e) (v, true) in
     (* the strings that begin with one end where the next begins that does not *)
@@ -150,8 +150,8 @@ let rec intervals places (fields : Key.field list) (r : Plan.range) =
       { from = (v, true); upto = (v, true) } :: intervals places others { lo = behind n r.lo; hi }
     | _ -> interval places ~down r :: List.map (fun (f : Key.field) -> everything f.down) others)
 
-let of_scan (spec : Key.spec) selector (scan : _ Plan.scan) =
-  let places = places (named (Matcher.node selector)) in
+let of_scan ?(told = Fun.id) (spec : Key.spec) selector (scan : _ Plan.scan) =
+  let places = places ~told (named (Matcher.node selector)) in
   let in_order (a : Plan.range) (b : Plan.range) = String.compare a.lo b.lo in
   let ranges = List.concat_map (fun (run : Plan.run) -> if run.inside = [] then run.ranges else List.merge in_order run.ranges run.inside) scan.runs in
   let rows = List.map (intervals places spec.fields) ranges in
