@@ -174,15 +174,15 @@ let project (q : Observer.query) =
 (* ---- in parts --------------------------------------------------------------------------------------------- *)
 
 (* Behind this key of the collection, or of the index that the plan reads, or from the beginning if it is empty, with what is still to be
-   skipped and how many more are wanted. *)
-type place = { plan : Way.plan; key : string; skip : int; left : int }
+   skipped and how many more are wanted. The plan is good for an index with these arrays. *)
+type place = { plan : Way.plan; arrays : int list; key : string; skip : int; left : int }
 
 (* By this index from near to far, behind the document that is so far away and has this key. *)
 type farther = { index : string; behind : float * string; left : int }
 type rest = After of place | Farther of farther | Keys of string list
 
-(* Whether the documents come as they lie in the collection, or in an index that has each of them once. Then the last one tells where to go
-   on, and their number does not matter. *)
+(* Whether the documents come as they lie in the collection, or in an index of which the plan reads one entry of each. Then the last one
+   tells where to go on, and their number does not matter. *)
 let as_they_lie (q : Observer.query) (plan : Way.plan) =
   match plan with
   | { scans = [ { runs = [ _ ]; once = false; _ } ]; sorted; instead = None; _ } -> (sorted || Sorter.fields q.order = []) && Matcher.near q.selector = None
@@ -190,17 +190,22 @@ let as_they_lie (q : Observer.query) (plan : Way.plan) =
 
 let index_of (plan : Way.plan) = match plan.scans with [ { source = Entries index; _ } ] -> Some index | _ -> None
 
-(* where such a plan has the document, which is one place as long as there are no arrays *)
-let places plan =
-  match index_of plan with
-  | None -> fun raw -> [ Raw.key raw ]
-  | Some index ->
-    let decode = Raw.decode ?only:(Key.reads index.spec) in
-    fun raw -> List.map (fun key -> key ^ Raw.key raw) (Index.entries index.spec (decode raw)).keys
+let is_in (range : Plan.range) key = String.compare range.lo key <= 0 && Option.fold ~none:true ~some:(fun hi -> String.compare key hi < 0) range.hi
 
-let is_there w (c : Catalog.collection) (index : Catalog.index) =
+(* Where such a plan comes upon the document. With arrays it can have other entries too, where the plan does not look. *)
+let place_in (plan : Way.plan) =
+  match plan.scans with
+  | [ { source = Entries index; runs; backwards; _ } ] ->
+    let decode = Raw.decode ?only:(Key.reads index.spec) and ranges = List.concat_map Plan.all_ranges runs in
+    fun raw ->
+      let entries = List.map (fun key -> key ^ Raw.key raw) (Index.entries index.spec (decode raw)).keys in
+      List.find_opt (fun entry -> List.exists (fun range -> is_in range entry) ranges) (if backwards then List.rev entries else entries)
+  | _ -> fun raw -> Some (Raw.key raw)
+
+(* with as many arrays as there were *)
+let is_there w (c : Catalog.collection) (index : Catalog.index) ~arrays =
   let same (other : Catalog.index) = other.table = index.table && String.equal other.spec.name index.spec.name && Bson.equal other.spec.keys index.spec.keys in
-  List.exists (fun (other : Catalog.index) -> same other && Catalog.usable w other && List.for_all (Int.equal 0) other.arrays) c.indexes
+  List.exists (fun (other : Catalog.index) -> same other && Catalog.usable w other && List.equal Int.equal other.arrays arrays) c.indexes
 
 let behind key plan =
   let there (s : _ Plan.scan) : Plan.range = if s.backwards then { lo = ""; hi = Some key } else { lo = key ^ "\000"; hi = None } in
@@ -237,7 +242,7 @@ let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~docs ~take 
   let left = if place.left = max_int then max_int else place.left - List.length taken in
   let from key = Some (After { place with key; skip = 0; left }) in
   match if more = None && tail then Store.first ~rev:true w.txn records else None with
-  | None -> (taken, if more = None || left = 0 then None else from (List.hd (places place.plan (last taken))))
+  | None -> (taken, if more = None || left = 0 then None else from (Option.get (place_in place.plan (last taken))))
   | Some _ when taken = [] && place.skip > 0 -> ([], Some (After place))
   | Some newest -> (taken, from (Raw.key newest))
 
@@ -260,9 +265,9 @@ let approaching (w : _ Catalog.work) records (q : Observer.query) ?behind (way :
 
 (* The keys of those that come behind this place, if its index is gone meanwhile, or has got arrays. *)
 let remaining w c records (q : Observer.query) { plan; key; left; _ } =
-  let backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) plan.scans and places = places plan in
-  let is_behind place = if backwards then place < key else place > key in
-  let placed raw = Option.map (fun place -> (place, Raw.key raw)) (List.find_opt is_behind (places raw)) in
+  let backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) plan.scans and place_in = place_in plan in
+  let is_behind place = if backwards then String.compare place key < 0 else String.compare place key > 0 in
+  let placed raw = match place_in raw with Some place when is_behind place -> Some (place, Raw.key raw) | _ -> None in
   let all = matching w records q.selector (Way.choose w c records q.selector Sorter.none ~reading:true ~wanted:max_int) in
   let found = List.sort (fun (a, _) (b, _) -> if backwards then String.compare b a else String.compare a b) (List.concat_map (List.filter_map placed) (List.of_seq all)) in
   List.map snd (List.filteri (fun i _ -> i < left) found)
@@ -294,11 +299,13 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
         match approaching w records q way ~skip:q.skip ~left ~docs ~most:(Option.fold ~none:max_int ~some:fst instead) ~take with
         | Some part -> part
         | None -> all (Way.instead w way (snd (Option.get instead))))
-      | plan when tail || as_they_lie q plan -> lying w c records q ~tail ~docs ~take ~look:way.look { plan; key = ""; skip = q.skip; left }
+      | plan when tail || as_they_lie q plan ->
+        let arrays = Option.fold ~none:[] ~some:(fun (index : Catalog.index) -> index.arrays) (index_of plan) in
+        lying w c records q ~tail ~docs ~take ~look:way.look { plan; arrays; key = ""; skip = q.skip; left }
       | _ -> all way)
     | Some records, Some (Farther { index; behind; left }) ->
       Option.get (approaching w records q ~behind (Way.toward w c records ~index q.selector) ~skip:0 ~left ~docs ~most:max_int ~take)
-    | Some records, Some (After place) when Option.fold ~none:true ~some:(is_there w c) (index_of place.plan) ->
+    | Some records, Some (After place) when Option.fold ~none:true ~some:(is_there w c ~arrays:place.arrays) (index_of place.plan) ->
       lying w c records q ~tail ~docs ~take ~look:(Way.again w c place.plan).look place
     | Some records, Some (After place) -> these records (remaining w c records q place)
     | Some records, Some (Keys all) -> these records all
