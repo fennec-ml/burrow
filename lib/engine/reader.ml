@@ -278,16 +278,17 @@ let next ?most ?(tail = false) (w : _ Catalog.work) c (q : Observer.query) ~from
   in
   (List.map snd taken, rest)
 
-let count (w : _ Catalog.work) c selector =
+let count (w : _ Catalog.work) c ?(most = max_int) selector =
   match Catalog.table w c with
   | None -> 0
-  | Some records when Matcher.is_all selector -> Store.entries w.txn records
+  | Some records when Matcher.is_all selector -> Int.min most (Store.entries w.txn records)
   | Some records ->
-    let plan = told c selector (plan w c records selector Sorter.none ~reading:false ~wanted:max_int) in
+    let plan = told c selector (plan w c records selector Sorter.none ~reading:false ~wanted:most) in
     let scan, close = open_ w.txn records plan and test = test selector plan and matches = matches w selector in
     let rec go n =
       Catalog.keep_pace w;
-      if Scan.at_end scan then (close (); n)
+      if n >= most || Scan.at_end scan then (close (); Int.min n most)
+      else if plan.exact && most < max_int then go (n + Scan.skip scan ~most:(Int.min at_once (most - n)))
       else
         let sure, others = Scan.count scan test in
         go (n + sure + List.length (List.filter matches others))
@@ -348,13 +349,17 @@ let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
 and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
   let find, rest = Aggregate.split pipeline in
   let q = first ?vars ?sort find in
-  let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (planned w c records q) in
   let run stages docs = aggregate_over ?most w catalog docs stages in
-  match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) found ~give:(run after)) with
-  | Some docs -> docs
-  | None ->
-    let decode = Raw.decode ?only:(Aggregate.fields rest) in
-    run rest (Seq.concat_map (fun batch -> List.to_seq (List.map decode batch)) found)
+  match Aggregate.counting rest with
+  | Some (counted, after) when Matcher.near q.selector = None ->
+    run after (List.to_seq (counted (Int.max 0 (count w c ~most:(Observer.wanted q) q.selector - q.skip))))
+  | _ -> (
+    let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (planned w c records q) in
+    match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) found ~give:(run after)) with
+    | Some docs -> docs
+    | None ->
+      let decode = Raw.decode ?only:(Aggregate.fields rest) in
+      run rest (Seq.concat_map (fun batch -> List.to_seq (List.map decode batch)) found))
 
 let explain w c (q : Observer.query) =
   match Catalog.table w c with

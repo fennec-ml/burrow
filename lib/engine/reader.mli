@@ -25,7 +25,9 @@ val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a li
     one. *)
 
 val project : Observer.query -> Raw.t -> Bson.t
-val count : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> int
+val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t -> int
+(** It stops at [most]. *)
+
 val distinct : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> string -> Bson.t list
 
 val weight : _ Catalog.work -> Catalog.collection -> int * bool
