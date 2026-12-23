@@ -24,6 +24,10 @@ let child dir what =
          Engine.commit_txn db tx;
          wait_for 3;
          Engine.drop_collection db "t"
+       | "drop" -> Engine.drop_collection db "t"
+       | "make again" ->
+         Engine.drop_collection db "t";
+         ignore (Engine.insert_many db c (List.init 5 (fun n -> doc n [])))
        | "many" ->
          for n = 1 to 300 do
            ignore (Engine.insert db c (d [ ("_id", s (Printf.sprintf "%d-%d" (Unix.getpid ()) n)); ("n", i (n mod 3)) ]));
@@ -70,6 +74,19 @@ let%test_unit "observers hear of each step" =
           check "the index is known" (Engine.index_names c = [ "n_1" ]);
           step 3 [ "-1"; "-3"; "-4" ]);
       stop ())
+
+let%test_unit "what is read in parts ends with its collection" =
+  List.iter
+    (fun what ->
+      let dir = directory () in
+      with_db ~dir (fun db ->
+          let c = Engine.collection db "t" in
+          ignore (Engine.insert_many db c (List.init 5 (fun n -> doc n [])));
+          let cursor = Engine.cursor db c all in
+          check_ids "the first ones" [ "0"; "1" ] (Engine.next cursor 2);
+          with_other dir what ignore;
+          refused 175 (fun () -> Engine.next cursor 2)))
+    [ "drop"; "make again" ]
 
 let%test_unit "all that several processes write is heard by each query" =
   let dir = directory () in

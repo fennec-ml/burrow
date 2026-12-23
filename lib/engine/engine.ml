@@ -541,8 +541,10 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~size =
       (taken, match rest with None -> Nothing | Some rest -> Rest rest)
   in
   let reading f =
-    if of_.life <> life then Query.Refused.refuse 175 "the collection was dropped while a cursor was reading it: %s" of_.name;
-    reading engine ?tx ?pace ?effort ?hint f
+    reading engine ?tx ?pace ?effort ?hint (fun w ->
+        (* another process can have done it, which is known by now *)
+        if of_.life <> life then Query.Refused.refuse 175 "the collection was dropped while a cursor was reading it: %s" of_.name;
+        f w)
   in
   let taken, rest =
     match rest with
