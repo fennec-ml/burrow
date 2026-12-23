@@ -214,14 +214,16 @@ let index_of (plan : Way.plan) = match plan.scans with [ { source = Entries inde
 
 let is_in (range : Plan.range) key = String.compare range.lo key <= 0 && Option.fold ~none:true ~some:(fun hi -> String.compare key hi < 0) range.hi
 
-(* Where such a plan comes upon the document. With arrays it can have other entries too, where the plan does not look. *)
+(* Where such a plan comes upon the document. With arrays it can have other entries too, where the plan does not look or passes them by. *)
 let place_in (plan : Way.plan) =
   match plan.scans with
-  | [ { source = Entries index; runs; backwards; _ } ] ->
-    let decode = Raw.decode ?only:(Key.reads index.spec) and ranges = List.concat_map Plan.all_ranges runs in
+  | [ { source = Entries index; runs; values; backwards; _ } ] ->
+    let decode = Raw.decode ?only:(Key.reads index.spec) and ranges = List.concat_map Plan.all_ranges runs and whole = Way.whole plan in
     fun raw ->
-      let entries = List.map (fun key -> key ^ Raw.key raw) (Index.entries index.spec (decode raw)).keys in
-      List.find_opt (fun entry -> List.exists (fun range -> is_in range entry) ranges) (if backwards then List.rev entries else entries)
+      let id = Raw.key raw in
+      let leads_to_it entry = List.exists (fun range -> is_in range entry) ranges && Scan.admits values ~whole entry ~id in
+      let entries = List.map (fun key -> key ^ id) (Index.entries index.spec (decode raw)).keys in
+      List.find_opt leads_to_it (if backwards then List.rev entries else entries)
   | _ -> fun raw -> Some (Raw.key raw)
 
 (* With as many arrays as there were. Another one can have its number and its name by now. *)

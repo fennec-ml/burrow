@@ -112,11 +112,13 @@ let look_after t =
 
 let patience = 5.
 
+let interrupt t running = if Eio.Promise.is_resolved t.ending then Running.end_ running 11600 "interrupted at shutdown"
+
 let finish t =
   ignore (Eio.Promise.try_resolve t.end_ ());
   Frozen.end_ t.frozen;
   let busy () = List.filter_map (fun (p : Peer.t) -> p.doing) (List.of_seq (Hashtbl.to_seq_values t.peers)) in
-  List.iter (fun (doing : Peer.doing) -> Running.end_ doing.running 11600 "interrupted at shutdown") (busy ());
+  List.iter (fun (doing : Peer.doing) -> interrupt t doing.running) (busy ());
   let until = Unix.gettimeofday () +. patience in
   while busy () <> [] && Unix.gettimeofday () < until do Eio_unix.sleep 0.005 done;
   Eio.Fiber.first (fun () -> Profiles.settle t.profiles) (fun () -> Eio_unix.sleep 1.)

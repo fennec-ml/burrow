@@ -21,7 +21,4 @@ val make :
     {[ make "cs" "č=2b04 Č=2b04//86 ch=3802" ]}
     An element is written as its weights, see {!Elements}, without the zeros at their ends, and without those that nearly all letters have. *)
 
-val root : Settings.t
-(** What is usual where a language does not say something else. *)
-
 val order : base:Order.t -> t -> Order.t

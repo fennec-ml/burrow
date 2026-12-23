@@ -26,7 +26,7 @@ let document vocabulary fields doc found =
     in
     Words.iter ~apostrophe:language.apostrophe text word;
     if !length > 0 then begin
-      let whole = !length = 1 && String.equal (String.lowercase_ascii (Words.text_of text)) !last_word.stem in
+      let whole = !length = 1 && String.starts_with ~prefix:(Term.of_stem (String.lowercase_ascii (Words.text_of text))) !last_word.key in
       strings := { Score.weight; length = !length; whole } :: !strings;
       this := Vocabulary.new_string vocabulary
     end

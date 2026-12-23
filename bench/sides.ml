@@ -23,8 +23,8 @@ let load side (name, make, many) =
   let all _ = List.fold_left (fun sum n -> sum +. batch (1000 * n)) 0. (List.init ((many + 999) / 1000) Fun.id) in
   ("load 1000 " ^ name, measured ~runs:1 (fun run -> all run *. 1000. /. float many))
 
-let index side (c, name, keys, unique) =
-  let build () = Burrow_db.ensure_index (Burrow_db.collection side.db c) ~name ~keys:(Bson.doc keys) ~unique ~sparse:false in
+let index ?options side (c, name, keys, unique) =
+  let build () = Burrow_db.ensure_index ?options (Burrow_db.collection side.db c) ~name ~keys:(Bson.doc keys) ~unique ~sparse:false in
   ("index " ^ c ^ "." ^ name, measured ~runs:1 (fun _ -> clock build))
 
 (* [f] is asked so many times in each run, with another number each time *)

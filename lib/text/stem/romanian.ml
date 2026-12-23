@@ -54,8 +54,11 @@ let verb_suffix rv word =
 let last_vowels = table [ ("a e i ie ă", ()) ]
 let vowel_suffix rv word = match ending last_vowels word with Some (at, ()) when at >= rv -> upto word at | _ -> word
 
+let mark = consonants ~between:"ui" vowels
+let unmark = vowels_again "IU"
+
 let stem word =
-  let word = consonants ~between:"ui" vowels word in
+  let word = mark word in
   let rv = romance_region vowels word and r1, r2 = regions vowels word in
   let found, word = step_0 r1 word |> standard_suffix r1 r2 in
-  (if found then word else verb_suffix rv word) |> vowel_suffix rv |> vowels_again "IU"
+  (if found then word else verb_suffix rv word) |> vowel_suffix rv |> unmark

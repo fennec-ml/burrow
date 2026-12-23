@@ -6,7 +6,7 @@ let up_to : Area.t -> Area.t = function
   | Disc a -> Disc [| a.(0); a.(1); 0.; a.(3) |]
   | area -> area
 
-let asked (frame : Cell.frame) (c : Matcher.condition) =
+let asked (frame : Cell.frame) (c : Selector.condition) =
   let is_known : Area.t -> bool = function Cap _ -> true | Round _ -> not frame.on_plane | Box _ | Disc _ | Flat _ -> frame.on_plane in
   match c with
   | Place { area; _ } when is_known area -> Some (area, true)

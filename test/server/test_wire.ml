@@ -146,6 +146,17 @@ let%test_unit "who has not logged in cannot send much" =
       check "it is not taken in" (match t.write (request much) with () -> gone t | exception Eio.Io _ -> true);
       is "but from who has" "ok" (i 1) (Client.run (server.connect ~login:("ada", "secret") ()) ~db:"t" much))
 
+let%test_unit "the server's own end" =
+  let dir = directory () in
+  with_server ~dir (fun server ->
+      let client = server.connect () in
+      let ping () = ignore (Client.run client ~db:"t" [ ("ping", i 1) ]) in
+      ping ();
+      server.finish ();
+      refused 11600 ping;
+      check_raises "nobody gets in" (function Eio.Io _ -> true | _ -> false) (fun () -> server.connect ()));
+  check "its socket is gone" (not (Sys.file_exists (Filename.concat dir "s")))
+
 let%test_unit "no more connections than there may be" =
   with_server ~max_connections:3 (fun server ->
       let all = List.init 3 (fun _ -> let t = socket server in t.write (ping 1); fine "one of them" 1 t; t) in

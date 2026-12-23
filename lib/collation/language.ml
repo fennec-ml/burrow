@@ -2,11 +2,7 @@ type ideographs = As_all | Sorted of { first : int; text : string } | By_reading
 
 type t = { name : string; usual : Settings.t; like : string option; moves : (int * int) list; letters : string; ideographs : ideographs }
 
-let root : Settings.t =
-  { locale = ""; case_level = false; case_first = Off; strength = 3; numeric_ordering = false; alternate = Non_ignorable; max_variable = Punct; normalization = false;
-    backwards = false }
-
-let make ?(usual = root) ?like ?(moves = []) ?(ideographs = As_all) name letters = { name; usual; like; moves; letters; ideographs }
+let make ?(usual = Settings.root) ?like ?(moves = []) ?(ideographs = As_all) name letters = { name; usual; like; moves; letters; ideographs }
 
 (* ---- reading ------------------------------------------------------------------- *)
 
@@ -24,11 +20,13 @@ let element text =
 
 let define_letters order all =
   let define entry =
-    match String.index_opt entry '=' with
+    match String.rindex_opt entry '=' with
     | None -> ()
     | Some i ->
+      (* the entries are apart by spaces, so that of the space itself has nothing before its elements *)
+      let letter = if i = 0 then " " else String.sub entry 0 i in
       let elements = match String.sub entry (i + 1) (String.length entry - i - 1) with "" -> [] | all -> List.map element (String.split_on_char '+' all) in
-      Order.define order (characters order (String.sub entry 0 i)) elements
+      Order.define order (characters order letter) elements
   in
   List.iter define (String.split_on_char ' ' all)
 

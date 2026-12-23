@@ -18,6 +18,9 @@ val compile : ?vars:Vars.t -> ?late:bool -> Bson.t -> t
     @param late everything is left until there is one, as in an update
     @raise Refused.Refused for an operator that does not exist or arguments it does not take *)
 
+val constant : t -> Bson.t option
+(** Its value, if that needs no document and is not {!missing}. *)
+
 val run : t -> Bson.t -> Bson.t
 (** The value for a document, or {!missing}.
     @raise Refused.Refused where MongoDB fails too: a string in [$add], a division by zero. *)

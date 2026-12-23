@@ -29,6 +29,21 @@ let to_bson s =
       ("numericOrdering", Bool s.numeric_ordering); ("alternate", name_of alternates s.alternate); ("maxVariable", name_of max_variables s.max_variable);
       ("normalization", Bool s.normalization); ("backwards", Bool s.backwards); ("version", String version) ]
 
+let root =
+  { locale = ""; case_level = false; case_first = Off; strength = 3; numeric_ordering = false; alternate = Non_ignorable; max_variable = Punct;
+    normalization = false; backwards = false }
+
+let completed : Bson.t -> Bson.t = function
+  | Document given ->
+    let all = Bson.fields (to_bson root) in
+    let said_or_usual (name, usual) =
+      match List.assoc_opt name given with
+      | None | Some Bson.Null -> if List.mem name [ "locale"; "backwards"; "version" ] then None else Some (name, usual)
+      | Some v -> Some (name, v)
+    in
+    Document (List.filter_map said_or_usual all @ List.filter (fun (name, _) -> not (List.mem_assoc name all)) given)
+  | v -> v
+
 let one_of names name value =
   match List.assoc_opt value names with Some v -> v | None -> refuse 2 "Enumeration value '%s' for field 'collation.%s' is not a valid value." value name
 

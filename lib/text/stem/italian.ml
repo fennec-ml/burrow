@@ -70,9 +70,13 @@ let vowel_suffix rv word =
   let last = String.length word - 1 in
   if (ends word "ch" (last + 1) || ends word "gh" (last + 1)) && last - 1 >= rv then upto word last else word
 
+let with_grave_accents = replace [ ("á", "à"); ("é", "è"); ("í", "ì"); ("ó", "ò"); ("ú", "ù"); ("qu", "qU") ]
+let mark = consonants ~between:"ui" vowels
+let unmark = vowels_again "IU"
+
 let stem word =
-  let word = replace [ ("á", "à"); ("é", "è"); ("í", "ì"); ("ó", "ò"); ("ú", "ù"); ("qu", "qU") ] word |> consonants ~between:"ui" vowels in
+  let word = mark (with_grave_accents word) in
   let rv = romance_region vowels word and r1, r2 = regions vowels word in
   let word = attached_pronoun rv word in
   let word = match standard_suffix rv r1 r2 word with Some word -> word | None -> verb_suffix rv word in
-  vowels_again "IU" (vowel_suffix rv word)
+  unmark (vowel_suffix rv word)

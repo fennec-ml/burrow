@@ -72,14 +72,15 @@ let key_of s id = Key_codec.encode (Collation.entry s.collation id)
 let place_of s id = Entries.find (key_of s id) s.ids
 
 (* where the documents of these ids are, if a selector says so *)
-let rec by_id s (node : Matcher.node) =
+let rec by_id s (node : Selector.node) =
   let place id = Entries.find (Key_codec.encode id) s.ids in
   match node with
   | Field ("_id", c) -> (
-    match Matcher.values ?collation:s.collation c with
+    match Selector.values ?collation:s.collation c with
     | Some [ id ] -> Some (Option.to_list (place id))
     | ids -> Option.map (fun ids -> List.sort_uniq Int.compare (List.filter_map place ids)) ids)
   | And l -> List.find_map (by_id s) l
+  | Doc { known = Some node; _ } -> by_id s node
   | _ -> None
 
 let look ?(reading = true) ?scored s selector order ~wanted : Indexes.found =
@@ -174,7 +175,7 @@ let distinct t ~key ?selector ?collation () =
 (* ---- writing ------------------------------------------------------------------------ *)
 
 let ensure_collation t spec =
-  let collation = Collation.of_bson spec in
+  let collation = Collation.of_collection spec in
   let is_new s = s.version = 0 in
   changing t (fun s ->
       if is_new s || Collation.same s.collation collation then { s with collation }

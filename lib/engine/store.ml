@@ -10,7 +10,6 @@ type t = {
   kept : L.txn list Atomic.t; (* and those that go on until they are ended *)
   saved : int Atomic.t; (* the last transaction that somebody waited for, and that is on the disk *)
   saving : unit Eio.Promise.t option Atomic.t; (* while somebody does *)
-  mutable asked : float; (* when somebody began to *)
   inside : int Atomic.t; (* all transactions that read, those that wait as well, and who uses the file otherwise *)
   closing : bool Atomic.t;
 }
@@ -64,7 +63,7 @@ let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
       if Hashtbl.mem opened dir then invalid_arg (dir ^ " is open in this process already");
       let env = open_env dir in
       Hashtbl.replace opened dir ();
-      { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None; asked = 0.;
+      { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None;
         inside = Atomic.make 0; closing = Atomic.make false })
 
 (* Only what is new asks whether there is a way in: a transaction that waits to be used again is counted already. *)
@@ -103,17 +102,13 @@ let rec save t id =
       if Atomic.compare_and_set t.saving None (Some over) then
         Fun.protect ~finally:(fun () -> Atomic.set t.saving None; Eio.Promise.resolve set_over ()) (fun () ->
             let newest = L.newest t.env in
-            t.asked <- Unix.gettimeofday ();
             Waiting.aside (fun () -> not_failed (L.wait t.env) newest);
             Atomic.set t.saved newest);
       save t id
 
-let sync ?upto t = within t (fun () -> save t (match upto with Some id -> id | None -> L.newest t.env))
+let sync t = within t (fun () -> save t (L.newest t.env))
 let confirm t id = if t.durability = Full then within t (fun () -> save t id)
 let is_saved t id = t.durability <> Relaxed || Atomic.get t.saved >= id
-
-(* Each time the disk takes all pages that were changed since, and some of them are always the same. *)
-let let_rest t = let left = t.asked +. 0.02 -. Unix.gettimeofday () in if left > 0. then Waiting.for_ left
 
 let durability t = t.durability
 let saving t = t.durability = Full && Atomic.get t.saving <> None

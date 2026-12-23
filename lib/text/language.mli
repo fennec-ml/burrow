@@ -24,5 +24,8 @@ val stem : ?case:bool -> ?diacritics:bool -> t -> string -> string
 val leaves_out : t -> string -> bool
 (** Whether it is one of the words that are in every text, or has nothing but U+FEFF. Case never counts here, and diacritics do. *)
 
+val known_by : t -> string -> (string * string) option
+(** Its {!stem}, and the word itself in small letters without diacritics, unless it is one that is {!leaves_out}: both at once. *)
+
 val whole : string -> string
 (** A word without its U+FEFF: nothing is left of these, whatever counts. *)
