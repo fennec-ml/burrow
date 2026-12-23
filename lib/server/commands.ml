@@ -77,6 +77,10 @@ let collections =
     command "createIndexes" Writes ~transaction:Inside ~needed:[ "indexes" ] Indexes.create_fields Indexes.create;
     command "listIndexes" Reads Indexes.list_fields Indexes.list;
     command "dropIndexes" ~also:[ "deleteIndexes" ] Writes ~needed:[ "index" ] Indexes.drop_fields Indexes.drop;
+    command "createSearchIndexes" Reads ~others:true [] Indexes.search;
+    command "updateSearchIndex" Reads ~others:true [] Indexes.search;
+    command "dropSearchIndex" Reads ~others:true [] Indexes.search;
+    command "listSearchIndexes" Reads ~others:true [] Indexes.search;
     command "collStats" ~also:[ "collstats" ] Reads Sizes.collection_fields Sizes.collection;
     command "dbStats" ~also:[ "dbstats" ] Reads Sizes.database_fields Sizes.database;
     command "dataSize" ~also:[ "datasize" ] Reads Sizes.data_fields Sizes.data;
@@ -178,7 +182,7 @@ let known =
   let fields_of name = Option.map (fun c -> c.fields) (Named.find_opt table name) in
   let listed _ = Answer.values [ ("commands", Document (List.map described (List.sort_uniq by_name (List.of_seq (Named.to_seq_values table))))) ] in
   Named.replace table "listCommands" (command "listCommands" Reads [] listed);
-  Named.replace table "explain" (command "explain" Reads Explaining.fields (Explaining.run ~fields_of));
+  Named.replace table "explain" (command "explain" Reads ~levels:All Explaining.fields (Explaining.run ~fields_of));
   table
 
 let find name = Named.find_opt known name

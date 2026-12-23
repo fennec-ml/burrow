@@ -1,7 +1,7 @@
 open Burrow
 open Query
 
-let shared = Fields.[ ("hint", Any); ("collation", Object); ("maxTimeMS", Any) ]
+let shared = Fields.[ ("hint", Any); ("collation", Object) ]
 
 (* ---- find ------------------------------------------------------------------------------------------ *)
 
@@ -81,7 +81,8 @@ let find (ask : Ask.t) =
       let from = Engine.cursor e ?vars ~sort:(Bson.doc [ ("$natural", Int 1) ]) ?skip ?limit ~fields ~tail:true c filter in
       first (Tail { from; look_again = (fun ~seconds look -> Engine.await e ~of_:c ~seconds look); waits = Fields.flag cmd "awaitData" })
     else
-      first (Found (Engine.cursor e ?hint:(Hint.name ?tx c hint) ?min ?max ?vars ~sort:(Hint.order hint sort) ?skip ?limit ~fields c (Hint.within ?tx c hint filter)))
+      let from = Engine.cursor e ?hint:(Hint.name ?tx c hint) ?min ?max ?vars ~sort:(Hint.order hint sort) ?skip ?limit ~fields c (Hint.within ?tx c hint filter) in
+      first (Cursors.found from ~limit filter)
 
 (* ---- count and distinct --------------------------------------------------------------------------------- *)
 

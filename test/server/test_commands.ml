@@ -82,9 +82,19 @@ let%test_unit "reading, in batches" =
       is "says so" "cursor.id" (i 0) last;
       refused 43 (fun () -> run more);
       let none = run (find [ ("batchSize", i 0) ]) in
-      check "none at first" (batch none = [] && cursor none <> i 0);
+      check "none at first" (batch none = [] && not (Bson.equal (cursor none) (i 0)));
       is "killed" "cursorsKilled" (l [ cursor none ]) (run [ ("killCursors", s "c"); ("cursors", l [ cursor none; Int64 5L ]) ]);
       refused 43 (fun () -> run [ ("getMore", cursor none); ("collection", s "c") ]);
+      let goes_on what expected command = check_eq what ~show:string_of_bool ~expected ~got:(not (Bson.equal (cursor (run command)) (i 0))) in
+      let few more = find (("filter", d [ ("n", i 3) ]) :: more) and aggregate stages = [ ("aggregate", s "c"); ("pipeline", l stages); ("cursor", d [ ("batchSize", i 10) ]) ] in
+      let group = d [ ("$group", d [ ("_id", s "$n") ]) ] in
+      goes_on "a full batch does not say that it is the last" true (few [ ("batchSize", i 25) ]);
+      goes_on "but one that is not full" false (few [ ("batchSize", i 26) ]);
+      goes_on "or has all that were asked for" false (few [ ("batchSize", i 10); ("limit", i 10) ]);
+      goes_on "or that one" false (find [ ("batchSize", i 1); ("filter", d [ ("_id", i 3) ]) ]);
+      goes_on "what was computed is no different" true (aggregate [ group ]);
+      goes_on "nor what was limited then" true (aggregate [ group; d [ ("$limit", i 10) ] ]);
+      goes_on "unlike a list" false [ ("listIndexes", s "c"); ("cursor", d [ ("batchSize", i 1) ]) ];
       let fails = run (find [ ("batchSize", i 1); ("projection", d [ ("x", d [ ("$divide", l [ i 1; d [ ("$subtract", l [ i 5; s "$_id" ]) ] ]) ]) ]) ]) in
       let more = [ ("getMore", cursor fails); ("collection", s "c") ] in
       refused 13 (fun () -> run [ ("getMore", cursor fails); ("collection", s "other") ]);

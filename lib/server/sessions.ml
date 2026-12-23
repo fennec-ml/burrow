@@ -101,12 +101,12 @@ let kill_patterns (ask : Ask.t) =
   kill_all ask (fun key -> patterns = [] || List.exists (matches key) patterns);
   []
 
-let listed (ask : Ask.t) ~all =
-  let one key (s : Session.t) found =
-    if all || Session.owner_of key = ask.peer.owner then
-      Bson.doc
-        [ ("_id", shown key); ("lastUse", Date (Int64.of_float (s.used *. 1000.))) ]
-      :: found
-    else found
+let listed (ask : Ask.t) ~all ~users =
+  let owners = if users = [] then [ ask.peer.owner ] else List.map owner users and known = Session.table ask.server.sessions in
+  let one (key, used) =
+    if all || List.mem (Session.owner_of key) owners then Some (Bson.doc [ ("_id", shown key); ("lastUse", Date (Int64.of_float (used *. 1000.))) ])
+    else None
   in
-  Hashtbl.fold one (Session.table ask.server.sessions) []
+  (* that in which this is asked is in use as well *)
+  let asking = match ask.session with Some key when not (Hashtbl.mem known key) -> [ (key, Unix.gettimeofday ()) ] | _ -> [] in
+  List.filter_map one (Hashtbl.fold (fun key (s : Session.t) all -> (key, s.used) :: all) known asking)

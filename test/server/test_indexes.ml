@@ -49,6 +49,35 @@ let%test_unit "one that is hidden" =
       is "and is no more" "hidden_new" no show;
       check "used again" (get "queryPlanner.winningPlan.stage" (run [ ("explain", d find) ]) <> s "COLLSCAN"))
 
+let%test_unit "one becomes unique" =
+  with_client (fun server run ->
+      let ask = Client.ask (server.connect ()) ~db:"t" in
+      let change ?(more = []) options = ask ([ ("collMod", s "c"); ("index", d (("name", s "n_1") :: options)) ] @ more) in
+      let on option = (option, yes) and dry = [ ("dryRun", yes) ] in
+      let insert id n = run [ ("insert", s "c"); ("documents", l [ d [ ("_id", i id); ("n", i n) ] ]) ] in
+      ignore (make run [ ("n", "n_1", []) ]);
+      List.iter (fun (id, n) -> ignore (insert id n)) [ (1, 1); (2, 2); (3, 1) ];
+      List.iter
+        (fun (code, options, more) -> is (Bson.to_string (d options)) "code" (i code) (change ~more options))
+        [ (72, [ on "unique" ], []); (72, [ on "prepareUnique"; on "hidden" ], []); (72, [ on "unique"; on "forceNonUnique" ], []); (2, [ ("unique", no) ], []);
+          (2, [ ("forceNonUnique", no) ], []); (72, [ on "prepareUnique" ], dry) ];
+      is "of no index" "code" (i 72) (ask (("collMod", s "c") :: dry));
+      let answers ?more what expected options =
+        check_eq what ~show:Bson.to_string ~equal:Bson.equal ~expected:(d (expected @ [ ("ok", i 1) ])) ~got:(change ?more options)
+      in
+      answers "is prepared" [ ("prepareUnique_old", no); ("prepareUnique_new", yes) ] [ on "prepareUnique" ];
+      is "no other comes" "writeErrors.0.code" (i 11000) (insert 4 1);
+      let alike = change [ on "unique" ] in
+      is "two are in the way" "code" (i 359) alike;
+      is "which" "violations" (l [ d [ ("ids", l [ i 1; i 3 ]) ] ]) alike;
+      ignore (run [ ("delete", s "c"); ("deletes", l [ d [ ("q", d [ ("_id", i 3) ]); ("limit", i 1) ] ]) ]);
+      answers "could be" [] ~more:dry [ on "unique" ];
+      answers "is unique" [ ("unique_new", yes) ] [ on "unique" ];
+      answers "is it already" [] [ on "unique" ];
+      is "is listed" "cursor.firstBatch.1" (d [ ("v", i 2); ("key", d [ ("n", i 1) ]); ("name", s "n_1"); ("unique", yes) ]) (run [ ("listIndexes", s "c") ]);
+      answers "is it no more" [ ("forceNonUnique_new", yes) ] [ on "forceNonUnique" ];
+      is "another comes" "n" (i 1) (insert 4 1))
+
 let%test_unit "a stream is told what changed of one" =
   with_client (fun _ run ->
       ignore (make run [ ("n", "n_1", [ expiring ]) ]);

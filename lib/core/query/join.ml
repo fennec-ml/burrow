@@ -231,8 +231,11 @@ let graph context spec =
   let restriction = Option.value ~default:everything (document ~wrong:40185 o "restrictSearchWithMatch") in
   ignore (selector restriction);
   let found_at level doc = match depth_field with None -> doc | Some field -> Path.put field (Int64 (Int64.of_int level)) doc in
+  let turns = ref 0 in
   let step finder level walk =
     let take keys (_, doc) =
+      incr turns;
+      Pace.at !turns;
       if is_new walk.seen (Option.value ~default:doc (Bson.get doc "_id")) then begin
         walk.found <- found_at level doc :: walk.found;
         List.rev_append (List.filter (is_new walk.asked) (looks_for out doc)) keys

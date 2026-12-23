@@ -32,6 +32,7 @@ let%test_unit "what was read" =
       costs "different values" (100, 100) (fun effort -> ignore (Engine.distinct db ~effort c "c" (d [ ("a", i 3) ])));
       costs "one of them updated" (1, 1) (fun effort -> ignore (Engine.update db ~effort c ~multi:false ~upsert:false (d [ ("a", i 3) ]) (set [ ("z", i 1) ])));
       costs "all of them removed" (100, 100) (fun effort -> ignore (Engine.remove db ~effort c (d [ ("a", i 3) ])));
+      costs "no further than a batch needs" (0, 1) (fun effort -> ignore (Engine.next ~effort (Engine.cursor db c (d [ ("c", i 0) ])) 1));
       (* the first looks for all, and the others for what it found *)
       costs "in parts" (100, 193) (fun effort ->
           let cursor = Engine.cursor db c (d [ ("a", i 4) ]) in
@@ -78,6 +79,29 @@ let%test_unit "an index by its name" =
       refused 2 (fun () -> Engine.count db ~hint:"nope" c q);
       refused 2 (fun () -> Engine.update db ~hint:"nope" c ~multi:false ~upsert:false q (set [ ("z", i 1) ])))
 
+let%test_unit "from one of its keys to another" =
+  with_docs docs (fun db c ->
+      List.iter (index db c) [ [ ("c", up) ]; [ ("a", up); ("c", down) ]; [ ("t", up) ] ];
+      let cursor ?hint ?min ?max ?sort ?limit q = Engine.cursor db ?hint ?min:(Option.map d min) ?max:(Option.map d max) ?sort:(Option.map d sort) ?limit c (d q) in
+      let all cursor =
+        let rec go () = if Engine.at_end cursor then [] else let some = Engine.next cursor 3 in some @ go () in
+        go ()
+      in
+      let gives what expected cursor = check_ids what (List.map string_of_int expected) (all cursor) in
+      gives "with the first and without the last" [ 3; 4; 5; 6 ] (cursor ~hint:"c_1" ~min:[ ("c", i 3) ] ~max:[ ("c", i 7) ] []);
+      gives "to the end, those that match" [ 996; 997 ] (cursor ~hint:"c_1" ~min:[ ("c", i 996) ] [ ("c", d [ ("$lt", i 998) ]) ]);
+      gives "by the ids" [ 0; 1 ] (cursor ~hint:"_id_" ~max:[ ("_id", i 2) ] []);
+      gives "of two fields, one of which goes down" [ 23; 13; 3; 994; 984 ] (cursor ~hint:"a_1_c_-1" ~min:[ ("a", i 3); ("c", i 23) ] ~max:[ ("a", i 4); ("c", i 974) ] []);
+      gives "backwards" [ 6; 5 ] (cursor ~hint:"c_1" ~min:[ ("c", i 3) ] ~max:[ ("c", i 7) ] ~sort:[ ("c", down) ] ~limit:2 []);
+      gives "in another order" [ 10; 20; 11; 12 ] (cursor ~hint:"c_1" ~min:[ ("c", i 10) ] ~max:[ ("c", i 21) ] ~sort:[ ("a", up); ("c", up) ] ~limit:4 []);
+      gives "each once" [ 9; 10; 11; 12 ] (cursor ~hint:"t_1" ~min:[ ("t", i 10) ] ~max:[ ("t", i 13) ] []);
+      let refuses code ?hint ?min ?max () = refused code (fun () -> Engine.next (cursor ?hint ?min ?max []) 1) in
+      refuses 291 ~min:[ ("c", i 1) ] ();
+      refuses 51174 ~hint:"c_1" ~min:[ ("a", i 1) ] ();
+      refuses 51174 ~hint:"a_1_c_-1" ~max:[ ("c", i 1); ("a", i 1) ] ();
+      refuses 51175 ~hint:"c_1" ~min:[ ("c", i 1) ] ~max:[ ("c", i 1) ] ();
+      refuses 72 ~hint:"c_1" ~min:[ ("c", s (String.make 2000 'x')) ] ())
+
 (* As a mongod 8.3 answers it: what such an index does not have is not found either. *)
 let%test_unit "an index that leaves some documents out" =
   let place x y = l [ i x; i y ] in
@@ -112,28 +136,6 @@ let%test_unit "an index that leaves some documents out" =
       check_eq "how many it has" ~show:string_of_int ~expected:2 ~got:(Engine.count db ~hint:"place" c all);
       refused 2 (fun () -> Engine.find db ~hint:"hidden" c all);
       refused 291 (fun () -> Engine.find db ~hint:"a" c (d [ ("g", d [ ("$near", place 1 1) ]) ])))
-let%test_unit "from one of its keys to another" =
-  with_docs docs (fun db c ->
-      List.iter (index db c) [ [ ("c", up) ]; [ ("a", up); ("c", down) ]; [ ("t", up) ] ];
-      let cursor ?hint ?min ?max ?sort ?limit q = Engine.cursor db ?hint ?min:(Option.map d min) ?max:(Option.map d max) ?sort:(Option.map d sort) ?limit c (d q) in
-      let all cursor =
-        let rec go () = if Engine.at_end cursor then [] else let some = Engine.next cursor 3 in some @ go () in
-        go ()
-      in
-      let gives what expected cursor = check_ids what (List.map string_of_int expected) (all cursor) in
-      gives "with the first and without the last" [ 3; 4; 5; 6 ] (cursor ~hint:"c_1" ~min:[ ("c", i 3) ] ~max:[ ("c", i 7) ] []);
-      gives "to the end, those that match" [ 996; 997 ] (cursor ~hint:"c_1" ~min:[ ("c", i 996) ] [ ("c", d [ ("$lt", i 998) ]) ]);
-      gives "by the ids" [ 0; 1 ] (cursor ~hint:"_id_" ~max:[ ("_id", i 2) ] []);
-      gives "of two fields, one of which goes down" [ 23; 13; 3; 994; 984 ] (cursor ~hint:"a_1_c_-1" ~min:[ ("a", i 3); ("c", i 23) ] ~max:[ ("a", i 4); ("c", i 974) ] []);
-      gives "backwards" [ 6; 5 ] (cursor ~hint:"c_1" ~min:[ ("c", i 3) ] ~max:[ ("c", i 7) ] ~sort:[ ("c", down) ] ~limit:2 []);
-      gives "in another order" [ 10; 20; 11; 12 ] (cursor ~hint:"c_1" ~min:[ ("c", i 10) ] ~max:[ ("c", i 21) ] ~sort:[ ("a", up); ("c", up) ] ~limit:4 []);
-      gives "each once" [ 9; 10; 11; 12 ] (cursor ~hint:"t_1" ~min:[ ("t", i 10) ] ~max:[ ("t", i 13) ] []);
-      let refuses code ?hint ?min ?max () = refused code (fun () -> Engine.next (cursor ?hint ?min ?max []) 1) in
-      refuses 291 ~min:[ ("c", i 1) ] ();
-      refuses 51174 ~hint:"c_1" ~min:[ ("a", i 1) ] ();
-      refuses 51174 ~hint:"a_1_c_-1" ~max:[ ("c", i 1); ("a", i 1) ] ();
-      refuses 51175 ~hint:"c_1" ~min:[ ("c", i 1) ] ~max:[ ("c", i 1) ] ();
-      refuses 72 ~hint:"c_1" ~min:[ ("c", s (String.make 2000 'x')) ] ())
 
 let%test_unit "a plan without doing it" =
   with_docs docs (fun db c ->

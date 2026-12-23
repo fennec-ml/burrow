@@ -17,6 +17,7 @@
   test_random
   test_store
   test_transactions
+  test_turns
   test_views
   test_writes)
  (modules :standard)

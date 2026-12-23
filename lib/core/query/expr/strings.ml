@@ -134,6 +134,22 @@ let split c =
       if nothing (value env by) || nothing v then Null
       else match v with String s -> pieces s (places env s) | v -> needs 40085 c.op "a string to split" v)
 
+(* the same for a text, of which there can be millions, without a list of them *)
+let replaced_text s sub ~all by =
+  let b = Buffer.create (String.length s) and length = String.length s in
+  let rec go n at =
+    Pace.at n;
+    match if n = 0 || all then Text.index s sub ~from:at ~until:length else -1 with
+    | -1 -> Buffer.add_substring b s at (length - at)
+    | first ->
+      Buffer.add_substring b s at (first - at);
+      check_text (Buffer.length b + String.length by);
+      Buffer.add_string b by;
+      go (n + 1) (first + String.length sub)
+  in
+  go 0 0;
+  Buffer.contents b
+
 let replaced s places by =
   let b = Buffer.create (String.length s) in
   let until at next = Buffer.add_substring b s at (next - at) in
@@ -163,8 +179,10 @@ let replace ~all c =
       check 10503904 input;
       (match what with Regex _ -> () | v -> check 10503903 v);
       check 10503902 by;
-      match (input, by) with
-      | String s, String by when not (nothing what) -> str (replaced s (match places env s with first :: _ when not all -> [ first ] | l -> l) by)
+      match (input, what, by) with
+      | _ when nothing what -> Null
+      | String s, String sub, String by when sub <> "" -> str (replaced_text s sub ~all by)
+      | String s, _, String by -> str (replaced s (match places env s with first :: _ when not all -> [ first ] | l -> l) by)
       | _ -> Null)
 
 (* ---- trimming --------------------------------------------------------------------------- *)

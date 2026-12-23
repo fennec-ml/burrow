@@ -21,9 +21,11 @@ val kill_users : Ask.t -> Answer.t
 val pattern_fields : Fields.t
 val kill_patterns : Ask.t -> Answer.t
 
-val listed : Ask.t -> all:bool -> Bson.t list
-(** For [$listLocalSessions].
-    @param all those of others too *)
+val owner : Bson.t -> string
+(** Of a user as it is named, [{user: "ann", db: "shop"}]: see {!Session.owner}. *)
+
+val listed : Ask.t -> all:bool -> users:Bson.t list -> Bson.t list
+(** For [$listLocalSessions]: the sessions of who asks, or [all], or those of these users. *)
 
 val uuid : unit -> string
 (** A random one, of 16 bytes. *)
