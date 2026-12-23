@@ -1,3 +1,5 @@
+open Burrow
+
 exception Malformed of string
 
 type message = { id : int; command : (Bson.t, int * string) result; size : int; old : bool; no_reply : bool; goes_on : bool }
@@ -114,29 +116,56 @@ let before_old = 20
 let failed = 2l
 let may_wait = 8l
 
-let message ~op ~id ~to_ ~before parts =
-  let bytes, length = Codec.assemble_after (header + before) parts in
+type piece = Bytes of bytes * int * int | Memory of Codec.memory * int
+
+let length_with apart until = List.fold_left (fun n (_, (array : Codec.apart)) -> n + array.size) until apart
+
+(* the bytes up to there, and between them the arrays that belong there *)
+let in_pieces bytes until apart =
+  let rec go from = function
+    | [] -> [ Bytes (bytes, from, until) ]
+    | (at, (array : Codec.apart)) :: rest -> (Bytes (bytes, from, at) :: List.map (fun (memory, n) -> Memory (memory, n)) array.pieces) @ go at rest
+  in
+  go 0 apart
+
+let in_one pieces length =
+  let whole = Bytes.create length in
+  let add at = function
+    | Bytes (bytes, from, until) -> Bytes.blit bytes from whole at (until - from); at + until - from
+    | Memory (memory, n) -> Gathered.copy memory whole at n; at + n
+  in
+  ignore (List.fold_left add 0 pieces);
+  whole
+
+let whole parts =
+  let bytes, until, apart = Codec.assemble_after 0 parts in
+  Bytes.unsafe_to_string (in_one (in_pieces bytes until apart) (length_with apart until))
+
+(* It is less work to copy so much than to send it in pieces. *)
+let little = 32 * 1024
+
+let message ~op ~id ~to_ ~before ?(also = ignore) parts =
+  let bytes, until, apart = Codec.assemble_after (header + before) parts in
+  let length = length_with apart until in
   Bytes.fill bytes header before '\000';
   List.iteri (fun i n -> Bytes.set_int32_le bytes (4 * i) (Int32.of_int n)) [ length; id; to_; op ];
-  (bytes, length)
+  also bytes;
+  let pieces = in_pieces bytes until apart in
+  ((if apart <> [] && length <= little then [ Bytes (in_one pieces length, 0, length) ] else pieces), length)
 
 (* each answers the one before it *)
 let reply m ?(nth = 0) ?(more = false) parts =
   let id = nth + 1 and to_ = if nth = 0 then m.id else nth in
-  if m.old then begin
-    let bytes, length = message ~op:op_reply ~id ~to_ ~before:before_old parts in
-    Bytes.set_int32_le bytes header (match m.command with Error (code, _) when code = no_more -> failed | _ -> may_wait);
-    Bytes.set_int32_le bytes (header + before_old - 4) 1l;
-    (bytes, length)
-  end
-  else begin
-    let bytes, length = message ~op:op_msg ~id ~to_ ~before:before_document parts in
-    if more then Bytes.set_int32_le bytes header (Int32.of_int more_to_come);
-    (bytes, length)
-  end
+  if m.old then
+    let also bytes =
+      Bytes.set_int32_le bytes header (match m.command with Error (code, _) when code = no_more -> failed | _ -> may_wait);
+      Bytes.set_int32_le bytes (header + before_old - 4) 1l
+    in
+    message ~op:op_reply ~id ~to_ ~before:before_old ~also parts
+  else message ~op:op_msg ~id ~to_ ~before:before_document ~also:(fun bytes -> if more then Bytes.set_int32_le bytes header (Int32.of_int more_to_come)) parts
 
-let size parts = snd (Codec.assemble_after (header + before_document) parts)
+let size parts = let _, until, apart = Codec.assemble_after (header + before_document) parts in length_with apart until
 
 let request ~id command =
-  let bytes, length = message ~op:op_msg ~id ~to_:0 ~before:before_document (List.map (fun (name, v) -> (name, Codec.Value v)) (Bson.fields command)) in
-  Bytes.sub_string bytes 0 length
+  let pieces, length = message ~op:op_msg ~id ~to_:0 ~before:before_document (List.map (fun (name, v) -> (name, Codec.Value v)) (Bson.fields command)) in
+  Bytes.unsafe_to_string (in_one pieces length)

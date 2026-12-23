@@ -12,6 +12,7 @@ module Engine = Engine
 module Databases = Databases
 module Effort = Effort
 module Elsewhere = Elsewhere
+module Gathered = Gathered
 module Kind = Kind
 module Oplog = Oplog
 module Replica = Replica

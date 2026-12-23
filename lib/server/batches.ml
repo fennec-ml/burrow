@@ -4,8 +4,8 @@ open Query
 (* a reply holds 16 MB and a little more *)
 let most_bytes = 16 * 1024 * 1024
 
-let reply ~id ~ns ~first ?(more = []) ?(as_of = []) docs : Answer.t =
-  let batch = ((if first then "firstBatch" else "nextBatch"), Codec.Raws docs) in
+let reply ~id ~ns ~first ?(more = []) ?(as_of = []) batch : Answer.t =
+  let batch = ((if first then "firstBatch" else "nextBatch"), batch) in
   [ ("cursor", Parts ((batch :: more) @ Answer.values ([ ("id", Bson.Int64 id); ("ns", String ns) ] @ as_of))) ]
 
 (* as many as fit, but one at least *)
@@ -33,35 +33,36 @@ let through ask from stages ~docs over =
 
 (* What comes next, and whether that was the last of it. If there are as many as were asked for MongoDB does not look for more behind
    them: so the cursor goes on, and the batch after it can be empty. *)
-let next ask (source : Cursors.source) ~docs ~wait =
+let next ask (source : Cursors.source) ~docs ~wait : Codec.part * bool * _ =
   let is_last some at_end = at_end && List.compare_length_with some docs < 0 in
   match source with
-  | Found _ | Piped _ | Tail _ | Ready _ | Listed _ when docs = 0 -> ([], false, [])
+  | Found _ | Piped _ | Tail _ | Ready _ | Listed _ when docs = 0 -> (Raws [], false, [])
   | Found f ->
-    let some = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) f.from ~docs ~bytes:most_bytes in
-    f.most <- f.most - List.length some;
-    (some, f.most <= 0 || is_last some (Engine.at_end f.from), [])
+    let some = Engine.next_gathered ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) f.from ~docs ~bytes:most_bytes in
+    f.most <- f.most - some.documents;
+    (Apart some, f.most <= 0 || (Engine.at_end f.from && some.documents < docs), [])
   | Tail t ->
     let look () = match t.next ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~docs with [] when not (t.at_end ()) -> None | some -> Some some in
     let some = match (look (), t.again) with None, Some again when wait > 0. -> Running.waiting ask.running (fun () -> again ~seconds:wait look) | some, _ -> some in
-    (Option.value ~default:[] some, t.at_end (), [])
+    (Raws (Option.value ~default:[] some), t.at_end (), [])
   | Piped p ->
     let some, over = through ask p.from p.through ~docs p.over in
     p.over <- over;
-    (some, is_last some (over = [] && Engine.at_end p.from), [])
+    (Raws some, is_last some (over = [] && Engine.at_end p.from), [])
   | Ready r ->
     let some, rest = cut ~docs r.rest in
     r.rest <- rest;
-    (some, is_last some (rest = []), [])
+    (Raws some, is_last some (rest = []), [])
   | Listed l ->
     let some, rest = cut ~docs l.rest in
     l.rest <- rest;
-    (some, rest = [], [])
+    (Raws some, rest = [], [])
   | Changes c ->
     let look () = match Changes.next c ~pace:(Ask.pace ask) ~docs () with [] when not (Changes.at_end c) -> None | some -> Some some in
     let some = match look () with None when wait > 0. -> Running.waiting ask.running (fun () -> Changes.await c ~seconds:wait look) | some -> some in
     let over = Changes.at_end c in
-    (Option.value ~default:[] some, over, Answer.values (("postBatchResumeToken", Changes.token c) :: if over then [ ("invalidated", Bool true) ] else []))
+    let more = ("postBatchResumeToken", Changes.token c) :: if over then [ ("invalidated", Bson.Bool true) ] else [] in
+    (Raws (Option.value ~default:[] some), over, Answer.values more)
 
 (* ---- the first ---------------------------------------------------------------------------------------- *)
 
@@ -94,19 +95,16 @@ let during ?(understood = ignore) what f =
 let command name ns = name ^ (if name = "find" then " command: " else " command on namespace: ") ^ ns
 
 let first (ask : Ask.t) ~ns ?(by = ask.name) ?(only = false) ?(no_timeout = false) ~docs source =
-  match
-    let some, ended, more = during (command by ns) (fun () -> next ask source ~docs ~wait:0.) in
-    (some, more, if ended || only then None else Some (keep ask ~ns ~no_timeout source))
-  with
-  | exception e -> Cursors.close source; raise e
-  | some, more, kept ->
-    if kept = None then Cursors.close source;
-    reply ~id:(Option.value ~default:0L kept) ~ns ~first:true ~more ~as_of:(Ask.as_of ask) some
+  let or_close f ~also = try f () with e -> also (); Cursors.close source; raise e in
+  let some, ended, more = or_close (fun () -> during (command by ns) (fun () -> next ask source ~docs ~wait:0.)) ~also:ignore in
+  let answer id = reply ~id ~ns ~first:true ~more ~as_of:(Ask.as_of ask) some in
+  if ended || only then begin Cursors.close source; answer 0L end
+  else answer (or_close (fun () -> keep ask ~ns ~no_timeout source) ~also:(fun () -> Answer.give_back (answer 0L)))
 
 let of_cursor_option (ask : Ask.t) = Option.value ~default:usual (Fields.number (Fields.object_ ask.cmd "cursor") "batchSize")
 let listed ask ~ns docs = first ask ~ns ~docs:(of_cursor_option ask) (Listed { rest = encode docs })
 let made ask ~ns docs = first ask ~ns ~docs:(of_cursor_option ask) (Ready { rest = encode docs })
-let none ns = reply ~id:0L ~ns ~first:true []
+let none ns = reply ~id:0L ~ns ~first:true (Raws [])
 
 (* ---- those after it ------------------------------------------------------------------------------------- *)
 

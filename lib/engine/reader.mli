@@ -14,10 +14,10 @@ val all : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query ->
 type rest
 (** What of a query has not been read yet. It holds no transaction, and little memory. *)
 
-val next :
-  ?most:int -> ?tail:bool -> ?writing:bool -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int -> bytes:int ->
-  give:(?score:float -> Raw.t -> 'a) -> size:('a -> int) -> 'a list * rest option
-(** The next [docs], at least one, or fewer if they have more than [bytes]. A document comes as it is now, and one that does
+val next_into :
+  ?most:int -> ?tail:bool -> ?writing:bool -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int ->
+  put:(?score:float -> Raw.t list -> most:int -> int) -> rest option
+(** The next [docs], or fewer if there is no room for more: each that comes is given to [put], see {!take}. A document comes as it is now, and one that does
     not match any more is left out.
     @param tail there is always a rest, but for a collection that is empty to begin with: what is written later. The query asks for the
     natural order then
@@ -25,15 +25,30 @@ val next :
     comes twice then, although an index can have it in another place
     @raise Query.Refused.Refused (136) if the last document that was read is gone from a capped collection *)
 
+val next :
+  ?most:int -> ?writing:bool -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int -> bytes:int ->
+  give:(?score:float -> Raw.t -> 'a) -> size:('a -> int) -> 'a list * rest option
+(** The same as a list, of no more than so many [bytes] but for the first one. *)
+
 val next_measured :
   ?most:int -> ?only:string list -> _ Catalog.work -> Catalog.collection -> Kind.series -> Observer.query -> from:rest option -> docs:int ->
   bytes:int -> string list * rest option
 (** The next measurements of a time series, encoded and as the projection wants them.
     @param only without all but these of their fields, if there is no projection *)
 
-val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a list Seq.t -> ('a * 'b) list * 'a list Seq.t option
-(** The first of what comes in batches: so many, or fewer if they have more than [bytes], but one at least; and the rest, if there may be
-    one. *)
+type 'it taken = { count : int; last : 'it option; more : 'it list Seq.t option  (** what was not taken, if there may be something *) }
+
+val take : docs:int -> put:('it list -> most:int -> int) -> 'it list Seq.t -> 'it taken
+(** The first of what comes in batches. [put] takes some of a batch, from its beginning and no more than [most], and says how many: none, if there is no room
+    for another one. The first of all has to have room. *)
+
+type 'a listed
+
+val nothing_listed : unit -> 'a listed
+val list : 'a listed -> bytes:int -> give:('it -> 'a) -> size:('a -> int) -> 'it list -> most:int -> int
+(** To be given to {!take}: puts them there as [give] makes them, until they have more than so many [bytes]. *)
+
+val all_listed : 'a listed -> 'a list
 
 val with_score : ?only:string list -> ?score:float -> Raw.t -> Bson.t
 (** The document, see {!Query.Scored}. *)

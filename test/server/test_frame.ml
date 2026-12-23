@@ -10,7 +10,16 @@ let beside =
   "\001" ^ int32 (4 + String.length data) ^ data
 
 let parsed bytes = Frame.parse bytes
-let answered m parts = let bytes, length = Frame.reply m parts in Bytes.sub_string bytes 0 length
+
+let joined = function
+  | Frame.Bytes (bytes, from, until) -> Bytes.sub_string bytes from (until - from)
+  | Memory (memory, n) -> let to_ = Bytes.create n in Burrow.Gathered.copy memory to_ 0 n; Bytes.to_string to_
+
+let answered m parts =
+  let pieces, length = Frame.reply m parts in
+  let answer = String.concat "" (List.map joined pieces) in
+  check_eq "as long as it says" ~show:string_of_int ~expected:length ~got:(String.length answer);
+  answer
 let show (m : Frame.message) = match m.command with Ok command -> Bson.to_string command | Error (code, why) -> Printf.sprintf "%d %s" code why
 let same what expected m = check_eq what ~expected:(Bson.to_string expected) ~got:(show m)
 
@@ -46,6 +55,20 @@ let%test_unit "a reply is a message, too" =
   check_eq "its length" ~show:string_of_int ~expected:(String.length answer) ~got:(Frame.length (Bytes.of_string answer) 0);
   check_eq "to the question" ~show:string_of_int ~expected:7 ~got:(Int32.to_int (String.get_int32_le answer 8));
   same "what it says" (d [ ("a", l [ d [ ("x", i 1) ] ]); ("ok", i 1) ]) (parsed answer)
+
+let%test_unit "documents that are not in the heap are sent from where they are, unless they are few" =
+  let ask = parsed (message 2013 (int32 0 ^ body)) in
+  List.iter
+    (fun n ->
+      let docs = List.init n (fun k -> Codec.encode (d [ ("_id", i k); ("t", s (String.make 300 'x')) ])) and all = Burrow.Gathered.create () in
+      List.iter (fun doc -> check "taken" (Burrow.Gathered.put_text all doc ~bytes:max_int)) docs;
+      let array = Burrow.Gathered.array all in
+      let around batch = [ ("cursor", Codec.Parts [ ("firstBatch", batch); ("id", Value (i 0)) ]); ("a", Parts [ ("b", Value (i 1)) ]); ("ok", Value (i 1)) ] in
+      check "the same as if they were" (String.equal (answered ask (around (Raws docs))) (answered ask (around (Apart array))));
+      check_eq "how long that is" ~show:string_of_int ~expected:(Frame.size (around (Raws docs))) ~got:(Frame.size (around (Apart array)));
+      check_eq "in pieces" ~show:Bool.to_string ~expected:(n > 100) ~got:(List.length (fst (Frame.reply ask (around (Apart array)))) > 1);
+      Burrow.Gathered.give_back array)
+    [ 0; 1; 90; 1200; 9000 ]
 
 let malformed bytes = match parsed bytes with { command = Ok _; _ } -> false | { command = Error _; _ } | (exception Frame.Malformed _) -> true
 

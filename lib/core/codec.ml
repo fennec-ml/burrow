@@ -89,8 +89,12 @@ let most_bytes = 64 * 1024 * 1024
 let too_deep () = Refused.refuse 15 "BSONObj exceeds maximum nested object depth"
 let too_large () = Refused.refuse 10334 "a document of more than %d bytes" most_bytes
 
-(* One growing buffer; a length is written once what it counts is there. [level] is how many documents and arrays are open. *)
-type out = { mutable bytes : Bytes.t; mutable at : int; mutable level : int; deepest : int }
+type memory = (char, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
+type apart = { documents : int; size : int; pieces : (memory * int) list }
+
+(* One growing buffer; a length is written once what it counts is there. [level] is how many documents and arrays are open. [apart] is what stays elsewhere,
+   with the place where it belongs, the last first. *)
+type out = { mutable bytes : Bytes.t; mutable at : int; mutable level : int; deepest : int; mutable apart : (int * apart) list }
 
 let room o n =
   let have = Bytes.length o.bytes in
@@ -188,7 +192,9 @@ and add_value o (v : Bson.t) =
     | Some d -> add_raw o (decimal_bytes d)
     | None -> invalid_arg ("Codec: no decimal: " ^ s))
 
-type part = Value of Bson.t | Raw of string | Raws of string list | Parts of (string * part) list
+type part = Value of Bson.t | Raw of string | Raws of string list | Apart of apart | Parts of (string * part) list
+
+let rec size_since before all = if all == before then 0 else match all with (_, { size; _ }) :: rest -> size + size_since before rest | [] -> 0
 
 let rec add_part o name = function
   | Value v -> add_field o name v
@@ -197,11 +203,19 @@ let rec add_part o name = function
   | Raws docs ->
     start o 0x04 name;
     measured o (fun () -> List.iteri (fun i doc -> start_nth o 0x03 i; add_raw o doc) docs; add_byte o 0)
+  | Apart array ->
+    start o 0x04 name;
+    add_int32 o (array.size + 5);
+    o.apart <- (o.at, array) :: o.apart;
+    add_byte o 0
 
-and add_parts o l = measured o (fun () -> List.iter (fun (name, p) -> add_part o name p) l; add_byte o 0)
+and add_parts o l =
+  let from = o.at and before = o.apart in
+  measured o (fun () -> List.iter (fun (name, p) -> add_part o name p) l; add_byte o 0);
+  if o.apart != before then Bytes.set_int32_le o.bytes from (Int32.of_int (o.at - from + size_since before o.apart))
 
 let written ~deepest write =
-  let o = { bytes = Bytes.create 256; at = 0; level = 0; deepest } in
+  let o = { bytes = Bytes.create 256; at = 0; level = 0; deepest; apart = [] } in
   write o;
   Bytes.sub_string o.bytes 0 o.at
 
@@ -238,19 +252,19 @@ let length ?(deepest = max_int) doc =
   in
   value 0 0 doc
 
-let assemble parts = written ~deepest:max_int (fun o -> add_parts o parts)
+let assemble parts = written ~deepest:max_int (fun o -> add_parts o parts; if o.apart <> [] then invalid_arg "Codec: an array that is elsewhere")
 
 (* about as much as it takes, so that the buffer need not grow *)
 let rec likely = function
-  | Value _ -> 32
+  | Value _ | Apart _ -> 32
   | Raw doc -> String.length doc + 16
   | Raws docs -> List.fold_left (fun n doc -> n + String.length doc + 10) 16 docs
   | Parts parts -> List.fold_left (fun n (_, part) -> n + likely part) 32 parts
 
 let assemble_after n parts =
-  let o = { bytes = Bytes.create (n + likely (Parts parts) + 128); at = n; level = 0; deepest = max_int } in
+  let o = { bytes = Bytes.create (n + likely (Parts parts) + 128); at = n; level = 0; deepest = max_int; apart = [] } in
   add_parts o parts;
-  (o.bytes, o.at)
+  (o.bytes, o.at, List.rev o.apart)
 
 (* ---- reading ---------------------------------------------------------------------------------
 

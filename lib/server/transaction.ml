@@ -132,14 +132,14 @@ let take_snapshot t way =
   way.readers <- t :: way.readers;
   tx
 
-let digest answer = Digest.string (Codec.assemble answer)
+let digest answer = Digest.string (Frame.whole answer)
 
 let do_again t tx running =
   let start = Unix.gettimeofday () in
   let same s =
     Made.rewind s.what;
     match s.again { tx; running; made = s.what; now = s.at } with
-    | answer -> Digest.equal (digest answer) s.answered
+    | answer -> Fun.protect ~finally:(fun () -> Answer.give_back answer) (fun () -> Digest.equal (digest answer) s.answered)
     | exception (Refused.Refused _ | Answer.Failed _) -> Running.check running; false
   in
   if t.heavy || not (List.for_all same (List.rev t.statements)) then

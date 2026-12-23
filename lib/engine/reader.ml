@@ -240,21 +240,48 @@ let behind key plan =
   let there (s : _ Plan.scan) : Plan.range = if s.backwards then { lo = ""; hi = Some key } else { lo = key ^ "\000"; hi = None } in
   if key = "" then plan else Plan.within there plan
 
-(* Whether there is more behind the last one is not looked for: that could take long. *)
-let take ~docs ~bytes ~give ~size batches =
-  let rec go n used taken batch batches =
+(* what was taken: how many, the last of them, and what there may be behind it *)
+type 'it taken = { count : int; last : 'it option; more : 'it list Seq.t option }
+
+let rec split n = function it :: rest when n = 1 -> (Some it, rest) | _ :: rest -> split (n - 1) rest | [] -> (None, [])
+
+(* Whether there is more behind the last one is not looked for: that could take long. [put] says how many of some it takes, no more than [most], and none if
+   there is no room for another one. *)
+let take ~docs ~put batches =
+  let rec go count last batch batches =
+    let ended more = { count; last; more } in
     match batch with
-    | _ when n = docs -> (List.rev taken, Some (Seq.cons batch batches))
-    | [] -> ( match batches () with Seq.Nil -> (List.rev taken, None) | Cons (batch, batches) -> go n used taken batch batches)
-    | raw :: rest ->
-      let x = give raw in
-      let used = used + size x in
-      if n > 0 && used > bytes then (List.rev taken, Some (Seq.cons batch batches)) else go (n + 1) used ((raw, x) :: taken) rest batches
+    | _ when count = docs -> ended (Some (Seq.cons batch batches))
+    | [] -> ( match batches () with Seq.Nil -> ended None | Cons (batch, batches) -> go count last batch batches)
+    | _ -> (
+      match put batch ~most:(docs - count) with
+      | 0 -> ended (Some (Seq.cons batch batches))
+      | n -> let last, rest = split n batch in go (count + n) last rest batches)
   in
-  go 0 0 [] [] batches
+  go 0 None [] batches
+
+(* the last first *)
+type 'a listed = { mutable used : int; mutable all : 'a list }
+
+let nothing_listed () = { used = 0; all = [] }
+let all_listed listed = List.rev listed.all
+
+let list listed ~bytes ~give ~size batch ~most =
+  let rec go n = function
+    | it :: rest when n < most ->
+      let x = give it in
+      let used = listed.used + size x in
+      if listed.all <> [] && used > bytes then n
+      else begin
+        listed.used <- used;
+        listed.all <- x :: listed.all;
+        go (n + 1) rest
+      end
+    | _ -> n
+  in
+  go 0 batch
 
 let rec after key = function k :: rest -> if String.equal k key then rest else after key rest | [] -> []
-let last taken = fst (List.nth taken (List.length taken - 1))
 
 (* In a capped collection the oldest go, and with them perhaps some that were not read yet: that can only be known by the last one. *)
 let check_place (w : _ Catalog.work) c records ~tail key =
@@ -267,26 +294,26 @@ let check_place (w : _ Catalog.work) c records ~tail key =
 let lying (w : _ Catalog.work) c records (q : Observer.query) ~tail ~writing ~docs ~take ~look place =
   if index_of place.plan = None && not writing then check_place w c records ~tail place.key;
   let at_once = if place.skip > 0 then at_once else Int.min docs at_once in
-  let taken, more = take (matching w records q.selector { Way.plan = behind place.key place.plan; look } ~skip:place.skip ~limit:place.left ~at_once) in
-  let left = if place.left = max_int then max_int else place.left - List.length taken in
+  let way = { Way.plan = behind place.key place.plan; look } in
+  let { count; last; more } = take (matching w records q.selector way ~skip:place.skip ~limit:place.left ~at_once) in
+  let left = if place.left = max_int then max_int else place.left - count in
   let from key = Some (After { place with key; skip = 0; left }) in
   match if more = None && tail then Store.first ~rev:true w.txn records else None with
-  | None -> (taken, if more = None || left = 0 then None else from (Option.get (place_in place.plan (last taken))))
-  | Some _ when taken = [] && place.skip > 0 -> ([], Some (After place))
-  | Some newest -> (taken, from (Raw.key newest))
+  | None -> if more = None || left = 0 then None else from (Option.get (place_in place.plan (Option.get last)))
+  | Some _ when count = 0 && place.skip > 0 -> Some (After place)
+  | Some newest -> from (Raw.key newest)
 
 (* What is near, and where that ends: so many documents, if they are found among so many. *)
 let approaching (w : _ Catalog.work) records (q : Observer.query) ?behind (way : Way.t) ~skip ~left ~docs ~most ~take =
   let now = Int.min docs left in
   let source = source w records q.selector ~wanted:(Num.sum skip now) ?behind way in
   let part found =
-    let taken, more = take (Seq.return found) in
-    let left = if left = max_int then left else left - List.length taken in
-    match (source.far, way.plan.nearest) with
-    | Some far, Some { index; _ } when more <> None && left > 0 ->
-      let last = last taken in
-      (taken, Some (Farther { index = index.spec.name; behind = (far last, Raw.key last); left }))
-    | _ -> (taken, None)
+    let { count; last; more } = take (Seq.return found) in
+    let left = if left = max_int then left else left - count in
+    match (source.far, way.plan.nearest, last) with
+    | Some far, Some { index; _ }, Some last when more <> None && left > 0 ->
+      Some (Farther { index = index.spec.name; behind = (far last, Raw.key last); left })
+    | _ -> None
   in
   let part = Option.map part (soon w source ~skip ~limit:now ~most) in
   source.close ();
@@ -301,54 +328,57 @@ let remaining w c records (q : Observer.query) { plan; key; left; _ } =
   let found = List.sort (fun (a, _) (b, _) -> if backwards then String.compare b a else String.compare a b) (List.concat_map (List.filter_map placed) (List.of_seq all)) in
   List.map snd (List.filteri (fun i _ -> i < left) found)
 
-let next ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Observer.query) ~from ~docs ~bytes ~(give : ?score:float -> Raw.t -> 'a) ~size =
+let next_into ?most ?(tail = false) ?(writing = false) (w : _ Catalog.work) c (q : Observer.query) ~from ~docs
+    ~(put : ?score:float -> Raw.t list -> most:int -> int) =
   (* what a [$text] has found knows itself how to go on *)
   let texts_of found =
-    let taken, more = take ~docs ~bytes ~give:(fun (it : Text_reader.found) -> give ?score:it.score it.raw) ~size (one_by_one found) in
-    let rest = if more = None then None else Text_reader.rest (last taken) in
-    (List.map (fun ((it : Text_reader.found), shown) -> (it.raw, shown)) taken, Option.map (fun rest -> Texts rest) rest)
+    let put found ~most = match found with (it : Text_reader.found) :: _ -> put ?score:it.score [ it.raw ] ~most | [] -> 0 in
+    let { last; more; _ } = take ~docs ~put (one_by_one found) in
+    if more = None then None else Option.map (fun rest -> Texts rest) (Text_reader.rest (Option.get last))
   in
-  let take batches = take ~docs ~bytes ~give:(fun raw -> give raw) ~size batches in
-  let keys taken = function [] -> (taken, None) | keys -> (taken, Some (Keys keys)) in
+  let take batches = take ~docs ~put:(fun batch ~most -> put batch ~most) batches in
+  let keys = function [] -> None | keys -> Some (Keys keys) in
   (* without those that are gone, or do not match any more *)
   let these records all =
     let matches = matches w q.selector in
     let still key = match Store.find w.txn records key with Some raw when matches { raw with sure = false } -> [ raw ] | _ -> [] in
-    let taken, more = take (Seq.map still (List.to_seq all)) in
-    Option.iter (fun effort -> Effort.fetched effort (List.length taken)) w.effort;
-    keys taken (if more = None then [] else after (Raw.key (last taken)) all)
+    let { count; last; more } = take (Seq.map still (List.to_seq all)) in
+    Option.iter (fun effort -> Effort.fetched effort count) w.effort;
+    keys (if more = None then [] else after (Raw.key (Option.get last)) all)
   in
-  let taken, rest =
-    match (table w c q, from) with
-    | None, _ -> ([], None)
-    | Some records, Some (Texts rest) -> texts_of (Text_reader.go_on w c records rest)
-    | Some records, None -> (
-      let left = if q.limit = 0 then max_int else q.limit in
-      let way = way w c records q ~now:(if Matcher.near q.selector = None then max_int else Num.sum q.skip docs) in
-      (* of the others only the keys are kept *)
-      let all way =
-        let taken, more = take (follow ?most w c records q way) in
-        keys taken (match more with None -> [] | Some more -> List.concat_map (List.map Raw.key) (List.of_seq more))
-      in
-      match way.plan with
-      | { text = Some _; _ } -> texts_of (texts w c records q way)
-      | { nearest = Some _; instead; _ } when not writing -> (
-        match approaching w records q way ~skip:q.skip ~left ~docs ~most:(Option.fold ~none:max_int ~some:fst instead) ~take with
-        | Some part -> part
-        | None -> all (Way.instead w way (Lazy.force (snd (Option.get instead)))))
-      | plan when tail || (as_they_lie q plan && not (writing && index_of plan <> None)) ->
-        let arrays = Option.fold ~none:[] ~some:(fun (index : Catalog.index) -> index.arrays) (index_of plan) in
-        lying w c records q ~tail ~writing ~docs ~take ~look:way.look { plan; arrays; key = ""; skip = q.skip; left }
-      | _ -> all way)
-    | Some _, Some (Measured _) -> ([], from)
-    | Some records, Some (Farther { index; behind; left }) ->
-      Option.get (approaching w records q ~behind (Way.toward w c records ~index q.selector) ~skip:0 ~left ~docs ~most:max_int ~take)
-    | Some records, Some (After place) when Option.fold ~none:true ~some:(is_there w c ~arrays:place.arrays) (index_of place.plan) ->
-      lying w c records q ~tail ~writing ~docs ~take ~look:(Way.again w c place.plan).look place
-    | Some records, Some (After place) -> these records (remaining w c records q place)
-    | Some records, Some (Keys all) -> these records all
-  in
-  (List.map snd taken, rest)
+  match (table w c q, from) with
+  | None, _ -> None
+  | Some records, Some (Texts rest) -> texts_of (Text_reader.go_on w c records rest)
+  | Some records, None -> (
+    let left = if q.limit = 0 then max_int else q.limit in
+    let way = way w c records q ~now:(if Matcher.near q.selector = None then max_int else Num.sum q.skip docs) in
+    (* of the others only the keys are kept *)
+    let all way =
+      let { more; _ } = take (follow ?most w c records q way) in
+      keys (match more with None -> [] | Some more -> List.concat_map (List.map Raw.key) (List.of_seq more))
+    in
+    match way.plan with
+    | { text = Some _; _ } -> texts_of (texts w c records q way)
+    | { nearest = Some _; instead; _ } when not writing -> (
+      match approaching w records q way ~skip:q.skip ~left ~docs ~most:(Option.fold ~none:max_int ~some:fst instead) ~take with
+      | Some part -> part
+      | None -> all (Way.instead w way (Lazy.force (snd (Option.get instead)))))
+    | plan when tail || (as_they_lie q plan && not (writing && index_of plan <> None)) ->
+      let arrays = Option.fold ~none:[] ~some:(fun (index : Catalog.index) -> index.arrays) (index_of plan) in
+      lying w c records q ~tail ~writing ~docs ~take ~look:way.look { plan; arrays; key = ""; skip = q.skip; left }
+    | _ -> all way)
+  | Some _, Some (Measured _) -> from
+  | Some records, Some (Farther { index; behind; left }) ->
+    Option.get (approaching w records q ~behind (Way.toward w c records ~index q.selector) ~skip:0 ~left ~docs ~most:max_int ~take)
+  | Some records, Some (After place) when Option.fold ~none:true ~some:(is_there w c ~arrays:place.arrays) (index_of place.plan) ->
+    lying w c records q ~tail ~writing ~docs ~take ~look:(Way.again w c place.plan).look place
+  | Some records, Some (After place) -> these records (remaining w c records q place)
+  | Some records, Some (Keys all) -> these records all
+
+let next ?most ?writing w c q ~from ~docs ~bytes ~give ~size =
+  let found = nothing_listed () in
+  let rest = next_into ?most ?writing w c q ~from ~docs ~put:(fun ?score -> list found ~bytes ~give:(fun raw -> give ?score raw) ~size) in
+  (all_listed found, rest)
 
 (* ---- time series, by asking their buckets ------------------------------------------------------------------- *)
 

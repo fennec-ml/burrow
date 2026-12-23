@@ -23,6 +23,9 @@ val is_refused : t -> bool
 val returned : name:string -> t -> int option
 (** How many documents or values the command with this name was answered with, if it is one that gives some. *)
 
+val give_back : t -> unit
+(** The memory of its documents, when nobody reads them any more; see {!Burrow.Gathered}. *)
+
 (** {1 Errors} *)
 
 type error = { code : int; why : string; more : (string * Bson.t) list  (** as [keyPattern] and [keyValue] of a duplicate *) }
