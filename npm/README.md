@@ -75,6 +75,18 @@ books.aggregate([{ $lookup: { from: "authors", localField: "by", foreignField: "
 The collections of a database know each other by name, for `$lookup`, `$unionWith`, `$graphLookup`, `$out` and `$merge`. If the function of a
 transaction throws, nothing of it has happened.
 
+### Keeping it
+
+A collection is gone with the page. `EJSON` makes a text of its documents in which dates, ids and all else stay what they are, for `localStorage`, a file, or
+a message:
+
+```js
+import { EJSON } from "@fennec-ml/burrow";
+
+people.insertMany(EJSON.parse(localStorage.getItem("people") ?? "[]"));
+people.find().subscribe((all) => localStorage.setItem("people", EJSON.stringify(all)));
+```
+
 ## Live queries
 
 `subscribe` calls you with the documents, now and once after every write that changes them. It is a new array each time, in which a
@@ -173,7 +185,7 @@ import { Collection } from "@fennec-ml/burrow/lite";
 ```
 
 This is the same without pipelines, expressions (`$expr`, computed fields in projections), indexes, `$jsonSchema` and places, and it
-says so when it is asked for one of them. It has 71 KB instead of 176 KB when compressed with Brotli, or 82 KB instead of 209 KB with
+says so when it is asked for one of them. It has 67 KB instead of 165 KB when compressed with Brotli, or 77 KB instead of 194 KB with
 gzip.
 
 ## How fast

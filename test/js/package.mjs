@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { equal, ok, same, test } from "./check.mjs";
+import { equal, fail, ok, same, test } from "./check.mjs";
 
 const beside = (path) => fileURLToPath(new URL(path, import.meta.url));
 const project = mkdtempSync(join(tmpdir(), "burrow-npm-"));
@@ -44,7 +44,8 @@ install("--offline", packed.filename);
 
 // An example of the README, by something that is in it.
 const readme = readFileSync(beside("../../npm/README.md"), "utf8");
-const example = (part) => [...readme.matchAll(/```\w+\n([^]*?)```/g)].map(([, text]) => text).find((text) => text.includes(part));
+const example = (part) =>
+  [...readme.matchAll(/```\w+\n([^]*?)```/g)].map(([, text]) => text).find((text) => text.includes(part)) ?? fail(`the README has no example with ${part}`);
 
 await test("the first example of the README, as JavaScript and as TypeScript", () => {
   for (const name of process.features.typescript ? ["example.js", "example.ts"] : ["example.js"]) {
@@ -53,9 +54,20 @@ await test("the first example of the README, as JavaScript and as TypeScript", (
   }
 });
 
-await test("its examples for several collections, for plain objects and of the lite edition", () => {
+await test("its examples for several collections, for what is kept, for plain objects and of the lite edition", () => {
   file("several.js", `${example("new Database").replace("books.aggregate", "const [book] = $&")}\nconsole.log(book.title, "by", book.by[0].name);`);
   equal(run("node", "several.js"), "The Dispossessed by Ursula\n");
+
+  file("page.js", `import { Collection } from "@fennec-ml/burrow";\nconst people = new Collection();\n${example("localStorage")}\nexport { people };`);
+  file("kept.js", `
+    const kept = new Map();
+    Object.defineProperty(globalThis, "localStorage", { value: { getItem: (name) => kept.get(name) ?? null, setItem: (name, text) => kept.set(name, text) } });
+    const { people } = await import("./page.js?first");
+    people.insertOne({ name: "Ada", born: new Date("1815-12-10") });
+    const { people: later } = await import("./page.js?second");
+    console.log(later.find().map((p) => p.name + " " + p.born.getFullYear()));
+  `);
+  equal(run("node", "kept.js"), "[ 'Ada 1815' ]\n");
 
   const products = [{ tags: ["new", "red"], price: 10, stock: { count: 2 } }, { tags: ["new"], price: 5, stock: { count: 0 } }];
   const [first, , ...lines] = example("applyUpdate(").split("\n");
