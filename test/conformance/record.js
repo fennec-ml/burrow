@@ -84,11 +84,11 @@ const events = (c) => {
   return { ...plain({ events, ...rest }), ...(refused.length ? { refused } : {}), ...(c.again ? { again: c.again.map(again) } : {}) };
 };
 
-// ---- whole commands, one after the other in a database of their own
+// ---- whole commands, one after the other in a database of their own, or in the one that they name
 
 // what is another thing each time or for each machine, what only a member of a replica set says, and the words of a refusal
 const differs = [
-  "ok", "id", "ns", "nss", "errmsg", "$clusterTime", "operationTime", "opTime", "electionId", "commitQuorum", "command", "serverInfo", "serverParameters",
+  "ok", "id", "ns", "nss", "uuid", "errmsg", "$clusterTime", "operationTime", "opTime", "electionId", "commitQuorum", "command", "serverInfo", "serverParameters",
   "explainVersion", "isCached", "memLimit", "optimizationTimeMillis", "queryHash", "queryShapeHash", "planCacheShapeHash", "planCacheKey",
 ];
 const kept = (v) => {
@@ -96,7 +96,10 @@ const kept = (v) => {
   if (Object.prototype.toString.call(v) !== "[object Object]" || v._bsontype) return v;
   return Object.fromEntries(Object.entries(v).filter(([name]) => !differs.includes(name)).map(([name, v]) => [name, kept(v)]));
 };
-const commands = (name) => { const on = db.getSiblingDB(name); on.dropDatabase(); return (cmd) => kept(on.runCommand(cmd, typed)); };
+const commands = (name) => {
+  db.getSiblingDB(name).dropDatabase();
+  return ({ $db = name, ...cmd }) => kept(db.getSiblingDB($db).runCommand(cmd, typed));
+};
 
 const find = (name) => (c) => {
   const near = /"\$near/.test(JSON.stringify(c.q));
@@ -138,6 +141,7 @@ const topics = {
   events,
   aggregate: (p) => batch({ aggregate: "docs", pipeline: p, cursor: {} }),
   stages: (c) => batch({ aggregate: c.from, pipeline: c.ask, cursor: {} }, typed),
+  joins: (c) => batch({ aggregate: c.from, pipeline: c.ask, cursor: {} }, typed),
   nearby: (p) => batch({ aggregate: "places", pipeline: p, cursor: {} }),
   output: (p) => {
     refill("target", documents.target);
@@ -149,7 +153,17 @@ const topics = {
   dates: computed,
   numbers: (e) => computed(e, typed),
   arrays: (e) => computed(e, typed),
+  // in their order, and those that are the same together
+  languages: ({ collation, texts }) => {
+    refill("texts", texts.map((text, _id) => ({ _id, text })));
+    const pipeline = [
+      { $setWindowFields: { sortBy: { text: 1 }, output: { place: { $denseRank: {} } } } }, { $sort: { _id: 1 } },
+      { $group: { _id: "$place", same: { $push: "$text" } } }, { $sort: { _id: 1 } },
+    ];
+    return batch({ aggregate: "texts", pipeline, cursor: { batchSize: 1000 }, collation }).map((d) => d.same);
+  },
   texts: commands("texts"),
+  collations: commands("collations"),
 };
 
 const documents = EJSON.parse(fs.readFileSync("documents.json", "utf8"), { relaxed: false });

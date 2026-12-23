@@ -249,6 +249,66 @@ let indexes c =
   drop_index c ~name:"email";
   equal "dropped" false (List.mem "email" (index_names c))
 
+(* what is the same to people *)
+let in_any_case = doc [ ("locale", str "en"); ("strength", int 2) ]
+let in_order c ?collation ?(selector = doc []) by =
+  List.filter_map (fun d -> Bson.get_string d "_id") (find c (query ~selector ~sort:(doc [ (by, int 1) ]) ?collation ()))
+
+let collations c =
+  ensure_index c ~name:"mail" ~keys:(doc [ ("mail", int 1) ]) ~unique:true ~sparse:false ~collation:in_any_case;
+  let user name = doc [ ("_id", str name); ("mail", str (name ^ "@Example.org")); ("city", str (if name = "Bob" then "ROME" else "Rome")) ] in
+  let mail v = doc [ ("mail", str (v ^ "@example.ORG")) ] and collation = in_any_case in
+  ignore (insert_many c (List.map user [ "ada"; "Bob"; "\u{e9}mile"; "Zoe" ]));
+  refused "an address that is taken, written in another way" 11000 (fun () -> insert c (doc [ ("_id", str "eve"); ("mail", str "ADA@EXAMPLE.ORG") ]));
+  equal "found, however it is written" [ "ada" ] (in_order c ~collation ~selector:(mail "ADA") "mail");
+  equal "but only by who asks for that" [] (in_order c ~selector:(mail "ADA") "mail");
+  equal "in the order of the bytes" [ "Bob"; "Zoe"; "ada"; "\u{e9}mile" ] (in_order c "_id");
+  equal "in the order of the language" [ "ada"; "Bob"; "\u{e9}mile"; "Zoe" ] (in_order c ~collation "_id");
+  equal "through the index, too" [ "ada"; "Bob"; "\u{e9}mile"; "Zoe" ] (in_order c ~collation "mail");
+  equal "count" 1 (count c ~collation (mail "zOE"));
+  equal "distinct" 1 (List.length (distinct c ~collation "city" (doc [])));
+  let by_city = doc [ ("$group", doc [ ("_id", str "$city"); ("n", doc [ ("$sum", int 1) ]) ]) ] in
+  equal "a group" [ Some 4 ] (List.map (fun d -> Bson.get_int d "n") (aggregate c ~collation [ by_city ]));
+  let parts = ref [] in
+  iter_aggregate c ~collation [ by_city ] (fun d -> parts := Bson.get_int d "n" :: !parts);
+  equal "a group in parts" [ Some 4 ] !parts;
+  equal "update" 1 (update c ~collation ~multi:true ~upsert:false (mail "BOB") (set [ ("n", int 1) ]));
+  equal "an upsert finds it" 1 (update c ~collation ~multi:false ~upsert:true (mail "BOB") (set [ ("n", int 2) ]));
+  let n = Option.map (fun d -> Bson.get_int d "n") in
+  equal "one is found and changed" (Some (Some 3)) (n (find_and_update c ~collation ~after:true (mail "bob") (set [ ("n", int 3) ])));
+  equal "several writes" 1 (write c ~collation [ one (mail "bob") (set [ ("n", int 4) ]); Remove { selector = mail "ZOE"; multi = false } ]).removed;
+  equal "one is found and removed" (Some (Some 4)) (n (find_and_remove c ~collation (mail "BOB")));
+  equal "remove" 1 (remove c ~collation (mail "ADA"));
+  equal "what is left" [ "\u{e9}mile" ] (ids c);
+  refused "a language that nobody speaks" 2 (fun () -> find c (query ~collation:(doc [ ("locale", str "xx") ]) ()))
+
+(* one that all has where nothing else is said *)
+let own_collation c ~settle =
+  ensure_collation c in_any_case;
+  ensure_collation c in_any_case;
+  refused "another one" 48 (fun () -> ensure_collation c (doc [ ("locale", str "fr") ]));
+  ensure_index c ~name:"city" ~keys:(doc [ ("city", int 1) ]) ~unique:false ~sparse:false;
+  let seen = Hashtbl.create 8 in
+  let put d = Hashtbl.replace seen (Option.get (Bson.get_string d "_id")) () in
+  let gone d = Hashtbl.remove seen (Option.get (Bson.get_string d "_id")) in
+  let h = observe c (query ~selector:(doc [ ("city", str "rome") ]) ()) ~added:put ~changed:(fun now _ -> put now) ~removed:gone in
+  let user name city = doc [ ("_id", str name); ("city", str city) ] in
+  ignore (insert_many c [ user "ada" "Rome"; user "Bob" "ROME"; user "cy" "Paris" ]);
+  refused "an id that is taken, written in another way" 11000 (fun () -> insert c (user "ADA" "Oslo"));
+  equal "found by the id" [ "Bob" ] (in_order c ~selector:(id "BOB") "_id");
+  equal "and through an index" [ "ada"; "Bob" ] (in_order c ~selector:(doc [ ("city", str "rOmE") ]) "_id");
+  equal "but not in the order of the bytes" [ "cy" ] (in_order c ~collation:(doc [ ("locale", str "simple") ]) ~selector:(doc [ ("city", str "Paris") ]) "_id");
+  let sees what expected =
+    let now () = List.sort compare (List.of_seq (Hashtbl.to_seq_keys seen)) in
+    settle (fun () -> now () = expected);
+    equal what expected (now ())
+  in
+  sees "a live query" [ "Bob"; "ada" ];
+  ignore (update c ~multi:false ~upsert:false (id "CY") (set [ ("city", str "ROME") ]));
+  ignore (remove c (id "bob"));
+  sees "what changes for it" [ "ada"; "cy" ];
+  h.stop ()
+
 let validator c =
   let title = doc [ ("bsonType", str "string"); ("minLength", int 3) ] in
   let schema = doc [ ("bsonType", str "object"); ("required", Bson.array [ str "title" ]); ("properties", doc [ ("title", title) ]) ] in
@@ -557,19 +617,23 @@ let any_queries c ~settle =
   let any n = Random.State.int random n in
   let n order = doc [ ("n", int order); ("_id", int 1) ] in
   let near = ("at", doc [ ("$near", doc [ ("$geometry", at 7.03 50.) ]) ]) in
+  let called v = doc [ ("name", str v) ] in
   ensure_index c ~name:"at" ~keys:(doc [ ("at", str "2dsphere") ]) ~unique:false ~sparse:false;
   let queries =
     [| query (); query ~selector:(doc [ ("room", int 1) ]) (); query ~selector:(doc [ ("room", int 2); ("n", doc [ ("$gt", int 4) ]) ]) ();
        query ~selector:(doc [ ("room", doc [ ("$in", Bson.array [ int 0; int 2 ]) ]) ]) ~sort:(n 1) ~limit:3 ();
        query ~sort:(n (-1)) ~skip:2 ~limit:2 ~fields:(doc [ ("room", int 0) ]) ();
        query ~selector:(doc [ ("$or", Bson.array [ doc [ ("room", int 1) ]; doc [ ("n", int 3) ] ]) ]) ~sort:(n 1) ~skip:1 ();
-       query ~selector:(doc [ near ]) ~limit:3 (); query ~selector:(doc [ ("room", int 1); near ]) ~skip:1 ~limit:2 () |]
+       query ~selector:(doc [ near ]) ~limit:3 (); query ~selector:(doc [ ("room", int 1); near ]) ~skip:1 ~limit:2 ();
+       query ~selector:(called "ADA") (); query ~selector:(called "ADA") ~collation:in_any_case ();
+       query ~sort:(doc [ ("name", int 1); ("_id", int 1) ]) ~limit:3 ~collation:in_any_case () |]
   in
   let any_query () = queries.(any (Array.length queries)) in
   let named n = doc [ ("_id", str (Printf.sprintf "%02d" n)) ] in
   let one () = named (any 15) in
   (* no two are as far away *)
-  let move n = set [ ("room", int (any 3)); ("n", int (any 8)); ("at", at (7. +. (0.01 *. float_of_int (any 8)) +. (0.0001 *. float_of_int n)) 50.) ] in
+  let name () = str [| "ada"; "ADA"; "Bob"; "bob" |].(any 4) in
+  let move n = set [ ("room", int (any 3)); ("n", int (any 8)); ("name", name ()); ("at", at (7. +. (0.01 *. float_of_int (any 8)) +. (0.0001 *. float_of_int n)) 50.) ] in
   let write () =
     match any 5 with
     | 0 -> ignore (remove c (one ()))
@@ -640,6 +704,7 @@ let without_transactions db ~settle =
   pipelines db;
   on "indexes" indexes;
   on "more_indexes" more_indexes;
+  on "collations" collations;
   on "places" places;
   on "validator" validator;
   on "schemas" schemas;
@@ -655,6 +720,7 @@ let run ?(settle = fun _ -> ()) db =
   on "reading_on_in_transactions" reading_on_in_transactions;
   on "refused_inside" refused_inside;
   on "live" (live ~settle);
+  on "own_collation" (own_collation ~settle);
   on "whole_documents" (whole_documents ~settle);
   on "any_queries" (any_queries ~settle);
   on "each_change" (each_change ~settle)

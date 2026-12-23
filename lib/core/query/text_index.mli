@@ -22,6 +22,10 @@ val asked : Bson.t -> asked
 val is_asked_in : Bson.t -> bool
 (** Whether a selector has a [$text] where it may have one. *)
 
+val not_first : unit -> 'a
+(** That one stands where only the documents of a collection could be found by it.
+    @raise Refused.Refused (17313) *)
+
 (** {2 Where an index lies} *)
 
 (** A table of strings in the order of their bytes. One on disk has it from the transaction that it is asked in, one in memory from a map. *)
@@ -60,7 +64,7 @@ type search = {
   words : int;  (** that are looked for *)
   score : Bson.t -> float option;  (** how well a document answers, if it does: this looks at the document and at no index *)
   count : prefix:string -> lookup -> int;
-  all : prefix:string -> scored:bool -> reading;  (** in the order in which they were written *)
+  all : prefix:string -> scored:bool -> reading;  (** in an order that says nothing: first come those that are found soonest *)
   best : prefix:string -> reading;  (** the best first *)
   in_full : Bson.t;  (** what [$text] was given, with what it can be given besides as the index has it *)
   explained : Bson.t;  (** as MongoDB shows how it understood it *)
@@ -104,7 +108,12 @@ type t = {
   number : table -> string -> int option;  (** of the document with this id, if it is in it: one without any words is not *)
   write : table -> gone:string list -> come:document list -> unit;
       (** One that has changed goes and comes. Several at once are much less work than one by one. *)
-  tidy : table -> bool;  (** after many have come: a part of what makes searching faster, until it says that nothing is left to do *)
+  gather : pause:(unit -> unit) -> document list -> table -> without:(string -> bool) -> unit;
+      (** [gather ~pause documents] is most of the work for many new ones and needs no table; [pause] is called about every millisecond. What it gives puts
+          them there, but for some that have changed since, by their ids. *)
+  tidy : table -> all:bool -> bool;
+      (** A piece of what makes searching faster, until it says that nothing is left to do. With [all] it is as fast as can be then, and without it more can be
+          gathered before that. *)
   inspect : table -> inspection;  (** whether it is as it should be. This reads all of it *)
   search : asked -> search;  (** @raise Refused.Refused for a language that there is not *)
   everything : unit -> search;  (** what finds every document that is in it, without a [$text]: for who insists on this index *)

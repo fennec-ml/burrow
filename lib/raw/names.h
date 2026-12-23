@@ -48,7 +48,6 @@
 /* polygon.h */
 #define polygon_has burrow_polygon_has
 /* found.h */
-#define check burrow_check
 #define raw_list burrow_raw_list
 /* key.h */
 #define behind burrow_behind
@@ -58,6 +57,7 @@
 /* lines.h */
 #define sort_lines burrow_sort_lines
 /* path.h */
+#define value_at burrow_value_at
 #define values_at burrow_values_at
 /* scan.h */
 #define batch_of burrow_batch_of

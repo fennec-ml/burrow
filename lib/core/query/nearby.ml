@@ -41,7 +41,7 @@ let within ~vars ~distance ~times (centre : Geo.centre) asked =
   let from least v = Option.fold ~none:least ~some:(Float.max least) (far v) in
   let until most v = Option.fold ~none:most ~some:(fun d -> Float.max 0. (Float.min most d)) (far v) in
   let rec narrow (least, most) node = List.fold_left narrow_one (least, most) (Facts.conjuncts node)
-  and narrow_one (least, most) : Matcher.node -> _ = function
+  and narrow_one (least, most) : Selector.node -> _ = function
     | Field (field, (Gt v | Gte v)) when field = distance -> (from least v, most)
     | Field (field, (Lt v | Lte v)) when field = distance -> (least, until most v)
     | Field (field, Eq v) when field = distance -> (from least v, until most v)
@@ -58,7 +58,7 @@ let within ~vars ~distance ~times (centre : Geo.centre) asked =
 let stages ~vars ~indexes spec : Pipeline.t =
   List.iter (fun (option, code) -> if Bson.get spec option <> None then refuse code "%s no longer supports the '%s' parameter" name option) retired;
   let o = read name known spec ~wrong:10065 ~unknown:2 in
-  let start = if mentions (List.map fst vars.Vars.named) spec then fun () -> start vars o else Fun.const (start vars o) in
+  let start = if mentions vars spec then fun () -> start vars o else Fun.const (start vars o) in
   let times =
     match Option.bind (number o "distanceMultiplier") Bson.as_float with
     | None -> 1.

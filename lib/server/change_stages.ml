@@ -41,7 +41,7 @@ let compile ?vars stages =
   in
   List.iter (fun stage -> check_source (name_of stage)) others;
   let by_text = function Bson.Document [ ("$match", selector) ] -> Text_index.is_asked_in selector | _ -> false in
-  if List.exists by_text others then Refused.refuse 17313 "$match with $text is only allowed as the first pipeline stage";
+  if List.exists by_text others then Text_index.not_first ();
   (* what is wrong within a stage is said before that it cannot be here *)
   let compiled = Aggregate.compile ?vars others in
   List.iter (fun stage -> check_place (name_of stage)) others;

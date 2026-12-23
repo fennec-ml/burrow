@@ -5,6 +5,9 @@
 val among : int -> bool
 (** Whether this character is one of them. *)
 
+val blocks : int array
+(** They come in blocks of characters that follow each other. The first one of each. *)
+
 val rank : int -> int
 (** How many come before it. *)
 

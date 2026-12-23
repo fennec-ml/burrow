@@ -11,11 +11,15 @@ let list text = Option.get (Bson.get_list (of_json (Printf.sprintf {|{"l": %s}|}
 let gives what expected got = check_eq ~show what ~expected:(list expected) ~got ~equal:(List.equal Bson.same)
 let refused code what f = check_raises (Printf.sprintf "%s: %d" what code) (function Query.Refused.Refused (n, _) -> n = code | _ -> false) (fun () -> ignore (f ()))
 
-let on_disk f =
+module Engine = Burrow.Engine
+
+let with_engine f =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
   let dir = Filename.temp_dir "burrow" "" in
-  Fun.protect (fun () -> f (connect ~sw ("burrow://" ^ dir ^ "/main?nosync"))) ~finally:(fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)))
+  Fun.protect (fun () -> f (Engine.open_ ~sw ~durability:No_sync dir)) ~finally:(fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)))
+
+let on_disk f = with_engine (fun engine -> f (embedded engine))
 
 (* the same in both *)
 let everywhere f =
@@ -138,6 +142,61 @@ let%test_unit "pipelines" =
       gives "by score" {|[{"_id": 2, "s": 1.7666666666666666}, {"_id": 3, "s": 1.53125}, {"_id": 1, "s": 0.6}]|}
         (run [ {|{"$match": {"$text": {"$search": "tea"}}}|}; {|{"$sort": {"s": {"$meta": "textScore"}}}|}; {|{"$project": {"s": 1, "t": {"$meta": "textScore"}}}|};
                {|{"$project": {"s": "$t"}}|} ]))
+
+(* ---- made for documents that are there ------------------------------------------------------------------------------- *)
+
+let words = Array.init 3000 (fun n -> Printf.sprintf "w%dx%d" (n * 7919 mod 3000) n)
+let some_text n = String.concat " " (List.init 250 (fun k -> words.(((n * 31) + (k * k * (n mod 97))) mod Array.length words)))
+
+let%test_unit "made while others write" =
+  let text n = Bson.(doc [ ("_id", int n); ("box", int (n mod 3)); ("a", str (some_text n ^ if n mod 2 = 0 then " tea" else " coffee")) ]) in
+  let made keys =
+    with_engine (fun engine ->
+        let c = Engine.collection engine "t" and many = 4500 in
+        ignore (Engine.insert_many engine c (List.init many text));
+        let is_made = ref false and written = ref 0 in
+        let id n = Bson.(doc [ ("_id", int n) ]) in
+        Eio.Fiber.both
+          (fun () ->
+            Engine.ensure_index engine c ~name:"words" ~keys:(of_json keys) ~unique:false ~sparse:false;
+            is_made := true)
+          (fun () ->
+            while not !is_made do
+              let k = !written in
+              incr written;
+              ignore (Engine.insert engine c (text (many + k)));
+              ignore (Engine.update engine c ~multi:false ~upsert:false (id (many - 1 - k)) (of_json {|{"$set": {"a": "only water"}}|}));
+              ignore (Engine.remove engine c (id (7 * k)));
+              (* as if nothing had been *)
+              let tx = Engine.begin_txn engine in
+              ignore (Engine.update engine ~tx c ~multi:false ~upsert:false (id (many / 2 - k)) (of_json {|{"$set": {"a": "only wine"}}|}));
+              Engine.abort_txn engine tx;
+              for _ = 1 to 5 do Eio.Fiber.yield () done
+            done);
+        check "several came in between" (!written > 1);
+        check "it has the words of all" (Burrow.Check.is_sound (Engine.check engine c)))
+  in
+  made {|{"a": "text"}|};
+  made {|{"box": 1, "a": "text"}|}
+
+let%test_unit "made for documents that are there" =
+  everywhere (fun db ->
+      let c = filled db and tea = {|{"$text": {"$search": "tea"}}|} in
+      let drop () = drop_index c ~name:"words" in
+      transaction (fun () ->
+          ignore (insert c (of_json {|{"_id": 5, "subject": "tea"}|}));
+          index c {|{"subject": "text"}|};
+          finds c "in a transaction" [ 2; 5 ] tea);
+      drop ();
+      index c {|{"subject": "text", "body": "text"}|} ~partial:{|{"box": 1}|};
+      finds c "for some of them" [ 1; 2 ] {|{"box": 1, "$text": {"$search": "tea"}}|};
+      drop ();
+      refused 11000 "two with the same score" (fun () -> ignore (insert c (of_json {|{"_id": 6, "subject": "tea"}|})); index c {|{"subject": "text"}|} ~unique:true);
+      ignore (insert c (of_json {|{"_id": 7, "language": "klingon", "subject": "tea"}|}));
+      refused 17262 "a language that nobody knows" (fun () -> index c {|{"subject": "text"}|});
+      ignore (remove c (of_json {|{"_id": {"$gte": 6}}|}));
+      index c {|{"subject": "text"}|};
+      finds c "after all" [ 2; 5 ] tea)
 
 let%test_unit "without an index" =
   everywhere (fun db ->

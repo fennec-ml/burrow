@@ -33,7 +33,7 @@ several places are what a MongoDB server is for.
 ```
 
 `Query` is used by both the memory and the disk, so there is one implementation of what a query means. `burrow.system` gives it what a system
-knows and a browser does not: the time and the time zones.
+knows and a browser does not: the time, the time zones, and from `burrow.collation` the orders of the languages, which are too much to download.
 
 ## In memory
 
@@ -52,9 +52,9 @@ sorts values, across all types, which makes every range of values a range of byt
 remembers that, because such an index still finds, but no longer sorts. The catalog and the log are tables too, so whatever changes them commits
 with the documents, or not at all.
 
-Vendored LMDB is 1.0, as it was released but for one line, which `lib/lmdb/dune` explains. `lmdb.c` takes it in as a whole and gives other answers to some
-of what it asks the system for: `disk.c` writes its pages, and its locks among processes are those of `lock.c`, which are free again when their holder is
-killed, and can be given back by another thread than the one that took them.
+Vendored LMDB is 1.0, as it was released but for a few lines, which `lib/lmdb/mdb.awk` puts in and explains. `lmdb.c` takes it in as a whole and gives
+other answers to some of what it asks the system for: `disk.c` writes its pages, and its locks among processes are those of `lock.c`, which are free again
+when their holder is killed, and can be given back by another thread than the one that took them.
 
 ## What a power failure leaves
 
@@ -71,6 +71,19 @@ was written, for that must not be lost any more. With `No_sync` nobody does.
 LMDB does not use a page again as long as somebody reads a state that is older than the page's end, and the state that is saved is always being read. But a
 tenth of a second of small writes writes the same few pages thousands of times. So `pages.c` knows when a page was written as well, and those that came
 and went after the last one who reads are used again at once.
+
+## What a damaged file does
+
+LMDB follows whatever number it finds in a page. In a file that a disk or another program has changed, that leads to where there is nothing, or round in a
+circle. So `sound.c` looks at each page when somebody comes to it for the first time after the file was opened: that it is the one that was looked for, that
+its entries fill it without a gap and their keys are in order, and that the pages they lead to are there. Two bits remember that for each page of the file.
+From then on it is only seen whether the page is still this one.
+
+The rest is found on the way. Every leaf is as deep as the record of its tree says, which rules out circles, and who goes from one page to the next has to
+come to greater keys. That a page is in two places at once only LMDB can notice, when it writes, and it would end the program: here this ends the call.
+A list of free pages is looked at when it is taken, and so is what `sync.mdb` says.
+
+There are no checksums. A letter that is another one now is still a letter.
 
 ## A write
 
@@ -126,12 +139,29 @@ What is on a border is decided as MongoDB does it, which was found out by asking
 circles, and on which side of an edge a point is never stays open (`Side`, `Ring`, `Leaf`). C decides about what is clearly away from every border, and
 leaves the rest to `Geo`. Distances are rounded alike on every machine and in JavaScript (`Globe.products`), or two places could change their order.
 
+## The order of a language
+
+A text has a sort key: bytes that are in the order of the language as the texts are, and the same ones for two that a collation takes for equal.
+`Collation.value` puts it in the place of every text in a value, and what compares values behind that knows of no language. The constants of a query go
+through it once, a value of a document only where it meets a text, and what an index has when it is written.
+
+- So an index serves a query for texts if both have the same collation, and one for anything else always (`Selector.of_keys`). Who says none has that of
+  the collection (`Vars.within`).
+- The keys are MongoDB's, byte for byte, for it shows them: in the bounds that `explain` tells, and when it says what would be in a unique index twice. It has them
+  from ICU 57.
+- Most texts are English to most languages. C makes their keys from a table with a line for each character of ASCII (`Plain`, `collate.c`), and only the first
+  letter of one if that tells the answer. A text with anything else in it is for OCaml.
+- `burrow.collation` has the order that all languages share, in 88 KB, and what each of them does to it, in 312 KB. More than half of that is Chinese, Japanese and
+  Korean. All of it is text, which is read when somebody asks for a language first: 6 ms for the common order, 1 ms for a language, 10 ms for Chinese.
+- `lib/collation/generate` writes both. It needs a MongoDB server and nothing else, for that says the sort key of any text. It asks for each character that there
+  is, finds out which ones are one letter when they stand together, and takes only what makes the same keys then.
+
 ## In C
 
 `lib/raw` does the work of a read where the documents lie, in the map of the file: it walks an index or a collection by the leaf, looks the
 documents up many at a time, tests them, counts, sorts and groups them, and makes OCaml's values of those that are left.
 
-What a query means is written in OCaml, in `lib/core`, and only there. `Matcher.test`, `Sorter.keys`, `Grouping.t` and `Path.t` are data that say
+What a query means is written in OCaml, in `lib/core`, and only there. `Selector.test`, `Sorter.keys`, `Grouping.t` and `Path.t` are data that say
 what is to be done, and C reads them. When it comes to something that it does not know, like a regular expression or a decimal, it says that it is
 not sure, and OCaml decides about that document, or does the whole of it. So a new operator is written once, and told to C when it is worth it.
 `test/raw` gives both the same random documents and selectors and compares.
@@ -140,7 +170,7 @@ not sure, and OCaml decides about that document, or does the whole of it. So a n
   memory of C to it.
 - A pointer into a value of OCaml does not outlive the call, for the collector moves values.
 - No call works on more than some thousand documents, since the other domains wait for it when they collect garbage.
-- No length that is read from a document is trusted.
+- No length that is read from a document is trusted, and no page is gone to but through `page_of_tree`, which has looked at it.
 
 ## For MongoDB's clients
 

@@ -38,6 +38,7 @@ typedef struct {
   run **next; /* of a part, those that are not at their end: a queue */
   uint32_t live;
   uint32_t each; /* only one document for all keys that begin with the same values, so many */
+  uint32_t nulls; /* bit by bit, the values that must not be null for that */
   int once, ended;
   size_t steps, documents; /* what was looked at */
   set seen;
@@ -248,14 +249,19 @@ static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, 
   return find_all(&s->finder, s->txn, s->records, into, *n);
 }
 
-/* on behind all keys that begin with the same values as the last one */
+/* on behind all keys that begin with the same values as the last one, unless it has a null where that does not say enough */
 static int leave_group(scan *s) {
   const run *r = &s->runs[s->part->at];
   bytes start = s->group.mv_data, end = start + s->group.mv_size, p = start;
+  size_t shared = 0;
   int far;
-  for (uint32_t i = 0; i < s->each && p; i++) p = behind(p, end, s->asked.values[r->ask + i].turn);
-  if (!p || (size_t)(p - start) >= s->asked.whole) return MDB_SUCCESS;
-  return go_to(s, &s->runs[s->part->at], &s->group, p - start, NULL, &far);
+  for (uint32_t i = 0; i < s->each || s->nulls >> i; i++) {
+    uint8_t turn = s->asked.values[r->ask + i].turn;
+    if (s->nulls >> i & 1 && p < end && is_null(*p, turn)) return MDB_SUCCESS;
+    if (!(p = behind(p, end, turn))) return MDB_SUCCESS;
+    if (i + 1 == s->each) shared = p - start;
+  }
+  return shared >= s->asked.whole ? MDB_SUCCESS : go_to(s, &s->runs[s->part->at], &s->group, shared, NULL, &far);
 }
 
 /* whole leaves of them, unless each has to be looked at */
@@ -365,12 +371,33 @@ value burrow_scan_close(value v) {
   return Val_unit;
 }
 
+/* A Plan.value list, how many bytes of a key are whole, a key, and the id that it ends with */
+value burrow_scan_admits(value values, value whole, value key, value id) {
+  counted n = { 0 };
+  questions q;
+  count_values(&n, values);
+  void *at = malloc(size_of(&n) + 1);
+  if (!at) caml_raise_out_of_memory();
+  begin_copy(&q, &n, at);
+  copy_values(&q, values);
+  q.whole = Long_val(whole);
+  entry e = { { string_size(key), (void *)String_val(key) }, { string_size(id), (void *)String_val(id) }, 1 };
+  miss m;
+  enum answer fit = fits(&q, 0, q.n_values, &e, 0, &m);
+  let_go(&q);
+  free(at);
+  return Val_bool(fit != NO);
+}
+
 /* ---- opening ------------------------------------------------------------------------------------------- */
 
 /* Scan.how, and Scan.part list */
 value burrow_scan_open(value txn, value records, value how, value capacity, value parts) {
   size_t n_parts = 0, n_runs = 0, merging = 0;
   counted asked = { 0 };
+  const uint32_t each = (uint32_t)Long_val(Field(how, 1)), nulls = (uint32_t)Long_val(Field(how, 2));
+  uint32_t compared = each;
+  while (compared < 32 && nulls >> compared) compared++;
   for_each(p, parts) {
     size_t runs = 0;
     n_parts++;
@@ -379,7 +406,7 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
       count_ranges(&asked, Field(r, 3));
       size_t before = asked.values;
       count_values(&asked, Field(r, 4));
-      if (asked.values - before < (size_t)Long_val(Field(how, 1))) caml_invalid_argument("Scan.open_: each");
+      if (asked.values - before < compared) caml_invalid_argument("Scan.open_: each");
     }
     n_runs += runs;
     if (runs > 1 && runs > merging) merging = runs;
@@ -394,8 +421,9 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
   s->txn = (MDB_txn *)Nativeint_val(txn);
   s->records = Int_val(records);
   s->once = Bool_val(Field(how, 0));
-  s->each = (uint32_t)Long_val(Field(how, 1));
-  s->asked.whole = Long_val(Field(how, 2));
+  s->each = each;
+  s->nulls = nulls;
+  s->asked.whole = Long_val(Field(how, 3));
   s->room = room;
   s->found = (batch *)(s + 1);
   s->found->room = items;

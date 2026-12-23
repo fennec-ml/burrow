@@ -4,6 +4,7 @@
 #define BURROW_ENV_H
 
 #include <pthread.h>
+#include <setjmp.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <sys/uio.h>
@@ -47,8 +48,15 @@ typedef struct {
   /* map.c */
   size_t most; /* bytes that the file can grow to */
   pthread_mutex_t enlarging;
-  struct iovec outgrown[24]; /* each at least twice as large as the one before it */
+  struct iovec outgrown[48]; /* each map at least twice as large as the one before it, and what [sound] was for it */
   int outgrowns;
+
+  /* sound.c */
+  _Atomic unsigned char *sound; /* two bits for each page of the map: whether it was looked at */
+  size_t sound_size;
+  _Atomic uint64_t pages;       /* that the file has had */
+  jmp_buf way_out;
+  int watched;
 
   /* lmdb.c and pages.c */
   burrow_shared *shared;
@@ -63,6 +71,7 @@ typedef struct {
   uint64_t again;       /* from this transaction on there are some that were kept, or 0 */
   uint64_t held_back;   /* how many transactions found a reader of an older state */
   struct { uint64_t at; unsigned n; unsigned char *flags; } tables; /* what LMDB knew of them after its last transaction */
+  struct { uint64_t by; size_t n; } freed; /* the pages whose list is still in memory: of its last transaction, or 0 */
 
   /* syncer.c */
   int file; /* sync.mdb */
@@ -86,6 +95,25 @@ typedef struct {
    has. */
 void burrow_make_room(MDB_txn *, size_t bytes);
 
+/* ---- sound.c ---- */
+
+/* What LMDB says to a call that writes with this transaction. It may notice then that a page is in two places, and would end the program. Here the
+   transaction is good for nothing any more but to be aborted. */
+#define BURROW_WATCHED(txn, call) ({                       \
+  burrow_env *env_ = mdb_env_get_userctx(mdb_txn_env(txn)); \
+  int rc_;                                                  \
+  env_->watched = 1;                                        \
+  if (_setjmp(env_->way_out)) rc_ = burrow_given_up(txn);   \
+  else rc_ = (call);                                        \
+  env_->watched = 0;                                        \
+  rc_;                                                      \
+})
+enum { BURROW_GIVEN_UP = -30700 /* no number of LMDB */ };
+int burrow_given_up(MDB_txn *);
+
+/* Nothing is in the table any more, even if its pages are damaged. */
+int burrow_empty(MDB_txn *, MDB_dbi);
+
 /* ---- pages.c ---- */
 
 /* The file can grow to [most] bytes. */
@@ -106,6 +134,7 @@ int burrow_begin_write(burrow_env *, int wait, MDB_txn **);
 
 /* Whatever comes back, the transaction is over. [id] is its number, or 0 if it wrote nothing: then the next one has it. */
 int burrow_commit(MDB_txn *, uint64_t *id);
+int burrow_commit_child(MDB_txn *);
 
 /* any transaction, also one that reads, or a child */
 void burrow_abort(MDB_txn *);
@@ -125,6 +154,9 @@ int burrow_state_restore(int data, const burrow_state *);
 /* The first state of a new file; and whether one has none yet. */
 int burrow_state_begin(int data);
 int burrow_state_none(int data);
+
+/* Whether the last state can be one of this file, before anything is read because of it: MDB_CORRUPTED if not. */
+int burrow_state_look(int data, size_t most);
 
 /* 64 bits of FNV-1a, begun with [BURROW_SUM] */
 #define BURROW_SUM 0xcbf29ce484222325u

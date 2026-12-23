@@ -136,9 +136,10 @@ static void look_for_holes(burrow_disk *d, off_t size) {
    is a little longer than it has to be. */
 static off_t some_more(off_t size) { return size < 8 * 64 * KB ? 64 * KB : size > 8 * MB ? MB : size / 8; }
 
-/* By zeros. LMDB leaves out pages that it has no use for yet, and they have to get their place, too. */
+/* By zeros. LMDB leaves out pages that it has no use for yet, and they have to get their place, too. If they are very many, that would take its
+   time: then there is a hole, and what is behind it is written by a call each. */
 static void lengthen(burrow_disk *d, off_t size, off_t to) {
-  if (to > size && zeros(d->fd, size, to) == 0 && d->solid == size) d->solid = to;
+  if (to > size && to - size <= 64 * MB && zeros(d->fd, size, to) == 0 && d->solid == size) d->solid = to;
 }
 
 static int mapped(burrow_disk *d, size_t size, off_t at) {

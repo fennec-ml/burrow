@@ -57,4 +57,43 @@ let%test_unit "long lists, texts and patterns" =
   ends "a pattern" (fun () -> run (d [ ("$regexMatch", d [ ("input", s "$a"); ("regex", s "(a*)*(a*)*(a*)*b\\1") ]) ]));
   ends "a sort" (fun () -> run (d [ ("$sortArray", d [ ("input", range 1_000_000); ("sortBy", i (-1)) ]) ]))
 
+(* Of so many parts each takes a moment only, and all of them together much longer than anyone is to wait. *)
+let n = 10_000
+
+let%test_unit "what has very many parts" =
+  let asks ?(least = n / 256) what f =
+    let asked = ref 0 in
+    Pace.make_room := (fun () -> incr asked);
+    Fun.protect f ~finally:(fun () -> Pace.make_room := ignore);
+    check (Printf.sprintf "%s asks %d times" what !asked) (!asked >= least)
+  in
+  let name k = Printf.sprintf "f%d" k in
+  let each f = List.init n f and fields f = d (List.init n (fun k -> (name k, f k))) in
+  let doc = d [ ("o", fields i); ("l", l (each i)); ("docs", l (each (fun k -> d [ ("a", i k) ]))) ] in
+  let bytes = Codec.encode doc in
+  asks "writing" (fun () -> ignore (Codec.encode doc));
+  asks "measuring" (fun () -> ignore (Codec.length doc));
+  asks "reading" ~least:(String.length bytes / 40_000) (fun () -> ignore (Codec.decode bytes));
+  let expression what e = asks what (fun () -> ignore (Expr.run (Expr.compile e) doc)) in
+  let paths = each (fun _ -> s "$o.f1") in
+  List.iter (fun op -> expression op (d [ (op, l paths) ])) [ "$sum"; "$add"; "$max"; "$and" ];
+  List.iter (fun op -> expression op (d [ (op, l (each (fun _ -> s "$none"))) ])) [ "$ifNull"; "$or"; "$concatArrays" ];
+  expression "an array of paths" (l paths);
+  expression "$in" (d [ ("$in", l [ s "$o"; d [ ("$literal", l (each i)) ] ]) ]);
+  expression "$zip" (d [ ("$zip", d [ ("inputs", l (each (fun _ -> l [ s "$o.f1" ]))) ]) ]);
+  expression "$switch" (d [ ("$switch", d [ ("branches", l (each (fun k -> d [ ("case", s "$none"); ("then", i k) ]))); ("default", i 0) ]) ]);
+  expression "$sortArray" (d [ ("$sortArray", d [ ("input", l [ d []; d [] ]); ("sortBy", fields (fun _ -> i 1)) ]) ]);
+  expression "$regexFindAll" (d [ ("$regexFindAll", d [ ("input", s (String.make n 'a')); ("regex", s "a") ]) ]);
+  let update what u = asks what (fun () -> ignore (Modifier.apply (Modifier.compile (d u)) doc)) in
+  update "$rename" [ ("$rename", d (List.init n (fun k -> ("o." ^ name k, s ("p." ^ name k))))) ];
+  update "$set in documents of an array" [ ("$set", d [ ("docs.$[].a", i 0) ]) ];
+  let selector what q = asks what (fun () -> ignore (Matcher.matches (Matcher.compile (d q)) doc)) in
+  selector "patterns, at an array" [ ("l", d [ ("$in", l [ Regex { pattern = "a"; options = "" } ]) ]) ];
+  let schema what of_ = selector what [ ("$jsonSchema", d [ ("properties", d [ of_ ]) ]) ] in
+  schema "items of a schema" ("l", d [ ("items", d [ ("bsonType", s "int") ]) ]);
+  schema "no two items alike" ("l", d [ ("uniqueItems", Bson.bool true) ]);
+  schema "patterns of a schema" ("o", d [ ("patternProperties", d [ ("^g", d []) ]) ]);
+  let window = [ ("sortBy", d [ ("a", i 1) ]); ("output", fields (fun _ -> d [ ("$sum", i 1) ])) ] in
+  asks "the outputs of a window" (fun () -> ignore (Aggregate.compile [ d [ ("$setWindowFields", d window) ] ]))
+
 let () = exit (run ())

@@ -13,7 +13,7 @@ let junction ~decides c =
   else
     match List.filter (fun t -> not (is_constant t)) terms with
     | [] -> Constant (Bool (not decides))
-    | terms -> Computed (fun env -> bool (List.exists (fun t -> truthy (value env t) = decides) terms = decides))
+    | terms -> let all = many terms in Computed (fun env -> bool (List.exists (fun t -> truthy (value env t) = decides) all = decides))
 
 let cond c =
   let part = apart c (build c) in
@@ -49,7 +49,7 @@ let if_null c =
     | [ last ] -> value env last
     | t :: rest -> ( match value env t with v when nothing v -> first env rest | v -> v)
   in
-  match needed terms with [ t ] -> t | terms -> Computed (fun env -> first env terms)
+  match needed terms with [ t ] -> t | terms -> let all = many terms in Computed (fun env -> first env all)
 
 (* A constant case decides when the expression is read whether its branch is dropped, or the ones after it. *)
 let switch c =
@@ -79,15 +79,16 @@ let switch c =
       match keep c case with
       | Constant v when truthy v -> (List.rev before, Some (keep c result))
       | Constant _ -> kept before rest
-      | Computed case -> kept ((case, keep c result) :: before) rest)
+      | case -> kept ((case, keep c result) :: before) rest)
   in
   let none code = refuse code "no branch of %s is true, and it has no default" c.op in
   match kept [] branches with
   | [], Some default -> default
   | [], None -> combine c [] (fun _ -> none 40069)
   | branches, default ->
+    let branches = if Wide.few branches then branches else List.map (fun (case, result) -> (in_turn case, result)) branches in
     let rec choose env = function
-      | (case, result) :: rest -> if truthy (case env) then value env result else choose env rest
+      | (case, result) :: rest -> if truthy (value env case) then value env result else choose env rest
       | [] -> (
         match default with
         | Some e -> value env e

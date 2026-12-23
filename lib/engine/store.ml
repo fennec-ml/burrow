@@ -22,10 +22,12 @@ type db = L.dbi
 
 exception Full_disk
 exception Disk_failed of string
+exception Damaged = L.Damaged
 
 let () =
   Printexc.register_printer (function
     | Full_disk -> Some "the disk is full"
+    | Damaged -> Some "the file of the database is damaged: a disk or another program has changed it"
     | Disk_failed why -> Some (Printf.sprintf "the disk did not take what was written (%s), and nothing more is written until the database is opened anew" why)
     | _ -> None)
 
@@ -190,6 +192,10 @@ let commit txn =
   let commit () = guarded L.commit txn.raw in
   if txn.writes > 1000 then Waiting.aside commit else commit ()
 
+let write t f =
+  let txn = begin_write t in
+  match f txn with x -> ignore (commit txn); x | exception e -> abort txn; raise e
+
 (* ---- tables ------------------------------------------------------------------------- *)
 
 let existing txn name = L.dbi_open txn.raw name ~create:false
@@ -211,6 +217,9 @@ let arrange t filling = aside_if_large filling (fun () -> guarded (fun dir -> Fi
 let put_down txn db filling = aside_if_large filling (fun () -> guarded (Filling.put_down filling txn.raw) db)
 
 let clear txn db = writing txn (L.clear txn.raw) db
+
+let numbered n = let b = Bytes.create 8 in Bytes.set_int64_be b 0 (Int64.of_int n); Bytes.unsafe_to_string b
+let number ?(at = 0) s = if String.length s < at + 8 then raise Damaged else Int64.to_int (String.get_int64_be s at)
 
 type range = Scan.range = { lo : string; hi : string option }
 
@@ -234,7 +243,7 @@ let briefly txn f =
 
 let estimate txn db range = Scan.estimate txn.raw db range
 
-let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) ?(at_once = 256) ?(ending = ignore) parts =
+let scan txn ~records ?(how = { Scan.once = false; each = 0; nulls = 0; whole = max_int }) ?(at_once = 256) ?(ending = ignore) parts =
   let scan = Scan.open_ txn.raw ~records how ~at_once parts in
   (scan, hold txn (fun () -> ending scan; Scan.close scan))
 

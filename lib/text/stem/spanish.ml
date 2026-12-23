@@ -75,6 +75,8 @@ let residual_suffix rv word =
   | Some (at, _) when at >= rv -> upto word at
   | _ -> word
 
+let without_accents = replace [ ("á", "a"); ("é", "e"); ("í", "i"); ("ó", "o"); ("ú", "u") ]
+
 let stem word =
   let rv = romance_region vowels word and r1, r2 = regions vowels word in
   let word = attached_pronoun rv word in
@@ -83,4 +85,4 @@ let stem word =
     | Some word -> word
     | None -> ( match y_verb_suffix rv word with Some word -> word | None -> verb_suffix rv word)
   in
-  residual_suffix rv word |> replace [ ("á", "a"); ("é", "e"); ("í", "i"); ("ó", "o"); ("ú", "u") ]
+  without_accents (residual_suffix rv word)

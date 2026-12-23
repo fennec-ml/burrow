@@ -68,7 +68,7 @@ let documents ask name stages =
 
 (* Where nothing is, nothing is found, also by what else would need an index. *)
 let all ask ~vars name stages =
-  if List.mem name (names ask) then Aggregate.run ~pace:(Ask.pace ask) (Aggregate.compile ~vars stages) (documents ask name stages) else []
+  if List.mem name (names ask) then Aggregate.run ~host:(Ask.host ask) (Aggregate.compile ~vars stages) (documents ask name stages) else []
 
 let find ask ~vars name ~sort ?(skip = 0) ?(limit = 0) ~fields selector : Cursors.source =
   if Ask.is_log ask name && (sort = Bson.Document [] || Hint.is_natural sort) then

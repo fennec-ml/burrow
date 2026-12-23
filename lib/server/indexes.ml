@@ -15,9 +15,6 @@ let on_id c =
 let described c = on_id c @ List.map shown (Engine.indexes c)
 let all c = Option.to_list (Engine.on_id c) @ Engine.indexes c
 
-(* the documents themselves are not counted *)
-let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with Ordinary | Capped _ -> List.length (on_id c) | Clustered _ | Series _ | View _ -> 0
-
 (* ---- making them -------------------------------------------------------------------------------------- *)
 
 (* [ns], [dropDups] and [bucketSize] mean nothing any more, and what is said to WiredTiger means nothing to Burrow *)
@@ -149,13 +146,18 @@ let no_collection = 6100900
 let explained d f =
   try f d with Refused.Refused (code, why) when code <> no_collection -> Refused.refuse code "Error in specification %s :: caused by :: %s" (Shown.value d) why
 
-(* one that is there already is no mistake, but one that is asked for twice is *)
+(* One that is there already is no mistake, but one that is asked for twice is. If there are more than a collection can have, it is enough
+   to say that, as [build] does. *)
 let check_alike (wanted : Key.spec list) ~there =
-  let add before (spec : Key.spec) =
-    if Key.known spec before && not (Key.known spec there) then Refused.refuse 68 "Identical index already exists: %s" spec.name;
-    spec :: before
+  let rec go before = function
+    | (spec : Key.spec) :: rest when List.compare_length_with before Key.most <= 0 ->
+      Pace.step ();
+      if not (Key.known spec before) then go (spec :: before) rest
+      else if Key.known spec there then go before rest
+      else Refused.refuse 68 "Identical index already exists: %s" spec.name
+    | _ -> ()
   in
-  ignore (List.fold_left add [] wanted)
+  go [] wanted
 
 (* A clustered index comes with its collection: it can only be asked for again. *)
 let check_clustered ask name c d =
@@ -173,7 +175,9 @@ let create_fields = Fields.[ ("indexes", Each Object); ("ignoreUnknownIndexOptio
 
 let build (ask : Ask.t) e c (wanted : Key.spec list) =
   let name = Engine.name c and tx = Ask.tx ask and pace = Ask.pace ask in
-  let missing = List.filter (fun spec -> not (Key.known spec (Engine.indexes ?tx c))) wanted in
+  let there = Engine.indexes ?tx c in
+  let missing = List.filter (fun spec -> Pace.step (); not (Key.known spec there)) wanted in
+  Key.check_number ~of_:(Ask.namespace ask name) ~before:(Engine.number_of_indexes ?tx c) missing;
   if tx <> None && missing <> [] && Engine.collection_opt e name <> None then
     Refused.refuse 263 "Cannot create new indexes on existing collection %s in a multi-document transaction." (Ask.namespace ask name);
   (* of a unique one all documents are looked at before others write again *)
@@ -194,13 +198,13 @@ let create (ask : Ask.t) =
   let wanted =
     match Fields.list ask.cmd "indexes" with
     | [] -> Refused.refuse 2 "Must specify at least one index to create"
-    | specs -> List.filter_map (fun d -> explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd ~usual d)) specs
+    | specs -> List.filter_map (fun d -> Pace.step (); explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd ~usual d)) specs
   in
   check_alike wanted ~there:(Engine.indexes ?tx c);
-  let made = Engine.collection_opt e name = None and before = number ?tx c in
+  let made = Engine.collection_opt e name = None and before = Engine.number_of_indexes ?tx c in
   if made && wanted = [] then Engine.create_collection e ?tx c ();
   build ask e c wanted;
-  let after = number ?tx c in
+  let after = Engine.number_of_indexes ?tx c in
   let quorum =
     if ask.server.replica_set = None then [] else [ ("commitQuorum", Option.value ~default:(Bson.str "votingMembers") (Bson.get ask.cmd "commitQuorum")) ]
   in
@@ -261,7 +265,7 @@ let drop (ask : Ask.t) =
   let name = Ask.collection ask in
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns not found %s" (Ask.namespace ask name) in
   Ask.no_view ask c;
-  let was = number c and index = Bson.get ask.cmd "index" in
+  let was = Engine.number_of_indexes c and index = Bson.get ask.cmd "index" in
   List.iter (fun name -> Engine.drop_index e c ~name) (to_drop c index);
   Answer.values (("nIndexesWas", Bson.Int was) :: if is_all index then [ ("msg", Bson.str "non-_id indexes dropped for collection") ] else [])
 

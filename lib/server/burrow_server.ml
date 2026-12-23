@@ -24,7 +24,7 @@ let profiling ?(sample_rate = 1.) ?filter what =
   if not (sample_rate >= 0. && sample_rate <= 1.) then invalid_arg "the sample rate is from 0 to 1";
   { sample_rate; settings = { level = (match what with `Nothing -> 0 | `Slow -> 1 | `All -> 2); filter = Option.map Profiles.filter filter } }
 
-type t = { server : Server.t; hear : Event.t -> unit; mutable clients : int }
+type t = { server : Server.t; hear : Event.t -> unit; mutable clients : int; mutable closed : unit Eio.Promise.t list  (* one for each address *) }
 
 let seeded = lazy (Mirage_crypto_rng_unix.use_default ())
 
@@ -45,11 +45,11 @@ let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica
   Member.resume server;
   Server.look_after server;
   let hear (e : Event.t) = match e.what with (Came | Went | Says _) when tuning.quiet -> () | _ -> on_event e in
-  { server; hear; clients = 0 }
+  { server; hear; clients = 0; closed = [] }
 
 let configuration t = Option.bind t.server.replica_set (fun (s : Replica_set.t) -> Option.map Configuration.document s.configuration)
 let set_parameter t name text = Parameters.start t.server name text
-let finish t = Server.finish t.server
+let finish t = Server.finish t.server; List.iter Eio.Promise.await t.closed
 
 (* ---- connections ------------------------------------------------------------------------------------- *)
 
@@ -115,22 +115,29 @@ let client t ?tls ~plain_too flow address =
 let moment = 0.1
 
 let listen t ~net ?tls ?(plain_too = false) addr =
-  let sw = t.server.sw in
   let broken e = t.hear { at = Unix.gettimeofday (); connection = 0; peer = ""; user = None; what = Broken e } in
-  let socket = Eio.Net.listen ~sw ~backlog:1024 ~reuse_addr:true net addr in
-  let rec accept ~sw =
-    (match Eio.Net.accept_fork ~sw socket ~on_error:broken (client t ?tls ~plain_too) with
+  let reached, reach = Eio.Promise.create () and closed, close = Eio.Promise.create () in
+  let rec accept clients socket =
+    (match Eio.Net.accept_fork ~sw:clients socket ~on_error:broken (client t ?tls ~plain_too) with
      | () -> ()
      | exception (Eio.Cancel.Cancelled _ as e) -> raise e
      | exception e -> broken e; Eio_unix.sleep moment);
-    accept ~sw
+    accept clients socket
   in
-  Eio.Fiber.fork_daemon ~sw (fun () ->
-      Eio.Switch.run ~name:"clients" (fun sw ->
-          Eio.Fiber.first (fun () -> accept ~sw) (fun () -> Eio.Promise.await t.server.ending);
-          Eio.Resource.close socket);
+  (* the socket goes before the clients do, and its file with it *)
+  let listening clients =
+    Eio.Switch.run ~name:"listening" @@ fun sw ->
+    match Eio.Net.listen ~sw ~backlog:1024 ~reuse_addr:true net addr with
+    | exception e -> Eio.Promise.resolve_error reach e
+    | socket ->
+      Eio.Promise.resolve_ok reach (Eio.Net.listening_addr socket);
+      Eio.Fiber.first (fun () -> accept clients socket) (fun () -> Eio.Promise.await t.server.ending)
+  in
+  Eio.Fiber.fork_daemon ~sw:t.server.sw (fun () ->
+      Eio.Switch.run ~name:"clients" (fun clients -> Fun.protect (fun () -> listening clients) ~finally:(Eio.Promise.resolve close));
       `Stop_daemon);
-  Eio.Net.listening_addr socket
+  t.closed <- closed :: t.closed;
+  Eio.Promise.await_exn reached
 
 let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?users ?read_only ?replica_set ?log ?tls ?max_message_bytes ?max_connections
     ?max_command_memory ?test_commands ?on_event ?slow_ms databases =

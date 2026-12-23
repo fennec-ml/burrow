@@ -43,8 +43,11 @@ val constant : ?vars:Vars.t -> int -> Bson.t -> Bson.t
 val check_collection : string -> string -> unit
 (** Of a stage, the name of a collection that it reads or writes. *)
 
-val mentions : string list -> Bson.t -> bool
+val mentions : Vars.t -> Bson.t -> bool
 (** Whether an expression, or all that holds some, speaks of one of these variables. *)
+
+val is_steady : Bson.t -> bool
+(** Whether a stage does the same each time, unlike a [$sample] and one with a [$rand]. *)
 
 type lets = {
   named : (string * Bson.t ref) list;  (** the variables alone that it gives *)

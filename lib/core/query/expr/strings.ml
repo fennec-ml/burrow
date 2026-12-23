@@ -88,12 +88,15 @@ let index_of ~points code c =
     else if s = "" && sub = "" && from = 0 then 0
     else
       let rec check at = if at < size then match Text.size s.[at] with 0 -> Text.broken 40095 c.op | n -> check (at + n) in
-      (* only the first character has to be before the end *)
-      let rec go at i =
-        if at >= size || i >= until then -1 else if i >= from && Text.is_at s sub at then i else go (at + Text.size s.[at]) (i + 1)
-      in
+      let rec skip at n = if n = 0 || at >= size then at else skip (at + Text.size s.[at]) (n - 1) in
       if not (Text.is_ascii s) then check 0;
-      go 0 0
+      let first = skip 0 from in
+      if first >= size || (sub <> "" && not (Text.is_lead sub.[0])) then -1
+      else
+        match Text.index s sub ~from:first ~until:size with
+        | -1 -> -1
+        (* only the first character has to be before the end *)
+        | found -> let i = from + Text.points ~from:first s found in if i < until then i else -1
   in
   combine c terms (fun env ->
       match terms with
@@ -202,6 +205,8 @@ let replace ~all c =
 
 let blanks = " \t\n\r\011\012\000\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}"
 
+let most_characters = 4096
+
 (* those of ASCII, and the longer ones *)
 let characters op s =
   let rec go found at =
@@ -212,6 +217,8 @@ let characters op s =
       | n when at + n > String.length s -> Text.broken 5156304 op
       | n -> go (String.sub s at n :: found) (at + n)
   in
+  if String.length s > most_characters then
+    refuse 12066800 "%s requires 'chars' to be not greater than %d bytes, got %d bytes instead." op most_characters (String.length s);
   let short, long = List.partition (fun c -> String.length c = 1) (go [] 0) in
   (String.concat "" short, long)
 

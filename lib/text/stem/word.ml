@@ -35,28 +35,39 @@ let letters word =
   let rec go n at = if at = String.length word then n else go (if Char.code (String.unsafe_get word at) land 0xc0 = 0x80 then n else n + 1) (at + 1) in
   go 0 0
 
-let rec is_in text c at = at < String.length text && (String.unsafe_get text at = c || is_in text c (at + 1))
+(* ---- letters by their bytes ----------------------------------------------------------------------------------------- *)
 
-let consonants ?(first = "") ?(between = "") ?(after = "") ?(also = fun _ -> None) vowels word =
-  let marked = Bytes.of_string word in
-  let length = String.length word in
-  let is_one text at = at < length && is_in text word.[at] 0 in
-  let capital at = Bytes.set marked at (Char.uppercase_ascii word.[at]) in
-  let is_vowel at = Bytes.get marked at = word.[at] && here vowels word at in
-  if is_one first 0 then capital 0;
-  let rec go at =
-    if at < length then begin
-      let second = next word at in
-      if is_vowel at && ((is_one between second && here vowels word (second + 1)) || is_one after second) then capital second
-      else Option.iter capital (also at);
-      go second
-    end
+(* which of the 256 are in the text *)
+let bytes text = String.init 256 (fun byte -> if String.contains text (Char.chr byte) then '\001' else '\000')
+let is_in bytes word at = String.unsafe_get bytes (Char.code (String.unsafe_get word at)) <> '\000'
+let rec has_one bytes word at = at < String.length word && (is_in bytes word at || has_one bytes word (at + 1))
+
+let consonants ?(first = "") ?(between = "") ?(after = "") ?also vowels =
+  let any = bytes (first ^ between ^ after) and first = bytes first and between = bytes between and after = bytes after in
+  let mark word =
+    let marked = Bytes.of_string word in
+    let length = String.length word in
+    let capital at = Bytes.set marked at (Char.uppercase_ascii word.[at]) in
+    let is_vowel at = Bytes.get marked at = word.[at] && here vowels word at in
+    let is_consonant at = at < length && ((is_in between word at && here vowels word (at + 1)) || is_in after word at) in
+    if length > 0 && is_in first word 0 then capital 0;
+    let rec go at =
+      if at < length then begin
+        let second = next word at in
+        if is_consonant second && is_vowel at then capital second else Option.iter (fun also -> Option.iter capital (also word at)) also;
+        go second
+      end
+    in
+    go 0;
+    Bytes.unsafe_to_string marked
   in
-  go 0;
-  Bytes.unsafe_to_string marked
+  fun word -> if Option.is_some also || has_one any word 0 then mark word else word
 
-let vowels_again marks word =
-  if String.exists (fun c -> is_in marks c 0) word then String.map (fun c -> if is_in marks c 0 then Char.lowercase_ascii c else c) word else word
+let vowels_again marks =
+  let marks = bytes marks in
+  fun word -> if has_one marks word 0 then String.mapi (fun at c -> if is_in marks word at then Char.lowercase_ascii c else c) word else word
+
+(* ---- regions ---------------------------------------------------------------------------------------------------------- *)
 
 let rec find inside set word at =
   if at >= String.length word then None else if member set word at = inside then Some (next word at) else find inside set word (next word at)
@@ -84,7 +95,9 @@ let romance_region set word =
   in
   Option.value place ~default:length
 
-(* The endings that end with this byte, the longest first: the first that fits is the longest. *)
+(* ---- endings ---------------------------------------------------------------------------------------------------------- *)
+
+(* Those that end with this byte, the longest first: the first that fits is the longest. *)
 type 'a table = char -> (string * 'a) list
 
 let table entries =
@@ -93,11 +106,11 @@ let table entries =
   let by_last = Array.init 256 (fun last -> List.filter (fun (text, _) -> Char.code text.[String.length text - 1] = last) all) in
   fun last -> by_last.(Char.code last)
 
+let rec same word start what i = i < 0 || (String.unsafe_get word (start + i) = String.unsafe_get what i && same word start what (i - 1))
+
 let ends word what at =
   let length = String.length what in
-  let start = at - length in
-  let rec same i = i < 0 || (String.unsafe_get word (start + i) = String.unsafe_get what i && same (i - 1)) in
-  start >= 0 && same (length - 1)
+  at >= length && same word (at - length) what (length - 1)
 
 let ending ?(from = 0) table word =
   let length = String.length word in
@@ -111,22 +124,25 @@ let upto word at = String.sub word 0 at
 let from word at = String.sub word at (String.length word - at)
 let without_last word = upto word (previous word (String.length word))
 
-let replace pairs word =
-  let result = Buffer.create (String.length word) in
-  let starts at (what, _) = String.length what <= String.length word - at && ends word what (at + String.length what) in
-  let may_have (what, _) = is_in word what.[0] 0 in
-  let rec go at =
+let replace pairs =
+  let first = bytes (String.concat "" (List.map (fun (what, _) -> String.sub what 0 1) pairs)) in
+  let starts word at (what, _) = at + String.length what <= String.length word && ends word what (at + String.length what) in
+  let here word at = if is_in first word at then List.find_opt (starts word at) pairs else None in
+  let rec stays word at = at = String.length word || (here word at = None && stays word (at + 1)) in
+  let rec change result word at =
     if at < String.length word then
-      match List.find_opt (starts at) pairs with
+      match here word at with
       | Some (what, by) ->
           Buffer.add_string result by;
-          go (at + String.length what)
+          change result word (at + String.length what)
       | None ->
           Buffer.add_char result word.[at];
-          go (at + 1)
+          change result word (at + 1)
   in
-  if List.exists may_have pairs then begin
-    go 0;
-    Buffer.contents result
-  end
-  else word
+  fun word ->
+    if (not (has_one first word 0)) || stays word 0 then word
+    else begin
+      let result = Buffer.create (2 * String.length word) in
+      change result word 0;
+      Buffer.contents result
+    end

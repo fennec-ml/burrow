@@ -111,7 +111,9 @@ static enum outcome step(table *t, state *s, value fold, raw doc) {
   raw v = doc;
   int kind = Tag_val(fold), c;
   if (kind == COUNT) { s->total.sum += Long_val(Field(fold, 0)); s->total.ints++; return DONE; }
-  if (!at_path(Field(fold, 0), &v)) return GIVEN_UP;
+  value path = Field(fold, 0);
+  if (kind >= MIN) path = Is_some(path) ? Some_val(path) : 0; /* the whole document */
+  if (!at_path(path, &v)) return GIVEN_UP;
   if (v.type == ABSENT) v.type = NOTHING;
   switch (kind) {
     case SUM: case AVERAGE: return add_number(&s->total, v);

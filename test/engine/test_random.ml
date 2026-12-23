@@ -60,8 +60,22 @@ let rec condition () : Bson.t =
   | 16 -> d [ ("$nin", l (List.init (Random.int 3) (fun _ -> scalar ()))) ]
   | _ -> d [ ("$not", d [ ("$gt", scalar ()) ]) ]
 
+(* what an expression compares with a constant, on either side of it *)
+let rec expression depth : Bson.t =
+  let path = s ("$" ^ field ()) and constant v = d [ ("$literal", v) ] in
+  match Random.int (if depth = 0 then 8 else 11) with
+  | 0 -> d [ ("$in", l [ path; constant (l (List.init (Random.int 4) (fun _ -> value ()))) ]) ]
+  | 1 -> d [ ("$not", l [ expression 0 ]) ]
+  | 8 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> expression (depth - 1)))) ]
+  | 9 | 10 -> d [ ("$and", l (List.init (1 + Random.int 3) (fun _ -> expression (depth - 1)))) ]
+  | _ ->
+    let operator = pick [ "$eq"; "$eq"; "$ne"; "$lt"; "$lte"; "$gt"; "$gte" ] and other = constant (if Random.int 4 = 0 then value () else scalar ()) in
+    d [ (operator, l (if Random.bool () then [ path; other ] else [ other; path ])) ]
+
 let rec selector depth : Bson.t =
-  match if depth = 0 then 0 else Random.int 9 with
+  match if depth = 0 then Random.int 7 else Random.int 9 with
+  | 0 -> d [ ("$expr", expression 1) ]
+  | 1 -> d [ (field (), condition ()); ("$expr", expression 1) ]
   | 7 -> d [ ("$or", l (List.init (1 + Random.int 3) (fun _ -> selector (depth - 1)))) ]
   | 8 -> d [ ("$and", l [ selector (depth - 1); selector (depth - 1) ]) ]
   | _ -> d (uniq (List.init (1 + Random.int 3) (fun _ -> (field (), condition ()))))
@@ -103,7 +117,7 @@ let index_sets : (string * (Engine.t -> Engine.collection -> unit)) list =
     set "compound" [ on [ ("a", up); ("b", down) ]; on [ ("b", up); ("c", up); ("a", down) ] ];
     set "long compound" [ on [ ("a", down); ("b.k", up); ("c", down); ("_id", up) ]; on [ ("c", up); ("b.m", down); ("b.k", up); ("a.k", up) ] ];
     set "nested" [ on [ ("a.k", up); ("a.m", up) ]; on [ ("b.k", down); ("b.m", up); ("c", up) ]; on [ ("b.m", up); ("a", up) ] ];
-    set "sparse" [ on ~sparse:true [ ("a", up) ]; on ~sparse:true [ ("b", up); ("c", up) ] ];
+    set "sparse" [ on ~sparse:true [ ("a", up) ]; on ~sparse:true [ ("b", up); ("c", up) ]; on ~sparse:true [ ("b.k", up) ] ];
     set "dotted" [ on [ ("a.k", up) ]; on [ ("b.k", up); ("b.m", down) ]; on [ ("a.0", up) ] ];
     set "partial"
       [ on ~partial:(d [ ("b", d [ ("$gte", i 2) ]) ]) [ ("a", up) ]; on ~partial:(d [ ("c", d [ ("$exists", Bool true) ]) ]) [ ("c", up); ("a", up) ] ] ]
@@ -263,13 +277,72 @@ let values_of_fields indexes ~arrays =
         (* which of equal numbers it is depends on the index *)
         if not (List.equal (fun a b -> Bson.compare a b = 0) expected got) then
           fail (Printf.sprintf "%s of %s\nengine: %s\nmemory: %s\n" key (Bson.to_string q) (Bson.to_string (l got)) (Bson.to_string (l expected)));
-        match Engine.plan db ~distinct:key c q with Some plan when plan.each > 0 -> 1 | _ -> 0
+        match Engine.plan db ~single:(Query.Grouping.of_values key) c q with Some plan when plan.each > 0 -> 1 | _ -> 0
       in
       List.fold_left (fun n () -> n + asked ()) 0 (List.init 100 ignore))
+
+(* One document of each group is found by jumps as well. The same is asked of a collection that has no index, so all of it is read there. How
+   often it was by jumps is the result. *)
+let groups indexes ~arrays =
+  with_db (fun db ->
+      Random.init 2;
+      let c = Engine.collection db "t" and plain = Engine.collection db "plain" in
+      indexes db c;
+      let few () : Bson.t =
+        match Random.int 8 with 0 -> Null | 1 -> Float (pick [ 1.; 2. ]) | 2 -> d [ ("k", pick [ i 1; Null ]) ] | 3 when arrays -> l [ i 1; i 2 ] | _ -> i (Random.int 3)
+      in
+      let add n =
+        let doc = d (("_id", if n mod 10 = 0 then s (string_of_int n) else i n) :: some_fields few) in
+        if Result.is_ok (try_ (fun () -> Engine.insert db c doc)) then ignore (Engine.insert db plain doc)
+      in
+      List.iter add (List.init 1200 Fun.id);
+      let names = [ "a"; "b"; "c"; "a.k"; "b.k"; "b.m" ] in
+      let direction () = pick [ up; down ] and path name = s ("$" ^ name) and stage name v = d [ (name, v) ] in
+      let by_id = List.sort (fun a b -> Bson.compare (Option.get (Bson.get a "_id")) (Option.get (Bson.get b "_id"))) in
+      let asked () =
+        let by = List.sort_uniq compare (List.init (1 + Random.int 2) (fun _ -> pick names)) and other = pick names in
+        let output () = pick [ s "$$ROOT"; path (pick names); d [ ("at", path other); ("id", s "$_id") ] ] in
+        (* the [_id] at the end, so that there is only one right order *)
+        let rest = (if List.mem other by then [] else [ (other, direction ()) ]) @ [ ("_id", direction ()) ] in
+        let all_by = let dir = direction () in List.map (fun name -> (name, dir)) by in
+        let sorted = stage "$sort" (d (if Random.int 3 = 0 then rest else all_by @ rest)) in
+        let one name = (name, stage (pick [ "$first"; "$first"; "$last" ]) (output ())) in
+        let before, folds =
+          let count = ("n", if Random.bool () then stage "$sum" (i (1 + Random.int 3)) else stage "$count" (d [])) in
+          match Random.int 11 with
+          | 0 -> ([], [])
+          | 7 -> ([ stage "$sort" (d [ ("$natural", direction ()) ]) ], [ one "x" ])
+          | 8 | 9 -> ([], [ count ])
+          | 10 -> ([], [ ("x", stage (pick [ "$min"; "$max" ]) (path other)); count ])
+          | 1 -> ([ stage "$sort" (d all_by) ], [])
+          | 2 -> ([], [ ("x", stage (pick [ "$top"; "$bottom" ]) (d [ ("sortBy", d rest); ("output", output ()) ])) ])
+          | 3 -> ([], [ ("x", stage (pick [ "$min"; "$max" ]) (path other)) ])
+          | 4 -> ([ sorted ], [ one "x"; count ])
+          | 5 -> ([ sorted ], [ one "x"; one "y" ])
+          | _ -> ([ sorted ], [ one "x" ])
+        in
+        let id = match by with [ name ] when Random.bool () -> path name | _ -> d (List.mapi (fun n name -> (Printf.sprintf "k%d" n, path name)) by) in
+        let q = if Random.bool () then all else selector 1 in
+        let stages = (if q = all then [] else [ stage "$match" q ]) @ before @ [ stage "$group" (d (("_id", id) :: folds)) ] in
+        let work = Effort.make () in
+        (* which of equal numbers it is depends on the index, if any document will do *)
+        let same = if before = [] || folds = [] then fun a b -> Bson.compare a b = 0 else Bson.same in
+        match try_ (fun () -> by_id (Engine.aggregate db plain stages)) with
+        | Error _ -> 0
+        | Ok whole ->
+          let ours = by_id (Engine.aggregate ~effort:work db c stages) in
+          if not (List.equal same ours whole) then
+            fail (Printf.sprintf "%s\nby an index:\n%s\nall read:\n%s\n" (Bson.to_string (l stages)) (show_docs ours) (show_docs whole));
+          if Effort.documents work < 300 then 1 else 0
+      in
+      List.fold_left (fun n () -> n + asked ()) 0 (List.init 200 ignore))
 
 let () =
   List.iter
     (fun (name, indexes) ->
+      test_unit ("one of each group, " ^ name) (fun () ->
+          let jumps = groups indexes ~arrays:false + groups indexes ~arrays:true in
+          check (Printf.sprintf "%d by jumps" jumps) (jumps >= 10));
       test_unit ("values of fields, " ^ name) (fun () ->
           let jumps = values_of_fields indexes ~arrays:false + values_of_fields indexes ~arrays:true in
           check (Printf.sprintf "%d by jumps" jumps) (jumps >= 10));

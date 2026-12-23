@@ -56,7 +56,11 @@ let ensure_index ?partial ?expire_after ?options ?collation t ~name ~keys ~uniqu
   changing t (fun s ->
       let { Vars.collation; _ } = Vars.within s.collation said in
       let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options ?collation keys in
-      if Key.known spec (specs s) then s else { s with indexes = Some (Indexes.add s.indexes spec (Docs.to_seq (Fun.const true) s.docs)) })
+      if Key.known spec (specs s) then s
+      else begin
+        Key.check_number ~of_:"a collection in memory" ~before:(1 + List.length (specs s)) [ spec ];
+        { s with indexes = Some (Indexes.add s.indexes spec (Docs.to_seq (Fun.const true) s.docs)) }
+      end)
 
 let drop_index t ~name = changing t (fun s -> { s with indexes = Option.bind s.indexes (fun i -> Indexes.drop i name) })
 let indexes t = specs (Atomic.get t.state)
@@ -68,14 +72,15 @@ let key_of s id = Key_codec.encode (Collation.entry s.collation id)
 let place_of s id = Entries.find (key_of s id) s.ids
 
 (* where the documents of these ids are, if a selector says so *)
-let rec by_id s (node : Matcher.node) =
+let rec by_id s (node : Selector.node) =
   let place id = Entries.find (Key_codec.encode id) s.ids in
   match node with
   | Field ("_id", c) -> (
-    match Matcher.values ?collation:s.collation c with
+    match Selector.values ?collation:s.collation c with
     | Some [ id ] -> Some (Option.to_list (place id))
     | ids -> Option.map (fun ids -> List.sort_uniq Int.compare (List.filter_map place ids)) ids)
   | And l -> List.find_map (by_id s) l
+  | Doc { known = Some node; _ } -> by_id s node
   | _ -> None
 
 let look ?(reading = true) ?scored s selector order ~wanted : Indexes.found =
@@ -170,7 +175,7 @@ let distinct t ~key ?selector ?collation () =
 (* ---- writing ------------------------------------------------------------------------ *)
 
 let ensure_collation t spec =
-  let collation = Collation.of_bson spec in
+  let collation = Collation.of_collection spec in
   let is_new s = s.version = 0 in
   changing t (fun s ->
       if is_new s || Collation.same s.collation collation then { s with collation }
@@ -375,17 +380,27 @@ let observe cur ?(added = fun _ -> ()) ?(changed = fun _ _ -> ()) ?(removed = fu
 
 (* The collation is one for all that a pipeline reads, whatever the default of another collection is. *)
 let aggregate ?others ?collation t stages =
-  let vars = Vars.within (Atomic.get t.state).collation (Vars.make ?collation []) in
-  let vars = { vars with said = true } in
-  let of_find coll asked = { coll; asked; query = Observer.query ~vars ?collation:(Atomic.get coll.state).collation asked } in
+  let vars = { (Vars.within (Atomic.get t.state).collation (Vars.make ?collation [])) with said = true } in
   let pipeline = Aggregate.compile ~vars ~indexes:(indexes t) stages in
-  let first, rest = Aggregate.split pipeline in
-  let scored cur scored = { cur with query = { cur.query with scored } } in
-  let look other name selector () = let c = other name in window (Atomic.get c.state) (scored (of_find c (Backend.query ~selector ())) true) () in
-  let read = Option.map (fun other ?only:_ -> look other) others in
-  let of_other = Option.map (fun other name -> indexes (other name)) others in
-  let cur = of_find t (Backend.query ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit ()) in
-  let docs = lazy (Aggregate.run ?read ?indexes:of_other rest (window (state cur) (scored cur (Aggregate.scored rest)))) in
+  let over host ?conditions ?into ~vars coll pipeline =
+    let first, rest = Aggregate.split ~host ?conditions pipeline and s = Atomic.get coll.state in
+    let query = Backend.query ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit () in
+    let query = { (Observer.query ~vars ?collation:s.collation query) with scored = Aggregate.scored rest } in
+    Aggregate.run ~host ?into rest (Seq.map snd (placed s query))
+  in
+  let with_others other =
+    let rec host : Aggregate.host =
+      { run =
+          (fun ~vars name ->
+            let coll = other name in
+            fun ?asked conditions stages out -> ignore (over host ~conditions ~into:out ~vars coll (Aggregate.part ?asked ~vars stages)));
+        indexes = (fun name -> let coll = other name in Key.id_in (Atomic.get coll.state).collation :: indexes coll);
+        view = Fun.const [];
+        pace = None }
+    in
+    host
+  in
+  let docs = lazy (over (Option.fold ~none:Aggregate.nobody ~some:with_others others) ~vars t pipeline) in
   match Aggregate.output pipeline with
   | None -> Lazy.force docs
   | Some o ->

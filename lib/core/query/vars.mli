@@ -6,7 +6,8 @@
     ]} *)
 
 type t = {
-  named : (string * Bson.t ref) list;  (** variables, as [$lookup] gives them to its pipeline. The first with a name counts. *)
+  named : Bson.t ref Map.Make(String).t;  (** variables, as [$lookup] gives them to its pipeline *)
+  fixed : bool;  (** they keep the values that they have as long as anybody uses what is compiled with them, so that they are constants *)
   collation : Collation.t option;  (** what texts are compared by, and [None] for their bytes *)
   said : bool;  (** the query says which one, so that it does not matter what its collection has *)
   scored : bool;  (** see {!Scored} *)
@@ -15,7 +16,8 @@ type t = {
 val none : t
 
 val make : ?collation:Bson.t -> (string * Bson.t ref) list -> t
-(** @raise Refused.Refused for a collation that is none *)
+(** Of variables with the same name the last one counts.
+    @raise Refused.Refused for a collation that is none *)
 
 val collated : Bson.t option -> t -> t
 (** With the collation that a query says, if it says one. As with MongoDB [{}] says nothing, and [{locale: "simple"}] says that there is
@@ -25,4 +27,6 @@ val within : Collation.t option -> t -> t
 (** In a collection with this one, which counts where the query says none. *)
 
 val and_ : (string * Bson.t ref) list -> t -> t
-(** With these variables before the others. *)
+(** With these variables, and in the place of those that have the same names. *)
+
+val find : t -> string -> Bson.t ref option

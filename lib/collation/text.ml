@@ -1,4 +1,13 @@
-(* the characters of a text: composed ones taken apart, and U+FFFD for what is none *)
+(* Bytes that are no character count as one, up to as many as the first of them says that belong together. *)
+let unreadable text i =
+  let first = Char.code text.[i] in
+  let more = if first < 0xc0 || first >= 0xfe then 0 else if first < 0xe0 then 1 else if first < 0xf0 then 2 else if first < 0xf8 then 3 else if first < 0xfc then 4 else 5 in
+  let rec go n = if n <= more && i + n < String.length text && Char.code text.[i + n] land 0xc0 = 0x80 then go (n + 1) else n in
+  go 1
+
+(* The characters of a text: composed ones taken apart, and U+FFFD for what is none. ICU keeps an order for the composed ones as well, which
+   does not know what a mark after them makes of them: there ċ with a grave accent in Lithuanian and ơ with a circumflex in Vietnamese differ
+   from the same text written apart. Here they are the same, and as ICU has it written apart. *)
 let characters order text =
   let all = Array.make (2 * String.length text) 0 and n = ref 0 in
   let put c = all.(!n) <- c; incr n in
@@ -16,7 +25,7 @@ let characters order text =
         if s mod 28 > 0 then put (0x11a7 + (s mod 28))
       end
       else put c;
-      go (i + Uchar.utf_decode_length d)
+      go (i + if Uchar.utf_decode_is_valid d then Uchar.utf_decode_length d else unreadable text i)
     end
   in
   go 0;

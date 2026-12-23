@@ -10,18 +10,6 @@ static int usable(MDB_txn *txn, MDB_dbi table) {
   return txn->mt_flags & MDB_TXN_BLOCKED ? MDB_BAD_TXN : MDB_SUCCESS;
 }
 
-/* As LMDB compares them. Few keys are longer than 16 bytes, and those are looked at by eight. */
-static inline int compare(const MDB_val *key, const MDB_node *node) {
-  size_t n = key->mv_size, m = NODEKSZ(node);
-  bytes a = key->mv_data, b = NODEKEY(node);
-  if (n >= 8 && m >= 8) {
-    uint64_t x = load_big(a), y = load_big(b);
-    if (x == y && n == m && n <= 16) x = load_big(a + n - 8), y = load_big(b + n - 8);
-    if (x != y || (n == m && n <= 16)) return (x > y) - (x < y);
-  }
-  return compare_text(a, n, b, m);
-}
-
 static int read_node(MDB_cursor *c, MDB_node *node, entry *e) {
   e->key = (MDB_val){ NODEKSZ(node), NODEKEY(node) };
   if (F_ISSET(node->mn_flags, F_BIGDATA)) return mdb_node_read(c, node, &e->data);
@@ -51,24 +39,29 @@ static void enter(walk *w, int first) {
   w->more = w->backwards ? w->at == 0 : w->end == n;
 }
 
-int walk_start(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards) {
-  int rc = usable(txn, table);
-  if (rc != MDB_SUCCESS) return rc;
-  w->lo = lo;
-  w->hi = hi;
-  w->backwards = backwards;
-  w->at = w->end = w->more = 0;
-  mdb_cursor_init(Cursor(w), txn, table, NULL);
-  if (backwards) rc = mdb_page_search(Cursor(w), &w->hi, hi.mv_data ? 0 : MDB_PS_LAST);
-  else rc = mdb_page_search(Cursor(w), &w->lo, lo.mv_size ? 0 : MDB_PS_FIRST);
-  if (rc == MDB_SUCCESS) enter(w, 1);
-  return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
+/* to the leaf beside this one */
+static int step(walk *w) {
+  MDB_cursor *c = Cursor(w);
+  const int leaf = c->mc_top;
+  int level = leaf - 1;
+  while (level >= 0 && (w->backwards ? c->mc_ki[level] == 0 : c->mc_ki[level] + 1u >= NUMKEYS(c->mc_pg[level]))) level--;
+  if (level < 0) return MDB_NOTFOUND;
+  if (w->left-- == 0) return MDB_CORRUPTED;
+  c->mc_ki[level] += w->backwards ? -1 : 1;
+  for (int rc; level < leaf; level++) {
+    MDB_page *below;
+    if ((rc = page_of_tree(c, NODEPGNO(NODEPTR(c->mc_pg[level], c->mc_ki[level])), &below)) != MDB_SUCCESS) return rc;
+    if (IS_LEAF(below) != (level + 1 == leaf)) return MDB_CORRUPTED;
+    c->mc_pg[level + 1] = below;
+    c->mc_ki[level + 1] = w->backwards ? NUMKEYS(below) - 1 : 0;
+  }
+  return MDB_SUCCESS;
 }
 
 /* to the next leaf, if this one is done */
 static int go_on(walk *w) {
   while (w->at >= w->end && w->more) {
-    int rc = mdb_cursor_sibling(Cursor(w), !w->backwards);
+    int rc = step(w);
     if (rc == MDB_SUCCESS) enter(w, 0);
     else {
       w->more = 0;
@@ -76,6 +69,34 @@ static int go_on(walk *w) {
     }
   }
   return MDB_SUCCESS;
+}
+
+/* From the root. If all of the leaf there is before the range, the next one has to begin in it. Otherwise who goes on behind the last key that he has
+   would come there again and again. */
+static int begin(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards) {
+  MDB_cursor *c = Cursor(w);
+  int rc = usable(txn, table);
+  if (rc != MDB_SUCCESS) return rc;
+  w->lo = lo;
+  w->hi = hi;
+  w->backwards = backwards;
+  w->at = w->end = w->more = 0;
+  mdb_cursor_init(c, txn, table, NULL);
+  if (backwards) rc = mdb_page_search(c, &w->hi, hi.mv_data ? 0 : MDB_PS_LAST);
+  else rc = mdb_page_search(c, &w->lo, lo.mv_size ? 0 : MDB_PS_FIRST);
+  if (rc != MDB_SUCCESS) return rc == MDB_NOTFOUND ? MDB_SUCCESS : rc;
+  enter(w, 1);
+  if (w->at < w->end || !w->more) return MDB_SUCCESS;
+  if ((rc = go_on(w)) != MDB_SUCCESS || w->at >= w->end) return rc;
+  const MDB_page *leaf = c->mc_pg[c->mc_top];
+  const int is_in = backwards ? compare(&hi, NODEPTR(leaf, NUMKEYS(leaf) - 1)) > 0 : compare(&lo, NODEPTR(leaf, 0)) <= 0;
+  return is_in ? MDB_SUCCESS : MDB_CORRUPTED;
+}
+
+/* A way comes to a leaf by a step or from the root, and each time to one that is farther on. */
+int walk_start(walk *w, MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, int backwards) {
+  w->left = 2 * txn->mt_next_pgno;
+  return begin(w, txn, table, lo, hi, backwards);
 }
 
 /* so many of what is left of the leaf */
@@ -88,11 +109,13 @@ static uint32_t taken(walk *w, size_t most) {
 }
 
 int walk_next(walk *w, entry *into, uint32_t room, uint32_t *n) {
+  MDB_cursor *c = Cursor(w);
+  const MDB_page *last = c->mc_pg[c->mc_top];
   int rc = go_on(w);
   *n = 0;
   if (rc != MDB_SUCCESS || w->at >= w->end) return rc;
-  MDB_cursor *c = Cursor(w);
   MDB_page *leaf = c->mc_pg[c->mc_top];
+  if (leaf != last && !(w->backwards ? are_in_order(leaf, last, OF_TABLES) : are_in_order(last, leaf, OF_TABLES))) return MDB_CORRUPTED;
   uint32_t many = taken(w, room), from = w->backwards ? w->end + many - 1 : w->at - many;
   for (uint32_t i = 0; i < many; i++)
     if ((rc = read_node(c, NODEPTR(leaf, w->backwards ? from - i : from + i), &into[i])) != MDB_SUCCESS) return rc;
@@ -125,7 +148,8 @@ int walk_to(walk *w, MDB_val key, int *far) {
   }
   w->at = w->end;
   if (!w->more) return MDB_SUCCESS;
-  return w->backwards ? walk_start(w, c->mc_txn, c->mc_dbi, w->lo, key, 1) : walk_start(w, c->mc_txn, c->mc_dbi, key, w->hi, 0);
+  if (w->left-- == 0) return MDB_CORRUPTED;
+  return w->backwards ? begin(w, c->mc_txn, c->mc_dbi, w->lo, key, 1) : begin(w, c->mc_txn, c->mc_dbi, key, w->hi, 0);
 }
 
 int walk_around(const walk *w, entry *first, entry *last) {
@@ -177,11 +201,19 @@ int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n
    step at the same time: what the next step needs of all of them is on its way when the first one comes to it. */
 
 /* The entry looked for is among the [among] from [at] on. [first] and [last] are the ends of the key, eight bytes each. */
-typedef struct { MDB_page *page; uint32_t at, among; uint64_t first, last; } search;
+typedef struct { MDB_page *page; pgno_t number; uint32_t at, among; uint64_t first, last; } search;
 
 static void await(const void *p) {
   __builtin_prefetch(p);
   __builtin_prefetch((const char *)p + 64);
+}
+
+/* The document has pages of its own. */
+static void await_pages(const MDB_cursor *c, const MDB_node *node) {
+  const MDB_env *env = c->mc_txn->mt_env;
+  pgno_t page;
+  memcpy(&page, NODEDATA(node), sizeof page);
+  await(env->me_map + page * env->me_psize);
 }
 
 /* Whether the node is not after the key. Most keys are of 8 to 16 bytes, and then there is no branch that could be guessed
@@ -194,9 +226,10 @@ static inline uint32_t reached(const search *s, const MDB_val *key, const MDB_no
 }
 
 /* [at] becomes the last entry of the page that is not after the key, or the first one if all are */
-static void in_page(search *s, const entry *wanted, uint32_t n) {
+static int in_page(const MDB_cursor *c, search *s, const entry *wanted, uint32_t n, int leaves) {
   uint32_t most = 0;
   for (uint32_t i = 0; i < n; i++) {
+    if (IS_LEAF(s[i].page) != leaves || !is_still(c, s[i].page, s[i].number)) return MDB_CORRUPTED;
     s[i].at = 0;
     s[i].among = NUMKEYS(s[i].page);
     if (s[i].among > most) most = s[i].among;
@@ -210,6 +243,7 @@ static void in_page(search *s, const entry *wanted, uint32_t n) {
       s[i].among -= half;
       if (s[i].among > 1) await(NODEPTR(s[i].page, s[i].at + s[i].among / 2));
     }
+  return MDB_SUCCESS;
 }
 
 static int look_up(finder *f, entry *wanted, uint32_t n) {
@@ -219,19 +253,25 @@ static int look_up(finder *f, entry *wanted, uint32_t n) {
   for (uint32_t i = 0; i < n; i++) {
     const MDB_val *key = &wanted[i].key;
     s[i].page = c->mc_pg[0];
+    s[i].number = c->mc_db->md_root;
     if (key->mv_size >= 8) s[i].first = load_big(key->mv_data), s[i].last = load_big((bytes)key->mv_data + key->mv_size - 8);
   }
-  while (IS_BRANCH(s[0].page)) { /* all leaves are equally deep; the first entry of a branch has no key, and is before all */
-    in_page(s, wanted, n);
+  for (int above = c->mc_db->md_depth - 1; above > 0; above--) { /* the first entry of a branch has no key, and is before all */
+    if ((rc = in_page(c, s, wanted, n, 0)) != MDB_SUCCESS) return rc;
     for (uint32_t i = 0; i < n; i++) {
-      if ((rc = MDB_PAGE_GET(c, NODEPGNO(NODEPTR(s[i].page, s[i].at)), 1, &s[i].page)) != MDB_SUCCESS) return rc;
+      s[i].number = NODEPGNO(NODEPTR(s[i].page, s[i].at));
+      if ((rc = place_of_page(c, s[i].number, &s[i].page)) != MDB_SUCCESS) return rc;
       await(s[i].page);
     }
   }
-  in_page(s, wanted, n);
+  if ((rc = in_page(c, s, wanted, n, 1)) != MDB_SUCCESS) return rc;
   for (uint32_t i = 0; i < n; i++) {
-    MDB_node *node = NUMKEYS(s[i].page) ? NODEPTR(s[i].page, s[i].at) : NULL;
-    if (!node || compare(&wanted[i].key, node) != 0) wanted[i].data = (MDB_val){ 0, NULL };
+    const MDB_node *node = NODEPTR(s[i].page, s[i].at);
+    if (F_ISSET(node->mn_flags, F_BIGDATA)) await_pages(c, node);
+  }
+  for (uint32_t i = 0; i < n; i++) {
+    MDB_node *node = NODEPTR(s[i].page, s[i].at);
+    if (compare(&wanted[i].key, node) != 0) wanted[i].data = (MDB_val){ 0, NULL };
     else if ((rc = read_node(c, node, &wanted[i])) != MDB_SUCCESS) return rc;
     else await(wanted[i].data.mv_data);
   }

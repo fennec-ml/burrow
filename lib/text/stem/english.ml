@@ -105,16 +105,19 @@ let step_5 r1 r2 word =
   else if ends word "ll" (at + 1) && at >= r2 then upto word at
   else word
 
+let mark = consonants ~first:"y" ~after:"y" vowels
+let unmark = vowels_again "Y"
+
 let stem word =
   match irregular word with
   | Some stem -> stem
   | None when letters word < 3 -> word
   | None ->
       let word = if word.[0] = '\'' then from word 1 else word in
-      let marked = consonants ~first:"y" ~after:"y" vowels word in
+      let marked = mark word in
       let r1, r2 = regions marked in
       let stem = step_1a marked in
       let stem =
         if is_done_after_plural stem then stem else step_1b r1 stem |> step_1c |> step_2 r1 |> step_3 r1 r2 |> step_4 r2 |> step_5 r1 r2
       in
-      if marked = word then stem else vowels_again "Y" stem
+      if marked == word then stem else unmark stem

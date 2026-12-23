@@ -48,10 +48,7 @@ let prepare t db = ignore (prepared t db)
 let most = 1000
 
 (* Who profiles does not hear of a full disk here, for whoever writes next does. *)
-let write t (db, documents) =
-  match prepared t db with
-  | e, c -> ignore (Engine.insert_many e ~ordered:false c documents)
-  | exception (Refused.Refused _ | Engine.Closed | Store.(Full_disk | Disk_failed _)) -> ()
+let write t = Hearer.contained (fun (db, documents) -> let e, c = prepared t db in ignore (Engine.insert_many e ~ordered:false c documents))
 
 let write_batch t batch =
   let all = List.of_seq (Queue.to_seq batch.documents) in

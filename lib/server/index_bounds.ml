@@ -29,10 +29,10 @@ let of_type : int -> Bson.t = function
   | 127 -> Max_key
   | _ -> Null
 
-let rec of_condition : Matcher.condition -> Bson.t list = function
+let rec of_condition : Selector.condition -> Bson.t list = function
   | Eq (Array []) -> [ Array []; Path.empty ]
   | Eq (Array (first :: _) as v) -> [ v; first ]
-  | Eq v | Lt v | Lte v | Gt v | Gte v -> [ v ]
+  | Eq v | Lt v | Lte v | Gt v | Gte v | Beyond { bound = v; _ } -> [ v ]
   | Type codes -> List.map of_type codes
   | Mod _ -> [ numbers ]
   | Bits _ -> [ numbers; bytes ]
@@ -48,14 +48,15 @@ let rec of_condition : Matcher.condition -> Bson.t list = function
   | Collated { keys; _ } -> of_condition keys
   | Size _ | Place _ | Near _ | Never -> []
 
-and of_test : Matcher.test -> Bson.t list = function
-  | At { condition; _ } -> of_condition condition
+and of_test : Selector.test -> Bson.t list = function
+  | At { condition; _ } | Value { condition; _ } -> of_condition condition
   | All tests | Any tests | Not_all tests | None_of tests -> List.concat_map of_test tests
   | Whole _ -> []
 
-let rec named : Matcher.node -> Bson.t list = function
+let rec named : Selector.node -> Bson.t list = function
   | Field (_, condition) -> of_condition condition
   | And nodes | Or nodes | Nor nodes -> List.concat_map named nodes
+  | Doc { known = Some node; _ } -> named node
   | Text _ | Doc _ -> []
 
 (* ---- where they lie --------------------------------------------------------------------------------------------- *)

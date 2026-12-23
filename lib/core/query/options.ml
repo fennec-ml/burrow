@@ -48,12 +48,19 @@ let constant ?vars code e =
 let check_collection stage name =
   if name = "" || name.[0] = '.' then refuse 73 "%s: '%s' is no name for a collection" stage name
 
-let rec mentions names (v : Bson.t) =
+let rec mentions vars (v : Bson.t) =
   match v with
-  | String s -> String.starts_with ~prefix:"$$" s && List.mem (Path.top (String.sub s 2 (String.length s - 2))) names
-  | Array l -> List.exists (mentions names) l
-  | Document fields -> List.exists (fun (_, v) -> mentions names v) fields
+  | String s -> String.starts_with ~prefix:"$$" s && Option.is_some (Vars.find vars (Path.top (String.sub s 2 (String.length s - 2))))
+  | Array l -> List.exists (mentions vars) l
+  | Document fields -> List.exists (fun (_, v) -> mentions vars v) fields
   | _ -> false
+
+let rec is_steady : Bson.t -> bool = function
+  | Array l -> List.for_all is_steady l
+  | Document fields ->
+    let is_fresh name = List.mem name [ "$rand"; "$sample"; "$sampleRate"; "$createObjectId"; "$createUUID" ] in
+    List.for_all (fun (name, v) -> (not (is_fresh name)) && is_steady v) fields
+  | _ -> true
 
 type lets = { named : (string * Bson.t ref) list; bind : Bson.t -> unit }
 

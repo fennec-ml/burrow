@@ -59,12 +59,17 @@ let%test_unit "options that nobody knows are mistakes in a server's address too"
     (fun options -> if not (refused ("mongodb://h/?" ^ options)) then failwith options)
     [ "tsl=true"; "w=1&maxPoolSise=5"; "maxPoolSize=-1"; "waitQueueTimeoutMS=soon"; "connectTimeoutMS="; "proxyHost=there" ]
 
+let%test_unit "and the mistake is named" =
+  match parse "mongodb://ops:pass@h/shop?w=1&maxPoolSise=5" with
+  | Error why -> Hunt_unit.check why (Hunt_unit.contains why "maxPoolSise")
+  | Ok _ -> failwith "it is none"
+
 let%test_unit "what is wrong is told without the login" =
   List.iter
     (fun address ->
       match parse address with
       | Error why when Hunt_unit.contains why "secret" -> failwith why
       | _ -> ())
-    [ "burrow://ops:secret/x"; "mongodb://ops:p@h?secret=1@h/x"; "burow://ops:secret@h/x" ]
+    [ "burrow://ops:secret/x"; "mongodb://ops:p@h?secret=1@h/x"; "mongodb://ops:pass?secret"; "burow://ops:secret@h/x" ]
 
 let () = exit (Hunt_unit.run ())

@@ -46,7 +46,8 @@ let element (primary, weights) =
 
 (* ---- ideographs ------------------------------------------------------------------ *)
 
-(* those that have a weight of their own each, in their order, with what else has one between them *)
+(* those that have a weight of their own each, in their order, with what else has one between them: a text of several characters, which is
+   among the letters, leaves its place empty *)
 let sorted said =
   let primary = function _, [ (p, _) ] -> p | _ -> 0 in
   let is_usual weights = weights land 0xffff3fff = Elements.common in
@@ -60,7 +61,10 @@ let sorted said =
     let last = List.fold_left Int.max first all in
     let is_among = function ([ _ ] | [ 0xfdd0; _ ]), [ (p, w) ] -> first <= p && p <= last && is_usual w | _ -> false in
     let own, letters = List.partition is_among said in
-    (Some (first lsr 24, List.map fst (List.sort (fun a b -> Int.compare (primary a) (primary b)) own)), letters)
+    let taken = List.map primary own in
+    let is_name = function (_ :: _ :: _, (p, _) :: _) -> first < p && p < last && not (List.mem p taken) | _ -> false in
+    let names = List.map (fun (_, elements) -> ([], [ List.hd elements ])) (List.filter is_name letters) in
+    (Some (first lsr 24, List.map fst (List.sort (fun a b -> Int.compare (primary a) (primary b)) (own @ names))), letters)
   | _ -> (None, said)
 
 let show_sorted order texts =
@@ -69,6 +73,7 @@ let show_sorted order texts =
     | [ c ] :: rest ->
       let last, after = run c rest in
       if last - c >= 2 then (show order c, 2) :: ("-", 1) :: (show order last, 2) :: go after else (show order c, 2) :: go rest
+    | [] :: rest -> ("_", 1) :: go rest
     | text :: rest -> (String.concat "" (List.map (show order) text), 8) :: go rest
     | [] -> []
   in
@@ -119,12 +124,12 @@ let usual settings =
 let like = function Some name -> Printf.sprintf " ~like:%S" name | None -> ""
 
 let language base ~name ~settings ~like:other (t : Learning.t) =
-  let composed = composed base in
+  let composed = composed base and said = Learning.said t in
   let ideographs, letters =
-    match sorted t.said with
+    match sorted said with
     | Some (first, texts), letters -> (Printf.sprintf "\n    ~ideographs:(Sorted { first = 0x%x; text =\n    %s })" first (literal (show_sorted base texts)), letters)
     | None, _ -> (
-      match by_reading t.order t.said with
+      match by_reading t.order said with
       | [], letters -> ("", letters)
       | words, letters -> (Printf.sprintf "\n    ~ideographs:(By_reading\n    %s)" (literal words), letters))
   in

@@ -14,8 +14,15 @@ val plan : _ Catalog.work -> Catalog.collection -> Store.db -> Query.Matcher.t -
 val choose : _ Catalog.work -> Catalog.collection -> Store.db -> Query.Matcher.t -> Query.Sorter.t -> reading:bool -> wanted:int -> t
 (** A plan that is followed now. *)
 
-val one_of_each : _ Catalog.work -> Catalog.collection -> Store.db -> ?collation:Query.Collation.t -> Query.Matcher.t -> string -> plan option
+val followed : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> plan -> t
+(** The same for one that was made by {!plan}. *)
+
+val one_of_each :
+  _ Catalog.work -> Catalog.collection -> Store.db -> ?collation:Query.Collation.t -> Query.Matcher.t -> Query.Grouping.single -> other:plan -> plan option
 (** See {!Query.Plan.one_of_each}. *)
+
+val expected : _ Catalog.work -> Store.db -> plan -> int
+(** About how many entries or records it leads to. *)
 
 val again : _ Catalog.work -> Catalog.collection -> plan -> t
 (** To go on with a plan that was made before. *)
@@ -35,10 +42,13 @@ val explain : _ Catalog.work -> Catalog.collection -> Store.db -> plan -> Bson.t
 val one_id : t -> string option
 (** The key of the one document that it is about. *)
 
+val whole : plan -> int
+(** Keys that are as long as that may have lost their end, see {!Burrow_raw.Scan.how}. *)
+
 val scan : _ Catalog.work -> Store.db -> ?at_once:int -> t -> Burrow_raw.Scan.t * (unit -> unit)
 (** What it leads to, see {!Store.scan}. *)
 
-val test : t -> Query.Matcher.t -> Query.Matcher.test option
+val test : t -> Query.Matcher.t -> Query.Selector.test option
 (** What is to be asked of the documents that a scan leads to, or nothing if they are those that match. *)
 
 val nearest :

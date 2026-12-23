@@ -10,7 +10,7 @@
    asks often. */
 enum answer { NO, YES, MAYBE };
 
-/* [test] is a Matcher.test */
+/* [test] is a Selector.test */
 enum answer passes(value test, raw doc);
 
 #endif

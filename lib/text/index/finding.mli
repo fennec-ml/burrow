@@ -8,7 +8,7 @@ type query = {
 }
 
 val all : query -> scored:bool -> Query.Text_index.reading
-(** In the order in which they came. *)
+(** In the order in which they came. But where there are phrases the documents come first that have all their words, for most of the others are read in vain. *)
 
 val best : query -> Query.Text_index.reading
 (** The best first. *)

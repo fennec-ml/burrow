@@ -44,7 +44,7 @@ val also : t -> (unit -> unit) -> unit
 (** To be called by {!step} too, a few thousand times a second. *)
 
 val end_ : t -> int -> string -> unit
-(** The command ends at its next step with this error. *)
+(** The command ends at its next step with this error, or as soon as it begins. *)
 
 val in_turn : t -> ((unit -> unit) -> 'a) -> 'a
 (** For what has to wait before it can begin: the function is given another one, to call when its turn has come. If the time

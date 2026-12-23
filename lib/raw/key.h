@@ -18,6 +18,9 @@ void turn_around(buffer *b, size_t from);
    nested too deeply. */
 bytes behind(bytes p, bytes end, uint8_t turn);
 
+/* Whether a value that begins with this byte is null, or stands for nothing: a key does not tell them apart. */
+static inline int is_null(uint8_t first, uint8_t turn) { return (first ^ turn) == 2 || (first ^ turn) == 3; }
+
 /* What a sort goes by: of each field the least value at its path, or the greatest and all bytes turned around. Which elements
    belong together, if there are arrays in two fields, and what a number in a path means in one, is for Path.tuples to say. */
 int encode_for_sort(buffer *b, value fields, raw doc, value plain);

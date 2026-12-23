@@ -26,17 +26,20 @@ let document vocabulary fields doc found =
     in
     Words.iter ~apostrophe:language.apostrophe text word;
     if !length > 0 then begin
-      let whole = !length = 1 && String.equal (String.lowercase_ascii (Words.text_of text)) !last_word.stem in
-      strings := { Score.weight; length = !length; whole } :: !strings;
+      let whole = !length = 1 && String.starts_with ~prefix:(Term.of_stem (String.lowercase_ascii (Words.text_of text))) !last_word.key in
+      strings := Score.string_ ~weight ~length:!length ~whole :: !strings;
       this := Vocabulary.new_string vocabulary
     end
   in
   Fields.iter fields doc string;
   let strings = Array.of_list (List.rev !strings) in
   let longest = first + Score.longest strings in
-  let tell (word : Vocabulary.word) =
-    let is_usual = word.times = 1 && word.string = longest && word.before = [] in
-    found word (if is_usual then [] else List.rev ((word.string - first, word.times) :: word.before))
+  let places (word : Vocabulary.word) : Postings.places =
+    if word.string = longest && word.before = [] then if word.times = 1 then Postings.once else { longest = word.times; others = [] }
+    else
+      let of_longest, others = List.partition (fun (string, _) -> string = longest - first) ((word.string - first, word.times) :: word.before) in
+      { longest = List.fold_left (fun _ (_, times) -> times) 0 of_longest; others = List.rev others }
   in
+  let tell word = found word (places word) in
   List.iter tell !words;
   { strings; odd = !odd; languages = !languages }

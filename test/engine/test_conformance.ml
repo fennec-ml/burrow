@@ -93,6 +93,17 @@ let%test_unit "stages" =
       compare (Answers.ask "stages" (Answers.aggregate_of (kind db) collection));
       ignore (others : Engine.collection))
 
+let%test_unit "joins" =
+  let names = List.map fst (Bson.fields (Lazy.force Answers.documents)) in
+  let fields name = Option.value ~default:[] (List.assoc_opt name Answers.looked_for) in
+  List.iter
+    (fun (what, _) ->
+      with_db (fun db ->
+          let fill name = (name, filled db name ~indexes:(List.assoc what (kinds (fields name)))) in
+          let all = List.map fill names in
+          Option.iter (fun why -> fail (what ^ ": " ^ why)) (Answers.differences (Answers.ask "joins" (Answers.aggregate_of (kind db) (fun name -> List.assoc name all))))))
+    (kinds [])
+
 let%test_unit "$out and $merge" =
   with_db (fun db ->
       let from = filled db "docs" and target = Engine.collection db "target" in

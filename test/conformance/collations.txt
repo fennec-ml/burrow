@@ -1,0 +1,1044 @@
+# Whole commands about how texts are compared, one after the other in one database. Of an answer that is an error there is its number, and of the others nothing
+# that differs from one time or machine to the next. What the orders of the languages are is asked in languages.txt.
+
+# ---- what a collation is
+{"insert": "one", "documents": [{"_id": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"find": "one", "collation": {"locale": "en"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "simple", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": "en"}
+=> {"error":{"$numberInt":"14"}}
+{"find": "one", "collation": ["en"]}
+=> {"error":{"$numberInt":"14"}}
+{"find": "one", "collation": {"strength": 2}}
+=> {"error":{"$numberInt":"40414"}}
+{"find": "one", "collation": {"locale": "en", "nope": 1}}
+=> {"error":{"$numberInt":"40415"}}
+{"find": "one", "collation": {"locale": 1}}
+=> {"error":{"$numberInt":"14"}}
+{"find": "one", "collation": {"locale": ""}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "xx"}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "en_US"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en-US"}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "en_us"}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "EN"}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "en_XX"}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "de@collation=phonebook"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "de@collation=xx"}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "zh"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "strength": 0}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "en", "strength": 6}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "en", "strength": 2.5}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "strength": "2"}}
+=> {"error":{"$numberInt":"14"}}
+{"find": "one", "collation": {"locale": "en", "strength": {"$numberLong": "2"}}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "caseLevel": 1}}
+=> {"error":{"$numberInt":"14"}}
+{"find": "one", "collation": {"locale": "en", "caseLevel": true}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "caseFirst": "upper"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "caseFirst": "Upper"}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "en", "caseFirst": "upper", "strength": 2}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "en", "caseFirst": "upper", "strength": 2, "caseLevel": true}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "numericOrdering": true}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "numericOrdering": "yes"}}
+=> {"error":{"$numberInt":"14"}}
+{"find": "one", "collation": {"locale": "en", "alternate": "shifted"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "alternate": "ignored"}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "en", "maxVariable": "space"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "maxVariable": "symbol"}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "en", "normalization": true}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "backwards": true}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "backwards": true, "strength": 1}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "da", "strength": 2}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "fr_CA", "strength": 1}}
+=> {"error":{"$numberInt":"2"}}
+{"find": "one", "collation": {"locale": "en", "version": "57.1"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "one", "collation": {"locale": "en", "version": "58.0"}}
+=> {"error":{"$numberInt":"161"}}
+{"find": "one", "collation": {"locale": "en", "version": 57}}
+=> {"error":{"$numberInt":"14"}}
+
+# ---- in full, with what is usual in the language
+{"create": "in_0", "collation": {"locale": "en"}}
+=> {}
+{"listCollections": 1, "filter": {"name": "in_0"}}
+=> {"cursor":{"firstBatch":[{"name":"in_0","type":"collection","options":{"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}}]}}
+{"create": "in_1", "collation": {"locale": "da"}}
+=> {}
+{"listCollections": 1, "filter": {"name": "in_1"}}
+=> {"cursor":{"firstBatch":[{"name":"in_1","type":"collection","options":{"collation":{"locale":"da","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"da","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}}]}}
+{"create": "in_2", "collation": {"locale": "fr_CA"}}
+=> {}
+{"listCollections": 1, "filter": {"name": "in_2"}}
+=> {"cursor":{"firstBatch":[{"name":"in_2","type":"collection","options":{"collation":{"locale":"fr_CA","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":true,"version":"57.1"}},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"fr_CA","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":true,"version":"57.1"}}}]}}
+{"create": "in_3", "collation": {"locale": "th"}}
+=> {}
+{"listCollections": 1, "filter": {"name": "in_3"}}
+=> {"cursor":{"firstBatch":[{"name":"in_3","type":"collection","options":{"collation":{"locale":"th","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"th","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}}]}}
+{"create": "in_4", "collation": {"locale": "mt", "strength": 1, "caseLevel": true}}
+=> {}
+{"listCollections": 1, "filter": {"name": "in_4"}}
+=> {"cursor":{"firstBatch":[{"name":"in_4","type":"collection","options":{"collation":{"locale":"mt","caseLevel":true,"caseFirst":"off","strength":{"$numberInt":"1"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"mt","caseLevel":true,"caseFirst":"off","strength":{"$numberInt":"1"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}}]}}
+{"create": "in_5", "collation": {"strength": 2, "locale": "vi"}}
+=> {}
+{"listCollections": 1, "filter": {"name": "in_5"}}
+=> {"cursor":{"firstBatch":[{"name":"in_5","type":"collection","options":{"collation":{"locale":"vi","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"vi","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}}]}}
+{"create": "in_6", "collation": {"locale": "simple"}}
+=> {}
+{"listCollections": 1, "filter": {"name": "in_6"}}
+=> {"cursor":{"firstBatch":[{"name":"in_6","type":"collection","options":{},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"}}]}}
+{"createIndexes": "in_1", "indexes": [{"key": {"a": 1}, "name": "its"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"createIndexes": "in_1", "indexes": [{"key": {"a": 1}, "name": "said", "collation": {"locale": "da"}}]}
+=> {"numIndexesBefore":{"$numberInt":"2"},"numIndexesAfter":{"$numberInt":"3"},"createdCollectionAutomatically":false}
+{"listIndexes": "in_1"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"da","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"its","collation":{"locale":"da","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"said","collation":{"locale":"da","caseLevel":false,"caseFirst":"upper","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]}}
+{"insert": "in_1", "documents": [{"_id": 1, "a": "b"}, {"_id": 2, "a": "a"}, {"_id": 3, "a": "B"}, {"_id": 4, "a": "A"}]}
+=> {"n":{"$numberInt":"4"}}
+{"find": "in_1", "filter": {}, "projection": {"_id": 1}, "sort": {"a": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "in_1", "filter": {}, "projection": {"_id": 1}, "sort": {"a": 1}, "collation": {"locale": "da"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"1"}}]}}
+{"create": "in_1", "collation": {"locale": "da", "caseFirst": "off"}}
+=> {}
+{"create": "in_1", "collation": {"locale": "da", "caseFirst": "upper"}}
+=> {"error":{"$numberInt":"48"}}
+
+# ---- in a selector
+{"insert": "c", "documents": [{"_id": 1, "a": "apple", "n": 1, "t": ["red", "Green"], "d": {"x": "Q"}}, {"_id": 2, "a": "Apple", "n": 2, "t": ["RED"], "d": {"x": "q"}}, {"_id": 3, "a": "banana", "n": 3, "t": []}, {"_id": 4, "a": "Äpple", "n": 4}, {"_id": 5, "a": "APPLE", "n": 5, "t": ["blue", "Red", "red"]}, {"_id": 6, "a": 7}, {"_id": 7}, {"_id": 8, "a": null}, {"_id": 9, "a": {"x": "q"}}, {"_id": 10, "a": ["q", "Apple"]}]}
+=> {"n":{"$numberInt":"10"}}
+{"find": "c", "filter": {"a": "APPLE"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"a": {"$eq": "aPPLE"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"a": {"$ne": "APPLE"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}},{"_id":{"$numberInt":"9"}}]}}
+{"find": "c", "filter": {"a": {"$gt": "APPLE"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"a": {"$gte": "APPLE"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"a": {"$lt": "Banana"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"a": {"$lte": "BANANA"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"a": {"$in": ["BANANA", "APPLE", 7]}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"a": {"$nin": ["BANANA", "apple"]}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}},{"_id":{"$numberInt":"9"}}]}}
+{"find": "c", "filter": {"a": {"$not": {"$gt": "apple"}}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}},{"_id":{"$numberInt":"9"}}]}}
+{"find": "c", "filter": {"a": {"x": "Q"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"9"}}]}}
+{"find": "c", "filter": {"d": {"x": "q"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "c", "filter": {"d.x": "Q"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "c", "filter": {"t": ["RED", "green"]}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "c", "filter": {"t": {"$all": ["RED", "GREEN"]}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "c", "filter": {"t": {"$in": ["GREEN"]}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "c", "filter": {"t": {"$elemMatch": {"$gte": "red", "$lt": "s"}}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"t": {"$elemMatch": {"$eq": "BLUE"}}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"t.0": "RED"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "c", "filter": {"t": {"$size": 1}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}}]}}
+{"find": "c", "filter": {"$or": [{"a": "BANANA"}, {"d.x": "Q"}]}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "c", "filter": {"$nor": [{"a": "APPLE"}]}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}},{"_id":{"$numberInt":"9"}}]}}
+{"find": "c", "filter": {"a": {"$regex": "^APPLE$"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"a": {"$regex": "^APPLE$", "$options": "i"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"a": {"$type": "string"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"$expr": {"$eq": ["$a", "APPLE"]}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"$expr": {"$gt": ["$a", "APPLE"]}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"9"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"$jsonSchema": {"properties": {"a": {"enum": ["apple", "banana"]}}}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"7"}}]}}
+{"find": "c", "filter": {"a": {"$gt": {"x": "P"}}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"9"}}]}}
+{"find": "c", "filter": {"a": {"$lt": ["r"]}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"a": null}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}}]}}
+{"find": "c", "filter": {"a": {"$exists": false}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"7"}}]}}
+{"find": "c", "filter": {"a": "APPLE"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"a": {"$lt": "Apple"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"a": "APPLE"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"a": {"$lt": "Apple"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"a": "APPLE"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"a": {"$lt": "Apple"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "c", "filter": {"a": "APPLE"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"a": {"$lt": "Apple"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "c", "filter": {"a": "APPLE"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 1, "caseLevel": true}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"5"}}]}}
+{"find": "c", "filter": {"a": {"$lt": "Apple"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 1, "caseLevel": true}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+
+# ---- what is found, and in what order
+{"find": "c", "filter": {}, "projection": {"_id": 1}, "sort": {"a": 1, "_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"10"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"9"}}]}}
+{"find": "c", "filter": {}, "projection": {"_id": 1}, "sort": {"a": -1, "_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"9"}},{"_id":{"$numberInt":"10"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}}]}}
+{"find": "c", "filter": {}, "projection": {"_id": 1}, "sort": {"d.x": 1, "_id": -1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"10"}},{"_id":{"$numberInt":"9"}},{"_id":{"$numberInt":"8"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"1"}}]}}
+{"find": "c", "filter": {}, "projection": {"_id": 1}, "sort": {"t": 1, "_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}},{"_id":{"$numberInt":"9"}},{"_id":{"$numberInt":"10"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}}
+{"find": "c", "filter": {}, "projection": {"_id": 1}, "sort": {"t": -1, "_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"}},{"_id":{"$numberInt":"9"}},{"_id":{"$numberInt":"10"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "c", "filter": {}, "projection": {"_id": 1}, "sort": {"a": 1, "_id": 1}, "skip": 4, "limit": 3, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"10"}}]}}
+{"find": "c", "filter": {"t": "RED"}, "projection": {"t.$": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"t":["red"]},{"_id":{"$numberInt":"2"},"t":["RED"]},{"_id":{"$numberInt":"5"},"t":["Red"]}]}}
+{"find": "c", "filter": {"_id": {"$lte": 5}}, "projection": {"t": {"$elemMatch": {"$eq": "RED"}}}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"t":["red"]},{"_id":{"$numberInt":"2"},"t":["RED"]},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"},"t":["Red"]}]}}
+{"find": "c", "filter": {"_id": {"$lte": 5}}, "projection": {"_id": 1, "same": {"$eq": ["$a", "APPLE"]}}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"same":true},{"_id":{"$numberInt":"2"},"same":true},{"_id":{"$numberInt":"3"},"same":false},{"_id":{"$numberInt":"4"},"same":false},{"_id":{"$numberInt":"5"},"same":true}]}}
+{"count": "c", "query": {"a": "APPLE"}, "collation": {"locale": "en", "strength": 2}}
+=> {"n":{"$numberInt":"4"}}
+{"count": "c", "query": {"a": "APPLE"}, "skip": 1, "limit": 5, "collation": {"locale": "en", "strength": 2}}
+=> {"n":{"$numberInt":"3"}}
+{"count": "c", "query": {"a": "APPLE"}}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "each", "documents": [{"_id": 1, "a": "b"}, {"_id": 2, "a": "A"}, {"_id": 3, "a": "a"}, {"_id": 4, "a": "B"}, {"_id": 5, "a": "á"}, {"_id": 6, "a": 5}, {"_id": 7, "a": 5.0}, {"_id": 8, "a": null}, {"_id": 9, "a": {"k": "x"}}, {"_id": 10, "a": {"k": "X"}}, {"_id": 11, "a": ["C", "c", "A"]}]}
+=> {"n":{"$numberInt":"11"}}
+{"distinct": "each", "key": "a"}
+=> {"values":[null,{"$numberInt":"5"},"A","B","C","a","b","c","á",{"k":"X"},{"k":"x"}]}
+{"distinct": "each", "key": "a", "collation": {"locale": "en", "strength": 2}}
+=> {"values":[null,{"$numberInt":"5"},"A","á","b","C",{"k":"x"}]}
+{"distinct": "each", "key": "a", "collation": {"locale": "en", "strength": 1}}
+=> {"values":[null,{"$numberInt":"5"},"A","b","C",{"k":"x"}]}
+{"distinct": "each", "key": "a.k", "collation": {"locale": "en", "strength": 2}}
+=> {"values":["x"]}
+{"distinct": "each", "key": "a", "query": {"a": {"$gte": "B"}}, "collation": {"locale": "en", "strength": 2}}
+=> {"values":["A","b","C"]}
+
+# ---- in expressions
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$eq": ["a", "A"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":true}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$ne": ["a", "A"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":false}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$cmp": ["a", "B"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"-1"}}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$cmp": ["B", "a"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"1"}}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$lt": ["a", "B"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":true}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$gte": ["A", "a"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":true}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$eq": [{"x": "a"}, {"x": "A"}]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":true}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$eq": [["a"], ["A"]]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":true}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$in": ["a", ["b", "A"]]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":true}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$indexOfArray": [["b", "A", "a"], "a"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"1"}}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$indexOfArray": [["b", "A", "a"], "a", 2]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"}}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$max": ["a", "B", "b"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":"B"}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$min": ["B", "A", "a"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":"A"}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$setEquals": [["a", "b"], ["B", "A", "a"]]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":true}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$setIsSubset": [["a"], ["A", "b"]]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":true}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$setUnion": [["b", "A", "c", "a"], ["B", "D", "d"]]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":["A","b","c","D"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$setIntersection": [["b", "A", "c", "a"], ["B", "a", "C"]]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":["A","b","c"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$setDifference": [["b", "A", "c", "a", "Q", "q"], ["B"]]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":["A","c","Q"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$sortArray": {"input": ["b", "A", "a", "B"], "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":["A","a","b","B"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$sortArray": {"input": [{"x": "b", "n": 1}, {"x": "A", "n": 2}, {"x": "a", "n": 3}], "sortBy": {"x": 1, "n": -1}}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":[{"x":"a","n":{"$numberInt":"3"}},{"x":"A","n":{"$numberInt":"2"}},{"x":"b","n":{"$numberInt":"1"}}]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$sortArray": {"input": ["b", "A", "a", "B"], "sortBy": -1}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":["b","B","A","a"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$switch": {"branches": [{"case": {"$eq": ["a", "A"]}, "then": "the same"}], "default": "another"}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":"the same"}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$filter": {"input": ["a", "b", "A"], "cond": {"$eq": ["$$this", "A"]}}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":["a","A"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$reduce": {"input": ["b", "A"], "initialValue": "c", "in": {"$min": ["$$value", "$$this"]}}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":"A"}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$cond": [{"$in": ["X", ["x"]]}, 1, 2]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"1"}}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$maxN": {"input": ["a", "B", "c"], "n": 2}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":["c","B"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$minN": {"input": ["C", "b", "A"], "n": 2}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":["A","b"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$strcasecmp": ["a", "B"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"-1"}}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$indexOfCP": ["bA", "a"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"-1"}}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$indexOfBytes": ["bA", "a"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"-1"}}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$split": ["bAc", "a"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":["bAc"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$replaceAll": {"input": "bAc", "find": "a", "replacement": "x"}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":"bAc"}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$regexMatch": {"input": "A", "regex": "a"}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":false}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$trim": {"input": "AaA", "chars": "a"}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":"AaA"}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$arrayToObject": [[["a", 1], ["A", 2]]]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"v":{"a":{"$numberInt":"1"},"A":{"$numberInt":"2"}}}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$eq": ["a", "A"]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"v":false}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$setUnion": [["b", "A"], ["a"]]}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"v":["A","a","b"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$eq": ["a", "á"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 1}}
+=> {"cursor":{"firstBatch":[{"v":true}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$setUnion": [["b", "A"], ["á"]]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 1}}
+=> {"cursor":{"firstBatch":[{"v":["A","b"]}]}}
+{"aggregate": "one", "pipeline": [{"$project": {"_id": 0, "v": {"$cmp": ["co-op", "coop"]}}}], "cursor": {}, "collation": {"locale": "en", "strength": 1}}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"-1"}}]}}
+
+# ---- in the stages of a pipeline
+{"insert": "s", "documents": [{"_id": 1, "k": "b", "n": 1}, {"_id": 2, "k": "A", "n": 2}, {"_id": 3, "k": "a", "n": 3}, {"_id": 4, "k": "B", "n": 4}, {"_id": 5, "k": "c", "n": 5}, {"_id": 6, "n": 6}, {"_id": 7, "k": ["A", "x"], "n": 7}, {"_id": 8, "k": ["a", "X"], "n": 8}]}
+=> {"n":{"$numberInt":"8"}}
+{"aggregate": "s", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "n": {"$sum": {"$multiply": ["$n", "$n"]}}}}, {"$sort": {"n": 1}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":"A","n":{"$numberInt":"13"}},{"_id":"b","n":{"$numberInt":"17"}},{"_id":"c","n":{"$numberInt":"25"}},{"_id":null,"n":{"$numberInt":"36"}},{"_id":["A","x"],"n":{"$numberInt":"113"}}]}}
+{"aggregate": "s", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": "$k", "n": {"$sum": {"$multiply": ["$n", "$n"]}}}}, {"$sort": {"n": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"b","n":{"$numberInt":"1"}},{"_id":"A","n":{"$numberInt":"4"}},{"_id":"a","n":{"$numberInt":"9"}},{"_id":"B","n":{"$numberInt":"16"}},{"_id":"c","n":{"$numberInt":"25"}},{"_id":null,"n":{"$numberInt":"36"}},{"_id":["A","x"],"n":{"$numberInt":"49"}},{"_id":["a","X"],"n":{"$numberInt":"64"}}]}}
+{"aggregate": "s", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": {"k": "$k"}, "n": {"$push": "$n"}}}, {"$sort": {"n": 1}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"k":"b"},"n":[{"$numberInt":"1"},{"$numberInt":"4"}]},{"_id":{"k":"A"},"n":[{"$numberInt":"2"},{"$numberInt":"3"}]},{"_id":{"k":"c"},"n":[{"$numberInt":"5"}]},{"_id":{"k":null},"n":[{"$numberInt":"6"}]},{"_id":{"k":["A","x"]},"n":[{"$numberInt":"7"},{"$numberInt":"8"}]}]}}
+{"aggregate": "s", "pipeline": [{"$sort": {"_id": 1}}, {"$group": {"_id": null, "set": {"$addToSet": "$k"}}}, {"$project": {"set": {"$sortArray": {"input": "$set", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":null,"set":["A","b","c",["A","x"]]}]}}
+{"aggregate": "s", "pipeline": [{"$sort": {"_id": 1}}, {"$match": {"n": {"$lte": 5}}}, {"$group": {"_id": null, "first": {"$first": "$k"}, "top": {"$top": {"sortBy": {"k": 1, "n": 1}, "output": "$n"}}, "bottom": {"$bottomN": {"n": 2, "sortBy": {"k": 1, "n": 1}, "output": "$n"}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":null,"first":"b","top":{"$numberInt":"2"},"bottom":[{"$numberInt":"4"},{"$numberInt":"5"}]}]}}
+{"aggregate": "s", "pipeline": [{"$match": {"n": {"$in": [1, 2, 5]}}}, {"$group": {"_id": null, "least": {"$min": "$k"}, "most": {"$max": "$k"}, "two": {"$minN": {"input": "$k", "n": 2}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":null,"least":"A","most":"c","two":["A","b"]}]}}
+{"aggregate": "s", "pipeline": [{"$match": {"n": {"$lte": 5}}}, {"$sort": {"k": 1, "n": -1}}, {"$project": {"k": 1}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"},"k":"a"},{"_id":{"$numberInt":"2"},"k":"A"},{"_id":{"$numberInt":"4"},"k":"B"},{"_id":{"$numberInt":"1"},"k":"b"},{"_id":{"$numberInt":"5"},"k":"c"}]}}
+{"aggregate": "s", "pipeline": [{"$sort": {"_id": 1}}, {"$match": {"n": {"$lte": 5}}}, {"$bucket": {"groupBy": "$k", "boundaries": ["A", "B", "D"], "output": {"n": {"$push": "$n"}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":"A","n":[{"$numberInt":"2"},{"$numberInt":"3"}]},{"_id":"B","n":[{"$numberInt":"1"},{"$numberInt":"4"},{"$numberInt":"5"}]}]}}
+{"aggregate": "s", "pipeline": [{"$sort": {"_id": 1}}, {"$match": {"n": {"$lte": 5}}}, {"$bucketAuto": {"groupBy": "$k", "buckets": 2, "output": {"n": {"$push": "$n"}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"min":"A","max":"c"},"n":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"}]},{"_id":{"min":"c","max":"c"},"n":[{"$numberInt":"5"}]}]}}
+{"aggregate": "s", "pipeline": [{"$sort": {"_id": 1}}, {"$match": {"n": {"$lte": 5}}}, {"$sortByCount": "$k"}, {"$sort": {"count": -1, "_id": 1}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":"A","count":{"$numberInt":"2"}},{"_id":"b","count":{"$numberInt":"2"}},{"_id":"c","count":{"$numberInt":"1"}}]}}
+{"aggregate": "s", "pipeline": [{"$sort": {"_id": 1}}, {"$unwind": "$k"}, {"$match": {"k": "X"}}, {"$project": {"k": 1}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"7"},"k":"x"},{"_id":{"$numberInt":"8"},"k":"X"}]}}
+{"aggregate": "s", "pipeline": [{"$match": {"n": {"$lte": 5}}}, {"$setWindowFields": {"partitionBy": "$k", "sortBy": {"n": 1}, "output": {"all": {"$sum": "$n"}, "first": {"$first": "$n"}}}}, {"$sort": {"_id": 1}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"k":"b","n":{"$numberInt":"1"},"all":{"$numberInt":"5"},"first":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"A","n":{"$numberInt":"2"},"all":{"$numberInt":"5"},"first":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"k":"a","n":{"$numberInt":"3"},"all":{"$numberInt":"5"},"first":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"},"k":"B","n":{"$numberInt":"4"},"all":{"$numberInt":"5"},"first":{"$numberInt":"1"}},{"_id":{"$numberInt":"5"},"k":"c","n":{"$numberInt":"5"},"all":{"$numberInt":"5"},"first":{"$numberInt":"5"}}]}}
+{"aggregate": "s", "pipeline": [{"$match": {"n": {"$lte": 5}}}, {"$setWindowFields": {"sortBy": {"k": 1}, "output": {"rank": {"$rank": {}}, "dense": {"$denseRank": {}}, "least": {"$min": "$k"}, "set": {"$addToSet": "$k"}}}}, {"$project": {"rank": 1, "dense": 1, "n": {"$size": "$set"}}}, {"$sort": {"_id": 1}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"rank":{"$numberInt":"3"},"dense":{"$numberInt":"2"},"n":{"$numberInt":"3"}},{"_id":{"$numberInt":"2"},"rank":{"$numberInt":"1"},"dense":{"$numberInt":"1"},"n":{"$numberInt":"3"}},{"_id":{"$numberInt":"3"},"rank":{"$numberInt":"1"},"dense":{"$numberInt":"1"},"n":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"},"rank":{"$numberInt":"3"},"dense":{"$numberInt":"2"},"n":{"$numberInt":"3"}},{"_id":{"$numberInt":"5"},"rank":{"$numberInt":"5"},"dense":{"$numberInt":"3"},"n":{"$numberInt":"3"}}]}}
+{"aggregate": "s", "pipeline": [{"$match": {"n": {"$lte": 5}}}, {"$facet": {"same": [{"$match": {"k": "A"}}, {"$sort": {"_id": 1}}, {"$project": {"_id": 1}}], "count": [{"$match": {"k": {"$gt": "a"}}}, {"$count": "n"}]}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"same":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}}],"count":[{"n":{"$numberInt":"3"}}]}]}}
+{"aggregate": "s", "pipeline": [{"$match": {"k": "A"}}, {"$count": "n"}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"4"}}]}}
+{"aggregate": "s", "pipeline": [{"$redact": {"$cond": [{"$eq": ["$k", "A"]}, "$$KEEP", "$$PRUNE"]}}, {"$sort": {"_id": 1}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"k":"A","n":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"k":"a","n":{"$numberInt":"3"}}]}}
+{"aggregate": 1, "pipeline": [{"$documents": [{"k": "a"}, {"k": "B"}, {"k": "A"}]}, {"$match": {"k": "A"}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"k":"a"},{"k":"A"}]}}
+
+# ---- across collections, by the collation of the operation
+{"insert": "l", "documents": [{"_id": 1, "k": "a"}, {"_id": 2, "k": "B"}, {"_id": 3}]}
+=> {"n":{"$numberInt":"3"}}
+{"create": "r", "collation": {"locale": "en", "strength": 2}}
+=> {}
+{"insert": "r", "documents": [{"_id": 1, "k": "A", "to": "B"}, {"_id": 2, "k": "b", "to": "C"}, {"_id": 3, "k": "a", "to": "b"}, {"_id": 4, "k": "c", "to": "A"}, {"_id": 5}]}
+=> {"n":{"$numberInt":"5"}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "localField": "k", "foreignField": "k", "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"1"},{"$numberInt":"3"}]},{"_id":{"$numberInt":"2"},"with":[{"$numberInt":"2"}]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"5"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "let": {"k": "$k"}, "pipeline": [{"$match": {"$expr": {"$eq": ["$k", "$$k"]}}}, {"$sort": {"_id": 1}}], "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"1"},{"$numberInt":"3"}]},{"_id":{"$numberInt":"2"},"with":[{"$numberInt":"2"}]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"5"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "pipeline": [{"$match": {"k": "A"}}, {"$sort": {"_id": 1}}], "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"1"},{"$numberInt":"3"}]},{"_id":{"$numberInt":"2"},"with":[{"$numberInt":"1"},{"$numberInt":"3"}]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"1"},{"$numberInt":"3"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "localField": "k", "foreignField": "k", "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"2"},"with":[]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"5"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "let": {"k": "$k"}, "pipeline": [{"$match": {"$expr": {"$eq": ["$k", "$$k"]}}}, {"$sort": {"_id": 1}}], "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"2"},"with":[]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"5"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "pipeline": [{"$match": {"k": "A"}}, {"$sort": {"_id": 1}}], "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"2"},"with":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"1"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "localField": "k", "foreignField": "k", "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"2"},"with":[]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"5"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "let": {"k": "$k"}, "pipeline": [{"$match": {"$expr": {"$eq": ["$k", "$$k"]}}}, {"$sort": {"_id": 1}}], "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"2"},"with":[]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"5"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "pipeline": [{"$match": {"k": "A"}}, {"$sort": {"_id": 1}}], "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"2"},"with":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"1"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "localField": "k", "foreignField": "k", "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"2"},"with":[]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"5"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "let": {"k": "$k"}, "pipeline": [{"$match": {"$expr": {"$eq": ["$k", "$$k"]}}}, {"$sort": {"_id": 1}}], "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"2"},"with":[]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"5"}]}]}}
+{"aggregate": "l", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "r", "pipeline": [{"$match": {"k": "A"}}, {"$sort": {"_id": 1}}], "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"2"},"with":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"1"}]}]}}
+{"aggregate": "r", "pipeline": [{"$sort": {"_id": 1}}, {"$lookup": {"from": "l", "localField": "k", "foreignField": "k", "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"2"},"with":[{"$numberInt":"2"}]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"4"},"with":[]},{"_id":{"$numberInt":"5"},"with":[{"$numberInt":"3"}]}]}}
+{"aggregate": "l", "pipeline": [{"$match": {"_id": 1}}, {"$graphLookup": {"from": "r", "startWith": "$k", "connectFromField": "to", "connectToField": "k", "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"}]}]}}
+{"aggregate": "l", "pipeline": [{"$match": {"_id": 1}}, {"$graphLookup": {"from": "r", "startWith": "$k", "connectFromField": "to", "connectToField": "k", "as": "with"}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"2"},{"$numberInt":"3"}]}]}}
+{"aggregate": "l", "pipeline": [{"$match": {"_id": 1}}, {"$graphLookup": {"from": "r", "startWith": "$k", "connectFromField": "to", "connectToField": "k", "as": "with", "restrictSearchWithMatch": {"to": {"$ne": "C"}}}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"1"},{"$numberInt":"3"}]}]}}
+{"aggregate": "l", "pipeline": [{"$match": {"k": "A"}}, {"$unionWith": {"coll": "r", "pipeline": [{"$match": {"k": "A"}}, {"$sort": {"_id": 1}}]}}, {"$project": {"k": 1}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"k":"a"},{"_id":{"$numberInt":"1"},"k":"A"},{"_id":{"$numberInt":"3"},"k":"a"}]}}
+{"aggregate": "l", "pipeline": [{"$match": {"k": "A"}}, {"$unionWith": {"coll": "r", "pipeline": [{"$match": {"k": "A"}}, {"$sort": {"_id": 1}}]}}, {"$project": {"k": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"k":"A"}]}}
+
+# ---- written into a collection
+{"insert": "m", "documents": [{"_id": 1, "k": "A", "n": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"createIndexes": "m", "indexes": [{"key": {"k": 1}, "name": "k", "unique": true}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"aggregate": "l", "pipeline": [{"$match": {"k": {"$exists": true}}}, {"$project": {"_id": 0, "k": 1, "n": {"$literal": 9}}}, {"$merge": {"into": "m", "on": "k"}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"error":{"$numberInt":"51183"}}
+{"dropIndexes": "m", "index": "k"}
+=> {"nIndexesWas":{"$numberInt":"2"}}
+{"createIndexes": "m", "indexes": [{"key": {"k": 1}, "name": "k", "collation": {"locale": "en", "strength": 2}, "unique": true}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"aggregate": "l", "pipeline": [{"$match": {"k": {"$exists": true}}}, {"$project": {"_id": 0, "k": 1, "n": {"$literal": 9}}}, {"$merge": {"into": "m", "on": "k"}}], "cursor": {}}
+=> {"error":{"$numberInt":"51183"}}
+{"aggregate": "l", "pipeline": [{"$match": {"k": {"$exists": true}}}, {"$project": {"_id": 0, "k": 1, "n": {"$literal": 9}}}, {"$merge": {"into": "m", "on": "k"}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "m", "sort": {"k": 1}, "projection": {"_id": 0}}
+=> {"cursor":{"firstBatch":[{"k":"B","n":{"$numberInt":"9"}},{"k":"a","n":{"$numberInt":"9"}}]}}
+{"aggregate": "l", "pipeline": [{"$match": {"k": {"$exists": true}}}, {"$project": {"_id": 0, "k": 1, "n": {"$literal": 9}}}, {"$merge": {"into": "m", "on": "k", "whenMatched": [{"$set": {"same": {"$eq": ["$k", "a"]}}}], "whenNotMatched": "fail"}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "m", "sort": {"k": 1}, "projection": {"_id": 0}}
+=> {"cursor":{"firstBatch":[{"k":"B","n":{"$numberInt":"9"},"same":false},{"k":"a","n":{"$numberInt":"9"},"same":true}]}}
+{"aggregate": "r", "pipeline": [{"$match": {"k": "A"}}, {"$out": "out"}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[]}}
+{"listCollections": 1, "filter": {"name": "out"}}
+=> {"cursor":{"firstBatch":[{"name":"out","type":"collection","options":{},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"}}]}}
+{"find": "out", "filter": {"k": "a"}, "sort": {"_id": 1}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}}]}}
+
+# ---- what is changed
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"a": "X"}, "u": {"$set": {"n": 1}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}],"n":{"$numberInt":"1"}}]}}
+{"update": "u", "updates": [{"q": {"a": "X"}, "u": {"$set": {"n": 2}}}]}
+=> {"n":{"$numberInt":"0"},"nModified":{"$numberInt":"0"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}],"n":{"$numberInt":"1"}}]}}
+{"update": "u", "updates": [{"q": {"a": "X"}, "u": {"$set": {"a": "X"}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"X","t":["Red","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}],"n":{"$numberInt":"1"}}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$pull": {"t": "red"}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["green","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$pullAll": {"t": ["RED", "BLUE"]}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["green"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$pull": {"o": {"k": "A"}}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","green","RED","blue"],"o":[{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$pull": {"t": {"$in": ["GREEN"]}}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$pull": {"t": {"$gte": "GREEN"}}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$addToSet": {"t": "BLUE"}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$addToSet": {"t": {"$each": ["BLACK", "black", "Red"]}}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","green","RED","blue","BLACK"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$addToSet": {"o": {"k": "B", "n": 3}}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$min": {"a": "X"}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$max": {"a": "X"}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$max": {"a": "Y"}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"Y","t":["Red","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$push": {"t": {"$each": ["Alpha"], "$sort": 1}}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Alpha","blue","green","Red","RED"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$push": {"o": {"$each": [], "$sort": {"k": -1}}}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","green","RED","blue"],"o":[{"k":"b","n":{"$numberInt":"3"}},{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}}]}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": [{"$set": {"same": {"$eq": ["$a", "X"]}, "t": {"$setUnion": ["$t", ["GREEN"]]}}}], "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["blue","green","Red"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"3"}}],"same":true}]}}
+{"delete": "u", "deletes": [{"q": {}, "limit": 0}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "u", "documents": [{"_id": 1, "a": "x", "t": ["Red", "green", "RED", "blue"], "o": [{"k": "a", "n": 1}, {"k": "A", "n": 2}, {"k": "b", "n": 3}]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "u", "updates": [{"q": {"o.k": "B"}, "u": {"$set": {"o.$.n": 9}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["Red","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"9"}}]}]}}
+{"update": "u", "updates": [{"q": {"t": "RED"}, "u": {"$set": {"t.$": "first"}}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["first","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"1"}},{"k":"A","n":{"$numberInt":"2"}},{"k":"b","n":{"$numberInt":"9"}}]}]}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$set": {"o.$[x].n": 0}}, "arrayFilters": [{"x.k": "A"}], "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["first","green","RED","blue"],"o":[{"k":"a","n":{"$numberInt":"0"}},{"k":"A","n":{"$numberInt":"0"}},{"k":"b","n":{"$numberInt":"9"}}]}]}}
+{"update": "u", "updates": [{"q": {"_id": 1}, "u": {"$set": {"t.$[x]": "y"}}, "arrayFilters": [{"x": "BLUE"}], "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","t":["first","green","RED","y"],"o":[{"k":"a","n":{"$numberInt":"0"}},{"k":"A","n":{"$numberInt":"0"}},{"k":"b","n":{"$numberInt":"9"}}]}]}}
+{"update": "u", "updates": [{"q": {"a": "X"}, "u": {"a": "z"}, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "u", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"z"}]}}
+{"update": "u", "updates": [{"q": {"a": "Q"}, "u": {"$set": {"n": 1}, "$setOnInsert": {"_id": 5}}, "upsert": true, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"upserted":[{"index":{"$numberInt":"0"},"_id":{"$numberInt":"5"}}],"nModified":{"$numberInt":"0"}}
+{"find": "u", "filter": {"a": "q"}, "projection": {"_id": 0}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"a":"Q","n":{"$numberInt":"1"}}]}}
+{"update": "u", "updates": [{"q": {"a": "Z"}, "u": {"$set": {"n": 1}}, "collation": {"locale": "en", "strength": 2}}, {"q": {"a": "Z"}, "u": {"$set": {"n": 2}}}, {"q": {"a": "Z"}, "u": {"$set": {"n": 3}}, "collation": {"locale": "xx"}}, {"q": {"a": "z"}, "u": {"$set": {"n": 4}}}]}
+=> {"n":{"$numberInt":"1"},"writeErrors":[{"index":{"$numberInt":"2"},"code":{"$numberInt":"2"}}],"nModified":{"$numberInt":"1"}}
+{"find": "u", "projection": {"_id": 0, "n": 1}, "sort": {"a": 1}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"1"}},{"n":{"$numberInt":"1"}}]}}
+{"findAndModify": "u", "query": {"a": "Z"}, "update": {"$inc": {"n": 1}}, "new": true, "collation": {"locale": "en", "strength": 2}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"},"updatedExisting":true},"value":{"_id":{"$numberInt":"1"},"a":"z","n":{"$numberInt":"2"}}}
+{"findAndModify": "u", "query": {"a": "Z"}, "remove": true}
+=> {"lastErrorObject":{"n":{"$numberInt":"0"}},"value":null}
+{"findAndModify": "u", "query": {"a": {"$gte": "A"}}, "sort": {"a": -1}, "remove": true, "fields": {"a": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"lastErrorObject":{"n":{"$numberInt":"1"}},"value":{"_id":{"$numberInt":"1"},"a":"z"}}
+{"insert": "gone", "documents": [{"_id": 1, "a": "x"}, {"_id": 2, "a": "X"}, {"_id": 3, "a": "y"}]}
+=> {"n":{"$numberInt":"3"}}
+{"delete": "gone", "deletes": [{"q": {"a": "X"}, "limit": 0}, {"q": {"a": "Y"}, "limit": 1, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"2"}}
+{"find": "gone"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x"}]}}
+{"delete": "gone", "deletes": [{"q": {"a": "X"}, "limit": 0, "collation": 5}]}
+=> {"error":{"$numberInt":"14"}}
+
+# ---- indexes
+{"createIndexes": "i", "indexes": [{"key": {"a": 1}, "name": "ci", "collation": {"locale": "en", "strength": 2}}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"createIndexes": "i", "indexes": [{"key": {"a": 1}, "name": "ci", "collation": {"strength": 2, "locale": "en", "caseLevel": false}}]}
+=> {"numIndexesBefore":{"$numberInt":"2"},"numIndexesAfter":{"$numberInt":"2"},"note":"all indexes already exist"}
+{"createIndexes": "i", "indexes": [{"key": {"a": 1}, "name": "other", "collation": {"locale": "en", "strength": 2}}]}
+=> {"error":{"$numberInt":"85"}}
+{"createIndexes": "i", "indexes": [{"key": {"a": 1}, "name": "ci"}]}
+=> {"error":{"$numberInt":"86"}}
+{"createIndexes": "i", "indexes": [{"key": {"a": 1}, "name": "ci", "collation": {"locale": "en"}}]}
+=> {"error":{"$numberInt":"86"}}
+{"createIndexes": "i", "indexes": [{"key": {"a": 1}, "name": "bytes"}]}
+=> {"numIndexesBefore":{"$numberInt":"2"},"numIndexesAfter":{"$numberInt":"3"},"createdCollectionAutomatically":false}
+{"createIndexes": "i", "indexes": [{"key": {"a": 1}, "name": "simple", "collation": {"locale": "simple"}}]}
+=> {"error":{"$numberInt":"85"}}
+{"createIndexes": "i", "indexes": [{"key": {"a": 1}, "name": "en", "collation": {"locale": "en"}}]}
+=> {"numIndexesBefore":{"$numberInt":"3"},"numIndexesAfter":{"$numberInt":"4"},"createdCollectionAutomatically":false}
+{"createIndexes": "i", "indexes": [{"key": {"b": 1}, "name": "wrong", "collation": {"locale": "xx"}}]}
+=> {"error":{"$numberInt":"2"}}
+{"createIndexes": "i", "indexes": [{"key": {"b": 1}, "name": "wrong", "collation": {}}]}
+=> {"error":{"$numberInt":"2"}}
+{"createIndexes": "i", "indexes": [{"key": {"b": 1}, "name": "wrong", "collation": "en"}]}
+=> {"error":{"$numberInt":"14"}}
+{"createIndexes": "i", "indexes": [{"key": {"b": "text"}, "name": "words", "collation": {"locale": "en", "strength": 2}}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "i", "indexes": [{"key": {"p": "2d"}, "name": "plane", "collation": {"locale": "en", "strength": 2}}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "i", "indexes": [{"key": {"p": "2dsphere"}, "name": "sphere", "collation": {"locale": "en", "strength": 2}}]}
+=> {"numIndexesBefore":{"$numberInt":"4"},"numIndexesAfter":{"$numberInt":"5"},"createdCollectionAutomatically":false}
+{"createIndexes": "i", "indexes": [{"key": {"h": "hashed"}, "name": "hashed", "collation": {"locale": "en", "strength": 2}}]}
+=> {"numIndexesBefore":{"$numberInt":"5"},"numIndexesAfter":{"$numberInt":"6"},"createdCollectionAutomatically":false}
+{"createIndexes": "i", "indexes": [{"key": {"w.$**": 1}, "name": "wild", "collation": {"locale": "en", "strength": 2}}]}
+=> {"numIndexesBefore":{"$numberInt":"6"},"numIndexesAfter":{"$numberInt":"7"},"createdCollectionAutomatically":false}
+{"createIndexes": "i", "indexes": [{"key": {"b": 1, "c": -1}, "name": "all", "collation": {"locale": "en", "strength": 2}, "background": true, "unique": true, "sparse": true, "expireAfterSeconds": 5}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "i", "indexes": [{"key": {"b": 1}, "name": "some", "collation": {"locale": "en", "strength": 2}, "hidden": true, "partialFilterExpression": {"a": "X", "n": {"$gt": 5}}, "unique": true}]}
+=> {"numIndexesBefore":{"$numberInt":"7"},"numIndexesAfter":{"$numberInt":"8"},"createdCollectionAutomatically":false}
+{"listIndexes": "i"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"bytes"},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"en","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"p":"2dsphere"},"name":"sphere","2dsphereIndexVersion":{"$numberInt":"4"},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"h":"hashed"},"name":"hashed","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"w.$**":{"$numberInt":"1"}},"name":"wild","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"b":{"$numberInt":"1"}},"name":"some","unique":true,"hidden":true,"partialFilterExpression":{"a":"X","n":{"$gt":{"$numberInt":"5"}}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]}}
+{"dropIndexes": "i", "index": {"a": 1}}
+=> {"error":{"$numberInt":"181"}}
+{"dropIndexes": "i", "index": "en"}
+=> {"nIndexesWas":{"$numberInt":"8"}}
+{"dropIndexes": "i", "index": ["ci", "simple", "bytes"]}
+=> {"nIndexesWas":{"$numberInt":"7"}}
+{"collMod": "i", "index": {"name": "some", "hidden": false}}
+=> {"hidden_old":true,"hidden_new":false}
+{"collMod": "i", "index": {"name": "some", "hidden": false, "collation": {"locale": "en", "strength": 2}}}
+=> {"error":{"$numberInt":"40415"}}
+{"insert": "i", "documents": [{"_id": 1, "a": "x", "n": 6, "b": "q"}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "i", "documents": [{"_id": 2, "a": "X", "n": 7, "b": "Q"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"b":{"$numberInt":"1"}},"keyValue":{"b":"490105"},"hexEncoded":[true],"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]}
+{"insert": "i", "documents": [{"_id": 3, "a": "y", "n": 7, "b": "Q"}]}
+=> {"n":{"$numberInt":"1"}}
+
+# ---- many statements in one, for any database
+{"insert": "bulk", "documents": [{"_id": 1, "a": "x"}, {"_id": 2, "a": "X"}, {"_id": 3, "a": "y"}, {"_id": 4, "a": "Y"}]}
+=> {"n":{"$numberInt":"4"}}
+{"bulkWrite": 1, "ops": [{"update": 0, "filter": {"a": "X"}, "updateMods": {"$set": {"n": 1}}, "multi": true, "collation": {"locale": "en", "strength": 2}}, {"update": 0, "filter": {"a": "X"}, "updateMods": {"$set": {"n": 2}}}, {"update": 0, "filter": {"a": "X"}, "updateMods": {"$set": {"n": 3}}, "collation": {"locale": "xx"}}, {"update": 0, "filter": {"a": "Q"}, "updateMods": {"$set": {"n": 4}, "$setOnInsert": {"_id": 5}}, "upsert": true, "collation": {"locale": "en", "strength": 2}}, {"delete": 0, "filter": {"a": "Y"}, "multi": true, "collation": {"locale": "en", "strength": 2}}, {"delete": 0, "filter": {"a": "Q"}}, {"insert": 0, "document": {"_id": 6, "a": "Q"}}], "nsInfo": [{"ns": "collations.bulk"}], "ordered": false, "$db": "admin"}
+=> {"cursor":{"firstBatch":[{"idx":{"$numberInt":"0"},"n":{"$numberInt":"2"},"nModified":{"$numberInt":"2"}},{"idx":{"$numberInt":"1"},"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}},{"idx":{"$numberInt":"2"},"code":{"$numberInt":"2"},"n":{"$numberInt":"0"},"nModified":{"$numberInt":"0"}},{"idx":{"$numberInt":"3"},"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"},"upserted":{"_id":{"$numberInt":"5"}}},{"idx":{"$numberInt":"4"},"n":{"$numberInt":"2"}},{"idx":{"$numberInt":"5"},"n":{"$numberInt":"1"}},{"idx":{"$numberInt":"6"},"n":{"$numberInt":"1"}}]},"nErrors":{"$numberInt":"1"},"nInserted":{"$numberInt":"1"},"nMatched":{"$numberInt":"3"},"nModified":{"$numberInt":"3"},"nUpserted":{"$numberInt":"1"},"nDeleted":{"$numberInt":"3"}}
+{"find": "bulk", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"x","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"a":"X","n":{"$numberInt":"2"}},{"_id":{"$numberInt":"6"},"a":"Q"}]}}
+
+# ---- what is the same to a unique index
+{"createIndexes": "q", "indexes": [{"key": {"mail": 1}, "name": "mail", "collation": {"locale": "en", "strength": 2}, "unique": true}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"insert": "q", "documents": [{"_id": 1, "mail": "Ada@example.com"}, {"_id": 2, "mail": "bob@example.com"}]}
+=> {"n":{"$numberInt":"2"}}
+{"insert": "q", "documents": [{"_id": 3, "mail": "ada@example.com"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"mail":{"$numberInt":"1"}},"keyValue":{"mail":"292f290a7a31572941473f31082d45410113"},"hexEncoded":[true],"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]}
+{"insert": "q", "documents": [{"_id": 3, "mail": "ädä@example.com"}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "q", "documents": [{"_id": 4, "mail": 5}, {"_id": 5}]}
+=> {"n":{"$numberInt":"2"}}
+{"insert": "q", "documents": [{"_id": 6, "mail": null}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"mail":{"$numberInt":"1"}},"keyValue":{"mail":null},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]}
+{"insert": "q", "documents": [{"_id": 6, "mail": ["x", "ADA@example.com"]}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"mail":{"$numberInt":"1"}},"keyValue":{"mail":"292f290a7a31572941473f31082d45410113"},"hexEncoded":[true],"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]}
+{"insert": "q", "documents": [{"_id": 6, "mail": {"k": "x"}}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "q", "documents": [{"_id": 7, "mail": {"k": "X"}}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"mail":{"$numberInt":"1"}},"keyValue":{"mail":{"k":"W\u0001\u0005"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]}
+{"insert": "q", "documents": [{"_id": 7, "mail": ["x", "X"]}]}
+=> {"n":{"$numberInt":"1"}}
+{"update": "q", "updates": [{"q": {"_id": 2}, "u": {"$set": {"mail": "ADA@example.com"}}}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"mail":{"$numberInt":"1"}},"keyValue":{"mail":"292f290a7a31572941473f31082d45410113"},"hexEncoded":[true],"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}],"nModified":{"$numberInt":"0"}}
+{"update": "q", "updates": [{"q": {"_id": 1}, "u": {"$set": {"mail": "ADA@example.com"}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"update": "q", "updates": [{"q": {"mail": "ada@EXAMPLE.com"}, "u": {"$set": {"n": 1}}, "upsert": true, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"update": "q", "updates": [{"q": {"mail": {"$in": ["Eve", "EVE"]}}, "u": {"$set": {"n": 1}, "$setOnInsert": {"_id": 9}}, "upsert": true, "collation": {"locale": "en", "strength": 2}}]}
+=> {"n":{"$numberInt":"1"},"upserted":[{"index":{"$numberInt":"0"},"_id":{"$numberInt":"9"}}],"nModified":{"$numberInt":"0"}}
+{"find": "q", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"mail":"ADA@example.com","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"mail":"bob@example.com"},{"_id":{"$numberInt":"3"},"mail":"ädä@example.com"},{"_id":{"$numberInt":"4"},"mail":{"$numberInt":"5"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"6"},"mail":{"k":"x"}},{"_id":{"$numberInt":"7"},"mail":["x","X"]},{"_id":{"$numberInt":"9"},"mail":"Eve","n":{"$numberInt":"1"}}]}}
+{"insert": "q", "documents": [{"_id": 8, "mail": {"$symbol": "x"}}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"201"}}]}
+{"insert": "q2", "documents": [{"_id": 1, "a": "x"}, {"_id": 2, "a": "X"}]}
+=> {"n":{"$numberInt":"2"}}
+{"createIndexes": "q2", "indexes": [{"key": {"a": 1}, "name": "a", "collation": {"locale": "en", "strength": 2}, "unique": true}]}
+=> {"error":{"$numberInt":"11000"}}
+{"createIndexes": "q2", "indexes": [{"key": {"a": 1}, "name": "a", "unique": true}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+
+# ---- who has an index
+{"insert": "p", "documents": [{"_id": 0, "a": "a", "b": 0, "n": 0}, {"_id": 1, "a": "B", "b": 1, "n": 1}, {"_id": 2, "a": "c", "b": 2, "n": 2}, {"_id": 3, "a": "D", "b": 3, "n": 3}, {"_id": 4, "a": 5, "b": 4, "n": 4}, {"_id": 5, "a": null, "b": 5, "n": 5}, {"_id": 6, "a": "a", "b": 6, "n": 6}, {"_id": 7, "a": "B", "b": 0, "n": 7}, {"_id": 8, "a": "c", "b": 1, "n": 8}, {"_id": 9, "a": "D", "b": 2, "n": 9}, {"_id": 10, "a": 5, "b": 3, "n": 10}, {"_id": 11, "a": null, "b": 4, "n": 11}, {"_id": 12, "a": "a", "b": 5, "n": 12}, {"_id": 13, "a": "B", "b": 6, "n": 13}, {"_id": 14, "a": "c", "b": 0, "n": 14}, {"_id": 15, "a": "D", "b": 1, "n": 15}, {"_id": 16, "a": 5, "b": 2, "n": 16}, {"_id": 17, "a": null, "b": 3, "n": 17}, {"_id": 18, "a": "a", "b": 4, "n": 18}, {"_id": 19, "a": "B", "b": 5, "n": 19}, {"_id": 20, "a": "c", "b": 6, "n": 20}, {"_id": 21, "a": "D", "b": 0, "n": 21}, {"_id": 22, "a": 5, "b": 1, "n": 22}, {"_id": 23, "a": null, "b": 2, "n": 23}]}
+=> {"n":{"$numberInt":"24"}}
+{"createIndexes": "p", "indexes": [{"key": {"a": 1}, "name": "ci", "collation": {"locale": "en", "strength": 2}}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"explain": {"find": "p", "filter": {"a": "A"}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":"A"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[CollationKey(0x290105), CollationKey(0x290105)]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": 5}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":{"$numberInt":"5"}}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[5, 5]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": {"$gt": "A"}}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$gt":"A"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["(CollationKey(0x290105), {})"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": {"$gte": "A", "$lt": "C"}}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"$and":[{"a":{"$lt":"C"}},{"a":{"$gte":"A"}}]},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[CollationKey(0x290105), CollationKey(0x2d0105))"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": {"$lte": "b"}}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$lte":"b"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[CollationKey(0x), CollationKey(0x2b0105)]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": {"$in": ["b", "A", "B"]}}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$in":["A","b"]}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[CollationKey(0x290105), CollationKey(0x290105)]","[CollationKey(0x2b0105), CollationKey(0x2b0105)]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": {"$ne": "A"}}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$not":{"$eq":"A"}}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[MinKey, CollationKey(0x290105))","(CollationKey(0x290105), MaxKey]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": "A"}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":"A"}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COLLSCAN","filter":{"a":{"$eq":"A"}},"direction":"forward"},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": 5}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":{"$numberInt":"5"}}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[5, 5]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": {"$gt": 4}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$gt":{"$numberInt":"4"}}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["(4, inf]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": {"$in": [5, "a"]}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$in":[{"$numberInt":"5"},"a"]}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COLLSCAN","filter":{"a":{"$in":[{"$numberInt":"5"},"a"]}},"direction":"forward"},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": "A"}, "collation": {"locale": "en"}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":"A"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COLLSCAN","filter":{"a":{"$eq":"A"}},"direction":"forward"},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": 5}, "collation": {"locale": "en"}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":{"$numberInt":"5"}}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[5, 5]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": {"$gt": 4}}, "collation": {"locale": "en"}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$gt":{"$numberInt":"4"}}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["(4, inf]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": {"$in": [5, "a"]}}, "collation": {"locale": "en"}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$in":[{"$numberInt":"5"},"a"]}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COLLSCAN","filter":{"a":{"$in":[{"$numberInt":"5"},"a"]}},"direction":"forward"},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {}, "sort": {"a": 1}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[MinKey, MaxKey]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {}, "sort": {"a": 1}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"SORT","sortPattern":{"a":{"$numberInt":"1"}},"type":"simple","inputStage":{"stage":"COLLSCAN","direction":"forward"}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": 5}, "sort": {"a": 1}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":{"$numberInt":"5"}}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[5, 5]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"$or": [{"a": "A"}, {"a": "a"}, {"n": 3}]}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"$or":[{"n":{"$eq":{"$numberInt":"3"}}},{"a":{"$in":["A"]}}]},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"SUBPLAN","inputStage":{"stage":"COLLSCAN","filter":{"$or":[{"n":{"$eq":{"$numberInt":"3"}}},{"a":{"$in":["A"]}}]},"direction":"forward"}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"a": {"$in": ["A", "a"]}}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":"A"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[CollationKey(0x290105), CollationKey(0x290105)]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"$and": [{"b": "x"}, {"b": "X"}]}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"b":{"$eq":"x"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COLLSCAN","filter":{"b":{"$eq":"x"}},"direction":"forward"},"rejectedPlans":[]}}
+{"find": "p", "filter": {}, "hint": "ci", "min": {"a": "A"}, "max": {"a": "C"}, "projection": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"12"}},{"_id":{"$numberInt":"18"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"13"}},{"_id":{"$numberInt":"19"}}]}}
+{"find": "p", "filter": {}, "hint": "ci", "min": {"a": "A"}, "max": {"a": "C"}, "projection": {"_id": 1}}
+=> {"error":{"$numberInt":"51174"}}
+{"find": "p", "filter": {}, "hint": "ci", "min": {"a": 1}, "max": {"a": 9}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"10"}},{"_id":{"$numberInt":"16"}},{"_id":{"$numberInt":"22"}}]}}
+{"find": "p", "filter": {"a": "A"}, "hint": "ci", "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "p", "filter": {"a": "A"}, "hint": "ci", "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"12"}},{"_id":{"$numberInt":"18"}}]}}
+{"explain": {"count": "p", "query": {"a": "A"}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":"A"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COUNT","inputStage":{"stage":"COUNT_SCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"indexBounds":{"startKey":{"a":")\u0001\u0005"},"startKeyInclusive":true,"endKey":{"a":")\u0001\u0005"},"endKeyInclusive":true}}},"rejectedPlans":[]}}
+{"explain": {"update": "p", "updates": [{"q": {"a": "A"}, "u": {"$set": {"z": 1}}, "collation": {"locale": "en", "strength": 2}}]}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":"A"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"UPDATE","inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[CollationKey(0x290105), CollationKey(0x290105)]"]}}}},"rejectedPlans":[]}}
+{"explain": {"delete": "p", "deletes": [{"q": {"a": "A"}, "limit": 0, "collation": {"locale": "en", "strength": 2}}]}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"a":{"$eq":"A"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"BATCHED_DELETE","inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"ci","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[CollationKey(0x290105), CollationKey(0x290105)]"]}}}},"rejectedPlans":[]}}
+{"dropIndexes": "p", "index": "ci"}
+=> {"nIndexesWas":{"$numberInt":"2"}}
+{"createIndexes": "p", "indexes": [{"key": {"n": 1}, "name": "some", "collation": {"locale": "en", "strength": 2}, "partialFilterExpression": {"a": "D"}}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"explain": {"find": "p", "filter": {"n": 3, "a": "d"}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"$and":[{"a":{"$eq":"d"}},{"n":{"$eq":{"$numberInt":"3"}}}]},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"n":{"$numberInt":"1"}},"indexName":"some","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"n":[]},"isUnique":false,"isSparse":false,"isPartial":true,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"n":["[3, 3]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"n": 3, "a": {"$gte": "d"}}, "collation": {"locale": "en", "strength": 2}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"$and":[{"n":{"$eq":{"$numberInt":"3"}}},{"a":{"$gte":"d"}}]},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COLLSCAN","filter":{"$and":[{"n":{"$eq":{"$numberInt":"3"}}},{"a":{"$gte":"d"}}]},"direction":"forward"},"rejectedPlans":[]}}
+{"explain": {"find": "p", "filter": {"n": 3, "a": {"$gte": "d"}}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.p","parsedQuery":{"$and":[{"n":{"$eq":{"$numberInt":"3"}}},{"a":{"$gte":"d"}}]},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COLLSCAN","filter":{"$and":[{"n":{"$eq":{"$numberInt":"3"}}},{"a":{"$gte":"d"}}]},"direction":"forward"},"rejectedPlans":[]}}
+
+# ---- a collection has one
+{"create": "d", "collation": {"locale": "en", "strength": 2}}
+=> {}
+{"create": "d", "collation": {"locale": "en", "strength": 2}}
+=> {}
+{"create": "d", "collation": {"locale": "en"}}
+=> {"error":{"$numberInt":"48"}}
+{"create": "d"}
+=> {"error":{"$numberInt":"48"}}
+{"create": "d2", "collation": {}}
+=> {"error":{"$numberInt":"40414"}}
+{"create": "d2", "collation": null}
+=> {}
+{"create": "d3", "collation": 5}
+=> {"error":{"$numberInt":"14"}}
+{"insert": "d", "documents": [{"_id": "x", "a": "Ada"}, {"_id": "y", "a": "ada"}, {"_id": "z", "a": "bob"}]}
+=> {"n":{"$numberInt":"3"}}
+{"insert": "d", "documents": [{"_id": "X"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"11000"},"keyPattern":{"_id":{"$numberInt":"1"}},"keyValue":{"_id":"570105"},"hexEncoded":[true],"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]}
+{"find": "d", "filter": {"a": "ADA"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":"x"},{"_id":"y"}]}}
+{"find": "d", "filter": {"_id": "X"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":"x"}]}}
+{"find": "d", "filter": {"a": "ADA"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":"x"},{"_id":"y"}]}}
+{"find": "d", "filter": {"_id": "X"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":"x"}]}}
+{"find": "d", "filter": {"a": "ADA"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "d", "filter": {"_id": "X"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "d", "filter": {"a": "ADA"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en"}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "d", "filter": {"_id": "X"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en"}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "d", "filter": {"a": "ADA"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {}}
+=> {"cursor":{"firstBatch":[{"_id":"x"},{"_id":"y"}]}}
+{"find": "d", "filter": {"_id": "X"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {}}
+=> {"cursor":{"firstBatch":[{"_id":"x"}]}}
+{"count": "d", "query": {"a": "ADA"}}
+=> {"n":{"$numberInt":"2"}}
+{"distinct": "d", "key": "a"}
+=> {"values":["Ada","bob"]}
+{"aggregate": "d", "pipeline": [{"$group": {"_id": "$a", "n": {"$sum": 1}}}, {"$sort": {"n": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":"bob","n":{"$numberInt":"1"}},{"_id":"Ada","n":{"$numberInt":"2"}}]}}
+{"find": "d", "sort": {"a": 1, "_id": -1}, "projection": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":"y"},{"_id":"x"},{"_id":"z"}]}}
+{"update": "d", "updates": [{"q": {"a": "BOB"}, "u": {"$set": {"n": 1}}}]}
+=> {"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"find": "d", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":"x","a":"Ada"},{"_id":"y","a":"ada"},{"_id":"z","a":"bob","n":{"$numberInt":"1"}}]}}
+{"delete": "d", "deletes": [{"q": {"_id": "Z"}, "limit": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"createIndexes": "d", "indexes": [{"key": {"a": 1}, "name": "its"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"createIndexes": "d", "indexes": [{"key": {"a": 1}, "name": "bytes", "collation": {"locale": "simple"}}]}
+=> {"numIndexesBefore":{"$numberInt":"2"},"numIndexesAfter":{"$numberInt":"3"},"createdCollectionAutomatically":false}
+{"createIndexes": "d", "indexes": [{"key": {"t": "text"}, "name": "words"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "d", "indexes": [{"key": {"t": "text"}, "name": "words", "collation": {"locale": "simple"}}]}
+=> {"numIndexesBefore":{"$numberInt":"3"},"numIndexesAfter":{"$numberInt":"4"},"createdCollectionAutomatically":false}
+{"createIndexes": "d", "indexes": [{"key": {"p": "2d"}, "name": "plane"}]}
+=> {"error":{"$numberInt":"67"}}
+{"createIndexes": "d", "indexes": [{"key": {"p": "2dsphere"}, "name": "sphere"}]}
+=> {"numIndexesBefore":{"$numberInt":"4"},"numIndexesAfter":{"$numberInt":"5"},"createdCollectionAutomatically":false}
+{"createIndexes": "d", "indexes": [{"key": {"n": 1}, "name": "ada", "partialFilterExpression": {"a": "ADA"}}]}
+=> {"numIndexesBefore":{"$numberInt":"5"},"numIndexesAfter":{"$numberInt":"6"},"createdCollectionAutomatically":false}
+{"listIndexes": "d"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"its","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"bytes"},{"v":{"$numberInt":"2"},"key":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"name":"words","weights":{"t":{"$numberInt":"1"}},"default_language":"english","language_override":"language","textIndexVersion":{"$numberInt":"3"}},{"v":{"$numberInt":"2"},"key":{"p":"2dsphere"},"name":"sphere","2dsphereIndexVersion":{"$numberInt":"4"},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"n":{"$numberInt":"1"}},"name":"ada","partialFilterExpression":{"a":"ADA"},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]}}
+{"explain": {"find": "d", "filter": {"a": "ADA"}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.d","parsedQuery":{"a":{"$eq":"ADA"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"its","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[CollationKey(0x292f290107), CollationKey(0x292f290107)]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "d", "filter": {"a": "ADA"}, "collation": {"locale": "simple"}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.d","parsedQuery":{"a":{"$eq":"ADA"}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"a":{"$numberInt":"1"}},"indexName":"bytes","isMultiKey":false,"multiKeyPaths":{"a":[]},"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"forward","indexBounds":{"a":["[\"ADA\", \"ADA\"]"]}}},"rejectedPlans":[]}}
+{"explain": {"find": "d", "filter": {"_id": "X"}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.d","parsedQuery":{"_id":{"$eq":"X"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"EXPRESS_IXSCAN","keyPattern":"{ _id: 1 }","indexName":"_id_"},"rejectedPlans":[]}}
+{"explain": {"find": "d", "filter": {"_id": "X"}, "collation": {"locale": "simple"}}, "verbosity": "queryPlanner"}
+=> {"queryPlanner":{"namespace":"collations.d","parsedQuery":{"_id":{"$eq":"X"}},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"COLLSCAN","filter":{"_id":{"$eq":"X"}},"direction":"forward"},"rejectedPlans":[]}}
+{"collMod": "d", "collation": {"locale": "en", "strength": 2}}
+=> {"error":{"$numberInt":"40415"}}
+{"create": "d4", "collation": {"locale": "en", "strength": 2}, "idIndex": {"key": {"_id": 1}, "name": "_id_"}}
+=> {}
+{"create": "d4", "collation": {"locale": "en", "strength": 2}, "idIndex": {"key": {"_id": 1}, "name": "_id_", "collation": {"locale": "simple"}}}
+=> {"error":{"$numberInt":"2"}}
+{"create": "d4", "collation": {"locale": "en", "strength": 2}, "idIndex": {"key": {"_id": 1}, "name": "_id_", "collation": {"locale": "en", "strength": 2}}}
+=> {}
+{"create": "d5", "capped": true, "size": 4096, "collation": {"locale": "en", "strength": 2}, "validator": {"a": "ada"}, "validationAction": "error"}
+=> {}
+{"listCollections": 1, "filter": {"name": "d5"}}
+=> {"cursor":{"firstBatch":[{"name":"d5","type":"collection","options":{"capped":true,"size":{"$numberInt":"4096"},"validator":{"a":"ada"},"validationAction":"error","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}}]}}
+{"insert": "d5", "documents": [{"_id": 1, "a": "ADA"}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "d5", "documents": [{"_id": 2, "a": "bob"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"121"},"errInfo":{"failingDocumentId":{"$numberInt":"2"},"details":{"operatorName":"$eq","specifiedAs":{"a":"ada"},"reason":"comparison failed","consideredValue":"bob"}}}]}
+{"collMod": "d5", "validator": {"a": "ada", "n": {"$in": ["x", 1]}}}
+=> {}
+{"insert": "d5", "documents": [{"_id": 3, "a": "ADA", "n": "X"}]}
+=> {"n":{"$numberInt":"1"}}
+{"insert": "d5", "documents": [{"_id": 4, "a": "ADA", "n": 5}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"121"},"errInfo":{"failingDocumentId":{"$numberInt":"4"},"details":{"operatorName":"$and","clausesNotSatisfied":[{"index":{"$numberInt":"1"},"details":{"operatorName":"$in","specifiedAs":{"n":{"$in":["x",{"$numberInt":"1"}]}},"reason":"no matching value found in array","consideredValue":{"$numberInt":"5"}}}]}}}]}
+{"insert": "d5", "documents": [{"_id": 4, "a": {"$symbol": "ada"}, "n": 1}]}
+=> {"n":{"$numberInt":"1"}}
+{"collMod": "d5", "validator": {"$jsonSchema": {"properties": {"a": {"enum": ["ada"]}}}}}
+=> {}
+{"insert": "d5", "documents": [{"_id": 5, "a": "ADA"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"121"},"errInfo":{"failingDocumentId":{"$numberInt":"5"},"details":{"operatorName":"$jsonSchema","schemaRulesNotSatisfied":[{"operatorName":"properties","propertiesNotSatisfied":[{"propertyName":"a","details":[{"operatorName":"enum","specifiedAs":{"enum":["ada"]},"reason":"value was not found in enum","consideredValue":"ADA"}]}]}]}}}]}
+{"insert": "d5", "documents": [{"_id": 5, "a": "ada"}]}
+=> {"n":{"$numberInt":"1"}}
+{"dataSize": "collations.d", "min": {"_id": 1}, "max": {"_id": 3}}
+=> {"error":{"$numberInt":"96"}}
+
+# ---- a copy of it has the same
+{"dropDatabase": 1, "$db": "collations_2"}
+=> {}
+{"create": "made", "collation": {"locale": "en", "strength": 2}, "validator": {"a": {"$ne": "X"}}, "changeStreamPreAndPostImages": {"enabled": true}}
+=> {}
+{"insert": "made", "documents": [{"_id": 1, "a": "a"}, {"_id": 2, "a": "A"}]}
+=> {"n":{"$numberInt":"2"}}
+{"createIndexes": "made", "indexes": [{"key": {"a": 1}, "name": "a"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":false}
+{"cloneCollectionAsCapped": "made", "toCollection": "copy", "size": 10000}
+=> {}
+{"listCollections": 1, "filter": {"name": "copy"}}
+=> {"cursor":{"firstBatch":[{"name":"copy","type":"collection","options":{"capped":true,"size":{"$numberInt":"10000"},"changeStreamPreAndPostImages":{"enabled":true},"validator":{"a":{"$ne":"X"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}}]}}
+{"insert": "copy", "documents": [{"_id": 3, "a": "x"}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"121"},"errInfo":{"failingDocumentId":{"$numberInt":"3"},"details":{"operatorName":"$ne","specifiedAs":{"a":{"$ne":"X"}},"reason":"comparison succeeded","consideredValue":"x"}}}]}
+{"find": "copy", "filter": {"a": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}}
+{"renameCollection": "collations.made", "to": "collations_2.made", "$db": "admin"}
+=> {}
+{"listCollections": 1, "filter": {"name": "made"}, "$db": "collations_2"}
+=> {"cursor":{"firstBatch":[{"name":"made","type":"collection","options":{"changeStreamPreAndPostImages":{"enabled":true},"validator":{"a":{"$ne":"X"}},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},"info":{"readOnly":false},"idIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}}]}}
+{"listIndexes": "made", "$db": "collations_2"}
+=> {"cursor":{"firstBatch":[{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}},{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"a","collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}]}}
+{"find": "made", "filter": {"a": "A"}, "sort": {"_id": 1}, "$db": "collations_2"}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"a"},{"_id":{"$numberInt":"2"},"a":"A"}]}}
+
+# ---- a view has one, and nobody can ask it another way
+{"create": "v", "viewOn": "l", "pipeline": [], "collation": {"locale": "en", "strength": 2}}
+=> {}
+{"create": "w", "viewOn": "l", "pipeline": [{"$match": {"k": "A"}}]}
+=> {}
+{"create": "over", "viewOn": "v", "pipeline": []}
+=> {"error":{"$numberInt":"167"}}
+{"create": "over", "viewOn": "v", "pipeline": [], "collation": {"locale": "en"}}
+=> {"error":{"$numberInt":"167"}}
+{"create": "over", "viewOn": "v", "pipeline": [], "collation": {"locale": "en", "strength": 2}}
+=> {}
+{"find": "v", "filter": {"k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "v", "filter": {"k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "v", "filter": {"k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"error":{"$numberInt":"167"}}
+{"find": "w", "filter": {"k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "w", "filter": {"k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"error":{"$numberInt":"167"}}
+{"find": "w", "filter": {"k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[]}}
+{"find": "over", "filter": {"k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "over", "filter": {"k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "over", "filter": {"k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"error":{"$numberInt":"167"}}
+{"count": "v", "query": {"k": "A"}}
+=> {"n":{"$numberInt":"1"}}
+{"count": "v", "query": {"k": "A"}, "collation": {"locale": "en"}}
+=> {"error":{"$numberInt":"167"}}
+{"distinct": "v", "key": "k", "query": {"k": "A"}}
+=> {"values":["a"]}
+{"aggregate": "l", "pipeline": [{"$unionWith": "v"}, {"$count": "n"}], "cursor": {}}
+=> {"error":{"$numberInt":"167"}}
+{"aggregate": "l", "pipeline": [{"$lookup": {"from": "v", "localField": "k", "foreignField": "k", "as": "with"}}, {"$sort": {"_id": 1}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}}
+=> {"error":{"$numberInt":"167"}}
+{"aggregate": "l", "pipeline": [{"$unionWith": "v"}, {"$count": "n"}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"6"}}]}}
+{"aggregate": "l", "pipeline": [{"$lookup": {"from": "v", "localField": "k", "foreignField": "k", "as": "with"}}, {"$sort": {"_id": 1}}, {"$project": {"with": {"$sortArray": {"input": "$with._id", "sortBy": 1}}}}], "cursor": {}, "collation": {"locale": "en", "strength": 2}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"with":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"2"},"with":[{"$numberInt":"2"}]},{"_id":{"$numberInt":"3"},"with":[{"$numberInt":"3"}]}]}}
+{"collMod": "over", "viewOn": "w", "pipeline": []}
+=> {"error":{"$numberInt":"167"}}
+{"insert": "v", "documents": [{"_id": 9}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"166"}}]}
+{"update": "v", "updates": [{"q": {}, "u": {"$set": {"a": 1}}, "collation": {"locale": "en"}}]}
+=> {"n":{"$numberInt":"0"},"writeErrors":[{"index":{"$numberInt":"0"},"code":{"$numberInt":"166"}}],"nModified":{"$numberInt":"0"}}
+{"bulkWrite": 1, "ops": [{"update": 0, "filter": {}, "updateMods": {"$set": {"n": 1}}, "collation": {"locale": "en"}}], "nsInfo": [{"ns": "collations.v"}], "ordered": false, "$db": "admin"}
+=> {"cursor":{"firstBatch":[{"idx":{"$numberInt":"0"},"code":{"$numberInt":"166"},"n":{"$numberInt":"0"},"nModified":{"$numberInt":"0"}}]},"nErrors":{"$numberInt":"1"},"nInserted":{"$numberInt":"0"},"nMatched":{"$numberInt":"0"},"nModified":{"$numberInt":"0"},"nUpserted":{"$numberInt":"0"},"nDeleted":{"$numberInt":"0"}}
+
+# ---- measurements
+{"create": "ts", "timeseries": {"timeField": "t", "metaField": "m"}, "collation": {"locale": "en", "strength": 2}}
+=> {}
+{"insert": "ts", "documents": [{"_id": 0, "t": {"$date": "2024-01-01T00:00:00Z"}, "m": "a", "v": "x"}, {"_id": 1, "t": {"$date": "2024-01-01T00:01:00Z"}, "m": "A", "v": "X"}, {"_id": 2, "t": {"$date": "2024-01-01T00:02:00Z"}, "m": "b", "v": "y"}, {"_id": 3, "t": {"$date": "2024-01-01T00:03:00Z"}, "m": {"k": "a"}, "v": "x"}, {"_id": 4, "t": {"$date": "2024-01-01T00:04:00Z"}, "m": {"k": "A"}, "v": 5}, {"_id": 5, "t": {"$date": "2024-01-01T00:05:00Z"}, "m": "B", "v": 7}, {"_id": 6, "t": {"$date": "2024-01-01T00:06:00Z"}, "m": "a", "v": "Y"}]}
+=> {"n":{"$numberInt":"7"}}
+{"find": "ts", "filter": {"m": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"6"}}]}}
+{"find": "ts", "filter": {"m": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "ts", "filter": {"m": {"$gt": "A"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "ts", "filter": {"m": {"$gt": "A"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"6"}}]}}
+{"find": "ts", "filter": {"m": {"k": "a"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "ts", "filter": {"m": {"k": "a"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}}]}}
+{"find": "ts", "filter": {"m.k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}}]}}
+{"find": "ts", "filter": {"m.k": "A"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"}}]}}
+{"find": "ts", "filter": {"v": "x"}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "ts", "filter": {"v": "x"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"3"}}]}}
+{"find": "ts", "filter": {"v": {"$gte": "Y"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"6"}}]}}
+{"find": "ts", "filter": {"v": {"$gte": "Y"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"6"}}]}}
+{"find": "ts", "filter": {"$or": [{"m": "a"}, {"v": "y"}]}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"6"}}]}}
+{"find": "ts", "filter": {"$or": [{"m": "a"}, {"v": "y"}]}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"6"}}]}}
+{"find": "ts", "filter": {"m": {"$ne": "A"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "ts", "filter": {"m": {"$ne": "A"}}, "projection": {"_id": 1}, "sort": {"_id": 1}, "collation": {"locale": "simple"}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"6"}}]}}
+{"aggregate": "ts", "pipeline": [{"$group": {"_id": "$v", "n": {"$sum": 1}}}, {"$sort": {"_id": 1}}, {"$project": {"_id": 0, "n": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"n":{"$numberInt":"1"}},{"n":{"$numberInt":"1"}},{"n":{"$numberInt":"3"}},{"n":{"$numberInt":"2"}}]}}
+{"aggregate": "ts", "pipeline": [{"$sort": {"m": 1, "t": -1}}, {"$project": {"_id": 1}}], "cursor": {}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"0"}},{"_id":{"$numberInt":"5"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"3"}}]}}
+{"delete": "ts", "deletes": [{"q": {"m": "A"}, "limit": 0}]}
+=> {"n":{"$numberInt":"3"}}
+{"find": "ts", "filter": {}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}

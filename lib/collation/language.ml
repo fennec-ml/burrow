@@ -2,11 +2,7 @@ type ideographs = As_all | Sorted of { first : int; text : string } | By_reading
 
 type t = { name : string; usual : Settings.t; like : string option; moves : (int * int) list; letters : string; ideographs : ideographs }
 
-let root : Settings.t =
-  { locale = ""; case_level = false; case_first = Off; strength = 3; numeric_ordering = false; alternate = Non_ignorable; max_variable = Punct; normalization = false;
-    backwards = false }
-
-let make ?(usual = root) ?like ?(moves = []) ?(ideographs = As_all) name letters = { name; usual; like; moves; letters; ideographs }
+let make ?(usual = Settings.root) ?like ?(moves = []) ?(ideographs = As_all) name letters = { name; usual; like; moves; letters; ideographs }
 
 (* ---- reading ------------------------------------------------------------------- *)
 
@@ -24,16 +20,20 @@ let element text =
 
 let define_letters order all =
   let define entry =
-    match String.index_opt entry '=' with
+    match String.rindex_opt entry '=' with
     | None -> ()
     | Some i ->
+      (* the entries are apart by spaces, so that of the space itself has nothing before its elements *)
+      let letter = if i = 0 then " " else String.sub entry 0 i in
       let elements = match String.sub entry (i + 1) (String.length entry - i - 1) with "" -> [] | all -> List.map element (String.split_on_char '+' all) in
-      Order.define order (characters order (String.sub entry 0 i)) elements
+      Order.define order (characters order letter) elements
   in
   List.iter define (String.split_on_char ' ' all)
 
-(* U+FDD0 and the next character are one text, the first of all that are listed under this letter in a dictionary. *)
+(* U+FDD0 and the next character are one text, the first of all that are listed under this letter in a dictionary. The weight of [_] is
+   that of a name of several characters, which is among the letters. *)
 let rec texts = function
+  | 0x5f :: rest -> [] :: texts rest
   | 0xfdd0 :: c :: rest -> [ 0xfdd0; c ] :: texts rest
   | from :: 0x2d :: until :: rest -> List.init (until - from + 1) (fun i -> [ from + i ]) @ texts rest
   | c :: rest -> [ c ] :: texts rest
@@ -45,7 +45,7 @@ let define_sorted order ~first text =
   let has_case c = List.exists (fun (_, weights) -> weights land 0xc000 <> 0) (Order.elements_of order c) in
   (* with a capital letter in it a text is neither in small letters nor in large ones *)
   let weights = function [ _; c ] when has_case c -> Elements.common lor 0x4000 | _ -> Elements.common in
-  List.iteri (fun i text -> Order.define order text [ (weight i lsl 16, weights text) ]) all
+  List.iteri (fun i text -> if text <> [] then Order.define order text [ (weight i lsl 16, weights text) ]) all
 
 (* A Korean syllable is followed by the ideographs that are read like it. They differ from it in the accent of its last letter, and those
    of later syllables that end with the same letter come first. *)

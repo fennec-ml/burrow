@@ -53,10 +53,12 @@ when the program starts. MongoDB's C driver is built in: nothing has to be there
 ## What it does
 
 - **MongoDB's language.** Every query operator, every update operator, every aggregation stage for documents and about 170
-  expressions, with its rules for arrays, for missing fields and for numbers of different kinds. 3300 answers of a real server
+  expressions, with its rules for arrays, for missing fields and for numbers of different kinds. 4000 answers of a real server
   are recorded in this repository, and memory, disk and JavaScript have to give the same.
 - **Writes that last.** A write that has returned survives a crash and a power failure. Those that wait at the same time share one
   trip to the disk.
+- **Damage that stays where it is.** Where a disk or another program has changed the file so that it does not fit together any
+  more, there is an error, and never a crash or an endless read. The rest goes on, and a damaged index can be made anew.
 - **Reads that never wait.** Each sees the state of one moment, from any domain, while others write.
 - **Indexes** on several fields, into arrays, unique, sparse, partial and expiring, built while others write. The planner uses them for ranges,
   sorting, `$or` and `$in`, and `explain` says how.
@@ -144,5 +146,6 @@ OCaml 5.2 or later, on Linux and macOS. The [documentation](https://ocaml.org/p/
 
 ## License
 
-MIT. LMDB, in `lib/lmdb`, is under the [OpenLDAP Public License](lib/lmdb/LICENSE), and MongoDB's C driver, which `burrow-mongoc` builds and
-links, under the Apache License 2.0.
+MIT. LMDB, in `lib/lmdb`, is under the [OpenLDAP Public License](lib/lmdb/LICENSE), the stemmers, in `lib/text/stem`, under the
+[BSD license of Snowball](lib/text/stem/LICENSE), and the orders of the languages, in `lib/collation`, are data under the [license of Unicode](lib/collation/LICENSE).
+MongoDB's C driver, which `burrow-mongoc` builds and links, is under the Apache License 2.0.

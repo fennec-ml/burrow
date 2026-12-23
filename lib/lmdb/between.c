@@ -9,6 +9,7 @@ typedef struct {
   MDB_page *page[CURSOR_STACK];
   uint32_t at[CURSOR_STACK];
   int top, over;
+  uint64_t left; /* so many pages it can still come to */
 } side;
 
 struct between { side was, now; };
@@ -26,11 +27,11 @@ static void pass(side *s) {
 
 static int go_into(side *s) {
   MDB_page *page;
-  const int rc = MDB_PAGE_GET(&s->cursor, page_ahead(s), 1, &page);
+  const int rc = page_of_tree(&s->cursor, page_ahead(s), &page);
   if (rc) return rc;
+  if (s->left-- == 0 || IS_LEAF(page) != (height(s) == 1)) return MDB_CORRUPTED;
   s->page[++s->top] = page;
   s->at[s->top] = 0;
-  if (NUMKEYS(page) == 0) pass(s);
   return MDB_SUCCESS;
 }
 
@@ -42,6 +43,7 @@ static int begin_side(side *s, MDB_txn *txn, MDB_dbi table) {
   const int rc = mdb_page_search(&s->cursor, NULL, MDB_PS_ROOTONLY);
   if (rc == MDB_NOTFOUND || rc == MDB_BAD_DBI) return MDB_SUCCESS;
   s->over = 0;
+  s->left = txn->mt_next_pgno;
   return rc;
 }
 

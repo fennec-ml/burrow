@@ -44,6 +44,7 @@ let make keys ~options : Text_index.t =
     same = Fields.same fields;
     number = Index.number;
     write = Index.write fields;
+    gather = Index.gather fields;
     tidy = Index.tidy;
     inspect = Inspection.inspect fields;
     search = search fields;

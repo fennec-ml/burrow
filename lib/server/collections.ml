@@ -15,7 +15,7 @@ let drop ask =
     Answer.values [ ("nIndexesWas", Bson.Int 1); ("ns", String (Ask.namespace ask name)) ]
   | None -> []
   | Some (e, c) ->
-    let was = if Engine.is_view c then [] else [ ("nIndexesWas", Bson.Int (Indexes.number c)) ] in
+    let was = if Engine.is_view c then [] else [ ("nIndexesWas", Bson.Int (Engine.number_of_indexes c)) ] in
     Index_uses.gone ask.server.uses ~collection:(Engine.uuid c);
     Engine.drop_collection e name;
     Answer.values (was @ [ ("ns", String (Ask.namespace ask name)) ])

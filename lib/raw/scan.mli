@@ -25,13 +25,16 @@ type how = {
   each : int;
       (** only one document that passes, for all keys that begin with the same values, so many; 0 for all of them. Not for merged runs, and the [values]
           of the run have to tell of so many which way they are turned *)
+  nulls : int;
+      (** bit by bit, the values that must not be null for that: behind an entry with a null there, which can stand for nothing as well, comes the
+          next one. The [values] have to tell of these, too *)
   whole : int;  (** a key with so many bytes before the id may have lost its end *)
 }
 
 val open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> how -> at_once:int -> part list -> t
 (** The parts, one after the other. No more than [at_once] documents are given in one go. To be closed before the transaction
     ends.
-    @raise Invalid_argument if a run has fewer values than [each] *)
+    @raise Invalid_argument if a run has fewer values than [each] and [nulls] speak of *)
 
 val close : t -> unit
 val at_end : t -> bool
@@ -45,20 +48,23 @@ val passed : t -> int array
 (** Each of these goes on for a while, but not for long, since other domains may have to wait for this one meanwhile. So less
     can come than was asked for, even nothing, before the end. *)
 
-val next : t -> Query.Matcher.test option -> most:int -> Raw.t list
+val next : t -> Query.Selector.test option -> most:int -> Raw.t list
 (** The test is for all that is not certain. *)
 
-val fill : t -> Query.Matcher.test option -> unit
+val fill : t -> Query.Selector.test option -> unit
 (** As [next], for others in C who use the batch where it is. *)
 
 val items : t -> Raw.t list
 (** What they left of it. *)
 
-val count : t -> Query.Matcher.test option -> int * Raw.t list
+val count : t -> Query.Selector.test option -> int * Raw.t list
 (** How many it is sure about, and the others. Documents that are certain are not looked at. *)
 
 val skip : t -> most:int -> int
 (** Passes over so many, whatever they are. *)
+
+val admits : value list -> whole:int -> string -> id:string -> bool
+(** Whether a run with these values stops at such a key, which ends with the id, or passes it by. *)
 
 val estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> range -> int
 (** About how many keys there are. It takes a few steps, however many they are, and is exact if they lie close together. *)

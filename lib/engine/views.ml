@@ -27,19 +27,11 @@ let refuse_to_observe w (c : Catalog.collection) =
 
 (* ---- what there can be ----------------------------------------------------------------------------- *)
 
-(* the collections that stages read besides the one they begin with *)
-let rec others stages = List.concat_map read_by stages
+let check_others catalog w known stages =
+  let check name = Option.iter (fun (c : Catalog.collection) -> ignore (vars (Catalog.kind w c) c known)) (Catalog.existing ~within:w catalog name) in
+  List.iter check (Aggregate.others stages)
 
-and read_by : Bson.t -> string list = function
-  | Document [ (("$lookup" | "$graphLookup"), spec) ] -> Option.to_list (Bson.get_string spec "from") @ within spec
-  | Document [ ("$unionWith", String name) ] -> [ name ]
-  | Document [ ("$unionWith", spec) ] -> Option.to_list (Bson.get_string spec "coll") @ within spec
-  | Document [ ("$facet", Document facets) ] -> List.concat_map (function _, Bson.Array stages -> others stages | _ -> []) facets
-  | _ -> []
-
-and within spec = others (Option.value ~default:[] (Bson.get_list spec "pipeline"))
-
-let read_from (view : Kind.view) = view.on :: others view.pipeline
+let read_from (view : Kind.view) = view.on :: Aggregate.others view.pipeline
 
 let all_read catalog w names =
   let rec add known name =

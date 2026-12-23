@@ -1,5 +1,6 @@
-(* Writes the orders of the languages again, as MongoDB has them:
+(* Writes the order that all languages have in common, and then what each of them does to it, as MongoDB has them:
 
+     dune exec lib/collation/generate/generate.exe -- mongodb://localhost root > lib/collation/root_table.ml
      dune exec lib/collation/generate/generate.exe -- mongodb://localhost > lib/collation/languages_table.ml
 
    A MongoDB server is asked for them, for it shows the sort key of a text, and that has the weights of all its letters in it. What
@@ -21,13 +22,9 @@ let variants =
 
 let words = String.split_on_char ' '
 
-let () =
-  Eio_main.run @@ fun _ ->
-  Eio.Switch.run @@ fun sw ->
-  let server = Server.Client.connect ~sw Sys.argv.(1) in
+let write_languages server wanted =
   let root = Once.get Root.order in
   let known = ref [] in
-  let wanted = List.tl (List.tl (Array.to_list Sys.argv)) in
   let is_wanted name = wanted = [] || List.mem name wanted in
   (* Some languages have the same order. The first one has it, and the others say so. *)
   let write ?(always = true) ?like base name =
@@ -35,19 +32,19 @@ let () =
       let from = Unix.gettimeofday () in
       let locale = if name.[0] = '@' then "en" ^ name else name in
       let t = Tailoring.learn server base locale in
-      let settings = Server.settings server locale in
-      let own = (like, Order.moves t.order, List.sort compare t.said) in
+      let settings = Server.settings server locale and said = Learning.said t in
+      let own = (like, Order.moves t.order, said) in
       (match List.assoc_opt own !known with
-      | Some other when t.said <> [] || Order.moves t.order <> [] -> print_string (Writing.same ~name ~settings ~like:(Some other))
-      | _ when t.said = [] && not always -> ()
+      | Some other when said <> [] || Order.moves t.order <> [] -> print_string (Writing.same ~name ~settings ~like:(Some other))
+      | _ when said = [] && not always -> ()
       | _ -> print_string (Writing.language base ~name ~settings ~like t));
       known := (own, name) :: !known;
-      Printf.eprintf "%s: %d own, %.1f s\n%!" name (List.length t.said) (Unix.gettimeofday () -. from);
+      Printf.eprintf "%s: %d own, %.1f s\n%!" name (List.length said) (Unix.gettimeofday () -. from);
       Some t.order
     end
     else None
   in
-  print_string "(* Written by generate.ml. MongoDB asks ICU, whose orders are Unicode's: see LICENSE. *)\n\nopen Language\n\nlet all =\n  [\n";
+  print_string "(* Written by generate.ml. MongoDB asks ICU, whose orders are Unicode's: see LICENSE. *)\n\nopen Settings\nopen Language\n\nlet all =\n  [\n";
   let search = List.hd (List.map (write root) of_all) in
   List.iter (fun name -> ignore (write root name)) (words languages @ words variants);
   Option.iter
@@ -56,5 +53,13 @@ let () =
         (fun name -> if name <> "bs" && name <> "de" then ignore (write ~always:false ~like:(List.hd of_all) search (name ^ List.hd of_all)))
         (words languages))
     search;
-  print_string "  ]\n";
+  print_string "  ]\n"
+
+let () =
+  Eio_main.run @@ fun _ ->
+  Eio.Switch.run @@ fun sw ->
+  let server = Server.Client.connect ~sw Sys.argv.(1) in
+  (match List.tl (List.tl (Array.to_list Sys.argv)) with
+   | [ "root" ] -> print_string (Packing.common (Common.learn server))
+   | wanted -> write_languages server wanted);
   Server.finish server

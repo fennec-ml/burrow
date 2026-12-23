@@ -1,8 +1,5 @@
 #include "found.h"
 
-#include <caml/callback.h>
-#include <caml/fail.h>
-
 #include "hash.h"
 #include "heap.h"
 
@@ -11,13 +8,6 @@ uint64_t burrow_seed;
 value burrow_raw_seed(value seed) {
   burrow_seed = (uint64_t)Long_val(seed) * 0x9e3779b97f4a7c15ull;
   return Val_unit;
-}
-
-void check(int rc) {
-  if (rc == MDB_SUCCESS) return;
-  value args[2] = { Val_int(rc), Val_unit };
-  args[1] = caml_copy_string(mdb_strerror(rc));
-  caml_raise_with_args(*caml_named_value("burrow_lmdb_error"), 2, args);
 }
 
 /* ---- Raw.t: where key and document lie, and whether the selector is sure ------------------------------- */

@@ -24,12 +24,14 @@ let%test_unit "what was read" =
       costs "some values but one" (200, 200) (find [ ("a", d [ ("$gt", i 6); ("$ne", i 8) ]) ]);
       costs "once for two entries" (201, 101) (find [ ("t", gt 899) ]);
       costs "of two indexes" (102, 102) (find [ ("$or", l [ d [ ("a", i 3) ]; d [ ("t", i 5) ] ]) ]);
+      costs "by an expression" (10, 10)
+        (find [ ("$expr", d [ ("$and", l [ d [ ("$eq", l [ s "$a"; i 3 ]) ]; d [ ("$lt", l [ i 900; s "$c" ]) ] ]) ]) ]);
       costs "without an index" (0, 1000) (find [ ("x", i 1) ]);
       costs "what nothing can match" (0, 0) (find [ ("x", d [ ("$in", l []) ]) ]);
       costs "counted in an index" (100, 0) (fun effort -> ignore (Engine.count db ~effort c (d [ ("a", i 3) ])));
       costs "no further than needed" (5, 0) (fun effort -> ignore (Engine.count db ~effort ~most:5 c (d [ ("a", i 3) ])));
       costs "all counted" (0, 0) (fun effort -> ignore (Engine.count db ~effort c all));
-      costs "different values" (100, 100) (fun effort -> ignore (Engine.distinct db ~effort c "c" (d [ ("a", i 3) ])));
+      costs "different values" (104, 104) (fun effort -> ignore (Engine.distinct db ~effort c "c" (d [ ("a", i 3) ])));
       costs "different values, by jumps" (10, 10) (fun effort -> ignore (Engine.distinct db ~effort c "a" all));
       costs "some of them" (3, 3) (fun effort -> ignore (Engine.distinct db ~effort c "a" (d [ ("a", gt 6) ])));
       costs "one of them updated" (1, 1) (fun effort -> ignore (Engine.update db ~effort c ~multi:false ~upsert:false (d [ ("a", i 3) ]) (set [ ("z", i 1) ])));
@@ -56,6 +58,32 @@ let%test_unit "different values, from one to the next in an index" =
           same "of the other field" (List.init 7 i) (Engine.distinct db c "b" (d [ ("a", i 2) ]))))
     [ [ ("a", up); ("b", up) ]; [ ("a", down); ("b", up) ]; [ ("a", up); ("b", down) ] ]
 
+(* As many documents as there are groups are looked at, if those are few, and then all of them have to be. *)
+let%test_unit "one document of each group" =
+  with_docs (List.init 3000 (fun n -> d [ ("_id", i n); ("a", i (n mod 10)); ("b", i (n mod 7)); ("c", i n) ])) (fun db c ->
+      List.iter (index db c) [ [ ("a", up); ("c", down) ]; [ ("b", up) ]; [ ("c", up) ] ];
+      let stage name v = d [ (name, d v) ] and first name = d [ ("$first", s name) ] in
+      let costs what (groups, documents) stages =
+        let effort = Effort.make () in
+        let found = List.length (Engine.aggregate db ~effort c stages) in
+        check_eq what ~show:(fun (n, documents) -> Printf.sprintf "%d groups, %d documents" n documents) ~expected:(groups, documents) ~got:(found, Effort.documents effort)
+      in
+      costs "only the groups" (7, 7) [ stage "$group" [ ("_id", s "$b") ] ];
+      costs "some of them" (3, 3) [ stage "$match" [ ("a", gt 6) ]; stage "$group" [ ("_id", s "$a") ] ];
+      costs "the newest of each" (10, 10) [ stage "$sort" [ ("c", down) ]; stage "$group" [ ("_id", s "$a"); ("last", first "$$ROOT") ] ];
+      costs "the last one instead" (10, 10) [ stage "$sort" [ ("a", up); ("c", up) ]; stage "$group" [ ("_id", s "$a"); ("last", d [ ("$last", s "$c") ]) ] ];
+      costs "the most of each" (10, 10) [ stage "$group" [ ("_id", d [ ("a", s "$a") ]); ("most", d [ ("$max", s "$c") ]) ] ];
+      costs "in no order" (7, 7) [ stage "$group" [ ("_id", s "$b"); ("one", first "$c") ] ];
+      let how_many = ("n", d [ ("$sum", i 1) ]) in
+      costs "how many of each" (10, 10) [ stage "$group" [ ("_id", s "$a"); how_many ] ];
+      costs "with the newest" (10, 10) [ stage "$sort" [ ("c", down) ]; stage "$group" [ ("_id", s "$a"); ("last", first "$$ROOT"); how_many ] ];
+      costs "of the later ones" (10, 10) [ stage "$match" [ ("c", gt 1000) ]; stage "$group" [ ("_id", s "$a"); how_many ] ];
+      costs "if something else is asked" (4, 429) [ stage "$match" [ ("a", gt 5); ("b", i 1) ]; stage "$group" [ ("_id", s "$a"); how_many ] ];
+      costs "an order that no index has" (7, 3000) [ stage "$sort" [ ("c", up) ]; stage "$group" [ ("_id", s "$b"); ("one", first "$c") ] ];
+      costs "not the same for both" (10, 3000) [ stage "$group" [ ("_id", s "$a"); ("most", d [ ("$max", s "$c") ]); ("least", d [ ("$min", s "$c") ]) ] ];
+      costs "only of the first ones" (10, 100) [ stage "$sort" [ ("a", up); ("c", down) ]; d [ ("$limit", i 100) ]; stage "$group" [ ("_id", s "$c") ]; d [ ("$limit", i 10) ] ];
+      costs "a group for each document" (3000, 3005) [ stage "$group" [ ("_id", s "$c") ] ])
+
 let%test_unit "what a pipeline takes" =
   with_docs docs (fun db c ->
       index db c [ ("a", up) ];
@@ -65,9 +93,9 @@ let%test_unit "what a pipeline takes" =
       let joined = d [ ("$lookup", d [ ("from", s "t"); ("localField", s "c"); ("foreignField", s "_id"); ("as", s "x") ]) ] in
       ignore (Engine.aggregate db ~effort other [ match_ [ ("c", gt 6) ]; joined; d [ ("$unwind", s "$x") ]; d [ ("$limit", i 2) ] ]);
       check_eq "every collection by itself" ~show:(fun l -> String.concat ", " (List.map (fun (name, times, documents) -> Printf.sprintf "%s %d %d" name times documents) l))
-        ~expected:[ ("other", 1, 10); ("t", 1, 3) ]
+        ~expected:[ ("other", 1, 10); ("t", 2, 2) ]
         ~got:(List.map (fun (look : Effort.look) -> (look.collection, look.times, look.documents)) (Effort.looks effort));
-      check_eq "what comes to each stage" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 3; 2; 2 ] ~got:(List.map snd (Effort.stages effort));
+      check_eq "what comes to each stage" ~show:(fun l -> String.concat " " (List.map string_of_int l)) ~expected:[ 2; 2; 2 ] ~got:(List.map snd (Effort.stages effort));
       let effort = Effort.make ~stages:true () in
       ignore (Engine.aggregate db ~effort c [ match_ [ ("a", i 1) ]; d [ ("$group", d [ ("_id", Null); ("n", d [ ("$sum", i 1) ]) ]) ] ]);
       check "also if they are counted where they lie" (List.map snd (Effort.stages effort) = [ 100 ]))

@@ -1,19 +1,34 @@
+(* There are hundreds of thousands while a large collection gets its index, so they are small. *)
 type word = {
   key : string;
-  stem : string;
   head : int;
   mutable string : int;
   mutable times : int;
-  mutable before : Postings.places;
-  mutable postings : Postings.t;
+  mutable before : (int * int) list;
+  mutable list : Postings.writer;
 }
 
-let word ~key ~stem =
+let no_list = Postings.writer ()
+
+let word key =
   let rec head n at = if at = 7 then n else head ((n lsl 8) lor if at < String.length key then Char.code key.[at] else 0) (at + 1) in
-  { key; stem; head = head 0 0; string = 0; times = 0; before = []; postings = Nothing }
+  { key; head = head 0 0; string = 0; times = 0; before = []; list = no_list }
 
 let order a b = if a.head = b.head then String.compare a.key b.key else Int.compare a.head b.head
-let left_out = word ~key:"" ~stem:""
+let left_out = word ""
+
+(* ---- its documents ----------------------------------------------------------------------------------------------- *)
+
+let add word document places =
+  let is_first = word.list == no_list in
+  if is_first then word.list <- Postings.writer ();
+  Postings.add word.list document places;
+  is_first
+
+let take word =
+  let list = word.list in
+  word.list <- no_list;
+  list
 
 (* ---- in which string it is --------------------------------------------------------------------------------------- *)
 
@@ -30,8 +45,6 @@ let count word ~string ~first =
     is_new
   end
 
-let set_postings word postings = word.postings <- postings
-
 (* ---- from how it stands in a text to what it is ------------------------------------------------------------------- *)
 
 (* An open hash table that is asked for a part of a text, without making a string of it. *)
@@ -45,14 +58,19 @@ type words = {
 type t = { tables : (string, words) Hashtbl.t; (* by language *) by_key : (string, word) Hashtbl.t; mutable strings : int }
 type table = { language : Language.t; words : words; all : t }
 
-let words size = { raw = Array.make size ""; starts = Array.make size 0; known = Array.make size left_out; filled = 0 }
+let clear words size =
+  words.raw <- Array.make size "";
+  words.starts <- Array.make size 0;
+  words.known <- Array.make size left_out;
+  words.filled <- 0
 
 let table all (language : Language.t) =
   let words =
     match Hashtbl.find_opt all.tables language.name with
     | Some words -> words
     | None ->
-        let words = words 4096 in
+        let words = { raw = [||]; starts = [||]; known = [||]; filled = 0 } in
+        clear words 4096;
         Hashtbl.add all.tables language.name words;
         words
   in
@@ -83,15 +101,11 @@ let place words text first last start =
   in
   go (hash text (first + 7) last (start * 0x2545f4914f6cdd1d) land (size - 1))
 
-let rec add words raw word =
+let rec keep words raw word =
   if 2 * words.filled >= Array.length words.raw then begin
     let { raw = raws; known; _ } = words in
-    let size = 2 * Array.length raws in
-    words.raw <- Array.make size "";
-    words.starts <- Array.make size 0;
-    words.known <- Array.make size left_out;
-    words.filled <- 0;
-    Array.iteri (fun at raw -> if raw <> "" then add words raw known.(at)) raws
+    clear words (2 * Array.length raws);
+    Array.iteri (fun at raw -> if raw <> "" then keep words raw known.(at)) raws
   end;
   let length = String.length raw in
   let start = start raw 0 length in
@@ -103,16 +117,16 @@ let rec add words raw word =
 
 (* Several raw words are the same one: Houses, houses. *)
 let what_is all (language : Language.t) raw =
-  if Language.leaves_out language raw then left_out
-  else
-    let stem = Language.stem language raw in
-    let key = Term.key ~stem ~form:(Letters.fold ~turkish:language.turkish raw) in
-    match Hashtbl.find_opt all.by_key key with
-    | Some word -> word
-    | None ->
-        let word = word ~key ~stem in
-        Hashtbl.add all.by_key key word;
-        word
+  match Language.known_by language raw with
+  | None -> left_out
+  | Some (stem, form) -> (
+      let key = Term.key ~stem ~form in
+      match Hashtbl.find_opt all.by_key key with
+      | Some word -> word
+      | None ->
+          let word = word key in
+          Hashtbl.add all.by_key key word;
+          word)
 
 let longest_kept = 64
 
@@ -122,7 +136,7 @@ let find { language; words; all } text first last =
   else begin
     let raw = String.sub text first (last - first) in
     let word = what_is all language raw in
-    if last - first <= longest_kept then add words raw word;
+    if last - first <= longest_kept then keep words raw word;
     word
   end
 
@@ -132,7 +146,22 @@ let new_string all =
 
 (* ---- for the next time ----------------------------------------------------------------------------------------------- *)
 
-let most_words = 200_000
+let make () = { tables = Hashtbl.create 1; by_key = Hashtbl.create 1024; strings = 0 }
+let most_words = 300_000
+
+(* A third of the words, those that were not met for the longest time. Every text has some that nobody meets again. *)
+let forget all =
+  let last = Array.of_seq (Seq.map (fun word -> word.string) (Hashtbl.to_seq_values all.by_key)) in
+  Array.stable_sort Int.compare last;
+  let since = last.(Array.length last / 3) in
+  let is_kept word = word == left_out || word.string > since in
+  let keep_some words =
+    let { raw; known; _ } = words in
+    clear words 4096;
+    Array.iteri (fun at raw -> if raw <> "" && is_kept known.(at) then keep words raw known.(at)) raw
+  in
+  Hashtbl.filter_map_inplace (fun _ word -> if is_kept word then Some word else None) all.by_key;
+  Hashtbl.iter (fun _ words -> keep_some words) all.tables
 
 (* The one that was used last. Whoever takes it leaves nothing there. *)
 let idle : t Weak.t Atomic.t = Atomic.make (Weak.create 1)
@@ -140,8 +169,8 @@ let idle : t Weak.t Atomic.t = Atomic.make (Weak.create 1)
 let use f =
   let all =
     match Weak.get (Atomic.exchange idle (Weak.create 1)) 0 with
-    | Some all when Hashtbl.length all.by_key < most_words -> all
-    | _ -> { tables = Hashtbl.create 1; by_key = Hashtbl.create 1024; strings = 0 }
+    | Some all -> if Hashtbl.length all.by_key > most_words then forget all; all
+    | None -> make ()
   in
   let result = f all in
   let left = Weak.create 1 in

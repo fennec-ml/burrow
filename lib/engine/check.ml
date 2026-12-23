@@ -6,10 +6,9 @@ type t = { documents : int; unreadable : int; invalid : int; wrong : string list
 let is_sound (t : t) = t.wrong = [] && List.for_all (fun (i : index) -> i.wrong = []) t.indexes
 let say what n = if n = 0 then [] else [ Printf.sprintf "%s: %d" what n ]
 
-(* What an index is asked for each document, and what is known of it after the last one. *)
-type inspector = { look : place:string -> Bson.t -> unit; result : unit -> index }
+(* What an index is asked for each document, and what is known of it after the last one. What none has asked for is of none, if [all] were there. *)
+type inspector = { look : place:string -> Bson.t -> unit; result : all:bool -> index }
 
-(* what no document has asked for is of none *)
 let of_keys (w : _ Catalog.work) (index : Catalog.index) =
   let table = Catalog.to_read w index and right = ref 0 and missing = ref 0 and unnoted = ref 0 in
   let look ~place doc =
@@ -21,36 +20,47 @@ let of_keys (w : _ Catalog.work) (index : Catalog.index) =
       if not (Catalog.knows index ~arrays ~cut) then incr unnoted
     | exception Refused.Refused _ -> incr missing
   in
-  let result () =
+  let result ~all =
     let entries = Store.entries w.txn table in
     { spec = index.spec;
       entries;
       multikey = List.exists (( <> ) 0) index.arrays;
       wrong =
         say "missing entries" !missing
-        @ say "entries of no document" (entries - !right)
+        @ say "entries of no document" (if all then entries - !right else 0)
         @ say "documents with an array or a long value that is not noted" !unnoted }
   in
   { look; result }
 
 (* MongoDB counts an entry for each term of a document *)
 let of_texts w (index : Catalog.index) text =
-  let there = Texts.inspect w index text and entries = ref 0 and several = ref false and wrong = ref 0 in
+  let there = lazy (text.Text_index.inspect (Texts.table w index)) and entries = ref 0 and several = ref false and wrong = ref 0 in
   let look ~place doc =
-    match Option.map there.terms (Key.text_document index.spec text ~id:place doc) with
+    match Option.map (Lazy.force there).terms (Key.text_document index.spec text ~id:place doc) with
     | None -> ()
     | Some (Some terms) -> entries := !entries + terms; if terms > 1 then several := true
     | Some None | (exception Refused.Refused _) -> incr wrong
   in
-  let result () =
+  let result ~all =
     { spec = index.spec;
       entries = !entries;
       multikey = !several;
-      wrong = say "documents that are not in it as they are" !wrong @ say "documents in it that are gone" (there.others ()) }
+      wrong = say "documents that are not in it as they are" !wrong @ say "documents in it that are gone" (if all then (Lazy.force there).others () else 0) }
   in
   { look; result }
 
-let inspector w (index : Catalog.index) = match index.spec.text with Some text -> of_texts w index text | None -> of_keys w index
+(* A damaged one is not asked any more. *)
+let until_damaged { look; result } =
+  let damaged = ref false in
+  let attempt f = if not !damaged then try f () with Store.Damaged -> damaged := true in
+  let result ~all =
+    let found = ref (result ~all:false) in
+    if all then attempt (fun () -> found := result ~all);
+    if !damaged then { !found with wrong = "a part of it cannot be read, for the file is damaged" :: !found.wrong } else !found
+  in
+  { look = (fun ~place doc -> attempt (fun () -> look ~place doc)); result }
+
+let inspector w (index : Catalog.index) = until_damaged (match index.spec.text with Some text -> of_texts w index text | None -> of_keys w index)
 
 let collection (w : _ Catalog.work) (c : Catalog.collection) =
   let inspectors = List.map (inspector w) (List.filter (Catalog.usable w) c.indexes) in
@@ -66,9 +76,15 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) =
       List.iter (fun { look; _ } -> look ~place doc) inspectors
     | exception Codec.Malformed _ -> incr unreadable
   in
-  Option.iter (fun records -> Seq.iter one (Store.entries_of w.txn records Store.everything)) (Catalog.table w c);
+  (* nobody gets to those that are behind a damaged page *)
+  let all records =
+    match Seq.iter one (Store.entries_of w.txn records Store.everything) with
+    | () -> true
+    | exception Store.Damaged -> unreadable := !unreadable + Int.max 1 (Store.entries w.txn records - !documents); false
+  in
+  let all = Option.fold ~none:true ~some:all (Catalog.table w c) in
   { documents = !documents;
     unreadable = !unreadable;
     invalid = !invalid;
     wrong = say "documents that cannot be read" !unreadable @ say "documents that do not lie where their _id says" !misplaced;
-    indexes = List.map (fun { result; _ } -> result ()) inspectors }
+    indexes = List.map (fun { result; _ } -> result ~all) inspectors }
