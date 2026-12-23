@@ -13,6 +13,8 @@ let general =
     used "storage.engine" [ "storageEngine" ] Text "inMemory keeps everything in memory, as --memory does; wiredTiger is taken for Burrow's own";
     used "replication.replSetName" [ "replSetName" ] Text "clients see a replica set of one with this name, and can use transactions";
     used "replication.replSet" [ "replSet" ] Text "the same";
+    used "replication.oplogSizeMB" [ "oplogSize" ] Whole "how large the log of all changes may become, which change streams read: 1024 if not given";
+    used "storage.oplogMinRetentionHours" [ "oplogMinRetentionHours" ] Number "changes of the last hours stay in it, however large it becomes";
     used "security.authorization" [] Text "enabled: everybody has to log in, as --auth says";
     used "security.keyFile" [ "keyFile" ] Text "implies --auth; there are no other members that it could be for";
     used "operationProfiling.slowOpThresholdMs" [ "slowms" ] Whole "commands that take so many milliseconds go to the log, 100 if not given";
@@ -78,8 +80,6 @@ let without_effect =
     idle waits_for_the_disk "storage.syncPeriodSecs" [ "syncdelay" ] Number;
     idle waits_for_the_disk "storage.journal.commitIntervalMs" [ "journalCommitInterval" ] Whole;
     idle waits_for_the_disk "storage.journal.enabled" [] Flag;
-    idle "Burrow's log keeps as many entries as it needs to" "replication.oplogSizeMB" [ "oplogSize" ] Whole;
-    idle "Burrow's log keeps as many entries as it needs to" "storage.oplogMinRetentionHours" [ "oplogMinRetentionHours" ] Number;
     idle "what is read was committed" "replication.enableMajorityReadConcern" [ "enableMajorityReadConcern" ] Flag;
     idle "files of an older Burrow are read as they are" "storage.upgrade" [ "upgrade" ] Flag;
     idle one_server "security.clusterAuthMode" [ "clusterAuthMode" ] Text;

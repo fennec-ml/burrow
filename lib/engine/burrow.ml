@@ -1,5 +1,6 @@
 include Burrow_core
 module Check = Check
+module Bell = Bell
 module Clock = Clock
 module Engine = Engine
 module Databases = Databases

@@ -10,7 +10,7 @@ let kinds answer = List.map (fun e -> match (get "operationType" e, get "documen
 let same what expected got = check_eq what ~show:(String.concat ", ") ~expected ~got
 
 let%test_unit "what happens to a collection" =
-  with_client (fun _ run ->
+  with_client ~log:Burrow.Oplog.usual (fun _ run ->
       ignore (run (insert (i 0)));
       let id = cursor (watch run) in
       same "nothing yet" [] (kinds (next run id));
@@ -58,6 +58,18 @@ let%test_unit "what happens to a collection" =
       same "and after which a new one can begin" [ "insert 7" ] (from "startAfter" 1);
       refused 40647 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("x", i 1) ]) ]);
       refused 9 (fun () -> watch run ~more:[ ("resumeAfter", d [ ("_data", s "xy") ]) ]))
+
+let%test_unit "without a log the first stream begins one" =
+  with_client (fun server run ->
+      ignore (run (insert (i 0)));
+      let engine () = Option.get (Burrow.Databases.find server.databases "t") in
+      check "nobody has asked for one" (Burrow.Engine.log (engine ()) = None);
+      let a_minute_ago = Bson.Timestamp { t = int_of_float (Unix.gettimeofday ()) - 60; i = 1 } in
+      refused 286 (fun () -> watch run ~more:[ ("startAtOperationTime", a_minute_ago) ]);
+      check "from now on" (Burrow.Engine.log (engine ()) = Some Burrow.Oplog.usual);
+      let id = cursor (watch run) in
+      ignore (run (insert (i 1)));
+      same "it has what comes" [ "insert 1" ] (kinds (next run id)))
 
 let%test_unit "in all databases" =
   with_server (fun server ->
@@ -115,11 +127,11 @@ let%test_unit "what the log does not have any more" =
   let e = Burrow.Databases.get dbs "t" in
   let c = Burrow.Engine.collection e "c" in
   let write n = List.iter (fun n -> ignore (Burrow.Engine.insert e c (d [ ("_id", i n) ]))) (List.init n Fun.id) in
-  let open_ more = Changes.open_ dbs (Database "t") (d more) [] in
+  let open_ more = Changes.open_ dbs (Change_options.read ~db:"t" ~collection:None (d more)) (Change_stages.compile []) in
   write 1;
-  let first = Changes.resume_token (open_ []) in
+  let first = Changes.token (open_ []) in
   ignore (Burrow.Engine.remove e c (d []));
   write 20;
-  check "it goes on while the log does" (List.length (Changes.next (open_ [ ("resumeAfter", first) ]) ~docs:100 ~wait:0. ()) = 21)
+  check "it goes on while the log does" (List.length (Changes.next (open_ [ ("resumeAfter", first) ]) ~docs:100 ()) = 21)
 
 let () = exit (run ())

@@ -29,23 +29,23 @@ type server = {
   finish : unit -> unit;
 }
 
-let start ~env ~sw ?(dir = directory ()) ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?test_commands () =
+let start ~env ~sw ?(dir = directory ()) ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?log ?test_commands () =
   let net = Eio.Stdenv.net env in
   let databases = Burrow.Databases.at ~sw ~durability:No_sync (Filename.concat dir "data") in
   let addr = `Unix (Filename.concat dir "s") and events = ref [] in
   let on_event e = events := e :: !events in
-  let server = Burrow_server.make ~sw ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?test_commands ~slow_ms:10_000 ~on_event databases in
+  let server = Burrow_server.make ~sw ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?log ?test_commands ~slow_ms:10_000 ~on_event databases in
   ignore (Burrow_server.listen server ~net addr);
   { databases; connect = (fun ?login () -> Client.connect ~sw ~net ?login addr); flow = (fun () -> Eio.Net.connect ~sw net addr); events; env;
     finish = (fun () -> Burrow_server.finish server) }
 
-let with_server ?(seconds = 20.) ?dir ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?test_commands f =
+let with_server ?(seconds = 20.) ?dir ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?log ?test_commands f =
   Eio_main.run @@ fun env ->
   Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) seconds @@ fun () ->
-  Eio.Switch.run @@ fun sw -> f (start ~env ~sw ?dir ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?test_commands ())
+  Eio.Switch.run @@ fun sw -> f (start ~env ~sw ?dir ?users ?read_only ?max_message_bytes ?max_connections ?replica_set ?log ?test_commands ())
 
 (* the commands of one client, in the database t *)
-let with_client f = with_server (fun server -> let c = server.connect () in f server (fun command -> Client.run c ~db:"t" command))
+let with_client ?log f = with_server ?log (fun server -> let c = server.connect () in f server (fun command -> Client.run c ~db:"t" command))
 
 (* a connection for bytes, and not for commands *)
 type socket = { write : string -> unit; from : Eio.Buf_read.t; close : unit -> unit }

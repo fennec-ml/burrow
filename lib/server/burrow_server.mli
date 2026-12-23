@@ -36,6 +36,7 @@ val serve :
   ?users:user list ->
   ?read_only:bool ->
   ?replica_set:replica_set ->
+  ?log:Burrow.Oplog.reach ->
   ?tls:Tls.Config.server ->
   ?max_message_bytes:int ->
   ?max_connections:int ->
@@ -80,6 +81,7 @@ val make :
   ?login_needed:bool ->
   ?read_only:bool ->
   ?replica_set:replica_set ->
+  ?log:Burrow.Oplog.reach ->
   ?max_message_bytes:int ->
   ?max_connections:int ->
   ?test_commands:bool ->

@@ -100,6 +100,20 @@ value burrow_sync_names(value path) {
   CAMLreturn(Val_unit);
 }
 
+/* ---- between processes ------------------------------------------------------ */
+
+value burrow_bell_queue(value env) {
+  int queue;
+  check(burrow_bell_open(Env_val(env), &queue));
+  return Val_int(queue);
+}
+
+value burrow_bell_empty(value queue) { burrow_bell_heard(Int_val(queue)); return Val_unit; }
+value burrow_bell_await(value env) { burrow_bell_wait(Env_val(env)); return Val_unit; }
+value burrow_bell_sound(value env) { burrow_bell_ring(Env_val(env)); return Val_unit; }
+value burrow_time_begin(value env) { return Val_long((intnat)burrow_time_give(Env_val(env))); }
+value burrow_time_seen(value env, value time) { return Val_bool(burrow_time_settle(Env_val(env), (uint64_t)Long_val(time))); }
+
 /* ---- transactions --------------------------------------------------------- */
 
 value burrow_txn_read(value env) {

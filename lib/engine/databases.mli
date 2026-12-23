@@ -28,3 +28,21 @@ val find : t -> string -> Engine.t option
 (** The database if it exists. Creates nothing. *)
 
 val names : t -> string list
+
+val all : t -> (string * Engine.t) list
+(** All of them, by name. *)
+
+val keep_logs : t -> ?reach:Oplog.reach -> unit -> unit
+(** All keep a log from now on, as with {!Engine.keep_log}, and those that are made later keep one from their beginning, by whatever
+    process. That is remembered in the log of the database [admin].
+    {[
+      Databases.keep_logs dbs ~reach:{ Oplog.usual with seconds = 86_400. } ()
+    ]}
+    @param reach of all of them. If it is not said, one that has a log keeps it as it is, and the others get the {!Oplog.usual} *)
+
+val logs : t -> Oplog.reach option
+(** What was said so. *)
+
+val await : t -> seconds:float -> (unit -> 'a option) -> 'a option
+(** Looks, and again after each write to any of them, until there is something or so much time has passed; see {!Engine.await}. That
+    another process has made a database is noticed within a second. *)

@@ -22,6 +22,9 @@ val unsubscribe : 'e t -> 'e sub -> unit
 
 val count : 'e t -> int
 
+val waiting : 'e t -> int
+(** How many events are enqueued that nobody was told yet. *)
+
 val is_quiet : 'e t -> bool
 (** Whether all that is enqueued has been told. *)
 

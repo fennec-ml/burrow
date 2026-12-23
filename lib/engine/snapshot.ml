@@ -1,0 +1,17 @@
+type t = { store : Store.t; txn : [ `R ] Store.txn; lock : Mutex.t; users : int Atomic.t }
+
+let take store = { store; txn = Store.begin_read store; lock = Mutex.create (); users = Atomic.make 1 }
+let share t = Atomic.incr t.users; t
+let release t = if Atomic.fetch_and_add t.users (-1) = 1 then Store.end_read t.store t.txn
+let id t = Store.id t.txn
+let read t f = Mutex.protect t.lock (fun () -> f t.txn)
+
+let between ~was ~now table =
+  let both f = read was (fun a -> read now (fun b -> f a b)) in
+  let decoded (a, b) = (Option.map Raw.decode a, Option.map Raw.decode b) in
+  let rec go (changes, close) () =
+    match both (fun _ _ -> List.map decoded (Between.next changes)) with
+    | [] -> both (fun _ _ -> close ()); Seq.Nil
+    | some -> Seq.append (List.to_seq some) (go (changes, close)) ()
+  in
+  Option.map go (both (fun a b -> Store.between a ~now:b table))

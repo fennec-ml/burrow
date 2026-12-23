@@ -1,246 +1,243 @@
 open Burrow
 open Query
 
-type scope = Everything | Database of string | Collection of string * string
+type event = { token : Resume_token.t; sent : string option (* nothing if the stages have dropped it *) }
 
-(* a database, and how far its log has been read *)
+(* a database, and up to where its log is done with *)
 type source = { db : string; engine : Engine.t; mutable at : Oplog.place }
 
 type t = {
   databases : Databases.t;
-  scope : scope;
-  options : Change_event.options;
-  stages : Aggregate.t option;
-  not_before : Clock.time; (* where it begins, if that is yet to come *)
-  mutable sources : source list;
+  asked : Change_options.t;
+  beginning : Resume_token.t;
+  stages : Change_stages.t;
+  mutable sources : source list option; (* none before the time has come at which it begins *)
+  mutable rest : event list; (* of an entry that is done with but for these, which had no room *)
   mutable token : Resume_token.t;
-  mutable ready : (Resume_token.t * string) list; (* events that were too many for the last batch *)
   mutable over : bool;
-  mutable closed : bool;
 }
-
-(* ---- what it is about ------------------------------------------------------------------------------- *)
-
-let internal = [ "admin"; "config"; "local" ]
-
-let scope ~db ~collection spec =
-  if Change_event.flag spec "allChangesForCluster" then begin
-    if db <> "admin" || collection <> None then
-      Refused.refuse 72 "A $changeStream with 'allChangesForCluster:true' may only be opened on the 'admin' database, and with no collection name; found %s"
-        (String.concat "." (db :: Option.to_list collection));
-    Everything
-  end
-  else if List.mem db internal then Refused.refuse 73 "$changeStream may not be opened on the internal %s database" db
-  else
-    match collection with
-    | Some name when String.starts_with ~prefix:"system." name ->
-      Refused.refuse 73 "$changeStream may not be opened on the internal %s.%s collection" db name
-    | Some name -> Collection (db, name)
-    | None -> Database db
-
-let about : scope -> Change_event.about = function Everything -> Everything | Database _ -> Database | Collection (_, name) -> Collection name
 
 (* ---- its databases ------------------------------------------------------------------------------------ *)
 
-let new_ones t =
-  let source db = Option.map (fun engine -> (db, engine)) (Databases.find t.databases db) in
-  let known db = List.exists (fun s -> s.db = db) t.sources in
-  match t.scope with
-  | Everything -> List.filter_map (fun db -> if known db || List.mem db internal then None else source db) (Databases.names t.databases)
-  | Database db | Collection (db, _) -> if t.sources = [] then Option.to_list (source db) else []
+let there t =
+  match t.asked.scope with
+  | Everything -> List.filter (fun (db, _) -> not (List.mem db Change_options.internal)) (Databases.all t.databases)
+  | Database db | Collection (db, _) -> List.map (fun engine -> (db, engine)) (Option.to_list (Databases.find t.databases db))
 
-(* How far each of them is. One database is where its token is. *)
-let places t = match t.scope with Everything -> List.map (fun s -> (s.db, s.at.time)) t.sources | Database _ | Collection _ -> []
+(* Without a replica set nobody may have wanted a log so far. *)
+let keep_logs databases (scope : Change_options.scope) =
+  if Databases.logs databases = None then
+    match scope with
+    | Everything -> Databases.keep_logs databases ()
+    | Database db | Collection (db, _) ->
+      let engine = Databases.get databases db in
+      if Engine.log engine = None then Engine.keep_log engine (Some Oplog.usual)
+
+let about t : Change_event.about =
+  match t.asked.scope with Everything -> Everything | Database _ -> Database | Collection (_, name) -> Collection name
+
+(* Some of the names that one can ask for no collection can have. *)
+let collection t source =
+  match t.asked.scope with
+  | Everything | Database _ -> None
+  | Collection (_, name) -> ( match Engine.collection source.engine name with c -> Some c | exception Refused.Refused _ -> None)
+
+(* ---- the events of an entry ------------------------------------------------------------------------------ *)
+
+let find t source (e : Oplog.entry) =
+  match Engine.collection_opt source.engine e.ns with
+  | Some c when Engine.uuid c = e.uuid || not t.asked.events.same_collection -> Engine.get source.engine c e.id
+  | _ -> None
+
+let token (e : Oplog.entry) ?fragment ~ends () : Resume_token.t = { time = e.time; event = Some { index = e.index; uuid = e.uuid; ends; fragment } }
+
+let told t source (e : Oplog.entry) =
+  Change_event.of_entry t.asked.events ~about:(about t) ~db:source.db ~id:(fun ~ends -> Resume_token.to_bson (token e ~ends ())) ~find:(find t source) e
+
+let to_send t e ({ fields; ends } : Change_event.t) =
+  let token = token e ~ends in
+  match Change_stages.run t.stages ~token:(Resume_token.to_bson (token ())) fields with
+  | None -> [ { token = token (); sent = None } ]
+  | Some fields when Change_stages.split t.stages && Fragments.are_needed fields ->
+    let parts = Fragments.of_event fields ~id:(fun n -> Resume_token.to_bson (token ~fragment:n ())) in
+    List.mapi (fun n part -> { token = token ~fragment:n (); sent = Some (Codec.assemble part) }) parts
+  | Some fields ->
+    let event = Codec.assemble fields in
+    Fragments.check_whole event;
+    [ { token = token (); sent = Some event } ]
+
+let events t source e = List.concat_map (to_send t e) (told t source e)
+
+(* ---- beginning --------------------------------------------------------------------------------------------- *)
 
 let lost () = Refused.refuse 286 "Resume of change stream was not possible, as the resume point may no longer be in the oplog."
 let place engine time = match Engine.oplog_at engine time with Some place -> place | None -> lost ()
 
-(* One that was not there when the stream began is read from its beginning. *)
-let look_for_more t =
-  match new_ones t with
-  | [] -> ()
-  | found -> t.sources <- t.sources @ List.map (fun (db, engine) -> { db; engine; at = Oplog.start }) found
+(* The entry that an event is from, if it is in this log. *)
+let entry_of t time (event : Resume_token.event) source =
+  let read first = Engine.oplog_read source.engine ~after:(first + event.index - 1) 1 in
+  match Option.bind (Engine.oplog_transaction source.engine time) read with
+  | Some ([ e ], _) when e.time = time && e.uuid = event.uuid && List.exists (fun (told : Change_event.t) -> told.ends = event.ends) (told t source e) ->
+    Some (source, e)
+  | _ -> None
 
-(* ---- beginning --------------------------------------------------------------------------------------------- *)
-
-let fields =
-  Fields.(make (Change_event.fields @ [ ("resumeAfter", Object); ("startAfter", Object); ("startAtOperationTime", Any); ("allChangesForCluster", Any) ]))
-
-type beginning = Now | After of Resume_token.t | At of Clock.time
-
-let beginning spec =
-  let token name = Fields.object_opt spec name in
-  match (token "resumeAfter", token "startAfter", Bson.get spec "startAtOperationTime") with
-  | Some _, Some _, _ -> Refused.refuse 50865 "Do not specify both 'resumeAfter' and 'startAfter' in a $changeStream stage"
-  | Some token, None, _ -> (
-    match Resume_token.of_bson token with
-    | { after_end = true; _ } ->
-      Refused.refuse 260 "Attempting to resume a change stream using 'resumeAfter' is not allowed from an invalidate notification"
-    | token -> After token)
-  | None, Some token, _ -> After (Resume_token.of_bson token)
-  | None, None, (None | Some Null) -> Now
-  | None, None, Some (Timestamp { t; i }) -> At (t, i)
-  | None, None, Some v -> Fields.wrong "$changeStream.startAtOperationTime" v " 'timestamp'"
-
-let before (seconds, i) = if i > 0 then (seconds, i - 1) else (seconds - 1, 0xFFFFFFFF)
-
-let begin_at t beginning =
-  let start (db, engine) =
-    if not (Engine.has_log engine) then Refused.refuse 40573 "The $changeStream stage is only supported on replica sets";
-    let at =
-      match beginning with
-      | Now -> Engine.oplog_last engine
-      | At time -> place engine (before time)
-      | After { places = []; time; _ } -> place engine time
-      | After { places; _ } -> place engine (Option.value ~default:(0, 0) (List.assoc_opt db places))
-    in
-    { db; engine; at }
+(* What comes after an event, or after a part of it, among all that are of its entry. *)
+let behind (last : Resume_token.event) events =
+  let is_to_come { token; sent } =
+    match (Option.get token.event, last) with
+    | { ends = true; _ }, { ends = false; _ } -> true
+    | { ends = false; _ }, { ends = true; _ } | _, { fragment = None; _ } -> false
+    | { fragment = Some n; _ }, { fragment = Some last; _ } -> n > last
+    | { fragment = None; _ }, { fragment = Some _; _ } ->
+      if sent <> None then
+        Refused.refuse 280 "Attempted to resume from a split event fragment, but the event in the resumed stream was not large enough to be split";
+      false
   in
-  t.sources <- List.map start (new_ones t);
-  let time = if t.sources = [] then Clock.now () else List.fold_left (fun last s -> max last s.at.time) (0, 0) t.sources in
-  t.token <- (match beginning with After token -> token | Now | At _ -> { time; after_end = false; places = places t })
+  List.filter is_to_come events
 
-(* ---- events -------------------------------------------------------------------------------------------------- *)
+(* Two databases have the same time by the greatest chance only, and then they are in the order of their names. *)
+let begin_behind t (token : Resume_token.t) event sources =
+  match List.find_map (entry_of t token.time event) sources with
+  | None -> Refused.refuse 280 "cannot resume stream; the resume token was not found. %s" (Shown.closely (Resume_token.to_bson token))
+  | Some (its, e) ->
+    List.iter (fun source -> if source.db < its.db then source.at <- place source.engine token.time) sources;
+    its.at <- { lsn = e.lsn; time = e.time };
+    t.rest <- behind event (events t its e)
 
-(* one after the other, and each stage makes one of one or drops it *)
-let one_by_one = [ "$match"; "$project"; "$addFields"; "$set"; "$unset"; "$replaceRoot"; "$replaceWith"; "$redact"; "$fill" ]
+(* All that is earlier than this time is done with. *)
+let begin_reading_at engine time = place engine (max Clock.none (time - 1))
 
-let compile ?vars stages =
-  let permitted name = Refused.refuse 20 "%s is not permitted in a $changeStream pipeline" name in
-  let kept = function
-    | Bson.Document [ ("$changeStreamSplitLargeEvent", _) ] -> false
-    | Document [ (("$count" | "$sortByCount" | "$bucket" | "$bucketAuto"), _) ] -> permitted "$group"
-    | Document [ (("$collStats" | "$indexStats" | "$currentOp" | "$listSessions" | "$listLocalSessions" | "$planCacheStats") as name, _) ] -> permitted name
-    | Document [ (name, _) ] as stage when not (List.mem name one_by_one) -> (
-      match Aggregate.compile [ stage ] with exception (Refused.Refused (40324, _) as unknown) -> raise unknown | _ | (exception Refused.Refused _) -> permitted name)
-    | _ -> true
+let begin_at t (token : Resume_token.t) =
+  let sources = List.map (fun (db, engine) -> { db; engine; at = begin_reading_at engine token.time }) (there t) in
+  Option.iter (fun event -> begin_behind t token event sources) token.event;
+  t.sources <- Some sources
+
+let open_ databases (asked : Change_options.t) stages =
+  keep_logs databases asked.scope;
+  let beginning : Resume_token.t =
+    match asked.beginning with
+    | Now -> { time = Clock.now () + 1; event = None }
+    | At time -> { time; event = None }
+    | Behind token -> token
   in
-  match List.filter kept stages with [] -> None | stages -> Some (Aggregate.compile ?vars stages)
+  (match beginning.event with
+   | Some { fragment = Some _; _ } when not (Change_stages.split stages) ->
+     Refused.refuse 280 "To resume from a split event, the $changeStream pipeline must include a $changeStreamSplitLargeEvent stage"
+   | _ -> ());
+  { databases; asked; beginning; stages; sources = None; rest = []; token = beginning; over = false }
 
-let find engine name id =
-  match Engine.collection_opt engine name with
-  | None -> None
-  | Some c -> (
-    let cursor = Engine.cursor engine ~limit:1 c (Bson.doc [ ("_id", Bson.doc [ ("$eq", id) ]) ]) in
-    match Engine.next_encoded cursor ~docs:1 ~bytes:max_int with doc :: _ -> Some doc | [] -> None)
-
-let piped stages token (fields : Answer.t) =
-  let event = Codec.decode (Codec.assemble fields) in
-  let kept event' =
-    if Bson.get event' "_id" <> Some token then
-      Refused.refuse 280
-        "Encountered an event whose _id field, which contains the resume token, was modified by the pipeline. Modifying the _id field of an event makes it impossible to resume the stream from that point. Only transformations that retain the unmodified _id field are allowed. Expected: %s but found: %s"
-        (Shown.value (Bson.doc [ ("_id", token) ]))
-        (Shown.value (match Bson.get event' "_id" with Some id -> Bson.doc [ ("_id", id) ] | None -> Bson.doc []));
-    Codec.encode event'
+(* The databases as they are by now. One that was made meanwhile has nothing that is earlier than what was told. *)
+let sources t ~now =
+  if t.sources = None && t.beginning.time - 1 <= now then begin_at t t.beginning;
+  let begun known =
+    let is_new (db, _) = not (List.exists (fun source -> source.db = db) known) in
+    let more = List.map (fun (db, engine) -> { db; engine; at = begin_reading_at engine t.token.time }) (List.filter is_new (there t)) in
+    if more <> [] then t.sources <- Some (known @ more);
+    known @ more
   in
-  List.map kept (Aggregate.run stages (Seq.return event))
+  Option.fold ~none:[] ~some:begun t.sources
 
-let add_entry t source (e : Oplog.entry) =
-  let time = e.time in
-  source.at <- { lsn = e.lsn; time };
-  let add ({ fields; ends } : Change_event.t) =
-    let token : Resume_token.t = { time; after_end = ends; places = places t } in
-    let id = Resume_token.to_bson token in
-    let fields = ("_id", Codec.Value id) :: fields in
-    (* what is renamed says first where to *)
-    let fields = match fields with id :: (("to", _) as into) :: rest -> into :: id :: rest | fields -> fields in
-    let events = match t.stages with None -> [ Codec.assemble fields ] | Some stages -> piped stages id fields in
-    if ends then t.over <- true;
-    List.map (fun event -> (token, event)) events
-  in
-  if time < t.not_before then []
-  else List.concat_map add (Change_event.of_entry t.options ~about:(about t.scope) ~db:source.db ~find:(find source.engine) e)
+(* ---- a batch ---------------------------------------------------------------------------------------------------- *)
 
-(* ---- reading ---------------------------------------------------------------------------------------------------- *)
-
-let at_once = 1000
+(* a reply holds 16 MB *)
 let most_bytes = 16 * 1024 * 1024
 
-(* Several logs are read in the order of their times, and only as far as all of them have been read. *)
-let read t ~docs =
-  let ns = match t.scope with Collection (_, name) -> Some name | Everything | Database _ -> None in
-  let looked source =
-    match Engine.oplog_read source.engine ~after:source.at ?ns ~bytes:most_bytes (min at_once (max 1 docs)) with
-    | Some found -> (source, found)
-    | None -> lost ()
+type batch = { mutable events : string list; mutable room : int; mutable bytes : int }
+
+let add t batch { token; sent } =
+  let ends = match token.event with Some { ends; _ } -> ends | None -> false in
+  if ends then t.over <- true;
+  if ends || sent <> None then t.token <- token;
+  Option.iter (fun event -> batch.events <- event :: batch.events; batch.room <- batch.room - 1; batch.bytes <- batch.bytes + String.length event) sent
+
+let fits batch = function
+  | { sent = Some event; _ } -> batch.room > 0 && (batch.events = [] || batch.bytes + String.length event <= most_bytes)
+  | { sent = None; _ } -> true
+
+(* those that there is room for, and the others the next time *)
+let rec tell t batch = function
+  | event :: rest when fits batch event -> add t batch event; tell t batch rest
+  | rest -> t.rest <- rest
+
+(* ---- reading ------------------------------------------------------------------------------------------------------ *)
+
+(* What was read of a log and is not told yet. At first no more than was asked for, and then more, for it was not for this stream. *)
+type reading = { source : source; only : Engine.collection option; bytes : int; mutable at_once : int; mutable entries : Oplog.entry list; mutable upto : Oplog.place }
+
+let least_bytes = 1024 * 1024
+let most_at_once = 1000
+
+let begin_reading t ~docs ~among source =
+  { source; only = collection t source; bytes = max least_bytes (most_bytes / among); at_once = 1 + (min docs most_at_once / among); entries = []; upto = source.at }
+
+let left_behind (at : Oplog.place) =
+  Refused.refuse 136
+    "Executor error during getMore :: caused by :: CollectionScan died due to failure to restore tailable cursor position. Last seen record id: RecordId(%d)" at.time
+
+(* the next entry, or none if all that is there has been read *)
+let rec peek ~pace r =
+  match r.entries with
+  | e :: _ -> Some e
+  | [] -> (
+    pace ();
+    r.source.at <- r.upto;
+    match Engine.oplog_read r.source.engine ~after:r.upto.lsn ?of_:r.only ~bytes:r.bytes r.at_once with
+    | None -> left_behind r.upto
+    | Some (_, upto) when upto.lsn = r.upto.lsn -> None
+    | Some (entries, upto) ->
+      r.at_once <- min most_at_once (4 * r.at_once);
+      r.entries <- entries;
+      r.upto <- upto;
+      peek ~pace r)
+
+(* The earliest of all, but not one that is later than what another log can still get. *)
+let earliest ~pace ~settled readings =
+  let earlier best r =
+    match (peek ~pace r, best) with
+    | None, best -> best
+    | Some e, _ when e.time > settled -> best
+    | Some e, Some (_, (b : Oplog.entry)) when b.time <= e.time -> best
+    | Some e, _ -> Some (r, e)
   in
-  let found = List.map looked t.sources in
-  let moved = List.exists (fun (source, (_, (place : Oplog.place))) -> place.lsn <> source.at.lsn) found in
-  if moved then begin
-    let more source (place : Oplog.place) = t.scope = Everything && Int64.compare (Engine.oplog_lsn source.engine) place.lsn > 0 in
-    let until = List.fold_left (fun until (source, (_, (place : Oplog.place))) -> if more source place then min until place.time else until) (max_int, 0) found in
-    let some = List.concat_map (fun (source, (entries, _)) -> List.map (fun (e : Oplog.entry) -> (e.time, source, e)) entries) found in
-    let some = List.filter (fun (time, _, _) -> time <= until) some in
-    let in_order = match t.sources with [ _ ] -> some | _ -> List.stable_sort (fun (a, _, _) (b, _, _) -> compare a b) some in
-    let rec all = function (_, source, e) :: rest when not t.over -> let events = add_entry t source e in events @ all rest | _ -> [] in
-    t.ready <- all in_order;
-    if not t.over then
-      List.iter (fun (source, (_, (place : Oplog.place))) -> if place.time <= until && Int64.compare place.lsn source.at.lsn > 0 then source.at <- place) found
-  end;
-  moved
+  List.fold_left earlier None readings
 
-let behind_all t : Resume_token.t =
-  let time = List.fold_left (fun last s -> max last s.at.time) t.token.time t.sources in
-  { time; after_end = t.over; places = places t }
+let settled sources ~now =
+  match sources with
+  | [] | [ _ ] -> max_int
+  | several -> List.fold_left (fun time source -> min time (Engine.oplog_settled source.engine ~now)) max_int several
 
-(* until something is written, or perhaps a database is there that was not *)
-let await t seconds =
-  let written s () = Engine.oplog_await s.engine ~after:s.at.lsn in
-  let looking = if t.scope = Everything || t.sources = [] then Float.min seconds 0.1 else seconds in
-  Eio.Fiber.any ((fun () -> Eio_unix.sleep looking) :: List.map written t.sources)
-
-let take t ~docs =
-  let rec go n bytes = function
-    | (token, event) :: rest when n > 0 && (bytes = 0 || bytes + String.length event <= most_bytes) ->
-      t.token <- token;
-      let events, rest = go (n - 1) (bytes + String.length event) rest in
-      (event :: events, rest)
-    | rest -> ([], rest)
-  in
-  let events, rest = go docs 0 t.ready in
-  t.ready <- rest;
-  if rest = [] then t.token <- behind_all t;
-  events
-
-let next t ?(pace = ignore) ~docs ~wait () =
-  let until = Unix.gettimeofday () +. wait in
+let read t batch sources ~now ~pace ~docs =
+  let settled = settled sources ~now in
+  let readings = List.map (begin_reading t ~docs ~among:(List.length sources)) sources in
   let rec go () =
-    if t.closed then Refused.refuse 237 "the cursor was killed";
-    look_for_more t;
-    let moved = t.ready = [] && (not t.over) && read t ~docs in
-    match take t ~docs with
-    | [] when not t.over ->
-      let left = until -. Unix.gettimeofday () in
-      if left <= 0. then []
-      else begin
-        if moved then pace () else await t left;
-        go ()
-      end
-    | events -> events
+    pace ();
+    match earliest ~pace ~settled readings with
+    | Some (r, e) ->
+      r.entries <- List.tl r.entries;
+      r.source.at <- { lsn = e.lsn; time = e.time };
+      tell t batch (events t r.source e);
+      if batch.room > 0 && t.rest = [] && not t.over then go ()
+    | None ->
+      (* what has been looked at since the last event was not for this stream *)
+      let last = List.fold_left (fun last source -> max last source.at.time) Clock.none sources in
+      if last > t.token.time || (last = t.token.time && t.token.event = None) then t.token <- { time = last + 1; event = None }
   in
-  if docs <= 0 then [] else go ()
+  go ()
 
-(* Who has heard of the end of a collection only, or of a database, is still to hear that the stream ends with it. *)
-let end_again t (token : Resume_token.t) source =
-  let place : Oplog.place = { lsn = Int64.pred source.at.lsn; time = source.at.time } in
-  match Engine.oplog_read source.engine ~after:place 1 with
-  | Some ([ ({ op = Command; _ } as e) ], _) when e.time = token.time ->
-    t.ready <- List.filter (fun ((token : Resume_token.t), _) -> token.after_end) (add_entry t source e)
-  | _ -> ()
+let next t ?(pace = ignore) ~docs () =
+  let batch = { events = []; room = docs; bytes = 0 } in
+  if docs > 0 && not t.over then begin
+    let now = Clock.now () in
+    let sources = sources t ~now in
+    tell t batch t.rest;
+    if batch.room > 0 && t.rest = [] && not t.over then read t batch sources ~now ~pace ~docs
+  end;
+  List.rev batch.events
 
-let open_ databases scope ?vars spec stages =
-  Fields.check_all fields "$changeStream" spec;
-  let options = Change_event.options spec and beginning = beginning spec in
-  let not_before = match beginning with At time -> time | Now | After _ -> (0, 0) in
-  let t =
-    { databases; scope; options; stages = compile ?vars stages; not_before; sources = []; token = { time = (0, 0); after_end = false; places = [] }; ready = [];
-      over = false; closed = false }
-  in
-  begin_at t beginning;
-  (match beginning with After ({ after_end = false; _ } as token) -> List.iter (end_again t token) t.sources | Now | At _ | After _ -> ());
-  t
+let await t ~seconds look =
+  match (t.asked.scope, t.sources) with
+  | (Database _ | Collection _), Some [ source ] -> Engine.await source.engine ?of_:(collection t source) ~seconds look
+  | _ -> Databases.await t.databases ~seconds look
 
-let close t = t.closed <- true
-let resume_token t = Resume_token.to_bson t.token
-let at_end t = t.over && t.ready = []
+let token t = Resume_token.to_bson t.token
+let at_end t = t.over

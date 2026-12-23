@@ -88,7 +88,7 @@ let%test_unit "a build that was interrupted is done when the database is opened"
   with_db ~dir (fun db -> let c = Engine.collection db "t" in for n = 1 to 50 do ignore (Engine.insert db c (doc n [ ("n", i n) ])) done);
   eio (fun _ ->
       let store = Store.open_ ~durability:No_sync dir in
-      let catalog = Catalog.open_ store in
+      let catalog = Catalog.open_ ~bell:(Bell.make ()) store in
       let work = Catalog.work (Store.begin_write store) in
       ignore (Catalog.add_index catalog work (Catalog.collection catalog "t") (Query.Key.spec ~name:"n_1" (d [ ("n", up) ])) ~ready:false);
       ignore (Store.commit work.txn);

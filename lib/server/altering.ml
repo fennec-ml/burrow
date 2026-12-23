@@ -8,9 +8,9 @@ let span_fields = Fields.(make [ ("granularity", Text); ("bucketMaxSpanSeconds",
 let fields =
   Creating.validation_fields
   @ Fields.[ ("index", Part Indexes.change_fields); ("viewOn", Text); ("pipeline", Each Object); ("expireAfterSeconds", Any); ("cappedSize", Number);
-             ("cappedMax", Number); ("timeseries", Part span_fields); ("changeStreamPreAndPostImages", Object); ("dryRun", Flag) ]
+             ("cappedMax", Number); ("timeseries", Part span_fields); ("changeStreamPreAndPostImages", Part Creating.images_fields); ("dryRun", Flag) ]
 
-let of_an_index = [ "index"; "dryRun"; "changeStreamPreAndPostImages" ]
+let of_an_index = [ "index"; "dryRun" ]
 
 let check_rule c options =
   match Validation.changed (Engine.validation c) options with
@@ -22,7 +22,7 @@ let change (ask : Ask.t) =
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns does not exist" in
   let given = List.filter (fun (name, _) -> List.mem_assoc name fields && Fields.there cmd name) (Bson.fields cmd) in
   (match Kind.changed (Engine.kind c) (Document given) with View view when given <> [] -> Creating.check_view ask name view | _ -> ());
-  Creating.without_images cmd;
+  ignore (Creating.images ask);
   Creating.check_levels ask;
   let of_the_collection = List.filter (fun (name, _) -> not (List.mem name of_an_index)) given in
   check_rule c (Document of_the_collection);
@@ -30,7 +30,7 @@ let change (ask : Ask.t) =
   if Fields.flag cmd "dryRun" then
     Refused.refuse 72 (if index = None then "dry run mode requires an valid index modification." else "dry run mode requires an index modification with unique: true.");
   let index, said = match index with None -> ([], []) | Some d -> Indexes.change ask c d in
-  if of_the_collection @ index <> [] then Engine.modify e c (Document (index @ of_the_collection));
+  Engine.modify e c (Document (index @ of_the_collection));
   Answer.values said
 
 (* ---- into capped ones -------------------------------------------------------------------------------------- *)

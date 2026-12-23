@@ -1,7 +1,7 @@
 /* LMDB as Burrow uses it. mdb.c is as it was released, but for one line, see dune. It is taken in here as a whole, for it keeps
-   most functions to itself, and leaves.c and pages.c need some of them. A part of what it asks the system for is answered in
-   another way: its pages are written by disk.c, its two locks among processes are those of lock.c, in the place of named
-   semaphores, and what every key and every page needs has a quicker way here. */
+   most functions to itself, and leaves.c, between.c and pages.c need some of them. A part of what it asks the system for is
+   answered in another way: its pages are written by disk.c, its two locks among processes are those of lock.c, in the place of
+   named semaphores, and what every key and every page needs has a quicker way here. */
 
 #define _GNU_SOURCE 1
 
@@ -89,4 +89,5 @@ static void *clean(size_t size) {
 #undef sem_post
 
 #include "leaves.c"
+#include "between.c"
 #include "pages.c"

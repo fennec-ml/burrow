@@ -12,7 +12,7 @@ let kind db : Engine.collection Answers.kind =
     update = (fun c ~upsert ?filters q u -> let r = Engine.update db c ~multi:false ~upsert ?filters q u in ((if r.upserted = None then r.matched else 1), r.modified));
     aggregate = (fun c stages -> Engine.aggregate db c stages);
     distinct = (fun c key selector -> Engine.distinct db c key selector);
-    index = (fun c spec -> Engine.create_index db c spec);
+    index = (fun c spec -> Engine.create_indexes db c [ spec ]);
     clear = (fun c -> ignore (Engine.remove db c all)) }
 
 (* the indexes a collection can have on these fields *)

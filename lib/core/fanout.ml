@@ -26,6 +26,7 @@ let unsubscribe t sub =
   locked t (fun () -> t.subs <- List.filter (( != ) sub) t.subs)
 
 let count t = List.length t.subs
+let waiting t = locked t (fun () -> Queue.length t.waiting)
 let is_quiet t = locked t (fun () -> t.told = t.enqueued)
 
 let add t e =

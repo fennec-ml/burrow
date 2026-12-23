@@ -39,7 +39,6 @@ let rec new_id t =
   if id = 0L || Hashtbl.mem t.table id then new_id t else id
 
 let remove t c =
-  (match c.source with Changes s -> Changes.close s | Found _ | Piped _ | Tail _ | Ready _ -> ());
   if Hashtbl.mem t.table c.id then begin
     Hashtbl.remove t.table c.id;
     t.bytes <- t.bytes - c.bytes
@@ -47,7 +46,7 @@ let remove t c =
 
 (* one that is under way ends as soon as it can *)
 let kill t c =
-  Option.iter (fun running -> Running.end_ running 237 "cursor was killed") c.busy;
+  Option.iter (fun running -> Running.end_ running 237 "operation was interrupted") c.busy;
   remove t c
 
 let add t ~id ~ns ~owner ?session ?transaction ?snapshot ?(no_timeout = false) ?(left = infinity) source =

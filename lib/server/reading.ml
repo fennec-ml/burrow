@@ -47,7 +47,7 @@ let tail (ask : Ask.t) (e, c) from : Cursors.source =
     Refused.refuse 2 "cannot use tailable option with a sort other than {$natural: 1}";
   if Fields.flag cmd "singleBatch" then Refused.refuse 2 "cannot use tailable option with the 'singleBatch' option";
   if ask.place <> None then Refused.refuse 72 "It is illegal to open a tailable cursor in a transaction";
-  Tail { from; look_again = (fun ~seconds look -> Engine.await e c ~seconds look); waits = Fields.flag cmd "awaitData" }
+  Tail { from; look_again = (fun ~seconds look -> Engine.await e ~of_:c ~seconds look); waits = Fields.flag cmd "awaitData" }
 
 let find (ask : Ask.t) =
   let cmd = ask.cmd in

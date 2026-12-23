@@ -74,6 +74,13 @@ let confirm t id = if t.durability = Full then save t id
 let durability t = t.durability
 let saving t = Atomic.get t.saving <> None
 
+let newest t = L.newest t.env
+let bell t = guarded L.bell t.env
+let listen t = L.listen t.env
+let ring t = L.ring t.env
+let give_time t : Clock.time = L.give_time t.env
+let settle t (time : Clock.time) = L.settle t.env time
+
 let backup t ~dir ~compact =
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
   Waiting.aside (fun () -> guarded (fun () -> L.env_copy t.env dir ~compact; L.sync_names (Filename.dirname dir)) ())
@@ -113,7 +120,7 @@ let rec remove kept txn =
   List.memq txn l && (Atomic.compare_and_set kept l (List.filter (fun other -> other != txn) l) || remove kept txn)
 
 (* one that [close] has ended is not there any more *)
-let end_read t txn = if remove t.kept txn.raw then recycle t txn
+let end_read t txn = if remove t.kept txn.raw then recycle t txn else let_go txn
 
 let id txn = L.id txn.raw
 let writes txn = txn.writes
@@ -173,6 +180,8 @@ let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) 
 
 let walk txn db ?at_once ?(rev = false) range =
   scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ] } ]
+
+let between txn ~now db = Option.map (fun changes -> (changes, hold txn (fun () -> Between.close changes))) (guarded (Between.open_ ~was:txn.raw ~now:now.raw) db)
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in

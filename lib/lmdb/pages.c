@@ -175,6 +175,7 @@ int burrow_commit(MDB_txn *txn, uint64_t *id) {
   if (rc) mdb_txn_abort(txn);
   else rc = mdb_txn_commit(txn);
   if (rc) *id = 0;
+  burrow_time_given(b);
   burrow_syncer_end(b, *id);
   return rc;
 }
@@ -182,6 +183,7 @@ int burrow_commit(MDB_txn *txn, uint64_t *id) {
 void burrow_abort(MDB_txn *txn) {
   burrow_env *b = txn->mt_env->me_userctx;
   const int writer = !txn->mt_parent && !(txn->mt_flags & MDB_TXN_RDONLY);
+  if (writer) burrow_time_given(b);
   mdb_txn_abort(txn);
   if (writer) burrow_syncer_end(b, 0);
 }

@@ -70,6 +70,7 @@ let child dir what =
   Eio.Switch.run @@ fun sw ->
   let durability = match what with "full" -> Store.Full | "none" -> No_sync | _ -> Relaxed in
   let db = Engine.open_ ~sw ~durability dir in
+  Engine.keep_log db (Some Oplog.usual);
   let told = open_out_gen [ Open_append; Open_creat ] 0o600 (Filename.concat dir "told") in
   match what with
   | "opens" -> Engine.close db
