@@ -103,6 +103,12 @@ val combine : call -> t list -> (env -> Bson.t) -> t
 
 val map : call -> (Bson.t -> Bson.t) -> t -> t
 
+val in_turn : t -> t
+(** The same, which is a {!turn}. *)
+
+val many : t list -> t list
+(** Each {!in_turn} if they are more than a few. *)
+
 val prepared : t list -> (env -> 'a) -> env -> 'a
 (** Something other than a value, worked out once if it needs no more than constants. *)
 

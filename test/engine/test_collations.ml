@@ -141,7 +141,18 @@ let condition () =
   | 5 -> d [ ("$gte", text ()); ("$lt", text ()) ]
   | _ -> value "a"
 
-let selector () = d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (Random.int 3) (fun _ -> (field (), condition ()))))
+(* what an expression compares with a constant *)
+let rec expression depth =
+  let path = s ("$" ^ field ()) and constant v = d [ ("$literal", v) ] in
+  match Random.int (if depth = 0 then 5 else 7) with
+  | 0 -> d [ ("$in", l [ path; constant (l (List.init (Random.int 4) (fun _ -> value "a"))) ]) ]
+  | 5 | 6 -> d [ (pick [ "$and"; "$or" ], l [ expression (depth - 1); expression (depth - 1) ]) ]
+  | _ -> d [ (pick [ "$eq"; "$ne"; "$gt"; "$gte"; "$lt"; "$lte" ], l (pick [ Fun.id; List.rev ] [ path; constant (value "a") ])) ]
+
+let selector () =
+  let fields = List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (Random.int 3) (fun _ -> (field (), condition ()))) in
+  d (if Random.int 5 = 0 then ("$expr", expression 1) :: fields else fields)
+
 let order () = d (List.sort_uniq (fun (a, _) (b, _) -> compare a b) (List.init (Random.int 3) (fun _ -> (field (), pick [ up; down ]))) @ [ ("_id", up) ])
 let try_ f = match f () with v -> Ok v | exception Refused.Refused (n, _) -> Error n
 

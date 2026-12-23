@@ -91,6 +91,10 @@ let turn env =
   env.turns <- env.turns + 1;
   Pace.at env.turns
 
+(* If there are more than a few, others go on between them, for each can go through as much as there is in a document. *)
+let in_turn t = Computed (fun env -> turn env; value env t)
+let many terms = if Wide.few terms then terms else List.map in_turn terms
+
 (* [f], worked out once if it only needs constants. If it fails it does so whenever somebody asks. *)
 let prepared terms f =
   if List.for_all is_constant terms then
@@ -185,7 +189,7 @@ type order = As_written | From_the_left | In_order | In_any_order
 
 let nary order f c =
   let order = if c.scope.late then As_written else order in
-  let fold terms = combine c terms (fun env -> f c.op env terms) in
+  let fold terms = let all = many terms in combine c terms (fun env -> f c.op env all) in
   let rec packed run = function
     | (Constant _ as t) :: rest -> packed (t :: run) rest
     | rest -> (
@@ -205,7 +209,7 @@ let nary order f c =
       | From_the_left | In_order -> packed [] all
       | In_any_order -> let constants, others = List.partition is_constant all in packed [] (others @ constants)
   in
-  match terms c with [ (Constant _ as t) ] -> t | terms -> Computed (fun env -> f c.op env terms)
+  match terms c with [ (Constant _ as t) ] -> t | terms -> let all = many terms in Computed (fun env -> f c.op env all)
 
 let part = List.assoc_opt
 let get = List.assoc

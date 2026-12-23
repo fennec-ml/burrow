@@ -16,6 +16,18 @@ let%test_unit "unique" =
       ignore (Engine.remove db c (d [ ("_id", i 2) ]));
       ignore (Engine.insert db c (doc 5 [ ("u", i 2) ])))
 
+let%test_unit "so many and no more" =
+  with_docs [ doc 1 [] ] (fun db c ->
+      let spec k = let name = Printf.sprintf "f%d" k in Query.Key.spec ~name (d [ (name, i 1) ]) in
+      refused 67 (fun () -> Engine.create_indexes db c (List.init 64 spec));
+      check "none of them is there" (Engine.index_names c = []);
+      Engine.create_indexes db c (List.init 63 spec);
+      Engine.create_indexes db c [ spec 5 ];
+      refused 67 (fun () -> Engine.create_indexes db c [ spec 64 ]);
+      Engine.drop_index db c ~name:"f5";
+      Engine.create_indexes db c [ spec 64 ];
+      check "with the one of the _id" (Engine.number_of_indexes c = 64))
+
 let%test_unit "unique, of long values that differ at the end" =
   with_db (fun db ->
       let c = Engine.collection db "t" in

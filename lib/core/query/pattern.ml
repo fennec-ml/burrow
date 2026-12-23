@@ -41,8 +41,6 @@ let rec many chars text n i least most =
 let rec before text i count =
   if count = 0 then i else if i = 0 then -1 else before text (i - 1) (if Char.code text.[i - 1] land 0xc0 = 0x80 then count else count - 1)
 
-let rec stands s n k text i = k = n || (String.unsafe_get text (i + k) = String.unsafe_get s k && stands s n (k + 1) text i)
-
 (* the position after a repetition of what is from [a] to [b], or -1 *)
 let rec repeated ~any_case text a b i =
   if a = b then i
@@ -260,7 +258,9 @@ let rec go r step i =
     | One { chars; next } -> let j = many chars text n i 1 1 in go r (if j < 0 then fail else next) j
     | Text { text = t; next } ->
       let length = String.length t in
-      if i + length <= n && stands t length 0 text i then go r next (i + length) else go r fail 0
+      (* a long one can agree nearly to its end wherever it is tried *)
+      if length > 100 then spend r (length / 16);
+      if Text.is_at text t i then go r next (i + length) else go r fail 0
     | Back { groups; any_case; next } -> (
       match List.find_opt (fun g -> r.memory.(g) >= 0) groups with
       | None -> go r fail 0
@@ -375,16 +375,9 @@ let plain_of (node : Regex.node) =
     | text -> Some { text; at_start; any_case = true; only_ascii = String.(contains text 'k' || contains text 's') }
     | exception Not_found -> None)
 
-(* the first [c] from [i] on and before [n] *)
-let rec seek c s n i = if i < n && String.unsafe_get s i <> c then seek c s n (i + 1) else i
-
-let rec found text s last i =
-  let i = seek (String.unsafe_get text 0) s (last + 1) i in
-  i <= last && (stands text (String.length text) 1 s i || found text s last (i + 1))
-
 let has_text { text; at_start; any_case; _ } s =
-  let s = if any_case then String.lowercase_ascii s else s and last = String.length s - String.length text in
-  if text = "" then true else if at_start then last >= 0 && stands text (String.length text) 0 s 0 else found text s last 0
+  let s = if any_case then String.lowercase_ascii s else s in
+  if at_start then Text.is_at s text 0 else Text.index s text ~from:0 ~until:(String.length s) >= 0
 
 let compile ?(options = "") pattern =
   String.iter (function 'i' | 'm' | 's' | 'x' | 'u' -> () | c -> Refused.refuse 51108 "invalid flag in regex options: %c" c) options;

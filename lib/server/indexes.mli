@@ -8,7 +8,6 @@ val on_id : Engine.collection -> Bson.t list
 val described : Engine.collection -> Bson.t list
 (** All of them, that one first. *)
 
-val number : ?tx:Engine.session -> Engine.collection -> int
 val create_fields : (string * Fields.kind) list
 val create : Ask.t -> Answer.t
 

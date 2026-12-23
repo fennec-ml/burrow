@@ -36,6 +36,7 @@ let all_matches ~at_end pattern s =
 
 (* [counted] characters are before the byte [from], which is where another match begins, or where the text does *)
 let found s ~from ~counted groups =
+  Pace.step ();
   let text = function -1, _ -> Bson.Null | a, b -> str (String.sub s a (b - a)) in
   let first = fst groups.(0) in
   let index = counted + Text.points ~from s first in

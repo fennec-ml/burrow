@@ -158,7 +158,14 @@ let%test_unit "the end of a session" =
       ignore (a (plus 1 @ first y 1));
       is "killed" "ok" (i 1) (b [ ("killSessions", l [ y ]) ]);
       is "as well" "code" (i 251) (a ~db:"admin" (commit @ next y 1));
-      check "nothing of it is there" (n_of here 1 = Some 0))
+      check "nothing of it is there" (n_of here 1 = Some 0);
+      let z = session () in
+      let open_ by = a (find [] @ [ ("batchSize", i 1); ("lsid", by) ]) in
+      let of_x = open_ x and of_z = open_ z in
+      let more by first = a [ ("getMore", cursor first); ("collection", s "c"); ("batchSize", i 1); ("lsid", by) ] in
+      ignore (b [ ("endSessions", l (List.init 20_000 (fun _ -> session ()) @ [ x ])) ]);
+      is "its cursor ends with it, among many" "code" (i 43) (more x of_x);
+      is "and that of another one goes on" "ok" (i 1) (more z of_z))
 
 let%test_unit "which sessions there are" =
   with_two (fun _ a b _ ->

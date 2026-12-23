@@ -66,24 +66,29 @@ static answer among(raw v, value values) {
 
 static inline uint8_t small(uint8_t c) { return c + ((uint8_t)(c - 'A') < 26 ? 32 : 0); }
 
-/* with [any_case] what is wanted is in small letters */
-static inline int stands(bytes p, bytes wanted, size_t n, int any_case) {
+/* The place of the last letter that does not fit, counted from one; with [any_case] what is wanted is in small letters. */
+static inline size_t differs(bytes p, bytes wanted, size_t n, int any_case) {
   while (n > 0 && (any_case ? small(p[n - 1]) : p[n - 1]) == wanted[n - 1]) n--;
-  return n == 0;
+  return n;
 }
 
 /* Of eight places at once the first and the last letter are looked at, and the others only where both fit. The bit in which large
-   letters differ from small ones does not count here; what else that makes equal, [stands] tells apart. */
-static int is_in(bytes p, size_t size, bytes wanted, size_t n, int any_case) {
+   letters differ from small ones does not count here; what else that makes equal, [differs] tells apart. In a text that is made for
+   it very much fits nearly everywhere: that is left to Text.index, which has a way for it. */
+static answer is_in(bytes p, size_t size, bytes wanted, size_t n, int any_case) {
+  const size_t patience = 1000 + 2 * size;
+  size_t at, in_vain = 0;
   const uint64_t each = 0x0101010101010101ull, bit = any_case ? 32 * each : 0;
   const uint64_t first = wanted[0] * each | bit, last = wanted[n - 1] * each | bit;
   bytes end = p + (size - n);
   for (; end - p >= 7; p += 8)
-    for (uint64_t fit = zeros((load64(p) | bit) ^ first) & zeros((load64(p + n - 1) | bit) ^ last); fit; fit &= fit - 1)
-      if (stands(p + (__builtin_ctzll(fit) >> 3), wanted, n, any_case)) return 1;
+    for (uint64_t fit = zeros((load64(p) | bit) ^ first) & zeros((load64(p + n - 1) | bit) ^ last); fit; fit &= fit - 1) {
+      if ((at = differs(p + (__builtin_ctzll(fit) >> 3), wanted, n, any_case)) == 0) return YES;
+      if ((in_vain += n - at) > patience) return MAYBE;
+    }
   for (; p <= end; p++)
-    if (stands(p, wanted, n, any_case)) return 1;
-  return 0;
+    if (differs(p, wanted, n, any_case) == 0) return YES;
+  return NO;
 }
 
 static int is_ascii(bytes p, size_t n) {
@@ -95,15 +100,13 @@ static int is_ascii(bytes p, size_t n) {
 
 /* Pattern.plain */
 enum { TEXT, AT_START, ANY_CASE, ONLY_ASCII };
-enum { LONGEST = 256 }; /* a longer one could take long, in a text that is made for it */
 
 static answer has_text(bytes p, size_t size, value plain) {
   bytes wanted = (bytes)String_val(Field(plain, TEXT));
   size_t n = string_size(Field(plain, TEXT));
   int at_start = Bool_val(Field(plain, AT_START)), any_case = Bool_val(Field(plain, ANY_CASE));
-  if (n > LONGEST && !at_start) return MAYBE;
-  if (n == 0 || (n <= size && (at_start ? stands(p, wanted, n, any_case) : is_in(p, size, wanted, n, any_case)))) return YES;
-  return Bool_val(Field(plain, ONLY_ASCII)) && !is_ascii(p, size) ? MAYBE : NO;
+  const answer a = n == 0 ? YES : n > size ? NO : at_start ? yes(differs(p, wanted, n, any_case) == 0) : is_in(p, size, wanted, n, any_case);
+  return a == NO && Bool_val(Field(plain, ONLY_ASCII)) && !is_ascii(p, size) ? MAYBE : a;
 }
 
 /* [pattern] is a Pattern.t: its source, its options, and the text it is if it is plain */
@@ -270,10 +273,8 @@ static answer on_path(raw v, value path, value at, int forks) {
   }
 }
 
-/* What an expression has there. An array on the way makes one of all that is in it, which is for OCaml. */
 static answer of_value(raw v, value test) {
-  value path = Field(test, PATH);
-  if (!follow(&path, &v) || path || v.type == POINTER) return MAYBE;
+  if (!value_at(Field(test, PATH), &v) || v.type == POINTER) return MAYBE;
   return v.type == ABSENT ? yes(Bool_val(Field(test, WITHOUT))) : holds(v, Field(test, OF_VALUE));
 }
 

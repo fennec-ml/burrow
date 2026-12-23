@@ -5,6 +5,6 @@ val collation : of_collection:bool -> Bson.t -> Query.Collation.t option
     see {!Settings.completed}. An order is made when it is first asked for, and once. *)
 
 val install : unit -> unit
-(** From now on {!Query.Collation} knows them. [Burrow_system.install] does this. *)
+(** From now on {!Burrow_core.Query.Collation} knows them. [Burrow_system.install] does this. *)
 
 val names : unit -> string list

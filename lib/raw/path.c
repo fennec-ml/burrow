@@ -1,5 +1,7 @@
 #include "path.h"
 
+int value_at(value path, raw *v) { return follow(&path, v) && !path; }
+
 int values_at(value path, raw v, int (*visit)(void *, raw), void *context) {
   if (!follow(&path, &v)) return 0;
   if (v.type != ARRAY) return visit(context, v);

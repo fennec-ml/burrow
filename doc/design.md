@@ -33,7 +33,7 @@ several places are what a MongoDB server is for.
 ```
 
 `Query` is used by both the memory and the disk, so there is one implementation of what a query means. `burrow.system` gives it what a system
-knows and a browser does not: the time and the time zones.
+knows and a browser does not: the time, the time zones, and from `burrow.collation` the orders of the languages, which are too much to download.
 
 ## In memory
 
@@ -139,12 +139,29 @@ What is on a border is decided as MongoDB does it, which was found out by asking
 circles, and on which side of an edge a point is never stays open (`Side`, `Ring`, `Leaf`). C decides about what is clearly away from every border, and
 leaves the rest to `Geo`. Distances are rounded alike on every machine and in JavaScript (`Globe.products`), or two places could change their order.
 
+## The order of a language
+
+A text has a sort key: bytes that are in the order of the language as the texts are, and the same ones for two that a collation takes for equal.
+`Collation.value` puts it in the place of every text in a value, and what compares values behind that knows of no language. The constants of a query go
+through it once, a value of a document only where it meets a text, and what an index has when it is written.
+
+- So an index serves a query for texts if both have the same collation, and one for anything else always (`Selector.of_keys`). Who says none has that of
+  the collection (`Vars.within`).
+- The keys are MongoDB's, byte for byte, for it shows them: in the bounds that `explain` tells, and when it says what would be in a unique index twice. It has them
+  from ICU 57.
+- Most texts are English to most languages. C makes their keys from a table with a line for each character of ASCII (`Plain`, `collate.c`), and only the first
+  letter of one if that tells the answer. A text with anything else in it is for OCaml.
+- `burrow.collation` has the order that all languages share, in 88 KB, and what each of them does to it, in 312 KB. More than half of that is Chinese, Japanese and
+  Korean. All of it is text, which is read when somebody asks for a language first: 6 ms for the common order, 1 ms for a language, 10 ms for Chinese.
+- `lib/collation/generate` writes both. It needs a MongoDB server and nothing else, for that says the sort key of any text. It asks for each character that there
+  is, finds out which ones are one letter when they stand together, and takes only what makes the same keys then.
+
 ## In C
 
 `lib/raw` does the work of a read where the documents lie, in the map of the file: it walks an index or a collection by the leaf, looks the
 documents up many at a time, tests them, counts, sorts and groups them, and makes OCaml's values of those that are left.
 
-What a query means is written in OCaml, in `lib/core`, and only there. `Matcher.test`, `Sorter.keys`, `Grouping.t` and `Path.t` are data that say
+What a query means is written in OCaml, in `lib/core`, and only there. `Selector.test`, `Sorter.keys`, `Grouping.t` and `Path.t` are data that say
 what is to be done, and C reads them. When it comes to something that it does not know, like a regular expression or a decimal, it says that it is
 not sure, and OCaml decides about that document, or does the whole of it. So a new operator is written once, and told to C when it is worth it.
 `test/raw` gives both the same random documents and selectors and compares.

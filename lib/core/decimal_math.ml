@@ -39,7 +39,7 @@ let inverse ?(precision = precision) ~alternating k =
   let rec go power n sum =
     if Natural.is_zero power then sum
     else
-      let term = by n power in
+      let () = Pace.step () and term = by n power in
       go (by (k * k) power) (n + 2) (if alternating && n land 2 <> 0 then Natural.sub sum term else Natural.add sum term)
   in
   let sum = go (by k (Natural.of_string ("1" ^ String.make precision '0'))) 1 Natural.zero in

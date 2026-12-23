@@ -165,13 +165,13 @@ let mongo_options =
 
 let is_size = function Some v -> ( match int_of_string_opt v with Some n -> n >= 0 | None -> false) | None -> false
 
-let mistake n option =
-  let name, value = cut '=' option in
-  let name = String.lowercase_ascii name in
+let mistake ~is_login option =
+  let written, value = cut '=' option in
+  let name = String.lowercase_ascii written in
   if option = "" then None
   else if not (List.mem name mongo_options) then
-    (* not which: it can be a piece of a password that has an @ in it *)
-    Some (Printf.sprintf "option %d is none that the address of a MongoDB server has" (n + 1))
+    if is_login || value = None then Some "what stands behind the ? of the address is no option of a MongoDB server's, or an @ of the password is not written as %40"
+    else Some (Printf.sprintf "the address of a MongoDB server has no option %S" written)
   else if (name = "maxpoolsize" || String.ends_with ~suffix:"ms" name) && not (is_size value) then
     Some (Printf.sprintf "%s is a number, and not a negative one" name)
   else None
@@ -181,8 +181,10 @@ let parse_mongo uri rest =
   let rest = match cut '@' rest with _, Some rest -> rest | rest, None -> rest in
   let hosts, options = cut '?' rest in
   let db = match cut '/' hosts with _, Some db when db <> "" -> decode db | _ -> default_db in
-  let mistakes = List.mapi mistake (String.split_on_char '&' (Option.value ~default:"" options)) in
-  match List.find_map Fun.id mistakes with Some why -> Error why | None -> Ok (Mongo { uri; db })
+  let options = Option.value ~default:"" options in
+  (* with another @ behind it, this is a piece of a password, which nobody is to read in a log *)
+  let is_login = String.contains options '@' in
+  match List.find_map (mistake ~is_login) (String.split_on_char '&' options) with Some why -> Error why | None -> Ok (Mongo { uri; db })
 
 let parse s =
   let s = String.trim s in

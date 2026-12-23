@@ -79,4 +79,89 @@ let%test_unit "objects that are put together" =
       check_doc ("many into one" ^ what) (d (("z", i 0) :: numbers n i)) (merged [ d [ ("z", i 0) ]; first ]);
       check_doc ("three" ^ what) (d (numbers n i @ [ ("y", i 1); ("x", i 2) ])) (merged [ first; Null; d [ ("y", i 1) ]; d [ ("x", i 2) ]; first ]))
 
+let run_on doc e = Expr.run (Expr.compile e) (d doc)
+
+let%test_unit "a value in a list, that is written down or read from a field" =
+  let of_every_kind k : Bson.t =
+    match k mod 7 with
+    | 0 -> i k
+    | 1 -> Float (float_of_int k)
+    | 2 -> Bson.str (name k)
+    | 3 -> l [ i k ]
+    | 4 -> d [ ("a", i k) ]
+    | 5 -> Decimal128 (string_of_int k)
+    | _ -> Date (Int64.of_int k)
+  in
+  each (fun n what ->
+      let some = l (List.init n of_every_kind) in
+      let ask list v = run_on [ ("l", some); ("v", v) ] (d [ ("$in", l [ Bson.str "$v"; list ]) ]) in
+      let same v = let written = ask (d [ ("$literal", some) ]) v in check_doc ("$in " ^ Bson.to_string v ^ what) (ask (Bson.str "$l") v) written; written = Bool true in
+      check "each of them is" (List.for_all same (List.init n of_every_kind));
+      check "whatever kind of number it is" (List.for_all same [ Float 0.; Int64 0L; Decimal128 "0" ]);
+      check "nothing else" (not (List.exists same [ Null; i (-1); i 2; l [ i 2 ]; d [ ("b", i 4) ]; Bson.str "" ]));
+      check_doc "nor what is not there" (Bool false) (run_on [] (d [ ("$in", l [ Bson.str "$v"; some ]) ])))
+
+let%test_unit "a schema" =
+  let holds schema doc = Matcher.matches (Matcher.compile (d [ ("$jsonSchema", d schema) ])) (d doc) in
+  let names n = l (List.init n (fun k -> Bson.str (name k))) and number = d [ ("bsonType", Bson.str "int") ] in
+  each (fun n what ->
+      let whole = numbers n i and short = numbers (n - 1) i and text = (name (n - 1), Bson.str "x") in
+      let is said expected schema doc = check_eq (said ^ what) ~show:string_of_bool ~expected ~got:(holds schema doc) in
+      is "all are there" true [ ("required", names n) ] (List.rev whole);
+      is "one is not" false [ ("required", names n) ] short;
+      is "one of a path is not" false [ ("required", l [ Bson.str "f0.a" ]) ] whole;
+      let properties = ("properties", d (numbers n (fun _ -> number))) in
+      is "each as it should be" true [ properties ] whole;
+      is "or not there" true [ properties ] short;
+      is "one of them is not" false [ properties ] (short @ [ text ]);
+      let no_others = [ properties; ("additionalProperties", Bool false) ] in
+      is "no others" true no_others whole;
+      is "but one" false no_others (whole @ [ ("_id", i 1) ]);
+      let depends = [ ("dependencies", d (numbers n (fun k -> l [ Bson.str (name ((k + 1) mod n)) ]))) ] in
+      is "each needs the next" true depends whole;
+      is "and the last the first" (n = 1) depends short;
+      let one_of = [ ("properties", d [ ("a", d [ ("enum", l (List.init n (fun k -> d [ ("x", i k); ("y", i 0) ]))) ]) ]) ] in
+      is "one of these" true one_of [ ("a", d [ ("y", i 0); ("x", i (n - 1)) ]) ];
+      is "none of these" false one_of [ ("a", d [ ("y", i 0); ("x", i n) ]) ])
+
+let%test_unit "the outputs of a window" =
+  let refused paths =
+    let output = d (List.map (fun path -> (path, d [ ("$sum", i 1) ])) paths) in
+    match Aggregate.compile [ d [ ("$setWindowFields", d [ ("output", output) ]) ] ] with _ -> false | exception Refused.Refused (6307900, _) -> true
+  in
+  each (fun n what ->
+      let paths = List.init n (fun k -> name k ^ ".a") in
+      check ("beside each other" ^ what) (not (refused (paths @ [ "f0.b"; "f0.ab"; "f" ])));
+      List.iter (fun one -> check (one ^ what) (refused (paths @ [ one ]) && refused (one :: paths))) [ "f0"; "f0.a.b"; "f0.a" ])
+
+let%test_unit "variables, of which the last one of a name counts" =
+  each (fun n what ->
+      let vars = Vars.make (List.init (2 * n) (fun k -> (name (k mod n), ref (i k)))) in
+      check ("each" ^ what) (List.for_all (fun k -> Option.map ( ! ) (Vars.find vars (name k)) = Some (i (n + k))) (List.init n Fun.id));
+      check ("one more" ^ what) (Vars.find vars (name n) = None))
+
+(* what is looked for in "aaaaaaaa" can agree nearly to its end wherever it is tried *)
+let%test_unit "one text in another" =
+  Random.init 3;
+  let text n = String.init (Random.int n) (fun _ -> if Random.int 8 = 0 then 'b' else 'a') in
+  let find op s sub = run_on [] (d [ (op, l [ Bson.str s; Bson.str sub ]) ]) in
+  let naive s sub =
+    let rec go i = if i + String.length sub > String.length s then -1 else if String.sub s i (String.length sub) = sub then i else go (i + 1) in
+    i (go 0)
+  in
+  let same s sub =
+    let expected = naive s sub in
+    check_doc "$indexOfBytes" expected (find "$indexOfBytes" s sub);
+    check_doc "$indexOfCP" expected (find "$indexOfCP" s sub);
+    check "a pattern" (Pattern.matches (Pattern.compile sub) s = (expected <> i (-1)))
+  in
+  for _ = 1 to 2000 do same (text 40) (text 6) done;
+  for _ = 1 to 200 do same (text 3000) (text 50) done;
+  let long = String.make 1_000_000 'a' and half = String.make 30_000 'a' in
+  List.iter (fun op -> check_doc (op ^ " in a long one") (i (-1)) (find op long (half ^ "b"))) [ "$indexOfBytes"; "$indexOfCP" ];
+  check_doc "that is there" (i 970_000) (find "$indexOfBytes" (long ^ "b") (half ^ "b"));
+  check "a pattern in a long one" (not (Pattern.matches (Pattern.compile (half ^ "b")) long));
+  check_eq "what stands instead of it" ~show:string_of_int ~expected:1_000_000
+    ~got:(match run_on [] (d [ ("$replaceAll", d [ ("input", Bson.str long); ("find", Bson.str (half ^ "b")); ("replacement", Bson.str "") ]) ]) with String s -> String.length s | _ -> 0)
+
 let () = exit (run ())

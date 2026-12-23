@@ -84,12 +84,19 @@ let%test_unit "what is wrong with a message" =
   is "a sequence that is too long" 15 (msg [ body; longer 5 beside ]);
   is "one that ends within a document" 22 (msg [ body; longer (-5) beside; body ]);
   is "a document that is too long" 22 (msg [ longer 5 body ]);
-  let sequence bytes = let data = "documents\000" ^ bytes in "\001" ^ int32 (4 + String.length data) ^ data in
+  let sequence ?(name = "documents") bytes = let data = name ^ "\000" ^ bytes in "\001" ^ int32 (4 + String.length data) ^ data in
+  is "documents of two kinds" 0 (msg [ body; beside; sequence ~name:"others" (nested 1) ]);
+  is "of three" (-1) (msg [ body; beside; sequence ~name:"others" (nested 1); sequence ~name:"more" (nested 1) ]);
   is "deep enough" 0 (msg [ "\000" ^ nested 200 ]);
   is "too deep" 15 (msg [ "\000" ^ nested 201 ]);
   is "deep enough, beside the command" 0 (msg [ body; sequence (nested 200) ]);
   is "too deep, beside the command" 15 (msg [ body; sequence (nested 201) ]);
   is "too deep, in a query of the old kind" 22 (message 2004 (int32 0 ^ "t.$cmd\000" ^ int32 0 ^ int32 1 ^ nested 201));
+  let of_size n = "\000" ^ Codec.encode (d (Bson.fields command @ [ ("x", s (String.make (n - 38) 'x')) ])) in
+  check_eq "that is its size" ~show:string_of_int ~expected:33_619_969 ~got:(String.length (of_size 33_619_968));
+  is "a command of so many bytes" 0 (msg [ of_size 33_619_968 ]);
+  is "of one more" 10334 (msg [ of_size 33_619_969 ]);
+  is "one that only says so" 22 (msg [ "\000" ^ int32 33_619_969 ^ "\000" ]);
   let many = String.concat "" (List.init 150_000 (fun _ -> nested 0)) in
   match (parsed (msg [ body; sequence many ])).command with
   | Ok command -> check "as many as show that there are too many" (List.length (Fields.list command "documents") = 100_001)

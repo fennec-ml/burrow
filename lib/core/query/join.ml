@@ -170,7 +170,8 @@ let lookup context spec =
   let is_near = match stages with { kind = Near _; _ } :: _ -> true | _ -> false in
   let is_by_text = match stages with { kind = Match conditions; _ } :: _ -> List.exists Text_index.is_asked_in conditions | _ -> false in
   if from = None || local <> None then if is_near then Nearby.not_first () else if is_by_text then Text_index.not_first ();
-  let varies spec = mentions (List.map fst named) spec || not (is_steady spec) in
+  let ours = Vars.make named in
+  let varies spec = mentions ours spec || not (is_steady spec) in
   (* its own $documents can be others for each document *)
   let source_varies = match pipeline with first :: _ when from = None -> varies first | _ -> false in
   let bound, own, rest =

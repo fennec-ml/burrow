@@ -1,10 +1,13 @@
-type t = { named : (string * Bson.t ref) list; fixed : bool; collation : Collation.t option; said : bool; scored : bool }
+module Names = Map.Make (String)
 
-let none = { named = []; fixed = false; collation = None; said = false; scored = false }
+type t = { named : Bson.t ref Names.t; fixed : bool; collation : Collation.t option; said : bool; scored : bool }
+
+let none = { named = Names.empty; fixed = false; collation = None; said = false; scored = false }
 
 let collated spec t =
   match spec with None | Some (Bson.Document []) -> t | Some spec -> { t with collation = Collation.of_bson spec; said = true }
 
-let make ?collation named = collated collation { none with named }
+let and_ named t = { t with named = List.fold_left (fun all (name, v) -> Names.add name v all) t.named named }
+let make ?collation named = and_ named (collated collation none)
 let within usual t = if t.said || Option.is_none usual then t else { t with collation = usual }
-let and_ named t = { t with named = named @ t.named }
+let find t name = Names.find_opt name t.named
