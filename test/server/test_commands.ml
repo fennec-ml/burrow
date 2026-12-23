@@ -152,6 +152,30 @@ let%test_unit "a pipeline that writes into another database" =
       refused 31320 (fun () -> aggregate (s "c") [ [ ("$merge", d [ ("into", d [ ("db", s "local"); ("coll", s "a") ]) ]) ] ]);
       refused 73 (fun () -> aggregate (s "c") [ [ ("$out", d [ ("db", s "a.b"); ("coll", s "a") ]) ] ]))
 
+let%test_unit "a collection that goes into another database" =
+  with_client (fun server run ->
+      let there = Client.run (server.connect ()) ~db:"other" and admin = Client.run (server.connect ()) ~db:"admin" in
+      let move ?(from = "t.c") ?(more = []) into = admin ([ ("renameCollection", s from); ("to", s into) ] @ more) in
+      let validator = d [ ("n", d [ ("$gte", i 0) ]) ] in
+      ignore (run [ ("create", s "c"); ("capped", yes); ("size", i 100_000) ]);
+      ignore (run (insert (d [ ("_id", s "before it was validated") ] :: List.rev (numbered 30))));
+      ignore (run [ ("collMod", s "c"); ("validator", validator) ]);
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("n", i 1) ]); ("name", s "n_1") ] ]) ]);
+      let all from = batch (from (find [])) and listed from = batch (from [ ("listCollections", i 1) ]) in
+      let before = all run and options = List.map (get "options") (listed run) in
+      ignore (there (insert [ d [ ("_id", i 7) ] ]));
+      refused 48 (fun () -> move "other.c");
+      check "nothing has changed" (all run = before && List.length (all there) = 1);
+      ignore (move "other.c" ~more:[ ("dropTarget", yes) ]);
+      check "all documents, in their order" (all there = before && all run = []);
+      check "its options, and nothing else" (List.map (get "options") (listed there) = options && listed run = []);
+      is "its index" "cursor.firstBatch.1.name" (s "n_1") (there [ ("listIndexes", s "c") ]);
+      is "is used" "n" (i 3) (there [ ("count", s "c"); ("query", d [ ("n", i 5) ]); ("hint", s "n_1") ]);
+      ignore (move ~from:"other.c" "t.d");
+      check "and back" (batch (run (find ~from:"d" [])) = before);
+      refused 26 (fun () -> move "other.c");
+      refused 20 (fun () -> move ~from:"t.d" "other.$x"))
+
 let%test_unit "collections and indexes" =
   with_client (fun server run ->
       ignore (run (insert (numbered 30)));

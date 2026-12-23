@@ -58,6 +58,30 @@ let%test_unit "one engine to a directory" =
       let one, other = Eio.Fiber.pair (fun () -> Databases.get dbs "new") (fun () -> Databases.get dbs "new") in
       check "one for two who ask at a time, while it waits for the disk" (one == other))
 
+let%test_unit "one that ends, or gets another name, in a transaction" =
+  with_db (fun db ->
+      let a = Engine.collection db "a" and there () = List.map (fun name -> (name, Engine.count db (Engine.collection db name) all)) (Engine.collection_names db) in
+      let show l = String.concat " " (List.map (fun (name, n) -> Printf.sprintf "%s:%d" name n) l) in
+      ignore (Engine.insert db a (d [ ("n", i 1) ]));
+      index db a [ ("n", up) ];
+      let transaction over =
+        let tx = Engine.begin_txn db in
+        let made = Engine.collection db "made" in
+        ignore (Engine.insert_many db ~tx made [ d []; d [] ]);
+        Engine.ensure_index db ~tx made ~name:"n_1" ~keys:(d [ ("n", up) ]) ~unique:false ~sparse:false;
+        Engine.modify db ~tx made (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 1000) ]) ]);
+        Engine.rename_collection db ~tx "made" ~into:"b";
+        Engine.drop_collection db ~tx "a";
+        over db tx
+      in
+      transaction Engine.abort_txn;
+      check_eq "nothing has happened" ~show ~expected:[ ("a", 1) ] ~got:(there ());
+      check_ids "to its index neither" (ids (Engine.find db a all)) (Engine.find db a (d [ ("n", i 1) ]));
+      transaction Engine.commit_txn;
+      check_eq "all at once" ~show ~expected:[ ("b", 2) ] ~got:(there ());
+      let stage = Bson.get (Engine.explain db (Engine.collection db "b") (d [ ("n", i 1) ])) "stage" in
+      check "with the index" (stage = Some (s "IXSCAN")))
+
 let%test_unit "a collection under another name" =
   let dir = directory () in
   let heard = ref [] in

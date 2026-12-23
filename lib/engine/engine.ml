@@ -636,7 +636,7 @@ let drop_in t (w : Write.work) name =
     true
 
 let drop_logged t w name = if drop_in t w name then command t w name "drop" Null
-let drop_collection t name = submit t ~alone:true (fun w -> drop_logged t w name)
+let drop_collection t ?tx name = change t ?tx (fun w -> drop_logged t w name)
 
 let drop_all t =
   submit t ~alone:true (fun w ->
@@ -647,7 +647,7 @@ let drop_all t =
 let rename_in t (w : Write.work) name into =
   match Catalog.existing ~within:w t.catalog name with
   | None -> Query.Refused.refuse 26 "Source collection %s does not exist" name
-  | Some c when List.exists (fun (i : Catalog.index) -> not i.ready) c.indexes ->
+  | Some c when not (List.for_all (Catalog.usable w) c.indexes) ->
     Query.Refused.refuse 117 "an index of %s is being built" name
   | Some c ->
     Views.refuse w c;
@@ -657,11 +657,11 @@ let rename_in t (w : Write.work) name into =
     if observed c then List.iter (fun doc -> Catalog.changed w c ~before:doc ()) docs;
     if observed target then List.iter (fun doc -> Catalog.changed w target ~after:doc ()) docs
 
-let rename_collection t ?(replace = false) name ~into =
-  let c = collection t into in
+let rename_collection t ?tx ?(replace = false) name ~into =
+  ignore (collection t into);
   if name <> into then
-    submit t ~alone:true (fun w ->
-        if c.listed && not replace then Query.Refused.refuse 48 "target namespace exists";
+    change t ?tx (fun w ->
+        if (not replace) && Catalog.existing ~within:w t.catalog into <> None then Query.Refused.refuse 48 "target namespace exists";
         let over = drop_in t w into in
         rename_in t w name into;
         command t w name (if over then "renameOver" else "rename") (String into))
@@ -689,7 +689,7 @@ let modify_index t (w : Write.work) (c : collection) given =
   let name = Option.value ~default:"" (Bson.get_string given "name") in
   match List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes with
   | None -> Query.Refused.refuse 27 "cannot find index %s for ns %s" name c.name
-  | Some i when not i.ready -> Query.Refused.refuse 117 "the index %s is being built" name
+  | Some i when not (Catalog.usable w i) -> Query.Refused.refuse 117 "the index %s is being built" name
   | Some i ->
     let changes = List.remove_assoc "name" (Bson.fields given) and described = Query.Key.description i.spec in
     let same = List.filter (fun (option, _) -> not (List.mem_assoc option changes)) described in

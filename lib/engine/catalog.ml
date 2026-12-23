@@ -214,7 +214,7 @@ let copy (w : [ `W ] work) from into =
   Store.clear w.txn into;
   Seq.iter (fun (key, data) -> Store.put w.txn into key data) (Store.entries_of w.txn from Store.everything)
 
-(* [into] is not listed, or dropped in the same transaction *)
+(* [into] is not listed, or dropped in the same transaction. All indexes of [c] are usable. *)
 let rename t w c into =
   let records = Store.db w.txn (records_table into.name) in
   Option.iter (fun from -> copy w from records) (table w c);
@@ -224,8 +224,8 @@ let rename t w c into =
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
-    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:i.ready;
-    { i with table }
+    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:true;
+    { i with table; ready = true }
   in
   let indexes = List.map index c.indexes in
   drop t w c;
@@ -284,6 +284,11 @@ let set_indexes w c indexes =
   c.indexes <- indexes;
   w.undo <- (fun () -> c.indexes <- was) :: w.undo
 
+(* others may not ask it before it is on disk *)
+let usable_here w index =
+  w.built <- index :: w.built;
+  w.after <- (fun () -> index.ready <- true) :: w.after
+
 let add_index t w c (spec : Query.Key.spec) ~ready =
   ignore (create t w c);
   let table = Store.db w.txn (index_table c.name spec.name) in
@@ -293,11 +298,7 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   save_index t w c spec ~arrays ~cut:false ~ready;
   let index = { spec; table; arrays; cut = false; ready = false } in
   set_indexes w c (c.indexes @ [ index ]);
-  (* others may not ask it before it is on disk *)
-  if ready then begin
-    w.built <- index :: w.built;
-    w.after <- (fun () -> index.ready <- true) :: w.after
-  end;
+  if ready then usable_here w index;
   index
 
 let drop_index t w c index =
@@ -310,6 +311,7 @@ let drop_index t w c index =
 let set_spec t w c index spec =
   save_index t w c spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index);
   let changed = { index with spec } in
+  if List.memq index w.built then usable_here w changed;
   set_indexes w c (List.map (fun i -> if i == index then changed else i) c.indexes)
 
 let set_ready t w c index =
