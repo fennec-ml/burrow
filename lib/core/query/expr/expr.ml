@@ -34,7 +34,7 @@ let variable scope name =
   | None, Some cell -> Computed (fun _ -> !cell)
   | None, None -> (
     match name with
-    | "ROOT" | "CURRENT" -> Computed (fun env -> env.root)
+    | "ROOT" | "CURRENT" -> if Scored.is_known scope.vars then Computed (fun env -> Scored.bare env.root) else Computed (fun env -> env.root)
     | "REMOVE" -> Constant missing
     | "NOW" -> Constant (Date (!Calendar.now ()))
     | "CLUSTER_TIME" -> Constant (Timestamp { t = Int64.to_int (Int64.div (!Calendar.now ()) 1000L); i = 1 })

@@ -323,7 +323,8 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
   | "$nor" -> let l = list () in if List.exists (fun node -> texts node <> []) l then refuse 2 "text expression not allowed in nor" else Nor l
   | "$expr" | "$where" | "$text" | "$sampleRate" when nested -> refuse 2 "%s can only be applied to the top-level document" name
   | "$expr" ->
-    let e = Expr.compile ?vars v in
+    (* it may ask for a score, but gets none *)
+    let e = Expr.compile ~vars:(Scored.known (Option.value ~default:[] vars)) v in
     Doc { reads = Expr.fields v; holds = (fun doc -> Expr.truthy (Expr.run e doc)) }
   | "$jsonSchema" -> Doc { reads = None; holds = Schema.compile v }
   | "$comment" -> And []

@@ -124,7 +124,9 @@ let insert t w c ?make_id doc = add t w c ?make_id (if w.Catalog.verbatim then d
 let nothing = Bson.Document []
 
 let query ?(sort = nothing) ~multi selector : Observer.query =
-  { selector; order = Sorter.compile sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none }
+  let scored = Option.is_some (Matcher.text selector) in
+  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none; scored = scored && Scored.is_asked sort;
+    score = None }
 
 (* read to the end before the first of them is written *)
 let targets w c q = Reader.find w c q ~give:found
