@@ -69,6 +69,12 @@ let find kind c q =
   let found = kind.find c (Backend.query ~selector ?sort ?skip:(B.get_int q "skip") ?limit:(B.get_int q "limit") ?fields ()) in
   if fields = None then ids found else B.array found
 
+(* the documents come with the question *)
+let matching kind c q =
+  kind.clear c;
+  List.iteri (fun i d -> kind.insert c (B.Document (("_id", B.int i) :: B.fields d))) (Option.get (B.get_list q "docs"));
+  find kind c q
+
 let stages = function B.Array l -> l | _ -> failwith "a pipeline is an array"
 let aggregate kind c q = B.array (kind.aggregate c (stages q))
 
@@ -121,6 +127,7 @@ let topics =
   [ ("every operator between every pair of types", found "values" [ "a" ] "values");
     ("find", found "docs" [ "age"; "name"; "tags"; "addr.city"; "emails.address"; "n" ] "find");
     ("places", found "places" [] "geo");
+    ("matching", fun () -> ask "matching" (matching memory (filled "values")) @ ask "matching" (matching memory (filled "values" ~indexes:[ "a" ])));
     ("update", fun () -> ask "update" (update memory (Minimongo.create ())));
     ("aggregate", fun () -> Hashtbl.replace others "others" (filled "others"); ask "aggregate" (aggregate memory (filled "docs")));
     ("$out and $merge",

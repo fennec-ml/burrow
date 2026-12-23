@@ -1,0 +1,140 @@
+# Which documents a selector finds. A question brings its own documents, and the answer is the positions of those that match.
+
+# ---- the order of values
+
+# a decimal is compared with all the digits of a double
+{"docs":[{"a":{"$numberDouble":"0.1"}},{"a":{"$numberDecimal":"0.1"}},{"a":{"$numberDecimal":"0.1000000000000000055511151231257827"}}],"q":{"a":{"$gte":{"$numberDouble":"0.1"}}}}
+=> [{"$numberInt":"0"}]
+{"docs":[{"a":{"$numberDecimal":"1E+400"}},{"a":{"$numberDouble":"Infinity"}},{"a":{"$numberDecimal":"Infinity"}},{"a":{"$numberDecimal":"-1E+400"}}],"q":{"a":{"$lt":{"$numberDouble":"Infinity"}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"3"}]
+{"docs":[{"a":{"$numberLong":"9007199254740993"}},{"a":{"$numberDecimal":"9007199254740993"}},{"a":{"$numberDouble":"9007199254740992"}}],"q":{"a":{"$numberDecimal":"9007199254740993"}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"}]
+# the old subtype 2 has its length twice, and both count
+{"docs":[{"a":{"$binary":{"base64":"AQID","subType":"02"}}},{"a":{"$binary":{"base64":"AQIDBA==","subType":"00"}}},{"a":{"$binary":{"base64":"AQIDBAUGBwg=","subType":"00"}}}],"q":{"a":{"$gt":{"$binary":{"base64":"AQIDBAUG","subType":"00"}}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"2"}]
+{"docs":[{"a":{"$binary":{"base64":"AQID","subType":"02"}}},{"a":{"$binary":{"base64":"/w==","subType":"02"}}}],"q":{"a":{"$bitsAllSet":[0,33]}}}
+=> [{"$numberInt":"1"}]
+{"docs":[{"a":{"$timestamp":{"t":4294967295,"i":1}}},{"a":{"$timestamp":{"t":1,"i":4294967295}}},{"a":{"$timestamp":{"t":1,"i":1}}}],"q":{"a":{"$gt":{"$timestamp":{"t":1,"i":1}}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"}]
+
+# ---- what is an operator, and what a value
+
+{"docs":[{"a":{"$ref":"x","$id":5}}],"q":{"a":{"$ref":"x","$id":5}}}
+=> [{"$numberInt":"0"}]
+{"docs":[],"q":{"a":{"$id":5}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[],"q":{"a":{"$in":[{"$gt":1}]}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[{"a":1}],"q":{"a":{"$in":[1,{"x":1,"$gt":1}]}}}
+=> [{"$numberInt":"0"}]
+{"docs":[],"q":{"a":{"$all":[1,{"$gt":1}]}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[],"q":{"a":{"$all":[1,{"$foo":1}]}}}
+=> []
+{"docs":[],"q":{"a":{"$all":[{"$elemMatch":{"b":1}},1]}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[],"q":{"a":{"$gt":1,"$comment":"why"}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[{"a":1}],"q":{"a":1,"$comment":"why"}}
+=> [{"$numberInt":"0"}]
+{"docs":[{"a":1}],"q":{"$alwaysTrue":1}}
+=> [{"$numberInt":"0"}]
+{"docs":[{"a":1}],"q":{"$alwaysFalse":1}}
+=> []
+{"docs":[{"a":1}],"q":{"$sampleRate":1}}
+=> [{"$numberInt":"0"}]
+{"docs":[],"q":{"$sampleRate":1.5}}
+=> {"error":{"$numberInt":"2"}}
+
+# ---- numbers as operands
+
+{"docs":[{"a":[1,2]}],"q":{"a":{"$size":{"$numberDecimal":"2.0"}}}}
+=> [{"$numberInt":"0"}]
+{"docs":[],"q":{"a":{"$size":{"$numberLong":"2147483648"}}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[],"q":{"a":{"$size":-1}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[{"a":7},{"a":7.9},{"a":{"$numberDecimal":"-7.9"}},{"a":{"$numberDecimal":"1E+30"}},{"a":{"$numberDouble":"NaN"}}],"q":{"a":{"$mod":[4.7,3.2]}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"}]
+{"docs":[{"a":{"$numberDecimal":"-7.9"}}],"q":{"a":{"$mod":[{"$numberDecimal":"4.7"},-3]}}}
+=> [{"$numberInt":"0"}]
+{"docs":[],"q":{"a":{"$mod":[0.5,0]}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[],"q":{"a":{"$mod":[{"$numberDouble":"9223372036854775808"},0]}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[{"a":{"$numberLong":"-1"}},{"a":{"$numberDecimal":"-1"}},{"a":-1.5},{"a":{"$numberLong":"9223372036854775807"}}],"q":{"a":{"$bitsAllSet":[0,63,200]}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"}]
+{"docs":[],"q":{"a":{"$bitsAllSet":-1}}}
+=> {"error":{"$numberInt":"9"}}
+{"docs":[],"q":{"a":{"$bitsAllSet":1.5}}}
+=> {"error":{"$numberInt":"9"}}
+{"docs":[],"q":{"a":{"$bitsAllSet":[-1]}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[],"q":{"a":{"$type":[]}}}
+=> {"error":{"$numberInt":"9"}}
+{"docs":[],"q":{"a":{"$type":null}}}
+=> {"error":{"$numberInt":"14"}}
+{"docs":[],"q":{"a":{"$type":0}}}
+=> {"error":{"$numberInt":"2"}}
+
+# ---- $regex and $options are one condition
+
+{"docs":[{"a":"XAY"}],"q":{"a":{"$options":"i","$regex":"a"}}}
+=> [{"$numberInt":"0"}]
+{"docs":[{"a":"XAY"}],"q":{"a":{"$options":"","$regex":{"$regularExpression":{"pattern":"a","options":"i"}}}}}
+=> [{"$numberInt":"0"}]
+{"docs":[],"q":{"a":{"$options":"i","$regex":{"$regularExpression":{"pattern":"a","options":"i"}}}}}
+=> {"error":{"$numberInt":"51074"}}
+{"docs":[],"q":{"a":{"$regex":{"$regularExpression":{"pattern":"a","options":"i"}},"$options":""}}}
+=> {"error":{"$numberInt":"51075"}}
+
+# ---- $elemMatch: an array in the array is a document with the names 0, 1, 2
+
+{"docs":[{"a":[[1,2]]},{"a":[{"1":2}]},{"a":[1,2]}],"q":{"a":{"$elemMatch":{"1":2}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"}]
+{"docs":[{"a":[[{"b":1}]]},{"a":[{"b":[1]}]},{"a":[]},{"a":[1]}],"q":{"a":{"$elemMatch":{"b":{"$ne":1}}}}}
+=> [{"$numberInt":"0"}]
+{"docs":[{"a":[{"b":1},{"b":3}]},{"a":[{"b":1,"c":3}]}],"q":{"a":{"$elemMatch":{"$and":[{"b":1},{"c":3}]}}}}
+=> [{"$numberInt":"1"}]
+{"docs":[{"a":[{"$ref":"x","$id":5}]}],"q":{"a":{"$elemMatch":{"$ref":"x"}}}}
+=> [{"$numberInt":"0"}]
+{"docs":[],"q":{"a":{"$elemMatch":{"$expr":true}}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[],"q":{"a":{"$elemMatch":{"$gt":1,"b":1}}}}
+=> {"error":{"$numberInt":"2"}}
+
+# ---- $jsonSchema
+
+{"docs":[{"a":{"x":1,"y":2}},{"a":{"y":2,"x":1}},{"a":{"y":2}}],"q":{"$jsonSchema":{"properties":{"a":{"enum":[{"y":2,"x":1}]}}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"}]
+{"docs":[{"a":[{"x":1,"y":2},{"y":2,"x":1}]},{"a":[1,1.0]},{"a":[1,"1"]}],"q":{"$jsonSchema":{"properties":{"a":{"uniqueItems":true}}}}}
+=> [{"$numberInt":"2"}]
+{"docs":[{"a":0.3},{"a":{"$numberDecimal":"0.3"}},{"a":0.35},{"a":3},{"a":{"$numberDouble":"NaN"}},{"a":"x"}],"q":{"$jsonSchema":{"properties":{"a":{"multipleOf":0.1}}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"5"}]
+{"docs":[{"a":5},{"a":4},{"a":{"$numberDouble":"NaN"}},{"a":"x"},{}],"q":{"$jsonSchema":{"properties":{"a":{"maximum":5,"exclusiveMaximum":true}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"4"}]
+{"docs":[{"a":{"b":"x"}},{"a":[{"b":"x"},{"b":1}]},{"a":[{"b":"x"}]},{"a":[]},{"a":1},{"a":[{}]}],"q":{"$jsonSchema":{"properties":{"a.b":{"bsonType":"int"}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"}]
+{"docs":[{"a":{"b":"x"}},{"a":[{"b":"x"},{"b":1}]},{"a":[{"b":"x"}]},{"a":[]},{"a":1},{"a":[{}]}],"q":{"$jsonSchema":{"properties":{"a.b":{"not":{"bsonType":"int"}}}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"},{"$numberInt":"5"}]
+{"docs":[{"a":[1,"x",true]},{"a":[1,"x"]},{"a":["x"]},{"a":[]}],"q":{"$jsonSchema":{"properties":{"a":{"items":[{"type":"number"},{"type":"string"}],"additionalItems":false}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"3"}]
+{"docs":[{"a":1},{"a":1,"b":2},{"b":2}],"q":{"$jsonSchema":{"dependencies":{"a":["b"],"b":{"required":["a"]}}}}}
+=> [{"$numberInt":"1"}]
+{"docs":[{"a":{"$binary":{"base64":"AQAAAAAAAAAAAAAAAAAAAAAQ","subType":"06"}}},{"a":{"$binary":{"base64":"AQAAAAAAAAAAAAAAAAAAAAAC","subType":"06"}}},{"a":1}],"q":{"$jsonSchema":{"properties":{"a":{"encrypt":{"bsonType":"int"}}}}}}
+=> [{"$numberInt":"0"}]
+# of two mistakes the first in MongoDB's order is told, and an unknown keyword before all
+{"docs":[],"q":{"$jsonSchema":{"minimum":"x","minLength":-1}}}
+=> {"error":{"$numberInt":"9"}}
+{"docs":[],"q":{"$jsonSchema":{"minimum":"x","default":1}}}
+=> {"error":{"$numberInt":"9"}}
+{"docs":[],"q":{"$jsonSchema":{"required":[]}}}
+=> {"error":{"$numberInt":"9"}}
+{"docs":[],"q":{"$jsonSchema":{"type":"int"}}}
+=> {"error":{"$numberInt":"2"}}
+{"docs":[],"q":{"$jsonSchema":{"type":"string","bsonType":"string"}}}
+=> {"error":{"$numberInt":"9"}}
+{"docs":[],"q":{"$jsonSchema":{"exclusiveMinimum":true}}}
+=> {"error":{"$numberInt":"9"}}
+{"docs":[],"q":{"$jsonSchema":{"allOf":[]}}}
+=> {"error":{"$numberInt":"2"}}

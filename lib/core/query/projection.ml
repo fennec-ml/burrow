@@ -50,7 +50,7 @@ let rec leaves ?vars ~add prefix (fields : (string * Bson.t) list) =
       | _ when matched -> [ (path, Matched) ]
       | (Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _) when not add -> [ (path, if Expr.truthy v then Keep else Drop) ]
       | Document [ ("$slice", ((Int _ | Int64 _ | Float _ | Array [ (Int _ | Int64 _ | Float _); _ ]) as v)) ] when not add -> [ (path, slice v) ]
-      | Document [ ("$elemMatch", v) ] when not add -> [ (path, Element (Matcher.element ?vars v)) ]
+      | Document [ ("$elemMatch", v) ] when not add -> [ (path, Element (Matcher.element v)) ]
       | Document [ (op, _) ] when Bson.is_operator_key op -> [ (path, Compute (Expr.compile ?vars v)) ]
       | Document (_ :: _ as sub) -> leaves ?vars ~add path sub
       | Document [] when not add -> refuse 51270 "An empty sub-projection is not a valid value"

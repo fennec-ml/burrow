@@ -45,6 +45,7 @@ let everywhere ?(only = fun _ -> true) name fields topic ask =
 let%test_unit "every operator between every pair of types" = everywhere "values" [ "a" ] "values" Answers.find
 let%test_unit "find" = everywhere "docs" [ "age"; "name"; "tags"; "addr.city"; "emails.address"; "n" ] "find" Answers.find
 let%test_unit "places" = everywhere "places" [] "geo" ~only:(fun kind -> kind = "without an index") Answers.find
+let%test_unit "matching" = everywhere "values" [ "a" ] "matching" Answers.matching
 let%test_unit "update" = with_db (fun db -> compare (Answers.ask "update" (Answers.update (kind db) (Engine.collection db "u"))))
 
 let%test_unit "aggregate" =

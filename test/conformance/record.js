@@ -21,6 +21,7 @@ const topics = {
   values: find("values"),
   find: find("docs"),
   geo: find("places"),
+  matching: (c) => { fill("m", c.docs.map((d, i) => ({ _id: i, ...d }))); return find("m")(c); },
   update: (c) => {
     fill("u", c.d ? [Object.assign({ _id: 1 }, c.d)] : []);
     const r = run({ update: "u", updates: [{ q: c.q || {}, u: c.u, upsert: !!c.upsert, ...(c.filters ? { arrayFilters: c.filters } : {}) }] });
