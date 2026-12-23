@@ -5,7 +5,11 @@ type work = [ `W ] Catalog.work
 type updated = { matched : int; modified : int; upserted : Bson.t option }
 
 let id_of doc = Option.value ~default:Bson.Null (Bson.get doc "_id")
-let valid (c : Catalog.collection) doc = match c.validator with None -> true | Some (_, m) -> Matcher.matches m doc
+let validate (w : work) (c : Catalog.collection) ?before doc =
+  match c.validation with
+  | Some v when not (w.unchecked || Validation.takes v ?before doc) -> w.invalid <- Some doc; Refused.invalid doc
+  | _ -> ()
+
 let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
 
 (* MongoDB's limit, which its drivers rely on *)
@@ -81,7 +85,7 @@ let ids = Key.spec ~unique:true ~name:"_id_" (Bson.doc [ ("_id", Bson.Int 1) ])
 let insert t (w : work) c ?(make_id = new_id) doc =
   let id, doc = with_id make_id doc in
   let key = Index.id id in
-  if not (valid c doc) then Refused.invalid doc;
+  validate w c doc;
   let encoded = encode doc in
   let moves = moves w c ~check:true ~id:key ~after:doc () in
   let records = Catalog.create t.catalog w c in
@@ -95,8 +99,7 @@ let insert t (w : work) c ?(make_id = new_id) doc =
 let replace t (w : work) c ~before doc =
   let id = id_of before in
   let key = Index.id id in
-  (* what was not valid before may stay so *)
-  if c.Catalog.validator <> None && valid c before && not (valid c doc) then Refused.invalid doc;
+  validate w c ~before doc;
   let encoded = encode doc in
   let moves = moves w c ~check:true ~id:key ~before ~after:doc () in
   Store.put w.txn (Catalog.create t.catalog w c) key encoded;
@@ -207,6 +210,7 @@ let fill t (w : work) c (index : Catalog.index) ~from ~most =
     let n = ref 0 and last = ref from in
     Seq.iter
       (fun (id, data) ->
+        Catalog.keep_pace w;
         let doc = Codec.decode data in
         let e = Index.entries index doc in
         check_unique w index ~id doc e.keys;

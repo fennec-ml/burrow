@@ -11,6 +11,7 @@ let beside =
   "\001" ^ int32 (4 + String.length data) ^ data
 
 let parsed bytes = Frame.parse bytes
+let answered m parts = let bytes, length = Frame.reply m parts in Bytes.sub_string bytes 0 length
 let show (m : Frame.message) = Bson.to_string m.command
 let same what expected m = check_eq what ~expected:(Bson.to_string expected) ~got:(show m)
 
@@ -30,12 +31,12 @@ let%test_unit "the old kind of query, which some drivers begin with" =
   let old = message 2004 (int32 0 ^ "admin.$cmd\000" ^ int32 0 ^ int32 (-1) ^ Codec.encode (d [ ("isMaster", i 1) ])) in
   let m = parsed old in
   same "names its database apart" (d [ ("isMaster", i 1); ("$db", s "admin") ]) m;
-  let answer = Frame.reply m [ ("ok", Value (i 1)) ] in
+  let answer = answered m [ ("ok", Value (i 1)) ] in
   check_eq "is answered in kind" ~show:string_of_int ~expected:1 ~got:(Int32.to_int (String.get_int32_le answer 12));
   check_eq "with one document" ~expected:"{ok: 1}" ~got:(Bson.to_string (fst (Codec.decode_at answer 36)))
 
 let%test_unit "a reply is a message, too" =
-  let answer = Frame.reply (parsed (message 2013 (int32 0 ^ body))) [ ("a", Raws [ Codec.encode (List.hd docs) ]); ("ok", Value (i 1)) ] in
+  let answer = answered (parsed (message 2013 (int32 0 ^ body))) [ ("a", Raws [ Codec.encode (List.hd docs) ]); ("ok", Value (i 1)) ] in
   check_eq "its length" ~show:string_of_int ~expected:(String.length answer) ~got:(Frame.length answer);
   check_eq "to the question" ~show:string_of_int ~expected:7 ~got:(Int32.to_int (String.get_int32_le answer 8));
   same "what it says" (d [ ("a", l [ d [ ("x", i 1) ] ]); ("ok", i 1) ]) (parsed answer)

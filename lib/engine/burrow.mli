@@ -10,3 +10,4 @@ module Databases = Databases
 module Oplog = Oplog
 module Replica = Replica
 module Store = Store
+module Validation = Validation

@@ -11,6 +11,9 @@ type part = Value of Bson.t | Raw of string  (** an encoded document *) | Raws o
 val assemble : (string * part) list -> string
 (** A document around others that are encoded already and stay as they are. *)
 
+val assemble_after : int -> (string * part) list -> bytes * int
+(** The same after so many bytes, which are left for a header, and where it ends. What is behind that has no meaning. *)
+
 val decode : string -> Bson.t
 
 val decode_at : string -> int -> Bson.t * int

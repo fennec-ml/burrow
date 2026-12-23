@@ -173,7 +173,7 @@ let%test_unit "notes are written with the rest or not at all" =
       Engine.note db "a" (Some "1");
       Engine.together db ~alone:true (fun tx -> ignore (Engine.insert db ~tx c (doc 1 [])); Engine.note db ~tx "b" (Some "2"));
       check_raises "given up" (( = ) Exit) (fun () -> Engine.together db (fun tx -> Engine.note db ~tx "a" None; Engine.note db ~tx "c" (Some "3"); raise Exit));
-      check "there" (Engine.notes db = [ ("a", "1"); ("b", "2") ]);
+      check "there" (Engine.notes db (fun key v -> Some (key, v)) = [ ("a", "1"); ("b", "2") ]);
       check "none of it is a collection" (Engine.collection_names db = [ "t" ]));
   with_db ~dir (fun db ->
       check "and still" (Engine.noted db "a" = Some "1");

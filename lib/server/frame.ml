@@ -1,6 +1,6 @@
 exception Malformed of string
 
-type message = { id : int; command : Bson.t; old : bool; no_reply : bool }
+type message = { id : int; command : Bson.t; size : int; old : bool; no_reply : bool }
 
 let malformed why = raise (Malformed why)
 let op_msg = 2013
@@ -35,7 +35,7 @@ let msg s =
   in
   match sections (header + 4) None [] with
   | Some (Document fields), beside ->
-    { id = int32 s 4; command = Document (fields @ List.rev beside); old = false; no_reply = flags land 2 <> 0 }
+    { id = int32 s 4; command = Document (fields @ List.rev beside); size = String.length s; old = false; no_reply = flags land 2 <> 0 }
   | _ -> malformed "a message without a command"
 
 let query s =
@@ -43,7 +43,7 @@ let query s =
   let command = Bson.fields (fst (Codec.decode_at s (at + 8))) in
   let db = match String.index_opt collection '.' with Some i -> String.sub collection 0 i | None -> collection in
   let command = if List.mem_assoc "$db" command then command else command @ [ ("$db", Bson.String db) ] in
-  { id = int32 s 4; command = Document command; old = true; no_reply = false }
+  { id = int32 s 4; command = Document command; size = String.length s; old = true; no_reply = false }
 
 let length s = if String.length s < 4 then malformed "a message without a length" else int32 s 0
 
@@ -59,22 +59,28 @@ let parse s =
   | exception Invalid_argument _ -> malformed "a message that ends too early"
   | exception Codec.Malformed why -> malformed why
 
-let message ~op ~id ~to_ ~before doc =
-  let length = header + String.length before + String.length doc in
-  let b = Bytes.create length in
-  List.iteri (fun i n -> Bytes.set_int32_le b (4 * i) (Int32.of_int n)) [ length; id; to_; op ];
-  Bytes.blit_string before 0 b header (String.length before);
-  Bytes.blit_string doc 0 b (header + String.length before) (String.length doc);
-  Bytes.unsafe_to_string b
+(* ---- writing ------------------------------------------------------------------------------------ *)
 
-(* no flags, and a section of the first kind *)
-let plain = String.make 5 '\000'
+(* after the header: no flags, and a section of the first kind *)
+let before_document = 5
 
 (* no flags, no cursor, from the first on, one document *)
-let old = String.make 16 '\000' ^ "\001\000\000\000"
+let before_old = 20
+
+let message ~op ~id ~to_ ~before parts =
+  let bytes, length = Codec.assemble_after (header + before) parts in
+  Bytes.fill bytes header before '\000';
+  List.iteri (fun i n -> Bytes.set_int32_le bytes (4 * i) (Int32.of_int n)) [ length; id; to_; op ];
+  (bytes, length)
 
 let reply m parts =
-  let doc = Codec.assemble parts in
-  if m.old then message ~op:op_reply ~id:0 ~to_:m.id ~before:old doc else message ~op:op_msg ~id:0 ~to_:m.id ~before:plain doc
+  if m.old then begin
+    let bytes, length = message ~op:op_reply ~id:0 ~to_:m.id ~before:before_old parts in
+    Bytes.set_int32_le bytes (header + before_old - 4) 1l;
+    (bytes, length)
+  end
+  else message ~op:op_msg ~id:0 ~to_:m.id ~before:before_document parts
 
-let request ~id command = message ~op:op_msg ~id ~to_:0 ~before:plain (Codec.encode command)
+let request ~id command =
+  let bytes, length = message ~op:op_msg ~id ~to_:0 ~before:before_document (List.map (fun (name, v) -> (name, Codec.Value v)) (Bson.fields command)) in
+  Bytes.sub_string bytes 0 length

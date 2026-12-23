@@ -46,7 +46,8 @@ let close t =
   List.iter L.txn_abort (take_all t.kept @ take_all t.idle);
   Mutex.protect opening (fun () -> L.env_close t.env; Hashtbl.remove opened t.dir)
 
-let sync t = L.env_sync t.env
+(* what every commit has waited for needs nothing more *)
+let sync t = if t.durability <> Full then Eio_unix.run_in_systhread (fun () -> guarded L.env_sync t.env)
 
 let backup t ~dir ~compact =
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());

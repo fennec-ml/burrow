@@ -186,6 +186,18 @@ let encode : Bson.t -> string = function
 
 let assemble parts = written (fun o -> add_parts o parts)
 
+(* about as much as it takes, so that the buffer need not grow *)
+let rec likely = function
+  | Value _ -> 32
+  | Raw doc -> String.length doc + 16
+  | Raws docs -> List.fold_left (fun n doc -> n + String.length doc + 10) 16 docs
+  | Parts parts -> List.fold_left (fun n (_, part) -> n + likely part) 32 parts
+
+let assemble_after n parts =
+  let o = { bytes = Bytes.create (n + likely (Parts parts) + 128); at = n } in
+  add_parts o parts;
+  (o.bytes, o.at)
+
 (* ---- reading ---------------------------------------------------------------------------------
 
    Every reader is given the end of the document it is in and stays before it. *)

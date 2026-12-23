@@ -65,7 +65,7 @@ let commit t (w : Write.work) =
 
 (* What [body] writes is there with the rest of the transaction or, if it raises, nothing of it is. *)
 let inside (w : Write.work) body =
-  let child = { (Catalog.work (Store.child w.txn)) with created = w.created; built = w.built; pace = w.pace } in
+  let child = { (Catalog.work (Store.child w.txn)) with created = w.created; built = w.built; pace = w.pace; unchecked = w.unchecked } in
   match body child with
   | exception e -> w.clash <- child.clash; give_up child; raise e
   | v ->
@@ -201,6 +201,13 @@ let writing t ?tx ?pace (c : collection) body =
 let together t ?(alone = false) f = submit t ~alone (fun w -> f (Writing w))
 let part tx f = inside (to_write tx) (fun w -> f (Writing w))
 let clash tx = (to_write tx).clash
+let invalid tx = (to_write tx).invalid
+
+let unchecked tx f =
+  let w = to_write tx in
+  let before = w.unchecked in
+  w.unchecked <- true;
+  Fun.protect (fun () -> f tx) ~finally:(fun () -> w.unchecked <- before)
 
 let begin_writing t =
   lock t;
@@ -231,6 +238,7 @@ let commit_txn t = function
   | Reading { at; _ } -> Store.end_read t.store at.txn
 
 let abort_txn t = function Writing w -> end_txn t (fun () -> give_up w) | Reading { at; _ } -> Store.end_read t.store at.txn
+let moment = function Writing w -> Store.id w.txn - 1 | Reading { at; _ } -> Store.id at.txn
 let transaction_held_for t = Option.map (fun since -> Unix.gettimeofday () -. since) t.held_since
 let others_wait t = Atomic.get t.waiting > 0 || Eio.Stream.length t.queue > 0
 
@@ -300,23 +308,24 @@ let find t ?tx ?sort ?skip ?limit ?fields c selector =
   let q = query ?sort ?skip ?limit ?fields selector in
   reading t ?tx (fun w -> List.of_seq (Seq.map (Reader.project q) (Reader.find ?most:t.most w c q)))
 
-type cursor = { of_ : collection; q : Observer.query; mutable rest : [ `All | `Rest of Reader.rest | `Nothing ]; engine : t }
+type cursor = { of_ : collection; life : int; q : Observer.query; mutable rest : [ `All | `Rest of Reader.rest | `Nothing ]; engine : t }
 
 let cursor engine ?vars ?sort ?skip ?limit ?fields c selector =
-  { of_ = c; q = query ?vars ?sort ?skip ?limit ?fields selector; rest = `All; engine }
+  { of_ = c; life = c.life; q = query ?vars ?sort ?skip ?limit ?fields selector; rest = `All; engine }
 
 let at_end cursor = cursor.rest = `Nothing
 
 let next_with ?tx ?pace cursor ~docs ~bytes ~give ~size =
   let read from =
-    let { engine; of_; q; _ } = cursor in
+    let { engine; of_; q; life; _ } = cursor in
+    if of_.life <> life then Query.Refused.refuse 175 "the collection was dropped while a cursor was reading it: %s" of_.name;
     let taken, rest = reading engine ?tx ?pace (fun w -> Reader.next ?most:engine.most w of_ q ~from ~docs ~bytes ~give ~size) in
     cursor.rest <- (match rest with None -> `Nothing | Some rest -> `Rest rest);
     taken
   in
   match cursor.rest with `Nothing -> [] | _ when docs <= 0 -> [] | `All -> read None | `Rest rest -> read (Some rest)
 
-let next ?tx cursor docs = next_with ?tx cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~size:(fun _ -> 0)
+let next ?tx ?pace cursor docs = next_with ?tx ?pace cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~size:(fun _ -> 0)
 
 let next_encoded ?tx ?pace cursor ~docs ~bytes =
   let give = if cursor.q.projection == Query.Projection.none then Reader.encoded else fun f -> Codec.encode (Reader.project cursor.q f) in
@@ -373,7 +382,7 @@ let command t (w : Write.work) name what v =
 let specs (c : collection) = List.map (fun (i : Catalog.index) -> i.spec) c.indexes
 let indexes (c : collection) = List.filter_map (fun (i : Catalog.index) -> if i.ready then Some i.spec else None) c.indexes
 let index_names c = List.map (fun (s : Query.Key.spec) -> s.name) (specs c)
-let validator (c : collection) = Option.map fst c.validator
+let validation (c : collection) = c.validation
 let at_a_time = 1000
 
 let drop_index_in t w (c : collection) name =
@@ -436,27 +445,26 @@ let watch_expiry t =
 (* what changes the catalog has a transaction to itself, or is part of an open one *)
 let change t ?tx body = match tx with Some tx -> body (to_write tx) | None -> submit t ~alone:true body
 
-let build t ?tx c spec ~logged =
+let build t ?tx ?pace c spec ~logged =
   if not (Query.Key.known spec (specs c)) then begin
     let at_once = spec.unique || tx <> None in
     let made =
       change t ?tx (fun w ->
           if Query.Key.known spec (specs c) then None
-          else begin
+          else paced w pace @@ fun w ->
             let index = Catalog.add_index t.catalog w c spec ~ready:at_once in
             if at_once then begin
               let rec all from = Option.iter all (Write.fill t.write w c index ~from ~most:at_a_time) in
               all ""
             end;
             if logged then command t w c.name "createIndex" (Bson.doc (Query.Key.description spec));
-            if at_once then None else Some index
-          end)
+            if at_once then None else Some index)
     in
     Option.iter (fill t c) made;
     if spec.expire_after <> None then watch_expiry t
   end
 
-let create_index t ?tx c spec = build t ?tx c spec ~logged:true
+let create_index t ?tx ?pace c spec = build t ?tx ?pace c spec ~logged:true
 
 let ensure_index ?partial ?expire_after t ?tx c ~name ~keys ~unique ~sparse =
   create_index t ?tx c (Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after keys)
@@ -499,17 +507,16 @@ let rename_collection t ?(replace = false) name ~into =
         rename_in t w name into;
         command t w name "rename" (String into))
 
-let create_collection t ?tx c ?validator () =
-  if not (c.Catalog.listed && Option.equal Bson.same (Option.map fst c.validator) validator) then
-    change t ?tx (fun w ->
-        Catalog.set_validator t.catalog w c validator;
-        command t w c.name "validator" (Option.value ~default:Bson.Null validator))
+let set_validation_in t (w : Write.work) c v =
+  Catalog.set_validation t.catalog w c v;
+  command t w c.Catalog.name "validator" (Option.fold ~none:Bson.Null ~some:Validation.options v)
 
-let set_validator t ?tx c v =
-  if not (Option.equal Bson.same (validator c) v) then
-    change t ?tx (fun w ->
-        Catalog.set_validator t.catalog w c v;
-        command t w c.name "validator" (Option.value ~default:Bson.Null v))
+let same_validation (c : collection) v = Option.equal Bson.same (Option.map Validation.options c.validation) (Option.map Validation.options v)
+
+let create_collection t ?tx c ?validation () =
+  if not (c.Catalog.listed && same_validation c validation) then change t ?tx (fun w -> set_validation_in t w c validation)
+
+let set_validation t ?tx c v = if not (same_validation c v) then change t ?tx (fun w -> set_validation_in t w c v)
 
 type sizes = { documents : int; bytes : int; index_bytes : (string * int) list }
 
@@ -527,7 +534,7 @@ let sizes t c =
 let write_note (w : Write.work) t key = function Some v -> Store.put w.txn t.notes key v | None -> ignore (Store.del w.txn t.notes key)
 let note t ?tx key v = match tx with Some tx -> write_note (to_write tx) t key v | None -> submit t ~alone:false (fun w -> write_note w t key v)
 let noted t ?tx key = reading t ?tx (fun w -> Store.get w.txn t.notes key)
-let notes t = reading t (fun w -> List.of_seq (Store.scan w.txn t.notes Store.everything))
+let notes t f = reading t (fun w -> List.of_seq (Seq.filter_map (fun (key, v) -> f key v) (Store.scan w.txn t.notes Store.everything)))
 
 (* ---- the log ------------------------------------------------------------------------------------------------------ *)
 
@@ -547,7 +554,7 @@ let apply_command t (e : Oplog.entry) =
   | Some [ ("drop", _) ] -> submit t ~alone:true (fun w -> ignore (drop_in t w e.ns); recorded w)
   | Some [ ("rename", String into) ] -> submit t ~alone:true (fun w -> rename_in t w e.ns into; recorded w)
   | Some [ ("validator", v) ] ->
-    submit t ~alone:true (fun w -> Catalog.set_validator t.catalog w c (if v = Null then None else Some v); recorded w)
+    submit t ~alone:true (fun w -> Catalog.set_validation t.catalog w c (Validation.of_options v); recorded w)
   | _ -> submit t ~alone:false recorded
 
 let oplog_apply t entries =

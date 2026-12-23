@@ -1,21 +1,29 @@
-(** The commands there are, and what each may be used for. *)
+(** All commands, and what each of them needs. *)
 
-(** What every connection of an endpoint shares. *)
-type server = { databases : Burrow.Databases.t; cursors : Cursors.t; read_only : bool; max_message_bytes : int }
+type access =
+  | Anyone  (** who has logged in, if one has to *)
+  | Of_reader
+  | Of_writer
+  | Of_either of (Ask.t -> bool)  (** of a writer, if this says so *)
 
-(** Who asks. Without logins there is no user, who may do everything. *)
-type who = { user : string option; roles : Role.t list; peer : string; connection : int }
+type transaction =
+  | Inside  (** can be a statement of one *)
+  | Ends  (** ends one *)
+  | Outside of string  (** is refused in one, with this text *)
 
-exception Denied
+type t = private {
+  name : string;
+  also : string list;  (** other names that it has *)
+  access : access;
+  about : Ask.t -> string list;  (** the databases that one has to have access to *)
+  admin : bool;  (** is only asked of the database [admin] *)
+  reads : bool;  (** can have every [readConcern] *)
+  transaction : transaction;
+  retryable : bool;  (** is done once, however often it comes with the same number *)
+  counts : Counts.kind option;  (** for {!Counts}; none if it counts by itself *)
+  fields : Fields.t;
+  run : Ask.t -> Answer.t;
+}
 
-type reply = (string * Codec.part) list
-
-val values : (string * Bson.t) list -> reply
-
-val run : server -> who -> Bson.t -> reply
-(** The answer to a command, without ["ok"].
-    @raise Denied if the roles do not allow it
-    @raise Query.Refused.Refused and what the engine raises *)
-
-val why : exn -> (int * string) option
-(** MongoDB's code for what was refused, and the reason. *)
+val find : string -> t option
+(** By any of its names. *)

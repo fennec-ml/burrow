@@ -39,7 +39,7 @@ let%test_unit "it keeps as many as it should" =
 let same what a b =
   let contents db =
     List.map
-      (fun name -> let c = Engine.collection db name in (name, Engine.find db c ~sort:(d [ ("_id", up) ]) all, Engine.index_names c, Engine.validator c))
+      (fun name -> let c = Engine.collection db name in (name, Engine.find db c ~sort:(d [ ("_id", up) ]) all, Engine.index_names c, Option.map Validation.options (Engine.validation c)))
       (Engine.collection_names db)
   in
   let show l = String.concat "\n" (List.map (fun (n, docs, ix, _) -> Printf.sprintf "%s [%s]\n%s" n (String.concat "," ix) (show_docs docs)) l) in
@@ -53,7 +53,7 @@ let some_of_everything db =
   ignore (Engine.update db c ~multi:true ~upsert:false (d [ ("n", i 3) ]) (set [ ("n", i 9) ]));
   ignore (Engine.remove db c (d [ ("n", i 1) ]));
   (try index db c [ ("n", up); ("x", up) ]; index ~unique:true db c [ ("n", down) ] with Refused.Refused (11000, _) -> ());
-  Engine.set_validator db u (Some (d [ ("a", i 1) ]));
+  Engine.set_validation db u (Validation.make ~level:Moderate (d [ ("a", i 1) ]));
   ignore (Engine.insert db u (doc 1 [ ("a", i 1) ]));
   Engine.drop_collection db "gone";
   ignore (Engine.insert db (Engine.collection db "gone") (doc 1 []));

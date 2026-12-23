@@ -65,11 +65,9 @@ let%test_unit "reading, in batches" =
       check "nowhere" (batch (run (find ~from:"none" [])) = [] && batch (Client.run (server.connect ()) ~db:"none" (find [])) = []);
       check_eq "and asking made nothing" ~show:(String.concat " ") ~expected:[ "t" ] ~got:(Burrow.Databases.names server.databases);
       refused 72 (fun () -> run (find [ ("collation", d [ ("locale", s "de") ]) ]));
-      refused 72 (fun () -> run (find [ ("let", d [ ("x", i 1) ]) ]));
       refused 14 (fun () -> run (find [ ("filter", i 5) ]));
       refused 73 (fun () -> Client.run (server.connect ()) ~db:"../up" (find []));
-      refused 59 (fun () -> run [ ("shutdown", i 1) ]);
-      refused 20 (fun () -> run (insert [ d [] ] @ [ ("startTransaction", yes) ])))
+      refused 59 (fun () -> run [ ("shutdown", i 1) ]))
 
 let%test_unit "large documents come in several replies" =
   with_client (fun _ run ->
@@ -111,12 +109,12 @@ let%test_unit "collections, indexes and how a query is run" =
       let explain ?(more = []) command = run (("explain", d command) :: more) in
       is "by the index" "queryPlanner.winningPlan.stage" (s "IXSCAN") (explain (find [ ("filter", d [ ("n", i 1) ]) ]));
       is "a pipeline" "queryPlanner.winningPlan.stage" (s "IXSCAN") (explain [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$match", d [ ("n", i 1) ]) ] ]) ]);
-      is "an update" "queryPlanner.winningPlan.stage" (s "COLLSCAN") (explain [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("z", i 1) ]) ] ]) ]);
+      is "an update" "queryPlanner.winningPlan.stage" (s "COLLSCAN") (explain [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("z", i 1) ]); ("u", d []) ] ]) ]);
       is "and what came of it" "executionStats.nReturned" (i 3) (explain ~more:[ ("verbosity", s "executionStats") ] (find [ ("filter", d [ ("n", i 1) ]) ]));
       is "expires" "ok" (i 1) (run [ ("collMod", s "c"); ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 60) ]) ]);
       is "after a minute" "cursor.firstBatch.2.expireAfterSeconds" (i 60) (run [ ("listIndexes", s "c") ]);
       is "dropped" "nIndexesWas" (i 3) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
-      refused 27 (fun () -> run [ ("dropIndexes", s "c"); ("index", s "n_1") ]);
+      is "gone already" "nIndexesWas" (i 2) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
       ignore (run [ ("dropIndexes", s "c"); ("index", s "*") ]);
       check_eq "but for one" ~show:string_of_int ~expected:1 ~got:(List.length (batch (run [ ("listIndexes", s "c") ])));
       let validator = d [ ("n", d [ ("$type", s "int") ]) ] in

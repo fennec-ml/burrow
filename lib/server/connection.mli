@@ -1,14 +1,9 @@
-(** One client: its messages, its login and the answers. *)
+(** One client after the other's back: reads its commands, has them done, and sends the answers. *)
 
-(** What an endpoint is set up with. *)
-type endpoint = {
-  server : Commands.server;
-  logins : (string, Scram.credential * Role.t list) Hashtbl.t;  (** empty if nobody has to log in *)
-  secret : string;
-  slow_ms : int option;
-  heard : Event.t -> unit;
-  open_ : int Atomic.t;
-}
+type endpoint
 
-val serve : endpoint -> _ Eio.Flow.two_way -> peer:string -> unit
-(** Until the client goes, or sends what is no message. *)
+val endpoint : ?slow_ms:int -> Server.t -> endpoint
+(** @param slow_ms commands that take longer are told as {!Event.Slow} *)
+
+val serve : endpoint -> _ Eio.Flow.two_way -> reached:string Lazy.t -> hear:(Event.t -> unit) -> string -> unit
+(** Until the client goes. *)

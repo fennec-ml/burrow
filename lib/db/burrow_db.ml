@@ -1,5 +1,6 @@
 module Driver = Driver
 module Engine = Burrow.Engine
+module Validation = Burrow.Validation
 
 type tier =
   | Memory of (string, Minimongo.t) Hashtbl.t * Mutex.t
@@ -163,7 +164,7 @@ let ensure_validator t validator =
   match t with
   | Mem m -> writing m.it; Memory.ensure_validator m.it validator
   | Rem (_, c, coll) -> on_server ("the validator of " ^ coll) (fun () -> c.ensure_validator validator)
-  | Emb (e, c) -> Engine.set_validator e ?tx:(session e) c validator
+  | Emb (e, c) -> Engine.set_validation e ?tx:(session e) c (Option.bind validator (Validation.make ~level:Moderate))
 
 module Files = Gridfs.Make (struct
   type nonrec collection = collection
