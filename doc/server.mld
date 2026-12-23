@@ -26,7 +26,7 @@ Then [mongosh] and every driver find it on [localhost:27017]. [burrow --help] ha
 {- {b mongodb-memory-server}: [MONGOMS_SYSTEM_BINARY=/usr/local/bin/burrow].}
 {- {b Meteor}: [MONGO_URL], with [--replSet] for live queries. Those with a [limit] hear at once if [MONGO_OPLOG_URL] is there as well.}}
 
-Burrow does not read the files of a [mongod]. The data comes over with MongoDB's own tools, with its indexes, views and users, and goes back in the same way:
+Burrow does not read the files of a [mongod]. The data comes over with MongoDB's own tools, with its time series, indexes, views and users, and goes back in the same way:
 
 {v
 mongodump    --uri mongodb://old --out dump
@@ -34,13 +34,6 @@ mongorestore --uri mongodb://new dump
 v}
 
 From a replica set, [--oplog] and then [--oplogReplay] take along what others write meanwhile.
-
-A time series goes from Burrow to a [mongod] like everything else. The other way it comes over empty, for a [mongod] compresses its measurements. They
-have to be brought separately:
-
-{v
-mongoexport --uri mongodb://old/db -c measured --jsonFormat canonical | mongoimport --uri mongodb://new/db -c measured
-v}
 
 {1 Users}
 

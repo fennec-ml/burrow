@@ -22,6 +22,7 @@
   test_plans
   test_random
   test_raw_buckets
+  test_raw_column
   test_series
   test_store
   test_elsewhere

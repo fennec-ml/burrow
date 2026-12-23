@@ -14,4 +14,5 @@ val made : Kind.series -> ?collation:Query.Collation.t -> id:Bson.t -> Bson.t op
 type t = { id : Bson.t;  (** that of a {!Bucket} *) meta : Bson.t option; measurements : Bson.t list  (** without the meta *) }
 
 val read : Kind.series -> Bson.t -> t
-(** @raise Query.Refused.Refused (121) if it is no such bucket, or one that a [mongod] has compressed *)
+(** Also of one that a [mongod] has compressed, as it does with its own.
+    @raise Query.Refused.Refused (121) if it is no such bucket *)

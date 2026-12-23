@@ -109,20 +109,29 @@ type t = { id : Bson.t; meta : Bson.t option; measurements : Bson.t list }
 let no fmt = Printf.ksprintf (Refused.refuse 121 "BadValue: %s") fmt
 let part of_ name = Option.value ~default:Bson.Null (Bson.get of_ name)
 
+(* A few compressed bytes can stand for very many values. A mongod by itself puts a tenth of this into one bucket. *)
+let most_measurements = 10_000
+let most_values = 1_000_000
+
+(* the values with their places, which a mongod compresses *)
+let column name ~most ~left : Bson.t -> (string * Bson.t) list = function
+  | Document values -> values
+  | Binary { subtype = 7; data } -> (
+    match Raw_column.read ~most:(min most !left) data with
+    | values ->
+      left := !left - List.length values;
+      List.concat (List.mapi (fun i v -> match v with Some v -> [ (string_of_int i, v) ] | None -> []) values)
+    | exception Raw_column.Unknown -> no "the field 'data.%s' is compressed in a way that is not known here" name)
+  | _ -> no "the field 'data.%s' has to be an object or compressed" name
+
 let read (series : Kind.series) doc =
-  let control = part doc "control" and data = part doc "data" in
-  (match Bson.get_int control "version" with
-   | Some 1 -> ()
-   | Some (2 | 3) -> no "a mongod has compressed this bucket, which cannot be read here"
-   | _ -> no "Invalid value for 'control.version'. Expected 1, 2, or 3");
+  let control = part doc "control" and data = part doc "data" and left = ref most_values in
+  (match Bson.get_int control "version" with Some (1 | 2 | 3) -> () | _ -> no "Invalid value for 'control.version'. Expected 1, 2, or 3");
   let own = match part doc "_id" with Object_id id -> Int64.of_string ("0x" ^ String.sub id 8 16) | _ -> no "wrong type for field (_id)" in
   let from = match part (part control "min") series.time with Date from -> from | _ -> no "the field 'control.min.%s' has to be a date" series.time in
   let is_date = function _, Bson.Date _ -> true | _ -> false in
-  let times =
-    match part data series.time with
-    | Document times when List.for_all is_date times -> times
-    | _ -> no "the field 'data.%s' has to be an object with dates" series.time
-  in
+  let times = column series.time ~most:most_measurements ~left (part data series.time) in
+  if not (List.for_all is_date times) then no "the field 'data.%s' has to have dates" series.time;
   let meta = Bson.get doc "meta" in
   if series.meta = None && meta <> None then no "there is a 'meta', and the time series has no metaField";
   let places = Hashtbl.create 1000 and rows = Array.make (List.length times) [] in
@@ -130,6 +139,6 @@ let read (series : Kind.series) doc =
   let enter name (place, v) =
     match Hashtbl.find_opt places place with Some i -> rows.(i) <- (name, v) :: rows.(i) | None -> no "a value of '%s' has no time" name
   in
-  List.iter (fun (name, column) -> if name <> series.time then List.iter (enter name) (Bson.fields column)) (List.rev (Bson.fields data));
+  List.iter (fun (name, values) -> if name <> series.time then List.iter (enter name) (column name ~most:(List.length times) ~left values)) (List.rev (Bson.fields data));
   let measurements = List.mapi (fun i (_, time) -> Bson.Document ((series.time, time) :: rows.(i))) times in
   { id = Bucket.id_with from own; meta = Option.map Bucket.by_name meta; measurements }
