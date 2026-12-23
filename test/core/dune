@@ -10,6 +10,7 @@
   test_routes
   test_minimongo
   test_paths
+  test_indexes
   test_places
   test_ejson
   test_url

@@ -437,6 +437,10 @@ let fields t =
   in
   match go [] t.node with names -> Some names | exception Whole -> None
 
+let is_of_fields t =
+  let rec go = function Field _ | Text _ -> true | And l | Or l | Nor l -> List.for_all go l | Doc { reads; _ } -> reads = Some [] in
+  go t.node
+
 (* MongoDB asks the conditions of a selector in this order, and those of a kind by their path, however they are written. *)
 let turn = function
   | Element { inner = Within _; _ } -> 0

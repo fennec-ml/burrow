@@ -45,7 +45,7 @@ let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered p
 let is_over path = path.name = "" && path.rest = None
 
 (* the fields from the one called [name] on *)
-let rec from name = function (k, _) :: more when not (String.equal k name) -> from name more | rest -> rest
+let rec from name = function (k, _) :: more when not (Bson.same_name k name) -> from name more | rest -> rest
 
 let at_end ~open_last test (v : Bson.t) = (match v with Array elements when open_last -> List.exists test elements | _ -> false) || test v
 
@@ -224,7 +224,7 @@ let enter elements = function
       | Some v when numbered = None -> follow path i p.rest v
       | Some _ -> Refused.refuse 16746 "Ambiguous field name found in array: '%s' is a field of an element, and an element" p.name)
 
-(* without an array on the way, which most documents have not *)
+(* what most documents have: no array on the way, nor at the end *)
 let rec straight path (v : Bson.t) =
   match v with
   | Document fields -> (
@@ -258,7 +258,7 @@ let rec put names v (doc : Bson.t) : Bson.t =
   | name :: rest ->
     let[@tail_mod_cons] rec go = function
       | [] -> [ (name, (put [@tailcall false]) rest v Null) ]
-      | (k, old) :: more when String.equal k name -> (k, (put [@tailcall false]) rest v old) :: more
+      | (k, old) :: more when Bson.same_name k name -> (k, (put [@tailcall false]) rest v old) :: more
       | field :: more -> field :: go more
     in
     Document (go (Bson.fields doc))

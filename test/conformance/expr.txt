@@ -681,6 +681,15 @@
 => {"error":{"$numberInt":"16020"}}
 {"$not":"$nope"}
 => {"v":true,"t":"bool"}
+# most read their parts as they are written, and some in an order of their own
+{"$topN":{"n":{"$foo":1},"sortBy":1,"input":{"$abs":[1,2]}}}
+=> {"error":{"$numberInt":"168"}}
+{"$dateToString":{"timezone":{"$foo":1},"format":{"$abs":[1,2]},"date":"$when"}}
+=> {"error":{"$numberInt":"16020"}}
+{"$filter":{"input":{"$foo":1},"cond":true,"limit":{"$abs":[1,2]}}}
+=> {"error":{"$numberInt":"16020"}}
+{"$let":{"vars":{"1":"$$nope"},"in":1}}
+=> {"error":{"$numberInt":"17276"}}
 # names: of fields, of variables, of both together
 "$obj.y.z"
 => {"v":{"$numberInt":"2"},"t":"int"}

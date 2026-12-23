@@ -20,7 +20,7 @@
 #include "key.h"
 #include "scan.h"
 
-enum { MOST_FIELDS = 32, BITS = 30 /* as in Path */, LONGEST = 1400, LONGEST_ID = 500 /* as in Index */, AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
+enum { MOST_FIELDS = 32, BITS = 30 /* as in Path */, LONGEST = 1400, WHOLE = LONGEST - 16, LONGEST_ID = 500 /* as in Index */, AT_ONCE = 8192, WRITTEN_AT_ONCE = 1 << 18 };
 
 /* An entry is a key and, behind it, the id of its document, from [at] on in all of them. [start]: eight bytes, from a depth on. */
 typedef struct { uint64_t start; uint32_t at; uint16_t size, id_size; } made;
@@ -186,7 +186,7 @@ static int entry_with(void *context, raw v) {
   if (v.type == ABSENT && !p->may_be_empty) return 1;
   for (uint32_t i = 0; i < p->fields; i++)
     if (!put_down(keys, i == p->open ? v : p->values[i], p->down[i])) return 0;
-  return keys->size - from <= LONGEST && add(p->f, from, p->found->key.mv_data, p->found->key.mv_size);
+  return keys->size - from < WHOLE && add(p->f, from, p->found->key.mv_data, p->found->key.mv_size);
 }
 
 /* whether this can be done here: two arrays, long keys and what [encode] does not know are for Index.entries */
