@@ -485,7 +485,9 @@ let specs (c : collection) = List.map (fun (i : Catalog.index) -> i.spec) c.inde
 let index_names c = List.map (fun (s : Query.Key.spec) -> s.name) (indexes c)
 let validation (c : collection) = c.validation
 let kind (c : collection) = c.kind
+let is_view (c : collection) = match c.kind with View _ -> true | Ordinary | Capped _ | Clustered _ | Series _ -> false
 let uuid (c : collection) = c.uuid
+let options (c : collection) = Bson.Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation @ Kind.options c.kind)
 let at_a_time = 1000
 
 let command t w name what v = Write.command t.write w name what v
@@ -630,17 +632,18 @@ let rename_collection t ?(replace = false) name ~into =
 let options_of (w : _ Catalog.work) (c : collection) =
   Bson.Document (Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation @ Kind.options (Catalog.kind w c))
 
-let check_view t w (c : collection) = function Kind.View view -> Views.check t.catalog w c.name view | _ -> ()
+let check_view t ?(shown = Fun.id) name view = reading t (fun w -> Views.check t.catalog w ~shown name view)
+let check_if_view t w (c : collection) = function Kind.View view -> Views.check t.catalog w c.name view | _ -> ()
 
 let create_in t (w : Write.work) (c : collection) validation kind =
-  check_view t w c kind;
+  check_if_view t w c kind;
   Catalog.set_validation t.catalog w c validation;
   if kind <> Kind.ordinary then Catalog.set_kind t.catalog w c kind;
   match kind with Capped _ -> ignore (Catalog.add_index t.catalog w c Place.ids ~ready:true) | _ -> ()
 
 let modify_in t (w : Write.work) (c : collection) options =
   let kind = Kind.changed (Catalog.kind w c) options in
-  check_view t w c kind;
+  check_if_view t w c kind;
   Catalog.set_validation t.catalog w c (Validation.changed c.validation options);
   Catalog.set_kind t.catalog w c kind
 

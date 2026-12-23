@@ -190,11 +190,17 @@ let output t w (o : Output.t) docs =
     | before :: _ -> let after = change before.doc in if after != before.doc then replace t w c ~before after; true
     | [] -> false
   in
+  let clear () =
+    (match Catalog.kind w c with
+     | Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" c.name
+     | Ordinary | View _ | Clustered _ | Series _ -> ());
+    ignore (remove t w c ~multi:true nothing)
+  in
   let into : Output.target =
     { indexes = List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i then Some i.spec else None) c.indexes;
       insert = (fun d -> ignore (insert t w c d));
       update;
-      clear = (fun () -> ignore (remove t w c ~multi:true nothing)) }
+      clear }
   in
   Output.write o into docs
 

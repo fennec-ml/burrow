@@ -98,6 +98,15 @@ val create_collection : t -> ?tx:session -> collection -> ?validation:Validation
     @raise Query.Refused.Refused (48) if that is of another kind *)
 
 val kind : collection -> Kind.t
+val is_view : collection -> bool
+
+val options : collection -> Bson.t
+(** As [listCollections] shows them. *)
+
+val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
+(** Whether the view with this name can be this one, which {!create_collection} and {!modify} look at as well.
+    @param shown how to name collections if it cannot
+    @raise Query.Refused.Refused *)
 
 val modify : t -> ?tx:session -> collection -> Bson.t -> unit
 (** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}. *)

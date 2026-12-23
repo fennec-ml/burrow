@@ -91,6 +91,10 @@ let creates (ask : Ask.t) =
   let through = if shows = [] then [] else of_stages ask.db (Fields.list ask.cmd "pipeline") in
   (One_of [ own ask "createCollection"; own ask "insert" ] :: shows) @ through
 
+let copies (ask : Ask.t) =
+  let into = Option.value ~default:"" (Fields.text ask.cmd "toCollection") in
+  [ own ask "find"; at ask.db into "insert"; at ask.db into "createIndex"; at ask.db into "convertToCapped" ]
+
 let renames (ask : Ask.t) =
   let db, name = Collections.renamed ask and into_db, into = Collections.renamed_to ask in
   if db = into_db then [ On_database { db; action = "renameCollectionSameDB" } ]
@@ -177,7 +181,7 @@ let rules : (string * rule) list =
   @ [ ("find", on_collection "find"); ("count", on_collection "find"); ("distinct", on_collection "find"); ("aggregate", Needs pipeline); ("dataSize", Needs (of_named "find"));
       ("insert", Needs (fun ask -> own ask "insert" :: without_checking ask)); ("update", Needs updates); ("delete", on_collection "remove");
       ("findAndModify", Needs changes_one); ("bulkWrite", Needs bulk);
-      ("create", Needs creates); ("drop", on_collection "dropCollection"); ("renameCollection", Needs renames); ("listCollections", Needs lists);
+      ("create", Needs creates); ("cloneCollectionAsCapped", Needs copies); ("drop", on_collection "dropCollection"); ("renameCollection", Needs renames); ("listCollections", Needs lists);
       ("createIndexes", on_collection "createIndex"); ("dropIndexes", on_collection "dropIndex"); ("planCacheClear", on_collection "planCacheWrite");
       ("profile", Needs profiles); ("burrowOplog", Needs written);
       ("killAllSessions", on_cluster "killAnySession"); ("killAllSessionsByPattern", on_cluster "killAnySession");

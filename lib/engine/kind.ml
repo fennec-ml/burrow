@@ -24,28 +24,49 @@ let capped ?most size =
   let limit n = if n > no_limit then Refused.refuse 2 "BSON field 'max' value must be < %d, actual value '%d'" (no_limit + 1) n else if n <= 0 then no_limit else n in
   Capped { size; most = Option.map limit most }
 
-let not_negative = function
+(* nothing is older than the clock, which begins with 1970 *)
+let check_expiry = function
   | Some seconds when seconds < 0 -> Refused.refuse 72 "TTL index 'expireAfterSeconds' option cannot be less than 0"
+  | Some seconds when float_of_int seconds > Unix.time () ->
+    Refused.refuse 72 "TTL index 'expireAfterSeconds' option cannot exceed time since last epoch (%.0fs) found %d" (Unix.time ()) seconds
   | _ -> ()
 
 let clustered ?(name = "_id_") ?expire_after () =
-  not_negative expire_after;
+  check_expiry expire_after;
   Clustered { name; expire_after }
 
 let seconds = function Seconds -> 3600 | Minutes -> 86_400 | Hours -> 2_592_000 | Every n -> n
+let names = [ (Seconds, "seconds"); (Minutes, "minutes"); (Hours, "hours") ]
 let longest = 31_536_000
 
+let every_of ~rounding n =
+  if n < 1 then Refused.refuse 2 "BSON field 'bucketMaxSpanSeconds' value must be >= 1, actual value '%d'" n;
+  if n > longest then Refused.refuse 2 "BSON field 'bucketMaxSpanSeconds' value must be <= %d, actual value '%d'" longest n;
+  if rounding <> Some n then Refused.refuse 72 "Time-series 'bucketRoundingSeconds' must be equal to 'bucketMaxSpanSeconds'";
+  Every n
+
+let span ?granularity ?every:n ?rounding () =
+  match (granularity, n) with
+  | None, None when rounding <> None -> Refused.refuse 72 "Time-series 'bucketRoundingSeconds' must be equal to 'bucketMaxSpanSeconds'"
+  | None, None -> Seconds
+  | None, Some n -> every_of ~rounding n
+  | Some name, _ -> (
+    match (List.find_opt (fun (_, known) -> known = name) names, n) with
+    | None, _ -> Refused.refuse 2 "Enumeration value '%s' for field 'create.timeseries.granularity' is not a valid value." name
+    | Some (span, _), Some n when n <> seconds span ->
+      Refused.refuse 72 "Time-series 'bucketMaxSpanSeconds' cannot be set to a value other than the default of %d for the provided granularity" (seconds span)
+    | Some (span, _), _ -> span)
+
 let series ?meta ?(span = Seconds) ?expire_after time =
-  not_negative expire_after;
+  check_expiry expire_after;
   let top what name =
     if String.contains name '.' then Refused.refuse 72 "'%s' must be a top-level field and not contain a '.'" what;
-    if name = "" || name.[0] = '$' then Refused.refuse 2 "The 'timeField' or 'metaField' cannot start with '$'"
+    if String.starts_with ~prefix:"$" name then Refused.refuse 2 "The 'timeField' or 'metaField' cannot start with '$'"
   in
   top "timeField" time;
   Option.iter (top "metaField") meta;
   if meta = Some "_id" then Refused.refuse 72 "'metaField' cannot be \"_id\"";
-  if meta = Some time then Refused.refuse 72 "'metaField' and 'timeField' cannot be the same field";
-  if seconds span < 1 || seconds span > longest then Refused.refuse 2 "BSON field 'bucketMaxSpanSeconds' value must be >= 1 and <= %d, actual value '%d'" longest (seconds span);
+  if meta = Some time then Refused.refuse 72 "'metaField' cannot be the same as 'timeField'";
   Series { time; meta; span; expire_after }
 
 (* ---- as MongoDB writes them ------------------------------------------------------------------------ *)
@@ -54,7 +75,6 @@ let long n : Bson.t = Int64 (Int64.of_int n)
 let number n : Bson.t = if Bson.is_int32 n then Int n else long n
 let given name v = Option.fold ~none:[] ~some:(fun v -> [ (name, v) ]) v
 let expiry = given "expireAfterSeconds"
-let names = [ (Seconds, "seconds"); (Minutes, "minutes"); (Hours, "hours") ]
 
 let options = function
   | Ordinary -> []
@@ -97,7 +117,7 @@ let new_expiry d was =
   | Some (String "off") -> None
   | Some (String s) ->
     Refused.refuse 72 "Invalid string value for the 'clusteredIndex::expireAfterSeconds' option. Got: '%s'. Accepted value is 'off'" s
-  | Some _ -> let seconds = whole d "expireAfterSeconds" in not_negative seconds; seconds
+  | Some _ -> let seconds = whole d "expireAfterSeconds" in check_expiry seconds; seconds
 
 (* measurements are kept together for longer and longer, never for less *)
 let new_span how was =
@@ -113,8 +133,7 @@ let new_span how was =
     Refused.refuse 72 "Timeseries 'bucketMaxSpanSeconds' and 'bucketRoundingSeconds' need to be set alongside each other"
   | None, None -> was
   | None, Some n when n < seconds was -> Refused.refuse 72 "Timeseries 'bucketMaxSpanSeconds' needs to be equal or greater to transition"
-  | None, Some n when rounding <> Some n -> Refused.refuse 72 "Time-series 'bucketRoundingSeconds' must be equal to 'bucketMaxSpanSeconds'"
-  | None, Some n -> Every n
+  | None, Some n -> every_of ~rounding n
 
 let of_collections = [ "validator"; "validationLevel"; "validationAction"; "changeStreamPreAndPostImages" ]
 

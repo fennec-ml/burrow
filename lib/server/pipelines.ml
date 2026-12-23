@@ -104,28 +104,6 @@ let refuse_in_transaction stages =
 
 (* ---- over a collection ---------------------------------------------------------------------------------------- *)
 
-let only_needed rest : Bson.t =
-  let shown name shown = (name, Bson.Int (if shown then 1 else 0)) in
-  match Aggregate.fields rest with
-  | None -> Document []
-  | Some names -> Document (shown "_id" (List.mem "_id" names) :: List.map (fun name -> shown name true) (List.filter (( <> ) "_id") names))
-
-let of_collection ask (e, c) ?vars pipeline stages : Cursors.source =
-  let first, rest = Aggregate.split pipeline in
-  if Aggregate.goes_one_by_one rest then begin
-    let from = Engine.cursor e ?vars ~sort:first.sort ~skip:first.skip ?limit:first.limit ~fields:(only_needed rest) c first.selector in
-    if Aggregate.is_empty rest then Found from else Piped { from; through = rest; over = [] }
-  end
-  else Ready { rest = List.map Codec.encode (Engine.aggregate e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ?vars c stages) }
-
-let hinted (ask : Ask.t) c stages =
-  let hint = Bson.get ask.cmd "hint" in
-  Hint.check hint;
-  let tx = Ask.tx ask in
-  let selector = Hint.within ?tx c hint (Document []) and order = Hint.order ?tx (Some c) hint (Document []) in
-  let first name = function Bson.Document [] -> [] | v -> [ Bson.doc [ (name, v) ] ] in
-  first "$match" selector @ first "$sort" order @ stages
-
 let need_collection : Bson.t list -> 'a = function
   | [] -> Refused.refuse 73 "{aggregate: 1} is not valid for an empty pipeline."
   | stage :: _ -> Refused.refuse 73 "{aggregate: 1} is not valid for '%s'; a collection is required." (name_of stage)
@@ -139,6 +117,19 @@ let watch (ask : Ask.t) only ?vars spec rest =
    | Some level ->
      Refused.refuse 72 "Aggregation stage $changeStream cannot run with a readConcern other than 'majority'. Current readConcern: %s" level);
   Changes.open_ ask.server.databases (Changes.scope ~db:ask.db ~collection:only spec) ?vars spec rest
+
+let write (ask : Ask.t) ~ns (output : Output.t) f =
+  Batches.during ("aggregate command on namespace: " ^ ns) (fun () -> Writing.as_one ask (Writing.into ask output.into) f)
+
+let of_collection ask (e, c) ?vars ~ns ~docs stages =
+  let hint = Bson.get ask.Ask.cmd "hint" in
+  Hint.check hint;
+  let source = Staged.make ask (e, c) ?hint stages in
+  match Aggregate.output (Staged.compile ask ?vars source) with
+  | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e ?vars source)
+  | Some output ->
+    write ask ~ns output (fun tx -> ignore (Engine.aggregate e ~tx ~pace:(Ask.pace ask) ?vars ?sort:source.sort source.base source.stages));
+    Batches.none ns
 
 let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
 
@@ -154,18 +145,17 @@ let run (ask : Ask.t) only stages =
     | Some (docs, rest), _ -> Batches.all ask ~ns (over ask ?vars docs rest)
     | None, None -> need_collection stages
     | None, Some name -> (
-      let found = Ask.existing ask name in
-      let indexes = Option.map (fun (_, c) -> Engine.indexes ?tx:(Ask.tx ask) c) found in
-      let stages = match found with Some (_, c) -> hinted ask c stages | None -> stages in
-      let pipeline = Aggregate.compile ?vars ?indexes stages in
-      match (Aggregate.output pipeline, found) with
-      | Some output, _ ->
-        let e = Ask.engine ask in
-        Writing.as_one ask (Writing.into ask output.into) (fun tx ->
-            ignore (Engine.aggregate e ~tx ~pace:(Ask.pace ask) ?vars (Engine.collection e name) stages));
-        Batches.none ns
-      | None, Some (e, c) -> Batches.first ask ~ns ~docs (of_collection ask (e, c) ?vars pipeline stages)
-      | None, None -> Batches.all ask ~ns (over ask ?vars Seq.empty stages)))
+      match Ask.existing ask name with
+      | Some there -> of_collection ask there ?vars ~ns ~docs stages
+      | None -> (
+        match (Aggregate.output (Aggregate.compile ?vars stages), Derived.find ask ?vars name stages) with
+        | None, Some docs -> Batches.all ask ~ns docs
+        | None, None -> Batches.all ask ~ns (over ask ?vars Seq.empty stages)
+        | Some output, _ ->
+          let e = Ask.engine ask in
+          let empty = Engine.collection e name in
+          write ask ~ns output (fun tx -> ignore (Engine.aggregate e ~tx ~pace:(Ask.pace ask) ?vars empty stages));
+          Batches.none ns)))
 
 let aggregate (ask : Ask.t) =
   let only =

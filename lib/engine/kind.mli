@@ -33,6 +33,9 @@ val clustered : ?name:string -> ?expire_after:int -> unit -> t
 val series : ?meta:string -> ?span:span -> ?expire_after:int -> string -> t
 (** Of measurements that have their time in this field, and what was measured in [meta]. *)
 
+val span : ?granularity:string -> ?every:int -> ?rounding:int -> unit -> span
+(** By MongoDB's name, or in seconds, which have to be given twice there. *)
+
 val seconds : span -> int
 
 (** {2 As MongoDB writes them} *)
