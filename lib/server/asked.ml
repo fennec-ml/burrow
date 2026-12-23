@@ -1,7 +1,10 @@
 open Burrow
 open Query
 
+type purpose = Find | Count | Change of { change : Stages.change; returns : bool }
+
 type t = {
+  purpose : purpose;
   base : (Engine.t * Engine.collection) option;
   looks_for : Stages.asked;
   selector : Bson.t;
@@ -13,14 +16,14 @@ type t = {
 let nothing = Bson.Document []
 let writes = function Bson.Document [ (("$out" | "$merge"), _) ] -> true | _ -> false
 
-let in_collection (ask : Ask.t) name found ?hint ?(sort = nothing) ?(skip = 0) ?limit ?(fields = nothing) selector =
+let in_collection (ask : Ask.t) name found ?(purpose = Find) ?hint ?(sort = nothing) ?(skip = 0) ?limit ?(fields = nothing) selector =
   let sort = Hint.order hint sort and tx = Ask.tx ask in
   let looks_for kind hint : Stages.asked = { ns = Ask.namespace ask name; kind; selector; sort; skip; limit; fields; hint } in
   match found with
-  | None -> { base = None; looks_for = looks_for Kind.ordinary None; selector; staged = None; rest = []; output = None }
+  | None -> { purpose; base = None; looks_for = looks_for Kind.ordinary None; selector; staged = None; rest = []; output = None }
   | Some (_, c) ->
     let selector_there = Hint.within ?tx c hint selector in
-    { base = found; looks_for = looks_for (Engine.kind c) (Hint.name ?tx c hint); selector = selector_there; staged = None; rest = []; output = None }
+    { purpose; base = found; looks_for = looks_for (Engine.kind c) (Hint.name ?tx c hint); selector = selector_there; staged = None; rest = []; output = None }
 
 (* MongoDB shows what is in the documents, and not how that was said *)
 let shown_fields (fields : Bson.t) : Bson.t =
@@ -43,7 +46,7 @@ let in_pipeline (ask : Ask.t) (e, c) ?hint ?sort stages =
     { ns = Ask.namespace ask (Engine.name staged.base); kind = Engine.kind staged.base; selector = first.selector; sort; skip = first.skip; limit = first.limit; fields;
       hint = staged.hint }
   in
-  { base = Some (e, staged.base); looks_for; selector = first.selector; staged = Some staged; rest; output }
+  { purpose = Find; base = Some (e, staged.base); looks_for; selector = first.selector; staged = Some staged; rest; output }
 
 let some_limit = function Some 0 | None -> None | limit -> limit
 
@@ -53,12 +56,12 @@ let of_command (ask : Ask.t) =
   let found = Ask.existing ask name in
   let skip = Fields.number cmd "skip" and sort = doc "sort" in
   Hint.check hint;
-  let look ?sort ?skip ?limit ?fields ?(stages = fun stages -> stages) selector =
+  let look ?purpose ?sort ?skip ?limit ?fields ?(stages = fun stages -> stages) selector =
     match found with
     | Some (e, c) when Engine.is_view c ->
       let natural = match sort with Some sort when Hint.is_natural sort -> Some sort | _ -> None in
       in_pipeline ask (e, c) ?hint ?sort:natural (stages (Aggregate.of_find ?sort ?skip ?limit ?fields selector))
-    | _ -> in_collection ask name found ?hint ?sort ?skip ?limit ?fields selector
+    | _ -> in_collection ask name found ?purpose ?hint ?sort ?skip ?limit ?fields selector
   in
   match ask.name with
   | "aggregate" -> (
@@ -71,16 +74,20 @@ let of_command (ask : Ask.t) =
   | "find" -> look ~sort ?skip ?limit:(some_limit (Fields.number cmd "limit")) ~fields:(doc "projection") (doc "filter")
   | "count" ->
     let limit = some_limit (Option.map abs (Option.bind (Bson.get cmd "limit") Fields.whole)) in
-    look ?skip ?limit ~stages:(fun stages -> stages @ [ Bson.doc [ ("$count", Bson.str "n") ] ]) (doc "query")
+    look ~purpose:Count ?skip ?limit ~stages:(fun stages -> stages @ [ Bson.doc [ ("$count", Bson.str "n") ] ]) (doc "query")
   | "distinct" -> look (doc "query")
-  | _ -> look ~sort ~fields:(doc "fields") ~limit:1 (doc "query")
+  | _ ->
+    let change : Stages.change = if Fields.flag cmd "remove" then Delete { multi = false } else Update { upsert = Fields.flag cmd "upsert" } in
+    look ~purpose:(Change { change; returns = true }) ~sort ~fields:(doc "fields") ~limit:1 (doc "query")
 
 let is_multi statement = match Bson.get statement "limit" with Some limit -> Bson.as_float limit <> Some 1. | None -> Fields.flag statement "multi"
 
 let of_statement (ask : Ask.t) s =
   let name = Ask.collection ask in
-  let limit = if is_multi s then None else Some 1 in
-  in_collection ask name (Ask.existing ask name) ?hint:(Bson.get s "hint") ~sort:(Fields.object_ s "sort") ?limit (Fields.object_ s "q")
+  let multi = is_multi s in
+  let change : Stages.change = if Fields.there s "u" then Update { upsert = Fields.flag s "upsert" } else Delete { multi } in
+  let purpose = Change { change; returns = false } and limit = if multi then None else Some 1 in
+  in_collection ask name (Ask.existing ask name) ~purpose ?hint:(Bson.get s "hint") ~sort:(Fields.object_ s "sort") ?limit (Fields.object_ s "q")
 
 let plan (ask : Ask.t) t =
   match t.base with
@@ -88,3 +95,9 @@ let plan (ask : Ask.t) t =
   | Some (e, c) -> (
     let { Stages.sort; skip; limit; hint; _ } = t.looks_for in
     match Engine.plan e ?tx:(Ask.tx ask) ?hint ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit c t.selector with { scans = []; _ } -> None | plan -> Some plan)
+
+let stages t ?work plan =
+  match t.purpose with
+  | Find -> Stages.find ?work t.looks_for plan
+  | Count -> Stages.count ?work t.looks_for plan
+  | Change { change; returns } -> Stages.change ?work ~returns t.looks_for change plan

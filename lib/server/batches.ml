@@ -71,7 +71,7 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
   | Int64 id ->
     Option.iter (fun key -> ignore (Session.get ask.server.sessions key)) ask.session;
     let transaction = Option.bind ask.place (fun _ -> Fields.long ask.cmd "txnNumber") in
-    Cursors.add cursors ~id ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~no_timeout ~left:(left ask source) source;
+    Cursors.add cursors ~id ~ns ~asked:ask.cmd ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~no_timeout ~left:(left ask source) source;
     id
   | _ -> invalid_arg "Batches: a cursor without a number"
 
@@ -136,6 +136,7 @@ let get_more (ask : Ask.t) =
   let docs = match Fields.number ask.cmd "batchSize" with None | Some 0 -> max_int | Some n -> n in
   Cursors.using ask.server.cursors ~owner:ask.peer.owner ~running:ask.running id (fun c ->
       same_place ask name c;
+      Seen.goes_on ask.seen c.asked;
       Running.limit ask.running c.left;
       let waits = match c.source with Changes _ | Tail { waits = true; _ } -> true | Found _ | Piped _ | Tail _ | Ready _ -> false in
       let wait =

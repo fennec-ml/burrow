@@ -22,6 +22,7 @@ type t = {
   key_file : string option;
   replica_set : string option;
   slow_ms : int;
+  profiling : Burrow_server.profiling;
   parameters : (string * string) list;
   log : log;
   fork : bool;

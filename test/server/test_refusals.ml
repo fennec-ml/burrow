@@ -66,7 +66,7 @@ let%test_unit "collections and indexes" =
 let%test_unit "what there is not" =
   all_refused
     (List.map (fun cmd -> (72, cmd))
-       [ find [ ("collation", d [ ("locale", s "de") ]) ]; [ ("profile", i 1) ]; find [ ("returnKey", yes) ]; find [ ("min", d [ ("a", i 1) ]); ("hint", s "a_1") ];
+       [ find [ ("collation", d [ ("locale", s "de") ]) ]; find [ ("returnKey", yes) ]; find [ ("min", d [ ("a", i 1) ]); ("hint", s "a_1") ];
          [ ("collMod", s "c"); ("index", d [ ("name", s "a_1"); ("prepareUnique", yes) ]) ] ])
 
 let%test_unit "how sure a write is to be" =

@@ -7,10 +7,13 @@ let drop ask =
   let name = Ask.collection ask in
   if List.mem name [ "system.users"; "system.roles"; "system.version"; "system.replset"; "system.backup_users" ] then
     Refused.refuse 20 "cannot drop system collection %s" (Ask.namespace ask name);
+  if name = Kind.profile && (Profiles.of_ ask.server.profiles ask.db).level > 0 then
+    Refused.refuse 20 "turn off profiling before dropping system.profile collection";
   match Ask.existing ask name with
   | None -> Derived.drop ask name; []
   | Some (e, c) ->
     let was = if Engine.is_view c then [] else [ ("nIndexesWas", Bson.Int (Indexes.number c)) ] in
+    Index_uses.gone ask.server.uses ~collection:(Engine.uuid c);
     Engine.drop_collection e name;
     Answer.values (was @ [ ("ns", String (Ask.namespace ask name)) ])
 
@@ -19,7 +22,12 @@ let drop_database_fields = Fields.[ ("dropDatabase", Any) ]
 let drop_database (ask : Ask.t) =
   if Option.bind (Bson.get ask.cmd ask.name) Fields.whole <> Some 1 then Refused.refuse 5255100 "Have to pass 1 as 'drop' parameter";
   if ask.db = "admin" then Refused.refuse 20 "Dropping the 'admin' database is prohibited.";
-  Option.iter Engine.drop_all (Ask.engine_opt ask);
+  let drop e =
+    List.iter (fun name -> Index_uses.gone ask.server.uses ~collection:(Engine.uuid (Engine.collection e name))) (Engine.collection_names e);
+    Engine.drop_all e
+  in
+  Option.iter drop (Ask.engine_opt ask);
+  Profiles.over ask.server.profiles ask.db;
   []
 
 let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag) ]
@@ -39,7 +47,9 @@ let rename (ask : Ask.t) =
   if name = into then Refused.refuse 20 "Can't rename a collection to itself";
   let of_db = { ask with db } in
   let into = Ask.collection_name of_db (Some (String into)) in
-  (try ignore (Ask.to_write of_db into) with Refused.Refused (73, why) -> Refused.refuse 20 "error with target namespace: %s" why);
+  let check what name = try ignore (Ask.to_write of_db name) with Refused.Refused (73, why) -> Refused.refuse 20 "error with %s namespace: %s" what why in
+  check "source" name;
+  check "target" into;
   let is_view = function Some (_, c) -> Engine.is_view c | None -> false in
   match Ask.existing of_db name with
   | None -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
@@ -62,7 +72,7 @@ let type_of (c : Engine.collection) = match Engine.kind c with View _ -> "view" 
 let described (ask : Ask.t) c =
   let info = [ ("readOnly", Bson.Bool (ask.server.read_only || Engine.is_view c)) ] in
   let uuid = if Engine.is_view c then [] else [ ("uuid", Bson.Binary { subtype = 4; data = Engine.uuid c }) ] in
-  let on_id = match Engine.kind c with Ordinary | Capped _ -> [ ("idIndex", Indexes.of_id) ] | View _ | Clustered _ | Series _ -> [] in
+  let on_id = match Engine.kind c with Ordinary | Capped _ -> List.map (fun index -> ("idIndex", index)) (Indexes.on_id c) | View _ | Clustered _ | Series _ -> [] in
   [ ("options", Engine.options c); ("info", Bson.Document (info @ uuid)) ] @ on_id
 
 let list (ask : Ask.t) =

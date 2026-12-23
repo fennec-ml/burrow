@@ -328,7 +328,7 @@ let collection_opt t ?tx name =
 
 let collection_names t = List.map (fun (c : collection) -> c.name) (Catalog.all t.catalog)
 let name (c : collection) = c.name
-let insert t ?tx ?make_id c doc = writing t ?tx c (fun w -> Write.insert t.write w c ?make_id doc)
+let insert t ?tx ?effort ?make_id c doc = writing t ?tx ?effort c (fun w -> Write.insert t.write w c ?make_id doc)
 
 (* a document is refused before anything of it is written, so the others need no transactions of their own *)
 let insert_many t ?tx ?(ordered = true) c docs =
@@ -676,7 +676,7 @@ let create_in t (w : Write.work) (c : collection) validation kind =
   check_if_view t w c kind;
   Catalog.set_validation t.catalog w c validation;
   if kind <> Kind.ordinary then Catalog.set_kind t.catalog w c kind;
-  match kind with Capped _ -> ignore (Catalog.add_index t.catalog w c Query.Key.id ~ready:true) | _ -> ()
+  match kind with Capped _ when Place.has_ids c -> ignore (Catalog.add_index t.catalog w c Query.Key.id ~ready:true) | _ -> ()
 
 (* and what was said of it before *)
 let modify_index t (w : Write.work) (c : collection) given =

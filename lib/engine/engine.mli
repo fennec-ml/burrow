@@ -156,7 +156,7 @@ type updated = Write.updated = { matched : int; modified : int; upserted : Bson.
     - [effort], which is told what was read for it;
     - [hint], the name of the one index that it is to use, whether another would be better or not. *)
 
-val insert : t -> ?tx:session -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
+val insert : t -> ?tx:session -> ?effort:Effort.t -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> Bson.t
 (** Gives back the [_id], an ObjectId made here if there was none. *)
 
 val insert_many : t -> ?tx:session -> ?ordered:bool -> collection -> Bson.t list -> (Bson.t, exn) result list

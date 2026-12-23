@@ -49,20 +49,13 @@ let planner (ask : Ask.t) (asked : Asked.t) stages =
     @ [ no "maxIndexedOrSolutionsReached"; no "maxIndexedAndSolutionsReached"; no "maxScansToExplodeReached"; no "prunedSimilarIndexes";
         ("winningPlan", Stages.planned stages); ("rejectedPlans", Array []) ])
 
-(* A $lookup reads other collections as well: its work belongs to the whole. *)
-let others effort =
-  match Effort.looks effort with
-  | first :: _ -> (Effort.keys effort - Effort.keys_of first, Effort.documents effort - first.documents)
-  | [] -> (0, Effort.documents effort)
-
 let stats (ask : Ask.t) ran stages ~verbosity =
-  let keys, documents = others (Ask.effort ask) in
+  let keys, documents = Stages.examined stages (Ask.effort ask) in
   let failure (e : Answer.error) = [ ("errorMessage", Bson.String e.why); ("errorCode", Bson.Int e.code) ] in
   Bson.Document
     ([ ("executionSuccess", Bson.Bool (ran.failed = None)) ]
     @ Option.fold ~none:[] ~some:failure ran.failed
-    @ [ ("nReturned", Bson.Int (Stages.given stages)); ("executionTimeMillis", Int ran.ms); ("totalKeysExamined", Int (Stages.keys stages + keys));
-        ("totalDocsExamined", Int (Stages.documents stages + documents)) ]
+    @ [ ("nReturned", Bson.Int (Stages.given stages)); ("executionTimeMillis", Int ran.ms); ("totalKeysExamined", Int keys); ("totalDocsExamined", Int documents) ]
     @ (if ran.failed = None then [] else [ ("failed", Bson.Bool true) ])
     @ [ ("executionStages", Stages.executed stages) ]
     @ if verbosity = All_plans then [ ("allPlansExecution", Bson.Array []) ] else [])
@@ -87,11 +80,11 @@ let whole (ask : Ask.t) parts =
   let command = Bson.Document (List.filter (fun (name, _) -> name <> "$db") (Bson.fields ask.cmd) @ [ ("$db", String ask.db) ]) in
   Answer.values ((("explainVersion", Bson.str "1") :: parts) @ [ ("command", command); ("serverInfo", Status.about ask) ])
 
-let tell (ask : Ask.t) (asked : Asked.t) ~verbosity shown =
+let tell (ask : Ask.t) (asked : Asked.t) ~verbosity =
   let plan = Asked.plan ask asked in
   let ran = if verbosity = Planner then None else Some (ran ask asked) in
   let look = List.nth_opt (Effort.looks (Ask.effort ask)) 0 in
-  let stages = shown ?work:(Option.map (fun ran : Stages.work -> { look; given = ran.given }) ran) plan in
+  let stages = Asked.stages asked ?work:(Option.map (fun ran : Stages.work -> { look; given = ran.given }) ran) plan in
   let found =
     ("queryPlanner", planner ask asked stages)
     :: match ran with Some ran -> [ ("executionStats", stats ask ran stages ~verbosity) ] | None -> []
@@ -125,9 +118,7 @@ let aggregate (ask : Ask.t) ~verbosity =
   (match stages with Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 20 "Cannot explain a change stream" | _ -> ());
   match Sources.of_ ask ?vars only stages with
   | Some source -> of_source ask ?vars source ~verbosity
-  | None ->
-    let asked = Asked.of_command ask in
-    tell ask asked ~verbosity (fun ?work plan -> Stages.find ?work asked.looks_for plan)
+  | None -> tell ask (Asked.of_command ask) ~verbosity
 
 let one_statement ask field =
   match Fields.list ask.Ask.cmd field with
@@ -138,20 +129,14 @@ let one_statement ask field =
       Refused.refuse 16 "Write batch sizes must be between 1 and %d. Got %d operations." Status.largest_batch n;
     Refused.refuse 16 "explained write batches must be of size 1"
 
-let change (ask : Ask.t) ~verbosity =
-  let changes asked ?returns change = tell ask asked ~verbosity (fun ?work plan -> Stages.change ?work ?returns asked.looks_for change plan) in
+let change (ask : Ask.t) =
   match ask.name with
   | "update" ->
     let s = one_statement ask "updates" in
     ignore (Modifier.compile ?vars:(Ask.vars ask ask.cmd) ~filters:(Fields.list s "arrayFilters") (Option.value ~default:Bson.Null (Bson.get s "u")));
-    changes (Asked.of_statement ask s) (Update { upsert = Fields.flag s "upsert" })
-  | "delete" ->
-    let s = one_statement ask "deletes" in
-    changes (Asked.of_statement ask s) (Delete { multi = Asked.is_multi s })
-  | _ ->
-    Writing.check_find_and_modify ask.cmd;
-    let change : Stages.change = if Fields.flag ask.cmd "remove" then Delete { multi = false } else Update { upsert = Fields.flag ask.cmd "upsert" } in
-    changes (Asked.of_command ask) ~returns:true change
+    Asked.of_statement ask s
+  | "delete" -> Asked.of_statement ask (one_statement ask "deletes")
+  | _ -> Writing.check_find_and_modify ask.cmd; Asked.of_command ask
 
 let explained = [ "find"; "count"; "distinct"; "aggregate"; "update"; "delete"; "findAndModify"; "findandmodify" ]
 
@@ -159,12 +144,8 @@ let explain (ask : Ask.t) ~verbosity =
   let ask = { ask with seen = Seen.start ~stages:true ~each:false () } in
   match ask.name with
   | "aggregate" -> aggregate ask ~verbosity
-  | "update" | "delete" | "findAndModify" | "findandmodify" -> change ask ~verbosity
-  | name ->
-    Ask.collation ask.cmd;
-    let asked = Asked.of_command ask in
-    let stages = if name = "count" && asked.staged = None then Stages.count else Stages.find in
-    tell ask asked ~verbosity (fun ?work plan -> stages ?work asked.looks_for plan)
+  | "update" | "delete" | "findAndModify" | "findandmodify" -> tell ask (change ask) ~verbosity
+  | _ -> Ask.collation ask.cmd; tell ask (Asked.of_command ask) ~verbosity
 
 let pipeline ask = explain ask ~verbosity:Planner
 

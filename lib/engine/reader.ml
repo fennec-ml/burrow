@@ -157,7 +157,7 @@ let shown (plan : plan) : Plan.about Plan.t =
   let scan (s : _ Plan.scan) = { s with source = (match s.source with Records -> Plan.Records | Entries i -> Entries (about i)) } in
   { plan with scans = List.map scan plan.scans; instead = None }
 
-let way (w : _ Catalog.work) (c : Catalog.collection) plan = { plan; look = Option.map (fun effort -> Effort.look effort c.name (shown plan)) w.effort }
+let way (w : _ Catalog.work) (c : Catalog.collection) plan = { plan; look = Option.map (fun effort -> Effort.look effort ~uuid:c.uuid c.name (shown plan)) w.effort }
 
 let chosen w (c : Catalog.collection) records selector order ~reading ~wanted =
   let plan = plan w c records selector order ~reading ~wanted in
