@@ -73,4 +73,17 @@ let%test_unit "made up bytes do no harm" =
   let nested = List.fold_left (fun d _ -> Bson.doc [ ("a", d) ]) (Bson.doc []) (List.init 5000 Fun.id) in
   check_raises "a well too deep" (function Codec.Malformed _ -> true | _ -> false) (fun () -> round nested)
 
+let%test_unit "what the bytes say has to be so" =
+  let refused what bytes =
+    check_raises what (function Codec.Malformed _ -> true | _ -> false) (fun () -> Codec.decode bytes)
+  in
+  let good = Codec.encode (Bson.doc [ ("b", Bson.Bool true) ]) in
+  refused "a boolean of 2" (String.map (fun c -> if c = '\001' then '\002' else c) good);
+  refused "more than one document" (good ^ "rest");
+  let old = Codec.encode (Bson.doc [ ("x", Bson.Binary { subtype = 2; data = "ab" }) ]) in
+  check "an old binary" (Codec.decode old = Bson.doc [ ("x", Bson.Binary { subtype = 2; data = "ab" }) ]);
+  refused "with two lengths" (String.mapi (fun i c -> if i = 12 then '\003' else c) old);
+  let regex options = Codec.encode (Bson.doc [ ("r", Bson.Regex { pattern = "a"; options }) ]) in
+  check "options in order" (regex "xim" = regex "imx")
+
 let () = exit (run ())
