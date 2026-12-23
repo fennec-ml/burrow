@@ -46,7 +46,7 @@ let forwards databases ~since =
   let told = ref (from (Databases.all databases) since) and sources = ref [] and logs = ref None in
   let look () =
     let now = Clock.now () in
-    sources := Logs.joined !sources (Databases.all databases) ~at:(before !told);
+    sources := Logs.joined !sources (Databases.all databases) (Logs.whole ~at:(before !told));
     Logs.read ~now ~docs:together !sources
   in
   fun ~pace ->
@@ -71,7 +71,7 @@ let rec blocks_before db engine lsn ~of_ () =
 
 let backwards databases ~since =
   let all = Databases.all databases in
-  let since = from all since and settled = Logs.settled (Logs.read ~docs:1 (Logs.joined [] all ~at:Engine.oplog_last)) in
+  let since = from all since and settled = Logs.settled (Logs.read ~docs:1 (Logs.joined [] all (Logs.whole ~at:Engine.oplog_last))) in
   let blocks (db, engine) =
     let last = if settled = max_int then Some (Engine.oplog_last engine) else Engine.oplog_at engine settled in
     match last with Some { lsn; _ } -> blocks_before db engine lsn ~of_:None | None -> Seq.empty

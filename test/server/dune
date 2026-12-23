@@ -9,6 +9,7 @@
   test_failing
   test_frame
   test_indexes
+  test_listeners
   test_login
   test_long
   test_mongosh

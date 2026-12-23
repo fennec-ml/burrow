@@ -844,7 +844,20 @@ let keep_log t reach =
         Catalog.announce t.catalog w)
 
 let sure t = catch_up t; Commits.sure t.commits
-let oplog_last ?tx t = match tx with None -> (sure t).place | Some _ -> reading t ?tx (fun w -> Oplog.last t.log w.txn)
+
+let oplog_last ?tx ?(durable = false) t =
+  match tx with
+  | Some _ -> reading t ?tx (fun w -> Oplog.last t.log w.txn)
+  | None ->
+    let now = sure t in
+    if durable && not (Store.is_saved t.store now.id) then begin
+      Store.let_rest t.store;
+      let { Commits.id; place } = sure t in
+      Store.sync t.store ~upto:id;
+      place
+    end
+    else now.place
+
 let oplog_first t = reading t (fun w -> Oplog.first t.log w.txn)
 
 let oplog_sizes t =
@@ -874,14 +887,11 @@ let time t tx =
   let last = (oplog_last ~tx t).time in
   if settled && Store.newest t.store = moment tx then max now last else last
 
-let oplog_read t ~after ?of_ ?bytes ?(durable = false) most =
-  let { Commits.id; place = last } = sure t in
+let oplog_read t ~after ?upto ?of_ ?bytes most =
+  let last = match upto with Some place -> place | None -> oplog_last t in
   let nothing = match of_ with Some c -> Commits.nothing_since t.commits c after | None -> false in
   if after >= last.lsn || nothing then Some ([], last)
-  else begin
-    if durable && Store.durability t.store = Relaxed then Store.sync t.store ~upto:id;
-    reading t (fun w -> Oplog.read t.log w.txn ~after ~upto:last.lsn ?ns:(Option.map name of_) ?bytes most)
-  end
+  else reading t (fun w -> Oplog.read t.log w.txn ~after ~upto:last.lsn ?ns:(Option.map name of_) ?bytes most)
 
 let apply_command t (e : Oplog.entry) what =
   (match Bson.get what "createIndexes" with
