@@ -71,7 +71,7 @@ let type_of (c : Engine.collection) = match Engine.kind c with View _ -> "view" 
 
 let described (ask : Ask.t) c =
   let info = [ ("readOnly", Bson.Bool (ask.server.read_only || Engine.is_view c)) ] in
-  let uuid = if Engine.is_view c then [] else [ ("uuid", Bson.Binary { subtype = 4; data = Engine.uuid c }) ] in
+  let uuid = match Engine.kind c with View _ | Series _ -> [] | _ -> [ ("uuid", Bson.Binary { subtype = 4; data = Engine.uuid c }) ] in
   let on_id = match Engine.kind c with Ordinary | Capped _ -> List.map (fun index -> ("idIndex", index)) (Indexes.on_id c) | View _ | Clustered _ | Series _ -> [] in
   [ ("options", Engine.options c); ("info", Bson.Document (info @ uuid)) ] @ on_id
 

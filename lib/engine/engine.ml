@@ -555,7 +555,12 @@ let fill t c index =
 (* the fields whose dates say when a document is over, and after how many seconds *)
 let expiring (c : collection) =
   let by_index (i : Catalog.index) = match (i.spec.expire_after, i.spec.fields) with Some seconds, [ field ] when i.ready -> Some (field.name, seconds) | _ -> None in
-  let by_kind = match c.kind with Clustered { expire_after = Some seconds; _ } -> [ ("_id", float_of_int seconds) ] | _ -> [] in
+  let by_kind =
+    match c.kind with
+    | Clustered { expire_after = Some seconds; _ } -> [ ("_id", float_of_int seconds) ]
+    | Series { time; expire_after = Some seconds; _ } -> [ (time, float_of_int seconds) ]
+    | _ -> []
+  in
   by_kind @ List.filter_map by_index c.indexes
 
 let expire t =
@@ -673,7 +678,11 @@ let create_in t (w : Write.work) (c : collection) validation kind =
   check_if_view t w c kind;
   Catalog.set_validation t.catalog w c validation;
   if kind <> Kind.ordinary then Catalog.set_kind t.catalog w c kind;
-  match kind with Capped _ when Place.has_ids c -> ignore (Catalog.add_index t.catalog w c Query.Key.id ~ready:true) | _ -> ()
+  let index spec = ignore (Catalog.add_index t.catalog w c spec ~ready:true) in
+  match kind with
+  | Capped _ when Place.has_ids c -> index Query.Key.id
+  | Series { time; meta = Some meta; _ } -> index (Query.Key.spec ~name:(meta ^ "_1_" ^ time ^ "_1") (Bson.doc [ (meta, Int 1); (time, Int 1) ]))
+  | Ordinary | View _ | Capped _ | Clustered _ | Series _ -> ()
 
 (* and what was said of it before *)
 let modify_index t (w : Write.work) (c : collection) given =
