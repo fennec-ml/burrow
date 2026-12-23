@@ -90,8 +90,10 @@ let spec d =
   check_version d;
   if is_on_id d then None else Some (Key.of_description d)
 
+let no_collection = 6100900
+
 let explained d f =
-  try f d with Refused.Refused (code, why) -> Refused.refuse code "Error in specification %s :: caused by :: %s" (Shown.value d) why
+  try f d with Refused.Refused (code, why) when code <> no_collection -> Refused.refuse code "Error in specification %s :: caused by :: %s" (Shown.value d) why
 
 (* one that is there already is no mistake, but one that is asked for twice is *)
 let check_alike (wanted : Key.spec list) ~there =
@@ -105,7 +107,7 @@ let check_alike (wanted : Key.spec list) ~there =
 let check_clustered ask name c d =
   if Fields.flag d "clustered" then begin
     if Engine.collection_opt (Ask.engine ask) ?tx:(Ask.tx ask) name = None then
-      Refused.refuse 6100900 "Cannot implicitly create a new collection with createIndex 'clustered' option";
+      Refused.refuse no_collection "Cannot implicitly create a new collection with createIndex 'clustered' option";
     match Engine.kind c with
     | Clustered _ when Bson.equal (Fields.object_ d "key") (Bson.doc [ ("_id", Int 1) ]) -> ()
     | _ -> Refused.refuse 6243700 "Cannot create index with option 'clustered' that does not match an existing clustered index"

@@ -80,6 +80,12 @@ let sessions ask name spec =
 
 (* ---- all of them --------------------------------------------------------------------------------------------- *)
 
+(* the stages of a view come before it *)
+let of_the_collection ask stage name =
+  match Ask.existing ask name with
+  | Some (_, c) when Engine.is_view c -> Refused.refuse 40602 "%s is only valid as the first stage in a pipeline" stage
+  | _ -> ()
+
 let of_ (ask : Ask.t) ?vars collection stages =
   match (stages, collection) with
   | Bson.Document [ ("$documents", _) ] :: _, Some _ ->
@@ -92,7 +98,7 @@ let of_ (ask : Ask.t) ?vars collection stages =
   | Document [ ("$listSessions", spec) ] :: rest, Some "system.sessions" when ask.db = "config" -> Some (List.to_seq (sessions ask "$listSessions" spec), rest)
   | Document [ ("$listSessions", _) ] :: _, _ -> refuse_place "$listSessions may only be run against config.system.sessions"
   | Document [ ("$collStats", spec) ] :: rest, Some name -> Some (Seq.return (collection_stats ask name spec), rest)
-  | Document [ ("$indexStats", spec) ] :: rest, Some name -> Some (List.to_seq (index_stats ask name spec), rest)
-  | Document [ ("$planCacheStats", spec) ] :: rest, Some name -> plan_stats ask name spec; Some (Seq.empty, rest)
+  | Document [ (("$indexStats" as stage), spec) ] :: rest, Some name -> of_the_collection ask stage name; Some (List.to_seq (index_stats ask name spec), rest)
+  | Document [ (("$planCacheStats" as stage), spec) ] :: rest, Some name -> of_the_collection ask stage name; plan_stats ask name spec; Some (Seq.empty, rest)
   | Document [ ("$listSearchIndexes", _) ] :: _, _ -> Refused.refuse 31082 "Burrow has no search indexes"
   | _ -> None

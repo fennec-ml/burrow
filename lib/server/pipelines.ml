@@ -77,9 +77,17 @@ let check_cursor (ask : Ask.t) =
 
 (* ---- writing what comes out ------------------------------------------------------------------------------- *)
 
+let refuse_capped ask c =
+  match Engine.kind c with Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" (Ask.namespace ask (Engine.name c)) | _ -> ()
+
 let written ask ~ns (output : Output.t) f =
-  let there = target ask in
-  let write () = Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx)) in
+  let there = target ask and stage = output_of (stages ask) in
+  let is_there = Option.map snd (Ask.existing there output.into) in
+  if stage = Some "$merge" then Option.iter (Ask.no_view there) is_there;
+  let write () =
+    if stage = Some "$out" then Option.iter (refuse_capped there) is_there;
+    Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx))
+  in
   Batches.during ("aggregate command on namespace: " ^ ns) write;
   Batches.all ask ~ns []
 
@@ -93,7 +101,9 @@ let read_first ask ~ns ?vars stages read =
   let before = Int.max 0 (List.length stages - 1) in
   let last = List.drop before stages in
   match Aggregate.output (Aggregate.compile ?vars last) with
-  | None -> Batches.all ask ~ns (read stages)
+  | None ->
+    let understood () = ignore (Aggregate.compile ?vars stages) in
+    Batches.all ask ~ns (Batches.during ("aggregate command on namespace: " ^ ns) ~understood (fun () -> read stages))
   | Some output ->
     let docs = List.to_seq (read (List.take before stages)) in
     written ask ~ns output (fun e tx -> Engine.aggregate_over e ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?vars docs last)
@@ -125,6 +135,7 @@ let need_collection : Bson.t list -> 'a = function
   | stage :: _ -> Refused.refuse 73 "{aggregate: 1} is not valid for '%s'; a collection is required." (name_of stage)
 
 let watch (ask : Ask.t) only ?vars spec rest =
+  Option.iter (fun (_, c) -> Ask.no_view ask c) (Option.bind only (Ask.existing ask));
   (match spec with
    | Bson.Document _ -> ()
    | v -> Refused.refuse 6188500 "$changeStream must take a nested object but found: $changeStream: %s" (Shown.value v));
