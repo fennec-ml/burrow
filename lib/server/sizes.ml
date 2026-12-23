@@ -15,7 +15,6 @@ let in_indexes t = sum snd t.sizes.index_bytes
 
 (* the documents lie by their _id, which takes no room of its own *)
 let indexes t = (match t.kind with Ordinary -> [ ("_id_", 0) ] | Capped _ | Clustered _ | Series _ | View _ -> []) @ t.sizes.index_bytes
-let number t = List.length (indexes t) + match t.kind with Clustered _ -> 1 | _ -> 0
 
 (* ---- of a collection ---------------------------------------------------------------------------------- *)
 
@@ -36,12 +35,14 @@ let counted { kind; sizes = { Engine.documents; weight; _ }; _ } : (string * Bso
   match kind with Series _ -> [ ("timeseries", Document (as_ "bucketCount" "avgBucketSize")) ] | _ -> as_ "count" "avgObjSize"
 
 let of_collection ~scale t : (string * Bson.t) list =
-  let scaled n = Bson.Int (n / scale) and { Engine.weight; bytes; _ } = t.sizes in
+  let scaled n = Bson.Int (n / scale) and { Engine.weight; bytes; _ } = t.sizes and indexes = indexes t in
+  (* only here the documents of a clustered collection count as one *)
+  let number = List.length indexes + match t.kind with Clustered _ -> 1 | _ -> 0 in
   (("size", scaled weight) :: counted t)
   @ [ ("numOrphanDocs", Bson.Int 0); ("storageSize", scaled bytes); ("freeStorageSize", Int 0) ]
   @ limits t.kind ~scale
-  @ [ ("nindexes", Bson.Int (number t)); ("indexBuilds", Array (List.map Bson.str t.unfinished)); ("totalIndexSize", scaled (in_indexes t)); ("totalSize", scaled (bytes + in_indexes t));
-      ("indexSizes", Document (List.map (fun (name, n) -> (name, scaled n)) (indexes t))); ("scaleFactor", Int scale) ]
+  @ [ ("nindexes", Bson.Int number); ("indexBuilds", Array (List.map Bson.str t.unfinished)); ("totalIndexSize", scaled (in_indexes t)); ("totalSize", scaled (bytes + in_indexes t));
+      ("indexSizes", Document (List.map (fun (name, n) -> (name, scaled n)) indexes)); ("scaleFactor", Int scale) ]
 
 let of_none ~scale : (string * Bson.t) list =
   List.map (fun name -> (name, Bson.Int 0)) [ "size"; "count"; "numOrphanDocs"; "storageSize"; "totalSize"; "nindexes"; "totalIndexSize" ]
@@ -75,6 +76,6 @@ let database (ask : Ask.t) =
     ([ ("db", Bson.String ask.db); ("collections", count (List.length all)); ("views", count (List.length views)); ("objects", count documents);
        ("avgObjSize", Float (if documents = 0 then 0. else float_of_int weight /. float_of_int documents)); ("dataSize", scaled weight); ("storageSize", scaled bytes) ]
     @ free "freeStorageSize"
-    @ [ ("indexes", count (total number)); ("indexSize", scaled (total in_indexes)); ("totalSize", scaled (bytes + total in_indexes)) ]
+    @ [ ("indexes", count (total (fun t -> List.length (indexes t)))); ("indexSize", scaled (total in_indexes)); ("totalSize", scaled (bytes + total in_indexes)) ]
     @ free "totalFreeStorageSize"
     @ [ ("scaleFactor", count scale); ("fsUsedSize", scaled used); ("fsTotalSize", scaled disk) ])

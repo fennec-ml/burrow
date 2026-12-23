@@ -50,7 +50,9 @@ let index_stats (ask : Ask.t) name spec =
     let building = if List.mem name (Indexes.unfinished c) then [ ("building", Bson.Bool true) ] else [] in
     Bson.doc ([ ("name", Bson.String name); ("key", Option.get (Bson.get spec "key")); ("host", String (Status.host ask)); ("accesses", accesses); ("spec", spec) ] @ building)
   in
-  match Ask.existing ask name with Some (_, c) -> List.map (one c) (Indexes.described c) | None -> []
+  (* that of a clustered collection is the documents themselves *)
+  let is_index spec = not (Fields.flag spec "clustered") in
+  match Ask.existing ask name with Some (_, c) -> List.map (one c) (List.filter is_index (Indexes.described c)) | None -> []
 
 (* a plan is made in no time, and none is kept *)
 let plan_stats ask name spec =

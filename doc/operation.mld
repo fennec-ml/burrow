@@ -108,13 +108,14 @@ plane. With other fields before the place, as in [{category: 1, place: "2dsphere
 [{subject: "text", body: "text"}] is an index of the words in these fields, and [{"$**": "text"}] one of those in all of them. As on a MongoDB server a
 collection has no more than one, and a [$text] is refused without it (27).
 
-- A program calls [Burrow_text.install] of the library [burrow.text] at its beginning. One that does not is refused when it makes such an index (67). If a file
-  has one already, it can drop it and read the collection without it, but not write what the index would have to know of.
+- A program calls [Burrow_text.install] of the library [burrow.text] at its beginning, and is 0.6 MB larger for it. One that does not is refused when it makes
+  such an index (67). If a file has one already, it can drop it and read the collection without it, but not write what the index would have to know of.
 - With other fields before the texts, as in [{box: 1, subject: "text"}], a search looks at the words of one box only, however large the others are. Each [$text]
   has to say then which box it means (291).
 - It takes about a quarter of the room of the texts, and three times as much while it is made. That is free afterwards, for what comes next.
 - Ten megabytes of texts are read in a second while it is made, and the others go on writing. A mail of 2 KB takes a millisecond with it, instead of a tenth.
 - The best ones of many are found by reading the list of each word from its beginning to its end. That is 50 ns for each document that has one of them.
+- A live query with a [$text] looks at each document that is written, which takes 25 µs for a mail of 2 KB.
 - An index of another version of Burrow can have another format, and is refused then (38). Drop it and make it again, or let
   {!Burrow.Engine.rebuild_indexes} do both.
 - It is for programs of 64 bits, and not for JavaScript.

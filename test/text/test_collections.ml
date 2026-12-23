@@ -13,14 +13,15 @@ let refused code what f = check_raises (Printf.sprintf "%s: %d" what code) (func
 
 module Engine = Burrow.Engine
 
-(* [f] may open it, and open it again *)
+(* [f] may open several, by the names of their directories, and open one again *)
 let with_engines f =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
   let dir = Filename.temp_dir "burrow" "" in
-  Fun.protect (fun () -> f (fun () -> Engine.open_ ~sw ~durability:No_sync dir)) ~finally:(fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)))
+  let place = Filename.concat dir in
+  Fun.protect (fun () -> f place (fun name -> Engine.open_ ~sw ~durability:No_sync (place name))) ~finally:(fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)))
 
-let with_engine f = with_engines (fun open_ -> f (open_ ()))
+let with_engine f = with_engines (fun _ open_ -> f (open_ "one"))
 
 let on_disk f = with_engine (fun engine -> f (embedded engine))
 
@@ -271,6 +272,34 @@ let%test_unit "made for documents that are there" =
       index c {|{"subject": "text"}|};
       finds c "after all" [ 2; 5 ] tea)
 
+let%test_unit "a copy of one moment, and another that follows the log from the start" =
+  with_engines (fun place open_ ->
+      let engine = open_ "one" in
+      Engine.keep_log engine (Some Burrow.Oplog.usual);
+      let db = embedded engine in
+      let c = filled db in
+      index c {|{"box": 1, "subject": "text", "body": "text"}|} ~options:{|{"weights": {"subject": 10}, "default_language": "german"}|} ~partial:{|{"box": {"$lt": 9}}|};
+      Engine.backup engine (place "copy");
+      ignore (insert c (of_json {|{"_id": 5, "box": 1, "subject": "Tea", "body": "und Rechnungen"}|}));
+      ignore (update c ~multi:true ~upsert:false (of_json {|{"box": 2}|}) (of_json {|{"$set": {"subject": "Tee und tea"}}|}));
+      ignore (remove c (of_json {|{"_id": 1}|}));
+      let entries = match Engine.oplog_read engine ~after:0 max_int with Some (entries, _) -> entries | None -> fail "the log begins later" in
+      let same name =
+        let other = open_ name in
+        let of_ engine = collection (embedded engine) "mails" and there = Engine.collection other "mails" in
+        Engine.oplog_apply other entries;
+        let score = {|{"s": {"$meta": "textScore"}}|} in
+        let answer engine box =
+          find (of_ engine) (query (Printf.sprintf {|{"box": %d, "$text": {"$search": "tea rechnung"}}|} box) ~sort:score ~fields:score)
+        in
+        List.iter (fun box -> check_eq name ~show ~expected:(answer engine box) ~got:(answer other box)) [ 1; 2 ];
+        let described c = List.map (fun index -> Bson.Document (Query.Key.description index)) (Engine.indexes c) in
+        check_eq (name ^ ": its index") ~show ~expected:(described (Engine.collection engine "mails")) ~got:(described there);
+        check (name ^ ": sound") (Burrow.Check.is_sound (Engine.check other there))
+      in
+      same "copy";
+      same "follower")
+
 let%test_unit "without an index" =
   everywhere (fun db ->
       let c = filled db in
@@ -289,9 +318,9 @@ let without_library f =
 
 let%test_unit "what a program without the library does with a file that has such an index" =
   let tea = {|{"$text": {"$search": "tea"}}|} in
-  with_engines (fun open_ ->
+  with_engines (fun _ open_ ->
       let opened f =
-        let engine = open_ () in
+        let engine = open_ "one" in
         Fun.protect (fun () -> let db = embedded engine in f engine db (collection db "mails")) ~finally:(fun () -> Engine.close engine)
       in
       opened (fun _ db c -> ignore (filled db); index c {|{"subject": "text", "body": "text"}|} ~partial:{|{"box": {"$lt": 9}}|});
