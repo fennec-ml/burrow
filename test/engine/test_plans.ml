@@ -85,6 +85,25 @@ let%test_unit "an $or inside of an $or is in order, too" =
       let found = Engine.find db c ~sort:(d [ ("a", down); ("c", down) ]) ~limit:3 (d [ either [ same; others ] ]) in
       check_ids "the greatest first" [ "999"; "989"; "979" ] found)
 
+let%test_unit "who asks only how many there are" =
+  with_docs docs (fun db c ->
+      index db c [ ("a", up) ];
+      let stage name v = d [ (name, v) ] in
+      let is what expected stages = check_docs what expected (Engine.aggregate db c stages) in
+      let some = stage "$match" (d [ ("a", i 3) ]) and others = stage "$match" (d [ ("a", i 3); ("b", gt 50) ]) in
+      let group id each = stage "$group" (d [ ("_id", id); ("n", d [ ("$sum", i each) ]) ]) and count = stage "$count" (s "n") in
+      let n id v = d [ ("_id", id); ("n", i v) ] in
+      is "of all" [ n Null 1000 ] [ group Null 1 ];
+      is "as a driver asks" [ n (i 1) 100 ] [ some; group (i 1) 1 ];
+      is "of what the index does not know" [ n (i 1) 50 ] [ others; group (i 1) 1 ];
+      is "a page of them" [ n (i 1) 30 ] [ some; stage "$skip" (i 20); stage "$limit" (i 30); group (i 1) 1 ];
+      is "the last page" [ n (i 1) 10 ] [ some; stage "$skip" (i 90); stage "$limit" (i 30); group (i 1) 1 ];
+      is "sorted before" [ n (i 1) 5 ] [ others; stage "$sort" (d [ ("c", up) ]); stage "$limit" (i 5); group (i 1) 1 ];
+      is "behind the last one" [] [ some; stage "$skip" (i 100); group (i 1) 1 ];
+      is "of nothing" [] [ stage "$match" (d [ ("a", i 77) ]); count ];
+      is "two for each, and more stages" [ d [ ("n", i 200) ] ] [ some; group Null 2; stage "$project" (d [ ("_id", i 0) ]) ];
+      is "by its name" [ d [ ("n", i 100) ] ] [ some; count ])
+
 let%test_unit "what is looked for can be longer than any key" =
   let long n rest = s (String.make n 'm' ^ rest) in
   let docs = List.init 20 (fun n -> d [ ("_id", i n); ("a", long (1363 + n) ""); ("b", i (n * 7 mod 20)) ]) in
