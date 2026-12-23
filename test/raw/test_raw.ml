@@ -91,6 +91,32 @@ let%test_unit "every text against every other one" =
   in
   List.iter2 ask [ 10; 10; 10; 10; 0 ] collations
 
+(* The short way to a sort key takes nothing but ASCII. A character behind the text that means nothing sends it the long way. *)
+let%test_unit "a text has one sort key, whichever way it is made" =
+  Random.init 11;
+  let some () = String.init (Random.int 12) (fun _ -> Char.chr (if Random.int 3 = 0 then Random.int 128 else 97 + Random.int 26 - (32 * Random.int 2))) in
+  let of_language name =
+    let ask strength =
+      let said = d [ ("locale", Bson.str name); ("strength", Bson.int strength); ("caseFirst", Bson.str "off"); ("backwards", Bson.bool false) ] in
+      let { Query.Collation.key; _ } = Option.get (vars (Some said)).collation in
+      let same text = check (Printf.sprintf "%s %d %S" name strength text) (String.equal (key text) (key (text ^ "\u{200b}"))) in
+      List.iter same texts;
+      for _ = 1 to 100 do same (some ()) done
+    in
+    List.iter ask [ 1; 2; 3 ]
+  in
+  List.iter of_language (List.filter (fun name -> name.[0] <> '@') (Burrow_collation.Languages.names ()))
+
+(* As a real mongod shows them, with a dot here for each U+FFFD that it counts. *)
+let%test_unit "bytes that are no character count as one if they begin like one" =
+  let { Query.Collation.key; _ } = Option.get (vars (List.hd collations)).collation in
+  let shown text = String.concat "\u{fffd}" (String.split_on_char '.' text) in
+  List.iter
+    (fun (bytes, text) -> check (Printf.sprintf "%S" bytes) (String.equal (key bytes) (key (shown text))))
+    [ ("\x80\x80", ".."); ("\xff", "."); ("\xfe\x80", ".."); ("\xc3", "."); ("\xc3A", ".A"); ("\xc0\x80", "."); ("\xc3\xa4\x80", "\u{e4}."); ("\xe4\xb8A", ".A");
+      ("\xe4\xb8\xe4\xb8\x80", ".\u{4e00}"); ("\xed\xa0\x80\xed\xb0\x80", ".."); ("\xf0\x9f\x98", "."); ("\xf0\x9f\x98\x80\x80", "\u{1f600}."); ("\xf5\x80\x80\x80", ".");
+      ("\xf8\x88\x80\x80\x80\x80", ".."); ("\xfc\x84\x80\x80\x80\x80", ".") ]
+
 let%test_unit "so do places" =
   Random.init 5;
   let towns = Random_places.towns 3 in
