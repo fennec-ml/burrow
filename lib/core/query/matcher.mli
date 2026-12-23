@@ -48,12 +48,18 @@ type condition =
   | In of Bson.t array * Pattern.t list  (** the values sorted and distinct *)
   | Regex of Pattern.t
   | Exists
+  | Type of int list  (** one of these, as {!Schema.type_code} numbers them *)
+  | Size of int
+  | Mod of { divisor : int64; remainder : int64 }
+  | Bits of { set : bool; all : bool; at : int list }  (** all of these bits, or any, are set, or clear *)
   | Not of condition list  (** not all of them *)
-  | Element of (Bson.t -> bool)  (** an array with such an element *)
-  | Test of { array : bool; test : Bson.t -> bool }  (** any other; [array] for one that looks at an array as a whole *)
+  | Element of { inner : inner; test : Bson.t -> bool }  (** an array with an element that passes [test], which is [inner] compiled *)
+  | Place of (Bson.t -> bool)  (** where on earth *)
   | Never
 
-type node =
+and inner = Itself of condition list | Within of node  (** what [$elemMatch] asks of an element, or of its fields *)
+
+and node =
   | Field of string * condition
   | And of node list
   | Or of node list
