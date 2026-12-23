@@ -137,13 +137,15 @@ let known t all =
 
 (* ---- what it has for a document --------------------------------------------------- *)
 
-let opens (spec : spec) doc = List.exists (fun (f : field) -> Path.opens f.path doc) spec.fields
+let arrays (spec : spec) doc =
+  let of_field (f : field) = Path.arrays f.path doc in
+  if List.for_all (fun f -> of_field f = 0) spec.fields then [] else List.map of_field spec.fields
 
 let of_document (spec : spec) doc =
   match spec with
   | { kind = Sphere | Plane | Wildcard; _ } -> []
   | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
-  | { kind = Hashed; _ } when opens spec doc -> Refused.refuse 16766 "hashed indexes do not currently support array values"
+  | { kind = Hashed; _ } when arrays spec doc <> [] -> Refused.refuse 16766 "hashed indexes do not currently support array values"
   | { sparse; fields; _ } -> (
     match Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc with
     | ([] | [ _ ]) as keys -> keys

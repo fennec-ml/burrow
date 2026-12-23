@@ -326,6 +326,7 @@ let matches t doc = passes t.test doc
 let node t = t.node
 let simplified t = simplify t.node
 let test t = t.test
+let rec missing = function Not l -> not (List.for_all missing l) | c -> holds_missing c
 let source t = t.selector
 let condition v = condition v
 let element ?vars v = inside (inner ?vars v)

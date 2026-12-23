@@ -36,5 +36,5 @@ val of_document : spec -> Bson.t -> Bson.t list list
 (** {!Path.tuples} of the fields. Distinct, in order; none for a document that the index says nothing of.
     @raise Refused.Refused for two arrays side by side, which no index can hold *)
 
-val opens : spec -> Bson.t -> bool
-(** Whether the document has an array at one of the fields or on the way, so that the index knows its elements and not it. *)
+val arrays : spec -> Bson.t -> int list
+(** {!Path.arrays} of the fields, or nothing if there are none. The index knows the elements of an array, and not it. *)

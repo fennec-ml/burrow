@@ -23,7 +23,7 @@ let encode doc =
 
 (* ---- index entries -------------------------------------------------------------------------------- *)
 
-let note t (w : work) c index (e : Index.entries) = Catalog.note w t.catalog c index ~multikey:e.opened ~cut:e.cut
+let note t (w : work) c index (e : Index.entries) = Catalog.note w t.catalog c index ~arrays:e.arrays ~cut:e.cut
 
 let duplicate (w : work) (spec : Key.spec) key =
   w.clash <- Some (spec, key);
@@ -50,7 +50,7 @@ let rec minus a b =
 
 (* what each index loses and gains, checked before anything is written *)
 let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
-  let keys index = function Some doc -> (Index.entries index doc : Index.entries) | None -> { keys = []; opened = false; cut = false } in
+  let keys index = function Some doc -> (Index.entries index doc : Index.entries) | None -> { keys = []; arrays = []; cut = false } in
   List.filter_map
     (fun (index : Catalog.index) ->
       match (before, after) with

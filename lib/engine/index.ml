@@ -22,7 +22,7 @@ let rec successor s =
   | n when s.[n - 1] = '\255' -> successor (String.sub s 0 (n - 1))
   | n -> Some (String.sub s 0 (n - 1) ^ String.make 1 (Char.chr (Char.code s.[n - 1] + 1)))
 
-type entries = { keys : string list; opened : bool; cut : bool }
+type entries = { keys : string list; arrays : int list; cut : bool }
 
 let encoded (spec : Key.spec) values =
   let encode (f : Key.field) v = let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
@@ -37,7 +37,7 @@ let entries (index : Catalog.index) doc =
     if String.length s > longest then (cut := true; shorten s) else s
   in
   let keys = List.sort_uniq String.compare (List.map key (Key.of_document index.spec doc)) in
-  { keys; opened = Key.opens index.spec doc; cut = !cut }
+  { keys; arrays = Key.arrays index.spec doc; cut = !cut }
 
 let untouched (index : Catalog.index) before after =
   let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in

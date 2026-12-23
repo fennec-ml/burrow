@@ -25,6 +25,8 @@ let parse path =
   in
   Option.get (go (String.split_on_char '.' path))
 
+let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
+
 let rec exists path ~open_last ~missing test (v : Bson.t) =
   match v with
   | Document fields -> in_fields path ~open_last ~missing test fields
@@ -123,7 +125,21 @@ let rec follow start element path (v : Bson.t) =
   | _ -> Nothing
 
 let place path doc = let path = Some path in follow path (-1) path doc
-let opens path doc = match place path doc with Opens _ -> true | Value _ | Nothing -> false
+
+(* [bit] is the one for the value behind the next name *)
+let rec arrays bit path (v : Bson.t) =
+  match v with Document fields -> ( match Bson.field path.name fields with Some v -> arrays_at bit path.rest v | None -> 0) | _ -> 0
+
+and arrays_at bit rest (v : Bson.t) =
+  match (v, rest) with
+  | Array _, None -> bit
+  | Array elements, Some path ->
+    let numbered = match List.nth_opt elements path.index with Some e -> arrays_at (2 * bit) path.rest e | None | (exception Invalid_argument _) -> 0 in
+    List.fold_left (fun found e -> found lor arrays (2 * bit) path e) (bit lor numbered) elements
+  | v, Some path -> arrays (2 * bit) path v
+  | _, None -> 0
+
+let arrays = arrays 1
 
 let same_array a b =
   match (a, b) with

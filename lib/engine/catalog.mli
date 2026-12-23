@@ -3,7 +3,9 @@
 type index = {
   spec : Query.Key.spec;
   table : Store.db;  (** the encoded key and the document's id, to that id *)
-  mutable multikey : bool;  (** some document has an array here, and so several entries *)
+  mutable arrays : int list;
+      (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
+          several entries. *)
   mutable cut : bool;  (** some key was too long for LMDB and is kept as its beginning and a hash *)
   mutable ready : bool;  (** not while it is being built: it is written to but not asked *)
 }
@@ -88,5 +90,5 @@ val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit
 
-val note : [ `W ] work -> t -> collection -> index -> multikey:bool -> cut:bool -> unit
+val note : [ `W ] work -> t -> collection -> index -> arrays:int list -> cut:bool -> unit
 (** Remembers those that hold and were not known. *)

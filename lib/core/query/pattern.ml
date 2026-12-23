@@ -453,7 +453,7 @@ let backtrack node groups s from =
 type plain = { text : string; at_start : bool }
 
 (* lib/raw reads the first three from C *)
-type t = { pattern : string; options : string; plain : plain option; run : [ `Re of Re.re | `Backtrack of node * int ]; prefix : string option }
+type t = { pattern : string; options : string; plain : plain option; run : [ `Re of Re.re | `Backtrack of node * int ]; prefix : (string * bool) option }
 
 (* a pattern without anything special is a text to look for *)
 let plain_of node =
@@ -469,17 +469,18 @@ let found { text; at_start } s =
   let rec from i = i <= last && (here i 0 || from (i + 1)) in
   from 0
 
-(* the letters every match begins with *)
+(* the letters every match begins with, and whether they are all that is asked *)
 let prefix_of = function
   | Seq (Text_start :: rest) ->
     let b = Buffer.create 16 in
     let rec go = function
+      | [] -> true
       | Chars [ (c, d) ] :: rest when c = d -> Buffer.add_string b (encode c); go rest
       | Seq inner :: rest -> go (inner @ rest)
-      | _ -> ()
+      | _ -> false
     in
-    go rest;
-    if Buffer.length b = 0 then None else Some (Buffer.contents b)
+    let all = go rest in
+    if Buffer.length b = 0 then None else Some (Buffer.contents b, all)
   | _ -> None
 
 let compile ?(options = "") pattern =

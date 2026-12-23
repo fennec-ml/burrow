@@ -110,6 +110,63 @@ int encode(buffer *b, raw v) {
   return put_byte(b, tag(v.type)) && put_value(b, v);
 }
 
+/* ---- passing over one --------------------------------------------------------------------------------- */
+
+static bytes behind_byte(bytes p, bytes end, uint8_t byte) {
+  p = p < end ? memchr(p, byte, end - p) : NULL;
+  return p ? p + 1 : NULL;
+}
+
+static bytes behind_text(bytes p, bytes end, uint8_t turn) {
+  while ((p = behind_byte(p, end, turn)) && p < end)
+    if (*p++ == turn) return p;
+  return NULL;
+}
+
+static bytes behind_tag(int tag, bytes p, bytes end, uint8_t turn) {
+  size_t size = 0;
+  switch (tag) {
+    case 1: case 2: case 3: case 16: break; /* all there is of its type */
+    case 4: {
+      if (end - p < 12 && !(end - p >= 9 && p[8] == turn)) return NULL;
+      size = 9;
+      /* the digits of a number that is no double are turned around if it is negative */
+      if (p[8] != turn) return behind_byte(p + 11, end, (p[0] ^ turn) & 0x80 ? turn : ~turn);
+      break;
+    }
+    case 5: case 14: return behind_text(p, end, turn);
+    case 13: return (p = behind_text(p, end, turn)) ? behind_text(p, end, turn) : NULL;
+    case 15:
+      if (!(p = behind_text(p, end, turn))) return NULL; /* fall through */
+    case 6:
+      while (p && p < end) {
+        int inner = *p++ ^ turn;
+        if (inner == 0) return p;
+        if ((p = behind_byte(p, end, turn))) p = behind_tag(inner, p, end, turn);
+      }
+      return NULL;
+    case 7:
+      while (p && p < end) {
+        int inner = *p++ ^ turn;
+        if (inner == 0) return p;
+        p = behind_tag(inner, p, end, turn);
+      }
+      return NULL;
+    case 8:
+      if (end - p < 5) return NULL;
+      for (int i = 0; i < 4; i++) size = size << 8 | (p[i] ^ turn);
+      size += 5;
+      break;
+    case 9: size = 12; break;
+    case 10: size = 1; break;
+    case 11: case 12: size = 8; break;
+    default: return NULL;
+  }
+  return (size_t)(end - p) >= size ? p + size : NULL;
+}
+
+bytes behind(bytes p, bytes end, uint8_t turn) { return p < end ? behind_tag(*p ^ turn, p + 1, end, turn) : NULL; }
+
 /* ---- at a path ------------------------------------------------------------------------------------- */
 
 /* Along a path through documents: to its end, to nothing, or to an array in which the rest of the path goes on. That is 0 at

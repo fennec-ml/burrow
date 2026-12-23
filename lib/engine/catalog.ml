@@ -1,7 +1,7 @@
 type index = {
   spec : Query.Key.spec;
   table : Store.db;
-  mutable multikey : bool;
+  mutable arrays : int list;
   mutable cut : bool;
   mutable ready : bool;
 }
@@ -50,7 +50,7 @@ exception Other_format of string
    One table says what there is: "c" 0 collection, and "i" 0 collection 0 index. The names of tables cannot hold a zero
    byte, so there the length of the collection's name keeps the two apart. *)
 
-let format = "2"
+let format = "3"
 let collection_key name = "c\000" ^ name
 let index_key coll name = "i\000" ^ coll ^ "\000" ^ name
 let records_table name = "rec:" ^ name
@@ -71,8 +71,8 @@ let save_collection t w c ~long_ids ~validation =
   Store.put w.txn t.meta (collection_key c.name) (Codec.encode (Bson.doc (("longIds", Bson.Bool long_ids) :: options)));
   touch t w
 
-let save_index t w c spec ~multikey ~cut ~ready =
-  let flags = [ ("multikey", Bson.Bool multikey); ("cut", Bson.Bool cut); ("ready", Bson.Bool ready) ] in
+let save_index t w c spec ~arrays ~cut ~ready =
+  let flags = [ ("arrays", Bson.Array (List.map Bson.int arrays)); ("cut", Bson.Bool cut); ("ready", Bson.Bool ready) ] in
   let doc = Bson.doc [ ("spec", Bson.doc (Query.Key.description spec)); ("flags", Bson.doc flags) ] in
   Store.put w.txn t.meta (index_key c.name spec.name) (Codec.encode doc);
   touch t w
@@ -131,7 +131,8 @@ let load t txn =
       | Some (_, indexes) ->
         let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
         let table = Option.get (Store.existing txn (index_table coll spec.name)) in
-        indexes := { spec; table; multikey = flag flags "multikey"; cut = flag flags "cut"; ready = flag flags "ready" } :: !indexes)
+        let arrays = List.map (function Bson.Int n -> n | _ -> 0) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
+        indexes := { spec; table; arrays; cut = flag flags "cut"; ready = flag flags "ready" } :: !indexes)
     (entries "i");
   List.iter (fun (c, indexes) -> c.indexes <- List.rev !indexes) listed;
   Names.iter (fun _ c -> if List.exists (fun (l, _) -> l == c) listed then c.listed <- true else forget c) (Atomic.get t.collections)
@@ -193,7 +194,7 @@ let rename t w c into =
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
-    save_index t w into i.spec ~multikey:i.multikey ~cut:i.cut ~ready:i.ready;
+    save_index t w into i.spec ~arrays:i.arrays ~cut:i.cut ~ready:i.ready;
     { i with table }
   in
   let indexes = List.map index c.indexes in
@@ -234,8 +235,9 @@ let add_index t w c (spec : Query.Key.spec) ~ready =
   let table = Store.db w.txn (index_table c.name spec.name) in
   (* what a dropped one of this name may have left *)
   Store.clear w.txn table;
-  save_index t w c spec ~multikey:false ~cut:false ~ready;
-  let index = { spec; table; multikey = false; cut = false; ready = false } in
+  let arrays = List.map (fun _ -> 0) spec.fields in
+  save_index t w c spec ~arrays ~cut:false ~ready;
+  let index = { spec; table; arrays; cut = false; ready = false } in
   set_indexes w c (c.indexes @ [ index ]);
   (* others may not ask it before it is on disk *)
   if ready then begin
@@ -251,14 +253,14 @@ let drop_index t w c index =
   set_indexes w c (List.filter (fun i -> i != index) c.indexes)
 
 let set_ready t w c index =
-  save_index t w c index.spec ~multikey:index.multikey ~cut:index.cut ~ready:true;
+  save_index t w c index.spec ~arrays:index.arrays ~cut:index.cut ~ready:true;
   w.after <- (fun () -> index.ready <- true) :: w.after
 
-let note w t c index ~multikey ~cut =
-  if (multikey && not index.multikey) || (cut && not index.cut) then begin
-    let was = (index.multikey, index.cut) in
-    index.multikey <- index.multikey || multikey;
+let note w t c index ~arrays ~cut =
+  if (cut && not index.cut) || (arrays <> [] && List.exists2 (fun now known -> now land lnot known <> 0) arrays index.arrays) then begin
+    let was = (index.arrays, index.cut) in
+    if arrays <> [] then index.arrays <- List.map2 ( lor ) index.arrays arrays;
     index.cut <- index.cut || cut;
-    w.undo <- (fun () -> index.multikey <- fst was; index.cut <- snd was) :: w.undo;
-    save_index t w c index.spec ~multikey:index.multikey ~cut:index.cut ~ready:(usable w index)
+    w.undo <- (fun () -> index.arrays <- fst was; index.cut <- snd was) :: w.undo;
+    save_index t w c index.spec ~arrays:index.arrays ~cut:index.cut ~ready:(usable w index)
   end

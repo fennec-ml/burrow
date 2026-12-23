@@ -27,6 +27,13 @@ int walk_next(walk *w, entry *into, uint32_t room, uint32_t *n);
 /* passes over so many without a look at them; fewer at the end */
 int walk_skip(walk *w, size_t most, size_t *passed);
 
+/* On to the first key that is not before this one; backwards, to the last one that is. The key may be gone afterwards.
+   [far] says whether that has saved more than it took. */
+int walk_to(walk *w, MDB_val key, int *far);
+
+/* About how many entries there are from lo to before hi. It is right if they are all in one leaf. */
+int walk_estimate(MDB_txn *txn, MDB_dbi table, MDB_val lo, MDB_val hi, size_t *n);
+
 /* The data for each key, and where the key itself lies; data.mv_data is NULL if there is no such record. */
 int find_all(MDB_txn *txn, MDB_dbi table, entry *wanted, uint32_t n);
 

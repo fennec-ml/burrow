@@ -85,6 +85,8 @@ type range = Scan.range = { lo : string; hi : string option }
 val everything : range
 
 val count : _ txn -> db -> ?most:int -> range -> int
+val estimate : _ txn -> db -> range -> int
+(** See {!Scan.estimate}. *)
 
 val entries_of : _ txn -> db -> ?rev:bool -> ?most:int -> range -> (string * string) Seq.t
 (** In the order of the keys, or backwards. To be consumed once, while the transaction lasts, and to its end if many are begun: only
@@ -96,7 +98,7 @@ val entries_of : _ txn -> db -> ?rev:bool -> ?most:int -> range -> (string * str
 
 val find : _ txn -> db -> string -> Raw.t option
 
-val scan : _ txn -> records:db -> ?once:bool -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
+val scan : _ txn -> records:db -> ?how:Scan.how -> ?at_once:int -> Scan.part list -> Scan.t * (unit -> unit)
 (** See {!Scan.open_}. It is closed with the transaction, or before that with the function. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
