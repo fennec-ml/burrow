@@ -19,6 +19,9 @@ let double_string f =
 
 (* ---- Bson.t -> canonical extended-JSON AST ------------------------------- *)
 
+(* an [int] has 32 bits in JavaScript, where the upper half of a timestamp's range is negative *)
+let unsigned n = if n < 0 then float_of_int n +. 4294967296. else float_of_int n
+
 let rec to_json : t -> J.t = function
   | Null -> J.Null
   | Bool b -> J.Bool b
@@ -31,7 +34,7 @@ let rec to_json : t -> J.t = function
   | Object_id s -> J.Obj [ ("$oid", J.String s) ]
   | Date ms -> J.Obj [ ("$date", J.Obj [ ("$numberLong", J.String (Int64.to_string ms)) ]) ]
   | Timestamp { t; i } ->
-      J.Obj [ ("$timestamp", J.Obj [ ("t", J.Number (float_of_int t)); ("i", J.Number (float_of_int i)) ]) ]
+      J.Obj [ ("$timestamp", J.Obj [ ("t", J.Number (unsigned t)); ("i", J.Number (unsigned i)) ]) ]
   | Binary { subtype; data } ->
       J.Obj [ ("$binary", J.Obj [ ("base64", J.String (Base64.encode data)); ("subType", J.String (Printf.sprintf "%02x" subtype)) ]) ]
   | Regex { pattern; options } ->
@@ -67,6 +70,10 @@ let float_of_json = function
   | J.Number f -> f
   | _ -> 0.
 
+let whole f =
+  let n = Int64.of_float f in
+  if Int64.equal (Int64.of_int (Int64.to_int n)) n then Int (Int64.to_int n) else Int64 n
+
 let binary base64 subtype =
   Binary
     { data = Option.value ~default:"" (Base64.decode base64);
@@ -75,7 +82,7 @@ let binary base64 subtype =
 let rec of_json : J.t -> t = function
   | J.Null -> Null
   | J.Bool b -> Bool b
-  | J.Number f -> if Float.is_integer f && Float.abs f < J.int_cutoff then Int (int_of_float f) else Float f
+  | J.Number f -> if Float.is_integer f && Float.abs f < J.int_cutoff then whole f else Float f
   | J.String s -> String s
   | J.List xs -> Array (List.map of_json xs)
   | J.Obj kvs -> of_assoc kvs
