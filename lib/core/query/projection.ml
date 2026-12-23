@@ -148,7 +148,7 @@ let read ~stage ?vars ?late fields =
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen.nodes <> None then r.chosen else tree (("_id", Keep) :: r.chosen.nodes) in
-  let also names more = List.fold_left (fun names (n, _) -> if List.mem n names then names else n :: names) names more in
+  let also names more = List.fold_left (fun names -> function _, Drop -> names | n, _ -> if List.mem n names then names else n :: names) names more in
   let reads = if others then None else Option.map (fun names -> also names tree.nodes) (Expr.fields (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
@@ -302,5 +302,6 @@ let in_turn ts =
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
 let fields t = t.reads
+let picks t = (not t.others) && t.cuts = [] && List.for_all (function _, (Keep | Drop) -> true | _ -> false) t.tree.nodes
 let shows t name = match find name t.tree.nodes with None -> t.others | Some Drop -> false | Some _ -> true
 let keeps t name = match find name t.tree.nodes with None -> t.others | Some Keep -> true | Some _ -> false
