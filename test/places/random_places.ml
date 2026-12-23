@@ -79,7 +79,7 @@ let of_ operator name v = doc [ (operator, doc [ (name, v) ]) ]
 let on_earth at =
   let far = any_size (-3.) 1.5 in
   match Random.int 5 with
-  | 0 | 1 -> of_ "$geoWithin" "$centerSphere" (array [ pair at; float (any_size (-7.) 0.4) ])
+  | 0 | 1 -> of_ "$geoWithin" "$centerSphere" (array [ pair at; float (any_size (-7.) 0.5) ])
   | 2 -> of_ "$geoWithin" "$geometry" (geojson "Polygon" (polygon at far))
   | 3 -> of_ "$geoWithin" "$geometry" (geojson "MultiPolygon" (array (some 3 (fun () -> polygon (beside at far) (0.5 *. far)))))
   | _ -> of_ "$geoIntersects" "$geometry" (shape at far)
@@ -91,7 +91,7 @@ let on_map_only at =
   | 0 -> of_ "$geoWithin" "$box" (array [ pair at; pair (x +. far, y +. far) ])
   | 1 -> of_ "$geoWithin" "$center" (array [ pair at; float far ])
   | 2 -> of_ "$geoWithin" "$polygon" (array (List.init (3 + Random.int 6) (fun _ -> pair (x +. between (-.far) far, y +. between (-.far) far))))
-  | _ -> of_ "$geoWithin" "$centerSphere" (array [ pair at; float (any_size (-7.) 0.4) ])
+  | _ -> of_ "$geoWithin" "$centerSphere" (array [ pair at; float (any_size (-7.) 0.5) ])
 
 (* no farther and no nearer than that, with the whole of what is measured *)
 let limits whole =

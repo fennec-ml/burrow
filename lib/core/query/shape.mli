@@ -17,6 +17,9 @@ val polygon : Globe.t array list -> t
 val drawn : Globe.t array -> t
 (** What is to the left of a border, even if that is most of the earth. *)
 
+val circle : t -> Globe.circle
+(** One that has all of it. *)
+
 val holds : t -> Globe.t -> bool
 (** Whether a point is in a polygon. It looks at every edge; {!Area} does not. *)
 

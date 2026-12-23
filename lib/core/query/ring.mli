@@ -8,8 +8,7 @@
 type t = private {
   points : Globe.t array;  (** the corners, with the inside to the left. The first is not repeated *)
   holds_pole : bool;  (** whether the point is inside from which all others are counted *)
-  middle : Globe.t;
-  reach : float;  (** what has a smaller cosine than this from the middle is outside *)
+  circle : Globe.circle;  (** what is outside of this is outside of the ring *)
 }
 
 val make : Globe.t array -> t

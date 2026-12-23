@@ -13,7 +13,7 @@ type piece = {
 }
 
 type t = Box of float array | Disc of float array | Flat of piece | Cap of float array | Round of piece list
-type figure = { shape : Shape.t; pieces : piece list Lazy.t }
+type figure = { shape : Shape.t; circle : Globe.circle; pieces : piece list Lazy.t }
 
 (* The width of the largest {!Leaf} on a face of the cube, and a little more: a border that is farther away does not touch the square
    that a point is in. *)
@@ -26,12 +26,13 @@ let greater (a : float) b = if a > b then a else b
 
 type lines = { mutable n : int; mutable ends : float array; mutable owners : int array }
 
-let no_lines () = { n = 0; ends = Array.make 32 0.; owners = Array.make 8 0 }
+let no_lines () = { n = 0; ends = [||]; owners = [||] }
 
 let[@inline] add l name u1 v1 u2 v2 =
   if l.n = Array.length l.owners then begin
-    l.ends <- Array.append l.ends l.ends;
-    l.owners <- Array.append l.owners l.owners
+    let more = Int.max 8 l.n in
+    l.ends <- Array.append l.ends (Array.make (4 * more) 0.);
+    l.owners <- Array.append l.owners (Array.make more 0)
   end;
   let at = 4 * l.n in
   l.ends.(at) <- u1;
@@ -177,10 +178,10 @@ let pieces shapes =
   on_faces filled around (-1) @ on_faces others (Array.make Cube.faces 0) 0
 
 let figure (shape : Shape.t) =
-  { shape; pieces = lazy (pieces [ (match shape with Drawn { border; _ } -> Polygon [ border ] | Point _ | Line _ | Polygon _ -> shape) ]) }
+  { shape; circle = Shape.circle shape; pieces = lazy (pieces [ (match shape with Drawn { border; _ } -> Polygon [ border ] | Point _ | Line _ | Polygon _ -> shape) ]) }
 
 let round = function
-  | [ { shape = Point _ | Line _ | Polygon _; pieces } ] -> Round (Lazy.force pieces)
+  | [ { shape = Point _ | Line _ | Polygon _; pieces; _ } ] -> Round (Lazy.force pieces)
   | figures -> Round (pieces (List.map (fun f -> f.shape) figures))
 
 let flat corners =

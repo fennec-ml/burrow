@@ -70,9 +70,11 @@ let is_long_somewhere a rings b line ~inside =
 
 (* ---- one shape and another ---------------------------------------------------------------------------------- *)
 
-let small_part (a : Area.figure) border = { a with shape = Polygon [ border ] }
+let small_part (a : Area.figure) (border : Ring.t) = { a with shape = Polygon [ border ]; circle = border.circle }
 
 let rec meet (a : Area.figure) (b : Area.figure) =
+  (not (Globe.are_apart a.circle b.circle))
+  &&
   match (a.shape, b.shape) with
   | Point p, Point q -> Leaf.of_point p = Leaf.of_point q
   | Point _, _ | Line _, (Polygon _ | Drawn _) | Polygon _, Drawn _ -> meet b a
@@ -92,6 +94,8 @@ let rec meet (a : Area.figure) (b : Area.figure) =
   | Drawn _, Drawn _ -> false
 
 and within (a : Area.figure) (b : Area.figure) =
+  (not (Globe.are_apart a.circle b.circle))
+  &&
   match (a.shape, b.shape) with
   | _, Point p -> holds a p || meet a b
   | Drawn { border; is_inside }, Line l -> not (is_somewhere (small_part a border) [ border ] b l ~inside:(not is_inside))
