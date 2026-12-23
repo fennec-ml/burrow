@@ -17,7 +17,7 @@ let with_table f =
 
 let key n = Printf.sprintf "%06d" n
 let how ?(each = 0) once : Scan.how = { once; each; whole = max_int }
-let records ?(backwards = false) table ranges : Scan.part = { backwards; runs = [ { table; index = false; prefix = 0; ranges; values = [] } ] }
+let records ?(backwards = false) table ranges : Scan.part = { backwards; runs = [ { table; index = false; prefix = 0; ranges; values = [] } ]; certain = false }
 let everything = { Scan.lo = ""; hi = None }
 
 let all txn table ?test () =
@@ -121,7 +121,7 @@ let%test_unit "scans" =
           { table = index; index = true; prefix = 1; ranges = turned (if Random.int 3 = 0 then [ whole ] else ranges points); values = [] }
         in
         let letters = List.filter (fun _ -> Random.int 3 > 0) [ 'a'; 'b'; 'c' ] in
-        let part : Scan.part = { backwards; runs = List.map run letters } in
+        let part : Scan.part = { backwards; runs = List.map run letters; certain = false } in
         (* records by their keys, of which some are gone *)
         let wanted = turned (List.sort_uniq compare (List.init (Random.int 90) (fun _ -> key (Random.int 800)))) in
         let single = records table ~backwards (List.map (fun k : Scan.range -> { lo = k; hi = Some (k ^ "\000") }) wanted) in
@@ -178,13 +178,13 @@ let%test_unit "values in keys" =
               | lo :: hi :: rest -> { lo; hi = Some hi } :: ranges rest
               | _ -> []
             in
-            { turned; within = ranges bounds }
+            { turned; within = ranges bounds; place = None }
           in
           let fits (v : Scan.value) e = v.within = [] || List.exists (fun (r : Scan.range) -> r.lo <= e && match r.hi with None -> true | Some hi -> e < hi) v.within in
           let asked = List.map asked turned and backwards = Random.bool () and once = Random.bool () in
           let each = if once || Random.bool () then 0 else 1 + Random.int (List.length turned) in
           let found ~whole =
-            let part : Scan.part = { backwards; runs = [ { table = index; index = true; prefix = 0; ranges = [ everything ]; values = asked } ] } in
+            let part : Scan.part = { backwards; runs = [ { table = index; index = true; prefix = 0; ranges = [ everything ]; values = asked } ]; certain = true } in
             let scan = Scan.open_ txn ~records:table { once; each; whole } ~at_once:(1 + Random.int 70) [ part ] in
             let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (Scan.next scan None ~most:(1 + Random.int 100) :: found) in
             let found = List.map Raw.key (go []) in

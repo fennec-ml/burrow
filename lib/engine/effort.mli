@@ -11,7 +11,7 @@ type look = private {
   collection : string;
   plan : Query.Plan.about Query.Plan.t;
   mutable times : int;  (** a pipeline can look for one thing after the other in the same way *)
-  passed : int array;  (** for each run of the plan, scan by scan, how many entries of the index were read, or records *)
+  passed : int array;  (** for each run of the plan, scan by scan, or for the nearest, how many entries of the index were read, or records *)
   mutable documents : int;  (** how many were looked at *)
   mutable matched : int;  (** how many of them were what is looked for, before a sort, a skip and a limit *)
 }
@@ -46,19 +46,16 @@ val left : t -> int
 val look : t -> string -> Query.Plan.about Query.Plan.t -> look
 (** One that begins, in this collection. The same as before if that is done in the same way. *)
 
-val read : look -> Burrow_raw.Scan.t -> unit
-(** What was read by a scan that is over. *)
+val instead : t -> look -> Query.Plan.about Query.Plan.t -> look
+(** This one is given up, and another way has to do. What it took still counts. *)
 
-val in_vain : t -> look -> unit
-(** This look is given up, and another one has to do. What it took still counts. *)
-
-val by_key : look -> found:int -> unit
-(** A document that was looked up instead: whether it was there. *)
+val read : look -> int array -> documents:int -> unit
+(** So many more were [passed], and so many documents were looked at. *)
 
 val fetched : t -> int -> unit
 (** So many documents that were found before. *)
 
-val match_ : look -> int -> unit
+val matched : look -> int -> unit
 (** So many documents were what is looked for. *)
 
 val through : t -> Query.Aggregate.t -> Query.Aggregate.t
