@@ -106,7 +106,7 @@ let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.sessions) session;
   { server; peer; running; db; name = (match cmd with Document ((name, _) :: _) -> name | _ -> c.name); cmd; size; session; place = None; snapshot = None;
-    retry = None; efforts = Efforts.start ~each:false () }
+    retry = None; seen = Seen.start ~each:false () }
 
 let run server peer running ~size cmd =
   match

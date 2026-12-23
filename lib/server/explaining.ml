@@ -1,7 +1,7 @@
 open Burrow
 open Query
 
-let fields = Fields.[ ("verbosity", Text) ]
+let fields = Fields.[ ("explain", Object); ("verbosity", Text) ]
 
 type verbosity = Planner | Stats | All_plans
 
@@ -156,7 +156,7 @@ let change (ask : Ask.t) ~verbosity =
 let explained = [ "find"; "count"; "distinct"; "aggregate"; "update"; "delete"; "findAndModify"; "findandmodify" ]
 
 let explain (ask : Ask.t) ~verbosity =
-  let ask = { ask with efforts = Efforts.start ~stages:true ~each:false () } in
+  let ask = { ask with seen = Seen.start ~stages:true ~each:false () } in
   match ask.name with
   | "aggregate" -> aggregate ask ~verbosity
   | "update" | "delete" | "findAndModify" | "findandmodify" -> change ask ~verbosity

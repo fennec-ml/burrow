@@ -13,9 +13,15 @@ let find_fields =
         ("returnKey", Flag); ("showRecordId", Flag); ("tailable", Flag); ("awaitData", Flag); ("noCursorTimeout", Flag); ("allowPartialResults", Flag);
         ("allowDiskUse", Flag); ("oplogReplay", Flag); ("mirrored", Flag) ])
 
+(* most have none of these, and are looked through once *)
 let not_there cmd =
-  List.iter (fun name -> if Fields.flag cmd name then Ask.refuse_option name) [ "returnKey"; "showRecordId" ];
-  List.iter (fun name -> if Fields.object_ cmd name <> Document [] then Ask.refuse_option name) [ "min"; "max" ]
+  let set (name, v) =
+    match (name, v) with
+    | ("returnKey" | "showRecordId"), _ when Expr.truthy v -> Ask.refuse_option name
+    | ("min" | "max"), Bson.Document (_ :: _) -> Ask.refuse_option name
+    | _ -> ()
+  in
+  List.iter set (Bson.fields cmd)
 
 (* which a pipeline cannot do, and so not what is made by one *)
 let not_on_a_view cmd =
@@ -86,7 +92,8 @@ let count_fields = shared @ Fields.[ ("query", Object); ("skip", Count); ("limit
 let count_limit cmd =
   match Bson.get cmd "limit" with
   | None -> 0
-  | Some v -> ( match Fields.whole v with Some n -> abs n | None -> Refused.refuse 2 "limit value is not a valid number")
+  | Some (Int64 n) when n = Int64.min_int -> Refused.refuse 2 "limit value for count cannot be min long"
+  | Some v -> ( match Fields.exact "limit" v with Some n -> abs n | None -> Refused.refuse 2 "limit value is not a valid number")
 
 let counting query ~skip ~limit = Aggregate.of_find ~skip ~limit query @ [ Bson.doc [ ("$count", Bson.str "n") ] ]
 let counted = function doc :: _ -> Option.value ~default:0 (Bson.get_int doc "n") | [] -> 0
@@ -114,6 +121,7 @@ let distinct (ask : Ask.t) =
   let cmd = ask.cmd in
   let key = Option.get (Fields.text cmd "key") and query = Fields.object_ cmd "query" and hint = Bson.get cmd "hint" in
   if String.contains key '\000' then Refused.refuse 9527900 "Key field cannot contain an embedded null byte";
+  ignore (Path.names key);
   Ask.collation cmd;
   Hint.check hint;
   let values =
@@ -127,4 +135,4 @@ let distinct (ask : Ask.t) =
   in
   let answer = [ ("values", Bson.Array values) ] in
   if String.length (Codec.encode (Bson.doc answer)) > Batches.most_bytes then Refused.refuse 17217 "distinct too big, 16mb cap";
-  Answer.values (answer @ Ask.seen ask)
+  Answer.values (answer @ Ask.as_of ask)

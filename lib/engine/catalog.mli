@@ -103,6 +103,9 @@ val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit
 
+val set_spec : t -> [ `W ] work -> collection -> index -> Query.Key.spec -> unit
+(** For an index that is ready, and a description that wants the same entries. *)
+
 val is_noted : index -> arrays:int list -> cut:bool -> bool
 (** Whether it is known already that there are such arrays, and long values. *)
 

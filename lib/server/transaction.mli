@@ -18,7 +18,8 @@ open Burrow
 type way
 (** To the writer of one database. There must be one value for all transactions of a database. *)
 
-val way : string -> Engine.t -> way
+val way : patience:(unit -> float) -> string -> Engine.t -> way
+(** @param patience how many seconds a transaction waits for its turn before its client is told to try again *)
 
 type t
 

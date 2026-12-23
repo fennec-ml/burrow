@@ -109,7 +109,10 @@ val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
     @raise Query.Refused.Refused *)
 
 val modify : t -> ?tx:session -> collection -> Bson.t -> unit
-(** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}. *)
+(** With options as [collMod] has them: see {!Kind.changed} and {!Validation.changed}, and
+    [{index: {name, expireAfterSeconds, hidden}}]. The index stays as it is, however large: only from when on a document
+    expires is another time, or it is not used for queries any more.
+    @raise Query.Refused.Refused *)
 
 val cap : t -> ?tx:session -> collection -> size:int -> unit
 (** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
@@ -188,7 +191,8 @@ val below : t -> ?tx:session -> collection -> collection * Bson.t list
     no view is its own bottom.
     @raise Query.Refused.Refused (165) if there are too many above each other *)
 
-val aggregate_over : t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?vars:Query.Expr.vars -> Bson.t Seq.t -> Bson.t list -> Bson.t list
+val aggregate_over :
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?vars:Query.Expr.vars -> Bson.t Seq.t -> Bson.t list -> Bson.t list
 (** The same over documents that are in no collection, as those of [$documents]. *)
 
 val plan :
@@ -262,6 +266,7 @@ val ensure_index :
 
 val create_index : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec -> unit
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
+
 val indexes : ?tx:session -> collection -> Query.Key.spec list
 (** Those that can be used, which in a transaction are its own as well. *)
 

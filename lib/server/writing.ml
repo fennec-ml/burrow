@@ -10,7 +10,7 @@ let nothing = { did = []; errors = []; again = [] }
 
 let into ask name =
   let engine = Ask.engine ask in
-  { engine; collection = Engine.collection engine (Ask.not_system ask name); ns = Ask.namespace ask name }
+  { engine; collection = Engine.collection engine (Ask.to_write ask name); ns = Ask.namespace ask name }
 
 (* ---- what goes wrong ---------------------------------------------------------------------------------- *)
 
@@ -54,7 +54,7 @@ let one (ask : Ask.t) tx state s =
       | did -> Ok did
       | exception e -> ( match refusal s.into tx e with Some e -> Error e | None -> raise e)
     in
-    match Efforts.statement ask.efforts s.index run with
+    match Seen.statement ask.seen s.index run with
     | Ok did ->
       let runs = if ask.retry = None then [] else Retries.add state.runs s.index did in
       { state with runs; outcome = { outcome with did = (s.index, did) :: outcome.did } }
@@ -94,7 +94,7 @@ let as_one (ask : Ask.t) into f =
 
 let alone (ask : Ask.t) s outcome =
   let run () = match together ask s.into (explained s.into s.run) with did -> Ok did | exception Answer.Failed e -> Error e in
-  match Efforts.statement ask.efforts s.index run with
+  match Seen.statement ask.seen s.index run with
   | Ok did -> { outcome with did = (s.index, did) :: outcome.did }
   | Error e -> { outcome with errors = (s.index, e) :: outcome.errors }
 
@@ -248,7 +248,7 @@ let errors (outcome : outcome) =
 let again outcome = match List.rev outcome.again with [] -> [] | l -> [ ("retriedStmtIds", Bson.Array (List.map (fun i -> Bson.Int i) l)) ]
 let total outcome f = Bson.Int (List.fold_left (fun n (_, did) -> n + f did) 0 outcome.did)
 
-let insert_fields = shared @ Fields.[ ("documents", Each Fields.anything) ]
+let insert_fields = shared @ Fields.[ ("documents", Each Object) ]
 
 let insert_all (ask : Ask.t) =
   let into = into ask (Ask.collection ask) in
@@ -257,13 +257,16 @@ let insert_all (ask : Ask.t) =
 
 let update_statement =
   Fields.(make ~needed:[ "q"; "u" ]
-    [ ("q", Object); ("u", Any); ("c", Object); ("arrayFilters", List); ("multi", Flag); ("upsert", Flag); ("upsertSupplied", Flag); ("collation", Object);
+    [ ("q", Object); ("u", Any); ("c", Object); ("arrayFilters", Each Object); ("multi", Flag); ("upsert", Flag); ("upsertSupplied", Flag); ("collation", Object);
       ("sort", Object); ("hint", Any) ])
 
-let update_fields = shared @ Fields.[ ("updates", Each update_statement); ("let", Object) ]
+let update_fields = shared @ Fields.[ ("updates", Each (Part update_statement)); ("let", Object) ]
 
 let changes_of what = function
-  | Some ((Bson.Document _ | Array _) as change) -> change
+  | Some (Bson.Document _ as change) -> change
+  | Some (Array stages as change) ->
+    let is_stage = function Bson.Document _ -> true | _ -> false in
+    if List.for_all is_stage stages then change else Refused.refuse 14 "Each element of the 'pipeline' array must be an object"
   | _ -> Refused.refuse 9 "%s argument must be either an object or an array" what
 
 let in_updates = [ "$set"; "$unset"; "$addFields"; "$project"; "$replaceRoot"; "$replaceWith" ]
@@ -272,8 +275,7 @@ let in_updates = [ "$set"; "$unset"; "$addFields"; "$project"; "$replaceRoot"; "
 let check_stage : Bson.t -> unit = function
   | Document [ (name, _) ] when List.mem name in_updates -> ()
   | Document [ _ ] as stage -> ( match Aggregate.compile [ stage ] with _ -> () | exception Refused.Refused (code, _) when code <> 40324 -> ())
-  | Document _ -> Refused.refuse 40323 "A pipeline stage specification object must contain exactly one field."
-  | _ -> Refused.refuse 14 "Each element of the 'pipeline' array must be an object"
+  | _ -> Refused.refuse 40323 "A pipeline stage specification object must contain exactly one field."
 
 let check_change u =
   Hint.check u.hint;
@@ -300,7 +302,7 @@ let update_all (ask : Ask.t) =
 let delete_statement =
   Fields.(make ~needed:[ "q"; "limit" ] [ ("q", Object); ("limit", Any); ("collation", Object); ("hint", Any) ])
 
-let delete_fields = shared @ Fields.[ ("deletes", Each delete_statement); ("let", Object) ]
+let delete_fields = shared @ Fields.[ ("deletes", Each (Part delete_statement)); ("let", Object) ]
 
 let delete_all (ask : Ask.t) =
   let into = into ask (Ask.collection ask) and vars = Ask.vars ask ask.cmd in

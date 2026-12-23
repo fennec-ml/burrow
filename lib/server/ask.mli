@@ -17,7 +17,7 @@ type t = {
   place : Transaction.place option;  (** in the transaction of a client *)
   snapshot : Snapshots.state option;  (** what to read from outside of one *)
   retry : retry option;
-  efforts : Efforts.t;
+  seen : Seen.t;
 }
 
 val pace : t -> unit -> unit
@@ -32,7 +32,7 @@ val tx : t -> Engine.session option
 val within : t -> Snapshots.state option -> (t -> 'a) -> 'a
 (** Reads from this snapshot, if it is one. *)
 
-val seen : t -> (string * Bson.t) list
+val as_of : t -> (string * Bson.t) list
 (** What tells the client the time of the snapshot, if it reads from one. *)
 
 val made : t -> (unit -> Bson.t) -> Bson.t
@@ -51,9 +51,9 @@ val collection_name : t -> Bson.t option -> string
 val collection : t -> string
 (** The one that the command names first, as in [{find: "people"}]. *)
 
-val not_system : t -> string -> string
+val to_write : t -> string -> string
 (** For a collection that is written to.
-    @raise Query.Refused.Refused (73) for the names that MongoDB keeps for itself *)
+    @raise Query.Refused.Refused (73) for the names that MongoDB keeps for itself, and those with a [$] *)
 
 val engine : t -> Engine.t
 (** Of the database, which is made if it is not there. *)

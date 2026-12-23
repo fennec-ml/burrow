@@ -137,9 +137,9 @@ let of_collection ask (e, c) ?vars ~ns ~docs stages =
   match Aggregate.output (Staged.compile ask ?vars source) with
   | None -> Batches.first ask ~ns ~docs (Staged.cursor ask e ?vars source)
   | Some output ->
-    let read tx stages = Staged.all ask e ?tx ?vars ~stages source in
+    let read tx = Engine.aggregate e ?tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint:source.hint ?vars ?sort:source.sort source.base in
     if ask.snapshot = None && (target ask).db = ask.db then written ask ~ns output (fun _ tx -> read (Some tx) source.stages)
-    else read_first ask ~ns ?vars source.stages (read None)
+    else read_first ask ~ns ?vars source.stages (read (Ask.tx ask))
 
 let is_stream = function Bson.Document [ ("$changeStream", _) ] -> true | _ -> false
 
@@ -162,7 +162,7 @@ let run (ask : Ask.t) only stages =
 let aggregate ~explain (ask : Ask.t) =
   let only =
     match Bson.get ask.cmd ask.name with
-    | Some v when Fields.whole v = Some 1 -> None
+    | Some v when Bson.as_float v = Some 1. -> None
     | Some v when Fields.whole v <> None -> Refused.refuse 2 "Invalid command format: the 'aggregate' field must specify a collection name or 1"
     | v -> Some (Ask.collection_name ask v)
   in

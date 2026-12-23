@@ -26,7 +26,5 @@ val needed : Query.Aggregate.t -> Bson.t
 val cursor : Ask.t -> Engine.t -> ?vars:Query.Expr.vars -> t -> Cursors.source
 (** Which reads only what is asked for, if the stages take one document after the other. *)
 
-val all : Ask.t -> Engine.t -> ?tx:Engine.session -> ?vars:Query.Expr.vars -> ?stages:Bson.t list -> t -> Bson.t list
-(** At once, or what comes out is written by the last stage.
-    @param tx if it is not that of the command
-    @param stages if they are not all of its own *)
+val all : Ask.t -> Engine.t -> ?vars:Query.Expr.vars -> t -> Bson.t list
+(** At once. *)

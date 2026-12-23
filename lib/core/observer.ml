@@ -6,7 +6,7 @@ type query = { selector : Matcher.t; order : Sorter.t; skip : int; limit : int; 
 let query ?vars (q : Backend.query) =
   let selector = Matcher.compile ?vars q.selector in
   let projection = Projection.compile ?vars q.fields in
-  { selector; projection; order = Sorter.of_find q.sort; skip = max 0 q.skip; limit = abs q.limit }
+  { selector; projection; order = Sorter.of_find q.sort; skip = Int.max 0 q.skip; limit = abs q.limit }
 
 let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 

@@ -111,6 +111,28 @@ let%test_unit "documents that expire" =
       Engine.expire db;
       check_ids "the old ones are gone" [ "2"; "3"; "4" ] (Engine.find db c all))
 
+let%test_unit "when they expire can change" =
+  let dir = directory () in
+  let ago seconds : Bson.t = Date (Int64.of_float ((Unix.gettimeofday () -. seconds) *. 1000.)) in
+  let times c = List.map (fun (k : Query.Key.spec) -> (k.name, k.expire_after)) (Engine.indexes c) in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      index ~expire_after:3600. db c [ ("at", up) ];
+      index ~unique:true db c [ ("made", up) ];
+      List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("at", ago (float_of_int (n * 100))); ("made", ago (float_of_int (n * 100))) ]))) [ 1; 2; 3 ];
+      Engine.expire db;
+      check_ids "none is so old" [ "1"; "2"; "3" ] (Engine.find db c all);
+      let expires name seconds = Engine.modify db c (d [ ("index", d [ ("name", s name); ("expireAfterSeconds", Float seconds) ]) ]) in
+      expires "at_1" 250.;
+      Engine.expire db;
+      check_ids "one is now" [ "1"; "2" ] (Engine.find db c all);
+      expires "made_1" 150.;
+      Engine.expire db;
+      check_ids "by an index that had none" [ "1" ] (Engine.find db c all);
+      refused 11000 (fun () -> Engine.insert db c (doc 9 [ ("made", Option.get (Bson.get (List.hd (Engine.find db c all)) "made")) ]));
+      refused 27 (fun () -> expires "none" 1.));
+  with_db ~dir (fun db -> check "and it stays so" (times (Engine.collection db "t") = [ ("at_1", Some 250.); ("made_1", Some 150.) ]))
+
 let%test_unit "all of it is there when the database is opened again" =
   let dir = directory () in
   let long = String.make 2000 'x' in

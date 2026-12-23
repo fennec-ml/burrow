@@ -21,4 +21,4 @@ val without_images : Bson.t -> unit
 (** Burrow does not keep how a document was before a change.
     @raise Query.Refused.Refused if they are asked for *)
 
-val not_of_the_system : Ask.t -> string -> unit
+val to_make : Ask.t -> string -> unit

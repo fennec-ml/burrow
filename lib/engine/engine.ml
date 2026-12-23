@@ -660,17 +660,34 @@ let create_in t (w : Write.work) (c : collection) validation kind =
   if kind <> Kind.ordinary then Catalog.set_kind t.catalog w c kind;
   match kind with Capped _ -> ignore (Catalog.add_index t.catalog w c Query.Key.id ~ready:true) | _ -> ()
 
+(* and what was said of it before *)
+let modify_index t (w : Write.work) (c : collection) given =
+  let name = Option.value ~default:"" (Bson.get_string given "name") in
+  match List.find_opt (fun (i : Catalog.index) -> i.spec.name = name) c.indexes with
+  | None -> Query.Refused.refuse 27 "cannot find index %s for ns %s" name c.name
+  | Some i when not i.ready -> Query.Refused.refuse 117 "the index %s is being built" name
+  | Some i ->
+    let changes = List.remove_assoc "name" (Bson.fields given) and described = Query.Key.description i.spec in
+    let same = List.filter (fun (option, _) -> not (List.mem_assoc option changes)) described in
+    Catalog.set_spec t.catalog w c i (Query.Key.of_description (Document (same @ changes)));
+    let was (option, _) =
+      match List.assoc_opt option described with None when option = "hidden" -> Some (option, Bson.Bool false) | was -> Option.map (fun v -> (option, v)) was
+    in
+    Bson.Document (List.filter_map was changes)
+
 let modify_in t (w : Write.work) (c : collection) options =
   let kind = Kind.changed (Catalog.kind w c) options in
   check_if_view t w c kind;
+  let index = Option.map (modify_index t w c) (Bson.get options "index") in
   Catalog.set_validation t.catalog w c (Validation.changed c.validation options);
-  Catalog.set_kind t.catalog w c kind
+  Catalog.set_kind t.catalog w c kind;
+  index
 
 (* what was is for change streams *)
 let modify_logged t w (c : collection) options =
   let was = Bson.Document (("uuid", Binary { subtype = 4; data = c.uuid }) :: Bson.fields (options_of w c)) in
-  modify_in t w c options;
-  Oplog.append t.log w.txn Command ~ns:c.name ~id:Null (Document (Codec.encode (Bson.doc [ ("modify", options); ("was", was) ])))
+  let of_index = Option.fold ~none:[] ~some:(fun was -> [ ("index", was) ]) (modify_in t w c options) in
+  Oplog.append t.log w.txn Command ~ns:c.name ~id:Null (Document (Codec.encode (Bson.doc (("modify", options) :: ("was", was) :: of_index))))
 
 let modify t ?tx c options =
   change t ?tx (fun w -> modify_logged t w c options);
@@ -759,7 +776,7 @@ let apply_command t (e : Oplog.entry) =
   | Some [ (("rename" | "renameOver"), String into) ] ->
     submit t ~alone:true (fun w -> ignore (drop_in t w into); rename_in t w e.ns into; recorded w)
   | Some [ ("create", options) ] -> submit t ~alone:true (fun w -> create_in t w c (Validation.of_options options) (Kind.of_options options); recorded w)
-  | Some (("modify", options) :: _) -> submit t ~alone:true (fun w -> modify_in t w c options; recorded w)
+  | Some (("modify", options) :: _) -> submit t ~alone:true (fun w -> ignore (modify_in t w c options); recorded w)
   | Some [ ("cap", size) ] -> submit t ~alone:true (fun w -> cap_in t w c (int_of_float (Option.get (Bson.as_float size))); recorded w)
   | _ -> submit t ~alone:false recorded
 

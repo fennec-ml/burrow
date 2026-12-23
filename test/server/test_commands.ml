@@ -131,7 +131,7 @@ let%test_unit "collections and indexes" =
         ~expected:(d [ ("v", i 2); ("key", d [ ("m", i 1) ]); ("name", s "m"); ("unique", yes); ("sparse", yes) ])
         ~got:(List.nth listed 2);
       is "expires" "ok" (i 1) (run [ ("collMod", s "c"); ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 60) ]) ]);
-      is "after a minute" "cursor.firstBatch.2.expireAfterSeconds" (i 60) (run [ ("listIndexes", s "c") ]);
+      is "after a minute" "cursor.firstBatch.1.expireAfterSeconds" (i 60) (run [ ("listIndexes", s "c") ]);
       is "dropped" "nIndexesWas" (i 3) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
       is "gone already" "nIndexesWas" (i 2) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
       ignore (run [ ("dropIndexes", s "c"); ("index", s "*") ]);
@@ -160,6 +160,12 @@ let%test_unit "collections and indexes" =
       is "renamed" "n" (i 30) (run [ ("count", s "d") ]);
       ignore (run [ ("drop", s "d") ]);
       check "dropped" (names [] = [ s "strict" ]);
+      ignore (run [ ("create", s "log"); ("capped", yes); ("size", i 4096); ("max", i 5) ]);
+      let stats = run [ ("collStats", s "log"); ("scale", i 1024) ] in
+      is "is capped" "capped" yes stats;
+      is "at so many bytes" "maxSize" (i 4) stats;
+      is "at so many documents" "max" (i 5) stats;
+      ignore (run [ ("drop", s "log") ]);
       is "databases" "databases.0.name" (s "t") (admin [ ("listDatabases", i 1) ]);
       ignore (run [ ("dropDatabase", i 1) ]);
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))

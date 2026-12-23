@@ -27,7 +27,10 @@ let with_field doc name v = Bson.Document (List.map (fun (n, old) -> (n, if n = 
 (* ---- what a command says ------------------------------------------------------------------------------------ *)
 
 let name_asked (ask : Ask.t) = Option.value ~default:"" (Fields.text ask.cmd ask.name)
-let roles_named (ask : Ask.t) = List.map (Role.of_bson ~db:ask.db) (Fields.list ask.cmd "roles")
+let roles_named (ask : Ask.t) =
+  let all = match Bson.get ask.cmd "roles" with Some (Array all) -> all | _ -> [] in
+  List.map (Role.of_bson ~db:ask.db) all
+
 
 let check_roles (ask : Ask.t) roles =
   List.iter (fun r -> if not (Accounts.there_is ask.server.accounts r) then Refused.refuse 31 "Could not find role: %s" (Role.shown r)) roles
@@ -161,7 +164,7 @@ let revoke = change_roles removed
 (* ---- who there is ------------------------------------------------------------------------------------------------------- *)
 
 let info_fields =
-  Fields.[ ("showCredentials", Flag); ("showCustomData", Flag); ("showPrivileges", Any); ("showAuthenticationRestrictions", Flag); ("filter", Object) ]
+  Fields.[ ("showCredentials", Flag); ("showCustomData", Flag); ("showPrivileges", Truth); ("showAuthenticationRestrictions", Flag); ("filter", Object) ]
 
 type asked = Everybody | All_here | These of (string * string) list
 
@@ -171,14 +174,18 @@ let asked_for (ask : Ask.t) =
     | String user -> (user, ask.db)
     | Document _ -> (
       match Fields.text v "user" with
-      | Some user -> (user, Option.value ~default:ask.db (Fields.text v "db"))
+      | Some user -> (
+        match Bson.get v "db" with
+        | None -> (user, ask.db)
+        | Some (String db) -> (user, db)
+        | Some v -> Refused.refuse 2 "UserName must contain a string field named: db. But, has type %s" (Schema.type_name v))
       | None -> Refused.refuse 2 "UserName must contain a field named: user")
     | _ -> Refused.refuse 2 "UserName must be either a string or an object"
   in
   match Bson.get ask.cmd ask.name with
   | Some (Array names) -> These (List.map name names)
   | Some (Document [ ("forAllDBs", _) ]) -> Everybody
-  | Some v when Fields.whole v <> None -> All_here
+  | Some v when Bson.as_float v = Some 1. -> All_here
   | v -> These [ name (Option.value ~default:Bson.Null v) ]
 
 let described (ask : Ask.t) doc =

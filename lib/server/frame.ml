@@ -1,8 +1,10 @@
 exception Malformed of string
 
-type message = { id : int; command : Bson.t; size : int; old : bool; no_reply : bool; goes_on : bool }
+type message = { id : int; command : (Bson.t, int * string) result; size : int; old : bool; no_reply : bool; goes_on : bool }
 
 let malformed why = raise (Malformed why)
+let refuse = Query.Refused.refuse
+let invalid = 22
 let op_msg = 2013
 let op_query = 2004
 let op_reply = 1
@@ -12,56 +14,79 @@ let int32 s at = Int32.to_int (String.get_int32_le s at)
 let text s at =
   match String.index_from_opt s at '\000' with
   | Some end_ -> (String.sub s at (end_ - at), end_ + 1)
-  | None -> malformed "a text without an end"
+  | None -> refuse invalid "a text without an end"
+
+(* No command takes more, and to see that there are too many one more is enough. *)
+let most_beside = 100_001
+
+let docs s first last =
+  let rec go n docs at =
+    if at = last || n = most_beside then List.rev docs
+    else
+      let doc, next = Codec.decode_at s at in
+      if next > last then refuse invalid "a document that leads out of its sequence";
+      go (n + 1) (doc :: docs) next
+  in
+  go 0 [] first
+
+let add fields (name, docs) =
+  if List.mem_assoc name fields then refuse 40433 "Duplicate field between body and document sequence %s" name;
+  fields @ [ (name, docs) ]
 
 let has_checksum = 1
 let more_to_come = 2
 let exhaust_allowed = 0x10000
 
-let msg s =
-  let is flag = int32 s header land flag <> 0 in
-  let checksum = is has_checksum in
-  let end_ = String.length s - if checksum then 4 else 0 in
-  let rec sections at command beside =
-    if at >= end_ then (command, beside)
+(* the others of the first sixteen are for those who have to know them *)
+let unknown = 0xfffc
+
+let msg s flags =
+  let end_ = String.length s - if flags land has_checksum <> 0 then 4 else 0 in
+  let rec sections at body beside =
+    if at = end_ then (body, beside)
     else
       match s.[at] with
       | '\000' ->
+        if body <> None then refuse 40430 "Multiple body sections in message";
         let doc, next = Codec.decode_at s (at + 1) in
         sections next (Some doc) beside
       | '\001' ->
         let last = at + 1 + int32 s (at + 1) in
-        if last <= at + 5 || last > end_ then malformed "a sequence of documents with a wrong length";
+        if last <= at + 5 || last > end_ then refuse 15 "a sequence of documents that leads out of the message";
         let name, first = text s (at + 5) in
-        let rec docs at = if at >= last then [] else let doc, next = Codec.decode_at s at in doc :: docs next in
-        sections last command ((name, Bson.Array (docs first)) :: beside)
-      | _ -> malformed "an unknown kind of section"
+        if List.mem_assoc name beside then refuse 40431 "Duplicate document sequence: %s" name;
+        sections last body ((name, Bson.Array (docs s first last)) :: beside)
+      | kind -> refuse 40432 "Unknown section kind %d" (Char.code kind)
   in
   match sections (header + 4) None [] with
-  | Some (Document fields), beside ->
-    { id = int32 s 4; command = Document (fields @ List.rev beside); size = String.length s; old = false; no_reply = is more_to_come; goes_on = is exhaust_allowed }
-  | _ -> malformed "a message without a command"
+  | Some body, beside -> Bson.Document (List.fold_left add (Bson.fields body) (List.rev beside))
+  | None, _ -> refuse 40587 "OP_MSG messages must have a body"
 
 let query s =
   let collection, at = text s (header + 4) in
   let command = Bson.fields (fst (Codec.decode_at s (at + 8))) in
   let db = match String.index_opt collection '.' with Some i -> String.sub collection 0 i | None -> collection in
-  let command = if List.mem_assoc "$db" command then command else command @ [ ("$db", Bson.String db) ] in
-  { id = int32 s 4; command = Document command; size = String.length s; old = true; no_reply = false; goes_on = false }
+  Bson.Document (if List.mem_assoc "$db" command then command else command @ [ ("$db", Bson.String db) ])
 
-let length s = if String.length s < 4 then malformed "a message without a length" else int32 s 0
+let length b at = Int32.to_int (Bytes.get_int32_le b at)
+
+let told command =
+  match command () with
+  | command -> Ok command
+  | exception Query.Refused.Refused (code, why) -> Error (code, why)
+  | exception Codec.Malformed why -> Error (invalid, why)
+  | exception Invalid_argument _ -> Error (invalid, "a message that ends too early")
 
 let parse s =
-  match
-    if String.length s < header || length s <> String.length s then malformed "a message of another length than it says";
-    match int32 s 12 with
-    | op when op = op_msg -> msg s
-    | op when op = op_query -> query s
-    | op -> malformed (Printf.sprintf "operation %d" op)
-  with
-  | m -> m
-  | exception Invalid_argument _ -> malformed "a message that ends too early"
-  | exception Codec.Malformed why -> malformed why
+  let size = String.length s in
+  if size < header + 4 || int32 s 0 <> size then malformed "a message of another length than it says";
+  let flags = int32 s header and message = { id = int32 s 4; command = Error (0, ""); size; old = false; no_reply = false; goes_on = false } in
+  match int32 s 12 with
+  | op when op = op_msg ->
+    if flags land unknown <> 0 then malformed (Printf.sprintf "the flags %#x" flags);
+    { message with command = told (fun () -> msg s flags); no_reply = flags land more_to_come <> 0; goes_on = flags land exhaust_allowed <> 0 }
+  | op when op = op_query -> { message with command = told (fun () -> query s); old = true }
+  | op -> malformed (Printf.sprintf "operation %d" op)
 
 (* ---- writing ------------------------------------------------------------------------------------ *)
 

@@ -16,6 +16,7 @@ let all : t list =
   [ whole "logLevel" (fun t -> t.log_level) (fun t n -> t.log_level <- n);
     truth "quiet" (fun t -> t.quiet) (fun t b -> t.quiet <- b);
     whole "transactionLifetimeLimitSeconds" ~least:1 (fun t -> t.transaction_seconds) (fun t n -> t.transaction_seconds <- n);
+    whole "maxTransactionLockRequestTimeoutMillis" (fun t -> t.lock_ms) (fun t n -> t.lock_ms <- n);
     whole "cursorTimeoutMillis" (fun t -> t.cursor_ms) (fun t n -> t.cursor_ms <- n);
     whole "ttlMonitorSleepSecs" ~least:1 (fun t -> t.expire_seconds) (fun t n -> t.expire_seconds <- n);
     always "ttlMonitorEnabled" true "Burrow always removes what has expired";

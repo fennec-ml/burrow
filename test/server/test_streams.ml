@@ -2,29 +2,25 @@ open Support
 
 (* a client that asks once, and takes what comes *)
 let with_stream f =
-  let dir = directory () in
-  with_server ~dir ~replica_set:(Burrow_server.replica_set "rs") (fun server ->
-      Eio.Switch.run @@ fun sw ->
-      let flow = Eio.Net.connect ~sw (Eio.Stdenv.net server.env) (`Unix (Filename.concat dir "s")) in
-      let from = Eio.Buf_read.of_flow flow ~max_size:1_000_000 and all = 0x10000l in
+  with_server ~replica_set:(Burrow_server.replica_set "rs") (fun server ->
+      let socket = socket server and all = 0x10000l in
       let send ~db command =
         let message = Bytes.of_string (Frame.request ~id:7 (d (command @ [ ("$db", s db) ]))) in
         Bytes.set_int32_le message 16 all;
-        Eio.Flow.copy_string (Bytes.to_string message) flow
+        socket.write (Bytes.to_string message)
       in
       let before = ref 7 in
       (* the next answer, and whether there is more *)
       let receive () =
-        let head = Eio.Buf_read.take 4 from in
-        let message = head ^ Eio.Buf_read.take (Frame.length head - 4) from in
+        let message = message socket in
         let number at = Int32.to_int (String.get_int32_le message at) in
         let more = number 16 = 2 in
         check_eq "each answers the one before it" ~show:string_of_int ~expected:!before ~got:(number 8);
         before := if more then number 4 else 7;
-        ((Frame.parse message).command, more)
+        ((match (Frame.parse message).command with Ok answer -> answer | Error (_, why) -> fail why), more)
       in
       let rec until_end () = let answer, more = receive () in answer :: (if more then until_end () else []) in
-      f server ~send ~receive ~until_end ~leave:(fun () -> Eio.Flow.close flow))
+      f server ~send ~receive ~until_end ~leave:socket.close)
 
 let numbers from to_ = List.init (to_ - from + 1) (fun n -> i (from + n))
 let same what expected got = check_eq what ~show:Bson.to_string ~equal:Bson.equal ~expected ~got

@@ -3,6 +3,7 @@ type t = {
   mutable quiet : bool;
   mutable slow_ms : int option;
   mutable transaction_seconds : int;
+  mutable lock_ms : int;
   mutable cursor_ms : int;
   mutable expire_seconds : int;
   mutable sha1_rounds : int;
@@ -15,5 +16,5 @@ type t = {
 let usual_expire_seconds = 60
 
 let usual ?slow_ms () =
-  { log_level = 0; quiet = false; slow_ms; transaction_seconds = 60; cursor_ms = 600_000; expire_seconds = usual_expire_seconds;
+  { log_level = 0; quiet = false; slow_ms; transaction_seconds = 60; lock_ms = 5000; cursor_ms = 600_000; expire_seconds = usual_expire_seconds;
     sha1_rounds = Scram.usual Sha1; sha256_rounds = Scram.usual Sha256; localhost_exception = true; needs_version = false; changed = Eio.Condition.create () }
