@@ -29,10 +29,19 @@ let path t name = if valid_name name then Filename.concat t.dir name else raise 
 let open_already t name =
   match Names.find_opt name (Atomic.get t.asked) with Some engine when not (Engine.is_closed engine) -> Some engine | _ -> None
 
-let entries t = if Sys.file_exists t.dir then Sys.readdir t.dir else [||]
+let too_many_files = 264
+
+(* To look into a directory takes a file as well, and this process can have as many open as it may. *)
+let entries t =
+  match Unix.opendir t.dir with
+  | directory ->
+    let rec all found = match Unix.readdir directory with name -> all (name :: found) | exception End_of_file -> found in
+    Fun.protect ~finally:(fun () -> Unix.closedir directory) (fun () -> all [])
+  | exception Unix.Unix_error (ENOENT, _, _) -> []
+  | exception Unix.Unix_error (((EMFILE | ENFILE) as e), _, _) -> Query.Refused.refuse too_many_files "%s cannot be read: %s" t.dir (Unix.error_message e)
 
 (* Many a disk takes "Shop" for "shop", and some "strasse" for "straße": what counts is what the directory is called, or a link to it. *)
-let is_called t name dir = Filename.basename dir = name || Array.mem name (entries t)
+let is_called t name dir = Filename.basename dir = name || List.mem name (entries t)
 
 let is_there t name =
   valid_name name
@@ -41,7 +50,7 @@ let is_there t name =
 
 let exists t name = Option.is_some (open_already t name) || is_there t name
 let opened t = List.filter (fun (_, engine) -> not (Engine.is_closed engine)) (Names.bindings (Atomic.get t.asked))
-let names t = List.sort String.compare (List.filter (exists t) (Array.to_list (entries t)))
+let names t = List.sort String.compare (List.filter (exists t) (entries t))
 
 (* as in MongoDB there is no "Shop" beside "shop", on whatever disk *)
 let differ_in_case a b = a <> b && String.equal (String.lowercase_ascii a) (String.lowercase_ascii b)
@@ -92,8 +101,6 @@ let change t name dir f =
   remember t name engine;
   Bell.ring another;
   engine
-
-let too_many_files = 264
 
 (* damaged, written by another version, or not ours to read; or this process has as many files open as it may *)
 let open_in t ?log name dir =
