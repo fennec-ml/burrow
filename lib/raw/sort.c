@@ -125,11 +125,8 @@ value burrow_sort_take(value v, value from, value order) {
   uint32_t left = 0;
   for (uint32_t i = 0; i < all->count; i++) {
     item *found = &all->items[i];
-    int known = found->sure;
     s->key.size = 0;
-    for (value l = order; known && l != Val_emptylist; l = Field(l, 1))
-      known = encode_for_sort(&s->key, Field(Field(l, 0), 1), Long_val(Field(Field(l, 0), 2)) < 0, document(found));
-    if (!known) all->items[left++] = *found;
+    if (!found->sure || !encode_for_sort(&s->key, Field(order, 0), document(found))) all->items[left++] = *found;
     else if (!add(s, s->key.at, s->key.size, found)) caml_raise_out_of_memory();
   }
   all->count = left;

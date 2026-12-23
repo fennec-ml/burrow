@@ -1,4 +1,5 @@
 include Burrow_core
+module Clock = Clock
 module Engine = Engine
 module Databases = Databases
 module Oplog = Oplog

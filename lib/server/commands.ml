@@ -34,8 +34,8 @@ let log_fields = Fields.[ ("fromLsn", Any); ("limit", Number) ]
 let log (ask : Ask.t) : Answer.t =
   let e = Ask.engine ask in
   let from_lsn = Option.value ~default:0L (Fields.long ask.cmd "fromLsn") and limit = Option.value ~default:1000 (Fields.number ask.cmd "limit") in
-  let entries = List.map (fun entry -> Codec.encode (Oplog.bson_of_entry entry)) (Engine.oplog_tail e ~from_lsn ~limit) in
-  [ ("entries", Raws (fst (Batches.cut ~docs:limit entries))); Answer.value "floor" (Int64 (Engine.oplog_floor e)); Answer.value "last" (Int64 (Engine.oplog_lsn e)) ]
+  let entries = Engine.oplog_tail e ~bytes:Batches.most_bytes ~from_lsn ~limit in
+  [ ("entries", Raws (List.map Oplog.encode entries)); Answer.value "floor" (Int64 (Engine.oplog_floor e)); Answer.value "last" (Int64 (Engine.oplog_lsn e)) ]
 
 (* ---- the table --------------------------------------------------------------------------------------------------- *)
 
@@ -48,7 +48,7 @@ let reading =
   [ command "find" Of_reader ~reads:true ~transaction:Inside ~counts:(Some Query) Reading.find_fields Reading.find;
     command "count" Of_reader ~reads:true ~transaction:(Outside count_in_transaction) Reading.count_fields Reading.count;
     command "distinct" Of_reader ~reads:true ~transaction:Inside ~needed:[ "key" ] Reading.distinct_fields Reading.distinct;
-    command "aggregate" (Of_either Pipelines.writes) ~reads:true ~transaction:Inside Pipelines.fields Pipelines.aggregate;
+    command "aggregate" (Of_either Pipelines.writes) ~about:Pipelines.databases ~reads:true ~transaction:Inside Pipelines.fields Pipelines.aggregate;
     command "getMore" Anyone ~transaction:Inside ~counts:(Some Getmore) ~needed:[ "collection" ] Batches.more Batches.get_more;
     command "killCursors" Anyone ~transaction:Inside ~needed:[ "cursors" ] Batches.kill Batches.kill_cursors ]
 

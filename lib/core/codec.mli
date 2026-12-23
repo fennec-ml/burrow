@@ -23,6 +23,9 @@ val decode_at : string -> int -> Bson.t * int
 val decode_fields : string list -> string -> Bson.t
 (** Only these top-level fields, in the order of the document. The others are stepped over, which is much faster. *)
 
+val within : string -> string -> string option
+(** The document that an encoded one has in this field, as it is. *)
+
 val length_at : string -> int -> int
 (** How long the document that starts there says it is. *)
 

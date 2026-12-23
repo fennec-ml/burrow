@@ -69,7 +69,7 @@ let children (c : Operator.context) named = function
 (* The value a place has afterwards, by == the same if nothing changes. *)
 let rec change c place tree (v : Bson.t) : Bson.t =
   match (tree, v) with
-  | Leaf operator, _ -> operator.change c v
+  | Leaf operator, _ -> Option.value ~default:v (operator.change c v)
   | Fields { named; matched }, Document fields ->
     let after = List.fold_left (in_fields c) fields (children c named matched) in
     if after == fields then v else Document after
@@ -117,7 +117,7 @@ and in_elements c place elements ((name, tree) as child) =
 and create ?refused c tree : Bson.t =
   match tree with
   | Leaf operator ->
-    let v = operator.change c missing in
+    let v = Option.value ~default:missing (operator.change c missing) in
     if v != missing || (match operator.kind with Takes -> true | _ -> false) then Option.iter (fun refused -> refused ()) refused;
     v
   | Fields { named; matched } -> (
@@ -202,6 +202,50 @@ let positional t =
     | Elements { picked; _ } -> List.exists (fun (_, tree) -> go tree) picked
   in
   match t with Operators children -> List.exists (fun (_, tree) -> go tree) children | _ -> false
+
+(* ---- what it did --------------------------------------------------------------------------------------------- *)
+
+(* What did not change is the same by ==. So is a null that was written again. *)
+let stayed c tree v w = v == w && match tree with Leaf operator -> operator.change c v = None | _ -> true
+
+(* Below a place whose value is another one now. *)
+let rec below c tree (before : Bson.t) (after : Bson.t) : Delta.change =
+  match (tree, before, after) with
+  | Leaf { kind = Pushes appends; _ }, Array old, Array elements when appends (List.length old) ->
+    let n = List.length old in
+    Within (Delta.elements (List.filteri (fun i _ -> i >= n) (List.mapi (fun i v -> (i, Delta.New v)) elements)))
+  | Fields { named; matched }, Document old, Document fields ->
+    let field (name, tree) = Option.map (fun change -> (name, change)) (between c tree (Bson.field name old) (Bson.field name fields)) in
+    Within (Delta.fields (List.filter_map field (children c named matched)))
+  | Fields { named; matched }, Array old, Array elements ->
+    let element (name, tree) =
+      match Operator.index name with
+      | -1 -> None
+      | i -> Option.map (fun change -> (i, change)) (between c tree (List.nth_opt old i) (List.nth_opt elements i))
+    in
+    Within (Delta.elements (List.filter_map element (children c named matched)))
+  | Elements { picked; array }, Array old, Array elements -> (
+    let trees e = List.filter_map (fun (filter, tree) -> if filter.test e then Some tree else None) picked in
+    let change v w = match trees v with [] -> None | tree :: more -> Some (List.fold_left (merge [ array ]) tree more, v, w) in
+    let matched = List.filter_map Fun.id (List.mapi (fun i m -> Option.map (fun m -> (i, m)) m) (List.map2 change old elements)) in
+    match (matched, List.filter (fun (_, (tree, v, w)) -> not (stayed c tree v w)) matched) with
+    | [ (i, (tree, v, w)) ], _ -> Within (Delta.elements [ (i, below c tree v w) ])
+    | _, [ (i, (_, _, w)) ] -> Within (Delta.elements [ (i, Is w) ])
+    | _ -> Is after)
+  | _ -> Is after
+
+and between c tree before after =
+  match (before, after) with
+  | None, None -> None
+  | Some _, None -> Some Delta.Gone
+  | None, Some v -> Some (New v)
+  | Some v, Some w -> if stayed c tree v w then None else Some (below c tree v w)
+
+let delta ?position t ~before ~after =
+  match t with
+  | Replacement _ -> None
+  | Pipeline _ -> Delta.between ~before ~after
+  | Operators named -> ( match below { doc = before; insert = false; matched = position } (Fields { named; matched = None }) before after with Within t -> Some t | _ -> None)
 
 (* ---- compiling --------------------------------------------------------------------------------------------- *)
 
@@ -300,7 +344,7 @@ let compile ?vars ?filters:(specs = []) (update : Bson.t) =
   match update with
   | Array stages ->
     if specs <> [] then refuse 9 "arrayFilters may not be specified for pipeline-style updates";
-    Pipeline (Aggregate.update ?vars stages)
+    Pipeline (Stage.update ?vars stages)
   | Document fields -> (
     let filters = filters specs in
     match fields with
