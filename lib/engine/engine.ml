@@ -718,8 +718,8 @@ let modify t ?tx c options =
 
 let set_validation t ?tx c v = if not (Bson.same (Validation.all v) (Validation.all c.Catalog.validation)) then modify t ?tx c (Validation.all v)
 
-let create_collection t ?tx (c : collection) ?validation ?(images = false) ?(kind = Kind.ordinary) () =
-  change t ?tx (fun w -> Collections.create t.write w c validation ~images kind);
+let create_collection t ?tx ?uuid (c : collection) ?validation ?(images = false) ?(kind = Kind.ordinary) () =
+  change t ?tx (fun w -> Collections.create t.write w c ?uuid validation ~images kind);
   watch_expiry t
 
 let cap t ?tx c ~size = change t ?tx (fun w -> Collections.cap t.write w c ~size)
@@ -765,6 +765,10 @@ let keep_log t reach =
 let sure t = catch_up t; Commits.sure t.commits
 let oplog_last ?tx t = match tx with None -> (sure t).place | Some _ -> reading t ?tx (fun w -> Oplog.last t.log w.txn)
 let oplog_first t = reading t (fun w -> Oplog.first t.log w.txn)
+
+let oplog_sizes t =
+  let documents, bytes = reading t (fun w -> Oplog.size t.log w.txn) in
+  { documents; weight = bytes; exact = true; bytes; index_bytes = [] }
 
 let settle t time = if not (Store.settle (store t) time) then submit t ~alone:true ignore
 

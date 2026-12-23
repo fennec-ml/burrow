@@ -193,9 +193,8 @@ let list_fields = Fields.[ ("cursor", Part (make [ ("batchSize", Count) ])); ("i
 
 let list ask =
   let name = Ask.collection ask in
-  let _, c = Ask.there ask name in
-  Ask.no_view ask c;
-  Batches.listed ask ~ns:(Ask.namespace ask name) (described c)
+  let of_collection () = let _, c = Ask.there ask name in Ask.no_view ask c; described c in
+  Batches.listed ask ~ns:(Ask.namespace ask name) (if Ask.is_log ask name then [] else of_collection ())
 
 let search _ = Refused.refuse 31082 "Burrow has no search indexes, which are a part of MongoDB Atlas"
 

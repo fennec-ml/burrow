@@ -48,6 +48,9 @@ val namespace : t -> string -> string
 val collection_name : t -> Bson.t option -> string
 (** @raise Query.Refused.Refused (73) if it is none that a collection can have *)
 
+val is_log : t -> string -> bool
+(** Whether it is [local.oplog.rs], which there is as soon as a replica set has begun; see {!Derived}. *)
+
 val to_write : t -> string -> string
 (** For a collection that is written to.
     @raise Query.Refused.Refused (73) for the names that MongoDB keeps for itself, and those with a [$] *)

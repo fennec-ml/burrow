@@ -1,5 +1,5 @@
 let names =
-  [ (1, "InternalError"); (2, "BadValue"); (4, "NoSuchKey"); (5, "GraphContainsCycle"); (6, "HostUnreachable"); (7, "HostNotFound"); (9, "FailedToParse");
+  [ (1, "InternalError"); (2, "BadValue"); (4, "NoSuchKey"); (5, "GraphContainsCycle"); (6, "HostUnreachable"); (7, "HostNotFound"); (8, "UnknownError"); (9, "FailedToParse");
     (11, "UserNotFound"); (12, "UnsupportedFormat"); (13, "Unauthorized"); (14, "TypeMismatch"); (15, "Overflow"); (16, "InvalidLength");
     (17, "ProtocolError"); (18, "AuthenticationFailed"); (20, "IllegalOperation"); (22, "InvalidBSON"); (23, "AlreadyInitialized"); (24, "LockTimeout");
     (26, "NamespaceNotFound"); (27, "IndexNotFound"); (28, "PathNotViable"); (31, "RoleNotFound"); (34, "CannotBackfillArray"); (38, "FileNotOpen");

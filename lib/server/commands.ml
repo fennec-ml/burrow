@@ -91,7 +91,8 @@ let collections =
     command "compact" Writes Care.compact_fields Care.compact;
     command "planCacheClear" Writes Care.plan_fields Care.forget_plans;
     command "fsync" Reads ~admin:true Care.sync_fields Care.sync;
-    command "fsyncUnlock" Reads ~admin:true [] Care.unlock ]
+    command "fsyncUnlock" Reads ~admin:true [] Care.unlock;
+    command "applyOps" Writes ~about:Applying.databases [ ("applyOps", List); ("allowAtomic", Flag); ("bypassDocumentValidation", Truth) ] Applying.run ]
 
 let sessions =
   let ends = Fields.[ ("recoveryToken", Any) ] in

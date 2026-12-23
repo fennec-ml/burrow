@@ -12,6 +12,7 @@
   test_login
   test_long
   test_mongosh
+  test_oplog
   test_profiler
   test_replication
   test_refusals

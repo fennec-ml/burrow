@@ -150,9 +150,11 @@ let create (ask : Ask.t) =
   in
   let e = Ask.engine ask and tx = Ask.tx ask in
   not_in_a_transaction ask kind;
+  (* no client can say one, but {!Applying} does *)
+  let uuid = match Bson.get cmd "uuid" with Some (Binary { data; _ }) when String.length data = 16 -> Some data | _ -> None in
   (match (Engine.collection_opt e ?tx name, kind) with
    | Some _, _ when ask.place <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
    | Some there, _ -> if not (has_these_options there) then refuse_another ask there ~wanted:kind
    | None, View view -> check_view ask name view; Engine.create_collection e (Engine.collection e name) ~kind ()
-   | None, _ -> Engine.create_collection e ?tx (Engine.collection e name) ?validation:(validation ()) ~images ~kind ());
+   | None, _ -> Engine.create_collection e ?tx ?uuid (Engine.collection e name) ?validation:(validation ()) ~images ~kind ());
   []

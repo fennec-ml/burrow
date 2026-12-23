@@ -71,6 +71,18 @@ when the program starts. MongoDB's C driver is built in: nothing has to be there
 that Burrow does with them: no option is passed over in silence. It is one node, without sharding and elections. What needs those needs
 a MongoDB server, which is why the address is all that changes.
 
+## A server of its own
+
+```
+burrow --dbpath /var/lib/burrow
+docker run -d -p 27017:27017 -v data:/data/db ghcr.io/fennec-ml/burrow
+```
+
+The program `burrow` takes the place of a `mongod`. It has the options, the configuration file, the users, the log and the exit codes of one, so `mongosh`,
+drivers, `mongodump`, Docker Compose, Testcontainers, `mongodb-memory-server` and Meteor stay as they are. It is one file of 11 MB for Linux and macOS, answers
+14 ms after its start, and idles with 14 MB of memory. A page of the [documentation](https://ocaml.org/p/burrow/latest/doc/server.html) says how to change over, and
+what is different.
+
 ## How fast
 
 One operation on 20 000 documents with four indexes, in microseconds on an Apple M5 with other programs running. `mongod` runs on the
@@ -113,6 +125,7 @@ All of it together is 147 KB when compressed, and a test keeps it there.
 | `burrow.db` | `Burrow_db`: one database for every address. Most programs need only this. |
 | `burrow` | `Burrow.Engine`: the database on disk, with all that only it can do. |
 | `burrow.server` | `Burrow_server`: MongoDB's protocol in front of it. |
+| the program `burrow` | A server of its own, in the place of a `mongod`. |
 | `burrow-mongoc` | `Burrow_mongoc`: MongoDB servers, and a `mongod` for tests that ends with the program. |
 
 OCaml 5.2 or later, on Linux and macOS. The [documentation](https://ocaml.org/p/burrow/latest/doc) has a page on operation, and

@@ -15,6 +15,7 @@ MongoDB's documents, queries and live queries inside your program. The
 
 - {!Burrow.Engine}: the database on disk, with copies, sizes, the log and what a query costs. {!Burrow.Databases} has a directory of them.
 - {!Burrow_server}: lets [mongosh] and drivers in.
+- {!page-server}: the same as a program of its own, in the place of a [mongod].
 - {!page-operation}: what to know before it holds data that matters.
 
 {1 What is refused}
