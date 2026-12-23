@@ -430,7 +430,7 @@ let first ~vars ?(sort = Bson.Document []) (find : Aggregate.find) =
 (* One collation is for all that is read, whatever the other collections have. *)
 let rec aggregate_over ?most ~(vars : Vars.t) ?into (w : _ Catalog.work) catalog docs pipeline =
   let vars = { Vars.none with collation = vars.collation; said = true } in
-  let other name = Option.map (fun c -> ignore (Views.vars w c vars); Views.below catalog w c) (Catalog.existing ~within:w catalog name) in
+  let other name = Option.map (fun c -> ignore (Views.vars (Catalog.kind w c) c vars); Views.below catalog w c) (Catalog.existing ~within:w catalog name) in
   let read ?only name selector =
     let q = Observer.query ~vars (Backend.query ~selector ()) in
     let is_near = Option.is_some (Matcher.near q.selector) in

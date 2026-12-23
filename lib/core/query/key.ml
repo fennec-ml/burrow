@@ -234,7 +234,7 @@ let id =
     unique = false; prepare_unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; text = None; options = [];
     hidden = false; background = None; collation = None }
 
-let id_in ?(name = id.name) collation = { id with name; collation }
+let id_in ?name collation = if name = None && collation = None then id else { id with name = Option.value ~default:id.name name; collation }
 
 let is_unique t = t.unique || t.name = id.name
 let guards t = is_unique t || t.prepare_unique

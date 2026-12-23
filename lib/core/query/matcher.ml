@@ -121,27 +121,37 @@ let opens = function Exists | Size _ | Element _ | Place _ | Near _ -> false | _
 
 (* ---- texts in the order of a collation ------------------------------------------- *)
 
-let sorted values = Array.of_list (List.sort_uniq Bson.compare values)
+let equal v = Eq v
 
-let collated collation c =
-  let with_keys key = function
-    | Eq v -> Eq (key v)
-    | Lt v -> Lt (key v)
-    | Lte v -> Lte (key v)
-    | Gt v -> Gt (key v)
-    | Gte v -> Gte (key v)
-    | In (values, patterns) -> In (sorted (List.map key (Array.to_list values)), patterns)
-    | c -> c
-  in
-  let has_text = function
-    | Eq v | Lt v | Lte v | Gt v | Gte v -> Collation.has_text v
-    | In (values, _) -> Array.exists Collation.has_text values
-    | _ -> false
-  in
-  match collation with Some by when has_text c -> Collated { by; condition = c; keys = with_keys (Collation.value collation) c } | _ -> c
+let compared collation make v =
+  match collation with
+  | Some by when Collation.has_text v -> Collated { by; condition = make v; keys = make (Collation.value collation v) }
+  | _ -> make v
+
+(* Of several that the collation takes for the same the first one is there. *)
+let one_of collation values patterns =
+  match collation with
+  | Some by when List.exists Collation.has_text values ->
+    let keyed = List.stable_sort (fun (a, _) (b, _) -> Bson.compare a b) (List.map (fun v -> (Collation.value collation v, v)) values) in
+    let add all (key, v) = match all with (last, _) :: _ when Bson.equal last key -> all | _ -> (key, v) :: all in
+    let keys, values = List.split (List.rev (List.fold_left add [] keyed)) in
+    Collated { by; condition = In (Array.of_list values, patterns); keys = In (Array.of_list keys, patterns) }
+  | _ -> In (Array.of_list (List.sort_uniq Bson.compare values), patterns)
 
 (* as it was written, and by what it compares *)
 let written = function Collated { by; condition; _ } -> (condition, Some by) | c -> (c, None)
+
+(* Values with the sort keys of a collation in the place of their texts are asked with those of the same one, and else for nothing that is
+   about texts. *)
+let of_keys collation c =
+  match c with
+  | Collated { keys = In (_, _ :: _); _ } -> None
+  | Collated { by; keys; _ } -> if Collation.same collation (Some by) then Some keys else None
+  | _ when Option.is_none collation -> Some c
+  | Regex _ | In (_, _ :: _) -> None
+  | Eq v | Lt v | Lte v | Gt v | Gte v when Collation.has_text v -> None
+  | In (values, _) when Array.exists Collation.has_text values -> None
+  | c -> Some c
 
 (* ---- what MongoDB makes of a selector before it asks ----------------------------
 
@@ -151,11 +161,12 @@ let written = function Collated { by; condition; _ } -> (condition, Some by) | c
 let rec simplify node =
   match node with
   | Field (path, c) -> (
-    match (foregone c, written c) with
+    match (foregone c, c) with
     | Some true, _ -> And []
     | Some false, _ -> Or []
-    | None, (In ([| v |], []), collation) -> Field (path, collated collation (Eq v))
-    | None, (In ([||], [ p ]), _) -> Field (path, Regex p)
+    | None, In ([| v |], []) -> Field (path, Eq v)
+    | None, Collated { by; condition = In ([| v |], []); _ } -> Field (path, compared (Some by) equal v)
+    | None, In ([||], [ p ]) -> Field (path, Regex p)
     | None, _ -> node)
   | And l -> (
     let others, ands = List.partition_map (fun n -> match simplify n with And l -> Right l | n -> Left n) l in
@@ -171,7 +182,7 @@ let rec simplify node =
       let conditions = List.filter_map (function Field (_, c) -> Some (written c) | _ -> None) l in
       let values = List.filter_map (function Eq v, _ -> Some v | _ -> None) conditions in
       let patterns = List.filter_map (function Regex p, _ -> Some p | _ -> None) conditions in
-      simplify (Field (path, collated (List.find_map snd conditions) (In (sorted values, patterns))))
+      simplify (Field (path, one_of (List.find_map snd conditions) values patterns))
     | l -> if List.exists (function And [] -> true | _ -> false) l then And [] else Or l)
   | Nor l -> ( match simplify (Or l) with And [] -> Or [] | Or [] -> And [] | _ -> node)
   | Text _ | Doc _ -> node
@@ -231,7 +242,7 @@ let regex all =
   in
   match pattern with Some p -> Schema.pattern ~options p | None -> refuse 2 "$options needs a $regex"
 
-let in_ (v : Bson.t) =
+let in_ collation (v : Bson.t) =
   match v with
   | Array l ->
     let values, patterns =
@@ -243,7 +254,7 @@ let in_ (v : Bson.t) =
           | v -> Left v)
         l
     in
-    In (sorted values, patterns)
+    one_of collation values patterns
   | _ -> refuse 2 "$in needs an array"
 
 let mod_ (v : Bson.t) =
@@ -277,22 +288,19 @@ let rec condition (vars : Vars.t) (v : Bson.t) =
     [ Near (Geo.centre ~all (name, v)) ]
   | Document operators when is_operators v -> List.concat_map (operator vars operators) operators
   | Regex { pattern; options } -> Pace.now (); [ Regex (Pattern.compile ~options pattern) ]
-  | v -> [ equal vars v ]
-
-and equal vars v = collated vars.collation (Eq v)
+  | v -> [ compared vars.collation equal v ]
 
 and operator vars all (name, (v : Bson.t)) =
-  let collated = collated vars.collation in
-  let bound c = match v with Regex _ -> refuse 2 "Can't have RegEx as arg to %s" name | _ -> [ collated c ] in
+  let bound make = match v with Regex _ -> refuse 2 "Can't have RegEx as arg to %s" name | v -> [ compared vars.collation make v ] in
   match name with
-  | "$eq" -> [ equal vars v ]
-  | "$ne" -> [ Not (bound (Eq v)) ]
-  | "$gt" -> bound (Gt v)
-  | "$gte" -> bound (Gte v)
-  | "$lt" -> bound (Lt v)
-  | "$lte" -> bound (Lte v)
-  | "$in" -> [ collated (in_ v) ]
-  | "$nin" -> [ Not [ collated (in_ v) ] ]
+  | "$eq" -> [ compared vars.collation equal v ]
+  | "$ne" -> [ Not (bound equal) ]
+  | "$gt" -> bound (fun v -> Gt v)
+  | "$gte" -> bound (fun v -> Gte v)
+  | "$lt" -> bound (fun v -> Lt v)
+  | "$lte" -> bound (fun v -> Lte v)
+  | "$in" -> [ in_ vars.collation v ]
+  | "$nin" -> [ Not [ in_ vars.collation v ] ]
   | "$exists" -> if Expr.truthy v then [ Exists ] else [ Not [ Exists ] ]
   | "$not" -> (
     match v with
@@ -318,7 +326,7 @@ and operator vars all (name, (v : Bson.t)) =
         (function
           | Bson.Document ((k, _) :: _) when List.mem k of_field -> refuse 2 "no $ expressions in $all"
           | Regex _ as v -> condition vars v
-          | v -> [ equal vars v ])
+          | v -> [ compared vars.collation equal v ])
         l
     | _ -> refuse 2 "$all needs an array")
   | "$elemMatch" -> (
@@ -391,7 +399,7 @@ and clause ~nested vars (name, (v : Bson.t)) =
     | _ -> refuse 2 "$sampleRate needs a number from 0 to 1")
   | "$where" -> refuse 2 "$where runs JavaScript, which is not supported; $expr does most of what it is for"
   | "$text" -> Text (Text_index.asked v)
-  | "$ref" | "$id" | "$db" -> Field (name, equal vars v)
+  | "$ref" | "$id" | "$db" -> Field (name, compared vars.collation equal v)
   | _ when Bson.is_operator_key name ->
     refuse 2 "unknown top level operator: %s. If you have a field name that starts with a '$' symbol, consider using $getField or $setField." name
   | _ -> field ()
@@ -480,15 +488,11 @@ let node t = t.node
 let simplified t = simplify t.node
 
 let values ?collation c =
-  let is_other v = Option.is_some collation && Collation.has_text v in
-  let all = function Eq v -> Some [ v ] | In (values, []) -> Some (Array.to_list values) | _ -> None in
-  match c with
-  | Collated { by; keys; _ } -> if Collation.same collation (Some by) then all keys else None
-  | c -> ( match all c with Some values when List.exists is_other values -> None | values -> values)
+  match of_keys collation c with Some (Eq v) -> Some [ v ] | Some (In (values, [])) -> Some (Array.to_list values) | _ -> None
 
 let id ?collation t =
   match simplified t with
-  | Field ("_id", c) -> ( match values ?collation c with Some [ (Null | Array _) ] -> None | Some [ v ] -> Some v | _ -> None)
+  | Field ("_id", c) -> ( match of_keys collation c with Some (Eq (Null | Array _)) -> None | Some (Eq v) -> Some v | _ -> None)
   | _ -> None
 
 (* whether there are so many conditions that others have to go on in between *)

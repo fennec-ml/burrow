@@ -109,9 +109,12 @@ val vouched : string list -> t -> t
 (** For documents that come from an index of the shapes in these fields, which has refused what is none: then {!test} says so, and lib/raw
     need not doubt them. *)
 
+val of_keys : Collation.t option -> condition -> condition option
+(** The condition for values as an index with this collation has them, which are their sort keys instead of texts. [None] if it is about
+    texts and they are compared by something else. *)
+
 val values : ?collation:Collation.t -> condition -> Bson.t list option
-(** Those that it lets through and no others, if it names them: as an index with this collation has them. [None] too for a text that is
-    compared by another one, for then others are equal to it. *)
+(** Those that it lets through and no others, if it names them, as {!of_keys} has it. *)
 
 val id : ?collation:Collation.t -> t -> Bson.t option
 (** The [_id] that it asks for, if it asks for nothing else, as {!values} has it. [collation] is the one of the collection. *)
