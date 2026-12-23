@@ -209,7 +209,7 @@ let target to_ =
   | _, Some number -> known 9 (fun (_, n) -> n = number)
   | _, None -> wrong 9
 
-(* one of the values that are allowed; [wrong] if it is of another kind, and [unknown] if it is none of them *)
+(* one of the values that are allowed; [wrong] is the number if it is of another kind, and [unknown] if it is none of them *)
 let choice ~wrong ~unknown name read allowed v =
   let refused code = needs code "$convert" (Printf.sprintf "another '%s'" name) v in
   if nothing v then None else match read v with Some x -> if List.mem x allowed then Some x else refused unknown | None -> refused wrong
@@ -232,17 +232,21 @@ let convert c =
   let parts = named c ~not_object:9 ~unknown:9 [ "input"; "to"; "format"; "base"; "byteOrder"; "onError"; "onNull" ] in
   let input = need c 9 "input" parts and to_ = need c 9 "to" parts in
   let given name = part_or Null name parts in
+  let base = given "base" and format = given "format" and order = given "byteOrder" and on_null = given "onNull" in
   combine c (List.map snd parts) (fun env ->
       let to_ = value env to_ in
+      let v = value env input in
+      let base = value env base in
+      let format = value env format in
+      let order = value env order in
       let name = if nothing to_ then None else Some (target to_) in
-      match (value env input, name) with
-      | v, _ when nothing v -> value env (given "onNull")
-      | _, None -> Null
-      | v, Some name -> (
-        let choice ~wrong ~unknown name read allowed = choice ~wrong ~unknown name read allowed (value env (given name)) in
-        let base = choice ~wrong:3501300 ~unknown:3501301 "base" Num.to_int32 [ 2; 8; 10; 16 ] in
-        let format = choice ~wrong:4341114 ~unknown:4341125 "format" a_text [ "auto"; "base64"; "base64url"; "hex"; "utf8"; "uuid" ] in
-        let big_endian = choice ~wrong:9130001 ~unknown:9130002 "byteOrder" a_text [ "little"; "big" ] = Some "big" in
+      match name with
+      | _ when nothing v -> value env on_null
+      | None -> Null
+      | Some name -> (
+        let base = choice ~wrong:3501300 ~unknown:3501301 "base" Num.to_int32 [ 2; 8; 10; 16 ] base in
+        let format = choice ~wrong:4341114 ~unknown:4341125 "format" a_text [ "auto"; "base64"; "base64url"; "hex"; "utf8"; "uuid" ] format in
+        let big_endian = choice ~wrong:9130001 ~unknown:9130002 "byteOrder" a_text [ "little"; "big" ] order = Some "big" in
         let how = { base; format; big_endian; subtype = (fun () -> subtype to_) } in
         try conversion name how v with Unfit -> ( match part "onError" parts with Some e -> value env e | None -> refused v name)))
 

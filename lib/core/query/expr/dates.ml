@@ -54,8 +54,9 @@ let part_of_date read c =
 let part_of_time read = part_of_date (fun zone ms -> int (read (Calendar.parts zone ms)))
 
 let to_parts c =
-  let parts = named c ~not_object:40524 ~unknown:40520 [ "date"; "timezone"; "iso8601" ] in
-  let date = need c 40522 "date" parts and zone = zone c parts in
+  let parts = named c ~needed:[ (40522, "date") ] ~not_object:40524 ~unknown:40520 [ "date"; "timezone"; "iso8601" ] in
+  let date = get "date" parts and zone = zone c parts in
+  unless_null parts "timezone" @@ fun () ->
   let iso env =
     match part "iso8601" parts with
     | None -> false
@@ -77,12 +78,13 @@ let to_parts c =
 
 let from_parts c =
   let natural = [ "year"; "month"; "day" ] and iso = [ "isoWeekYear"; "isoWeek"; "isoDayOfWeek" ] in
-  let parts = named c ~not_object:40519 ~unknown:40518 (natural @ iso @ [ "hour"; "minute"; "second"; "millisecond"; "timezone" ]) in
-  let has name = List.mem_assoc name parts in
+  let written = unread c ~not_object:40519 ~unknown:40518 (natural @ iso @ [ "hour"; "minute"; "second"; "millisecond"; "timezone" ]) in
+  let has name = List.mem_assoc name written in
   let is_iso = not (has "year") in
   if is_iso && not (has "isoWeekYear") then refuse 40516 "%s needs 'year' or 'isoWeekYear'" c.op;
   if List.exists has (if is_iso then natural else iso) then refuse (if is_iso then 40525 else 40489) "%s mixes days of a month with days of a week" c.op;
   let year, month, day = if is_iso then ("isoWeekYear", "isoWeek", "isoDayOfWeek") else ("year", "month", "day") in
+  let parts = List.map (fun (name, e) -> (name, build c e)) written in
   let zone = zone c parts in
   unless_null parts "timezone" @@ fun () ->
   let number ?(default = 1) name =
@@ -101,7 +103,7 @@ let from_parts c =
       let hour = hour env in
       let minute = minute env in
       let second = second env in
-      let millisecond = limited (millisecond env) in
+      let millisecond = millisecond env in
       let zone = zone env in
       let y = year' env in
       let month = month env in
@@ -110,19 +112,22 @@ let from_parts c =
       let days = (if is_iso then Calendar.days_of_iso else Calendar.days_of) (Int64.to_int y) month day in
       let minutes = (((days * 24) + hour) * 60) + minute in
       let seconds = limited (Int64.add (Int64.mul (Int64.of_int minutes) 60L) second) in
-      Date (Calendar.global zone (Int64.add (Int64.mul seconds 1000L) millisecond)))
+      Date (Calendar.global zone (Int64.add (Int64.mul seconds 1000L) (limited millisecond))))
 
 (* ---- dates and text -------------------------------------------------------------------------- *)
 
 (* for those in which something else is said for a null: [None] is one *)
 let option read env = match read env with v -> Some v | exception Exit -> None
 
+(* A format is not read beforehand, but not for each date again if it is constant. *)
+let reading_format t code op read = option (prepared [ t ] (fun env -> read (text code op "a string as 'format'" (given (value env t)))))
+
 let to_string c =
-  let parts = named c ~not_object:18629 ~unknown:18534 [ "date"; "format"; "timezone"; "onNull" ] in
-  let date = need c 18628 "date" parts and zone = option (zone c parts) and on_null = part_or Null "onNull" parts in
+  let parts = named c ~needed:[ (18628, "date") ] ~not_object:18629 ~unknown:18534 [ "date"; "format"; "timezone"; "onNull" ] in
+  let date = get "date" parts and zone = option (zone c parts) and on_null = part_or Null "onNull" parts in
   let format =
     match part "format" parts with
-    | Some t -> option (reading c parts t (fun v -> Date_text.format (text 18533 c.op "a string as 'format'" v)))
+    | Some t -> reading_format t 18533 c.op Date_text.format
     | None ->
       let local = Date_text.format "%Y-%m-%dT%H:%M:%S.%L" in
       fun _ -> Some (fun zone ms -> if zone == Calendar.utc then Date_text.iso ms else local zone ms)
@@ -136,11 +141,12 @@ let to_string c =
       | _ -> Null)
 
 let from_string c =
-  let parts = named c ~not_object:40540 ~unknown:40541 [ "dateString"; "format"; "timezone"; "onNull"; "onError" ] in
-  let source = need c 40542 "dateString" parts and zone = option (zone c parts) and on_null = part_or Null "onNull" parts in
+  let names = [ "dateString"; "format"; "timezone"; "onNull"; "onError" ] in
+  let parts = named c ~needed:[ (40542, "dateString") ] ~not_object:40540 ~unknown:40541 names in
+  let source = get "dateString" parts and zone = option (zone c parts) and on_null = part_or Null "onNull" parts in
   let read =
     match part "format" parts with
-    | Some t -> option (reading c parts t (fun v -> Date_text.read_format (text 40684 c.op "a string as 'format'" v)))
+    | Some t -> reading_format t 40684 c.op Date_text.read_format
     | None -> fun _ -> Some Date_text.read
   in
   let failed env v = match part "onError" parts with Some t -> value env t | None -> refuse 241 "this is no date: %s" (Bson.to_string v) in
@@ -176,10 +182,9 @@ let add c =
       | Some n -> if n = Int64.min_int then wrong 6045000 else Date (Calendar.add zone unit (Int64.neg n) ms))
 
 let diff c =
-  let parts = named c ~not_object:5166301 ~unknown:5166302 [ "startDate"; "endDate"; "unit"; "timezone"; "startOfWeek" ] in
-  let start = need c 5166303 "startDate" parts in
-  let until = need c 5166304 "endDate" parts in
-  let unit = unit c parts (need c 5166305 "unit" parts) in
+  let needed = [ (5166303, "startDate"); (5166304, "endDate"); (5166305, "unit") ] in
+  let parts = named c ~needed ~not_object:5166301 ~unknown:5166302 [ "startDate"; "endDate"; "unit"; "timezone"; "startOfWeek" ] in
+  let start = get "startDate" parts and until = get "endDate" parts and unit = unit c parts (get "unit" parts) in
   unless_null parts "unit" @@ fun () ->
   let week_start = week_start c parts in
   unless_null parts "startOfWeek" @@ fun () ->
@@ -194,9 +199,9 @@ let diff c =
       Int64 (Calendar.diff zone unit ~week_start start (moment 5166307 c.op until)))
 
 let trunc c =
-  let parts = named c ~not_object:5439007 ~unknown:5439008 [ "date"; "unit"; "binSize"; "timezone"; "startOfWeek" ] in
-  let given_date = need c 5439009 "date" parts in
-  let unit = unit c parts (need c 5439010 "unit" parts) in
+  let names = [ "date"; "unit"; "binSize"; "timezone"; "startOfWeek" ] in
+  let parts = named c ~needed:[ (5439009, "date"); (5439010, "unit") ] ~not_object:5439007 ~unknown:5439008 names in
+  let given_date = get "date" parts and unit = unit c parts (get "unit" parts) in
   unless_null parts "unit" @@ fun () ->
   let week_start = week_start c parts in
   unless_null parts "startOfWeek" @@ fun () ->

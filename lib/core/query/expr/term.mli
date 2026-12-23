@@ -135,32 +135,40 @@ val unary_or_null : (string -> Bson.t -> Bson.t) -> call -> t
 val binary : (string -> Bson.t -> Bson.t -> Bson.t) -> call -> t
 val binary_or_null : (string -> Bson.t -> Bson.t -> Bson.t) -> call -> t
 
-(** How MongoDB computes some constants among many arguments beforehand: those at the beginning, each run of them, or all, which then
-    come last. *)
-type order = From_the_left | In_order | In_any_order
+(** What MongoDB makes of many arguments beforehand, which the last digit of a sum shows, or the type of the smallest number. It
+    computes some of the constants: those at the beginning, each run of them, or all, which then come last. The last two also take
+    the arguments of the same operator among theirs for their own: [{$sum: [a, {$sum: [b, c]}]}] is [{$sum: [a, b, c]}]. *)
+type order = As_written | From_the_left | In_order | In_any_order
 
 val nary : order -> (string -> env -> t list -> Bson.t) -> call -> t
 
 (** {2 Arguments with names} *)
 
-val named : call -> not_object:int -> unknown:int -> string list -> (string * t) list
-(** The parts of [{$op: {input: …, as: …}}]. *)
+val named : ?needed:(int * string) list -> call -> not_object:int -> unknown:int -> string list -> (string * t) list
+(** The parts of [{$op: {input: …, as: …}}], which are refused with [unknown] if they have another name than these. Those that are
+    [needed] are looked for before any is read, and refused with their number if they are not there. *)
 
-val unread : call -> not_object:int -> unknown:int -> string list -> (string * Bson.t) list
+val unread : ?needed:(int * string) list -> call -> not_object:int -> unknown:int -> string list -> (string * Bson.t) list
 (** The same as they were written. *)
 
-val named_by : (string -> Bson.t -> 'a) -> call -> not_object:int -> unknown:int -> string list -> (string * 'a) list
+val named_by :
+  ?needed:(int * string) list -> (string -> Bson.t -> 'a) -> call -> not_object:int -> unknown:int -> string list -> (string * 'a) list
+
 val part : string -> (string * 'a) list -> 'a option
 
+val get : string -> (string * 'a) list -> 'a
+(** One that was [needed]. *)
+
 val need : call -> int -> string -> (string * 'a) list -> 'a
-(** Refused with that number if it is not there. *)
+(** One that is looked for after all have been read, and refused with that number if it is not there. *)
 
 val part_or : Bson.t -> string -> (string * t) list -> t
 
 (** {2 Variables} *)
 
 val check_name : ?own:bool -> string -> unit
-(** [own] ones are MongoDB's, and begin with a capital. *)
+(** Whether somebody may call a variable so. MongoDB's [own] ones begin with a capital; of them only [CURRENT] can be given
+    another value, which is where [$field] then begins. *)
 
 type variable
 

@@ -16,21 +16,22 @@ let element op a i =
 
 let slice c =
   let terms = between 2 3 c in
+  let array = List.hd terms and place = List.nth terms 1 and size = List.nth_opt terms 2 in
   combine c terms (fun env ->
       let cut l from n = Bson.Array (take n (drop (if from < 0 then List.length l + from else from) l)) in
-      match List.map (value env) terms with
-      | a :: n :: _ when nothing a || nothing n -> Null
-      | a :: n :: size -> (
+      let a = value env array in
+      let n = value env place in
+      if nothing a || nothing n then Null
+      else
         let l = elements 28724 c.op a in
         let n = small 28725 c.op "a place or a size" n in
-        match size with
-        | [] -> if n < 0 then cut l n (-n) else cut l 0 n
-        | v :: _ when nothing v -> Null
-        | v :: _ ->
+        match Option.map (value env) size with
+        | None -> if n < 0 then cut l n (-n) else cut l 0 n
+        | Some v when nothing v -> Null
+        | Some v ->
           let size = small 28727 c.op "a size" v in
           if size <= 0 then needs 28729 c.op "a positive size" v;
           cut l n size)
-      | _ -> Null)
 
 let index_of c =
   let terms = between 2 4 c in
@@ -41,8 +42,8 @@ let index_of c =
       match array env with
       | None -> Null
       | Some l ->
-        let wanted = value env (List.hd others) in
         let from, until = bounds c ~wrong:9711600 ~negative:9711601 env (List.tl others) in
+        let wanted = value env (List.hd others) in
         let rec go i = function x :: rest when i < until -> if compare x wanted = 0 then i else go (i + 1) rest | _ -> -1 in
         int (go from (drop from l)))
 
@@ -61,11 +62,14 @@ let most = 100 * 1024 * 1024
 
 let range c =
   let terms = between 2 3 c in
+  let first = List.hd terms and last = List.nth terms 1 and step = Option.value ~default:(Constant (Int 1)) (List.nth_opt terms 2) in
+  let number code v = small code c.op "whole numbers of 32 bits" v in
   combine c terms (fun env ->
-      let number code t = small code c.op "whole numbers of 32 bits" (value env t) in
-      let from = number 34443 (List.hd terms) in
-      let until = number 34445 (List.nth terms 1) in
-      let step = match drop 2 terms with [] -> 1 | t :: _ -> number 34447 t in
+      let from = value env first in
+      let until = value env last in
+      let from = number 34443 from in
+      let until = number 34445 until in
+      let step = number 34447 (value env step) in
       if step = 0 then refuse 34449 "%s in steps of 0" c.op;
       (* floats, since the distance can take more than the 32 bits of an int in JavaScript *)
       let size = Float.ceil ((float_of_int until -. float_of_int from) /. float_of_int step) in

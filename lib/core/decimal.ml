@@ -102,6 +102,7 @@ let trim_zeros ?(until = max_int) digits exp =
   let n, exp = go (String.length digits) exp in
   (String.sub digits 0 n, exp)
 
+(* Of a double that has more digits than that all the wanted ones are kept, also the zeros at their end; sixty tell whether it has. *)
 let of_float ?digits:(wanted = 15) f =
   if Float.is_nan f then Nan
   else
@@ -109,11 +110,12 @@ let of_float ?digits:(wanted = 15) f =
     if not (Float.is_finite f) then Infinity { neg }
     else if f = 0. then Finite { neg; digits = "0"; exp = 0 }
     else
-      let shown = Int.max wanted digits_kept in
+      let shown = if wanted < digits_kept then digits_kept else 60 in
       let s = Printf.sprintf "%.*e" (shown - 1) (Float.abs f) in
       let digits = String.sub s 0 1 ^ String.sub s 2 (shown - 1) in
       let exp = int_of_string (String.sub s (shown + 2) (String.length s - shown - 2)) - shown + 1 in
-      if wanted < digits_kept then make ~precision:wanted ~neg ~digits ~exp () else let digits, exp = trim_zeros digits exp in Finite { neg; digits; exp }
+      let digits, exp = if wanted < digits_kept then (digits, exp) else trim_zeros digits exp in
+      make ~precision:wanted ~neg ~digits ~exp ()
 
 let to_float = function
   | Nan -> Float.nan

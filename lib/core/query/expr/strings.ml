@@ -146,18 +146,17 @@ let replace ~all c =
   let what = need c 51748 "find" parts in
   let by = need c 51747 "replacement" parts in
   let places = prepared [ what ] (fun env -> places c.op (value env what)) in
-  let text code t env = match value env t with String _ as v -> v | v when nothing v -> Null | v -> needs code c.op "strings" v in
+  let check code v = match v with Bson.String _ -> () | v -> if not (nothing v) then needs code c.op "strings" v in
   Computed
     (fun env ->
-      let input = text 10503904 input env in
-      let is_given =
-        match value env what with
-        | String _ | Regex _ -> true
-        | v -> if nothing v then false else needs 10503903 c.op "a string or a regular expression to find" v
-      in
-      match (input, text 10503902 by env) with
-      | String s, String by when is_given ->
-        str (replaced s (match places env s with first :: _ when not all -> [ first ] | l -> l) by)
+      let input = value env input in
+      let what = value env what in
+      let by = value env by in
+      check 10503904 input;
+      (match what with Regex _ -> () | v -> check 10503903 v);
+      check 10503902 by;
+      match (input, by) with
+      | String s, String by when not (nothing what) -> str (replaced s (match places env s with first :: _ when not all -> [ first ] | l -> l) by)
       | _ -> Null)
 
 (* ---- trimming --------------------------------------------------------------------------- *)

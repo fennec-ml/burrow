@@ -64,7 +64,7 @@ let divide op a b =
   numeric 14 op a;
   numeric 14 op b;
   if not (truthy b) then refuse 2 "%s by zero" op;
-  if is_decimal a || is_decimal b then Num.(of_decimal (Decimal.div (to_decimal a) (to_decimal b))) else float (Num.to_float a /. Num.to_float b)
+  Num.over a b
 
 let modulo op a b =
   numeric 16611 op a;
@@ -126,14 +126,14 @@ let rounding mode floats c =
     | None, _ -> wrong (if Num.is_number v then 51082 else 16004)
   in
   let terms = between 1 2 c in
-  let places_term = match terms with [ _; p ] -> p | _ -> Constant (Int 0) in
-  map2 c
-    (fun v p ->
-      if nothing v then Bson.Null
+  let number = List.hd terms and to_places = Option.value ~default:(Constant (Int 0)) (List.nth_opt terms 1) in
+  combine c terms (fun env ->
+      let v = value env number in
+      if nothing v then Null
       else (
         numeric 51081 c.op v;
+        let p = value env to_places in
         if nothing p then Null else round_to mode floats c.op v (places p)))
-    (List.hd terms) places_term
 
 (* ---- powers and logarithms ----------------------------------------------------------------- *)
 
