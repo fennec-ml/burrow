@@ -44,14 +44,14 @@ let ask topic f =
   List.map (fun (q, answer) -> { asked = show q; mongod = expected show answer; burrow = said show (fun () -> f q) }) (questions topic)
 
 (* a small Linux does not know time zones by name, and a browser neither these nor the categories of letters *)
-let zones = lazy (match Query.Calendar.zone "Europe/Berlin" 0L with (_ : int64) -> true | exception Refused.Refused _ -> false)
+let zones = lazy (match Query.Calendar.zone "Europe/Berlin" with (_ : Query.Calendar.zone) -> true | exception Refused.Refused _ -> false)
 let categories = lazy (!Query.Pattern.categories "L" <> None)
 
 let mentions part r =
   let n = String.length part in
   List.exists (fun i -> String.sub r.asked i n = part) (List.init (max 0 (String.length r.asked - n + 1)) Fun.id)
 
-let answerable r = (Lazy.force zones || not (mentions "Europe/" r)) && (Lazy.force categories || not (mentions "\\p{" r || mentions "(*UCP)" r))
+let answerable r = (Lazy.force zones || not (mentions "Europe/" r || mentions "America/" r)) && (Lazy.force categories || not (mentions "\\p{" r || mentions "(*UCP)" r))
 
 (* every difference in one report, or nothing *)
 let differences rows =

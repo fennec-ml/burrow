@@ -38,18 +38,26 @@ let share op v =
 let percentiles c =
   let median = c.op = "$median" in
   let names = if median then [ "input"; "method" ] else [ "input"; "p"; "method" ] in
-  let parts = unread c ~needed:(List.map (fun name -> (40414, name)) names) ~not_object:(if median then 7436201 else 7436200) ~unknown:40415 names in
-  let way = match get "method" parts with String s -> s | v -> needs (if v = Null then 40414 else 14) c.op "a string as 'method'" v in
-  let input = build (late c) (get "input" parts) in
-  let ps, make =
-    if median then ([ 0.5 ], List.hd)
-    else
-      match build c (get "p" parts) with
-      | Constant (Array (_ :: _ as l)) -> (List.map (share c.op) l, fun l -> Bson.Array l)
-      | Constant v -> needs 7750301 c.op shares v
-      | Computed _ -> refuse 7750300 "%s needs constants as 'p'" c.op
+  let read name (e : Bson.t) =
+    match e with String _ | Null -> e | _ -> if name = "method" then needs 14 c.op "a string as 'method'" e else e
+  in
+  let parts = named_by read c ~not_object:(if median then 7436201 else 7436200) ~unknown:40415 names in
+  let input, p, way =
+    match (part "input" parts, (if median then Some (Bson.Array [ Float 0.5 ]) else part "p" parts), part "method" parts) with
+    | Some input, Some p, Some (String way) -> (input, p, way)
+    | _ -> refuse 40414 "%s needs %s" c.op (String.concat ", " names)
+  in
+  let input = build (late c) input in
+  let p = apart c (build c) p in
+  Option.iter raise p.failed;
+  let ps =
+    match p.term with
+    | Constant (Array (_ :: _ as l)) -> List.map (share c.op) l
+    | Constant v -> needs 7750301 c.op shares v
+    | Computed _ -> refuse 7750300 "%s needs constants as 'p'" c.op
   in
   if way <> "approximate" then refuse 2 "%s knows no method '%s'" c.op way;
+  let make = if median then List.hd else fun l -> Bson.Array l in
   Computed (fun env -> result (Fold.percentiles ps make) (fun add -> match value env input with Array l -> List.iter add l | v -> add v))
 
 let find : string -> (call -> t) option = function

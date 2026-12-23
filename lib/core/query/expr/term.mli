@@ -148,7 +148,8 @@ val nary : order -> (string -> env -> t list -> Bson.t) -> call -> t
 
 val named : ?needed:(int * string) list -> call -> not_object:int -> unknown:int -> string list -> (string * t) list
 (** The parts of [{$op: {input: …, as: …}}], which are refused with [unknown] if they have another name than these. Those that are
-    [needed] are looked for before any is read, and refused with their number if they are not there. *)
+    [needed] are looked for before any is read, and refused with their number if they are not there; then all are read in the order of
+    the names. *)
 
 val unread : ?needed:(int * string) list -> call -> not_object:int -> unknown:int -> string list -> (string * Bson.t) list
 (** The same as they were written. *)
