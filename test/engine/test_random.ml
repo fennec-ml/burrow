@@ -181,6 +181,12 @@ let run_one name indexes seed ~arrays =
             | 3 -> d [ ("$and", l [ next_page sort; selector 1 ]) ]
             | _ -> q
           in
+          let in_parts () =
+            let cursor = Engine.cursor db c ~sort ~skip ~limit q and size = 1 + Random.int 9 in
+            let rec go parts = if Engine.at_end cursor then List.concat (List.rev parts) else go (Engine.next cursor size :: parts) in
+            go []
+          in
+          compare_both "in parts" text (try_ in_parts) (try_ (fun () -> Engine.find db c ~sort ~skip ~limit q));
           compare_both "sorted"
             (Printf.sprintf "%s sort %s skip %d limit %d: %s" (Bson.to_string q) (Bson.to_string sort) skip limit (Bson.to_string (Engine.explain db ~sort ~limit c q)))
             (try_ (fun () -> Engine.find db c ~sort ~skip ~limit q))

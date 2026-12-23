@@ -235,7 +235,8 @@ val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** {3 In parts}
 
     For a result that should not be in memory all at once. In between nothing is held, others write, and what comes next is
-    as it is then: without what is gone meanwhile. If the whole collection is, that is refused (175). *)
+    as it is then: without what is gone meanwhile. If the whole collection is, that is refused (175). Through an index only the place in it is
+    kept, so that a document that is moved there meanwhile can come twice, or not at all, as with MongoDB. *)
 
 type cursor
 
