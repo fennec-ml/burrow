@@ -1,5 +1,7 @@
 exception Malformed of string
 
+external checksum : string -> int -> int = "burrow_checksum" [@@noalloc]
+
 type message = { id : int; command : (Bson.t, int * string) result; size : int; old : bool; no_reply : bool; goes_on : bool }
 
 let malformed why = raise (Malformed why)
@@ -46,7 +48,9 @@ let exhaust_allowed = 0x10000
 let unknown = 0xfffc
 
 let msg s flags =
-  let end_ = String.length s - if flags land has_checksum <> 0 then 4 else 0 in
+  let has_checksum = flags land has_checksum <> 0 in
+  let end_ = String.length s - if has_checksum then 4 else 0 in
+  if has_checksum && end_ <= header + 4 then refuse 51252 "Invalid message size for an OpMsg containing a checksum";
   let rec sections at body beside =
     if at = end_ then (body, beside)
     else
@@ -67,7 +71,11 @@ let msg s flags =
       | kind -> refuse 40432 "Unknown section kind %d" (Char.code kind)
   in
   match sections (header + 4) None [] with
-  | Some body, beside -> Bson.Document (List.fold_left add (Bson.fields body) (List.rev beside))
+  | Some body, beside ->
+    let fields = List.fold_left add (Bson.fields body) (List.rev beside) in
+    (* a mongod says what else is wrong with a message, and closes the connection if it is only this *)
+    if has_checksum && checksum s end_ <> int32 s end_ then malformed "a checksum that is not of these bytes";
+    Bson.Document fields
   | None, _ -> refuse 40587 "OP_MSG messages must have a body"
 
 (* what drivers sent until 2017 *)
