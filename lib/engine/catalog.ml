@@ -144,7 +144,7 @@ let open_ store =
     load t txn;
     t
   with
-  | t -> Store.commit store txn; t
+  | t -> ignore (Store.commit txn); t
   | exception e -> Store.abort txn; raise e
 
 let create t w c =

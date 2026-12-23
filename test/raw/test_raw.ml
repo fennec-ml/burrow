@@ -4,11 +4,11 @@ module L = Burrow_lmdb
 
 let with_table f =
   let dir = Filename.temp_dir "burrow-raw" "" in
-  let env = L.env_open dir ~flags:(L.no_sync lor L.no_tls) ~map_size:(Int64.shift_left 1L 32) ~max_dbs:4 ~max_readers:10 in
-  let txn = L.txn_begin env ~read_only:false in
+  let env = L.env_open dir ~map_size:(1 lsl 32) ~max_dbs:4 ~max_readers:10 ~syncs:false in
+  let txn = Option.get (L.write env) in
   let table = Option.get (L.dbi_open txn "t" ~create:true) in
   Fun.protect (fun () -> f txn table) ~finally:(fun () ->
-      L.txn_abort txn;
+      L.abort txn;
       L.env_close env;
       Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir);
       Unix.rmdir dir)

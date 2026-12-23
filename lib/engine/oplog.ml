@@ -31,7 +31,7 @@ let open_ ~keep store =
   let table = Store.db txn "_oplog" in
   let t = { table; keep; next = 1L } in
   resume t txn;
-  Store.commit store txn;
+  ignore (Store.commit txn);
   t
 
 let append t txn op ~ns ~id doc =
