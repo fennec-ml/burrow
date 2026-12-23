@@ -45,7 +45,10 @@ let set c =
   ignore (need c 4161102 "field" parts);
   let v = if given then need c 4161103 "value" parts else Constant missing in
   let input = need c 4161109 "input" parts in
-  let written = function Bson.String s -> s | v -> needs 4161107 c.op a_name v in
+  let written = function
+    | Bson.String s -> if Text.has s '\000' then refuse 9534700 "%s has a null byte in 'field'" c.op else s
+    | v -> needs 4161107 c.op a_name v
+  in
   let name =
     match List.assoc "field" (Bson.fields c.arg) with
     | String s when Bson.is_operator_key s ->

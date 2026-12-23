@@ -58,7 +58,9 @@ let concat op env terms =
 
 let is_in op v l = bool (List.exists (fun x -> compare v x = 0) (elements 40081 op l))
 
-let most = 100 * 1024 * 1024
+(* the bytes that MongoDB lets one array have, and what each number takes of them *)
+let room = 100. *. 1024. *. 1024.
+let of_numbers n = (16. *. n) +. 40.
 
 let range c =
   let terms = between 2 3 c in
@@ -73,7 +75,7 @@ let range c =
       if step = 0 then refuse 34449 "%s in steps of 0" c.op;
       (* floats, since the distance can take more than the 32 bits of an int in JavaScript *)
       let size = Float.ceil ((float_of_int until -. float_of_int from) /. float_of_int step) in
-      if (16. *. size) +. 40. > float_of_int most then refuse 146 "%s would have %.0f numbers" c.op size;
+      if of_numbers size > room then refuse 146 "%s would have %.0f numbers" c.op size;
       let rec down i l = if i < 0 then l else down (i - 1) (int (from + (i * step)) :: l) in
       Array (down (int_of_float size - 1) []))
 
@@ -90,7 +92,7 @@ let zip c =
   if defaults <> [] && List.compare_lengths defaults inputs <> 0 then refuse 34467 "%s needs as many 'defaults' as 'inputs'" c.op;
   let is_empty l = l = [] in
   let others = if defaults = [] then List.map (fun _ -> Constant Bson.Null) inputs else defaults in
-  let rec go env lists =
+  let[@tail_mod_cons] rec go env lists =
     if if longest then List.for_all is_empty lists else List.exists is_empty lists then []
     else
       let row = List.map2 (fun l other -> match l with v :: _ -> v | [] -> value env other) lists others in

@@ -97,8 +97,9 @@ let from_parts c =
   in
   (* MongoDB counts microseconds here *)
   let limited n = if n > 9_223_372_036_854_775L || n < -9_223_372_036_854_775L then refuse 159 "%s gives a date that is out of range" c.op else n in
-  let hour = small ~default:0 "hour" and minute = small ~default:0 "minute" and second = number ~default:0 "second" and millisecond = number ~default:0 "millisecond" in
   let year' = number year and month = small month and day = small day in
+  let hour = small ~default:0 "hour" and minute = small ~default:0 "minute" in
+  let second = number ~default:0 "second" and millisecond = number ~default:0 "millisecond" in
   computed c parts (fun env ->
       let hour = hour env in
       let minute = minute env in

@@ -30,7 +30,6 @@ let concat op env terms =
   match texts terms with l -> str (String.concat "" l) | exception Exit -> Null
 
 let changed f = unary (fun op v -> str (f (text op v)))
-let sign n = int (if n < 0 then -1 else if n > 0 then 1 else 0)
 let any_case = binary (fun op a b -> let a = String.uppercase_ascii (text op a) in sign (String.compare a (String.uppercase_ascii (text op b))))
 let length code f = unary (fun op v -> match v with String s -> int (f s) | v -> needs code op "a string" v)
 
@@ -179,7 +178,9 @@ let trim ~left ~right c =
   combine c [ input; chars ] (fun env ->
       match value env input with
       | String s -> (
-        match value env chars with String chars -> str (trimmed ~left ~right chars s) | v when nothing v -> Null | v -> needs 50700 c.op "a string as 'chars'" v)
+        match value env chars with
+        | String chars -> str (trimmed ~left ~right chars s)
+        | v -> if nothing v then Null else needs 50700 c.op "a string as 'chars'" v)
       | v when nothing v -> Null
       | v -> needs 50699 c.op "a string" v)
 

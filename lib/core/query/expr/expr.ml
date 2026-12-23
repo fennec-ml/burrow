@@ -84,7 +84,9 @@ let array terms =
 
 let operator op =
   let rec first = function [] -> None | find :: rest -> ( match find op with None -> first rest | found -> found) in
-  first [ Arithmetic.find; Logic.find; Strings.find; Regexes.find; Types.find; Convert.find; Objects.find; Arrays.find; Loops.find; Sets.find; Gather.find; Dates.find; Hashes.find; Vectors.find; Fresh.find ]
+  first
+    [ Arithmetic.find; Logic.find; Strings.find; Regexes.find; Types.find; Convert.find; Objects.find; Arrays.find; Loops.find; Sets.find; Gather.find; Dates.find;
+      Hashes.find; Vectors.find; Fresh.find ]
 
 let rec build scope e = match term scope e with Constant v when scope.late -> Computed (fun _ -> v) | t -> t
 

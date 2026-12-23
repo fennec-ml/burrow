@@ -15,6 +15,7 @@ let kind v = if v == missing then "missing" else Schema.type_name v
 let bool b = Bson.Bool b
 let str s = Bson.String s
 let int n = Bson.Int n
+let sign n = int (if n < 0 then -1 else if n > 0 then 1 else 0)
 
 let truthy v =
   match (v : Bson.t) with

@@ -27,6 +27,9 @@ val bool : bool -> Bson.t
 val str : string -> Bson.t
 val int : int -> Bson.t
 
+val sign : int -> Bson.t
+(** -1, 0 or 1. *)
+
 val truthy : Bson.t -> bool
 (** Everything but false, zero, null and {!missing}. *)
 

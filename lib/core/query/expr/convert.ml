@@ -73,12 +73,18 @@ let rec text how (v : Bson.t) =
   | Max_key, _ -> "MaxKey"
 
 and json (v : Bson.t) =
-  let plain = match v with Float f -> Float.is_finite f | Decimal128 _ -> ( match Bson.decimal v with Finite _ -> true | _ -> false) | Null | Bool _ -> true | v -> Num.is_whole v in
+  let is_plain =
+    match v with
+    | Null | Bool _ -> true
+    | Float f -> Float.is_finite f
+    | Decimal128 _ -> ( match Bson.decimal v with Finite _ -> true | _ -> false)
+    | v -> Num.is_whole v
+  in
   match v with
   | Array l -> "[" ^ String.concat "," (List.map json l) ^ "]"
   (* MongoDB does not look at what is in a name *)
   | Document d -> "{" ^ String.concat "," (List.map (fun (name, v) -> "\"" ^ name ^ "\":" ^ json v) d) ^ "}"
-  | v -> if plain then text plainly v else quoted (text { plainly with format = Some "auto" } v)
+  | v -> if is_plain then text plainly v else quoted (text { plainly with format = Some "auto" } v)
 
 (* A number keeps its text, behind a byte that no string has in it: {!Json.Number} does not tell 1 from 1.0. *)
 let number s = Json.String ("\255" ^ s)

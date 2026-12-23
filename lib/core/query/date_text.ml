@@ -95,6 +95,12 @@ let accept r chars = r.at < String.length r.text && Text.has chars r.text.[r.at]
 let rec skip r chars = if accept r chars then skip r chars
 let expect r chars = if not (accept r chars) then raise_notrace Unlike
 
+(* also the two that break no line, which JavaScript writes before AM and PM *)
+let rec blanks r =
+  let is_here s = Text.is_at r.text s r.at in
+  let size = if is_here " " || is_here "\t" then 1 else if is_here "\u{a0}" then 2 else if is_here "\u{202f}" then 3 else 0 in
+  if size > 0 then begin r.at <- r.at + size; blanks r end
+
 (* so many digits, as long as they make no more than [top] *)
 let number ?(least = 1) ?(top = max_int) most r =
   let from = r.at in
@@ -131,10 +137,11 @@ let month_name r =
 
 (* The names that clocks had since 1970 for so many seconds, as MongoDB knows them: Korea was half an hour behind once. *)
 let zones =
-  [ (0, "utc gmt wet uct"); (3600, "cet bst met west wat"); (7200, "cest eet mest cat sast ist wast"); (10800, "msk eest idt eat"); (14400, "msd"); (18000, "pkt");
-    (21600, "pkst"); (25200, "wib"); (28800, "hkt awst wita"); (30600, "kst"); (32400, "jst wit hkst awdt"); (34200, "acst"); (36000, "aest chst gst kdt jdt");
-    (37800, "acdt"); (39600, "aedt"); (43200, "nzst"); (46800, "nzdt"); (-9052, "ndt"); (-10800, "adt"); (-12600, "nst"); (-14400, "ast edt"); (-18000, "est cdt");
-    (-21600, "cst mdt"); (-25200, "mst pdt"); (-28800, "pst akdt"); (-32400, "akst"); (-34200, "hdt"); (-36000, "hst"); (-39600, "sst") ]
+  [ (0, "utc gmt wet uct"); (3600, "cet bst met west wat"); (7200, "cest eet mest cat sast ist wast"); (10800, "msk eest idt eat");
+    (14400, "msd"); (18000, "pkt"); (21600, "pkst"); (25200, "wib"); (28800, "hkt awst wita"); (30600, "kst"); (32400, "jst wit hkst awdt");
+    (34200, "acst"); (36000, "aest chst gst kdt jdt"); (37800, "acdt"); (39600, "aedt"); (43200, "nzst"); (46800, "nzdt"); (-9052, "ndt");
+    (-10800, "adt"); (-12600, "nst"); (-14400, "ast edt"); (-18000, "est cdt"); (-21600, "cst mdt"); (-25200, "mst pdt"); (-28800, "pst akdt");
+    (-32400, "akst"); (-34200, "hdt"); (-36000, "hst"); (-39600, "sst") ]
 
 (* also the letters of the hours, of which [J] is none *)
 let named_offset word =
@@ -286,16 +293,18 @@ let part tell r = function
   | 'a' ->
     let noon = if accept r "pP" then 12 else begin expect r "aA"; 0 end in
     ignore (accept r "."); expect r "mM"; ignore (accept r ".");
-    if r.at < String.length r.text then expect r " \t";
+    if r.at < String.length r.text then expect r " \t\000";
     let shown = r.told.(hour) in
     tell hour untold; tell hour ((shown mod 12) + noon)
   (* Four digits are a year if there is a time already. If not they are one, but MongoDB makes it ten seconds less. *)
   | '4' -> if r.told.(hour) <> untold then raise_notrace Unlike else tell microsecond (-9_999_999)
   (* what was said about the time before is forgotten *)
   | 'w' -> tell day_of_week (some (weekday (word r))); List.iter (fun part -> tell part untold) [ hour; minute; second; microsecond ]
-  | 'z' -> if String.starts_with ~prefix:"GMT" (String.sub r.text r.at (min 3 (String.length r.text - r.at))) then r.at <- r.at + 3; tell offset (signed_offset ~alone:false r)
+  | 'z' ->
+    if Text.is_at r.text "GMT" r.at then r.at <- r.at + 3;
+    tell offset (signed_offset ~alone:false r)
   | 'Z' -> tell offset (named_offset (word r))
-  | ' ' -> skip r " \t"
+  | ' ' -> blanks r
   | '~' -> skip r " \t.-"
   | ',' -> expect r ",. \t"; skip r ",. \t"
   | 'n' -> (
@@ -320,31 +329,34 @@ let as_programs_write =
         if peek r = 'Z' then shape "Z" else if r.at < String.length r.text then shape "z"
       end)
 
-let in_any_shape =
-  reading (fun r ->
-      (* only a year may be told again *)
-      let tell part n =
-        if n <> untold && r.told.(part) <> untold && part <> year then raise_notrace Unlike;
-        r.told.(part) <- n
-      in
-      let rec go () =
-        skip r " \t,.";
-        let from = r.at in
-        if from < String.length r.text then begin
-          let best = ref "" and until = ref from in
-          let attempt shape =
-            r.at <- from;
-            match String.iter (part (fun _ _ -> ()) r) shape with
-            | () -> if r.at > !until then begin best := shape; until := r.at end
-            | exception Unlike -> ()
-          in
-          List.iter attempt shapes;
-          if !best = "" then raise_notrace Unlike;
+let in_any_shape zone text =
+  let read r =
+    (* only a year may be told again *)
+    let tell part n =
+      if n <> untold && r.told.(part) <> untold && part <> year then raise_notrace Unlike;
+      r.told.(part) <- n
+    in
+    let rec between () = let from = r.at in blanks r; skip r ",.\n\000"; if r.at > from then between () in
+    let rec go () =
+      between ();
+      let from = r.at in
+      if from < String.length r.text then begin
+        let best = ref "" and until = ref from in
+        let attempt shape =
           r.at <- from;
-          String.iter (part tell r) !best;
-          go ()
-        end
-      in
-      go ())
+          match String.iter (part (fun _ _ -> ()) r) shape with
+          | () -> if r.at > !until then begin best := shape; until := r.at end
+          | exception Unlike -> ()
+        in
+        List.iter attempt shapes;
+        if !best = "" then raise_notrace Unlike;
+        r.at <- from;
+        String.iter (part tell r) !best;
+        go ()
+      end
+    in
+    go ()
+  in
+  reading read zone (String.trim text)
 
 let read zone text = match as_programs_write zone text with None -> in_any_shape zone text | found -> found
