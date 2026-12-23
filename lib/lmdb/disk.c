@@ -141,21 +141,18 @@ static int mapped(burrow_disk *d, size_t size, off_t at) {
   return ((d->rest -= (int64_t)size) >= 0 || room(d)) && (end <= d->window || widen(d, end));
 }
 
-static int write_mapped(burrow_disk *d, const struct iovec *parts, int n, off_t at) {
-  for (int k = 0; k < n; at += (off_t)parts[k++].iov_len) memcpy(d->map + at, parts[k].iov_base, parts[k].iov_len);
-  return 0;
+void *burrow_disk_place(burrow_disk *d, size_t size, off_t at) {
+  struct stat s;
+  if (mapped(d, size, at)) return d->map + at;
+  if (!d->maps || fstat(d->fd, &s)) return NULL;
+  const off_t end = at + (off_t)size;
+  look_for_holes(d, s.st_size);
+  lengthen(d, s.st_size, size >= MB ? at : end > s.st_size ? end + some_more(s.st_size) : 0);
+  return mapped(d, size, at) ? d->map + at : NULL;
 }
 
 int burrow_disk_write(burrow_disk *d, const struct iovec *parts, int n, size_t size, off_t at) {
-  if (mapped(d, size, at)) return write_mapped(d, parts, n, at);
   const off_t end = at + (off_t)size;
-  if (d->maps) {
-    struct stat s;
-    if (fstat(d->fd, &s)) return errno;
-    look_for_holes(d, s.st_size);
-    lengthen(d, s.st_size, size >= MB ? at : end > s.st_size ? end + some_more(s.st_size) : 0);
-    if (mapped(d, size, at)) return write_mapped(d, parts, n, at);
-  }
   const int rc = put_all(d->fd, parts, n, size, at);
   if (!rc && at <= d->solid && end > d->solid) d->solid = end;
   return rc;
