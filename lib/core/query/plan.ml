@@ -1,8 +1,18 @@
 type range = { lo : string; hi : string option }
-type run = { prefix : int; ranges : range list }
-type value = { turned : bool; within : range list }
+type run = { prefix : int; ranges : range list; inside : range list }
+type place = { frame : Cell.frame; areas : Area.t list }
+type value = { turned : bool; within : range list; place : place option }
 type 'i source = Records | Entries of 'i
-type 'i scan = { source : 'i source; runs : run list; values : value list; backwards : bool; once : bool }
+
+type 'i scan = {
+  source : 'i source;
+  runs : run list;
+  values : value list;
+  backwards : bool;
+  once : bool;
+  certain : bool;
+  expected : int option;
+}
 
 type 'i t = {
   scans : 'i scan list;
@@ -32,6 +42,16 @@ let everything = { lo = ""; hi = None }
 let is_everything scan = match scan.runs with [ { ranges = [ { lo = ""; hi = None } ]; _ } ] -> true | _ -> false
 let point e = { lo = e; hi = successor e }
 let range r = { lo = Bounds.lo r; hi = Bounds.hi r }
+let all_ranges run = run.inside @ run.ranges
+
+(* What is inside of an area need not be asked about its place. That is the value where the runs end, of which nothing else is asked. *)
+let parts scan =
+  let rec without = function { within = []; place = Some _; _ } as v :: rest -> { v with place = None } :: rest | v :: rest -> v :: without rest | [] -> [] in
+  let asks v = v.within <> [] || v.place <> None in
+  let inside = List.filter_map (fun r -> if r.inside = [] then None else Some { r with ranges = r.inside; inside = [] }) scan.runs in
+  let values = without scan.values in
+  let border = { scan with runs = List.map (fun r -> { r with inside = [] }) scan.runs } in
+  if inside = [] then [ border ] else [ { scan with runs = inside; values = (if List.exists asks values then values else []) }; border ]
 
 (* ---- the fields of an index --------------------------------------------------------------------------- *)
 
@@ -53,6 +73,20 @@ let doubtful ~sparse column ranges =
   let rec last (p : Path.t) = match p.rest with None -> 1 | Some rest -> 2 * last rest in
   let numbered = numbered column.field.path in
   column.arrays <> 0 && ((numbered && column.arrays land last column.field.path <> 0) || ((numbered || sparse) && Bounds.includes ranges Null))
+
+(* What is asked of the places in a column, if anything is. *)
+let located (spec : Key.spec) facts column =
+  let asked (f : Facts.t) =
+    if String.equal f.name column.field.name then Option.map (fun (area, exact) -> (f, area, exact)) (Covered.asked spec.frame f.condition) else None
+  in
+  match List.filter_map asked facts with
+  | [] -> None
+  | first :: more ->
+    let one = column.arrays = 0 in
+    let all = if one then first :: more else [ first ] in
+    let covered = Covered.make spec.frame (List.map (fun (_, area, _) -> area) all) ~points:one in
+    (* on a plane, an index takes for a place what is none for a selector *)
+    Some (covered, List.map (fun (f, _, exact) -> (f, exact && (one || not spec.frame.on_plane))) all)
 
 (* What is asked of a column, and by which facts: all of them, unless it is arrays that they go into. Then several entries can
    meet them, and only one of them may narrow the search. [taken] is for the columns before. *)
@@ -91,33 +125,51 @@ type 'i candidate = {
 let most_points = 200
 
 (* [given]: what is said of every document in the index already *)
-let candidate (facts, all) source { spec; arrays; cut } ~partly ~given =
+let candidate t (facts, all) source { spec; arrays; cut } ~partly ~given =
+  let columns = List.map2 (fun field arrays -> { field; arrays }) spec.fields arrays in
+  let places = List.filter_map (fun c -> if c.field.is_place then Option.map (fun l -> (c, l)) (located spec facts c) else None) columns in
+  let place column = List.assq_opt column places in
   let rec bounds taken = function
     | [] -> []
     | column :: rest -> (
-      match constrain ~sparse:spec.sparse taken facts column with
+      let found =
+        match place column with
+        | Some (covered, by) -> Some (Covered.all covered, by)
+        | None when column.field.is_place || (spec.kind = Plane && column.arrays <> 0) -> None (* there, an array is one value *)
+        | None -> constrain ~sparse:spec.sparse taken facts column
+      in
+      match found with
       | None -> (column, None) :: bounds taken rest
-      | Some (_, by) as found -> (column, found) :: bounds (List.map (fun (f, _) -> (f, column)) by @ taken) rest)
+      (* beside a place there is an entry for each two values *)
+      | Some (_, by) -> (column, found) :: bounds (if places <> [] then [] else List.map (fun (f, _) -> (f, column)) by @ taken) rest)
   in
-  let bounds = bounds [] (List.map2 (fun field arrays -> { field; arrays }) spec.fields arrays) in
+  let bounds = bounds [] columns in
   let oriented (column, _) ranges = if column.field.down then Bounds.turned ranges else ranges in
   let inside prefix r = { lo = prefix ^ Bounds.lo r; hi = (match Bounds.hi r with Some hi -> Some (prefix ^ hi) | None -> successor prefix) } in
-  (* the runs, and how many columns they are about *)
+  let run ?(sure = []) ranges prefix = { prefix = String.length prefix; ranges = List.map (inside prefix) ranges; inside = List.map (inside prefix) sure } in
+  let run_in (c : Covered.t) = run c.border ~sure:c.inside in
+  (* where the runs begin, and how many columns say it *)
   let rec lead prefixes n = function
     | ((_, Some (ranges, _)) as bound) :: rest when Bounds.points ranges && (n = 0 || List.length ranges * List.length prefixes <= most_points) ->
       let values = List.map Bounds.lo (oriented bound ranges) in
       lead (List.concat_map (fun prefix -> List.map (fun v -> prefix ^ v) values) prefixes) (n + 1) rest
-    | ((_, Some (ranges, _)) as bound) :: _ ->
-      (List.map (fun p -> { prefix = String.length p; ranges = List.map (inside p) (oriented bound ranges) }) prefixes, n, n + 1)
-    | _ -> (List.map (fun p -> { prefix = String.length p; ranges = [ point p ] }) prefixes, n, n)
+    | rest -> (prefixes, n, rest)
   in
-  let runs, leading, led = lead [ "" ] 0 bounds in
+  let prefixes, leading, rest = lead [ "" ] 0 bounds in
+  let led, covered, run =
+    match rest with
+    | ((column, Some (ranges, _)) as bound) :: _ -> (
+      match place column with
+      | Some (covered, _) -> (leading + 1, Some covered, run_in covered)
+      | None -> (leading + 1, None, run (oriented bound ranges)))
+    | _ -> (leading, None, fun p -> { prefix = String.length p; ranges = [ point p ]; inside = [] })
+  in
   let value i ((column, found) as bound) =
     let ranges = match found with Some (ranges, _) when i >= led -> oriented bound ranges | _ -> [] in
-    { turned = column.field.down; within = List.map range ranges }
+    { turned = column.field.down; within = List.map range ranges; place = Option.map (fun (c, _) -> { frame = spec.frame; areas = c.Covered.areas }) (place column) }
   in
   let nothing = List.exists (function _, Some ([], _) -> true | _ -> false) bounds in
-  let values = if List.exists Option.is_some (List.filteri (fun i _ -> i >= led) (List.map snd bounds)) then List.mapi value bounds else [] in
+  let values = if places <> [] || List.exists Option.is_some (List.filteri (fun i _ -> i >= led) (List.map snd bounds)) then List.mapi value bounds else [] in
   let known i (column, found) =
     ( column,
       match found with
@@ -130,13 +182,22 @@ let candidate (facts, all) source { spec; arrays; cut } ~partly ~given =
   let taken = List.concat_map (function column, Some (_, by) -> List.map (fun (f, exact) -> (f, exact, column)) by | _, None -> []) bounds in
   let rec ones n = function (_, Some ([ Bounds.Point e ], _)) :: rest -> ones (n + String.length e) rest | _ -> n in
   let anywhere (f : Facts.t) column = List.for_all (fun (g, _, other) -> together (f, column) (g, other)) taken in
-  { scan = { source; runs = (if nothing then [] else runs); values; backwards = false; once = List.exists (function _, One _ -> false | c, _ -> c.arrays <> 0) columns };
+  let exact = all && (not cut) && List.for_all (fun f -> List.exists (fun (g, exact, _) -> f == g && exact) taken || given f) facts in
+  let once = List.exists (function _, One _ -> false | c, _ -> c.arrays <> 0) columns in
+  let scan = { source; runs = (if nothing then [] else List.map run prefixes); values; backwards = false; once; certain = exact; expected = None } in
+  (* where there are many places, smaller cells pay *)
+  let refined covered =
+    let entries = t.estimate scan in
+    let finer = Covered.finer spec.frame covered ~points:(List.for_all (fun (c, _) -> c.arrays = 0) places) ~entries:(entries / List.length prefixes) in
+    { scan with runs = (if finer == covered then scan.runs else List.map (run_in finer) prefixes); expected = Some entries }
+  in
+  { scan = (match covered with Some covered when not nothing -> refined covered | _ -> scan);
     columns;
     ones = ones 0 bounds;
-    in_order = (fun c -> c.arrays = 0 || (List.assq c columns = Anything && anywhere { name = ""; condition = Exists; elements = [] } c));
+    in_order = (fun c -> (not c.field.is_place) && (c.arrays = 0 || (List.assq c columns = Anything && anywhere { name = ""; condition = Exists; elements = [] } c)));
     narrow = partly || snd (List.hd bounds) <> None;
     certain = Key.is_unique spec && leading = List.length bounds;
-    exact = all && (not cut) && List.for_all (fun f -> List.exists (fun (g, exact, _) -> f == g && exact) taken || given f) facts }
+    exact }
 
 (* ---- the order ----------------------------------------------------------------------------------------------
 
@@ -181,7 +242,9 @@ type 'i way = {
 }
 
 (* runs that need not be merged are one *)
-let joined c = { c.scan with runs = [ { prefix = c.ones; ranges = List.concat_map (fun r -> r.ranges) c.scan.runs } ] }
+let joined c =
+  let all f = List.concat_map f c.scan.runs in
+  { c.scan with runs = [ { prefix = c.ones; ranges = all (fun r -> r.ranges); inside = all (fun r -> r.inside) } ] }
 
 let way t sort (c : _ candidate) =
   let one_place = match c.scan.source with Records -> not c.narrow | Entries _ -> List.for_all (function _, One _ -> true | _ -> false) c.columns in
@@ -191,7 +254,7 @@ let way t sort (c : _ candidate) =
 
 let ordered t ~cut sort c =
   let turned scan = function
-    | true -> { scan with backwards = true; runs = List.rev_map (fun r -> { r with ranges = List.rev r.ranges }) scan.runs }
+    | true -> { scan with backwards = true; runs = List.rev_map (fun r -> { r with ranges = List.rev r.ranges; inside = List.rev r.inside }) scan.runs }
     | false -> scan
   in
   let columns = if (not t.ties_by_id) || List.exists (fun (col, _) -> col.field.name = "_id") c.columns then c.columns else c.columns @ [ (id_column, Anything) ] in
@@ -211,7 +274,7 @@ let cost t sort ~reading ~wanted ~sorting way =
   let enough = if way.exact && way.sorted then wanted else max_int in
   let of_scan scan =
     let asked = List.fold_left (fun n v -> if v.within = [] then n else n + 2) 0 scan.values in
-    let n = t.estimate scan in
+    let n = match scan.expected with Some n -> n | None -> t.estimate scan in
     let passing = Int.min ((n lsr asked) + 1) enough in
     let steps = Int.min n (passing lsl asked) in
     let read = match scan.source with Records -> steps * lying | Entries _ -> (steps * if asked = 0 then 1 else 2) + if reading || not way.exact then passing * fetched else 0 in
@@ -227,8 +290,12 @@ let least cost = function
 (* ---- choosing --------------------------------------------------------------------------------------------------- *)
 
 let has_all facts (spec : Key.spec) =
-  (match spec.kind with Ordered | Hashed -> true | Sphere | Plane | Wildcard -> false)
-  && ((not spec.sparse) || List.exists (fun (f : Key.field) -> Facts.implied facts (Field (f.name, Exists))) spec.fields)
+  let asked test = List.exists (fun (field : Key.field) -> test field (fun (f : Facts.t) -> String.equal f.name field.name)) spec.fields in
+  (match spec.kind with
+   | Ordered | Hashed -> (not spec.sparse) || asked (fun field _ -> Facts.implied facts (Field (field.name, Exists)))
+   (* without a place a document is not in it *)
+   | Sphere | Plane -> asked (fun field at -> field.is_place && List.exists (fun f -> at f && Covered.asked spec.frame f.condition <> None) facts)
+   | Wildcard -> false)
   && match spec.partial with None -> true | Some (_, filter) -> Facts.implied facts (Matcher.node filter)
 
 (* what is said of each document in it, so that nobody has to ask again *)
@@ -246,10 +313,11 @@ let rec ways t cost sort nodes =
   let of_index i =
     let { spec; cut; _ } as about = t.about i in
     if has_all facts spec then
-      Some (candidate said (Entries i) about ~partly:(spec.sparse || spec.partial <> None) ~given:(given spec), cut || t.long_ids)
+      let partly = spec.sparse || spec.partial <> None || List.exists (fun (f : Key.field) -> f.is_place) spec.fields in
+      Some (candidate t said (Entries i) about ~partly ~given:(given spec), cut || t.long_ids)
     else None
   in
-  let records = candidate (if t.by_id then said else ([], nodes = [])) Records { spec = Key.id; arrays = [ 0 ]; cut = t.long_ids } ~partly:false ~given:(fun _ -> false) in
+  let records = candidate t (if t.by_id then said else ([], nodes = [])) Records { spec = Key.id; arrays = [ 0 ]; cut = t.long_ids } ~partly:false ~given:(fun _ -> false) in
   let all = if records.certain then [] else List.filter_map of_index t.indexes in
   let plain = List.filter_map (fun ((c : _ candidate), _) -> if c.narrow then Some (way t sort c) else None) all in
   let in_order = if sort = [] then [] else List.filter_map (fun (c, cut) -> ordered t ~cut sort c) (if t.by_id then (records, t.long_ids) :: all else all) in
@@ -261,7 +329,8 @@ and branches t cost sort l others =
   let beside = List.filter (function Matcher.Or _ -> false | _ -> true) others in
   let alone = List.compare_lengths beside others = 0 in
   let all ways ~sorted =
-    { through = List.concat_map (fun w -> List.map (fun s -> { s with once = true }) w.through) ways; merged = sorted; sorted = sorted || (sort = [] && not t.as_inserted);
+    let of_branch (s : _ scan) = { s with once = true; certain = s.certain && alone } in
+    { through = List.concat_map (fun w -> List.map of_branch w.through) ways; merged = sorted; sorted = sorted || (sort = [] && not t.as_inserted);
       loose = true; exact = alone && List.for_all (fun (w : _ way) -> w.exact) ways; narrow = true; sure = List.for_all (fun w -> w.sure) ways; order = [] }
   in
   let least ways = least (cost ~sorting:false) (List.filter (fun w -> w.narrow) ways) in
@@ -283,7 +352,8 @@ let few = 1000
 
 let search t nodes sort ~reading ~wanted =
   let plan ?instead (w : _ way) =
-    { scans = w.through; merged = w.merged; sorted = w.sorted; loose = w.loose; exact = w.exact; whole = nodes <> [] && not w.narrow; instead }
+    let in_doubt = List.exists (fun s -> List.exists (fun v -> v.place <> None) s.values) w.through in
+    { scans = w.through; merged = w.merged; sorted = w.sorted; loose = w.loose; exact = w.exact && not in_doubt; whole = nodes <> [] && not w.narrow; instead }
   in
   let cost = cost t sort ~reading ~wanted in
   let plain, in_order = ways t cost sort nodes in
@@ -310,7 +380,7 @@ let search t nodes sort ~reading ~wanted =
 let choose t selector order ~reading ~wanted =
   let nodes = Facts.conjuncts (Matcher.node selector) and sort = Sorter.fields order in
   let of_records range ~backwards ~exact ~whole =
-    { scans = [ { source = Records; runs = [ { prefix = 0; ranges = [ range ] } ]; values = []; backwards; once = false } ];
+    { scans = [ { source = Records; runs = [ { prefix = 0; ranges = [ range ]; inside = [] } ]; values = []; backwards; once = false; certain = exact; expected = None } ];
       merged = false; sorted = true; loose = false; exact; whole; instead = None }
   in
   match nodes with

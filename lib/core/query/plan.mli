@@ -10,12 +10,19 @@
 type range = { lo : string; hi : string option }
 (** The keys from [lo] up to and without [hi], or to the end. *)
 
-type run = { prefix : int;  (** the bytes that all its keys share *) ranges : range list }
-(** Ranges one after the other. *)
+type run = {
+  prefix : int;  (** the bytes that all its keys share *)
+  ranges : range list;  (** one after the other *)
+  inside : range list;  (** more of them, whose places are inside of what is asked for, see {!parts} *)
+}
+
+type place = { frame : Cell.frame; areas : Area.t list }
+(** In a key the place is a {!Cell}, which has to be in all of these. *)
 
 type value = {
   turned : bool;  (** all bytes of it, as in a key that goes down *)
   within : range list;  (** in their order, and apart; any value if there are none *)
+  place : place option;
 }
 
 type 'i source =
@@ -28,6 +35,8 @@ type 'i scan = {
   values : value list;  (** what else is asked of the values in a key, from the first one on; nothing of those that are not here *)
   backwards : bool;
   once : bool;  (** a document can come up more than once, and counts the first time *)
+  certain : bool;  (** what it leads to matches, but where a cell is on the border of an area *)
+  expected : int option;  (** what was estimated already *)
 }
 
 type 'i t = {
@@ -60,6 +69,11 @@ type 'i collection = {
 
 val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> 'i t
 (** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all. *)
+
+val parts : 'i scan -> 'i scan list
+(** One for what is inside of an area, where nobody has to ask, and one for the rest. *)
+
+val all_ranges : run -> range list
 
 val everything : range
 val is_everything : 'i scan -> bool

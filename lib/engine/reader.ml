@@ -17,12 +17,13 @@ let open_ txn records ?at_once (plan : plan) =
     let index = match s.source with Records -> false | Entries _ -> true in
     { table = table records s; index; prefix = r.prefix; ranges = (if index then r.ranges else List.map only r.ranges); values = s.values }
   in
-  let part scans : Scan.part =
-    { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans; runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run s) s.runs) scans }
+  let part (scans : _ Plan.scan list) : Scan.part =
+    { backwards = List.exists (fun (s : _ Plan.scan) -> s.backwards) scans; runs = List.concat_map (fun (s : _ Plan.scan) -> List.map (run s) s.runs) scans;
+      certain = List.for_all (fun (s : _ Plan.scan) -> s.certain) scans }
   in
-  let once = match plan.scans with [ s ] -> s.once | _ -> true in
+  let once = List.exists (fun (s : _ Plan.scan) -> s.once) plan.scans in
   let whole = if plan.exact then max_int else Index.whole (Entries ()) in
-  Store.scan txn ~records ~how:{ once; each = 0; whole } ?at_once (if plan.merged then [ part plan.scans ] else List.map (fun s -> part [ s ]) plan.scans)
+  Store.scan txn ~records ~how:{ once; each = 0; whole } ?at_once (if plan.merged then [ part plan.scans ] else List.map (fun s -> part [ s ]) (List.concat_map Plan.parts plan.scans))
 
 (* what C is not sure about *)
 let matches selector =
@@ -91,7 +92,7 @@ let sorted (w : _ Catalog.work) records selector order ~skip ~limit (plan : plan
 
 (* of many ranges only some are looked at *)
 let estimate txn records scan =
-  let ranges = List.concat_map (fun (r : Plan.run) -> r.ranges) (Index.fit scan).runs and table = table records scan in
+  let ranges = List.concat_map Plan.all_ranges (Index.fit scan).runs and table = table records scan in
   let count = List.fold_left (fun n range -> n + Store.estimate txn table range) 0 in
   let all = List.length ranges and most = 16 in
   if all <= most then count ranges
@@ -242,7 +243,6 @@ let count (w : _ Catalog.work) c selector =
     let rec go n =
       Catalog.keep_pace w;
       if Scan.at_end scan then (close (); n)
-      else if plan.exact then go (n + Scan.skip scan ~most:max_int)
       else
         let sure, others = Scan.count scan test in
         go (n + sure + List.length (List.filter matches others))

@@ -34,15 +34,16 @@ let filled ?(indexes = []) db name =
 let compare rows = Option.iter fail (Answers.differences rows)
 
 (* the same documents in databases that differ in their indexes *)
-let everywhere ?(only = fun _ -> true) name fields topic ask =
+let in_each kinds name topic ask =
   List.iter
     (fun (what, indexes) ->
-      if only what then
-        with_db (fun db ->
-            ignore (filled db "others");
-            let c = filled db name ~indexes in
-            match Answers.differences (Answers.ask topic (ask (kind db) c)) with None -> () | Some why -> fail (what ^ ": " ^ why)))
-    (kinds fields)
+      with_db (fun db ->
+          ignore (filled db "others");
+          let c = filled db name ~indexes in
+          match Answers.differences (Answers.ask topic (ask (kind db) c)) with None -> () | Some why -> fail (what ^ ": " ^ why)))
+    kinds
+
+let everywhere ?(only = fun _ -> true) name fields topic ask = in_each (List.filter (fun (what, _) -> only what) (kinds fields)) name topic ask
 
 let%test_unit "every operator between every pair of types" = everywhere "values" [ "a" ] "values" Answers.find
 let%test_unit "find" = everywhere "docs" [ "age"; "name"; "tags"; "addr.city"; "emails.address"; "n" ] "find" Answers.find
@@ -56,7 +57,14 @@ let%test_unit "what an index refuses" =
       let fresh () = incr n; Engine.collection db (Printf.sprintf "c%d" !n) in
       compare (Answers.ask "indexes" (Answers.indexes (kind db) ~fresh)))
 
-let%test_unit "places" = everywhere "places" [] "geo" ~only:(fun kind -> kind = "without an index") Answers.find
+let%test_unit "places" =
+  let sphere = s "2dsphere" and plane = s "2d" in
+  in_each
+    [ ("without an index", []);
+      ("with an index of each kind", [ (false, [ ("at", sphere) ]); (false, [ ("p", plane) ]) ]);
+      ("with other fields behind", [ (false, [ ("at", sphere); ("_id", down); ("p", sphere) ]); (false, [ ("p", plane); ("_id", up) ]) ]);
+      ("with other fields before", [ (false, [ ("_id", up); ("at", sphere) ]) ]) ]
+    "places" "geo" Answers.find
 let%test_unit "matching" = everywhere "values" [ "a" ] "matching" Answers.matching
 let%test_unit "update" = with_db (fun db -> compare (Answers.ask "update" (Answers.update (kind db) (Engine.collection db "u"))))
 

@@ -144,7 +144,7 @@ let scan txn ~records ?(how = { Scan.once = false; each = 0; whole = max_int }) 
   (scan, hold txn (fun () -> Scan.close scan))
 
 let walk txn db ?at_once ?(rev = false) range =
-  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ] } ]
+  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain = true } ]
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in

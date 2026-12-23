@@ -36,9 +36,9 @@ let fit (scan : _ Plan.scan) =
         match r.hi with Some hi when long hi -> Key_codec.successor (String.sub hi 0 most) | hi -> hi )
   in
   let is_long (r : Plan.range) = long r.lo || Option.fold ~none:false ~some:long r.hi in
-  if List.exists (fun (r : Plan.run) -> List.exists is_long r.ranges) scan.runs then
-    let ranges = Bounds.union (List.concat_map (fun (r : Plan.run) -> List.map cut r.ranges) scan.runs) in
-    { scan with backwards = false; once = true; runs = [ { prefix = 0; ranges = List.map Plan.range ranges } ] }
+  if List.exists (fun run -> List.exists is_long (Plan.all_ranges run)) scan.runs then
+    let ranges = Bounds.union (List.concat_map (fun run -> List.map cut (Plan.all_ranges run)) scan.runs) in
+    { scan with backwards = false; once = true; certain = false; runs = [ { prefix = 0; ranges = List.map Plan.range ranges; inside = [] } ] }
   else scan
 
 let rec fitting (plan : _ Plan.t) =

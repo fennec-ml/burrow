@@ -8,7 +8,7 @@
 
 #include "lmdb.h"
 
-typedef struct { MDB_val key, data; } entry;
+typedef struct { MDB_val key, data; int sure; /* for whoever reads them, nothing here looks at it */ } entry;
 
 /* A way through a table. LMDB does not know of it, so there is nothing to close. One with only zeros in it is at its end. */
 typedef struct {
