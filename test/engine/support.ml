@@ -36,6 +36,10 @@ let using ?name ?query_limit ?log ?(dir = directory ()) ~sw f =
 let with_db ?name ?query_limit ?log ?dir f = eio (fun sw -> using ?name ?query_limit ?log ?dir ~sw f)
 let with_docs ?log docs f = with_db ?log (fun db -> let c = Engine.collection db "t" in List.iter (fun x -> ignore (Engine.insert db c x)) docs; f db c)
 
+(* OCaml has them in its List only since 5.3 *)
+let take n l = List.filteri (fun k _ -> k < n) l
+let drop n l = List.filteri (fun k _ -> k >= n) l
+
 let index ?(unique = false) ?(sparse = false) ?partial ?expire_after db c keys =
   let keys = d keys in
   let name = String.concat "_" (List.map (fun (n, v) -> n ^ "_" ^ Bson.to_string v) (Bson.fields keys)) in

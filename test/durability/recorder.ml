@@ -17,6 +17,7 @@ external stop : unit -> unit = "power_stop"
 (** Nothing is written until [go_on], and none of the processes is between a write and the note of it. *)
 
 external go_on : unit -> unit = "power_go_on"
+let at_rest f = stop (); Fun.protect ~finally:go_on f
 
 external saving : unit -> bool = "power_saving"
 (** a record was written and is not on the disk yet *)

@@ -117,7 +117,7 @@ let%test_unit "and which shapes have a point, that an index has vouched for" =
   let towns = towns 3 and there = ref [] in
   let rec document () =
     let shape = with_inside (somewhere towns) (any_size (-4.) 1.) in
-    if Query.Geo.places shape = [] then document () else (there := List.take 1000 (corners shape @ !there); d [ ("p", shape) ])
+    if Query.Geo.places shape = [] then document () else (there := List.filteri (fun k _ -> k < 1000) (corners shape @ !there); d [ ("p", shape) ])
   in
   (* close to a corner, as far east or as far north, or anywhere there *)
   let point () =
