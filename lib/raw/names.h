@@ -40,6 +40,7 @@
 /* scan.h */
 #define batch_of burrow_batch_of
 #define check burrow_check
+#define item_of burrow_item_of
 #define raw_list burrow_raw_list
 
 #endif

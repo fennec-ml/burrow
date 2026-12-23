@@ -2,6 +2,8 @@ type t = { area : Area.t; holds : Bson.t -> bool }
 
 let refuse format = Refused.refuse 2 format
 let or_refuse f v = match f v with p -> p | exception Geojson.No_place why -> refuse "%s" why
+let unknown name v = refuse "unknown geo specifier: %s: %s" name (Bson.to_string v)
+let unsupported name operand = refuse "%s not supported with provided geometry: %s" name (Bson.to_string operand)
 
 (* ---- the places in a value: itself, and the elements of an array ----------------------------------------- *)
 
@@ -23,11 +25,11 @@ let only name (operand : Bson.t) =
   | Document _ -> refuse "%s doesn't accept multiple shapes %s" name (Bson.to_string operand)
   | _ -> refuse "geometry must be an object"
 
-let members : Bson.t -> Bson.t list = function Array l -> l | Document d -> List.map snd d | v -> refuse "unknown geo specifier: %s" (Bson.to_string v)
+let members name : Bson.t -> Bson.t list = function Array l -> l | Document d -> List.map snd d | v -> unknown name v
 let point = or_refuse Geojson.pair
 
-let circle shape =
-  match members shape with
+let circle name shape =
+  match members name shape with
   | centre :: (([] | [ _ ]) as rest) -> (
     let x, y = point centre and radius = match rest with [ r ] -> r | _ -> Null in
     match Bson.as_float radius with Some r when r >= 0. -> (x, y, r) | _ -> refuse "Radius must be a non-negative number: %s" (Bson.to_string radius))
@@ -39,16 +41,16 @@ let within operand =
   let none _ = false in
   match only "$geoWithin" operand with
   | "$box", shape -> (
-    match List.map point (List.filteri (fun i _ -> i < 2) (members shape)) with
+    match List.map point (List.filteri (fun i _ -> i < 2) (members "$box" shape)) with
     | [ (x, y); (x', y') ] -> any (Box [| Float.min x x'; Float.min y y'; Float.max x x'; Float.max y y' |]) ~figures:none
     | _ -> refuse "a $box needs two corners")
-  | "$center", shape -> let x, y, r = circle shape in any (Disc [| x; y; 0.; r |]) ~figures:none
+  | "$center", shape -> let x, y, r = circle "$center" shape in any (Disc [| x; y; 0.; r |]) ~figures:none
   | "$polygon", shape ->
-    let corners = Array.of_list (List.map point (members shape)) in
+    let corners = Array.of_list (List.map point (members "$polygon" shape)) in
     if Array.length corners < 3 then refuse "Polygon must have at least 3 points, instead got %d vertices" (Array.length corners);
     any (Area.flat corners) ~figures:none
   | "$centerSphere", shape ->
-    let x, y, r = circle shape in
+    let x, y, r = circle "$centerSphere" shape in
     if not (Globe.is_on x y) then refuse "Longitude/latitude is out of bounds, lng: %g lat: %g" x y;
     let centre = Globe.point x y and r = r +. Area.near in
     (* A shape is in the circle if it has nothing in the one around the other end of the earth. *)
@@ -58,9 +60,9 @@ let within operand =
     (* the lines and points of a collection do not count *)
     let is_polygon (f : Area.figure) = match f.shape with Polygon _ -> true | Line _ | Point _ -> false in
     let parts = List.filter is_polygon (figures_of (or_refuse (Geojson.read ~big:true) shape)) in
-    if parts = [] then refuse "$within not supported with provided geometry: %s" (Bson.to_string operand);
+    if parts = [] then unsupported "$within" operand;
     any (Area.round parts) ~figures:(List.for_all (fun f -> List.exists (fun part -> Overlap.within part f) parts))
-  | name, v -> refuse "unknown geo specifier: %s: %s" name (Bson.to_string v)
+  | name, v -> unknown name v
 
 let intersects operand =
   match only "$geoIntersects" operand with
@@ -68,8 +70,8 @@ let intersects operand =
     let parts = figures_of (or_refuse (Geojson.read ~big:true) shape) in
     any (Area.round parts) ~figures:(List.exists (fun f -> List.exists (fun part -> Overlap.meet part f) parts))
   | "$centerSphere", _ -> any (Round []) ~figures:(fun _ -> false)
-  | ("$box" | "$center" | "$polygon"), _ -> refuse "$geoIntersect not supported with provided geometry: %s" (Bson.to_string operand)
-  | name, v -> refuse "unknown geo specifier: %s: %s" name (Bson.to_string v)
+  | ("$box" | "$center" | "$polygon"), _ -> unsupported "$geoIntersect" operand
+  | name, v -> unknown name v
 
 (* ---- $near and $nearSphere --------------------------------------------------------------------------------------- *)
 
@@ -93,14 +95,14 @@ let centre ~all (name, (operand : Bson.t)) =
   | Document options when List.mem_assoc "$geometry" options ->
     let known name = List.mem name [ "$geometry"; "$minDistance"; "$maxDistance" ] in
     Option.iter (fun (o, _) -> refuse "invalid argument in geo near query: %s" o) (List.find_opt (fun (o, _) -> not (known o)) options);
-    if all <> [] then refuse "geo near accepts just one argument when querying for a GeoJSON point: the distances stand beside $geometry";
+    if all <> [] then refuse "geo near accepts just one argument: the distances stand beside $geometry";
     let shape = List.assoc "$geometry" options in
     on_earth (or_refuse Geojson.point shape) ~radian:Globe.earth ~is_geojson:true (limits ~within:true options)
   | Document ((_, first) :: _) when Bson.get operand "coordinates" <> None && not (Num.is_number first) -> on_earth (or_refuse Geojson.point operand) ~radian:Globe.earth ~is_geojson:true (limits all)
   | _ ->
     let x, y = point operand in
     let third =
-      match members operand with
+      match members name operand with
       | [ _; _ ] -> []
       | [ _; _; v ] when Num.is_number v -> if Bson.compare v (Int 0) < 0 then Refused.refuse 18522 "max distance must be non-negative" else [ ("$maxDistance", v) ]
       | _ -> refuse "invalid point provided to geo near query: %s" (Bson.to_string operand)

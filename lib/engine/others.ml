@@ -21,7 +21,7 @@ let make ~sw store ~heard =
     let bell = Store.bell store in
     Fun.protect ~finally:(fun () -> Unix.close bell) (fun () -> hear t bell ~heard)
   in
-  Eio.Fiber.fork_daemon ~sw (fun () -> Eio.Fiber.first (fun () -> Eio.Promise.await stopped) listening; `Stop_daemon);
+  Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw (fun () -> Eio.Fiber.first (fun () -> Eio.Promise.await stopped) listening; `Stop_daemon));
   t
 
 let listen t =

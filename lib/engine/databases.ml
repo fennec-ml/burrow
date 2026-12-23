@@ -1,7 +1,7 @@
 module Names = Map.Make (String)
 
-(* What there was in the directory, and when that had changed last. *)
-type found = { changed : float; all : (string * Engine.t) list }
+(* What there was in the directory, when that had changed last, and how long this is good. *)
+type found = { changed : float; until : float; all : (string * Engine.t) list }
 
 type t = {
   sw : Eio.Switch.t;
@@ -36,6 +36,7 @@ let is_there t name =
   && match Unix.realpath (path t name) with dir -> not (differ_in_case name (Filename.basename dir)) | exception Unix.Unix_error (ENOENT, _, _) -> false
 
 let exists t name = Option.is_some (open_already t name) || is_there t name
+let opened t = List.filter (fun (_, engine) -> not (Engine.is_closed engine)) (Names.bindings (Atomic.get t.asked))
 
 let names t =
   match Sys.readdir t.dir with
@@ -83,7 +84,12 @@ let change t name dir f =
   Bell.ring bell;
   engine
 
-let open_in t ?log dir = Engine.open_ ~sw:t.sw ~durability:t.durability ~above:bell ?log dir
+(* damaged, written by another version, or not ours to read *)
+let open_in t ?log name dir =
+  let refuse why = Query.Refused.refuse 38 "the database %s cannot be opened: %s" name why in
+  match Engine.open_ ~sw:t.sw ~durability:t.durability ~above:bell ?log dir with
+  | engine -> engine
+  | exception (Burrow_lmdb.Error (_, why) | Engine.Other_format why | Query.Refused.Refused (_, why)) -> refuse why
 
 (* the one whose log says what one that is made later has *)
 let home = "admin"
@@ -95,7 +101,7 @@ let rec get t name =
     check_case t name;
     let log = if is_there t name then None else logs t in
     let dir = Store.directory (path t name) in
-    Option.get (change t name dir (function None -> Some (open_in t ?log dir) | found -> found))
+    Option.get (change t name dir (function None -> Some (open_in t ?log name dir) | found -> found))
 
 and logs t = if is_there t home then Engine.log (get t home) else None
 
@@ -105,7 +111,7 @@ let at_its_place t name f = match Unix.realpath (path t name) with dir -> change
 let find t name =
   match open_already t name with
   | None when exists t name ->
-    at_its_place t name (function None when exists t name -> Some (open_in t (Store.directory (path t name))) | found -> found)
+    at_its_place t name (function None when exists t name -> Some (open_in t name (Store.directory (path t name))) | found -> found)
   | found -> found
 
 let remove t name =
@@ -116,16 +122,23 @@ let remove t name =
 (* ---- all of them ------------------------------------------------------------------------------------------- *)
 
 (* The directory says when something has come or gone. That is believed when it is some seconds ago: its clock is coarse, and the
-   file of a database that is just being made comes after its directory. *)
+   file of a database that is just being made comes after its directory. One that cannot be opened is tried again after as long. *)
 let some_seconds = 10.
 
 let all t =
-  let changed = match Unix.stat t.dir with { st_mtime; _ } -> st_mtime | exception Unix.Unix_error _ -> 0. in
+  let changed = match Unix.stat t.dir with { st_mtime; _ } -> st_mtime | exception Unix.Unix_error _ -> 0. and now = Unix.gettimeofday () in
+  let is_good found = found.changed = changed && now < found.until && not (List.exists (fun (_, engine) -> Engine.is_closed engine) found.all) in
   match Atomic.get t.found with
-  | Some found when found.changed = changed && not (List.exists (fun (_, engine) -> Engine.is_closed engine) found.all) -> found.all
+  | Some found when is_good found -> found.all
   | _ ->
-    let all = List.filter_map (fun name -> Option.map (fun engine -> (name, engine)) (find t name)) (names t) in
-    Atomic.set t.found (if Unix.gettimeofday () -. changed > some_seconds then Some { changed; all } else None);
+    let until = ref infinity in
+    let one name =
+      match find t name with
+      | found -> Option.map (fun engine -> (name, engine)) found
+      | exception (Query.Refused.Refused _ | Store.Full_disk | Store.Disk_failed _) -> until := now +. some_seconds; None
+    in
+    let all = List.filter_map one (names t) in
+    Atomic.set t.found (if now -. changed > some_seconds then Some { changed; until = !until; all } else None);
     all
 
 let keep_logs t ?reach () =

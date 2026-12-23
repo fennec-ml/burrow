@@ -22,6 +22,7 @@ type written = {
 }
 
 val written : ?place:int -> ?before:Bson.t -> ?after:Bson.t -> unit -> written
+(** Of a document, as it was and as it is. *)
 
 type news =
   | Written of int * written list

@@ -36,6 +36,9 @@ let check_stages ~shown name pipeline =
     | _ -> ()
   in
   List.iteri writes pipeline;
+  (match pipeline with
+   | Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 167 "$changeStream cannot be used in a view definition"
+   | _ -> ());
   ignore (Aggregate.compile pipeline)
 
 let check catalog w ?(shown = Fun.id) root (view : Kind.view) =

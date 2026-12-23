@@ -52,3 +52,6 @@ val sort_by : ?limit:int -> t -> ('a -> Bson.t) -> 'a Seq.t -> 'a list
 
 val key : t -> Bson.t -> Bson.t list
 val compare_keys : t -> Bson.t list -> Bson.t list -> int
+
+val prefix : t -> Bson.t list -> int
+(** For {!Best.sort}: what comes first by {!compare_keys} has none that is larger. *)

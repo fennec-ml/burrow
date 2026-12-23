@@ -63,7 +63,7 @@ let sync_fields = Fields.[ ("lock", Truth); ("async", Truth) ]
 
 let sync (ask : Ask.t) =
   if Fields.flag ask.cmd "lock" then Ask.refuse_option "lock";
-  Server.each_database ask.server Engine.sync;
+  List.iter (fun (_, engine) -> Engine.sync engine) (Databases.opened ask.server.databases);
   Answer.values [ ("numFiles", Int 1) ]
 
 let plan_fields = Fields.[ ("query", Object); ("projection", Object); ("sort", Object) ]

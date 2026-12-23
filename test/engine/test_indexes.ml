@@ -220,6 +220,21 @@ let%test_unit "all of it is there when the database is opened again" =
       check "one document, once" (List.length (Engine.find db c (d [ ("tags", d [ ("$gt", i 0) ]) ])) = 1);
       check "by its long id" (Engine.count db c (d [ ("_id", s long) ]) = 1))
 
+let%test_unit "a document comes once, also if some of its keys were cut" =
+  let long c = String.make 1390 'm' ^ c in
+  let docs = [ doc 1 [ ("b", l [ i 2; s (long "x") ]) ]; doc 2 [ ("b", i 2) ]; doc 3 [ ("b", l [ s (long "x"); s (long "y"); i 5 ]) ] ] in
+  with_docs docs (fun db c ->
+      index ~sparse:true db c [ ("a", up); ("b", up) ];
+      let finds what b expected =
+        (* the index does not say all of it *)
+        let q = d [ ("b", b); ("c", Null) ] in
+        explained db c q "a_1_b_1";
+        check_ids what expected (Engine.find db c q);
+        check_eq what ~expected:(List.length expected) ~got:(Engine.count db c q)
+      in
+      finds "a short value beside a long one" (i 2) [ "1"; "2" ];
+      finds "one of several long ones" (s (long "y")) [ "3" ])
+
 let%test_unit "what a damaged file has wrong is found" =
   let dir = directory () in
   let damage f =
@@ -240,12 +255,12 @@ let%test_unit "what a damaged file has wrong is found" =
       index ~sparse:true db c [ ("b", up) ];
       List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("a", l [ i n; i 7 ]) ]))) [ 1; 2; 3 ]);
   check "nothing" [];
-  let entries table = table "idx:1:t:a_1" in
+  let entries table = table "entries:1" in
   damage (fun table txn -> let first, _ = Option.get (Seq.uncons (Store.entries_of txn (entries table) Store.everything)) in ignore (Store.del txn (entries table) (fst first)));
   check "an entry less" [ "missing entries: 1" ];
   damage (fun table txn -> Store.put txn (entries table) "x" "y");
   check "one that nobody wrote" [ "missing entries: 1"; "entries of no document: 1" ];
-  damage (fun table txn -> Store.put txn (table "rec:t") "z" (Codec.encode (doc 9 [])); Store.put txn (table "rec:t") "zz" "nonsense");
+  damage (fun table txn -> Store.put txn (table "documents:1") "z" (Codec.encode (doc 9 [])); Store.put txn (table "documents:1") "zz" "nonsense");
   check "documents" 
     [ "documents that cannot be read: 1"; "documents that do not lie where their _id says: 1"; "missing entries: 2"; "entries of no document: 1" ]
 
