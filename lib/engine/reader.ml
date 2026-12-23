@@ -261,13 +261,16 @@ let grouped (w : _ Catalog.work) by batches ~give =
   close ();
   found
 
+(* One after the other, so that most are gone before the next batch comes. *)
+let decoded ?only batches = Seq.concat_map (fun batch -> Seq.map (Raw.decode ?only) (List.to_seq batch)) batches
+
 let distinct w c selector key =
   let path = Distinct.path key in
   match grouped w (Values path) (all_matching w c selector) ~give:List.of_seq with
   | Some values -> List.sort Bson.compare values
   | None ->
     let batches = all_matching w c selector in
-    Distinct.values path (Seq.concat_map (fun batch -> List.to_seq (List.map (Raw.decode ~only:[ path.name ]) batch)) batches)
+    Distinct.values path (decoded ~only:[ path.name ] batches)
 
 let weighed = 100_000
 
@@ -297,7 +300,7 @@ let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
     let is_near = Option.is_some (Matcher.near q.selector) in
     match other name with
     | None -> if is_near then no_collection name else Seq.empty
-    | Some (c, []) -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (found w c q)
+    | Some (c, []) -> decoded (found w c q)
     | Some _ when is_near -> Nearby.not_first ()
     | Some (c, stages) ->
       let pipeline = Aggregate.compile ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
@@ -324,9 +327,7 @@ and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
     let arriving = if w.effort = None then found else Seq.map (fun batch -> arrived := !arrived + List.length batch; batch) found in
     match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) arriving ~give:(run after)) with
     | Some docs -> came_together !arrived; docs
-    | None ->
-      let decode = Raw.decode ?only:(Aggregate.fields rest) in
-      run rest (Seq.concat_map (fun batch -> List.to_seq (List.map decode batch)) found))
+    | None -> run rest (decoded ?only:(Aggregate.fields rest) found))
 
 let plan w c q = Option.map (fun records -> Way.shown (planned Way.plan w c records q)) (Catalog.table w c)
 
