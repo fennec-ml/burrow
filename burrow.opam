@@ -21,7 +21,7 @@ depends: [
   "tls" {>= "2.1.5"}
   "tls-eio" {>= "2.1.5"}
   "x509" {>= "1.2.0"}
-  "hunt" {>= "0.1.1" & with-test}
+  "hunt" {>= "0.1.2" & with-test}
   "js_of_ocaml-compiler" {>= "6.3.2" & with-test}
   "odoc" {with-doc}
 ]
