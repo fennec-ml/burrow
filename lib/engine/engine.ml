@@ -341,7 +341,9 @@ let reading t ?tx ?pace ?effort ?hint (f : [ `R | `W ] Catalog.work -> 'a) : 'a 
   (* nothing has to be put back into a transaction that is over right after *)
   let own w = accompany w pace effort hint; f w in
   match tx with
-  | None -> within t ~using:(Store.read t.store) own
+  | None ->
+    let read () = within t ~using:(Store.read t.store) own in
+    if pace = None then read () else Elsewhere.able read
   | Some (Writing w) -> going_on w.txn; Catalog.settle w; accompanied (w :> [ `R | `W ] Catalog.work) ?pace ?effort ?hint f
   | Some (Reading { at; turn }) -> (
     going_on at;
