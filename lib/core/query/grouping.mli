@@ -10,10 +10,10 @@ type fold =
   | Count of int  (** a [$sum] of this number: that much for each document *)
   | Sum of Path.t
   | Average of Path.t
-  | Min of Path.t
-  | Max of Path.t
-  | First of Path.t
-  | Last of Path.t
+  | Min of Path.t option  (** as for the others, [None] is the whole document: [$$ROOT] *)
+  | Max of Path.t option
+  | First of Path.t option
+  | Last of Path.t option
 
 type t = private {
   by : Path.t list;  (** the values that make a group. If it is one, null and a missing value are the same. *)
@@ -40,6 +40,7 @@ type single = {
           none any document will do. *)
   apart : string list;  (** where one that has a null, or nothing, there does not say enough of the group, and is wanted with the next one *)
   elements : bool;  (** each element of an array is a value of its own, as for [distinct]; or else the array is one *)
+  counted : bool;  (** how many documents each group has is wanted as well, and {!of_group} has what else *)
 }
 
 val of_values : string -> single

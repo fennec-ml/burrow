@@ -120,6 +120,9 @@ val one_of_each : 'i collection -> ?collation:Collation.t -> Matcher.t -> Groupi
 
     If the groups are the elements of arrays, a null has to be looked for by itself, since an entry does not tell it from nothing. *)
 
+val whole_group : string -> 'i t -> 'i t
+(** Of such a plan, what leads to all documents of one group: to the entries that begin with this. *)
+
 val map : ('i -> 'j) -> 'i t -> 'j t
 (** The same with something else for each index. *)
 

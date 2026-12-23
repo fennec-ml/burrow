@@ -308,13 +308,16 @@ let groups indexes ~arrays =
         let sorted = stage "$sort" (d (if Random.int 3 = 0 then rest else all_by @ rest)) in
         let one name = (name, stage (pick [ "$first"; "$first"; "$last" ]) (output ())) in
         let before, folds =
-          match Random.int 8 with
+          let count = ("n", if Random.bool () then stage "$sum" (i (1 + Random.int 3)) else stage "$count" (d [])) in
+          match Random.int 11 with
           | 0 -> ([], [])
           | 7 -> ([ stage "$sort" (d [ ("$natural", direction ()) ]) ], [ one "x" ])
+          | 8 | 9 -> ([], [ count ])
+          | 10 -> ([], [ ("x", stage (pick [ "$min"; "$max" ]) (path other)); count ])
           | 1 -> ([ stage "$sort" (d all_by) ], [])
           | 2 -> ([], [ ("x", stage (pick [ "$top"; "$bottom" ]) (d [ ("sortBy", d rest); ("output", output ()) ])) ])
           | 3 -> ([], [ ("x", stage (pick [ "$min"; "$max" ]) (path other)) ])
-          | 4 -> ([ sorted ], [ one "x"; ("n", stage "$sum" (i 1)) ])
+          | 4 -> ([ sorted ], [ one "x"; count ])
           | 5 -> ([ sorted ], [ one "x"; one "y" ])
           | _ -> ([ sorted ], [ one "x" ])
         in

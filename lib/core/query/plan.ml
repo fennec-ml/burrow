@@ -79,15 +79,21 @@ let rec within range plan =
   in
   { plan with scans = List.map scan plan.scans; instead = Option.map (fun (most, other) -> (most, within range other)) plan.instead }
 
+let asks v = v.within <> [] || v.place <> None
+let if_asked values = if List.exists asks values then values else []
+
 (* What is inside of an area need not be asked about its place. That is the value where the runs end, of which nothing else is asked. *)
 let parts scan =
   let rec without = function { within = []; place = Some _; _ } as v :: rest -> { v with place = None } :: rest | v :: rest -> v :: without rest | [] -> [] in
-  let asks v = v.within <> [] || v.place <> None in
   let values = without scan.values in
   if List.for_all (fun r -> r.inside = []) scan.runs then [ scan ]
   else
     let inside = List.map (fun r -> { r with ranges = r.inside; inside = [] }) scan.runs and border = List.map (fun r -> { r with inside = [] }) scan.runs in
-    [ { scan with runs = inside; values = (if List.exists asks values then values else []) }; { scan with runs = border } ]
+    [ { scan with runs = inside; values = if_asked values }; { scan with runs = border } ]
+
+let whole_group start plan =
+  let plan = within (fun _ -> point start) plan in
+  { plan with scans = List.map (fun scan -> { scan with values = if_asked scan.values }) plan.scans; each = 0; nulls = 0; instead = None }
 
 (* ---- the fields of an index --------------------------------------------------------------------------- *)
 
@@ -514,8 +520,9 @@ let to_read t (plan : _ t) =
 
 (* ---- one document of each group ------------------------------------------------------------------------------------ *)
 
-(* what it costs to go from one group to the next, with the document *)
+(* what it costs to go from one group to the next, with the document, and to begin with the count of its entries *)
 let jump = 40
+let begun = 60
 
 (* The groups lie in the index one after the other, up or down as the order wants it that they have in themselves. As they lie is by the
    [_id], or as the entries of one key come, if no other field is in between. *)
@@ -536,12 +543,14 @@ let group_by_group t ?collation nodes (one : Grouping.single) i =
   let by = List.filter (fun (f : Key.field) -> List.mem f.name one.by) spec.fields in
   let is_plain (f : Key.field) arrays = arrays = 0 || one.elements || not (List.mem f.name one.by || List.mem_assoc f.name order) in
   let mask n (f : Key.field) = if List.mem f.name one.apart then 1 lsl n else 0 in
+  let last = List.fold_left (fun (n, last) (f : Key.field) -> (n + 1, if List.mem f.name one.by then n else last)) (0, 0) spec.fields |> snd in
+  let is_counted (w : _ way) scan = w.exact && (not scan.once) && List.for_all (Int.equal 0) (List.filteri (fun n _ -> n <= last) arrays) in
   let through (w : _ way) =
     match w.through with
-    | [ ({ source = Entries _; runs = [ _ ]; _ } as scan) ] when (not w.merged) && not (natural <> None && w.loose) ->
+    | [ ({ source = Entries _; runs = [ _ ]; _ } as scan) ]
+      when (not w.merged) && (not (natural <> None && w.loose)) && ((not one.counted) || is_counted w scan) ->
       let anything (f : Key.field) = { turned = f.down; within = []; place = None } in
       let values = if scan.values = [] then List.map anything spec.fields else scan.values in
-      let last = List.fold_left (fun (n, last) f -> (n + 1, if List.memq f by then n else last)) (0, 0) spec.fields |> snd in
       Some ({ w with through = [ { scan with once = false; values } ] }, last + 1, List.fold_left ( lor ) 0 (List.mapi mask spec.fields))
     | _ -> None
   in
@@ -554,13 +563,19 @@ let group_by_group t ?collation nodes (one : Grouping.single) i =
 
 let one_of_each t ?collation selector one ~other =
   let in_an_order = Matcher.near selector = None && Matcher.text selector = None && Option.is_none (insisted_texts t) in
-  let nodes = Facts.conjuncts (Matcher.simplified selector) and enough = to_read t other / jump in
-  if enough = 0 || not in_an_order then None
+  let nodes = Facts.conjuncts (Matcher.simplified selector) and all = to_read t other in
+  if all < jump || not in_an_order then None
   else
     let found = List.concat_map (group_by_group t ?collation nodes one) t.indexes in
     let least = least (cost t unsorted ~reading:true ~wanted:max_int ~sorting:false) (List.map (fun (w, _, _) -> w) found) in
-    let plan w = let _, each, nulls = List.find (fun (other, _, _) -> other == w) found in followed w ~each ~nulls ~instead:(enough, other) in
-    Option.map plan least
+    (* what counts whole leaves takes next to nothing for each entry *)
+    let counting = sum (fun scan -> if asked scan = 0 then entries t scan / 16 else 2 * entries t scan) in
+    let enough w = if one.counted then (all - counting w) / (jump + begun) else all / jump in
+    let plan (w : _ way) =
+      let _, each, nulls = List.find (fun (other, _, _) -> other == w) found in
+      if enough w <= 0 then None else Some (followed w ~each ~nulls ~instead:(enough w, other))
+    in
+    Option.bind least plan
 
 (* ---- from near to far --------------------------------------------------------------------------------------------- *)
 

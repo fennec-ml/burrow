@@ -74,6 +74,11 @@ let%test_unit "one document of each group" =
       costs "the last one instead" (10, 10) [ stage "$sort" [ ("a", up); ("c", up) ]; stage "$group" [ ("_id", s "$a"); ("last", d [ ("$last", s "$c") ]) ] ];
       costs "the most of each" (10, 10) [ stage "$group" [ ("_id", d [ ("a", s "$a") ]); ("most", d [ ("$max", s "$c") ]) ] ];
       costs "in no order" (7, 7) [ stage "$group" [ ("_id", s "$b"); ("one", first "$c") ] ];
+      let how_many = ("n", d [ ("$sum", i 1) ]) in
+      costs "how many of each" (10, 10) [ stage "$group" [ ("_id", s "$a"); how_many ] ];
+      costs "with the newest" (10, 10) [ stage "$sort" [ ("c", down) ]; stage "$group" [ ("_id", s "$a"); ("last", first "$$ROOT"); how_many ] ];
+      costs "of the later ones" (10, 10) [ stage "$match" [ ("c", gt 1000) ]; stage "$group" [ ("_id", s "$a"); how_many ] ];
+      costs "if something else is asked" (4, 429) [ stage "$match" [ ("a", gt 5); ("b", i 1) ]; stage "$group" [ ("_id", s "$a"); how_many ] ];
       costs "an order that no index has" (7, 3000) [ stage "$sort" [ ("c", up) ]; stage "$group" [ ("_id", s "$b"); ("one", first "$c") ] ];
       costs "not the same for both" (10, 3000) [ stage "$group" [ ("_id", s "$a"); ("most", d [ ("$max", s "$c") ]); ("least", d [ ("$min", s "$c") ]) ] ];
       costs "only of the first ones" (10, 100) [ stage "$sort" [ ("a", up); ("c", down) ]; d [ ("$limit", i 100) ]; stage "$group" [ ("_id", s "$c") ]; d [ ("$limit", i 10) ] ];

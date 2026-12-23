@@ -376,7 +376,7 @@ let counted (w : _ Catalog.work) records selector (way : Way.t) ~most =
   let scan, close = Way.scan w records way and test = Way.test way selector and matches = matches w selector in
   let rec go n =
     Catalog.keep_pace w;
-    if n >= most || Scan.at_end scan then (close (); Way.matched way n; min n most)
+    if n >= most || Scan.at_end scan then (close (); min n most)
     else if way.plan.exact then go (n + Scan.skip scan ~most:(most - n))
     else
       let sure, others = Scan.count scan test in
@@ -398,7 +398,7 @@ let count (w : _ Catalog.work) c ?(most = max_int) selector =
       match Text_reader.count w records way with
       | Some n -> min n most
       | None -> Seq.length (Seq.take most (texts w c records all way)))
-    | way -> counted w records selector way ~most)
+    | way -> let n = counted w records selector way ~most in Way.matched way n; n)
 
 (* The entries of one key lie side by side, and each has the key first and then where its document lies. *)
 let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
@@ -426,11 +426,11 @@ let alike (w : _ Catalog.work) c (index : Catalog.index) ~bytes =
 
 let all_matching w c ?limit selector = found w c (Observer.matching ?limit selector)
 
-(* where the documents lie; [None] if one of them has something that only OCaml knows *)
+(* where the documents lie, each of a batch for so many; [None] if one of them has something that only OCaml knows *)
 let grouped (w : _ Catalog.work) ?collation ?passing by batches ~give =
   let group = Group.create ?collation ?passing by in
   let close = Store.hold w.txn (fun () -> Group.close group) in
-  let found = if Seq.for_all (Group.add group) batches then Some (give (Group.result group)) else None in
+  let found = if Seq.for_all (fun (times, batch) -> Group.add group ~times batch) batches then Some (give (Group.result group)) else None in
   close ();
   found
 
@@ -469,16 +469,34 @@ let jumping (w : _ Catalog.work) records selector (way : Way.t) ~most =
   source.close ();
   found
 
-(* Only one for each group that the query finds, or the way to all of them. [also] looks for more, and can give up as well. *)
+(* Only one for each group that the query finds, and the way to them, or that to all documents. [also] looks for more, and can give up as well. *)
 let one_of_each (w : _ Catalog.work) c records ?collation ?(also = fun ~most:_ -> Some []) (q : Observer.query) single =
   let usual = planned Way.plan w c records q in
   match Way.one_of_each w c records ?collation q.selector single ~other:usual with
   | Some ({ instead = Some (most, _); _ } as plan) -> (
     let way = Way.again w c plan in
     match Option.bind (jumping w records q.selector way ~most) (fun found -> Option.map (List.append found) (also ~most)) with
-    | Some found -> Either.Left found
+    | Some found -> Either.Left (way, found)
     | None -> Right (Way.instead w way usual))
   | _ -> Right (Way.followed w c q.selector usual)
+
+(* For how many documents each of them stands: for all whose entries begin as its own does. There can be more of one group, if the first had a null
+   where that does not say enough. If that is one of the values that make the group, each of them is there for itself. *)
+let standing (w : _ Catalog.work) records selector (way : Way.t) (single : Grouping.single) =
+  let spec = Option.fold ~none:Key.id ~some:(fun (index : Catalog.index) -> index.spec) (index_of way.plan) in
+  let names = List.filteri (fun n _ -> n < way.plan.each) (List.map (fun (f : Key.field) -> f.name) spec.fields) in
+  let decode = Raw.decode ~only:(Path.tops names) and last = ref "" in
+  fun raw ->
+    let doc = decode raw in
+    let value name = Option.value ~default:Bson.Null (Path.get doc name) in
+    if List.exists (fun name -> List.mem name single.apart && value name = Null) single.by then 1
+    else
+      let start = Key.key spec (List.map value names) in
+      if String.equal start !last then 0
+      else begin
+        last := start;
+        counted w records selector { way with plan = Plan.whole_group start way.plan } ~most:max_int
+      end
 
 (* one for each value of the field *)
 let for_values (w : _ Catalog.work) c ?collation selector key =
@@ -489,18 +507,25 @@ let for_values (w : _ Catalog.work) c ?collation selector key =
     let null = Matcher.both selector (Matcher.compile (Bson.doc [ (key, Bson.doc [ ("$type", Bson.str "null") ]) ])) in
     let also ~most = only_soon w records null (Way.choose w c records null Sorter.none ~reading:true ~wanted:1) ~skip:0 ~limit:1 ~most in
     match one_of_each w c records ?collation ~also q (Grouping.of_values key) with
-    | Left found -> Seq.return found
+    | Left (_, found) -> Seq.return found
     | Right way -> follow w c records q way)
 
-(* what a pipeline begins with, or as much of it as its first stage has to see *)
-let for_groups ?most ?collation (w : _ Catalog.work) c (q : Observer.query) pipeline =
-  match (table w c q, if q.skip > 0 || q.limit > 0 then None else Aggregate.single pipeline q.order) with
+(* What a pipeline begins with, or as much of it as its first stage has to see, and for how many documents each of a batch stands: that is always
+   one unless somebody can go on [counting]. *)
+let for_groups ?most ?collation ~counting (w : _ Catalog.work) c (q : Observer.query) pipeline =
+  let single = if q.skip > 0 || q.limit > 0 then None else Aggregate.single pipeline q.order in
+  let each batches = Seq.map (fun batch -> (1, batch)) batches in
+  match (table w c q, single) with
   | None, _ -> Seq.empty
-  | Some records, None -> follow ?most w c records q (way w c records q)
-  | Some records, Some (single, comes) -> (
+  | Some records, Some (single, comes) when counting || not single.counted -> (
+    let in_order found = if comes = `Last then List.rev found else found in
     match one_of_each w c records ?collation q single with
-    | Left found -> Seq.return (if comes = `Last then List.rev found else found)
-    | Right way -> follow ?most w c records q way)
+    | Left (way, found) when single.counted ->
+      let standing = standing w records q.selector way single in
+      List.to_seq (in_order (List.map (fun raw -> (standing raw, [ raw ])) found))
+    | Left (_, found) -> Seq.return (1, in_order found)
+    | Right way -> each (follow ?most w c records q way))
+  | Some records, _ -> each (follow ?most w c records q (way w c records q))
 
 (* with their scores, if somebody asks for them *)
 let documents ?only ?collation w c (q : Observer.query) pipeline =
@@ -510,7 +535,7 @@ let documents ?only ?collation w c (q : Observer.query) pipeline =
   | Some records, None when q.scored ->
     let with_score = with_score ?only in
     Seq.map (fun (it : Text_reader.found) -> with_score ?score:it.score it.raw) (texts w c records q (way w c records q))
-  | _ -> decoded ?only (for_groups ?collation w c q pipeline)
+  | _ -> decoded ?only (Seq.map snd (for_groups ?collation ~counting:false w c q pipeline))
 
 (* there can be as many as documents *)
 let in_order w ?collation values =
@@ -526,7 +551,7 @@ let distinct w c ?collation selector key =
   let path = Distinct.path key in
   let only = [ path.name ] and series = Catalog.series w c in
   let batches () = match series with Some series -> measured ~only w c series (Observer.matching selector) | None -> for_values w c ?collation selector key in
-  match grouped w ?collation ~passing:(series <> None) (Values path) (batches ()) ~give:(in_order w ?collation) with
+  match grouped w ?collation ~passing:(series <> None) (Values path) (Seq.map (fun batch -> (1, batch)) (batches ())) ~give:(in_order w ?collation) with
   | Some values -> values
   | None -> Distinct.values ?collation path (decoded ~only (batches ()))
 
@@ -599,8 +624,12 @@ and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Cata
   | _ -> (
     let arrived = ref 0 in
     let arriving () =
-      let found = match series with Some series -> measured ?only w c series q | None -> for_groups ?collation:vars.collation w c q rest in
-      Seq.map (fun batch -> if effort <> None then arrived := !arrived + List.length batch; batch) found
+      let found =
+        match series with
+        | Some series -> Seq.map (fun batch -> (1, batch)) (measured ?only w c series q)
+        | None -> for_groups ?collation:vars.collation ~counting:true w c q rest
+      in
+      Seq.map (fun (times, batch) -> if effort <> None then arrived := !arrived + List.length batch; (times, batch)) found
     in
     let grouped (by, after) = grouped w ?collation:vars.collation ~passing:(series <> None) (Fields by) (arriving ()) ~give:(run after) in
     match if in_parts q then None else Option.bind (Aggregate.grouping rest) grouped with
