@@ -1,0 +1,20 @@
+(** Which index answers a [$text], and what its documents still have to meet.
+
+    {[
+      (* { boxId: 7, unread: true, $text: { $search: "invoice" } } with an index on { boxId: 1, subject: "text" } *)
+      let way = Text_way.choose Fun.id [ words ] selector (Option.get (Matcher.text selector)) in
+      Matcher.matches way.beside (Bson.doc [ ("unread", Bson.bool true) ])
+    ]} *)
+
+type 'i t = {
+  index : 'i;
+  search : Text_index.search;
+  prefix : string;  (** what the selector says of the fields before the texts, see {!Text_index.document} *)
+  beside : Matcher.t;  (** the rest of what it says *)
+}
+
+val choose : ('i -> Key.spec) -> 'i list -> Matcher.t -> Matcher.text -> 'i t
+(** Among all indexes of a collection.
+    @raise Refused.Refused
+      with 27 if none is for texts, 2 for a language that there is not, and 291 if the index is hidden, a field before the texts has no value or a
+      document could match that is not in the index *)

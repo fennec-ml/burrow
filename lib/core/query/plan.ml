@@ -20,6 +20,7 @@ type 'i nearest = { index : 'i; begins : range list; beside : value list; frame 
 type 'i t = {
   scans : 'i scan list;
   nearest : 'i nearest option;
+  text : 'i searched option;
   merged : bool;
   sorted : bool;
   loose : bool;
@@ -27,6 +28,8 @@ type 'i t = {
   whole : bool;
   instead : (int * 'i t) option;
 }
+
+and 'i searched = { words : 'i Text_way.t; others : (Matcher.t * 'i t) option }
 
 type about = { spec : Key.spec; arrays : int list; cut : bool }
 type costs = { lying : int; fetched : int; placed : int; sorted : int }
@@ -54,8 +57,9 @@ let all_ranges run = run.inside @ run.ranges
 
 let rec map f plan =
   let scan s = { s with source = (match s.source with Records -> Records | Entries i -> Entries (f i)) } in
-  { plan with scans = List.map scan plan.scans; nearest = Option.map (fun n -> { n with index = f n.index }) plan.nearest;
-    instead = Option.map (fun (most, other) -> (most, map f other)) plan.instead }
+  let searched { words; others } = { words = { words with index = f words.index }; others = Option.map (fun (selector, plan) -> (selector, map f plan)) others } in
+  { plan with scans = List.map scan plan.scans; nearest = Option.map (fun (n : _ nearest) -> { n with index = f n.index }) plan.nearest;
+    text = Option.map searched plan.text; instead = Option.map (fun (most, other) -> (most, map f other)) plan.instead }
 
 let rec within range plan =
   let scan s =
@@ -375,7 +379,7 @@ let rec ways t cost sort nodes =
   let of_index i =
     let { spec; cut; _ } as about = t.about i in
     let partly = spec.sparse || spec.partial <> None || List.exists (fun (f : Key.field) -> f.is_place) spec.fields in
-    let first = (List.hd spec.fields).name in
+    let first = match spec.fields with f :: _ -> f.name | [] -> "" in
     let helps = partly || List.exists (fun (f : Facts.t) -> String.equal f.name first) facts || List.mem_assoc first sort in
     if t.insisted || (helps && has_all facts spec) then Some (candidate t said (Entries i) about ~partly ~given:(given spec), cut || t.long_ids) else None
   in
@@ -415,7 +419,7 @@ let few = 1000
 let search t nodes sort ~reading ~wanted =
   let plan ?instead (w : _ way) =
     let in_doubt = List.exists (fun s -> List.exists (fun v -> v.place <> None) s.values) w.through in
-    { scans = w.through; nearest = None; merged = w.merged; sorted = w.sorted; loose = w.loose; exact = w.exact && not in_doubt; whole = nodes <> [] && not w.narrow; instead }
+    { scans = w.through; nearest = None; text = None; merged = w.merged; sorted = w.sorted; loose = w.loose; exact = w.exact && not in_doubt; whole = nodes <> [] && not w.narrow; instead }
   in
   let cost = cost t sort ~reading ~wanted in
   let plain, in_order = ways t cost sort nodes in
@@ -470,7 +474,7 @@ let from_near_to_far t nodes (near : Matcher.near) ~wanted =
   match List.sort (fun (a, _) (b, _) -> compare b a) (List.filter (fun ((_, begins, _, _), _) -> begins) ways) with
   | [] -> search t nodes [] ~reading:true ~wanted:max_int
   | (_, way) :: _ ->
-    let nearest instead = { scans = []; nearest = Some way; merged = false; sorted = true; loose = false; exact = true; whole = false; instead } in
+    let nearest instead = { scans = []; nearest = Some way; text = None; merged = false; sorted = true; loose = false; exact = true; whole = false; instead } in
     if way.certain || t.insisted then nearest None
     else
       let others = { t with indexes = List.filter (fun i -> not (is_of_places t i)) t.indexes } in
@@ -483,10 +487,10 @@ let from_near_to_far t nodes (near : Matcher.near) ~wanted =
         let there = candidate t (Facts.of_nodes nodes) (Entries way.index) (t.about way.index) ~partly:true ~given:(fun _ -> false) in
         if Option.value there.scan.expected ~default:0 * t.costs.fetched <= most then nearest None else other
 
-let choose t selector order ~reading ~wanted =
+let rec choose t selector order ~reading ~wanted =
   let of_records ranges ~points ~backwards ~exact ~whole =
     { scans = [ { source = Records; runs = [ { prefix = 0; ranges; inside = [] } ]; points; values = []; backwards; once = false; certain = exact; expected = None } ];
-      nearest = None; merged = false; sorted = true; loose = false; exact; whole; instead = None }
+      nearest = None; text = None; merged = false; sorted = true; loose = false; exact; whole; instead = None }
   in
   match Matcher.id selector with
   (* the most frequent query of all, which needs no thought *)
@@ -503,9 +507,25 @@ let choose t selector order ~reading ~wanted =
       | Some near when t.by_distance && sort = [] && reading -> from_near_to_far t nodes near ~wanted
       | Some near when t.by_distance && List.for_all (fun i -> Option.is_none (toward t nodes near i)) t.indexes ->
         Refused.refuse 291 "unable to find index for $geoNear query"
+      | None when Option.is_some (Matcher.text selector) -> by_text t selector (Option.get (Matcher.text selector)) sort ~reading
       | _ -> search t nodes sort ~reading ~wanted))
 
-let explain t { scans; nearest; merged; _ } : Bson.t =
+(* There is one index for it, and one way. *)
+and by_text t selector text sort ~reading =
+  let words = Text_way.choose (fun i -> (t.about i).spec) t.indexes selector text in
+  let others () =
+    let selector = Matcher.with_text selector (Or []) in
+    let find t = choose t selector Sorter.none ~reading ~wanted:max_int in
+    (* where there are few documents any index is taken that there is *)
+    if (find { t with documents = 0 }).whole then
+      Refused.refuse 291 "Failed to produce a solution for TEXT under OR - other non-TEXT clauses under OR have to be indexed as well.";
+    (selector, find t)
+  in
+  let others = Option.map (fun _ -> others ()) text.around in
+  { scans = []; nearest = None; text = Some { words; others }; merged = false; sorted = List.for_all (fun (name, _) -> name == Scored.field) sort; loose = false;
+    exact = Option.is_none others && Matcher.is_all words.beside; whole = false; instead = None }
+
+let rec explain t { scans; nearest; text; merged; _ } : Bson.t =
   let stage scan : Bson.t =
     let direction : Bson.t = String (if scan.backwards then "backward" else "forward") in
     match scan.source with
@@ -517,9 +537,16 @@ let explain t { scans; nearest; merged; _ } : Bson.t =
         [ ("stage", String "IXSCAN"); ("keyPattern", spec.keys); ("indexName", String spec.name); ("isMultiKey", Bool (List.exists (( <> ) 0) arrays));
           ("isUnique", Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse); ("isPartial", Bool (spec.partial <> None)); ("direction", direction) ]
   in
+  let either stages : Bson.t = Document [ ("stage", String "OR"); ("inputStages", Array stages) ] in
   match (nearest, scans) with
+  | _ when Option.is_some text -> (
+    let { words; others } = Option.get text in
+    let { spec; _ } = t.about words.index in
+    let stage : Bson.t = Document [ ("stage", String "TEXT_MATCH"); ("indexName", String spec.name); ("parsedTextQuery", words.search.explained) ] in
+    match others with None -> stage | Some (_, plan) -> either [ stage; explain t plan ])
   | Some { index; frame; _ }, _ ->
     let { spec; _ } = t.about index in
     Document [ ("stage", String (if frame.on_plane then "GEO_NEAR_2D" else "GEO_NEAR_2DSPHERE")); ("keyPattern", spec.keys); ("indexName", String spec.name) ]
   | None, [ s ] -> stage s
-  | None, l -> Document [ ("stage", String (if merged then "SORT_MERGE" else "OR")); ("inputStages", Array (List.map stage l)) ]
+  | None, l when merged -> Document [ ("stage", String "SORT_MERGE"); ("inputStages", Array (List.map stage l)) ]
+  | None, l -> either (List.map stage l)

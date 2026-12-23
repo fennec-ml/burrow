@@ -8,7 +8,7 @@ type query = {
   limit : int;  (** 0 for none *)
   projection : Query.Projection.t;
   scored : bool;  (** the order or the projection asks how well a document answers the [$text], see {!Query.Scored} *)
-  score : (Bson.t -> float option) option;  (** then, if a look at the document can tell, see {!val-query} *)
+  score : (Bson.t -> float option) option;  (** then, for documents that come without it, see {!val-query} *)
 }
 
 val query : ?vars:Query.Expr.vars -> ?text:(Query.Text_index.asked -> Query.Text_index.search) -> Backend.query -> query

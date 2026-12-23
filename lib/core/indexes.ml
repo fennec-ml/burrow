@@ -1,19 +1,32 @@
 open Query
 
-type index = { spec : Key.spec; entries : Entries.t; arrays : int list  (** as {!Plan.about} has it; what was there once stays *) }
+type index = {
+  spec : Key.spec;
+  entries : Entries.t;
+  arrays : int list;  (** as {!Plan.about} has it; what was there once stays *)
+  words : Text_index.memory option;  (** of texts, by the place of their document *)
+}
 type found = { docs : (int * Bson.t) Seq.t; sorted : bool; exact : bool; count : unit -> int; stages : unit -> Bson.t }
 
 type t = {
   all : index list;
   move : at:int -> before:Bson.t option -> after:Bson.t option -> t;
-  find : ids:Entries.t -> docs:Docs.t -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> found option;
+  find : ids:Entries.t -> docs:Docs.t -> ?scored:bool -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> found option;
 }
 
 let specs t = List.map (fun i -> i.spec) t.all
 
 (* ---- writing ---------------------------------------------------------------------------------- *)
 
-let moved ~at ~before ~after ({ spec; entries; arrays } as index) =
+(* what the words of a text index are when these have gone, and those have come *)
+let told ({ spec; words; _ } as index) ~gone ~come =
+  match (spec.text, words) with
+  | Some text, Some words ->
+    let come = List.filter_map (fun (at, doc) -> Key.text_document spec text ~id:(string_of_int at) doc) come in
+    { index with words = Some (words.edited (fun table -> text.write table ~gone:(List.map string_of_int gone) ~come)) }
+  | _ -> index
+
+let moved ~at ~before ~after ({ spec; entries; arrays; _ } as index) =
   match (before, after) with
   | Some a, Some b when Key.untouched spec a b -> index
   | _ ->
@@ -23,7 +36,10 @@ let moved ~at ~before ~after ({ spec; entries; arrays } as index) =
     let check doc key = if Entries.find key entries <> None then Refused.duplicate ~index:spec.name (Key.values spec doc ~of_key:(String.equal key)) in
     if spec.unique then Option.iter (fun doc -> List.iter (check doc) gained) after;
     let rest = List.fold_left (fun all key -> Entries.remove key at all) entries (Key.minus was.keys is.keys) in
-    { spec; entries = List.fold_left (fun all key -> Entries.add key at all) rest gained; arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays) }
+    let index = told index ~gone:(if before = None then [] else [ at ]) ~come:(List.map (fun doc -> (at, doc)) (Option.to_list after)) in
+    { index with
+      entries = List.fold_left (fun all key -> Entries.add key at all) rest gained;
+      arrays = (if is.arrays = [] then arrays else List.map2 ( lor ) arrays is.arrays) }
 
 (* ---- reading ---------------------------------------------------------------------------------- *)
 
@@ -75,7 +91,19 @@ let soon matches ~wanted ~most docs =
   in
   go [] wanted most docs
 
-let find all ~ids ~docs selector order ~reading ~wanted =
+(* what a [$text] finds, and after that the other branches of its [$or] *)
+let answers docs ({ index; search; prefix; beside } : index Text_way.t) ~scored others () =
+  let document id = Docs.find docs (int_of_string id) in
+  let lookup = { Text_index.table = (Option.get index.words).table; document = (fun id -> Some (document id)); passed = 0 } in
+  let answer ({ id; score; _ } : Text_index.found) =
+    let doc = document id in
+    if Matcher.matches beside doc then Some (int_of_string id, if scored then Scored.put score doc else doc) else None
+  in
+  let found = Seq.unfold (fun (reading : Text_index.reading) -> reading.next lookup) (search.all ~prefix ~scored) in
+  let all = List.of_seq (once (Seq.append (Seq.filter_map answer found) others)) in
+  List.to_seq (List.sort (fun (a, _) (b, _) -> Int.compare a b) all) ()
+
+let rec find all ~ids ~docs ?scored selector order ~reading ~wanted =
   let table (scan : _ Plan.scan) = match scan.source with Records -> ids | Entries i -> i.entries in
   let count scan = Entries.count (table scan) scan in
   let choice : _ Plan.collection =
@@ -91,7 +119,7 @@ let find all ~ids ~docs selector order ~reading ~wanted =
       estimate = count;
       costs = { lying = 10; fetched = 25; placed = 8; sorted = 60 } }
   in
-  let { Plan.scans; sorted; loose; instead; _ } as plan = Plan.choose choice selector order ~reading ~wanted in
+  let { Plan.scans; text; sorted; loose; instead; _ } as plan = Plan.choose choice selector order ~reading ~wanted in
   let doc at = (at, Docs.find docs at) and next = Docs.next docs in
   let is_all = function [ ({ Plan.source = Records; _ } as scan) ] -> Plan.is_everything scan | _ -> false in
   let as_inserted scans () =
@@ -106,12 +134,23 @@ let find all ~ids ~docs selector order ~reading ~wanted =
     let docs = if strays || List.exists (fun (s : _ Plan.scan) -> s.once) scans then once docs else docs in
     if strays || loose then equal_as_inserted order docs else docs
   in
+  let stages () = Plan.explain choice plan in
   let found ~sorted ~exact docs =
     let count () = match scans with [ s ] when not s.once -> count s | _ -> Seq.length (as_inserted scans) in
-    Some { docs; sorted; exact; count; stages = (fun () -> Plan.explain choice plan) }
+    Some { docs; sorted; exact; count; stages }
   in
   let exact = plan.exact && List.for_all (fun (s : _ Plan.scan) -> s.values = []) scans in
   match instead with
+  | _ when Option.is_some text ->
+    let { Plan.words; others } = Option.get text in
+    let of_branches (selector, _) =
+      let matches (_, doc) = Matcher.matches selector doc in
+      match find all ~ids ~docs selector Sorter.none ~reading ~wanted with
+      | Some found -> Seq.filter matches found.docs
+      | None -> Docs.to_seq (Matcher.matches selector) docs
+    in
+    let docs = answers docs words ~scored:(scored = Some true) (Option.fold ~none:Seq.empty ~some:of_branches others) in
+    Some { docs; sorted = false; exact = true; count = (fun () -> Seq.length docs); stages }
   | _ when is_all scans && not (sorted && Sorter.fields order <> []) -> None
   | Some (most, other) ->
     let others () = Sorter.sort_by ~limit:wanted order snd (Seq.filter (fun (_, doc) -> Matcher.matches selector doc) (as_inserted other.scans)) in
@@ -123,8 +162,12 @@ let find all ~ids ~docs selector order ~reading ~wanted =
 
 let rec make all = { all; move = (fun ~at ~before ~after -> make (List.map (moved ~at ~before ~after) all)); find = find all }
 
-let add t spec docs =
+let add t (spec : Key.spec) docs =
+  let words = Option.map (fun (text : Text_index.t) -> text.memory) spec.text in
+  let empty = { spec; entries = Entries.empty; arrays = List.map (fun _ -> 0) spec.fields; words } in
   let enter index (at, doc) = moved ~at ~before:None ~after:(Some doc) index in
-  make (Seq.fold_left enter { spec; entries = Entries.empty; arrays = List.map (fun _ -> 0) spec.fields } docs :: Option.fold ~none:[] ~some:(fun t -> t.all) t)
+  (* many texts at once are less work *)
+  let index = if words = None then Seq.fold_left enter empty docs else told empty ~gone:[] ~come:(List.of_seq docs) in
+  make (index :: Option.fold ~none:[] ~some:(fun t -> t.all) t)
 
 let drop t name = match List.filter (fun i -> i.spec.name <> name) t.all with [] -> None | all -> Some (make all)

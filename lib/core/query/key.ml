@@ -267,4 +267,6 @@ let reads (spec : spec) =
 
 let untouched (spec : spec) before after =
   let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in
-  spec.partial = None && List.for_all (fun (f : field) -> same f.path.name) spec.fields
+  spec.partial = None
+  && List.for_all (fun (f : field) -> same f.path.name) spec.fields
+  && Option.fold ~none:true ~some:(fun (text : Text_index.t) -> text.same before after) spec.text

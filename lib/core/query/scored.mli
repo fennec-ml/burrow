@@ -11,7 +11,10 @@
 val put : float -> Bson.t -> Bson.t
 
 val find : Bson.t -> Bson.t
-(** {!Fold.missing} where there is none. *)
+(** {!none} where there is none. *)
+
+val none : Bson.t
+(** As an expression has a field that is missing. *)
 
 val bare : Bson.t -> Bson.t
 (** The document as others know it. *)

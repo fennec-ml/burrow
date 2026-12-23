@@ -33,7 +33,10 @@ let query ?vars ?text (q : Backend.query) =
 
 let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 
-let with_score q doc = match Option.bind q.score (fun score -> score doc) with Some score -> Scored.put score doc | None -> doc
+let with_score q doc =
+  match q.score with
+  | Some score when Scored.find doc == Scored.none -> Option.fold ~none:doc ~some:(fun score -> Scored.put score doc) (score doc)
+  | _ -> doc
 
 let project q doc =
   let doc = with_score q doc in
@@ -82,7 +85,7 @@ type shown =
   | First of { first : row array; more : bool } (* of a window, in order. There are [more] behind them *)
 
 let nowhere = -1
-let row q (place, doc) = { id = Diff.doc_id doc; doc = project q doc; key = Sorter.key q.order (with_score q doc); place }
+let row q (place, doc) = let doc = with_score q doc in { id = Diff.doc_id doc; doc = project q doc; key = Sorter.key q.order doc; place }
 let added r = come r.id r.doc
 
 (* none for documents of which only the collection knows which comes first *)
