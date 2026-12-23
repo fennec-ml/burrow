@@ -241,14 +241,16 @@ and passes test doc =
 and passes_all l doc = match l with [] -> true | t :: rest -> passes t doc && passes_all rest doc
 and passes_any l doc = match l with [] -> false | t :: rest -> passes t doc || passes_any rest doc
 
-type t = { node : node; test : test; selector : Bson.t; near : near option; text : text option }
+type t = { node : node; test : test; selector : Bson.t; near : near option; text : text option; has_text : bool }
 and near = { field : string; centre : Geo.centre; others : t }
 and text = { asked : Text_index.asked; beside : node list; around : node list option }
 
-let of_nodes selector nodes = { node = And nodes; test = prepare (And nodes); selector; near = None; text = None }
+let of_nodes selector nodes = { node = And nodes; test = prepare (And nodes); selector; near = None; text = None; has_text = false }
 
 let near_of selector node =
-  let conjuncts = match simplify node with And l -> l | node -> [ node ] in
+  let rec all = function And l -> List.concat_map all l | node -> [ node ] in
+  (* where no document can match, it is still said from where they are to come *)
+  let conjuncts = match simplify node with Or [] -> all node | And l -> l | node -> [ node ] in
   let near, others = List.partition_map (function Field (name, Near centre) -> Left (name, centre) | n -> if has_near n then misplaced () else Right n) conjuncts in
   match near with
   | [ (field, centre) ] -> Some { field; centre; others = of_nodes selector others }
@@ -266,18 +268,18 @@ and with_others l f = List.find_map (fun node -> Option.map (f (List.filter (( !
 let with_text t node =
   let rec put = function Text _ -> node | And l -> And (List.map put l) | Or l -> Or (List.map put l) | other -> other in
   let node = put t.node in
-  { t with node; test = prepare node; text = None }
+  { t with node; test = prepare node; text = None; has_text = false }
 
 let compile ?(vars = Vars.none) selector =
   Limits.check_asked selector;
   let node = read ~nested:false vars selector in
-  let t = { node; test = prepare node; selector; near = (if has_near node then near_of selector node else None); text = None } in
+  let t = { node; test = prepare node; selector; near = (if has_near node then near_of selector node else None); text = None; has_text = false } in
   match texts node with
   | [] -> t
   | _ when has_near node -> refuse 2 "text and geoNear not allowed in same query"
   | _ :: _ :: _ -> refuse 2 "Too many text expressions"
-  (* beside an [{}] in an [$or] it does not matter *)
-  | [ _ ] -> ( match text_in (simplify node) with None -> with_text t (Or []) | text -> { t with text })
+  (* beside an [{}] in an [$or] it does not matter, nor beside what no document can meet *)
+  | [ _ ] -> { (match text_in (simplify node) with None -> with_text t (Or []) | text -> { t with text }) with has_text = true }
 
 (* what an [$elemMatch] asks is not looked for *)
 let vouched names t =
@@ -312,6 +314,7 @@ let is_long test =
 let test t = if is_long t.test then Whole (passes t.test) else t.test
 let source t = t.selector
 let near t = t.near
+let has_text t = t.has_text
 let text t = t.text
 let distance { field; centre; _ } = let path = Path.parse field in fun doc -> fst (Geo.nearest centre path doc)
 let element ?collation v = inside (inner { Vars.none with collation } v)

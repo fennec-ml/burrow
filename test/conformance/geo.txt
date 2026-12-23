@@ -521,3 +521,11 @@
 => []
 {"q":{"o":{"$geoWithin":{"$geometry":{"type":"Polygon","coordinates":[[[125,-60],[135,-60],[135,70],[125,70],[125,-60]]]}}}}}
 => []
+
+# beside what no document can meet
+{"q":{"at":{"$near":{"$geometry":{"type":"Point","coordinates":[0,0]}}},"_id":{"$in":[]}}}
+=> []
+{"q":{"$and":[{"p":{"$near":[0,0]}},{"$nor":[{}]}]}}
+=> []
+{"q":{"$and":[{"p":{"$near":[0,0]}},{"p":{"$near":[1,1]}},{"_id":{"$in":[]}}]}}
+=> {"error":{"$numberInt":"2"}}

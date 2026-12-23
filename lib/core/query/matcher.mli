@@ -77,6 +77,10 @@ type text = {
 }
 
 val text : t -> text option
+(** [None] too if it does not matter what it finds: beside an [{$in: []}], which nothing can meet, or an [{}] in an [$or]. *)
+
+val has_text : t -> bool
+(** Whether there is a [$text] at all, which needs an index even then, and whose score can be asked for. *)
 
 val with_text : t -> Selector.node -> t
 (** Asks this in the place of the [$text]. *)

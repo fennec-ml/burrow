@@ -95,7 +95,7 @@ let look ?(reading = true) ?scored s selector order ~wanted : Indexes.found =
   let of_index () =
     Option.bind s.indexes (fun (i : Indexes.t) -> i.find ~collation:s.collation ~ids:s.ids ~docs:s.docs ?scored selector order ~reading ~wanted)
   in
-  let is_text = Option.is_some (Matcher.text selector) in
+  let is_text = Matcher.has_text selector in
   if is_text && s.indexes = None then Refused.refuse 27 "text index required for $text query";
   match if backwards then None else match if is_text then None else by_id s node with Some places -> Some (of_places places) | None -> of_index () with
   | Some found -> found

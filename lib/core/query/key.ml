@@ -61,7 +61,7 @@ let filter ~vars (v : Bson.t) =
   List.iter (fun name -> if List.mem name names then Refused.refuse 224 "%s is not allowed in this context" name) [ "$expr"; "$jsonSchema" ];
   let m = Matcher.compile ~vars v in
   if Matcher.near m <> None then Refused.refuse 5626500 "$near is not allowed in this context";
-  if Matcher.text m <> None then Refused.refuse 2 "$text is not allowed in this context";
+  if Matcher.has_text m then Refused.refuse 2 "$text is not allowed in this context";
   (v, m)
 
 (* the field below which the wildcard stands is in it already, and so is what is under that *)

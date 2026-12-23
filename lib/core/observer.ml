@@ -30,7 +30,7 @@ let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
   let vars = Vars.within collation (Vars.collated q.collation vars) in
   let selector = Matcher.compile ~vars q.selector in
   let asked = Matcher.text selector in
-  let can_be_scored = Option.is_some asked in
+  let can_be_scored = Matcher.has_text selector in
   let vars = if can_be_scored then { vars with meta = Scores } else vars in
   let projection = Projection.compile ~vars q.fields in
   if Projection.positional projection then Matcher.check_positional selector;
@@ -39,7 +39,7 @@ let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
   if Sorter.natural order && (can_be_scored || Option.is_some near) then
     Refused.refuse 2 "%s expression not allowed with $natural sort order" (if can_be_scored then "text" else "geoNear");
   let order = if Matcher.id ?collation selector = None || Sorter.natural order then order else Sorter.none in
-  let scored = can_be_scored && (Scored.is_asked q.fields || Scored.is_asked q.sort) in
+  let scored = Option.is_some asked && (Scored.is_asked q.fields || Scored.is_asked q.sort) in
   let selector, score =
     match (asked, text) with
     | Some { asked; _ }, Some search ->

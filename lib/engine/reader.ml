@@ -147,7 +147,7 @@ let by_distance ?most w records (q : Observer.query) near way =
   Seq.iter (List.iter add) (limited_to (if q.limit = 0 then most else None) (matching w records q.selector way));
   Seq.return (List.of_seq (Seq.drop q.skip (Seq.map snd (List.to_seq (Best.list nearest)))))
 
-let is_text (q : Observer.query) = Option.is_some (Matcher.text q.selector)
+let is_text (q : Observer.query) = Matcher.has_text q.selector
 
 let without_texts name = Refused.refuse 27 "text index required for $text query (no such collection '%s')" name
 

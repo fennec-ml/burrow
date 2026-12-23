@@ -256,3 +256,7 @@
 => []
 [{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$match":{"$nor":[{"d":{"$gt":20000}}]}},{"$sort":{"d":1,"_id":1}},{"$project":{"d":1}}]
 => [{"_id":{"$numberInt":"4"},"d":{"$numberDouble":"15742.858041410567"}}]
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at","query":{"_id":{"$in":[]}}}}]
+=> []
+[{"$geoNear":{"near":{"type":"Point","coordinates":[0,0]},"distanceField":"d","key":"at"}},{"$match":{"_id":{"$in":[]}}}]
+=> []
