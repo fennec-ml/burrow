@@ -3,7 +3,7 @@
 
     {[
       let near = Near.open_ txn ~records way centre ~at_once:20 in
-      Near.next near ~path ~others:(Matcher.test others) ~most:20 ~measure
+      Near.next near ~path ~certain:false ~others:(Query.Matcher.test others) ~most:20 ~measure
     ]} *)
 
 type t

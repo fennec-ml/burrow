@@ -5,7 +5,7 @@
     {[
       let files = Files.bucket (Burrow_db.collection db) in
       let id = Files.put files ~filename:"fox.jpg" jpeg in
-      Files.read files id (Eio.Flow.copy_string response)
+      Files.read files id (fun part -> Eio.Flow.copy_string part response)
     ]} *)
 
 val default_chunk_size : int

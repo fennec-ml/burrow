@@ -6,7 +6,7 @@
 
     {[
       let near = Bson.doc [ ("near", here); ("key", Bson.str "place"); ("distanceField", Bson.str "far"); ("query", cafes) ] in
-      Pipeline.arrange (Nearby.stages ~vars:[] ~indexes:(Fun.const []) near @ [ first 20 ])
+      Pipeline.arrange (Nearby.stages ~vars:Vars.none ~indexes:(Fun.const []) near @ [ first 20 ])
     ]} *)
 
 val stages : vars:Vars.t -> indexes:(Pipeline.host -> Key.spec list) -> Bson.t -> Pipeline.t

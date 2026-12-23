@@ -2,7 +2,7 @@
 
     {[
       let asked = Unpacked.ask series q in
-      let batches = Unpacked.batches w asked (Reader.found w c (Unpacked.of_buckets asked))
+      Unpacked.batches w asked (Reader.found w c (Unpacked.of_buckets asked))
     ]} *)
 
 type t

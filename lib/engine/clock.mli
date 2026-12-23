@@ -5,7 +5,7 @@
     {[
       let before = Clock.now () in
       ignore (Engine.insert db c doc);
-      Engine.time db > before
+      Engine.present db > before
     ]} *)
 
 type time = int

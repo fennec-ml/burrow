@@ -60,6 +60,8 @@ exception Unreachable of { why : string; maybe_done : bool }
         match Burrow_db.insert orders order with
         | _ | (exception Query.Refused.Refused (11000, _)) -> ()
         | exception Burrow_db.Unreachable _ -> Eio.Time.sleep clock 1.; save ()
+      in
+      save ()
     ]} *)
 
 (** {1 Transactions} *)

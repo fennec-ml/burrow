@@ -4,7 +4,7 @@
       let window = Sorted.make Bson.compare in
       List.iter (Sorted.add window) prices;
       Sorted.remove window (List.hd prices);
-      let median = Sorted.(get window (size window / 2)) in
+      Sorted.(get window (size window / 2)) (* the median of the others *)
     ]} *)
 
 type 'a t

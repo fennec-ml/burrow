@@ -3,9 +3,9 @@
     Between two commands of a client somebody else may have dropped a collection and made another of the same name, or renamed it.
     Whoever sends the UUID along, which [listCollections] tells, is refused then, and learns the name that it has now.
 
-    {[
+    {v
       insert people {collectionUUID: UUID("...")}: 361, {expectedCollection: "people", actualCollection: "people_of_2026"}
-    ]} *)
+    v} *)
 
 val name : string
 val field : string * Fields.kind

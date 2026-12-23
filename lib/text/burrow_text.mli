@@ -7,8 +7,10 @@
       let () = Burrow_text.install ()
 
       (* the mails of a box about tea, the best first *)
-      let score = Bson.doc [ ("score", Bson.doc [ ("$meta", Bson.str "textScore") ]) ] in
-      Mails.find db ~sort:score ~limit:20 (Bson.doc [ ("box", Int 1); ("$text", Bson.doc [ ("$search", Bson.str "tea -coffee \"earl grey\"") ]) ])
+      let about_tea box =
+        let score = Bson.(doc [ ("score", doc [ ("$meta", str "textScore") ]) ]) in
+        let selector = Bson.(doc [ ("box", int box); ("$text", doc [ ("$search", str "tea -coffee \"earl grey\"") ]) ]) in
+        Burrow_db.find mails (Backend.query ~selector ~sort:score ~limit:20 ())
     ]}
 
     The stems are those of the Snowball project, see [lib/text/stem/LICENSE]. *)

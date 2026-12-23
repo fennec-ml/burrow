@@ -5,7 +5,7 @@
       let _id = Minimongo.insert people (Bson.doc [ ("name", Bson.str "ada"); ("score", Bson.int 1) ]) in
       let ada = Bson.doc [ ("name", Bson.str "ada") ] in
       ignore (Minimongo.update people ada (Bson.doc [ ("$inc", Bson.doc [ ("score", Bson.int 1) ]) ]));
-      let docs = Minimongo.fetch (Minimongo.find people ~selector:ada ())
+      Minimongo.fetch (Minimongo.find people ~selector:ada ())
     ]}
 
     Queries, updates and pipelines are those of {!Query}, and what MongoDB refuses raises {!Query.Refused.Refused}.

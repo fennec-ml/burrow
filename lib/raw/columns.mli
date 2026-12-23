@@ -3,7 +3,7 @@
 
     {[
       let columns = Columns.append "" ~rows:0 (List.map Codec.encode measurements) in
-      let columns = Columns.append columns ~rows:(List.length measurements) [ Codec.encode next ]
+      Columns.append columns ~rows:(List.length measurements) [ Codec.encode next ]
     ]} *)
 
 val append : string -> rows:int -> string list -> string
