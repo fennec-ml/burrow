@@ -1,6 +1,7 @@
 let make_room = ref ignore
 let now () = !make_room ()
-let at i = if i land 255 = 255 then now ()
+let turns = ref 256
+let at i = if (i + 1) land (!turns - 1) = 0 then now ()
 let after n = if n > 4096 then now ()
 
 (* one for each domain: they would wait for each other *)

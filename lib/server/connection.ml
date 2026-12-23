@@ -9,14 +9,23 @@ type t = {
 
 (* ---- in --------------------------------------------------------------------------------------------- *)
 
+let long = 65_536
+
 (* who has not logged in cannot make the server hold much *)
-let largest t = if Login.missing t.login then 65_536 else t.server.max_message_bytes
+let largest t = if Login.missing t.login then long else t.server.max_message_bytes
+
+(* To read a long one is work like that of a command: others go on meanwhile, and it does not take all the memory there is. *)
+let read t message =
+  if String.length message <= long then Frame.parse message
+  else
+    let reading = Running.start ~memory:t.server.tuning.command_memory () in
+    Burrow.Turns.taking (fun () -> Running.look reading) (fun () -> Frame.parse message)
 
 let receive t =
   Option.iter (fun listening -> t.listening <- None; Eio.Promise.await_exn listening) t.listening;
   let message = Wire.message t.wire ~largest:(largest t) in
   Counts.received t.server.counts (String.length message);
-  Frame.parse message
+  read t message
 
 (* A client sends nothing more until it is answered. So when something comes, or nothing can come any more, while a command
    takes long, that is mostly the end of the client, and then nobody wants the answer. *)

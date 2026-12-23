@@ -24,6 +24,7 @@ type t = {
 let numbers = Atomic.make 1
 
 let start ?(takes_long = ignore) ?(memory = max_int) () =
+  Pace.turns := 16;
   let now = Unix.gettimeofday () and ended, end_it = Eio.Promise.create () in
   { id = Atomic.fetch_and_add numbers 1; since = now; deadline = infinity; takes_long; long = false; ended; end_it; also = ignore; steps = 16; stride = 16;
     looked = now; rested = now; waited = 0.; memory; heap = -1; allocated = 0; grown = 0; over = false }
@@ -67,21 +68,27 @@ let weigh t =
 let make_room t =
   announce t;
   weigh t;
+  let turns = !Pace.turns in
   if not (Burrow.Elsewhere.go ()) then Eio.Fiber.yield ();
+  Pace.turns := turns;
   t.heap <- heap ();
   t.allocated <- allocated ();
   t.rested <- Unix.gettimeofday ();
   t.looked <- t.rested;
   check_at t t.rested
 
+(* the clock is looked at every tenth of a millisecond or two, however long a step is, or a turn of a loop within one *)
+let rec fewer turns took = if turns > 1 && took > 0.0004 then fewer (turns / 2) (took /. 2.) else turns
+let adapt took = Pace.turns := if took < 0.0001 then min 256 (2 * !Pace.turns) else fewer !Pace.turns took
+
 let look t =
   let now = Unix.gettimeofday () in
+  adapt (now -. t.looked);
   t.looked <- now;
   check_at t now;
   if not t.over then t.also ();
   if now -. t.rested > turn then make_room t
 
-(* the clock is looked at every tenth of a millisecond or two, however long a step is *)
 let look_and_adapt t =
   let before = t.looked in
   let took = Unix.gettimeofday () -. before in
