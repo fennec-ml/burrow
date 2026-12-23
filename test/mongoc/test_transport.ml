@@ -44,6 +44,8 @@ let%test_unit "what cannot be sent twice is not, and the program hears that it m
       breaking t [ "update" ] (fun () -> unreachable "all of them" ~maybe_done:true (fun () -> update c ~multi:true ~upsert:false all (more 1)));
       let plain = collection (with_options t "&retryWrites=false") "c" in
       breaking t [ "insert" ] (fun () -> unreachable "without retryWrites" ~maybe_done:true (fun () -> insert plain (one "b")));
+      let once = collection (with_options t "&retryReads=false") "c" in
+      breaking t [ "find" ] (fun () -> unreachable "a read without retryReads" ~maybe_done:true (fun () -> find once (Backend.query ())));
       let away = collection (connect ~sw:t.sw "mongodb://127.0.0.1:1/x?serverSelectionTimeoutMS=100") "c" in
       unreachable "it was not sent" ~maybe_done:false (fun () -> insert away (one "b")))
 
