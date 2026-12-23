@@ -9,7 +9,7 @@ let in_sparse (spec : Key.spec) : Bson.t =
 
 let both a b : Bson.t = if a = Bson.Document [] then b else Bson.doc [ ("$and", Array [ a; b ]) ]
 let same keys (spec : Key.spec) = Bson.equal spec.keys keys
-let ids = Key.spec ~unique:true ~name:"_id_" (Bson.doc [ ("_id", Int 1) ])
+let ids = Key.spec ~name:"_id_" (Bson.doc [ ("_id", Int 1) ])
 
 let within ?tx c (hint : Bson.t option) selector =
   let of_index is =
