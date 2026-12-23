@@ -512,3 +512,17 @@
 => {"error":{"$numberInt":"7750303"}}
 {"q":{"_id":2},"u":[{"$set":{"b":{"$nope":1}}}]}
 => {"error":{"$numberInt":"168"}}
+
+# an empty object may meet another path of the same $set: the longer one counts, and of two that are the same the last one
+{"d":{"x":{"a":1},"y":5},"u":[{"$set":{"x":"$y","x.x":{}}}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"x":{"a":{"$numberInt":"1"},"x":{}},"y":{"$numberInt":"5"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"x":{"a":1}},"u":[{"$set":{"x.y":{},"x":{"y":2}}}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"x":{"a":{"$numberInt":"1"},"y":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"x":{"a":1}},"u":[{"$set":{"x":{"y":2},"x.y":{}}}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"x":{"a":{"$numberInt":"1"},"y":{}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+
+# of two mistakes the first that is written is told, however many paths there are
+{"d":{"a":1},"u":{"$inc":{"a":1,"b":1,"c.":1,"d":"x","e":1,"f":1,"g":1,"h":1,"i":1,"j":1,"k":1,"l":1,"m":1,"n":1,"o":1,"p":1,"q":1,"r":1}}}
+=> {"error":{"$numberInt":"56"}}
+{"d":{"a":1},"u":{"$inc":{"a":1,"b":1,"c":"x","d.":1,"e":1,"f":1,"g":1,"h":1,"i":1,"j":1,"k":1,"l":1,"m":1,"n":1,"o":1,"p":1,"q":1,"r":1}}}
+=> {"error":{"$numberInt":"14"}}

@@ -33,7 +33,7 @@ let find name tree = Names.find_opt name tree.nodes
 let set name node t = { t with nodes = Names.add name node t.nodes; computes = t.computes || computes node }
 let add name node t = { (set name node t) with turns = name :: t.turns; size = t.size + 1 }
 
-(* [meets] gets what is left of the path where it runs into another *)
+(* [meets] says what is to be where a path runs into another: it gets the node there, what is left of the path, and the new node *)
 let rec insert ~meets t path node =
   let name = List.hd path and rest = List.tl path in
   match (find name t, rest) with
@@ -41,7 +41,7 @@ let rec insert ~meets t path node =
   | None, _ -> add name (Tree (insert ~meets empty rest node)) t
   | Some (Tree sub), _ :: _ -> set name (Tree (insert ~meets sub rest node)) t
   | Some (Tree _), [] when (match node with Tree _ -> true | _ -> false) -> t
-  | Some _, _ -> meets rest; t
+  | Some there, _ -> set name (meets there rest node) t
 
 (* ---- find and $project: read from left to right, and the first thing that is wrong is refused, as MongoDB does ---- *)
 
@@ -57,9 +57,9 @@ type reading = {
 
 let put r path node =
   let joined = String.concat "." in
-  let meets = function
-    | [] -> refuse 31250 "Path collision at %s" (joined path)
-    | rest -> refuse 31249 "Path collision at %s remaining portion %s" (joined path) (joined rest)
+  let meets _ rest _ =
+    if rest = [] then refuse 31250 "Path collision at %s" (joined path)
+    else refuse 31249 "Path collision at %s remaining portion %s" (joined path) (joined rest)
   in
   r.chosen <- insert ~meets r.chosen path node
 
@@ -198,13 +198,11 @@ let remove names = read_all ~stage:true (List.map (fun name -> (name, Bson.Bool 
 
 (* ---- $addFields ------------------------------------------------------------------------------------------------ *)
 
-let rec below path other = match (path, other) with a :: path, b :: other -> a = b && below path other | [], _ :: _ -> true | _, [] -> false
-
-(* Every value with its path. In a nested object a name with a [$] is an operator, which stands alone. An empty object may
-   meet other paths, and then the longer one counts. *)
+(* Every value with its path. In a nested object a name with a [$] is an operator, which stands alone. Only an empty object may
+   meet other paths. *)
 let leaves fields =
   let seen = ref empty and found = ref [] in
-  let meets _ = refuse 40176 "specification contains two conflicting paths" in
+  let meets _ _ _ = refuse 40176 "specification contains two conflicting paths" in
   let leaf path v =
     if v <> Bson.Document [] then seen := insert ~meets !seen path Keep;
     found := (path, v) :: !found
@@ -224,13 +222,16 @@ let leaves fields =
   List.iter (fun (name, v) -> nested (Path.names name) v) fields;
   List.rev !found
 
+(* Where two paths meet the longer one counts, and of two that are the same the last one. *)
+let rec longest there rest node =
+  match (there, rest) with Tree _, [] -> there | _, [] -> node | _ -> Tree (insert ~meets:longest empty rest node)
+
 let add_fields ?vars ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
     let leaves = leaves fields in
     computing ?vars ?late @@ fun compute ->
-    let node path v = if v = Bson.Document [] && List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (compute v) in
-    { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
+    { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:longest tree path (Compute (compute v))) empty leaves }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
 
 (* ---- applying -------------------------------------------------------------------------------------------------------- *)
@@ -256,11 +257,11 @@ let rec fields others tree root kvs =
   go tree.size kvs
 
 and made others tree root kvs =
-  let there = Wide.finder ~asked:(if others then tree.size else 0) kvs in
+  let there = Wide.of_fields kvs in
   List.filter_map
     (fun k ->
       let node = Names.find k tree.nodes in
-      let wanted = match node with Compute _ when not others -> true | _ -> computes node && Option.is_none (there k) in
+      let wanted = match node with Compute _ when not others -> true | _ -> computes node && (match Wide.find there k with Nowhere -> true | At _ -> false) in
       if not wanted then None else match value others node root missing with v when v == missing -> None | v -> Some (k, v))
     (List.rev tree.turns)
 
