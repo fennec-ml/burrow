@@ -4,6 +4,7 @@ type piece = {
   counts : int;
   near : float;
   from : float;
+  until : float;
   width : float;
   low : float;
   high : float;
@@ -81,7 +82,7 @@ let piece ~face ~around ~counts ~near { n; ends; owners } =
       next.(k) <- at + 1
     done
   done;
-  { face; around; counts; near; from; width; low = !low; high = !high; starts; edges; names }
+  { face; around; counts; near; from; until; width; low = !low; high = !high; starts; edges; names }
 
 (* ---- shapes on the faces ----------------------------------------------------------------------------------- *)
 
@@ -104,12 +105,13 @@ let clip lines face name a b =
     if f < 0. then if g < 0. then until := -1. else from := greater !from (f /. (f -. g)) else if g < 0. then until := lesser !until (f /. (f -. g))
   in
   let open Globe in
-  keep ((reach *. a.z) -. a.x) ((reach *. b.z) -. b.x);
-  keep ((reach *. a.z) +. a.x) ((reach *. b.z) +. b.x);
-  keep ((reach_up *. a.z) -. a.y) ((reach_up *. b.z) -. b.y);
+  let right = reach *. a.z and right' = reach *. b.z and up = reach_up *. a.z and up' = reach_up *. b.z in
+  keep (right -. a.x) (right' -. b.x);
+  keep (right +. a.x) (right' +. b.x);
+  keep (up -. a.y) (up' -. b.y);
   if !from < !until then begin
     let at t = if t = 0. then a else if t = 1. then b else plus a (times t (minus b a)) in
-    let height p = (reach_up *. p.z) +. p.y in
+    let height p = Unfused.add p.y reach_up p.z in
     let low = height (at !from) < 0. and low' = height (at !until) < 0. in
     if low <> low' then begin
       let f = height a and g = height b in
@@ -217,12 +219,12 @@ let is_above u v u1 v1 u2 v2 =
 (* How often the border goes around a point: every edge below it counts, in one direction or the other. *)
 let in_piece p u v =
   let on_border = ref false and around = ref p.around in
-  if u >= p.from && u <= p.from +. (p.width *. float_of_int (bands p)) then begin
+  if u >= p.from && u <= p.until then begin
     let k = band p u in
     for i = p.starts.(k) to p.starts.(k + 1) - 1 do
       let u1 = p.edges.(4 * i) and v1 = p.edges.((4 * i) + 1) and u2 = p.edges.((4 * i) + 2) and v2 = p.edges.((4 * i) + 3) in
       let right = u2 -. u1 and up = v2 -. v1 in
-      let above = Globe.products right (v -. v1) (-.up) (u -. u1) in
+      let above = Unfused.products right (v -. v1) (-.up) (u -. u1) in
       let on_plane = p.near = 0. in
       if if on_plane then on_straight u v u1 v1 u2 v2 else is_near ~near:p.near ~above ~right ~up u v u1 v1 u2 v2 then on_border := true
       else if ((u1 <= u && u < u2) || (u2 <= u && u < u1)) && if on_plane then is_above u v u1 v1 u2 v2 else above > 0. = (right > 0.) then
@@ -233,14 +235,14 @@ let in_piece p u v =
 
 let comes_near p u v near =
   let left = u -. near and right = u +. near in
-  v +. near >= p.low && v -. near <= p.high && right >= p.from && left <= p.from +. (p.width *. float_of_int (bands p))
+  v +. near >= p.low && v -. near <= p.high && right >= p.from && left <= p.until
   &&
   let until = p.starts.(band p right + 1) in
   let rec go i =
     i < until
     && ((let u1 = p.edges.(4 * i) and v1 = p.edges.((4 * i) + 1) and u2 = p.edges.((4 * i) + 2) and v2 = p.edges.((4 * i) + 3) in
          let right = u2 -. u1 and up = v2 -. v1 in
-         is_near ~near ~above:((right *. (v -. v1)) -. (up *. (u -. u1))) ~right ~up u v u1 v1 u2 v2)
+         is_near ~near ~above:(Unfused.products right (v -. v1) (-.up) (u -. u1)) ~right ~up u v u1 v1 u2 v2)
         || go (i + 1))
   in
   go p.starts.(band p left)
@@ -263,7 +265,7 @@ let at_point t (p : Globe.t) =
   | Round pieces -> in_pieces pieces p
   | Box _ | Disc _ | Flat _ -> Outside
 
-let far x y x' y' = let dx = x -. x' and dy = y -. y' in sqrt (Globe.products dx dx dy dy)
+let far x y x' y' = let dx = x -. x' and dy = y -. y' in sqrt (Unfused.products dx dx dy dy)
 
 (* To the side of the middle, and above and below it, MongoDB adds the radius instead of subtracting the numbers of the points: that
    rounds in another way, so that all of [0, 0.1], [1, 1.1] and [2, 2.1] are as far apart as 0.1. *)
@@ -287,7 +289,7 @@ let edge p i =
   { name = p.names.(i); left = lesser u1 u2 -. p.near; right = greater u1 u2 +. p.near; low = lesser v1 v2 -. p.near; high = greater v1 v2 +. p.near }
 
 let beside p e f =
-  if e.right >= p.from && e.left <= p.from +. (p.width *. float_of_int (bands p)) then
+  if e.right >= p.from && e.left <= p.until then
     for i = p.starts.(band p e.left) to p.starts.(band p e.right + 1) - 1 do
       let v1 = p.edges.((4 * i) + 1) and v2 = p.edges.((4 * i) + 3) in
       if p.names.(i) >= 0 && lesser v1 v2 <= e.high && greater v1 v2 >= e.low then f p.names.(i)

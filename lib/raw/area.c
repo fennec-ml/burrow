@@ -6,7 +6,7 @@
 #include "polygon.h"
 
 /* Area.piece */
-enum { FACE, AROUND, COUNTS, NEAR, FROM, WIDTH, LOW, HIGH, STARTS, EDGES };
+enum { FACE, AROUND, COUNTS, NEAR, FROM, UNTIL, WIDTH, LOW, HIGH, STARTS, EDGES };
 
 typedef enum answer answer;
 
@@ -68,9 +68,8 @@ static inline int64_t band(double u, double from, double width, int64_t bands) {
 static answer piece_has(value piece, const square *s) {
   value starts = Field(piece, STARTS);
   const double *edges = (const double *)Field(piece, EDGES);
-  double from = Double_val(Field(piece, FROM)), width = Double_val(Field(piece, WIDTH)), u = s->u, v = s->v;
+  double from = Double_val(Field(piece, FROM)), until = Double_val(Field(piece, UNTIL)), width = Double_val(Field(piece, WIDTH)), u = s->u, v = s->v;
   int64_t bands = Wosize_val(starts) - 1, around = Long_val(Field(piece, AROUND));
-  double until = from + width * bands;
   double extent = fabs(from) + fabs(until) + fabs(Double_val(Field(piece, LOW))) + fabs(Double_val(Field(piece, HIGH)));
   double reach = s->half + Double_val(Field(piece, NEAR)) + ROUNDED * (isfinite(extent) ? 1 + extent : 1);
   if (u + reach >= from && u - reach <= until) {

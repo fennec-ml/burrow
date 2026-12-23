@@ -87,6 +87,18 @@ let%test_unit "a circle on the sphere is found in degrees, too" =
     done
   done
 
+let%test_unit "what is drawn on the plane has its border, too" =
+  Random.init 6;
+  let number () = float_of_int (Random.int 2001 - 1000) /. 100. in
+  for _ = 1 to 5000 do
+    let a = number () and b = number () and c = number () and d = number () in
+    let west = Float.min a b and east = Float.max a b and south = Float.min c d and north = Float.max c d in
+    let area = Area.flat [| (west, south); (east, south); (east, north); (west, north) |] in
+    let is_in (x, y) = if Area.at area x y = Outside then fail (Printf.sprintf "%g %g is not in %g..%g %g..%g" x y west east south north) in
+    let across = (west +. east) /. 2. and up = (south +. north) /. 2. in
+    if west < east && south < north then List.iter is_in [ (west, up); (east, up); (across, south); (across, north); (west, south); (east, south); (east, north); (west, north) ]
+  done
+
 (* much of a map is drawn in whole degrees: then a point is on the line of an edge, and an edge on the diagonal of a face *)
 let%test_unit "a point is inside or not, whichever corner is the first" =
   Random.init 5;

@@ -144,12 +144,15 @@ let is_measured_on (frame : Cell.frame) c =
   else if Float.min x y < frame.from || Float.max x y > until then Refused.refuse 16433 "point not in interval of [ %g, %g ]" frame.from until
   else true
 
+(* MongoDB has metres, and divides them again for who asks in radians. That can change the last digit. *)
+let on_earth c angle = let far = Globe.earth *. angle in if c.radian = 1. then far /. Globe.earth else far
+
 let measure c (place : Geojson.t) =
   match (c.around, place) with
-  | Cap a, At (x, y) when Globe.is_on x y -> c.radian *. Globe.angle { x = a.(0); y = a.(1); z = a.(2) } (Globe.point x y)
+  | Cap a, At (x, y) when Globe.is_on x y -> on_earth c (Globe.angle { x = a.(0); y = a.(1); z = a.(2) } (Globe.point x y))
   | Cap a, Figures l ->
     let from = Globe.{ x = a.(0); y = a.(1); z = a.(2) } in
-    c.radian *. List.fold_left (fun d (f : Area.figure) -> Float.min d (Shape.distance from f.shape)) Float.infinity l
+    on_earth c (List.fold_left (fun d (f : Area.figure) -> Float.min d (Shape.distance from f.shape)) Float.infinity l)
   | Disc a, At (x, y) -> Area.far x y a.(0) a.(1)
   | _ -> Float.infinity
 

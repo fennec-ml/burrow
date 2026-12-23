@@ -11,6 +11,7 @@
   (language c)
   (names apart area asked between column columns compare decode filling filter found gathered group held key lines near path place polygon scan sent sort)
   (include_dirs ../lmdb)
+  ; products are rounded before they are added to something: see unfused.mli
   (flags
-   (:standard -O2)))
+   (:standard -O2 -ffp-contract=off)))
  (libraries burrow.core burrow.collation burrow_lmdb))

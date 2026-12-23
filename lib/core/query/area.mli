@@ -14,6 +14,7 @@ type piece = {
                      border that crosses itself has an outside in its middle, and none for lines *)
   near : float;  (** what is not farther than this from an edge may be on it; on the plane 0, for there the edge itself is in the area *)
   from : float;  (** the left end, where the first band begins *)
+  until : float;  (** the right end *)
   width : float;  (** of a band *)
   low : float;  (** the least and the greatest [v] of all edges *)
   high : float;

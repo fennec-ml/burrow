@@ -39,7 +39,7 @@ let deviation ~sample () =
     | Some x when Float.is_finite x ->
       if !n +. by = 0. then (n := 0.; wild := 0; List.iter Total.clear [ sum; squares ])
       else begin
-        let off = (!n *. x) -. Total.float sum in
+        let off = Unfused.add (-.Total.float sum) !n x in
         if !n > 0. then Total.add_float squares (off *. off *. by /. (!n *. (!n +. by)));
         Total.add_float sum (x *. by);
         n := !n +. by

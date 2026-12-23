@@ -1,3 +1,5 @@
+open Unfused
+
 type side = Area.where = Outside | Border | Inside
 
 (* between which two numbers something is, against the bounds of an area *)
@@ -10,10 +12,10 @@ let between ~nearest ~farthest ~least ~most =
    circle around the middle of the cell has all of it, too. Both as chords. *)
 let on_sphere (centre : Globe.t) face u v half =
   let c = Cube.toward face centre in
-  let behind a x = Float.abs (x -. (a *. c.z)) /. sqrt (1. +. (a *. a)) in
+  let behind a x = Float.abs (add x (-.a) c.z) /. sqrt (add 1. a a) in
   let beyond m x = if x > (m +. half) *. c.z then behind (m +. half) x else if x < (m -. half) *. c.z then behind (m -. half) x else 0. in
-  let z = 1. /. sqrt (1. +. (u *. u) +. (v *. v)) in
-  let radius = sqrt 2. *. half *. (z +. (0.55 *. half)) in
+  let z = 1. /. sqrt (add (add 1. u u) v v) in
+  let radius = sqrt 2. *. half *. add z 0.55 half in
   let far = sqrt (Globe.chord c { x = u *. z; y = v *. z; z }) in
   (Float.max (far -. radius) (Float.max (beyond u c.x) (beyond v c.y)), Float.min 2. (far +. radius))
 
@@ -23,10 +25,10 @@ let on_degrees (centre : Globe.t) lng lat half =
   let degree = Float.pi /. 180. in
   let apart = Float.abs (Float.rem (lng -. (Float.atan2 centre.y centre.x /. degree)) 360.) in
   let apart = degree *. Float.max 0. (Float.min apart (360. -. apart) -. half) in
-  let flat = sqrt (Float.max 0. (1. -. (centre.z *. centre.z))) in
+  let flat = sqrt (Float.max 0. (add 1. centre.z (-.centre.z))) in
   let least = degree *. (lat -. half) and most = degree *. (lat +. half) in
-  let chord lat = Globe.chord { x = flat; y = 0.; z = centre.z } { x = cos lat *. cos apart; y = cos lat *. sin apart; z = sin lat } in
-  let nearest = Float.atan2 centre.z (flat *. cos apart) in
+  let chord lat = Globe.chord { x = flat; y = 0.; z = centre.z } { x = Sine.cos lat *. Sine.cos apart; y = Sine.cos lat *. Sine.sin apart; z = Sine.sin lat } in
+  let nearest = Float.atan2 centre.z (flat *. Sine.cos apart) in
   sqrt (if nearest > least && nearest < most then chord nearest else Float.min (chord least) (chord most))
 
 (* ---- what an area has of a cell --------------------------------------------------------------------------------- *)
@@ -51,7 +53,7 @@ let side (frame : Cell.frame) (area : Area.t) (cell : Cell.t) =
     let dx = Float.abs (u -. a.(0)) and dy = Float.abs (v -. a.(1)) in
     let far f = Area.far (f dx) (f dy) 0. 0. in
     between ~nearest:(far (fun d -> Float.max 0. (d -. half))) ~farthest:(far (( +. ) half)) ~least:a.(2) ~most:a.(3)
-  | Cap a when frame.on_plane -> if on_degrees { x = a.(0); y = a.(1); z = a.(2) } u v half > sqrt a.(4) +. (2. *. Area.near) then Outside else Border
+  | Cap a when frame.on_plane -> if on_degrees { x = a.(0); y = a.(1); z = a.(2) } u v half > add (sqrt a.(4)) 2. Area.near then Outside else Border
   | Cap a ->
     let nearest, farthest = on_sphere { x = a.(0); y = a.(1); z = a.(2) } cell.face u v half in
     between ~nearest ~farthest ~least:(sqrt a.(3)) ~most:(sqrt a.(4))

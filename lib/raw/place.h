@@ -3,10 +3,9 @@
 #ifndef BURROW_PLACE_H
 #define BURROW_PLACE_H
 
-#include <math.h>
-
 #include "cell.h"
 #include "filter.h"
+#include "sine.h"
 
 /* Whether the value is one point, by its longitude and latitude or its x and y; NO if it is no place. Whatever else there is,
    lines and polygons and several places, is for Geojson to read. */
@@ -30,8 +29,9 @@ typedef struct { double x, y, z; } point;
 static inline int is_on_earth(double lng, double lat) { return fabs(lng) <= 180 && fabs(lat) <= 90; }
 
 static inline point on_earth(double lng, double lat) {
-  double degree = M_PI / 180, c = cos(lat * degree);
-  return (point){ c * cos(lng * degree), c * sin(lng * degree), sin(lat * degree) };
+  double degree = M_PI / 180;
+  turn up = turned(lat * degree), around = turned(lng * degree);
+  return (point){ up.cos * around.cos, up.cos * around.sin, up.sin };
 }
 
 /* the square of what is between them */

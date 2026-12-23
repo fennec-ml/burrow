@@ -33,13 +33,13 @@ const questions = (topic) => {
   return lines.flatMap((line, i) => (line.startsWith("=> ") ? [] : [[line, lines[i + 1].slice(3)]]));
 };
 
-// the last digits of a sine are anyone's
-const rounded = (v) => (typeof v === "number" ? +v.toPrecision(14) : Array.isArray(v) ? v.map(rounded) : v?.constructor === Object ? Object.fromEntries(Object.entries(v).map(([k, v]) => [k, rounded(v)])) : v);
-const show = (v) => EJSON.stringify(rounded(v), { relaxed: false });
-const expected = (answer, part) => {
-  const v = EJSON.parse(answer, { useBigInt64: true });
-  return v?.error ? `refused with ${v.error}` : show(part(v));
+// the last digits of a sine are anyone's: what is that near to mongod's number is taken for it
+const like = (mongod, v) => {
+  if (typeof v === "number") return Math.abs(v - mongod) <= 1e-14 * Math.abs(mongod) ? mongod : v;
+  if (Array.isArray(v)) return v.map((v, i) => like(mongod?.[i], v));
+  return v?.constructor === Object ? Object.fromEntries(Object.entries(v).map(([k, v]) => [k, like(mongod?.[k], v)])) : v;
 };
+const show = (v) => EJSON.stringify(v, { relaxed: false });
 const said = (answer) => {
   try {
     return show(answer());
@@ -62,7 +62,8 @@ const ask = (what, topic, answer, part = (v) => v, suits = () => true) => {
     const parsed = JSON.parse(question);
     if (!suits(parsed)) continue;
     asked++;
-    const burrow = said(() => answer(typed(parsed))), mongod = expected(answered, part);
+    const recorded = EJSON.parse(answered, { useBigInt64: true }), theirs = recorded?.error ? null : part(recorded);
+    const burrow = said(() => like(theirs, answer(typed(parsed)))), mongod = recorded?.error ? `refused with ${recorded.error}` : show(theirs);
     const missing = lite && burrow === "refused with 224" && beyondLite(parsed);
     if (burrow !== mongod && !missing) wrong.push(`${what}: ${question}\n    mongod ${mongod}\n    burrow ${burrow}`);
   }

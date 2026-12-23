@@ -20,9 +20,6 @@ val same : t -> t -> bool
 val dot : t -> t -> float
 val cross : t -> t -> t
 
-val products : float -> float -> float -> float -> float
-(** [products a b c d]: a * b + c * d, rounded alike on every machine. *)
-
 val plus : t -> t -> t
 val minus : t -> t -> t
 val times : float -> t -> t
@@ -60,5 +57,5 @@ val are_apart : circle -> circle -> bool
 val across : t -> t -> t
 (** To the left of the arc from one to the other; not of length one. *)
 
-val to_arc : t -> t -> t -> float
-(** [to_arc p a b]: the angle from [p] to the nearest point of the shortest arc between the two. *)
+val nearest : t -> t -> t -> t
+(** [nearest p a b]: the point nearest to [p] on the shortest arc between the two. *)

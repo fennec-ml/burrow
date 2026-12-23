@@ -37,7 +37,7 @@ let deviation ~sample () =
       m.count <- m.count +. 1.;
       let off = x -. m.mean in
       m.mean <- m.mean +. (off /. m.count);
-      m.squares <- m.squares +. (off *. (x -. m.mean))
+      m.squares <- Unfused.add m.squares off (x -. m.mean)
   in
   let result () : Bson.t =
     let by = if sample then m.count -. 1. else m.count in

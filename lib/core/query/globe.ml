@@ -1,12 +1,11 @@
+open Unfused
+
 type t = { x : float; y : float; z : float }
 
 let earth = 6378100. (* MongoDB's, in metres *)
 let same (a : t) (b : t) = a.x = b.x && a.y = b.y && a.z = b.z
 
-(* Products have names before they are added up: a compiler may make one step of both, which rounds once instead of twice. Some
-   processors have such a step and browsers do not, and on a border the last digit decides. *)
-let[@inline] products a b c d = let p = a *. b and q = c *. d in p +. q
-let dot a b = let z = a.z *. b.z in products a.x b.x a.y b.y +. z
+let dot a b = add (products a.x b.x a.y b.y) a.z b.z
 let cross a b = { x = products a.y b.z (-.a.z) b.y; y = products a.z b.x (-.a.x) b.z; z = products a.x b.y (-.a.y) b.x }
 let plus a b = { x = a.x +. b.x; y = a.y +. b.y; z = a.z +. b.z }
 let minus a b = { x = a.x -. b.x; y = a.y -. b.y; z = a.z -. b.z }
@@ -18,14 +17,14 @@ let is_on lng lat = Float.abs lng <= 180. && Float.abs lat <= 90.
 let point lng lat =
   let degree = Float.pi /. 180. in
   let lng = lng *. degree and lat = lat *. degree in
-  let c = cos lat in
-  { x = c *. cos lng; y = c *. sin lng; z = sin lat }
+  let c = Sine.cos lat in
+  { x = c *. Sine.cos lng; y = c *. Sine.sin lng; z = Sine.sin lat }
 
-(* ---- distances: the arc over a chord, or over that to the other end of the earth, for near its end a sine says little ---- *)
+(* ---- distances, to the last digit as MongoDB has them -------------------------------------------------------- *)
 
 let chord a b = let d = minus a b in dot d d
-let angle a b = if dot a b >= 0. then 2. *. asin (0.5 *. length (minus a b)) else Float.pi -. (2. *. asin (0.5 *. length (plus a b)))
-let chord_of angle = if angle >= Float.pi then 4. else let s = 2. *. sin (0.5 *. angle) in s *. s
+let angle a b = Float.atan2 (length (cross a b)) (dot a b)
+let chord_of angle = if angle >= Float.pi then 4. else let s = 2. *. Sine.sin (0.5 *. angle) in s *. s
 
 (* ---- circles that have all of something ---------------------------------------------------------------------- *)
 
@@ -38,13 +37,13 @@ let everywhere = { middle = { x = 0.; y = 0.; z = 1. }; cosine = -2. }
 let around points =
   let middle = unit (Array.fold_left plus { x = 0.; y = 0.; z = 0. } points) in
   let least = Array.fold_left (fun least p -> let c = dot middle p in if c < least then c else least) 1. points in
-  if least < 0.01 then everywhere else { middle; cosine = least -. 1e-14 -. (4e-9 *. sqrt (1. -. (least *. least))) }
+  if least < 0.01 then everywhere else { middle; cosine = add (least -. 1e-14) (-4e-9) (sqrt (add 1. least (-.least))) }
 
 let is_in c p = dot c.middle p >= c.cosine
 
 let are_apart a b =
-  let sine c = sqrt (1. -. (c.cosine *. c.cosine)) in
-  a.cosine > 0. && b.cosine > 0. && dot a.middle b.middle < (a.cosine *. b.cosine) -. (sine a *. sine b)
+  let sine c = sqrt (add 1. c.cosine (-.c.cosine)) in
+  a.cosine > 0. && b.cosine > 0. && dot a.middle b.middle < products a.cosine b.cosine (-.sine a) (sine b)
 
 (* ---- arcs ------------------------------------------------------------------------------------------------------ *)
 
@@ -52,10 +51,8 @@ let are_apart a b =
    well, so that very short and very long arcs are as exact as others. *)
 let across a b = cross (plus a b) (minus b a)
 
-let to_arc p a b =
+(* The foot of the plumb line on the great circle, if that is between the two, and else the nearer one of them. *)
+let nearest p a b =
   let n = across a b in
-  if n.x = 0. && n.y = 0. && n.z = 0. then angle p a
-  else
-    let n = unit n in
-    if dot (cross n a) p >= 0. && dot (cross b n) p >= 0. && dot p (plus a b) > 0. then asin (Float.min 1. (Float.abs (dot n (minus p a))))
-    else Float.min (angle p a) (angle p b)
+  let foot = minus p (times (dot p n /. dot n n) n) in
+  if dot (cross foot n) a > 0. && dot (cross n foot) b > 0. then unit foot else if chord p a <= chord p b then a else b

@@ -32,7 +32,7 @@ let half frame t = 0.5 *. frame.width /. float_of_int (1 lsl t.level)
 
 let middle frame t =
   let half = half frame t in
-  let along n = frame.from +. (float_of_int ((2 * n) + 1) *. half) in
+  let along n = Unfused.add frame.from (float_of_int ((2 * n) + 1)) half in
   (along t.x, along t.y)
 
 (* ---- keys -----------------------------------------------------------------------------------------

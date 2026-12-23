@@ -20,18 +20,25 @@ let questions topic =
 
 let field doc key = Option.value ~default:(B.doc []) (B.get doc key)
 
-(* the shell that recorded the answers writes the double 5.0 as the int 5, and the last digit of a sine is anyone's *)
+(* the shell that recorded the answers writes the double 5.0 as the int 5 *)
 let rec plain : B.t -> B.t = function
   | Float f when Float.is_integer f && Float.abs f < 2147483648. -> Int (int_of_float f)
-  | Float f when Float.is_finite f -> Float (float_of_string (Printf.sprintf "%.14g" f))
   | Document d -> Document (List.map (fun (k, v) -> (k, plain v)) d)
   | Array l -> Array (List.map plain l)
   | v -> v
 
 let show v = Ejson.to_string (plain v)
 
-(* of these it has the types of the numbers too *)
-let shown topic = if List.mem topic [ "update"; "changes"; "events"; "output"; "stages"; "joins"; "numbers"; "arrays"; "texts"; "collations" ] then Ejson.to_string else show
+(* the last digits of a sine are anyone's: what is that near to mongod's number is taken for it *)
+let rec like (mongod : B.t) (v : B.t) : B.t =
+  match (mongod, v) with
+  | _, Float f when (match Bson.as_float mongod with Some there -> Float.abs (f -. there) <= 1e-14 *. Float.abs there | None -> false) -> mongod
+  | Document there, Document here when List.compare_lengths there here = 0 -> Document (List.map2 (fun (_, there) (name, v) -> (name, like there v)) there here)
+  | Array there, Array here when List.compare_lengths there here = 0 -> Array (List.map2 like there here)
+  | _ -> v
+
+(* of these it has the types of the numbers too, and every digit *)
+let is_exact topic = List.mem topic [ "update"; "changes"; "events"; "output"; "stages"; "joins"; "numbers"; "arrays"; "texts"; "collations" ]
 
 let said show f = match f () with v -> show v | exception Refused.Refused (code, _) -> Printf.sprintf "refused with %d" code
 let expected show v = match v with B.Document [ ("error", Int code) ] -> Printf.sprintf "refused with %d" code | v -> show v
@@ -40,8 +47,8 @@ type row = { asked : string; mongod : string; burrow : string }
 
 (* what is asked, in rows *)
 let ask topic f =
-  let show = shown topic in
-  List.map (fun (q, answer) -> { asked = show q; mongod = expected show answer; burrow = said show (fun () -> f q) }) (questions topic)
+  let show, like = if is_exact topic then (Ejson.to_string, fun _ v -> v) else (show, like) in
+  List.map (fun (q, answer) -> { asked = show q; mongod = expected show answer; burrow = said show (fun () -> like answer (f q)) }) (questions topic)
 
 (* a small Linux does not know time zones by name, and a browser neither these nor the properties of letters *)
 let zones = lazy (match Query.Calendar.zone "Europe/Berlin" with (_ : Query.Calendar.zone) -> true | exception Refused.Refused _ -> false)

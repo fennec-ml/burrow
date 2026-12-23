@@ -1,11 +1,12 @@
+open Unfused
+
 let sign x = if x > 0. then 1 else if x < 0. then -1 else 0
 
 (* in which direction one goes around the middle of a plane, from [a] by [b] and [c] back to [a] *)
 let winding a b c =
-  let products = Globe.products in
   let go (x, y) (x', y') =
     let k = if products x x' y y' > 0. then -1. else 1. in
-    let dx = x +. (k *. x') and dy = y +. (k *. y') in
+    let dx = add x k x' and dy = add y k y' in
     let here = products x x y y and there = products x' x' y' y' in
     if here < there || (here = there && (x < x' || (x = x' && y < y'))) then sign (products x dy (-.y) dx *. k) else sign (products dx y' (-.dy) x')
   in
@@ -39,10 +40,8 @@ let close (a : Globe.t) (b : Globe.t) (c : Globe.t) =
 let clear = 1.6e-15
 
 let of_way (a : Globe.t) (b : Globe.t) (c : Globe.t) =
-  let products = Globe.products in
   let x = products a.y b.z (-.a.z) b.y and y = products a.z b.x (-.a.x) b.z and z = products a.x b.y (-.a.y) b.x in
-  let along = z *. c.z in
-  let volume = products x c.x y c.y +. along in
+  let volume = add (products x c.x y c.y) z c.z in
   if volume > clear then 1 else if volume < -.clear then -1 else if Globe.(same a b || same b c || same c a) then 0 else close a b c
 
 let in_order a b c ~around:o =

@@ -29,7 +29,7 @@ let side (p : Globe.t) =
 
 (* On the cube they are wider in the middle of a row than at its ends, so that on the earth all are nearly as wide. *)
 let number u =
-  let root = let u = 3. *. Float.abs u in sqrt (1. +. u) in
+  let root = sqrt (Unfused.add 1. 3. (Float.abs u)) in
   Float.min ((2. *. half) -. 1.) (Float.floor (half *. if u >= 0. then root else 2. -. root))
 
 let start i =

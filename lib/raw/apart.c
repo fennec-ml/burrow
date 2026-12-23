@@ -3,13 +3,14 @@
 #include "area.h"
 
 #define DEGREE (M_PI / 180)
+#define EARTH 6378100.0 /* Globe.earth */
 
-/* ---- arcs, which are measured on the side of the earth where a chord says more: Globe.angle ---- */
+/* ---- arcs ---- */
 
+/* to the last digit as Globe.angle, for by this number documents have their order, and there it is what they show */
 static double arc(point a, point b) {
-  point both = { a.x + b.x, a.y + b.y, a.z + b.z };
-  if (a.x * b.x + a.y * b.y + a.z * b.z >= 0) return 2 * asin(0.5 * sqrt(chord(a, b)));
-  return M_PI - 2 * asin(0.5 * sqrt(both.x * both.x + both.y * both.y + both.z * both.z));
+  point n = { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
+  return atan2(sqrt(n.x * n.x + n.y * n.y + n.z * n.z), a.x * b.x + a.y * b.y + a.z * b.z);
 }
 
 static double arc_over(double chord) {
@@ -57,7 +58,7 @@ static double to_sides(const centre *c, square s, int outside) {
     least = DEGREE * fmin(fabs(c->y - south), fabs(c->y - north));
   }
   for (int i = 0; i < 2; i++) {
-    double lng = i ? east : west, lat = atan2(c->p.z, flat * cos(DEGREE * (lng - c->x))) / DEGREE, off = lat - (south + north) / 2;
+    double lng = i ? east : west, lat = atan2(c->p.z, flat * turned(DEGREE * (lng - c->x)).cos) / DEGREE, off = lat - (south + north) / 2;
     if (fabs(off) > 180) lat -= copysign(360, off);
     least = fmin(least, arc(c->p, on_earth(lng, fmax(south, fmin(north, lat)))));
   }
@@ -91,16 +92,22 @@ double farthest_in(const centre *c, const centre *opposite, square s) {
   return sqrt(x * x + y * y);
 }
 
+/* Geo.on_earth */
+static double apart(const centre *c, point a, point b) {
+  double far = EARTH * arc(a, b);
+  return c->unit == 1 ? far / EARTH : far;
+}
+
 double distance_to(const centre *c, double x, double y) {
   if (c->metric == FLAT) return sqrt((x - c->x) * (x - c->x) + (y - c->y) * (y - c->y));
-  return is_on_earth(x, y) ? c->unit * arc(c->p, on_earth(x, y)) : INFINITY;
+  return is_on_earth(x, y) ? apart(c, c->p, on_earth(x, y)) : INFINITY;
 }
 
 double distance_to_middle(const centre *c, square s) {
   if (c->metric == FLAT) return distance_to(c, s.u, s.v);
-  if (c->metric == DEGREES) return c->unit * arc(c->p, on_earth(s.u, s.v));
+  if (c->metric == DEGREES) return apart(c, c->p, on_earth(s.u, s.v));
   double z = 1 / sqrt(1 + s.u * s.u + s.v * s.v);
-  return c->unit * arc(c->seen[s.face], (point){ s.u * z, s.v * z, z });
+  return apart(c, c->seen[s.face], (point){ s.u * z, s.v * z, z });
 }
 
 /* ---- where it begins ------------------------------------------------------------------------------------------ */
