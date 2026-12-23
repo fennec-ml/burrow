@@ -89,10 +89,9 @@ let written_over ask ~ns ~vars output docs last =
 (* over documents that are of no collection *)
 let over (ask : Ask.t) ~ns ~vars docs stages =
   let read stages =
-    let pace = Ask.pace ask in
     match Ask.engine_opt ask with
-    | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace ~effort:(Ask.effort ask) ~vars docs stages
-    | None -> Aggregate.run ~pace (Aggregate.compile ~vars stages) docs
+    | Some e -> Engine.aggregate_over e ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ~vars docs stages
+    | None -> Aggregate.run ~host:(Ask.host ask) (Aggregate.compile ~vars stages) docs
   in
   let before, last = last_apart stages in
   match Aggregate.output (Aggregate.compile ~vars last) with

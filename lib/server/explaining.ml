@@ -122,7 +122,7 @@ let of_source (ask : Ask.t) ~vars (docs, rest) ~verbosity =
   let work =
     if verbosity = Planner then None
     else
-      let given = List.length (Aggregate.run ~pace:(Ask.pace ask) pipeline docs) in
+      let given = List.length (Aggregate.run ~host:(Ask.host ask) pipeline docs) in
       Some (List.map (fun (_, n) -> !n) counts, given)
   in
   whole ask [ ("stages", in_stages ask vars first (List.map fst counts) ?output:(List.nth_opt output 0) work) ]

@@ -11,3 +11,6 @@ val separates : int -> bool
 val fold : ?turkish:bool -> ?case:bool -> ?diacritics:bool -> string -> string
 (** The text with small letters unless [case] is true, and without diacritics unless [diacritics] is true; both are by default. In Turkish the small letter
     of I is ı, and that of İ is i. *)
+
+val has : turkish:bool -> case:bool -> diacritics:bool -> string -> string -> bool
+(** Whether a phrase, folded like that, is somewhere in the text up to its first zero byte, if this is folded too. It makes no other text of it. *)

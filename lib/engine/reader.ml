@@ -503,51 +503,51 @@ let get (w : _ Catalog.work) c id ~give =
 let indexes w (c : Catalog.collection) =
   List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i && i.shown.name <> Key.id.name then Some i.shown else None) c.indexes
 
-(* whether some index has each value of a field, as the collation has them *)
-let is_led_to w (c : Catalog.collection) ?collation field =
-  let leads (spec : Key.spec) =
-    match spec with
-    | { kind = Ordered; partial = None; sparse = false; hidden = false; fields = first :: _; _ } ->
-      String.equal first.name field && Collation.same spec.collation collation
-    | _ -> false
-  in
-  List.exists leads (Key.id_in c.collation :: indexes w c)
-
 (* the first stages as a query of the collection *)
 let first ~vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
   Observer.query ~vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
 
-(* One collation is for all that is read, whatever the other collections have. *)
-let rec aggregate_over ?most ~(vars : Vars.t) ?into (w : _ Catalog.work) catalog docs pipeline =
+let rec aggregate_over ?most ?into (w : _ Catalog.work) catalog docs pipeline =
   (* nothing may be written once it reads *)
   Catalog.write_texts w;
-  let vars = { vars with named = []; said = true; scored = false } in
-  let other name = Option.map (fun c -> ignore (Views.vars (Catalog.kind w c) c vars); Views.below catalog w c) (Catalog.existing ~within:w catalog name) in
-  let read ?only name selector =
-    let q = Observer.query ~vars (Backend.query ~selector ()) in
-    let is_near = Option.is_some (Matcher.near q.selector) in
-    match other name with
-    | None -> if is_near then Nearby.no_collection name else if is_text q then without_texts name else Seq.empty
-    | Some (c, []) -> documents ?only w c { q with scored = is_text q }
-    | Some _ when is_near -> Nearby.not_first ()
-    | Some (c, stages) ->
-      let pipeline = Aggregate.compile ~vars ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
-      List.to_seq (aggregate ?most ~vars w catalog c pipeline)
-  in
-  let indexes name = match other name with None -> Nearby.no_collection name | Some (c, []) -> indexes w c | Some _ -> Nearby.not_first () in
-  let at_once name ~field = match other name with Some (c, []) when is_led_to w c ?collation:vars.collation field -> 256 | _ -> 4096 in
-  Aggregate.run ?most ?pace:w.pace ~read ~indexes ~at_once ?into pipeline docs
+  Aggregate.run ?most ~host:(host w catalog) ?into pipeline docs
 
-and aggregate ?most ~vars ?sort ?into (w : _ Catalog.work) catalog c pipeline =
+and host w catalog =
+  let below name = Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) in
+  let indexes_of name =
+    match below name with
+    | Some (c, []) -> if Catalog.series w c = None then Key.id_in c.collation :: indexes w c else indexes w c
+    | _ -> []
+  in
+  { run = other w catalog; indexes = indexes_of; view = (fun name -> Option.fold ~none:[] ~some:snd (below name)); pace = w.pace }
+
+(* One collation is for all that is read, whatever the other collections have. *)
+and other w catalog ~vars name =
+  match Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) with
+  | None ->
+    fun ?asked _ stages into ->
+      let pipeline = Aggregate.part ?asked ~vars stages in
+      if Aggregate.is_near pipeline then Nearby.no_collection name else if Aggregate.scored pipeline then without_texts name;
+      ignore (aggregate_over ~into w catalog Seq.empty pipeline)
+  | Some (c, []) -> fun ?asked conditions stages into -> ignore (aggregate ~is_part:true ~vars ~conditions ~into w catalog c (Aggregate.part ?asked ~vars stages))
+  | Some (c, view) ->
+    let view = Aggregate.compile ~vars ~indexes:(indexes w c) view in
+    fun ?asked conditions stages into ->
+      if Aggregate.is_near (Aggregate.part ~vars stages) then Nearby.not_first ();
+      ignore (aggregate ~is_part:true ~vars ~into w catalog c (Aggregate.part ?asked ~after:(view, conditions) ~vars stages))
+
+and aggregate ?most ?(is_part = false) ~vars ?conditions ?sort ?into (w : _ Catalog.work) catalog c pipeline =
   Catalog.write_texts w;
   if Aggregate.is_near pipeline && Catalog.table w c = None then Nearby.no_collection c.name;
-  let find, rest = Aggregate.split pipeline in
-  let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) w.effort in
+  let find, rest = Aggregate.split ~host:(host w catalog) ?conditions pipeline in
+  (* the stages that are counted are those of the whole *)
+  let effort = if is_part then None else w.effort in
+  let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) effort in
   let q = first ~vars ?sort find in
   let q = { q with scored = q.scored || Aggregate.scored rest } in
-  let run stages docs = aggregate_over ?most ~vars ?into w catalog docs stages in
-  let came_together n = Option.iter (fun effort -> Effort.together effort n) w.effort in
+  let run stages docs = aggregate_over ?most ?into w catalog docs stages in
+  let came_together n = Option.iter (fun effort -> Effort.together effort n) effort in
   let series = Catalog.series w c and only = Aggregate.fields rest in
   let in_parts q = Option.is_some series && in_parts q in
   match Aggregate.counting rest with
@@ -559,7 +559,7 @@ and aggregate ?most ~vars ?sort ?into (w : _ Catalog.work) catalog c pipeline =
     let arrived = ref 0 in
     let arriving () =
       let found = match series with Some series -> measured ?only w c series q | None -> found w c q in
-      Seq.map (fun batch -> if w.effort <> None then arrived := !arrived + List.length batch; batch) found
+      Seq.map (fun batch -> if effort <> None then arrived := !arrived + List.length batch; batch) found
     in
     let grouped (by, after) = grouped w ?collation:vars.collation ~passing:(series <> None) (Fields by) (arriving ()) ~give:(run after) in
     match if in_parts q then None else Option.bind (Aggregate.grouping rest) grouped with

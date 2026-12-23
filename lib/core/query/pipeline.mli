@@ -7,16 +7,16 @@
     ]} *)
 
 type host = {
-  read : ?only:string list -> string -> Bson.t -> Bson.t Seq.t;
-      (** the documents of another collection that match a selector, from near to far if it has a [$near]. Only these fields of theirs
-          are looked at, so others need not be there. *)
+  run : vars:Vars.t -> string -> ?asked:string list -> Bson.t list -> t -> Flow.sink -> unit;
+      (** All documents of another collection that meet these conditions go through these stages, and into the sink. The variables have the
+          values of now. If only some fields of what comes out are [asked] for, others need not be there. *)
   indexes : string -> Key.spec list;  (** those of another collection *)
-  at_once : string -> field:string -> int;  (** with how many values of a field another collection is best asked for its documents *)
+  view : string -> Bson.t list;  (** the stages by which another one is a view, down to a collection that is none *)
   pace : (unit -> unit) option;  (** called for each document that a stage gives *)
 }
 (** What a pipeline needs of who runs it. *)
 
-type kind =
+and kind =
   | Near of (host -> asked:Bson.t list -> Bson.t)
       (** The documents from near to far, always as the first stage. Who has them can find them by this condition, to which [asked] are the
           conditions of a [$match] on what the stage says of the distance. *)
@@ -28,10 +28,11 @@ type kind =
   | Change  (** makes one document of each, and so does a [Join] *)
   | Join of { at : string; flow : asked:string list option -> host -> Flow.stage }
       (** puts documents of another collection at a path, and is given which of their fields the stages behind it ask for *)
+  | Union of (asked:string list option -> host -> Flow.stage)  (** lets others follow *)
   | Unwind
   | Other
 
-type stage = {
+and stage = {
   name : string;
   spec : Bson.t;
   kind : kind;
@@ -40,7 +41,7 @@ type stage = {
   flow : host -> Flow.stage;
 }
 
-type t = stage list
+and t = stage list
 
 val everything : Bson.t
 (** The selector and the order of a find that asks for nothing: [{}]. *)
@@ -53,6 +54,12 @@ val together : Bson.t list -> Bson.t
 
 val matching : ?vars:Vars.t -> Bson.t list -> stage
 (** A [$match] of these conditions. *)
+
+val others : Bson.t list -> string list
+(** The collections that stages read besides the one they begin with. *)
+
+val are_steady : host -> Bson.t list -> bool
+(** Whether these stages give the same each time, with all that they read. *)
 
 val arrange : ?vars:Vars.t -> stage list -> t
 (** What leaves documents away goes before what works on them:
@@ -69,11 +76,18 @@ val flow : t -> host -> Flow.stage
 
 type find = { selector : Bson.t; sort : Bson.t; skip : int; limit : int option }
 
-val split : t -> find * t
-(** The first stages as a find, and the others. *)
+val split : host -> ?conditions:Bson.t list -> t -> find * t
+(** The first stages as a find, and the others.
+    @param conditions what the documents have to meet before anything else *)
 
-val first : t -> (host -> Bson.t list) * t
-(** What a first stage [Near] looks for, or nothing, and the others. *)
+val meeting : vars:Vars.t -> Bson.t list -> t -> t
+(** The stages, for the documents that meet these conditions. *)
+
+val over : host -> (unit -> Bson.t Seq.t) -> vars:Vars.t -> ?asked:string list -> Bson.t list -> t -> Flow.sink -> unit
+(** What {!host.run} does, with documents that are at hand. *)
+
+val among : (string -> Bson.t Seq.t) -> host
+(** Who has these documents in the collection of a name, and no indexes. *)
 
 val nobody : host
 (** Who has no other collections. *)

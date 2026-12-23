@@ -35,6 +35,6 @@
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow__))
- (libraries burrow eio_main hunt.unit threads.posix unix whole)
+ (libraries burrow burrow.text eio_main hunt.unit threads.posix unix whole)
  (preprocess
   (pps hunt.ppx)))

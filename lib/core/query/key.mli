@@ -59,6 +59,9 @@ val is_unique : spec -> bool
 val guards : spec -> bool
 (** Whether a document is refused that would have the same key as another: one is unique, or is to become so. *)
 
+val leads_to : ?collation:Collation.t -> string -> spec -> bool
+(** Whether this field is the first one, and each value that a document has there leads to it, as the collation has them. *)
+
 (** {2 What an index has for a document} *)
 
 val key : spec -> Bson.t list -> string

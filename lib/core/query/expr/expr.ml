@@ -31,7 +31,7 @@ let along names = function
     | _ -> Computed (fun env -> at env names (f env)))
 
 (* The clock is asked once, when the time is first wanted. *)
-let at_one_time (vars : Vars.t) = if List.mem_assoc "NOW" vars.named then vars else Vars.and_ [ ("NOW", ref missing) ] vars
+let at_one_time (vars : Vars.t) = if List.mem_assoc "NOW" vars.named then vars else { vars with named = ("NOW", ref missing) :: vars.named }
 
 let now scope =
   let time = List.assoc "NOW" scope.vars.named in
@@ -47,15 +47,12 @@ let variable scope name =
   | None -> (
     match (name, List.assoc_opt name scope.vars.named) with
     | "NOW", _ -> Constant (Date (now scope))
-    | _, Some cell -> Computed (fun _ -> !cell)
-    | _ when List.mem_assoc name scope.vars.fixed -> Constant (List.assoc name scope.vars.fixed)
+    | _, Some cell -> if scope.vars.fixed then Constant !cell else Computed (fun _ -> !cell)
     | ("ROOT" | "CURRENT"), None -> if scope.vars.scored then Computed (fun env -> Scored.bare env.root) else Computed (fun env -> env.root)
     | "REMOVE", None -> Constant missing
     | "CLUSTER_TIME", None -> Constant (Timestamp { t = Int64.to_int (Int64.div (now scope) 1000L); i = 1 })
     | "USER_ROLES", None -> Constant (Array [])
     | _ -> refuse 17276 "there is no variable '%s'" name)
-
-let is_given name { locals; vars; _ } = List.mem_assoc name locals || List.mem_assoc name vars.named || List.mem_assoc name vars.fixed
 
 let path scope s =
   if String.starts_with ~prefix:"$$" s then begin
@@ -68,7 +65,7 @@ let path scope s =
   else if s = "$" then refuse 16872 "'$' is no path"
   else
     (* CURRENT is one of its names *)
-    match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), is_given "CURRENT" scope) with
+    match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars.named) with
     | [ name ], false -> Computed (fun env -> match env.root with Document d -> field name d | _ -> missing)
     | names, _ -> along names (variable scope "CURRENT")
 
@@ -129,7 +126,7 @@ let compile ?(vars = Vars.none) ?(late = false) e =
 (* a few without a call of C *)
 let slots = function 0 -> [||] | 1 -> [| missing |] | 2 -> [| missing; missing |] | 3 -> [| missing; missing; missing |] | n -> Array.make n missing
 let run { term; size } root = value { root; slots = slots size; turns = 0 } term
-let constant { term; _ } = match term with Constant v when v != missing -> Some v | _ -> None
+let constant { term; _ } = match term with Constant v -> Some v | Computed _ -> None
 let missing = missing
 let truthy = truthy
 

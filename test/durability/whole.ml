@@ -79,10 +79,19 @@ let check_pages file =
 
 (* ---- documents, indexes and the log --------------------------------------------------------------------------------------- *)
 
+let has_entries txn table spec docs =
+  let expected = List.concat_map (fun (id, doc) -> List.map (fun key -> (key ^ id, id)) (Index.entries spec doc).keys) docs in
+  List.sort compare expected = List.of_seq (Store.entries_of txn table Store.everything)
+
+let has_texts txn table spec (text : Query.Text_index.t) docs =
+  let there = text.inspect (Text_writer.table txn table) in
+  let has (id, doc) = Option.fold ~none:true ~some:(fun it -> there.terms it <> None) (Query.Key.text_document spec text ~id doc) in
+  List.for_all has docs && there.others () = 0
+
 let check_index txn (index : Catalog.index) docs =
-  let expected = List.concat_map (fun (id, doc) -> List.map (fun key -> (key ^ id, id)) (Index.entries index.spec doc).keys) docs in
-  if List.sort compare expected <> List.of_seq (Store.entries_of txn (Catalog.to_write index) Store.everything) then
-    failwith (Printf.sprintf "the index %s does not agree with the documents" index.spec.name)
+  let table = Catalog.to_write index and spec = index.spec in
+  if not (match spec.text with Some text -> has_texts txn table spec text docs | None -> has_entries txn table spec docs) then
+    failwith (Printf.sprintf "the index %s does not agree with the documents" spec.name)
 
 let check_collection txn (c : Catalog.collection) =
   match Catalog.table (Catalog.work txn) c with
