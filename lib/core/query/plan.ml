@@ -23,6 +23,7 @@ type 'i t = {
   merged : bool;
   sorted : bool;
   loose : bool;
+  each : int;
   exact : bool;
   whole : bool;
   instead : (int * 'i t) option;
@@ -419,11 +420,12 @@ and branches t cost sort l others =
 (* Few documents are found through any index: that is what is expected of one, and no loss. *)
 let few = 1000
 
+let followed ?(each = 0) ?(whole = false) ?instead (w : _ way) =
+  let in_doubt = List.exists (fun s -> List.exists (fun v -> v.place <> None) s.values) w.through in
+  { scans = w.through; nearest = None; merged = w.merged; sorted = w.sorted; loose = w.loose; each; exact = w.exact && not in_doubt; whole; instead }
+
 let search t nodes sort ~reading ~wanted =
-  let plan ?instead (w : _ way) =
-    let in_doubt = List.exists (fun s -> List.exists (fun v -> v.place <> None) s.values) w.through in
-    { scans = w.through; nearest = None; merged = w.merged; sorted = w.sorted; loose = w.loose; exact = w.exact && not in_doubt; whole = nodes <> [] && not w.narrow; instead }
-  in
+  let plan ?instead (w : _ way) = followed ?instead w ~whole:(nodes <> [] && not w.narrow) in
   let cost = cost t sort ~reading ~wanted in
   let plain, in_order = ways t cost sort nodes in
   let narrow = List.filter (fun w -> w.narrow) plain in
@@ -450,7 +452,7 @@ let search t nodes sort ~reading ~wanted =
 let choose t selector order ~reading ~wanted =
   let of_records ranges ~points ~backwards ~exact ~whole =
     { scans = [ { source = Records; runs = [ { prefix = 0; ranges; inside = [] } ]; points; values = []; backwards; once = false; certain = exact; expected = None } ];
-      nearest = None; merged = false; sorted = true; loose = false; exact; whole; instead = None }
+      nearest = None; merged = false; sorted = true; loose = false; each = 0; exact; whole; instead = None }
   in
   match Matcher.id selector with
   (* the most frequent query of all, which needs no thought *)
@@ -463,6 +465,38 @@ let choose t selector order ~reading ~wanted =
     | _ when Sorter.natural order || (nodes = [] && sort = [] && not t.insisted) ->
       of_records [ everything ] ~points:false ~backwards:(Sorter.backwards order) ~exact:(nodes = []) ~whole:(nodes <> [])
     | _ -> search t nodes sort ~reading ~wanted)
+
+(* What it costs to read all that a plan leads to. *)
+let to_read t plan =
+  let read scan = t.estimate scan * match scan.source with Records -> t.costs.lying | Entries _ -> t.costs.fetched in
+  List.fold_left (fun n scan -> n + read scan) 0 plan.scans
+
+(* ---- one document for each value ---------------------------------------------------------------------------------- *)
+
+(* What it costs to go from one value to the next, with the document. How many there are nobody knows: the search for them is given up
+   when it has cost a tenth of what it costs to read all. *)
+let jump = 40
+
+let one_of_each t selector name =
+  let nodes = Facts.conjuncts (Matcher.simplified selector) and up_to (f : Key.field) = String.equal f.name name in
+  let of_index (w : _ way) =
+    match w.through with
+    | [ ({ source = Entries i; runs = [ _ ]; _ } as scan) ] when not w.merged ->
+      let fields = (t.about i).spec.fields in
+      let anything (f : Key.field) = { turned = f.down; within = []; place = None } in
+      let scan = { scan with once = false; values = (if scan.values = [] then List.map anything fields else scan.values) } in
+      Option.map (fun before -> (scan, before + 1)) (List.find_index up_to fields)
+    | _ -> None
+  in
+  let cost = cost t [] ~reading:true ~wanted:max_int in
+  let in_order = if Matcher.near selector = None then snd (ways t cost [ (name, 1) ] (Field (name, Exists) :: nodes)) else [] in
+  match least (cost ~sorting:false) (List.filter (fun w -> of_index w <> None) in_order) with
+  | None -> None
+  | Some w ->
+    let other = search t nodes [] ~reading:true ~wanted:max_int in
+    let enough = to_read t other / jump / 10 in
+    let plan (scan, each) = followed { w with through = [ scan ] } ~each ~instead:(enough, other) in
+    if enough = 0 then None else Option.map plan (of_index w)
 
 (* ---- from near to far --------------------------------------------------------------------------------------------- *)
 
@@ -487,7 +521,8 @@ let toward t nodes (near : Matcher.near) i =
       Some ((c.exact, begins, at, known), { index = i; begins = ranges; beside = c.scan.values; frame = spec.frame; points; again = c.scan.once; certain = c.exact })
   | _ -> None
 
-let by_nearest ?instead way = { scans = []; nearest = Some way; merged = false; sorted = true; loose = false; exact = true; whole = false; instead }
+let by_nearest ?instead way =
+  { scans = []; nearest = Some way; merged = false; sorted = true; loose = false; each = 0; exact = true; whole = false; instead }
 
 let towards t selector i =
   let nodes = Facts.conjuncts (Matcher.simplified selector) in
@@ -506,8 +541,7 @@ let from_near_to_far t nodes (near : Matcher.near) ~wanted =
     else
       let others = { t with indexes = List.filter (fun i -> not (is_of_places t i)) t.indexes } in
       let other = search others nodes [] ~reading:true ~wanted:max_int in
-      let read scan = t.estimate scan * match scan.source with Records -> t.costs.lying | Entries _ -> t.costs.fetched in
-      let most = List.fold_left (fun n scan -> n + read scan) 0 other.scans in
+      let most = to_read t other in
       if wanted < most / t.costs.fetched then by_nearest way ~instead:(most / t.costs.fetched, other)
       else if wanted < max_int then other
       else
@@ -526,7 +560,7 @@ let choose_near t selector order ~reading ~wanted =
 
 (* ---- told ---------------------------------------------------------------------------------------------------------- *)
 
-let explain t { scans; nearest; merged; _ } : Bson.t =
+let explain t { scans; nearest; merged; each; _ } : Bson.t =
   let stage scan : Bson.t =
     let direction : Bson.t = String (if scan.backwards then "backward" else "forward") in
     match scan.source with
@@ -535,7 +569,7 @@ let explain t { scans; nearest; merged; _ } : Bson.t =
     | Entries i ->
       let { spec; arrays; _ } = t.about i in
       Document
-        [ ("stage", String "IXSCAN"); ("keyPattern", spec.keys); ("indexName", String spec.name); ("isMultiKey", Bool (List.exists (( <> ) 0) arrays));
+        [ ("stage", String (if each > 0 then "DISTINCT_SCAN" else "IXSCAN")); ("keyPattern", spec.keys); ("indexName", String spec.name); ("isMultiKey", Bool (List.exists (( <> ) 0) arrays));
           ("isUnique", Bool (Key.is_unique spec)); ("isSparse", Bool spec.sparse); ("isPartial", Bool (spec.partial <> None)); ("direction", direction) ]
   in
   match (nearest, scans) with

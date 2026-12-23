@@ -1,9 +1,8 @@
 open Query
 
-type way = { store : Store.t; read : 'a. ([ `R | `W ] Catalog.work -> 'a) -> 'a; write : 'a. (Write.work -> 'a) -> 'a; pause : unit -> unit }
+type way = { read : 'a. ([ `R | `W ] Catalog.work -> 'a) -> 'a; write : 'a. (Write.work -> 'a) -> 'a; pause : unit -> unit }
 
-let within store (w : Write.work) =
-  { store; read = (fun f -> f (w :> [ `R | `W ] Catalog.work)); write = (fun f -> f w); pause = (fun () -> Catalog.keep_pace w) }
+let within (w : Write.work) = { read = (fun f -> f (w :> [ `R | `W ] Catalog.work)); write = (fun f -> f w); pause = (fun () -> Catalog.keep_pace w) }
 
 (* Documents in one transaction: pages that others give up are free only once nobody reads as of before. *)
 let at_a_time = 4000
@@ -40,7 +39,7 @@ let rec in_parts most = function
   | [] -> []
   | l -> List.of_seq (Seq.take most (List.to_seq l)) :: in_parts most (List.of_seq (Seq.drop most (List.to_seq l)))
 
-let fill ?(share = 64 lsl 20) t { store; read; write; pause } c (index : Catalog.index) =
+let fill ?(share = 64 lsl 20) (t : Write.t) { read; write; pause } c (index : Catalog.index) =
   let entries = match index.building with Some filling -> filling | None -> Filling.create () in
   let g = { entries; arrays = []; cut = false } in
   let rec gather_all from =
@@ -48,12 +47,12 @@ let fill ?(share = 64 lsl 20) t { store; read; write; pause } c (index : Catalog
     (* a reading is done again if the catalog has changed meanwhile *)
     let next = read (fun w -> Filling.keep entries before; gather w c index.spec g ~from ~share) in
     pause ();
-    if next <> None && Filling.bytes entries > share then Store.put_aside store entries;
+    if next <> None && Filling.bytes entries > share then Store.put_aside t.store entries;
     Option.iter gather_all next
   in
   Fun.protect ~finally:(fun () -> Filling.clear entries) (fun () ->
       gather_all "";
-      Store.arrange store entries;
+      Store.arrange t.store entries;
       while write (fun w -> put t w c index g) do pause () done);
   index.building <- None;
   (* they have their entries already, unless what was written has been undone *)
