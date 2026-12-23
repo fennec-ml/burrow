@@ -63,7 +63,7 @@ let rec by_id s (node : Matcher.node) =
   | And l -> List.find_map (by_id s) l
   | _ -> None
 
-let look s selector order ~wanted : Indexes.found =
+let look ?(reading = true) s selector order ~wanted : Indexes.found =
   let backwards = Sorter.backwards order and node = Matcher.node selector in
   let of_places places : Indexes.found =
     { docs = List.to_seq (List.map (fun at -> (at, Docs.find s.docs at)) places);
@@ -72,7 +72,7 @@ let look s selector order ~wanted : Indexes.found =
       count = (fun () -> List.length places);
       stages = (fun () -> Bson.doc [ ("stage", Bson.str "IDHACK") ]) }
   in
-  let of_index () = Option.bind s.indexes (fun (i : Indexes.t) -> i.find ~ids:s.ids ~docs:s.docs selector order ~wanted) in
+  let of_index () = Option.bind s.indexes (fun (i : Indexes.t) -> i.find ~ids:s.ids ~docs:s.docs selector order ~reading ~wanted) in
   match if backwards then None else match by_id s node with Some places -> Some (of_places places) | None -> of_index () with
   | Some found -> found
   | None ->
@@ -132,8 +132,9 @@ let fetch cur = List.map (project cur) (listed (state cur) cur)
 let selected cur = placed (state cur) { cur.query with order = Sorter.none; skip = 0; limit = 0 }
 
 let count cur =
-  let found = look (state cur) cur.query.selector Sorter.none ~wanted:max_int in
-  if found.exact then found.count () else Seq.length (selected cur)
+  let selector = cur.query.selector in
+  let found = look (state cur) selector Sorter.none ~reading:false ~wanted:max_int in
+  if found.exact then found.count () else Seq.length (matching selector found ~skip:0 ~limit:max_int)
 
 let is_empty cur = Seq.is_empty (placed (state cur) { cur.query with order = Sorter.none; skip = 0; limit = 1 })
 let for_each cur f = List.iter f (fetch cur)

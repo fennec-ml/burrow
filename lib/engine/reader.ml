@@ -108,7 +108,8 @@ let choice (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.collec
     ties_by_id = by_id;
     as_inserted = false;
     documents = Store.entries w.txn records;
-    estimate = estimate w.txn records }
+    estimate = estimate w.txn records;
+    costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
 
 let plan w c records selector order ~reading ~wanted = Index.fitting (Plan.choose (choice w c records) selector order ~reading ~wanted)
 
