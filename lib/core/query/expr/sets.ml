@@ -1,7 +1,14 @@
 open Term
 module Table = Fold.Table
 
-let unique = List.sort_uniq Bson.compare
+(* of equal numbers of different types the first, as in MongoDB. Which one [List.sort_uniq] keeps depends on OCaml's version *)
+let unique l =
+  let[@tail_mod_cons] rec once = function
+    | a :: b :: rest when Bson.compare a b = 0 -> once (a :: rest)
+    | a :: rest -> a :: once rest
+    | [] -> []
+  in
+  once (List.stable_sort Bson.compare l)
 
 let table l =
   let t = Table.create 16 in
