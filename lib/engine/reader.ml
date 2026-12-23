@@ -200,13 +200,16 @@ let grouped (w : _ Catalog.work) by batches ~give =
   close ();
   found
 
+(* One after the other, so that most are gone before the next batch comes. *)
+let decoded ?only batches = Seq.concat_map (fun batch -> Seq.map (Raw.decode ?only) (List.to_seq batch)) batches
+
 let distinct w c selector key =
   let path = Path.parse key in
   match grouped w (Values path) (all_matching w c selector) ~give:List.of_seq with
   | Some values -> List.sort Bson.compare values
   | None ->
     let batches = all_matching w c selector in
-    Distinct.values path (Seq.concat_map (fun batch -> List.to_seq (List.map (Raw.decode ~only:[ path.name ]) batch)) batches)
+    Distinct.values path (decoded ~only:[ path.name ] batches)
 
 let get (w : _ Catalog.work) c id =
   Option.bind (Catalog.table w c) (fun records -> Option.map Raw.decode (Store.find w.txn records (Index.id id)))
@@ -214,7 +217,7 @@ let get (w : _ Catalog.work) c id =
 let aggregate ?most ?vars (w : _ Catalog.work) catalog c pipeline =
   let read name selector =
     match Catalog.existing ~within:w catalog name with
-    | Some c -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (all_matching w c (Matcher.compile selector))
+    | Some c -> decoded (all_matching w c (Matcher.compile selector))
     | None -> Seq.empty
   in
   let first, rest = Aggregate.split pipeline in
@@ -223,9 +226,7 @@ let aggregate ?most ?vars (w : _ Catalog.work) catalog c pipeline =
   let run stages docs = Aggregate.run ?most ?pace:w.pace ~read stages docs in
   match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) found ~give:(run after)) with
   | Some docs -> docs
-  | None ->
-    let decode = Raw.decode ?only:(Aggregate.fields rest) in
-    run rest (Seq.concat_map (fun batch -> List.to_seq (List.map decode batch)) found)
+  | None -> run rest (decoded ?only:(Aggregate.fields rest) found)
 
 let explain w c (q : Observer.query) =
   match Catalog.table w c with

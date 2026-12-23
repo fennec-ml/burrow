@@ -120,10 +120,12 @@ let truthy = truthy
 (* It is enough to look at the text of an expression: what is no path is a constant, or the name of something. *)
 let fields e =
   let exception Whole in
+  (* [$redact] descends into all of it *)
+  let is_whole s = List.exists (fun variable -> String.starts_with ~prefix:variable s) [ "$$ROOT"; "$$CURRENT"; "$$DESCEND" ] in
   let add name found = let top = Path.top name in if List.mem top found then found else top :: found in
   let rec go found (e : Bson.t) =
     match e with
-    | String s when String.starts_with ~prefix:"$$ROOT" s || String.starts_with ~prefix:"$$CURRENT" s -> raise Whole
+    | String s when is_whole s -> raise Whole
     | String s when Bson.is_operator_key s && not (String.starts_with ~prefix:"$$" s) -> add (String.sub s 1 (String.length s - 1)) found
     | Array l -> List.fold_left go found l
     | Document d ->

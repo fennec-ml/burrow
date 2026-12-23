@@ -104,19 +104,21 @@ let edges window order : row array -> int -> int * int =
 (* ---- what gathers over it ------------------------------------------------------------------------------ *)
 
 let over window order ~take start : output =
-  let edges = edges window order in
+  let edges = edges window order and moves = not (left_open window) in
   fun docs ->
     let edges = edges docs and gathered : Slide.t = start () in
-    let taken = Array.make (Array.length docs) Bson.Null in
+    (* so that what leaves again is not computed twice *)
+    let taken = Array.make (if moves then Array.length docs else 0) Bson.Null in
     let from = ref 0 and upto = ref 0 and value = ref Bson.Null in
     fun i ->
       let low, high = edges i in
       if i = 0 || low > !from || high > !upto then begin
         for j = Int.max low !upto to high - 1 do
-          taken.(j) <- take docs.(j).doc;
-          gathered.add taken.(j)
+          let v = take docs.(j).doc in
+          if moves then taken.(j) <- v;
+          gathered.add v
         done;
-        for j = !from to Int.min low !upto - 1 do gathered.remove taken.(j) done;
+        if moves then for j = !from to Int.min low !upto - 1 do gathered.remove taken.(j) done;
         from := low;
         upto := Int.max high !upto;
         value := gathered.result ()

@@ -84,7 +84,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$skip" -> let n = skip spec in [ stage ~kind:(Skip n) (Some []) (Fun.const (Flow.skip n)) ]
     | "$limit" -> let n = limit spec in [ stage ~kind:(Limit n) (Some []) (Fun.const (Flow.limit n)) ]
     | "$sample" -> [ stage (Some []) (Fun.const (Stage.sample spec)) ]
-    | "$redact" -> [ stage None (Fun.const (Stage.redact ~vars spec)) ]
+    | "$redact" -> [ stage (Expr.fields spec) (Fun.const (Stage.redact ~vars spec)) ]
     | "$unwind" ->
       let flow = Stage.unwind spec in
       [ stage ~kind:Unwind ~sets:(Option.get (Expr.fields spec) @ named spec "includeArrayIndex") (Some []) (Fun.const flow) ]

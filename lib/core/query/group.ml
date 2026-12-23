@@ -18,19 +18,21 @@ let finish (outputs : outputs) { key; folds } : Bson.t =
 
 let by ?(sorted = false) key outputs : Flow.stage =
   Flow.gather (fun () ->
-      let groups = Table.create 64 and all = ref [] in
+      let groups = Table.create 64 and all = ref [] and last = ref None in
+      let found key =
+        match Table.find_opt groups key with
+        | Some _ as found -> found
+        | None ->
+          let g = start outputs key in
+          Table.add groups key g;
+          all := g :: !all;
+          Some g
+      in
       let add doc =
         let key = key doc in
-        let g =
-          match Table.find_opt groups key with
-          | Some g -> g
-          | None ->
-            let g = start outputs key in
-            Table.add groups key g;
-            all := g :: !all;
-            g
-        in
-        add outputs g doc
+        (* a constant is the same value each time *)
+        (match !last with Some g when g.key == key -> () | _ -> last := found key);
+        add outputs (Option.get !last) doc
       in
       let result () =
         let all = if sorted then List.sort (fun a b -> Bson.compare a.key b.key) !all else List.rev !all in
