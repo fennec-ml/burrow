@@ -238,6 +238,8 @@ let seed c equalities =
   in
   Id.first (Document (Edit.apply c (List.fold_left set Names.empty equalities) []))
 
+let check_many = function Replacement _ -> refuse 9 "multi update is not supported for replacement-style update" | _ -> ()
+
 let check_upsert selector =
   if Operator.uses "$expr" (Matcher.source selector) then refuse 224 "$expr is not allowed in the query predicate for an upsert"
 

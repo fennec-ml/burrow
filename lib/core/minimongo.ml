@@ -252,6 +252,7 @@ let modify t ?(upsert = false) ?filters query change =
   let q = prepared (Atomic.get t.state) query in
   let change = Modifier.compile ~vars:{ Vars.none with collation = q.collation } ?filters change in
   if upsert then Modifier.check_upsert q.selector;
+  if q.limit <> 1 then Modifier.check_many change;
   let position = if Modifier.positional change then Matcher.position q.selector else fun _ -> None in
   let insert = if upsert then Some (fun () -> Modifier.insert change q.selector) else None in
   rewrite t ?insert q (fun old -> Modifier.apply ?position:(position old) change old)

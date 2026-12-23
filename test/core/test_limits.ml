@@ -61,7 +61,7 @@ let%test_unit "the levels and the bytes of a document" =
   let c = Minimongo.create () in
   ignore (Minimongo.insert c (levels 180));
   said "inserted" (15, "cannot insert document because it exceeds 180 levels of nesting") (fun () -> Minimongo.insert c (levels 181));
-  let update ?upsert selector change = ignore (Minimongo.modify c ?upsert (Backend.query ~selector ()) change) in
+  let update ?upsert selector change = ignore (Minimongo.modify c ?upsert (Backend.query ~selector ~limit:1 ()) change) in
   ignore (Minimongo.insert c (Bson.doc [ ("_id", one) ]));
   let me = Bson.doc [ ("_id", one) ] and set path v = Bson.doc [ ("$set", Bson.doc [ (path, v) ]) ] in
   update me (set (path 180) one);
