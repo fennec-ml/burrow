@@ -1,13 +1,19 @@
 open Refused
 
+(* in any order, and most names are as long as no other here *)
+module Names = Map.Make (struct
+  type t = string
+  let compare a b = match Int.compare (String.length a) (String.length b) with 0 -> String.compare a b | c -> c
+end)
+
 type node =
   | Keep
   | Drop
   | Compute of (Bson.t -> Bson.t)  (* from the whole document *)
   | Tree of tree
 
-(* [computes]: a field is made, and so can appear where there was none *)
-and tree = { nodes : (string * node) list; computes : bool }
+(* [turns]: the names as they came, the last first. [computes]: a field is made, and so can appear where there was none. *)
+and tree = { nodes : node Names.t; turns : string list; size : int; computes : bool }
 
 (* what becomes of an array once the fields are chosen *)
 type cut = Slice of { skip : int; most : int } | Matched
@@ -21,22 +27,21 @@ type t = {
 
 let missing = Expr.missing
 let computes = function Compute _ -> true | Tree t -> t.computes | Keep | Drop -> false
-let tree nodes = { nodes; computes = List.exists (fun (_, n) -> computes n) nodes }
-let empty = tree []
+let empty = { nodes = Names.empty; turns = []; size = 0; computes = false }
 let none = { others = true; tree = empty; cuts = []; reads = None }
-let rec find name = function [] -> None | (k, n) :: rest -> if String.equal k name then Some n else find name rest
+let find name tree = Names.find_opt name tree.nodes
+let set name node t = { t with nodes = Names.add name node t.nodes; computes = t.computes || computes node }
+let add name node t = { (set name node t) with turns = name :: t.turns; size = t.size + 1 }
 
 (* [meets] gets what is left of the path where it runs into another *)
-let rec insert ~meets { nodes; _ } path node =
+let rec insert ~meets t path node =
   let name = List.hd path and rest = List.tl path in
-  match (find name nodes, rest) with
-  | None, [] -> tree (nodes @ [ (name, node) ])
-  | None, _ -> tree (nodes @ [ (name, Tree (insert ~meets empty rest node)) ])
-  | Some (Tree sub), _ :: _ ->
-    let sub = Tree (insert ~meets sub rest node) in
-    tree (List.map (fun (k, n) -> (k, if k = name then sub else n)) nodes)
-  | Some (Tree _), [] when (match node with Tree _ -> true | _ -> false) -> tree nodes
-  | Some _, _ -> meets rest; tree nodes
+  match (find name t, rest) with
+  | None, [] -> add name node t
+  | None, _ -> add name (Tree (insert ~meets empty rest node)) t
+  | Some (Tree sub), _ :: _ -> set name (Tree (insert ~meets sub rest node)) t
+  | Some (Tree _), [] when (match node with Tree _ -> true | _ -> false) -> t
+  | Some _, _ -> meets rest; t
 
 (* ---- find and $project: read from left to right, and the first thing that is wrong is refused, as MongoDB does ---- *)
 
@@ -73,6 +78,8 @@ let slice (v : Bson.t) =
   | Array [ skip; most ] -> ( match (count skip, count most) with Some skip, Some most when most > 0 -> Slice { skip; most } | _ -> refuse 31272 "[skip, limit]")
   | v -> ( match count v with Some n when n < 0 -> Slice { skip = n; most = max_int } | Some most -> Slice { skip = 0; most } | None -> refuse 31273 "numbers")
 
+let names_below before name = before @ Path.names ~most:(Path.most - List.length before) name
+
 let matched r before name (v : Bson.t) =
   if r.stage then refuse 31324 "Cannot use positional projection in aggregation projection";
   (match v with
@@ -82,7 +89,7 @@ let matched r before name (v : Bson.t) =
   if r.element then refuse 31256 "Cannot specify positional operator and $elemMatch";
   if has_matched r then refuse 31276 "Cannot specify more than one positional projection per query";
   if name = "" then refuse 5392900 "Projection on field .$ is invalid";
-  let path = before @ Path.names name in
+  let path = names_below before name in
   put r path Keep;
   includes r (name ^ ".$");
   r.cut <- (path, Matched) :: r.cut
@@ -125,7 +132,7 @@ let rec goes_on_after_place = function "$" :: _ :: _ -> true | _ :: rest -> goes
 
 let rec field r before (name, (v : Bson.t)) =
   if goes_on_after_place (List.tl (String.split_on_char '.' name)) then refuse 31394 "it's illegal to specify positional operator in the middle of a path: %s" name;
-  let path () = before @ Path.names name in
+  let path () = names_below before name in
   match v with
   | _ when String.ends_with ~suffix:".$" name -> matched r before (String.sub name 0 (String.length name - 2)) v
   | Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _ ->
@@ -144,19 +151,25 @@ let rec field r before (name, (v : Bson.t)) =
     tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
 let computed ?(vars = []) ?late () =
-  let vars = Expr.at_one_time vars in
-  fun e -> Expr.run (Expr.compile ~vars ?late e)
+  let vars = Expr.at_one_time vars and made = ref 0 in
+  fun e ->
+    let run = Expr.run (Expr.compile ~vars ?late e) in
+    incr made;
+    (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
+    if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
 
 let read ~stage ?vars ?late fields =
   let r = { stage; compute = computed ?vars ?late (); chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
-  let tree = if others || find "_id" r.chosen.nodes <> None then r.chosen else tree (("_id", Keep) :: r.chosen.nodes) in
-  let also names more = List.fold_left (fun names (n, _) -> if List.mem n names then names else n :: names) names more in
-  let reads = if others then None else Option.map (fun names -> also names tree.nodes) (Expr.fields (Document fields)) in
+  let tree = if others || find "_id" r.chosen <> None then r.chosen else add "_id" Keep r.chosen in
+  let stays name = match find name tree with Some Drop -> false | _ -> true in
+  let also names = List.sort_uniq String.compare (names @ List.filter stays tree.turns) in
+  let reads = if others then None else Option.map also (Expr.fields (Document fields)) in
   { others; tree; cuts = List.rev r.cut; reads }
 
 let compile ?vars (spec : Bson.t) =
+  Limits.check_asked spec;
   match spec with
   | Document [] -> none
   | Document fields -> read ~stage:false ?vars fields
@@ -202,32 +215,40 @@ let add_fields ?vars ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
     let leaves = leaves fields and compute = computed ?vars ?late () in
-    let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (compute v) in
+    let node path v = if v = Bson.Document [] && List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (compute v) in
     { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
 
 (* ---- applying -------------------------------------------------------------------------------------------------------- *)
 
-(* What is kept stays where it was. What is made takes the place of what it replaces, or if the others go it follows what is kept. *)
+(* What is kept stays where it was. What is made takes the place of what it replaces, or if the others go it follows what is kept.
+   When all nodes have met their fields, only the others are left. *)
 let rec fields others tree root kvs =
-  let[@tail_mod_cons] rec go = function
-    | [] -> if tree.computes then (made [@tailcall false]) others tree root kvs else []
-    | ((k, v) as field) :: rest -> (
-      match find k tree.nodes with
-      | None -> if others then field :: go rest else go rest
-      | Some Keep -> field :: go rest
-      | Some Drop -> go rest
-      | Some (Compute _) when not others -> go rest
-      | Some node -> ( match value others node root v with w when w == missing -> go rest | w -> (if w == v then field else (k, w)) :: go rest))
+  let[@tail_mod_cons] rec go left kvs' =
+    match kvs' with
+    | _ when left = 0 && others -> kvs'
+    | ((k, v) as field) :: rest when left > 0 -> (
+      match find k tree with
+      | None -> if others then field :: go left rest else go left rest
+      | Some Keep -> field :: go (left - 1) rest
+      | Some Drop -> go (left - 1) rest
+      | Some (Compute _) when not others -> go (left - 1) rest
+      | Some node -> (
+        match value others node root v with
+        | w when w == missing -> go (left - 1) rest
+        | w -> (if w == v then field else (k, w)) :: go (left - 1) rest))
+    | _ -> if tree.computes then (made [@tailcall false]) others tree root (if left = tree.size then [] else kvs) else []
   in
-  go kvs
+  go tree.size kvs
 
 and made others tree root kvs =
+  let there = Wide.finder ~asked:(if others then tree.size else 0) kvs in
   List.filter_map
-    (fun (k, node) ->
-      let wanted = match node with Compute _ when not others -> true | _ -> computes node && Option.is_none (Bson.field k kvs) in
+    (fun k ->
+      let node = Names.find k tree.nodes in
+      let wanted = match node with Compute _ when not others -> true | _ -> computes node && Option.is_none (there k) in
       if not wanted then None else match value others node root missing with v when v == missing -> None | v -> Some (k, v))
-    tree.nodes
+    (List.rev tree.turns)
 
 and value others node root v =
   match node with
@@ -269,7 +290,7 @@ let cut position doc (path, how) = array_on path (match how with Slice { skip; m
 let apply ?position t (doc : Bson.t) =
   match doc with
   | Document kvs when t != none ->
-    List.fold_left (cut position) (if t.others && t.tree.nodes = [] then doc else Document (fields t.others t.tree doc kvs)) t.cuts
+    List.fold_left (cut position) (if t.others && Names.is_empty t.tree.nodes then doc else Document (fields t.others t.tree doc kvs)) t.cuts
   | v -> v
 
 (* ---- several $addFields, one after the other ------------------------------------------------------------------------------ *)
@@ -283,7 +304,7 @@ let rec with_holes tree =
     | Tree tree -> Tree (with_holes tree)
     | node -> node
   in
-  { tree with nodes = List.map (fun (name, n) -> (name, node n)) tree.nodes }
+  { tree with nodes = Names.map node tree.nodes }
 
 let rec has_hole : Bson.t -> bool = function
   | Document kvs -> List.exists (fun (_, v) -> v == hole || has_hole v) kvs
@@ -297,7 +318,7 @@ let rec closed (v : Bson.t) : Bson.t =
   | v -> v
 
 let in_turn ts =
-  let names = List.concat_map (fun t -> List.map fst t.tree.nodes) ts in
+  let names = List.concat_map (fun t -> t.tree.turns) ts in
   if List.compare_lengths (List.sort_uniq String.compare names) names = 0 then fun doc -> List.fold_left (fun doc t -> apply t doc) doc ts
   else
     let set doc tree = Bson.Document (fields true tree (closed doc) (Bson.fields doc)) in
@@ -305,6 +326,13 @@ let in_turn ts =
     fun doc -> closed (List.fold_left set doc trees)
 
 let positional t = List.exists (fun (_, cut) -> cut = Matched) t.cuts
+
+let position t selector =
+  if not (positional t) then Fun.const None
+  else if Matcher.is_of_fields (Lazy.force selector) then Matcher.position (Lazy.force selector)
+  else refuse 224 "$expr and $jsonSchema are not allowed with a positional projection"
+
 let fields t = t.reads
-let shows t name = match find name t.tree.nodes with None -> t.others | Some Drop -> false | Some _ -> true
-let keeps t name = match find name t.tree.nodes with None -> t.others | Some Keep -> true | Some _ -> false
+let picks t = (not t.others) && t.cuts = [] && Names.for_all (fun _ -> function Keep | Drop -> true | Compute _ | Tree _ -> false) t.tree.nodes
+let shows t name = match find name t.tree with None -> t.others | Some Drop -> false | Some _ -> true
+let keeps t name = match find name t.tree with None -> t.others | Some Keep -> true | Some _ -> false

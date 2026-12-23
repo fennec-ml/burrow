@@ -20,7 +20,7 @@ external put : t -> Burrow_lmdb.txn -> Burrow_lmdb.dbi -> unique:bool -> next = 
 external now : t -> string * string = "burrow_filling_now"
 
 let take t scan (spec : Query.Key.spec) =
-  Scan.fill scan (Option.map (fun (_, selector) -> Query.Matcher.test selector) spec.partial);
+  Scan.fill scan (Option.map (fun (_, selector) -> Raw.test selector) spec.partial);
   let is_place = spec.kind = Sphere || spec.kind = Plane in
   take t scan (if spec.kind = Ordered || is_place then spec.fields else []) ~sparse:(spec.sparse && not is_place) spec.frame;
   Scan.items scan

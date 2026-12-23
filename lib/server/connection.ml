@@ -52,9 +52,6 @@ let do_ t running ~size ~name (cmd : Bson.t) =
   | "hello" | "isMaster" | "ismaster" -> Dispatch.run t.server t.peer running ~size cmd @ Login.with_hello t.login cmd
   | _ -> Dispatch.run t.server t.peer running ~size cmd
 
-(* Who reads, and then watches for changes from the time of the answer on, is to miss none. *)
-let time name ~before = match Commands.find name with Some { levels = All | All_but_snapshot; _ } -> before | _ -> Burrow.Clock.now ()
-
 let do_ t running ~size ~name ~db cmd =
   match t.server.failing with
   | None -> do_ t running ~size ~name cmd
@@ -67,9 +64,19 @@ let shown (cmd : Bson.t) =
   let text = Shown.value (Shown.for_others cmd) and most = 10_000 in
   if String.length text <= most then text else String.sub text 0 most ^ "..."
 
-(* These do not go the way of the others. *)
+(* What a command has written has the time that a change stream tells of it, for programs wait there until they hear of their own write.
+   Otherwise it is a time up to which all was there to be read: who watches for changes from then on misses none. *)
+let with_times t ~db f =
+  if t.server.replica_set = None then f ()
+  else begin
+    let present = match Burrow.Databases.find t.server.databases db with Some e -> Burrow.Engine.present e | None -> Burrow.Clock.now () in
+    let written = ref Burrow.Clock.none in
+    let answer = Eio.Fiber.with_binding Burrow.Engine.written written f in
+    answer @ Hello.times ~operation:(max present !written)
+  end
+
 let tell_of_login t ~name ~db cmd ~seconds =
-  if List.mem name [ "saslStart"; "saslContinue"; "logout" ] && Tuning.is_told t.server.tuning ~slow:(Tuning.is_slow t.server.tuning seconds) then
+  if List.mem name Login.commands && Tuning.is_told t.server.tuning ~slow:(Tuning.is_slow t.server.tuning seconds) then
     Peer.tell t.peer
       (Slow { command = name; db; seconds; asked = Shown.for_others cmd; origin = None; plan = None; keys = 0; documents = 0; returned = None; error = None })
 
@@ -78,11 +85,11 @@ let answer t ~size cmd =
   let db = Option.value ~default:"" (Fields.text cmd "$db") in
   let server = t.server in
   let takes_long _ = if t.listening = None then listen t in
-  let running = Running.start ~takes_long ~memory:server.tuning.command_memory () and before = Burrow.Clock.now () in
+  let running = Running.start ~takes_long ~memory:server.tuning.command_memory () in
   Peer.does t.peer (Some { running; db; command = cmd; session = None });
-  let refused e = Counts.refused server.counts; Answer.refused e in
-  let refuse code why = refused { code; why; more = [] } in
+  let refuse code why = Answer.refused { code; why; more = [] } in
   let answer =
+    with_times t ~db @@ fun () ->
     match do_ t running ~size ~name ~db cmd with
     | answer -> answer
     | exception Scram.Failed -> refuse 18 "Authentication failed."
@@ -92,14 +99,16 @@ let answer t ~size cmd =
     | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Failing.Closed) as e) -> raise e
     | exception e -> (
       match Answer.error e with
-      | Some e -> refused e
+      | Some e -> Answer.refused e
       | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refuse 1 (Printexc.to_string e))
   in
-  let seconds = Running.worked running in
-  let is_a_write = match Commands.find name with Some { kind = Writes; _ } -> true | _ -> false in
-  Option.iter (fun top -> Top.note top ~db cmd ~writes:is_a_write ~seconds) t.server.top;
+  let seconds = Running.worked running and command = Commands.find name in
+  let known = match command with Some c -> Some c.name | None -> if List.mem name Login.commands then Some name else None in
+  let is_a_write = match command with Some { kind = Writes; _ } -> true | _ -> false in
+  Metrics.answered server.metrics known answer ~seconds;
+  Option.iter (fun top -> Top.note top ~db cmd ~writes:is_a_write ~seconds) server.top;
   tell_of_login t ~name ~db cmd ~seconds;
-  answer @ Hello.times t.server (time name ~before)
+  answer
 
 (* ---- several answers to one message ------------------------------------------------------------------------ *)
 

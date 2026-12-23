@@ -7,6 +7,7 @@ type query = {
   skip : int;
   limit : int;
   projection : Projection.t;
+  position : Bson.t -> int option;
   scored : bool;
   score : (Bson.t -> float option) option;
 }
@@ -19,6 +20,7 @@ let query ?vars ?text (q : Backend.query) =
   let can_be_scored = Option.is_some asked in
   let vars = if can_be_scored then Some (Scored.known (Option.value ~default:[] vars)) else vars in
   let projection = Projection.compile ?vars q.fields in
+  let position = Projection.position projection (lazy selector) in
   let order = Sorter.of_find ~scored:can_be_scored q.sort in
   let near = Matcher.near selector in
   if Sorter.natural order && (can_be_scored || Option.is_some near) then
@@ -33,7 +35,7 @@ let query ?vars ?text (q : Backend.query) =
     | _ -> (selector, None)
   in
   let far = if Sorter.fields order = [] then Option.map Matcher.distance near else None in
-  { selector; projection; order; far; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
+  { selector; projection; position; order; far; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
 
 let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 
@@ -41,8 +43,7 @@ let with_score q doc = match Option.bind q.score (fun score -> score doc) with S
 
 let project q doc =
   let doc = with_score q doc in
-  let position = if Projection.positional q.projection then Matcher.position q.selector doc else None in
-  let shown = Projection.apply ?position q.projection doc in
+  let shown = Projection.apply ?position:(q.position doc) q.projection doc in
   if q.scored then Scored.bare shown else shown
 
 (* ---- moves -------------------------------------------------------------------------------------------- *)

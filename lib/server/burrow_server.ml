@@ -33,12 +33,15 @@ let account (tuning : Tuning.t) u =
   Account.can_log_in account (Account.with_password ~mechanisms:[ Sha256 ] ~rounds:(fun _ -> tuning.sha256_rounds) ~user:u.name u.password);
   (account, u.roles)
 
-let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica_set ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000)
+let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica_set ?log ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000)
     ?max_command_memory ?(test_commands = false) ?(on_event = ignore) ?slow_ms ?(profiling = profiling `Nothing) ?program databases =
   Lazy.force seeded;
   let tuning = { (Tuning.usual ?slow_ms ?command_memory:max_command_memory ()) with sample_rate = profiling.sample_rate } in
   let accounts = Accounts.make databases ~given:(List.map (account tuning) users) ~required:login_needed in
-  let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ~profiling:profiling.settings ?replica_set ?program ~test_commands databases in
+  let server =
+    Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ~profiling:profiling.settings ?replica_set ?log ?program
+      ~test_commands databases
+  in
   Member.resume server;
   Server.look_after server;
   let hear (e : Event.t) = match e.what with (Came | Went | Says _) when tuning.quiet -> () | _ -> on_event e in
@@ -97,7 +100,7 @@ let client t ?tls ~plain_too flow address =
   let tell what = t.hear { at = Unix.gettimeofday (); connection = 0; peer; user = None; what } in
   let serve flow = Connection.serve t.server flow ~local ~reached ~hear:t.hear peer in
   let encrypted config () = if not plain_too || speaks_tls flow ~tries:100 then Some (Tls_eio.server_of_flow config flow) else None in
-  if t.clients >= t.server.most_connections then tell Turned_away
+  if t.clients >= t.server.most_connections then begin Counts.turn_away t.server.counts; tell Turned_away end
   else begin
     t.clients <- t.clients + 1;
     Fun.protect ~finally:(fun () -> t.clients <- t.clients - 1) @@ fun () ->
@@ -129,9 +132,9 @@ let listen t ~net ?tls ?(plain_too = false) addr =
       `Stop_daemon);
   Eio.Net.listening_addr socket
 
-let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?users ?read_only ?replica_set ?tls ?max_message_bytes ?max_connections
+let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?users ?read_only ?replica_set ?log ?tls ?max_message_bytes ?max_connections
     ?max_command_memory ?test_commands ?on_event ?slow_ms databases =
-  let t = make ~sw ?users ?read_only ?replica_set ?max_message_bytes ?max_connections ?max_command_memory ?test_commands ?on_event ?slow_ms databases in
+  let t = make ~sw ?users ?read_only ?replica_set ?log ?max_message_bytes ?max_connections ?max_command_memory ?test_commands ?on_event ?slow_ms databases in
   ignore (listen t ~net ?tls addr : Eio.Net.Sockaddr.stream)
 
 (* ---- by an address -------------------------------------------------------------------------------------- *)

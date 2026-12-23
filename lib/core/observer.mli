@@ -8,6 +8,7 @@ type query = {
   skip : int;
   limit : int;  (** 0 for none *)
   projection : Query.Projection.t;
+  position : Bson.t -> int option;  (** {!Query.Projection.position} *)
   scored : bool;  (** the order or the projection asks how well a document answers the [$text], see {!Query.Scored} *)
   score : (Bson.t -> float option) option;  (** then, if a look at the document can tell, see {!val-query} *)
 }

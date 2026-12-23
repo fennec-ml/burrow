@@ -1,13 +1,29 @@
-type time = int * int
+type time = int
 
-let last = Atomic.make (0, 0)
-let second () = int_of_float (Unix.gettimeofday ())
-let most = 0xFFFFFFFF
-let now () = max (Atomic.get last) (second (), 0)
+let bits = 30
+let most = (1 lsl bits) - 1
+let none = 0
+let make seconds number = (seconds lsl bits) lor min number most
+let parts time = (time lsr bits, time land most)
+let timestamp time = let t, i = parts time in Bson.Timestamp { t; i }
+let milliseconds time = let seconds, number = parts time in Int64.of_int ((seconds * 1000) + min 999 (number / 1_000_000))
 
-(* The clock of the system may be set back. This one then goes on counting in the second where it is. *)
+let of_seconds s = let whole = int_of_float s in make whole (int_of_float ((s -. float_of_int whole) *. 1e9))
+let read () = of_seconds (Unix.gettimeofday ())
+
+(* as many as a [Timestamp] has room for *)
+let most_seconds = 4294967295.
+
+let shift time by =
+  let seconds, number = parts time in
+  of_seconds (Float.min most_seconds (Float.max 0. (float_of_int seconds +. (float_of_int number /. 1e9) +. by)))
+
+let last = Atomic.make none
+
+(* the clock can still show the same when something is written next *)
+let now () = max (Atomic.get last) (read () - 1)
+
 let rec next ~after =
-  let seen = Atomic.get last and now = second () in
-  let seconds, i = max seen after in
-  let given = if now > seconds then (now, 1) else if i < most then (seconds, i + 1) else (seconds + 1, 1) in
+  let seen = Atomic.get last in
+  let given = max (read ()) (1 + max seen after) in
   if Atomic.compare_and_set last seen given then given else next ~after

@@ -132,6 +132,7 @@ let sorting (order : Bson.t) =
   | Document [] -> refuse 2 "The sort pattern is empty when it should be a set of fields."
   | Document fields ->
     let field (path, v) =
+      Path.check_length path;
       let names = String.split_on_char '.' path in
       if path = "" then refuse 2 "The sort field cannot be empty";
       if List.mem "" names then refuse 2 "The sort field is a dotted field but has an empty part: %s" path;
@@ -201,10 +202,17 @@ let add_to_set ~path (operand : Bson.t) =
     | v -> [ v ]
   in
   let wrong _ = refuse 2 "Cannot apply $addToSet to non-array field. Field named '%s' has non-array type %s" (last path) in
+  let new_in l =
+    if Wide.few values then
+      let add added v = if List.exists (Bson.equal v) l || List.exists (Bson.equal v) added then added else v :: added in
+      List.rev (List.fold_left add [] values)
+    else
+      let there = Fold.table l in
+      List.filter (fun v -> (not (Fold.Table.mem there v)) && (Fold.Table.add there v (); true)) values
+  in
   let change c v =
     let l = elements ~wrong c v in
-    let add added v = if List.exists (Bson.equal v) l || List.exists (Bson.equal v) added then added else v :: added in
-    match List.fold_left add [] values with [] when v != missing -> None | added -> Some (Bson.Array (l @ List.rev added))
+    match new_in l with [] when v != missing -> None | added -> Some (Bson.Array (l @ added))
   in
   { change; kind = Pushes (fun _ -> true) }
 
@@ -227,7 +235,7 @@ let pull (operand : Bson.t) =
      | _ -> Bson.equal operand)
 
 let pull_all : Bson.t -> t = function
-  | Array l -> without (fun e -> List.exists (Bson.equal e) l)
+  | Array l -> without (if Wide.few l then fun e -> List.exists (Bson.equal e) l else Fold.Table.mem (Fold.table l))
   | v -> refuse 2 "$pullAll requires an array argument but was given a %s" (type_name v)
 
 let pop ~path (operand : Bson.t) =

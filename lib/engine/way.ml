@@ -155,7 +155,7 @@ let test { plan; _ } selector =
   if plan.exact then None
   else
     let names = match List.map read_by plan.scans with [] -> [] | first :: others -> List.filter (fun name -> List.for_all (List.mem name) others) first in
-    Some (Matcher.test (Matcher.vouched names selector))
+    Some (Raw.test (Matcher.vouched names selector))
 
 let by_key { look; _ } ~found = if found then Option.iter (fun look -> Effort.read look [| 1 |] ~documents:1) look
 let matched { look; _ } n = Option.iter (fun look -> Effort.matched look n) look

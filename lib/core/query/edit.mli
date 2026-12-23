@@ -17,6 +17,10 @@ and t = (string * tree) list
 
 type step = Field of string | Matched  (** [$] *) | Filtered of string  (** [$[x]], and [$[]] with nothing for [x] *)
 
+val in_reverse : (string * 'a) list -> (string * 'a) list
+(** Paths from the last one to the first. One that comes before all others needs no way through them, so with very many this is the
+    order to {!add} them in. *)
+
 val add : filter:(string -> filter) -> conflict:(string -> exn) -> Operator.t -> string -> step list -> t -> t
 (** One operator more, at a path that begins with the name of a field. [filter] finds the filter with an identifier, and
     [conflict] is what is raised, given the place. *)

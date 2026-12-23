@@ -4,6 +4,11 @@ let missing = Bson.Symbol "missing"
 
 module Table = Hashtbl.Make (Bson)
 
+let table l =
+  let t = Table.create 64 in
+  List.iteri (fun i v -> Pace.at i; Table.replace t v ()) l;
+  t
+
 type t = { add : Bson.t -> unit; result : unit -> Bson.t }
 
 let nothing (v : Bson.t) = match v with Null -> true | _ -> v == missing
@@ -122,20 +127,31 @@ let elements op f (v : Bson.t) =
 let concat () = let all = push () in { all with add = elements "$concatArrays" all.add }
 let union () = let all = add_to_set () in { all with add = elements "$setUnion" all.add }
 
+(* in the place of the field of that name, or behind the others *)
+let[@tail_mod_cons] rec put name v = function
+  | [] -> [ (name, v) ]
+  | (k, _) :: rest when Bson.same_name k name -> (name, v) :: rest
+  | field :: rest -> field :: put name v rest
+
 let merge () =
-  (* the first document as it is, then the names and values in the order in which they came *)
-  let first = ref [] and fields = ref [] and cells = Hashtbl.create 8 in
+  (* The first document as it is, then the names and values in the order in which they came. Mostly there are two, and the second
+     is small. A few names are found sooner one by one than in a table. *)
+  let first = ref [] and documents = ref 0 and fields = ref [] in
+  let table = lazy (let all = Hashtbl.create 64 in List.iter (fun (name, cell) -> Hashtbl.add all name cell) !fields; all) in
+  let rec find name = function [] -> None | (k, cell) :: rest -> if Bson.same_name k name then Some cell else find name rest in
   let set (name, v) =
-    match Hashtbl.find_opt cells name with
+    let few = Wide.few !fields in
+    match if few then find name !fields else Hashtbl.find_opt (Lazy.force table) name with
     | Some cell -> cell := v
     | None ->
       let cell = ref v in
-      Hashtbl.add cells name cell;
+      if not few then Hashtbl.add (Lazy.force table) name cell;
       fields := (name, cell) :: !fields
   in
   let add (v : Bson.t) =
     match v with
-    | Document d when List.is_empty !first && List.is_empty !fields -> first := d
+    | Document d when List.is_empty !first && List.is_empty !fields -> incr documents; first := d
+    | Document d when !documents = 1 && Wide.few d -> incr documents; first := List.fold_left (fun all (name, v) -> put name v all) !first d
     | Document d ->
       List.iter set !first;
       first := [];

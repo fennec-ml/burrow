@@ -72,12 +72,19 @@ let%test_unit "who may do what" =
       let status = run reader [ ("connectionStatus", i 1) ] in
       is "who I am" "authInfo.authenticatedUsers.0.user" (s "reader") status;
       is "what I may" "authInfo.authenticatedUserRoles.0" (d [ ("role", s "read"); ("db", s "shop") ]) status;
+      let sessions ?(users = []) () = [ ("aggregate", i 1); ("pipeline", l [ d [ ("$listLocalSessions", d users) ] ]); ("cursor", d []) ] in
+      let of_ name = [ ("users", l [ d [ ("user", s name); ("db", s "admin") ] ]) ] in
+      may "see its own sessions" reader (sessions ());
+      may "by its name too" reader (sessions ~users:(of_ "reader") ());
+      may_not reader (sessions ~users:(of_ "ada") ());
+      may_not reader (sessions ~users:[ ("allUsers", yes) ] ());
+      may "see those of others" ada (sessions ~users:(of_ "reader") ());
       (* the result of another *)
       ignore (run ada insert);
       let id = cursor (run ada [ ("find", s "c"); ("batchSize", i 1) ]) in
       refused 43 (fun () -> run reader [ ("getMore", id); ("collection", s "c") ]);
       let denied = List.filter_map (fun (e : Event.t) -> match e.what with Denied { command; _ } when e.user = Some "reader@admin" -> Some command | _ -> None) !(server.events) in
-      check_eq "all that was refused is told" ~show:string_of_int ~expected:15 ~got:(List.length denied))
+      check_eq "all that was refused is told" ~show:string_of_int ~expected:17 ~got:(List.length denied))
 
 let%test_unit "who has not logged in" =
   with_server ~users (fun server ->

@@ -61,10 +61,12 @@ let statement (ask : Ask.t) (c : Commands.t) ~writes ~key ~number ~first =
   let s = Session.get server.sessions key in
   Eio.Mutex.use_ro s.lock (fun () ->
       let t = (if first then Session.begin_transaction else Session.open_transaction) s number ask.cmd in
+      if first then Metrics.begun server.metrics;
       let again place = c.run { ask with place = Some place } in
+      let ends () = Metrics.aborted server.metrics ~since:(Transaction.began t); Cursors.end_transaction server.cursors key in
       Fun.protect
         (fun () -> Transaction.run ~sw:server.sw t (way t) ask.running ~writes ~size:ask.size again)
-        ~finally:(fun () -> if Transaction.is_over t then Cursors.end_transaction server.cursors key))
+        ~finally:(fun () -> if Transaction.is_over t then ends ()))
 
 let numbered (ask : Ask.t) (c : Commands.t) ~key ~number =
   let s = Session.get ask.server.sessions key in
@@ -109,10 +111,10 @@ let begin_to_see server name = Seen.start ~each:(Profiler.is_on server && List.m
 let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Fields.check c.fields c.name cmd;
   Options.check cmd;
-  if Fields.flag cmd "apiStrict" then Stable.check ~name:c.name cmd;
-  if server.Server.tuning.needs_version && not (Fields.there cmd "apiVersion") then
-    Refused.refuse 498870 "The apiVersion parameter is required, please configure your MongoClient's API version";
+  Stable.check ~needed:server.Server.tuning.needs_version ~name:c.name cmd;
   let db = match Fields.text cmd "$db" with Some db -> db | None -> Fields.missing c.name "$db" in
+  if db = "" then Refused.refuse 73 "Invalid database name: ''";
+  if String.contains db '.' then Refused.refuse 73 "'.' is an invalid character in a db name: %s" db;
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.sessions) session;
@@ -126,6 +128,8 @@ let perform (ask : Ask.t) (c : Commands.t) =
   if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
   let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
   Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction;
+  Concerns.catch_up server cmd ~db:ask.db;
+  if writes && Frozen.count server.frozen > 0 then Running.(waiting running (fun () -> in_turn running (fun come -> Frozen.await server.frozen; come ())));
   Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
   if not in_transaction then Profiler.settle ask;
   let answer =
@@ -141,18 +145,29 @@ let perform (ask : Ask.t) (c : Commands.t) =
   if writes && ask.db = Accounts.home && List.mem Accounts.home (c.about ask) then Accounts.all_changed server.accounts;
   answer
 
-let note_uses (ask : Ask.t) =
-  if ask.name <> "getMore" then List.iter (fun effort -> List.iter (Index_uses.note ask.server.uses) (Effort.looks effort)) (Seen.efforts ask.seen)
+(* a cursor goes on with what was counted when it began *)
+let note_what_it_read (ask : Ask.t) =
+  let server = ask.server and efforts = Seen.efforts ask.seen in
+  if ask.name = "getMore" then Metrics.went_on server.metrics efforts
+  else begin
+    let tailable = Fields.flag ask.cmd "tailable" in
+    Metrics.looked server.metrics ~tailable efforts;
+    List.iter (fun effort -> List.iter (Index_uses.note server.uses ~tailable) (Effort.looks effort)) efforts
+  end
+
+let tell_what_does_not_fit (ask : Ask.t) =
+  let tell (m : Seen.misfit) = Peer.tell ask.peer (Unfit { ns = m.ns; document = m.document; why = Misfit.info ~rule:m.rule m.document; taken = m.taken }) in
+  List.iter tell (Seen.misfits ask.seen)
 
 let run server peer running ~size cmd =
   let refused : exn -> Answer.error = function
     | Engine.Closed -> { code = 91; why = "the database is closed"; more = [] }
     | e -> (
       match Answer.error e with
-      | Some e -> Counts.refused server.Server.counts; Answer.labelled (Labels.of_error cmd e.code) e
+      | Some e -> Answer.labelled (Labels.of_error cmd e.code) e
       | None -> raise e)
   in
-  let done_ ask c result = note_uses ask; Profiler.note ask ~about:c.Commands.about result in
+  let done_ ask c result = note_what_it_read ask; tell_what_does_not_fit ask; Profiler.note ask ~about:c.Commands.about result in
   match let c = find cmd in Access.check_login server peer ~name:c.name; (ask_of server peer running ~size cmd c, c) with
   | exception e -> Answer.refused (refused e)
   | ask, c -> (
