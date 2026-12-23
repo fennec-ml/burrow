@@ -34,6 +34,7 @@ module Facts = Facts
 module Covered = Covered
 module Plan = Plan
 module Id = Id
+module Num = Num
 module Fold = Fold
 module Grouping = Grouping
 module Total = Total

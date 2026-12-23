@@ -99,22 +99,9 @@ let object_opt t name = match Bson.get t name with Some (Document _ as d) -> Som
 let list t name : Bson.t list = match Bson.get t name with Some (Array l) -> List.filter (fun v -> v <> Bson.Null) l | _ -> []
 let text t name = match Bson.get t name with Some (String s) -> Some s | _ -> None
 
-(* cut to a whole one, and to what an integer can hold *)
-let whole (v : Bson.t) =
-  let of_float f = if Float.is_nan f then 0 else if f >= 0x1p62 then max_int else if f <= -0x1p62 then min_int else int_of_float f in
-  match v with
-  | Int n -> Some n
-  | Int64 n -> Some (if Int64.of_int (Int64.to_int n) = n then Int64.to_int n else if n > 0L then max_int else min_int)
-  | v -> Option.map of_float (if is_number v then Bson.as_float v else None)
+let whole = Num.whole
 
-let exact name (v : Bson.t) =
-  match (v, Bson.as_float v) with
-  | (Int _ | Int64 _), _ -> whole v
-  | _, None -> None
-  | _, Some f when Float.is_nan f -> Refused.refuse 9 "Expected an integer, but found NaN in: %s: %s" name (Bson.to_string v)
-  | _, Some f when Float.abs f >= 0x1p63 -> Refused.refuse 9 "Cannot represent as a 64-bit integer: %s: %s" name (Bson.to_string v)
-  | _, Some f when not (Float.is_integer f) -> Refused.refuse 9 "Expected an integer: %s: %s" name (Bson.to_string v)
-  | _ -> whole v
+let exact name v = if is_number v then Some (Num.clamp (Num.exactly name v)) else None
 
 let number t name = Option.bind (Bson.get t name) whole
 let long t name = match Bson.get t name with Some (Int64 n) -> Some n | v -> Option.map Int64.of_int (Option.bind v whole)

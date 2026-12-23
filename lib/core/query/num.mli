@@ -51,6 +51,17 @@ val to_long : Bson.t -> int64 option
 val clamp : int64 -> int
 (** As an [int], or the nearest there is: it holds less than an [int64], above all in JavaScript. *)
 
+val whole : Bson.t -> int option
+(** Any number, cut to a whole one and then to the nearest [int] there is, as [Float 1e300] to [max_int]. NaN is 0, for MongoDB
+    has it so. *)
+
+val sum : int -> int -> int
+(** Of two that are not negative; [max_int] if it is more than that. *)
+
+val exactly : string -> Bson.t -> int64
+(** For the field of this name, where MongoDB takes nothing but a whole number.
+    @raise Refused.Refused which says what is wrong with it *)
+
 val to_float : Bson.t -> float
 (** NaN for what is no number. *)
 

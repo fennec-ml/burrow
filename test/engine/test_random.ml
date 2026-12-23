@@ -165,7 +165,8 @@ let run_one name indexes seed ~arrays =
           compare_both "find" text (try_ (fun () -> by_id (Engine.find db c q))) (try_ (fun () -> by_id (Minimongo.fetch (Minimongo.find m ~selector:q ()))));
           let count = try_ (fun () -> [ d [ ("n", i (Engine.count db c q)) ] ]) in
           compare_both "count" text count (try_ (fun () -> [ d [ ("n", i (Minimongo.count (Minimongo.find m ~selector:q ()))) ] ]));
-          let sort = sort () and skip = Random.int 4 and limit = Random.int 6 in
+          let sort = sort () and skip = if Random.int 40 = 0 then max_int else Random.int 4 in
+          let limit = match Random.int 40 with 0 -> max_int | 1 -> min_int | n -> n mod 6 in
           let q =
             match Random.int 6 with
             | 0 | 1 -> all
