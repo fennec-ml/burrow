@@ -234,7 +234,8 @@ let flat c = { c with scan = { c.scan with runs = [ { prefix = 0; ranges = List.
 let everything = { source = Records; runs = [ { prefix = 0; ranges = [ Store.everything ] } ]; backwards = false }
 
 let usable nodes (i : Catalog.index) =
-  i.ready && i.spec.kind = Ordered
+  i.ready
+  && (match i.spec.kind with Ordered | Hashed -> true | Sphere | Plane | Wildcard -> false)
   && ((not i.spec.sparse) || List.exists (fun (f : Key.field) -> List.exists present (on f.name nodes)) i.spec.fields)
   && match i.spec.partial with None -> true | Some (_, m) -> implied nodes m
 
@@ -313,6 +314,7 @@ let choose c selector order ~limited ~count =
     | _ -> search c nodes sort ~limited ~count
   in
   match plan with
+  | _ when Sorter.backwards order -> { scans = [ { everything with backwards = true } ]; sorted = true; exact = nodes = []; whole = nodes <> [] }
   | Some p -> { p with whole = p.whole && nodes <> [] }
   | None -> { scans = [ everything ]; sorted = sort = []; exact = nodes = []; whole = nodes <> [] }
 

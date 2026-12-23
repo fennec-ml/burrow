@@ -205,11 +205,8 @@ let all_matching (w : _ Catalog.work) c selector =
     matching selector plan (documents w.txn records plan)
 
 let distinct w c selector key =
-  let path = Path.parse key and values = Fold.add_to_set () in
-  Seq.iter
-    (fun f -> Path.keys path (part (Some [ path.name ]) f) (function Some v when v != Path.empty -> values.add v | _ -> ()))
-    (all_matching w c selector);
-  match values.result () with Array l -> l | _ -> []
+  let path = Path.parse key in
+  Distinct.values path (Seq.map (part (Some [ path.name ])) (all_matching w c selector))
 
 let get (w : _ Catalog.work) c id =
   Option.bind (Catalog.table w c) (fun records -> Option.map Codec.decode (Store.get w.txn records (Index.id id)))

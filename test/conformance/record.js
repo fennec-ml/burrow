@@ -12,6 +12,8 @@ const batch = (cmd) => run(cmd).cursor.firstBatch;
 const ids = (docs) => docs.map((d) => d._id);
 const some = (q, names) => Object.fromEntries(names.filter((k) => q[k] !== undefined).map((k) => [k, q[k]]));
 
+const said = (f) => { try { f(); return true; } catch (e) { if (e.code === undefined) throw e; return e.code; } };
+
 const find = (name) => (c) => {
   const near = /"\$near/.test(JSON.stringify(c.q));
   const docs = batch({ find: name, filter: c.q || {}, ...(near ? {} : { sort: { _id: 1 } }), ...some(c, ["sort", "skip", "limit"]), projection: c.fields || {}, batchSize: 1000 });
@@ -21,6 +23,16 @@ const topics = {
   values: find("values"),
   find: find("docs"),
   projection: find("docs"),
+  sort: find("lists"),
+  distinct: (c) => run({ distinct: "docs", key: c.key, query: c.q || {} }).values,
+  indexes: (c) => {
+    fill("i", []);
+    const named = (d) => ({ name: Object.entries(d.key).map(([k, v]) => `${k}_${v}`).join("_"), ...d });
+    return {
+      indexes: c.indexes.map((d) => said(() => run({ createIndexes: "i", indexes: [named(d)] }))),
+      docs: (c.docs || []).map((d, i) => said(() => run({ insert: "i", documents: [{ _id: i, ...d }] }))),
+    };
+  },
   geo: find("places"),
   update: (c) => {
     fill("u", c.d ? [Object.assign({ _id: 1 }, c.d)] : []);

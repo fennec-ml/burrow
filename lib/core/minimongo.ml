@@ -94,7 +94,7 @@ let candidates s selector =
     (* an index knows the elements of an array and not the array, and a sparse one does not know what is missing *)
     let usable (_, i) =
       match i.spec.fields with
-      | field :: _ when i.spec.kind = Ordered && i.spec.partial = None ->
+      | field :: _ when (i.spec.kind = Ordered || i.spec.kind = Hashed) && i.spec.partial = None ->
         field.name = name && Array.for_all (function Bson.Array _ -> false | Null -> not i.spec.sparse | _ -> true) vs
       | _ -> false
     in
@@ -104,11 +104,12 @@ let candidates s selector =
   in
   look (Matcher.node selector)
 
-let matching s selector =
+let matching ?(backwards = false) s selector =
   let docs =
     match candidates s selector with
-    | Some places -> Seq.filter_map (fun at -> Option.map (fun d -> (at, d)) (Docs.find_opt at s.docs)) (Places.to_seq places)
-    | None -> Docs.to_seq s.docs
+    | Some places ->
+      Seq.filter_map (fun at -> Option.map (fun d -> (at, d)) (Docs.find_opt at s.docs)) (if backwards then Places.to_rev_seq places else Places.to_seq places)
+    | None -> if backwards then Docs.to_rev_seq s.docs else Docs.to_seq s.docs
   in
   if Matcher.is_all selector then docs else Seq.filter (fun (_, d) -> Matcher.matches selector d) docs
 
@@ -118,7 +119,7 @@ let of_query coll q = { coll; query = Observer.query q }
 let find t ?selector ?sort ?skip ?limit ?fields () = of_query t (Backend.query ?selector ?sort ?skip ?limit ?fields ())
 
 let window s { query = cur; _ } =
-  let docs = Seq.map snd (matching s cur.selector) in
+  let docs = Seq.map snd (matching ~backwards:(Sorter.backwards cur.order) s cur.selector) in
   let docs =
     match Matcher.nearest cur.selector with
     | Some distance when Sorter.fields cur.order = [] ->
@@ -140,13 +141,10 @@ let for_each cur f = List.iter f (fetch cur)
 let map cur f = List.map f (fetch cur)
 let first cur = Option.map (fun (d, _) -> project cur d) (Seq.uncons (window (state cur) { cur with query = { cur.query with limit = 1 } }))
 let find_one t ?selector ?sort ?skip ?fields () = first (find t ?selector ?sort ?skip ?fields ())
+
 let distinct t ~key ?selector () =
-  let path = Path.parse key and values = Fold.add_to_set () in
   let cur = find t ?selector () in
-  Seq.iter
-    (fun d -> Path.keys path d (function Some v when v != Path.empty -> values.add v | _ -> ()))
-    (window (state cur) cur);
-  match values.result () with Array l -> l | _ -> []
+  Distinct.values (Path.parse key) (Seq.map snd (selected cur))
 
 (* ---- writing ------------------------------------------------------------------------ *)
 
