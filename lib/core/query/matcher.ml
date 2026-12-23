@@ -381,6 +381,7 @@ let test t = t.test
 let rec missing = function Not l -> not (List.for_all missing l) | c -> holds_missing c
 let source t = t.selector
 let near t = t.near
+let distance { field; centre; _ } = let path = Path.parse field in fun doc -> fst (Geo.nearest centre path doc)
 let condition v = condition v
 let element v = inside (inner v)
 let all = compile (Document [])

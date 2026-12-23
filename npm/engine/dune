@@ -10,7 +10,7 @@
 (copy_files#
  (files stdlib/*.ml))
 
-; What is left out is for a disk or a network. Query names Key_codec, and nothing here uses it.
+; What is left out is for a network, or has nothing to do in a browser.
 
 (executable
  (name engine)
@@ -19,7 +19,6 @@
   \
   burrow_core
   gridfs
-  key_codec
   memory
   url)
  (modes js)
