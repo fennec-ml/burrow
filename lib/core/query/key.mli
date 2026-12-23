@@ -8,32 +8,37 @@ type kind =
   | Sphere  (** [2dsphere]: it has the cells in which the places of a document are, as {!Placed} says *)
   | Plane  (** [2d], likewise *)
   | Wildcard  (** [$**], which can be declared and helps no query *)
+  | Text  (** the texts of a document, see {!Text_index} *)
 
 type spec = private {
   name : string;
   keys : Bson.t;  (** as declared: [{email: 1}] *)
   kind : kind;
-  fields : field list;
+  fields : field list;  (** the ordinary ones, of a [Text] *)
   unique : bool;
   sparse : bool;  (** says nothing of a document without any of the fields *)
   partial : (Bson.t * Matcher.t) option;  (** speaks only of documents that match *)
   expire_after : float option;  (** a document goes so many whole seconds after the date in its field *)
   frame : Cell.frame;  (** what its places are on *)
-  options : (string * Bson.t) list;  (** what was said of them *)
+  text : Text_index.t option;  (** if it is a [Text] *)
+  options : (string * Bson.t) list;  (** what was said of its places or texts *)
   hidden : bool;  (** no query uses it, but it is kept, and what is [unique] stays so *)
   background : bool option;  (** means nothing any more, and is listed as it was given *)
 }
 
 val spec :
   ?unique:bool -> ?sparse:bool -> ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?hidden:bool -> ?background:bool ->
-  name:string -> Bson.t -> spec
-(** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max].
-    @raise Refused.Refused for all that MongoDB does not take, and for [text], which Burrow does not have *)
+  ?stored:bool -> name:string -> Bson.t -> spec
+(** [options] are those of places: [2dsphereIndexVersion]; [bits], [min] and [max]; and those of texts: [weights], [default_language], [language_override].
+    @param stored see {!Text_index.make}
+    @raise Refused.Refused for all that MongoDB does not take *)
+
+val option_names : string list
 
 val description : spec -> (string * Bson.t) list
 (** As [listIndexes] gives it, and [createIndexes] takes it. *)
 
-val of_description : Bson.t -> spec
+val of_description : ?stored:bool -> Bson.t -> spec
 
 val known : spec -> spec list -> bool
 (** Whether this very index is among them, or the one that every collection has on its [_id].
@@ -70,6 +75,10 @@ val values : spec -> Bson.t -> of_key:(string -> bool) -> Bson.t list
 
 val reads : spec -> string list option
 (** The top-level fields of a document that its entries depend on; [None] if that is all of it. *)
+
+val text_document : spec -> Text_index.t -> id:string -> Bson.t -> Text_index.document option
+(** What a text index is given of one, if it speaks of it.
+    @raise Refused.Refused for an array in an ordinary field *)
 
 val untouched : spec -> Bson.t -> Bson.t -> bool
 (** Whether an update left alone all that the index looks at. Says no when in doubt. *)

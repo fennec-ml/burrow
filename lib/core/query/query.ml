@@ -37,3 +37,5 @@ module Date_text = Date_text
 module Element_order = Element_order
 module Pattern = Pattern
 module Refused = Refused
+module Text_index = Text_index
+module Scored = Scored
