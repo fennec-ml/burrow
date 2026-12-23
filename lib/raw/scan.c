@@ -34,6 +34,7 @@ enum { LONGEST_KEY = 4096 }; /* longer than any that LMDB takes */
 typedef struct {
   MDB_txn *txn;
   MDB_dbi records; /* where the entries of an index lead */
+  finder finder;
   part *part, *parts_end;
   run *runs, *runs_end;
   questions asked;
@@ -135,7 +136,8 @@ static int is_one(const range *in) {
 static int read_single(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
   uint32_t m = 0;
   while (m < most && r->at < r->end && is_one(&s->asked.ranges[r->at])) into[m++].key = s->asked.ranges[r->at++].lo;
-  int rc = find_all(s->txn, r->table, into, m);
+  finder f = { 0 };
+  int rc = find_all(&f, s->txn, r->table, into, m);
   *n = 0;
   s->steps += m;
   for (uint32_t i = 0; i < m && rc == MDB_SUCCESS; i++)
@@ -274,7 +276,7 @@ static int advance(scan *s, entry *into, uint32_t most, uint32_t *n, int fetch, 
   s->documents += *n;
   if (!index) return MDB_SUCCESS;
   s->steps += *n;
-  return find_all(s->txn, s->records, into, *n);
+  return find_all(&s->finder, s->txn, s->records, into, *n);
 }
 
 /* on behind all keys that begin with the same values as the last one */
@@ -376,6 +378,10 @@ static value raw_of(heap *h, const item *i) {
   return v;
 }
 
+item item_of(value v) {
+  return (item){ { Long_val(Field(v, 1)), (void *)Long_val(Field(v, 0)) }, { Long_val(Field(v, 3)), (void *)Long_val(Field(v, 2)) }, Bool_val(Field(v, 4)) };
+}
+
 value raw_list(const item *items, uint32_t n) {
   CAMLparam0();
   CAMLlocal1(list);
@@ -394,7 +400,8 @@ value burrow_scan_items(value v) { return raw_list(batch_of(v)->items, batch_of(
 /* one record by its key */
 value burrow_raw_find(value txn, value table, value key) {
   entry e = { .key = { string_size(key), (void *)String_val(key) } };
-  check(find_all((MDB_txn *)Nativeint_val(txn), Int_val(table), &e, 1));
+  finder f = { 0 };
+  check(find_all(&f, (MDB_txn *)Nativeint_val(txn), Int_val(table), &e, 1));
   if (!e.data.mv_data) return Val_none;
   item found = { e.key, e.data, 1 };
   heap h;

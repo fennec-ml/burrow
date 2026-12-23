@@ -17,7 +17,8 @@ val check_view : Ask.t -> string -> Kind.view -> unit
 (** Whether the view with this name can be this one.
     @raise Query.Refused.Refused *)
 
-val without_images : Bson.t -> unit
-(** Burrow does not keep how a document was before a change.
-    @raise Query.Refused.Refused if they are asked for *)
+val images_fields : Fields.t
+val images : Ask.t -> bool
+(** Whether the command asks to keep the documents as they were before each change.
+    @raise Query.Refused.Refused (72) where that cannot be *)
 

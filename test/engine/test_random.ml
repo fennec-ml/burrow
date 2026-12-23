@@ -113,7 +113,7 @@ let by_id = List.sort (fun a b -> Bson.compare (Option.get (Bson.get a "_id")) (
 
 (* An index with keys that are too long is in no order, so there have to be collections without any. *)
 let run_one name indexes seed ~arrays ~long =
-  with_db (fun db ->
+  with_db ~log:logged (fun db ->
       Random.init seed;
       let c = Engine.collection db "t" and m = Minimongo.create () in
       indexes db c;
@@ -183,8 +183,8 @@ let run_one name indexes seed ~arrays ~long =
       done;
       List.iter (fun (i : Check.index) -> if i.wrong <> [] then fail (Printf.sprintf "%s, seed %d: %s: %s" name seed i.spec.name (String.concat ", " i.wrong))) (Engine.check db c).indexes;
       Eio.Switch.run (fun sw ->
-          using ~sw (fun copy ->
-              Engine.oplog_apply copy (Engine.oplog_tail db ~from_lsn:0L ~limit:max_int);
+          using ~sw ~log:logged (fun copy ->
+              Engine.oplog_apply copy (tail db);
               let contents db = Ok (by_id (Engine.find db (Engine.collection db "t") all)) in
               compare_both "the log, done again elsewhere," "" (contents copy) (contents db))))
 

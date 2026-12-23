@@ -356,14 +356,15 @@ let delete_all (ask : Ask.t) =
 
 let find_and_modify_fields =
   Fields.[ ("query", Object); ("sort", Object); ("fields", Object); ("update", Any); ("new", Truth); ("upsert", Truth); ("remove", Truth); ("arrayFilters", List);
-           ("collation", Object); ("hint", Any); ("let", Object); ("bypassDocumentValidation", Truth); ("bypassEmptyTsReplacement", Flag);
-           ("maxTimeMS", Any) ]
+           ("collation", Object); ("hint", Any); ("let", Object); ("bypassDocumentValidation", Truth); ("bypassEmptyTsReplacement", Flag) ]
 
 let changed (ask : Ask.t) into vars tx =
   let cmd = ask.cmd in
   let flag = Fields.flag cmd and c = into.collection in
   let filters = match Fields.list cmd "arrayFilters" with [] -> None | l -> Some l in
-  let query = Fields.object_ cmd "query" and projection = Projection.compile (Fields.object_ cmd "fields") in
+  let query = Fields.object_ cmd "query" and projection = Projection.compile ?vars (Fields.object_ cmd "fields") in
+  let position = Projection.position projection (lazy (Matcher.compile ?vars query)) in
+  if flag "new" && Projection.positional projection then Refused.refuse 2 "cannot use a positional projection and return the new document";
   let hint, selector, sort = hinted into tx (Bson.get cmd "hint") query (Fields.object_ cmd "sort") in
   let what = if flag "remove" then `Remove else `Update (changes_of "Update" (Bson.get cmd "update")) in
   let read () =
@@ -375,10 +376,7 @@ let changed (ask : Ask.t) into vars tx =
   let before, after, r =
     Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ?vars ~make_id:(made_id ask) c selector what
   in
-  let shown doc =
-    let position = if Projection.positional projection then Matcher.position (Matcher.compile ?vars query) doc else None in
-    Projection.apply ?position projection doc
-  in
+  let shown doc = Projection.apply ?position:(position doc) projection doc in
   let value = Option.fold ~none:Bson.Null ~some:shown (if flag "new" then after else before) in
   let last =
     [ ("n", Bson.Int (if r.upserted <> None then 1 else r.matched)) ]

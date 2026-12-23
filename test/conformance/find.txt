@@ -366,3 +366,5 @@
 => [{"_id":{"$numberInt":"1"},"n":[{"$numberInt":"2"}]},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"},"n":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"8"},"n":[{"$numberInt":"2"}]}]
 {"q":{"$or":[{"n":2},{"n":{"$in":[3,4]}}]},"fields":{"n.$":1}}
 => {"error":{"$numberInt":"51246"}}
+{"q":{"n":2,"$expr":{"$gt":["$age",20]}},"fields":{"n.$":1}}
+=> {"error":{"$numberInt":"224"}}

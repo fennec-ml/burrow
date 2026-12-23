@@ -18,7 +18,8 @@ val next : 'a array -> int -> 'a
 (** The corner after this one, and after the last the first. *)
 
 val holds : Globe.t array list -> Globe.t -> bool
-(** Whether a point is in a polygon. It looks at every edge; {!Area} does not. *)
+(** Whether a point is in a polygon. Of one that is not far away it looks at every edge; {!Area} does not. Who asks for several
+    points gives it the polygon once. *)
 
 val distance : Globe.t -> t -> float
 (** The angle to the nearest point of a shape. *)

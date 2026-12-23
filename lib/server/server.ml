@@ -28,7 +28,8 @@ type t = {
   end_ : unit Eio.Promise.u;
 }
 
-let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~profiling ?replica_set ?program ~test_commands databases =
+let make ~sw ~read_only ~max_message_bytes ~most_connections ~accounts ~tuning ~profiling ?replica_set ?log ?program ~test_commands databases =
+  if replica_set <> None || log <> None then Databases.keep_logs databases ?reach:log ();
   let ending, end_ = Eio.Promise.create () in
   let topology = Bson.doc [ ("processId", Object_id (Id.object_id ())); ("counter", Int64 0L) ] in
   { sw; databases; read_only; max_message_bytes; most_connections; accounts; tuning; secret = Mirage_crypto_rng.generate 32; replica_set; topology; program;
@@ -57,7 +58,7 @@ let way t db =
 (* Its files go, and with them the room that they took, unless there is a log that somebody may want to read. A program that has
    other things to do may hold the engine. *)
 let dropped t db engine =
-  if t.program <> None && not (Engine.has_log engine) then begin
+  if t.program <> None && Engine.log engine = None then begin
     Hashtbl.remove t.ways db;
     ignore (Databases.remove t.databases db : bool)
   end

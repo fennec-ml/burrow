@@ -8,6 +8,7 @@
 open Burrow
 
 type t = private {
+  ns : string;  (** the name of what the client asks *)
   base : Engine.collection;  (** never a view *)
   stages : Bson.t list;  (** those of the views as well *)
   sort : Bson.t option;  (** [{$natural: -1}], for documents that no stage begins to sort *)
@@ -28,3 +29,6 @@ val cursor : Ask.t -> Engine.t -> ?vars:Query.Expr.vars -> t -> Cursors.source
 
 val all : Ask.t -> Engine.t -> ?vars:Query.Expr.vars -> t -> Bson.t list
 (** At once. *)
+
+val results : Ask.t -> Engine.t -> ?vars:Query.Expr.vars -> t -> Bson.t list
+(** The same, and what goes wrong is refused as in {!Batches.during}. *)

@@ -329,6 +329,8 @@ static int first_of_all(burrow_env *b) {
   memset(&s->recorder, 0, sizeof s->recorder);
   atomic_store(&s->syncs, 0);
   atomic_store(&s->error, 0);
+  atomic_store(&s->waits, 0);
+  atomic_store(&s->giving, 0);
   data = open_in(b->dir, "data.mdb", 0);
   if (data < 0 ? errno == ENOENT : burrow_state_none(data)) {
     if (data >= 0) close(data);

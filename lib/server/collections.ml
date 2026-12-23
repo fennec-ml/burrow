@@ -87,7 +87,7 @@ let list (ask : Ask.t) =
   let of_engine e = List.map (fun name -> let c = Engine.collection e name in (name, type_of c, fun () -> described ask c)) (Engine.collection_names e) in
   let derived = List.map (fun name -> (name, "collection", fun () -> Derived.described ask)) (Derived.names ask) in
   let all = List.sort compare_names (Option.fold ~none:[] ~some:of_engine (Ask.engine_opt ask) @ derived) in
-  Batches.all ask ~ns:(Ask.namespace ask "$cmd.listCollections") (selected ask (List.map one (List.filter may_see all)))
+  Batches.listed ask ~ns:(Ask.namespace ask "$cmd.listCollections") (selected ask (List.map one (List.filter may_see all)))
 
 let databases_fields = Fields.[ ("filter", Object); ("nameOnly", Truth); ("authorizedDatabases", Flag) ]
 

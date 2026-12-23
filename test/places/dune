@@ -1,0 +1,5 @@
+; For the tests of what is asked about places, wherever they lie.
+
+(library
+ (name random_places)
+ (libraries burrow.core))

@@ -1,34 +1,5 @@
 (* What the C in lib/raw says is what the OCaml in lib/core says: of any document, and any selector. *)
-open Hunt_unit
-module L = Burrow_lmdb
-
-let d = Bson.doc
-
-let with_table f =
-  let dir = Filename.temp_dir "burrow-raw" "" in
-  let env = L.env_open dir ~map_size:(1 lsl 32) ~max_dbs:4 ~max_readers:10 ~syncs:false in
-  let txn = Option.get (L.write env) in
-  let table = Option.get (L.dbi_open txn "t" ~create:true) in
-  Fun.protect (fun () -> f txn table) ~finally:(fun () ->
-      L.abort txn;
-      L.env_close env;
-      Array.iter (fun name -> Sys.remove (Filename.concat dir name)) (Sys.readdir dir);
-      Unix.rmdir dir)
-
-let key n = Printf.sprintf "%06d" n
-let how ?(each = 0) once : Scan.how = { once; each; whole = max_int }
-let records ?(backwards = false) table ranges : Scan.part = { backwards; runs = [ { table; index = false; prefix = 0; ranges; values = [] } ]; certain = false }
-let everything = { Scan.lo = ""; hi = None }
-
-let all txn table ?test () =
-  let scan = Scan.open_ txn ~records:table (how false) ~at_once:64 [ records table [ everything ] ] in
-  let rec go found = if Scan.at_end scan then List.concat (List.rev found) else go (Scan.next scan test ~most:max_int :: found) in
-  let found = go [] in
-  Scan.close scan;
-  found
-
-let show = Bson.to_string
-let same = check_eq ~show ~equal:Bson.same
+open Support
 
 let%test_unit "documents are decoded alike" =
   Random.init 1;
@@ -64,17 +35,17 @@ let%test_unit "names and texts of every length are decoded alike" =
       Gc.compact ();
       List.iter2 (fun expected got -> same "whole" ~expected ~got) expected got)
 
-let%test_unit "selectors say the same [budget 10s: it asks a million times]" =
-  Random.init 2;
+(* a hundred questions about each fifty documents; one of so many can be left to OCaml *)
+let agree ~rounds ~document ~selector ~of_ =
   let unsure = ref 0 and asked = ref 0 in
   with_table (fun txn table ->
-      for _ = 1 to 200 do
+      for _ = 1 to rounds do
         L.clear txn table;
-        let docs = List.init 50 (fun _ -> Random_bson.document 3) in
+        let docs = List.init 50 (fun _ -> document ()) in
         List.iteri (fun n d -> L.put txn table (key n) (Codec.encode d)) docs;
         let docs = List.map Raw.decode (all txn table ()) in
         for _ = 1 to 100 do
-          let selector = Random_bson.selector 2 in
+          let selector = selector () in
           match Query.Matcher.compile selector with
           | exception Query.Refused.Refused _ -> ()
           | m ->
@@ -90,7 +61,23 @@ let%test_unit "selectors say the same [budget 10s: it asks a million times]" =
               docs
         done
       done);
-  check (Printf.sprintf "%d of %d left to OCaml" !unsure !asked) (!unsure * 10 < !asked)
+  check (Printf.sprintf "%d of %d left to OCaml" !unsure !asked) (!unsure * of_ < !asked)
+
+let%test_unit "selectors say the same [budget 10s: it asks a million times]" =
+  Random.init 2;
+  agree ~rounds:200 ~document:(fun () -> Random_bson.document 3) ~selector:(fun () -> Random_bson.selector 2) ~of_:10
+
+let%test_unit "so do places" =
+  Random.init 5;
+  let towns = Random_places.towns 3 in
+  let at () = Random_places.somewhere towns in
+  let asked ?(field = "p") on_what () = Bson.doc [ (field, on_what (at ())) ] in
+  let place ~points () = Bson.doc [ ("n", Random_bson.document 2); ("p", Random_places.place ~points (at ())) ] in
+  let several () = Bson.doc [ ("p", Bson.array (Random_places.some 3 (place ~points:true))) ] in
+  agree ~rounds:20 ~document:(place ~points:true) ~selector:(asked Random_places.on_earth) ~of_:20;
+  agree ~rounds:20 ~document:(place ~points:true) ~selector:(asked Random_places.on_map_only) ~of_:20;
+  agree ~rounds:10 ~document:(place ~points:false) ~selector:(asked Random_places.on_earth) ~of_:3;
+  agree ~rounds:10 ~document:several ~selector:(asked ~field:"p.p" Random_places.on_earth) ~of_:20
 
 (* ranges of keys that are asked in any way, against a list *)
 let%test_unit "scans" =
