@@ -86,7 +86,7 @@ let rec next t ~docs ~wait =
       let events = if concerns t e then event t e else [] in
       if t.over then events else events @ take rest
   in
-  match List.of_seq (Aggregate.run t.stages (List.to_seq (take entries))) with
+  match Aggregate.run t.stages (List.to_seq (take entries)) with
   | [] when t.over -> []
   | [] when entries <> [] -> next t ~docs ~wait
   | [] when wait > 0. ->

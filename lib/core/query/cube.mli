@@ -5,11 +5,11 @@
     [q = toward (face p) p]. *)
 
 val faces : int
-val face : Sphere.t -> int
+val face : Globe.t -> int
 
-val toward : int -> Sphere.t -> Sphere.t
+val toward : int -> Globe.t -> Globe.t
 (** The same point for someone who looks at that face from outside: how far to the right, up, and toward them. What is to the
     left of a line stays there. *)
 
-val from : int -> Sphere.t -> Sphere.t
+val from : int -> Globe.t -> Globe.t
 (** And back. *)

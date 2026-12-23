@@ -28,9 +28,9 @@ let pair (v : Bson.t) =
 
 let position v =
   let lng, lat = pair v in
-  if Sphere.is_on lng lat then (lng, lat) else wrong "Longitude/latitude is out of bounds, lng: %s lat: %s" (Num.float_to_string lng) (Num.float_to_string lat)
+  if Globe.is_on lng lat then (lng, lat) else wrong "Longitude/latitude is out of bounds, lng: %s lat: %s" (Num.float_to_string lng) (Num.float_to_string lat)
 
-let corner v = let lng, lat = position v in Sphere.point lng lat
+let corner v = let lng, lat = position v in Globe.point lng lat
 
 let elements name : Bson.t option -> Bson.t list = function
   | Some (Array l) -> l

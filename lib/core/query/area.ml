@@ -85,7 +85,7 @@ let clip lines face name a b =
   let keep f g =
     if f < 0. then if g < 0. then until := -1. else from := greater !from (f /. (f -. g)) else if g < 0. then until := lesser !until (f /. (f -. g))
   in
-  let open Sphere in
+  let open Globe in
   keep ((reach *. a.z) -. a.x) ((reach *. b.z) -. b.x);
   keep ((reach *. a.z) +. a.x) ((reach *. b.z) +. b.x);
   keep ((reach *. a.z) -. a.y) ((reach *. b.z) -. b.y);
@@ -106,7 +106,7 @@ let clip lines face name a b =
   end
 
 (* well inside, where an edge between two of one face is on no other *)
-let is_within (p : Sphere.t) = Float.abs p.x < 0.99999 *. p.z && Float.abs p.y < 0.99999 *. p.z
+let is_within (p : Globe.t) = Float.abs p.x < 0.99999 *. p.z && Float.abs p.y < 0.99999 *. p.z
 
 let edges lines name points ~closed =
   let n = Array.length points in
@@ -120,14 +120,14 @@ let edges lines name points ~closed =
   name + n
 
 (* the corner of a face from which one goes right and up *)
-let corners = Array.init Cube.faces (fun face -> Sphere.unit (Cube.from face { x = -.reach; y = -.reach; z = 1. }))
+let corners = Array.init Cube.faces (fun face -> Globe.unit (Cube.from face { x = -.reach; y = -.reach; z = 1. }))
 
 (* how many of the polygons have it inside; most are far away, as a cap around them says *)
 let around polygons =
   let far rings =
-    let middle = Sphere.unit (List.fold_left (Array.fold_left Sphere.plus) Sphere.{ x = 0.; y = 0.; z = 0. } rings) in
-    let least = List.fold_left (Array.fold_left (fun d p -> lesser d (Sphere.dot middle p))) 1. rings in
-    fun p -> least > 0.01 && Sphere.dot middle p < least -. 0.001
+    let middle = Globe.unit (List.fold_left (Array.fold_left Globe.plus) Globe.{ x = 0.; y = 0.; z = 0. } rings) in
+    let least = List.fold_left (Array.fold_left (fun d p -> lesser d (Globe.dot middle p))) 1. rings in
+    fun p -> least > 0.01 && Globe.dot middle p < least -. 0.001
   in
   let polygons = List.map (fun rings -> (far rings, rings)) polygons in
   Array.map (fun corner -> List.length (List.filter (fun (far, rings) -> (not (far corner)) && Shape.holds rings corner) polygons)) corners
@@ -157,7 +157,7 @@ let flat corners =
   Array.iteri (fun i (x, y) -> let x', y' = corners.(if i + 1 = n then 0 else i + 1) in add lines i x y x' y') corners;
   Flat (piece ~face:Cube.faces ~around:0 ~counts:1 ~near:0. lines)
 
-let cap (c : Sphere.t) ~least ~most = Cap [| c.x; c.y; c.z; least; most |]
+let cap (c : Globe.t) ~least ~most = Cap [| c.x; c.y; c.z; least; most |]
 
 (* ---- points in them ------------------------------------------------------------------------------------------ *)
 
@@ -191,9 +191,9 @@ let where p u v ~du ~dv =
 
 let is_in p u v = match where p u v ~du:0. ~dv:0. with Along | Inside -> true | Against | Outside -> false
 
-let has t (p : Sphere.t) =
+let has t (p : Globe.t) =
   match t with
-  | Cap a -> let c = Sphere.chord p { x = a.(0); y = a.(1); z = a.(2) } in c >= a.(3) && c <= a.(4)
+  | Cap a -> let c = Globe.chord p { x = a.(0); y = a.(1); z = a.(2) } in c >= a.(3) && c <= a.(4)
   | Round pieces ->
     let face = Cube.face p in
     let q = Cube.toward face p in
@@ -207,7 +207,7 @@ let holds t x y =
   | Box a -> x >= a.(0) && y >= a.(1) && x <= a.(2) && y <= a.(3)
   | Disc a -> let d = far x y a.(0) a.(1) in d >= a.(2) && d <= a.(3)
   | Flat piece -> is_in piece x y
-  | Cap _ | Round _ -> Sphere.is_on x y && has t (Sphere.point x y)
+  | Cap _ | Round _ -> Globe.is_on x y && has t (Globe.point x y)
 
 (* ---- their edges ------------------------------------------------------------------------------------------------ *)
 

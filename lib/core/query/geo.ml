@@ -33,7 +33,7 @@ let circle shape =
     match Bson.as_float radius with Some r when r >= 0. -> (x, y, r) | _ -> refuse "Radius must be a non-negative number: %s" (Bson.to_string radius))
   | _ -> refuse "Only 2 fields allowed for circular region, but more were provided"
 
-let figures_of : Geojson.t -> Area.figure list = function At (x, y) -> [ Area.figure (Point (Sphere.point x y)) ] | Figures l -> l
+let figures_of : Geojson.t -> Area.figure list = function At (x, y) -> [ Area.figure (Point (Globe.point x y)) ] | Figures l -> l
 
 let within operand =
   let none _ = false in
@@ -49,11 +49,11 @@ let within operand =
     any (Area.flat corners) ~figures:none
   | "$centerSphere", shape ->
     let x, y, r = circle shape in
-    if not (Sphere.is_on x y) then refuse "Longitude/latitude is out of bounds, lng: %g lat: %g" x y;
-    let centre = Sphere.point x y and r = r +. Area.near in
+    if not (Globe.is_on x y) then refuse "Longitude/latitude is out of bounds, lng: %g lat: %g" x y;
+    let centre = Globe.point x y and r = r +. Area.near in
     (* A shape is in the circle if it has nothing in the one around the other end of the earth. *)
-    let is_in (f : Area.figure) = r >= Float.pi || Shape.distance (Sphere.times (-1.) centre) f.shape >= Float.pi -. r in
-    any (Area.cap centre ~least:0. ~most:(Sphere.chord_of r)) ~figures:(List.for_all is_in)
+    let is_in (f : Area.figure) = r >= Float.pi || Shape.distance (Globe.times (-1.) centre) f.shape >= Float.pi -. r in
+    any (Area.cap centre ~least:0. ~most:(Globe.chord_of r)) ~figures:(List.for_all is_in)
   | "$geometry", shape ->
     let parts = figures_of (or_refuse (Geojson.read ~big:true) shape) in
     if List.exists (fun (f : Area.figure) -> match f.shape with Polygon _ -> false | _ -> true) parts then
@@ -96,22 +96,22 @@ let centre ~all (name, (operand : Bson.t)) =
     match (or_refuse Geojson.read g, g) with
     | At (x, y), Document _ when Bson.get g "coordinates" <> None ->
       let min = bound options "$minDistance" 0. and max = bound options "$maxDistance" Float.max_float in
-      let chord d = Sphere.chord_of (d /. Sphere.earth) in
-      { around = Area.cap (Sphere.point x y) ~least:(chord min) ~most:(chord max); radian = Sphere.earth; is_geojson = true; min; max }
+      let chord d = Globe.chord_of (d /. Globe.earth) in
+      { around = Area.cap (Globe.point x y) ~least:(chord min) ~most:(chord max); radian = Globe.earth; is_geojson = true; min; max }
     | _ -> refuse "invalid point in geo near query $geometry argument: %s" (Bson.to_string g))
   | None ->
     let x, y = point operand in
     let third = match operand with Array (_ :: _ :: v :: _) -> [ ("$maxDistance", v) ] | _ -> [] in
     let min = bound options "$minDistance" 0. and max = bound (options @ third) "$maxDistance" Float.max_float in
     if name <> "$nearSphere" then { around = Disc [| x; y; min; max |]; radian = 1.; is_geojson = false; min; max }
-    else if not (Sphere.is_on x y) then refuse "%s: the point is out of bounds: %s" name (Bson.to_string operand)
-    else { around = Area.cap (Sphere.point x y) ~least:(Sphere.chord_of min) ~most:(Sphere.chord_of max); radian = 1.; is_geojson = false; min; max }
+    else if not (Globe.is_on x y) then refuse "%s: the point is out of bounds: %s" name (Bson.to_string operand)
+    else { around = Area.cap (Globe.point x y) ~least:(Globe.chord_of min) ~most:(Globe.chord_of max); radian = 1.; is_geojson = false; min; max }
 
 let measure c (place : Geojson.t) =
   match (c.around, place) with
-  | Cap a, At (x, y) when Sphere.is_on x y -> c.radian *. Sphere.angle { x = a.(0); y = a.(1); z = a.(2) } (Sphere.point x y)
+  | Cap a, At (x, y) when Globe.is_on x y -> c.radian *. Globe.angle { x = a.(0); y = a.(1); z = a.(2) } (Globe.point x y)
   | Cap a, Figures l ->
-    let from = Sphere.{ x = a.(0); y = a.(1); z = a.(2) } in
+    let from = Globe.{ x = a.(0); y = a.(1); z = a.(2) } in
     c.radian *. List.fold_left (fun d (f : Area.figure) -> Float.min d (Shape.distance from f.shape)) Float.infinity l
   | Disc a, At (x, y) -> Area.far x y a.(0) a.(1)
   | _ -> Float.infinity

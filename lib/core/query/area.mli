@@ -2,7 +2,7 @@
     many there are. All of it is plain data, which other interpreters than this one can read.
 
     {[
-      let around_berlin = Area.cap (Sphere.point 13.405 52.52) ~least:0. ~most:(Sphere.chord_of (5000. /. Sphere.earth)) in
+      let around_berlin = Area.cap (Globe.point 13.405 52.52) ~least:0. ~most:(Globe.chord_of (5000. /. Globe.earth)) in
       Area.holds around_berlin 13.377 52.516
     ]} *)
 
@@ -24,7 +24,7 @@ type t =
   | Box of float array  (** least x and y, greatest x and y *)
   | Disc of float array  (** x, y, and the least and greatest distance from there *)
   | Flat of piece
-  | Cap of float array  (** a point on the sphere, x, y and z, and the least and greatest {!Sphere.chord} from it *)
+  | Cap of float array  (** a point on the sphere, x, y and z, and the least and greatest {!Globe.chord} from it *)
   | Round of piece list
 
 type figure = { shape : Shape.t; pieces : piece list Lazy.t  (** on the faces that it reaches *) }
@@ -38,12 +38,12 @@ val round : figure list -> t
 val flat : (float * float) array -> t
 (** A polygon on the plane by its corners. Where its border crosses itself, what it goes around twice is outside. *)
 
-val cap : Sphere.t -> least:float -> most:float -> t
+val cap : Globe.t -> least:float -> most:float -> t
 
 val holds : t -> float -> float -> bool
 (** Whether a point is in it: longitude and latitude, or x and y on the plane. *)
 
-val has : t -> Sphere.t -> bool
+val has : t -> Globe.t -> bool
 (** The same for a point on the sphere, which no flat area has. *)
 
 val near : float

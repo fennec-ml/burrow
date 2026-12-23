@@ -211,26 +211,21 @@ let distinct w c selector key =
 let get (w : _ Catalog.work) c id =
   Option.bind (Catalog.table w c) (fun records -> Option.map Raw.decode (Store.find w.txn records (Index.id id)))
 
-let aggregate ?most ?vars (w : _ Catalog.work) catalog c stages =
+let aggregate ?most ?vars (w : _ Catalog.work) catalog c pipeline =
   let read name selector =
     match Catalog.existing ~within:w catalog name with
     | Some c -> Seq.concat_map (fun batch -> List.to_seq (List.map Raw.decode batch)) (all_matching w c (Matcher.compile selector))
     | None -> Seq.empty
   in
-  let head = Aggregate.split stages in
-  let compile stages = Aggregate.compile ?vars ~read ?pace:w.pace stages in
-  let rest = compile head.rest in
-  let q = Observer.query ?vars (Backend.query ~selector:head.selector ~sort:head.sort ~skip:head.skip ?limit:head.limit ()) in
+  let first, rest = Aggregate.split pipeline in
+  let q = Observer.query ?vars (Backend.query ~selector:first.selector ~sort:first.sort ~skip:first.skip ?limit:first.limit ()) in
   let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (planned w c records q) in
-  let results stages docs = List.concat (List.of_seq (limited_to most (Seq.map (fun d -> [ d ]) (Aggregate.run stages docs)))) in
-  let in_place =
-    Option.bind (Grouping.of_stages head.rest) (fun (by, after) -> grouped w (Fields by) found ~give:(results (compile after)))
-  in
-  match in_place with
+  let run stages docs = Aggregate.run ?most ?pace:w.pace ~read stages docs in
+  match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) found ~give:(run after)) with
   | Some docs -> docs
   | None ->
-    let only = Aggregate.fields head.rest in
-    results rest (Seq.concat_map (fun batch -> List.to_seq (List.map (Raw.decode ?only) batch)) found)
+    let decode = Raw.decode ?only:(Aggregate.fields rest) in
+    run rest (Seq.concat_map (fun batch -> List.to_seq (List.map decode batch)) found)
 
 let explain w c (q : Observer.query) =
   match Catalog.table w c with
