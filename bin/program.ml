@@ -49,6 +49,7 @@ let refuse (code, why) = Serve.refuse (Log.make Settings.usual_log) (code, why)
 let serve ?first ~arguments settings =
   ignore (raise_open_files ());
   Burrow_text.install ();
+  Burrow.Elsewhere.use (max 0 (min 8 (Domain.recommended_domain_count () - 1)));
   let run ~ready = try Serve.run ?first settings ~arguments ~ready with Settings.Refused (code, why) -> refuse (code, why) in
   if settings.fork then Background.run run else run ~ready:ignore
 
