@@ -53,6 +53,8 @@ let is_stop_word language small =
 
 let leaves_out language word = is_stop_word language (small language word)
 
+(* A phrase is looked for in the form, and there U+FEFF is a letter. *)
 let known_by language word =
-  let small = small language word in
-  if is_stop_word language small then None else Some (Letters.fold ~case:true (language.stem small), Letters.fold ~case:true small)
+  let form = Letters.fold ~turkish:language.turkish ~diacritics:true word in
+  let small = whole form in
+  if is_stop_word language small then None else Some (Letters.fold ~case:true (language.stem small), Letters.fold ~case:true form)

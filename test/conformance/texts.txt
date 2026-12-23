@@ -784,3 +784,19 @@
 => {"queryPlanner":{"namespace":"texts.cq","parsedQuery":{"$and":[{"box":{"$eq":"a"}},{"$text":{"$search":"tea","$language":"english","$caseSensitive":false,"$diacriticSensitive":false}}]},"collation":{"locale":"en","caseLevel":false,"caseFirst":"off","strength":{"$numberInt":"2"},"numericOrdering":false,"alternate":"non-ignorable","maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"},"indexFilterSet":false,"maxIndexedOrSolutionsReached":false,"maxIndexedAndSolutionsReached":false,"maxScansToExplodeReached":false,"prunedSimilarIndexes":false,"winningPlan":{"stage":"FETCH","filter":{"box":{"$eq":"a"}},"inputStage":{"stage":"TEXT_MATCH","indexPrefix":{},"indexName":"words","parsedTextQuery":{"terms":["tea"],"negatedTerms":[],"phrases":[],"negatedPhrases":[]},"textIndexVersion":{"$numberInt":"3"},"inputStage":{"stage":"FETCH","inputStage":{"stage":"IXSCAN","keyPattern":{"_fts":"text","_ftsx":{"$numberInt":"1"}},"indexName":"words","isMultiKey":true,"isUnique":false,"isSparse":false,"isPartial":false,"indexVersion":{"$numberInt":"2"},"direction":"backward","indexBounds":{}}}}},"rejectedPlans":[]}}
 {"find": "cq", "filter": {"box": "a"}, "projection": {"_id": 1}, "sort": {"_id": 1}, "hint": "words"}
 => {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}}]}}
+
+# ---- letters of which something is left in a phrase and nothing in a word
+{"createIndexes": "marks", "indexes": [{"key": {"a": "text"}, "name": "words", "default_language": "none"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"insert": "marks", "documents": [{"_id": 1, "a": "x\ufeffyz"}, {"_id": 2, "a": "xyz"}, {"_id": 3, "a": "x\u0301yz"}, {"_id": 4, "a": "x^yz"}, {"_id": 5, "a": "\ufeffxyz x"}]}
+=> {"n":{"$numberInt":"5"}}
+{"find": "marks", "filter": {"$text": {"$search": "xyz"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "marks", "filter": {"$text": {"$search": "xyz \"xy\""}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "marks", "filter": {"$text": {"$search": "xyz -\"xyz\""}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "marks", "filter": {"$text": {"$search": "xyz \"x\ufeffy\""}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"}}]}}
+{"find": "marks", "filter": {"$text": {"$search": "x yz \"xyz\""}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}

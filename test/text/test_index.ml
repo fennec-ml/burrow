@@ -6,7 +6,7 @@ module Map = Map.Make (String)
 
 let () = Burrow_text.install ()
 let pick l = List.nth l (Random.int (List.length l))
-let words = "house houses housing Häuser Haus krankenhaus cat cats concatenate the The with don't can't tea Tea TÉA tee teapot run running Runs ab^cd a`b \u{feff}bom x\u{feff}y Iİ ıi 42 _ é"
+let words = "house houses housing Häuser Haus krankenhaus cat cats concatenate the The with don't can't tea Tea TÉA tee teapot run running Runs ab^cd a`b \u{feff}bom x\u{feff}yz xyz Iİ ıi 42 _ é"
 
 let text () =
   let word () = pick (String.split_on_char ' ' words) in
@@ -108,7 +108,8 @@ let%test_unit "others write while somebody reads" =
     for _ = 1 to 5 do change s [ "" ] done;
     let search = s.index.search (Text_index.asked (asked ())) in
     let before = expected s search "" and was = s.living in
-    let lookups () = if Random.int 10 = 0 then change s [ "" ]; lookup s search in
+    let has_begun = ref false in
+    let lookups () = if !has_begun && Random.int 10 = 0 then change s [ "" ]; has_begun := true; lookup s search in
     let found = found (pick [ search.best ~prefix:""; search.all ~prefix:"" ~scored:true ]) lookups in
     let stays (id, _) = match (Map.find_opt id was, Map.find_opt id s.living) with Some a, Some b -> a == b | _ -> false in
     let sorted l = List.sort compare l in
