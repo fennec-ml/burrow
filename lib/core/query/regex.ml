@@ -107,10 +107,8 @@ let escape ~in_class r =
   | ('p' | 'P') as p ->
     let braces = accept r "{" in
     let negative = (braces && accept r "^") <> (p = 'P') in
-    let name = span r ~most:(if braces then 20 else 1) (fun c -> c <> '}') in
+    let set = property (span r ~most:(if braces then max_int else 1) (fun c -> c <> '}')) in
     if braces then expect r "}";
-    let letters = String.of_seq (Seq.filter (fun c -> not (String.contains "_- \t" c)) (String.to_seq name)) in
-    let set = property (String.capitalize_ascii (String.lowercase_ascii letters)) in
     if negative then Letters.complement set else set
   | 'h' -> Letters.horizontal
   | 'H' -> Letters.(complement horizontal)

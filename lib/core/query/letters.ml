@@ -44,16 +44,19 @@ let ascii = function
   | "xdigit" -> Some [ (48, 57); (65, 70); (97, 102) ]
   | _ -> None
 
-let categories = ref (fun (_ : string) -> None)
+let properties = ref (fun (_ : string) -> None)
 
-let rec property = function
-  | "" -> None
-  | "Any" -> Some [ (0, last) ]
-  | "Lc" | "L&" -> union [ "Lu"; "Ll"; "Lt" ] []
-  | "Xan" -> union [ "L"; "N" ] []
-  | "Xwd" -> union [ "L"; "N" ] [ (95, 95) ]
-  | "Xsp" | "Xps" -> union [] (horizontal @ vertical)
-  | name -> Option.map normal (!categories name)
+(* names may have any case, and blanks, _ and - anywhere *)
+let bare name = String.of_seq (Seq.filter (fun c -> not (String.contains "_- \t" c)) (String.to_seq (String.lowercase_ascii name)))
+
+let rec property name =
+  match bare name with
+  | "any" -> Some [ (0, last) ]
+  | "lc" | "l&" -> union [ "Lu"; "Ll"; "Lt" ] []
+  | "xan" -> union [ "L"; "N" ] []
+  | "xwd" -> union [ "L"; "N" ] [ (95, 95) ]
+  | "xsp" | "xps" -> union [] (horizontal @ vertical)
+  | _ -> Option.map normal (!properties name)
 
 and union names more =
   let sets = List.filter_map property names in

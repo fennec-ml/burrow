@@ -374,7 +374,7 @@ let compile ?(options = "") pattern =
   let first = build b ~free:(not regex.refers) regex.node matched in
   { pattern; options; plain = plain_of regex.node; regex; once = once regex.node; steps = b.steps; first; leads = leads b.firsts.(first); numbers = b.numbers; memos = b.memos }
 
-let categories = Letters.categories
+let properties = Letters.properties
 let source t = (t.pattern, t.options)
 let prefix t = match t.regex.node with Seq (At Start :: Text s :: rest) -> Some (s, rest = []) | _ -> None
 
