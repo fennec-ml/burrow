@@ -206,16 +206,21 @@ value burrow_group_close(value v) {
 
 static raw document_of(value r) { return (raw){ (bytes)Long_val(Field(r, 2)), (uint32_t)Long_val(Field(r, 3)), DOCUMENT }; }
 
-static value told(enum outcome o) {
-  if (o == NO_MEMORY) caml_raise_out_of_memory();
-  return Val_bool(o == DONE);
-}
+/* Other domains may have to wait for this one, so a call goes through no more than about so many bytes. */
+enum { WORK = 1 << 22 };
 
-/* a list of Raw.t; false if it gives up */
+/* Those of a list of Raw.t that are not done yet; nothing if it gives up. */
 value burrow_group_add(value v, value by, value folds, value raws) {
-  enum outcome o = DONE;
-  for (; raws != Val_emptylist && o == DONE; raws = Field(raws, 1)) o = add(Table_val(v), by, folds, document_of(Field(raws, 0)));
-  return told(o);
+  table *t = Table_val(v);
+  const size_t paths = (size_t)t->by + t->folds;
+  for (size_t work = 0; raws != Val_emptylist && work < WORK; raws = Field(raws, 1)) {
+    const raw doc = document_of(Field(raws, 0));
+    const enum outcome o = add(t, by, folds, doc);
+    if (o == NO_MEMORY) caml_raise_out_of_memory();
+    if (o != DONE) return Val_none;
+    work += doc.size * paths;
+  }
+  return caml_alloc_some(raws);
 }
 
 static int add_value(void *context, raw v) {
@@ -228,9 +233,12 @@ static int add_value(void *context, raw v) {
 
 /* each value at the path is a group: a distinct */
 value burrow_group_add_values(value v, value path, value raws) {
-  int all = 1;
-  for (; raws != Val_emptylist && all; raws = Field(raws, 1)) all = values_at(path, document_of(Field(raws, 0)), add_value, Table_val(v));
-  return Val_bool(all);
+  for (size_t work = 0; raws != Val_emptylist && work < WORK; raws = Field(raws, 1)) {
+    const raw doc = document_of(Field(raws, 0));
+    if (!values_at(path, doc, add_value, Table_val(v))) return Val_none;
+    work += doc.size;
+  }
+  return caml_alloc_some(raws);
 }
 
 value burrow_group_ended(value v) { return Val_bool(Table_val(v)->given == Table_val(v)->count); }

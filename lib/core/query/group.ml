@@ -18,19 +18,21 @@ let finish (outputs : outputs) { key; folds } : Bson.t =
 
 let by ?(sorted = false) key outputs : Flow.stage =
   Flow.gather (fun () ->
-      let groups = Table.create 64 and all = ref [] in
+      let groups = Table.create 64 and all = ref [] and last = ref None in
+      let found key =
+        match Table.find_opt groups key with
+        | Some _ as found -> found
+        | None ->
+          let g = start outputs key in
+          Table.add groups key g;
+          all := g :: !all;
+          Some g
+      in
       let add doc =
         let key = key doc in
-        let g =
-          match Table.find_opt groups key with
-          | Some g -> g
-          | None ->
-            let g = start outputs key in
-            Table.add groups key g;
-            all := g :: !all;
-            g
-        in
-        add outputs g doc
+        (* a constant is the same value each time *)
+        (match !last with Some g when g.key == key -> () | _ -> last := found key);
+        add outputs (Option.get !last) doc
       in
       let result () =
         let all = if sorted then List.sort (fun a b -> Bson.compare a.key b.key) !all else List.rev !all in
@@ -124,7 +126,7 @@ let bucket ?vars spec =
 type bucket = { from : int; upto : int; bounds : Bson.t }
 
 (* A bucket takes its share of the values, which are sorted, and those that would lie below its upper bound. *)
-let rec shared round values ~share ~buckets ?lower from =
+let[@tail_mod_cons] rec shared round values ~share ~buckets ?lower from =
   let n = Array.length values in
   if from = n then []
   else begin
@@ -171,8 +173,8 @@ let bucket_auto ?vars spec : Flow.stage =
       let result () =
         let docs = Array.of_list (List.rev !docs) in
         let n = Array.length docs in
-        let order = Array.init n Fun.id in
-        Array.stable_sort (fun i j -> Bson.compare (fst docs.(i)) (fst docs.(j))) order;
+        let value i = fst docs.(i) in
+        let order = Merge_sort.by ~prefix:(fun i -> Bson.prefix (value i)) (fun i j -> Bson.compare (value i) (value j)) (Array.init n Fun.id) in
         let bucket { from; upto; bounds } =
           let own = Array.sub order from (upto - from) in
           let by_value = Array.map (fun i -> snd docs.(i)) own in

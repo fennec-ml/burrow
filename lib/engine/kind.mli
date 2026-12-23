@@ -18,6 +18,10 @@ type series = { time : string; meta : string option; span : span; expire_after :
 
 type t = private Ordinary | View of view | Capped of capped | Clustered of clustered | Series of series
 
+val profile : string
+(** The name ["system.profile"]. What has been done to the others is written down there. Its documents have no [_id], as those of
+    MongoDB, and nothing in the log tells of them. *)
+
 (** {2 Making one}
 
     @raise Query.Refused.Refused for what MongoDB refuses in itself, but not for what it depends on, as the collections that a
@@ -31,7 +35,8 @@ val capped : ?most:int -> int -> t
 
 val clustered : ?name:string -> ?expire_after:int -> unit -> t
 val series : ?meta:string -> ?span:span -> ?expire_after:int -> string -> t
-(** Of measurements that have their time in this field, and what was measured in [meta]. *)
+(** Of measurements that have their time in this field, and what was measured in [meta]. If they have that, there is an index on both
+    from the beginning. *)
 
 val span : ?granularity:string -> ?every:int -> ?rounding:int -> unit -> span
 (** By MongoDB's name, or in seconds, which have to be given twice there. *)

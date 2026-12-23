@@ -1,26 +1,27 @@
-(* The log, and what follows it: a replica, and a backup taken forward. *)
+(* The log: what is in it, how far it goes back, and what follows it, which is a replica. *)
 open Support
 
 let doc n more = d (("_id", i n) :: more)
-let tail ?(from_lsn = 0L) ?(limit = max_int) db = Engine.oplog_tail db ~from_lsn ~limit
-let lsn what expected got = check_eq what ~show:Int64.to_string ~expected ~got
+let number what expected got = check_eq what ~show:string_of_int ~expected ~got
 
 let show (e : Oplog.entry) =
   let what =
-    match (e.op, e.what) with
-    | Command, Document doc -> fst (List.hd (Bson.fields (Codec.decode doc)))
-    | _, Document doc -> Bson.to_string (Codec.decode doc)
-    | _, Changed delta -> Bson.to_string (Query.Delta.describe delta)
-    | _, Nothing -> "nothing"
+    match e.what with
+    | Inserted doc -> "+" ^ Bson.to_string (Codec.decode doc)
+    | Replaced doc -> "=" ^ Bson.to_string (Codec.decode doc)
+    | Changed delta -> Bson.to_string e.id ^ " " ^ Bson.to_string (Query.Delta.describe delta)
+    | Deleted -> "-" ^ Bson.to_string e.id
+    | Command what -> fst (List.hd (Bson.fields what))
   in
-  Printf.sprintf "%Ld %s %s" e.lsn e.ns what
+  Printf.sprintf "%d %s %s" e.lsn e.ns what
 
 let entries what expected got = check_eq what ~show:(String.concat "\n") ~expected ~got:(List.map show got)
+let insert db c n = ignore (Engine.insert db c (doc n []))
 
 let%test_unit "what is in it" =
-  with_db (fun db ->
+  with_db ~log:logged (fun db ->
       let c = Engine.collection db "t" in
-      ignore (Engine.insert db c (doc 1 []));
+      insert db c 1;
       ignore (Engine.update db c ~multi:false ~upsert:false all (set [ ("n", i 1) ]));
       ignore (Engine.update db c ~multi:false ~upsert:false all (set [ ("n", i 1) ]));
       ignore (Engine.update db c ~multi:false ~upsert:false all (d [ ("m", i 1) ]));
@@ -28,63 +29,166 @@ let%test_unit "what is in it" =
       index db c [ ("n", up) ];
       (try ignore (Engine.insert db c (d [ ("_id", l []) ])) with Refused.Refused _ -> ());
       entries "the writes that changed something"
-        [ "1 t create"; "2 t {_id: 1}"; "3 t {updatedFields: {n: 1}, removedFields: [], truncatedArrays: []}"; "4 t {_id: 1, m: 1}"; "5 t nothing"; "6 t createIndex" ]
+        [ "1 t create"; "2 t +{_id: 1}"; "3 t 1 {updatedFields: {n: 1}, removedFields: [], truncatedArrays: []}"; "4 t ={_id: 1, m: 1}"; "5 t -1"; "6 t createIndexes" ]
         (tail db);
       check "to bytes and back" (List.map (fun e -> Oplog.decode (Oplog.encode e)) (tail db) = tail db);
-      check "from the fourth on" (List.length (tail ~from_lsn:3L db) = 3 && List.length (tail ~limit:1 db) = 1))
+      check "with the collection's UUID" (List.for_all (fun (e : Oplog.entry) -> e.uuid = c.uuid) (tail db));
+      check "from the fourth on" (List.length (tail ~after:3 db) = 3 && List.length (tail ~most:1 db) = 1))
 
-let%test_unit "it keeps as many as it should" =
-  let dir = directory () in
-  with_db ~dir ~oplog_keep:10 (fun db ->
-      let c = Engine.collection db "t" in
-      for n = 1 to 50 do ignore (Engine.insert db c (doc n [])) done;
-      lsn "newest" 51L (Engine.oplog_lsn db);
-      lsn "oldest" 42L (Engine.oplog_floor db));
+let%test_unit "a transaction has one time" =
+  with_db ~log:logged (fun db ->
+      let c = Engine.collection db "t" and u = Engine.collection db "u" in
+      let by = d [ ("txnNumber", i 7) ] in
+      let begun = Clock.now () in
+      let tx = Engine.begin_txn db in
+      Engine.create_collection db ~tx c ();
+      ignore (Engine.insert db ~tx c (doc 1 []));
+      (try Engine.part tx (fun tx -> ignore (Engine.insert db ~tx c (doc 2 [])); failwith "never mind") with Failure _ -> ());
+      Engine.part tx (fun tx -> ignore (Engine.insert db ~tx u (doc 3 [])));
+      check "nothing of it before it is committed" (tail db = []);
+      let seen = Clock.now () in
+      Engine.commit_txn db ~by tx;
+      insert db c 4;
+      let written = tail db in
+      entries "all but the part that was given up" [ "1 t create"; "2 t +{_id: 1}"; "3 u create"; "4 u +{_id: 3}"; "5 t +{_id: 4}" ] written;
+      check "one after the other" (List.map (fun (e : Oplog.entry) -> e.index) written = [ 0; 1; 2; 3; 0 ]);
+      let times = List.map (fun (e : Oplog.entry) -> e.time) written in
+      check "the time when it was committed" (begun < seen && List.for_all (fun time -> time > seen) times && List.length (List.sort_uniq compare times) = 2);
+      check "and the client's name for it" (List.map (fun (e : Oplog.entry) -> e.session) written = [ Some by; Some by; Some by; Some by; None ]);
+      check "also from its middle on" (tail ~after:2 db = List.tl (List.tl written));
+      check "found by its time" (Engine.oplog_transaction db (List.hd times) = Some 1 && Engine.oplog_transaction db seen = None))
+
+let%test_unit "a document as it was is in it for who wants that" =
+  with_db ~log:logged (fun db ->
+      let c = Engine.collection db "t" and u = Engine.collection db "u" in
+      Engine.create_collection db c ~images:true ();
+      let change c =
+        insert db c 1;
+        ignore (Engine.update db c ~multi:false ~upsert:false all (set [ ("n", i 1) ]));
+        ignore (Engine.update db c ~multi:false ~upsert:false all (doc 1 []));
+        ignore (Engine.remove db c all)
+      in
+      let before c = List.filter_map (fun (e : Oplog.entry) -> if e.ns = Engine.name c then Option.map Codec.decode e.before else None) (tail db) in
+      change c;
+      change u;
+      check_docs "each time" [ doc 1 []; doc 1 [ ("n", i 1) ]; doc 1 [] ] (before c);
+      check_docs "not for the others" [] (before u);
+      Engine.modify db c (d [ (Catalog.images, d [ ("enabled", Bool false) ]) ]);
+      change c;
+      number "or not any more" 3 (List.length (before c)))
+
+let%test_unit "how many bytes" =
+  let dir = directory () and text = s (String.make 1000 'x') in
+  let write db from n = let c = Engine.collection db "t" in for k = from to from + n - 1 do ignore (Engine.insert db c (doc k [ ("text", text) ])) done in
+  let bytes db = List.fold_left (fun n e -> n + String.length (Oplog.encode e)) 0 (tail ~after:(Engine.oplog_first db - 1) db) in
+  with_db ~log:{ Oplog.usual with bytes = 200_000 } ~dir (fun db ->
+      write db 1 50;
+      number "all while there is room" 1 (Engine.oplog_first db);
+      write db 51 2000;
+      number "the newest" 2051 (Engine.oplog_last db).lsn;
+      check "about as much as it may" (bytes db > 100_000 && bytes db < 200_000);
+      check "an old one is missed" (Engine.oplog_read db ~after:1 10 = None && Engine.oplog_at db Clock.none = None);
+      ignore (Engine.insert db (Engine.collection db "t") (doc 9999 [ ("text", s (String.make 1_000_000 'x')) ]));
+      number "the last one always" 2052 (Engine.oplog_last db).lsn;
+      check "is there" (List.length (tail ~after:2051 db) = 1));
   with_db ~dir (fun db ->
-      ignore (Engine.insert db (Engine.collection db "t") (doc 51 []));
-      lsn "it goes on where it was" 52L (Engine.oplog_lsn db));
-  with_db ~oplog_keep:0 (fun db ->
-      ignore (Engine.insert db (Engine.collection db "t") (doc 1 []));
-      lsn "or there is none" 0L (Engine.oplog_lsn db))
+      check "it is remembered" (Engine.log db = Some { Oplog.usual with bytes = 200_000 });
+      write db 3000 1;
+      number "and goes on where it was" 2053 (Engine.oplog_last db).lsn)
+
+let%test_unit "how many seconds" =
+  with_db ~log:{ Oplog.usual with seconds = 0.2 } (fun db ->
+      let c = Engine.collection db "t" in
+      for n = 1 to 100 do insert db c n done;
+      let last = Engine.oplog_last db in
+      Eio_unix.sleep 0.3;
+      for n = 101 to 103 do insert db c n done;
+      number "the old ones are gone, a part of them with each write" last.lsn (Engine.oplog_first db))
+
+let%test_unit "none, and one from now on" =
+  with_db (fun db ->
+      let c = Engine.collection db "t" in
+      insert db c 1;
+      check "nobody has asked for one" (Engine.log db = None && Engine.oplog_last db = Oplog.start && tail db = []);
+      let before = Clock.now () in
+      Engine.keep_log db (Some logged);
+      let begun = Engine.oplog_last db in
+      check "what was before is not in it" (Engine.oplog_at db before = None && Engine.oplog_read db ~after:0 1 = None);
+      check "from now on all is" (Engine.oplog_at db begun.time = Some begun && begun.time > before);
+      insert db c 2;
+      entries "all" [ "2 t +{_id: 2}" ] (tail ~after:begun.lsn db);
+      check "from the same place" (Engine.oplog_at db begun.time = Some begun);
+      let last = Engine.oplog_last db in
+      Engine.keep_log db (Some { logged with seconds = 1e5 });
+      check "another setting changes nothing" (Engine.oplog_last db = last && Engine.oplog_first db = 2);
+      Engine.keep_log db None;
+      insert db c 3;
+      Engine.keep_log db (Some logged);
+      insert db c 4;
+      check "nobody goes on over what is not there" (Engine.oplog_read db ~after:last.lsn 1 = None);
+      entries "and no number is used again" [ "4 t +{_id: 4}" ] (tail ~after:3 db);
+      check "nor any time" ((List.hd (tail ~after:3 db)).time > last.time))
 
 let%test_unit "reading it from a place" =
-  with_db ~oplog_keep:20 (fun db ->
+  with_db ~log:logged (fun db ->
       let c = Engine.collection db "t" and u = Engine.collection db "u" in
-      let read ?ns ?bytes ~after most = match Engine.oplog_read db ~after ?ns ?bytes most with Some found -> found | None -> fail "it was all there" in
-      let seen = List.init 5 (fun n -> ignore (Engine.insert db c (doc n [])); ignore (Engine.insert db u (doc n [])); Engine.oplog_last db) in
-      let third = List.nth seen 2 and last = List.nth seen 4 in
-      entries "of one collection, and what happens to collections" [ "1 t create"; "2 t {_id: 0}"; "3 u create"; "5 t {_id: 1}" ]
-        (fst (read ~ns:"t" ~after:Oplog.start 6));
-      check "and how far that was" (snd (read ~ns:"t" ~after:Oplog.start 100) = last);
-      check "a few bytes are one entry" (List.length (fst (read ~bytes:1 ~after:Oplog.start 100)) = 1);
-      check "nothing behind the last" (read ~after:last 100 = ([], last));
+      let read ?of_ ?bytes ~after most = match Engine.oplog_read db ~after ?of_ ?bytes most with Some found -> found | None -> fail "it was all there" in
+      let seen = List.init 5 (fun n -> insert db c n; insert db u n; Engine.oplog_last db) in
+      let last = List.nth seen 4 in
+      entries "of one collection, and what happens to collections" [ "1 t create"; "2 t +{_id: 0}"; "3 u create"; "5 t +{_id: 1}" ]
+        (fst (read ~of_:c ~after:0 6));
+      check "and how far that was" (snd (read ~of_:c ~after:0 100) = last);
+      check "a few bytes are one entry" (List.length (fst (read ~bytes:1 ~after:0 100)) = 1);
+      check "nothing behind the last" (read ~after:last.lsn 100 = ([], last));
       check "every place has its time" (List.for_all (fun (place : Oplog.place) -> Engine.oplog_at db place.time = Some place) seen);
-      check "before all of them, and after" (Engine.oplog_at db (0, 0) = Some Oplog.start && Engine.oplog_at db (max_int, 0) = Some last);
-      for n = 6 to 30 do ignore (Engine.insert db c (doc n [])) done;
-      check "what was trimmed is missed" (Engine.oplog_read db ~after:third 1 = None && Engine.oplog_at db third.time = None && Engine.oplog_at db (0, 0) = None))
+      check "before all of them, and after" (Engine.oplog_at db Clock.none = Some Oplog.start && Engine.oplog_at db max_int = Some last);
+      insert db u 9;
+      check "over what is about others at once" (read ~of_:c ~after:last.lsn 1 = ([], Engine.oplog_last db)))
+
+let%test_unit "up to when all is there" =
+  with_db ~log:logged (fun db ->
+      let c = Engine.collection db "t" in
+      insert db c 1;
+      let last = Engine.oplog_last db in
+      let settled () = Engine.oplog_settled db ~now:(Clock.now ()) in
+      let first = settled () in
+      check "nothing was written, and time went on" (first > last.time);
+      insert db c 2;
+      check "what comes is later" ((Engine.oplog_last db).time > first);
+      let tx = Engine.begin_txn db in
+      ignore (Engine.insert db ~tx c (doc 3 []));
+      let second = settled () in
+      check "what is not committed yet does not count" (second > first);
+      Engine.commit_txn db tx;
+      check "for it will be later, too" ((Engine.oplog_last db).time > second))
 
 let%test_unit "times go on, whatever the clock says" =
   let before = Clock.now () in
-  let a = Clock.next ~after:(0, 0) in
-  let ahead = (fst a + 1000, 0xFFFFFFFE) in
-  check "each is greater" (a > before && Clock.next ~after:(0, 0) > a && Clock.next ~after:ahead = (fst ahead, 0xFFFFFFFF));
-  check "also at the end of a second" (Clock.next ~after:(0, 0) = (fst ahead + 1, 1) && Clock.now () = (fst ahead + 1, 1))
+  let a = Clock.next ~after:Clock.none in
+  let ahead = Clock.shift a 1000. in
+  check "each is greater" (a > before && Clock.next ~after:Clock.none > a && Clock.next ~after:ahead = ahead + 1);
+  check "also when the clock is behind" (Clock.next ~after:Clock.none = ahead + 2 && Clock.now () = ahead + 2);
+  check "a second has 2 to the 30 of them" (Clock.parts (Clock.make 5 7) = (5, 7) && Clock.make 6 0 = Clock.make 5 max_int + 1);
+  check "as a date" (Clock.milliseconds (Clock.make 5 7_000_000) = 5007L)
 
 let%test_unit "who waits hears of what is written" =
   with_db (fun db ->
-      let c = Engine.collection db "t" and heard = ref 0 in
+      let c = Engine.collection db "t" and other = Engine.collection db "other" and heard = ref 0 and looked = ref 0 in
+      let more n () = incr looked; if Engine.count db c all >= n then Some () else None in
       Eio.Fiber.all
-        (List.init 3 (fun _ () -> Engine.oplog_await db ~after:0L; Engine.oplog_await db ~after:3L; incr heard)
-        @ [ (fun () -> for n = 1 to 3 do Eio_unix.sleep 0.01; check "not before" (!heard = 0); ignore (Engine.insert db c (doc n [])) done) ]);
-      check "all of them" (!heard = 3))
+        (List.init 3 (fun _ () -> check "in time" (Engine.await db ~of_:c ~seconds:20. (more 3) <> None); incr heard)
+        @ [ (fun () -> for n = 1 to 3 do Eio_unix.sleep 0.01; check "not before" (!heard = 0); for k = 1 to 10 do insert db other ((10 * n) + k) done; insert db c n done) ]);
+      check "all of them" (!heard = 3);
+      check "and nobody looks when it is about others" (!looked <= 3 * 5);
+      check "or of anything" (Engine.await db ~seconds:20. (more 3) <> None))
 
 let same what a b =
   let contents db =
     List.map
-      (fun name -> let c = Engine.collection db name in (name, Engine.find db c ~sort:(d [ ("_id", up) ]) all, Engine.index_names c, Option.map Validation.options (Engine.validation c)))
+      (fun name -> let c = Engine.collection db name in (name, Engine.find db c ~sort:(d [ ("_id", up) ]) all, Engine.index_names c, Engine.options c, c.uuid))
       (Engine.collection_names db)
   in
-  let show l = String.concat "\n" (List.map (fun (n, docs, ix, _) -> Printf.sprintf "%s [%s]\n%s" n (String.concat "," ix) (show_docs docs)) l) in
+  let show l = String.concat "\n" (List.map (fun (n, docs, ix, options, _) -> Printf.sprintf "%s [%s] %s\n%s" n (String.concat "," ix) (Bson.to_string options) (show_docs docs)) l) in
   check_eq what ~show ~expected:(contents a) ~got:(contents b)
 
 let some_of_everything db =
@@ -98,47 +202,55 @@ let some_of_everything db =
   Engine.modify db c (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", Float 1e6); ("hidden", Bson.bool true) ]) ]);
   Engine.set_validation db u (Validation.make ~level:Moderate (d [ ("a", i 1) ]));
   ignore (Engine.insert db u (doc 1 [ ("a", i 1) ]));
+  Engine.modify db u (d [ (Catalog.images, d [ ("enabled", Bool true) ]) ]);
   Engine.drop_collection db "gone";
-  ignore (Engine.insert db (Engine.collection db "gone") (doc 1 []));
+  insert db (Engine.collection db "gone") 1;
   Engine.drop_collection db "gone";
+  insert db (Engine.collection db "old") 1;
+  insert db (Engine.collection db "new") 2;
+  Engine.rename_collection db "old" ~replace:true ~into:"new";
   Engine.drop_index db c ~name:"n_1"
 
 let%test_unit "a replica that follows from the beginning" =
   let dir = directory () in
-  with_db (fun source ->
+  with_db ~log:logged (fun source ->
       some_of_everything source;
-      let pull ~from_lsn = tail source ~from_lsn ~limit:7 in
+      let pull ~after = Option.map fst (Engine.oplog_read source ~after 7) in
       Eio.Switch.run (fun sw ->
-          using ~sw ~dir (fun copy ->
+          using ~sw ~dir ~log:logged (fun copy ->
               let r = Replica.create copy in
               ignore (Replica.step r ~pull);
               ignore (Replica.step r ~pull);
-              lsn "some of the way" 14L (Replica.last_applied r));
+              number "some of the way" 14 (Replica.last_applied r));
           (* and goes on after a restart *)
           using ~sw ~dir (fun copy ->
               let r = Replica.create copy in
               while Replica.step r ~pull > 0 do () done;
-              lsn "no lag" 0L (Replica.lag r ~source_lsn:(Engine.oplog_lsn source));
+              number "all the way" (Engine.oplog_last source).lsn (Replica.last_applied r);
               same "the same contents" source copy;
               check "the same log, for a replica of the replica" (tail copy = tail source);
               Engine.oplog_apply copy (tail source);
               same "applying it all again changes nothing" source copy;
-              check "not stale" (not (Replica.too_stale r ~source_floor:(Engine.oplog_floor source)));
-              check "stale" (Replica.too_stale r ~source_floor:(Int64.add 2L (Engine.oplog_lsn source))))))
+              check_raises "too late" (( = ) Replica.Too_stale) (fun () -> Replica.step r ~pull:(fun ~after:_ -> None)))))
 
 let%test_unit "observers of a replica hear of it" =
-  with_db (fun source ->
+  with_db ~log:logged (fun source ->
       Eio.Switch.run (fun sw ->
-          using ~sw (fun copy ->
+          using ~sw ~log:logged (fun copy ->
               let heard = ref [] in
               let c = Engine.collection copy "t" in
               let hear e = heard := e :: !heard in
               ignore (Engine.observe copy c (Backend.query ()) (Observer.by_fields ~added:(fun id _ -> hear ("+" ^ id)) ~changed:(fun id _ _ -> hear ("~" ^ id)) ~removed:(fun id -> hear ("-" ^ id))) : unit -> unit);
               let s = Engine.collection source "t" in
-              ignore (Engine.insert source s (doc 1 []));
+              let r = Replica.create copy in
+              let pull ~after = Some (tail source ~after) in
+              insert source s 1;
+              let go_on () = ignore (Replica.step r ~pull) in
+              go_on ();
               ignore (Engine.update source s ~multi:false ~upsert:false all (set [ ("n", i 1) ]));
+              go_on ();
               ignore (Engine.remove source s all);
-              ignore (Replica.step (Replica.create copy) ~pull:(fun ~from_lsn -> tail source ~from_lsn));
+              go_on ();
               check_eq "all of it" ~show:(String.concat " ") ~expected:[ "+1"; "~1"; "-1" ] ~got:(List.rev !heard))))
 
 let () = exit (run ())

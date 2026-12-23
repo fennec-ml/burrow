@@ -37,18 +37,23 @@ let rec directory ?(sync = false) dir =
     (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
     if sync then L.sync_names parent
   end;
-  Unix.realpath dir
+  match Unix.realpath dir with dir -> dir | exception Unix.Unix_error (ENOENT, _, _) -> directory ~sync dir (* somebody has just removed it *)
 
 (* LMDB's locks are lost if a process opens a file twice *)
 let opened : (string, unit) Hashtbl.t = Hashtbl.create 8
 let opening = Mutex.create ()
 
-let open_ ?(map_size = 1 lsl 40) ?(max_dbs = 4096) ?(durability = Full) dir =
+let open_ ?(map_size = 1 lsl 46) ?(max_dbs = 4096) ?(durability = Full) dir =
   let syncs = durability <> No_sync in
+  let rec open_env dir =
+    match L.env_open dir ~map_size ~max_dbs ~max_readers:1024 ~syncs with
+    | env -> env
+    | exception L.Error _ when not (Sys.file_exists dir) -> open_env (directory ~sync:syncs dir) (* another process has just removed it *)
+  in
   let dir = directory ~sync:syncs dir in
   Mutex.protect opening (fun () ->
       if Hashtbl.mem opened dir then invalid_arg (dir ^ " is open in this process already");
-      let env = L.env_open dir ~map_size ~max_dbs ~max_readers:1024 ~syncs in
+      let env = open_env dir in
       Hashtbl.replace opened dir ();
       { env; dir; durability; idle = Atomic.make []; kept = Atomic.make []; saved = Atomic.make 0; saving = Atomic.make None; inside = Atomic.make 0;
         closing = Atomic.make false })
@@ -68,13 +73,16 @@ let rec wait_for_readers t =
   List.iter (fun raw -> L.abort raw; leave t) (take_all t.idle);
   if Atomic.get t.inside > List.length (Atomic.get t.kept) then begin Waiting.a_moment (); wait_for_readers t end
 
-let close t =
+let ended t env_close =
   Atomic.set t.closing true;
   wait_for_readers t;
   let kept = take_all t.kept in
   List.iter L.abort (kept @ take_all t.idle);
-  Fun.protect (fun () -> Waiting.aside (fun () -> not_failed L.env_close t.env))
+  Fun.protect (fun () -> Waiting.aside (fun () -> not_failed env_close t.env))
     ~finally:(fun () -> Mutex.protect opening (fun () -> Hashtbl.remove opened t.dir))
+
+let close t = ended t L.env_close
+let destroy t ~next = ended t (L.env_destroy ~next)
 
 (* One waits for the disk, for all that is written by then, and who comes meanwhile waits for the next time. *)
 let rec save t id =
@@ -94,6 +102,13 @@ let sync t = within t (fun () -> save t (L.newest t.env))
 let confirm t id = if t.durability = Full then within t (fun () -> save t id)
 let durability t = t.durability
 let saving t = Atomic.get t.saving <> None
+
+let newest t = within t (fun () -> L.newest t.env)
+let bell t = within t (fun () -> guarded L.bell t.env)
+let listen t = within t (fun () -> L.listen t.env)
+let ring t = try within t (fun () -> L.ring t.env) with Closed -> ()
+let give_time t : Clock.time = L.give_time t.env
+let settle t (time : Clock.time) = within t (fun () -> L.settle t.env time)
 
 let backup t ~dir ~compact =
   (try Unix.mkdir dir 0o700 with Unix.Unix_error (EEXIST, _, _) -> ());
@@ -132,12 +147,12 @@ let read t f =
 let begin_read t = let txn = fresh (reading t) in push t.kept txn.raw; txn
 let go_on t txn f = within t (fun () -> f txn)
 
-let rec remove kept txn =
+let rec take_one kept txn =
   let l = Atomic.get kept in
-  List.memq txn l && (Atomic.compare_and_set kept l (List.filter (fun other -> other != txn) l) || remove kept txn)
+  List.memq txn l && (Atomic.compare_and_set kept l (List.filter (fun other -> other != txn) l) || take_one kept txn)
 
 (* one that [close] has ended is not there any more *)
-let end_read t txn = if remove t.kept txn.raw then recycle t txn
+let end_read t txn = if take_one t.kept txn.raw then recycle t txn
 
 let id txn = L.id txn.raw
 let writes txn = txn.writes
@@ -173,6 +188,13 @@ let writing txn f x = txn.writes <- txn.writes + 1; guarded f x
 let put txn db key data = writing txn (L.put txn.raw db key) data
 let add txn db key data = writing txn (L.add txn.raw db key) data || (txn.writes <- txn.writes - 1; false)
 let del txn db key = writing txn (L.del txn.raw db) key || (txn.writes <- txn.writes - 1; false)
+let fill txn db filling ~unique = writing txn (fun unique -> Filling.put filling txn.raw db ~unique) unique
+let put_aside t filling = Waiting.aside (fun () -> guarded (fun dir -> Filling.put_aside filling ~dir) t.dir)
+
+let arrange t filling =
+  let work () = guarded (fun dir -> Filling.arrange filling ~dir) t.dir in
+  if Filling.bytes filling < 1 lsl 20 (* sooner done than another thread is there *) then work () else Waiting.aside work
+
 let clear txn db = writing txn (L.clear txn.raw) db
 
 type range = Scan.range = { lo : string; hi : string option }
@@ -200,8 +222,10 @@ let nearest txn ~records ~at_once ?(ending = ignore) way centre =
   let near = Near.open_ txn.raw ~records way centre ~at_once in
   (near, hold txn (fun () -> ending near; Near.close near))
 
-let walk txn db ?at_once ?(rev = false) range =
-  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain = true } ]
+let walk txn db ?at_once ?(rev = false) ?(certain = true) range =
+  scan txn ~records:db ?at_once [ { backwards = rev; runs = [ { table = db; index = false; prefix = 0; ranges = [ range ]; values = [] } ]; certain } ]
+
+let between txn ~now db = Option.map (fun changes -> (changes, hold txn (fun () -> Between.close changes))) (guarded (Between.open_ ~was:txn.raw ~now:now.raw) db)
 
 let first ?(rev = false) txn db =
   let scan, close = walk txn db ~at_once:1 ~rev everything in

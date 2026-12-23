@@ -9,7 +9,11 @@ val check : Bson.t option -> unit
 
 val name : ?tx:Engine.session -> Engine.collection -> Bson.t option -> string option
 (** Of the index, if one is wanted.
-    @raise Query.Refused.Refused (2) if there is no such index *)
+    @raise Query.Refused.Refused if there is no such index (2), or several have these keys (27) *)
+
+val keys : Bson.t -> Bson.t option * Bson.t option
+(** The [min] and [max] of a command, between which it looks in that index.
+    @raise Query.Refused.Refused (51176) if they have different fields *)
 
 val within : ?tx:Engine.session -> Engine.collection -> Bson.t option -> Bson.t -> Bson.t
 (** The selector, with what the index asks of a document besides.

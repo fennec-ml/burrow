@@ -1,0 +1,313 @@
+# Numbers, asked like expr.txt but with the type of every number and all digits of a double.
+
+# the type of a result is the wider of the two, and it grows with what has to fit
+{"$add":[2147483647,1]}
+=> {"v":{"$numberLong":"2147483648"},"t":"long"}
+{"$add":["$one",{"$numberLong":"1"}]}
+=> {"v":{"$numberLong":"2"},"t":"long"}
+{"$add":["$one",{"$numberDouble":"1.0"}]}
+=> {"v":{"$numberDouble":"2.0"},"t":"double"}
+{"$add":[{"$numberLong":"9223372036854775807"},"$one"]}
+=> {"v":{"$numberDouble":"9223372036854775808.0"},"t":"double"}
+{"$add":[{"$numberLong":"9223372036854775807"},"$one",{"$numberLong":"-2"}]}
+=> {"v":{"$numberDouble":"9223372036854775808.0"},"t":"double"}
+{"$subtract":[{"$numberLong":"5"},"$one"]}
+=> {"v":{"$numberLong":"4"},"t":"long"}
+{"$multiply":[{"$numberLong":"4611686018427387904"},2]}
+=> {"v":{"$numberDouble":"9223372036854775808.0"},"t":"double"}
+{"$multiply":[{"$numberLong":"4611686018427387904"},2,"$one"]}
+=> {"v":{"$numberDouble":"9223372036854775808.0"},"t":"double"}
+{"$divide":[6,3]}
+=> {"v":{"$numberDouble":"2.0"},"t":"double"}
+{"$mod":[{"$numberDouble":"7.0"},{"$numberLong":"2"}]}
+=> {"v":{"$numberDouble":"1.0"},"t":"double"}
+{"$mod":[{"$numberLong":"-9223372036854775808"},-1]}
+=> {"v":{"$numberLong":"0"},"t":"long"}
+{"$mod":["$one",{"$numberDouble":"0.5"}]}
+=> {"v":{"$numberDouble":"0.0"},"t":"double"}
+{"$abs":{"$numberLong":"-9223372036854775808"}}
+=> {"error":{"$numberInt":"28680"}}
+{"$pow":[2,62]}
+=> {"v":{"$numberLong":"4611686018427387904"},"t":"long"}
+{"$pow":[2,63]}
+=> {"v":{"$numberDouble":"9223372036854775808.0"},"t":"double"}
+{"$pow":[{"$numberLong":"2"},{"$numberDouble":"3.0"}]}
+=> {"v":{"$numberDouble":"8.0"},"t":"double"}
+{"$pow":[-2,{"$numberDouble":"0.5"}]}
+=> {"v":{"$numberDouble":"NaN"},"t":"double"}
+{"$ceil":{"$numberDouble":"1.5"}}
+=> {"v":{"$numberDouble":"2.0"},"t":"double"}
+{"$sum":["$one",{"$numberLong":"2"},"x",null]}
+=> {"v":{"$numberLong":"3"},"t":"long"}
+{"$sum":[{"$numberLong":"9223372036854775807"},"$one"]}
+=> {"v":{"$numberDouble":"9223372036854775808.0"},"t":"double"}
+{"$sum":["$list",3]}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$avg":[{"$numberLong":"1"},2]}
+=> {"v":{"$numberDouble":"1.5"},"t":"double"}
+{"$bitOr":["$one",{"$numberLong":"8"}]}
+=> {"v":{"$numberLong":"9"},"t":"long"}
+{"$bitAnd":[]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$bitNot":{"$numberLong":"7"}}
+=> {"v":{"$numberLong":"-8"},"t":"long"}
+# $sum and $avg keep what rounding takes from a double, $add does not
+{"$add":[0.1,0.2,0.3]}
+=> {"v":{"$numberDouble":"0.6000000000000001"},"t":"double"}
+{"$sum":[0.1,0.2,0.3]}
+=> {"v":{"$numberDouble":"0.6"},"t":"double"}
+{"$sum":[{"$numberDouble":"1e+16"},1,{"$numberDouble":"1.0"},{"$numberDouble":"-1e+16"}]}
+=> {"v":{"$numberDouble":"2.0"},"t":"double"}
+{"$add":[{"$numberDouble":"1e+16"},1,{"$numberDouble":"1.0"},{"$numberDouble":"-1e+16"}]}
+=> {"v":{"$numberDouble":"0.0"},"t":"double"}
+{"$avg":[0.1,0.2,0.3]}
+=> {"v":{"$numberDouble":"0.19999999999999998"},"t":"double"}
+{"$add":[{"$numberDouble":"1e+308"},{"$numberDouble":"1e+308"},{"$numberDouble":"-1e+308"}]}
+=> {"v":{"$numberDouble":"Infinity"},"t":"double"}
+{"$sum":[{"$numberDouble":"Infinity"},{"$numberDouble":"-Infinity"}]}
+=> {"v":{"$numberDouble":"NaN"},"t":"double"}
+{"$multiply":[-1,{"$numberDouble":"0.0"}]}
+=> {"v":{"$numberDouble":"-0.0"},"t":"double"}
+# half goes to the even neighbour, a double is what it really is, and negative places round tens
+{"$round":[2.675,2]}
+=> {"v":{"$numberDouble":"2.67"},"t":"double"}
+{"$round":[{"$numberDecimal":"2.675"},2]}
+=> {"v":{"$numberDecimal":"2.68"},"t":"decimal"}
+{"$round":[{"$numberDouble":"-0.4"}]}
+=> {"v":{"$numberDouble":"-0.0"},"t":"double"}
+{"$round":[15,-1]}
+=> {"v":{"$numberInt":"20"},"t":"int"}
+{"$round":[25,-1]}
+=> {"v":{"$numberInt":"20"},"t":"int"}
+{"$round":[{"$numberDouble":"25.0"},-1]}
+=> {"v":{"$numberDouble":"20.0"},"t":"double"}
+{"$round":[2147483647,-1]}
+=> {"v":{"$numberLong":"2147483650"},"t":"long"}
+{"$round":[{"$numberLong":"9223372036854775807"},-1]}
+=> {"error":{"$numberInt":"51080"}}
+{"$round":[{"$numberDouble":"1234.5"},-5]}
+=> {"v":{"$numberDouble":"0.0"},"t":"double"}
+{"$trunc":[-1.279,2]}
+=> {"v":{"$numberDouble":"-1.27"},"t":"double"}
+{"$trunc":[{"$numberDecimal":"-1.279"},1]}
+=> {"v":{"$numberDecimal":"-1.2"},"t":"decimal"}
+{"$round":["$one",1.5]}
+=> {"error":{"$numberInt":"51082"}}
+{"$round":["$one",101]}
+=> {"error":{"$numberInt":"51083"}}
+{"$round":["$one","x"]}
+=> {"error":{"$numberInt":"16004"}}
+{"$round":[null,"x"]}
+=> {"v":null,"t":"null"}
+{"$round":["x",1]}
+=> {"error":{"$numberInt":"51081"}}
+# decimals have 34 digits and keep their zeros
+{"$divide":[{"$numberDecimal":"2"},3]}
+=> {"v":{"$numberDecimal":"0.6666666666666666666666666666666667"},"t":"decimal"}
+{"$divide":[{"$numberDecimal":"1.00"},{"$numberDecimal":"8"}]}
+=> {"v":{"$numberDecimal":"0.125"},"t":"decimal"}
+{"$divide":[{"$numberDecimal":"100"},{"$numberDecimal":"0.5"}]}
+=> {"v":{"$numberDecimal":"2.0E+2"},"t":"decimal"}
+{"$add":[{"$numberDecimal":"1.10"},{"$numberDecimal":"2.90"}]}
+=> {"v":{"$numberDecimal":"4.00"},"t":"decimal"}
+{"$subtract":[{"$numberDecimal":"1.10"},{"$numberDecimal":"1.1"}]}
+=> {"v":{"$numberDecimal":"0.00"},"t":"decimal"}
+{"$multiply":[{"$numberDecimal":"1.10"},{"$numberDecimal":"2.0"}]}
+=> {"v":{"$numberDecimal":"2.200"},"t":"decimal"}
+{"$add":[{"$numberDecimal":"9999999999999999999999999999999999"},{"$numberDecimal":"0.5"}]}
+=> {"v":{"$numberDecimal":"1.000000000000000000000000000000000E+34"},"t":"decimal"}
+{"$add":[{"$numberDecimal":"1"},{"$numberDecimal":"1E-40"}]}
+=> {"v":{"$numberDecimal":"1.000000000000000000000000000000000"},"t":"decimal"}
+{"$multiply":[{"$numberDecimal":"1E+6144"},10]}
+=> {"v":{"$numberDecimal":"Infinity"},"t":"decimal"}
+{"$multiply":[{"$numberDecimal":"1E-6176"},{"$numberDecimal":"0.5"}]}
+=> {"v":{"$numberDecimal":"0E-6176"},"t":"decimal"}
+{"$multiply":[{"$numberDecimal":"3E-6176"},{"$numberDecimal":"0.5"}]}
+=> {"v":{"$numberDecimal":"2E-6176"},"t":"decimal"}
+{"$add":["$one",{"$numberDecimal":"0E-3"}]}
+=> {"v":{"$numberDecimal":"1.000"},"t":"decimal"}
+{"$mod":[{"$numberDecimal":"-5.5"},{"$numberDecimal":"2"}]}
+=> {"v":{"$numberDecimal":"-1.5"},"t":"decimal"}
+{"$add":[0.1,{"$numberDecimal":"0"}]}
+=> {"v":{"$numberDecimal":"0.100000000000000"},"t":"decimal"}
+{"$multiply":[{"$numberDouble":"3.0"},{"$numberDecimal":"1"}]}
+=> {"v":{"$numberDecimal":"3.00000000000000"},"t":"decimal"}
+{"$sum":[0.1,{"$numberDecimal":"0.2"}]}
+=> {"v":{"$numberDecimal":"0.3000000000000000055511151231257827"},"t":"decimal"}
+{"$sqrt":{"$numberDecimal":"2"}}
+=> {"v":{"$numberDecimal":"1.414213562373095048801688724209698"},"t":"decimal"}
+{"$sqrt":{"$numberDecimal":"4.00"}}
+=> {"v":{"$numberDecimal":"2.0"},"t":"decimal"}
+{"$ceil":{"$numberDecimal":"-1.5"}}
+=> {"v":{"$numberDecimal":"-1"},"t":"decimal"}
+{"$abs":{"$numberDecimal":"-0"}}
+=> {"v":{"$numberDecimal":"0"},"t":"decimal"}
+{"$exp":{"$numberDecimal":"1"}}
+=> {"v":{"$numberDecimal":"2.718281828459045235360287471352662"},"t":"decimal"}
+{"$ln":{"$numberDecimal":"10"}}
+=> {"v":{"$numberDecimal":"2.302585092994045684017991454684364"},"t":"decimal"}
+{"$log10":{"$numberDecimal":"1000"}}
+=> {"v":{"$numberDecimal":"3"},"t":"decimal"}
+{"$pow":[{"$numberDecimal":"2"},{"$numberDecimal":"-1"}]}
+=> {"v":{"$numberDecimal":"0.5000000000000000000000000000000000"},"t":"decimal"}
+{"$degreesToRadians":{"$numberDecimal":"180"}}
+=> {"v":{"$numberDecimal":"3.141592653589793238462643383279503"},"t":"decimal"}
+{"$sigmoid":{"$numberDecimal":"0"}}
+=> {"v":{"$numberDecimal":"0.5"},"t":"decimal"}
+# numbers of all types are compared by what they are worth
+{"$lt":[{"$numberDouble":"9007199254740992.0"},{"$numberLong":"9007199254740993"}]}
+=> {"v":true,"t":"bool"}
+{"$eq":[0.1,{"$numberDecimal":"0.1"}]}
+=> {"v":false,"t":"bool"}
+{"$eq":[{"$numberDecimal":"1E+2"},100]}
+=> {"v":true,"t":"bool"}
+{"$lt":[{"$numberDouble":"NaN"},{"$numberDouble":"-Infinity"}]}
+=> {"v":true,"t":"bool"}
+{"$eq":[{"$numberDouble":"NaN"},{"$numberDecimal":"NaN"}]}
+=> {"v":true,"t":"bool"}
+{"$max":[{"$numberDouble":"NaN"},1]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$min":[{"$numberLong":"1"},"$one"]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$max":["$one",{"$numberLong":"1"},{"$numberDouble":"1.0"}]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+# what cannot be computed
+{"$divide":[1,{"$numberDecimal":"0"}]}
+=> {"error":{"$numberInt":"2"}}
+{"$divide":["$one","x"]}
+=> {"error":{"$numberInt":"14"}}
+{"$mod":["$one",0]}
+=> {"error":{"$numberInt":"16610"}}
+{"$mod":["$one",{"$numberDecimal":"0"}]}
+=> {"error":{"$numberInt":"5733415"}}
+{"$pow":[0,-1]}
+=> {"error":{"$numberInt":"28764"}}
+{"$pow":["x",1]}
+=> {"error":{"$numberInt":"28762"}}
+{"$sqrt":{"$numberDecimal":"-1"}}
+=> {"error":{"$numberInt":"28714"}}
+{"$ln":0}
+=> {"error":{"$numberInt":"28766"}}
+{"$log":[8,1]}
+=> {"error":{"$numberInt":"28759"}}
+{"$log":["x",2]}
+=> {"error":{"$numberInt":"28756"}}
+{"$acos":1.5}
+=> {"error":{"$numberInt":"50989"}}
+{"$sin":{"$numberDouble":"Infinity"}}
+=> {"error":{"$numberInt":"50989"}}
+{"$atanh":1}
+=> {"v":{"$numberDouble":"Infinity"},"t":"double"}
+{"$abs":"x"}
+=> {"error":{"$numberInt":"28765"}}
+{"$add":["$one",true]}
+=> {"error":{"$numberInt":"14"}}
+{"$subtract":["$one","$when"]}
+=> {"error":{"$numberInt":"14"}}
+{"$bitAnd":["$one",1.5]}
+=> {"error":{"$numberInt":"14"}}
+{"$bitNot":1.5}
+=> {"error":{"$numberInt":"14"}}
+{"$sigmoid":["$one"]}
+=> {"error":{"$numberInt":"14"}}
+# from text: the usual notations, and nothing around them
+{"$toInt":"-12"}
+=> {"v":{"$numberInt":"-12"},"t":"int"}
+{"$toInt":"+12"}
+=> {"v":{"$numberInt":"12"},"t":"int"}
+{"$toInt":" 12"}
+=> {"error":{"$numberInt":"241"}}
+{"$toInt":"1.0"}
+=> {"error":{"$numberInt":"241"}}
+{"$toInt":"0x1F"}
+=> {"error":{"$numberInt":"241"}}
+{"$toInt":"2147483648"}
+=> {"error":{"$numberInt":"241"}}
+{"$toLong":"9223372036854775807"}
+=> {"v":{"$numberLong":"9223372036854775807"},"t":"long"}
+{"$toLong":"9223372036854775808"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDouble":".5"}
+=> {"v":{"$numberDouble":"0.5"},"t":"double"}
+{"$toDouble":"1e3"}
+=> {"v":{"$numberDouble":"1000.0"},"t":"double"}
+{"$toDouble":"-Infinity"}
+=> {"v":{"$numberDouble":"-Infinity"},"t":"double"}
+{"$toDouble":"1e400"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDouble":"1,5"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDecimal":"1.50"}
+=> {"v":{"$numberDecimal":"1.50"},"t":"decimal"}
+{"$toDecimal":"-1e-7"}
+=> {"v":{"$numberDecimal":"-1E-7"},"t":"decimal"}
+{"$toDecimal":"99999999999999999999999999999999999"}
+=> {"v":{"$numberDecimal":"9.999999999999999999999999999999999E+34"},"t":"decimal"}
+{"$toDecimal":"1E+6145"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDecimal":""}
+=> {"error":{"$numberInt":"241"}}
+{"$convert":{"input":"ff","to":"int","base":16}}
+=> {"v":{"$numberInt":"255"},"t":"int"}
+{"$convert":{"input":"-101","to":"long","base":2}}
+=> {"v":{"$numberLong":"-5"},"t":"long"}
+{"$convert":{"input":"12","to":"int","base":2}}
+=> {"error":{"$numberInt":"241"}}
+{"$convert":{"input":"12","to":"int","base":3}}
+=> {"error":{"$numberInt":"3501301"}}
+{"$convert":{"input":-255,"to":"string","base":16}}
+=> {"v":"-FF","t":"string"}
+# from one type to another
+{"$toInt":{"$numberDouble":"-1.9"}}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$toInt":{"$numberDecimal":"1.9"}}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$toInt":{"$numberLong":"2147483648"}}
+=> {"error":{"$numberInt":"241"}}
+{"$toInt":{"$numberDouble":"NaN"}}
+=> {"error":{"$numberInt":"241"}}
+{"$toLong":{"$numberDouble":"9223372036854775808"}}
+=> {"error":{"$numberInt":"241"}}
+{"$toLong":{"$numberDecimal":"9223372036854775807.9"}}
+=> {"v":{"$numberLong":"9223372036854775807"},"t":"long"}
+{"$toLong":"$when"}
+=> {"v":{"$numberLong":"1772600767089"},"t":"long"}
+{"$toDouble":{"$numberLong":"9007199254740993"}}
+=> {"v":{"$numberDouble":"9007199254740992.0"},"t":"double"}
+{"$toDouble":{"$numberDecimal":"1E-400"}}
+=> {"error":{"$numberInt":"241"}}
+{"$toDouble":{"$numberDecimal":"1E+400"}}
+=> {"error":{"$numberInt":"241"}}
+{"$toDouble":"$when"}
+=> {"v":{"$numberDouble":"1772600767089.0"},"t":"double"}
+{"$toDecimal":0.1}
+=> {"v":{"$numberDecimal":"0.100000000000000"},"t":"decimal"}
+{"$toDecimal":{"$numberDouble":"123456789012345678"}}
+=> {"v":{"$numberDecimal":"1.23456789012346E+17"},"t":"decimal"}
+{"$toDecimal":true}
+=> {"v":{"$numberDecimal":"1"},"t":"decimal"}
+{"$toInt":"$oid"}
+=> {"error":{"$numberInt":"241"}}
+{"$toInt":[1]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+# as text
+{"$toString":0.1}
+=> {"v":"0.1","t":"string"}
+{"$toString":{"$numberDouble":"1.0"}}
+=> {"v":"1","t":"string"}
+{"$toString":{"$numberDouble":"-0.0"}}
+=> {"v":"-0","t":"string"}
+{"$toString":{"$numberDouble":"123456789012345680000"}}
+=> {"v":"1.2345678901234568e+20","t":"string"}
+{"$toString":{"$numberDouble":"0.000001"}}
+=> {"v":"1e-06","t":"string"}
+{"$toString":{"$numberDouble":"0.0000001"}}
+=> {"v":"1e-07","t":"string"}
+{"$toString":{"$numberDouble":"5e-324"}}
+=> {"v":"5e-324","t":"string"}
+{"$toString":{"$numberDecimal":"1E+3"}}
+=> {"v":"1E+3","t":"string"}
+{"$toString":{"$numberDecimal":"0.0000001"}}
+=> {"v":"1E-7","t":"string"}
+{"$toString":{"$numberDecimal":"-Infinity"}}
+=> {"v":"-Infinity","t":"string"}

@@ -39,6 +39,35 @@ let%test_unit "writing" =
       is "all" "n" (i 6) (delete [] 0);
       is "a collection that is not there" "n" (i 0) (run [ ("delete", s "none"); ("deletes", l [ d [ ("q", d []); ("limit", i 0) ] ]) ]))
 
+let%test_unit "what findAndModify shows" =
+  with_client (fun _ run ->
+      ignore (run (insert [ d [ ("_id", i 1); ("a", l [ i 1; i 2; i 3 ]); ("n", i 1) ] ]));
+      let shown ?(query = [ ("a", i 2) ]) fields more =
+        run ([ ("findAndModify", s "c"); ("query", d query); ("update", d [ ("$set", d [ ("n", i 5) ]) ]); ("fields", d fields) ] @ more)
+      in
+      let first = [ ("a.$", i 1) ] and above = ("$expr", d [ ("$gt", l [ s "$n"; i 0 ]) ]) in
+      is "by a variable" "value" (d [ ("_id", i 1); ("v", i 7) ]) (shown [ ("v", s "$$x") ] [ ("let", d [ ("x", i 7) ]) ]);
+      is "the element that was meant" "value" (d [ ("_id", i 1); ("a", l [ i 2 ]) ]) (shown first []);
+      refused 224 (fun () -> shown first [] ~query:[ ("a", i 2); above ]);
+      refused 224 (fun () -> shown first [] ~query:[ ("a", i 99); above ]);
+      refused 2 (fun () -> shown first [ ("new", yes) ]))
+
+let%test_unit "a mistake says whether a statement was being carried out, and where" =
+  with_client (fun _ run ->
+      ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ d [ ("key", d [ ("k", i 1) ]); ("name", s "k_1"); ("unique", yes) ] ]) ]);
+      let says what why answer = is what "writeErrors.0.errmsg" (s why) answer in
+      let update change = run [ ("update", s "c"); ("updates", l [ d [ ("q", d [ ("_id", i 1) ]); ("u", d [ change ]) ] ]) ] in
+      let there = "E11000 duplicate key error collection: t.c index: k_1 dup key: { k: 2 }" and during what = "Plan executor error during " ^ what ^ " :: caused by :: " in
+      says "nothing but the document was wrong" there (run (insert [ d [ ("_id", i 3); ("k", i 2) ] ]));
+      says "in an update" (during "update" ^ there) (update ("$set", d [ ("k", i 2) ]));
+      says "at this field" (during "update" ^ "Cannot apply $inc to a value of non-numeric type. {_id: 1} has the field 'x' of non-numeric type string")
+        (update ("$inc", d [ ("t.x", i 1) ]));
+      says "nothing was begun" "Cannot increment with non-numeric argument: {t.x: \"b\"}" (update ("$inc", d [ ("t.x", s "b") ]));
+      match run [ ("findAndModify", s "c"); ("query", d [ ("_id", i 1) ]); ("update", d [ ("k", i 2) ]) ] with
+      | exception Query.Refused.Refused (11000, why) -> check_eq "in the only one" ~expected:(during "findAndModify" ^ there) ~got:why
+      | answer -> fail (Bson.to_string answer))
+
 let%test_unit "reading, in batches" =
   with_client (fun server run ->
       ignore (run (insert (numbered 250)));
@@ -53,9 +82,19 @@ let%test_unit "reading, in batches" =
       is "says so" "cursor.id" (i 0) last;
       refused 43 (fun () -> run more);
       let none = run (find [ ("batchSize", i 0) ]) in
-      check "none at first" (batch none = [] && cursor none <> i 0);
+      check "none at first" (batch none = [] && not (Bson.equal (cursor none) (i 0)));
       is "killed" "cursorsKilled" (l [ cursor none ]) (run [ ("killCursors", s "c"); ("cursors", l [ cursor none; Int64 5L ]) ]);
       refused 43 (fun () -> run [ ("getMore", cursor none); ("collection", s "c") ]);
+      let goes_on what expected command = check_eq what ~show:string_of_bool ~expected ~got:(not (Bson.equal (cursor (run command)) (i 0))) in
+      let few more = find (("filter", d [ ("n", i 3) ]) :: more) and aggregate stages = [ ("aggregate", s "c"); ("pipeline", l stages); ("cursor", d [ ("batchSize", i 10) ]) ] in
+      let group = d [ ("$group", d [ ("_id", s "$n") ]) ] in
+      goes_on "a full batch does not say that it is the last" true (few [ ("batchSize", i 25) ]);
+      goes_on "but one that is not full" false (few [ ("batchSize", i 26) ]);
+      goes_on "or has all that were asked for" false (few [ ("batchSize", i 10); ("limit", i 10) ]);
+      goes_on "or that one" false (find [ ("batchSize", i 1); ("filter", d [ ("_id", i 3) ]) ]);
+      goes_on "what was computed is no different" true (aggregate [ group ]);
+      goes_on "nor what was limited then" true (aggregate [ group; d [ ("$limit", i 10) ] ]);
+      goes_on "unlike a list" false [ ("listIndexes", s "c"); ("cursor", d [ ("batchSize", i 1) ]) ];
       let fails = run (find [ ("batchSize", i 1); ("projection", d [ ("x", d [ ("$divide", l [ i 1; d [ ("$subtract", l [ i 5; s "$_id" ]) ] ]) ]) ]) ]) in
       let more = [ ("getMore", cursor fails); ("collection", s "c") ] in
       refused 13 (fun () -> run [ ("getMore", cursor fails); ("collection", s "other") ]);
@@ -73,6 +112,22 @@ let%test_unit "reading, in batches" =
       refused 14 (fun () -> run (find [ ("filter", i 5) ]));
       refused 73 (fun () -> Client.run (server.connect ()) ~db:"../up" (find []));
       refused 59 (fun () -> run [ ("nonsense", i 1) ]))
+
+let%test_unit "a cursor that stays open at the end of a capped collection" =
+  with_client (fun _ run ->
+      ignore (run [ ("create", s "c"); ("capped", yes); ("size", i 100_000) ]);
+      ignore (run (insert (numbered 3)));
+      let open_ more = run ([ ("find", s "c"); ("tailable", yes) ] @ more) in
+      let first = open_ [ ("filter", d [ ("_id", d [ ("$gt", i 0) ]) ]); ("awaitData", yes) ] in
+      let more ms = run [ ("getMore", cursor first); ("collection", s "c"); ("maxTimeMS", i ms) ] in
+      is "what is there" "cursor.firstBatch.1._id" (i 2) first;
+      is "nothing new" "cursor.nextBatch" (l []) (more 1);
+      ignore (run (insert [ d [ ("_id", i 9) ] ]));
+      let news = more 10_000 in
+      is "what came" "cursor.nextBatch.0._id" (i 9) news;
+      is "and it goes on" "cursor.id" (cursor first) news;
+      is "as they lie, whatever index it is given" "cursor.firstBatch.0._id" (i 0) (open_ [ ("hint", s "_id_"); ("min", d [ ("_id", i 2) ]) ]);
+      refused 2 (fun () -> open_ [ ("sort", d [ ("_id", i 1) ]) ]))
 
 let%test_unit "large documents come in several replies" =
   with_client (fun _ run ->
@@ -166,11 +221,54 @@ let%test_unit "collections and indexes" =
       is "at so many bytes" "maxSize" (i 4) stats;
       is "at so many documents" "max" (i 5) stats;
       ignore (run [ ("drop", s "log") ]);
+      ignore (run [ ("create", s "measured"); ("timeseries", d [ ("timeField", s "at"); ("metaField", s "of") ]) ]);
+      is "a time series, which has no name of its own" "cursor.firstBatch.0.info" (d [ ("readOnly", no) ]) (run [ ("listCollections", i 1); ("filter", d [ ("type", s "timeseries") ]) ]);
+      is "has one index" "nIndexesWas" (i 1) (run [ ("drop", s "measured") ]);
       is "databases" "databases.0.name" (s "t") (admin [ ("listDatabases", i 1) ]);
       ignore (run [ ("dropDatabase", i 1) ]);
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
 
 (* bypassEmptyTsReplacement is what mongorestore says *)
+let%test_unit "indexes with the same keys are told apart by their names" =
+  with_client (fun _ run ->
+      let index ?(more = []) name = d ([ ("key", d [ ("k", i 1) ]); ("name", s name) ] @ more) in
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ index "all"; index "some" ~more:[ ("partialFilterExpression", d [ ("n", i 1) ]) ] ]) ]);
+      let left () = List.map (get "name") (batch (run [ ("listIndexes", s "c") ])) and drop index = run [ ("dropIndexes", s "c"); ("index", index) ] in
+      let k = d [ ("k", i 1) ] in
+      refused 181 (fun () -> drop k);
+      refused 181 (fun () -> run [ ("collMod", s "c"); ("index", d [ ("keyPattern", k); ("hidden", yes) ]) ]);
+      refused 27 (fun () -> run (find [ ("hint", k) ]));
+      check "none is gone" (left () = [ s "_id_"; s "all"; s "some" ]);
+      ignore (run (find [ ("hint", s "some") ]));
+      ignore (drop (l [ s "some" ]));
+      ignore (run (find [ ("hint", k) ]));
+      ignore (drop (l [ s "*" ]));
+      check "a star in a list is all" (left () = [ s "_id_" ]))
+
+let%test_unit "why a document does not fit its schema" =
+  let told schema doc = Misfit.info ~rule:(d [ ("$jsonSchema", d schema) ]) (d doc) |> get "details.schemaRulesNotSatisfied" in
+  let same what expected got = check_eq what ~show:Bson.to_string ~expected ~got and text = d [ ("bsonType", s "string") ] in
+  let number v = l [ d [ ("operatorName", s "bsonType"); ("specifiedAs", text); ("reason", s "type did not match"); ("consideredValue", i v); ("consideredType", s "int") ] ] in
+  let others = [ ("properties", d [ ("n", d []) ]); ("patternProperties", d [ ("^x", d []) ]) ] in
+  same "the first of the others"
+    (l [ d [ ("operatorName", s "additionalProperties"); ("title", s "a name"); ("reason", s "at least one additional property did not match the subschema");
+             ("failingProperty", s "b"); ("details", number 2) ] ])
+    (told (others @ [ ("additionalProperties", d [ ("title", s "a name"); ("bsonType", s "string") ]) ])
+       [ ("n", i 1); ("x1", i 1); ("a", s "a"); ("b", i 2); ("c", i 3) ]);
+  same "all of the others"
+    (l [ d [ ("operatorName", s "additionalProperties"); ("specifiedAs", d [ ("additionalProperties", no) ]); ("additionalProperties", l [ s "a"; s "b" ]) ] ])
+    (told (others @ [ ("additionalProperties", no) ]) [ ("n", i 1); ("x1", i 1); ("a", s "a"); ("b", i 2) ]);
+  let field rules = [ ("properties", d [ ("a", d rules) ]) ] in
+  same "each with a schema of its own" (l [ d [ ("operatorName", s "items"); ("details", l [ d [ ("itemIndex", i 1); ("details", number 5) ] ]) ] ])
+    (get "0.propertiesNotSatisfied.0.details" (told (field [ ("items", l [ text; text; text ]) ]) [ ("a", l [ s "x"; i 5 ]) ]));
+  let rules = function Bson.Array l -> List.map (get "operatorName") l | _ -> [] in
+  let broken kind =
+    let several = field [ ("bsonType", s kind); ("enum", l [ i 1 ]); ("minimum", i 9); ("multipleOf", i 2) ] in
+    rules (get "0.propertiesNotSatisfied.0.details" (told several [ ("a", i 5) ]))
+  in
+  same "in this order" (l [ s "multipleOf"; s "minimum"; s "enum" ]) (l (broken "int"));
+  same "a text has no minimum" (l [ s "enum"; s "bsonType" ]) (l (broken "string"))
+
 let%test_unit "an empty timestamp is the time of now" =
   with_client (fun _ run ->
       let empty = Bson.Timestamp { t = 0; i = 0 } in

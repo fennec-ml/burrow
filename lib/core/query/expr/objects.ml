@@ -3,12 +3,6 @@ open Term
 
 let a_name = "a string as the name of the field"
 
-(* in the place of the field of that name, or behind the others *)
-let[@tail_mod_cons] rec put name v = function
-  | [] -> [ (name, v) ]
-  | (k, _) :: rest when String.equal k name -> (name, v) :: rest
-  | field :: rest -> field :: put name v rest
-
 let without name = List.filter (fun (k, _) -> not (String.equal k name))
 
 (* where a name comes more than once, its last value in the place of the first *)
@@ -54,13 +48,13 @@ let set c =
     | String s when Bson.is_operator_key s ->
       refuse 4161108 "%s takes a name and no path: write {$literal: '%s'} if this is one" c.op s
     | Document [ (("$literal" | "$const"), v) ] -> written v
-    | (Document _ | Array _) as v -> needs 4161106 c.op a_name v
+    | (Document (_ :: _) | Array _) as v -> needs 4161106 c.op a_name v
     | v -> written v
   in
   Computed
     (fun env ->
       match value env input with
-      | Document d -> ( match value env v with v when v == missing -> Document (without name d) | v -> Document (put name v d))
+      | Document d -> ( match value env v with v when v == missing -> Document (without name d) | v -> Document (Fold.put name v d))
       | v when nothing v -> Null
       | v -> needs 4161105 c.op "an object" v)
 

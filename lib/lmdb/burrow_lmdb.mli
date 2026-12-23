@@ -13,11 +13,15 @@ type txn
 type dbi
 
 external env_open : string -> map_size:int -> max_dbs:int -> max_readers:int -> syncs:bool -> env = "burrow_env_open"
-(** Takes half of [map_size] again and again where the system does not give so much address space. If it [syncs], what is
-    written comes to the disk within a tenth of a second, and a power failure leads back to a state that was there. *)
+(** The file can grow to [map_size] bytes, and takes the addresses for them as it does. If it [syncs], what is written comes to
+    the disk within a tenth of a second, and a power failure leads back to a state that was there. *)
 
 external env_close : env -> unit = "burrow_env_close"
 (** Also when it raises: then what was written last did not come to the disk. *)
+
+external env_destroy : env -> next:int -> bool = "burrow_env_destroy"
+(** Closes it, and deletes its files unless another process has them open, or somebody has written since the next transaction
+    was to have the number [next]. *)
 
 external newest : env -> int = "burrow_env_newest"
 (** The number of the last transaction that wrote something. *)
@@ -33,6 +37,24 @@ external env_usage : env -> int64 * int64 = "burrow_env_usage"
 
 external sync_names : string -> unit = "burrow_sync_names"
 (** Until the names of the files in a directory are on the disk. *)
+
+external bell : env -> Unix.file_descr = "burrow_bell_queue"
+(** Can be read from once another process has written something, after this one said that it would {!listen}. To be closed. *)
+
+external heard : Unix.file_descr -> unit = "burrow_bell_empty" [@@noalloc]
+
+external listen : env -> unit = "burrow_bell_await" [@@noalloc]
+(** For the next time only. What is new already is to be looked for after this. *)
+
+external ring : env -> unit = "burrow_bell_sound" [@@noalloc]
+(** After a commit. It costs nothing if no other process listens. *)
+
+external give_time : env -> int = "burrow_time_begin" [@@noalloc]
+(** Shortly before a commit: the time of what is written has to be later than the result. *)
+
+external settle : env -> int -> bool = "burrow_time_seen" [@@noalloc]
+(** What is written from now on, by any process, has a later time than this. [false] if a time was given already, perhaps an
+    earlier one, to something that is not committed yet. *)
 
 external read : env -> txn = "burrow_txn_read"
 

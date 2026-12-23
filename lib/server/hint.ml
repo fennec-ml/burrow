@@ -17,9 +17,12 @@ let on_id =
 
 let index ?tx c (hint : Bson.t option) =
   let find is =
-    match List.find_opt (fun (spec : Key.spec) -> is spec && not spec.hidden) (on_id c @ Engine.indexes ?tx c) with
-    | Some spec -> Some spec
-    | None -> Refused.refuse 2 "hint provided does not correspond to an existing index"
+    match List.filter (fun (spec : Key.spec) -> is spec && not spec.hidden) (on_id c @ Engine.indexes ?tx c) with
+    | [ spec ] -> Some spec
+    | [] -> Refused.refuse 2 "hint provided does not correspond to an existing index"
+    | several ->
+      let names = String.concat " and " (List.map (fun (spec : Key.spec) -> spec.name) several) in
+      Refused.refuse 27 "Hint matched multiple indexes, must hint by index name. Matched: %s" names
   in
   match hint with
   | None | Some (Document [] | Document (("$natural", _) :: _)) -> None
@@ -27,6 +30,13 @@ let index ?tx c (hint : Bson.t option) =
   | Some keys -> find (same keys)
 
 let name ?tx c hint = Option.map (fun (spec : Key.spec) -> spec.name) (index ?tx c hint)
+
+let keys cmd =
+  let given name = match Bson.get cmd name with Some (Bson.Document (_ :: _) as key) -> Some key | _ -> None in
+  let min = given "min" and max = given "max" in
+  let names key = List.map fst (Bson.fields key) in
+  if min <> None && max <> None && Option.map names min <> Option.map names max then Refused.refuse 51176 "min and max must have the same field names";
+  (min, max)
 
 let within ?tx c hint selector =
   match index ?tx c hint with

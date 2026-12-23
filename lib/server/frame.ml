@@ -85,7 +85,9 @@ let parse s =
   | op when op = op_msg ->
     if flags land unknown <> 0 then malformed (Printf.sprintf "the flags %#x" flags);
     { message with command = told (fun () -> msg s flags); no_reply = flags land more_to_come <> 0; goes_on = flags land exhaust_allowed <> 0 }
-  | op when op = op_query -> { message with command = told (fun () -> query s); old = true }
+  | op when op = op_query ->
+    let wrong (_, why) = (invalid, "Client Error: bad object in message: " ^ why) in
+    { message with command = Result.map_error wrong (told (fun () -> query s)); old = true }
   | op -> malformed (Printf.sprintf "operation %d" op)
 
 (* ---- writing ------------------------------------------------------------------------------------ *)
@@ -115,6 +117,8 @@ let reply m ?(nth = 0) ?(more = false) parts =
     if more then Bytes.set_int32_le bytes header (Int32.of_int more_to_come);
     (bytes, length)
   end
+
+let size parts = snd (Codec.assemble_after (header + before_document) parts)
 
 let request ~id command =
   let bytes, length = message ~op:op_msg ~id ~to_:0 ~before:before_document (List.map (fun (name, v) -> (name, Codec.Value v)) (Bson.fields command)) in

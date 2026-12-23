@@ -171,6 +171,7 @@ type run = {
   mutable base : int;
   mutable extra : int;  (* for [Fewer] the least position, for [More] how many characters more it may take *)
   mutable left : int;  (* how many steps may still be done *)
+  mutable rest : int;  (* how many there are to be when others go on next *)
   mutable failed : Bytes.t;  (* where which loop is known to fail; made only for a match that takes long *)
 }
 
@@ -180,9 +181,14 @@ let patience = 10_000_000
 let lost = min_int  (* to note that a loop fails *)
 let kept = min_int + 1  (* to put back the start *)
 
+let make_room r =
+  if r.left < 0 then Refused.refuse 51156 "Regular expression took too long";
+  r.rest <- max 0 (r.left - 5_000);
+  Pace.now ()
+
 let spend r steps =
   r.left <- r.left - steps;
-  if r.left < 0 then Refused.refuse 51156 "Regular expression took too long"
+  if r.left < r.rest then make_room r
 
 let push r a b c =
   let top = r.top in
@@ -328,7 +334,9 @@ let rec go r step i =
 
 (* ---- patterns ---------------------------------------------------------------------- *)
 
-type plain = { text : string; at_start : bool }
+(* A text to look for. With [any_case] its letters are small and stand for the large ones, too; if k or s is among them, which have a third
+   form, a text that is not [only_ascii] can match although it is not in there. *)
+type plain = { text : string; at_start : bool; any_case : bool; only_ascii : bool }
 
 type t = {
   pattern : string;
@@ -349,10 +357,23 @@ let rec once : Regex.node -> bool = function
   | Alt nodes -> List.for_all once nodes
   | _ -> false
 
+(* a letter of ASCII in any case, or what has none *)
+let small (node : Regex.node) =
+  match node with
+  | Chars ((c, c') :: (d, d') :: others) when c = c' && c >= 65 && c <= 90 && d = d' && d = c + 32 && (others = [] || c = 75 || c = 83) -> String.make 1 (Char.chr d)
+  | Text s when String.(equal (lowercase_ascii s) (uppercase_ascii s)) -> s
+  | _ -> raise_notrace Not_found
+
 (* a pattern without anything special is a text to look for *)
 let plain_of (node : Regex.node) =
   let at_start, rest = match node with Seq (At Start :: rest) -> (true, rest) | Seq l -> (false, l) | node -> (false, [ node ]) in
-  match rest with [] -> Some { text = ""; at_start } | [ Text text ] -> Some { text; at_start } | _ -> None
+  match rest with
+  | [] -> Some { text = ""; at_start; any_case = false; only_ascii = false }
+  | [ Text text ] -> Some { text; at_start; any_case = false; only_ascii = false }
+  | nodes -> (
+    match String.concat "" (List.map small nodes) with
+    | text -> Some { text; at_start; any_case = true; only_ascii = String.(contains text 'k' || contains text 's') }
+    | exception Not_found -> None)
 
 (* the first [c] from [i] on and before [n] *)
 let rec seek c s n i = if i < n && String.unsafe_get s i <> c then seek c s n (i + 1) else i
@@ -361,11 +382,12 @@ let rec found text s last i =
   let i = seek (String.unsafe_get text 0) s (last + 1) i in
   i <= last && (stands text (String.length text) 1 s i || found text s last (i + 1))
 
-let has_text { text; at_start } s =
-  let last = String.length s - String.length text in
+let has_text { text; at_start; any_case; _ } s =
+  let s = if any_case then String.lowercase_ascii s else s and last = String.length s - String.length text in
   if text = "" then true else if at_start then last >= 0 && stands text (String.length text) 0 s 0 else found text s last 0
 
 let compile ?(options = "") pattern =
+  Pace.now ();
   String.iter (function 'i' | 'm' | 's' | 'x' | 'u' -> () | c -> Refused.refuse 51108 "invalid flag in regex options: %c" c) options;
   if String.contains pattern '\000' then Refused.refuse 51109 "Regular expression cannot contain a null byte";
   let regex = Regex.parse ~options pattern in
@@ -381,7 +403,7 @@ let prefix t = match t.regex.node with Seq (At Start :: Text s :: rest) -> Some 
 let run t ~from text =
   let length = String.length text in
   { steps = t.steps; text; length; from; start = from; memos = t.memos; memory = (if t.numbers = 0 then [||] else Array.make (t.numbers + 30) (-1)); top = t.numbers;
-    base = t.numbers; extra = 0; left = patience + (16 * length); failed = Bytes.empty }
+    base = t.numbers; extra = 0; left = patience + (16 * length); rest = patience + (16 * length) - 5_000; failed = Bytes.empty }
 
 (* where the first match ends, or -1 *)
 let search t r =
@@ -393,7 +415,11 @@ let search t r =
   in
   from r.from
 
-let matches t text = match t.plain with Some plain -> has_text plain text | None -> search t (run t ~from:0 text) >= 0
+let is_ascii text = String.for_all (fun c -> c < '\128') text
+
+let matches t text =
+  let tried () = search t (run t ~from:0 text) >= 0 in
+  match t.plain with Some plain -> has_text plain text || (plain.only_ascii && (not (is_ascii text)) && tried ()) | None -> tried ()
 
 let exec t ~from text =
   let r = run t ~from text in

@@ -11,11 +11,12 @@
 
 type t
 
-val compile : ?alone:bool -> Bson.t -> t
+val compile : ?alone:bool -> ?scored:bool -> Bson.t -> t
 (** [alone] is false for an order that comes behind another one, as inside of the partitions of a window.
+    @param scored the documents can have a score, see {!Scored}, and be sorted by [{$meta: "textScore"}]
     @raise Refused.Refused for a direction other than 1 and -1, and for a name that is none *)
 
-val of_find : Bson.t -> t
+val of_find : ?scored:bool -> Bson.t -> t
 (** The [sort] of a query, which may also be [{$natural: 1}], as the documents lie in the collection, or [{$natural: -1}]. *)
 
 val none : t
@@ -51,3 +52,6 @@ val sort_by : ?limit:int -> t -> ('a -> Bson.t) -> 'a Seq.t -> 'a list
 
 val key : t -> Bson.t -> Bson.t list
 val compare_keys : t -> Bson.t list -> Bson.t list -> int
+
+val prefix : t -> Bson.t list -> int
+(** For {!Merge_sort.by}: what comes first by {!compare_keys} has none that is larger. *)

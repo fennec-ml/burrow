@@ -9,6 +9,9 @@
 val of_spec : Bson.t -> string * Bson.t
 (** The name of a stage and what it is given. The name is one that MongoDB knows. *)
 
+val check_length : Bson.t list -> unit
+(** No pipeline has more than 1000 stages. *)
+
 (** {2 One document for each} *)
 
 type change = {
@@ -34,11 +37,7 @@ val count : Bson.t -> Flow.stage
 
     These are given how many documents are wanted, if that is known, and hold no more than twice as many. *)
 
-val sort : Bson.t -> string list * (int option -> Flow.stage)
+val sort : ?vars:Expr.vars -> Bson.t -> string list * (int option -> Flow.stage)
 (** With the paths that it sorts by. *)
 
 val sample : Bson.t -> Flow.stage
-
-val geo_near : ?vars:Expr.vars -> ?indexes:Key.spec list -> Bson.t -> Bson.t * (int option -> Flow.stage)
-(** With a selector for the documents that count. If the spec has no [key], the only one of the [indexes] that is for places tells
-    where these are; it is looked for when the stage is made. *)

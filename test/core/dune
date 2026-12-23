@@ -5,9 +5,12 @@
   test_diff
   test_fanout
   test_hearer
+  test_limits
   test_live
   test_routes
   test_minimongo
+  test_paths
+  test_indexes
   test_places
   test_ejson
   test_url

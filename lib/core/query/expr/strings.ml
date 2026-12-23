@@ -19,15 +19,18 @@ let text op = function
   | v -> needs 16007 op "a string" v
 
 let concat op env terms =
-  let rec texts = function
+  let[@tail_mod_cons] rec texts = function
     | [] -> []
     | t :: rest -> (
       match value env t with
       | Bson.String s -> s :: texts rest
       | v when nothing v -> raise_notrace Exit
-      | v -> needs 16702 op "strings" v)
+      | v -> (needs [@tailcall false]) 16702 op "strings" v)
   in
-  match texts terms with l -> str (String.concat "" l) | exception Exit -> Null
+  match texts terms with
+  | [ s ] -> str s
+  | l -> check_text (List.fold_left (fun n s -> n + String.length s) 0 l); str (String.concat "" l)
+  | exception Exit -> Null
 
 let changed f = unary (fun op v -> str (f (text op v)))
 let any_case = binary (fun op a b -> let a = String.uppercase_ascii (text op a) in sign (String.compare a (String.uppercase_ascii (text op b))))
@@ -64,8 +67,7 @@ let by_points op s first size =
   if length < 0 then needs 34454 op "a length" size;
   if from < 0 then needs 34455 op start first;
   let first = Text.offset s from in
-  let rest = String.sub s first (String.length s - first) in
-  String.sub rest 0 (Text.offset rest length)
+  String.sub s first (Text.offset ~from:first s length - first)
 
 (* ---- searching ---------------------------------------------------------------------- *)
 
@@ -132,10 +134,33 @@ let split c =
       if nothing (value env by) || nothing v then Null
       else match v with String s -> pieces s (places env s) | v -> needs 40085 c.op "a string to split" v)
 
+(* the same for a text, of which there can be millions, without a list of them *)
+let replaced_text s sub ~all by =
+  let b = Buffer.create (String.length s) and length = String.length s in
+  let rec go n at =
+    Pace.at n;
+    match if n = 0 || all then Text.index s sub ~from:at ~until:length else -1 with
+    | -1 -> Buffer.add_substring b s at (length - at)
+    | first ->
+      Buffer.add_substring b s at (first - at);
+      check_text (Buffer.length b + String.length by);
+      Buffer.add_string b by;
+      go (n + 1) (first + String.length sub)
+  in
+  go 0 0;
+  Buffer.contents b
+
 let replaced s places by =
   let b = Buffer.create (String.length s) in
   let until at next = Buffer.add_substring b s at (next - at) in
-  let last = List.fold_left (fun at groups -> let first, last = groups.(0) in until at first; Buffer.add_string b by; last) 0 places in
+  let one at groups =
+    let first, last = groups.(0) in
+    until at first;
+    check_text (Buffer.length b + String.length by);
+    Buffer.add_string b by;
+    last
+  in
+  let last = List.fold_left one 0 places in
   until last (String.length s);
   Buffer.contents b
 
@@ -154,8 +179,10 @@ let replace ~all c =
       check 10503904 input;
       (match what with Regex _ -> () | v -> check 10503903 v);
       check 10503902 by;
-      match (input, by) with
-      | String s, String by when not (nothing what) -> str (replaced s (match places env s with first :: _ when not all -> [ first ] | l -> l) by)
+      match (input, what, by) with
+      | _ when nothing what -> Null
+      | String s, String sub, String by when sub <> "" -> str (replaced_text s sub ~all by)
+      | String s, _, String by -> str (replaced s (match places env s with first :: _ when not all -> [ first ] | l -> l) by)
       | _ -> Null)
 
 (* ---- trimming --------------------------------------------------------------------------- *)

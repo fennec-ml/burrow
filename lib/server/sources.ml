@@ -38,15 +38,15 @@ let collection_stats ask name spec =
     ([ ("ns", Bson.str ns); ("host", String (Status.host ask)); ("localTime", Answer.now ()) ]
     @ part "latencyStats" (fun _ -> latency) @ part "storageStats" storage @ part "count" count @ part "queryExecStats" (fun _ -> scans))
 
-let index_stats ask name spec =
+let index_stats (ask : Ask.t) name spec =
   if spec <> Bson.Document [] then Refused.refuse 28803 "The $indexStats stage specification must be an empty object";
-  let since = Bson.Date (Int64.of_float (Status.started *. 1000.)) in
-  let one spec =
-    Bson.doc
-      [ ("name", Option.get (Bson.get spec "name")); ("key", Option.get (Bson.get spec "key")); ("host", String (Status.host ask));
-        ("accesses", Bson.doc [ ("ops", Int64 0L); ("since", since) ]); ("spec", spec) ]
+  let one c spec =
+    let name = Option.value ~default:"" (Bson.get_string spec "name") in
+    let { Index_uses.ops; since } = Index_uses.of_ ask.server.uses ~collection:(Engine.uuid c) name in
+    let accesses = Bson.doc [ ("ops", Int64 (Int64.of_int ops)); ("since", Date (Int64.of_float (since *. 1000.))) ] in
+    Bson.doc [ ("name", String name); ("key", Option.get (Bson.get spec "key")); ("host", String (Status.host ask)); ("accesses", accesses); ("spec", spec) ]
   in
-  match Ask.existing ask name with Some (_, c) -> List.map one (Indexes.described c) | None -> []
+  match Ask.existing ask name with Some (_, c) -> List.map (one c) (Indexes.described c) | None -> []
 
 (* a plan is made in no time, and none is kept *)
 let plan_stats ask name spec =
@@ -77,9 +77,17 @@ let session_fields = Fields.(make [ ("users", Each (Part Sessions.user_fields));
 let sessions ask name spec =
   is_object name 14 spec;
   Fields.check_all session_fields name spec;
-  Sessions.listed ask ~all:(Fields.flag spec "allUsers")
+  let all = Fields.flag spec "allUsers" and users = Fields.list spec "users" in
+  if all && users <> [] then Refused.refuse 12 "%s may not specify {allUsers:true} and {users:[...]} at the same time" name;
+  Sessions.listed ask ~all ~users
 
 (* ---- all of them --------------------------------------------------------------------------------------------- *)
+
+(* the stages of a view come before it *)
+let of_the_collection ask stage name =
+  match Ask.existing ask name with
+  | Some (_, c) when Engine.is_view c -> Refused.refuse 40602 "%s is only valid as the first stage in a pipeline" stage
+  | _ -> ()
 
 let of_ (ask : Ask.t) ?vars collection stages =
   match (stages, collection) with
@@ -93,7 +101,7 @@ let of_ (ask : Ask.t) ?vars collection stages =
   | Document [ ("$listSessions", spec) ] :: rest, Some "system.sessions" when ask.db = "config" -> Some (List.to_seq (sessions ask "$listSessions" spec), rest)
   | Document [ ("$listSessions", _) ] :: _, _ -> refuse_place "$listSessions may only be run against config.system.sessions"
   | Document [ ("$collStats", spec) ] :: rest, Some name -> Some (Seq.return (collection_stats ask name spec), rest)
-  | Document [ ("$indexStats", spec) ] :: rest, Some name -> Some (List.to_seq (index_stats ask name spec), rest)
-  | Document [ ("$planCacheStats", spec) ] :: rest, Some name -> plan_stats ask name spec; Some (Seq.empty, rest)
-  | Document [ ("$listSearchIndexes", _) ] :: _, _ -> Refused.refuse 31082 "Burrow has no search indexes"
+  | Document [ (("$indexStats" as stage), spec) ] :: rest, Some name -> of_the_collection ask stage name; Some (List.to_seq (index_stats ask name spec), rest)
+  | Document [ (("$planCacheStats" as stage), spec) ] :: rest, Some name -> of_the_collection ask stage name; plan_stats ask name spec; Some (Seq.empty, rest)
+  | Document [ ("$listSearchIndexes", _) ] :: _, _ -> Indexes.search ask
   | _ -> None

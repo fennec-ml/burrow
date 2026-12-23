@@ -107,7 +107,7 @@ let rec figures ~asked v =
       | Document _ as v -> figures ~asked:false v
       | v -> wrong "Element of \"geometries\" must be an object, instead got type %s: %s" (Schema.type_name v) (shown v)
     in
-    List.concat (parts "GeometryCollection geometries" part (Bson.get v "geometries"))
+    List.concat_map Fun.id (parts "GeometryCollection geometries" part (Bson.get v "geometries"))
   | _ -> wrong "unknown GeoJSON type: %s" (shown v)
 
 let kinds = [ "Point"; "LineString"; "Polygon"; "MultiPoint"; "MultiLineString"; "MultiPolygon"; "GeometryCollection" ]

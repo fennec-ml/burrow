@@ -1,11 +1,11 @@
 ; What the C in lib/raw says is what the OCaml in lib/core says: about any value, and any selector.
 
 (tests
- (names test_raw)
+ (names test_deep test_raw)
  (package burrow)
  (flags
   (:standard -open Burrow_core -open Burrow_raw))
- (libraries burrow burrow.core burrow_raw burrow_lmdb hunt.unit unix)
+ (libraries burrow burrow.core burrow_raw burrow_lmdb hunt.unit random_places unix)
  (preprocess
   (pps hunt.ppx)))
 

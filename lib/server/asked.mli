@@ -2,16 +2,23 @@
 
     {[
       let asked = Asked.of_command ask in
-      Stages.find asked.looks_for (Asked.plan ask asked)
+      Stages.summary (Asked.stages asked (Asked.plan ask asked))
     ]} *)
 
 open Burrow
 
+type purpose =
+  | Find
+  | Count
+  | Change of { change : Stages.change; returns : bool  (** the document comes out, as with [findAndModify] *) }
+
 type t = {
+  purpose : purpose;
   base : (Engine.t * Engine.collection) option;  (** where it looks: below all views, and [None] if there is no such collection *)
   looks_for : Stages.asked;
   selector : Bson.t;  (** with what the index asks that was named *)
   staged : Staged.t option;  (** if it is done as a pipeline: an [aggregate], and whatever reads a view *)
+  near : bool;  (** a pipeline that begins with [$geoNear], which is a search in an order of its own *)
   rest : Bson.t list;  (** the stages behind *)
   output : Bson.t option;  (** the last one, if it writes what comes out *)
 }
@@ -21,12 +28,12 @@ val of_command : Ask.t -> t
     @raise Query.Refused.Refused if there is something wrong with it *)
 
 val of_statement : Ask.t -> Bson.t -> t
-(** Of one of an [update] or a [delete]. *)
+(** Of one of an [update], or of a [delete], which has no ["u"]. *)
 
 val writes : Bson.t -> bool
 (** Whether a stage writes what comes out. *)
 
-val is_multi : Bson.t -> bool
-(** Whether such a statement is about all that match. *)
-
 val plan : Ask.t -> t -> Stages.plan option
+
+val stages : t -> ?work:Stages.work -> Stages.plan option -> Stages.t
+(** As MongoDB would say it. *)

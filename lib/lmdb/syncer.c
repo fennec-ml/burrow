@@ -26,7 +26,7 @@
 
 #include "env.h"
 
-enum { PART = 16384, PAUSE = 100 /* milliseconds */ };
+enum { PART = 16384, PAUSE = 100, PATIENCE = 5000 /* milliseconds */ };
 
 typedef struct { uint64_t kind; burrow_state state; uint64_t sum; } record;
 
@@ -125,17 +125,17 @@ static int64_t milliseconds(void) {
   return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-/* Waits to be woken, but no longer than that, by a clock that nobody sets. */
-static void nap(burrow_env *b, int64_t ms) {
+/* Waits to be woken, but no longer than that, by a clock that nobody sets. Says whether it was woken. */
+static int nap(burrow_env *b, int64_t ms) {
   struct timespec t = { ms / 1000, ms % 1000 * 1000000 };
 #ifdef __APPLE__
-  pthread_cond_timedwait_relative_np(&b->wake, &b->mutex, &t);
+  return pthread_cond_timedwait_relative_np(&b->wake, &b->mutex, &t) != ETIMEDOUT;
 #else
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
   t.tv_sec += now.tv_sec + (now.tv_nsec + t.tv_nsec) / 1000000000;
   t.tv_nsec = (now.tv_nsec + t.tv_nsec) % 1000000000;
-  pthread_cond_timedwait(&b->wake, &b->mutex, &t);
+  return pthread_cond_timedwait(&b->wake, &b->mutex, &t) != ETIMEDOUT;
 #endif
 }
 
@@ -145,6 +145,8 @@ static void unpin(burrow_env *b) {
   b->pinned = 0;
 }
 
+/* There may be thousands of databases in which nobody writes for hours, so the thread ends when there was nothing to do for a
+   while. The next one who writes finds that nothing is pinned, and starts another. */
 static void *syncing(void *env) {
   burrow_env *b = env;
   int64_t since = 0;
@@ -156,9 +158,10 @@ static void *syncing(void *env) {
     const int64_t left = since + PAUSE - milliseconds();
     if (!wanted && !unsaved) {
       b->asleep = 1;
-      pthread_cond_wait(&b->wake, &b->mutex);
+      const int woken = nap(b, PATIENCE);
       b->asleep = 0;
       since = milliseconds();
+      if (!woken && !b->stop && !b->pinned && b->wanted <= synced(b)) { b->life = OVER; break; }
     } else if (!wanted && left > 0) {
       nap(b, left);
     } else {
@@ -175,12 +178,13 @@ static void *syncing(void *env) {
 
 static int start(burrow_env *b) {
   sigset_t all, before;
-  if (b->running) return 0;
+  if (b->life == RUNNING) return 0;
+  if (b->life == OVER) pthread_join(b->thread, NULL);
   sigfillset(&all);
   pthread_sigmask(SIG_SETMASK, &all, &before);
   const int rc = pthread_create(&b->thread, NULL, syncing, b);
   pthread_sigmask(SIG_SETMASK, &before, NULL);
-  b->running = !rc;
+  b->life = rc ? NONE : RUNNING;
   return rc;
 }
 
@@ -252,16 +256,17 @@ int burrow_syncer_wait(burrow_env *b, uint64_t id) {
   return rc;
 }
 
-int burrow_syncer_stop(burrow_env *b) {
+int burrow_syncer_stop(burrow_env *b, int wanted) {
   int rc = 0;
-  if (b->running) {
+  if (b->life != NONE) {
     pthread_mutex_lock(&b->mutex);
-    if (b->syncs) rc = wait_for(b, b->written);
+    if (b->syncs && wanted) rc = wait_for(b, b->written);
     b->stop = 1;
     pthread_cond_signal(&b->wake);
     pthread_mutex_unlock(&b->mutex);
     pthread_join(b->thread, NULL);
-    b->running = b->stop = 0;
+    b->life = NONE;
+    b->stop = 0;
   }
   if (b->pin) mdb_txn_abort(b->pin);
   if (b->next) mdb_txn_abort(b->next);
@@ -324,6 +329,8 @@ static int first_of_all(burrow_env *b) {
   memset(&s->recorder, 0, sizeof s->recorder);
   atomic_store(&s->syncs, 0);
   atomic_store(&s->error, 0);
+  atomic_store(&s->waits, 0);
+  atomic_store(&s->giving, 0);
   data = open_in(b->dir, "data.mdb", 0);
   if (data < 0 ? errno == ENOENT : burrow_state_none(data)) {
     if (data >= 0) close(data);
@@ -361,12 +368,18 @@ static int gate(burrow_env *b, short type) {
 }
 
 int burrow_syncer_enter(burrow_env *b) {
-  if (!b->file) {
-    const int file = open_in(b->dir, "sync.mdb", O_CREAT);
-    if (file < 0) return errno;
-    b->file = file;
+  for (;;) {
+    struct stat s;
+    if (!b->file) {
+      const int file = open_in(b->dir, "sync.mdb", O_CREAT);
+      if (file < 0) return errno;
+      b->file = file;
+    }
+    const int rc = gate(b, F_WRLCK);
+    if (rc || fstat(b->file, &s) || s.st_nlink) return rc;
+    close(b->file); /* it was removed while we waited */
+    b->file = 0;
   }
-  return gate(b, F_WRLCK);
 }
 
 void burrow_syncer_leave(burrow_env *b) { if (b->file) gate(b, F_UNLCK); }

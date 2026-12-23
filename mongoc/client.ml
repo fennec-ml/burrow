@@ -16,10 +16,11 @@ let patience = 2.
 let in_time limit job wait =
   Eio.Fiber.first wait (fun () ->
       Eio_unix.sleep limit;
-      if Raw.waits job then unreachable "all connections were busy for too long";
+      if Raw.take_back job then unreachable "all connections were busy for too long";
       Eio.Fiber.await_cancel ())
 
 let connect ~sw address =
+  Result.iter_error invalid_arg (Url.parse address);
   Raw.init ();
   let pool = try Eio_unix.run_in_systhread ~label:"mongodb" (fun () -> Raw.open_ address) with Failure why -> unreachable why in
   let ask = match Raw.queue_time pool with 0 -> Inbox.ask ?around:None | ms -> Inbox.ask ~around:(in_time (float ms /. 1000.)) in
@@ -46,9 +47,9 @@ let number d name = Option.value ~default:0 (Bson.get_int d name)
 let list d name = Option.value ~default:[] (Bson.get_list d name)
 let refusal d = Query.Refused.Refused (number d "code", Option.value ~default:"the server does not say why" (Bson.get_string d "errmsg"))
 
-(* what it says of single writes is part of the answer *)
-let understood t (o : Raw.outcome) =
-  let answer = Codec.decode o.answer in
+(* What it says of single writes is part of the answer. A transaction can be done again as long as its end is not in doubt, also if
+   it was a new connection that broke at once, of which libmongoc says no more than that. *)
+let understood t ~within ({ answer; _ } as o : Raw.outcome) =
   heard t (stamp answer "operationTime");
   let error =
     match (o.whose, Bson.get answer "writeConcernError") with
@@ -58,14 +59,15 @@ let understood t (o : Raw.outcome) =
     | 1, _ -> Some (Query.Refused.Refused (o.code, o.why))
     | whose, _ -> Some (Unreachable { why = o.why; maybe_done = whose = 3 })
   in
-  let again = List.mem (Bson.String "TransientTransactionError") (list answer "errorLabels") in
+  let says label = List.mem (Bson.String label) (list answer "errorLabels") in
+  let again = says "TransientTransactionError" || (within && o.whose <> 3 && says "RetryableError") in
   match error with None -> answer | Some e -> raise (if again then Burrow_db.Driver.Try_again e else e)
 
 (* ---- commands -------------------------------------------------------------------------------------- *)
 
-type way = { t : t; place : Raw.place; over : bool ref (* the transaction it is part of *) }
+type way = { t : t; place : Raw.place; within : bool; over : bool ref (* the transaction it is part of *) }
 
-let any t = { t; place = Anywhere; over = ref false }
+let any t = { t; place = Anywhere; within = false; over = ref false }
 
 let sent way f = if !(way.over) then unreachable "the transaction is over" else try f way.place with Failure why -> unreachable why
 let leave way = match way.place with More cursor -> Raw.forget way.t.pool cursor | Anywhere | Within _ -> ()
@@ -73,7 +75,7 @@ let leave way = match way.place with More cursor -> Raw.forget way.t.pool cursor
 let send way kind ~db bson =
   let o = sent way (fun place -> way.t.ask (Raw.command way.t.pool place kind db bson)) in
   let rest = Option.map (fun cursor -> { way with place = More cursor }) o.cursor in
-  match understood way.t o with
+  match understood way.t ~within:way.within o with
   | answer -> (answer, rest)
   | exception e -> Option.iter leave rest; raise e
 
@@ -125,11 +127,11 @@ type transaction = { raw : Raw.transaction; way : way }
 
 let begin_ t =
   match Raw.begin_ t.pool with
-  | raw -> { raw; way = { t; place = Within raw; over = ref false } }
+  | raw -> { raw; way = { t; place = Within raw; within = true; over = ref false } }
   | exception Failure why -> unreachable why
 
 let within tx = tx.way
 
 let ending tx f = sent tx.way (fun _ -> tx.way.over := true; f tx.raw)
-let commit tx = understood tx.way.t (ending tx (fun raw -> Inbox.ask (Raw.commit raw)))
+let commit tx = understood tx.way.t ~within:true (ending tx (fun raw -> Inbox.ask (Raw.commit raw)))
 let abort tx = ending tx Raw.abort

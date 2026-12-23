@@ -4,7 +4,7 @@ let missing = Fold.missing
 let nothing = Fold.nothing
 let or_null = Fold.or_null
 
-type env = { root : Bson.t; slots : Bson.t array }
+type env = { root : Bson.t; slots : Bson.t array; mutable turns : int }
 type t = Constant of Bson.t | Computed of (env -> Bson.t)
 type vars = (string * Bson.t ref) list
 type frame = { mutable size : int; mutable failed : exn option; mutable used : t list }
@@ -51,16 +51,52 @@ let elements code op : Bson.t -> Bson.t list = function Array l -> l | v -> need
 (* a number for a place or a size: [code] if it is none, and the next one if it is not whole or has more than 32 bits *)
 let small code op what v = match Num.to_int32 v with Some n -> n | None -> needs (if Num.is_number v then code + 1 else code) op what v
 
+(* ---- how large a value may get -------------------------------------------------- *)
+
+let room = 100 * 1024 * 1024
+
+let rec spend op left (v : Bson.t) =
+  let left = left - 16 in
+  let left =
+    match v with
+    | String s | Symbol s | Code s | Binary { data = s; _ } -> left - String.length s
+    | Array l -> spend_elements op left l
+    | Document d -> spend_fields op left d
+    | _ -> left
+  in
+  if left < 0 then refuse 146 "%s would use too much memory and cannot spill" op;
+  left
+
+(* others go on after some thousand elements *)
+and spend_elements op left = function
+  | [] -> left
+  | v :: rest ->
+    if left land 0xffff < 16 then Pace.now ();
+    spend_elements op (spend op left v) rest
+
+and spend_fields op left = function [] -> left | (name, v) :: rest -> spend_fields op (spend op (left - String.length name) v) rest
+
+let check_text n = if n >= Limits.largest then refuse 10334 "text too large: %d bytes" n
+
 (* ---- constants --------------------------------------------------------------- *)
 
 let value env = function Constant v -> v | Computed f -> f env
 let is_constant = function Constant _ -> true | Computed _ -> false
-let nowhere = { root = missing; slots = [||] }
+let nowhere = { root = missing; slots = [||]; turns = 0 }
+
+let turn env =
+  env.turns <- env.turns + 1;
+  Pace.at env.turns
 
 (* [f], worked out once if it only needs constants. If it fails it does so whenever somebody asks. *)
 let prepared terms f =
   if List.for_all is_constant terms then
-    match f nowhere with result -> fun _ -> result | exception ((Refused _ | Exit) as e) -> fun _ -> raise_notrace e
+    match f nowhere with
+    | result -> fun _ -> result
+    | exception ((Refused _ | Exit) as e) ->
+      (* it may be that the work is to end, which says nothing about the expression *)
+      Pace.now ();
+      fun _ -> raise_notrace e
   else f
 
 (* MongoDB computes most of what is constant before it looks at a document, and refuses the whole query if that fails: also where
@@ -169,14 +205,17 @@ let part = List.assoc_opt
 let get = List.assoc
 let need c code name parts = match part name parts with Some a -> a | None -> refuse code "%s needs '%s'" c.op name
 
-(* What is given by name is read in the order it is written in. Some look for what they need before they read anything. *)
+(* What is given by name is read in the order it is written in. Those that look for what they need before they read anything have an
+   order of their own. *)
 let named_by ?needed read c ~not_object ~unknown names =
   let check (name, _) = if not (List.mem name names) then refuse unknown "%s has no '%s'" c.op name in
-  match c.arg with
-  | Document parts ->
-    Option.iter (fun needed -> List.iter check parts; List.iter (fun (code, name) -> ignore (need c code name parts)) needed) needed;
-    List.map (fun (name, e) -> check (name, e); (name, read name e)) parts
-  | v -> needs not_object c.op "an object" v
+  match (c.arg, needed) with
+  | Document parts, None -> List.map (fun (name, e) -> check (name, e); (name, read name e)) parts
+  | Document parts, Some needed ->
+    List.iter check parts;
+    List.iter (fun (code, name) -> ignore (need c code name parts)) needed;
+    List.filter_map (fun name -> Option.map (fun e -> (name, read name e)) (part name parts)) names
+  | v, _ -> needs not_object c.op "an object" v
 
 let named ?needed c = named_by ?needed (fun _ -> build c) c
 let unread ?(needed = []) c = named_by ~needed (fun _ e -> e) c

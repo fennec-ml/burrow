@@ -5,7 +5,7 @@ type t = { plan : plan; look : Effort.look option }
 
 let on_scan : (string -> selector:Bson.t -> unit) ref = ref (fun _ ~selector:_ -> ())
 
-(* ---- choosing ------------------------------------------------------------------------------------- *)
+(* ---- what there is to choose from ------------------------------------------------------------------ *)
 
 let table records (s : Catalog.index Plan.scan) = match s.source with Records -> records | Entries i -> i.table
 
@@ -35,15 +35,42 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) records : _ Plan.co
     estimate = estimate w.txn records;
     costs = { lying = 5; fetched = 15; placed = 0; sorted = 60 } }
 
-let insisting (w : _ Catalog.work) (c : Catalog.collection) name (all : _ Plan.collection) =
+(* ---- an index that somebody insists on ---------------------------------------------------------------- *)
+
+(* or nothing for that of the ids, by which the documents lie *)
+let named (w : _ Catalog.work) (c : Catalog.collection) (all : _ Plan.collection) name =
   let id_index = match Catalog.kind w c with Clustered { name; _ } -> name | _ -> Key.id.name in
-  let indexes = List.filter (fun (i : Catalog.index) -> String.equal i.spec.name name && not i.spec.hidden) all.indexes in
-  let by_id = all.by_id && String.equal name id_index in
-  if indexes = [] && not by_id then Refused.refuse 2 "hint provided does not correspond to an existing index";
-  { all with indexes; by_id; insisted = indexes <> [] }
+  match List.find_opt (fun (i : Catalog.index) -> String.equal i.spec.name name && not i.spec.hidden) all.indexes with
+  | None when not (all.by_id && String.equal name id_index) -> Refused.refuse 2 "hint provided does not correspond to an existing index"
+  | found -> found
+
+let insisting (index : Catalog.index option) selector (all : _ Plan.collection) =
+  match index with
+  | None -> { all with indexes = [] }
+  | Some { spec = { kind = Wildcard; _ }; _ } ->
+    (* It has no entries here. What it could find in MongoDB is found among all documents. *)
+    if Option.fold ~none:false ~some:(List.for_all (String.equal "_id")) (Matcher.fields selector) then Refused.refuse 291 "No query solutions";
+    { all with indexes = []; by_id = false }
+  | Some i -> { all with indexes = [ i ]; by_id = false; insisted = true }
+
+let from_key_to_key (index : Catalog.index option) ~min ~max : Plan.range =
+  let spec, longest = match index with Some i -> (i.spec, Index.whole (Entries i)) | None -> (Key.id, Index.whole Records) in
+  let key v =
+    if spec.kind <> Ordered || List.map fst (Bson.fields v) <> List.map (fun (f : Key.field) -> f.name) spec.fields then
+      Refused.refuse 51174 "The index chosen is not compatible with min/max";
+    let key = Key.key spec (List.map snd (Bson.fields v)) in
+    if String.length key > longest then Refused.refuse 72 "min and max can have no more than %d bytes in Burrow" longest;
+    key
+  in
+  let lo = Option.fold ~none:"" ~some:key min and hi = Option.map key max in
+  if Option.fold ~none:false ~some:(fun hi -> String.compare hi lo <= 0) hi then
+    Refused.refuse 51175 "The value provided for min() does not come before the value provided for max() in the hinted index";
+  { lo; hi }
+
+(* ---- making a plan ------------------------------------------------------------------------------------- *)
 
 let shown plan = Plan.map about plan
-let again (w : _ Catalog.work) (c : Catalog.collection) plan = { plan; look = Option.map (fun effort -> Effort.look effort c.name (shown plan)) w.effort }
+let again (w : _ Catalog.work) (c : Catalog.collection) plan = { plan; look = Option.map (fun effort -> Effort.look effort ~uuid:c.uuid c.name (shown plan)) w.effort }
 
 let instead (w : _ Catalog.work) way plan =
   match (w.effort, way.look) with
@@ -52,13 +79,27 @@ let instead (w : _ Catalog.work) way plan =
 
 let plan (w : _ Catalog.work) (c : Catalog.collection) records selector order ~reading ~wanted =
   let all = collection w c records in
-  let all = match w.hint with Some (name, index) when String.equal name c.name -> insisting w c index all | _ -> all in
-  Index.fitting (Plan.choose all selector order ~reading ~wanted)
+  let choose all = Index.fitting (Plan.choose all selector order ~reading ~wanted) in
+  match w.hint with
+  | Some { on; index; min; max } when String.equal on c.name ->
+    if Sorter.natural order then Refused.refuse 2 "index hint not allowed with $natural sort order";
+    let index = named w c all index in
+    if min = None && max = None then choose (insisting index selector all)
+    else
+      let range = from_key_to_key index ~min ~max in
+      { (Plan.within (fun _ -> range) (choose (insisting index selector all))) with whole = false }
+  | _ -> choose all
 
 let choose w (c : Catalog.collection) records selector order ~reading ~wanted =
   let plan = plan w c records selector order ~reading ~wanted in
   if plan.whole then !on_scan c.name ~selector:(Matcher.source selector);
   again w c plan
+
+let toward w (c : Catalog.collection) records ~index selector =
+  let there = List.find_opt (fun (i : Catalog.index) -> String.equal i.spec.name index && Catalog.usable w i) c.indexes in
+  match Option.bind there (Plan.towards (collection w c records) selector) with
+  | Some plan -> again w c plan
+  | None -> Refused.refuse 175 "query plan killed :: index '%s' dropped" index
 
 let explain w c records plan = Plan.explain (collection w c records) plan
 
@@ -97,9 +138,9 @@ let scan txn records ?at_once { plan; look } =
   let tell look scan = Effort.read look (passed plan (Scan.passed scan)) ~documents:(Scan.documents scan) in
   Store.scan txn ~records ~how:{ once; each = 0; whole } ?at_once ?ending:(Option.map tell look) (List.map (part records) parts)
 
-let nearest txn records ~at_once { look; _ } (n : Catalog.index Plan.nearest) centre =
+let nearest txn records ~at_once ?behind { look; _ } (n : Catalog.index Plan.nearest) centre =
   let way : Near.way =
-    { table = n.index.table; begins = n.begins; values = n.beside; frame = n.frame; points = n.points; once = n.again; whole = Index.whole (Entries n.index) }
+    { table = n.index.table; begins = n.begins; values = n.beside; frame = n.frame; points = n.points; once = n.again; whole = Index.whole (Entries n.index); behind }
   in
   let tell look near = Effort.read look [| Near.keys near |] ~documents:(Near.documents near) in
   Store.nearest txn ~records ~at_once ?ending:(Option.map tell look) way centre

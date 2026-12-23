@@ -3,15 +3,32 @@
 
 type t = private { name : string; index : int;  (** -1 unless [name] is a number *) rest : t option }
 
-val parse : string -> t
+val parse : ?digits:bool -> string -> t
+(** [digits] makes a number of whatever consists of them: then [01] does not name a field where there is an array, but an element
+    that none has. *)
+
+val of_name : string -> t
+(** The field with this very name, dots and all. *)
+
 val to_string : t -> string
 
 val unnumbered : t -> t
 (** The same path, where a number is nothing but the name of a field, as in an expression. *)
 
-val names : string -> string list
+val is_longer : string -> than:int -> bool
+(** Whether it has more names. *)
+
+val most : int
+(** So many names a path may have where MongoDB computes with it: 200. *)
+
+val check_length : string -> unit
+(** In an update and in an index it may have 255.
+    @raise Refused.Refused for more *)
+
+val names : ?most:int -> string -> string list
 (** The parts of a path that a projection, a sort or a stage names.
-    @raise Refused.Refused for the names MongoDB does not allow there: empty ones, and those that begin with [$] *)
+    @param most how many there may be, {!val:most} if it is not given
+    @raise Refused.Refused for more of them, and for names that MongoDB does not allow there: empty ones, and those that begin with [$] *)
 
 val check_name : string -> unit
 (** The same for one name. *)
@@ -26,10 +43,10 @@ val exists : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -
 (** [exists path ~open_last ~missing test doc]: whether [test] holds for some value at the path. [open_last] also offers the
     elements of an array found there. [missing] answers for a document without the field. *)
 
-val position : t -> missing:int -> at_end:(opened:bool -> Bson.t -> int) -> Bson.t -> int
-(** Which element of the first array on the way leads to what is asked for, where {!exists} says only whether one does. An
-    array that the path goes into by a number does not count. [at_end] says it of the value at the end, [opened] unless a
-    number led there, and [missing] of a document without the field. *)
+val position : t -> holds:(t -> Bson.t -> bool) -> missing:int -> at_end:(opened:bool -> Bson.t -> int) -> Bson.t -> int
+(** Which element of the first array on the way leads to what is asked for, where {!exists} says only whether one does, as [holds]
+    does with the rest of the path and an element. An array that the path goes into by a number does not count. [at_end] says it of
+    the value at the end, [opened] unless a number led there, and [missing] of a document without the field. *)
 
 val alone : int
 (** It is there, but not in an array. *)
@@ -58,7 +75,14 @@ val tuples : ?sparse:bool -> parallel:int -> t list -> Bson.t -> Bson.t list lis
       a field of its elements *)
 
 val arrays : t -> Bson.t -> int
-(** Where there are arrays on the way: the first bit is for the value behind the first name, and so on. *)
+(** Where there are arrays on the way: the first bit is for the value behind the first name, and so on. Behind the last one that has a
+    bit, an array is everywhere: -1. *)
+
+val bits : int
+(** So many names have one. *)
+
+val last : t -> int
+(** The bit for the value at the end of the path. *)
 
 val empty : Bson.t
 (** Stands for the inside of an empty array, which sorts before null. Compare with [==]: [[[]]] has an ordinary one inside. *)

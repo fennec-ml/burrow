@@ -95,8 +95,14 @@ val choose : 'i collection -> Matcher.t -> Sorter.t -> reading:bool -> wanted:in
 (** [reading] unless the documents only have to be counted; [wanted] is how many are read at most, [max_int] for all.
     @raise Refused.Refused with 291, see [by_distance] *)
 
+val towards : 'i collection -> Matcher.t -> 'i -> 'i t option
+(** By this index from near to far, if it can do that: for who has begun with it and wants more. *)
+
 val map : ('i -> 'j) -> 'i t -> 'j t
 (** The same with something else for each index. *)
+
+val within : ('i scan -> range) -> 'i t -> 'i t
+(** What of its scans lies in a range as well, which can be another for each. *)
 
 val parts : 'i scan -> 'i scan list
 (** One for what is inside of an area, where nobody has to ask, and one for the rest, each with all runs. Mostly there is only the

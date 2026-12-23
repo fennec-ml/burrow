@@ -41,6 +41,11 @@ let last_words log =
   | [] -> String.concat "\n" (List.filteri (fun i _ -> i >= List.length lines - 5) lines)
   | errors -> String.concat "\n" errors
 
+(* In memory, where there is a place for that with room enough. Containers have one of 64 MB, which would soon be full. *)
+let temp_dir () =
+  let shm = "/dev/shm" and room = {|[ -w /dev/shm ] && [ "$(df -Pk /dev/shm | awk 'NR == 2 { print $4 }')" -gt 1000000 ]|} in
+  Filename.temp_dir "mongod-" "" ~temp_dir:(if Sys.file_exists shm && Sys.command room = 0 then shm else Filename.get_temp_dir_name ())
+
 let command pool fields = Inbox.block (Raw.command pool Anywhere Plain "admin" (Codec.encode (Bson.Document fields)))
 
 (* Its own connection, for this is before there is a scheduler. *)
@@ -63,7 +68,7 @@ let make_primary ~temporary ~port ~running ~listening =
       [ ("_id", String "burrow"); ("members", Array [ Document [ ("_id", Int 0); ("host", host) ] ]);
         ("writeConcernMajorityJournalDefault", Bool (not temporary)) ]
   in
-  let answer fields = let o = command pool fields in if o.whose = 0 then Some (Codec.decode o.answer) else None in
+  let answer fields = let o = command pool fields in if o.whose = 0 then Some o.answer else None in
   (* data from before, when it perhaps had another port *)
   let move () =
     match Option.bind (answer [ ("replSetGetConfig", Int 1) ]) (fun a -> Bson.get a "config") with
@@ -101,11 +106,7 @@ let rec start ?dir ?port ?(arguments = []) () =
   let place =
     match dir with
     | Some dir -> if not (Sys.file_exists dir) then Unix.mkdir dir 0o700; dir
-    | None ->
-      (* in memory, where there is such a place *)
-      let shm = "/dev/shm" in
-      let temp_dir = if Sys.file_exists shm && (try Unix.access shm [ W_OK ]; true with Unix.Unix_error _ -> false) then shm else Filename.get_temp_dir_name () in
-      Filename.temp_dir ~temp_dir "mongod-" ""
+    | None -> temp_dir ()
   in
   let chosen = match port with Some p -> p | None -> free_port () in
   let log = Unix.openfile (Filename.concat place "mongod.log") [ O_RDWR; O_APPEND; O_CREAT; O_TRUNC; O_CLOEXEC ] 0o600 in

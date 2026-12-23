@@ -57,10 +57,20 @@ val small : int -> string -> string -> Bson.t -> int
 val as_long : Bson.t -> int64
 (** Of any number, without its fraction. *)
 
+val room : int
+(** The bytes that MongoDB lets the value of an array operator have. *)
+
+val spend : string -> int -> Bson.t -> int
+(** [spend op left v]: what of [left] bytes is left for others, or refused (146). A value that is there in several places counts in
+    each, so that nothing small in memory can be endless to who goes through it. *)
+
+val check_text : int -> unit
+(** The length of a text that is to be made. MongoDB has none of 16 MB (10334). *)
+
 (** {2 Terms} *)
 
-type env = { root : Bson.t; slots : Bson.t array }
-(** The document, and the values that variables have at the moment. *)
+type env = { root : Bson.t; slots : Bson.t array; mutable turns : int }
+(** The document, the values that variables have at the moment, and how many turns all loops have made. *)
 
 type t = Constant of Bson.t | Computed of (env -> Bson.t)
 
@@ -79,6 +89,9 @@ val is_constant : t -> bool
 
 val nowhere : env
 (** No document at all, for what is constant. *)
+
+val turn : env -> unit
+(** To be called for each turn of a loop that computes an expression; see {!Pace}. *)
 
 (** {2 Constants}
 
@@ -151,7 +164,8 @@ val nary : order -> (string -> env -> t list -> Bson.t) -> call -> t
 
 val named : ?needed:(int * string) list -> call -> not_object:int -> unknown:int -> string list -> (string * t) list
 (** The parts of [{$op: {input: …, as: …}}], which are refused with [unknown] if they have another name than these. Those that are
-    [needed] are looked for before any is read, and refused with their number if they are not there. *)
+    [needed] are looked for before any is read, and refused with their number if they are not there; then all are read in the order of
+    the names. *)
 
 val unread : ?needed:(int * string) list -> call -> not_object:int -> unknown:int -> string list -> (string * Bson.t) list
 (** The same as they were written. *)

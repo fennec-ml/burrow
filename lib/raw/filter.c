@@ -1,4 +1,3 @@
-#define _GNU_SOURCE
 #include "filter.h"
 
 #include <math.h>
@@ -51,6 +50,50 @@ static answer among(raw v, value values) {
   return NO;
 }
 
+/* ---- a text in another one ------------------------------------------------------------------- */
+
+static inline uint8_t small(uint8_t c) { return c + ((uint8_t)(c - 'A') < 26 ? 32 : 0); }
+
+/* with [any_case] what is wanted is in small letters */
+static inline int stands(bytes p, bytes wanted, size_t n, int any_case) {
+  while (n > 0 && (any_case ? small(p[n - 1]) : p[n - 1]) == wanted[n - 1]) n--;
+  return n == 0;
+}
+
+/* Of eight places at once the first and the last letter are looked at, and the others only where both fit. The bit in which large
+   letters differ from small ones does not count here; what else that makes equal, [stands] tells apart. */
+static int is_in(bytes p, size_t size, bytes wanted, size_t n, int any_case) {
+  const uint64_t each = 0x0101010101010101ull, bit = any_case ? 32 * each : 0;
+  const uint64_t first = wanted[0] * each | bit, last = wanted[n - 1] * each | bit;
+  bytes end = p + (size - n);
+  for (; end - p >= 7; p += 8)
+    for (uint64_t fit = zeros((load64(p) | bit) ^ first) & zeros((load64(p + n - 1) | bit) ^ last); fit; fit &= fit - 1)
+      if (stands(p + (__builtin_ctzll(fit) >> 3), wanted, n, any_case)) return 1;
+  for (; p <= end; p++)
+    if (stands(p, wanted, n, any_case)) return 1;
+  return 0;
+}
+
+static int is_ascii(bytes p, size_t n) {
+  for (; n >= 8; p += 8, n -= 8)
+    if (load64(p) & 0x8080808080808080ull) return 0;
+  while (n > 0 && p[n - 1] < 0x80) n--;
+  return n == 0;
+}
+
+/* Pattern.plain */
+enum { TEXT, AT_START, ANY_CASE, ONLY_ASCII };
+enum { LONGEST = 256 }; /* a longer one could take long, in a text that is made for it */
+
+static answer has_text(bytes p, size_t size, value plain) {
+  bytes wanted = (bytes)String_val(Field(plain, TEXT));
+  size_t n = string_size(Field(plain, TEXT));
+  int at_start = Bool_val(Field(plain, AT_START)), any_case = Bool_val(Field(plain, ANY_CASE));
+  if (n > LONGEST && !at_start) return MAYBE;
+  if (n == 0 || (n <= size && (at_start ? stands(p, wanted, n, any_case) : is_in(p, size, wanted, n, any_case)))) return YES;
+  return Bool_val(Field(plain, ONLY_ASCII)) && !is_ascii(p, size) ? MAYBE : NO;
+}
+
 /* [pattern] is a Pattern.t: its source, its options, and the text it is if it is plain */
 static answer matches(raw v, value pattern) {
   if (v.type == REGEX) {
@@ -61,12 +104,7 @@ static answer matches(raw v, value pattern) {
   }
   if (v.type != STRING && v.type != SYMBOL) return NO;
   value plain = Field(pattern, 2);
-  if (Is_none(plain)) return MAYBE;
-  value wanted = Field(Some_val(plain), 0);
-  size_t n = string_size(wanted);
-  if (n > text_size(v)) return NO;
-  if (Bool_val(Field(Some_val(plain), 1))) return yes(memcmp(text(v), String_val(wanted), n) == 0);
-  return yes(memmem(text(v), text_size(v), String_val(wanted), n) != NULL);
+  return Is_some(plain) ? has_text(text(v), text_size(v), Some_val(plain)) : MAYBE;
 }
 
 static answer has_type(raw v, value codes) {
@@ -83,46 +121,6 @@ static answer has_size(raw v, intnat size) {
   int found;
   while ((found = next(&r, &f)) == FOUND) size--;
   return found == BROKEN ? MAYBE : yes(size == 0);
-}
-
-/* the number as an integer: cut, or only if it is one */
-static answer integer(raw v, int cut, int64_t *n) {
-  switch (v.type) {
-    case INT32: *n = (int32_t)load32(v.at); return YES;
-    case INT64: *n = (int64_t)load64(v.at); return YES;
-    case DECIMAL: return MAYBE;
-    case DOUBLE: {
-      double f = load_double(v.at);
-      if (!(f >= -0x1p63 && f < 0x1p63) || (!cut && f != trunc(f))) return NO;
-      *n = (int64_t)f;
-      return YES;
-    }
-    default: return NO;
-  }
-}
-
-static answer leaves(raw v, int64_t divisor, int64_t remainder) {
-  int64_t n;
-  answer a = integer(v, 1, &n);
-  return a == YES ? yes((divisor == -1 ? 0 : n % divisor) == remainder) : a;
-}
-
-static answer has_bits(raw v, int set, int all, value at) {
-  bytes data = NULL;
-  uint32_t size = 0;
-  int64_t n = 0;
-  if (v.type == BINARY) {
-    data = v.at + 5, size = v.size - 5;
-  } else {
-    answer a = integer(v, 0, &n);
-    if (a != YES) return a;
-  }
-  for (; at != Val_emptylist; at = Field(at, 1)) {
-    uintnat p = Long_val(Field(at, 0));
-    int bit = data ? p / 8 < size && (data[p / 8] >> (p & 7) & 1) : n >> (p < 63 ? p : 63) & 1;
-    if ((bit == set) != all) return yes(!all);
-  }
-  return yes(all);
 }
 
 static answer holds_all(raw v, value conditions);
@@ -144,8 +142,6 @@ static answer holds(raw v, value c) {
     case Pattern: return matches(v, x);
     case Type: return has_type(v, x);
     case Size: return has_size(v, Long_val(x));
-    case Mod: return leaves(v, Int64_val(x), Int64_val(Field(c, 1)));
-    case Bits: return has_bits(v, Bool_val(x), Bool_val(Field(c, 1)), Field(c, 2));
     case Not: return opposite(holds_all(v, x));
     case Place: return place_in(Field(x, 0), v);
     case Element: {
@@ -180,33 +176,40 @@ static answer holds_all(raw v, value conditions) {
 
 /* ---- at the end of a path, which Path.exists walks alike ---------------------------------------- */
 
-static answer on_path(raw v, value path, value at);
+/* An element that is a document goes on with the number in the path as its own and as the name of a field. Where that happens
+   again and again the ways are more than can be tried, and Path.exists lets them go on together: [forks] is how often it did. */
+enum { FORKS = 4 };
 
-static answer at_end(raw v, value at) {
+static answer on_path(raw v, value path, value at, int forks);
+
+/* one of the elements, or all of it */
+static answer array_at_end(raw v, value at) {
   value c = Field(at, CONDITION);
-  if (v.type != ARRAY || !Bool_val(Field(at, OPENS))) return holds(v, c);
   rest r = inside(v);
   field f;
-  int found;
+  int found = END;
   answer a = NO;
-  while (a != YES && (found = next(&r, &f)) == FOUND) a = either(a, holds(f.value, c));
-  if (a == YES) return YES;
-  return either(found == BROKEN ? MAYBE : a, holds(v, c));
+  if (Bool_val(Field(at, OPENS)))
+    while (a != YES && (found = next(&r, &f)) == FOUND) a = either(a, holds(f.value, c));
+  return a == YES ? YES : either(found == BROKEN ? MAYBE : a, holds(v, c));
 }
 
-static answer in_document(raw doc, value path, value at) {
+static answer in_document(raw doc, value path, value at, int forks) {
   value name = Field(path, 0), more = Field(path, 2);
   raw v;
   switch (lookup(inside(doc), name, &v)) {
-    case FOUND: return Is_some(more) ? on_path(v, Some_val(more), at) : at_end(v, at);
+    case FOUND:
+      if (Is_some(more)) return on_path(v, Some_val(more), at, forks);
+      return v.type == ARRAY ? array_at_end(v, at) : holds(v, Field(at, CONDITION));
     case END: return yes(Bool_val(Field(at, MISSING)));
     default: return MAYBE;
   }
 }
 
-/* a number in the path means that element as well */
-static answer in_array(raw array, value path, value at) {
+/* A number in the path means that element as well. A path that ends with a dot, Path.is_over, leads here and no further. */
+static answer in_array(raw array, value path, value at, int forks) {
   value more = Field(path, 2);
+  if (Is_none(more) && string_size(Field(path, 0)) == 0) return array_at_end(array, at);
   intnat index = Long_val(Field(path, 1)), i = 0;
   rest r = inside(array);
   field f;
@@ -214,20 +217,21 @@ static answer in_array(raw array, value path, value at) {
   answer a = NO;
   for (; a != YES && (found = next(&r, &f)) == FOUND; i++) {
     raw v = f.value;
-    if (v.type == DOCUMENT) a = either(a, in_document(v, path, at));
+    if (i == index && v.type == DOCUMENT && Is_some(more) && ++forks > FORKS) return MAYBE;
+    if (v.type == DOCUMENT) a = either(a, in_document(v, path, at, forks));
     else if (v.type == POINTER) a = MAYBE;
     if (i == index && a != YES) {
       if (Is_none(more)) a = either(a, holds(v, Field(at, CONDITION)));
-      else if (v.type == DOCUMENT || v.type == ARRAY) a = either(a, on_path(v, Some_val(more), at));
+      else if (v.type == DOCUMENT || v.type == ARRAY) a = either(a, on_path(v, Some_val(more), at, forks));
     }
   }
   return a != YES && found == BROKEN ? MAYBE : a;
 }
 
-static answer on_path(raw v, value path, value at) {
+static answer on_path(raw v, value path, value at, int forks) {
   switch (v.type) {
-    case DOCUMENT: return in_document(v, path, at);
-    case ARRAY: return in_array(v, path, at);
+    case DOCUMENT: return in_document(v, path, at, forks);
+    case ARRAY: return in_array(v, path, at, forks);
     case POINTER: return MAYBE;
     default: return yes(Bool_val(Field(at, MISSING)));
   }
@@ -258,7 +262,7 @@ static answer any(value tests, raw doc) {
 answer passes(value test, raw doc) {
   value x = Argument(test);
   switch (Tag_val(test)) {
-    case At: return on_path(doc, x, test);
+    case At: return on_path(doc, x, test, 0);
     case All: return all(x, doc);
     case Any: return any(x, doc);
     case Not_all: return opposite(all(x, doc));

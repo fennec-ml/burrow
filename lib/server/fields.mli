@@ -18,6 +18,7 @@ type kind =
   | Count  (** a number that is not negative *)
   | Long  (** a 64-bit integer and nothing else *)
   | Bytes
+  | Time  (** a timestamp, as those of the log *)
   | Id  (** an ObjectId *)
   | Object
   | List

@@ -21,7 +21,7 @@ val directory : ?sync:bool -> string -> string
     @param sync waits until it is on the disk *)
 
 val open_ : ?map_size:int -> ?max_dbs:int -> ?durability:durability -> string -> t
-(** [map_size], in bytes, is the most the file can grow to: address space, not memory or disk. A terabyte unless given. *)
+(** [map_size], in bytes, is the most the file can grow to, 64 terabytes unless given. It costs nothing before the file does. *)
 
 exception Closed
 
@@ -29,6 +29,10 @@ val close : t -> unit
 (** Waits for those who are reading, in whatever domain. What {!begin_read} began ends. After it all raise {!Closed}.
     Unless it is [No_sync], what was written comes to the disk first.
     @raise Disk_failed if it did not; it is closed all the same *)
+
+val destroy : t -> next:int -> bool
+(** {!close}, and its files are deleted. [false], and they stay, if another process has them open, or somebody has written since
+    the next transaction was to have the number [next]. *)
 
 val sync : t -> unit
 (** Waits until all that was written, by whomever, is on the disk. *)
@@ -41,6 +45,29 @@ val durability : t -> durability
 
 val saving : t -> bool
 (** Whether somebody waits for the disk. *)
+
+(** {2 Several processes}
+
+    {!Others} hears of what other processes write, and {!Oplog} gives it a time. *)
+
+val newest : t -> int
+(** The number of the last transaction that wrote something, in whatever process. *)
+
+val bell : t -> Unix.file_descr
+(** Can be read from once another process has written something, after this one said that it would {!listen}. To be closed. *)
+
+val listen : t -> unit
+(** For the next time only. What is new already is to be looked for after this. *)
+
+val ring : t -> unit
+(** After a commit, for other processes that listen. If there are none it costs nothing. *)
+
+val give_time : t -> Clock.time
+(** What a transaction writes that is about to be committed has to have a later time than this. *)
+
+val settle : t -> Clock.time -> bool
+(** What is written from now on, by any process, has a later time than this. [false] if a time was given already, perhaps an
+    earlier one, to something that is not committed yet. *)
 
 val backup : t -> dir:string -> compact:bool -> unit
 (** A copy of the state of this moment into [dir], while others read and write. *)
@@ -102,6 +129,13 @@ val add : [ `W ] txn -> db -> string -> string -> bool
 (** [false] if the key is there already; nothing is written then. *)
 
 val del : [ `W ] txn -> db -> string -> bool
+(** What {!Filling} does with files goes on in another thread, next to the database. *)
+
+val put_aside : t -> Filling.t -> unit
+val arrange : t -> Filling.t -> unit
+val fill : [ `W ] txn -> db -> Filling.t -> unique:bool -> Filling.next
+(** {!Filling.put}. *)
+
 val clear : [ `W ] txn -> db -> unit
 
 type range = Scan.range = { lo : string; hi : string option }
@@ -132,8 +166,11 @@ val nearest :
   _ txn -> records:db -> at_once:int -> ?ending:(Near.t -> unit) -> Near.way -> Query.Geo.centre -> Near.t * (unit -> unit)
 (** See {!Near.open_}, and [scan] for the end of it. *)
 
-val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> range -> Scan.t * (unit -> unit)
-(** One range of one table. *)
+val walk : _ txn -> db -> ?at_once:int -> ?rev:bool -> ?certain:bool -> range -> Scan.t * (unit -> unit)
+(** One range of one table. Only if it is not [certain] does a selector have a say. *)
+
+val between : [ `R ] txn -> now:[ `R ] txn -> db -> (Between.t * (unit -> unit)) option
+(** What is not the same in both. It is closed with the first of them, or before that with the function. *)
 
 val hold : _ txn -> (unit -> unit) -> unit -> unit
 (** The same for anything else that has to be released: what it is given is called once. *)

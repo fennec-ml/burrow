@@ -6,8 +6,14 @@ type work = [ `W ] Catalog.work
 
 type updated = { matched : int; modified : int; upserted : Bson.t option  (** the id of a new document *) }
 
-val command : t -> work -> string -> string -> Bson.t -> unit
-(** What changes the catalog, by the name of the collection. It is in the log for replicas and change streams. *)
+val uuid : work -> Catalog.collection -> string
+(** As the log has it: views and time series have none there. *)
+
+val command : t -> work -> Catalog.collection -> (string * Bson.t) list -> unit
+(** Puts what changes the catalog into the log, for replicas and change streams. *)
+
+val command_for_all : t -> work -> (string * Bson.t) list -> unit
+(** The same for what is not about one collection. *)
 
 val records : t -> work -> Catalog.collection -> Store.db
 (** Where its documents are. A collection begins with this. *)
@@ -37,3 +43,9 @@ val replay : t -> work -> Oplog.entry -> unit
 
 val fill : t -> work -> Catalog.collection -> Catalog.index -> from:string -> most:int -> string option
 (** Gives an index entries for documents that are there already, and says where to go on. *)
+
+val enter_again : t -> work -> Catalog.collection -> Catalog.index -> string -> unit
+(** The entries of the document with this key, some or all of which may be there. *)
+
+val has_twice : work -> Catalog.collection -> Catalog.index -> key:string -> id:string -> 'a
+(** @raise Query.Refused.Refused as the document that was there before does. *)
