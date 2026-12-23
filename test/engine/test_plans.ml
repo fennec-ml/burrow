@@ -39,6 +39,37 @@ let%test_unit "the choice" =
       is ~sort:[ ("c", down) ] ~limit:5 [ ("a", d [ ("$in", l [ i 1; i 2; i 3 ]) ]) ] "a_1_c_-1";
       is ~sort:[ ("_id", down) ] ~limit:5 [] "COLLSCAN back")
 
+let%test_unit "what an expression compares with a constant" =
+  with_docs docs (fun db c ->
+      index db c [ ("c", up) ];
+      index db c [ ("t", up) ];
+      index db c [ ("a", up); ("b", up) ];
+      index ~sparse:true db c [ ("s", up) ];
+      index ~partial:(d [ ("c", d [ ("$gte", i 900) ]) ]) db c [ ("b", up) ];
+      let is e expected = check_eq (Bson.to_string (d e)) ~show:Fun.id ~expected ~got:(stage db c [ ("$expr", d e) ]) in
+      let c_is sign v = [ (sign, l [ s "$c"; v ]) ] in
+      is (c_is "$eq" (i 5)) "c_1";
+      is [ ("$eq", l [ i 5; s "$c" ]) ] "c_1";
+      is [ ("$eq", l [ s "$_id"; i 5 ]) ] "IDHACK";
+      is (c_is "$lt" (i 5)) "c_1";
+      is (c_is "$gte" (d [ ("$subtract", l [ i 1000; i 5 ]) ])) "c_1";
+      is (c_is "$gt" (d [ ("$dateSubtract", d [ ("startDate", s "$$NOW"); ("unit", s "day"); ("amount", i 1) ]) ])) "c_1";
+      is (c_is "$in" (l [ i 1; i 2 ])) "c_1";
+      is [ ("$and", l [ d (c_is "$gt" (i 5)); d (c_is "$lt" (i 9)); s "$b" ]) ] "c_1";
+      is [ ("$or", l [ d (c_is "$eq" (i 5)); d [ ("$eq", l [ s "$a"; i 3 ]) ] ]) ] "OR c_1 a_1_b_1";
+      is [ ("$or", l [ d (c_is "$eq" (i 5)); s "$b" ]) ] "COLLSCAN";
+      is (c_is "$ne" (i 5)) "COLLSCAN";
+      is (c_is "$eq" (s "$b")) "COLLSCAN";
+      (* there an array is one value, and the index has those that are in it *)
+      is [ ("$eq", l [ s "$t"; i 5 ]) ] "t_1";
+      is [ ("$gt", l [ s "$t"; i 995 ]) ] "COLLSCAN";
+      (* what is not there comes before everything *)
+      is [ ("$gt", l [ s "$s"; i 5 ]) ] "s_1";
+      is [ ("$lt", l [ s "$s"; i 5 ]) ] "COLLSCAN";
+      (* and so a comparison does not say that a number is there *)
+      is [ ("$and", l [ d [ ("$eq", l [ s "$b"; i 7 ]) ]; d (c_is "$gte" (i 900)) ]) ] "c_1";
+      is [ ("$and", l [ d [ ("$eq", l [ s "$b"; i 7 ]) ]; d (c_is "$in" (l (List.init 100 (fun n -> i (900 + n))))) ]) ] "b_1_partial")
+
 let%test_unit "whole scans are told of" =
   with_docs docs (fun db c ->
       index db c [ ("a", up) ];

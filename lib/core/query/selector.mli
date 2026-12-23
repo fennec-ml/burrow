@@ -21,8 +21,11 @@ type condition =
   | Near of Geo.centre  (** asked of a document, for the nearest of its places counts *)
   | Never
   | Collated of { by : Collation.t; condition : condition; keys : condition }
-      (** One of the first six, with a text in it, as it was written and with sort keys. Those are for what the collation sees of a value,
-          and the patterns of an [In] for the value itself. *)
+      (** One of the first six or a [Beyond], with a text in it, as it was written and with sort keys. Those are for what the collation sees of a
+          value, and the patterns of an [In] for the value itself. *)
+  | Beyond of { bound : Bson.t; below : bool; equal : bool }
+      (** As an expression compares: values of all types come before the bound or behind it, an array is one of them, and nothing comes before
+          null. *)
 
 and inner = Itself of condition list | Within of test  (** what [$elemMatch] asks of an element, or of its fields *)
 
@@ -40,6 +43,9 @@ and test =
   | Not_all of test list
   | None_of of test list
   | Whole of (Bson.t -> bool)
+  | Value of { path : Path.t; missing : bool; holds : Bson.t -> bool; condition : condition }
+      (** [condition], asked of what an expression has at the path: just the value there. [holds] asks that of a whole document. Only OCaml does
+          if there is an array on the way. *)
 
 type node =
   | Field of string * condition
@@ -47,7 +53,14 @@ type node =
   | Or of node list
   | Nor of node list
   | Text of Text_index.asked  (** can be asked of a document {!Matcher.with_text} only *)
-  | Doc of { reads : string list option; holds : Bson.t -> bool }  (** only OCaml can ask it, and of these top-level fields if that is known *)
+  | Doc of {
+      reads : string list option;  (** the top-level fields that it depends on, if that is known *)
+      test : test;
+      known : node option;  (** what holds if this does, for who looks for an index *)
+    }
+
+val whole : ?reads:string list -> (Bson.t -> bool) -> node
+(** What only OCaml can ask. *)
 
 val simplify : node -> node
 (** As MongoDB simplifies it: without the parts that do not matter, and [{$or: [{a: 1}, {a: 2}]}] is an [$in]. Every document

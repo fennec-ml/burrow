@@ -46,13 +46,14 @@ let as_field kind bytes =
 let rec calls : Query.Selector.test -> int = function
   | At { path; condition; _ } -> along (Some path) + within condition
   | All l | Any l | Not_all l | None_of l -> 1 + most calls l
+  | Value { condition; _ } -> 1 + within condition
   | Whole _ -> 1
 
 and along = function Some (path : Query.Path.t) -> 1 + along path.rest | None -> 0
 and most : 'a. ('a -> int) -> 'a list -> int = fun calls l -> List.fold_left (fun n x -> max n (calls x)) 0 l
 
 and within : Query.Selector.condition -> int = function
-  | Eq v | Lt v | Lte v | Gt v | Gte v -> 1 + levels v
+  | Eq v | Lt v | Lte v | Gt v | Gte v | Beyond { bound = v; _ } -> 1 + levels v
   | In (values, _) -> 1 + Array.fold_left (fun n v -> max n (levels v)) 0 values
   | Not l | Element { inner = Itself l; _ } -> 1 + most within l
   | Element { inner = Within test; _ } -> 1 + calls test

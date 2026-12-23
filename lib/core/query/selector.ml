@@ -17,6 +17,7 @@ type condition =
   | Near of Geo.centre
   | Never
   | Collated of { by : Collation.t; condition : condition; keys : condition }
+  | Beyond of { bound : Bson.t; below : bool; equal : bool }
 
 and inner = Itself of condition list | Within of test
 
@@ -27,6 +28,7 @@ and test =
   | Not_all of test list
   | None_of of test list
   | Whole of (Bson.t -> bool)
+  | Value of { path : Path.t; missing : bool; holds : Bson.t -> bool; condition : condition }
 
 type node =
   | Field of string * condition
@@ -34,7 +36,9 @@ type node =
   | Or of node list
   | Nor of node list
   | Text of Text_index.asked
-  | Doc of { reads : string list option; holds : Bson.t -> bool }
+  | Doc of { reads : string list option; test : test; known : node option }
+
+let whole ?reads holds = Doc { reads; test = Whole holds; known = None }
 
 (* ---- a value against a condition: what the condition alone says is found out once ----------- *)
 
@@ -101,11 +105,12 @@ let rec meets : condition -> Bson.t -> bool = function
     let test = seen by (In (values, [])) in
     fun v -> test v || List.exists (fun p -> matches_pattern p v) patterns
   | Collated { by; keys; _ } -> seen by keys
+  | Beyond { bound; below; equal } -> fun v -> ( match Bson.compare v bound with 0 -> equal | c -> c < 0 = below)
 
 (* Only a value of the same kind as the constant can have a text that matters. *)
 and seen by keys =
   let test = meets keys and is_deep = function Bson.Array _ | Document _ -> true | _ -> false in
-  let deep = match keys with Eq v | Lt v | Lte v | Gt v | Gte v -> is_deep v | In (values, _) -> Array.exists is_deep values | _ -> false in
+  let deep = match keys with Eq v | Lt v | Lte v | Gt v | Gte v | Beyond { bound = v; _ } -> is_deep v | In (values, _) -> Array.exists is_deep values | _ -> false in
   function
   | (String _ | Symbol _) as v -> test (Collation.value (Some by) v)
   | (Array _ | Document _) as v when deep -> test (Collation.value (Some by) v)
@@ -113,9 +118,11 @@ and seen by keys =
 
 and holds conditions = Schema.all (List.map meets conditions)
 
-(* a missing field is null to a comparison *)
+(* To a comparison a missing field is null, and to that of an expression it comes before null. *)
 let rec missing = function
   | Not l -> not (List.for_all missing l)
+  | Collated { condition = Beyond _ as c; _ } -> missing c
+  | Beyond { bound; below; _ } -> below <> (bound = Min_key)
   | (Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In _ | Collated _) as c -> meets c Null
   | _ -> false
 
@@ -151,7 +158,7 @@ let of_keys collation c =
   | Collated { by; keys; _ } -> if Collation.same collation (Some by) then Some keys else None
   | _ when Option.is_none collation -> Some c
   | Regex _ | In (_, _ :: _) -> None
-  | Eq v | Lt v | Lte v | Gt v | Gte v when Collation.has_text v -> None
+  | Eq v | Lt v | Lte v | Gt v | Gte v | Beyond { bound = v; _ } when Collation.has_text v -> None
   | In (values, _) when Array.exists Collation.has_text values -> None
   | c -> Some c
 

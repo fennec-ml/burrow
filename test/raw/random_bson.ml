@@ -61,8 +61,22 @@ let rec operator depth : string * Bson.t =
 
 and clause depth : string * Bson.t = (path (), if Random.int 4 = 0 then value 2 else d (List.init (1 + Random.int 2) (fun _ -> operator depth)))
 
+(* what compares a path with a constant, on either side, and other things *)
+and expression depth : Bson.t =
+  let some () = Bson.Array (List.init (Random.int 4) (fun _ -> expression (depth - 1))) in
+  let field = Bson.String ("$" ^ path ()) and constant v = d [ ("$literal", v) ] in
+  match Random.int 12 with
+  | 0 | 1 when depth > 0 -> d [ ("$and", some ()) ]
+  | 2 | 3 when depth > 0 -> d [ ("$or", some ()) ]
+  | 4 -> d [ ("$not", Array [ field ]) ]
+  | 5 | 6 -> d [ ("$in", Array [ field; constant (Array (List.init (Random.int 5) (fun _ -> value 1))) ]) ]
+  | _ ->
+    let operator = pick [ "$eq"; "$eq"; "$ne"; "$lt"; "$lte"; "$gt"; "$gte" ] and other = constant (value 2) in
+    d [ (operator, Array (if Random.bool () then [ field; other ] else [ other; field ])) ]
+
 and selector depth : Bson.t =
-  match if depth = 0 then 0 else Random.int 8 with
+  match if depth = 0 then Random.int 5 else Random.int 9 with
+  | 4 -> d [ ("$expr", expression depth) ]
   | 5 -> d [ ("$or", Array (List.init (1 + Random.int 3) (fun _ -> selector (depth - 1)))) ]
   | 6 -> d [ ("$nor", Array (List.init (1 + Random.int 2) (fun _ -> selector (depth - 1)))) ]
   | 7 -> d [ ("$and", Array [ selector (depth - 1); selector (depth - 1) ]) ]

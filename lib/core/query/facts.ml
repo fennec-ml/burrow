@@ -1,6 +1,11 @@
 type t = { name : string; condition : Selector.condition; elements : (int * int) list }
 
-let rec conjuncts (node : Selector.node) = match node with And l -> List.concat_map conjuncts l | Or [ n ] -> conjuncts n | n -> [ n ]
+let rec conjuncts (node : Selector.node) =
+  match node with
+  | And l -> List.concat_map conjuncts l
+  | Or [ n ] -> conjuncts n
+  | Doc ({ known = Some n; _ } as doc) -> Selector.Doc { doc with known = None } :: conjuncts n
+  | n -> [ n ]
 
 let of_nodes nodes =
   let made = ref 0 and all = ref true in
@@ -30,7 +35,7 @@ let of_nodes nodes =
   (facts, !all)
 
 (* Where a path ends in an array, before its last name, the field is neither there nor missing, and whatever is said not to be
-   there is not. *)
+   there is not. To an expression there is an array then. *)
 let ends_early { name; elements; _ } = List.length (String.split_on_char '.' name) > 1 + List.fold_left (fun n (names, _) -> max n names) 0 elements
 
 let implies ?collation ({ condition; _ } as fact) (wanted : Selector.condition) =
@@ -39,7 +44,7 @@ let implies ?collation ({ condition; _ } as fact) (wanted : Selector.condition) 
   let alike = Option.is_none by || Collation.same by (snd (Selector.written wanted)) in
   let is_met v = alike && v <> Bson.Null && Selector.holds [ wanted ] v in
   match (given, wanted) with
-  | Not _, Exists when ends_early fact -> false
+  | (Not _ | Beyond _), Exists when ends_early fact -> false
   | _, Exists -> not (Selector.missing given)
   | Type given, Type wanted -> List.for_all (fun code -> List.mem code wanted) given
   (* 0 is equal to numbers of other types *)

@@ -35,6 +35,7 @@ let rec keys ~better (node : Selector.node) =
   | Field (path, condition) -> of_field path condition
   | And nodes -> best ~better (List.map (keys ~better) nodes)
   | Or (_ :: _ as nodes) -> each (List.map (keys ~better) nodes)
+  | Doc { known = Some node; _ } -> keys ~better node
   | _ -> None
 
 and of_test ~better prefix (test : Selector.test) =

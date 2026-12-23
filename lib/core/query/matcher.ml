@@ -189,18 +189,16 @@ and clause ~nested vars (name, (v : Bson.t)) =
   | "$or" -> Or (list ())
   | "$nor" -> let l = list () in if List.exists (fun node -> texts node <> []) l then refuse 2 "text expression not allowed in nor" else Nor l
   | "$expr" | "$where" | "$text" | "$sampleRate" when nested -> refuse 2 "%s can only be applied to the top-level document" name
-  | "$expr" ->
-    (* it may ask for a score, but gets none *)
-    let e = Expr.compile ~vars:{ vars with scored = true } v in
-    Doc { reads = Expr.paths v; holds = (fun doc -> Expr.truthy (Expr.run e doc)) }
-  | "$jsonSchema" -> Doc { reads = None; holds = Json_schema.compile v }
+  (* it may ask for a score, but gets none *)
+  | "$expr" -> let test, known = Expr_condition.read (Expr.at_one_time { vars with scored = true }) v in Doc { reads = Expr.paths v; test; known }
+  | "$jsonSchema" -> whole (Json_schema.compile v)
   | "$comment" -> And []
   | "$alwaysTrue" | "$alwaysFalse" ->
     if Schema.natural name v <> 1L then refuse 9 "%s must be an integer value of 1" name;
     if name = "$alwaysTrue" then And [] else Or []
   | "$sampleRate" -> (
     match Bson.as_float v with
-    | Some rate when rate >= 0. && rate <= 1. -> Doc { reads = Some []; holds = (fun _ -> Id.random () < rate) }
+    | Some rate when rate >= 0. && rate <= 1. -> whole ~reads:[] (fun _ -> Id.random () < rate)
     | _ -> refuse 2 "$sampleRate needs a number from 0 to 1")
   | "$where" -> refuse 2 "$where runs JavaScript, which is not supported; $expr does most of what it is for"
   | "$text" -> Text (Text_index.asked v)
@@ -229,7 +227,7 @@ and prepare = function
     match if Wide.few l then node else simplify node with Field _ as one -> prepare one | _ -> Any (prepare_all false l))
   | Nor l -> None_of (prepare_all false l)
   | Text _ -> Whole (fun _ -> refuse 27 "text index required for $text query")
-  | Doc { holds; _ } -> Whole holds
+  | Doc { test; _ } -> test
 
 and passes test doc =
   match test with
@@ -238,7 +236,7 @@ and passes test doc =
   | Any l -> passes_any l doc
   | Not_all l -> not (passes_all l doc)
   | None_of l -> not (passes_any l doc)
-  | Whole test -> test doc
+  | Whole holds | Value { holds; _ } -> holds doc
 
 and passes_all l doc = match l with [] -> true | t :: rest -> passes t doc && passes_all rest doc
 and passes_any l doc = match l with [] -> false | t :: rest -> passes t doc || passes_any rest doc
@@ -306,7 +304,7 @@ let id ?collation t =
 let is_long test =
   let exception Long in
   let rec count n = function
-    | At _ | Whole _ -> if n >= many then raise_notrace Long else n + 1
+    | At _ | Whole _ | Value _ -> if n >= many then raise_notrace Long else n + 1
     | All l | Any l | Not_all l | None_of l -> List.fold_left count n l
   in
   match count 0 test with _ -> false | exception Long -> true
@@ -360,7 +358,7 @@ let rec turn = function
   | In _ -> 11
   | Bits { set; all; _ } -> 12 + (if all then 0 else 2) + if set then 0 else 1
   | Type _ -> 16
-  | Place _ | Near _ | Not _ | Never -> 17
+  | Place _ | Near _ | Not _ | Never | Beyond _ -> 17
   | Collated { condition; _ } -> turn condition
 
 (* What is asked last tells the place. *)

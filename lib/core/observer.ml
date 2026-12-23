@@ -32,7 +32,7 @@ let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
     match (asked, text) with
     | Some { asked; _ }, Some search ->
       let { Text_index.score; _ } = search asked in
-      (Matcher.with_text selector (Doc { reads = None; holds = (fun doc -> Option.is_some (score doc)) }), Some score)
+      (Matcher.with_text selector (Selector.whole (fun doc -> Option.is_some (score doc))), Some score)
     | _ -> (selector, None)
   in
   let far = if Sorter.fields order = [] then Option.map Matcher.distance near else None in

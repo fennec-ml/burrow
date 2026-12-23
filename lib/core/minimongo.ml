@@ -76,6 +76,7 @@ let rec by_id s (node : Selector.node) =
     | Some [ id ] -> Some (Option.to_list (place id))
     | ids -> Option.map (fun ids -> List.sort_uniq Int.compare (List.filter_map place ids)) ids)
   | And l -> List.find_map (by_id s) l
+  | Doc { known = Some node; _ } -> by_id s node
   | _ -> None
 
 let look ?(reading = true) ?scored s selector order ~wanted : Indexes.found =

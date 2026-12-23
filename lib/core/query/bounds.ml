@@ -82,6 +82,18 @@ let compared ~arrays (v : Bson.t) ~below ~with_it =
     in
     Some (intersect [ all ] [ half ], true)
 
+(* What an expression has there if no array is on the way: one value, or nothing. That comes before null, but not in an index. *)
+let beyond (bound : Bson.t) ~below ~equal =
+  let e = Key_codec.encode bound and unsure = bound = Null && below <> equal in
+  let ranges =
+    match (below, equal || unsure) with
+    | true, true -> [ Between ("", successor e) ]
+    | true, false -> [ Between ("", Some e) ]
+    | false, true -> [ Between (e, None) ]
+    | false, false -> Option.fold ~none:[] ~some:(fun next -> [ Between (next, None) ]) (successor e)
+  in
+  Some (ranges, not unsure)
+
 (* by the number of the type, and whether no other has the same place in the order *)
 let of_type code =
   match code with
@@ -134,7 +146,8 @@ and of_keys ?collation ~arrays (c : Selector.condition) =
   | Not l ->
     let opposite c = match of_condition ?collation ~arrays c with Some (ranges, true) -> Some (complement ranges, not arrays) | _ -> None in
     any (List.map opposite l)
-  | Exists | Size _ | Place _ | Near _ | Element _ | Collated _ -> None
+  | Beyond { bound; below; equal } when not arrays -> beyond bound ~below ~equal
+  | Exists | Size _ | Place _ | Near _ | Element _ | Collated _ | Beyond _ -> None
 
 and any l =
   if List.for_all Option.is_some l then
