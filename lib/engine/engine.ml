@@ -646,6 +646,14 @@ let next_gathered ?tx ?pace ?effort cursor ~docs ~bytes =
   | () -> Gathered.array all
   | exception e -> Gathered.drop all; raise e
 
+let pass ?tx ?pace ?effort cursor =
+  let passed = ref 0 in
+  let all batch ~most:_ = let n = List.length batch in passed := !passed + n; n in
+  while not (at_end cursor) do
+    next_with ?tx ?pace ?effort cursor ~docs:max_int ~bytes:most_raw_bytes ~put:(fun ?score:_ -> all) ~made:all ~encoded:(fun _ -> incr passed)
+  done;
+  !passed
+
 let on_scan = Way.on_scan
 
 (* ---- waiting for more ----------------------------------------------------------------------------------------- *)

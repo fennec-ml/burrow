@@ -75,6 +75,22 @@ let%test_unit "a find" =
       let by_variable = explained run [ ("find", s "c"); filter [ ("$expr", d [ ("$eq", l [ s "$n"; s "$$x" ]) ]) ]; ("let", d [ ("x", i 3) ]) ] in
       is "a variable of the command is a constant, by which an index finds it" "executionStats.totalKeysExamined" (i 4) by_variable)
 
+let%test_unit "a find of many" =
+  with_client (fun _ run ->
+      ignore (run [ ("insert", s "c"); ("documents", l (List.init 10_000 (fun n -> d [ ("_id", i n); ("n", i (n mod 2)); ("m", i n) ]))) ]);
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ index "m_1" [ ("m", i 1) ] ]) ]);
+      let from field n = ("filter", d [ (field, d [ ("$gte", i n) ]) ]) in
+      let says what ~found ~read more =
+        let answer = explained run (("find", s "c") :: more) in
+        is what "executionStats.nReturned" (i found) answer;
+        is (what ^ ", of how many") "executionStats.totalDocsExamined" (i read) answer
+      in
+      says "all" ~found:10_000 ~read:10_000 [];
+      says "by an index" ~found:1500 ~read:1500 [ from "m" 8500 ];
+      says "by their ids" ~found:1500 ~read:1500 [ from "_id" 8500 ];
+      says "not all that are read" ~found:5000 ~read:10_000 [ ("filter", d [ ("n", i 1) ]) ];
+      says "in another order" ~found:10_000 ~read:10_000 [ ("sort", d [ ("n", i 1) ]) ])
+
 let%test_unit "other commands" =
   with_client (fun _ run ->
       ignore (run [ ("insert", s "c"); ("documents", l docs) ]);

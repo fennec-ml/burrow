@@ -11,9 +11,7 @@ type verbosity = Planner | Stats | All_plans
 let found (ask : Ask.t) (asked : Asked.t) e c =
   let { Stages.vars; sort; skip; limit; hint; min; max; _ } = asked.looks_for in
   let cursor = Engine.cursor e ?hint ?min ?max ~vars ~sort ~skip ?limit ~fields:(Bson.doc [ ("_id", Int 1) ]) c asked.selector in
-  let next () = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) cursor ~docs:1000 ~bytes:max_int in
-  let rec go n = if Engine.at_end cursor then n else go (n + List.length (next ())) in
-  go 0
+  Engine.pass ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) cursor
 
 let came_out (ask : Ask.t) (asked : Asked.t) =
   match (asked.base, asked.staged) with

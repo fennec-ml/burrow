@@ -301,6 +301,9 @@ val next_encoded : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cu
 val next_gathered : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> docs:int -> bytes:int -> Codec.apart
 (** The same for who sends them on: as one array, in memory that is not OCaml's. It is to be given back, see {!Gathered.give_back}. *)
 
+val pass : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> int
+(** To its end, and how many documents it would have given on the way. *)
+
 val at_end : cursor -> bool
 (** That there may be more does not mean that there is. *)
 
