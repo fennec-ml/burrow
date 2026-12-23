@@ -51,6 +51,7 @@ let updates c =
   refused "the id stays" 66 (fun () -> update c ~multi:false ~upsert:false id (set [ ("_id", str "b") ]));
   refused "a string has no sum" 14 (fun () -> update c ~multi:false ~upsert:false id (doc [ ("$inc", doc [ ("marks", int 1) ]) ]));
   refused "an id twice" 11000 (fun () -> insert c id);
+  refused "two ids" 2 (fun () -> insert c (doc [ ("_id", str "x"); ("a", int 1); ("_id", str "y") ]));
   refused "a mistake in the query" 2 (fun () -> find c (query ~selector:(doc [ ("a", doc [ ("$no", int 1) ]) ]) ()))
 
 let id v = doc [ ("_id", str v) ]

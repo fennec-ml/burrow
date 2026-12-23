@@ -19,4 +19,5 @@ val check : Bson.t -> unit
     @raise Refused.Refused *)
 
 val first : Bson.t -> Bson.t
-(** The document with its [_id], if it has one, in front of the other fields, as all documents are stored. *)
+(** The document with its [_id], if it has one, in front of the other fields, as all documents are stored.
+    @raise Refused.Refused (2) if it has two *)

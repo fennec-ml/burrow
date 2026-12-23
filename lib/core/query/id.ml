@@ -36,9 +36,10 @@ let check : Bson.t -> unit = function
   | id -> plain id
 
 let first (doc : Bson.t) : Bson.t =
+  let is_id (name, _) = String.equal name "_id" in
   match doc with
-  | Document ((name, _) :: rest) when name <> "_id" -> (
-    match List.assoc_opt "_id" rest with
-    | Some id -> Document (("_id", id) :: List.filter (fun (name, _) -> name <> "_id") (Bson.fields doc))
-    | None -> doc)
+  | Document (field :: rest) when List.exists is_id rest -> (
+    match List.partition is_id (field :: rest) with
+    | [ id ], others -> Document (id :: others)
+    | _ -> Refused.refuse 2 "can't have multiple _id fields in one document")
   | _ -> doc
