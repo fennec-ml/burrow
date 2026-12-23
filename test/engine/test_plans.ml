@@ -70,6 +70,24 @@ let%test_unit "what an expression compares with a constant" =
       is [ ("$and", l [ d [ ("$eq", l [ s "$b"; i 7 ]) ]; d (c_is "$gte" (i 900)) ]) ] "c_1";
       is [ ("$and", l [ d [ ("$eq", l [ s "$b"; i 7 ]) ]; d (c_is "$in" (l (List.init 100 (fun n -> i (900 + n))))) ]) ] "b_1_partial")
 
+let%test_unit "nearly everything can be behind the last value that is not wanted" =
+  let name n = s (Printf.sprintf "shop %04d" n) and but values = d [ ("$nin", l values) ] in
+  let shops =
+    List.init 3000 (fun n -> d [ ("_id", i n); ("name", name n); ("open", Bson.Bool (n mod 2 = 0)); ("town", i (n mod 50)); ("kind", i (n mod 30)); ("size", i (n mod 3)) ])
+  in
+  with_docs shops (fun db c ->
+      index db c [ ("kind", up) ];
+      index db c [ ("size", up) ];
+      let both_there keys q expected =
+        index db c keys;
+        check_eq (Bson.to_string (d q)) ~show:Fun.id ~expected ~got:(stage db c q)
+      in
+      let others = but (List.init 50 name) in
+      both_there [ ("name", up) ] [ ("name", others); ("kind", i 7) ] "kind_1";
+      both_there [ ("name", down) ] [ ("name", others); ("kind", i 7) ] "kind_1";
+      both_there [ ("open", up); ("name", up) ] [ ("open", d [ ("$in", l [ Bool true; Bool false ]) ]); ("name", others); ("kind", i 7) ] "kind_1";
+      both_there [ ("town", up) ] [ ("town", but (List.init 45 i)); ("size", i 1) ] "town_1")
+
 let%test_unit "whole scans are told of" =
   with_docs docs (fun db c ->
       index db c [ ("a", up) ];

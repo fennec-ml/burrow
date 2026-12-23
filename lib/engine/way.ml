@@ -9,15 +9,39 @@ let on_scan : (string -> selector:Bson.t -> unit) ref = ref (fun _ ~selector:_ -
 
 let table w records (s : Catalog.index Plan.scan) = match s.source with Records -> records | Entries i -> Catalog.to_read w i
 
-(* of many ranges only some are looked at *)
+(* of many only some are looked at, which stand for the others *)
+let of_many ~most count l =
+  let all = List.length l in
+  let some = if all <= most then l else List.filteri (fun i _ -> i mod (all / most) = 0) l in
+  let sum = List.fold_left (fun n it -> n + count it) 0 some in
+  if all <= most then sum else sum * all / List.length some
+
+(* [$nin] leaves ranges with one value between them. They do not stand for each other: nearly everything can be behind the last value. So they are taken for
+   one, and it is the values of which some stand for the others. *)
+let value_between (a : Plan.range) (b : Plan.range) : Plan.range option =
+  match a.hi with Some lo when Key_codec.successor lo = Some b.lo -> Some { lo; hi = Some b.lo } | _ -> None
+
+let joined ranges =
+  let add all (range : Plan.range) =
+    match all with
+    | [] -> [ (range, []) ]
+    | (before, values) :: others -> (
+      match value_between before range with
+      | Some value -> ({ before with Plan.hi = range.hi }, value :: values) :: others
+      | None -> (range, []) :: all)
+  in
+  List.fold_left add [] ranges
+
 let estimate (w : _ Catalog.work) records scan =
-  let ranges = List.concat_map Plan.all_ranges (Index.fit scan).runs and table = table w records scan in
-  let count = List.fold_left (fun n range -> n + Store.estimate w.txn table range) 0 in
-  let all = List.length ranges and most = 16 in
-  if all <= most then count ranges
-  else
-    let some = List.filteri (fun i _ -> i mod (all / most) = 0) ranges in
-    count some * all / List.length some
+  let scan = Index.fit scan in
+  let table = table w records scan and ranges = List.concat_map Plan.all_ranges scan.runs and most = 16 in
+  let count range = Store.estimate w.txn table range in
+  match if scan.backwards then List.rev ranges else ranges with
+  | a :: b :: _ as ranges when value_between a b <> None && List.compare_length_with ranges most > 0 ->
+    let all = joined ranges in
+    let most_values = Int.max 1 (most / List.length all) in
+    of_many ~most (fun (range, values) -> Int.max 0 (count range - of_many ~most:most_values count values)) all
+  | ranges -> of_many ~most count ranges
 
 let run w records (s : _ Plan.scan) (r : Plan.run) : Scan.run =
   let index = match s.source with Records -> false | Entries _ -> true in
