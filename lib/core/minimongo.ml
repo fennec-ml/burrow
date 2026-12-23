@@ -175,9 +175,10 @@ let replacing s at old doc = store { s with indexes = List.map (forget at old) s
 let placing s at doc = store { s with ids = By_value.add (id_of doc) at s.ids; next = max s.next (at + 1) } at doc
 
 let adding s doc =
+  Limits.check doc;
+  if not (valid s doc) then Refused.invalid doc;
   let id = id_of doc in
   if By_value.mem id s.ids then Refused.duplicate ~index:"_id_" [ id ];
-  if not (valid s doc) then Refused.invalid doc;
   placing s s.next doc
 
 let insert t doc =
@@ -208,6 +209,7 @@ let rewrite t ?insert (q : Observer.query) change =
           let changed = (Some old, doc) :: changed in
           if doc == old then (s, events, changed)
           else begin
+            Limits.check doc;
             (* what was not valid before may stay so *)
             if valid s old && not (valid s doc) then Refused.invalid doc;
             (replacing s at old doc, event Update at ~new_doc:doc ~old_doc:old doc :: events, changed)

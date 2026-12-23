@@ -23,7 +23,7 @@ let object_id () =
 let rec plain : Bson.t -> unit = function
   | Document (("$ref", String _) :: ("$id", _) :: ("$db", String _) :: fields | ("$ref", String _) :: ("$id", _) :: fields | fields) ->
     let field (name, v) =
-      if Bson.is_operator_key name then Refused.refuse 52 "_id fields may not contain '$'-prefixed fields: %s is not valid for storage." name;
+      if Bson.is_operator_key name then Refused.refuse 52 "_id fields may not contain '$'-prefixed fields: %s" name;
       plain v
     in
     List.iter field fields
@@ -31,8 +31,7 @@ let rec plain : Bson.t -> unit = function
   | _ -> ()
 
 let check : Bson.t -> unit = function
-  | Array _ -> Refused.refuse 53 "The '_id' value cannot be of type array"
-  | Regex _ -> Refused.refuse 53 "The '_id' value cannot be of type regex"
+  | (Array _ | Regex _) as id -> Refused.refuse 53 "The '_id' value cannot be %s" (Bson.to_string id)
   | id -> plain id
 
 let first (doc : Bson.t) : Bson.t =

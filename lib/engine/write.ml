@@ -12,15 +12,6 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
 
 let changed (w : work) c ?before ?after () = w.changes <- (c, { Catalog.before; after }) :: w.changes
 
-(* MongoDB's limits, which its drivers rely on *)
-let largest = 16 * 1024 * 1024
-let deepest = 180
-
-let encode doc =
-  let s = Codec.encode ~deepest doc in
-  if String.length s > largest then Refused.refuse 10334 "BSONObj size: %d is invalid. Size must be between 0 and 16793600(16MB)" (String.length s);
-  s
-
 (* ---- index entries -------------------------------------------------------------------------------- *)
 
 let note t (w : work) c index (e : Index.entries) = Catalog.note w t.catalog c index ~multikey:e.opened ~cut:e.cut
@@ -86,9 +77,9 @@ let ids = Key.spec ~name:"_id_" (Bson.doc [ ("_id", Bson.Int 1) ])
 let add t (w : work) c ?(make_id = new_id) doc =
   let id, doc = with_id make_id doc in
   let key = Index.id id in
+  let encoded = Limits.encode doc in
   validate w c doc;
-  let encoded = encode doc in
-  let moves = moves w c ~check:true ~id:key ~after:doc () in
+  let moves = try moves w c ~check:true ~id:key ~after:doc () with Refused.Refused (11000, _) when Reader.get w c id <> None -> duplicate w ids [ id ] in
   let records = Catalog.create t.catalog w c in
   if not (Store.add w.txn records key encoded) then duplicate w ids [ id ];
   if Index.id_is_cut key then Catalog.note_long_ids t.catalog w c;
@@ -102,8 +93,8 @@ let insert t w c ?make_id doc = add t w c ?make_id (Calendar.stamp doc)
 let replace t (w : work) c ~before doc =
   let id = id_of before in
   let key = Index.id id in
+  let encoded = Limits.encode doc in
   validate w c ~before doc;
-  let encoded = encode doc in
   let moves = moves w c ~check:true ~id:key ~before ~after:doc () in
   Store.put w.txn (Catalog.create t.catalog w c) key encoded;
   move t w c ~id:key moves;
