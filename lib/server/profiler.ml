@@ -59,7 +59,8 @@ let judge (ask : Ask.t) (op : Performed.t) =
 
 let is_judged (ask : Ask.t) ~about ~slow =
   let asks db = let { Profiles.level; filter } = Profiles.of_ ask.server.profiles db in level = 2 || filter <> None || (level = 1 && slow) in
-  is_on ask.server && Performed.is_recorded ask.name && List.exists asks (try about ask with Refused.Refused _ -> [ ask.db ])
+  let databases () = match about ask with [] | (exception Refused.Refused _) -> [ ask.db ] | databases -> databases in
+  is_on ask.server && Performed.is_recorded ask.name && List.exists asks (databases ())
 
 let note (ask : Ask.t) ~about result =
   let tuning = ask.server.tuning and seconds = Running.worked ask.running in

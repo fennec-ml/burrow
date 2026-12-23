@@ -52,8 +52,7 @@ val key : spec -> Bson.t list -> string
     field goes down. *)
 
 type entries = {
-  keys : string list;
-      (** distinct, in order; none for a document that the index says nothing of *)
+  keys : string list;  (** distinct, in order; none for a document that the index says nothing of *)
   arrays : int list;
       (** {!Path.arrays} of each field, or nothing if there are none. Of an array the index knows the elements and not the whole. *)
 }
