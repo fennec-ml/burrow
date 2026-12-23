@@ -15,13 +15,15 @@
 #include "seen.h"
 
 /* The ranges at..end one after the other, and what ask..asked_end say of the values in their keys. Of the entries that were read
-   first..last are still to come; [stride] is how many are read before the next look at whether they fit. */
+   first..last are still to come; [stride] is how many are read before the next look at whether they fit, and [passed] how many were
+   read at all. */
 typedef struct {
   walk walk;
   entry *entries;
   MDB_dbi table;
   int index;
   uint32_t prefix, at, end, first, last, ask, asked_end, stride;
+  size_t passed;
 } run;
 
 /* The runs at..end merged. [certain]: what they lead to is let through, unless a key is in doubt about its place. */
@@ -33,13 +35,13 @@ typedef struct {
   MDB_txn *txn;
   MDB_dbi records; /* where the entries of an index lead */
   part *part, *parts_end;
-  run *runs;
+  run *runs, *runs_end;
   questions asked;
   uint32_t room; /* for the entries of each run */
   uint32_t *next, live; /* a heap of the runs that are not at their end */
   uint32_t each; /* only one document for all keys that begin with the same values, so many */
   int once, ended;
-  size_t steps, keys, documents; /* what was looked at */
+  size_t steps, documents; /* what was looked at */
   set seen;
   MDB_val group; /* the key of the last entry, if [each] */
   uint8_t place[LONGEST_KEY];
@@ -141,6 +143,7 @@ static int read_single(scan *s, run *r, entry *into, uint32_t most, uint32_t *n)
       into[i].sure = s->part->certain;
       into[(*n)++] = into[i];
     }
+  r->passed += *n;
   return rc;
 }
 
@@ -157,7 +160,7 @@ static int read_on(scan *s, run *r, entry *into, uint32_t most, uint32_t *n) {
     if (r->ask < r->asked_end && m > r->stride) m = r->stride;
     int rc = walk_next(&r->walk, to, m, &m);
     s->steps += m;
-    if (r->index) s->keys += m;
+    r->passed += m;
     for (uint32_t i = 0; i < m; i++) to[i].sure = s->part->certain;
     if (rc == MDB_SUCCESS) {
       if (m > 0) rc = r->ask < r->asked_end ? fitting(s, r, to, &m) : MDB_SUCCESS;
@@ -297,7 +300,7 @@ static int pass_over(scan *s, size_t most, size_t *n) {
   run *r = &s->runs[s->part->at];
   int rc = walk_skip(&r->walk, most, n);
   s->steps += 1 + *n / PASSED;
-  if (r->index) s->keys += *n;
+  r->passed += *n;
   if (rc != MDB_SUCCESS || *n > 0) return rc;
   rc = next_range(s, r);
   if (rc != MDB_NOTFOUND) return rc;
@@ -400,8 +403,15 @@ value burrow_raw_find(value txn, value table, value key) {
 }
 
 value burrow_scan_ended(value v) { return Val_bool(Scan_val(v)->ended); }
-value burrow_scan_keys(value v) { return Val_long(Scan_val(v)->keys); }
 value burrow_scan_documents(value v) { return Val_long(Scan_val(v)->documents); }
+
+value burrow_scan_passed(value v) {
+  scan *s = Scan_val(v);
+  size_t runs = (size_t)(s->runs_end - s->runs);
+  value passed = caml_alloc(runs, 0);
+  for (size_t i = 0; i < runs; i++) Store_field(passed, i, Val_long(s->runs[i].passed));
+  return passed;
+}
 
 value burrow_scan_estimate(value txn, value table, value lo, value hi) {
   MDB_val from = { string_size(lo), (void *)String_val(lo) }, to = { 0, NULL };
@@ -453,6 +463,7 @@ value burrow_scan_open(value txn, value records, value how, value capacity, valu
   s->found->room = items;
   s->found->count = 0;
   s->runs = (run *)&s->found->items[items];
+  s->runs_end = s->runs + n_runs;
   entry *entries = (entry *)(s->runs + n_runs);
   s->part = s->parts_end = (part *)(entries + n_runs * room);
   s->next = (uint32_t *)(s->part + n_parts);

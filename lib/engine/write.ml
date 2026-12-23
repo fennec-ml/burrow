@@ -56,7 +56,8 @@ let move t w c ~id moves =
       note t w c index now;
       List.iter (leave w index ~id) lost;
       List.iter (enter w index ~id) gained)
-    moves
+    moves;
+  Option.iter (fun effort -> List.iter (fun (_, _, lost, gained) -> Effort.move effort ~entered:(List.length gained) ~left:(List.length lost)) moves) w.effort
 
 (* ---- single documents ---------------------------------------------------------------------------------- *)
 

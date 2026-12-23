@@ -57,5 +57,8 @@ val fields : t -> string list option
 val grouping : t -> (Grouping.t * t) option
 (** If it begins with a [$group] that can be done where the documents lie: that, and the stages after it. *)
 
+val counted : t -> (Bson.t * int ref) list * t
+(** The same, and its stages as they were arranged, each with how many documents came to it. *)
+
 val goes_one_by_one : t -> bool
 (** Whether each document goes its own way, so that some of them can go through now and others later. *)

@@ -39,6 +39,57 @@ let%test_unit "an aborted one leaves nothing, in memory neither" =
       ignore (Engine.insert db c (doc 1 []));
       count "the new one again" 1 (Engine.count db c all))
 
+let%test_unit "a session that is over is not used again" =
+  with_docs [ d [ ("_id", i 1) ] ] (fun db c ->
+      let insert ?tx n = ignore (Engine.insert db ?tx c (d [ ("_id", i n) ])) in
+      let over what f = check_raises what (function Invalid_argument _ -> true | _ -> false) f in
+      let ended ?snapshot end_ = let tx = Engine.begin_txn ?snapshot db in end_ db tx; tx in
+      let committed = ended Engine.commit_txn and aborted = ended Engine.abort_txn and read = ended ~snapshot:true Engine.commit_txn in
+      List.iter (Engine.abort_txn db) [ committed; aborted; read ];
+      let open_ = Engine.begin_txn db in
+      insert ~tx:open_ 2;
+      List.iter
+        (fun tx ->
+          over "a write" (fun () -> insert ~tx 3);
+          over "a second end" (fun () -> Engine.commit_txn db tx);
+          over "a read" (fun () -> Engine.count db ~tx c all))
+        [ committed; aborted ];
+      over "a snapshot" (fun () -> Engine.count db ~tx:read c all);
+      Engine.commit_txn db open_;
+      insert 4;
+      check_ids "the others are as they were" [ "1"; "2"; "4" ] (Engine.find db c all))
+
+let%test_unit "it is closed when nobody uses it any more" =
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync (directory ()) in
+      let c = Engine.collection db "t" in
+      ignore (Engine.insert_many db c (List.init 5000 (fun n -> d [ ("_id", i n); ("x", i n) ])));
+      let begun = Atomic.make 0 in
+      let until_closed f = Domain.spawn (fun () -> match while true do f (); Atomic.incr begun done with () -> 0 | exception Engine.Closed -> 1) in
+      let read () = check "all of them" (Engine.count db c (d [ ("x", d [ ("$gte", i 0) ]) ]) >= 5000) in
+      let ids = Atomic.make 5000 in
+      let write () = ignore (Engine.insert db c (d [ ("_id", i (Atomic.fetch_and_add ids 1)) ])) in
+      let others = List.map until_closed [ read; read; write ] in
+      let snapshot = Engine.begin_txn ~snapshot:true db in
+      while Atomic.get begun < 20 do Eio_unix.sleep 0.001 done;
+      Engine.close db;
+      check "each is told" (List.fold_left (fun n other -> n + Domain.join other) 0 others = 3);
+      let closed f = check_raises "closed" (( = ) Engine.Closed) f in
+      List.iter closed
+        [ (fun () -> ignore (Engine.find db c all)); (fun () -> ignore (Engine.count db ~tx:snapshot c all)); (fun () -> ignore (Engine.begin_txn db));
+          (fun () -> ignore (Engine.usage db)); (fun () -> Engine.sync db); (fun () -> Engine.backup db (directory ())); (fun () -> ignore (Engine.oplog_lsn db)) ];
+      Engine.abort_txn db snapshot;
+      Engine.close db)
+
+let%test_unit "a transaction that nobody ends is given up with the database" =
+  let dir = directory () in
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync dir in
+      let c = Engine.collection db "t" in
+      ignore (Engine.insert db c (d [ ("_id", i 1) ]));
+      ignore (Engine.insert db ~tx:(Engine.begin_txn db) c (d [ ("_id", i 2) ])));
+  with_db ~dir (fun db -> check_ids "it left nothing" [ "1" ] (Engine.find db (Engine.collection db "t") all))
+
 let%test_unit "one that is open when its database is closed" =
   Eio_main.run @@ fun _ ->
   let dir = directory () in

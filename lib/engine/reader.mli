@@ -25,7 +25,10 @@ val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a li
     one. *)
 
 val project : Observer.query -> Raw.t -> Bson.t
-val count : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> int
+
+val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t -> int
+(** @param most counts no further than that *)
+
 val distinct : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> string -> Bson.t list
 
 val weight : _ Catalog.work -> Catalog.collection -> int * bool
@@ -49,5 +52,8 @@ val first : ?vars:Query.Expr.vars -> ?sort:Bson.t -> Query.Aggregate.find -> Obs
 
 val aggregate_over : ?most:int -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
 (** The same over documents that are in no collection. *)
+
+val planned_as : _ Catalog.work -> Catalog.collection -> Observer.query -> Query.Plan.about Query.Plan.t
+(** How a query would be followed, with no scans at all in a collection that has no documents yet. *)
 
 val explain : _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t
