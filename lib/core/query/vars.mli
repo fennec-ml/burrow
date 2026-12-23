@@ -26,7 +26,7 @@ val collated : Bson.t option -> t -> t
 val within : Collation.t option -> t -> t
 (** In a collection with this one, which counts where the query says none. *)
 
-val and_ : (string * Bson.t ref) list -> t -> t
-(** With these variables, and in the place of those that have the same names. *)
+val and_ : ?fixed:bool -> (string * Bson.t ref) list -> t -> t
+(** With these variables, and in the place of those that have the same names. All of them can change, unless it is said that they are [fixed]. *)
 
 val find : t -> string -> Bson.t ref option

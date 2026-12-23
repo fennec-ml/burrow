@@ -31,7 +31,7 @@ let along names = function
     | _ -> Computed (fun env -> at env names (f env)))
 
 (* The clock is asked once, when the time is first wanted. *)
-let at_one_time vars = if Option.is_some (Vars.find vars "NOW") then vars else Vars.and_ [ ("NOW", ref missing) ] vars
+let at_one_time (vars : Vars.t) = if Option.is_some (Vars.find vars "NOW") then vars else Vars.and_ ~fixed:vars.fixed [ ("NOW", ref missing) ] vars
 
 let now scope =
   let time = Option.get (Vars.find scope.vars "NOW") in

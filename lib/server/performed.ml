@@ -131,9 +131,26 @@ let whole (ask : Ask.t) result ~seconds =
 
 (* ---- one statement of it --------------------------------------------------------------------------------------- *)
 
-let with_defaults s defaults =
-  let own = List.filter (fun (name, _) -> not (List.mem_assoc name defaults)) (Bson.fields s) in
-  Bson.Document (own @ List.map (fun (name, default) -> (name, Option.value ~default (Bson.get s name))) defaults)
+(* As MongoDB writes it, whatever the order of its parts was: with what counts where nothing was said, and the name of an index as one. *)
+let written names ~usual s =
+  let value name =
+    match Bson.get s name with
+    | None -> Option.map (fun flag -> Bson.Bool flag) (List.assoc_opt name usual)
+    | Some (String _ as index) when name = "hint" -> Some (Bson.doc [ ("$hint", index) ])
+    | v -> v
+  in
+  Bson.Document (List.filter_map (fun name -> Option.map (fun v -> (name, v)) (value name)) names)
+
+let once = ("multi", false) and only_there = ("upsert", false)
+let update = written [ "q"; "u"; "c"; "sort"; "arrayFilters"; "hint"; "multi"; "upsert"; "upsertSupplied"; "collation" ] ~usual:[ once; only_there ]
+let delete = written [ "q"; "limit"; "hint"; "collation" ] ~usual:[]
+
+let in_bulk : Bson.t -> Bson.t = function
+  | Document [ insert; ("document", doc) ] -> Document [ insert; ("documents", Array [ doc ]) ]
+  | Document (("update", _) :: _) as op ->
+    let names = [ "update"; "filter"; "sort"; "multi"; "updateMods"; "upsert"; "upsertSupplied"; "arrayFilters"; "hint"; "constants"; "collation" ] in
+    written names ~usual:[ once; only_there ] op
+  | op -> written [ "delete"; "filter"; "multi"; "hint"; "collation" ] ~usual:[ once ] op
 
 (* as [update] and [delete] have it *)
 let of_bulk op =
@@ -163,7 +180,7 @@ let of_list (ask : Ask.t) ~op ~shown statements =
   let statements = Array.of_list statements in
   List.map (fun (seen : Seen.statement) -> let s = statements.(seen.index) in of_statement ask ~op ~shown:(shown s) ~s seen) (Seen.statements ask.seen)
 
-let in_bulk (ask : Ask.t) =
+let of_bulk_write (ask : Ask.t) =
   let ops = Array.of_list (Fields.list ask.cmd "ops") and places = Array.of_list (Fields.list ask.cmd "nsInfo") in
   let one (seen : Seen.statement) =
     let op = ops.(seen.index) in
@@ -171,13 +188,7 @@ let in_bulk (ask : Ask.t) =
     let ns = Option.value ~default:"" (Fields.text places.(place) "ns") in
     let db = database ns in
     let name = String.sub ns (String.length db + 1) (String.length ns - String.length db - 1) in
-    let shown =
-      match op with
-      | Document [ insert; ("document", doc) ] -> Bson.Document [ insert; ("documents", Array [ doc ]) ]
-      | Document (("update", _) :: _) -> with_defaults op [ ("multi", Bson.Bool false); ("upsert", Bool false) ]
-      | op -> with_defaults op [ ("multi", Bson.Bool false) ]
-    in
-    of_statement { ask with db; cmd = Bson.doc [ ("bulkWrite", String name) ] } ~op:"bulkWrite" ~shown ~s:(of_bulk op) seen
+    of_statement { ask with db; cmd = Bson.doc [ ("bulkWrite", String name) ] } ~op:"bulkWrite" ~shown:(in_bulk op) ~s:(of_bulk op) seen
   in
   List.map one (Seen.statements ask.seen)
 
@@ -185,9 +196,9 @@ let of_command (ask : Ask.t) result ~seconds =
   let all =
     match (Seen.statements ask.seen, ask.name) with
     | [], _ -> [ whole ask result ~seconds ]
-    | _, "update" -> of_list ask ~op:"update" ~shown:(fun s -> with_defaults s [ ("multi", Bson.Bool false); ("upsert", Bool false) ]) (Fields.list ask.cmd "updates")
-    | _, "delete" -> of_list ask ~op:"remove" ~shown:Fun.id (Fields.list ask.cmd "deletes")
-    | _ -> in_bulk ask
+    | _, "update" -> of_list ask ~op:"update" ~shown:update (Fields.list ask.cmd "updates")
+    | _, "delete" -> of_list ask ~op:"remove" ~shown:delete (Fields.list ask.cmd "deletes")
+    | _ -> of_bulk_write ask
   in
   (* MongoDB does not call these an operation if they are refused before they have begun *)
   let begin_late = [ "insert"; "update"; "delete"; "bulkWrite"; "aggregate"; "getMore"; "create"; "collMod" ] in
