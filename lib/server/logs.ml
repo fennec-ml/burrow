@@ -53,6 +53,8 @@ let told t =
   let known { source = { engine; at; _ }; _ } = Engine.oplog_known engine ~upto:at ~now:t.now in
   match List.map known t.readings with [] -> Clock.none | first :: rest -> List.fold_left min first rest
 
+let latest t = List.fold_left (fun latest { source; _ } -> max latest source.at.time) Clock.none t.readings
+
 let left_behind (at : Oplog.place) =
   Refused.refuse 136
     "Executor error during getMore :: caused by :: CollectionScan died due to failure to restore tailable cursor position. Last seen record id: RecordId(%d)" at.time
