@@ -85,4 +85,8 @@ let%test_unit "the levels and the bytes of what is computed" =
   check_eq "16 KB more than a document that is kept" ~show:string_of_int ~expected:16793600 ~got:(String.length (Limits.encode_made (of_size 16793600)));
   refused "one byte more" 10334 (fun () -> Limits.encode_made (of_size 16793601))
 
+let%test_unit "the characters to trim" =
+  let trim n = Expr.run (Expr.compile (Bson.doc [ ("$trim", Bson.doc [ ("input", Bson.str "x"); ("chars", Bson.str (String.make n 'a')) ]) ])) Null in
+  up_to 4096 12066800 "$trim" trim
+
 let () = exit (run ())
