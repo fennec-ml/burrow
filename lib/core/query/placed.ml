@@ -94,14 +94,11 @@ let tuples (frame : Cell.frame) fields doc =
 
 let is_area : Bson.t -> bool = function Int64 n -> Cell.is_area (key_of n) | _ -> false
 
-(* the bit for the value at the end of a path *)
-let rec last (path : Path.t) = match path.rest with None -> 1 | Some rest -> 2 * last rest
-
 let arrays fields tuples doc =
   let is_one i = match List.sort_uniq Bson.compare (List.map (fun l -> List.nth l i) tuples) with [ v ] -> not (is_area v) | _ -> false in
   let of_field i (path, is_place) =
     let found = Path.arrays path doc in
-    if is_place then found land (last path - 1) lor if is_one i then 0 else last path else found
+    if is_place then found land (Path.last path - 1) lor if is_one i then 0 else Path.last path else found
   in
   let all = List.mapi of_field fields in
   if List.for_all (( = ) 0) all then [] else all

@@ -92,6 +92,8 @@ let slice (v : Bson.t) =
   | Array [ skip; most ] -> ( match (count skip, count most) with Some skip, Some most when most > 0 -> Slice { skip; most } | _ -> refuse 31272 "[skip, limit]")
   | v -> ( match count v with Some n when n < 0 -> Slice { skip = n; most = max_int } | Some most -> Slice { skip = 0; most } | None -> refuse 31273 "numbers")
 
+let names_below before name = before @ Path.names ~most:(Path.most - List.length before) name
+
 let matched r before name (v : Bson.t) =
   if r.stage then refuse 31324 "Cannot use positional projection in aggregation projection";
   (match v with
@@ -101,7 +103,7 @@ let matched r before name (v : Bson.t) =
   if r.element then refuse 31256 "Cannot specify positional operator and $elemMatch";
   if has_matched r then refuse 31276 "Cannot specify more than one positional projection per query";
   if name = "" then refuse 5392900 "Projection on field .$ is invalid";
-  let path = before @ Path.names name in
+  let path = names_below before name in
   put r path (Leaf Keep);
   includes r (name ^ ".$");
   r.cut <- (path, Matched) :: r.cut
@@ -144,7 +146,7 @@ let rec goes_on_after_place = function "$" :: _ :: _ -> true | _ :: rest -> goes
 
 let rec field r before (name, (v : Bson.t)) =
   if goes_on_after_place (List.tl (String.split_on_char '.' name)) then refuse 31394 "it's illegal to specify positional operator in the middle of a path: %s" name;
-  let path () = before @ Path.names name in
+  let path () = names_below before name in
   match v with
   | _ when String.ends_with ~suffix:".$" name -> matched r before (String.sub name 0 (String.length name - 2)) v
   | Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _ ->
@@ -181,6 +183,7 @@ let read ~stage ?vars ?late fields =
   { others; tree; cuts = List.rev r.cut; reads }
 
 let compile ?vars (spec : Bson.t) =
+  Limits.check_asked spec;
   match spec with
   | Document [] -> none
   | Document fields -> read ~stage:false ?vars fields

@@ -16,7 +16,7 @@ let cut ~docs rest =
   in
   go docs 0 [] rest
 
-let encode docs = List.map Codec.encode docs
+let encode docs = List.map Limits.encode_made docs
 let size = List.fold_left (fun n doc -> n + String.length doc) 0
 let at_a_time = 100
 

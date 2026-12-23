@@ -199,7 +199,7 @@ let load t txn =
       | Some (_, indexes) ->
         let spec = Query.Key.of_description (part "spec") and flags = part "flags" in
         let table = Option.get (Store.existing txn (index_table coll spec.name)) in
-        let arrays = List.map (function Bson.Int n -> n | _ -> 0) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
+        let arrays = List.map (function Bson.Int n -> n | _ -> -1) (Option.value ~default:[] (Bson.get_list flags "arrays")) in
         let ready = flag flags "ready" in
         indexes := { spec; table; arrays; cut = flag flags "cut"; ready; building = filling ~ready } :: !indexes)
     (entries "i");

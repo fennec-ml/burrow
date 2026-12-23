@@ -20,6 +20,7 @@ let index_key v =
   let int32 n = Buffer.add_int32_le b (Int32.of_int n) in
   let text s = Buffer.add_string b s; Buffer.add_char b '\000' in
   let rec add ?name v =
+    Pace.step ();
     int32 number_of_type.(Bson.type_rank v);
     Option.iter text name;
     match (v : Bson.t) with

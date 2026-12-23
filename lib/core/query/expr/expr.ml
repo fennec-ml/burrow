@@ -62,7 +62,8 @@ let path scope s =
   end
   else if s = "$" then refuse 16872 "'$' is no path"
   else
-    match (Path.names (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars) with
+    (* CURRENT is one of its names *)
+    match (Path.names ~most:(Path.most - 1) (String.sub s 1 (String.length s - 1)), List.mem_assoc "CURRENT" scope.locals || List.mem_assoc "CURRENT" scope.vars) with
     | [ name ], false -> Computed (fun env -> match env.root with Document d -> field name d | _ -> missing)
     | names, _ -> along names (variable scope "CURRENT")
 
