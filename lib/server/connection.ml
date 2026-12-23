@@ -1,4 +1,4 @@
-type endpoint = { server : Server.t; slow_ms : int option; mutable buffers : Cstruct.t list }
+type endpoint = { server : Server.t; mutable buffers : Cstruct.t list }
 
 type t = {
   endpoint : endpoint;
@@ -10,7 +10,7 @@ type t = {
   mutable listening : unit Eio.Promise.or_exn option;
 }
 
-let endpoint ?slow_ms server = { server; slow_ms; buffers = [] }
+let endpoint server = { server; buffers = [] }
 
 (* ---- in --------------------------------------------------------------------------------------------- *)
 
@@ -71,17 +71,20 @@ let send t (bytes, length) =
 
 (* ---- commands ------------------------------------------------------------------------------------------- *)
 
-let before_login = [ "hello"; "isMaster"; "ismaster"; "ping"; "buildInfo"; "buildinfo"; "saslStart"; "saslContinue"; "logout"; "endSessions" ]
-
 let do_ t running ~size ~name (cmd : Bson.t) =
   let ok answer = answer @ Answer.values [ ("ok", Float 1.) ] in
-  if Login.missing t.login && not (List.mem name before_login) then Query.Refused.refuse 13 "Command %s requires authentication" name;
   match name with
   | "saslStart" -> ok (Login.begin_ t.login cmd)
   | "saslContinue" -> ok (Login.go_on t.login cmd)
   | "logout" -> Login.out t.login; ok []
   | "hello" | "isMaster" | "ismaster" -> Dispatch.run t.endpoint.server t.peer running ~size cmd @ Login.with_hello t.login cmd
   | _ -> Dispatch.run t.endpoint.server t.peer running ~size cmd
+
+(* A command as it is told to who may not give it: without a password, and not all of a large one. *)
+let shown (cmd : Bson.t) =
+  let hidden (name, v) = (name, if name = "pwd" then Bson.String "xxx" else v) in
+  let text = Shown.value (Bson.Document (List.map hidden (Bson.fields cmd))) and most = 10_000 in
+  if String.length text <= most then text else String.sub text 0 most ^ "..."
 
 let answer t ~size cmd =
   let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in
@@ -93,36 +96,37 @@ let answer t ~size cmd =
     match do_ t running ~size ~name cmd with
     | answer -> answer
     | exception Scram.Failed -> refused 18 "Authentication failed."
-    | exception Dispatch.Denied ->
+    | exception Access.Denied ->
       Peer.tell t.peer (Denied { command = name; db });
-      refused 13 (Printf.sprintf "not authorized on %s to execute command %s" db name)
+      refused 13 (Printf.sprintf "not authorized on %s to execute command %s" db (shown cmd))
     | exception ((Eio.Cancel.Cancelled _ | Out_of_memory) as e) -> raise e
     | exception e -> (
       match Answer.error e with
       | Some e -> Answer.refused e
       | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refused 1 (Printexc.to_string e))
   in
-  Peer.does t.peer None;
   let seconds = Unix.gettimeofday () -. Running.since running in
-  (match t.endpoint.slow_ms with
+  (match t.endpoint.server.tuning.slow_ms with
    (* one that waits for changes is meant to *)
    | Some ms when name <> "getMore" && seconds *. 1000. >= float_of_int ms -> Peer.tell t.peer (Slow { command = name; db; seconds })
    | _ -> ());
   answer @ Hello.times t.endpoint.server
 
-let serve endpoint flow ~reached ~hear address =
+let serve endpoint flow ~local ~reached ~hear address =
   let server = endpoint.server in
   Eio.Switch.run ~name:"connection" (fun sw ->
-      let peer = Peer.make ~reached ~hear ~stop:(Eio.Switch.fail sw) address in
+      let peer = Peer.make ~local ~reached ~hear ~stop:(Eio.Switch.fail sw) address in
       let flow = (flow :> Eio.Flow.two_way_ty Eio.Resource.t) in
       let t = { endpoint; peer; login = Login.start server peer; sw; flow; from = reader server flow; listening = None } in
       Hashtbl.replace server.peers peer.number peer;
-      Eio.Switch.on_release sw (fun () -> Hashtbl.remove server.peers peer.number);
+      Peer.tell peer Came;
+      Eio.Switch.on_release sw (fun () -> Hashtbl.remove server.peers peer.number; Peer.tell peer Went);
       let rec go () =
         let message = receive t in
         let answer = answer t ~size:message.size message.command in
         if not message.no_reply then send t (Frame.reply message answer);
-        go ()
+        Peer.does t.peer None;
+        if not (Eio.Promise.is_resolved server.ending) then go ()
       in
       try go () with
       | End_of_file | Eio.Io (Eio.Net.E (Connection_reset _), _) -> ()

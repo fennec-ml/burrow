@@ -20,7 +20,7 @@ let self_signed () =
   let certificate = Result.get_ok (X509.Signing_request.sign request ~valid_from:(at (-1.)) ~valid_until:(at 1.) key []) in
   Result.get_ok (Tls.Config.server ~certificates:(`Single ([ certificate ], key)) ())
 
-let users = [ Burrow_server.user "ada" ~password:"love lace"; Burrow_server.user "reader" ~password:"pw" ~roles:[ Read "contract" ] ]
+let users = [ Burrow_server.user "ada" ~password:"love lace"; Burrow_server.user "reader" ~password:"pw" ~roles:[ Burrow_server.Role.read "contract" ] ]
 
 let%test_unit "the contract, through the driver, logged in" =
   need_ports ();

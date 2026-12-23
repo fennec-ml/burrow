@@ -75,8 +75,8 @@ let source ask only : Bson.t list -> (Bson.t list * Bson.t list) option = functi
     match Expr.run (Expr.compile docs) (Document []) with
     | Array docs -> Some (docs, rest)
     | _ -> Refused.refuse 5858203 "an array is expected for $documents")
-  | Document [ ("$currentOp", _) ] :: rest when only = None -> Some (Operations.in_progress ask, rest)
-  | Document [ (("$listLocalSessions" | "$listSessions"), _) ] :: rest -> Some (Sessions.listed ask, rest)
+  | Document [ ("$currentOp", spec) ] :: rest when only = None -> Some (Operations.in_progress ask ~all:(Fields.flag spec "allUsers"), rest)
+  | Document [ (("$listLocalSessions" | "$listSessions"), spec) ] :: rest -> Some (Sessions.listed ask ~all:(Fields.flag spec "allUsers"), rest)
   | Document [ ("$collStats", spec) ] :: rest -> Option.map (fun name -> ([ collection_stats ask name spec ], rest)) only
   | Document [ ("$indexStats", _) ] :: rest -> Option.map (fun name -> (index_stats ask name, rest)) only
   | Document [ ("$planCacheStats", _) ] :: rest -> Option.map (fun _ -> ([], rest)) only

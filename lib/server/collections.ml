@@ -104,10 +104,11 @@ let split what ns =
   | _ -> Refused.refuse 73 "Invalid %s namespace: %s" what ns
 
 let renamed (ask : Ask.t) = split "source" (Option.value ~default:"" (Fields.text ask.cmd ask.name))
+let renamed_to (ask : Ask.t) = split "target" (Option.value ~default:"" (Fields.text ask.cmd "to"))
 
 (* asked of admin, about any database *)
 let rename (ask : Ask.t) =
-  let db, name = renamed ask and into_db, into = split "target" (Option.value ~default:"" (Fields.text ask.cmd "to")) in
+  let db, name = renamed ask and into_db, into = renamed_to ask in
   if db <> into_db then Refused.refuse 72 "Burrow renames within a database only";
   if name = into then Refused.refuse 20 "Can't rename a collection to itself";
   let of_db = { ask with db } in
@@ -135,13 +136,17 @@ let list (ask : Ask.t) =
       Document
         (known @ [ ("options", options); ("info", Bson.doc [ ("readOnly", Bool ask.server.read_only) ]); ("idIndex", Indexes.of_id) ])
   in
-  let docs = match Ask.engine_opt ask with None -> [] | Some e -> List.map (one e) (Engine.collection_names e) in
+  let may_see name = (not (Fields.flag ask.cmd "authorizedCollections")) || Need.is_met ask (Anything_on { db = ask.db; name }) in
+  let docs = match Ask.engine_opt ask with None -> [] | Some e -> List.map (one e) (List.filter may_see (Engine.collection_names e)) in
   Batches.all ask ~ns:(Ask.namespace ask "$cmd.listCollections") (selected ask docs)
 
 let databases_fields = Fields.[ ("filter", Object); ("nameOnly", Flag); ("authorizedDatabases", Flag) ]
 
 let databases (ask : Ask.t) =
   let only_names = Fields.flag ask.cmd "nameOnly" in
+  let all = Need.is_met ask (On_cluster "listDatabases") and of_who_asks = Fields.flag ~default:false ask.cmd "authorizedDatabases" in
+  if Fields.there ask.cmd "authorizedDatabases" && not (of_who_asks || all) then Refused.refuse 13 "Insufficient permissions to list all databases";
+  let may_see db = (all && not of_who_asks) || Need.is_met ask (Anything_in db) in
   let one db =
     match Databases.find ask.server.databases db with
     | Some e when Engine.collection_names e <> [] ->
@@ -150,7 +155,7 @@ let databases (ask : Ask.t) =
       Some (Int64.to_int used, Bson.Document (("name", Bson.str db) :: size))
     | _ -> None
   in
-  let all = List.filter_map one (List.filter (fun db -> Peer.may ask.peer ~write:false ~db) (Databases.names ask.server.databases)) in
+  let all = List.filter_map one (List.filter may_see (Databases.names ask.server.databases)) in
   let shown = selected ask (List.map snd all) in
   let total = List.fold_left (fun n (used, doc) -> if List.memq doc shown then n + used else n) 0 all in
   Answer.values

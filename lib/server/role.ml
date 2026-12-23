@@ -1,21 +1,19 @@
-type t = Read of string | Read_write of string | Root
+type t = { role : string; db : string }
 
-let on db granted = granted = "*" || granted = db
+let make role ~db = { role; db }
+let of_any suffix = function "*" -> { role = suffix ^ "AnyDatabase"; db = "admin" } | db -> { role = suffix; db }
+let read = of_any "read"
+let read_write = of_any "readWrite"
+let root = { role = "root"; db = "admin" }
+let bson t = Bson.doc [ ("role", String t.role); ("db", String t.db) ]
+let shown t = t.role ^ "@" ^ t.db
 
-let allows ~write ~db = function
-  | Root -> true
-  | Read_write granted -> on db granted
-  | Read granted -> (not write) && on db granted
-
-let bson role : Bson.t =
-  let any suffix = function "*" -> (suffix ^ "AnyDatabase", "admin") | db -> (suffix, db) in
-  let name, db = match role with Root -> ("root", "admin") | Read db -> any "read" db | Read_write db -> any "readWrite" db in
-  Bson.doc [ ("role", String name); ("db", String db) ]
-
-let reads = [ "changeStream"; "collStats"; "dbStats"; "find"; "killCursors"; "listCollections"; "listIndexes" ]
-let writes = [ "collMod"; "createCollection"; "createIndex"; "dropCollection"; "dropIndex"; "insert"; "remove"; "renameCollectionSameDB"; "update" ]
-
-let privileges role =
-  let db, actions = match role with Root -> ("*", reads @ writes) | Read_write db -> (db, reads @ writes) | Read db -> (db, reads) in
-  let resource = Bson.doc [ ("db", String (if db = "*" then "" else db)); ("collection", String "") ] in
-  [ Bson.doc [ ("resource", resource); ("actions", Array (List.map Bson.str actions)) ] ]
+(* in the database of the user if it does not say *)
+let of_bson ~db (v : Bson.t) =
+  match v with
+  | String role -> { role; db }
+  | Document _ ->
+    let field name = match Fields.text v name with Some s -> s | None -> Query.Refused.refuse 2 "RoleName must contain a field named: %s" name in
+    let role = field "role" in
+    { role; db = field "db" }
+  | _ -> Query.Refused.refuse 2 "Role name must be either a document or string"

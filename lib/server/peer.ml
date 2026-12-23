@@ -3,11 +3,11 @@ type doing = { running : Running.t; db : string; command : Bson.t; mutable sessi
 type t = {
   number : int;
   address : string;
+  local : bool;
   reached : string Lazy.t;
   hear : Event.t -> unit;
   stop : exn -> unit;
-  mutable user : string option;
-  mutable roles : Role.t list;
+  mutable account : Account.t option;
   mutable owner : string;
   mutable program : Bson.t option;
   mutable doing : doing option;
@@ -17,19 +17,26 @@ type t = {
 let numbers = Atomic.make 1
 let nobody = Session.owner None
 
-let make ~reached ~hear ~stop address =
-  { number = Atomic.fetch_and_add numbers 1; address; reached; hear; stop; user = None; roles = []; owner = nobody; program = None; doing = None; sent = None }
+let make ~local ~reached ~hear ~stop address =
+  { number = Atomic.fetch_and_add numbers 1; address; local; reached; hear; stop; account = None; owner = nobody; program = None; doing = None; sent = None }
 
-let is t user roles =
-  t.user <- user;
-  t.roles <- roles;
-  t.owner <- Session.owner user
+let is t account =
+  t.account <- account;
+  t.owner <- Session.owner (Option.map (fun (a : Account.t) -> Account.shown ~db:a.db a.name) account)
 
-let says t program = if t.program = None then t.program <- Some program
 let does t doing = t.doing <- doing
 let is_sent t bytes = t.sent <- Option.map (fun bytes -> (Unix.gettimeofday (), bytes)) bytes
-let tell t ?user what = t.hear { at = Unix.gettimeofday (); peer = t.address; user = (if user = None then t.user else user); what }
-let may t ~write ~db = t.user = None || List.exists (Role.allows ~write ~db) t.roles
+
+let tell t ?user what =
+  let user = match (user, t.account) with None, Some a -> Some (Account.shown ~db:a.db a.name) | user, _ -> user in
+  t.hear { at = Unix.gettimeofday (); connection = t.number; peer = t.address; user; what }
+
+let says t program =
+  if t.program = None then begin
+    t.program <- Some program;
+    tell t (Says program)
+  end
+
 let ever () = Atomic.get numbers - 1
 
 exception Too_slow
