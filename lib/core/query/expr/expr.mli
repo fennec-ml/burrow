@@ -1,3 +1,13 @@
+(** Expressions: what [$project], [$group] and [$expr] compute with.
+
+    {[
+      let total = Query.Expr.compile (Bson.doc [ ("$multiply", Bson.array [ Bson.str "$price"; Bson.str "$count" ]) ]) in
+      Query.Expr.run total order
+    ]}
+
+    Every operator of MongoDB 8 is here, each in the file of its kind, but [$function], which runs JavaScript. [$meta] is refused
+    where it asks for what a document does not carry here: the score of a search, the key of a sort, the distance of a place. *)
+
 type t
 
 type vars = (string * Bson.t ref) list

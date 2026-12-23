@@ -86,7 +86,7 @@ exception Unlike
 (* What a text tells has its place in an array, where [untold] is what it does not. *)
 let untold = min_int
 let year = 0 and month = 1 and day = 2 and iso_year = 3 and iso_week = 4 and iso_day = 5
-let hour = 6 and minute = 7 and second = 8 and microsecond = 9 and offset = 10 and day_of_week = 11
+let hour = 6 and minute = 7 and second = 8 and microsecond = 9 and offset = 10 and day_of_week = 11 and weeks = 12
 
 type reader = { text : string; mutable at : int; told : int array }
 
@@ -192,7 +192,7 @@ let result told zone =
       from + told.(day) - 1
   in
   (* a day of the week that is not that of the date is the next one *)
-  let days = if is day_of_week then days + ((told.(day_of_week) - Calendar.weekday days + 7) mod 7) else days in
+  let days = if is day_of_week then days + ((told.(day_of_week) - Calendar.weekday days + 7) mod 7) + (7 * get weeks 0) else days in
   let hour = get hour 0 and minute = get minute 0 and second = get second 0 in
   if hour > 23 || minute > 59 || second > 59 then raise_notrace Unlike;
   let time = (((hour * 60) + minute) * 60) + second in
@@ -210,7 +210,7 @@ let result told zone =
   ms
 
 let reading f zone text =
-  let r = { text; at = 0; told = Array.make 12 untold } in
+  let r = { text; at = 0; told = Array.make 13 untold } in
   match f r; if r.at < String.length text then raise_notrace Unlike; result r.told zone with ms -> Some ms | exception Unlike -> None
 
 let read_format spec =
@@ -253,10 +253,10 @@ let shapes =
   [ (* times *)
     "?h:i"; "?h:i:s"; "?h:i:s.f"; "?HIS"; "th"; "g a"; "g:I a"; "g:i:S a"; "g;I;S:fa"; "4?HI";
     (* dates *)
-    "Y-m-d"; "Y-m1"; "y-m-d"; "Y/m/d"; "Y/M/D/"; "YMD"; "e-M-D"; "m/d/y"; "d.m.Y"; "d.m.2"; "d-m-Y"; "Yj"; "Y-j"; "Y.j";
-    "dn~b~y"; "dn~b"; "b~dn,y"; "b~dn"; "b~Y1"; "Y~b1"; "y-B-D"; "B-D-y";
+    "Y-m-d"; "Y-m1"; "y-m-d"; "Y/m/d"; "Y/M/D/"; "YMD"; "e-M-D"; "m/d/y"; "m/d"; "d.m.Y"; "d.m.2"; "d-m-Y"; "Yj"; "Y-j"; "Y.j";
+    "dn~b~y"; "dn~b"; "b~dn,y"; "b~dn|"; "b~Y1"; "Y~b1"; "y-B-D"; "B-D-y";
     "G-WV"; "G-WV-u"; "G-WVu"; "GWV"; "GWVu"; "GWV-u";
-    "w"; "Y"; "z"; "(Z)";
+    "w"; "#"; "Y"; "z"; "(Z)";
     (* both, some of which end where the date and the time alone would go on *)
     "Y-m-dTh:i:s"; "Y-M-DTH:I:S.f"; "YMDTh:I:S"; "b~dn,h:i"; "b~dn,h:i:s"; "b~dn,g:I a"; "b~dn,g:i:S a"; "Y;M;D H;I;S"; "d/B/Y;H;I;S z" ]
 
@@ -296,10 +296,17 @@ let part tell r = function
     if r.at < String.length r.text then expect r " \t\000";
     let shown = r.told.(hour) in
     tell hour untold; tell hour ((shown mod 12) + noon)
-  (* Four digits are a year if there is a time already. If not they are one, but MongoDB makes it ten seconds less. *)
-  | '4' -> if r.told.(hour) <> untold then raise_notrace Unlike else tell microsecond (-9_999_999)
+  (* Four digits are a year if there is a time already. If not they are one, but MongoDB makes it ten seconds less, unless a day of
+     the week stands before it. *)
+  | '4' -> if r.told.(hour) <> untold then raise_notrace Unlike else if r.told.(day_of_week) = untold then tell microsecond (-9_999_999)
   (* what was said about the time before is forgotten *)
   | 'w' -> tell day_of_week (some (weekday (word r))); List.iter (fun part -> tell part untold) [ hour; minute; second; microsecond ]
+  (* [2 Sun] is the second Sunday from the date on *)
+  | '#' ->
+    let rec signed n = if accept r "+" then signed n else if accept r "-" then signed (-n) else begin skip r " \t"; n * number 8 r end in
+    let n = signed 1 in
+    blanks r;
+    tell weeks (if n > 0 then n - 1 else n); tell day_of_week (some (weekday (word r)))
   | 'z' ->
     if Text.is_at r.text "GMT" r.at then r.at <- r.at + 3;
     tell offset (signed_offset ~alone:false r)
@@ -311,6 +318,7 @@ let part tell r = function
     match String.sub r.text r.at 2 with
     | "st" | "nd" | "rd" | "th" -> r.at <- r.at + 2
     | _ | (exception Invalid_argument _) -> ())
+  | '|' -> ( match peek r with '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' -> raise_notrace Unlike | _ -> ())
   | '?' -> ignore (accept r "tT")
   | 't' -> expect r "tT"
   | ':' -> expect r ":."
@@ -331,9 +339,9 @@ let as_programs_write =
 
 let in_any_shape zone text =
   let read r =
-    (* only a year may be told again *)
+    (* only a year and a day of the week may be told again *)
     let tell part n =
-      if n <> untold && r.told.(part) <> untold && part <> year then raise_notrace Unlike;
+      if n <> untold && r.told.(part) <> untold && part <> year && part <> day_of_week then raise_notrace Unlike;
       r.told.(part) <- n
     in
     let rec between () = let from = r.at in blanks r; skip r ",.\n\000"; if r.at > from then between () in

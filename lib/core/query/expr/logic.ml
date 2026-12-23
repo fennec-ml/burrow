@@ -22,7 +22,8 @@ let cond c =
     | Document _ ->
       let parts = named_by (fun _ -> part) c ~not_object:16020 ~unknown:17083 [ "if"; "then"; "else" ] in
       let test = need c 17080 "if" parts in
-      (test, need c 17081 "then" parts, need c 17082 "else" parts)
+      let yes = need c 17081 "then" parts in
+      (test, yes, need c 17082 "else" parts)
     | _ -> ( match List.map part (arguments c) with [ a; b; d ] -> (a, b, d) | l -> exactly c 3 l)
   in
   match keep c test with

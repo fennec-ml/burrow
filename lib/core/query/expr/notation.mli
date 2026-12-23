@@ -17,6 +17,12 @@ val whole_of_text : int -> string -> int64
 
 val text_of_whole : int -> int64 -> string
 
+val nearest : least:float -> Decimal.t -> float -> float
+(** The double that was made of a decimal, if it is as good: not infinite, and smaller than [least] only for a zero. *)
+
+val float_of_text : string -> float
+(** Reads what {!Decimal.of_string} reads. *)
+
 (** {2 Bytes as text} *)
 
 val hex : string -> string

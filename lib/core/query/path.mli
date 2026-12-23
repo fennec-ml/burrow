@@ -13,6 +13,9 @@ val names : string -> string list
 (** The parts of a path that a projection, a sort or a stage names.
     @raise Refused.Refused for the names MongoDB does not allow there: empty ones, and those that begin with [$] *)
 
+val check_name : string -> unit
+(** The same for one name. *)
+
 val is_reference : string -> bool
 (** [$ref], [$id] or [$db], the fields of a DBRef, which are allowed everywhere. *)
 
