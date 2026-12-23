@@ -86,6 +86,7 @@ let answer t ~size cmd =
   let server = t.server in
   let takes_long _ = if t.listening = None then listen t in
   let running = Running.start ~takes_long ~memory:server.tuning.command_memory () in
+  Server.interrupt server running;
   Peer.does t.peer (Some { running; db; command = cmd; session = None });
   let refuse code why = Answer.refused { code; why; more = [] } in
   let answer =
@@ -139,11 +140,11 @@ let exchange t (message : Frame.message) cmd =
     if not message.no_reply then send t (Frame.reply message ~nth ~more:(next <> None) answer);
     Peer.does t.peer None;
     match next with
-    | Some cmd when not (is_ending t) ->
+    | Some cmd ->
       Eio.Fiber.yield ();
       is_gone t;
       go (nth + 1) cmd
-    | _ -> ()
+    | None -> ()
   in
   (* a client that does not want the rest ends its connection *)
   try go 0 cmd with e when message.goes_on -> forget_cursor t cmd; raise e
