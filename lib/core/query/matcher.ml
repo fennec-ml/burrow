@@ -252,7 +252,8 @@ and operator all (name, (v : Bson.t)) =
     | Regex _ -> [ Not (condition v) ]
     | Document ((("$near" | "$nearSphere"), _) :: _) -> misplaced ()
     | Document (_ :: _ as operators) -> [ Not (List.concat_map (operator operators) operators) ]
-    | _ -> refuse 2 "$not needs a regex or a document of operators")
+    | Document [] -> refuse 2 "$not argument must be a non-empty object"
+    | _ -> refuse 2 "$not argument must be a regex or an object")
   | "$regex" -> [ Regex (regex all) ]
   | "$options" -> if List.mem_assoc "$regex" all then [] else refuse 2 "$options needs a $regex"
   | "$type" -> [ Type (Schema.type_codes v) ]
@@ -316,7 +317,8 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
     match v with
     | Array (_ :: _ as l) ->
       List.map (function Bson.Document _ as s -> read ~nested ?vars s | _ -> refuse 2 "%s argument's entries must be objects" name) l
-    | _ -> refuse 2 "%s argument must be a non-empty array" name
+    | Array [] -> refuse 2 "%s argument must be a non-empty array" name
+    | _ -> refuse 2 "%s argument must be an array" name
   in
   let field () = match condition v with [ c ] -> Field (name, c) | cs -> And (List.map (fun c -> Field (name, c)) cs) in
   match name with
@@ -339,7 +341,8 @@ and clause ~nested ?vars (name, (v : Bson.t)) =
   | "$where" -> refuse 2 "$where runs JavaScript, which is not supported; $expr does most of what it is for"
   | "$text" -> refuse 27 "text index required for $text query"
   | "$ref" | "$id" | "$db" -> Field (name, Eq v)
-  | _ when Bson.is_operator_key name -> refuse 2 "unknown top level operator: %s" name
+  | _ when Bson.is_operator_key name ->
+    refuse 2 "unknown top level operator: %s. If you have a field name that starts with a '$' symbol, consider using $getField or $setField." name
   | _ -> field ()
 
 (* everything about a condition and its path is found out once *)

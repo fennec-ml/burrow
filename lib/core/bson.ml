@@ -203,7 +203,7 @@ let rec to_string = function
   | Int64 n -> Int64.to_string n ^ "L"
   | Float f -> Printf.sprintf "%g" f
   | String s -> "\"" ^ s ^ "\""
-  | Object_id s -> "ObjectId(" ^ s ^ ")"
+  | Object_id s -> "ObjectId('" ^ s ^ "')"
   | Date d -> "Date(" ^ Int64.to_string d ^ ")"
   | Timestamp { t; i } -> Printf.sprintf "Timestamp(%d,%d)" t i
   | Binary { subtype; data } -> Printf.sprintf "Binary(%d,%S)" subtype data

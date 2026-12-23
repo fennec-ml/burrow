@@ -4,43 +4,79 @@ let empty = Bson.Document []
 let matches selector doc = Matcher.matches (Matcher.compile selector) doc
 let because why = ("reason", Bson.str why)
 let numbered l = List.mapi (fun i x -> (i, x)) l
-let entry name (index, details) = Bson.doc [ ("index", Int index); (name, details) ]
+let entry name ?(told = []) (index, details) = Bson.Document ((("index", Bson.Int index) :: told) @ [ (name, details) ])
 
 (* ---- a schema ------------------------------------------------------------------------------------------- *)
 
 (* whether a value alone meets some of the rules *)
 let meets rules v = matches (Bson.doc [ ("$jsonSchema", Bson.doc [ ("properties", Bson.doc [ ("v", Bson.Document rules) ]) ]) ]) (Bson.doc [ ("v", v) ])
 
-let order =
-  [ "bsonType"; "type"; "enum"; "multipleOf"; "maximum"; "minimum"; "pattern"; "maxLength"; "minLength"; "allOf"; "anyOf"; "oneOf"; "not"; "minItems";
-    "maxItems"; "uniqueItems"; "items"; "additionalItems"; "minProperties"; "maxProperties"; "properties"; "patternProperties"; "additionalProperties";
-    "dependencies"; "required" ]
+(* What is told comes in this order, however it is written. Rules for a type are none where another type is wanted. *)
+let for_types =
+  [ ([ "number"; "int"; "long"; "double"; "decimal" ], [ "multipleOf"; "maximum"; "minimum" ]); ([ "string" ], [ "pattern"; "maxLength"; "minLength" ]);
+    ([ "array" ], [ "minItems"; "maxItems"; "uniqueItems"; "items"; "additionalItems" ]);
+    ([ "object" ], [ "properties"; "additionalProperties"; "patternProperties"; "required"; "minProperties"; "maxProperties" ]) ]
 
+let for_all = [ "encrypt"; "dependencies"; "allOf"; "anyOf"; "oneOf"; "not"; "enum"; "bsonType"; "type" ]
+
+let order s =
+  let wanted = List.find_map (fun name -> match Bson.get s name with Some (Bson.String t) -> Some t | _ -> None) [ "bsonType"; "type" ] in
+  let of_types (types, rules) = match wanted with Some t when not (List.mem t types) -> [] | _ -> rules in
+  List.concat_map of_types for_types @ for_all
+
+let told s = List.filter (fun (k, _) -> k = "title" || k = "description") (Bson.fields s)
 let texts l = Bson.Array (List.map Bson.str l)
 let names = function Bson.Array l -> List.filter_map (function Bson.String s -> Some s | _ -> None) l | _ -> []
 let items = function Bson.Array l -> l | _ -> []
 let lacking wanted v = List.filter (fun name -> Bson.get v name = None) wanted
+let is_named pattern name = matches (Bson.doc [ ("n", Regex { pattern; options = "" }) ]) (Bson.doc [ ("n", String name) ])
 
-let rec duplicate = function [] -> Bson.Null | v :: rest -> if List.exists (Bson.equal v) rest then v else duplicate rest
+let rec duplicate seen = function [] -> Bson.Null | v :: rest -> if List.exists (Bson.equal v) seen then v else duplicate (v :: seen) rest
 
-let rec schema s v : Bson.t list =
-  let rule name =
-    match Bson.get s name with
-    | None -> None
-    | Some arg ->
-      let beside = match name with "minimum" -> [ "exclusiveMinimum" ] | "maximum" -> [ "exclusiveMaximum" ] | "additionalProperties" -> [ "properties"; "patternProperties" ] | "additionalItems" -> [ "items" ] | _ -> [] in
-      let given names = List.filter_map (fun name -> Option.map (fun v -> (name, v)) (Bson.get s name)) names in
-      let rules = (name, arg) :: given beside in
-      if meets rules v then None else Some (broken s name arg v ~specified:(if List.mem name [ "minimum"; "maximum" ] then rules else [ (name, arg) ]))
+(* what the rules beside [additionalItems] and [additionalProperties] say nothing about *)
+let more_items s v =
+  match Bson.get s "items" with Some (Array known) -> List.filter (fun (i, _) -> i >= List.length known) (numbered (items v)) | _ -> []
+
+let more_fields s v =
+  let beside name = List.map fst (Bson.fields (Option.value ~default:empty (Bson.get s name))) in
+  let known = beside "properties" and patterns = beside "patternProperties" in
+  List.filter (fun (name, _) -> not (List.mem name known || List.exists (fun pattern -> is_named pattern name) patterns)) (Bson.fields v)
+
+let rec schema s v = List.filter_map (fun name -> Option.bind (Bson.get s name) (fun arg -> rule s name arg v)) (order s)
+
+and rule s name (arg : Bson.t) v =
+  let say fields = Some (Bson.Document (("operatorName", Bson.str name) :: fields)) in
+  (* the first place that does not match the schema for all of them *)
+  let first why where places =
+    let one (place, v) = match schema arg v with [] -> None | l -> Some [ because why; (where place); ("details", Bson.Array l) ] in
+    Option.bind (List.find_map one places) (fun fields -> say (told arg @ fields))
   in
-  List.filter_map rule order
+  let index i = ("itemIndex", Bson.Int i) and property name = ("failingProperty", Bson.str name) in
+  match (name, arg) with
+  | "additionalItems", Document _ -> first "At least one additional item did not match the sub-schema" index (more_items s v)
+  | "additionalProperties", Document _ -> first "at least one additional property did not match the subschema" property (more_fields s v)
+  | "items", Document _ -> first "At least one item did not match the sub-schema" index (numbered (items v))
+  | ("additionalItems" | "additionalProperties"), Bool true -> None
+  | "additionalItems", _ -> (
+    match more_items s v with
+    | [] -> None
+    | more -> say [ ("specifiedAs", Document [ (name, arg) ]); because "found additional items"; (name, Array (List.map snd more)) ])
+  | "additionalProperties", _ -> (
+    match more_fields s v with [] -> None | more -> say [ ("specifiedAs", Document [ (name, arg) ]); (name, texts (List.map fst more)) ])
+  | _ ->
+    let strict = match name with "minimum" -> [ "exclusiveMinimum" ] | "maximum" -> [ "exclusiveMaximum" ] | _ -> [] in
+    let rules = (name, arg) :: List.filter (fun (name, _) -> List.mem name strict) (Bson.fields s) in
+    if meets rules v then None else say (broken name arg v ~rules)
 
-and broken s name arg v ~specified =
+and broken name arg v ~rules =
   let elements = items v and n = List.length in
-  let say fields = Bson.Document (("operatorName", Bson.str name) :: fields) in
-  let of_value ?(more = []) why = say ([ ("specifiedAs", Bson.Document specified); because why; ("consideredValue", v) ] @ more) in
+  let specified = ("specifiedAs", Bson.Document rules) in
+  let of_value ?(more = []) why = [ specified; because why; ("consideredValue", v) ] @ more in
   let length = ("numberOfItems", Bson.Int (n elements)) in
-  let each sub l = List.filter_map (fun (i, s) -> match sub s with [] -> None | l -> Some (entry "details" (i, Bson.Array l))) (numbered l) in
+  let unsatisfied () =
+    let one (i, s) = match schema s v with [] -> None | l -> Some (entry "details" ~told:(told s) (i, Bson.Array l)) in
+    [ ("schemasNotSatisfied", Bson.Array (List.filter_map one (numbered (items arg)))) ]
+  in
   match name with
   | "bsonType" | "type" -> of_value "type did not match" ~more:[ ("consideredType", Bson.str (Schema.type_name v)) ]
   | "enum" -> of_value "value was not found in enum"
@@ -49,54 +85,50 @@ and broken s name arg v ~specified =
   | "pattern" -> of_value "regular expression did not match"
   | "minLength" | "maxLength" -> of_value "specified string length was not satisfied"
   | "minItems" | "maxItems" -> of_value "array did not match specified length" ~more:[ length ]
-  | "uniqueItems" -> of_value "found a duplicate item" ~more:[ ("duplicatedValue", duplicate elements) ]
-  | "allOf" | "anyOf" -> say [ ("schemasNotSatisfied", Array (each (fun s -> schema s v) (items arg))) ]
+  | "uniqueItems" -> of_value "found a duplicate item" ~more:[ ("duplicatedValue", duplicate [] elements) ]
+  | "allOf" | "anyOf" -> unsatisfied ()
   | "oneOf" -> (
-    let matching = List.filter_map (fun (i, s) -> if schema s v = [] then Some (Bson.Int i) else None) (numbered (items arg)) in
-    match matching with
-    | [] -> say [ ("schemasNotSatisfied", Array (each (fun s -> schema s v) (items arg))) ]
-    | several -> say [ because "more than one subschema matched"; ("matchingSchemaIndexes", Array several) ])
-  | "not" -> say [ because "child expression matched" ]
-  | "items" -> (
-    let at (i, item) = match schema (match arg with Array l -> Option.value ~default:empty (List.nth_opt l i) | s -> s) item with [] -> None | l -> Some (i, l) in
-    match List.find_map at (numbered elements) with
-    | Some (i, details) -> say [ because "At least one item did not match the sub-schema"; ("itemIndex", Int i); ("details", Array details) ]
-    | None -> of_value "items did not match")
+    match List.filter_map (fun (i, s) -> if schema s v = [] then Some (Bson.Int i) else None) (numbered (items arg)) with
+    | [] -> unsatisfied ()
+    | several -> [ because "more than one subschema matched"; ("matchingSchemaIndexes", Array several) ])
+  | "not" -> [ because "child expression matched" ]
+  | "encrypt" -> [ because "value was not encrypted" ]
+  | "items" ->
+    let one (i, s) =
+      match Option.map (schema s) (List.nth_opt elements i) with
+      | None | Some [] -> None
+      | Some l -> Some (Bson.doc [ ("itemIndex", Int i); ("details", Array l) ])
+    in
+    [ ("details", Array (List.filter_map one (numbered (items arg)))) ]
   | "minProperties" | "maxProperties" ->
-    say [ ("specifiedAs", Document specified); because "specified number of properties was not satisfied"; ("numberOfProperties", Int (n (Bson.fields v))) ]
+    [ specified; because "specified number of properties was not satisfied"; ("numberOfProperties", Int (n (Bson.fields v))) ]
   | "properties" ->
     let one (name, s) =
       match Option.map (schema s) (Bson.get v name) with
       | None | Some [] -> None
-      | Some details ->
-        let told = List.filter (fun (k, _) -> k = "title" || k = "description") (Bson.fields s) in
-        Some (Bson.Document ((("propertyName", Bson.str name) :: told) @ [ ("details", Bson.Array details) ]))
+      | Some l -> Some (Bson.Document ((("propertyName", Bson.str name) :: told s) @ [ ("details", Bson.Array l) ]))
     in
-    say [ ("propertiesNotSatisfied", Array (List.filter_map one (Bson.fields arg))) ]
+    [ ("propertiesNotSatisfied", Array (List.filter_map one (Bson.fields arg))) ]
   | "patternProperties" ->
     let one (pattern, s) =
-      let of_field (name, value) =
-        if not (matches (Bson.doc [ ("n", Regex { pattern; options = "" }) ]) (Bson.doc [ ("n", String name) ])) then None
-        else match schema s value with
-          | [] -> None
-          | details -> Some (Bson.doc [ ("propertyName", String name); ("regexMatched", String pattern); ("details", Array details) ])
+      let of_field (name, v) =
+        match if is_named pattern name then schema s v else [] with
+        | [] -> None
+        | l -> Some (Bson.Document ((("propertyName", Bson.str name) :: told s) @ [ ("regexMatched", Bson.str pattern); ("details", Array l) ]))
       in
-      List.filter_map of_field (Bson.fields v)
+      List.find_map of_field (Bson.fields v)
     in
-    say [ ("details", Array (List.concat_map one (Bson.fields arg))) ]
-  | "additionalProperties" ->
-    let known = List.map fst (Bson.fields (Option.value ~default:empty (Bson.get s "properties"))) in
-    let other = List.filter (fun name -> not (List.mem name known)) (List.map fst (Bson.fields v)) in
-    say [ ("specifiedAs", Document specified); ("additionalProperties", texts other) ]
+    [ ("details", Array (List.filter_map one (Bson.fields arg))) ]
   | "dependencies" ->
+    let about name what = function [] -> None | l -> Some (Bson.doc [ ("conditionalProperty", String name); (what, Array l) ]) in
     let one (name, needed) =
       match (needed, Bson.get v name) with
       | _, None -> None
-      | Bson.Array _, _ -> ( match lacking (names needed) v with [] -> None | l -> Some (Bson.doc [ ("conditionalProperty", String name); ("missingProperties", texts l) ]))
-      | s, _ -> ( match schema s v with [] -> None | l -> Some (Bson.doc [ ("conditionalProperty", String name); ("details", Array l) ]))
+      | Bson.Array _, _ -> about name "missingProperties" (List.map Bson.str (lacking (names needed) v))
+      | s, _ -> about name "details" (schema s v)
     in
-    say [ ("failingDependencies", Array (List.filter_map one (Bson.fields arg))) ]
-  | "required" -> say [ ("specifiedAs", Document specified); ("missingProperties", texts (lacking (names arg) v)) ]
+    [ ("failingDependencies", Array (List.filter_map one (Bson.fields arg))) ]
+  | "required" -> [ specified; ("missingProperties", texts (lacking (names arg) v)) ]
   | _ -> of_value "it did not match"
 
 (* ---- a selector ---------------------------------------------------------------------------------------------- *)
@@ -181,9 +213,7 @@ and clause ~holds selector doc =
   | Document [ (("$and" | "$or") as op, Array l) ] -> say op [ ((if holds then "clausesSatisfied" else "clausesNotSatisfied"), those ~holds l doc) ]
   | Document [ ("$nor", Array l) ] -> say "$nor" [ ((if holds then "clausesNotSatisfied" else "clausesSatisfied"), those ~holds:(not holds) l doc) ]
   | Document [ ("$jsonSchema", _) ] when holds -> say "$jsonSchema" [ specified; because "schema matched" ]
-  | Document [ ("$jsonSchema", s) ] ->
-    let told = List.filter (fun (k, _) -> k = "title" || k = "description") (Bson.fields s) in
-    say "$jsonSchema" (told @ [ ("schemaRulesNotSatisfied", Array (schema s doc)) ])
+  | Document [ ("$jsonSchema", s) ] -> say "$jsonSchema" (told s @ [ ("schemaRulesNotSatisfied", Array (schema s doc)) ])
   | Document [ ("$expr", _) ] ->
     say "$expr" [ specified; because (if holds then "expression did match" else "expression did not match"); ("expressionResult", Bool holds) ]
   | Document [ (path, Document [ ("$not", condition) ]) ] -> say "$not" [ ("details", details ~holds:(not holds) (Document [ (path, condition) ]) doc) ]
