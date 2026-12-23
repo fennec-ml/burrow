@@ -14,12 +14,6 @@ val next : Catalog.t -> _ Catalog.work -> Catalog.collection -> Bson.t -> string
 val find : _ Catalog.work -> Catalog.collection -> Bson.t -> string option
 (** Of the document with this [_id]. If they lie by it, that is known without looking whether there is one. *)
 
-val ids : Query.Key.spec
-(** The index on [_id]. A collection whose documents do not lie by it has it among its indexes, and others need none. *)
-
-val unique : Query.Key.spec -> bool
-(** This one is, though its options do not say so. *)
-
 val numbered : int -> string
 val number : string -> int
 (** The key that a number makes, and back. *)

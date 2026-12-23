@@ -352,7 +352,7 @@ let distinct t ?tx ?pace c key selector =
 let indexes ?tx (c : collection) =
   match tx with
   | Some (Writing w) -> Reader.indexes w c
-  | Some (Reading _) | None -> List.filter_map (fun (i : Catalog.index) -> if i.ready && i.spec.name <> Place.ids.name then Some i.spec else None) c.indexes
+  | Some (Reading _) | None -> List.filter_map (fun (i : Catalog.index) -> if i.ready && i.spec.name <> Query.Key.id.name then Some i.spec else None) c.indexes
 
 let aggregate t ?tx ?pace ?vars ?sort c stages =
   let pipeline = Query.Aggregate.compile ?vars ~indexes:(indexes ?tx c) stages in
@@ -639,7 +639,7 @@ let create_in t (w : Write.work) (c : collection) validation kind =
   check_if_view t w c kind;
   Catalog.set_validation t.catalog w c validation;
   if kind <> Kind.ordinary then Catalog.set_kind t.catalog w c kind;
-  match kind with Capped _ -> ignore (Catalog.add_index t.catalog w c Place.ids ~ready:true) | _ -> ()
+  match kind with Capped _ -> ignore (Catalog.add_index t.catalog w c Query.Key.id ~ready:true) | _ -> ()
 
 let modify_in t (w : Write.work) (c : collection) options =
   let kind = Kind.changed (Catalog.kind w c) options in
@@ -677,7 +677,7 @@ let cap_in t (w : Write.work) (c : collection) size =
   List.iter (Catalog.drop_index t.catalog w c) c.indexes;
   if Place.by_id w c then Capped.take_over t.catalog w c ~size;
   Catalog.set_kind t.catalog w c (Kind.capped size);
-  fill_at_once t w c (Catalog.add_index t.catalog w c Place.ids ~ready:true);
+  fill_at_once t w c (Catalog.add_index t.catalog w c Query.Key.id ~ready:true);
   Write.make_room t.write w c
 
 let cap t ?tx c ~size = change t ?tx (fun w -> cap_in t w c size; command t w c.Catalog.name "cap" (Bson.int size))
