@@ -1,0 +1,43 @@
+/* What is asked of the disk, and of the system about it. The test of power failures brings a disk.c of its own, which
+   keeps a record of all this and then leaves out whatever a disk may lose. */
+
+#ifndef BURROW_DISK_H
+#define BURROW_DISK_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+#include <sys/uio.h>
+
+/* An int that comes back is 0 or an errno. */
+
+/* The data file, for whoever writes to it: one at a time. */
+typedef struct burrow_disk burrow_disk;
+
+burrow_disk *burrow_disk_open(int fd);
+void burrow_disk_close(burrow_disk *);
+
+/* [size] is that of all parts together. */
+int burrow_disk_write(burrow_disk *, const struct iovec *parts, int n, size_t size, off_t at);
+
+/* Writes a meta page. It ends with the number of its transaction, and that is 0 while the rest of it changes. */
+int burrow_disk_publish(burrow_disk *, const void *meta, size_t size, off_t at);
+
+/* writes to any other file */
+int burrow_disk_put(int fd, const void *data, size_t size, off_t at);
+
+/* All that was written to the file before this comes to the disk before anything that is written after it. */
+int burrow_disk_order(int fd);
+
+/* All that was written to the file is on the disk now, and there after a power failure. */
+int burrow_disk_sync(int fd);
+
+/* The same for the names of the files in a directory. */
+int burrow_disk_sync_names(const char *dir);
+
+/* Names the file, its device, and the time from one start of the system to the next. As long as the name is the same,
+   what was written to the file is there, be it on the disk or in the memory of the system. Empty if there is no telling. */
+enum { BURROW_RUN = 80 };
+void burrow_disk_run(int fd, char name[BURROW_RUN]);
+
+#endif

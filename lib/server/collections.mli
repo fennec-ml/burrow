@@ -1,11 +1,4 @@
-(** Collections and databases as a whole. *)
-
-val create_fields : (string * Fields.kind) list
-val create : Ask.t -> Answer.t
-val change_fields : (string * Fields.kind) list
-
-val change : Ask.t -> Answer.t
-(** [collMod] *)
+(** Collections and databases as a whole: which there are, their names and their end. See {!Creating} and {!Altering} for the rest. *)
 
 val drop : Ask.t -> Answer.t
 val drop_database_fields : (string * Fields.kind) list

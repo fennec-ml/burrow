@@ -1,4 +1,5 @@
-; The same without expressions and pipelines, which are a third of it: what is here is instead of what has the same name there.
+; The same without expressions, pipelines, indexes and places, which are half of it: what is here is instead of what has the same name
+; there.
 
 (copy_files#
  (mode fallback)
@@ -11,7 +12,6 @@
   \
   burrow_core
   gridfs
-  key_codec
   memory
   url)
  (modes js)

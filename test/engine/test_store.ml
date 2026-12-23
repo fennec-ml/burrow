@@ -10,7 +10,7 @@ let with_store f =
 
 let write store f =
   let txn = Store.begin_write store in
-  match f txn with v -> Store.commit store txn; v | exception e -> Store.abort txn; raise e
+  match f txn with v -> ignore (Store.commit txn); v | exception e -> Store.abort txn; raise e
 
 let letters = [ "a"; "b"; "ba"; "c"; "d" ]
 
@@ -33,8 +33,8 @@ let%test_unit "ranges, forwards and backwards" =
       is "back from beyond the last" [ "d" ] (scan ~rev:true "cc" (Some "z"));
       is "nothing there" [] (scan "x" None);
       Store.read store (fun txn ->
-          check_eq "counted" ~show:string_of_int ~expected:3 ~got:(Store.count txn t { lo = "b"; hi = Some "d" });
-          check_eq "counted up to 2" ~show:string_of_int ~expected:2 ~got:(Store.count txn t ~most:2 Store.everything);
+          let about lo hi = Store.estimate txn t { lo; hi } in
+          check_eq "of so few the estimate is right" ~show:(fun (a, b) -> Printf.sprintf "%d %d" a b) ~expected:(3, 5) ~got:(about "b" (Some "d"), about "" None);
           check_eq "entries" ~show:string_of_int ~expected:5 ~got:(Store.entries txn t)))
 
 let%test_unit "a table of many entries, to its end" =

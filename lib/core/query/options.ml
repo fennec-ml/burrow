@@ -28,7 +28,7 @@ let need ?(missing = 40414) reader o name =
 
 let selector ?vars spec =
   let t = Matcher.compile ?vars spec in
-  if Option.is_some (Matcher.nearest t) then refuse 5626500 "$geoNear, $near and $nearSphere are not allowed in this context";
+  if Option.is_some (Matcher.near t) then refuse 5626500 "$geoNear, $near and $nearSphere are not allowed in this context";
   t
 
 let constant ?vars code e =

@@ -9,11 +9,15 @@ let in_sparse (spec : Key.spec) : Bson.t =
 
 let both a b : Bson.t = if a = Bson.Document [] then b else Bson.doc [ ("$and", Array [ a; b ]) ]
 let same keys (spec : Key.spec) = Bson.equal spec.keys keys
-let ids = Key.spec ~name:"_id_" (Bson.doc [ ("_id", Int 1) ])
+
+let on_id =
+  let named name = Key.spec ~name (Bson.doc [ ("_id", Int 1) ]) in
+  let usual = named "_id_" in
+  fun c -> match Engine.kind c with Clustered { name; _ } -> [ named name ] | Series _ -> [] | Ordinary | Capped _ | View _ -> [ usual ]
 
 let index ?tx c (hint : Bson.t option) =
   let find is =
-    match List.find_opt is (ids :: Engine.indexes ?tx c) with
+    match List.find_opt is (on_id c @ Engine.indexes ?tx c) with
     | Some spec -> Some spec
     | None -> Refused.refuse 2 "hint provided does not correspond to an existing index"
   in
@@ -34,11 +38,13 @@ let backwards what (v : Bson.t) =
   | Some -1 -> true
   | _ -> Refused.refuse 2 "$natural %s cannot be set to a value other than -1 or 1." what
 
-(* Documents lie in the order of their ids. *)
+let is_natural = function Bson.Document (("$natural", _) :: _) -> true | _ -> false
+
 let order ?tx c (hint : Bson.t option) sort : Bson.t =
-  let natural = function true -> Bson.doc [ ("_id", Int (-1)) ] | false -> Bson.Document [] in
+  let natural backwards = Bson.doc [ ("$natural", Int (if backwards then -1 else 1)) ] in
   match (sort, hint) with
-  | Bson.Document [ ("$natural", v) ], (None | Some (Document [] | Document (("$natural", _) :: _))) -> natural (backwards "sort" v)
+  | Bson.Document [ ("$natural", v) ], (None | Some (Document [])) -> natural (backwards "sort" v)
+  | Document [ ("$natural", v) ], Some hint when is_natural hint -> natural (backwards "sort" v)
   | Document [ ("$natural", _) ], Some _ -> Refused.refuse 2 "index hint not allowed with $natural sort order"
   | Document (("$natural", _) :: _), _ -> Refused.refuse 2 "$natural sort cannot be set to a value other than -1 or 1."
   | Document [], Some (Document (("$natural", v) :: _)) -> natural (backwards "hint" v)

@@ -2,7 +2,10 @@
 
 (library
  (name support)
- (modules support)
+ (modules support cluster)
+ (wrapped false)
+ (flags
+  (:standard -open Burrow_core))
  (libraries burrow.db burrow-mongoc eio_main hunt.unit))
 
 (executable
@@ -11,8 +14,8 @@
  (libraries burrow-mongoc unix))
 
 (tests
- (names test_client test_contract test_endpoint test_live test_mongod)
- (modules :standard \ support orphan)
+ (names test_client test_contract test_endpoint test_failover test_live test_mongod test_transport)
+ (modules :standard \ support cluster orphan)
  (deps orphan.exe)
  (package burrow-mongoc)
  (flags

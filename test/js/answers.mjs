@@ -45,11 +45,11 @@ const said = (answer) => {
   }
 };
 
-// What the lite edition does not have: expressions, those that make a field of a projection too, and pipelines. Of these it says
-// so, unless something else is wrong with them as well. Beside a.$ a $slice is an expression too.
+// What the lite edition does not have: places, expressions, those that make a field of a projection too, and pipelines. Of these it
+// says so, unless something else is wrong with them as well. Beside a.$ a $slice is an expression too.
 const kept = (field) => /^(-?[\d.]+|true|false|\{"\$(elemMatch":.*|slice":(-?\d+|\[-?\d+,\d+\]))\})$/.test(JSON.stringify(field));
 const beyondLite = ({ q, u, fields = {} }) =>
-  /"\$expr"/.test(JSON.stringify(q)) || Array.isArray(u) || !Object.values(fields).every(kept) || /\.\$":.*"\$slice"/.test(JSON.stringify(fields));
+  /"\$(expr|geoWithin|within|geoIntersects|near|nearSphere)"/.test(JSON.stringify(q)) || Array.isArray(u) || !Object.values(fields).every(kept) || /\.\$":.*"\$slice"/.test(JSON.stringify(fields));
 
 let asked = 0;
 const wrong = [];
@@ -77,7 +77,7 @@ const found = (q, docs) => (q.fields ? docs : docs.map((doc) => doc._id));
 const indexed = (docs, fields) => {
   const c = new Collection("indexed", { useBigInt64: true });
   c.insertMany(docs);
-  for (const field of fields) c.createIndex(field);
+  if (!lite) for (const field of fields) c.createIndex(field);
   return c;
 };
 
@@ -109,10 +109,11 @@ const done = (f) => {
     return error.code;
   }
 };
-ask("what an index refuses", "indexes", ({ indexes, docs = [] }) => {
-  const c = new Collection("i");
-  return { indexes: indexes.map(({ key, ...options }) => done(() => c.createIndex(key, options))), docs: docs.map((d, _id) => done(() => c.insert({ _id, ...d }))) };
-});
+if (!lite)
+  ask("what an index refuses", "indexes", ({ indexes, docs = [] }) => {
+    const c = new Collection("i");
+    return { indexes: indexes.map(({ key, ...options }) => done(() => c.createIndex(key, options))), docs: docs.map((d, _id) => done(() => c.insert({ _id, ...d }))) };
+  });
 
 // ---- changing
 
@@ -151,7 +152,7 @@ if (!lite) {
 
 // a selector and an update alone say nothing of what a change stream would tell
 topics.delete("changes");
-if (lite) for (const topic of ["expr", "aggregate", "output"]) topics.delete(topic);
+if (lite) for (const topic of ["indexes", "expr", "aggregate", "output"]) topics.delete(topic);
 if (topics.size) wrong.push(`nobody asks what is in ${[...topics]}`);
 
 if (wrong.length) {
