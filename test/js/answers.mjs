@@ -81,11 +81,14 @@ const indexed = (docs, fields) => {
   return c;
 };
 
+// a collection does not sort what it looks up by its _id alone, and may not refuse the sort then; an array knows nothing of that
+const inArray = (q) => (Object.keys(q.q ?? {}).join() === "_id" ? { ...q, sort: {} } : q);
+
 const finding = (topic, name, indexes) => {
   const bare = db.collection(name), quick = indexed(documents[name], indexes);
   ask(`${topic}, bare`, topic, (q) => found(q, bare.find(...query(q)).fetch()));
   ask(`${topic}, with indexes`, topic, (q) => found(q, quick.find(...query(q)).fetch()));
-  ask(`${topic}, plain objects`, topic, (q) => found(q, find(documents[name], q.q ?? {}, { ...query(q)[1], useBigInt64: true })));
+  ask(`${topic}, plain objects`, topic, (q) => found(q, find(documents[name], q.q ?? {}, { ...query(inArray(q))[1], useBigInt64: true })));
 };
 
 finding("values", "values", ["a"]);

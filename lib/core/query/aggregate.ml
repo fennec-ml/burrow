@@ -163,6 +163,18 @@ let grouping t =
   | { name = "$group"; spec; _ } :: rest -> Option.map (fun grouping -> (grouping, { t with stages = rest })) (Grouping.of_group spec)
   | _ -> None
 
+(* This is how drivers count: one group of all documents, and nobody has to look at them for that. *)
+let counting t =
+  let from make rest = Some ((fun n -> if n = 0 then [] else [ make n ]), { t with stages = rest }) in
+  match t.stages with
+  | { name = "$count"; spec = String name; _ } :: rest -> from (fun n -> Bson.doc [ (name, Bson.int n) ]) rest
+  | { name = "$group"; spec; _ } :: rest ->
+    Option.bind (Grouping.of_group spec) (fun (g : Grouping.t) ->
+        let each = List.filter_map (function Grouping.Count k -> Some k | _ -> None) g.folds in
+        if g.by <> [] || List.compare_lengths each g.folds <> 0 then None
+        else from (fun n -> Grouping.document g ~by:[] (List.map (fun k -> Bson.int (k * n)) each)) rest)
+  | _ -> None
+
 let documents ?vars e = Join.documents ?vars e ()
 
 let of_find ?(sort = Bson.Document []) ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) selector =

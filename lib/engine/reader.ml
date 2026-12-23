@@ -305,15 +305,22 @@ and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
   let find, rest = Aggregate.split pipeline in
   let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) w.effort in
   let q = first ?vars ?sort find in
-  let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (way w c records q) in
   let run stages docs = aggregate_over ?most w catalog docs stages in
-  let arrived = ref 0 in
-  let arriving = if w.effort = None then found else Seq.map (fun batch -> arrived := !arrived + List.length batch; batch) found in
-  match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) arriving ~give:(run after)) with
-  | Some docs -> Option.iter (fun effort -> Effort.together effort !arrived) w.effort; docs
-  | None ->
-    let decode = Raw.decode ?only:(Aggregate.fields rest) in
-    run rest (Seq.concat_map (fun batch -> List.to_seq (List.map decode batch)) found)
+  let came_together n = Option.iter (fun effort -> Effort.together effort n) w.effort in
+  match Aggregate.counting rest with
+  | Some (counted, after) when Matcher.near q.selector = None ->
+    let n = Int.max 0 (count w c ~most:(Observer.wanted q) q.selector - q.skip) in
+    came_together n;
+    run after (List.to_seq (counted n))
+  | _ -> (
+    let found = match Catalog.table w c with None -> Seq.empty | Some records -> follow w records q (way w c records q) in
+    let arrived = ref 0 in
+    let arriving = if w.effort = None then found else Seq.map (fun batch -> arrived := !arrived + List.length batch; batch) found in
+    match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) arriving ~give:(run after)) with
+    | Some docs -> came_together !arrived; docs
+    | None ->
+      let decode = Raw.decode ?only:(Aggregate.fields rest) in
+      run rest (Seq.concat_map (fun batch -> List.to_seq (List.map decode batch)) found))
 
 let plan w c q = Option.map (fun records -> Way.shown (planned Way.plan w c records q)) (Catalog.table w c)
 
