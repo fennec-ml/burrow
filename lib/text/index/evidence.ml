@@ -94,8 +94,10 @@ let go_on table part ~prefix t =
   let sought = List.concat_map (function Some { sought; _ } -> sought | None -> []) t.phrases in
   let look (place : Segment.place) { need; those; _ } =
     let key = Bytes.unsafe_to_string place.word and upto = place.length in
-    (* most end with another letter, which is seen at once *)
-    let may_end_with text = let last = key.[upto - 1] in (if last > '\002' then last else key.[upto - 3]) = text.[String.length text - 1] in
+    (* most end with another letter, which is seen at once, and one that is empty with none *)
+    let may_end_with text =
+      upto - before > 2 && let last = key.[upto - 1] in (if last > '\002' then last else key.[upto - 3]) = text.[String.length text - 1]
+    in
     let may_meet = match need with Has _ | Begins _ -> true | Ends text | Is text -> may_end_with text in
     if may_meet && meets (Term.form ~from:before ~upto key) need then add_all those (postings (Segment.entry place))
   in

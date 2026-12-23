@@ -6,7 +6,9 @@ module Map = Map.Make (String)
 
 let () = Burrow_text.install ()
 let pick l = List.nth l (Random.int (List.length l))
-let words = "house houses housing Häuser Haus krankenhaus cat cats concatenate the The with don't can't tea Tea TÉA tee teapot run running Runs ab^cd a`b \u{feff}bom x\u{feff}yz xyz Iİ ıi 42 _ é"
+let words =
+  "house houses housing Häuser Haus krankenhaus cat cats concatenate the The with don't can't tea Tea TÉA tee teapot run running Runs ab^cd a`b \u{feff}bom \
+   x\u{feff}yz xyz Iİ ıi 42 _ é \u{301} ´ \u{feff} \u{301}\u{feff}"
 
 let text () =
   let word () = pick (String.split_on_char ' ' words) in

@@ -11,7 +11,12 @@ let has_phrases (search : Search.t) texts =
 let has_terms ({ case; diacritics; _ } : Search.t) texts terms =
   let among ((language : Language.t), text) =
     let found = ref false in
-    let word first last = if not !found then found := List.mem (Language.stem ~case ~diacritics language (String.sub text first (last - first))) terms in
+    let word first last =
+      if not !found then begin
+        let word = String.sub text first (last - first) in
+        found := List.mem (Language.stem ~case ~diacritics language word) terms && Language.whole word <> ""
+      end
+    in
     Words.iter ~apostrophe:language.apostrophe text word;
     !found
   in

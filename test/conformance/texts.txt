@@ -914,3 +914,23 @@
 => {"n":{"$numberInt":"1"}}
 {"find": "later", "filter": {"$text": {"$search": "tea coffee"}}, "sort": {"_id": 1}}
 => {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"a":"tea"},{"_id":{"$numberInt":"2"},"a":"coffee"},{"_id":{"$numberInt":"4"},"a":"green tea"},{"_id":{"$numberInt":"6"},"a":"coffee coffee"},{"_id":{"$numberInt":"7"},"a":"tea"}]}}
+
+# ---- words that are only accents: nothing is left of them, and they are words
+{"createIndexes": "accents", "indexes": [{"key": {"a": "text"}, "name": "words", "default_language": "none"}]}
+=> {"numIndexesBefore":{"$numberInt":"1"},"numIndexesAfter":{"$numberInt":"2"},"createdCollectionAutomatically":true}
+{"insert": "accents", "documents": [{"_id": 1, "a": "\u0301"}, {"_id": 2, "a": "tea \u0301"}, {"_id": 3, "a": "tea \u00b4 \ufeff"}, {"_id": 4, "a": "tea \ufeff"}, {"_id": 5, "a": "tea ^"}, {"_id": 6, "a": "^"}]}
+=> {"n":{"$numberInt":"6"}}
+{"find": "accents", "filter": {"$text": {"$search": "\u0301"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"1"},"score":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"0.75"}},{"_id":{"$numberInt":"3"},"score":{"$numberDouble":"0.75"}}]}}
+{"find": "accents", "filter": {"$text": {"$search": "tea"}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"0.75"}},{"_id":{"$numberInt":"3"},"score":{"$numberDouble":"0.75"}},{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"5"},"score":{"$numberDouble":"1.0"}}]}}
+{"find": "accents", "filter": {"$text": {"$search": "tea \"\u0301\""}}, "projection": {"_id": 1, "score": {"$meta": "textScore"}}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"2"},"score":{"$numberDouble":"1.5"}},{"_id":{"$numberInt":"3"},"score":{"$numberDouble":"1.5"}},{"_id":{"$numberInt":"4"},"score":{"$numberDouble":"1.0"}},{"_id":{"$numberInt":"5"},"score":{"$numberDouble":"1.0"}}]}}
+{"find": "accents", "filter": {"$text": {"$search": "tea -\u0301"}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"find": "accents", "filter": {"$text": {"$search": "tea -\u0301", "$caseSensitive": true}}, "projection": {"_id": 1}, "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"}},{"_id":{"$numberInt":"5"}}]}}
+{"delete": "accents", "deletes": [{"q": {"$text": {"$search": "\u0301"}}, "limit": 0}]}
+=> {"n":{"$numberInt":"3"}}
+{"find": "accents", "sort": {"_id": 1}}
+=> {"cursor":{"firstBatch":[{"_id":{"$numberInt":"4"},"a":"tea ﻿"},{"_id":{"$numberInt":"5"},"a":"tea ^"},{"_id":{"$numberInt":"6"},"a":"^"}]}}
