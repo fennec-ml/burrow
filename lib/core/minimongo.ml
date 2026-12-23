@@ -172,10 +172,9 @@ let replacing s at old doc = store { s with indexes = List.map (forget at old) s
 
 let adding s doc =
   let id = id_of doc in
-  if By_value.mem id s.ids then Refused.duplicate ~index:"_id_" [ id ];
+  let ids = By_value.update id (function None -> Some s.next | Some _ -> Refused.duplicate ~index:"_id_" [ id ]) s.ids in
   if not (valid s doc) then Refused.invalid doc;
-  let s' = store s s.next doc in
-  { s' with ids = By_value.add id s.next s'.ids; next = s.next + 1 }
+  { (store s s.next doc) with ids; next = s.next + 1 }
 
 let insert t doc =
   commit t (fun s ->
