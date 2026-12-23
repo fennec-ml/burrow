@@ -113,7 +113,7 @@ let compile ?(vars = []) ?(late = false) e =
   Option.iter raise frame.failed;
   { term; size = frame.size }
 
-let run { term; size } root = value { root; slots = (if size = 0 then [||] else Array.make size missing) } term
+let run { term; size } root = value { root; slots = (if size = 0 then [||] else Array.make size missing); turns = 0 } term
 let missing = missing
 let truthy = truthy
 
