@@ -182,6 +182,8 @@ let run ~fields_of (ask : Ask.t) =
   (match Fields.text cmd "$db" with
    | Some db when db <> ask.db -> Refused.refuse 73 "Mismatched $db in explain command. Expected %s but got %s" ask.db db
    | _ -> ());
+  let is_strict = Stable.is_strict ask.cmd in
   let ask = { ask with cmd; name = (match cmd with Document ((name, _) :: _) -> name | _ -> "") } in
   check ~fields_of ask;
+  if is_strict then Stable.check_inside ~name:ask.name cmd;
   explain ask ~verbosity

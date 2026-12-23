@@ -77,7 +77,11 @@ let is_on_id d =
   | Document [ ("_id", _) ] as keys -> Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value keys)
   | _ -> false
 
-let spec d =
+let check_strict cmd d =
+  let is_text (_, v) = v = Bson.String "text" in
+  if Stable.is_strict cmd && List.exists is_text (Bson.fields (Fields.object_ d "key")) then Refused.refuse 323 "text indexes cannot be created with apiStrict: true"
+
+let spec cmd d =
   let field = Bson.get d in
   check_known d;
   must_be_object "key" (field "key");
@@ -88,6 +92,7 @@ let spec d =
   if field "partialFilterExpression" <> None then must_be_object "partialFilterExpression" (field "partialFilterExpression");
   Ask.collation d;
   check_version d;
+  check_strict cmd d;
   if is_on_id d then None else Some (Key.of_description d)
 
 let explained d f =
@@ -133,7 +138,7 @@ let create (ask : Ask.t) =
   let wanted =
     match Fields.list ask.cmd "indexes" with
     | [] -> Refused.refuse 2 "Must specify at least one index to create"
-    | specs -> List.filter_map (fun d -> explained (without_unknown d) (fun d -> check_clustered ask name c d; spec d)) specs
+    | specs -> List.filter_map (fun d -> explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd d)) specs
   in
   check_alike wanted ~there:(Engine.indexes ?tx c);
   let made = Engine.collection_opt e name = None and before = number ?tx c in
