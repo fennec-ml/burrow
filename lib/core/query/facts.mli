@@ -14,5 +14,5 @@ val conjuncts : Matcher.node -> Matcher.node list
 val of_nodes : Matcher.node list -> t list * bool
 (** What is known if all of these hold, and whether that is all they say. *)
 
-val implied : t list -> Matcher.node -> bool
-(** Whether this holds, too. Says no when in doubt. *)
+val implied : ?collation:Collation.t -> t list -> Matcher.node -> bool
+(** Whether this holds, too. Says no when in doubt, and so where one of both compares a text by another collation than this. *)

@@ -9,8 +9,8 @@ type verbosity = Planner | Stats | All_plans
 
 (* how many documents come out *)
 let found (ask : Ask.t) (asked : Asked.t) e c =
-  let { Stages.sort; skip; limit; hint; min; max; _ } = asked.looks_for in
-  let cursor = Engine.cursor e ?hint ?min ?max ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit ~fields:(Bson.doc [ ("_id", Int 1) ]) c asked.selector in
+  let { Stages.vars; sort; skip; limit; hint; min; max; _ } = asked.looks_for in
+  let cursor = Engine.cursor e ?hint ?min ?max ~vars ~sort ~skip ?limit ~fields:(Bson.doc [ ("_id", Int 1) ]) c asked.selector in
   let next () = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) cursor ~docs:1000 ~bytes:max_int in
   let rec go n = if Engine.at_end cursor then n else go (n + List.length (next ())) in
   go 0
@@ -18,7 +18,7 @@ let found (ask : Ask.t) (asked : Asked.t) e c =
 let came_out (ask : Ask.t) (asked : Asked.t) =
   match (asked.base, asked.staged) with
   | None, _ -> 0
-  | Some (e, _), Some staged -> List.length (Staged.all ask e ?vars:(Ask.vars ask ask.cmd) staged)
+  | Some (e, _), Some staged -> List.length (Staged.all ask e staged)
   | Some (e, c), None -> if ask.name = "count" then Reading.all_of ask else found ask asked e c
 
 type ran = { given : int; ms : int; failed : Answer.error option }
@@ -42,11 +42,14 @@ let needs_a_plan (ask : Ask.t) (asked : Asked.t) stages =
   (asked.base <> None || List.mem ask.name [ "find"; "aggregate"; "distinct" ])
   && not (List.mem (Stages.name stages) [ "RECORD_STORE_FAST_COUNT"; "EXPRESS_UPDATE"; "EXPRESS_DELETE" ])
 
+let parsed { Stages.selector; vars = { collation; _ }; _ } =
+  ("parsedQuery", Parsed.selector ?collation selector) :: Option.fold ~none:[] ~some:(fun c -> [ ("collation", Collation.to_bson c) ]) collation
+
 let planner (ask : Ask.t) (asked : Asked.t) stages =
   let no name = (name, Bson.Bool false) in
   Bson.Document
     (("namespace", Bson.String asked.looks_for.ns)
-     :: (if needs_a_plan ask asked stages then [ ("parsedQuery", Parsed.selector asked.looks_for.selector) ] else [])
+     :: (if needs_a_plan ask asked stages then parsed asked.looks_for else [])
     @ [ no "indexFilterSet" ]
     @ (if ask.name = "aggregate" && is_a_find asked then [ ("optimizedPipeline", Bson.Bool true) ] else [])
     @ [ no "maxIndexedOrSolutionsReached"; no "maxIndexedAndSolutionsReached"; no "maxScansToExplodeReached"; no "prunedSimilarIndexes";
@@ -63,8 +66,8 @@ let stats (ask : Ask.t) ran stages ~verbosity =
     @ [ ("executionStages", Stages.executed stages) ]
     @ if verbosity = All_plans then [ ("allPlansExecution", Bson.Array []) ] else [])
 
-let as_shown (ask : Ask.t) : Bson.t -> string * Bson.t = function
-  | Document [ ("$match", selector) ] -> ("$match", Parsed.selector selector)
+let as_shown (ask : Ask.t) ({ collation; _ } : Vars.t) : Bson.t -> string * Bson.t = function
+  | Document [ ("$match", selector) ] -> ("$match", Parsed.selector ?collation selector)
   | Document [ ("$sort", keys) ] -> ("$sort", Bson.doc [ ("sortKey", keys) ])
   | Document [ ("$unwind", String path) ] -> ("$unwind", Bson.doc [ ("path", String path) ])
   | Document [ ("$out", String name) ] -> ("$out", Bson.doc [ ("coll", String name); ("db", String ask.db) ])
@@ -72,11 +75,11 @@ let as_shown (ask : Ask.t) : Bson.t -> string * Bson.t = function
   | v -> ("", v)
 
 (* Each stage and what it gives, which is what comes to the one behind it: [arrived] at each of them, and [given] by the last. *)
-let in_stages ask first stages ?output work =
-  let all = first :: List.map (as_shown ask) stages in
+let in_stages ask vars first stages ?output work =
+  let all = first :: List.map (as_shown ask vars) stages in
   let told stage n = Bson.Document [ stage; ("nReturned", Int n); ("executionTimeMillisEstimate", Int 0) ] in
   let shown = match work with None -> List.map (fun stage -> Bson.Document [ stage ]) all | Some (arrived, given) -> List.map2 told all (arrived @ [ given ]) in
-  let written stage = Bson.Document (as_shown ask stage :: if work = None then [] else [ ("nReturned", Bson.Int 0) ]) in
+  let written stage = Bson.Document (as_shown ask vars stage :: if work = None then [] else [ ("nReturned", Bson.Int 0) ]) in
   Bson.Array (shown @ List.map written (Option.to_list output))
 
 let whole (ask : Ask.t) parts =
@@ -101,30 +104,31 @@ let tell (ask : Ask.t) (asked : Asked.t) ~verbosity =
     let arrived = List.filteri (fun i _ -> i >= before) all in
     let work = Option.map (fun ran -> (arrived, ran.given)) ran in
     let cursor = if asked.near then "$geoNearCursor" else "$cursor" in
-    whole ask [ ("stages", in_stages ask (cursor, Bson.Document found) asked.rest ?output:asked.output work) ]
+    whole ask [ ("stages", in_stages ask asked.looks_for.vars (cursor, Bson.Document found) asked.rest ?output:asked.output work) ]
 
 (* ---- each command ----------------------------------------------------------------------------------------------------- *)
 
 (* a pipeline that reads something else than a collection *)
-let of_source (ask : Ask.t) ?vars (docs, rest) ~verbosity =
-  let first = as_shown ask (List.hd (Fields.list ask.cmd "pipeline")) in
+let of_source (ask : Ask.t) ~vars (docs, rest) ~verbosity =
+  let first = as_shown ask vars (List.hd (Fields.list ask.cmd "pipeline")) in
   let output, rest = List.partition Asked.writes rest in
-  let counts, pipeline = Aggregate.counted (Aggregate.compile ?vars rest) in
+  let counts, pipeline = Aggregate.counted (Aggregate.compile ~vars rest) in
   let work =
     if verbosity = Planner then None
     else
       let given = List.length (Aggregate.run ~pace:(Ask.pace ask) pipeline docs) in
       Some (List.map (fun (_, n) -> !n) counts, given)
   in
-  whole ask [ ("stages", in_stages ask first (List.map fst counts) ?output:(List.nth_opt output 0) work) ]
+  whole ask [ ("stages", in_stages ask vars first (List.map fst counts) ?output:(List.nth_opt output 0) work) ]
 
 let aggregate (ask : Ask.t) ~verbosity =
   if Fields.there ask.cmd "writeConcern" then Refused.refuse 9 "Aggregation explain does not support the'writeConcern' option";
-  let vars = Ask.vars ask ask.cmd and stages = Pipelines.stages ask in
+  let stages = Pipelines.stages ask in
   let only = match Bson.get ask.cmd "aggregate" with Some v when Fields.whole v <> None -> None | v -> Some (Ask.collection_name ask v) in
   (match stages with Document [ ("$changeStream", _) ] :: _ -> Refused.refuse 20 "Cannot explain a change stream" | _ -> ());
-  match Sources.of_ ask ?vars only stages with
-  | Some source -> of_source ask ?vars source ~verbosity
+  let vars = Ask.vars ask ?of_:(Option.bind only (Ask.existing ask)) ask.cmd in
+  match Sources.of_ ask ~vars only stages with
+  | Some source -> of_source ask ~vars source ~verbosity
   | None -> tell ask (Asked.of_command ask) ~verbosity
 
 let one_statement ask field =
@@ -140,8 +144,9 @@ let change (ask : Ask.t) =
   match ask.name with
   | "update" ->
     let s = one_statement ask "updates" in
-    ignore (Modifier.compile ?vars:(Ask.vars ask ask.cmd) ~filters:(Fields.list s "arrayFilters") (Option.value ~default:Bson.Null (Bson.get s "u")));
-    Asked.of_statement ask s
+    let asked = Asked.of_statement ask s in
+    ignore (Modifier.compile ~vars:asked.looks_for.vars ~filters:(Fields.list s "arrayFilters") (Option.value ~default:Bson.Null (Bson.get s "u")));
+    asked
   | "delete" -> Asked.of_statement ask (one_statement ask "deletes")
   | _ -> Writing.check_find_and_modify ask.cmd; Asked.of_command ask
 
@@ -152,7 +157,7 @@ let explain (ask : Ask.t) ~verbosity =
   match ask.name with
   | "aggregate" -> aggregate ask ~verbosity
   | "update" | "delete" | "findAndModify" | "findandmodify" -> tell ask (change ask) ~verbosity
-  | _ -> Ask.collation ask.cmd; tell ask (Asked.of_command ask) ~verbosity
+  | _ -> tell ask (Asked.of_command ask) ~verbosity
 
 let pipeline ask = explain ask ~verbosity:Planner
 

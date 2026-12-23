@@ -5,6 +5,9 @@ open Burrow
 val fields : (string * Fields.kind) list
 val create : Ask.t -> Answer.t
 
+val copy : Engine.t -> tx:Engine.session -> Engine.collection -> ?kind:Kind.t -> string -> Engine.collection
+(** A new one with this name and the options of another, which may be in another database. It has no documents yet, and no indexes. *)
+
 (** {1 What changing one needs as well} *)
 
 val validation_fields : (string * Fields.kind) list
@@ -13,12 +16,12 @@ val check_levels : Ask.t -> unit
 (** That [validationLevel] and [validationAction] are such ones.
     @raise Query.Refused.Refused *)
 
-val check_view : Ask.t -> string -> Kind.view -> unit
+val check_view : Ask.t -> ?collation:Bson.t -> string -> Kind.view -> unit
 (** Whether the view with this name can be this one.
     @raise Query.Refused.Refused *)
 
 val images_fields : Fields.t
-val images : Ask.t -> bool
-(** Whether the command asks to keep the documents as they were before each change.
-    @raise Query.Refused.Refused (72) where that cannot be *)
+
+val check_images : Ask.t -> unit
+(** @raise Query.Refused.Refused (72) for a command that asks to keep documents as they were before each change, where that cannot be *)
 

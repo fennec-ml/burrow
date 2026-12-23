@@ -328,13 +328,13 @@ let grouped (w : _ Catalog.work) by batches ~give =
 (* One after the other, so that most are gone before the next batch comes. *)
 let decoded ?only batches = Seq.concat_map (fun batch -> Seq.map (Raw.decode ?only) (List.to_seq batch)) batches
 
-let distinct w c selector key =
+let distinct w c ?collation selector key =
   let path = Distinct.path key in
-  match grouped w (Values path) (all_matching w c selector) ~give:List.of_seq with
+  match if collation = None then grouped w (Values path) (all_matching w c selector) ~give:List.of_seq else None with
   | Some values -> List.sort Bson.compare values
   | None ->
     let batches = all_matching w c selector in
-    Distinct.values path (decoded ~only:[ path.name ] batches)
+    Distinct.values ?collation path (decoded ~only:[ path.name ] batches)
 
 let weighed = 100_000
 
@@ -351,34 +351,36 @@ let indexes w (c : Catalog.collection) =
   List.filter_map (fun (i : Catalog.index) -> if Catalog.usable w i && i.spec.name <> Key.id.name then Some i.spec else None) c.indexes
 
 (* the first stages as a query of the collection *)
-let first ?vars ?(sort = Bson.Document []) (find : Aggregate.find) =
+let first ~vars ?(sort = Bson.Document []) (find : Aggregate.find) =
   let sort = if find.sort = Bson.Document [] then sort else find.sort in
-  Observer.query ?vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
+  Observer.query ~vars (Backend.query ~selector:find.selector ~sort ~skip:find.skip ?limit:find.limit ())
 
 let no_collection name = Refused.refuse 26 "$geoNear needs a collection to run, but %s does not exist" name
 
-let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
-  let other name = Option.map (Views.below catalog w) (Catalog.existing ~within:w catalog name) in
+(* One collation is for all that is read, whatever the other collections have. *)
+let rec aggregate_over ?most ~(vars : Vars.t) (w : _ Catalog.work) catalog docs pipeline =
+  let vars = { Vars.none with collation = vars.collation; said = true } in
+  let other name = Option.map (fun c -> ignore (Views.vars w c vars); Views.below catalog w c) (Catalog.existing ~within:w catalog name) in
   let read name selector =
-    let q = Observer.query (Backend.query ~selector ()) in
+    let q = Observer.query ~vars (Backend.query ~selector ()) in
     let is_near = Option.is_some (Matcher.near q.selector) in
     match other name with
     | None -> if is_near then no_collection name else Seq.empty
     | Some (c, []) -> decoded (found w c q)
     | Some _ when is_near -> Nearby.not_first ()
     | Some (c, stages) ->
-      let pipeline = Aggregate.compile ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
-      List.to_seq (aggregate ?most w catalog c pipeline)
+      let pipeline = Aggregate.compile ~vars ~indexes:(indexes w c) (stages @ [ Bson.doc [ ("$match", selector) ] ]) in
+      List.to_seq (aggregate ?most ~vars w catalog c pipeline)
   in
   let indexes name = match other name with None -> no_collection name | Some (c, []) -> indexes w c | Some _ -> Nearby.not_first () in
   Aggregate.run ?most ?pace:w.pace ~read ~indexes pipeline docs
 
-and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
+and aggregate ?most ~vars ?sort (w : _ Catalog.work) catalog c pipeline =
   if Aggregate.is_near pipeline && Catalog.table w c = None then no_collection c.name;
   let find, rest = Aggregate.split pipeline in
   let rest = Option.fold ~none:rest ~some:(fun effort -> Effort.through effort rest) w.effort in
-  let q = first ?vars ?sort find in
-  let run stages docs = aggregate_over ?most w catalog docs stages in
+  let q = first ~vars ?sort find in
+  let run stages docs = aggregate_over ?most ~vars w catalog docs stages in
   let came_together n = Option.iter (fun effort -> Effort.together effort n) w.effort in
   match Aggregate.counting rest with
   | Some (counted, after) when Matcher.near q.selector = None ->
@@ -389,7 +391,7 @@ and aggregate ?most ?vars ?sort (w : _ Catalog.work) catalog c pipeline =
     let found = found w c q in
     let arrived = ref 0 in
     let arriving = if w.effort = None then found else Seq.map (fun batch -> arrived := !arrived + List.length batch; batch) found in
-    match Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) arriving ~give:(run after)) with
+    match if vars.collation = None then Option.bind (Aggregate.grouping rest) (fun (by, after) -> grouped w (Fields by) arriving ~give:(run after)) else None with
     | Some docs -> came_together !arrived; docs
     | None -> run rest (decoded ?only:(Aggregate.fields rest) found))
 

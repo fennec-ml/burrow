@@ -10,15 +10,16 @@ type t = private { db : string option; into : string; how : how }
 and how
 (** For {!write}. *)
 
-val read : ?vars:Expr.vars -> string -> Bson.t -> t
+val read : ?vars:Vars.t -> string -> Bson.t -> t
 (** Of the stage with this name, what it is given.
     @raise Refused.Refused *)
 
 (** What the collection it writes to has, and has to do. *)
 type target = {
+  collation : Collation.t option;  (** its default one, which its [_id]s go by *)
   indexes : Key.spec list;  (** the one of [_id] need not be among them *)
   insert : Bson.t -> unit;
-  update : Bson.t -> (Bson.t -> Bson.t) -> bool;  (** changes the document that matches a selector; whether there is one *)
+  update : Matcher.t -> (Bson.t -> Bson.t) -> bool;  (** changes the document that matches; whether there is one *)
   clear : unit -> unit;
 }
 

@@ -21,5 +21,5 @@ external now : t -> string * string = "burrow_filling_now"
 
 let take t scan (spec : Query.Key.spec) =
   Scan.fill scan (Option.map (fun (_, selector) -> Raw.test selector) spec.partial);
-  take t scan (if spec.kind = Ordered then spec.fields else []) ~sparse:spec.sparse;
+  take t scan (if spec.kind = Ordered && Option.is_none spec.collation then spec.fields else []) ~sparse:spec.sparse;
   Scan.items scan

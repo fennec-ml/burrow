@@ -26,7 +26,7 @@ val project : Observer.query -> Raw.t -> Bson.t
 val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t -> int
 (** @param most counts no further than that *)
 
-val distinct : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> string -> Bson.t list
+val distinct : _ Catalog.work -> Catalog.collection -> ?collation:Query.Collation.t -> Query.Matcher.t -> string -> Bson.t list
 
 val alike : _ Catalog.work -> Catalog.collection -> Catalog.index -> bytes:int -> Bson.t list list * bool
 (** The [_id]s of documents that have a key of the index together, key by key, until they take so many bytes; and whether these are all. *)
@@ -42,15 +42,16 @@ val indexes : _ Catalog.work -> Catalog.collection -> Query.Key.spec list
 (** Those that can be asked, without the one of [_id]. *)
 
 val aggregate :
-  ?most:int -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> _ Catalog.work -> Catalog.t -> Catalog.collection -> Query.Aggregate.t -> Bson.t list
+  ?most:int -> vars:Query.Vars.t -> ?sort:Bson.t -> _ Catalog.work -> Catalog.t -> Catalog.collection -> Query.Aggregate.t -> Bson.t list
 (** Without [$out] and [$merge], which {!Write.output} is for. [$lookup] and its like read the other collections, and views, in the same
     transaction, and with their indexes.
+    @param vars those that the pipeline was compiled with, see {!Views.vars}
     @param sort the order in which the documents come if the pipeline begins with none, [{$natural: -1}] *)
 
-val first : ?vars:Query.Expr.vars -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
+val first : vars:Query.Vars.t -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
 (** What {!aggregate} begins with. *)
 
-val aggregate_over : ?most:int -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
+val aggregate_over : ?most:int -> vars:Query.Vars.t -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
 (** The same over documents that are in no collection. *)
 
 val plan : _ Catalog.work -> Catalog.collection -> Observer.query -> Query.Plan.about Query.Plan.t option

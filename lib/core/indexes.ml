@@ -6,7 +6,7 @@ type found = { docs : (int * Bson.t) Seq.t; sorted : bool; exact : bool; count :
 type t = {
   all : index list;
   move : at:int -> before:Bson.t option -> after:Bson.t option -> t;
-  find : ids:Entries.t -> docs:Docs.t -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> found option;
+  find : collation:Collation.t option -> ids:Entries.t -> docs:Docs.t -> Matcher.t -> Sorter.t -> reading:bool -> wanted:int -> found option;
 }
 
 let specs t = List.map (fun i -> i.spec) t.all
@@ -71,11 +71,12 @@ exception Too_many
 let rec no_more_than most docs () =
   match docs () with Seq.Cons _ when most = 0 -> raise Too_many | Cons (one, rest) -> Seq.Cons (one, no_more_than (most - 1) rest) | Nil -> Nil
 
-let find all ~ids ~docs selector order ~reading ~wanted =
+let find all ~collation ~ids ~docs selector order ~reading ~wanted =
   let table (scan : _ Plan.scan) = match scan.source with Records -> ids | Entries i -> i.entries in
   let count scan = Entries.count (table scan) scan in
   let choice : _ Plan.collection =
-    { indexes = all;
+    { collation;
+      indexes = all;
       insisted = false;
       about = (fun i -> { spec = i.spec; arrays = i.arrays; cut = false });
       by_id = true;

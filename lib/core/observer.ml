@@ -7,22 +7,24 @@ type query = {
   limit : int;
   projection : Projection.t;
   position : Bson.t -> int option;
+  collation : Collation.t option;
   scored : bool;
   score : (Bson.t -> float option) option;
 }
 
 (* MongoDB looks at the projection before the sort, which shows in what it refuses, and does not sort what it looks up by its
    [_id] alone, even if that could not be sorted. *)
-let query ?vars ?text (q : Backend.query) =
-  let selector = Matcher.compile ?vars q.selector in
+let query ?(vars = Vars.none) ?collation ?text (q : Backend.query) =
+  let vars = Vars.within collation (Vars.collated q.collation vars) in
+  let selector = Matcher.compile ~vars q.selector in
   let asked = Matcher.text selector in
   let can_be_scored = Option.is_some asked in
-  let vars = if can_be_scored then Some (Scored.known (Option.value ~default:[] vars)) else vars in
-  let projection = Projection.compile ?vars q.fields in
+  let vars = { vars with scored = can_be_scored } in
+  let projection = Projection.compile ~vars q.fields in
   let position = Projection.position projection (lazy selector) in
-  let order = Sorter.of_find ~scored:can_be_scored q.sort in
+  let order = Sorter.of_find ~vars q.sort in
   if can_be_scored && Sorter.natural order then Refused.refuse 2 "text expression not allowed with $natural sort order";
-  let order = if Matcher.id selector = None || Sorter.natural order then order else Sorter.none in
+  let order = if Matcher.id ?collation selector = None || Sorter.natural order then order else Sorter.none in
   let scored = can_be_scored && (Scored.is_asked q.fields || Scored.is_asked q.sort) in
   let selector, score =
     match (asked, text) with
@@ -31,7 +33,11 @@ let query ?vars ?text (q : Backend.query) =
       (Matcher.with_text selector (Doc { reads = None; holds = (fun doc -> Option.is_some (score doc)) }), Some score)
     | _ -> (selector, None)
   in
-  { selector; projection; position; order; skip = Int.max 0 q.skip; limit = abs q.limit; scored; score = (if scored then score else None) }
+  { selector; projection; position; order; skip = Int.max 0 q.skip; limit = abs q.limit; collation = vars.collation; scored;
+    score = (if scored then score else None) }
+
+let said collation (q : Backend.query) =
+  match q.collation with None | Some (Document []) -> { q with collation = Option.map Collation.to_bson collation } | Some _ -> q
 
 let wanted q = if q.limit = 0 || q.limit > max_int - q.skip then max_int else q.skip + q.limit
 

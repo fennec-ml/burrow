@@ -22,13 +22,13 @@ val insert : t -> work -> Catalog.collection -> ?make_id:(unit -> Bson.t) -> Bso
 (** Its id, made here if it has none. *)
 
 val update :
-  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  t -> work -> Catalog.collection -> multi:bool -> upsert:bool -> ?sort:Bson.t -> ?filters:Bson.t list -> ?vars:Query.Vars.t ->
   ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated
 
-val remove : t -> work -> Catalog.collection -> multi:bool -> ?vars:Query.Expr.vars -> Bson.t -> int
+val remove : t -> work -> Catalog.collection -> multi:bool -> ?vars:Query.Vars.t -> Bson.t -> int
 
 val find_and_modify :
-  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Expr.vars ->
+  t -> work -> Catalog.collection -> Observer.query -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Vars.t ->
   ?make_id:(unit -> Bson.t) -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
 (** The first document of the query, before and after. *)
 

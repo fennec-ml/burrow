@@ -8,6 +8,8 @@ let float f =
 
 let hex data = String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c)) (List.of_seq (String.to_seq data)))
 
+let sort_key data = "CollationKey(0x" ^ hex data ^ ")"
+
 let uuid data =
   let hex = hex data in
   String.concat "-" (List.map (fun (from, n) -> String.sub hex from n) [ (0, 8); (8, 4); (12, 4); (16, 4); (20, 12) ])

@@ -51,6 +51,7 @@ and within : Query.Matcher.condition -> int = function
   | In (values, _) -> 1 + Array.fold_left (fun n v -> max n (levels v)) 0 values
   | Not l | Element { inner = Itself l; _ } -> 1 + most within l
   | Element { inner = Within test; _ } -> 1 + calls test
+  | Collated { keys; _ } -> 1 + within keys
   | Regex _ | Exists | Type _ | Size _ | Mod _ | Bits _ | Place _ | Near _ | Never -> 1
 
 and levels : Bson.t -> int = function Document fields -> 1 + most (fun (_, v) -> levels v) fields | Array l -> 1 + most levels l | _ -> 0

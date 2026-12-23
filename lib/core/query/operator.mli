@@ -17,7 +17,7 @@ type t = {
   kind : kind;
 }
 
-val compile : ?now:int64 -> string -> path:string -> Bson.t -> t
+val compile : ?now:int64 -> ?collation:Collation.t -> string -> path:string -> Bson.t -> t
 (** From the name of the operator, which is refused if there is none, and its operand for one path. Without [$rename], which
     has two.
     @param path is for saying where it could not be applied
@@ -33,6 +33,6 @@ val index : string -> int
 val uses : string -> Bson.t -> bool
 (** Whether a selector has this operator, which is one about a whole document. *)
 
-val selector : Bson.t -> Matcher.t
+val selector : ?collation:Collation.t -> Bson.t -> Matcher.t
 (** For the elements of an array, which cannot ask about the document around them.
     @raise Refused.Refused *)

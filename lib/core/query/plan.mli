@@ -78,6 +78,7 @@ type costs = {
 
 (** What there is to choose from. *)
 type 'i collection = {
+  collation : Collation.t option;  (** the one of the [_id]s, by which {!Records} are ordered *)
   indexes : 'i list;
   insisted : bool;  (** one of them has to be used, whether it helps or not, and even if it leaves some documents out *)
   about : 'i -> about;

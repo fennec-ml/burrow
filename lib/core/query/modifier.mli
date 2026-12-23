@@ -10,8 +10,9 @@
 
 type t
 
-val compile : ?vars:Expr.vars -> ?filters:Bson.t list -> ?verbatim:bool -> Bson.t -> t
-(** [filters] are the [arrayFilters]. [vars] are for a pipeline, and with ["NOW"] among them [$currentDate] is that too.
+val compile : ?vars:Vars.t -> ?filters:Bson.t list -> ?verbatim:bool -> Bson.t -> t
+(** [filters] are the [arrayFilters]. Variables are for a pipeline, and with ["NOW"] among them [$currentDate] is that too. The collation is
+    for all that compares.
     With [verbatim] empty timestamps in a whole new document stay, and do not become the time of this moment.
     @raise Refused.Refused *)
 

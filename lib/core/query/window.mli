@@ -10,9 +10,9 @@
       Flow.run running_total (List.to_seq bookings)
     ]} *)
 
-val set_fields : ?vars:Expr.vars -> Bson.t -> Flow.stage
+val set_fields : ?vars:Vars.t -> Bson.t -> Flow.stage
 (** The partitions come out in the order of their keys. *)
 
-val fill : ?vars:Expr.vars -> Bson.t -> (string * Bson.t) list
+val fill : ?vars:Vars.t -> Bson.t -> (string * Bson.t) list
 (** The stages that a [$fill] stands for: a method is a function of [$setWindowFields], and a value is what [$addFields] puts where there is
     nothing. *)

@@ -14,6 +14,8 @@ open Burrow
 type asked = {
   ns : string;
   kind : Kind.t;
+  on_id : Query.Key.spec;  (** see {!Engine.on_id} *)
+  vars : Query.Vars.t;
   selector : Bson.t;
   sort : Bson.t;
   skip : int;

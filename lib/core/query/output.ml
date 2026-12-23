@@ -1,8 +1,8 @@
 open Refused
 open Options
 
-type matched = Replace | Keep | Merge | Fail | Pipeline of { lets : lets; change : Expr.vars -> Modifier.t; usual : Modifier.t Lazy.t }
-type how = Out | Into of { on : string list; matched : matched; unmatched : [ `Insert | `Discard | `Fail ] }
+type matched = Replace | Keep | Merge | Fail | Pipeline of { lets : lets; change : (string * Bson.t ref) list -> Modifier.t; usual : Modifier.t Lazy.t }
+type how = Out | Into of { on : string list; matched : matched; unmatched : [ `Insert | `Discard | `Fail ]; collation : Collation.t option }
 type t = { db : string option; into : string; how : how }
 
 let check_name stage into ~reserved ~special =
@@ -44,7 +44,7 @@ let fields_of (v : Bson.t) =
     on
   | _ -> refuse 51186 "$merge 'on' field must be either a string or an array of strings, but found %s" (Schema.type_name v)
 
-let merge ?vars (spec : Bson.t) =
+let merge ~vars (spec : Bson.t) =
   let name = "$merge" in
   let o =
     match spec with
@@ -64,11 +64,11 @@ let merge ?vars (spec : Bson.t) =
     | Some (Array l as stages) ->
       let own = Bson.String "$$ROOT" and given = Option.fold ~none:[] ~some:Bson.fields given in
       if List.exists (fun (variable, e) -> variable = "new" && e <> own) given then refuse 51273 "'let' may not define a value for the reserved 'new' variable other than '$$ROOT'";
-      let lets = lets ?vars (Document (("new", own) :: List.remove_assoc "new" given)) in
+      let lets = lets ~vars (Document (("new", own) :: List.remove_assoc "new" given)) in
       List.iter (fun stage -> ignore (Stage.of_spec stage)) l;
-      let change vars = Modifier.compile ~vars stages in
+      let change named = Modifier.compile ~vars:(Vars.and_ named vars) stages in
       (* what else is wrong with it is not found before there is something to write *)
-      Pipeline { lets; change; usual = lazy (change lets.vars) }
+      Pipeline { lets; change; usual = lazy (change lets.named) }
     | Some v -> refuse 51191 "$merge 'whenMatched' must be either a string or an array, but found %s" (Schema.type_name v)
   in
   (match matched with
@@ -84,18 +84,19 @@ let merge ?vars (spec : Bson.t) =
   (match (matched, unmatched) with
    | (Fail | Keep), (`Fail | `Discard) -> refuse 51181 "Combination of $merge modes 'whenMatched' and 'whenNotMatched' is not supported"
    | _ -> ());
-  { db; into; how = Into { on; matched; unmatched } }
+  { db; into; how = Into { on; matched; unmatched; collation = vars.Vars.collation } }
 
-let read ?vars name spec =
+let read ?(vars = Vars.none) name spec =
   let is_out = name = "$out" in
-  let t = if is_out then out spec else merge ?vars spec in
+  let t = if is_out then out spec else merge ~vars spec in
   if is_out then check_name name t.into ~reserved:20 ~special:17385 else check_name name t.into ~reserved:73 ~special:31319;
   t
 
 type target = {
+  collation : Collation.t option;
   indexes : Key.spec list;
   insert : Bson.t -> unit;
-  update : Bson.t -> (Bson.t -> Bson.t) -> bool;
+  update : Matcher.t -> (Bson.t -> Bson.t) -> bool;
   clear : unit -> unit;
 }
 
@@ -115,14 +116,17 @@ let key on ~sparse doc =
   Bson.Document (List.map value on)
 
 (* Each document becomes an update of the one that is there. If none is, it is inserted as it is. *)
-let merge_into target ~on ~matched ~unmatched docs =
+let merge_into target ~collation ~on ~matched ~unmatched docs =
   let supports (i : Key.spec) =
-    i.unique && i.partial = None && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.fields) = List.sort compare on
+    Key.is_unique i && i.partial = None && Collation.same i.collation collation
+    && List.sort compare (List.map (fun (f : Key.field) -> f.name) i.fields) = List.sort compare on
   in
   let sparse =
-    on <> [ "_id" ]
-    && match List.find_opt supports target.indexes with Some i -> i.sparse | None -> refuse 51183 "Cannot find index to verify that join fields will be unique"
+    match List.find_opt supports (Key.id_in target.collation :: target.indexes) with
+    | Some i -> i.sparse
+    | None -> refuse 51183 "Cannot find index to verify that join fields will be unique"
   in
+  let vars = { Vars.none with collation } in
   let nothing = Modifier.compile (Array []) in
   let change doc =
     match matched with
@@ -132,7 +136,7 @@ let merge_into target ~on ~matched ~unmatched docs =
     | Pipeline { lets; change; usual } -> (
       lets.bind doc;
       (* a variable without a value is none *)
-      match List.partition (fun (_, value) -> !value == Expr.missing) lets.vars with
+      match List.partition (fun (_, value) -> !value == Expr.missing) lets.named with
       | [], _ -> Lazy.force usual
       | _, defined -> change defined)
   in
@@ -142,7 +146,7 @@ let merge_into target ~on ~matched ~unmatched docs =
   let is_sought doc = match matched with Fail -> false | _ -> not (List.mem "_id" on && Bson.get doc "_id" = None) in
   let one (key, doc) =
     let change = change doc in
-    let found = is_sought doc && target.update key change in
+    let found = is_sought doc && target.update (Matcher.compile ~vars key) change in
     if (not found) && unmatched = `Insert then target.insert doc;
     found
   in
@@ -153,4 +157,4 @@ let merge_into target ~on ~matched ~unmatched docs =
 let write t target docs =
   match t.how with
   | Out -> target.clear (); List.iter target.insert docs
-  | Into { on; matched; unmatched } -> merge_into target ~on ~matched ~unmatched docs
+  | Into { on; matched; unmatched; collation } -> merge_into target ~collation ~on ~matched ~unmatched docs

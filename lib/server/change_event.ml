@@ -55,7 +55,7 @@ let described options delta =
 
 (* ---- of collections --------------------------------------------------------------------------------------- *)
 
-let on_id = ("idIndex", Bson.Document (Key.description Key.id))
+let on_id given = ("idIndex", Bson.Document (Key.description Key.id @ Option.fold ~none:[] ~some:(fun c -> [ ("collation", c) ]) (Bson.get given "collation")))
 
 (* Here MongoDB says [unique] before the key. *)
 let index (spec : Bson.t) =
@@ -75,7 +75,7 @@ let made name given =
   | Series series -> (as_a_view name series, "timeseries")
   | View _ -> (Bson.fields given, "view")
   | Clustered _ -> (Bson.fields given, "collection")
-  | Ordinary | Capped _ -> (Bson.fields given @ [ on_id ], "collection")
+  | Ordinary | Capped _ -> (Bson.fields given @ [ on_id given ], "collection")
 
 (* Of a time series one hears only that its buckets are longer, for that is in the view. *)
 let modified (e : Oplog.entry) given what =

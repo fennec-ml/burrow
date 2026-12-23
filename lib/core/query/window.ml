@@ -187,7 +187,7 @@ let min_max_scaler ?vars arg window order : output =
   (* where documents leave the window again, nothing is no mistake before it is the document's own *)
   let moving doc = match Expr.run input doc with v when Fold.nothing v -> Bson.Null | v -> if Num.is_number v then v else needs_number 9522903 in
   let end_ fold slide = over window order ~take:(if left_open window then own else moving) (gathering window fold slide) in
-  let least = end_ Fold.min Slide.min and greatest = end_ Fold.max Slide.max in
+  let least = end_ (Fold.min ?collation:None) (Slide.min ?collation:None) and greatest = end_ (Fold.max ?collation:None) (Slide.max ?collation:None) in
   fun docs ->
     let least = least docs and greatest = greatest docs and edges = edges docs in
     fun i ->
@@ -326,7 +326,7 @@ let function_ ?vars order (name, (spec : Bson.t)) : output =
 let put paths =
   let cells = List.mapi (fun i path -> (path, ("v" ^ string_of_int i, ref Bson.Null))) paths in
   let spec = Bson.Document (List.map (fun (path, (name, _)) -> (path, Bson.String ("$$" ^ name))) cells) in
-  let t = Projection.add_fields ~vars:(List.map snd cells) spec in
+  let t = Projection.add_fields ~vars:(Vars.make (List.map snd cells)) spec in
   fun doc values ->
     List.iter2 (fun (_, (_, cell)) v -> cell := v) cells values;
     Projection.apply t doc
@@ -352,12 +352,12 @@ let partition ?vars by =
   | Some e when Expr.fields e = Some [] -> ignore (check (constant ?vars 14 e)); None
   | Some e -> let e = Expr.compile ?vars e in Some (fun doc -> check (Expr.run e doc))
 
-let set_fields ?vars spec : Flow.stage =
+let set_fields ?(vars = Vars.none) spec : Flow.stage =
   let o = read "$setWindowFields" [ "partitionBy"; "sortBy"; "output" ] spec ~wrong:9 in
-  let output = Bson.fields (need document o "output") and partition = partition ?vars (any o "partitionBy") in
+  let output = Bson.fields (need document o "output") and partition = partition ~vars (any o "partitionBy") in
   let sort_by = document o "sortBy" in
-  let sorter = Sorter.compile ~alone:(partition = None) (Option.value ~default:(Bson.Document []) sort_by) in
-  let functions = List.map (function_ ?vars { sorter; is_given = sort_by <> None }) output in
+  let sorter = Sorter.compile ~alone:(partition = None) ~vars (Option.value ~default:(Bson.Document []) sort_by) in
+  let functions = List.map (function_ ~vars { sorter; is_given = sort_by <> None }) output in
   let paths = List.map fst output in
   check_paths paths;
   let put = put paths in
@@ -371,7 +371,7 @@ let set_fields ?vars spec : Flow.stage =
   Flow.gather (fun () ->
       let partitions = Fold.Table.create 16 in
       let add doc =
-        let row = { doc; key = Sorter.key sorter doc } and by = match partition with None -> Bson.Null | Some partition -> partition doc in
+        let row = { doc; key = Sorter.key sorter doc } and by = match partition with None -> Bson.Null | Some partition -> Collation.value vars.collation (partition doc) in
         match Fold.Table.find_opt partitions by with Some rows -> rows := row :: !rows | None -> Fold.Table.add partitions by (ref [ row ])
       in
       let result () =

@@ -8,4 +8,4 @@ type t = {
   wrote : Bson.t -> unit;  (** is given each answer after which something is not as it was *)
 }
 
-val write : t -> ordered:bool -> Backend.write list -> Backend.written
+val write : t -> ordered:bool -> ?collation:Bson.t -> Backend.write list -> Backend.written

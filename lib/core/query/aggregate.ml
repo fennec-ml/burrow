@@ -5,7 +5,7 @@ type find = Pipeline.find = { selector : Bson.t; sort : Bson.t; skip : int; limi
 
 (* Where a pipeline stands: the variables it is given, the stages that it is inside of, the innermost first, and the indexes of the
    collection that it reads. *)
-type place = { vars : Expr.vars; inside : string list; indexes : host -> Key.spec list }
+type place = { vars : Vars.t; inside : string list; indexes : host -> Key.spec list }
 
 let part spec option = Option.value ~default:everything (Bson.get spec option)
 let tops = List.map Path.top
@@ -77,7 +77,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
   let vars = place.vars in
   let compile ~vars ~inside ?from stages =
     let indexes (host : host) = Option.fold ~none:[] ~some:host.indexes from in
-    compile { vars = (if inside = "$facet" then vars else Scored.unknown vars); inside = inside :: place.inside; indexes } stages
+    compile { vars = (if inside = "$facet" then vars else { vars with scored = false }); inside = inside :: place.inside; indexes } stages
   in
   (* what sets a field inside of another needs that one *)
   let stage ?(kind = Other) ?(sets = []) reads flow =
@@ -108,7 +108,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
       let flow = Window.set_fields ~vars spec in
       [ stage ~kind:(if has_order spec then Ordering else Other) ~sets:(named spec "output") (Expr.fields spec) (Fun.const flow) ]
     | "$fill" -> List.concat_map (fun (name, spec) -> read place name spec) (Window.fill ~vars spec)
-    | "$densify" -> [ stage ~kind:Ordering ~sets:(named spec "field" @ named spec "partitionByFields") (Some []) (Fun.const (Densify.densify spec)) ]
+    | "$densify" -> [ stage ~kind:Ordering ~sets:(named spec "field" @ named spec "partitionByFields") (Some []) (Fun.const (Densify.densify ~vars spec)) ]
     | "$geoNear" -> Nearby.stages ~vars ~indexes:place.indexes spec
     | "$lookup" ->
       let flow = Join.lookup { vars; compile } spec in
@@ -152,7 +152,7 @@ and compile place specs =
   if List.compare_length_with (List.filter (( <> ) "$facet") place.inside) 20 > 0 then
     refuse 232 "Maximum number of nested sub-pipelines exceeded. Limit is 20";
   let scored = begins_with_text specs in
-  let place = if scored then { place with vars = Scored.known place.vars } else place in
+  let place = if scored then { place with vars = { place.vars with scored = true } } else place in
   let stages = List.concat_map (fun (name, spec) -> read place name spec) specs in
   List.iteri (check place ~last:(List.length specs - 1)) specs;
   let does_something = function { kind = Match [] | Skip 0; _ } -> false | _ -> true in
@@ -163,7 +163,7 @@ and compile place specs =
 
 type t = { stages : Pipeline.t; output : Output.t option; scored : bool }
 
-let compile ?(vars = []) ?(indexes = []) specs =
+let compile ?(vars = Vars.none) ?(indexes = []) specs =
   Limits.check_asked (Array specs);
   let vars = Expr.at_one_time vars in
   let stages = compile { vars; inside = []; indexes = Fun.const indexes } specs in

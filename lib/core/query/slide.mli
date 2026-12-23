@@ -24,12 +24,12 @@ val covariance : sample:bool -> unit -> t
 
 (** {2 The ends of an order} *)
 
-val min : unit -> t
-val max : unit -> t
-val min_n : int -> unit -> t
-val max_n : int -> unit -> t
-val add_to_set : unit -> t
-val union : unit -> t
+val min : ?collation:Collation.t -> unit -> t
+val max : ?collation:Collation.t -> unit -> t
+val min_n : ?collation:Collation.t -> int -> unit -> t
+val max_n : ?collation:Collation.t -> int -> unit -> t
+val add_to_set : ?collation:Collation.t -> unit -> t
+val union : ?collation:Collation.t -> unit -> t
 val percentiles : float list -> (Bson.t list -> Bson.t) -> unit -> t
 
 val first : ?compare:(Bson.t -> Bson.t -> int) -> int -> (Bson.t -> Bson.t) -> unit -> t

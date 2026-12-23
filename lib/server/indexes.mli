@@ -2,11 +2,8 @@
 
 open Burrow
 
-val of_id : Bson.t
-(** The one that every collection has. *)
-
 val on_id : Engine.collection -> Bson.t list
-(** That one, if this collection has it, or what a clustered one has in its place. *)
+(** The one on [_id], which all have but views and time series. *)
 
 val described : Engine.collection -> Bson.t list
 (** All of them, that one first. *)

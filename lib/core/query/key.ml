@@ -16,6 +16,7 @@ type spec = {
   options : (string * Bson.t) list;
   hidden : bool;
   background : bool option;
+  collation : Collation.t option;
 }
 
 let no_index format = Refused.refuse 67 format
@@ -55,10 +56,10 @@ let rec is_filter (node : Matcher.node) =
 let rec names_in (v : Bson.t) =
   match v with Document l -> List.concat_map (fun (k, v) -> k :: names_in v) l | Array l -> List.concat_map names_in l | _ -> []
 
-let filter (v : Bson.t) =
+let filter ~vars (v : Bson.t) =
   let names = names_in v in
   List.iter (fun name -> if List.mem name names then Refused.refuse 224 "%s is not allowed in this context" name) [ "$expr"; "$jsonSchema" ];
-  let m = Matcher.compile v in
+  let m = Matcher.compile ~vars v in
   if Matcher.near m <> None then Refused.refuse 5626500 "$near is not allowed in this context";
   if Matcher.text m <> None then Refused.refuse 2 "$text is not allowed in this context";
   (v, m)
@@ -101,12 +102,12 @@ let about_texts given =
 
 let option_names = [ "2dsphereIndexVersion"; "bits"; "min"; "max" ] @ Text_index.option_names
 
-let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?background ?stored ~name keys =
+let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?background ?collation ?stored ~name keys =
   let given = match (keys : Bson.t) with Document l -> l | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v) in
   let text = if Text_index.is_one given then Some (Text_index.make ?stored given ~options) else None in
   let fields = match text with Some text -> text.ordinary | None -> given in
   let kinds = List.map (fun (name, v) -> check_name name; kind_of name v) fields in
-  let partial = Option.map filter partial in
+  let partial = Option.map (filter ~vars:{ Vars.none with collation }) partial in
   let number kind = List.length (List.filter (( = ) kind) kinds) and compound = List.compare_length_with given 1 > 0 && fields <> [] in
   let plugins = List.sort_uniq compare (List.filter (( <> ) Ordered) kinds @ if Option.is_some text then [ Text ] else []) in
   let on_id = match given with [ ("_id", v) ] -> List.assoc_opt (Bson.as_float v) [ (Some 1., true); (Some (-1.), false) ] | _ -> None in
@@ -136,6 +137,8 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
       (number Plane = 1 && List.hd kinds <> Plane, 16801, "2d has to be first in index");
       (List.compare_length_with fields 32 > 0, 13103, "too many compound keys") ];
   let kind = match plugins with [] -> Ordered | kind :: _ -> kind in
+  let without_collation name = Option.iter (fun c -> no_index "Index type '%s' does not support collation: %s" name (Bson.to_string (Collation.to_bson c))) collation in
+  (match kind with Text -> without_collation "text" | Plane -> without_collation "2d" | _ -> ());
   let frame, about_places = about_places kind options in
   let field (name, v) kind = { name; path = Path.parse name; down = Option.fold ~none:false ~some:(fun d -> d < 0.) (Bson.as_float v); is_place = kind = Sphere || kind = Plane } in
   { name;
@@ -151,7 +154,8 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
     text;
     options = (match text with Some text -> text.options | None -> about_places @ about_texts options);
     hidden;
-    background }
+    background;
+    collation }
 
 (* ---- as MongoDB writes it ------------------------------------------------------- *)
 
@@ -165,6 +169,7 @@ let description t : (string * Bson.t) list =
   @ t.options
   @ flag "hidden" t.hidden
   @ given "background" (Option.map Bson.bool t.background)
+  @ given "collation" (Option.map Collation.to_bson t.collation)
 
 let truth d name = match Bson.get d name with Some (Bool b) -> b | Some v -> Bson.as_float v |> Option.fold ~none:false ~some:(fun f -> f <> 0.) | None -> false
 
@@ -178,11 +183,14 @@ let of_description ?stored d =
     ~options:(List.filter (fun (name, _) -> List.mem name option_names) (Bson.fields d))
     ~hidden:(truth d "hidden")
     ?background:(Option.map (fun _ -> truth d "background") (Bson.get d "background"))
+    ?collation:(Option.bind (Bson.get d "collation") Collation.of_bson)
 
 let id =
   { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
     unique = false; prepare_unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; text = None; options = [];
-    hidden = false; background = None }
+    hidden = false; background = None; collation = None }
+
+let id_in ?(name = id.name) collation = { id with name; collation }
 
 let is_unique t = t.unique || t.name = id.name
 let guards t = is_unique t || t.prepare_unique
@@ -191,9 +199,9 @@ let known t all =
   (* the version of an index says how MongoDB has its keys *)
   let written t = Bson.Document (List.remove_assoc "2dsphereIndexVersion" (description { t with background = None })) in
   let same a b = Bson.equal (written a) (written b) in
-  (* two may have the same fields if they hold other documents or refuse others *)
+  (* two may have the same fields if they hold other documents, refuse others or have another order *)
   let alike (a : spec) (b : spec) =
-    Bson.equal a.keys b.keys && a.unique = b.unique && a.sparse = b.sparse
+    Bson.equal a.keys b.keys && a.unique = b.unique && a.sparse = b.sparse && Collation.same a.collation b.collation
     && Option.equal Bson.equal (Option.map fst a.partial) (Option.map fst b.partial)
   in
   let refuse code why o = Refused.refuse code "%s. Requested index: %s, existing index: %s" why (Bson.to_string (written t)) (Bson.to_string (written o)) in
@@ -228,7 +236,10 @@ let tuples (spec : spec) doc =
   | { sparse; fields; _ } -> Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc
 
 let key (spec : spec) values =
-  let one (f : field) v = if f.is_place then Placed.encode v else let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
+  let one (f : field) v =
+    if f.is_place then Placed.encode v
+    else let e = Key_codec.encode (Collation.entry spec.collation v) in if f.down then Key_codec.complement e else e
+  in
   match (spec.fields, values) with [ f ], [ v ] -> one f v | fields, _ -> String.concat "" (List.map2 one fields values)
 
 type entries = { keys : string list; arrays : int list }

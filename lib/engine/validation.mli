@@ -17,6 +17,9 @@ val make : ?level:level -> Bson.t -> t option
 val of_options : Bson.t -> t option
 (** From [{validator, validationLevel, validationAction}]. With the action [warn] every document is taken. *)
 
+val collated : Query.Collation.t option -> t -> t
+(** As it is in a collection whose texts are compared so. *)
+
 val options : t -> Bson.t
 (** As {!of_options} takes them, those that were given. *)
 

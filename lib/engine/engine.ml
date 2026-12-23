@@ -238,10 +238,10 @@ let accompanied (w : _ Catalog.work) ?pace ?effort ?hint f =
     Fun.protect (fun () -> f w) ~finally:(fun () -> set pace_before effort_before hint_before)
   end
 
-let index_of ?min ?max (c : collection) hint =
+let index_of ?min ?max ?collation (c : collection) hint =
   if hint = None && not (min = None && max = None) then
     Query.Refused.refuse 291 "When using min()/max() a hint of which index to use must be provided";
-  Option.map (fun index -> { Catalog.on = c.name; index; min; max }) hint
+  Option.map (fun index -> { Catalog.on = c.name; index; min; max; collation }) hint
 
 let writing t ?tx ?pace ?effort ?hint (c : collection) body =
   let body w = Views.refuse w c; accompanied w ?pace ?effort ?hint body in
@@ -366,11 +366,17 @@ let update t ?tx ?pace ?effort ?hint c ~multi ~upsert ?sort ?filters ?vars ?make
 let remove t ?tx ?pace ?effort ?hint ?(multi = true) ?vars c selector =
   writing t ?tx ?pace ?effort ?hint:(index_of c hint) c (fun w -> Write.remove t.write w c ~multi ?vars selector)
 
-let query ?vars ?sort ?skip ?limit ?fields selector = Observer.query ?vars (Backend.query ~selector ?sort ?skip ?limit ?fields ())
+(* Another process can have made the collection, and only within a transaction it is sure that this is known here. *)
+let vars_in w c vars = Views.vars w c (Option.value ~default:Query.Vars.none vars)
+let vars t ?tx c vars = reading t ?tx (fun w -> Views.vars w c vars)
+let vars_of t ?tx c given = vars t ?tx c (Option.value ~default:Query.Vars.none given)
+
+let query ~vars ?sort ?skip ?limit ?fields selector = Observer.query ~vars (Backend.query ~selector ?sort ?skip ?limit ?fields ())
 
 let find_and_modify t ?tx ?pace ?effort ?hint ?sort ?(upsert = false) ?filters ?vars ?make_id c selector what =
-  let q = query ?vars ?sort selector in
-  writing t ?tx ?pace ?effort ?hint:(index_of c hint) c (fun w -> Write.find_and_modify t.write w c q ~upsert ?filters ?vars ?make_id what)
+  writing t ?tx ?pace ?effort ?hint:(index_of c hint) c (fun w ->
+      let vars = vars_in w c vars in
+      Write.find_and_modify t.write w c (query ~vars ?sort selector) ~upsert ?filters ~vars ?make_id what)
 
 (* ---- reading ---------------------------------------------------------------------------------------------- *)
 
@@ -380,38 +386,39 @@ let stages_of = Query.Aggregate.of_find
 let below t ?tx c = reading t ?tx (fun w -> Views.below t.catalog w c)
 
 (* a pipeline over a view is one over the collection below it, with the stages of the view before its own *)
-let unfolded t w ?vars c stages =
+let unfolded t w ~vars c stages =
   let c, below = Views.below t.catalog w c in
-  (c, Query.Aggregate.compile ?vars ~indexes:(Reader.indexes w c) (below @ stages))
+  (c, Query.Aggregate.compile ~vars ~indexes:(Reader.indexes w c) (below @ stages))
 
-let from_view t w ?vars ?sort c stages =
-  let c, pipeline = unfolded t w ?vars c stages in
+let from_view t w ~vars ?sort c stages =
+  let c, pipeline = unfolded t w ~vars c stages in
   (* an index that was named is one of the collection below *)
   w.hint <- Option.map (fun hint -> { hint with Catalog.on = c.name }) w.hint;
-  Reader.aggregate ?most:t.most ?vars ?sort w t.catalog c pipeline
+  Reader.aggregate ?most:t.most ~vars ?sort w t.catalog c pipeline
 
-let find t ?tx ?effort ?hint ?sort ?skip ?limit ?fields c selector =
-  let q = query ?sort ?skip ?limit ?fields selector in
+let find t ?tx ?effort ?hint ?vars ?sort ?skip ?limit ?fields c selector =
   reading t ?tx ?effort ?hint:(index_of c hint) (fun w ->
-      if Views.is_one w c then from_view t w ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector)
-      else Reader.find ?most:t.most w c q ~give:(Reader.project q))
+      let vars = vars_in w c vars in
+      if Views.is_one w c then from_view t w ~vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector)
+      else let q = query ~vars ?sort ?skip ?limit ?fields selector in Reader.find ?most:t.most w c q ~give:(Reader.project q))
 
-let find_one t ?tx ?sort ?skip ?fields c selector =
-  match find t ?tx ?sort ?skip ?fields ~limit:1 c selector with [] -> None | d :: _ -> Some d
+let find_one t ?tx ?vars ?sort ?skip ?fields c selector =
+  match find t ?tx ?vars ?sort ?skip ?fields ~limit:1 c selector with [] -> None | d :: _ -> Some d
 
 let get t ?tx c id = reading t ?tx (fun w -> Reader.get w c id ~give:Raw.document)
 
-let count t ?tx ?pace ?effort ?hint ?most c selector =
-  let matcher = Query.Matcher.compile selector in
+let count t ?tx ?pace ?effort ?hint ?most ?vars c selector =
   let counted docs = Option.value ~default:0 (Option.bind (List.nth_opt docs 0) (fun doc -> Bson.get_int doc "n")) in
   reading t ?tx ?pace ?effort ?hint:(index_of c hint) (fun w ->
-      if Views.is_one w c then counted (from_view t w c (stages_of ?limit:most selector @ [ Bson.doc [ ("$count", Bson.str "n") ] ])) else Reader.count w c ?most matcher)
+      let vars = vars_in w c vars in
+      if Views.is_one w c then counted (from_view t w ~vars c (stages_of ?limit:most selector @ [ Bson.doc [ ("$count", Bson.str "n") ] ]))
+      else Reader.count w c ?most (Query.Matcher.compile ~vars selector))
 
-let distinct t ?tx ?pace ?effort ?hint c key selector =
-  let matcher = Query.Matcher.compile selector in
+let distinct t ?tx ?pace ?effort ?hint ?vars c key selector =
   reading t ?tx ?pace ?effort ?hint:(index_of c hint) (fun w ->
-      if Views.is_one w c then Query.Distinct.(values (path key)) (List.to_seq (from_view t w c (stages_of selector)))
-      else Reader.distinct w c matcher key)
+      let vars = vars_in w c vars in
+      if Views.is_one w c then Query.Distinct.(values ?collation:vars.collation (path key)) (List.to_seq (from_view t w ~vars c (stages_of selector)))
+      else Reader.distinct w c ?collation:vars.collation (Query.Matcher.compile ~vars selector) key)
 
 let indexes ?tx (c : collection) =
   match tx with
@@ -423,25 +430,28 @@ let write_out t ?tx ?pace ?effort ?hint (o : Query.Output.t) run =
   []
 
 let aggregate t ?tx ?pace ?effort ?hint ?vars ?sort c stages =
-  let pipeline = Query.Aggregate.compile ?vars ~indexes:(indexes ?tx c) stages and hint = index_of c hint in
-  let run w = if Views.is_one w c then from_view t w ?vars ?sort c stages else Reader.aggregate ?most:t.most ?vars ?sort w t.catalog c pipeline in
+  let vars = vars_of t ?tx c vars in
+  let pipeline = Query.Aggregate.compile ~vars ~indexes:(indexes ?tx c) stages and hint = index_of c hint in
+  let run w = if Views.is_one w c then from_view t w ~vars ?sort c stages else Reader.aggregate ?most:t.most ~vars ?sort w t.catalog c pipeline in
   match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace ?effort ?hint run | Some o -> write_out t ?tx ?pace ?effort ?hint o run
 
-let aggregate_over t ?tx ?pace ?effort ?vars docs stages =
-  let pipeline = Query.Aggregate.compile ?vars stages in
-  let run w = Reader.aggregate_over ?most:t.most w t.catalog docs pipeline in
+let aggregate_over t ?tx ?pace ?effort ?(vars = Query.Vars.none) docs stages =
+  let pipeline = Query.Aggregate.compile ~vars stages in
+  let run w = Reader.aggregate_over ?most:t.most ~vars w t.catalog docs pipeline in
   match Query.Aggregate.output pipeline with None -> reading t ?tx ?pace ?effort run | Some o -> write_out t ?tx ?pace ?effort o run
 
 let plan t ?tx ?hint ?min ?max ?vars ?sort ?skip ?limit c selector =
-  let q = query ?vars ?sort ?skip ?limit selector in
-  reading t ?tx ?hint:(index_of ?min ?max c hint) (fun w -> Views.refuse w c; Reader.plan w c q)
+  let vars = vars_of t ?tx c vars in
+  let q = query ~vars ?sort ?skip ?limit selector in
+  reading t ?tx ?hint:(index_of ?min ?max ?collation:vars.collation c hint) (fun w -> Views.refuse w c; Reader.plan w c q)
 
-let explain t ?sort ?limit c selector =
+let explain t ?vars ?sort ?limit c selector =
   reading t (fun w ->
+      let vars = vars_in w c vars in
       if Views.is_one w c then
-        let c, pipeline = unfolded t w c (stages_of ?sort ?limit selector) in
-        Reader.explain w c (Reader.first ?sort:(Option.bind sort natural) (fst (Query.Aggregate.split pipeline)))
-      else Reader.explain w c (query ?sort ?limit selector))
+        let c, pipeline = unfolded t w ~vars c (stages_of ?sort ?limit selector) in
+        Reader.explain w c (Reader.first ~vars ?sort:(Option.bind sort natural) (fst (Query.Aggregate.split pipeline)))
+      else Reader.explain w c (query ~vars ?sort ?limit selector))
 
 (* ---- reading in parts -------------------------------------------------------------------------------------- *)
 
@@ -459,8 +469,10 @@ type cursor = {
 }
 
 let cursor engine ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?(tail = false) c selector =
-  let from_view w = from_view engine w ?vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector) in
-  { engine; of_ = c; life = c.life; q = query ?vars ?sort ?skip ?limit ?fields selector; tail; hint = index_of ?min ?max c hint; from_view; rest = All }
+  let vars = vars_of engine c vars in
+  let from_view w = from_view engine w ~vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector) in
+  let hint = index_of ?min ?max ?collation:vars.collation c hint in
+  { engine; of_ = c; life = c.life; q = query ~vars ?sort ?skip ?limit ?fields selector; tail; hint; from_view; rest = All }
 
 let at_end cursor = cursor.rest = Nothing
 
@@ -535,7 +547,7 @@ let observe t (c : collection) q tell =
     in
     fun () -> within t ~using:(fun f -> catch_up t; Commits.read t.commits f) found
   in
-  while_observed t c (fun () -> Live.observe c.live ~read q tell)
+  while_observed t c (fun () -> Live.observe c.live ~read (Observer.said (vars t c Query.Vars.none).collation q) tell)
 
 let watch t (c : collection) f = while_observed t c (fun () -> Live.watch c.live f)
 let fence (c : collection) k = Fanout.on_drained (Live.fan c.live) k
@@ -548,6 +560,13 @@ let validation (c : collection) = c.validation
 let kind (c : collection) = c.kind
 let is_view (c : collection) = match c.kind with View _ -> true | Ordinary | Capped _ | Clustered _ | Series _ -> false
 let uuid (c : collection) = c.uuid
+
+let on_id (c : collection) =
+  match c.kind with
+  | Clustered { name; _ } -> Some (Query.Key.id_in ~name c.collation)
+  | Ordinary | Capped _ -> if Place.has_ids c then Some (Query.Key.id_in c.collation) else None
+  | View _ | Series _ -> None
+
 let options (c : collection) = Bson.Document (Catalog.options c c.kind)
 let at_a_time = 1000
 
@@ -673,8 +692,9 @@ let build t ?tx ?pace c wanted ~logged =
 
 let create_indexes t ?tx ?pace c specs = build t ?tx ?pace c specs ~logged:true
 
-let ensure_index ?partial ?expire_after ?options t ?tx c ~name ~keys ~unique ~sparse =
-  create_indexes t ?tx c [ Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options keys ]
+let ensure_index ?partial ?expire_after ?options ?collation:said t ?tx c ~name ~keys ~unique ~sparse =
+  let { Query.Vars.collation; _ } = vars t ?tx c (Query.Vars.collated said Query.Vars.none) in
+  create_indexes t ?tx c [ Query.Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options ?collation keys ]
 
 let drop_index t ?tx c ~name =
   Option.iter
@@ -733,18 +753,19 @@ let rename_collection t ?tx ?(replace = false) name ~into =
 (* ---- its options ------------------------------------------------------------------------------------- *)
 
 let options_of w (c : collection) = Bson.Document (Catalog.options c (Catalog.kind w c))
-let check_view t ?(shown = Fun.id) name view = reading t (fun w -> Views.check t.catalog w ~shown name view)
-let check_if_view t w (c : collection) = function Kind.View view -> Views.check t.catalog w c.name view | _ -> ()
+let check_view t ?shown ?collation name view = reading t (fun w -> Views.check t.catalog w ?shown ?collation:(Option.bind collation Query.Collation.of_bson) name view)
+let check_if_view t w ?collation (c : collection) = function Kind.View view -> Views.check t.catalog w ?collation c.name view | _ -> ()
 
-let create_in t (w : Write.work) (c : collection) validation ~images kind =
-  check_if_view t w c kind;
+let create_in t (w : Write.work) (c : collection) ~collation validation ~images kind =
+  check_if_view t w ?collation c kind;
+  if Option.is_some collation then Catalog.set_collation t.catalog w c collation;
   Catalog.set_validation t.catalog w c validation;
   if images then Catalog.set_images t.catalog w c true;
   if kind <> Kind.ordinary then Catalog.set_kind t.catalog w c kind;
   let index spec = ignore (Catalog.add_index t.catalog w c spec ~ready:true) in
   match kind with
-  | Capped _ when Place.has_ids c -> index Query.Key.id
-  | Series { time; meta = Some meta; _ } -> index (Query.Key.spec ~name:(meta ^ "_1_" ^ time ^ "_1") (Bson.doc [ (meta, Int 1); (time, Int 1) ]))
+  | Capped _ when Place.has_ids c -> index (Query.Key.id_in collation)
+  | Series { time; meta = Some meta; _ } -> index (Query.Key.spec ~name:(meta ^ "_1_" ^ time ^ "_1") ?collation (Bson.doc [ (meta, Int 1); (time, Int 1) ]))
   | Ordinary | View _ | Capped _ | Clustered _ | Series _ -> ()
 
 (* and what was said of it before *)
@@ -781,7 +802,7 @@ let modify_index t (w : Write.work) (c : collection) given =
 
 let modify_in t (w : Write.work) (c : collection) options =
   let kind = Kind.changed (Catalog.kind w c) options in
-  check_if_view t w c kind;
+  check_if_view t w ?collation:c.collation c kind;
   let index = Option.map (modify_index t w c) (Bson.get options "index") in
   Catalog.set_validation t.catalog w c (Validation.changed c.validation options);
   if Bson.get options Catalog.images <> None then Catalog.set_images t.catalog w c (Catalog.has_images options);
@@ -801,25 +822,37 @@ let modify t ?tx c options =
 
 let set_validation t ?tx c v = if not (Bson.same (Validation.all v) (Validation.all c.Catalog.validation)) then modify t ?tx c (Validation.all v)
 
-let create_collection t ?tx (c : collection) ?validation ?(images = false) ?(kind = Kind.ordinary) () =
+let create_logged t w (c : collection) ?collation validation ~images kind =
+  create_in t w c ~collation validation ~images kind;
+  command t w c (("create", options_of w c) :: if Write.uuid w c = "" then [ ("uuid", uuid_value c.uuid) ] else [])
+
+let other_options (c : collection) = Query.Refused.refuse 48 "%s already exists, but with different options" c.name
+
+let create_collection t ?tx (c : collection) ?collation ?validation ?(images = false) ?(kind = Kind.ordinary) () =
+  let collation = Option.bind collation Query.Collation.of_bson in
+  let is_alike w = Bson.same (Document (Kind.options (Catalog.kind w c))) (Document (Kind.options kind)) && Query.Collation.same collation c.collation in
   let create w =
-    match existing t w c.name with
-    | None ->
-      create_in t w c validation ~images kind;
-      command t w c (("create", options_of w c) :: if Write.uuid w c = "" then [ ("uuid", uuid_value c.uuid) ] else [])
-    | Some _ when Bson.same (Document (Kind.options (Catalog.kind w c))) (Document (Kind.options kind)) ->
-      if not (Bson.same (Validation.all validation) (Validation.all c.validation)) then modify_logged t w c (Validation.all validation)
-    | Some _ -> Query.Refused.refuse 48 "%s already exists, but with different options" c.name
+    if existing t w c.name = None then create_logged t w c ?collation validation ~images kind
+    else if not (is_alike w) then other_options c
+    else if not (Bson.same (Validation.all validation) (Validation.all c.validation)) then modify_logged t w c (Validation.all validation)
   in
   change t ?tx create;
   watch_expiry t
+
+let ensure_collation t ?tx (c : collection) spec =
+  let wanted = Query.Collation.of_bson spec in
+  let is_there w = existing t w c.name <> None and has_it () = Query.Collation.same wanted c.collation in
+  let give w =
+    if not (is_there w) then create_logged t w c ?collation:wanted None ~images:false Kind.ordinary else if not (has_it ()) then other_options c
+  in
+  if not (reading t ?tx (fun w -> is_there w && has_it ())) then change t ?tx give
 
 let cap_in t (w : Write.work) (c : collection) size =
   Views.refuse w c;
   List.iter (Catalog.drop_index t.catalog w c) c.indexes;
   if Place.by_id w c then Capped.take_over t.catalog w c ~size;
   Catalog.set_kind t.catalog w c (Kind.capped size);
-  Build.fill t.write (Build.within t.store w) c (Catalog.add_index t.catalog w c Query.Key.id ~ready:true);
+  Build.fill t.write (Build.within t.store w) c (Catalog.add_index t.catalog w c (Query.Key.id_in c.collation) ~ready:true);
   Write.make_room t.write w c
 
 let cap t ?tx c ~size = change t ?tx (fun w -> ignore (Write.records t.write w c); cap_in t w c size; command t w c [ ("cap", Bson.int size) ])
@@ -902,7 +935,7 @@ let apply_command t (e : Oplog.entry) what =
     let uuid = match Bson.get what "uuid" with Some (Binary { data; _ }) -> data | _ -> e.uuid in
     change (fun w ->
         Catalog.set_uuid w c uuid;
-        create_in t w c (Validation.of_options options) ~images:(Catalog.has_images options) (Kind.of_options options))
+        create_in t w c ~collation:(Catalog.collation options) (Validation.of_options options) ~images:(Catalog.has_images options) (Kind.of_options options))
   | ("modify", options) :: _ -> change (fun w -> ignore (modify_in t w c options))
   | [ ("cap", size) ] -> change (fun w -> cap_in t w c (int_of_float (Option.get (Bson.as_float size))))
   | [ ("dropDatabase", _) ] -> change (fun w -> List.iter (drop_in t w) (Catalog.all t.catalog))

@@ -24,20 +24,20 @@ type t = { add : Bson.t -> unit; result : unit -> Bson.t  (** of all so far; mor
 
 val sum : unit -> t
 val average : unit -> t
-val min : unit -> t
-val max : unit -> t
+val min : ?collation:Collation.t -> unit -> t
+val max : ?collation:Collation.t -> unit -> t
 val deviation : sample:bool -> unit -> t
 val last : unit -> t
 val count : unit -> t
 val push : unit -> t
-val add_to_set : unit -> t
+val add_to_set : ?collation:Collation.t -> unit -> t
 val concat : unit -> t
-val union : unit -> t
+val union : ?collation:Collation.t -> unit -> t
 val merge : unit -> t
 val first_n : int -> unit -> t
 val last_n : int -> unit -> t
-val min_n : int -> unit -> t
-val max_n : int -> unit -> t
+val min_n : ?collation:Collation.t -> int -> unit -> t
+val max_n : ?collation:Collation.t -> int -> unit -> t
 
 val percentiles : float list -> (Bson.t list -> Bson.t) -> unit -> t
 (** The result is made from the value at each percentile. *)
@@ -46,6 +46,9 @@ val percentiles : float list -> (Bson.t list -> Bson.t) -> unit -> t
 
 val nothing : Bson.t -> bool
 (** Null or {!missing}. *)
+
+val seen : Collation.t option -> Bson.t -> Bson.t
+(** {!Collation.value}, and {!missing} as it is. *)
 
 val elements : string -> (Bson.t -> unit) -> Bson.t -> unit
 (** The elements of an array for the operator of this name, which takes nothing else. *)

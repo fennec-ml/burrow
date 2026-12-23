@@ -1,7 +1,7 @@
 (** A collection, or a view of one, and stages over it: what [aggregate] reads, and whatever reads a view.
 
     {[
-      let adults = Staged.make ask (e, adults) ?hint (Aggregate.of_find ~limit:10 selector) in
+      let adults = Staged.make ask (e, adults) ~vars ?hint (Aggregate.of_find ~limit:10 selector) in
       Batches.first ask ~ns ~docs (Staged.cursor ask e adults)
     ]} *)
 
@@ -11,24 +11,26 @@ type t = private {
   ns : string;  (** the name of what the client asks *)
   base : Engine.collection;  (** never a view *)
   stages : Bson.t list;  (** those of the views as well *)
+  vars : Query.Vars.t;  (** what they are read with *)
   sort : Bson.t option;  (** [{$natural: -1}], for documents that no stage begins to sort *)
   hint : string option;  (** the index that the client wants *)
 }
 
-val make : Ask.t -> Engine.t * Engine.collection -> ?hint:Bson.t -> ?sort:Bson.t -> Bson.t list -> t
-(** @param sort in which order the collection is read
+val make : Ask.t -> Engine.t * Engine.collection -> vars:Query.Vars.t -> ?hint:Bson.t -> ?sort:Bson.t -> Bson.t list -> t
+(** @param vars those of the view, not of the collection below it, see {!Ask.vars}
+    @param sort in which order the collection is read
     @raise Query.Refused.Refused if there is no such index *)
 
-val compile : Ask.t -> ?vars:Query.Expr.vars -> t -> Query.Aggregate.t
+val compile : Ask.t -> t -> Query.Aggregate.t
 
 val needed : Query.Aggregate.t -> Bson.t
 (** The projection that leaves what these stages ask for. *)
 
-val cursor : Ask.t -> Engine.t -> ?vars:Query.Expr.vars -> t -> Cursors.source
+val cursor : Ask.t -> Engine.t -> t -> Cursors.source
 (** Which reads only what is asked for, if the stages take one document after the other. *)
 
-val all : Ask.t -> Engine.t -> ?vars:Query.Expr.vars -> t -> Bson.t list
+val all : Ask.t -> Engine.t -> t -> Bson.t list
 (** At once. *)
 
-val results : Ask.t -> Engine.t -> ?vars:Query.Expr.vars -> t -> Bson.t list
+val results : Ask.t -> Engine.t -> t -> Bson.t list
 (** The same, and what goes wrong is refused as in {!Batches.during}. *)

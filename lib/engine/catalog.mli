@@ -18,6 +18,8 @@ type collection = {
   mutable life : int;  (** goes up when it is dropped, for who still holds on to what it was *)
   mutable long_ids : bool;  (** as [cut], for the ids *)
   mutable indexes : index list;
+  mutable collation : Query.Collation.t option;
+      (** what texts are compared by where nothing else is said, and the documents ordered by, as their [_id]s are; it never changes *)
   mutable validation : Validation.t option;
   mutable kind : Kind.t;  (** see {!val:kind} *)
   mutable images : bool;  (** the log has its documents as they were, too, for change streams that ask for that *)
@@ -42,6 +44,7 @@ type hint = {
   index : string;  (** the one of its indexes that is to be used *)
   min : Bson.t option;  (** from this key of the index, as {!Query.Key.key} takes it *)
   max : Bson.t option;  (** up to and without this one *)
+  collation : Query.Collation.t option;  (** the one of the query, by which these are meant *)
 }
 
 type +'m work = {
@@ -118,18 +121,24 @@ val drop : t -> [ `W ] work -> collection -> unit
 val rename : t -> [ `W ] work -> collection -> collection -> unit
 (** Copies it all into the other, which is not there or was just dropped, and drops it. *)
 
+val set_collation : t -> [ `W ] work -> collection -> Query.Collation.t option -> unit
+(** When it is made, before anything else: its [_id]s and its validation go by it. *)
+
 val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> unit
 val set_images : t -> [ `W ] work -> collection -> bool -> unit
 val set_kind : t -> [ `W ] work -> collection -> Kind.t -> unit
 
 val options : collection -> Kind.t -> (string * Bson.t) list
-(** Its validation and its images, and those of a kind, as [create] has them. *)
+(** Its collation, its validation and its images, and those of a kind, as [create] has them. *)
 
 val images : string
 (** The name of the option. *)
 
 val has_images : Bson.t -> bool
 (** Whether such options ask for that. *)
+
+val collation : Bson.t -> Query.Collation.t option
+(** The one that such options name. *)
 
 val set_uuid : [ `W ] work -> collection -> string -> unit
 (** Before it is made. *)

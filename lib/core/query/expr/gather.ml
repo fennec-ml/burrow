@@ -63,14 +63,14 @@ let percentiles c =
 let find : string -> (call -> t) option = function
   | "$sum" -> Some (over ~order:In_any_order Fold.sum)
   | "$avg" -> Some (over Fold.average)
-  | "$min" -> Some (over ~order:In_any_order Fold.min)
-  | "$max" -> Some (over ~order:In_any_order Fold.max)
+  | "$min" -> Some (fun c -> over ~order:In_any_order (Fold.min ?collation:(collation c)) c)
+  | "$max" -> Some (fun c -> over ~order:In_any_order (Fold.max ?collation:(collation c)) c)
   | "$stdDevPop" -> Some (over (Fold.deviation ~sample:false))
   | "$stdDevSamp" -> Some (over (Fold.deviation ~sample:true))
   | "$mergeObjects" -> Some (over Fold.merge)
   | "$firstN" -> Some (some_n ~not_object:5787801 Fold.first_n)
   | "$lastN" -> Some (some_n ~not_object:5787801 Fold.last_n)
-  | "$minN" -> Some (some_n ~not_object:5787900 Fold.min_n)
-  | "$maxN" -> Some (some_n ~not_object:5787900 Fold.max_n)
+  | "$minN" -> Some (fun c -> some_n ~not_object:5787900 (Fold.min_n ?collation:(collation c)) c)
+  | "$maxN" -> Some (fun c -> some_n ~not_object:5787900 (Fold.max_n ?collation:(collation c)) c)
   | "$median" | "$percentile" -> Some percentiles
   | _ -> None

@@ -24,9 +24,9 @@ let of_indexes c (found : Check.t) =
     (i.spec.name, i.entries, Bson.doc ([ ("valid", Bson.Bool (i.wrong = [])); ("spec", Document (Key.description i.spec)); ("isMultikey", Bool i.multikey) ] @ errors))
   in
   let known = List.map one found.indexes in
-  match Engine.kind c with
-  | Ordinary -> one { spec = Key.id; entries = found.documents; multikey = false; wrong = [] } :: known
-  | Capped _ | Clustered _ | Series _ | View _ -> known
+  match (Engine.kind c, Engine.on_id c) with
+  | Ordinary, Some spec -> one { spec; entries = found.documents; multikey = false; wrong = [] } :: known
+  | _ -> known
 
 let of_documents c (found : Check.t) =
   let warnings = if found.invalid > 0 then [ Bson.str "Detected one or more documents not compliant with the collection's schema." ] else [] in

@@ -72,8 +72,8 @@ val no_view : t -> Engine.collection -> unit
 val refuse_option : string -> 'a
 (** 72: one that would change the answer, and that Burrow does not have. *)
 
-val collation : Bson.t -> unit
-(** Refuses all but the one there is, which compares bytes. *)
-
-val vars : t -> Bson.t -> Query.Expr.vars option
-(** What [let] says, and in a transaction the time that it is. *)
+val vars : t -> ?tx:Engine.session -> ?of_:Engine.t * Engine.collection -> Bson.t -> Query.Vars.t
+(** What the command or one of its statements is read with: its [collation], what [let] says in the command, and in a transaction the time
+    that it is.
+    @param tx where to read, if it is not where all of the command does
+    @param of_ the collection, which can have a collation for all that says none *)

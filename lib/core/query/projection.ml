@@ -48,6 +48,7 @@ let rec insert ~meets t path node =
 type reading = {
   stage : bool;  (* of $project, which has neither [$elemMatch] nor [a.$], and no [$slice] of its own *)
   compute : Bson.t -> Bson.t -> Bson.t;
+  collation : Collation.t option;
   mutable chosen : tree;
   mutable stay : bool option;  (* the other fields, once a field has told *)
   mutable cut : (string list * cut) list;
@@ -98,7 +99,7 @@ let element r path (v : Bson.t) =
   (match v with Document _ -> () | _ -> refuse 31274 "elemMatch: Invalid argument, object required, but got %s" (Schema.type_name v));
   if has_matched r then refuse 31255 "Cannot specify positional operator and $elemMatch";
   let name = match path with [ name ] -> name | _ -> refuse 31275 "Cannot use $elemMatch projection on a nested field" in
-  let test = Matcher.element v in
+  let test = Matcher.element ?collation:r.collation v in
   let found doc =
     match Option.map (List.find_opt test) (Bson.get_list doc name) with Some (Some e) -> Bson.Array [ e ] | _ -> missing
   in
@@ -150,7 +151,7 @@ let rec field r before (name, (v : Bson.t)) =
     put r (path ()) (Compute value);
     tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
-let computed ?(vars = []) ?late () =
+let computed ~vars ?late () =
   let vars = Expr.at_one_time vars and made = ref 0 in
   fun e ->
     let run = Expr.run (Expr.compile ~vars ?late e) in
@@ -158,8 +159,8 @@ let computed ?(vars = []) ?late () =
     (* where there are many others go on in between: each may have to look for its fields in all of a large document *)
     if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
 
-let read ~stage ?vars ?late fields =
-  let r = { stage; compute = computed ?vars ?late (); chosen = empty; stay = None; cut = []; id = false; element = false } in
+let read ~stage ?(vars = Vars.none) ?late fields =
+  let r = { stage; compute = computed ~vars ?late (); collation = vars.collation; chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen <> None then r.chosen else add "_id" Keep r.chosen in
@@ -211,10 +212,10 @@ let leaves fields =
   List.iter (fun (name, v) -> nested (Path.names name) v) fields;
   List.rev !found
 
-let add_fields ?vars ?late (spec : Bson.t) =
+let add_fields ?(vars = Vars.none) ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
-    let leaves = leaves fields and compute = computed ?vars ?late () in
+    let leaves = leaves fields and compute = computed ~vars ?late () in
     let node path v = if v = Bson.Document [] && List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (compute v) in
     { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)

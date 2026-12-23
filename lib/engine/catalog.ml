@@ -14,6 +14,7 @@ type collection = {
   mutable life : int;
   mutable long_ids : bool;
   mutable indexes : index list;
+  mutable collation : Query.Collation.t option;
   mutable validation : Validation.t option;
   mutable kind : Kind.t;
   mutable images : bool;
@@ -28,7 +29,7 @@ module Names = Map.Make (String)
 (* Looking up a collection takes no lock: the map is replaced, never changed. *)
 type t = { meta : Store.db; bell : Bell.t; collections : collection Names.t Atomic.t; mutable generation : string }
 
-type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option }
+type hint = { on : string; index : string; min : Bson.t option; max : Bson.t option; collation : Query.Collation.t option }
 
 type +'m work = {
   txn : 'm Store.txn;
@@ -110,10 +111,15 @@ let announce t w =
 (* [c] as it is in this transaction, or under another name *)
 let images = "changeStreamPreAndPostImages"
 
-let options c kind =
-  (if c.images then [ (images, Bson.doc [ ("enabled", Bool true) ]) ] else [])
+(* in the order that MongoDB has them in *)
+let options c (kind : Kind.t) =
+  let of_kind = Kind.options kind in
+  let first, last = match kind with View _ | Capped _ -> (of_kind, []) | Ordinary | Clustered _ | Series _ -> ([], of_kind) in
+  first
+  @ (if c.images then [ (images, Bson.doc [ ("enabled", Bool true) ]) ] else [])
   @ Option.fold ~none:[] ~some:(fun v -> Bson.fields (Validation.options v)) c.validation
-  @ Kind.options kind
+  @ Option.fold ~none:[] ~some:(fun collation -> [ ("collation", Query.Collation.to_bson collation) ]) c.collation
+  @ last
 
 let save_collection t w ?name c =
   let own = [ ("longIds", Bson.Bool c.long_ids); ("uuid", Bson.Binary { subtype = 4; data = c.uuid }) ] in
@@ -137,8 +143,8 @@ let new_uuid () =
   Bytes.unsafe_to_string bytes
 
 let nothing t name =
-  { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; validation = None; kind = Kind.ordinary; images = false; uuid = new_uuid ();
-    live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0 }
+  { name; records = None; listed = false; life = 0; long_ids = false; indexes = []; collation = None; validation = None; kind = Kind.ordinary; images = false;
+    uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0 }
 
 let made w c = match w with Some w -> List.mem_assq c w.created | None -> false
 
@@ -160,6 +166,7 @@ let forget c =
   if c.listed then c.life <- c.life + 1;
   c.listed <- false;
   c.indexes <- [];
+  c.collation <- None;
   c.validation <- None;
   c.kind <- Kind.ordinary;
   c.images <- false;
@@ -167,6 +174,7 @@ let forget c =
   c.long_ids <- false
 
 let has_images options = Option.bind (Bson.get options images) (fun d -> Bson.get_bool d "enabled") = Some true
+let collation options = Option.bind (Bson.get options "collation") Query.Collation.of_bson
 let filling ~ready = if ready then None else Some (Filling.create ())
 
 let load t txn =
@@ -180,7 +188,8 @@ let load t txn =
         let c = collection t (after 2 key) and doc = Codec.decode data in
         c.records <- Store.existing txn (records_table c.name);
         c.long_ids <- flag doc "longIds";
-        c.validation <- Validation.of_options doc;
+        c.collation <- collation doc;
+        c.validation <- Option.map (Validation.collated c.collation) (Validation.of_options doc);
         c.kind <- Kind.of_options doc;
         c.images <- has_images doc;
         c.uuid <- (match Bson.get doc "uuid" with Some (Binary { data; _ }) -> data | _ -> c.uuid);
@@ -261,7 +270,7 @@ let rename t w c into =
   Option.iter (fun from -> copy w from records) (table w c);
   Option.iter (Store.put w.txn t.meta (tally_key into.name)) (Store.get w.txn t.meta (tally_key c.name));
   save_collection t w ~name:into.name c;
-  let { long_ids; validation; images; uuid; _ } = c and kind = kind w c in
+  let { long_ids; collation; validation; images; uuid; _ } = c and kind = kind w c in
   let index i =
     let table = Store.db w.txn (index_table into.name i.spec.name) in
     copy w i.table table;
@@ -273,6 +282,7 @@ let rename t w c into =
   let after () =
     into.records <- Some records;
     into.long_ids <- long_ids;
+    into.collation <- collation;
     into.validation <- validation;
     into.kind <- kind;
     into.images <- images;
@@ -282,24 +292,23 @@ let rename t w c into =
   in
   w.after <- after :: w.after
 
-let set_validation t w c v =
+(* [now] is one of its options, which only writers go by *)
+let set t w c ~was ~now assign =
   ignore (create t w c);
-  let was = c.validation in
-  c.validation <- v;
-  w.undo <- (fun () -> c.validation <- was) :: w.undo;
+  assign now;
+  w.undo <- (fun () -> assign was) :: w.undo;
   save_collection t w c
+
+let set_validation t w c v = set t w c ~was:c.validation ~now:(Option.map (Validation.collated c.collation) v) (fun v -> c.validation <- v)
+let set_images t w c images = set t w c ~was:c.images ~now:images (fun images -> c.images <- images)
+
+(* before anybody else knows of the collection *)
+let set_collation t w c collation = set t w c ~was:c.collation ~now:collation (fun collation -> c.collation <- collation)
 
 let set_uuid w c uuid =
   let was = c.uuid in
   c.uuid <- uuid;
   w.undo <- (fun () -> c.uuid <- was) :: w.undo
-
-let set_images t w c images =
-  ignore (create t w c);
-  let was = c.images in
-  c.images <- images;
-  w.undo <- (fun () -> c.images <- was) :: w.undo;
-  save_collection t w c
 
 (* Readers go by it, so it is known to this transaction alone until that is committed. *)
 let set_kind t w c kind =

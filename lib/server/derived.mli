@@ -8,7 +8,7 @@ val described : Ask.t -> (string * Bson.t) list
 val documents : Ask.t -> string -> Bson.t list option
 (** Those of the one with this name, if there is such a one. *)
 
-val find : Ask.t -> ?vars:Query.Expr.vars -> string -> Bson.t list -> Bson.t list option
+val find : Ask.t -> vars:Query.Vars.t -> string -> Bson.t list -> Bson.t list option
 (** What stages make of them. *)
 
 val drop : Ask.t -> string -> unit

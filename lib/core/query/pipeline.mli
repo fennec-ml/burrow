@@ -47,10 +47,10 @@ val conditions : Bson.t -> Bson.t list
 val together : Bson.t list -> Bson.t
 (** One selector of several. *)
 
-val matching : ?vars:Expr.vars -> Bson.t list -> stage
+val matching : ?vars:Vars.t -> Bson.t list -> stage
 (** A [$match] of these conditions. *)
 
-val arrange : ?vars:Expr.vars -> stage list -> t
+val arrange : ?vars:Vars.t -> stage list -> t
 (** What leaves documents away goes before what works on them:
     - [$skip] and [$limit] go before what makes one document of each,
     - [$sort] before [$lookup] and [$unwind], if they leave its fields alone, and in place of another one right before it,
