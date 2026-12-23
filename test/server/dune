@@ -7,6 +7,8 @@
   test_login
   test_mongosh
   test_replication
+  test_refusals
+  test_strange
   test_transactions)
  (package burrow)
  (flags

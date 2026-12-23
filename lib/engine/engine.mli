@@ -201,6 +201,11 @@ val ensure_index :
 
 val create_index : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec -> unit
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
+
+val set_expiry : t -> collection -> name:string -> float -> unit
+(** From now on what an index finds expires so many seconds after its date. The index stays as it is, however large.
+    @raise Query.Refused.Refused if there is none of this name *)
+
 val indexes : ?tx:session -> collection -> Query.Key.spec list
 (** Those that can be used, which in a transaction are its own as well. *)
 

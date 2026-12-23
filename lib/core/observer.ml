@@ -5,7 +5,7 @@ type query = { selector : Matcher.t; order : Sorter.t; skip : int; limit : int; 
 let query ?vars (q : Backend.query) =
   { selector = Matcher.compile ?vars q.selector;
     order = Sorter.of_find q.sort;
-    skip = max 0 q.skip;
+    skip = Int.max 0 q.skip;
     limit = abs q.limit;
     projection = Projection.compile ?vars q.fields }
 

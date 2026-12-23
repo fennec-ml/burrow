@@ -81,8 +81,7 @@ let more = Fields.[ ("getMore", Long); ("collection", Text); ("batchSize", Count
 (* a change stream is waited for so long, if the client does not say *)
 let patience = 1.
 
-let same_place (ask : Ask.t) (c : Cursors.cursor) =
-  let name = match Bson.get ask.cmd "collection" with Some (String name) when name <> "" -> name | v -> Ask.collection_name ask v in
+let same_place (ask : Ask.t) name (c : Cursors.cursor) =
   let ns = Ask.namespace ask name in
   if ns <> c.ns then
     Refused.refuse 13 "Requested getMore on namespace '%s', but cursor belongs to a different namespace %s" ns c.ns;
@@ -97,15 +96,22 @@ let same_place (ask : Ask.t) (c : Cursors.cursor) =
     | Some n, None -> Refused.refuse 50741 "Cannot run getMore on cursor %Ld, which was created in transaction %Ld, without a txnNumber" c.id n
     | _ -> ())
 
+(* these are looked at before the cursor is *)
+let wait_asked (ask : Ask.t) =
+  match Option.bind (Bson.get ask.cmd "maxTimeMS") (Fields.exact "maxTimeMS") with
+  | Some ms when ms > 0x7fffffff -> Refused.refuse 2 "BSON field 'maxTimeMS' value must be <= 2147483647, actual value '%d'" ms
+  | ms -> Option.map (fun ms -> float_of_int ms /. 1000.) ms
+
 let get_more (ask : Ask.t) =
-  let id = Option.get (Fields.long ask.cmd "getMore") in
+  let id = Option.get (Fields.long ask.cmd "getMore") and asked = wait_asked ask in
+  let name = Ask.collection_name ask (Bson.get ask.cmd "collection") in
   let docs = match Fields.number ask.cmd "batchSize" with None | Some 0 -> max_int | Some n -> n in
   Cursors.using ask.server.cursors ~owner:ask.peer.owner ~running:ask.running id (fun c ->
-      same_place ask c;
+      same_place ask name c;
       Running.limit ask.running c.left;
       let wait =
-        match (c.source, Fields.number ask.cmd "maxTimeMS") with
-        | Changes _, Some ms -> float_of_int ms /. 1000.
+        match (c.source, asked) with
+        | Changes _, Some seconds -> seconds
         | _, Some _ -> Refused.refuse 2 "cannot set maxTimeMS on getMore command for a non-awaitData cursor"
         | _, None -> patience
       in
@@ -118,6 +124,7 @@ let get_more (ask : Ask.t) =
 let kill = Fields.[ ("cursors", List) ]
 
 let kill_cursors (ask : Ask.t) =
+  ignore (Ask.collection ask);
   let ids = List.map (function Bson.Int64 id -> id | v -> Fields.wrong "killCursors.cursors.0" v " 'long'") (Fields.list ask.cmd "cursors") in
   let known id = Cursors.find ask.server.cursors ~owner:ask.peer.owner id in
   let killed, unknown = List.partition (fun id -> known id <> None) ids in

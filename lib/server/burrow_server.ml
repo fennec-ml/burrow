@@ -15,7 +15,7 @@ type replica_set = Replica_set.t
 
 let replica_set ?host name = Replica_set.make ?host name
 
-type t = { server : Server.t; endpoint : Connection.endpoint; hear : Event.t -> unit }
+type t = { server : Server.t; hear : Event.t -> unit }
 
 let seeded = lazy (Mirage_crypto_rng_unix.use_default ())
 
@@ -31,7 +31,7 @@ let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica
   let accounts = Accounts.make databases ~given:(List.map (account tuning) users) ~required:login_needed in
   let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ?replica_set ?program ~test_commands databases in
   Server.look_after server;
-  { server; endpoint = Connection.endpoint server; hear = on_event }
+  { server; hear = on_event }
 
 let set_parameter t name text = Parameters.start t.server name text
 let finish t = Server.finish t.server
@@ -74,7 +74,7 @@ let rec speaks_tls flow ~tries =
 let client t ?tls ~plain_too flow address =
   let peer = host_and_port (Eio_unix.Net.sockaddr_to_unix address) and reached = prepare flow and local = is_local address in
   let tell what = t.hear { at = Unix.gettimeofday (); connection = 0; peer; user = None; what } in
-  let serve flow = Connection.serve t.endpoint flow ~local ~reached ~hear:t.hear peer in
+  let serve flow = Connection.serve t.server flow ~local ~reached ~hear:t.hear peer in
   if Hashtbl.length t.server.peers >= t.server.most_connections then tell Turned_away
   else
     match tls with

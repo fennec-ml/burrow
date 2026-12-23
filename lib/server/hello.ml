@@ -20,13 +20,18 @@ let member (ask : Ask.t) (set : Replica_set.t) =
       ("lastWrite", Bson.doc [ ("opTime", last); ("lastWriteDate", at); ("majorityOpTime", last); ("majorityWriteDate", at) ]) ] )
 
 let fields =
-  Fields.[ ("helloOk", Flag); ("client", Object); ("compression", Any); ("saslSupportedMechs", Any); ("speculativeAuthenticate", Object); ("loadBalanced", Flag);
+  Fields.[ ("helloOk", Flag); ("client", Any); ("compression", Any); ("saslSupportedMechs", Any); ("speculativeAuthenticate", Object); ("loadBalanced", Flag);
            ("topologyVersion", Any); ("maxAwaitTimeMS", Any); ("hostInfo", Any); ("backpressure", Any) ]
+
+let introduce (peer : Peer.t) client =
+  if peer.program <> None then Query.Refused.refuse 186 "The client metadata document may only be sent in the first hello";
+  Metadata.check (Some client);
+  Peer.says peer client
 
 let run (ask : Ask.t) =
   let old = match ask.cmd with Document (("hello", _) :: _) -> false | _ -> true in
   let before, after = match ask.server.replica_set with Some set -> member ask set | None -> ([], []) in
-  Option.iter (Peer.says ask.peer) (Bson.get ask.cmd "client");
+  Option.iter (introduce ask.peer) (List.assoc_opt "client" (Bson.fields ask.cmd));
   Answer.values
     ((if Fields.flag ask.cmd "helloOk" then [ ("helloOk", Bson.Bool true) ] else [])
     @ before

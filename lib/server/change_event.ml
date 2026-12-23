@@ -88,6 +88,7 @@ let of_entry options ~about ~db ~find (e : Oplog.entry) =
       expanded "create" (described (Bson.fields given @ [ ("idIndex", of_id) ]) @ v "nsType" (String "collection"))
     | Document [ ("createIndex", spec) ] when ours -> expanded "createIndexes" (described [ ("indexes", Array [ spec ]) ])
     | Document [ ("dropIndex", spec) ] when ours -> expanded "dropIndexes" (described [ ("indexes", Array [ spec ]) ])
+    | Document [ ("expiry", index) ] when ours -> expanded "modify" (described [ ("index", index) ])
     | Document [ ("validator", given) ] when ours -> expanded "modify" (described (match given with Null -> [ ("validator", Bson.doc []) ] | given -> Bson.fields given))
     | _ -> [])
   | _ -> []

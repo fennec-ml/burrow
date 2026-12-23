@@ -140,7 +140,7 @@ let run (ask : Ask.t) only stages =
 let aggregate (ask : Ask.t) =
   let only =
     match Bson.get ask.cmd ask.name with
-    | Some v when Fields.whole v = Some 1 -> None
+    | Some v when Bson.as_float v = Some 1. -> None
     | Some v when Fields.whole v <> None -> Refused.refuse 2 "Invalid command format: the 'aggregate' field must specify a collection name or 1"
     | v -> Some (Ask.collection_name ask v)
   in

@@ -81,11 +81,11 @@ let collections =
 let sessions =
   let ends = Fields.[ ("recoveryToken", Any) ] and anywhere _ = [] in
   [ command "startSession" Reads ~transaction:without_meaning_there [] Sessions.start;
-    command "endSessions" Reads ~transaction:without_meaning_there [ ("endSessions", Each Sessions.id_fields) ] Sessions.end_;
-    command "refreshSessions" Reads [ ("refreshSessions", Each Sessions.id_fields) ] Sessions.refresh;
-    command "killSessions" Reads [ ("killSessions", Each Sessions.id_fields) ] Sessions.kill;
-    command "killAllSessions" Writes [ ("killAllSessions", Each Sessions.user_fields) ] Sessions.kill_users;
-    command "killAllSessionsByPattern" Writes [ ("killAllSessionsByPattern", Each Sessions.pattern_fields) ] Sessions.kill_patterns;
+    command "endSessions" Reads ~transaction:without_meaning_there [ ("endSessions", Each (Part Sessions.id_fields)) ] Sessions.end_;
+    command "refreshSessions" Reads [ ("refreshSessions", Each (Part Sessions.id_fields)) ] Sessions.refresh;
+    command "killSessions" Reads [ ("killSessions", Each (Part Sessions.id_fields)) ] Sessions.kill;
+    command "killAllSessions" Writes [ ("killAllSessions", Each (Part Sessions.user_fields)) ] Sessions.kill_users;
+    command "killAllSessionsByPattern" Writes [ ("killAllSessionsByPattern", Each (Part Sessions.pattern_fields)) ] Sessions.kill_patterns;
     command "commitTransaction" Reads ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.commit;
     command "abortTransaction" Reads ~admin:true ~about:anywhere ~transaction:Ends ends Sessions.abort ]
 
@@ -94,7 +94,7 @@ let status =
     command "ping" Reads ~transaction:without_meaning_there [] nothing;
     command "buildInfo" ~also:[ "buildinfo" ] Reads [] Status.build_info;
     command "whatsmyuri" Reads ~transaction:without_meaning_there [] (fun ask -> Answer.values [ ("you", String ask.peer.address) ]);
-    command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Flag) ] Status.connection_status;
+    command "connectionStatus" Reads ~transaction:without_meaning_there [ ("showPrivileges", Truth) ] Status.connection_status;
     command "serverStatus" Reads ~others:true [] Status.server_status;
     command "hostInfo" Reads ~admin:true [] Status.host_info;
     command "getParameter" Reads ~admin:true ~others:true [] Parameters.get;
@@ -144,11 +144,11 @@ let users =
     command "invalidateUserCache" Reads ~admin:true [] (fun ask -> Accounts.all_changed ask.server.accounts; []) ]
 
 let known =
-  let all = Hashtbl.create 128 in
-  let enter c = List.iter (fun name -> Hashtbl.replace all name c) (c.name :: c.also) in
-  List.iter (List.iter enter) [ reading; writing; collections; sessions; status; replica_set; users ];
-  enter (command "explain" Reads Explaining.fields (Explaining.run ~fields_of:(fun name -> Option.map (fun c -> c.fields) (Hashtbl.find_opt all name))));
-  all
+  let named c = List.map (fun name -> (name, c)) (c.name :: c.also) in
+  let table = Named.of_list (List.concat_map (List.concat_map named) [ reading; writing; collections; sessions; status; replica_set; users ]) in
+  let fields_of name = Option.map (fun c -> c.fields) (Named.find_opt table name) in
+  Named.replace table "explain" (command "explain" Reads Explaining.fields (Explaining.run ~fields_of));
+  table
 
-let find name = Hashtbl.find_opt known name
-let all () = List.sort_uniq (fun a b -> String.compare a.name b.name) (List.of_seq (Hashtbl.to_seq_values known))
+let find name = Named.find_opt known name
+let all () = List.sort_uniq (fun a b -> String.compare a.name b.name) (List.of_seq (Named.to_seq_values known))

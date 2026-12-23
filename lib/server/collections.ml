@@ -25,12 +25,19 @@ let check_validation (ask : Ask.t) =
 let without_images cmd =
   if Fields.flag (Fields.object_ cmd "changeStreamPreAndPostImages") "enabled" then Ask.refuse_option "changeStreamPreAndPostImages"
 
-let not_of_the_system ask name =
+let to_make ask name =
+  let name = Ask.to_write ask name in
   if String.starts_with ~prefix:"system." name then Refused.refuse 73 "Invalid system namespace: %s" (Ask.namespace ask name)
+
+let has_these_options c cmd =
+  let options v = Option.map Validation.options v in
+  match Validation.of_options cmd with
+  | wanted -> Option.equal Bson.same (options (Engine.validation c)) (options wanted)
+  | exception Refused.Refused _ -> false
 
 let create (ask : Ask.t) =
   let cmd = ask.cmd and name = Ask.collection ask in
-  not_of_the_system ask name;
+  to_make ask name;
   let there = Fields.there cmd in
   if Fields.flag cmd "capped" then
     if not (there "size") then Refused.refuse 72 "the 'size' field is required when 'capped' is true" else Ask.refuse_option "capped";
@@ -42,15 +49,12 @@ let create (ask : Ask.t) =
   Ask.collation cmd;
   without_images cmd;
   check_validation ask;
-  let validation = Validation.of_options cmd in
-  let options = Option.map Validation.options in
   let e = Ask.engine ask in
-  let c = Engine.collection e name in
   (match Engine.collection_opt e ?tx:(Ask.tx ask) name with
    | Some _ when ask.place <> None -> Refused.refuse 48 "Collection %s already exists." (Ask.namespace ask name)
-   | Some there when Option.equal Bson.same (options (Engine.validation there)) (options validation) -> ()
+   | Some there when has_these_options there cmd -> ()
    | Some _ -> Refused.refuse 48 "namespace '%s' already exists, but with different options" (Ask.namespace ask name)
-   | None -> Engine.create_collection e ?tx:(Ask.tx ask) c ?validation ());
+   | None -> Engine.create_collection e ?tx:(Ask.tx ask) (Engine.collection e name) ?validation:(Validation.of_options cmd) ());
   []
 
 (* what is not said stays, and all of it is written down *)
@@ -76,8 +80,9 @@ let change (ask : Ask.t) =
   refuse_options cmd [ "viewOn"; "pipeline"; "expireAfterSeconds"; "cappedSize"; "cappedMax"; "timeseries"; "dryRun" ];
   without_images cmd;
   check_validation ask;
+  let index = Option.map (Indexes.change ask e c) (Fields.object_opt cmd "index") in
   if List.exists (fun (name, _) -> Fields.there cmd name) validation_fields then Engine.set_validation e c (changed_validation c cmd);
-  match Fields.object_opt cmd "index" with None -> [] | Some d -> Answer.values (Indexes.change ask e c d)
+  Option.fold ~none:[] ~some:(fun change -> Answer.values (change ())) index
 
 (* ---- their end, and other names -------------------------------------------------------------------------------- *)
 
@@ -98,7 +103,7 @@ let drop_database (ask : Ask.t) =
   Option.iter Engine.drop_all (Ask.engine_opt ask);
   []
 
-let rename_fields = Fields.[ ("to", Text); ("dropTarget", Any); ("stayTemp", Flag) ]
+let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag) ]
 
 let split what ns =
   match String.index_opt ns '.' with
@@ -114,8 +119,7 @@ let rename (ask : Ask.t) =
   if db <> into_db then Refused.refuse 72 "Burrow renames within a database only";
   if name = into then Refused.refuse 20 "Can't rename a collection to itself";
   let of_db = { ask with db } in
-  ignore (Ask.collection_name of_db (Some (String into)));
-  not_of_the_system of_db into;
+  to_make of_db (Ask.collection_name of_db (Some (String into)));
   match Ask.existing of_db name with
   | None -> Refused.refuse 26 "Source collection %s.%s does not exist" db name
   | Some (e, _) -> Engine.rename_collection e ~replace:(Fields.flag ask.cmd "dropTarget") name ~into; []
@@ -142,7 +146,7 @@ let list (ask : Ask.t) =
   let docs = match Ask.engine_opt ask with None -> [] | Some e -> List.map (one e) (List.filter may_see (Engine.collection_names e)) in
   Batches.all ask ~ns:(Ask.namespace ask "$cmd.listCollections") (selected ask docs)
 
-let databases_fields = Fields.[ ("filter", Object); ("nameOnly", Flag); ("authorizedDatabases", Flag) ]
+let databases_fields = Fields.[ ("filter", Object); ("nameOnly", Truth); ("authorizedDatabases", Flag) ]
 
 let databases (ask : Ask.t) =
   let only_names = Fields.flag ask.cmd "nameOnly" in

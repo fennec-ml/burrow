@@ -13,8 +13,11 @@ type message = {
 val parse : string -> message
 (** @raise Malformed whatever the bytes are, and reads none beyond them *)
 
-val length : string -> int
-(** What the first four bytes of a message say, themselves included. *)
+val header : int
+(** So many bytes every message has. *)
+
+val length : bytes -> int -> int
+(** What the first four bytes of the message that begins there say, themselves included. *)
 
 val reply : message -> (string * Codec.part) list -> bytes * int
 (** The answer to it, and how many of the bytes that is. *)

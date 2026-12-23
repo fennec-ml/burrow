@@ -5,6 +5,7 @@ let i = Bson.int
 let s = Bson.str
 let l = Bson.array
 let yes = Bson.bool true
+let no = Bson.bool false
 let refused n f = check_raises (Printf.sprintf "refused with %d" n) (function Query.Refused.Refused (m, _) -> m = n | _ -> false) f
 
 let rec remove path =
@@ -28,9 +29,9 @@ let start ~env ~sw ?(dir = directory ()) ?users ?read_only ?max_message_bytes ?r
   Burrow_server.serve ~sw ~net ~addr ?users ?read_only ?max_message_bytes ?replica_set ?test_commands ~slow_ms:10_000 ~on_event:(fun e -> events := e :: !events) databases;
   { databases; connect = (fun ?login () -> Client.connect ~sw ~net ?login addr); events; env }
 
-let with_server ?dir ?users ?read_only ?max_message_bytes ?replica_set ?test_commands f =
+let with_server ?(seconds = 20.) ?dir ?users ?read_only ?max_message_bytes ?replica_set ?test_commands f =
   Eio_main.run @@ fun env ->
-  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 20. @@ fun () ->
+  Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) seconds @@ fun () ->
   Eio.Switch.run @@ fun sw -> f (start ~env ~sw ?dir ?users ?read_only ?max_message_bytes ?replica_set ?test_commands ())
 
 (* the commands of one client, in the database t *)
