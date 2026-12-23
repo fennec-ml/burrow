@@ -58,6 +58,53 @@ let%test_unit "one engine to a directory" =
       let one, other = Eio.Fiber.pair (fun () -> Databases.get dbs "new") (fun () -> Databases.get dbs "new") in
       check "one for two who ask at a time, while it waits for the disk" (one == other))
 
+let%test_unit "a database is removed" =
+  eio (fun sw ->
+      let dir = directory () in
+      let dbs = Databases.at ~sw ~durability:No_sync dir in
+      let there name = Sys.file_exists (Filename.concat dir name) in
+      let db = Databases.get dbs "t" in
+      let insert db n = ignore (Engine.insert db (Engine.collection db "c") (d [ ("_id", i n) ])) in
+      let count_in db = Engine.count db (Engine.collection db "c") (d []) in
+      insert db 1;
+      check "not while there is something in it" ((not (Databases.remove dbs "t")) && Databases.get dbs "t" == db);
+      Engine.drop_all db;
+      check "with its files" (Databases.remove dbs "t" && (not (there "t")) && Databases.names dbs = [] && Databases.find dbs "t" = None);
+      check_raises "and what was open is closed" (( = ) Engine.Closed) (fun () -> insert db 2);
+      check "it was not there" (Databases.remove dbs "never" && not (there "never"));
+      insert (Databases.get dbs "t") 3;
+      check "it can be made again" (count_in (Databases.get dbs "t") = 1);
+      for round = 1 to 30 do
+        Engine.drop_all (Databases.get dbs "t");
+        let rec write () = try insert (Databases.get dbs "t") round with Engine.Closed -> write () in
+        Eio.Fiber.both write (fun () -> ignore (Databases.remove dbs "t"));
+        check "what somebody writes meanwhile is not lost" (count_in (Databases.get dbs "t") = 1)
+      done)
+
+(* this program again, as another process that has the database open until it hears something *)
+let hold dir =
+  eio (fun sw ->
+      let db = Engine.open_ ~sw ~durability:No_sync dir in
+      print_string "!";
+      flush stdout;
+      ignore (input_char stdin);
+      Engine.close db)
+
+let%test_unit "a database that another process has open is not removed" =
+  eio (fun sw ->
+      let dir = directory () in
+      let dbs = Databases.at ~sw ~durability:No_sync dir in
+      Engine.close (Databases.get dbs "t");
+      let its_out, out = Unix.pipe ~cloexec:true () and into, its_in = Unix.pipe ~cloexec:true () in
+      let env = Array.append (Unix.environment ()) [| "BURROW_CHILD=" ^ Filename.concat dir "t" |] in
+      let pid = Unix.create_process_env Sys.executable_name [| Sys.executable_name |] env into out Unix.stderr in
+      ignore (Unix.read its_out (Bytes.create 1) 0 1);
+      check "it stays" ((not (Databases.remove dbs "t")) && Databases.names dbs = [ "t" ]);
+      ignore (Unix.write_substring its_in "!" 0 1);
+      ignore (Eio_unix.run_in_systhread (fun () -> Unix.waitpid [] pid));
+      check "until the other one has ended" (Databases.remove dbs "t" && Databases.names dbs = []);
+      List.iter Unix.close [ its_out; out; into; its_in ])
+
 let%test_unit "a collection under another name" =
   let dir = directory () in
   let heard = ref [] in
@@ -98,4 +145,4 @@ let%test_unit "a collection under another name" =
           check_eq "a replica follows" ~show:(String.concat " ") ~expected:[ "b"; "c" ] ~got:(Engine.collection_names copy);
           check_docs "with all" (Engine.find db b all) (Engine.find copy (Engine.collection copy "b") all)))
 
-let () = exit (run ())
+let () = match Sys.getenv_opt "BURROW_CHILD" with Some dir -> hold dir | None -> exit (run ())

@@ -35,6 +35,13 @@ let admit (ask : Ask.t) (c : Commands.t) =
   if writes && ask.server.read_only then Refused.refuse 13 "this endpoint is read only";
   writes
 
+(* ---- when the database is dropped meanwhile -------------------------------------------------------------------- *)
+
+(* Then its engine is closed, and there may be another one by now. *)
+let rec wherever_it_is ?(tries = 10) f = match f () with v -> v | exception Engine.Closed when tries > 0 -> wherever_it_is ~tries:(tries - 1) f
+
+let in_one_state f = match f () with v -> v | exception Engine.Closed -> Refused.refuse 246 "the database was dropped"
+
 (* ---- in a transaction ------------------------------------------------------------------------------------------ *)
 
 let statement (ask : Ask.t) (c : Commands.t) ~writes ~key ~number ~first =
@@ -124,15 +131,17 @@ let run server peer running ~size cmd =
       with_concern ask c ~writes ~in_transaction (fun () ->
           match part with
           (* a cursor goes on in the one that it has *)
-          | Itself -> if Concerns.is_of_snapshot ask.cmd && c.name <> "getMore" then from_snapshot ask c else c.run ask
-          | Numbered (key, number) -> numbered ask c ~key ~number
-          | Statement { session = key; number; first } -> statement ask c ~writes ~key ~number ~first)
+          | Itself when Concerns.is_of_snapshot ask.cmd && c.name <> "getMore" -> in_one_state (fun () -> from_snapshot ask c)
+          | Itself -> wherever_it_is (fun () -> c.run ask)
+          | Numbered (key, number) -> wherever_it_is (fun () -> numbered ask c ~key ~number)
+          | Statement { session = key; number; first } -> in_one_state (fun () -> statement ask c ~writes ~key ~number ~first))
     in
     (* the documents of users and roles can be written as any other, which is how a dump is restored *)
     if writes && ask.db = Accounts.home && List.mem Accounts.home (c.about ask) then Accounts.all_changed server.accounts;
     answer
   with
   | answer -> answer @ Answer.values [ ("ok", Float 1.) ]
+  | exception Engine.Closed -> Answer.refused { code = 91; why = "the database is closed"; more = [] }
   | exception e -> (
     match Answer.error e with
     | Some e -> Counts.refused server.counts; Answer.refused (Answer.labelled (Labels.of_error cmd e.code) e)

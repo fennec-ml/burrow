@@ -30,6 +30,10 @@ val close : t -> unit
     Unless it is [No_sync], what was written comes to the disk first.
     @raise Disk_failed if it did not; it is closed all the same *)
 
+val destroy : t -> next:int -> bool
+(** {!close}, and its files are deleted. [false], and they stay, if another process has them open, or somebody has written since
+    the next transaction was to have the number [next]. *)
+
 val sync : t -> unit
 (** Waits until all that was written, by whomever, is on the disk. *)
 

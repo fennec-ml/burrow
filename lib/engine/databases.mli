@@ -28,3 +28,6 @@ val find : t -> string -> Engine.t option
 (** The database if it exists. Creates nothing. *)
 
 val names : t -> string list
+
+val remove : t -> string -> bool
+(** Deletes a database without collections, as {!Engine.destroy} does. The engine is closed then, and {!get} makes a new one. *)

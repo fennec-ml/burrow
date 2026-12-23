@@ -19,7 +19,7 @@ let drop_database_fields = Fields.[ ("dropDatabase", Any) ]
 let drop_database (ask : Ask.t) =
   if Option.bind (Bson.get ask.cmd ask.name) Fields.whole <> Some 1 then Refused.refuse 5255100 "Have to pass 1 as 'drop' parameter";
   if ask.db = "admin" then Refused.refuse 20 "Dropping the 'admin' database is prohibited.";
-  Option.iter Engine.drop_all (Ask.engine_opt ask);
+  Option.iter (fun engine -> Engine.drop_all engine; Server.dropped ask.server ask.db engine) (Ask.engine_opt ask);
   []
 
 let rename_fields = Fields.[ ("renameCollection", Text); ("to", Text); ("dropTarget", Not_null Flag); ("stayTemp", Flag) ]
