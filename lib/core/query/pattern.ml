@@ -387,6 +387,7 @@ let has_text { text; at_start; any_case; _ } s =
   if text = "" then true else if at_start then last >= 0 && stands text (String.length text) 0 s 0 else found text s last 0
 
 let compile ?(options = "") pattern =
+  Pace.now ();
   String.iter (function 'i' | 'm' | 's' | 'x' | 'u' -> () | c -> Refused.refuse 51108 "invalid flag in regex options: %c" c) options;
   if String.contains pattern '\000' then Refused.refuse 51109 "Regular expression cannot contain a null byte";
   let regex = Regex.parse ~options pattern in

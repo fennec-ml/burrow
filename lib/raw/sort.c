@@ -135,7 +135,7 @@ value burrow_sort_take(value v, value from, value order) {
 }
 
 value burrow_sort_add(value v, value raw_, value key) {
-  item found = { { Long_val(Field(raw_, 1)), (void *)Long_val(Field(raw_, 0)) }, { Long_val(Field(raw_, 3)), (void *)Long_val(Field(raw_, 2)) }, 1 };
+  item found = item_of(raw_);
   if (!add(Sort_val(v), (bytes)String_val(key), string_size(key), &found)) caml_raise_out_of_memory();
   return Val_unit;
 }

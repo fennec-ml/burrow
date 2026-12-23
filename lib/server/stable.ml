@@ -40,7 +40,7 @@ let check_fields ~name cmd (command, inside, fields) =
   if command = name then
     match if inside = "" then Some cmd else Bson.get cmd inside with Some (Array parts) -> List.iter one parts | Some part -> one part | None -> ()
 
-let check ~name cmd =
+let check_strict ~name cmd =
   let said = said cmd in
   if not (List.mem name commands) then
     refuse
@@ -49,6 +49,14 @@ let check ~name cmd =
   if said <> name then refuse "Command invocation with name '%s' is not allowed in 'apiStrict' mode, use '%s' instead" said name;
   List.iter (check_fields ~name cmd) not_fields;
   pipeline (Fields.list cmd "pipeline")
+
+let check ~needed ~name cmd =
+  match Fields.text cmd "apiVersion" with
+  | Some "1" -> if Fields.flag cmd "apiStrict" then check_strict ~name cmd
+  | Some version -> Refused.refuse 322 "API version must be \"1\", not \"%s\"" version
+  | None when Fields.there cmd "apiStrict" || Fields.there cmd "apiDeprecationErrors" ->
+    Refused.refuse 4886600 "Provided apiStrict and/or apiDeprecationErrors without passing apiVersion"
+  | None -> if needed then Refused.refuse 498870 "The apiVersion parameter is required, please configure your MongoClient's API version"
 
 (* ---- from one command to the next ---------------------------------------------------------------------- *)
 

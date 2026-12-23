@@ -46,6 +46,7 @@ typedef struct {
   set seen;
   size_t steps, keys, documents; /* what was looked at */
   batch *found, *doubts;
+  waiting behind; /* the last document that was given before this search began, if it has a key */
   uint8_t lo[LONGEST_KEY], hi[LONGEST_KEY];
 } near;
 
@@ -178,6 +179,12 @@ static void open_cell(near *s, const waiting *w, int certain) {
 
 /* ---- the documents ------------------------------------------------------------------------------------------ */
 
+static void push_document(near *s, const item *found, double far) {
+  waiting w = { .far = fmin(far, s->most), .kind = DOCUMENT_AT, .key = found->key.mv_data, .key_size = (uint32_t)found->key.mv_size,
+                .document = found->document.mv_data, .size = (uint32_t)found->document.mv_size };
+  if (!s->behind.key || before(&s->behind, &w)) push(s, w);
+}
+
 /* Whether the document has one place only, and how far that is. */
 static answer measured(const near *s, value path, raw v, double *far) {
   for (;;) {
@@ -221,9 +228,7 @@ static void fetch(near *s, value path, value test, uint32_t most) {
     answer known = a == YES ? measured(s, path, document(&found), &far) : MAYBE;
     found.sure = a == YES;
     if (known == MAYBE) s->doubts->items[s->doubts->count++] = found;
-    else if (known == YES && is_in_range(s, far))
-      push(s, (waiting){ .far = fmin(far, s->most), .kind = DOCUMENT_AT, .key = found.key.mv_data, .key_size = (uint32_t)found.key.mv_size, .document = found.document.mv_data,
-                         .size = (uint32_t)found.document.mv_size });
+    else if (known == YES && is_in_range(s, far)) push_document(s, &found, far);
   }
 }
 
@@ -253,10 +258,17 @@ value burrow_near_found(value v) { return raw_list(Near_val(v)->found->items, Ne
 value burrow_near_doubts(value v) { return raw_list(Near_val(v)->doubts->items, Near_val(v)->doubts->count); }
 
 /* a Raw.t that was doubtful, and how far it is */
-value burrow_near_settle(value v, value raw, value far) {
-  push(Near_val(v), (waiting){ .far = fmin(Double_val(far), Near_val(v)->most), .kind = DOCUMENT_AT, .key = (void *)Long_val(Field(raw, 0)), .key_size = (uint32_t)Long_val(Field(raw, 1)),
-                               .document = (void *)Long_val(Field(raw, 2)), .size = (uint32_t)Long_val(Field(raw, 3)) });
+value burrow_near_settle(value v, value found, value far) {
+  item i = item_of(found);
+  push_document(Near_val(v), &i, Double_val(far));
   return Val_unit;
+}
+
+/* how far a Raw.t is, if that can be said here */
+value burrow_near_measured(value v, value path, value found) {
+  item i = item_of(found);
+  double far;
+  return measured(Near_val(v), path, document(&i), &far) == YES ? caml_alloc_some(caml_copy_double(fmin(far, Near_val(v)->most))) : Val_none;
 }
 
 value burrow_near_at_end(value v) { return Val_bool(Near_val(v)->n == 0); }
@@ -301,12 +313,13 @@ static void begin(near *s, uint32_t run) {
 
 /* Near.way, and a Geo.centre */
 value burrow_near_open(value txn, value records, value way, value from, value at_once) {
-  value begins = Field(way, 1), values = Field(way, 2);
+  value begins = Field(way, 1), values = Field(way, 2), behind = Field(way, 7);
   counted asked = { 0 };
   count_ranges(&asked, begins);
   uint32_t runs = (uint32_t)asked.ranges, room = (uint32_t)Long_val(at_once);
   count_values(&asked, values);
-  near *s = malloc(sizeof(near) + 2 * sizeof(batch) + ((size_t)room + TOGETHER) * sizeof(item) + size_of(&asked));
+  size_t key = Is_some(behind) ? string_size(Field(Some_val(behind), 1)) : 0;
+  near *s = malloc(sizeof(near) + 2 * sizeof(batch) + ((size_t)room + TOGETHER) * sizeof(item) + size_of(&asked) + key);
   if (!s) caml_raise_out_of_memory();
   memset(s, 0, offsetof(near, lo));
   s->txn = (MDB_txn *)Nativeint_val(txn);
@@ -328,6 +341,12 @@ value burrow_near_open(value txn, value records, value way, value from, value at
   copy_ranges(&s->asked, begins);
   copy_values(&s->asked, values);
   s->runs = runs;
+  if (Is_some(behind)) {
+    char *to = (char *)&s->doubts->items[TOGETHER] + size_of(&asked);
+    memcpy(to, String_val(Field(Some_val(behind), 1)), key);
+    s->behind = (waiting){ .far = Double_val(Field(Some_val(behind), 0)), .kind = DOCUMENT_AT, .key = to, .key_size = (uint32_t)key };
+    s->least = fmax(s->least, s->behind.far * (1 - 1e-12));
+  }
   return caml_copy_nativeint((intnat)s);
 }
 

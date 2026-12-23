@@ -109,10 +109,10 @@ let begin_to_see server name = Seen.start ~each:(Profiler.is_on server && List.m
 let ask_of server (peer : Peer.t) running ~size cmd (c : Commands.t) : Ask.t =
   Fields.check c.fields c.name cmd;
   Options.check cmd;
-  if Fields.flag cmd "apiStrict" then Stable.check ~name:c.name cmd;
-  if server.Server.tuning.needs_version && not (Fields.there cmd "apiVersion") then
-    Refused.refuse 498870 "The apiVersion parameter is required, please configure your MongoClient's API version";
+  Stable.check ~needed:server.Server.tuning.needs_version ~name:c.name cmd;
   let db = match Fields.text cmd "$db" with Some db -> db | None -> Fields.missing c.name "$db" in
+  if db = "" then Refused.refuse 73 "Invalid database name: ''";
+  if String.contains db '.' then Refused.refuse 73 "'.' is an invalid character in a db name: %s" db;
   let session = Option.map (fun lsid -> Session.key ~owner:peer.owner (Option.get (Bson.get lsid "id"))) (Fields.object_opt cmd "lsid") in
   Option.iter (fun (doing : Peer.doing) -> doing.session <- session) peer.doing;
   Option.iter (Session.use server.sessions) session;
@@ -126,6 +126,7 @@ let perform (ask : Ask.t) (c : Commands.t) =
   if ask.name <> "getMore" then Option.iter (fun seconds -> Running.limit running seconds; Running.check running) (Options.time_limit cmd);
   let in_transaction = match part with Statement _ -> true | Itself | Numbered _ -> false in
   Concerns.check_read server cmd ~name:c.name ~levels:c.levels ~in_transaction;
+  Concerns.catch_up server cmd ~db:ask.db;
   Option.iter (fun kind -> Counts.add server.counts kind 1) c.counts;
   if not in_transaction then Profiler.settle ask;
   let answer =

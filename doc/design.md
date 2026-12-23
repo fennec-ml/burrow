@@ -80,6 +80,29 @@ not sure, and OCaml decides about that document, or does the whole of it. So a n
 - No call works on more than some thousand documents, since the other domains wait for it when they collect garbage.
 - No length that is read from a document is trusted.
 
+## On a MongoDB server
+
+libmongoc waits for the network in the thread that calls it, and OCaml must not wait with it. So every connection is a thread that OCaml does
+not know. A command is a job: a fiber gives it to the pool, the thread of a connection does it, and puts it into the inbox of the domain that asked.
+One of the fibers that wait there reads the inbox for all. The answer is decoded where libmongoc has it, by the C of `lib/raw`.
+
+- Whatever belongs together goes through one connection: a transaction with all that is in it, and a cursor. Others stay away from that connection
+  while there is room, and only reads go there if there is none: a write could wait for the transaction, and its commit for the write.
+- Reads are sent again when a connection breaks, and so are writes with a number, which the server does once however often it hears of them. For the
+  rest `Unreachable` says whether it may be done.
+- How long an answer takes says nothing of a server, for a command can take an hour. Its monitor does: when it does not even answer that, all who
+  wait for this server go on without it, and the thread that is stuck ends whenever it can.
+- A change stream waits for its answer most of the time, so it has a connection of its own.
+- Sessions, retries, timeouts and the pool are done here and not by libmongoc, whose own cannot be asked from another thread. Its part is the
+  protocol, TLS, logins, and which server is the primary.
+
+`Batch` puts many writes into few commands. `Changes` turns a change stream into the news that `Live` takes: a query is read as of a time, and
+what the stream tells of is in it, or not, by its time. The stream goes on from its last token when it breaks, and if the server does not remember that
+far back, all is read again and compared.
+
+A transaction that got in the way of another one runs again, as in memory. A server makes no index in a transaction, so `Tx.outside` gives it up,
+makes the index, and begins again.
+
 ## Live queries
 
 `Observer` keeps what a query has told so far. It is given each change, says whether the document came, changed or went, and only reads the window

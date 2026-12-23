@@ -12,11 +12,8 @@ let unsupported name level why =
 
 let is_of_snapshot cmd = Fields.text (Fields.object_ cmd "readConcern") "level" = Some "snapshot"
 
-let time_of cmd =
-  match Bson.get (Fields.object_ cmd "readConcern") "atClusterTime" with
-  | None -> None
-  | Some (Timestamp { t; i }) -> Some (t, i)
-  | Some v -> Refused.refuse 14 "\"atClusterTime\" had the wrong type. Expected 17, found %s" (Schema.type_name v)
+let time cmd name = match Bson.get (Fields.object_ cmd "readConcern") name with Some (Timestamp { t; i }) -> Some (Clock.make t i) | _ -> None
+let time_of cmd = time cmd "atClusterTime"
 
 let check_time cmd ~in_transaction =
   let there = Fields.there (Fields.object_ cmd "readConcern") in
@@ -43,6 +40,10 @@ let check_read (server : Server.t) cmd ~name ~levels ~in_transaction =
   | Some ("linearizable" | "snapshot") when server.replica_set = None -> Refused.refuse 123 "node needs to be a replica set member to use read concern"
   | Some _ -> ()
 
+(* What a client has heard of is to be there for it, also if it is just being written. *)
+let catch_up (server : Server.t) cmd ~db =
+  Option.iter (fun after -> Option.iter (fun e -> Engine.settle e (min after (Clock.now ()))) (Server.find server db)) (time cmd "afterClusterTime")
+
 (* ---- of a write ----------------------------------------------------------------------------------------------- *)
 
 let of_write (server : Server.t) cmd =
@@ -53,8 +54,8 @@ let of_write (server : Server.t) cmd =
 (* With [Full] each write has waited already, and what is not to be on a disk is not waited for. *)
 let wait e = if Engine.durability e = Relaxed then Engine.sync e
 
-let satisfy (t : Write_concern.t) server dbs =
-  if t.durable then if dbs = [] then Server.each_database server wait else List.iter (fun db -> Option.iter wait (Server.find server db)) dbs;
+let satisfy (t : Write_concern.t) (server : Server.t) dbs =
+  if t.durable then List.iter wait (if dbs = [] then List.map snd (Databases.opened server.databases) else List.filter_map (Server.find server) dbs);
   match (Write_concern.unsatisfied t, t.w) with
   | Some (code, why), Some w ->
     let asked = Bson.doc [ ("w", w); ("wtimeout", Int t.wtimeout); ("provenance", String "clientSupplied") ] in

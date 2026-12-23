@@ -104,19 +104,21 @@ let edges window order : row array -> int -> int * int =
 (* ---- what gathers over it ------------------------------------------------------------------------------ *)
 
 let over window order ~take start : output =
-  let edges = edges window order in
+  let edges = edges window order and moves = not (left_open window) in
   fun docs ->
     let edges = edges docs and gathered : Slide.t = start () in
-    let taken = Array.make (Array.length docs) Bson.Null in
+    (* so that what leaves again is not computed twice *)
+    let taken = Array.make (if moves then Array.length docs else 0) Bson.Null in
     let from = ref 0 and upto = ref 0 and value = ref Bson.Null in
     fun i ->
       let low, high = edges i in
       if i = 0 || low > !from || high > !upto then begin
         for j = Int.max low !upto to high - 1 do
-          taken.(j) <- take docs.(j).doc;
-          gathered.add taken.(j)
+          let v = take docs.(j).doc in
+          if moves then taken.(j) <- v;
+          gathered.add v
         done;
-        for j = !from to Int.min low !upto - 1 do gathered.remove taken.(j) done;
+        if moves then for j = !from to Int.min low !upto - 1 do gathered.remove taken.(j) done;
         from := low;
         upto := Int.max high !upto;
         value := gathered.result ()
@@ -358,10 +360,11 @@ let set_fields ?vars spec : Flow.stage =
   let functions = List.map (function_ ?vars { sorter; is_given = sort_by <> None }) output in
   let paths = List.map fst output in
   check_paths paths;
-  let put = put paths and by_key a b = Sorter.compare_keys sorter a.key b.key in
+  let put = put paths in
+  let in_order = Merge_sort.by ~prefix:(fun row -> Sorter.prefix sorter row.key) (fun a b -> Sorter.compare_keys sorter a.key b.key) in
   let computed (_, rows) =
     let rows = Array.of_list (List.rev !rows) in
-    if Sorter.fields sorter <> [] then Array.stable_sort by_key rows;
+    let rows = if Sorter.fields sorter = [] then rows else in_order rows in
     let values = List.map (fun f -> f rows) functions in
     Seq.init (Array.length rows) (fun i -> put rows.(i).doc (List.map (fun value -> value i) values))
   in
