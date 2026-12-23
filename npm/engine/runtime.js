@@ -133,10 +133,3 @@ function caml_ml_out_channels_list(_) {
 function caml_ml_flush(_) {
   return 0;
 }
-
-//Provides: caml_atomic_exchange_field
-function caml_atomic_exchange_field(ref, field, v) {
-  var was = ref[field + 1];
-  ref[field + 1] = v;
-  return was;
-}

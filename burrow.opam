@@ -22,7 +22,7 @@ depends: [
   "x509" {>= "1.2.0"}
   "eio_main" {>= "1.2" & with-test}
   "hunt" {>= "0.1.1" & with-test}
-  "js_of_ocaml-compiler" {>= "6.1.0" & with-test}
+  "js_of_ocaml-compiler" {>= "6.3.2" & with-test}
   "odoc" {with-doc}
 ]
 build: [

@@ -48,7 +48,7 @@
     :with-test))
   (js_of_ocaml-compiler
    (and
-    (>= 6.1.0)
+    (>= 6.3.2)
     :with-test))))
 
 (package

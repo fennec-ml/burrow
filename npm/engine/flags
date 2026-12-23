@@ -1,4 +1,5 @@
 (
+ --Werror
  --opt=3
  --enable=es6
  --disable=inline
@@ -12,6 +13,7 @@
  +ints.js
  +mlBytes.js
  +compare.js
+ +domain.js
  +fail.js
  +int64.js
  +obj.js
