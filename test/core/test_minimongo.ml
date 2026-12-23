@@ -91,7 +91,7 @@ let%test "a draft: nobody sees it, then all of it is there at once" =
   ignore (C.remove mine (d [ ("v", i 5) ]));
   let before = (all c, !told) in
   before = ([ 1; 2; 3 ], []) && all mine = [ 3; 4; 11 ] && C.publish [ draft ] && all c = [ 3; 4; 11 ]
-  && List.rev !told = [ (Update, 0); (Remove, 1); (Insert, 3) ]
+  && List.rev !told = [ (Insert, 3); (Update, 0); (Update, 0); (Remove, 1); (Insert, 4); (Remove, 4) ]
 
 let%test "a draft keeps what others have written meanwhile, and gives way where they were first" =
   let c = C.create () in

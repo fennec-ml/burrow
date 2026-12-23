@@ -19,6 +19,9 @@ val observe :
     @raise Client.Unreachable
     @raise Query.Refused.Refused also if the server is not in a replica set *)
 
+val watch : t -> string -> (Backend.change -> unit) -> Backend.handle
+(** Tells of each change from now on. *)
+
 val wrote : t -> string -> at:Client.time -> unit
 (** This program has changed something in that collection. The time is in the server's answer. *)
 

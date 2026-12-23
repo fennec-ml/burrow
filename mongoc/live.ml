@@ -1,4 +1,5 @@
-type event = { at : Client.time; id : string; doc : Bson.t option }
+(* [now] is the document some time after the change, unless it is gone by then *)
+type event = { at : Client.time; what : [ `Inserted | `Updated | `Removed ]; id : Bson.t; now : Bson.t option }
 
 type news =
   | Changes of event list
@@ -52,11 +53,12 @@ let open_stream t names ~after =
     [ ("aggregate", Int 1); ("pipeline", Array (Document [ ("$changeStream", Document options) ] :: stages names)); ("cursor", Document []) ]
 
 let event d ~at =
-  let id = Option.map Query.Diff.doc_id (Bson.get d "documentKey") in
-  match (Bson.get_string d "operationType", id) with
-  (* one that is gone again has no document *)
-  | Some ("insert" | "update" | "replace"), Some id -> Some { at; id; doc = (match Bson.get d "fullDocument" with Some (Document _ as doc) -> Some doc | _ -> None) }
-  | Some "delete", Some id -> Some { at; id; doc = None }
+  let now = match Bson.get d "fullDocument" with Some (Document _ as doc) -> Some doc | _ -> None in
+  let event what = Option.map (fun id -> { at; what; id; now }) (Option.bind (Bson.get d "documentKey") (fun key -> Bson.get key "_id")) in
+  match Bson.get_string d "operationType" with
+  | Some "insert" -> event `Inserted
+  | Some ("update" | "replace") -> event `Updated
+  | Some "delete" -> event `Removed
   | _ -> None
 
 let publish t name news =
@@ -230,6 +232,10 @@ let rec documents t command ~at =
 
 let too_old = function Query.Refused.Refused ((239 | 246), _) -> true | _ -> false
 
+let leave t feed sub =
+  Fanout.unsubscribe feed.fan sub;
+  locked t (fun () -> feed.unused <- Unix.gettimeofday ())
+
 let observe t name q ~command ~added ~changed ~removed =
   let over = Atomic.make false in
   let unless f = if not (Atomic.get over) then f () in
@@ -256,19 +262,31 @@ let observe t name q ~command ~added ~changed ~removed =
     | Again at -> if at > !since then show ~first:false at
     | Changes events ->
       let since = !since in
-      let follow moved e = if e.at <= since && e.at > Client.never then moved else Observer.follow seen e.id e.doc || moved in
+      let follow moved e = if e.at <= since && e.at > Client.never then moved else Observer.follow seen (Query.Diff.id_to_string e.id) e.now || moved in
       if List.fold_left follow false events then show ~first:false (List.fold_left (fun last e -> max last e.at) since events)
   in
   let feed = feed t name in
   let sub = Fanout.subscribe feed.fan ~ready:false (fun news -> unless (fun () -> hear news)) in
-  let stop () =
-    if not (Atomic.exchange over true) then begin
-      Fanout.unsubscribe feed.fan sub;
-      locked t (fun () -> feed.unused <- Unix.gettimeofday ())
-    end
-  in
+  let stop () = if not (Atomic.exchange over true) then leave t feed sub in
   (try show ~first:true (Client.time t.client); Fanout.ready feed.fan sub with e -> stop (); raise e);
   { Backend.stop }
+
+let watch t name f =
+  let feed = feed t name in
+  let since = Client.time t.client in
+  let tell e =
+    match (e.what, e.now) with
+    | `Inserted, Some d -> f (Backend.Inserted d)
+    | `Updated, Some d -> f (Updated d)
+    | `Removed, _ -> f (Removed e.id)
+    | (`Inserted | `Updated), None -> () (* that it is gone comes next *)
+  in
+  let hear = function
+    | Again at -> if at > since then f Unknown
+    | Changes events -> List.iter (fun e -> if e.at > since || e.at = Client.never then tell e) events
+  in
+  let sub = Fanout.subscribe feed.fan ~ready:true hear in
+  { Backend.stop = (fun () -> leave t feed sub) }
 
 let wrote t name ~at = locked t (fun () -> Option.iter (fun feed -> feed.written <- max at feed.written) (Hashtbl.find_opt t.feeds name))
 

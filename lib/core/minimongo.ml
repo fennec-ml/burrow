@@ -265,15 +265,14 @@ let tx_restore t before =
 
 (* ---- drafts --------------------------------------------------------------------------- *)
 
-(* [changes] has each document that is not as it was, by its place: what it was, and what it is. *)
-type draft = { original : t; view : t; since : snapshot; changes : (doc option * doc option) Docs.t ref }
+(* [log] is what was written into it, the last first *)
+type draft = { original : t; view : t; since : snapshot; log : change list ref }
 
 let draft original =
-  let since = Atomic.get original.state in
-  let view = holding since original.gen_id and changes = ref Docs.empty in
-  let note (_, c) = changes := Docs.update c.place (fun known -> Some (Option.fold ~none:c.old_doc ~some:fst known, c.new_doc)) !changes in
-  ignore (Fanout.subscribe view.fan ~ready:true note);
-  { original; view; since; changes }
+  let since = Atomic.get original.state and log = ref [] in
+  let view = holding since original.gen_id in
+  ignore (Fanout.subscribe view.fan ~ready:true (fun (_, change) -> log := change :: !log));
+  { original; view; since; log }
 
 let view d = d.view
 
@@ -281,31 +280,24 @@ exception Conflict
 
 let same_rules a b = a.validator == b.validator && List.equal (fun (_, i) (_, j) -> i.spec == j.spec) a.indexes b.indexes
 
-(* What a draft makes of the collection as it is now. All that it changes is taken out before anything is put in, for two
-   documents can have swapped a key. *)
+(* One change once more, where others may have written meanwhile. [places] has the new ones of documents that are new. *)
+let again (s, places, events) change =
+  let at = Option.value ~default:change.place (Docs.find_opt change.place places) in
+  let is_there old = match Docs.find_opt at s.docs with Some doc -> doc == old | None -> false in
+  match (change.old_doc, change.new_doc) with
+  | None, Some doc when not (By_value.mem (id_of doc) s.ids) ->
+    (placing s s.next doc, Docs.add change.place s.next places, { change with place = s.next } :: events)
+  | Some old, Some doc when is_there old -> (replacing s at old doc, places, { change with place = at } :: events)
+  | Some old, None when is_there old -> (fst (removing (s, []) (at, old)), places, { change with place = at } :: events)
+  | _ -> raise Conflict
+
+(* what a draft makes of the collection as it is now, and the changes in their order *)
 let onto now d =
-  let mine = Atomic.get d.view.state and changes = !(d.changes) in
-  let told at = function
-    | None, Some doc -> Some (event Insert at ~new_doc:doc doc)
-    | Some old, None -> Some (event Remove at ~old_doc:old old)
-    | Some old, Some doc when doc != old -> Some (event Update at ~new_doc:doc ~old_doc:old doc)
-    | _ -> None
-  in
-  let take_out at (was, _) s =
-    match (was, Docs.find_opt at s.docs) with
-    | None, _ -> s
-    | Some old, Some doc when doc == old -> fst (removing (s, []) (at, old))
-    | _ -> raise Conflict
-  in
-  let put_in at (was, is) (s, events) =
-    let at = if was = None then s.next else at in
-    let s = match is with None -> s | Some doc when By_value.mem (id_of doc) s.ids -> raise Conflict | Some doc -> placing s at doc in
-    (s, Option.to_list (told at (was, is)) @ events)
-  in
-  if now == d.since then (mine, List.filter_map (fun (at, change) -> told at change) (Docs.bindings changes))
+  let mine = Atomic.get d.view.state and log = List.rev !(d.log) in
+  if now == d.since then (mine, log)
   else if not (same_rules now d.since && same_rules mine d.since) then raise Conflict
   else
-    let s, events = Docs.fold put_in changes (Docs.fold take_out changes now, []) in
+    let s, _, events = List.fold_left again (now, Docs.empty, []) log in
     (s, List.rev events)
 
 let publish drafts =
@@ -325,11 +317,11 @@ let publish drafts =
 
 let overwrite d =
   let one = function
-    | _, Some doc -> put d.original doc
-    | Some old, None -> ignore (remove d.original (Bson.Document [ ("_id", id_of old) ]))
-    | None, None -> ()
+    | { new_doc = Some doc; _ } -> put d.original doc
+    | { old_doc = Some old; _ } -> ignore (remove d.original (Bson.Document [ ("_id", id_of old) ]))
+    | _ -> ()
   in
-  Docs.iter (fun _ change -> one change) !(d.changes)
+  List.iter one (List.rev !(d.log))
 
 (* ---- observing ------------------------------------------------------------------------ *)
 

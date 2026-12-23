@@ -33,14 +33,22 @@ type way
 (** Where a command goes: through any connection, or the one of a transaction or a cursor. *)
 
 val any : t -> way
+
 val ask : way -> kind -> db:string -> (string * Bson.t) list -> Bson.t
+(** Of several writes, what was refused is in the answer and not raised. *)
 
 val ask_there : way -> kind -> db:string -> (string * Bson.t) list -> Bson.t * way option
 (** Also the way to the rest, if the answer has only the beginning of what a cursor finds. It is good for one [getMore], whose answer
     comes with the next one, or for {!leave}. *)
 
+val send : way -> kind -> db:string -> string -> Bson.t * way option
+(** The same with an encoded command. *)
+
 val leave : way -> unit
 (** The rest is not wanted. *)
+
+val read : ?size:int -> db:string -> Bson.t * way option -> (Bson.t list -> unit) -> unit
+(** From such an answer on, all batches of a cursor, [size] documents at a time or as many as fit. *)
 
 val all : way -> kind -> db:string -> (string * Bson.t) list -> Bson.t list
 (** All documents of a command that opens a cursor. *)
@@ -51,6 +59,17 @@ val batches : way -> kind -> db:string -> size:int -> (string * Bson.t) list -> 
 val cursor : Bson.t -> string -> int64 * Bson.t list * string
 (** From an answer: which cursor, 0 if it is at its end, the documents in [firstBatch] or [nextBatch], and its collection as
     [getMore] wants it. *)
+
+(** {3 Looking into an answer} *)
+
+val number : Bson.t -> string -> int
+(** 0 if there is none. *)
+
+val list : Bson.t -> string -> Bson.t list
+val refusal : Bson.t -> exn
+(** From a [code] and an [errmsg]. *)
+
+(** {3 Transactions} *)
 
 type transaction
 
