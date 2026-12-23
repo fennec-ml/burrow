@@ -57,10 +57,8 @@ let was_committed (ask : Ask.t) key (s : Session.t) number =
   match s.last with
   | Committed -> s.number = number
   | Unknown ->
-    let committed = ref false in
-    Server.each_database ask.server (fun e ->
-        match Retries.look e ~session:key () with Some (n, Transaction) when n = number -> committed := true | _ -> ());
-    !committed
+    let in_there (_, engine) = match Retries.look engine ~session:key () with Some (n, Transaction) -> n = number | _ -> false in
+    List.exists in_there (Burrow.Databases.all ask.server.databases)
   | Written | Open _ | Aborted -> false
 
 let commit (ask : Ask.t) =

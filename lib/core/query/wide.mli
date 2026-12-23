@@ -5,6 +5,9 @@
       find "b" = Some ("b", Bson.int 2) && find "c" = None
     ]} *)
 
+val narrow : int
+(** So many are found sooner one by one than in a table. *)
+
 val few : 'a list -> bool
 (** Whether going through all of them for each of them is the fastest. *)
 

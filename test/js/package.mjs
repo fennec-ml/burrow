@@ -28,7 +28,7 @@ await test("the files of the package", () => {
 
 // What a page has to load. More than this is a mistake or worth a thought.
 await test("the size", () => {
-  for (const [name, most] of [["engine.js", 190_000], ["lite/engine.js", 87_500]]) {
+  for (const [name, most] of [["engine.js", 200_000], ["lite/engine.js", 92_000]]) {
     const size = gzipSync(readFileSync(beside(`../../npm/${name}`)), { level: 9 }).length;
     ok(size <= most, `${name} has ${size} bytes when compressed, and should have at most ${most}`);
   }

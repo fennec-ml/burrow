@@ -39,6 +39,19 @@ let%test_unit "writing" =
       is "all" "n" (i 6) (delete [] 0);
       is "a collection that is not there" "n" (i 0) (run [ ("delete", s "none"); ("deletes", l [ d [ ("q", d []); ("limit", i 0) ] ]) ]))
 
+let%test_unit "what findAndModify shows" =
+  with_client (fun _ run ->
+      ignore (run (insert [ d [ ("_id", i 1); ("a", l [ i 1; i 2; i 3 ]); ("n", i 1) ] ]));
+      let shown ?(query = [ ("a", i 2) ]) fields more =
+        run ([ ("findAndModify", s "c"); ("query", d query); ("update", d [ ("$set", d [ ("n", i 5) ]) ]); ("fields", d fields) ] @ more)
+      in
+      let first = [ ("a.$", i 1) ] and above = ("$expr", d [ ("$gt", l [ s "$n"; i 0 ]) ]) in
+      is "by a variable" "value" (d [ ("_id", i 1); ("v", i 7) ]) (shown [ ("v", s "$$x") ] [ ("let", d [ ("x", i 7) ]) ]);
+      is "the element that was meant" "value" (d [ ("_id", i 1); ("a", l [ i 2 ]) ]) (shown first []);
+      refused 224 (fun () -> shown first [] ~query:[ ("a", i 2); above ]);
+      refused 224 (fun () -> shown first [] ~query:[ ("a", i 99); above ]);
+      refused 2 (fun () -> shown first [ ("new", yes) ]))
+
 let%test_unit "a mistake says whether a statement was being carried out, and where" =
   with_client (fun _ run ->
       ignore (run (insert [ d [ ("_id", i 1); ("k", i 1); ("t", d [ ("x", s "a") ]) ]; d [ ("_id", i 2); ("k", i 2) ] ]));
