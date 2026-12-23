@@ -8,16 +8,16 @@ let to_bson t = t.document
 
 let rec has_text : Bson.t -> bool = function
   | String _ | Symbol _ -> true
-  | Array l -> List.exists has_text l
-  | Document fields -> List.exists (fun (_, v) -> has_text v) fields
+  | Array l -> Pace.step (); List.exists has_text l
+  | Document fields -> Pace.step (); List.exists (fun (_, v) -> has_text v) fields
   | _ -> false
 
 let rec replaced symbol t (v : Bson.t) : Bson.t =
   match v with
   | String s -> String (t.key s)
   | Symbol s -> symbol s
-  | Array (_ :: _ as l) -> Array (List.map (replaced symbol t) l)
-  | Document fields -> Document (List.map (fun (name, v) -> (name, replaced symbol t v)) fields)
+  | Array (_ :: _ as l) -> Pace.step (); Array (List.map (replaced symbol t) l)
+  | Document fields -> Pace.step (); Document (List.map (fun (name, v) -> (name, replaced symbol t v)) fields)
   | _ -> v
 
 let itself s = Bson.Symbol s

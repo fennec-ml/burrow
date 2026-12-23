@@ -1,3 +1,5 @@
+open Query
+
 (* Bytes that are no character count as one, up to as many as the first of them says that belong together. *)
 let unreadable text i =
   let first = Char.code text.[i] in
@@ -9,11 +11,17 @@ let unreadable text i =
    does not know what a mark after them makes of them: there ċ with a grave accent in Lithuanian and ơ with a circumflex in Vietnamese differ
    from the same text written apart. Here they are the same, and as ICU has it written apart. *)
 let characters order text =
-  let all = Array.make (2 * String.length text) 0 and n = ref 0 in
-  let put c = all.(!n) <- c; incr n in
+  let all = ref (Array.make (String.length text) 0) and n = ref 0 in
+  let put c =
+    (* there are not many that consist of more characters than they have bytes *)
+    if !n = Array.length !all then all := Array.append !all (Array.make (!n + 1) 0);
+    !all.(!n) <- c;
+    incr n
+  in
   let from = Order.elements order in
-  let rec go i =
+  let rec go i turn =
     if i < String.length text then begin
+      Pace.at turn;
       let d = String.get_utf_8_uchar text i in
       let c = Uchar.to_int (Uchar.utf_decode_uchar d) in
       let e = Order.find order c in
@@ -25,28 +33,32 @@ let characters order text =
         if s mod 28 > 0 then put (0x11a7 + (s mod 28))
       end
       else put c;
-      go (i + if Uchar.utf_decode_is_valid d then Uchar.utf_decode_length d else unreadable text i)
+      go (i + if Uchar.utf_decode_is_valid d then Uchar.utf_decode_length d else unreadable text i) (turn + 1)
     end
   in
-  go 0;
-  (all, !n)
+  go 0 0;
+  (!all, !n)
 
 (* marks that follow each other are sorted by their class *)
 let put_marks_in_order order cs n =
-  for i = 1 to n - 1 do
-    let c = cs.(i) in
-    let class_ = Order.class_of order c in
-    if class_ > 0 then begin
-      let j = ref i in
-      while !j > 0 && Order.class_of order cs.(!j - 1) > class_ do cs.(!j) <- cs.(!j - 1); decr j done;
-      cs.(!j) <- c
+  let by_class a b = Int.compare (Order.class_of order a) (Order.class_of order b) in
+  let rec after_marks i = Pace.at i; if i < n && Order.class_of order cs.(i) > 0 then after_marks (i + 1) else i in
+  let rec go i =
+    if i < n then begin
+      let next = after_marks i in
+      if next > i + 1 then List.iteri (fun k c -> cs.(i + k) <- c) (Pace.sort by_class (Array.to_list (Array.sub cs i (next - i))));
+      go (Int.max next (i + 1))
     end
-  done
+  in
+  go 0
 
 let add order out entry = Elements.append out (Order.elements order) ~at:(Order.at entry) ~count:(Order.count entry)
 
 let add_character order out c =
   match Order.find order c with e when e = Order.unknown -> Elements.add out (Order.implicit c) Elements.common | e -> add order out e
+
+(* As many marks in a row can mean something, says Unicode. All those that are made to take long would be gone through again for each. *)
+let most_marks = 30
 
 (* The longest text from [i] on that has elements of its own. If marks stand between it and one more that belongs to it, and neither
    is of a class that could not change places with it, they wait: they are put behind it. Returns where to go on. *)
@@ -58,7 +70,7 @@ let longest order out cs n i =
   in
   let entry, node, until = straight cs.(i) (i + 1) (Order.find order cs.(i), cs.(i), i + 1) in
   let rec over node entry at class_ last =
-    let c = if at < n then Order.class_of order cs.(at) else 0 in
+    let c = if at < n && at < until + most_marks then Order.class_of order cs.(at) else 0 in
     if c = 0 then (entry, last)
     else
       let next = if c > class_ then Order.step order node cs.(at) else -1 in
@@ -76,6 +88,7 @@ let longest order out cs n i =
 let number order cs n i =
   let digits = Buffer.create 8 in
   let rec go i =
+    Pace.at i;
     match if i < n then Order.digit order cs.(i) else -1 with
     | -1 -> (Buffer.contents digits, i)
     | d -> Buffer.add_uint8 digits (48 + d); go (i + 1)
@@ -86,18 +99,20 @@ let elements order ~normal ~numbers text =
   let cs, n = characters order text in
   if normal then put_marks_in_order order cs n;
   let out = Elements.create (n + 1) in
-  let rec go i =
-    if i < n then
+  let rec go i turn =
+    if i < n then begin
+      Pace.at turn;
       let c = cs.(i) in
       if numbers && Order.digit order c >= 0 then begin
         let digits, next = number order cs n i in
         Numbers.add out digits;
-        go next
+        go next (turn + 1)
       end
       else
         match Order.find order c with
-        | e when e <> Order.unknown && Order.begins_longer e -> go (longest order out cs n i)
-        | _ -> add_character order out c; go (i + 1)
+        | e when e <> Order.unknown && Order.begins_longer e -> go (longest order out cs n i) (turn + 1)
+        | _ -> add_character order out c; go (i + 1) (turn + 1)
+    end
   in
-  go 0;
+  go 0 0;
   out

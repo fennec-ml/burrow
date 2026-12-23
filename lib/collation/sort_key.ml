@@ -33,6 +33,7 @@ let between = 0x02000000
 let primary out order e =
   let shared = ref 0 in
   for i = 0 to Elements.length e - 1 do
+    Pace.at i;
     let own = Elements.primary e i in
     if own <> 0 then begin
       let p = Order.moved order own and compressible = Order.compressible own in
@@ -50,6 +51,7 @@ let primary out order e =
 let accents out e first step n =
   let row = row out 0x05 0x25 0x45 in
   for i = 0 to n - 1 do
+    Pace.at i;
     match Elements.secondary e (first + (i * step)) with
     | 0 -> ()
     | 0x0500 -> one_more row
@@ -78,6 +80,7 @@ let cases out e ~upper_first ~with_accents =
     small := 0
   in
   for i = 0 to Elements.length e - 1 do
+    Pace.at i;
     if if with_accents then Elements.secondary e i <> 0 else Elements.primary e i <> 0 then
       match Elements.tertiary e i lsr 14 with
       | 0 -> incr small
@@ -97,6 +100,7 @@ let tertiary out e (case_first : Settings.case_first) =
     | Upper -> (row out 0x85 0xa5 0xc5, 0xff3f)
   in
   for i = 0 to Elements.length e - 1 do
+    Pace.at i;
     match Elements.tertiary e i land mask with
     | 0 -> ()
     | 0x0500 -> one_more row
@@ -116,7 +120,7 @@ let tertiary out e (case_first : Settings.case_first) =
 let variable e i ~below = let p = Elements.primary e i in p > between && p < below
 
 (* the next one that is a letter of its own, for marks go with what they are on *)
-let rec after_marks e i = if i < Elements.length e && Elements.primary e i = 0 then after_marks e (i + 1) else i
+let rec after_marks e i = Pace.at i; if i < Elements.length e && Elements.primary e i = 0 then after_marks e (i + 1) else i
 
 (* what is left if spaces and punctuation do not count before the fourth level *)
 let without_variable e ~below =
@@ -124,7 +128,7 @@ let without_variable e ~below =
   let rec go i =
     if i < Elements.length e then
       if variable e i ~below then go (after_marks e (i + 1))
-      else begin Elements.append left e ~at:i ~count:1; go (i + 1) end
+      else begin Pace.at i; Elements.append left e ~at:i ~count:1; go (i + 1) end
   in
   go 0;
   left
@@ -141,6 +145,7 @@ let quaternary out order e ~below =
         go (after_marks e (i + 1))
       end
       else begin
+        Pace.at i;
         (match (Elements.tertiary e i lsr 6) land 3 with
         | 0 -> if Elements.weights e i <> 0 then one_more row
         | q -> finish row ~greater:true; Buffer.add_uint8 out (0xfc + q));
@@ -170,6 +175,7 @@ let identical out cs n =
   in
   let last = ref 0 in
   for i = 0 to n - 1 do
+    Pace.at i;
     let c = cs.(i) in
     if c = 0xfffe then begin Buffer.add_uint8 out 2; last := 0 end
     else begin

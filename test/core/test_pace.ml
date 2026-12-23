@@ -34,6 +34,7 @@ let%test_unit "a value whose parts are in it twice" =
   ends "in a set" (fun () -> run (d [ ("$setUnion", l [ l [ s "$a" ]; l [ s "$b" ] ]) ]));
   ends "as a hashed key" (fun () -> run (d [ ("$toHashedIndexKey", s "$a") ]));
   ends "as the key of an index" (fun () -> Key_codec.encode (one ()));
+  ends "with sort keys for its texts" (fun () -> Collation.value (Some { document = Null; key = Fun.id; plain = "" }) (one ()));
   check_raises "as BSON" (function Refused.Refused (10334, _) -> true | _ -> false) (fun () -> Codec.encode (d [ ("a", doubled 23 (i 1)) ]));
   check_raises "its size" (function Refused.Refused (10334, _) -> true | _ -> false) (fun () -> Codec.length (d [ ("a", doubled 23 (i 1)) ]));
   check_raises "as a text" (function Refused.Refused (10334, _) -> true | _ -> false) (fun () -> run (d [ ("$toString", s "$a") ]))

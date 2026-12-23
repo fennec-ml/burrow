@@ -113,6 +113,24 @@ let%test_unit "a view has its own, and no other" =
       refused 167 (fun () -> Engine.aggregate db (Engine.collection db "t") (join "v"));
       check "joined by it" (List.length (Engine.aggregate db ~vars:(vars any_case) (Engine.collection db "t") (join "v")) = 5))
 
+(* Each of these was gone through again and again once, for each of its marks or its digits. *)
+let%test_unit "a text that is made to take long takes as long as it is, and lets others go on" =
+  let key more text = (Option.get (vars (collation ~more "en" 2)).collation).key text and many n text = String.concat "" (List.init n (fun _ -> text)) in
+  let normal = [ ("normalization", Bson.bool true) ] and by_number = [ ("numericOrdering", Bson.bool true) ] and n = 60_000 in
+  let asked = ref 0 in
+  let long what more text =
+    asked := 0;
+    let made = key more text in
+    check (Printf.sprintf "%s: %d questions" what !asked) (!asked > String.length text / 2000);
+    made
+  in
+  Query.Pace.make_room := (fun () -> incr asked);
+  Fun.protect ~finally:(fun () -> Query.Pace.make_room := ignore) @@ fun () ->
+  check "marks in any order" (long "marks" normal ("a" ^ many n "\u{301}\u{323}") = long "marks" normal ("a" ^ many n "\u{323}" ^ many n "\u{301}"));
+  ignore (long "marks that can be one letter with the next one" [] (many n "\u{f71}"));
+  let digits = many n "1234567" in
+  check "a number" (long "digits" by_number (digits ^ "8") < long "digits" by_number (digits ^ "9") && long "digits" by_number ("00" ^ digits) = key by_number digits)
+
 (* ---- at random ------------------------------------------------------------------------------------------ *)
 
 let pick l = List.nth l (Random.int (List.length l))
