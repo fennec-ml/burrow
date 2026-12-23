@@ -47,6 +47,11 @@
 #define polygon_has burrow_polygon_has
 /* found.h */
 #define raw_list burrow_raw_list
+/* gather.h */
+#define forget_gathering burrow_forget_gathering
+#define gather_rows burrow_gather_rows
+#define gather_others burrow_gather_others
+#define gathering_of burrow_gathering_of
 /* key.h */
 #define behind_any burrow_behind_any
 #define encode burrow_encode
@@ -54,6 +59,8 @@
 #define turn_around burrow_turn_around
 /* lines.h */
 #define sort_lines burrow_sort_lines
+/* outside.h */
+#define outside burrow_outside
 /* path.h */
 #define value_at burrow_value_at
 #define values_at burrow_values_at

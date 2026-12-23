@@ -17,7 +17,7 @@ enum { ROWS = 1024, WORDS = ROWS / 64 };
 enum { INSIDE = 0x81, ODD };
 
 /* What it is of numbers, dates and bools, and of all others where it lies, as in a raw. */
-typedef struct {
+typedef struct slot {
   uint8_t type;
   uint8_t names; /* INSIDE: so many of the path lead to the array */
   uint32_t size; /* as in a raw, also of a number */
@@ -53,6 +53,17 @@ static inline raw as_raw(const slot *s, uint8_t room[8]) {
 static inline uint32_t words(uint32_t rows) { return (rows + 63) / 64; }
 static inline int has_bit(const uint64_t *bits, uint32_t row) { return bits[row / 64] >> row % 64 & 1; }
 static inline void set_bit(uint64_t *bits, uint32_t row) { bits[row / 64] |= 1ull << row % 64; }
+
+/* The rows that have one, from the first to the last. A break only leaves the word that it is in. */
+#define for_each_row(row, bits, rows) \
+  for (uint32_t w_##row = 0, row; w_##row < words(rows); w_##row++) \
+    for (uint64_t l_##row = (bits)[w_##row]; l_##row && (row = 64 * w_##row + (uint32_t)__builtin_ctzll(l_##row), 1); l_##row &= l_##row - 1)
+
+static inline uint32_t count_bits(const uint64_t *bits, uint32_t rows) {
+  uint32_t n = 0;
+  for (uint32_t w = 0; w < words(rows); w++) n += (uint32_t)__builtin_popcountll(bits[w]);
+  return n;
+}
 
 /* those of all rows */
 static inline void set_all(uint64_t *bits, uint32_t rows) {
@@ -109,8 +120,10 @@ static inline const slot *slots_of(const vector *v, uint32_t rows, slot *room) {
 typedef struct {
   uint32_t rows;
   int passing;
+  size_t size;            /* about how many bytes all values have together at most, for a call should not take long */
   uint64_t first;         /* The place of the first row among all, and the others follow it. So they come in one order, in which numbers are added. */
   const uint64_t *chosen; /* a bit for each row that counts, or NULL for all */
+  const uint64_t *sure;   /* and for each that nobody has to ask whether it does, or NULL for none */
   const vector *fields;   /* in the order in which they are asked for */
   const item *documents;  /* of each row; or NULL, and then its source finds one that is wanted */
 } batch;
@@ -121,10 +134,13 @@ typedef struct source source;
 struct source {
   /* The next rows, with the fields that decide which of them count. Those are asked for before the others. */
   int (*next)(source *, batch *);
-  /* the other fields as well, for the rows that are still chosen; or NULL, if they always come at once */
+  /* The other fields as well, for the rows that are still chosen, and for the others there can be anything; or NULL, if they always come at once. */
   int (*fill)(source *, batch *);
   /* the document of a row of the last batch */
   int (*document)(source *, uint32_t row, item *);
 };
+
+/* a Source.t */
+#define Source_val(v) ((source *)Nativeint_val(v))
 
 #endif
