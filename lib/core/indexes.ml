@@ -16,6 +16,7 @@ type t = {
 }
 
 let specs t = List.map (fun i -> i.spec) t.all
+let text t = List.find_map (fun i -> i.spec.text) t.all
 
 (* ---- writing ---------------------------------------------------------------------------------- *)
 

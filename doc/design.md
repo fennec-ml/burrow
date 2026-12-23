@@ -229,6 +229,8 @@ gets the documents of a change stream, of which there is one for each database h
 - `Observer` says what the change means for a query: which document came, changed or went. For that it keeps nothing, except on a server, whose change
   stream does not say how a document was, and where there is a `skip` or a `limit`. Of such a window it keeps the documents up to its end and as many
   behind it, and reads again only when more than those have left.
+- A `$text` is asked of the document that has changed, by the index but not in it: that takes some 20 µs for a mail and a search. What was found is kept,
+  for if the index is made anew with other weights or fields, all is read again and compared.
 - A commit is told at once, with what came of it, and not what went in and out again meanwhile.
 
 `fence` answers the question that comes up after a write: have my observers heard of it?
