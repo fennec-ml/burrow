@@ -196,12 +196,6 @@ let equalities selector =
   let said = function Matcher.Field (path, Eq v) -> Some (path, v) | _ -> None in
   List.filter_map said (match Matcher.simplified selector with And l -> l | node -> [ node ])
 
-let rec has_expr (selector : Bson.t) =
-  match selector with
-  | Document l -> List.exists (fun (name, v) -> name = "$expr" || (List.mem name [ "$and"; "$or"; "$nor" ] && has_expr v)) l
-  | Array l -> List.exists has_expr l
-  | _ -> false
-
 let seed c equalities =
   let set edit (path, v) =
     if path = "" then refuse 20 "Cannot infer query fields to set from an empty path";
@@ -211,7 +205,8 @@ let seed c equalities =
   in
   Id.first (Document (Edit.apply c (List.fold_left set [] equalities) []))
 
-let check_upsert selector = if has_expr (Matcher.source selector) then refuse 224 "$expr is not allowed in the query predicate for an upsert"
+let check_upsert selector =
+  if Operator.uses "$expr" (Matcher.source selector) then refuse 224 "$expr is not allowed in the query predicate for an upsert"
 
 let insert t selector =
   let of_id (path, _) =
