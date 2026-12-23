@@ -126,10 +126,8 @@ let memory =
     insert = (fun c d -> ignore (Minimongo.insert c d));
     update =
       (fun c ~upsert ?filters q u ->
-        let before = Minimongo.(fetch (find c ())) in
-        let n = Minimongo.update c ~upsert ?filters q u in
-        let after = Minimongo.(fetch (find c ())) in
-        (n, if before = [] || List.equal Bson.same before after then 0 else 1));
+        let changed = Minimongo.modify c ~upsert ?filters (Backend.query ~selector:q ~limit:1 ()) u in
+        (List.length changed, List.length (List.filter (function Some was, is -> was != is | None, _ -> false) changed)));
     aggregate = (fun c stages -> Minimongo.aggregate ~others:other c stages);
     distinct = (fun c key selector -> Minimongo.distinct c ~key ~selector ());
     index =

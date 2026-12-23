@@ -60,3 +60,21 @@
 => [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"y":{"$numberInt":"2"}}},{"_id":{"$numberInt":"3"},"k":"c"}]
 [{"$match":{"_id":2}},{"$project":{"deep.y":{"$literal":2}}},{"$merge":"target"}]
 => [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"y":{"$numberInt":"2"}}},{"_id":{"$numberInt":"3"},"k":"c"}]
+
+# What $merge writes is an update of the document that is there, and otherwise the document as it is.
+[{"$match":{"_id":1}},{"$replaceWith":{"$literal":{"_id":1,"z":1,"deep":{"q":1},"b":2}}},{"$merge":"target"}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"},"b":{"$numberInt":"2"},"deep":{"q":{"$numberInt":"1"}},"z":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}}},{"_id":{"$numberInt":"3"},"k":"c"}]
+[{"$match":{"_id":1}},{"$replaceWith":{"$literal":{"_id":2,"deep.y":5}}},{"$merge":"target"}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"},"y":{"$numberInt":"5"}}},{"_id":{"$numberInt":"3"},"k":"c"}]
+[{"$match":{"_id":1}},{"$replaceWith":{"$literal":{"_id":77,"deep.y":5,"deep":1,"":1}}},{"$merge":"target"}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}}},{"_id":{"$numberInt":"3"},"k":"c"},{"_id":{"$numberInt":"77"},"deep.y":{"$numberInt":"5"},"deep":{"$numberInt":"1"},"":{"$numberInt":"1"}}]
+[{"$match":{"_id":1}},{"$replaceWith":{"$literal":{"_id":77,"":1}}},{"$merge":{"into":"target","whenNotMatched":"discard"}}]
+=> {"error":{"$numberInt":"56"}}
+[{"$match":{"_id":1}},{"$replaceWith":{"$literal":{"_id":1,"a":1,"a.b":2}}},{"$merge":"target"}]
+=> {"error":{"$numberInt":"40"}}
+[{"$match":{"_id":1}},{"$replaceWith":{"$literal":{"_id":1,"n.x":2}}},{"$merge":"target"}]
+=> {"error":{"$numberInt":"28"}}
+[{"$match":{"_id":1}},{"$replaceWith":{"$literal":{"_id":1,"$x":2}}},{"$merge":{"into":"target","whenMatched":"replace"}}]
+=> {"error":{"$numberInt":"52"}}
+[{"$match":{"_id":1}},{"$replaceWith":{"$literal":{"k":"b","_id":1}}},{"$merge":{"into":"target","on":"k"}}]
+=> {"error":{"$numberInt":"66"}}
