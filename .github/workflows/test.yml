@@ -32,7 +32,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y mongodb-org-server mongodb-mongosh
       # until opam has it
-      - run: opam pin add --no-action hunt.0.1.2 https://github.com/fennec-ml/hunt.git#0.1.2
+      - run: opam pin add --no-action hunt.0.1.3 https://github.com/fennec-ml/hunt.git#0.1.3
       - run: opam install . --deps-only --with-test
       - run: opam exec -- dune build @default @runtest
       - run: opam exec -- dune build --profile release @install
@@ -48,7 +48,7 @@ jobs:
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.2"
-      - run: opam pin add --no-action hunt.0.1.2 https://github.com/fennec-ml/hunt.git#0.1.2
+      - run: opam pin add --no-action hunt.0.1.3 https://github.com/fennec-ml/hunt.git#0.1.3
       # exactly the versions the packages name as the lowest
       - run: opam install $(sed -nE 's/^  "([^"]+)" \{>= "([^"]+)".*/\1.\2/p' burrow.opam burrow-mongoc.opam | grep -vE '^(ocaml|dune)\.' | sort -u) conf-cmake conf-libssl conf-pkg-config dune-configurator
       - run: opam exec -- dune build @default @runtest

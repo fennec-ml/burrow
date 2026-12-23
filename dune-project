@@ -42,7 +42,7 @@
    (>= 1.2.0))
   (hunt
    (and
-    (>= 0.1.2)
+    (>= 0.1.3)
     :with-test))
   (js_of_ocaml-compiler
    (and
@@ -73,7 +73,7 @@
     :with-test))
   (hunt
    (and
-    (>= 0.1.2)
+    (>= 0.1.3)
     :with-test))
   (ptime
    (and
