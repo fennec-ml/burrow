@@ -138,6 +138,13 @@ int walk_to(walk *w, MDB_val key, int *far) {
   return w->backwards ? walk_start(w, c->mc_txn, c->mc_dbi, w->lo, key, 1) : walk_start(w, c->mc_txn, c->mc_dbi, key, w->hi, 0);
 }
 
+int walk_around(const walk *w, entry *first, entry *last) {
+  MDB_cursor *c = Cursor(w);
+  if (!(c->mc_flags & C_INITIALIZED) || NUMKEYS(c->mc_pg[c->mc_top]) == 0) return 0;
+  MDB_page *leaf = c->mc_pg[c->mc_top];
+  return read_node(c, NODEPTR(leaf, 0), first) == MDB_SUCCESS && read_node(c, NODEPTR(leaf, NUMKEYS(leaf) - 1), last) == MDB_SUCCESS;
+}
+
 /* To the first entry that is not before the key, or without a key to one of the ends of the table. */
 static int descend(MDB_cursor *c, MDB_val *key, int end) {
   int rc = mdb_page_search(c, key, end);

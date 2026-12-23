@@ -36,12 +36,25 @@ let fit (scan : _ Plan.scan) =
         match r.hi with Some hi when long hi -> Key_codec.successor (String.sub hi 0 most) | hi -> hi )
   in
   let is_long (r : Plan.range) = long r.lo || Option.fold ~none:false ~some:long r.hi in
-  if List.exists (fun (r : Plan.run) -> List.exists is_long r.ranges) scan.runs then
-    let ranges = Bounds.union (List.concat_map (fun (r : Plan.run) -> List.map cut r.ranges) scan.runs) in
-    { scan with points = false; backwards = false; once = true; runs = [ { prefix = 0; ranges = List.map Plan.range ranges } ] }
+  if List.exists (fun run -> List.exists is_long (Plan.all_ranges run)) scan.runs then
+    let ranges = Bounds.union (List.concat_map (fun run -> List.map cut (Plan.all_ranges run)) scan.runs) in
+    { scan with points = false; backwards = false; once = true; certain = false; runs = [ { prefix = 0; ranges = List.map Plan.range ranges; inside = [] } ] }
   else scan
 
+(* In a key that was cut the place can be missing, and then all that begin alike have to be looked at. *)
+let without_places (n : _ Plan.nearest) =
+  let is_long (r : Plan.range) = String.length r.lo + Cell.size > whole (Entries n.index) in
+  if List.exists is_long n.begins then
+    let runs = [ { Plan.prefix = 0; ranges = n.begins; inside = [] } ] in
+    Some { Plan.source = Entries n.index; runs; points = false; values = []; backwards = false; once = true; certain = false; expected = None }
+  else None
+
 let rec fitting (plan : _ Plan.t) =
+  match Option.bind plan.nearest without_places with
+  | Some scan -> fitting { plan with nearest = None; scans = [ scan ]; sorted = false; exact = false }
+  | None -> fitting_scans plan
+
+and fitting_scans plan =
   let scans = List.map fit plan.scans in
   let fits = List.for_all2 ( == ) scans plan.scans in
   { plan with scans; merged = plan.merged && fits; sorted = plan.sorted && fits; exact = plan.exact && fits; instead = Option.map (fun (most, p) -> (most, fitting p)) plan.instead }

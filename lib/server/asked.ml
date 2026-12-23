@@ -83,8 +83,5 @@ let of_statement (ask : Ask.t) s =
   in_collection ask name (Ask.existing ask name) ?hint:(Bson.get s "hint") ~sort:(Fields.object_ s "sort") ?limit (Fields.object_ s "q")
 
 let plan (ask : Ask.t) t =
-  match t.base with
-  | None -> None
-  | Some (e, c) -> (
-    let { Stages.sort; skip; limit; hint; _ } = t.looks_for in
-    match Engine.plan e ?tx:(Ask.tx ask) ?hint ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit c t.selector with { scans = []; _ } -> None | plan -> Some plan)
+  let { Stages.sort; skip; limit; hint; _ } = t.looks_for in
+  Option.bind t.base (fun (e, c) -> Engine.plan e ?tx:(Ask.tx ask) ?hint ?vars:(Ask.vars ask ask.cmd) ~sort ~skip ?limit c t.selector)

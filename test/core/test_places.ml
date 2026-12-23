@@ -44,7 +44,7 @@ let on_plane () =
 let covering_has_all ~frame ~area ~cell ~is_on ~is_in =
   for _ = 1 to 300 do
     let area = area () in
-    let cells = Cover.cells frame area ~most:(4 + Random.int 60) in
+    let cells = Cover.cells frame [ area ] ~most:(4 + Random.int 60) in
     let bounds = List.map (fun (c, inside) -> (Cell.first c, Cell.behind c, inside)) cells in
     let rec in_order = function (_, a, _) :: ((b, _, _) :: _ as rest) -> a <= b && in_order rest | _ -> true in
     check "one behind the other" (in_order bounds);
@@ -79,7 +79,7 @@ let%test_unit "a circle on the sphere is found in degrees, too" =
   for _ = 1 to 300 do
     let ((x, y) as middle) = place () and far = 10. ** (Random.float 5. -. 3.) in
     let area = Area.cap (point middle) ~least:0. ~most:(Globe.chord_of (far *. Float.pi /. 180.)) in
-    let bounds = List.map (fun (c, _) -> (Cell.first c, Cell.behind c)) (Cover.cells frame area ~most:20) in
+    let bounds = List.map (fun (c, _) -> (Cell.first c, Cell.behind c)) (Cover.cells frame [ area ] ~most:20) in
     for _ = 1 to 100 do
       let x, y = if Random.bool () then place () else near (x, y) (2. *. far) in
       let key = Cell.point (Cell.on_plane frame x y) in

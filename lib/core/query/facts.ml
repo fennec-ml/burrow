@@ -1,6 +1,6 @@
 type t = { name : string; condition : Matcher.condition; elements : (int * int) list }
 
-let rec conjuncts (node : Matcher.node) = match node with And l -> List.concat_map conjuncts l | n -> [ n ]
+let rec conjuncts (node : Matcher.node) = match node with And l -> List.concat_map conjuncts l | Or [ n ] -> conjuncts n | n -> [ n ]
 
 let of_nodes nodes =
   let made = ref 0 and all = ref true in
