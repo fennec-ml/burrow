@@ -1,6 +1,7 @@
 open Bson
 
 let is_number = function Int _ | Int64 _ | Float _ | Decimal128 _ -> true | _ -> false
+let is_nan = function Float f -> Float.is_nan f | Decimal128 "NaN" -> true | _ -> false
 let is_whole = function Int _ | Int64 _ -> true | _ -> false
 let of_int64 n = if n >= -2147483648L && n <= 2147483647L then Int (Int64.to_int n) else Int64 n
 let long = function Int n -> Int64.of_int n | Int64 n -> n | _ -> 0L

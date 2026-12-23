@@ -54,7 +54,8 @@ let ended r = r.pos >= String.length r.src
 
 (* a pattern has no null byte, so this is the end *)
 let peek r = if ended r then '\000' else r.src.[r.pos]
-let is_at r s = r.pos + String.length s <= String.length r.src && String.equal (String.sub r.src r.pos (String.length s)) s
+let rec same s k src i = k = String.length s || (src.[i + k] = s.[k] && same s (k + 1) src i)
+let is_at r s = r.pos + String.length s <= String.length r.src && same s 0 r.src r.pos
 let skip r n = r.pos <- r.pos + n
 let accept r s = is_at r s && (skip r (String.length s); true)
 let expect r s = if not (accept r s) then refuse "missing %s" s
@@ -106,10 +107,8 @@ let escape ~in_class r =
   | ('p' | 'P') as p ->
     let braces = accept r "{" in
     let negative = (braces && accept r "^") <> (p = 'P') in
-    let name = span r ~most:(if braces then 20 else 1) (fun c -> c <> '}') in
+    let set = property (span r ~most:(if braces then max_int else 1) (fun c -> c <> '}')) in
     if braces then expect r "}";
-    let letters = String.of_seq (Seq.filter (fun c -> not (String.contains "_- \t" c)) (String.to_seq name)) in
-    let set = property (String.capitalize_ascii (String.lowercase_ascii letters)) in
     if negative then Letters.complement set else set
   | 'h' -> Letters.horizontal
   | 'H' -> Letters.(complement horizontal)
@@ -338,7 +337,7 @@ and sequence r f before =
 
 and atom r f =
   if r.quoted then Item (chars f (one (char r)))
-  else if times r <> None then refuse "nothing to repeat"
+  else if Option.is_some (times r) then refuse "nothing to repeat"
   else if accept r "\\" then backslash r f
   else if accept r "(" then parenthesis r f
   else if accept r "[[:<:]]" then Word (Edge { wanted = true; word = word r }, Ahead { wanted = true; node = Chars (word r) })
