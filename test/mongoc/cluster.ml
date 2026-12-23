@@ -79,8 +79,9 @@ let start () =
       [ ("_id", s "three"); ("members", Bson.array (List.mapi (fun n m -> d [ ("_id", i n); ("host", s (host m)) ]) t.members));
         ("settings", d [ ("electionTimeoutMillis", i 1000); ("heartbeatIntervalMillis", i 200) ]) ]
   in
-  List.iter (fun m -> ignore (await (fun () -> Some (ask m [ ("ping", i 1) ])))) t.members;
-  ignore (ask (List.hd t.members) [ ("replSetInitiate", configuration) ]);
+  List.iter (fun m -> await (fun () -> ignore (ask m [ ("ping", i 1) ]); Some ())) t.members;
+  (* on a busy machine the answer can come too late, and then it is done already *)
+  await (fun () -> match ask (List.hd t.members) [ ("replSetInitiate", configuration) ] with _ -> Some () | exception Query.Refused.Refused (23, _) -> Some ());
   ignore (primary t);
   t
 

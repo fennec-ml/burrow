@@ -25,10 +25,14 @@ val run : t -> db:string -> (string * Bson.t) list -> Bson.t
 type kind = Raw.kind =
   | Plain  (** to the primary, as it is *)
   | Read  (** to where the address says that reads go. Sent again, if the connection broke *)
+  | Primary  (** the same, but to the primary *)
   | Write  (** with the write concern of the address *)
   | Once
       (** the same, for what the server does once however often it comes: a write to one document each. Sent again, if the
           connection broke *)
+  | News
+      (** to open a change stream, and to read from it. It waits for its answer most of the time, and so has a connection of its own, one
+          more than [maxPoolSize] *)
 
 type way
 (** Where a command goes: through any connection, or the one of a transaction or a cursor. *)

@@ -89,7 +89,7 @@ let ensure_index run coll ?partial ?expire_after ~name ~keys ~unique ~sparse () 
 
 let index_names client ~db name =
   unless_missing [] (fun () ->
-      List.filter_map (fun d -> get_string d "name") (Client.all (Client.any client) Plain ~db [ ("listIndexes", String name) ]))
+      List.filter_map (fun d -> get_string d "name") (Client.all (Client.any client) Primary ~db [ ("listIndexes", String name) ]))
 
 (* ------------------------------------------------------------------------------------------------------------ *)
 

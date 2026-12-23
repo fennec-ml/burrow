@@ -47,6 +47,15 @@ let%test_unit "what cannot be sent twice is not, and the program hears that it m
       let away = collection (connect ~sw:t.sw "mongodb://127.0.0.1:1/x?serverSelectionTimeoutMS=100") "c" in
       unreachable "it was not sent" ~maybe_done:false (fun () -> insert away (one "b")))
 
+let%test_unit "a write may take as long as it takes, if only the server lives [budget 30s: it starts a mongod]" =
+  on_server (fun t ->
+      let soon = "&heartbeatFrequencyMS=500&connectTimeoutMS=500&serverSelectionTimeoutMS=500" in
+      let c = collection (with_options t soon) "c" in
+      ignore (insert c (one "a"));
+      let slowly = d [ ("_id", s "a"); ("$where", s "sleep(3000) || true") ] in
+      check_eq "updated" ~expected:1 ~got:(update c ~multi:false ~upsert:false slowly (more 1));
+      check_eq "once" ~expected:(Some 1) ~got:(number c "a"))
+
 let%test_unit "reads are sent again, and a cursor that broke says so [budget 30s: it starts a mongod]" =
   on_server (fun t ->
       let c = collection t.db "c" in

@@ -199,9 +199,7 @@ let ensure_index ?partial ?expire_after t ~name ~keys ~unique ~sparse =
   within @@ fun tx ->
   match t with
   | Mem m -> Memory.ensure_index ?partial ?expire_after (mem tx m.it) ~name ~keys ~unique ~sparse
-  | Rem (_, c, coll) ->
-    let ensure = c.ensure_index ?partial ?expire_after ~name ~keys ~unique ~sparse in
-    if Option.is_some tx && List.mem name (c.index_names ()) then ensure () else on_server (Printf.sprintf "index %s of %s" name coll) ensure
+  | Rem (_, c, coll) -> on_server (Printf.sprintf "index %s of %s" name coll) (c.ensure_index ?partial ?expire_after ~name ~keys ~unique ~sparse)
   | Emb (e, c) -> Engine.ensure_index ?partial ?expire_after e ?tx:(session tx e) c ~name ~keys ~unique ~sparse
 
 let drop_index t ~name =

@@ -115,7 +115,9 @@ let run f =
         let trace = Printexc.get_raw_backtrace () in
         rollback tx;
         match e with
-        | Driver.Try_again _ when Unix.gettimeofday () < Lazy.force deadline -> pause (); attempt tx.outside
+        | Driver.Try_again _ when Unix.gettimeofday () < Lazy.force deadline ->
+          if tx.outside == outside then pause ();
+          attempt tx.outside
         | Driver.Try_again e | e -> Printexc.raise_with_backtrace e trace)
     in
     attempt []
