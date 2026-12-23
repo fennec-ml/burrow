@@ -646,6 +646,11 @@ let on_id (c : collection) =
   | Ordinary | Capped _ -> if Place.has_ids c then Some (Query.Key.id_in c.collation) else None
   | View _ | Series _ -> None
 
+let with_the_first (c : collection) others =
+  List.length others + match c.kind with Ordinary | Capped _ -> Bool.to_int (Option.is_some (on_id c)) | Clustered _ | Series _ | View _ -> 0
+
+let number_of_indexes ?tx c = with_the_first c (indexes ?tx c)
+
 let options (c : collection) = Create_options.all ?collation:c.collation c.kind ~images:c.images c.validation
 let is_made_with c ?collation ~images validation kind = Bson.same (options c) (Create_options.all ?collation kind ~images validation)
 let at_a_time = 1000
@@ -748,9 +753,12 @@ let watch_expiry t =
 
 let size (w : Write.work) c = Option.fold ~none:0 ~some:(Store.entries w.txn) (Catalog.table w c)
 
-let new_ones c wanted =
-  let add there (spec : Query.Key.spec) = if Query.Key.known spec (there @ specs c) then there else spec :: there in
-  List.rev (List.fold_left add [] wanted)
+let new_ones (c : collection) wanted =
+  let there = specs c in
+  let add more (spec : Query.Key.spec) = if Query.Key.known spec (more @ there) then more else spec :: more in
+  let missing = List.rev (List.fold_left add [] wanted) in
+  Query.Key.check_number ~of_:c.name ~before:(with_the_first c (List.filter (fun (s : Query.Key.spec) -> s.name <> Query.Key.id.name) there)) missing;
+  missing
 
 let build t ?tx ?pace c wanted ~logged =
   let add w ~few (spec : Query.Key.spec) =

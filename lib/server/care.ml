@@ -92,7 +92,7 @@ let reindex (ask : Ask.t) =
   if in_a_set ask then
     Refused.refuse 20 "reIndex is only allowed on a standalone mongod instance. Cannot reIndex '%s' while replication is active" (Ask.namespace ask (Ask.collection ask));
   let e, c = there ask ~view:"can't re-index a view" in
-  let n = Bson.Int (Indexes.number c) in
+  let n = Bson.Int (Engine.number_of_indexes c) in
   Engine.rebuild_indexes e ~pace:(Ask.pace ask) c (fun _ -> true);
   Answer.values [ ("nIndexesWas", n); ("nIndexes", n); ("indexes", Array (Indexes.described c)) ]
 

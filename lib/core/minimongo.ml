@@ -56,7 +56,11 @@ let ensure_index ?partial ?expire_after ?options ?collation t ~name ~keys ~uniqu
   changing t (fun s ->
       let { Vars.collation; _ } = Vars.within s.collation said in
       let spec = Key.spec ~name ~unique ~sparse ?partial ?expire_after ?options ?collation keys in
-      if Key.known spec (specs s) then s else { s with indexes = Some (Indexes.add s.indexes spec (Docs.to_seq (Fun.const true) s.docs)) })
+      if Key.known spec (specs s) then s
+      else begin
+        Key.check_number ~of_:"a collection in memory" ~before:(1 + List.length (specs s)) [ spec ];
+        { s with indexes = Some (Indexes.add s.indexes spec (Docs.to_seq (Fun.const true) s.docs)) }
+      end)
 
 let drop_index t ~name = changing t (fun s -> { s with indexes = Option.bind s.indexes (fun i -> Indexes.drop i name) })
 let indexes t = specs (Atomic.get t.state)

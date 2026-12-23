@@ -342,6 +342,9 @@ val index_names : collection -> string list
 val on_id : collection -> Query.Key.spec option
 (** What finds the [_id]s, for the documents lie by them. It is not among the {!indexes}; views and time series have none. *)
 
+val number_of_indexes : ?tx:session -> collection -> int
+(** With the one on the [_id], unless that is the documents themselves, as in a clustered collection. There can be {!Query.Key.most}. *)
+
 val alike : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string -> bytes:int -> Bson.t list list * bool
 (** The [_id]s of documents that have a key of the index with this name together, key by key, until they take so many bytes; and whether
     these are all. *)
