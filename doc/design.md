@@ -214,8 +214,8 @@ not sure, and OCaml decides about that document, or does the whole of it. So a n
 table of all commands, with their fields, whether they write, and what they are in a transaction; `Access` says what right each takes. The other files are
 called after what they are about. They only turn a question into one to the engine, and its answer into MongoDB's: what a query means is not decided here.
 
-- Documents go from the map of the file to the socket as the bytes that they are, unless a projection or a stage makes others of them. C copies those of an
-  answer into the array that is sent (`Gathered`), and the socket reads them there. OCaml's collector knows nothing of that memory, so whoever has such an
+- Documents go from the map of the file to the socket as the bytes that they are, with all their fields or without some of them, unless a projection or a
+  stage makes others of them. C copies those of an answer into the array that is sent (`Gathered`), and the socket reads them there. OCaml's collector knows nothing of that memory, so whoever has such an
   answer gives it back.
 - A transaction of the program holds the writer until it ends. Clients take their time between two statements, so theirs are set aside when somebody waits:
   what was written is taken back and done again before the next statement (`Transaction`). If the answers would not be the same then, the client begins
@@ -257,6 +257,8 @@ tokens sort like what they stand for, are good after a restart as well, and the 
   from now on is later than some time. What is earlier and has it already, or is on its way to the disk, is waited for, and nothing else. An answer without
   an event says by its token until when that was so: who waits for his own write knows then that there was nothing.
 - **Other processes** that wait are told through the lock file, which the system watches for them (`bell.c`). Nothing is looked at again and again.
+- **Ids** are made by chance, from a state of each process and domain. One that was forked would go on with that of the other and make the same, so it
+  begins with a new one (`Id.forks`).
 
 A copy that follows another database (`Replica`) has the same log, with the same numbers and times. It does nothing by itself that would be in it, like
 letting documents expire, until something else is written into it.
