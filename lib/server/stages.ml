@@ -106,7 +106,7 @@ type read = { entries : int array; looked_at : int; matched : int }
 let read_of (plan : plan) work =
   match Option.bind work (fun work -> work.look) with
   | Some look -> { entries = look.Effort.passed; looked_at = look.documents; matched = look.matched }
-  | None -> { entries = Array.make (List.fold_left (fun n (s : _ Plan.scan) -> n + List.length s.runs) 1 plan.scans) 0; looked_at = 0; matched = 0 }
+  | None -> { entries = Array.make (Effort.places plan) 0; looked_at = 0; matched = 0 }
 
 let all_entries read = Array.fold_left ( + ) 0 read.entries
 
@@ -149,6 +149,35 @@ let of_records asked (plan : plan) (scan : _ Plan.scan) read =
     let filter = filter asked plan (fun () -> rest_of index asked.selector bounds) and entries = all_entries read in
     fetched asked ~filter read (index_scan asked index bounds ~backwards ~read:entries ~given:entries)
 
+(* ---- from near to far ------------------------------------------------------------------------------------ *)
+
+(* MongoDB looks at one ring after the other, each with a scan of its own. Here it is one search, which ends as soon as there are enough. *)
+let approached asked (n : Plan.about Plan.nearest) read =
+  let selector = Matcher.compile asked.selector and spec = n.index.spec and entries = all_entries read in
+  let runs = [ { Plan.prefix = 0; ranges = n.begins; inside = [] } ] in
+  let bounds =
+    Index_bounds.of_scan spec selector
+      { source = Entries n.index; runs; points = false; values = n.beside; backwards = false; once = n.again; certain = n.certain; expected = None }
+  in
+  let scan = index_scan asked n.index bounds ~backwards:false ~read:entries ~given:(min entries read.looked_at) in
+  let input = fetched asked { read with matched = read.looked_at } scan in
+  let rest = List.filter (fun c -> not (Parsed.is_near c || said n.index bounds c)) (Parsed.conditions asked.selector) in
+  let given = if rest = [] then read.matched else read.looked_at in
+  let interval ({ centre; _ } : Matcher.near) =
+    Bson.doc
+      [ ("minDistance", Float centre.min); ("maxDistance", Float centre.max); ("maxInclusive", Bool true); ("nBuffered", number read.looked_at); ("nReturned", number given) ]
+  in
+  let near =
+    stage (if n.frame.on_plane then "GEO_NEAR_2D" else "GEO_NEAR_2DSPHERE") ~given ~steps:entries ~inputs:[ input ]
+      ~counts:[ ("searchIntervals", Array (List.map interval (Option.to_list (Matcher.near selector)))) ]
+      [ ("nss", Bson.String asked.ns); ("keyPattern", spec.keys); ("indexName", String spec.name); ("indexVersion", Int 2) ]
+  in
+  if rest = [] then near
+  else
+    above "FETCH" [ ("nss", Bson.String asked.ns) ] { near with ended = false } ~given:read.matched
+      ~counts:[ ("docsExamined", number read.looked_at); ("alreadyHasObj", number read.looked_at) ]
+    |> fun t -> { t with filter = Parsed.together rest }
+
 let is_or = function Bson.Document [ ("$or", _) ] -> true | _ -> false
 let index_of asked (scan : _ Plan.scan) = match scan.source with Entries index -> index | Records -> id_index asked
 
@@ -174,7 +203,7 @@ let rest_of_either conditions scans =
   in
   Parsed.together (List.filter left conditions)
 
-let scans asked (plan : plan) read =
+let by_scans asked (plan : plan) read =
   let selector = Matcher.compile asked.selector and conditions = Parsed.conditions asked.selector and shares = shares plan read in
   let is_alone = List.compare_length_with shares 1 = 0 in
   let of_index ((scan : _ Plan.scan), passed) =
@@ -201,19 +230,7 @@ let scans asked (plan : plan) read =
     let rest () = match scans with [ (index, bounds, _) ] -> rest_of index asked.selector bounds | _ -> rest_of_either conditions scans in
     fetched asked ~filter:(filter rest) read input
 
-(* From near to far. Where that ends is seen on the way, so that of the places nothing is said. *)
-let from_near_to_far asked (n : Plan.about Plan.nearest) read =
-  let spec = n.index.spec and entries = all_entries read in
-  let runs = [ { Plan.prefix = 0; ranges = n.begins; inside = [] } ] in
-  let scan = { Plan.source = Entries n.index; runs; points = false; values = n.beside; backwards = false; once = n.again; certain = n.certain; expected = None } in
-  let bounds = Index_bounds.of_scan spec (Matcher.compile asked.selector) scan in
-  let is_near : Bson.t -> bool = function Document [ (_, Document ((("$near" | "$nearSphere"), _) :: _)) ] -> true | _ -> false in
-  let others = Parsed.together (List.filter (fun c -> not (is_near c || said n.index bounds c)) (Parsed.conditions asked.selector)) in
-  let input = fetched asked ~filter:(if n.certain then nothing else others) read (index_scan asked n.index bounds ~backwards:false ~read:entries ~given:entries) in
-  stage (if spec.frame.on_plane then "GEO_NEAR_2D" else "GEO_NEAR_2DSPHERE") ~given:read.matched ~steps:entries ~uses:(spec.name, spec.keys) ~inputs:[ input ]
-    [ ("nss", Bson.String asked.ns); ("keyPattern", spec.keys); ("indexName", String spec.name); ("indexVersion", Int 2) ]
-
-let scanned asked (plan : plan) read = match plan.nearest with Some n -> from_near_to_far asked n read | None -> scans asked plan read
+let scanned asked (plan : plan) read = match plan.nearest with Some n -> approached asked n read | None -> by_scans asked plan read
 
 (* MongoDB plans each branch by itself if there is nothing beside the [$or]. *)
 let planned_apart asked input =
@@ -382,7 +399,7 @@ let change ?work ?(returns = false) asked change plan =
 let inputs shown t =
   match t.inputs with
   | [] -> []
-  | [ one ] when t.stage <> "OR" && t.stage <> "SORT_MERGE" -> [ ("inputStage", Bson.Document (shown one)) ]
+  | [ one ] when not (List.mem t.stage [ "OR"; "SORT_MERGE"; "GEO_NEAR_2D"; "GEO_NEAR_2DSPHERE" ]) -> [ ("inputStage", Bson.Document (shown one)) ]
   | several -> [ ("inputStages", Bson.Array (List.map (fun one -> Bson.Document (shown one)) several)) ]
 
 let named_stage t = ("stage", Bson.String t.stage) :: if t.filter = nothing then [] else [ ("filter", t.filter) ]

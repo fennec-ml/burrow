@@ -202,7 +202,7 @@ let tuples ?(sparse = false) ~parallel paths doc =
       if elements = [] then expand (List.map empty places)
       else
         let enter = List.map (enter elements) places in
-        List.concat (List.mapi (fun i e -> expand (List.map (fun enter -> enter i e) enter)) elements)
+        List.concat_map Fun.id (List.mapi (fun i e -> expand (List.map (fun enter -> enter i e) enter)) elements)
     | _ when sparse && List.for_all (fun place -> place = Nothing) places -> []
     | _ -> [ List.map (function Value v -> v | Nothing | Opens _ -> Bson.Null) places ]
   in

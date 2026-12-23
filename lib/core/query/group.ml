@@ -124,7 +124,7 @@ let bucket ?vars spec =
 type bucket = { from : int; upto : int; bounds : Bson.t }
 
 (* A bucket takes its share of the values, which are sorted, and those that would lie below its upper bound. *)
-let rec shared round values ~share ~buckets ?lower from =
+let[@tail_mod_cons] rec shared round values ~share ~buckets ?lower from =
   let n = Array.length values in
   if from = n then []
   else begin

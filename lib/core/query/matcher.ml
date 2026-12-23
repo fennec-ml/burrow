@@ -218,7 +218,10 @@ let of_field =
   [ "$eq"; "$ne"; "$gt"; "$gte"; "$lt"; "$lte"; "$in"; "$nin"; "$exists"; "$type"; "$size"; "$all"; "$elemMatch"; "$mod"; "$regex"; "$options";
     "$bitsAllSet"; "$bitsAnySet"; "$bitsAllClear"; "$bitsAnyClear"; "$geoWithin"; "$within"; "$geoIntersects"; "$near"; "$nearSphere"; "$geoNear" ]
 
-let is_condition : Bson.t -> bool = function Regex _ -> true | Document ((k, _) :: _) -> List.mem k of_field | _ -> false
+let is_condition : Bson.t -> bool = function
+  | Regex _ -> true
+  | Document ((k, _) :: _) -> Bson.is_operator_key k && List.exists (String.equal k) of_field
+  | _ -> false
 
 let of_document = [ "$and"; "$or"; "$nor"; "$expr"; "$jsonSchema"; "$comment"; "$where"; "$text"; "$sampleRate"; "$alwaysTrue"; "$alwaysFalse" ]
 
@@ -378,6 +381,7 @@ let compile ?vars selector =
 
 let matches t doc = passes t.test doc
 let node t = t.node
+let id t = match t.node with Field ("_id", Eq (Null | Array _)) -> None | Field ("_id", Eq v) -> Some v | _ -> None
 let simplified t = simplify t.node
 let test t = t.test
 let rec missing = function Not l -> not (List.for_all missing l) | c -> holds_missing c
