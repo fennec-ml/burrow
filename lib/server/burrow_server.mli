@@ -72,6 +72,14 @@ val error_name : int -> string
 
 module Program = Program
 
+type profiling
+
+val profiling : ?sample_rate:float -> ?filter:Bson.t -> [ `Nothing | `Slow | `All ] -> profiling
+(** What goes into the [system.profile] of each database, until somebody says something else with the command [profile].
+    @param sample_rate how many of the slow ones are recorded and told as {!Event.Slow}, from 0 to 1
+    @param filter those that match are, and not those that are slow
+    @raise Burrow_core.Query.Refused.Refused for a filter that is none *)
+
 type t
 
 val make :
@@ -85,6 +93,7 @@ val make :
   ?test_commands:bool ->
   ?on_event:(Event.t -> unit) ->
   ?slow_ms:int ->
+  ?profiling:profiling ->
   ?program:Program.t ->
   Burrow.Databases.t ->
   t

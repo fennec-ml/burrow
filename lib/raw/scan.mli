@@ -3,7 +3,8 @@
 type t
 
 type range = Query.Plan.range = { lo : string; hi : string option }
-type value = Query.Plan.value = { turned : bool; within : range list }
+type place = Query.Plan.place = { frame : Query.Cell.frame; areas : Query.Area.t list }
+type value = Query.Plan.value = { turned : bool; within : range list; place : place option }
 
 type run = {
   table : Burrow_lmdb.dbi;
@@ -13,8 +14,11 @@ type run = {
   values : value list;  (** what else is asked of the values in the keys, from the first one on: nothing, if there are no more *)
 }
 
-type part = { backwards : bool; runs : run list }
-(** Several runs are merged, by what follows their prefixes. *)
+type part = {
+  backwards : bool;
+  runs : run list;  (** several are merged, by what follows their prefixes *)
+  certain : bool;  (** the selector lets through what they lead to, unless a key does not say for sure whether its place is in the areas *)
+}
 
 type how = {
   once : bool;  (** leaves out a document that was there already *)
@@ -29,15 +33,17 @@ val open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> how -> at_once:int -> 
 val close : t -> unit
 val at_end : t -> bool
 
-val keys : t -> int
-(** How many entries of indexes it has looked at. *)
-
 val documents : t -> int
+(** How many it has looked at. *)
+
+val passed : t -> int array
+(** For each run of all parts, how many of its entries or records were read so far. *)
 
 (** Each of these goes on for a while, but not for long, since other domains may have to wait for this one meanwhile. So less
     can come than was asked for, even nothing, before the end. *)
 
 val next : t -> Query.Matcher.test option -> most:int -> Raw.t list
+(** The test is for all that is not certain. *)
 
 val fill : t -> Query.Matcher.test option -> unit
 (** As [next], for others in C who use the batch where it is. *)
@@ -46,10 +52,10 @@ val items : t -> Raw.t list
 (** What they left of it. *)
 
 val count : t -> Query.Matcher.test option -> int * Raw.t list
-(** How many it is sure about, and the others. *)
+(** How many it is sure about, and the others. Documents that are certain are not looked at. *)
 
 val skip : t -> most:int -> int
-(** Passes over so many. *)
+(** Passes over so many, whatever they are. *)
 
 val estimate : Burrow_lmdb.txn -> Burrow_lmdb.dbi -> range -> int
 (** About how many keys there are. It takes a few steps, however many they are, and is exact if they lie close together. *)

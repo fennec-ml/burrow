@@ -1,15 +1,16 @@
 type t = nativeint
 type range = Query.Plan.range = { lo : string; hi : string option }
-type value = Query.Plan.value = { turned : bool; within : range list }
+type place = Query.Plan.place = { frame : Query.Cell.frame; areas : Query.Area.t list }
+type value = Query.Plan.value = { turned : bool; within : range list; place : place option }
 type run = { table : Burrow_lmdb.dbi; index : bool; prefix : int; ranges : range list; values : value list }
-type part = { backwards : bool; runs : run list }
+type part = { backwards : bool; runs : run list; certain : bool }
 type how = { once : bool; each : int; whole : int }
 
 external open_ : Burrow_lmdb.txn -> records:Burrow_lmdb.dbi -> how -> at_once:int -> part list -> t = "burrow_scan_open"
 external close : t -> unit = "burrow_scan_close" [@@noalloc]
 external at_end : t -> bool = "burrow_scan_ended" [@@noalloc]
-external keys : t -> int = "burrow_scan_keys" [@@noalloc]
 external documents : t -> int = "burrow_scan_documents" [@@noalloc]
+external passed : t -> int array = "burrow_scan_passed"
 external next : t -> Query.Matcher.test option -> int -> int = "burrow_scan_next"
 external count : t -> Query.Matcher.test option -> int = "burrow_scan_count"
 external skip : t -> most:int -> int = "burrow_scan_skip"

@@ -1,0 +1,67 @@
+/* Places as documents have them, and points of the earth as Globe and Cube do. */
+
+#ifndef BURROW_PLACE_H
+#define BURROW_PLACE_H
+
+#include <math.h>
+
+#include "cell.h"
+#include "filter.h"
+
+/* Whether the value is one point, by its longitude and latitude or its x and y; NO if it is no place. Whatever else there is,
+   lines and polygons and several places, is for Geojson to read. */
+enum answer point_of(raw v, double *x, double *y);
+
+/* from the middle of the earth, whose radius is 1 */
+typedef struct { double x, y, z; } point;
+
+static inline int is_on_earth(double lng, double lat) { return fabs(lng) <= 180 && fabs(lat) <= 90; }
+
+static inline point on_earth(double lng, double lat) {
+  double degree = M_PI / 180, c = cos(lat * degree);
+  return (point){ c * cos(lng * degree), c * sin(lng * degree), sin(lat * degree) };
+}
+
+/* the square of what is between them */
+static inline double chord(point a, point b) {
+  double x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
+  return x * x + y * y + z * z;
+}
+
+/* Cube.toward and Cube.from: to the right, up, and toward someone who looks at the face from outside */
+static inline point toward_face(int face, point p) {
+  switch (face) {
+    case 0: return (point){ p.y, p.z, p.x };
+    case 1: return (point){ -p.y, p.z, -p.x };
+    case 2: return (point){ -p.x, p.z, p.y };
+    case 3: return (point){ p.x, p.z, -p.y };
+    case 4: return p;
+    default: return (point){ -p.x, p.y, -p.z };
+  }
+}
+
+static inline point from_face(int face, double right, double up, double toward) {
+  switch (face) {
+    case 0: return (point){ toward, right, up };
+    case 1: return (point){ -toward, -right, up };
+    case 2: return (point){ -right, toward, up };
+    case 3: return (point){ right, -toward, up };
+    case 4: return (point){ right, up, toward };
+    default: return (point){ -right, up, -toward };
+  }
+}
+
+static inline int face_of(point p) {
+  double x = fabs(p.x), y = fabs(p.y), z = fabs(p.z);
+  if (x >= y && x >= z) return p.x > 0 ? 0 : 1;
+  if (y >= z) return p.y > 0 ? 2 : 3;
+  return p.z > 0 ? 4 : 5;
+}
+
+static inline square on_face(point p) {
+  int face = face_of(p);
+  point q = toward_face(face, p);
+  return (square){ face, q.x / q.z, q.y / q.z, 0 };
+}
+
+#endif

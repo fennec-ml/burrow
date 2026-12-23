@@ -33,16 +33,17 @@ let to_list ~big_endian data =
   else if size < 0 then broken 10506601
   else begin
     let kind = String.sub data 0 1 and unused = Char.code data.[1] in
+    if not (List.mem kind [ small_ints; bits; floats ]) then broken 10506600;
     if unused > if kind = bits then 7 else 0 then broken 10506606;
     if kind = small_ints then every 1 (fun n -> int (Int64.to_int n))
     else if kind = bits then List.init (max 0 ((8 * size) - unused)) (fun i -> bool (Char.code data.[2 + (i / 8)] land (0x80 lsr (i mod 8)) <> 0))
-    else if kind <> floats then broken 10506600
     else if size mod 4 <> 0 then broken 10506602
     else every 4 (fun n -> Bson.Float (Int32.float_of_bits (Int64.to_int32 n)))
   end
 
 (* ---- how near they are -------------------------------------------------------------------- *)
 
+(* On an ARM processor MongoDB multiplies and adds in one step, so the last digit of its sums is not the same everywhere. *)
 let sum f a b = List.fold_left2 (fun sum x y -> sum +. f x y) 0. a b
 let dot = sum ( *. )
 let distance a b = Float.sqrt (sum (fun x y -> (x -. y) *. (x -. y)) a b)

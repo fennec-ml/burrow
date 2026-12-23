@@ -187,12 +187,12 @@ let of_ejson v big = value (Ejson.of_json (to_json v)) big
 
 (* ---- all of it ------------------------------------------------------------------------------------------- *)
 
-external category : string -> (int * int) list option = "burrow_category"
+external property : string -> (int * int) list option = "burrow_property"
 
 let () =
   Query.Calendar.now := (fun () -> Int64.of_float (to_float (meth (expr "Date") "now" [||])));
   Query.Calendar.zones := Zone.find;
-  Query.Pattern.categories := category;
+  Query.Pattern.properties := property;
   Array.iter
     (fun (name, f) -> set (expr "jsoo_exports") (text name) f)
     [| ("classes", Value.classes);

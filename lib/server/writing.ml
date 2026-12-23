@@ -23,22 +23,37 @@ let duplicate into ((spec : Key.spec), key) : Answer.error =
     why = Printf.sprintf "E11000 duplicate key error collection: %s%s dup key: %s%s" into.ns index (Shown.value value) (if clustered then " found value: {}" else "");
     more = [ ("keyPattern", spec.keys); ("keyValue", value) ] @ if clustered then [ ("foundValue", Bson.Document []) ] else [] }
 
-(* These are not about one statement: the time is over, somebody has ended the command, or the database takes nothing. *)
 let of_the_command = [ 50; 91; 112; 246; 251; 290; 11601; 14031 ]
+
+(* What was understood, and went wrong when it was done. *)
+exception While of string * exn
+
+(* No index for a text or a place, or a view: what is found before anything is done. *)
+let before_it = [ 27; 166; 291 ]
+
+let itself = function While (_, e) -> e | e -> e
+
+(* Only after a refusal [read] says, by reading the statement again, whether it was about that. *)
+let doing what ~read f =
+  let understood () = match read () with () -> true | exception Refused.Refused _ -> false in
+  try f () with Refused.Refused (code, _) as e when (not (List.mem code before_it)) && understood () -> raise (While (what, e))
 
 let invalid into doc : Answer.error =
   let rule = Option.bind (Engine.validation into.collection) Validation.rule in
   { code = Refused.failed_validation; why = "Document failed validation"; more = [ ("errInfo", Misfit.info ~rule:(Option.value ~default:(Bson.Document []) rule) doc) ] }
 
-let refusal into tx e =
+let rec refusal into tx e =
   match (e, Engine.clash tx, Engine.invalid tx) with
+  | While (what, e), _, _ ->
+    let told (e : Answer.error) = { e with why = Printf.sprintf "Plan executor error during %s :: caused by :: %s" what e.why } in
+    Option.map told (refusal into tx e)
   | Refused.Refused (11000, _), Some clash, _ -> Some (duplicate into clash)
   | Refused.Refused (121, _), _, Some doc -> Some (invalid into doc)
   | Refused.Refused (166, _), _, _ -> Some { code = 166; why = Printf.sprintf "Namespace %s is a view, not a collection" into.ns; more = [] }
   | e, _, _ -> ( match Answer.error e with Some e when not (List.mem e.code of_the_command) -> Some e | _ -> None)
 
 (* For a statement that is alone in its command: what it wrote before it was refused goes with the transaction. *)
-let explained into f tx = try f tx with e -> ( match refusal into tx e with Some e -> raise (Answer.Failed e) | None -> raise e)
+let explained into f tx = try f tx with e -> ( match refusal into tx e with Some e -> raise (Answer.Failed e) | None -> raise (itself e))
 
 (* ---- doing them ------------------------------------------------------------------------------------------- *)
 
@@ -50,14 +65,16 @@ let one (ask : Ask.t) tx state s =
   | Some did -> { state with outcome = { outcome with did = (s.index, did) :: outcome.did; again = s.index :: outcome.again } }
   | None -> (
     (* one that changes several documents can be refused after some of them *)
-    match if s.several && ask.place = None then Engine.part tx s.run else s.run tx with
-    | did ->
+    let run () =
+      match if s.several && ask.place = None then Engine.part tx s.run else s.run tx with
+      | did -> Ok did
+      | exception e -> ( match refusal s.into tx e with Some e -> Error e | None -> raise (itself e))
+    in
+    match Seen.statement ask.seen s.index run with
+    | Ok did ->
       let runs = if ask.retry = None then [] else Retries.add state.runs s.index did in
       { state with runs; outcome = { outcome with did = (s.index, did) :: outcome.did } }
-    | exception e -> (
-      match refusal s.into tx e with
-      | Some e -> { state with outcome = { outcome with errors = (s.index, e) :: outcome.errors } }
-      | None -> raise e))
+    | Error e -> { state with outcome = { outcome with errors = (s.index, e) :: outcome.errors } })
 
 (* While others wait to write, these make room for them. *)
 let turn = 0.02
@@ -93,10 +110,11 @@ let as_one (ask : Ask.t) into f =
   | Some place -> checked ask (explained into f) place.tx
   | None -> together ask ~alone:true into (explained into f)
 
-let alone ask s outcome =
-  match together ask s.into (explained s.into s.run) with
-  | did -> { outcome with did = (s.index, did) :: outcome.did }
-  | exception Answer.Failed e -> { outcome with errors = (s.index, e) :: outcome.errors }
+let alone (ask : Ask.t) s outcome =
+  let run () = match together ask s.into (explained s.into s.run) with did -> Ok did | exception Answer.Failed e -> Error e in
+  match Seen.statement ask.seen s.index run with
+  | Ok did -> { outcome with did = (s.index, did) :: outcome.did }
+  | Error e -> { outcome with errors = (s.index, e) :: outcome.errors }
 
 let before (ask : Ask.t) engine =
   match Ask.done_before ask engine with
@@ -152,7 +170,7 @@ let insert (ask : Ask.t) into index doc =
   let run tx =
     Running.step ask.running;
     only_outside ask into not_in_a_transaction;
-    ignore (Engine.insert into.engine ~tx ~make_id into.collection doc);
+    ignore (Engine.insert into.engine ~tx ?effort:(if Profiles.any ask.server.profiles then Some (Ask.effort ask) else None) ~make_id into.collection doc);
     inserted
   in
   { index; into; several = false; run }
@@ -170,8 +188,8 @@ type change = {
 
 (* what to look for and in which order; an index of a collection that is not there may be named *)
 let hinted into tx hint selector sort =
-  if hint = None || is_new ~tx into then (selector, sort)
-  else (Hint.within ~tx into.collection hint selector, Hint.order ~tx (Some into.collection) hint sort)
+  if hint = None || is_new ~tx into then (None, selector, sort)
+  else (Hint.name ~tx into.collection hint, Hint.within ~tx into.collection hint selector, Hint.order hint sort)
 
 let before_that check s = { s with run = (fun tx -> check (); s.run tx) }
 let is_pipeline = function Bson.Array _ -> true | _ -> false
@@ -186,6 +204,15 @@ let with_constants vars u =
     let constant (name, v) = Variables.check name; (name, ref v) in
     Some (List.map constant constants @ Option.value ~default:[] vars)
 
+let read_selector ?vars ?(sort = Bson.Document []) selector =
+  ignore (Sorter.compile sort);
+  Matcher.compile ?vars selector
+
+let read_update ?vars ?filters ~upsert ~sort selector change =
+  let selector = read_selector ?vars ~sort selector in
+  ignore (Modifier.compile ?vars ?filters change);
+  if upsert then Modifier.check_upsert selector
+
 let update (ask : Ask.t) into ~vars index u =
   Counts.add ask.server.counts Update 1;
   let make_id = made_id ask in
@@ -196,10 +223,13 @@ let update (ask : Ask.t) into ~vars index u =
       Refused.refuse 9 "multi update is not supported for replacement-style update";
     if u.filters <> [] && is_pipeline u.change then Refused.refuse 9 "arrayFilters may not be specified for pipeline-style updates";
     let vars = with_constants vars u and filters = if u.filters = [] then None else Some u.filters in
-    let within, sort = hinted into tx u.hint u.selector u.sort in
+    let hint, within, sort = hinted into tx u.hint u.selector u.sort in
     let selector = if u.upsert then u.selector else within in
+    let read () = read_update ?vars ?filters ~upsert:u.upsert ~sort u.selector u.change in
     let r =
-      Engine.update into.engine ~tx ~pace:(Ask.pace ask) into.collection ~multi:u.multi ~upsert:u.upsert ~sort ?filters ?vars ~make_id selector u.change
+      doing "update" ~read (fun () ->
+          Engine.update into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint into.collection ~multi:u.multi ~upsert:u.upsert ~sort ?filters ?vars
+            ~make_id selector u.change)
     in
     { n = (if r.upserted = None then r.matched else 1); modified = r.modified; upserted = r.upserted }
   in
@@ -210,8 +240,15 @@ let delete (ask : Ask.t) into ~vars index ~selector ~multi ~hint =
   let run tx =
     only_outside ask into (Refused.refuse 20 "Cannot remove from a capped collection in a multi-document transaction: %s");
     if multi then not_again ask "limit=0";
-    let selector, _ = hinted into tx hint selector (Document []) in
-    let n = Engine.remove into.engine ~tx ~pace:(Ask.pace ask) ~multi ?vars into.collection selector in
+    let hint, selector, sort = hinted into tx hint selector (Document []) and pace = Ask.pace ask and effort = Ask.effort ask in
+    let read () = ignore (read_selector ?vars selector) in
+    let n =
+      doing "delete" ~read @@ fun () ->
+      if multi || sort = Document [] then Engine.remove into.engine ~tx ~pace ~effort ?hint ~multi ?vars into.collection selector
+      else (* the first of them, or the last, as they lie *)
+        let _, _, r = Engine.find_and_modify into.engine ~tx ~pace ~effort ~sort ?vars into.collection selector `Remove in
+        r.matched
+    in
     { n; modified = 0; upserted = None }
   in
   { index; into; several = false; run }
@@ -327,10 +364,16 @@ let changed (ask : Ask.t) into vars tx =
   let flag = Fields.flag cmd and c = into.collection in
   let filters = match Fields.list cmd "arrayFilters" with [] -> None | l -> Some l in
   let query = Fields.object_ cmd "query" and projection = Projection.compile (Fields.object_ cmd "fields") in
-  let selector, sort = hinted into tx (Bson.get cmd "hint") query (Fields.object_ cmd "sort") in
+  let hint, selector, sort = hinted into tx (Bson.get cmd "hint") query (Fields.object_ cmd "sort") in
   let what = if flag "remove" then `Remove else `Update (changes_of "Update" (Bson.get cmd "update")) in
+  let read () =
+    match what with
+    | `Remove -> ignore (read_selector ?vars ~sort query)
+    | `Update change -> read_update ?vars ?filters ~upsert:(flag "upsert") ~sort query change
+  in
+  doing "findAndModify" ~read @@ fun () ->
   let before, after, r =
-    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~sort ~upsert:(flag "upsert") ?filters ?vars ~make_id:(made_id ask) c selector what
+    Engine.find_and_modify into.engine ~tx ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) ?hint ~sort ~upsert:(flag "upsert") ?filters ?vars ~make_id:(made_id ask) c selector what
   in
   let shown doc =
     let position = if Projection.positional projection then Matcher.position (Matcher.compile ?vars query) doc else None in
@@ -347,9 +390,9 @@ let changed (ask : Ask.t) into vars tx =
 let check_find_and_modify cmd =
   let flag = Fields.flag cmd in
   if flag "remove" then begin
-    if Fields.there cmd "update" then Refused.refuse 9 "Cannot specify both an update and remove=true";
-    if flag "upsert" then Refused.refuse 9 "Cannot specify both upsert=true and remove=true";
-    if flag "new" then Refused.refuse 9 "Cannot specify both new=true and remove=true; 'remove' always returns the deleted document"
+    if Fields.there cmd "update" then Refused.refuse 9 "Cannot specify both an 'update' and 'remove'=true";
+    if flag "upsert" then Refused.refuse 9 "Cannot specify both 'upsert'=true and 'remove'=true";
+    if flag "new" then Refused.refuse 9 "Cannot specify both 'new'=true and 'remove'=true; 'remove' always returns the deleted document"
   end
   else if Bson.get cmd "update" = None then Refused.refuse 9 "Either an update or remove=true must be specified"
 

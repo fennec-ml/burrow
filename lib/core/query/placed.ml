@@ -26,7 +26,7 @@ let cells : Geojson.t -> string list = function
   | At (x, y) -> raise (Geojson.No_place (Printf.sprintf "can't project geometry into spherical CRS: %s" (Bson.to_string (Array [ Float x; Float y ]))))
   | Figures figures ->
     let key ((cell : Cell.t), inside) = if cell.level = Cell.deepest then Cell.area (Cell.above cell (cell.level - 1)) ~inside:false else Cell.area cell ~inside in
-    List.sort_uniq String.compare (List.map key (Cover.cells Cell.sphere (Area.round figures) ~most:few))
+    List.sort_uniq String.compare (List.map key (Cover.cells Cell.sphere [ Area.round figures ] ~most:few))
 
 (* The elements of an array can be places beside it, as they are for a selector. *)
 let on_sphere (v : Bson.t) =

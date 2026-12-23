@@ -23,8 +23,8 @@ let range_of spec =
     | String _ -> refuse 5946802 "Bounds string must either be 'full' or 'partition'"
     | Array [ low; high ] ->
       let dates = is_date low && is_date high in
-      if not (dates || (Num.is_number low && Num.is_number high)) then refuse 5733406 "A bounding array must contain either both dates or both numeric types";
       if Bson.compare low high > 0 then refuse 5733402 "A bounding array must be an ascending array of either two dates or two numbers";
+      if not (dates || (Num.is_number low && Num.is_number high)) then refuse 5733406 "A bounding array must contain either both dates or both numeric types";
       if dates && unit = None then refuse 5733410 "A bounding array of dates must specify a unit";
       if (not dates) && unit <> None then refuse 5733409 "Numeric bounds may not have unit parameter";
       if not (dates || (same_kind low high && same_kind low step)) then refuse 5876900 "Upper bound, lower bound, and step must all have the same type";

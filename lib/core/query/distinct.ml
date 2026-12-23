@@ -1,5 +1,7 @@
 module Values = Set.Make (Bson)
 
+let path = Path.parse ~digits:true
+
 let values path docs =
   let one found doc =
     let found = ref found in

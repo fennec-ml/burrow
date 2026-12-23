@@ -53,12 +53,15 @@ let key ?vars (id : Bson.t) =
 
 let group ?vars (spec : Bson.t) =
   let fields = match spec with Document fields -> fields | _ -> refuse 15947 "a group's fields must be specified in an object" in
-  let ids, fields = List.partition (fun (name, _) -> name = "_id") fields in
-  let outputs = outputs ?vars fields in
-  match ids with
-  | [ (_, id) ] -> by (key ?vars id) outputs
-  | [] -> refuse 15955 "a group specification must include an _id"
-  | _ -> refuse 15948 "a group's _id may only be specified once"
+  (* in the order in which they stand, so that of several mistakes the first is found *)
+  let id = ref None in
+  let output (name, e) =
+    if name <> "_id" then Some (name, Accumulator.of_group ?vars (name, e))
+    else if Option.is_some !id then refuse 15948 "a group's _id may only be specified once"
+    else (id := Some (key ?vars e); None)
+  in
+  let outputs = Array.of_list (List.filter_map output fields) in
+  match !id with Some key -> by key outputs | None -> refuse 15955 "a group specification must include an _id"
 
 (* ---- $bucket ------------------------------------------------------------------------------ *)
 
@@ -93,7 +96,8 @@ let ascending bounds =
 let bucket ?vars spec =
   let o = read "$bucket" [ "groupBy"; "boundaries"; "default"; "output" ] spec ~wrong:40201 ~unknown:40197 in
   let by_ = need ~missing:40198 any o "groupBy" in
-  if not (is_computed by_) then refuse 40202 "The $bucket 'groupBy' field must be defined as a $-prefixed path or an expression";
+  if not (is_computed by_ || by_ = String "$") then refuse 40202 "The $bucket 'groupBy' field must be defined as a $-prefixed path or an expression";
+  let value = Expr.compile ?vars by_ in
   let bounds = Array.of_list (List.map (constant ?vars 40191) (need ~missing:40198 (list ~wrong:40200) o "boundaries")) in
   let last = Array.length bounds - 1 in
   if last < 1 then refuse 40192 "The $bucket 'boundaries' field must have at least 2 values";
@@ -101,7 +105,7 @@ let bucket ?vars spec =
   let within v = Bson.compare v bounds.(0) >= 0 && Bson.compare v bounds.(last) < 0 in
   let default = Option.map (constant ?vars 40195) (any o "default") in
   if Option.fold ~none:false ~some:within default then refuse 40199 "The $bucket 'default' field must be less than the lowest boundary or greater than or equal to the highest boundary";
-  let outputs = outputs ?vars (or_count (document ~wrong:40196 o "output")) and value = Expr.compile ?vars by_ in
+  let outputs = outputs ?vars (or_count (document ~wrong:40196 o "output")) in
   let rec below v low high =
     if high - low = 1 then bounds.(low)
     else
@@ -151,6 +155,7 @@ let bucket_auto ?vars spec : Flow.stage =
   let o = read "$bucketAuto" [ "groupBy"; "buckets"; "output"; "granularity" ] spec ~wrong:40240 ~unknown:40245 in
   let by_ = need ~missing:40246 any o "groupBy" in
   if not (is_computed by_) then refuse 40239 "The $bucketAuto 'groupBy' field must be defined as a $-prefixed path or an expression";
+  let value = Expr.compile ?vars by_ in
   let buckets =
     match Num.to_int64 (need ~missing:40246 (number ~wrong:40241) o "buckets") with
     | Some n when Int64.compare n 0L > 0 && Int64.compare n 2147483647L <= 0 -> Int64.to_int n
@@ -159,7 +164,7 @@ let bucket_auto ?vars spec : Flow.stage =
   in
   let output = document ~wrong:40244 o "output" in
   let fields = or_count (if output = Some (Document []) then None else output) in
-  let outputs = outputs ?vars fields and in_turn = Array.of_list (List.map in_turn fields) and value = Expr.compile ?vars by_ in
+  let outputs = outputs ?vars fields and in_turn = Array.of_list (List.map in_turn fields) in
   let round = Option.map Granularity.find (string ~wrong:40261 o "granularity") in
   Flow.gather (fun () ->
       let docs = ref [] in

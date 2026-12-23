@@ -3,7 +3,9 @@ open Bson
 exception Impossible of string
 
 let system_error = function
-  | Unix.Unix_error (e, _, _) | Eio.Io (Eio.Exn.X (Eio_unix.Unix_error (e, _, _)), _) -> Some e
+  | Unix.Unix_error (e, _, _) -> Some e
+  | Eio.Io ((Eio.Exn.X from | Eio.Net.E (Connection_failure (Refused from)) | Eio.Fs.E (Not_found from | Permission_denied from)), _) -> (
+    match from with Eio_unix.Unix_error (e, _, _) -> Some e | _ -> None)
   | _ -> None
 
 (* Not every C library has these words, by which programs know that they have to try another port. *)
@@ -13,11 +15,14 @@ let with_permissions permissions f =
   let before = Unix.umask (lnot permissions land 0o777) in
   Fun.protect ~finally:(fun () -> ignore (Unix.umask before)) f
 
+let socket_file directory port = Printf.sprintf "%s/mongodb-%d.sock" directory port
+
 let start log server ~net (settings : Settings.t) =
   let tls = Option.map Certificates.server settings.tls in
-  let plain_too = match settings.tls with Some tls -> tls.plain_too | None -> false in
   let say ?severity id message fields = Log.say log ?severity "NETWORK" id ~context:"listener" message fields in
-  let on address =
+  let on (address : Eio.Net.Sockaddr.stream) =
+    (* nobody listens between the two ends of a socket in the file system *)
+    let plain_too = match (address, settings.tls) with `Unix _, _ -> true | `Tcp _, Some tls -> tls.plain_too | `Tcp _, None -> false in
     let named address = [ ("address", String (Burrow_server.shown address)) ] in
     match Burrow_server.listen server ~net ?tls ~plain_too address with
     | reached -> say 23015 "Listening on" (named reached); Some reached
@@ -36,6 +41,7 @@ let start log server ~net (settings : Settings.t) =
       | [] -> say ~severity:Warning 23021 "Unable to resolve the address of a host" [ ("host", String name) ]; port
   in
   let port = List.fold_left host settings.port settings.hosts in
-  let file (directory, permissions) = with_permissions permissions (fun () -> ignore (on (`Unix (Printf.sprintf "%s/mongodb-%d.sock" directory port)))) in
+  let file (directory, permissions) = with_permissions permissions (fun () -> ignore (on (`Unix (socket_file directory port)))) in
   Option.iter file settings.socket;
-  say 23016 "Waiting for connections" [ ("port", Int port); ("ssl", String (if tls = None then "off" else "on")) ]
+  say 23016 "Waiting for connections" [ ("port", Int port); ("ssl", String (if tls = None then "off" else "on")) ];
+  port

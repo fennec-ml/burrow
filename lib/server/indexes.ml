@@ -10,12 +10,12 @@ let on_id c =
     let index = List.assoc "clusteredIndex" (Kind.options kind) in
     [ Bson.Document (Bson.fields index @ [ ("clustered", Bson.Bool true) ]) ]
   | Series _ | View _ -> []
-  | Ordinary | Capped _ -> [ of_id ]
+  | Ordinary | Capped _ -> if Engine.name c = Kind.profile then [] else [ of_id ]
 
 let described c = on_id c @ List.map (fun spec -> Bson.Document (Key.description spec)) (Engine.indexes c)
 
 (* the documents themselves are not counted *)
-let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with Ordinary | Capped _ -> 1 | Clustered _ | Series _ | View _ -> 0
+let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with Ordinary | Capped _ -> List.length (on_id c) | Clustered _ | Series _ | View _ -> 0
 
 (* ---- making them -------------------------------------------------------------------------------------- *)
 
@@ -120,7 +120,8 @@ let build (ask : Ask.t) e c (spec : Key.spec) =
     Refused.refuse 263 "Cannot create new indexes on existing collection %s in a multi-document transaction." (Ask.namespace ask name);
   (* of these all documents are looked at before others write again *)
   if spec.unique && not known then Writing.as_one ask (Writing.into ask name) (fun tx -> Engine.create_index e ~tx ~pace c spec)
-  else Engine.create_index e ?tx ~pace c spec
+  else Engine.create_index e ?tx ~pace c spec;
+  if not known then Index_uses.made ask.server.uses ~collection:(Engine.uuid c) spec.name
 
 let create (ask : Ask.t) =
   let name = Ask.to_write ask (Ask.collection ask) in
@@ -190,9 +191,28 @@ let drop (ask : Ask.t) =
 
 let change_fields = Fields.(make [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth); ("forceNonUnique", Truth) ])
 
-let flags = [ "unique"; "prepareUnique"; "forceNonUnique" ]
+(* MongoDB makes one unique in two steps, the first of which Burrow does not have. *)
+let check_unique d (spec : Key.spec) =
+  let given option = if Fields.there d option then Some (Fields.flag d option) else None in
+  if given "unique" = Some false then Refused.refuse 2 "Cannot make index non-unique";
+  if given "forceNonUnique" = Some false then Refused.refuse 2 "'forceNonUnique: false' is not supported";
+  if given "unique" = Some true && not spec.unique then
+    Refused.refuse 72 "Cannot make index unique with 'prepareUnique=false'. Run collMod to set it first.";
+  if given "prepareUnique" = Some true && not spec.unique then Ask.refuse_option "prepareUnique";
+  if given "forceNonUnique" = Some true && spec.unique then Ask.refuse_option "forceNonUnique"
 
-(* What there is to be changed, and what is said of it. *)
+let check_change d (spec : Key.spec) =
+  let on_id = spec.name = "_id_" in
+  if on_id && Fields.flag d "hidden" then Refused.refuse 2 "can't hide _id index";
+  check_unique d spec;
+  match Fields.number d "expireAfterSeconds" with
+  | Some _ when on_id -> Refused.refuse 72 "the _id field does not support TTL indexes"
+  | Some _ when List.compare_length_with spec.fields 1 <> 0 -> Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
+  | _ -> ()
+
+let longest = 0x7fffffff
+
+(* what changes of it, and what is said of that *)
 let change ask c d =
   let is =
     match (Fields.text d "name", Fields.object_opt d "keyPattern") with
@@ -201,22 +221,22 @@ let change ask c d =
     | Some _, Some _ -> Refused.refuse 72 "Cannot specify both key pattern and name."
     | None, None -> Refused.refuse 72 "Must specify either index name or key pattern."
   in
-  let seconds = Option.map (min 0x7fffffff) (Fields.number d "expireAfterSeconds") in
-  let hidden = if Fields.there d "hidden" then Some (Fields.flag d "hidden") else None in
-  if seconds = None && hidden = None && not (List.exists (Fields.there d) flags) then
+  if not (List.exists (Fields.there d) [ "expireAfterSeconds"; "hidden"; "unique"; "prepareUnique"; "forceNonUnique" ]) then
     Refused.refuse 72 "no expireAfterSeconds, hidden, unique, or prepareUnique field";
-  List.iter (fun flag -> if Fields.flag d flag then Ask.refuse_option flag) flags;
-  if List.exists (fun n -> n < 0) (Option.to_list seconds) then Refused.refuse 72 "TTL index 'expireAfterSeconds' option cannot be less than 0";
+  let expiry = Option.map (min longest) (Fields.number d "expireAfterSeconds") in
+  if Option.fold ~none:false ~some:(fun n -> n < 0) expiry then Refused.refuse 72 "TTL index 'expireAfterSeconds' option cannot be less than 0";
   match List.find_opt is (Key.id :: Engine.indexes c) with
   | None ->
     let what = match Fields.text d "name" with Some name -> name | None -> Shown.value (Fields.object_ d "keyPattern") in
     Refused.refuse 27 "cannot find index %s for ns %s" what (Ask.namespace ask (Engine.name c))
-  | Some { name = "_id_"; _ } ->
-    if seconds <> None then Refused.refuse 72 "the _id field does not support TTL indexes" else Refused.refuse 2 "can't hide _id index"
   | Some spec ->
-    let changes name shown was now = (match was with None -> [] | Some v -> [ (name ^ "_old", shown v) ]) @ [ (name ^ "_new", shown now) ] in
-    let long n = Bson.Int64 (Int64.of_int n) and bool b = Bson.Bool b in
-    let expiry = Option.map (fun n -> (("expireAfterSeconds", long n), changes "expireAfterSeconds" long (Option.map int_of_float spec.expire_after) n)) seconds in
-    let hiding = Option.bind hidden (fun b -> if b = spec.hidden then None else Some (("hidden", bool b), changes "hidden" bool (Some spec.hidden) b)) in
-    let all = Option.to_list expiry @ Option.to_list hiding in
-    ((if all = [] then [] else [ ("index", Bson.Document (("name", Bson.String spec.name) :: List.map fst all)) ]), List.concat_map snd all)
+    check_change d spec;
+    let long n = Bson.Int64 (Int64.of_int n) in
+    let of_expiry seconds =
+      let was = Option.fold ~none:[] ~some:(fun was -> [ ("expireAfterSeconds_old", long (int_of_float was)) ]) spec.expire_after in
+      (("expireAfterSeconds", Bson.Int seconds), was @ [ ("expireAfterSeconds_new", long seconds) ])
+    in
+    let of_hidden hidden = (("hidden", Bson.Bool hidden), [ ("hidden_old", Bson.Bool spec.hidden); ("hidden_new", Bool hidden) ]) in
+    let hidden = if Fields.there d "hidden" && Fields.flag d "hidden" <> spec.hidden then [ of_hidden (Fields.flag d "hidden") ] else [] in
+    let changes, answers = List.split (Option.to_list (Option.map of_expiry expiry) @ hidden) in
+    ((if changes = [] then [] else [ ("index", Bson.Document (("name", String spec.name) :: changes)) ]), List.concat answers)

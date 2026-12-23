@@ -12,7 +12,9 @@ type t = {
   key_file : string option;
   replica_set : string option;
   slow_ms : int;
+  profiling : Burrow_server.profiling;
   parameters : (string * string) list;
+  test_commands : bool;
   log : log;
   fork : bool;
   pid_file : string option;
@@ -105,12 +107,26 @@ let directory given =
   | None | Some ("wiredTiger" | "burrow") -> Some (Option.value ~default:"/data/db" (text given "storage.dbPath"))
   | Some other -> refuse 2 "Cannot start server with an unknown storage engine: %s" other
 
+let profiling given =
+  let key name = "operationProfiling." ^ name in
+  let sample_rate = match List.assoc_opt (key "slowOpSampleRate") given with Some v -> Option.value ~default:1. (Bson.as_float v) | None -> 1. in
+  if sample_rate < 0. || sample_rate > 1. then refuse 2 "%s must be from 0.0 to 1.0" (key "slowOpSampleRate");
+  let filter_of text =
+    match Ejson.of_string_opt text with Some (Document _ as filter) -> filter | _ -> refuse 2 "%s must be a document in JSON" (key "filter")
+  in
+  let what = one_of given (key "mode") ~default:`Nothing [ ("off", `Nothing); ("slowOp", `Slow); ("all", `All) ] in
+  match Burrow_server.profiling ~sample_rate ?filter:(Option.map filter_of (text given (key "filter"))) what with
+  | profiling -> profiling
+  | exception Query.Refused.Refused (code, why) -> refuse code "%s: %s" (key "filter") why
+
 let effect_of (key, _) =
   match Options.by_key key with
   | Some { use = Idle why; _ } -> Some (key, why)
   | Some { use = Refused why; names; _ } -> refuse 72 "Burrow does not have the option %s: %s" (match names with name :: _ -> "--" ^ name | [] -> key) why
   | Some { use = Used; _ } -> None
   | None -> if String.starts_with ~prefix:"systemLog.component." key then Some (key, Options.about_mongod) else None
+
+let is_given t key = List.fold_left (fun v name -> Option.bind v (fun v -> Bson.get v name)) (Some t.given) (String.split_on_char '.' key) <> None
 
 (* some settings have a parameter for the time after the start as well *)
 let parameter (key, v) =
@@ -121,10 +137,13 @@ let parameter (key, v) =
   | key, String value when String.starts_with ~prefix key -> Some (String.sub key (String.length prefix) (String.length key - String.length prefix), value)
   | _ -> None
 
+let is_for_tests (name, _) = name = "enableTestCommands"
+
 let of_given given =
   let given = if flag given "net.bindIpAll" then ("net.bindIp", Bson.String "*") :: List.filter (fun (key, _) -> not (List.mem key [ "net.bindIp"; "net.bindIpAll" ])) given else given in
   let without_effect = List.filter_map effect_of given and key_file = text given "security.keyFile" in
   let login_needed = one_of given "security.authorization" ~default:(key_file <> None) [ ("enabled", true); ("disabled", false) ] in
+  let for_tests, parameters = List.partition is_for_tests (List.filter_map parameter given) in
   let fork = flag given "processManagement.fork" and log = log given in
   if fork && log.file = None then refuse 2 "--fork has to be used with --logpath";
   let socket =
@@ -135,7 +154,8 @@ let of_given given =
   { directory = directory given; port = between given "net.port" 0 65535 ~default:27017; hosts = hosts given; socket;
     most_connections = between given "net.maxIncomingConnections" 5 max_int ~default:1_000_000; tls = tls given; login_needed; key_file;
     replica_set = (match text given "replication.replSet" with Some name -> Some name | None -> text given "replication.replSetName");
-    slow_ms = between given "operationProfiling.slowOpThresholdMs" (-1) max_int ~default:100; parameters = List.filter_map parameter given; log; fork;
+    slow_ms = between given "operationProfiling.slowOpThresholdMs" (-1) max_int ~default:100; profiling = profiling given; parameters;
+    test_commands = List.exists (fun (_, value) -> not (List.mem value [ "0"; "false" ])) for_tests; log; fork;
     pid_file = text given "processManagement.pidFilePath"; time_zones = text given "processManagement.timeZoneInfo"; given = nested given; without_effect }
 
 (* as [--auth --noauth] does; the last of several [-v] counts *)

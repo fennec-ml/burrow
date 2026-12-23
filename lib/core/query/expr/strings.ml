@@ -30,7 +30,6 @@ let concat op env terms =
   match texts terms with l -> str (String.concat "" l) | exception Exit -> Null
 
 let changed f = unary (fun op v -> str (f (text op v)))
-let sign n = int (if n < 0 then -1 else if n > 0 then 1 else 0)
 let any_case = binary (fun op a b -> let a = String.uppercase_ascii (text op a) in sign (String.compare a (String.uppercase_ascii (text op b))))
 let length code f = unary (fun op v -> match v with String s -> int (f s) | v -> needs code op "a string" v)
 
@@ -146,18 +145,17 @@ let replace ~all c =
   let what = need c 51748 "find" parts in
   let by = need c 51747 "replacement" parts in
   let places = prepared [ what ] (fun env -> places c.op (value env what)) in
-  let text code t env = match value env t with String _ as v -> v | v when nothing v -> Null | v -> needs code c.op "strings" v in
+  let check code v = match v with Bson.String _ -> () | v -> if not (nothing v) then needs code c.op "strings" v in
   Computed
     (fun env ->
-      let input = text 10503904 input env in
-      let is_given =
-        match value env what with
-        | String _ | Regex _ -> true
-        | v -> if nothing v then false else needs 10503903 c.op "a string or a regular expression to find" v
-      in
-      match (input, text 10503902 by env) with
-      | String s, String by when is_given ->
-        str (replaced s (match places env s with first :: _ when not all -> [ first ] | l -> l) by)
+      let input = value env input in
+      let what = value env what in
+      let by = value env by in
+      check 10503904 input;
+      (match what with Regex _ -> () | v -> check 10503903 v);
+      check 10503902 by;
+      match (input, by) with
+      | String s, String by when not (nothing what) -> str (replaced s (match places env s with first :: _ when not all -> [ first ] | l -> l) by)
       | _ -> Null)
 
 (* ---- trimming --------------------------------------------------------------------------- *)
@@ -166,7 +164,7 @@ let blanks = "\000\t\n\011\012\r \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\
 
 let trimmed ~left ~right chars s =
   let is_one first last =
-    if last = first + 1 then String.contains chars s.[first]
+    if last = first + 1 then Text.has chars s.[first]
     else Text.index chars (String.sub s first (last - first)) ~from:0 ~until:(String.length chars) >= 0
   in
   let rec first i = if left && i < String.length s && is_one i (Text.next s i) then first (Text.next s i) else i in
@@ -180,7 +178,9 @@ let trim ~left ~right c =
   combine c [ input; chars ] (fun env ->
       match value env input with
       | String s -> (
-        match value env chars with String chars -> str (trimmed ~left ~right chars s) | v when nothing v -> Null | v -> needs 50700 c.op "a string as 'chars'" v)
+        match value env chars with
+        | String chars -> str (trimmed ~left ~right chars s)
+        | v -> if nothing v then Null else needs 50700 c.op "a string as 'chars'" v)
       | v when nothing v -> Null
       | v -> needs 50699 c.op "a string" v)
 

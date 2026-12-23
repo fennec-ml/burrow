@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "cell.h"
 #include "compare.h"
 
 /* ---- bytes ---------------------------------------------------------------------------------- */
@@ -120,6 +121,7 @@ static bytes behind_text(bytes p, bytes end, uint8_t turn) {
 
 static bytes behind_tag(int tag, bytes p, bytes end, uint8_t turn) {
   size_t size = 0;
+  if (tag >= 0x20) return end - p >= CELL - 1 ? p + CELL - 1 : NULL;
   switch (tag) {
     case 1: case 2: case 3: case 16: break; /* all there is of its type */
     case 4: {

@@ -1,9 +1,9 @@
 open Query
 
-(* what drivers and tools expect of a server that has the commands and stages that are here *)
-let version = "8.0.0"
-let wire_version = 25
-let compatibility = "8.0"
+(* of the MongoDB that the answers are compared with *)
+let version = "8.3.0"
+let wire_version = 28
+let compatibility = "8.3"
 let largest_document = 16 * 1024 * 1024
 let largest_batch = 100_000
 let started = Unix.gettimeofday ()
@@ -88,18 +88,3 @@ let fail_point (ask : Ask.t) =
   match ask.server.failing with
   | Some failing -> Failing.configure failing ask.cmd
   | None -> Refused.refuse 59 "no such command: '%s'" ask.name
-
-(* ---- commands that are slow ------------------------------------------------------------------------------------- *)
-
-let profile_fields = Fields.[ ("profile", Number); ("slowms", Number); ("sampleRate", Number); ("filter", Any) ]
-let usual_slow_ms = 100
-
-(* They go to who made the endpoint, not into a collection. *)
-let profile (ask : Ask.t) =
-  let tuning = ask.server.tuning in
-  (match Fields.number ask.cmd "profile" with
-   | Some (1 | 2) -> Refused.refuse 72 "Burrow has no profiler: what is slower than slowms goes to the log"
-   | _ -> ());
-  let was = Option.value ~default:usual_slow_ms tuning.slow_ms in
-  Option.iter (fun ms -> tuning.slow_ms <- Some ms) (Fields.number ask.cmd "slowms");
-  Answer.values [ ("was", Int 0); ("slowms", Int was); ("sampleRate", Float 1.) ]

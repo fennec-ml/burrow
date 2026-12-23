@@ -63,10 +63,16 @@ let rec free_ports n =
   | ports -> ports
   | exception Unix.Unix_error ((EADDRINUSE | EACCES), _, _) -> free_ports n
 
-(* one that fails is noticed after a second, and not after ten as usual *)
+(* in memory if it can be, as for Mongod: three servers wait for the disk a lot when they start *)
+let temp_dir () =
+  let room = {|[ -w /dev/shm ] && [ "$(df -Pk /dev/shm | awk 'NR == 2 { print $4 }')" -gt 1000000 ]|} in
+  Filename.temp_dir "three-" "" ~temp_dir:(if Sys.command room = 0 then "/dev/shm" else Filename.get_temp_dir_name ())
+
+(* One that fails is noticed after a second, and not after ten as usual. A write is safe when two have it in memory, for never more
+   than one is killed: so it does not wait for three disks. *)
 let start () =
   Random.self_init ();
-  let dir = Filename.temp_dir "three-" "" in
+  let dir = temp_dir () in
   let member port =
     let m = { port; data = Filename.concat dir (string_of_int port); pid = 0; life = Unix.stdin } in
     Unix.mkdir m.data 0o700;
@@ -77,11 +83,12 @@ let start () =
   let configuration =
     d
       [ ("_id", s "three"); ("members", Bson.array (List.mapi (fun n m -> d [ ("_id", i n); ("host", s (host m)) ]) t.members));
-        ("settings", d [ ("electionTimeoutMillis", i 1000); ("heartbeatIntervalMillis", i 200) ]) ]
+        ("writeConcernMajorityJournalDefault", Bson.bool false);
+        ("settings", d [ ("electionTimeoutMillis", i 1000); ("heartbeatIntervalMillis", i 200); ("heartbeatTimeoutSecs", i 1) ]) ]
   in
-  List.iter (fun m -> ignore (await (fun () -> Some (ask m [ ("ping", i 1) ])))) t.members;
-  (* on a busy computer the answer takes longer than anyone waits for it *)
-  (try ignore (ask (List.hd t.members) [ ("replSetInitiate", configuration) ]) with Client.Unreachable _ -> ());
+  List.iter (fun m -> await (fun () -> ignore (ask m [ ("ping", i 1) ]); Some ())) t.members;
+  (* on a busy machine the answer can come too late, and then it is done already *)
+  await (fun () -> match ask (List.hd t.members) [ ("replSetInitiate", configuration) ] with _ -> Some () | exception Query.Refused.Refused (23, _) -> Some ());
   ignore (primary t);
   t
 

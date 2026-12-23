@@ -57,6 +57,7 @@ let%test_unit "an error ends it" =
       ignore (a (plus 1 @ first x 2));
       is "what cannot be read" "code" (i 40415) (a (("find", s "c") :: ("nonsense", yes) :: next x 2));
       is "or cannot be done there" "code" (i 263) (a (("count", s "c") :: next x 2));
+      is "or is asked of another version" "code" (i 347) (a (find [] @ (("apiVersion", s "1") :: next x 2)));
       is "changes nothing" "ok" (i 1) (a ~db:"admin" (commit @ next x 2));
       check "and it is all there" (n_of here 1 = Some 1))
 
@@ -140,7 +141,12 @@ let%test_unit "cursors" =
       check_eq "and to its moment" ~show:string_of_int ~expected:303 ~got:(List.length (batch first_) + List.length (batch rest));
       let open_ = a (find [] @ first x 2) in
       ignore (a ~db:"admin" (abort @ next x 2));
-      is "ends with it" "code" (i 43) (a [ ("getMore", cursor open_); ("collection", s "c"); ("lsid", x) ]))
+      is "ends with it" "code" (i 43) (a [ ("getMore", cursor open_); ("collection", s "c"); ("lsid", x) ]);
+      let ops = l (List.init 3 (fun n -> d [ ("insert", i 0); ("document", d [ ("_id", i (n + 2000)) ]) ])) and one = ("cursor", d [ ("batchSize", i 1) ]) in
+      let wrote = a ~db:"admin" ([ ("bulkWrite", i 1); ("ops", ops); ("nsInfo", l [ d [ ("ns", s "t.c") ] ]); one ] @ first x 3) in
+      let rest = a ~db:"admin" ([ ("getMore", cursor wrote); ("collection", s "$cmd.bulkWrite") ] @ next x 3) in
+      check_eq "or is of what it did, asked in another database" ~show:string_of_int ~expected:2 ~got:(List.length (batch rest));
+      is "and ends nothing" "ok" (i 1) (a ~db:"admin" (commit @ next x 3)))
 
 let%test_unit "the end of a session" =
   with_two (fun _ a b here ->

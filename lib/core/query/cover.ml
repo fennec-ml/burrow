@@ -55,8 +55,12 @@ let side (frame : Cell.frame) (area : Area.t) (cell : Cell.t) =
     let nearest, farthest = on_sphere { x = a.(0); y = a.(1); z = a.(2) } cell.face u v half in
     between ~nearest ~farthest ~least:(sqrt a.(3)) ~most:(sqrt a.(4))
 
-let cells frame area ~most =
-  let add cell (found, border) = match side frame area cell with Outside -> (found, border) | Inside -> ((cell, true) :: found, border) | Border -> (found, cell :: border) in
+let side frame areas cell =
+  let both a b = match (a, b) with Outside, _ | _, Outside -> Outside | Inside, Inside -> Inside | _ -> Border in
+  List.fold_left (fun known area -> if known = Outside then Outside else both known (side frame area cell)) Inside areas
+
+let cells ?from frame areas ~most =
+  let add cell (found, border) = match side frame areas cell with Outside -> (found, border) | Inside -> ((cell, true) :: found, border) | Border -> (found, cell :: border) in
   (* [n] are found, or wait to be divided, the largest first *)
   let rec divide n found = function
     | [], [] -> found
@@ -67,6 +71,12 @@ let cells frame area ~most =
         let inside, border = List.fold_left (fun all part -> add part all) ([], []) (Cell.parts cell) in
         divide (n - 1 + List.length inside + List.length border) (inside @ found) (rest, border @ later)
   in
-  let found, border = List.fold_left (fun all face -> add face all) ([], []) (Cell.faces frame) in
+  let found, border =
+    match from with
+    | None -> List.fold_left (fun all face -> add face all) ([], []) (Cell.faces frame)
+    | Some cells ->
+      let inside, border = List.partition snd cells in
+      (inside, List.sort (fun (a : Cell.t) (b : Cell.t) -> Int.compare a.level b.level) (List.map fst border))
+  in
   let found = divide (List.length found + List.length border) found (border, []) in
   List.sort (fun (a, _) (b, _) -> String.compare (Cell.first a) (Cell.first b)) found

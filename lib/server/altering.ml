@@ -17,6 +17,12 @@ let check_rule c options =
   | _ -> ()
   | exception Refused.Refused (code, why) -> Refused.refuse code "Parsing of collection validator failed :: caused by :: %s" why
 
+(* It is for making an index unique, which only one can be here that is already. *)
+let check_dry_run = function
+  | None -> Refused.refuse 72 "dry run mode requires an valid index modification."
+  | Some index when Fields.flag index "unique" -> ()
+  | Some _ -> Refused.refuse 72 "dry run mode requires an index modification with unique: true."
+
 let change (ask : Ask.t) =
   let cmd = ask.cmd and name = Ask.collection ask in
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns does not exist" in
@@ -24,14 +30,16 @@ let change (ask : Ask.t) =
   (match Kind.changed (Engine.kind c) (Document given) with View view when given <> [] -> Creating.check_view ask name view | _ -> ());
   Creating.without_images cmd;
   Creating.check_levels ask;
-  let of_the_collection = List.filter (fun (name, _) -> not (List.mem name of_an_index)) given in
-  check_rule c (Document of_the_collection);
   let index = Fields.object_opt cmd "index" in
-  if Fields.flag cmd "dryRun" then
-    Refused.refuse 72 (if index = None then "dry run mode requires an valid index modification." else "dry run mode requires an index modification with unique: true.");
-  let index, said = match index with None -> ([], []) | Some d -> Indexes.change ask c d in
-  if of_the_collection @ index <> [] then Engine.modify e c (Document (index @ of_the_collection));
-  Answer.values said
+  if name = Kind.profile && Fields.there cmd "validator" then
+    Refused.refuse 72 "Document validators not allowed on system collection %s with UUID %s" (Ask.namespace ask name) (Shown.uuid (Engine.uuid c));
+  let of_index, answer = Option.fold ~none:([], []) ~some:(Indexes.change ask c) index in
+  if Fields.flag cmd "dryRun" then check_dry_run index;
+  let of_the_collection = List.filter (fun (name, _) -> not (List.mem name of_an_index)) given in
+  check_rule c (Bson.Document of_the_collection);
+  let changes = of_index @ of_the_collection in
+  if changes <> [] then Engine.modify e c (Document changes);
+  Answer.values answer
 
 (* ---- into capped ones -------------------------------------------------------------------------------------- *)
 

@@ -56,6 +56,11 @@ let rec plant ~filter ~conflict operator above steps there =
 
 let add ~filter ~conflict operator name steps t = alter compare_names name (plant ~filter ~conflict operator [ name ] steps) t
 
+let rec apart = function
+  | Fields { named; matched = None } ->
+    List.concat_map (fun (name, tree) -> List.map (fun tree -> Fields { named = [ (name, tree) ]; matched = None }) (apart tree)) named
+  | tree -> [ tree ]
+
 let rec positional t =
   let rec inside = function
     | Leaf _ -> false

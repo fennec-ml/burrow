@@ -17,11 +17,12 @@ type change = {
   reads : string list option;  (** the top-level fields that the result depends on, but for those that are kept with all others *)
 }
 
-val change : ?vars:Expr.vars -> string -> Bson.t -> change option
-(** [$project], [$set], [$addFields], [$unset], [$replaceRoot] and [$replaceWith]; [None] for the others. *)
+val change : ?vars:Expr.vars -> ?late:bool -> string -> Bson.t -> change option
+(** [$project], [$set], [$addFields], [$unset], [$replaceRoot] and [$replaceWith]; [None] for the others. For [late] see
+    {!Expr.compile}. *)
 
 val update : ?vars:Expr.vars -> Bson.t list -> Bson.t -> Bson.t
-(** An update given as a pipeline, which has only these. *)
+(** An update given as a pipeline, which has only these. It computes nothing before it has a document. *)
 
 (** {2 More of them, or fewer} *)
 
@@ -37,7 +38,3 @@ val sort : Bson.t -> string list * (int option -> Flow.stage)
 (** With the paths that it sorts by. *)
 
 val sample : Bson.t -> Flow.stage
-
-val geo_near : ?vars:Expr.vars -> ?indexes:Key.spec list -> Bson.t -> Bson.t * (int option -> Flow.stage)
-(** With a selector for the documents that count. If the spec has no [key], the only one of the [indexes] that is for places tells
-    where these are; it is looked for when the stage is made. *)

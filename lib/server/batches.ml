@@ -4,9 +4,9 @@ open Query
 (* a reply holds 16 MB and a little more *)
 let most_bytes = 16 * 1024 * 1024
 
-let reply ~id ~ns ~first ?(more = []) ?(seen = []) docs : Answer.t =
+let reply ~id ~ns ~first ?(more = []) ?(as_of = []) docs : Answer.t =
   let batch = ((if first then "firstBatch" else "nextBatch"), Codec.Raws docs) in
-  [ ("cursor", Parts ((batch :: more) @ Answer.values ([ ("id", Bson.Int64 id); ("ns", String ns) ] @ seen))) ]
+  [ ("cursor", Parts ((batch :: more) @ Answer.values ([ ("id", Bson.Int64 id); ("ns", String ns) ] @ as_of))) ]
 
 (* as many as fit, but one at least *)
 let cut ~docs rest =
@@ -25,7 +25,7 @@ let through ask from stages ~docs over =
   let rec go n used made =
     if n >= docs || used > most_bytes || Engine.at_end from then over @ List.rev made
     else
-      let some = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) from (min at_a_time (docs - n)) in
+      let some = Engine.next ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) from (min at_a_time (docs - n)) in
       let some = encode (Aggregate.run stages (List.to_seq some)) in
       go (n + List.length some) (used + size some) (List.rev_append some made)
   in
@@ -36,11 +36,11 @@ let next ask (source : Cursors.source) ~docs ~wait =
   match source with
   | Found _ | Piped _ | Tail _ | Ready _ when docs = 0 -> ([], false, [])
   | Found cursor ->
-    let some = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) cursor ~docs ~bytes:most_bytes in
+    let some = Engine.next_encoded ?tx:(Ask.tx ask) ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) cursor ~docs ~bytes:most_bytes in
     (some, Engine.at_end cursor, [])
   | Tail t ->
     let look () =
-      match Engine.next_encoded ~pace:(Ask.pace ask) t.from ~docs ~bytes:most_bytes with [] when not (Engine.at_end t.from) -> None | some -> Some some
+      match Engine.next_encoded ~pace:(Ask.pace ask) ~effort:(Ask.effort ask) t.from ~docs ~bytes:most_bytes with [] when not (Engine.at_end t.from) -> None | some -> Some some
     in
     let some = match look () with None when wait > 0. -> Running.waiting ask.running (fun () -> t.look_again ~seconds:wait look) | some -> some in
     (Option.value ~default:[] some, Engine.at_end t.from, [])
@@ -71,22 +71,26 @@ let keep (ask : Ask.t) ~ns ~no_timeout source =
   | Int64 id ->
     Option.iter (fun key -> ignore (Session.get ask.server.sessions key)) ask.session;
     let transaction = Option.bind ask.place (fun _ -> Fields.long ask.cmd "txnNumber") in
-    Cursors.add cursors ~id ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~no_timeout ~left:(left ask source) source;
+    Cursors.add cursors ~id ~ns ~owner:ask.peer.owner ?session:ask.session ?transaction ?snapshot:ask.snapshot ~asked:ask.cmd ~no_timeout
+      ~left:(left ask source) source;
     id
   | _ -> invalid_arg "Batches: a cursor without a number"
 
-(* It was understood, and went wrong when it was done. That a cursor has lost its place is not about what it does. *)
+(* a cursor has lost its place, or found no way to begin *)
+let before_it = [ 136; 175; 291; 51174; 51175 ]
+
+(* It was understood, and went wrong when it was done. *)
 let during what f =
   let told why = Printf.sprintf "Executor error during %s :: caused by :: %s" what why in
   try f () with
-  | Refused.Refused (code, why) when code <> 175 && code <> 136 -> Refused.refuse code "%s" (told why)
+  | Refused.Refused (code, why) when not (List.mem code before_it) -> Refused.refuse code "%s" (told why)
   | Answer.Failed e -> raise (Answer.Failed { e with why = told e.why })
 
 let first (ask : Ask.t) ~ns ?(only = false) ?(no_timeout = false) ~docs source =
   let what = if ask.name = "find" then "find command: " else ask.name ^ " command on namespace: " in
   let some, ended, more = during (what ^ ns) (fun () -> next ask source ~docs ~wait:0.) in
   let id = if ended || only then 0L else keep ask ~ns ~no_timeout source in
-  reply ~id ~ns ~first:true ~more ~seen:(Ask.seen ask) some
+  reply ~id ~ns ~first:true ~more ~as_of:(Ask.as_of ask) some
 
 let of_cursor_option (ask : Ask.t) = Option.value ~default:usual (Fields.number (Fields.object_ ask.cmd "cursor") "batchSize")
 let all ask ~ns docs = first ask ~ns ~docs:(of_cursor_option ask) (Ready { rest = encode docs })
@@ -114,12 +118,6 @@ let same_place (ask : Ask.t) name (c : Cursors.cursor) =
     | Some n, None -> Refused.refuse 50741 "Cannot run getMore on cursor %Ld, which was created in transaction %Ld, without a txnNumber" c.id n
     | _ -> ())
 
-(* these are looked at before the cursor is *)
-let wait_asked (ask : Ask.t) =
-  match Option.bind (Bson.get ask.cmd "maxTimeMS") (Fields.exact "maxTimeMS") with
-  | Some ms when ms > 0x7fffffff -> Refused.refuse 2 "BSON field 'maxTimeMS' value must be <= 2147483647, actual value '%d'" ms
-  | ms -> Option.map (fun ms -> float_of_int ms /. 1000.) ms
-
 (* What was read and not sent would be missing in the next batch, so there is none after an error. *)
 let or_end (ask : Ask.t) (c : Cursors.cursor) f =
   match Ask.within ask c.snapshot f with
@@ -130,12 +128,20 @@ let or_end (ask : Ask.t) (c : Cursors.cursor) f =
     | Some e, Changes _ -> raise (Answer.Failed (Answer.labelled (Labels.of_stream e.code) e))
     | _ -> raise e)
 
+(* these are looked at before the cursor is *)
+let wait_asked (ask : Ask.t) =
+  match Option.bind (Bson.get ask.cmd "maxTimeMS") (Fields.exact "maxTimeMS") with
+  | Some ms when ms > 0x7fffffff -> Refused.refuse 2 "BSON field 'maxTimeMS' value must be <= 2147483647, actual value '%d'" ms
+  | ms -> Option.map (fun ms -> float_of_int ms /. 1000.) ms
+
 let get_more (ask : Ask.t) =
   let id = Option.get (Fields.long ask.cmd "getMore") and asked = wait_asked ask in
   let name = Ask.collection_name ask (Bson.get ask.cmd "collection") in
   let docs = match Fields.number ask.cmd "batchSize" with None | Some 0 -> max_int | Some n -> n in
   Cursors.using ask.server.cursors ~owner:ask.peer.owner ~running:ask.running id (fun c ->
       same_place ask name c;
+      Stable.check_same ask.cmd ~by:"the cursor-creating command" (Stable.asked c.asked);
+      Seen.goes_on ask.seen c.asked;
       Running.limit ask.running c.left;
       let waits = match c.source with Changes _ | Tail { waits = true; _ } -> true | Found _ | Piped _ | Tail _ | Ready _ -> false in
       let wait =
@@ -150,7 +156,7 @@ let get_more (ask : Ask.t) =
           let some, ended, more = during "getMore" (fun () -> next ask c.source ~docs ~wait) in
           Cursors.spend c (Running.worked ask.running);
           if ended then Cursors.remove ask.server.cursors c;
-          reply ~id:(if ended then 0L else id) ~ns:c.ns ~first:false ~more ~seen:(Ask.seen ask) some))
+          reply ~id:(if ended then 0L else id) ~ns:c.ns ~first:false ~more ~as_of:(Ask.as_of ask) some))
 
 let kill = Fields.[ ("cursors", List) ]
 

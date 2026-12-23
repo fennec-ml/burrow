@@ -25,6 +25,9 @@ type centre = {
 }
 (** What [$near] is given: a point, how to measure and between which distances. *)
 
+val is_measured_on : plane:bool -> centre -> bool
+(** Whether an index on a plane, or else one on the earth, can say what is near. *)
+
 val centre : all:(string * Bson.t) list -> string * Bson.t -> centre
 (** From [$near] or [$nearSphere] and its operand; [all] are the operators beside it. A plain pair is on the plane with [$near]
     and on the sphere with [$nearSphere]. *)
@@ -33,3 +36,4 @@ val nearest : centre -> Path.t -> Bson.t -> float * Bson.t
 (** How far the nearest place in a field of a document is, and which it is; infinite if there is none. *)
 
 val is_in_range : centre -> float -> bool
+(** A little more is in range, so that a distance that was found is a bound that has the same place in it, whoever measures it. *)

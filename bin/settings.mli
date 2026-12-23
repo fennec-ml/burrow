@@ -22,7 +22,9 @@ type t = {
   key_file : string option;
   replica_set : string option;
   slow_ms : int;
+  profiling : Burrow_server.profiling;
   parameters : (string * string) list;
+  test_commands : bool;  (** clients may make commands fail *)
   log : log;
   fork : bool;
   pid_file : string option;
@@ -35,6 +37,12 @@ exception Refused of int * string
 (** What cannot be, with MongoDB's number for it. *)
 
 val usual_log : log
+
+val everywhere : string list
+(** The hosts of [--bind_ip_all]. *)
+
+val is_given : t -> string -> bool
+(** Whether somebody chose this option, by its key, as in [is_given settings "net.bindIp"]. *)
 
 val of_command_line : Command_line.t -> t
 (** Reads the file that it names.

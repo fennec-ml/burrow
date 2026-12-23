@@ -1,20 +1,22 @@
 open Refused
 
-type t = { stage : string; fields : (string * Bson.t) list }
+type t = { stage : string; fields : (string * Bson.t) list; null_is_none : bool }
 type 'a reader = t -> string -> 'a option
 
 let read ?(wrong = 14) ?(unknown = 40415) stage known (spec : Bson.t) =
   match spec with
   | Document fields ->
     List.iter (fun (name, _) -> if not (List.mem name known) then refuse unknown "%s has no option '%s'" stage name) fields;
-    { stage; fields }
+    { stage; fields; null_is_none = unknown = 40415 }
   | _ -> refuse wrong "%s must be given an object, not %s" stage (Schema.type_name spec)
 
 let any o name = Bson.field name o.fields
 
 let typed expected f ?(wrong = 14) o name =
-  let check v = match f v with Some _ as found -> found | None -> refuse wrong "%s: '%s' must be %s, not %s" o.stage name expected (Schema.type_name v) in
-  Option.bind (any o name) check
+  match any o name with
+  | None -> None
+  | Some Null when o.null_is_none -> None
+  | Some v -> ( match f v with Some _ as found -> found | None -> refuse wrong "%s: '%s' must be %s, not %s" o.stage name expected (Schema.type_name v))
 
 let string ?wrong = typed "a string" (function Bson.String s -> Some s | _ -> None) ?wrong
 let bool ?wrong = typed "true or false" (function Bson.Bool b -> Some b | _ -> None) ?wrong
@@ -27,8 +29,8 @@ let need ?(missing = 40414) reader o name =
   match reader o name with Some v -> v | None -> refuse missing "%s needs '%s'" o.stage name
 
 let paths o name =
-  let path = function Bson.String path -> path | _ -> refuse 14 "%s: '%s' must be strings" o.stage name in
-  List.map path (Option.value ~default:[] (list o name))
+  let path = function Bson.String path -> Some path | Null when o.null_is_none -> None | _ -> refuse 14 "%s: '%s' must be strings" o.stage name in
+  List.filter_map path (Option.value ~default:[] (list o name))
 
 let at_paths paths =
   List.fold_left (fun spec path -> Path.put (Path.names path) (Bson.String ("$" ^ path)) spec) (Bson.Document []) paths
@@ -39,10 +41,19 @@ let selector ?vars spec =
   t
 
 let constant ?vars code e =
+  let compiled = Expr.compile ?vars e in
   if Expr.fields e <> Some [] then refuse code "%s must be a constant" (Bson.to_string e);
-  Expr.run (Expr.compile ?vars e) (Document [])
+  Expr.run compiled (Document [])
 
-let or_null reader o name = if any o name = Some Bson.Null then None else reader o name
+let check_collection stage name =
+  if name = "" || name.[0] = '.' then refuse 73 "%s: '%s' is no name for a collection" stage name
+
+let rec mentions names (v : Bson.t) =
+  match v with
+  | String s -> String.starts_with ~prefix:"$$" s && List.mem (Path.top (String.sub s 2 (String.length s - 2))) names
+  | Array l -> List.exists (mentions names) l
+  | Document fields -> List.exists (fun (_, v) -> mentions names v) fields
+  | _ -> false
 
 type lets = { vars : Expr.vars; bind : Bson.t -> unit }
 
