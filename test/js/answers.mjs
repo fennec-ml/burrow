@@ -82,7 +82,7 @@ const indexed = (docs, fields) => {
 };
 
 // a collection does not sort what it looks up by its _id alone, and may not refuse the sort then; an array knows nothing of that
-const inArray = (q) => (Object.keys(q.q ?? {}).join() === "_id" ? { ...q, sort: {} } : q);
+const inArray = (q) => (Object.keys(q.q ?? {}).join() === "_id" && typeof q.q._id === "number" ? { ...q, sort: {} } : q);
 
 const finding = (topic, name, indexes) => {
   const bare = db.collection(name), quick = indexed(documents[name], indexes);
