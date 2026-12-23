@@ -1,6 +1,6 @@
 exception Malformed of string
 
-type message = { id : int; command : Bson.t; size : int; old : bool; no_reply : bool }
+type message = { id : int; command : Bson.t; size : int; old : bool; no_reply : bool; goes_on : bool }
 
 let malformed why = raise (Malformed why)
 let op_msg = 2013
@@ -14,9 +14,13 @@ let text s at =
   | Some end_ -> (String.sub s at (end_ - at), end_ + 1)
   | None -> malformed "a text without an end"
 
+let has_checksum = 1
+let more_to_come = 2
+let exhaust_allowed = 0x10000
+
 let msg s =
-  let flags = int32 s header in
-  let checksum = flags land 1 <> 0 in
+  let is flag = int32 s header land flag <> 0 in
+  let checksum = is has_checksum in
   let end_ = String.length s - if checksum then 4 else 0 in
   let rec sections at command beside =
     if at >= end_ then (command, beside)
@@ -35,7 +39,7 @@ let msg s =
   in
   match sections (header + 4) None [] with
   | Some (Document fields), beside ->
-    { id = int32 s 4; command = Document (fields @ List.rev beside); size = String.length s; old = false; no_reply = flags land 2 <> 0 }
+    { id = int32 s 4; command = Document (fields @ List.rev beside); size = String.length s; old = false; no_reply = is more_to_come; goes_on = is exhaust_allowed }
   | _ -> malformed "a message without a command"
 
 let query s =
@@ -43,7 +47,7 @@ let query s =
   let command = Bson.fields (fst (Codec.decode_at s (at + 8))) in
   let db = match String.index_opt collection '.' with Some i -> String.sub collection 0 i | None -> collection in
   let command = if List.mem_assoc "$db" command then command else command @ [ ("$db", Bson.String db) ] in
-  { id = int32 s 4; command = Document command; size = String.length s; old = true; no_reply = false }
+  { id = int32 s 4; command = Document command; size = String.length s; old = true; no_reply = false; goes_on = false }
 
 let length s = if String.length s < 4 then malformed "a message without a length" else int32 s 0
 
@@ -73,13 +77,19 @@ let message ~op ~id ~to_ ~before parts =
   List.iteri (fun i n -> Bytes.set_int32_le bytes (4 * i) (Int32.of_int n)) [ length; id; to_; op ];
   (bytes, length)
 
-let reply m parts =
+(* each answers the one before it *)
+let reply m ?(nth = 0) ?(more = false) parts =
+  let id = nth + 1 and to_ = if nth = 0 then m.id else nth in
   if m.old then begin
-    let bytes, length = message ~op:op_reply ~id:0 ~to_:m.id ~before:before_old parts in
+    let bytes, length = message ~op:op_reply ~id ~to_ ~before:before_old parts in
     Bytes.set_int32_le bytes (header + before_old - 4) 1l;
     (bytes, length)
   end
-  else message ~op:op_msg ~id:0 ~to_:m.id ~before:before_document parts
+  else begin
+    let bytes, length = message ~op:op_msg ~id ~to_ ~before:before_document parts in
+    if more then Bytes.set_int32_le bytes header (Int32.of_int more_to_come);
+    (bytes, length)
+  end
 
 let request ~id command =
   let bytes, length = message ~op:op_msg ~id ~to_:0 ~before:before_document (List.map (fun (name, v) -> (name, Codec.Value v)) (Bson.fields command)) in

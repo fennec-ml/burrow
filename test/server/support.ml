@@ -19,14 +19,22 @@ let directory () =
   at_exit (fun () -> if Sys.file_exists dir then remove dir);
   dir
 
-type server = { databases : Burrow.Databases.t; connect : ?login:string * string -> unit -> Client.t; events : Event.t list ref; env : Eio_unix.Stdenv.base }
+type server = {
+  databases : Burrow.Databases.t;
+  connect : ?login:string * string -> unit -> Client.t;
+  events : Event.t list ref;
+  env : Eio_unix.Stdenv.base;
+  finish : unit -> unit;
+}
 
 let start ~env ~sw ?(dir = directory ()) ?users ?read_only ?max_message_bytes ?replica_set ?test_commands () =
   let net = Eio.Stdenv.net env in
   let databases = Burrow.Databases.at ~sw ~durability:No_sync (Filename.concat dir "data") in
   let addr = `Unix (Filename.concat dir "s") and events = ref [] in
-  Burrow_server.serve ~sw ~net ~addr ?users ?read_only ?max_message_bytes ?replica_set ?test_commands ~slow_ms:10_000 ~on_event:(fun e -> events := e :: !events) databases;
-  { databases; connect = (fun ?login () -> Client.connect ~sw ~net ?login addr); events; env }
+  let on_event e = events := e :: !events in
+  let server = Burrow_server.make ~sw ?users ?read_only ?max_message_bytes ?replica_set ?test_commands ~slow_ms:10_000 ~on_event databases in
+  Burrow_server.listen server ~net addr;
+  { databases; connect = (fun ?login () -> Client.connect ~sw ~net ?login addr); events; env; finish = (fun () -> Burrow_server.finish server) }
 
 let with_server ?dir ?users ?read_only ?max_message_bytes ?replica_set ?test_commands f =
   Eio_main.run @@ fun env ->

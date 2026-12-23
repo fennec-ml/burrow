@@ -142,7 +142,7 @@ let get_more (ask : Ask.t) =
       or_end ask c (fun ask ->
           Option.iter Failing.more ask.server.failing;
           let some, ended, more = during "getMore" (fun () -> next ask c.source ~docs ~wait) in
-          Cursors.spend c (Unix.gettimeofday () -. Running.since ask.running);
+          Cursors.spend c (Running.worked ask.running);
           if ended then Cursors.remove ask.server.cursors c;
           reply ~id:(if ended then 0L else id) ~ns:c.ns ~first:false ~more ~seen:(Ask.seen ask) some))
 

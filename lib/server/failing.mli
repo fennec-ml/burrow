@@ -19,7 +19,8 @@ type t
 exception Closed
 (** Instead of an answer the connection ends. *)
 
-val make : unit -> t
+val make : topology:Bson.t -> t
+(** @param topology goes with errors that say that a server is no primary any more, so that a driver sees that they are not true *)
 
 val configure : t -> Bson.t -> Answer.t
 (** [configureFailPoint]. *)

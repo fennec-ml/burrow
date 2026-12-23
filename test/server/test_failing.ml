@@ -40,7 +40,9 @@ let%test_unit "commands are refused, as often as asked, with the labels that go 
       is "the next does not, by whatever name" "code" (i 112) (answer modify);
       is "the labels can be given" "errorLabels" (label "mine") (answer modify);
       ignore (point (s "off"));
-      is "over" "ok" (Bson.Float 1.) (answer modify))
+      is "over" "ok" (Bson.Float 1.) (answer modify);
+      ignore (point once ~data:[ commands [ "count" ]; ("errorCode", i 10107) ]);
+      is "a driver sees that it is the primary all the same" "topologyVersion" (get "topologyVersion" (answer [ ("hello", i 1) ])) (answer count))
 
 let%test_unit "a connection is lost before a command, or after a write" =
   with_failing (fun _ ~ask ~answer ~point ->

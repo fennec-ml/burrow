@@ -18,6 +18,7 @@ type kind =
   | Count  (** a number that is not negative *)
   | Long  (** a 64-bit integer and nothing else *)
   | Bytes
+  | Id  (** an ObjectId *)
   | Object
   | List
   | Part of t  (** an object with fields of its own *)

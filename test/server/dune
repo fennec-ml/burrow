@@ -8,6 +8,7 @@
   test_mongosh
   test_replication
   test_snapshots
+  test_streams
   test_transactions)
  (package burrow)
  (flags
