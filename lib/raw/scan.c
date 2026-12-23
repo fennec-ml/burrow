@@ -376,6 +376,10 @@ static value raw_of(heap *h, const item *i) {
   return v;
 }
 
+item item_of(value v) {
+  return (item){ { Long_val(Field(v, 1)), (void *)Long_val(Field(v, 0)) }, { Long_val(Field(v, 3)), (void *)Long_val(Field(v, 2)) }, Bool_val(Field(v, 4)) };
+}
+
 value raw_list(const item *items, uint32_t n) {
   CAMLparam0();
   CAMLlocal1(list);

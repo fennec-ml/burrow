@@ -420,6 +420,12 @@ let toward t nodes (near : Matcher.near) i =
       Some ((c.exact, begins, at, known), { index = i; begins = ranges; beside = c.scan.values; frame = spec.frame; points; again = c.scan.once; certain = c.exact })
   | _ -> None
 
+let by_nearest ?instead way = { scans = []; nearest = Some way; merged = false; sorted = true; loose = false; exact = true; whole = false; instead }
+
+let towards t selector i =
+  let nodes = Facts.conjuncts (Matcher.simplified selector) in
+  match Option.bind (Matcher.near selector) (fun near -> toward t nodes near i) with Some ((_, true, _, _), way) -> Some (by_nearest way) | _ -> None
+
 (* The nearest documents first, and if there are not enough among the first of them another index can know better which ones match. *)
 let from_near_to_far t nodes (near : Matcher.near) ~wanted =
   let ways = List.filter_map (toward t nodes near) t.indexes in
@@ -427,18 +433,17 @@ let from_near_to_far t nodes (near : Matcher.near) ~wanted =
   match List.sort (fun (a, _) (b, _) -> compare b a) (List.filter (fun ((_, begins, _, _), _) -> begins) ways) with
   | [] -> search t nodes [] ~reading:true ~wanted:max_int
   | (_, way) :: _ ->
-    let nearest instead = { scans = []; nearest = Some way; merged = false; sorted = true; loose = false; exact = true; whole = false; instead } in
-    if way.certain then nearest None
+    if way.certain then by_nearest way
     else
       let others = { t with indexes = List.filter (fun i -> not (is_of_places t i)) t.indexes } in
       let other = search others nodes [] ~reading:true ~wanted:max_int in
       let read scan = t.estimate scan * match scan.source with Records -> t.costs.lying | Entries _ -> t.costs.fetched in
       let most = List.fold_left (fun n scan -> n + read scan) 0 other.scans in
-      if wanted < most / t.costs.fetched then nearest (Some (most / t.costs.fetched, other))
+      if wanted < most / t.costs.fetched then by_nearest way ~instead:(most / t.costs.fetched, other)
       else if wanted < max_int then other
       else
         let there = candidate t (Facts.of_nodes nodes) (Entries way.index) (t.about way.index) ~partly:true ~given:(fun _ -> false) in
-        if Option.value there.scan.expected ~default:0 * t.costs.fetched <= most then nearest None else other
+        if Option.value there.scan.expected ~default:0 * t.costs.fetched <= most then by_nearest way else other
 
 let choose t selector order ~reading ~wanted =
   let nodes = Facts.conjuncts (Matcher.simplified selector) and sort = Sorter.fields order in

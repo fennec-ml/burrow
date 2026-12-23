@@ -47,17 +47,17 @@ let%test_unit "documents are decoded alike" =
           same "in part" ~expected:(Codec.decode_fields wanted bytes) ~got:(Raw.decode ~only:wanted raw))
         (List.combine docs found))
 
-let%test_unit "selectors say the same [budget 10s: it asks a million times]" =
-  Random.init 2;
+(* a hundred questions about each fifty documents; one of so many can be left to OCaml *)
+let agree ~rounds ~document ~selector ~of_ =
   let unsure = ref 0 and asked = ref 0 in
   with_table (fun txn table ->
-      for _ = 1 to 200 do
+      for _ = 1 to rounds do
         L.clear txn table;
-        let docs = List.init 50 (fun _ -> Random_bson.document 3) in
+        let docs = List.init 50 (fun _ -> document ()) in
         List.iteri (fun n d -> L.put txn table (key n) (Codec.encode d)) docs;
         let docs = List.map Raw.decode (all txn table ()) in
         for _ = 1 to 100 do
-          let selector = Random_bson.selector 2 in
+          let selector = selector () in
           match Query.Matcher.compile selector with
           | exception Query.Refused.Refused _ -> ()
           | m ->
@@ -73,7 +73,23 @@ let%test_unit "selectors say the same [budget 10s: it asks a million times]" =
               docs
         done
       done);
-  check (Printf.sprintf "%d of %d left to OCaml" !unsure !asked) (!unsure * 10 < !asked)
+  check (Printf.sprintf "%d of %d left to OCaml" !unsure !asked) (!unsure * of_ < !asked)
+
+let%test_unit "selectors say the same [budget 10s: it asks a million times]" =
+  Random.init 2;
+  agree ~rounds:200 ~document:(fun () -> Random_bson.document 3) ~selector:(fun () -> Random_bson.selector 2) ~of_:10
+
+let%test_unit "so do places" =
+  Random.init 5;
+  let towns = Random_places.towns 3 in
+  let at () = Random_places.somewhere towns in
+  let asked ?(field = "p") on_what () = Bson.doc [ (field, on_what (at ())) ] in
+  let place ~points () = Bson.doc [ ("n", Random_bson.document 2); ("p", Random_places.place ~points (at ())) ] in
+  let several () = Bson.doc [ ("p", Bson.array (Random_places.some 3 (place ~points:true))) ] in
+  agree ~rounds:20 ~document:(place ~points:true) ~selector:(asked Random_places.on_earth) ~of_:20;
+  agree ~rounds:20 ~document:(place ~points:true) ~selector:(asked Random_places.on_map_only) ~of_:20;
+  agree ~rounds:10 ~document:(place ~points:false) ~selector:(asked Random_places.on_earth) ~of_:3;
+  agree ~rounds:10 ~document:several ~selector:(asked ~field:"p.p" Random_places.on_earth) ~of_:20
 
 (* ranges of keys that are asked in any way, against a list *)
 let%test_unit "scans" =
