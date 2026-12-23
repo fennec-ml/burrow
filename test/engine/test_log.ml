@@ -274,8 +274,9 @@ let%test_unit "a replica leaves it to the other database to do something" =
       index ~expire_after:0. source s [ ("at", up) ];
       List.iter (insert source s) (List.init 3000 (( + ) 10));
       let dir = directory () in
-      (* the copy is made while an index is *)
-      Eio.Fiber.both (fun () -> index source s [ ("n", up); ("_id", down) ]) (fun () -> Engine.backup source dir);
+      (* the copy is made while an index is, which cannot go on in a transaction of somebody else *)
+      let copy () = Engine.together source ~alone:true (fun _ -> Engine.backup source dir) in
+      Eio.Fiber.both (fun () -> index source s [ ("n", up); ("_id", down) ]) copy;
       Eio.Switch.run (fun sw ->
           using ~sw ~dir (fun copy ->
               let r = Replica.create copy and c = Engine.collection copy "t" in
