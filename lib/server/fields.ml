@@ -9,6 +9,7 @@ type kind =
   | Count
   | Long
   | Bytes
+  | Time
   | Id
   | Object
   | List
@@ -16,9 +17,13 @@ type kind =
   | Each of kind
   | Not_null of kind
 
-and t = { kinds : kind Named.t; needed : string list; others : bool }
+(* with a bit for each, to see which have come already *)
+and t = { kinds : (int * kind) Named.t; needed : string list; others : bool }
 
-let make ?(needed = []) ?(others = false) fields = { kinds = Named.of_list fields; needed; others }
+let make ?(needed = []) ?(others = false) fields =
+  { kinds = Named.of_list (List.mapi (fun i (name, kind) -> (name, ((if i < 62 then 1 lsl i else 0), kind))) fields); needed; others }
+
+let kind t name = Option.map snd (Named.find_opt t.kinds name)
 
 let not_null = List.map (fun (name, kind) -> (name, Not_null kind))
 
@@ -30,15 +35,16 @@ let is_number : Bson.t -> bool = function Int _ | Int64 _ | Float _ | Decimal128
 let is_negative v = match Bson.as_float v with Some f -> f <= -1. | None -> false
 
 let rec check_in t path fields =
-  List.iter
-    (fun (name, v) ->
-      match Named.find t.kinds name with
-      | kind -> be kind path name v
-      | exception Not_found -> if not t.others then Refused.refuse 40415 "BSON field '%s.%s' is an unknown field." path name)
-    fields;
-  let there name =
-    match List.assoc_opt name fields with None -> false | Some Bson.Null -> Named.find_opt t.kinds name = Some Any | Some _ -> true
+  let one seen (name, v) =
+    match Named.find t.kinds name with
+    | bit, kind ->
+      if seen land bit <> 0 then Refused.refuse 40413 "BSON field '%s.%s' is a duplicate field" path name;
+      be kind path name v;
+      seen lor bit
+    | exception Not_found -> if t.others then seen else Refused.refuse 40415 "BSON field '%s.%s' is an unknown field." path name
   in
+  ignore (List.fold_left one 0 fields);
+  let there name = match List.assoc_opt name fields with None -> false | Some Bson.Null -> kind t name = Some Any | Some _ -> true in
   List.iter (fun name -> if not (there name) then missing path name) t.needed
 
 and be kind path name (v : Bson.t) =
@@ -48,7 +54,7 @@ and be kind path name (v : Bson.t) =
   | Not_null _, Null -> wrong " 'bool'"
   | Not_null kind, v -> be kind path name v
   | _, Null -> ()
-  | Any, _ | Text, String _ | Flag, Bool _ | Truth, Bool _ | Long, Int64 _ | Bytes, Binary _ | Id, Object_id _ | Object, Document _ | List, Array _ -> ()
+  | Any, _ | Text, String _ | Flag, Bool _ | Truth, Bool _ | Long, Int64 _ | Bytes, Binary _ | Time, Timestamp _ | Id, Object_id _ | Object, Document _ | List, Array _ -> ()
   | Part t, Document fields -> check_in t (path ^ "." ^ name) fields
   | Each kind, Array l ->
     let path = path ^ "." ^ name in
@@ -65,6 +71,7 @@ and be kind path name (v : Bson.t) =
   | Flag, _ -> wrong " 'bool'"
   | Long, _ -> wrong " 'long'"
   | Bytes, _ -> wrong " 'binData'"
+  | Time, _ -> wrong " 'timestamp'"
   | Id, _ -> wrong " 'objectId'"
   | (Object | Part _), _ -> wrong " 'object'"
   | (List | Each _), _ -> wrong " 'array'"
@@ -73,7 +80,7 @@ and be kind path name (v : Bson.t) =
 
 let check t name = function
   | Bson.Document ((first, v) :: fields) ->
-    (match (Named.find_opt t.kinds first, v) with
+    (match (kind t first, v) with
      | None, _ | Some Any, _ -> ()
      | Some _, Null -> missing name first
      | Some kind, _ -> be kind name first v);

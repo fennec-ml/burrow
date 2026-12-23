@@ -63,6 +63,9 @@ let log log (e : Burrow_server.Event.t) =
       @ given "originatingCommand" brief origin @ Option.fold ~none:[] ~some:examined plan
       @ given "nreturned" (fun n -> Int n) returned @ Option.fold ~none:[] ~some:failure error
       @ [ ("remote", String e.peer); ("durationMillis", Int (int_of_float (seconds *. 1000.))) ])
+  | Unfit { ns; document; why; taken } ->
+    say ~severity:Warning "STORAGE" (if taken then 20294 else 7488700) (if taken then "Document would fail validation" else "Document failed validation")
+      [ ("namespace", String ns); ("document", brief document); ("errInfo", why) ]
   | Failed { command; db; error = e } ->
     say ~severity:Error "COMMAND" 5 "A command went wrong, which is a mistake in Burrow"
       [ ("command", String command); ("db", String db); ("error", String (error e)) ]

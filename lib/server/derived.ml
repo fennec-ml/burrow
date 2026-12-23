@@ -32,7 +32,7 @@ let read_log (ask : Ask.t) ?vars ~backwards ~skip ~limit ~fields selector : Curs
         | Some entry -> (
           match Aggregate.run stages (Seq.return entry) with
           | [ _ ] when !skip > 0 -> decr skip; go docs room all
-          | [ shown ] -> decr left; let shown = Codec.encode shown in go (docs - 1) (room - String.length shown) (shown :: all)
+          | [ shown ] -> decr left; let shown = Limits.encode_made shown in go (docs - 1) (room - String.length shown) (shown :: all)
           | _ -> go docs room all)
     in
     go docs Batches.most_bytes []
@@ -50,7 +50,12 @@ let described (ask : Ask.t) name =
   else (("options", Bson.doc []) :: more) @ [ ("idIndex", Indexes.of_id) ]
 
 let sizes (ask : Ask.t) name =
-  if Ask.is_log ask name then Some (Kind.capped (reach ask).bytes, Oplog_reader.size ask.server.databases) else None
+  let weigh (sizes : Engine.sizes) doc = { sizes with documents = sizes.documents + 1; weight = sizes.weight + Codec.length doc } in
+  match name with
+  | "system.views" when views ask <> [] ->
+    Some (Kind.ordinary, List.fold_left weigh { documents = 0; weight = 0; exact = true; bytes = 0; index_bytes = [] } (List.map (view ask) (views ask)))
+  | _ when Ask.is_log ask name -> Some (Kind.capped (reach ask).bytes, Oplog_reader.size ask.server.databases)
+  | _ -> None
 
 let documents ask name stages =
   match name with
@@ -68,7 +73,7 @@ let find ask ?vars name ~sort ?(skip = 0) ?(limit = 0) ~fields selector : Cursor
   if Ask.is_log ask name && (sort = Bson.Document [] || Hint.is_natural sort) then
     let backwards = Bson.get_int sort "$natural" = Some (-1) in
     read_log ask ?vars ~backwards ~skip ~limit:(if limit = 0 then max_int else limit) ~fields selector
-  else Ready { rest = List.map Codec.encode (run ask ?vars name (Aggregate.of_find ~sort ~skip ~limit ~fields selector)) }
+  else Ready { rest = List.map Limits.encode_made (run ask ?vars name (Aggregate.of_find ~sort ~skip ~limit ~fields selector)) }
 
 let drop ask name =
   if Ask.is_log ask name then Refused.refuse 5255000 "can't drop live oplog while replicating";

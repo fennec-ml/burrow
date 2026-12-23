@@ -9,7 +9,7 @@ val described : Ask.t -> string -> (string * Bson.t) list
 (** What [listCollections] says of one. *)
 
 val sizes : Ask.t -> string -> (Kind.t * Engine.sizes) option
-(** Of the log. *)
+(** What [collStats] and others say of the one with this name, if there is such a one. *)
 
 val find :
   Ask.t -> ?vars:Query.Expr.vars -> string -> sort:Bson.t -> ?skip:int -> ?limit:int -> fields:Bson.t -> Bson.t -> Cursors.source

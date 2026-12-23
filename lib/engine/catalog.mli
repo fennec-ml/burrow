@@ -1,8 +1,10 @@
 (** Which collections and indexes there are, on disk and in memory, and the transaction that everything else works in. *)
 
+type table
+
 type index = {
   spec : Query.Key.spec;
-  table : Store.db;  (** the encoded key and the document's id, to that id *)
+  table : table;  (** the encoded key and the document's id, to that id; see {!to_read} *)
   number : int;  (** of the table *)
   mutable arrays : int list;
       (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
@@ -63,8 +65,11 @@ type +'m work = {
   mutable hint : hint option;
   mutable clash : (Query.Key.spec * Bson.t list) option;  (** what the last duplicate was one of: the index and its key *)
   mutable invalid : Bson.t option;  (** the last document that the validation did not take *)
+  mutable misfit : (Bson.t -> unit) option;  (** who wants to know of those that it took all the same *)
   mutable unchecked : bool;  (** documents are written without validation *)
   mutable verbatim : bool;  (** empty timestamps in them stay empty *)
+  mutable written : int;  (** documents, since somebody has read *)
+  mutable gathered : (index * Filling.t) list;  (** see {!val:gathered} *)
 }
   constraint 'm = [< `R | `W ]
 
@@ -87,6 +92,24 @@ val changed_much : [ `W ] work -> collection -> unit
 val table : _ work -> collection -> Store.db option
 val kind : _ work -> collection -> Kind.t
 val usable : _ work -> index -> bool
+
+(** {2 Entries of indexes that wait}
+
+    Where many documents are written one after the other, their entries are not put into the index one by one, where each would
+    look for its place from the root. They wait until somebody reads or the transaction ends, and go there in the order of their
+    keys. *)
+
+val gathered : [ `W ] work -> index -> Filling.t
+(** Where they wait. *)
+
+val settle : _ work -> unit
+(** Now they are there. This writes, so it comes before a scan is opened and not while one goes on. *)
+
+val to_read : _ work -> index -> Store.db
+(** @raise Invalid_argument if some still wait *)
+
+val to_write : index -> Store.db
+(** For whoever puts entries there himself. None may be waiting. *)
 
 val fresh : t -> _ Store.txn -> bool
 (** Whether the catalog is still as this one, or another process has changed it. *)
@@ -130,15 +153,6 @@ val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> un
 val set_images : t -> [ `W ] work -> collection -> bool -> unit
 val set_kind : t -> [ `W ] work -> collection -> Kind.t -> unit
 
-val options : collection -> Kind.t -> (string * Bson.t) list
-(** Its validation and its images, and those of a kind, as [create] has them. *)
-
-val images : string
-(** The name of the option. *)
-
-val has_images : Bson.t -> bool
-(** Whether such options ask for that. *)
-
 val set_uuid : [ `W ] work -> collection -> string -> unit
 (** Before it is made. *)
 
@@ -154,6 +168,9 @@ val set_tally : t -> [ `W ] work -> collection -> tally -> unit
 
 val add_index : t -> [ `W ] work -> collection -> Query.Key.spec -> ready:bool -> index
 (** Empty. What is written from now on goes into it. If it is to be [ready], it is so for others once the transaction is on disk. *)
+
+val empty_index : t -> [ `W ] work -> collection -> index -> index
+(** The same one with nothing in it, to be filled again before the transaction ends. *)
 
 val drop_index : t -> [ `W ] work -> collection -> index -> unit
 val set_ready : t -> [ `W ] work -> collection -> index -> unit

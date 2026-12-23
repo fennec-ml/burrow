@@ -124,7 +124,7 @@ let rec read place name (spec : Bson.t) : Pipeline.t =
     | "$out" | "$merge" -> ignore (Output.read ~vars name spec); []
     | "$documents" | "$collStats" | "$indexStats" | "$planCacheStats" | "$changeStream" | "$changeStreamSplitLargeEvent" -> []
     | "$currentOp" | "$listSessions" | "$listLocalSessions" | "$queryStats" | "$querySettings" -> refuse 73 "%s is not about a collection" name
-    | _ -> refuse 31082 "%s needs a search engine" name)
+    | _ -> refuse 31082 "%s needs a search index, and those are a part of MongoDB Atlas" name)
 
 (* ---- where they may stand -------------------------------------------------------------------------------- *)
 
@@ -150,7 +150,10 @@ and check place ~last i (name, spec) =
 
 (* As MongoDB does it: first the names of all, then what each is given, and then where they stand. *)
 and compile place specs =
+  Stage.check_length specs;
   let specs = List.map Stage.of_spec specs in
+  if List.compare_length_with (List.filter (( <> ) "$facet") place.inside) 20 > 0 then
+    refuse 232 "Maximum number of nested sub-pipelines exceeded. Limit is 20";
   let scored = begins_with_text specs in
   let place = if scored then { place with vars = Scored.known place.vars } else place in
   let stages = List.concat_map (fun (name, spec) -> read place name spec) specs in
@@ -164,6 +167,7 @@ and compile place specs =
 type t = { stages : Pipeline.t; output : Output.t option; scored : bool }
 
 let compile ?(vars = []) ?(indexes = []) specs =
+  Limits.check_asked (Array specs);
   let vars = Expr.at_one_time vars in
   let stages = compile { vars; inside = []; indexes = Fun.const indexes } specs in
   let written name = Bson.field name (List.concat_map Bson.fields specs) in

@@ -154,7 +154,7 @@ let rec tell t batch = function
 (* ---- reading ------------------------------------------------------------------------------------------------------ *)
 
 let read t batch sources ~now ~pace ~docs =
-  let logs = Logs.read ~now ~of_:(collection t) ~docs sources in
+  let logs = Logs.read ~now ~of_:(collection t) ~durable:true ~docs sources in
   let rec go () =
     pace ();
     match Logs.next ~pace logs with

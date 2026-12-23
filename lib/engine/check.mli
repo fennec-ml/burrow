@@ -15,7 +15,7 @@ type index = {
 type t = {
   documents : int;
   unreadable : int;  (** how many of them cannot be read *)
-  invalid : int;  (** how many the validation of the collection does not take, which were there before it *)
+  invalid : int;  (** how many do not fit the validation of the collection *)
   wrong : string list;  (** besides what is wrong with the indexes *)
   indexes : index list;  (** those that can be used; there is one of the [_id] only where the documents do not lie by it *)
 }

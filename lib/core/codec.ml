@@ -82,12 +82,20 @@ let decimal_at s at =
 
 (* ---- writing ------------------------------------------------------------------------------ *)
 
+(* No document can have more levels, itself included, for none could read it again; and no message has more bytes. A value can be
+   in another twice, and that in the next one twice, so that a small one takes more bytes than there are. *)
+let deepest = 200
+let most_bytes = 64 * 1024 * 1024
+let too_deep () = Refused.refuse 15 "BSONObj exceeds maximum nested object depth"
+let too_large () = Refused.refuse 10334 "a document of more than %d bytes" most_bytes
+
 (* One growing buffer; a length is written once what it counts is there. [level] is how many documents and arrays are open. *)
 type out = { mutable bytes : Bytes.t; mutable at : int; mutable level : int; deepest : int }
 
 let room o n =
   let have = Bytes.length o.bytes in
   if o.at + n > have then begin
+    if o.at + n > most_bytes then too_large ();
     let more = Bytes.create (max (o.at + n) (2 * have)) in
     Bytes.blit o.bytes 0 more 0 o.at;
     o.bytes <- more
@@ -109,18 +117,16 @@ let add_name o s =
   add_raw o s;
   add_byte o 0
 
-let too_deep deepest = Refused.refuse 15 "object exceeds %d levels of nesting" deepest
-
 let measured o write =
   let from = room o 4 in
   o.level <- o.level + 1;
   write ();
   (* an empty one, of five bytes, does not count *)
-  if o.level > o.deepest && o.at > from + 5 then too_deep o.deepest;
+  if o.level > o.deepest && o.at > from + 5 then too_deep ();
   o.level <- o.level - 1;
   Bytes.set_int32_le o.bytes from (Int32.of_int (o.at - from))
 
-let in_order options = String.of_seq (List.to_seq (List.sort Char.compare (List.of_seq (String.to_seq options))))
+let in_order options = String.concat "" (List.sort String.compare (List.init (String.length options) (fun i -> String.make 1 options.[i])))
 
 let tag : Bson.t -> int = function
   | Float _ -> 0x01
@@ -192,21 +198,22 @@ let rec add_part o name = function
 
 and add_parts o l = measured o (fun () -> List.iter (fun (name, p) -> add_part o name p) l; add_byte o 0)
 
-let written ?(deepest = max_int) write =
+let written ~deepest write =
   let o = { bytes = Bytes.create 256; at = 0; level = 0; deepest } in
   write o;
   Bytes.sub_string o.bytes 0 o.at
 
-let encode ?deepest (doc : Bson.t) =
+let encode ?(deepest = deepest) (doc : Bson.t) =
   match doc with
-  | Document d -> written ?deepest (fun o -> add_document o d)
+  | Document d -> written ~deepest (fun o -> add_document o d)
   | _ -> invalid_arg "Codec: only a document can stand alone"
 
 (* The same without the writing. A [level] is how many documents and arrays are around a value. *)
 let length ?(deepest = max_int) doc =
   let rec digits i = if i < 10 then 1 else 1 + digits (i / 10) in
   let rec value level n (v : Bson.t) =
-    if level > deepest then too_deep deepest;
+    if level > deepest then too_deep ();
+    if n > most_bytes then too_large ();
     match v with
     | Null | Min_key | Max_key -> n
     | Bool _ -> n + 1
@@ -224,7 +231,7 @@ let length ?(deepest = max_int) doc =
   and numbered level n i = function [] -> n | v :: rest -> numbered level (value level (n + 2 + digits i) v) (i + 1) rest in
   value 0 0 doc
 
-let assemble parts = written (fun o -> add_parts o parts)
+let assemble parts = written ~deepest:max_int (fun o -> add_parts o parts)
 
 (* about as much as it takes, so that the buffer need not grow *)
 let rec likely = function
@@ -240,9 +247,7 @@ let assemble_after n parts =
 
 (* ---- reading ---------------------------------------------------------------------------------
 
-   Every reader is given the end of the document it is in and stays before it. *)
-
-let deepest = 200
+   Every reader is given the end of the document it is in and stays before it. [depth] is how many documents are around it. *)
 
 let need at n stop = if n < 0 || n > stop - at then malformed "a length leads out of the document"
 let int32 s at stop = need at 4 stop; Int32.to_int (String.get_int32_le s at)
@@ -265,19 +270,20 @@ let inner s at stop =
   at + n
 
 let unsigned n = if Sys.int_size > 32 then n land ((1 lsl 32) - 1) else n
+let counted s at stop = let n = int32 s at stop in if n < 0 then malformed "a length below zero" else n
 
 let size s tag at stop =
   let n =
     match tag with
     | 0x01 | 0x09 | 0x11 | 0x12 -> 8
-    | 0x02 | 0x0d | 0x0e -> 4 + int32 s at stop
-    | 0x03 | 0x04 | 0x0f -> int32 s at stop
-    | 0x05 -> 5 + int32 s at stop
+    | 0x02 | 0x0d | 0x0e -> 4 + counted s at stop
+    | 0x03 | 0x04 | 0x0f -> counted s at stop
+    | 0x05 -> 5 + counted s at stop
     | 0x07 -> 12
     | 0x08 -> 1
     | 0x06 | 0x0a | 0x7f | 0xff -> 0
     | 0x0b -> name_end s (name_end s at stop + 1) stop + 1 - at
-    | 0x0c -> 16 + int32 s at stop
+    | 0x0c -> 16 + counted s at stop
     | 0x10 -> 4
     | 0x13 -> 16
     | t -> malformed (Printf.sprintf "there is no type %#x" t)
@@ -314,7 +320,7 @@ let rec value s tag at stop depth : Bson.t =
   | 0x0f ->
     let stop = at + int32 s at stop in
     let code = text s (at + 4) stop in
-    Code_with_scope (code, document s (at + 9 + String.length code) stop depth)
+    Code_with_scope (code, document s (at + 9 + String.length code) stop (depth + 1))
   | 0x10 -> Int (Int32.to_int (String.get_int32_le s at))
   | 0x11 -> Timestamp { i = unsigned (int32 s at stop); t = unsigned (int32 s (at + 4) stop) }
   | 0x12 -> Int64 (String.get_int64_le s at)
@@ -323,7 +329,7 @@ let rec value s tag at stop depth : Bson.t =
   | _ -> Min_key
 
 and document s at stop depth =
-  if depth > deepest then malformed "nested too deeply";
+  if depth > deepest then too_deep ();
   let stop = inner s at stop - 1 in
   let rec go at all =
     if at >= stop then if at = stop then List.rev all else malformed "a value leads out of the document"
@@ -336,7 +342,7 @@ and document s at stop depth =
   go (at + 4) []
 
 and elements s at stop depth =
-  if depth > deepest then malformed "nested too deeply";
+  if depth > deepest then too_deep ();
   let stop = inner s at stop - 1 in
   let rec go at all =
     if at >= stop then if at = stop then List.rev all else malformed "a value leads out of the document"
@@ -349,7 +355,32 @@ and elements s at stop depth =
   go (at + 4) []
 
 let length_at s at = int32 s at (String.length s)
-let decode_at s at : Bson.t * int = (Document (document s at (String.length s) 0), at + length_at s at)
+
+(* the names that lead to the first one that is nested too deeply *)
+let rec way_down s at stop depth =
+  let stop = inner s at stop - 1 in
+  let rec go at =
+    if at >= stop then None
+    else
+      let tag = Char.code s.[at] in
+      let e = name_end s (at + 1) stop in
+      let inside =
+        match tag with
+        | 0x03 | 0x04 when depth = deepest -> Some []
+        | 0x03 | 0x04 -> way_down s (e + 1) stop (depth + 1)
+        | _ -> None
+      in
+      match inside with Some names -> Some (String.sub s (at + 1) (e - at - 1) :: names) | None -> go (e + 1 + size s tag (e + 1) stop)
+  in
+  go (at + 4)
+
+let decode_at s at : Bson.t * int =
+  let stop = String.length s in
+  match document s at stop 0 with
+  | fields -> (Document fields, at + length_at s at)
+  | exception Refused.Refused (code, why) ->
+    let way = Option.fold ~none:"" ~some:(String.concat ".") (way_down s at stop 0) in
+    Refused.refuse code "%s in element with field name '%s' in object with unknown _id" why way
 
 let decode s : Bson.t =
   if length_at s 0 <> String.length s then malformed "a length that is not that of the document";

@@ -129,6 +129,7 @@ let step name : Edit.step =
 
 let steps path =
   if path = "" then refuse 56 "An empty update path is not valid.";
+  Path.check_length path;
   let steps = List.map step (String.split_on_char '.' path) in
   let matched = function Edit.Matched -> true | _ -> false in
   if List.exists (function Edit.Field "" -> true | _ -> false) steps then
@@ -171,7 +172,7 @@ let operators ?now filters edit (name, (operands : Bson.t)) =
       fun edit path operand -> let steps = steps path in add filters edit path steps (compile ~path operand)
   in
   match operands with
-  | Document l -> List.fold_left (fun edit (path, operand) -> one edit path operand) edit l
+  | Document l -> List.fold_left (fun edit (path, operand) -> one edit path operand) edit (if Wide.few l then l else Edit.in_reverse l)
   | v ->
     refuse 9 "Modifiers operate on fields but we found type %s instead. For example: {$mod: {<field>: ...}} not {%s: %s}" (Schema.type_name v)
       name (Bson.to_string v)

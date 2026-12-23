@@ -304,23 +304,26 @@ let interpolated ?vars arg order : output =
 
 let function_ ?vars order (name, (spec : Bson.t)) : output =
   let fields = match spec with Document fields -> fields | _ -> refuse 9 "The field '%s' must be an object" name in
-  let window, functions = List.partition (fun (key, _) -> key = "window") fields in
-  let window = match window with [] -> None | (_, spec) :: _ -> Some (window_of ?vars spec) in
-  let without op code f = if window = None then f else refuse code "'window' field is not allowed in %s" op in
-  match functions with
-  | [ (op, arg) ] -> (
-    match op with
-    | "$rank" | "$denseRank" | "$documentNumber" -> without op 5371601 (ranked op arg order)
-    | "$shift" -> without op 9 (shift ?vars arg order)
-    | "$expMovingAvg" -> without op 9 (moving_average ?vars arg order)
-    | "$locf" -> without op 9 (carried ?vars arg)
-    | "$linearFill" -> without op 9 (interpolated ?vars arg order)
-    | "$first" | "$last" -> end_of ?vars op arg (Option.value ~default:whole window) order
-    | "$derivative" | "$integral" -> curve ?vars op arg window order
-    | "$covariancePop" | "$covarianceSamp" -> covariance ?vars op arg (Option.value ~default:whole window) order
-    | "$minMaxScaler" -> min_max_scaler ?vars arg (Option.value ~default:whole window) order
-    | _ -> accumulated ?vars op arg (Option.value ~default:whole window) order)
-  | _ -> refuse 9 "The output '%s' must be one window function, beside its 'window'" name
+  let op, arg, window =
+    match List.partition (fun (key, _) -> String.starts_with ~prefix:"$" key) fields with
+    | [ (op, arg) ], [] -> (op, arg, None)
+    | (("$rank" | "$denseRank" | "$documentNumber"), _) :: _, _ -> refuse 5371601 "Rank style window functions take no other arguments"
+    | [ (op, arg) ], [ ("window", spec) ] -> (op, arg, Some (window_of ?vars spec))
+    | _ -> refuse 9 "The output '%s' must be one window function, beside its 'window'" name
+  in
+  let without f = if window = None then f else refuse 9 "'window' field is not allowed in %s" op in
+  let in_window f = f (Option.value ~default:whole window) order in
+  match op with
+  | "$rank" | "$denseRank" | "$documentNumber" -> ranked op arg order
+  | "$shift" -> without (shift ?vars arg order)
+  | "$expMovingAvg" -> without (moving_average ?vars arg order)
+  | "$locf" -> without (carried ?vars arg)
+  | "$linearFill" -> without (interpolated ?vars arg order)
+  | "$derivative" | "$integral" -> curve ?vars op arg window order
+  | "$first" | "$last" -> in_window (end_of ?vars op arg)
+  | "$covariancePop" | "$covarianceSamp" -> in_window (covariance ?vars op arg)
+  | "$minMaxScaler" -> in_window (min_max_scaler ?vars arg)
+  | _ -> in_window (accumulated ?vars op arg)
 
 (* what the documents are given at these paths, as [$addFields] gives it *)
 let put paths =

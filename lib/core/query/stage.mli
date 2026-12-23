@@ -9,6 +9,9 @@
 val of_spec : Bson.t -> string * Bson.t
 (** The name of a stage and what it is given. The name is one that MongoDB knows. *)
 
+val check_length : Bson.t list -> unit
+(** No pipeline has more than 1000 stages. *)
+
 (** {2 One document for each} *)
 
 type change = {
