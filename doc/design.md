@@ -43,8 +43,24 @@ sorts values, across all types, which makes every range of values a range of byt
 remembers that, because such an index still finds, but no longer sorts. The catalog and the log are tables too, so whatever changes them commits
 with the documents, or not at all.
 
-Vendored LMDB is 1.0, with a named semaphore for the writer: its default on Linux is a mutex that only the thread that took it can release, and a
-commit here waits for the disk in another thread than the one that began it.
+Vendored LMDB is 1.0, as it was released but for one line, which `lib/lmdb/dune` explains. `lmdb.c` takes it in as a whole and gives other answers to some
+of what it asks the system for: `disk.c` writes its pages, and its locks among processes are those of `lock.c`, which are free again when their holder is
+killed, and can be given back by another thread than the one that took them.
+
+## What a power failure leaves
+
+A commit gives all that it writes to the system, so the end of the process loses nothing. But the disk gets it from there in any order, and could have
+a meta page by the time the power fails, and not the pages that it leads to. LMDB would wait for the disk twice in each commit, first for the pages and then
+for the meta page. Here it never does, and `syncer.c` saves a state of the database now and then: all that was written goes to the disk, then the meta page
+of that state goes into another file, `sync.mdb`, and that to the disk, too. No page of it is used again before a later one is saved. Whoever opens the
+database first after the system was started anew puts that meta page back.
+
+So the three levels differ only in who waits. With `Full` a write returns when a state is saved that has it, and all that wait at a time wait for the same
+one. With `Relaxed` a thread saves one ten times a second, as long as there is something to save. With `No_sync` nobody does.
+
+LMDB does not use a page again as long as somebody reads a state that is older than the page's end, and the state that is saved is always being read. But a
+tenth of a second of small writes writes the same few pages thousands of times. So `pages.c` knows when a page was written as well, and those that came
+and went after the last one who reads are used again at once.
 
 ## A write
 
@@ -53,6 +69,10 @@ commits them together with one wait for the disk. A single writer pays for one w
 
 If nobody else is writing and nothing would wait, the caller does this itself and saves the way through the queue. Then the observers hear of it, and
 then the write returns.
+
+Where one transaction writes many documents, what they have in the indexes waits in memory (`Entries`) until one of these indexes is read or the transaction
+ends. Then it goes down in the order of the index: each page is written once, and gets full. An index that lets a key be there once cannot wait, for the next
+document has to know.
 
 A transaction of the program holds the writer until it ends. A `Burrow_db.transaction` finds itself through the fiber's context.
 
@@ -118,6 +138,7 @@ there is one for each database however many queries are observed.
 | `test/conformance` | The `*.txt` files have questions, and below each what a real `mongod` said. Memory has to give the same answers, with and without indexes; so do the engine, with five kinds of index, and JavaScript. `record.sh` asks again. |
 | `test/contract` | What every kind of database can do, as one program that runs on all of them: memory, disk, `mongod`, and the driver against our own server. |
 | `test/raw` | C against OCaml. |
+| `test/durability` | The power fails. From a record of all that the engine writes and saves, files are made as a disk can have them at any moment, and each has to be whole and to have what was said to be safe. And processes are killed while they write. |
 | `test/engine` | The rest of the engine: it is killed while it writes, read while its indexes change, given random queries, and compared to the memory. |
 | `test/server`, `test/mongoc` | The protocol, with `mongosh` and with the driver. |
 | `test/js` | The browser. |
