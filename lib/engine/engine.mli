@@ -284,6 +284,9 @@ type sizes = {
 
 val sizes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> sizes
 
+val check : t -> ?pace:(unit -> unit) -> collection -> Check.t
+(** Reads all of it, as it is at this moment, while others go on. *)
+
 val sync : t -> unit
 (** Writes out what [No_sync] has not. *)
 

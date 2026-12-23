@@ -75,7 +75,7 @@ let collections =
     command "collStats" ~also:[ "collstats" ] Reads Sizes.collection_fields Sizes.collection;
     command "dbStats" ~also:[ "dbstats" ] Reads Sizes.database_fields Sizes.database;
     command "dataSize" ~also:[ "datasize" ] Reads Sizes.data_fields Sizes.data;
-    command "validate" Writes Care.validate_fields Care.validate;
+    command "validate" Writes ~others:true [] Care.validate;
     command "compact" Writes Care.compact_fields Care.compact;
     command "planCacheClear" Writes Care.plan_fields nothing;
     command "fsync" Writes ~admin:true Care.sync_fields Care.sync ]

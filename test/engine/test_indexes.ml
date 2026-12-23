@@ -132,4 +132,33 @@ let%test_unit "all of it is there when the database is opened again" =
       check "one document, once" (List.length (Engine.find db c (d [ ("tags", d [ ("$gt", i 0) ]) ])) = 1);
       check "by its long id" (Engine.count db c (d [ ("_id", s long) ]) = 1))
 
+let%test_unit "what a damaged file has wrong is found" =
+  let dir = directory () in
+  let damage f =
+    let store = Store.open_ ~durability:No_sync dir in
+    let txn = Store.begin_write store in
+    f (fun name -> Store.db txn name) txn;
+    Store.commit store txn;
+    Store.close store
+  in
+  let check what expected =
+    with_db ~dir (fun db ->
+        let found = Engine.check db (Engine.collection db "t") in
+        check_eq what ~show:(String.concat "; ") ~expected ~got:(found.wrong @ List.concat_map (fun (i : Check.index) -> i.wrong) found.indexes))
+  in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      index db c [ ("a", up) ];
+      index ~sparse:true db c [ ("b", up) ];
+      List.iter (fun n -> ignore (Engine.insert db c (doc n [ ("a", l [ i n; i 7 ]) ]))) [ 1; 2; 3 ]);
+  check "nothing" [];
+  let entries table = table "idx:1:t:a_1" in
+  damage (fun table txn -> let first, _ = Option.get (Seq.uncons (Store.entries_of txn (entries table) Store.everything)) in ignore (Store.del txn (entries table) (fst first)));
+  check "an entry less" [ "missing entries: 1" ];
+  damage (fun table txn -> Store.put txn (entries table) "x" "y");
+  check "one that nobody wrote" [ "missing entries: 1"; "entries of no document: 1" ];
+  damage (fun table txn -> Store.put txn (table "rec:t") "z" (Codec.encode (doc 9 [])); Store.put txn (table "rec:t") "zz" "nonsense");
+  check "documents" 
+    [ "documents that cannot be read: 1"; "documents that do not lie where their _id says: 1"; "missing entries: 2"; "entries of no document: 1" ]
+
 let () = exit (run ())

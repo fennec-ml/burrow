@@ -700,6 +700,8 @@ let sizes t ?tx ?pace c =
         { documents = Store.entries w.txn records; weight; exact; bytes = Store.bytes w.txn records;
           index_bytes = List.map (fun (i : Catalog.index) -> (i.spec.name, Store.bytes w.txn i.table)) c.indexes })
 
+let check t ?pace c = reading t ?pace (fun w -> Check.collection w c)
+
 (* ---- notes -------------------------------------------------------------------------------------------------------- *)
 
 let write_note (w : Write.work) t key = function Some v -> Store.put w.txn t.notes key v | None -> ignore (Store.del w.txn t.notes key)

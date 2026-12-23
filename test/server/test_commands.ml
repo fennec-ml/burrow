@@ -141,6 +141,12 @@ let%test_unit "collections, indexes and how a query is run" =
       is "gone already" "nIndexesWas" (i 2) (run [ ("dropIndexes", s "c"); ("index", d [ ("n", i 1) ]) ]);
       ignore (run [ ("dropIndexes", s "c"); ("index", s "*") ]);
       check_eq "but for one" ~show:string_of_int ~expected:1 ~got:(List.length (batch (run [ ("listIndexes", s "c") ])));
+      let sound = run [ ("validate", s "c"); ("whatever", yes) ] in
+      is "is sound" "valid" yes sound;
+      is "all of it" "nrecords" (i 30) sound;
+      is "with its index" "keysPerIndex" (d [ ("_id_", i 30) ]) sound;
+      refused 72 (fun () -> run [ ("validate", s "c"); ("repair", yes) ]);
+      refused 72 (fun () -> run [ ("validate", s "c"); ("full", yes); ("background", yes) ]);
       let validator = d [ ("n", d [ ("$type", s "int") ]) ] in
       ignore (run [ ("create", s "strict"); ("validator", validator) ]);
       ignore (run [ ("create", s "strict"); ("validator", validator) ]);
