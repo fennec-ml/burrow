@@ -55,10 +55,10 @@ let rec mentions names (v : Bson.t) =
   | Document fields -> List.exists (fun (_, v) -> mentions names v) fields
   | _ -> false
 
-type lets = { vars : Expr.vars; bind : Bson.t -> unit }
+type lets = { named : (string * Bson.t ref) list; bind : Bson.t -> unit }
 
-let lets ?(vars = []) given =
+let lets ?(vars = Vars.none) given =
   (* the rules for the names are those of $let *)
   ignore (Expr.compile ~vars (Document [ ("$let", Document [ ("vars", given); ("in", Null) ]) ]));
   let lets = List.map (fun (name, e) -> ((name, ref Bson.Null), Expr.compile ~vars e)) (Bson.fields given) in
-  { vars = List.map fst lets; bind = (fun doc -> List.iter (fun ((_, value), e) -> value := Expr.run e doc) lets) }
+  { named = List.map fst lets; bind = (fun doc -> List.iter (fun ((_, value), e) -> value := Expr.run e doc) lets) }

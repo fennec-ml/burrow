@@ -31,7 +31,9 @@ let log_in t (user, password) =
 let connect ~sw ~net ?tls ?login address =
   if tls <> None || login <> None then Mirage_crypto_rng_unix.use_default ();
   let flow = Eio.Net.connect ~sw net address in
-  let over flow = { send = (fun s -> Eio.Flow.copy_string s flow); from = Eio.Buf_read.of_flow flow ~max_size:(64 * 1024 * 1024); lock = Eio.Mutex.create (); last = 0 } in
+  let over flow =
+    { send = (fun s -> Eio.Flow.copy_string s flow); from = Eio.Buf_read.of_flow flow ~max_size:(64 * 1024 * 1024); lock = Eio.Mutex.create (); last = 0 }
+  in
   let t = match tls with Some config -> over (Tls_eio.client_of_flow config flow) | None -> over flow in
   Option.iter (log_in t) login;
   t

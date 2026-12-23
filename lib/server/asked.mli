@@ -10,6 +10,7 @@ open Burrow
 type purpose =
   | Find
   | Count
+  | Distinct of string  (** the values of this field *)
   | Change of { change : Stages.change; returns : bool  (** the document comes out, as with [findAndModify] *) }
 
 type t = {
@@ -34,6 +35,9 @@ val writes : Bson.t -> bool
 (** Whether a stage writes what comes out. *)
 
 val plan : Ask.t -> t -> Stages.plan option
+
+val in_full : t -> Stages.plan option -> t
+(** With all that a [$text] can be given, as the index has it that this plan reads. *)
 
 val stages : t -> ?work:Stages.work -> Stages.plan option -> Stages.t
 (** As MongoDB would say it. *)

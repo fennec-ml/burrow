@@ -1,26 +1,28 @@
 (** Runs a query in the {!Way} that was chosen for it. *)
 
-val find : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> give:(Raw.t -> 'a) -> 'a list
-(** In order and within the limits, without the projection.
+val find : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> give:(?score:float -> Raw.t -> 'a) -> 'a list
+(** In order and within the limits, without the projection. The [score] is there if the query asks how well a document answers its [$text].
     @param most how many documents may be held in memory
     @raise Query.Refused.Refused (292) for more than [most] *)
 
 val found : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> Raw.t list Seq.t
-(** The same in batches, each read when it is asked for. *)
+(** The same in batches, each read when it is asked for, and without scores. *)
 
-val documents : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t list
+val all : ?most:int -> _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t list
 (** What it finds, as its projection wants it. In a time series these are the measurements, and not the buckets as in the others. *)
 
 type rest
 (** What of a query has not been read yet. It holds no transaction, and little memory. *)
 
 val next :
-  ?most:int -> ?tail:bool -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int -> bytes:int ->
-  give:(Raw.t -> 'a) -> size:('a -> int) -> 'a list * rest option
+  ?most:int -> ?tail:bool -> ?writing:bool -> _ Catalog.work -> Catalog.collection -> Observer.query -> from:rest option -> docs:int -> bytes:int ->
+  give:(?score:float -> Raw.t -> 'a) -> size:('a -> int) -> 'a list * rest option
 (** The next [docs], at least one, or fewer if they have more than [bytes]. A document comes as it is now, and one that does
     not match any more is left out.
     @param tail there is always a rest, but for a collection that is empty to begin with: what is written later. The query asks for the
     natural order then
+    @param writing the documents of one part are changed or removed, in the same transaction, before the next one is read. None of them
+    comes twice then, although an index can have it in another place
     @raise Query.Refused.Refused (136) if the last document that was read is gone from a capped collection *)
 
 val next_measured :
@@ -33,12 +35,16 @@ val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a li
 (** The first of what comes in batches: so many, or fewer if they have more than [bytes], but one at least; and the rest, if there may be
     one. *)
 
-val project : Observer.query -> Raw.t -> Bson.t
+val with_score : ?only:string list -> ?score:float -> Raw.t -> Bson.t
+(** The document, see {!Query.Scored}. *)
+
+val project : ?scored:bool -> Observer.query -> ?score:float -> Raw.t -> Bson.t
+(** @param scored the score stays with it, as with {!with_score} *)
 
 val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t -> int
 (** @param most counts no further than that *)
 
-val distinct : _ Catalog.work -> Catalog.collection -> Query.Matcher.t -> string -> Bson.t list
+val distinct : _ Catalog.work -> Catalog.collection -> ?collation:Query.Collation.t -> Query.Matcher.t -> string -> Bson.t list
 
 val alike : _ Catalog.work -> Catalog.collection -> Catalog.index -> bytes:int -> Bson.t list list * bool
 (** The [_id]s of documents that have a key of the index together, key by key, until they take so many bytes; and whether these are all. *)
@@ -54,18 +60,24 @@ val indexes : _ Catalog.work -> Catalog.collection -> Query.Key.spec list
 (** Those that can be asked, without the one of [_id]. *)
 
 val aggregate :
-  ?most:int -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> _ Catalog.work -> Catalog.t -> Catalog.collection -> Query.Aggregate.t -> Bson.t list
-(** Without [$out] and [$merge], which {!Write.output} is for. [$lookup] and its like read the other collections, and views, in the same
-    transaction, and with their indexes.
-    @param sort the order in which the documents come if the pipeline begins with none, [{$natural: -1}] *)
+  ?most:int -> vars:Query.Vars.t -> ?sort:Bson.t -> ?into:Query.Output.writing -> _ Catalog.work -> Catalog.t -> Catalog.collection ->
+  Query.Aggregate.t ->
+  Bson.t list
+(** [$lookup] and its like read the other collections, and views, in the same transaction, and with their indexes.
+    @param vars those that the pipeline was compiled with, see {!Views.vars}
+    @param sort the order in which the documents come if the pipeline begins with none, [{$natural: -1}]
+    @param into takes what comes out while there is still more to be read, so that nothing is in the list. In this transaction it must not
+    write into what is read, nor may that have been written before: the documents are read where they lie *)
 
-val first : ?vars:Query.Expr.vars -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
+val first : vars:Query.Vars.t -> ?sort:Bson.t -> Query.Aggregate.find -> Observer.query
 (** What {!aggregate} begins with. *)
 
-val aggregate_over : ?most:int -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
+val aggregate_over :
+  ?most:int -> vars:Query.Vars.t -> ?into:Query.Output.writing -> _ Catalog.work -> Catalog.t -> Bson.t Seq.t -> Query.Aggregate.t -> Bson.t list
 (** The same over documents that are in no collection. *)
 
-val plan : _ Catalog.work -> Catalog.collection -> Observer.query -> Query.Plan.about Query.Plan.t option
-(** How a query would be followed, and [None] in a collection that has had no documents yet. That of a time series asks its buckets. *)
+val plan : _ Catalog.work -> Catalog.collection -> ?distinct:string -> Observer.query -> Query.Plan.about Query.Plan.t option
+(** How a query would be followed, or how the {!distinct} values of this field would be found, and [None] in a collection that has had no
+    documents yet. That of a time series asks its buckets. *)
 
 val explain : _ Catalog.work -> Catalog.collection -> Observer.query -> Bson.t

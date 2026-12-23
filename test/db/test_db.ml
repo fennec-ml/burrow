@@ -51,6 +51,25 @@ let%test_unit "one that fails takes nothing with it that others have written" =
   (try while_open c ~inside:(fun () -> raise Exit) ~meanwhile:(fun () -> ignore (insert c kept)) with Exit -> ());
   equal "only its own is gone" [ kept ] (find c (Backend.query ()))
 
+let%test_unit "without a scheduler a transaction belongs to the thread that began it" =
+  let as_domain f = let d = Domain.spawn f in fun () -> Domain.join d in
+  let as_thread f = let t = Thread.create f () in fun () -> Thread.join t in
+  let beside start =
+    let c = collection (in_memory ()) "a" in
+    let written = Semaphore.Binary.make false and go_on = Semaphore.Binary.make false in
+    let wait_for_end =
+      start (fun () -> transaction (fun () -> ignore (insert c some); Semaphore.Binary.release written; Semaphore.Binary.acquire go_on))
+    in
+    Semaphore.Binary.acquire written;
+    equal "this one is in none" (false, 0) (in_transaction (), count c every);
+    (try transaction (fun () -> ignore (insert c some); equal "its own" 1 (count c every); raise Exit) with Exit -> ());
+    Semaphore.Binary.release go_on;
+    wait_for_end ();
+    equal "what the other wrote" 1 (count c every)
+  in
+  beside as_domain;
+  beside as_thread
+
 let%test_unit "a transaction does not reach into a second database on disk" =
   on_disk (fun ~dir db ->
       Eio.Switch.run @@ fun sw ->
@@ -89,6 +108,32 @@ let%test_unit "and so does one that writes while it is committed" =
       Eio.Promise.await_exn other;
       ignore (insert c some);
       equal "all of them are there" 3 (count c every))
+
+(* how often another fiber could go on meanwhile *)
+let turns_beside f =
+  let over = ref false and turns = ref 0 in
+  Eio.Fiber.both (fun () -> f (); over := true) (fun () -> while not !over do incr turns; Eio.Fiber.yield () done);
+  !turns
+
+let%test_unit "what takes long lets others go on" =
+  on_disk (fun ~dir:_ db ->
+      let c = collection db "a" and many = 4000 in
+      let numbers = doc [ ("$range", Bson.array [ Int 0; Int 100 ]) ] in
+      let costly = doc [ ("$expr", doc [ ("$gt", Bson.array [ doc [ ("$size", doc [ ("$filter", doc [ ("input", numbers); ("cond", Bson.str "$$this") ]) ]) ]; Int 0 ]) ]) ] in
+      let long what f =
+        let turns = turns_beside f in
+        Hunt_unit.check (Printf.sprintf "%s: others had %d turns" what turns) (turns > 1)
+      in
+      let all what f = long what (fun () -> equal what many (f ())) in
+      all "insert_many" (fun () -> List.length (insert_many c (List.init many (fun n -> doc [ ("n", Bson.int n) ]))));
+      all "count" (fun () -> count c costly);
+      all "find" (fun () -> List.length (find c (Backend.query ~selector:costly ())));
+      all "iter" (fun () -> let n = ref 0 in iter ~size:10 c (Backend.query ~selector:costly ()) (fun _ -> incr n); !n);
+      all "distinct" (fun () -> List.length (distinct c "n" costly));
+      all "aggregate" (fun () -> List.length (aggregate c [ doc [ ("$match", costly) ] ]));
+      all "update" (fun () -> update c ~multi:true ~upsert:false costly (doc [ ("$inc", doc [ ("n", Int 1) ]) ]));
+      equal "but nobody in a transaction" true (turns_beside (fun () -> transaction (fun () -> equal "count" many (count c costly))) <= 2);
+      all "remove" (fun () -> remove c costly))
 
 let%test_unit "an address with a mistake, or a server without its driver, is refused with the reason" =
   Eio_main.run @@ fun _ ->

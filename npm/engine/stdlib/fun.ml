@@ -3,3 +3,4 @@
 external id : 'a -> 'a = "%identity"
 
 let const c _ = c
+let negate p x = not (p x)

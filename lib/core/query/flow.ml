@@ -29,19 +29,33 @@ let limit n out =
   let left = ref n in
   { out with push = (fun doc -> decr left; out.push doc && !left > 0) }
 
+let runs is_same f out =
+  let run = ref [] and wants = ref true in
+  let flush () =
+    let docs = List.rev !run in
+    run := [];
+    wants := List.for_all out.push (f docs)
+  in
+  let push doc =
+    (match !run with last :: _ when not (is_same last doc) -> flush () | _ -> ());
+    run := doc :: !run;
+    !wants
+  in
+  { push; finish = (fun () -> if !wants then flush (); out.finish ()) }
+
 type gathering = { add : Bson.t -> unit; result : unit -> Bson.t Seq.t }
 
 let gather make out =
   let g = make () in
   { push = (fun doc -> g.add doc; true); finish = (fun () -> feed (g.result ()) out) }
 
-let batches f out =
+let batches ~most f out =
   let size = ref 128 and docs = ref [] and n = ref 0 in
   let flush () =
     let batch = List.rev !docs in
     docs := [];
     n := 0;
-    size := min 4096 (2 * !size);
+    size := Int.min most (2 * !size);
     batch = [] || Seq.for_all out.push (f batch)
   in
   let wants = ref true in

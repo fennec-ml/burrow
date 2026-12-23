@@ -22,6 +22,7 @@ type collection = Catalog.collection
 
 val open_ :
   sw:Eio.Switch.t ->
+  ?name:string ->
   ?durability:Store.durability ->
   ?map_size:int ->
   ?max_dbs:int ->
@@ -31,6 +32,7 @@ val open_ :
   string ->
   t
 (** Makes the directory if it is not there. A process can open it only once, for which there is {!Databases}.
+    @param name what [$out] and [$merge] call this database, if they do; that of the directory unless given
     @param durability [Full] unless given
     @param map_size the most bytes the file can grow to, 64 terabytes
     @param max_dbs how many collections and indexes there can be, 4096
@@ -115,22 +117,40 @@ val collection_opt : t -> ?tx:session -> string -> collection option
 val collection_names : t -> string list
 val name : collection -> string
 
-val create_collection : t -> ?tx:session -> collection -> ?validation:Validation.t -> ?images:bool -> ?kind:Kind.t -> unit -> unit
+val create_collection :
+  t -> ?tx:session -> ?uuid:string -> collection -> ?collation:Query.Collation.t -> ?validation:Validation.t -> ?images:bool -> ?kind:Kind.t -> unit -> unit
 (** Without a document: for who wants to see it listed, or another {!Kind} of collection than an ordinary one. Nothing happens if it is
     there already.
+    @param uuid 16 bytes that another server has for it: a new one is made if they are not said
+    @param collation see {!ensure_collation}
     @param images its documents are in the log as they were before each change, too, for change streams that ask for that
-    @raise Query.Refused.Refused (48) if that is of another kind *)
+    @raise Query.Refused.Refused (48) if that is of another kind, or has another collation *)
+
+val ensure_collation : t -> ?tx:session -> collection -> Bson.t -> unit
+(** The one that all has in this collection which says none, and the [_id]s too. Another one belongs to it from its beginning: it is made
+    here if it is not there yet.
+    @raise Query.Refused.Refused (48) if it is there with another one, or without *)
+
+val vars : t -> ?tx:session -> collection -> Query.Vars.t -> Query.Vars.t
+(** What an operation in this collection is read with that says this: with the collation that all has there, if it names none.
+    @raise Query.Refused.Refused (167) for a view with another one *)
+
+val collation : collection -> Query.Collation.t option
+(** See {!ensure_collation}. *)
 
 val kind : collection -> Kind.t
 val is_view : collection -> bool
 
+val has_images : collection -> bool
+(** See {!create_collection}. *)
+
 val options : collection -> Bson.t
 (** As [listCollections] shows them. *)
 
-val is_made_with : collection -> images:bool -> Validation.t option -> Kind.t -> bool
+val is_made_with : collection -> ?collation:Query.Collation.t -> images:bool -> Validation.t option -> Kind.t -> bool
 (** Whether [create] with these options would make one like that. *)
 
-val check_view : t -> ?shown:(string -> string) -> string -> Kind.view -> unit
+val check_view : t -> ?shown:(string -> string) -> ?collation:Query.Collation.t -> string -> Kind.view -> unit
 (** Whether the view with this name can be this one, which {!create_collection} and {!modify} look at as well.
     @param shown how to name collections if it cannot
     @raise Query.Refused.Refused *)
@@ -143,21 +163,21 @@ val modify : t -> ?tx:session -> collection -> Bson.t -> unit
     @raise Query.Refused.Refused (359) for one that cannot be unique, because some documents are {!alike} *)
 
 val cap : t -> ?tx:session -> collection -> size:int -> unit
-(** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go. *)
+(** Makes it a capped one, in which the newest documents stay that have no more than so many bytes. Its other indexes go, and it has
+    another UUID. *)
 
 val uuid : collection -> string
 (** 16 bytes. Another one if it is dropped and comes back. *)
 
 val drop_collection : t -> ?tx:session -> string -> unit
-(** With its indexes and validation. The {!type-collection} can still be used, and is then new: in a transaction once that is
-    committed, and what is written into it before is gone as well. *)
+(** With its indexes and validation. The {!type-collection} can still be used, and is then new. A transaction that has dropped it, or
+    put another one in its place, cannot use it any more (263). *)
 
 val drop_all : t -> unit
 (** Every collection. Change streams hear of the end of the database. *)
 
 val rename_collection : t -> ?tx:session -> ?replace:bool -> string -> into:string -> unit
-(** With its indexes and validation, which takes a copy of it all. An observer sees the documents go from one and come to the
-    other.
+(** With its indexes and validation, and nothing is copied. An observer sees the documents go from one and come to the other.
     @param replace drops the collection that has the name. Without, that is refused (48) *)
 
 (** {2 Documents} *)
@@ -166,7 +186,7 @@ type updated = Write.updated = { matched : int; modified : int; upserted : Bson.
 
 (** Some arguments are common to many of these:
     - [tx], the transaction to work in;
-    - [vars], what [$$name] stands for in a selector, a projection and a pipeline;
+    - [vars], what [$$name] stands for in a selector, a projection and a pipeline, and the collation if it is not that of the collection;
     - [make_id], for a document that comes without an [_id];
     - [pace], called again and again while documents are looked at, and for each that is written. It may let other fibers run,
       or raise to end it all;
@@ -182,40 +202,43 @@ val insert_many : t -> ?tx:session -> ?ordered:bool -> collection -> Bson.t list
 
 val update :
   t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> collection -> multi:bool -> upsert:bool -> ?sort:Bson.t ->
-  ?filters:Bson.t list -> ?vars:Query.Expr.vars -> ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated
+  ?filters:Bson.t list -> ?vars:Query.Vars.t -> ?make_id:(unit -> Bson.t) -> Bson.t -> Bson.t -> updated
 (** All documents that match or none.
     @param sort says which is the first, if only one is to be updated
     @param filters the [arrayFilters] *)
 
 val remove :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?multi:bool -> ?vars:Query.Expr.vars -> collection ->
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?multi:bool -> ?vars:Query.Vars.t -> collection ->
   Bson.t -> int
 
 val find_and_modify :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?upsert:bool -> ?filters:Bson.t list ->
-  ?vars:Query.Expr.vars -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
-(** Changes the first document that matches, and gives it back as it was and as it is. *)
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?fields:Bson.t -> ?upsert:bool -> ?filters:Bson.t list ->
+  ?vars:Query.Vars.t -> ?make_id:(unit -> Bson.t) -> collection -> Bson.t -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * updated
+(** Changes the first document that matches, and gives it back as it was and as it is, for {!Observer.project} to show.
+    @param fields what of it will be shown, which may be how well it answers a [$text] *)
 
 val find :
-  t -> ?tx:session -> ?effort:Effort.t -> ?hint:string -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> collection -> Bson.t ->
-  Bson.t list
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?limit:int ->
+  ?fields:Bson.t -> collection -> Bson.t -> Bson.t list
 
-val find_one : t -> ?tx:session -> ?sort:Bson.t -> ?skip:int -> ?fields:Bson.t -> collection -> Bson.t -> Bson.t option
+val find_one : t -> ?tx:session -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?fields:Bson.t -> collection -> Bson.t -> Bson.t option
 
 val get : t -> ?tx:session -> collection -> Bson.t -> string option
 (** The document with this [_id], encoded: the shortest way to one. *)
 
-val count : t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?most:int -> collection -> Bson.t -> int
+val count :
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?most:int -> ?vars:Query.Vars.t -> collection -> Bson.t -> int
 (** @param most counts no further than that *)
 
 val distinct :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> collection -> string -> Bson.t -> Bson.t list
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?vars:Query.Vars.t -> collection -> string -> Bson.t -> Bson.t list
 
 val aggregate :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> collection ->
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:string -> ?vars:Query.Vars.t -> ?sort:Bson.t -> collection ->
   Bson.t list ->
   Bson.t list
-(** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing.
+(** Reads all collections in the state of one moment. [$out] and [$merge] write all or nothing, and hold only as much as the stages before
+    them have to, unless the pipeline reads what it writes.
     @param sort [{$natural: -1}], for documents that the pipeline does not begin to sort *)
 
 val below : t -> ?tx:session -> collection -> collection * Bson.t list
@@ -224,31 +247,35 @@ val below : t -> ?tx:session -> collection -> collection * Bson.t list
     @raise Query.Refused.Refused (165) if there are too many above each other *)
 
 val aggregate_over :
-  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?vars:Query.Expr.vars -> Bson.t Seq.t -> Bson.t list -> Bson.t list
+  t -> ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?vars:Query.Vars.t -> Bson.t Seq.t -> Bson.t list -> Bson.t list
 (** The same over documents that are in no collection, as those of [$documents]. *)
 
 val plan :
-  t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> collection -> Bson.t ->
+  t -> ?tx:session -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?limit:int ->
+  ?distinct:string -> collection -> Bson.t ->
   Query.Plan.about Query.Plan.t option
-(** How a query would be answered: which indexes it reads, from where to where. [None] if the collection is not there.
+(** How a query would be answered, or {!distinct} for this field: which indexes it reads, from where to where. [None] if the collection is not
+    there.
     @raise Query.Refused.Refused (166) for a view: ask with its pipeline, see {!below} *)
 
-val explain : t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
+val explain : t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?limit:int -> collection -> Bson.t -> Bson.t
 (** Which index a query uses: [stage] is [COLLSCAN], [IXSCAN], [IDHACK] or [OR]. *)
 
 (** {3 In parts}
 
     For a result that should not be in memory all at once. In between nothing is held, others write, and what comes next is
-    as it is then: without what is gone meanwhile. If the whole collection is, that is refused (175). *)
+    as it is then: without what is gone meanwhile. If the whole collection is, that is refused (175). Through an index only the place in it is
+    kept, so that a document that is moved there meanwhile can come twice, or not at all, as with MongoDB. *)
 
 type cursor
 
 val cursor :
-  t -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Expr.vars -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool ->
-  collection -> Bson.t -> cursor
+  t -> ?hint:string -> ?min:Bson.t -> ?max:Bson.t -> ?vars:Query.Vars.t -> ?sort:Bson.t -> ?skip:int -> ?limit:int -> ?fields:Bson.t -> ?tail:bool ->
+  ?scored:bool -> collection -> Bson.t -> cursor
 (** @param min only what lies in the index of the [hint] from this key on: [{a: 1, b: 5}], with a value for each of its fields
     @param max up to and without this one
-    @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}. *)
+    @param tail for a capped collection in its natural order: it does not end, and what is written later comes too; see {!await}
+    @param scored the documents come from {!next} with how well they answer the [$text], for a pipeline that goes on with them: see {!Query.Scored} *)
 
 val next : ?tx:session -> ?pace:(unit -> unit) -> ?effort:Effort.t -> cursor -> int -> Bson.t list
 
@@ -293,16 +320,17 @@ val fence : collection -> (unit -> unit) -> unit
 (** {2 Indexes and validation} *)
 
 val ensure_index :
-  ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> t -> ?tx:session -> collection -> name:string -> keys:Bson.t ->
-  unique:bool -> sparse:bool -> unit
+  ?partial:Bson.t -> ?expire_after:float -> ?options:(string * Bson.t) list -> ?collation:Bson.t -> t -> ?tx:session -> ?pace:(unit -> unit) ->
+  collection -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
 (** Does nothing if there is this index already. Others write while it is built, except for a [unique] one. If the process ends
     meanwhile, it is built when the database is opened again. One that is made in a transaction is built in it.
     @param partial only documents that match are in it
     @param expire_after documents are removed so many seconds after the date in the field
-    @param options see {!Query.Key.spec} *)
+    @param options see {!Query.Key.spec}
+    @param collation the one of the collection if there is none *)
 
 val create_indexes : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> Query.Key.spec list -> unit
-(** The same for several: all of them, or none if one is refused. *)
+(** The same for several: all of them, or none if one is refused. Each has the collation that its specification says, or none. *)
 
 val drop_index : t -> ?tx:session -> collection -> name:string -> unit
 
@@ -310,6 +338,9 @@ val indexes : ?tx:session -> collection -> Query.Key.spec list
 (** Those that can be used, which in a transaction are its own as well. *)
 
 val index_names : collection -> string list
+
+val on_id : collection -> Query.Key.spec option
+(** What finds the [_id]s, for the documents lie by them. It is not among the {!indexes}; views and time series have none. *)
 
 val alike : t -> ?tx:session -> ?pace:(unit -> unit) -> collection -> string -> bytes:int -> Bson.t list list * bool
 (** The [_id]s of documents that have a key of the index with this name together, key by key, until they take so many bytes; and whether
@@ -421,16 +452,21 @@ val time : t -> session -> Clock.time
 val oplog_first : t -> int
 (** The number of the oldest entry, or of the next one if there are none. *)
 
+val oplog_sizes : t -> sizes
+(** Of the log, whose entries are its documents. *)
+
 val oplog_at : t -> Clock.time -> Oplog.place option
 (** Behind all that is not later than this time, with what is just being written; [None] if the log does not go back so far. *)
 
 val oplog_transaction : t -> Clock.time -> int option
 (** The number of the first entry that has exactly this time. *)
 
-val oplog_read : t -> after:int -> ?of_:collection -> ?bytes:int -> int -> (Oplog.entry list * Oplog.place) option
+val oplog_read : t -> after:int -> ?of_:collection -> ?bytes:int -> ?durable:bool -> int -> (Oplog.entry list * Oplog.place) option
 (** Looks at so many of the entries behind this one, or until those that it gives have so many bytes, and says how far it got; [None]
     if some of what came after it is not kept any more.
-    @param of_ gives only those of this collection, and all that are of the catalog *)
+    @param of_ gives only those of this collection, and all that are of the catalog
+    @param durable waits until they are on the disk, unless this is [No_sync]. It is for whoever takes them to another machine: after a
+    power failure he must not have what is not here any more *)
 
 val oplog_apply : t -> Oplog.entry list -> unit
 (** What was written elsewhere. The entries become part of the log here with their numbers, in the same transaction, so

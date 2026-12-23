@@ -246,7 +246,7 @@ let%test_unit "nobody hears of buckets" =
       check "to bytes and back" (List.map (fun e -> Oplog.decode (Oplog.encode e)) (tail db) = tail db))
 
 let%test_unit "a pipeline writes into one, and makes it" =
-  with_db (fun db ->
+  with_db ~name:"db" (fun db ->
       let from = Engine.collection db "from" and into = Engine.collection db "into" in
       insert_all db from (List.init 5 (fun n -> measured (at (day + n)) [ ("_id", i n) ]));
       let out ?(options = [ ("timeField", s "t"); ("metaField", s "m") ]) () = d [ ("$out", d [ ("db", s "db"); ("coll", s "into"); ("timeseries", d options) ]) ] in

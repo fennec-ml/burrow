@@ -7,6 +7,7 @@ let known =
 let create c keys options =
   Choices.only known options;
   let keys = if is keys "string" || is_array keys then Choices.sort keys else Value.document keys in
+  if Query.Text_index.is_one (Bson.fields keys) then Refused.refuse 67 "there are no text indexes in this package";
   let spec = Query.Key.of_description (Document (("key", keys) :: Bson.fields (Choices.shape options))) in
   Minimongo.ensure_index (Lists.data c) ~name:spec.name ~keys:spec.keys ~unique:spec.unique ~sparse:spec.sparse
     ?partial:(Option.map fst spec.partial) ?expire_after:spec.expire_after ~options:spec.options;

@@ -2,11 +2,11 @@ open Query
 
 let no fmt = Refused.refuse 72 fmt
 
-let put t (w : Write.work) c ?before (bucket : Bucket.t) what =
+let put (t : Write.t) (w : Write.work) c ?before (bucket : Bucket.t) what =
   let doc = Bucket.document bucket and key = Index.id bucket.id in
-  let encoded = Codec.encode doc and moves = Write.moves w c ~check:false ~id:key ?before ~after:doc () in
+  let encoded = Codec.encode doc and entries = Entries.of_change w c ~check:false ~id:key ?before ~after:doc () in
   Store.put w.txn (Write.records t w c) key encoded;
-  Write.move t w c ~id:key moves;
+  Entries.write t.catalog w c ~id:key entries;
   if Write.is_logged t c then Write.log t w c ~id:bucket.id (what encoded);
   Catalog.changed w c ~after:doc ()
 
@@ -16,6 +16,7 @@ let few = 4
 
 (* The newest is the one that others were put into lately. Those of [5] and [5.0] are not the same. *)
 let with_room w c series meta (m : Bucket.measurement) =
+  Catalog.put_down w;
   let newest = Sorter.compile (Bson.doc [ ("_id", Bson.int (-1)) ]) in
   let q = { (Unpacked.all ~order:newest (Bucket_query.around series meta m.time)) with limit = few } in
   let takes_it raw =
@@ -74,18 +75,18 @@ let waiting t (w : Write.work) (c : Catalog.collection) series : Catalog.late =
     (match Hashtbl.find_opt groups key with
      | Some group -> group.measurements <- m :: group.measurements
      | None ->
-       ignore (Write.moves w c ~check:false ~id:"" ~after:(begun_at m.time meta) ());
+       ignore (Entries.of_change w c ~check:false ~id:"" ~after:(begun_at m.time meta) ());
        Hashtbl.add groups key { meta; measurements = [ m ] });
     incr count
   in
-  let settle () =
+  let pack () =
     let all = Hashtbl.fold (fun key group all -> (key, group) :: all) groups [] in
     Hashtbl.reset groups;
     count := 0;
     let in_order = List.sort (fun (a, _) (b, _) -> String.compare a b) all in
     List.iter (fun (_, { meta; measurements }) -> put_all t w c series meta (List.stable_sort by_time (List.rev measurements))) in_order
   in
-  { enter = (fun doc -> enter doc; if !count >= most_late then settle ()); settle }
+  { enter = (fun doc -> enter doc; if !count >= most_late then pack ()); pack }
 
 let insert t (w : Write.work) c series doc =
   let late =
@@ -101,7 +102,9 @@ let insert t (w : Write.work) c series doc =
 
 (* ---- buckets that change ------------------------------------------------------------------------------------ *)
 
-let buckets w c q = List.concat (List.of_seq (Seq.map (List.map Raw.key) (Reader.found w c q)))
+let buckets w c q =
+  Catalog.settle w;
+  List.concat (List.of_seq (Seq.map (List.map Raw.key) (Reader.found w c q)))
 let there (w : Write.work) c key = Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records key)
 
 (* and how many measurements are gone with it *)
@@ -184,14 +187,14 @@ let refuse_other_changes meta (change : Bson.t) =
 
 let refuse_single () = no "Cannot perform a non-multi update on a time-series collection"
 
-let update t w c (series : Kind.series) ~multi ~upsert ?filters ?vars selector change : Write.updated =
+let update t w c (series : Kind.series) ~multi ~upsert ?filters ~vars selector change : Write.updated =
   if not multi then refuse_single ();
   if upsert then no "Cannot perform an upsert on a time-series collection";
   let meta = match series.meta with Some meta -> meta | None -> no "Cannot perform an update on a time-series collection that does not have a metaField" in
-  let matcher = Matcher.compile ?vars selector in
+  let matcher = Matcher.compile ~vars selector in
   refuse_other_fields meta selector matcher;
   refuse_other_changes meta change;
-  let change = Modifier.compile ?vars ?filters change in
+  let change = Modifier.compile ~vars ?filters change in
   let with_new_meta (done_ : Write.updated) key =
     Catalog.keep_pace w;
     let before = Raw.decode (Option.get (there w c key)) in
@@ -211,11 +214,3 @@ let find_and_modify t w c series (q : Observer.query) what =
   match what with
   | `Update _ -> refuse_single ()
   | `Remove -> let gone = remove_one t w c series q.selector in let n = if gone = None then 0 else 1 in (gone, None, { Write.matched = n; modified = n; upserted = None })
-
-(* ---- the end of a pipeline ------------------------------------------------------------------------------------- *)
-
-let output t w c series o docs =
-  if not (Output.replaces o) then
-    Refused.refuse 1074330 "Cannot find index to verify that join fields will be unique: Timeseries collections cannot have unique indexes ";
-  ignore (remove_all t w c series Matcher.all);
-  List.iter (fun doc -> ignore (insert t w c series doc)) docs

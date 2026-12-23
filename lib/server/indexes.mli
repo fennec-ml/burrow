@@ -2,11 +2,8 @@
 
 open Burrow
 
-val of_id : Bson.t
-(** The one that every collection has. *)
-
 val on_id : Engine.collection -> Bson.t list
-(** That one, if this collection has it, or what a clustered one has in its place. *)
+(** The one on [_id], which all have but views and time series. *)
 
 val described : Engine.collection -> Bson.t list
 (** All of them, that one first. *)
@@ -14,6 +11,15 @@ val described : Engine.collection -> Bson.t list
 val number : ?tx:Engine.session -> Engine.collection -> int
 val create_fields : (string * Fields.kind) list
 val create : Ask.t -> Answer.t
+
+val check_storage : Bson.t -> unit
+(** [{wiredTiger: {...}}], which means nothing here.
+    @raise Query.Refused.Refused (72) for another engine *)
+
+val check_on_id : Bson.t -> usual:Query.Collation.t option -> Bson.t -> unit
+(** What a command says of the first index of a new collection with this collation: nothing can be said of it.
+    @raise Query.Refused.Refused *)
+
 val list_fields : (string * Fields.kind) list
 val list : Ask.t -> Answer.t
 

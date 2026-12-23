@@ -13,6 +13,10 @@ val now : unit -> unit
 val at : int -> unit
 (** {!now}, for every 256th turn of a loop. *)
 
+val step : unit -> unit
+(** {!now}, for every 256th call: where a function calls itself for what is inside, as with the arrays in an array, and so has no turns
+    to count. A value can have another one in it twice, which has another one in it twice: it is small, and goes on for ever. *)
+
 val after : int -> unit
 (** {!now}, if this much was gone through in one piece: so many elements, or eight times as many bytes. *)
 

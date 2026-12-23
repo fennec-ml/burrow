@@ -45,11 +45,11 @@ static int begin_side(side *s, MDB_txn *txn, MDB_dbi table) {
   return rc;
 }
 
-int between_open(MDB_txn *was, MDB_txn *now, MDB_dbi table, between **out) {
+int between_open(MDB_txn *was, MDB_dbi its, MDB_txn *now, MDB_dbi table, between **out) {
   between *b = malloc(sizeof *b);
   *out = NULL;
   if (!b) return ENOMEM;
-  int rc = begin_side(&b->was, was, table);
+  int rc = begin_side(&b->was, was, its);
   if (!rc) rc = begin_side(&b->now, now, table);
   const int same = b->was.over || b->now.over ? b->was.over && b->now.over : page_ahead(&b->was) == page_ahead(&b->now);
   if (rc || same) free(b);

@@ -1,15 +1,23 @@
-(** What selectors ask about places, which are {!Geojson} or plain [[longitude, latitude]] pairs. An array may hold several. *)
+(** What selectors ask about places, which are {!Geojson} or plain [[longitude, latitude]] pairs. An array may hold several.
+
+    {[
+      let around = Bson.(doc [ ("$centerSphere", array [ array [ float 13.4; float 52.5 ]; float (1000. /. Globe.earth) ]) ]) in
+      (Geo.within "$geoWithin" around).holds (Bson.array [ Float 13.405; Float 52.502 ])
+    ]} *)
 
 type t = {
   area : Area.t;  (** where the points are that pass *)
   holds : Bson.t -> bool;  (** the test of a field's value, whatever it is *)
+  point : (float * float) option;  (** the one point that is asked about, for the shapes that have it *)
+  vouched : bool;  (** every shape that is there is a valid one, for an index has taken it *)
 }
 
 val places : Bson.t -> (Bson.t * Geojson.t) list
-(** Those that a value has: itself, and the elements of an array. What is none is left out. *)
+(** Those that a value has: itself, and the elements of an array. What is none is left out, but one can have a {!Geojson.flaw}. *)
 
-val within : Bson.t -> t
-(** From the operand of [$geoWithin]: [$geometry], [$centerSphere], or on the plane [$box], [$center] and [$polygon]. *)
+val within : string -> Bson.t -> t
+(** From [$geoWithin], or its older name [$within], and the operand: [$geometry], [$centerSphere], or on the plane [$box], [$center] and
+    [$polygon]. *)
 
 val intersects : Bson.t -> t
 (** From the operand of [$geoIntersects]. *)
@@ -22,11 +30,13 @@ type centre = {
   is_geojson : bool;
   min : float;
   max : float;
+  at : float * float;  (** the point itself, longitude and latitude or x and y *)
 }
 (** What [$near] is given: a point, how to measure and between which distances. *)
 
-val is_measured_on : plane:bool -> centre -> bool
-(** Whether an index on a plane, or else one on the earth, can say what is near. *)
+val is_measured_on : Cell.frame -> centre -> bool
+(** Whether an index can say what is near.
+    @raise Refused.Refused (16433) if it could, but would not take such a point itself *)
 
 val centre : all:(string * Bson.t) list -> string * Bson.t -> centre
 (** From [$near] or [$nearSphere] and its operand; [all] are the operators beside it. A plain pair is on the plane with [$near]

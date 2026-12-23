@@ -93,6 +93,22 @@ let to_int32 v =
 
 let clamp n = Int64.to_int (Int64.max (Int64.of_int min_int) (Int64.min (Int64.of_int max_int) n))
 
+let whole v =
+  let cut f =
+    if Float.is_nan f then 0 else if f >= float_of_int max_int then max_int else if f <= float_of_int min_int then min_int else int_of_float f
+  in
+  match v with Int n -> Some n | Int64 n -> Some (clamp n) | v -> Option.map cut (as_float v)
+
+let sum a b = if a > max_int - b then max_int else a + b
+
+let exactly name (v : Bson.t) =
+  let no what = Refused.refuse 9 "%s: %s: %s" what name (Bson.to_string v) in
+  match (v, to_int64 v) with
+  | _, Some n -> n
+  | Float f, _ when Float.is_nan f -> no "Expected an integer, but found NaN in"
+  | Float f, _ when Float.abs f < 0x1p63 -> no "Expected an integer"
+  | _ -> no (if is_number v then "Cannot represent as a 64-bit integer" else "Expected a number in")
+
 (* the number of 17 digits that is above the nearest of 16, unless it has fewer: [None] if it is not read as [f] *)
 let above f =
   let s = Bytes.of_string (Printf.sprintf "%.15e" f) in

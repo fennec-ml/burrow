@@ -48,8 +48,8 @@ val namespace : t -> string -> string
 val collection_name : t -> Bson.t option -> string
 (** @raise Query.Refused.Refused (73) if it is none that a collection can have *)
 
-val collection : t -> string
-(** The one that the command names first, as in [{find: "people"}]. *)
+val is_log : t -> string -> bool
+(** Whether it is [local.oplog.rs], which there is as soon as a replica set has begun; see {!Derived}. *)
 
 val to_write : t -> string -> string
 (** For a collection that is written to.
@@ -59,6 +59,13 @@ val engine : t -> Engine.t
 (** Of the database, which is made if it is not there. *)
 
 val engine_opt : t -> Engine.t option
+
+val with_uuid : t -> string -> string option
+(** The collection of the database that has these 16 bytes. *)
+
+val collection : t -> string
+(** The one that the command names first, as in [{find: "people"}]. *)
+
 val existing : t -> string -> (Engine.t * Engine.collection) option
 
 val there : t -> string -> Engine.t * Engine.collection
@@ -72,8 +79,8 @@ val no_view : t -> Engine.collection -> unit
 val refuse_option : string -> 'a
 (** 72: one that would change the answer, and that Burrow does not have. *)
 
-val collation : Bson.t -> unit
-(** Refuses all but the one there is, which compares bytes. *)
-
-val vars : t -> Bson.t -> Query.Expr.vars option
-(** What [let] says, and in a transaction the time that it is. *)
+val vars : t -> ?tx:Engine.session -> ?of_:Engine.t * Engine.collection -> Bson.t -> Query.Vars.t
+(** What the command or one of its statements is read with: its [collation], what [let] says in the command, and in a transaction the time
+    that it is.
+    @param tx where to read, if it is not where all of the command does
+    @param of_ the collection, which can have a collation for all that says none *)

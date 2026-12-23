@@ -10,14 +10,17 @@
   test_deep
   test_effort
   test_indexes
+  test_joins
   test_log
   test_observe
   test_others
+  test_outputs
   test_places
   test_plans
   test_random
   test_series
   test_store
+  test_elsewhere
   test_transactions
   test_turns
   test_validation

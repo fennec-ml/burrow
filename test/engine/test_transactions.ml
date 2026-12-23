@@ -234,7 +234,7 @@ let%test_unit "notes are written with the rest or not at all" =
 
 let%test_unit "variables, and which one is updated" =
   with_docs [ doc 1 [ ("n", i 1) ]; doc 2 [ ("n", i 2) ]; doc 3 [ ("n", i 2) ] ] (fun db c ->
-      let vars = [ ("x", ref (i 2)); ("NOW", ref (Bson.Date 5L)) ] in
+      let vars = Query.Vars.make [ ("x", ref (i 2)); ("NOW", ref (Bson.Date 5L)) ] in
       let same = d [ ("$expr", d [ ("$eq", l [ s "$n"; s "$$x" ]) ]) ] in
       check_docs "in a selector and a projection" [ d [ ("_id", i 2); ("y", i 2) ]; d [ ("_id", i 3); ("y", i 2) ] ]
         (Engine.next (Engine.cursor db ~vars ~fields:(d [ ("y", s "$$x") ]) c same) 10);
@@ -340,7 +340,7 @@ let%test_unit "indexes are built while another process writes" =
       List.iter
         (fun (index : Catalog.index) ->
           let entries (id, doc) = List.map (fun key -> (key ^ id, id)) (Index.entries index.spec (Codec.decode doc)).keys in
-          check index.spec.name (List.sort compare (List.concat_map entries docs) = List.of_seq (Store.entries_of txn index.table Store.everything)))
+          check index.spec.name (List.sort compare (List.concat_map entries docs) = List.of_seq (Store.entries_of txn (Catalog.to_write index) Store.everything)))
         c.indexes;
       Store.close store)
 

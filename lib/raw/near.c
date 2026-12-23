@@ -12,7 +12,9 @@
 
 #include "apart.h"
 #include "asked.h"
-#include "scan.h"
+#include "found.h"
+#include "path.h"
+#include "queue.h"
 #include "seen.h"
 
 typedef enum answer answer;
@@ -29,7 +31,7 @@ typedef struct {
   union { uint64_t cell; const void *document; };
 } waiting;
 
-enum { LONGEST_KEY = 4096, FEW = 48, TOGETHER = 32, AT_ONCE = 4096 };
+enum { FEW = 48 }; /* entries of a cell that are not worth dividing it */
 
 typedef struct {
   MDB_txn *txn;
@@ -41,7 +43,7 @@ typedef struct {
   int points, once;
   questions asked; /* the ranges begin with what the keys of each run begin with, so many */
   uint32_t runs;
-  waiting *heap;
+  waiting *next; /* a queue */
   uint32_t n, room;
   set seen;
   size_t steps, keys, documents; /* what was looked at */
@@ -52,11 +54,12 @@ typedef struct {
 
 #define Near_val(v) ((near *)Nativeint_val(v))
 
-/* ---- the heap ------------------------------------------------------------------------------------------ */
+/* ---- what waits ----------------------------------------------------------------------------------------- */
 
 /* Documents come after what may be as near, and among themselves in the order of their keys, so that no page of them shows one
    that another has shown. */
-static int before(const waiting *a, const waiting *b) {
+static int before(const void *x, const void *y) {
+  const waiting *a = x, *b = y;
   if (a->far != b->far) return a->far < b->far;
   if (a->kind != DOCUMENT_AT || b->kind != DOCUMENT_AT) return a->kind < b->kind;
   int c = memcmp(a->key, b->key, a->key_size < b->key_size ? a->key_size : b->key_size);
@@ -67,25 +70,17 @@ static void push(near *s, waiting w) {
   if (w.far > s->most || w.far == INFINITY) return;
   if (s->n == s->room) {
     uint32_t room = s->room ? 2 * s->room : 128;
-    waiting *heap = realloc(s->heap, room * sizeof(waiting));
-    if (!heap) check(ENOMEM);
-    s->heap = heap;
+    waiting *next = realloc(s->next, room * sizeof w);
+    if (!next) check(ENOMEM);
+    s->next = next;
     s->room = room;
   }
-  uint32_t i = s->n++;
-  for (uint32_t above; i > 0 && before(&w, &s->heap[above = (i - 1) / 2]); i = above) s->heap[i] = s->heap[above];
-  s->heap[i] = w;
+  rise(s->next, s->n++, sizeof w, &w, before);
 }
 
 static waiting pop(near *s) {
-  waiting first = s->heap[0], last = s->heap[--s->n];
-  uint32_t i = 0;
-  for (uint32_t child; (child = 2 * i + 1) < s->n; i = child) {
-    if (child + 1 < s->n && before(&s->heap[child + 1], &s->heap[child])) child++;
-    if (!before(&s->heap[child], &last)) break;
-    s->heap[i] = s->heap[child];
-  }
-  if (s->n) s->heap[i] = last;
+  waiting first = s->next[0], last = s->next[--s->n];
+  sink(s->next, s->n, sizeof last, &last, before);
   return first;
 }
 
@@ -133,7 +128,7 @@ static void push_entry(near *s, uint32_t run, const entry *e, int certain) {
   miss m;
   answer fit = s->asked.n_values ? fits(&s->asked, 0, s->asked.n_values, e, 0, &m) : YES;
   if (fit == NO) return;
-  uint64_t cell = load_cell((bytes)e->key.mv_data + begins);
+  uint64_t cell = load_big((bytes)e->key.mv_data + begins);
   square q = square_of_key(&s->frame, cell);
   double near, far;
   if (is_area(cell)) near = nearest_in(&s->centre, q), far = farthest_in(&s->centre, &s->opposite, q);
@@ -187,12 +182,7 @@ static void push_document(near *s, const item *found, double far) {
 
 /* Whether the document has one place only, and how far that is. */
 static answer measured(const near *s, value path, raw v, double *far) {
-  for (;;) {
-    int found = v.type == DOCUMENT ? lookup(inside(v), Field(path, 0), &v) : BROKEN;
-    if (found != FOUND) return found == END ? NO : MAYBE;
-    if (Is_none(Field(path, 2))) break;
-    path = Some_val(Field(path, 2));
-  }
+  if (!follow(&path, &v) || path) return MAYBE;
   double x, y;
   answer is_point = point_of(v, &x, &y);
   if (is_point == YES) *far = distance_to(&s->centre, x, y);
@@ -209,12 +199,12 @@ static int is_in_range(const near *s, double far) {
 static void fetch(near *s, value path, value test, uint32_t most) {
   entry next[TOGETHER];
   uint32_t n = 0;
-  while (n < most && s->n > 0 && s->heap[0].kind == ENTRY) {
+  while (n < most && s->n > 0 && s->next[0].kind == ENTRY) {
     waiting w = pop(s);
     MDB_val key = { w.key_size, (void *)w.key };
-    int added = s->once ? add(&s->seen, &key) : 1;
-    if (added < 0) check(ENOMEM);
-    if (added) next[n++] = (entry){ .key = key, .sure = w.sure };
+    int new = s->once ? is_new(&s->seen, &key) : 1;
+    if (new < 0) check(ENOMEM);
+    if (new) next[n++] = (entry){ .key = key, .sure = w.sure };
   }
   check(find_all(&s->finder, s->txn, s->records, next, n));
   s->steps += n;
@@ -238,8 +228,8 @@ value burrow_near_go(value v, value path, value test, value certain, value wante
   near *s = Near_val(v);
   uint32_t most = Long_val(wanted) < s->found->room ? (uint32_t)Long_val(wanted) : s->found->room;
   s->found->count = s->doubts->count = 0;
-  for (size_t until = s->steps + AT_ONCE; s->n > 0 && s->steps < until && s->found->count < most && s->doubts->count == 0;) {
-    int kind = s->heap[0].kind;
+  for (size_t until = s->steps + STEPS; s->n > 0 && s->steps < until && s->found->count < most && s->doubts->count == 0;) {
+    int kind = s->next[0].kind;
     if (kind == ENTRY) {
       uint32_t left = most - s->found->count;
       fetch(s, path, test, left < TOGETHER ? left : TOGETHER);
@@ -279,7 +269,7 @@ value burrow_near_close(value v) {
   near *s = Near_val(v);
   let_go(&s->asked);
   free(s->seen.all);
-  free(s->heap);
+  free(s->next);
   free(s);
   return Val_unit;
 }
@@ -290,7 +280,7 @@ value burrow_near_close(value v) {
 static int in_common(const near *s, uint32_t run, const entry *e, uint64_t own) {
   MDB_val begins = s->asked.ranges[run].lo;
   if (e->key.mv_size < begins.mv_size + CELL || memcmp(e->key.mv_data, begins.mv_data, begins.mv_size) != 0) return -1;
-  uint64_t other = load_cell((bytes)e->key.mv_data + begins.mv_size) ^ own;
+  uint64_t other = load_big((bytes)e->key.mv_data + begins.mv_size) ^ own;
   return other >> 56 ? -1 : other ? (__builtin_clzll(other) - 8) / 2 : DEEPEST;
 }
 

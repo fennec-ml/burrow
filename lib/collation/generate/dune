@@ -1,0 +1,7 @@
+; Writes the tables again, from what a MongoDB server says. See generate.ml.
+
+(executable
+ (name generate)
+ (flags
+  (:standard -open Burrow_core -open Burrow_collation))
+ (libraries burrow.core burrow.collation burrow-mongoc eio_main unix))

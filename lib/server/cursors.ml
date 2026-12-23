@@ -4,7 +4,11 @@ open Query
 type source =
   | Found of { from : Engine.cursor; mutable most : int }
   | Piped of { from : Engine.cursor; through : Aggregate.t; mutable over : string list }
-  | Tail of { from : Engine.cursor; look_again : seconds:float -> (unit -> string list option) -> string list option; waits : bool }
+  | Tail of {
+      next : pace:(unit -> unit) -> effort:Effort.t -> docs:int -> string list;
+      at_end : unit -> bool;
+      again : (seconds:float -> (unit -> string list option) -> string list option) option;
+    }
   | Ready of { mutable rest : string list }
   | Listed of { mutable rest : string list }
   | Changes of Changes.t
@@ -56,7 +60,11 @@ let kill t c =
   remove t c
 
 let add t ~id ~ns ~owner ?session ?transaction ?snapshot ~asked ?(no_timeout = false) ?(left = infinity) source =
-  let bytes = match source with Ready { rest } | Listed { rest } -> List.fold_left (fun n doc -> n + String.length doc) 0 rest | Found _ | Piped _ | Tail _ | Changes _ -> 0 in
+  let bytes =
+    match source with
+    | Ready { rest } | Listed { rest } -> List.fold_left (fun n doc -> n + String.length doc) 0 rest
+    | Found _ | Piped _ | Tail _ | Changes _ -> 0
+  in
   (* a statement that is done again has the cursor that it had *)
   Option.iter (remove t) (Hashtbl.find_opt t.table id);
   if count t >= most then Refused.refuse 146 "there are %d open cursors, and no more are possible" most;

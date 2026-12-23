@@ -5,8 +5,7 @@ type t = { series : Kind.series; q : Observer.query; buckets : Observer.query; s
 
 let is_sorted (q : Observer.query) = Sorter.fields q.order <> []
 
-let all ?(order = Sorter.none) selector : Observer.query =
-  { selector; order; skip = 0; limit = 0; projection = Projection.none; position = Fun.const None; scored = false; score = None }
+let all ?(order = Sorter.none) selector : Observer.query = { (Observer.matching selector) with order; collation = Sorter.collation order }
 
 let ask series (q : Observer.query) =
   let order = if is_sorted q then Bucket_query.order series q.order else Some q.order in
@@ -82,12 +81,12 @@ let by_key (a, _) (b, _) = String.compare a b
 
 (* the first key that a measurement can have in this bucket or in one that comes after it *)
 let earliest t bucket =
-  let bound (v, down) =
-    match v with
-    | Bson.Binary _ as id -> let from = Bucket.time_of id in (Bson.Date (if down then Bucket.later from (Bucket.span t.series) else from), down)
-    | _ -> (v, down)
+  let order = t.buckets.order in
+  let bound (name, _) (v, down) =
+    if name <> "_id" then (v, down)
+    else let from = Bucket.time_of v in (Bson.Date (if down then Bucket.later from (Bucket.span t.series) else from), down)
   in
-  Sort_key.of_values (List.map bound (Sorter.keys t.buckets.order (head bucket)))
+  Sort_key.of_values (List.map2 bound (Sorter.fields order) (Sorter.keys order (head bucket)))
 
 let read_on t source run ~most rest place =
   let runs, place = source.read place ~most run in

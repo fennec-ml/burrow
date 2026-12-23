@@ -112,7 +112,8 @@ let order series sorter =
       | Time -> Some [ ("_id", Bson.Int way) ]
       | Own _ -> None)
   in
-  Option.map (fun fields -> Sorter.compile (Bson.Document fields)) (go (Sorter.fields sorter))
+  let vars = { Vars.none with collation = Sorter.collation sorter } in
+  Option.map (fun fields -> Sorter.compile ~vars (Bson.Document fields)) (go (Sorter.fields sorter))
 
 (* ---- indexes ------------------------------------------------------------------------------------------- *)
 
@@ -136,4 +137,4 @@ let index (series : Kind.series) (spec : Key.spec) =
   in
   let keys = match List.concat_map key (Bson.fields spec.keys) with [] -> [ (least series.time, Bson.Int 1) ] | [ ("_id", way) ] -> [ (least series.time, way) ] | keys -> keys in
   let partial = Option.bind spec.partial (fun (filter, _) -> match about_meta series filter with [] -> None | l -> Some (Bson.doc [ ("$and", Bson.array l) ])) in
-  Key.spec ~sparse:spec.sparse ?partial ~options:spec.options ~hidden:spec.hidden ~stored:true ~name:spec.name (Document keys)
+  Key.spec ~sparse:spec.sparse ?partial ~options:spec.options ~hidden:spec.hidden ?collation:spec.collation ~stored:true ~name:spec.name (Document keys)

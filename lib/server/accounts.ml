@@ -70,20 +70,22 @@ let refresh t account =
     may t account (roles_of doc)
   | None -> Account.is_gone account; Hashtbl.remove t.known (id ~db:account.db account.name)
 
+let made t ~db name =
+  let id = id ~db name in
+  match Hashtbl.find_opt t.known id with
+  | Some a -> Some a
+  | None when user t ~db name = None -> None
+  | None ->
+    let account = Account.make name ~db in
+    Hashtbl.replace t.known id account;
+    refresh t account;
+    Some account
+
 (* The program's own can name any database, as the last part of an address is often the one that they work in. *)
 let find t ~db name =
   match List.find_opt (fun (a : Account.t) -> a.name = name) t.given with
-  | Some a -> Some a
-  | None -> (
-    let id = id ~db name in
-    match Hashtbl.find_opt t.known id with
-    | Some a -> Some a
-    | None when user t ~db name = None -> None
-    | None ->
-      let account = Account.make name ~db in
-      Hashtbl.replace t.known id account;
-      refresh t account;
-      Some account)
+  | Some given when given.db = db -> Some given
+  | given -> ( match made t ~db name with None -> given | made -> made)
 
 let changed t ~db name =
   t.some <- true;
@@ -102,7 +104,7 @@ let for_the_first = Privilege.(rights [ on home "" [ "createUser"; "grantRole" ]
 
 (* ---- the program's own ----------------------------------------------------------------------------------------------- *)
 
-let is_given t name = List.exists (fun (a : Account.t) -> a.name = name) t.given
+let is_given t ~db name = List.exists (fun (a : Account.t) -> a.name = name && a.db = db) t.given
 
 let given_documents t =
   let one (a : Account.t) =

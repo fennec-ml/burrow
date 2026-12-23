@@ -118,6 +118,7 @@ let add_name o s =
   add_byte o 0
 
 let measured o write =
+  Pace.step ();
   let from = room o 4 in
   o.level <- o.level + 1;
   write ();
@@ -126,7 +127,7 @@ let measured o write =
   o.level <- o.level - 1;
   Bytes.set_int32_le o.bytes from (Int32.of_int (o.at - from))
 
-let in_order options = String.of_seq (List.to_seq (List.sort Char.compare (List.of_seq (String.to_seq options))))
+let in_order options = String.concat "" (List.sort String.compare (List.init (String.length options) (fun i -> String.make 1 options.[i])))
 
 let tag : Bson.t -> int = function
   | Float _ -> 0x01
@@ -227,8 +228,8 @@ let length ?(deepest = max_int) doc =
     | Document fields -> named (level + 1) (n + 5) fields
     | Array elements -> numbered (level + 1) (n + 5) 0 elements
     | Code_with_scope (code, scope) -> named (level + 2) (n + 14 + String.length code) scope
-  and named level n = function [] -> n | (name, v) :: rest -> named level (value level (n + 2 + String.length name) v) rest
-  and numbered level n i = function [] -> n | v :: rest -> numbered level (value level (n + 2 + digits i) v) (i + 1) rest in
+  and named level n = function [] -> Pace.step (); n | (name, v) :: rest -> named level (value level (n + 2 + String.length name) v) rest
+  and numbered level n i = function [] -> Pace.step (); n | v :: rest -> numbered level (value level (n + 2 + digits i) v) (i + 1) rest in
   value 0 0 doc
 
 let assemble parts = written ~deepest:max_int (fun o -> add_parts o parts)

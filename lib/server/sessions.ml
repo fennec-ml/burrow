@@ -13,7 +13,7 @@ let start (ask : Ask.t) =
   ignore (Session.get ask.server.sessions (Session.key ~owner:ask.peer.owner id));
   Answer.values [ ("id", Bson.doc [ ("id", id) ]); ("timeoutMinutes", Int (int_of_float Session.lifetime / 60)) ]
 
-let id_fields = Fields.make ~needed:[ "id" ] [ ("id", Bytes); ("uid", Any) ]
+let id_fields = Fields.make ~needed:[ "id" ] [ ("id", Uuid); ("uid", Any) ]
 
 (* the sessions that a command lists, all of which are of who asks *)
 let keys (ask : Ask.t) =
@@ -92,7 +92,8 @@ let kill_users (ask : Ask.t) =
   kill_all ask (fun key -> owners = [] || List.mem (Session.owner_of key) owners);
   []
 
-let pattern_fields = Fields.make [ ("lsid", Part (Fields.make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", Each (Part user_fields)); ("roles", List) ]
+let pattern_fields =
+  Fields.(make [ ("lsid", Part (make ~needed:[ "id"; "uid" ] [ ("id", Any); ("uid", Any) ])); ("uid", Any); ("users", Each (Part user_fields)); ("roles", List) ])
 
 let kill_patterns (ask : Ask.t) =
   let matches key p =

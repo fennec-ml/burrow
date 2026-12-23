@@ -4,23 +4,36 @@
 type query = {
   selector : Query.Matcher.t;
   order : Query.Sorter.t;
+  far : (Bson.t -> float) option;  (** how far a document is, if they come from near to far: with a [$near] and no other order *)
   skip : int;
   limit : int;  (** 0 for none *)
   projection : Query.Projection.t;
-  position : Bson.t -> int option;  (** {!Query.Projection.position} *)
+  collation : Query.Collation.t option;
   scored : bool;  (** the order or the projection asks how well a document answers the [$text], see {!Query.Scored} *)
-  score : (Bson.t -> float option) option;  (** then, if a look at the document can tell, see {!val-query} *)
+  score : (Bson.t -> float option) option;  (** then, for documents that come without it, see {!val-query} *)
 }
 
-val query : ?vars:Query.Expr.vars -> ?text:(Query.Text_index.asked -> Query.Text_index.search) -> Backend.query -> query
-(** @param text the text index of the collection, for who asks single documents whether they match and has no other use for it
+val query :
+  ?vars:Query.Vars.t -> ?collation:Query.Collation.t -> ?text:(Query.Text_index.asked -> Query.Text_index.search) -> Backend.query -> query
+(** @param collation the default one of the collection
+    @param text the text index of the collection, for who asks single documents whether they match and has no other use for it
     @raise Query.Refused.Refused *)
+
+val said : Query.Collation.t option -> Backend.query -> Backend.query
+(** The same, and it says its collation itself if that is the default one of the collection. *)
+
+val matching : ?limit:int -> Query.Matcher.t -> query
+(** All that match, or so many of them, in whatever order they come. *)
 
 val wanted : query -> int
 (** How many of the documents in order it needs to know at most, [max_int] for all. *)
 
 val project : query -> Bson.t -> Bson.t
-(** Without the score that the document may have. *)
+(** Without the score that the document may have. For several, give the query once. *)
+
+val project_changed : after:bool -> query -> Bson.t -> Bson.t
+(** Of the document that the query has found and changed, as it was or as it is [after] that.
+    @raise Query.Refused.Refused if a new one is to be shown by what the old one had: [emails.$] *)
 
 (** {2 Moves} *)
 

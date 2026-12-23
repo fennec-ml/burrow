@@ -6,8 +6,12 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #define CAML_NAME_SPACE
@@ -20,15 +24,22 @@
 
 /* ---- the record ------------------------------------------------------------------------------------------------------ */
 
-/* as in recorder.ml */
-enum { WRITTEN, ORDER_BEGUN, ORDER_DONE, SYNC_BEGUN, SYNC_DONE, NAMES_DONE };
+/* as in recorder.ml, but for the first */
+enum { NOTHING, WRITTEN, ORDER_BEGUN, ORDER_DONE, SYNC_BEGUN, SYNC_DONE, NAMES_DONE, SAFE };
 enum { DATA, NEW, SYNC, OTHER };
 
-typedef struct { int what, file; off_t at; size_t size; char *data; } event;
+/* This process has the record in common with those that it forks. Each takes a place in it for what it has just done, and if it
+   is killed meanwhile, nothing is there. */
+typedef struct { _Atomic int what; int file; off_t at; size_t size, from; } event;
+typedef struct {
+  _Atomic size_t number, used;
+  _Atomic int killer; /* who does this next, to that file, is killed when he has */
+  event events[1 << 22];
+  char data[(size_t)1 << 32];
+} record;
 
+static record *all;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-static event *events;
-static size_t number, room;
 static char watched[PATH_MAX], run[BURROW_RUN];
 static unsigned slow; /* microseconds that the disk may take */
 static int broken, saving, changes; /* how often another directory was watched */
@@ -50,11 +61,23 @@ static int file_of(int fd) {
   return OTHER;
 }
 
+static void begin(void) {
+  if (all) munmap(all, sizeof *all);
+  all = mmap(NULL, sizeof *all, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON | MAP_NORESERVE, -1, 0);
+  if (all == MAP_FAILED) { perror("the record"); abort(); }
+}
+
 static void note(int what, int file, off_t at, const void *data, size_t size) {
   if (file == OTHER) return;
-  if (number == room) events = realloc(events, (room = room ? 2 * room : 1024) * sizeof *events);
-  char *copy = size ? memcpy(malloc(size), data, size) : NULL;
-  events[number++] = (event){ what, file, at, size, copy };
+  event *e = all->events + atomic_fetch_add(&all->number, 1);
+  e->file = file;
+  e->at = at;
+  e->size = size;
+  e->from = atomic_fetch_add(&all->used, size);
+  if (size) memcpy(all->data + e->from, data, size);
+  atomic_store(&e->what, what);
+  int killer = 4 * what + file;
+  if (atomic_compare_exchange_strong(&all->killer, &killer, 0)) kill(getpid(), SIGKILL);
 }
 
 static int put(int fd, int file, const void *data, size_t size, off_t at) {
@@ -161,32 +184,39 @@ value power_stop(value unit) {
 
 value power_go_on(value unit) { pthread_mutex_unlock(&mutex); return unit; }
 value power_saving(value unit) { (void)unit; return Val_bool(saving); }
-value power_position(value unit) { (void)unit; return Val_long(number); }
+value power_position(value unit) { (void)unit; return Val_long(atomic_load(&all->number)); }
+value power_kill(value what, value file) { atomic_store(&all->killer, 4 * (Int_val(what) + 1) + Int_val(file)); return Val_unit; }
+value power_killed(value unit) { (void)unit; return Val_bool(!atomic_load(&all->killer)); }
+value power_safe(value change) { note(SAFE, DATA, Long_val(change), NULL, 0); return Val_unit; }
 
-/* those from this one on; whoever writes waits meanwhile */
-value power_events(value from) {
-  CAMLparam1(from);
-  CAMLlocal3(all, one, data);
-  const size_t first = (size_t)Long_val(from);
+/* whoever writes in this process waits meanwhile */
+value power_events(value unit) {
+  CAMLparam1(unit);
+  CAMLlocal3(found, one, data);
   pthread_mutex_lock(&mutex);
-  all = caml_alloc(number - first, 0);
-  for (size_t k = first; k < number; k++) {
-    data = caml_alloc_initialized_string(events[k].size, events[k].data ? events[k].data : "");
+  const size_t number = atomic_load(&all->number);
+  size_t there = 0;
+  for (size_t k = 0; k < number; k++) there += atomic_load(&all->events[k].what) != NOTHING;
+  found = caml_alloc(there, 0);
+  for (size_t k = 0, n = 0; n < there; k++) {
+    const event *e = all->events + k;
+    const int what = atomic_load(&e->what);
+    if (what == NOTHING) continue;
+    data = caml_alloc_initialized_string(e->size, all->data + e->from);
     one = caml_alloc_tuple(4);
-    Store_field(one, 0, Val_int(events[k].what));
-    Store_field(one, 1, Val_int(events[k].file));
-    Store_field(one, 2, Val_long(events[k].at));
+    Store_field(one, 0, Val_int(what - 1));
+    Store_field(one, 1, Val_int(e->file));
+    Store_field(one, 2, Val_long(e->at));
     Store_field(one, 3, data);
-    Store_field(all, k - first, one);
+    Store_field(found, n++, one);
   }
   pthread_mutex_unlock(&mutex);
-  CAMLreturn(all);
+  CAMLreturn(found);
 }
 
 value power_forget(value unit) {
   pthread_mutex_lock(&mutex);
-  for (size_t k = 0; k < number; k++) free(events[k].data);
-  number = 0;
+  begin();
   pthread_mutex_unlock(&mutex);
   return unit;
 }

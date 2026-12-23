@@ -100,6 +100,11 @@
 => {"error":{"$numberInt":"16006"}}
 {"$dateToString":{"format":"%Y"}}
 => {"error":{"$numberInt":"18628"}}
+# the year 9999 is for ever in many programs
+{"$dateFromParts":{"year":9999,"month":12,"day":31,"hour":23,"minute":59,"second":59,"millisecond":999}}
+=> {"v":{"$date":{"$numberLong":"253402300799999"}},"t":"date"}
+{"$dateToString":{"date":{"$date":"9999-12-31T23:59:59.999Z"},"timezone":"-01:00"}}
+=> {"v":"9999-12-31T22:59:59.999","t":"string"}
 # parts that are too large go on in the next one
 {"$dateFromParts":{"year":2026,"month":14,"day":-1,"hour":25}}
 => {"v":{"$date":{"$numberLong":"1801357200000"}},"t":"date"}
@@ -176,6 +181,10 @@
 => {"v":null,"t":"null"}
 {"$dateTrunc":{"date":"$one","unit":"day"}}
 => {"error":{"$numberInt":"5166307"}}
+{"$dateTrunc":{"date":"$epoch","unit":"week","binSize":{"$numberLong":"100000000001"}}}
+=> {"error":{"$numberInt":"5439006"}}
+{"$dateTrunc":{"date":null,"unit":"week","binSize":{"$numberLong":"100000000001"}}}
+=> {"v":null,"t":"null"}
 # dates in text: the forms in which they are usually written
 {"$toDate":"2026-03-04"}
 => {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
@@ -235,6 +244,27 @@
 => {"error":{"$numberInt":"241"}}
 {"$dateFromString":{"dateString":"2026-03-04 05:06","timezone":"Europe/Berlin"}}
 => {"v":{"$date":{"$numberLong":"1772597160000"}},"t":"date"}
+# parts that follow each other: names end where they can, a day of the week is looked for from January 1 on if there is a week
+{"$toDate":"4 MarT10:00 2026"}
+=> {"v":{"$date":{"$numberLong":"1772618400000"}},"t":"date"}
+{"$toDate":"2026-W10 Wednesday"}
+=> {"v":{"$date":{"$numberLong":"1772928000000"}},"t":"date"}
+{"$toDate":"2026-03-04 2 Wed 2 Fridays"}
+=> {"v":{"$date":{"$numberLong":"1773964800000"}},"t":"date"}
+{"$toDate":"1999 T07 March 4"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"1999 T07 4 March"}
+=> {"v":{"$date":{"$numberLong":"920530800000"}},"t":"date"}
+{"$toDate":"2026-03-04 10:11 nonsense"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"20260304T156307"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"2026-03-04T05:06:07Zulu"}
+=> {"error":{"$numberInt":"241"}}
+{"$toDate":"2026-03-04th"}
+=> {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
+{"$toDate":"+1234567-01-01"}
+=> {"error":{"$numberInt":"159"}}
 # and in a form of one's own
 {"$dateFromString":{"dateString":"04.03.2026 5h6","format":"%d.%m.%Y %Hh%M"}}
 => {"error":{"$numberInt":"241"}}
@@ -266,6 +296,12 @@
 => {"error":{"$numberInt":"241"}}
 {"$dateFromString":{"dateString":"x","format":1,"onError":"$word"}}
 => {"error":{"$numberInt":"40684"}}
+{"$dateFromString":{"dateString":"4 iii 2026","format":"%d %b %Y"}}
+=> {"v":{"$date":{"$numberLong":"1772582400000"}},"t":"date"}
+{"$dateFromString":{"dateString":"EST-2026-3-4","format":"%z-%Y-%m-%d"}}
+=> {"error":{"$numberInt":"241"}}
+{"$dateFromString":{"dateString":"2026-WW10-1","format":"%G-W%V-%u"}}
+=> {"v":{"$date":{"$numberLong":"1772409600000"}},"t":"date"}
 # what MongoDB takes for the time in an ObjectId and a timestamp
 {"$tsSecond":"$when"}
 => {"error":{"$numberInt":"5687301"}}

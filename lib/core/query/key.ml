@@ -16,6 +16,7 @@ type spec = {
   options : (string * Bson.t) list;
   hidden : bool;
   background : bool option;
+  collation : Collation.t option;
 }
 
 let no_index format = Refused.refuse 67 format
@@ -55,10 +56,10 @@ let rec is_filter (node : Matcher.node) =
 let rec names_in (v : Bson.t) =
   match v with Document l -> List.concat_map (fun (k, v) -> k :: names_in v) l | Array l -> List.concat_map names_in l | _ -> []
 
-let filter (v : Bson.t) =
+let filter ~vars (v : Bson.t) =
   let names = names_in v in
   List.iter (fun name -> if List.mem name names then Refused.refuse 224 "%s is not allowed in this context" name) [ "$expr"; "$jsonSchema" ];
-  let m = Matcher.compile v in
+  let m = Matcher.compile ~vars v in
   if Matcher.near m <> None then Refused.refuse 5626500 "$near is not allowed in this context";
   if Matcher.text m <> None then Refused.refuse 2 "$text is not allowed in this context";
   (v, m)
@@ -85,7 +86,7 @@ let about_places kind given =
     | Some (_, f) when List.mem f [ 1.; 2.; 3.; 4. ] -> (Cell.sphere, [ (version, Bson.Int (int_of_float f)) ])
     | Some (v, _) -> no_index "unsupported geo index version { 2dsphereIndexVersion : %s }, only versions: [1,2,3,4] are supported" (Bson.to_string v))
   | Plane ->
-    let bits = Option.map (fun (_, f) -> int_of_float f) (number "bits") in
+    let bits = Option.bind (number "bits") (fun (v, _) -> Num.whole v) in
     let bound name default = Option.fold ~none:default ~some:snd (number name) in
     let from = bound "min" (-180.) and until = bound "max" 180. in
     Option.iter (fun n -> if n < 1 || n > 32 then Refused.refuse 72 "bits for hash must be > 0 and <= 32, but %d bits were specified" n) bits;
@@ -99,17 +100,62 @@ let about_texts given =
   if List.mem_assoc "weights" given then no_index "the field 'weights' can only be specified with text indexes";
   List.filter (fun (name, _) -> name = "default_language" || name = "language_override") given
 
-let option_names = [ "2dsphereIndexVersion"; "bits"; "min"; "max" ] @ Text_index.option_names
+(* The one on the _id is always there, and nothing can be said of it, not even that it is not sparse. *)
+let id_goes_up (keys : Bson.t) = match keys with Document [ ("_id", v) ] -> List.assoc_opt (Bson.as_float v) [ (Some 1., true); (Some (-1.), false) ] | _ -> None
+let says_nothing (name, _) = List.mem name [ "key"; "name"; "v"; "ns"; "collation" ]
+let no_option = "The option is not valid for an _id index specification"
 
-let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?background ?stored ~name keys =
+(* ---- which fields a wildcard stands for ------------------------------------------------------------------------- *)
+
+let projection = "wildcardProjection"
+
+(* the paths that are named, and whether they stay *)
+let rec named above (v : Bson.t) =
+  match v with Document fields -> List.concat_map (fun (name, v) -> named (above @ Path.names name) v) fields | v -> [ (above, Expr.truthy v) ]
+
+(* The same for all that mean the same. The [_id] does not stay unless it is asked for. *)
+let chosen v = List.sort compare (List.filter (( <> ) ([ "_id" ], false)) (named [] v))
+
+let rec is_in above path = match (above, path) with [], _ -> true | a :: above, b :: path -> a = b && is_in above path | _, [] -> false
+
+(* An ordinary field has a place of its own in the index, and is not among those of the wildcard. *)
+let check_apart ordinary paths =
+  let keeps = List.exists snd (match List.filter (fun (path, _) -> path <> [ "_id" ]) paths with [] -> paths | others -> others) in
+  let one name =
+    match List.find_opt (fun (path, keep) -> keep = keeps && is_in path (String.split_on_char '.' name)) paths with
+    | Some (path, _) when keeps ->
+      Refused.refuse 7246208 "Index Key and Wildcard Projection cannot contain overlapping fields, however '%s' index field is overlapping with '%s' wildcardProjection path" name
+        (String.concat "." path)
+    | None when not keeps -> Refused.refuse 7246210 "wildcardProjection paths must exclude all regular index fields, however '%s' is not excluded" name
+    | _ -> ()
+  in
+  List.iter one ordinary
+
+let about_wildcard fields given =
+  let ordinary, wildcards = List.partition (fun (name, _) -> not (snd (split name))) fields in
+  match (List.assoc_opt projection given : Bson.t option) with
+  | None -> []
+  | Some (Document (_ :: _) as v) ->
+    if wildcards = [] then Refused.refuse 2 "The field '%s' is only allowed in 'wildcard' indexes" projection;
+    if not (List.mem_assoc "$**" wildcards) then Refused.refuse 9 "The field '%s' is only allowed when 'key' is {\"$**\": 1}" projection;
+    (try ignore (Projection.choose v) with Refused.Refused (code, why) -> Refused.refuse code "Failed to parse projection: %s :: caused by :: %s" projection why);
+    check_apart (List.map fst ordinary) (named [] v);
+    [ (projection, v) ]
+  | Some (Document []) -> Refused.refuse 9 "The '%s' field can't be an empty object" projection
+  | Some v -> Refused.refuse 14 "The field '%s' must be a non-empty object, but got %s" projection (Schema.type_name v)
+
+let option_names = [ projection; "2dsphereIndexVersion"; "bits"; "min"; "max" ] @ Text_index.option_names
+
+let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial ?expire_after ?(options = []) ?(hidden = false) ?background ?collation ?stored ~name keys =
   let given = match (keys : Bson.t) with Document l -> l | v -> Refused.refuse 14 "The field 'key' must be an object, but got %s" (Schema.type_name v) in
   let text = if Text_index.is_one given then Some (Text_index.make ?stored given ~options) else None in
   let fields = match text with Some text -> text.ordinary | None -> given in
   let kinds = List.map (fun (name, v) -> check_name name; kind_of name v) fields in
-  let partial = Option.map filter partial in
+  let partial = Option.map (filter ~vars:{ Vars.none with collation }) partial in
   let number kind = List.length (List.filter (( = ) kind) kinds) and compound = List.compare_length_with given 1 > 0 && fields <> [] in
   let plugins = List.sort_uniq compare (List.filter (( <> ) Ordered) kinds @ if Option.is_some text then [ Text ] else []) in
-  let on_id = match given with [ ("_id", v) ] -> List.assoc_opt (Bson.as_float v) [ (Some 1., true); (Some (-1.), false) ] | _ -> None in
+  let on_id = id_goes_up keys in
+  let several = match List.map fst given with [ _ ] | [ "_fts"; "_ftsx" ] -> false | _ -> true in
   let special = unique || sparse || expire_after <> None in
   let whole s = Float.trunc s >= 0. && s < 2147483648. in
   List.iter
@@ -118,7 +164,7 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
       (name = "" || String.contains name '\000', 67, "index name cannot be empty, nor contain NUL bytes");
       (name = "*", 2, "The index name '*' is not valid.");
       (name = "_id_" && on_id <> Some true, 2, "The index name '_id_' is reserved for the _id index, which must have key pattern {_id: 1}");
-      (on_id <> None && (special || hidden || partial <> None), 197, "The option is not valid for an _id index specification");
+      (on_id <> None && (special || hidden || partial <> None), 197, no_option);
       (on_id = Some false, 2, "The field 'key' for an _id index must be {_id: 1}");
       (not (Option.fold ~none:true ~some:whole expire_after), 67, "TTL index 'expireAfterSeconds' must be within the range of a 32-bit integer");
       (List.length plugins > 1, 67, "Can't use more than one index plugin for a single index.");
@@ -129,14 +175,16 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
       (sparse && partial <> None, 67, "cannot mix \"partialFilterExpression\" and \"sparse\" options");
       (not (Option.fold ~none:true ~some:(fun (_, m) -> is_filter (Matcher.node m)) partial), 67, "Expression not supported in partial index");
       (number Hashed > 0 && unique, 16764, "Currently hashed indexes cannot guarantee uniqueness. Use a regular index.");
-      (compound && expire_after <> None, 67, "TTL indexes are single-field indexes, compound indexes do not support TTL");
-      (compound && List.mem_assoc "$**" fields, 67, "Compound wildcard indexes on all fields must also specify 'wildcardProjection' option");
+      (several && expire_after <> None, 67, "TTL indexes are single-field indexes, compound indexes do not support TTL");
+      (compound && List.mem_assoc "$**" fields && not (List.mem_assoc projection options), 67, "Compound wildcard indexes on all fields must also specify 'wildcardProjection' option");
       (number Hashed > 1, 31303, "A maximum of one index field is allowed to be hashed");
       (number Plane > 1, 16800, "can't have 2 geo fields");
       (number Plane = 1 && List.hd kinds <> Plane, 16801, "2d has to be first in index");
       (List.compare_length_with fields 32 > 0, 13103, "too many compound keys") ];
   let kind = match plugins with [] -> Ordered | kind :: _ -> kind in
-  let frame, about_places = about_places kind options in
+  let without_collation name = Option.iter (fun c -> no_index "Index type '%s' does not support collation: %s" name (Bson.to_string (Collation.to_bson c))) collation in
+  (match kind with Text -> without_collation "text" | Plane -> without_collation "2d" | _ -> ());
+  let frame, about_places = about_places kind options and about_wildcard = about_wildcard fields options in
   let field (name, v) kind = { name; path = Path.parse name; down = Option.fold ~none:false ~some:(fun d -> d < 0.) (Bson.as_float v); is_place = kind = Sphere || kind = Plane } in
   { name;
     keys = (match text with Some text -> text.keys | None -> keys);
@@ -149,9 +197,10 @@ let spec ?(unique = false) ?(prepare_unique = false) ?(sparse = false) ?partial 
     expire_after = Option.map Float.trunc expire_after;
     frame;
     text;
-    options = (match text with Some text -> text.options | None -> about_places @ about_texts options);
+    options = (match text with Some text -> text.options | None -> about_wildcard @ about_places @ about_texts options);
     hidden;
-    background }
+    background;
+    collation }
 
 (* ---- as MongoDB writes it ------------------------------------------------------- *)
 
@@ -164,6 +213,7 @@ let description t : (string * Bson.t) list =
   @ given "partialFilterExpression" (Option.map fst t.partial)
   @ given "expireAfterSeconds" (Option.map (fun s -> Bson.Int (int_of_float s)) t.expire_after)
   @ t.options @ flag "prepareUnique" t.prepare_unique
+  @ given "collation" (Option.map Collation.to_bson t.collation)
 
 let truth d name = match Bson.get d name with Some (Bool b) -> b | Some v -> Bson.as_float v |> Option.fold ~none:false ~some:(fun f -> f <> 0.) | None -> false
 
@@ -171,28 +221,34 @@ let of_description ?stored d =
   let keys = Option.value ~default:Bson.Null (Bson.get d "key") in
   let default (name, v) = name ^ "_" ^ match (v : Bson.t) with String s -> s | v -> ( match Bson.as_float v with Some f -> Printf.sprintf "%g" f | None -> "") in
   let name = match Bson.get_string d "name" with Some n -> n | None -> String.concat "_" (List.map default (Bson.fields keys)) in
+  if id_goes_up keys = Some true && not (List.for_all says_nothing (Bson.fields d)) then Refused.refuse 197 "%s" no_option;
   spec ?stored ~name keys ~unique:(truth d "unique") ~prepare_unique:(truth d "prepareUnique") ~sparse:(truth d "sparse")
     ?partial:(Bson.get d "partialFilterExpression")
     ?expire_after:(Option.bind (Bson.get d "expireAfterSeconds") Bson.as_float)
     ~options:(List.filter (fun (name, _) -> List.mem name option_names) (Bson.fields d))
     ~hidden:(truth d "hidden")
     ?background:(Option.map (fun _ -> truth d "background") (Bson.get d "background"))
+    ?collation:(Option.bind (Bson.get d "collation") Collation.of_bson)
 
 let id =
   { name = "_id_"; keys = Bson.doc [ ("_id", Int 1) ]; kind = Ordered; fields = [ { name = "_id"; path = Path.parse "_id"; down = false; is_place = false } ];
     unique = false; prepare_unique = false; sparse = false; partial = None; expire_after = None; frame = Cell.sphere; text = None; options = [];
-    hidden = false; background = None }
+    hidden = false; background = None; collation = None }
+
+let id_in ?(name = id.name) collation = { id with name; collation }
 
 let is_unique t = t.unique || t.name = id.name
 let guards t = is_unique t || t.prepare_unique
 
 let known t all =
-  (* the version of an index says how MongoDB has its keys *)
-  let written t = Bson.Document (List.remove_assoc "2dsphereIndexVersion" (description { t with background = None })) in
-  let same a b = Bson.equal (written a) (written b) in
-  (* two may have the same fields if they hold other documents or refuse others *)
+  let written t = Bson.Document (description { t with background = None }) in
+  let paths (t : spec) = Option.map chosen (List.assoc_opt projection t.options) in
+  (* the version of an index says how MongoDB has its keys, and the same paths can be written in many ways *)
+  let others t = Bson.Document (List.filter (fun (name, _) -> name <> "2dsphereIndexVersion" && name <> projection) (Bson.fields (written t))) in
+  let same a b = paths a = paths b && Bson.equal (others a) (others b) in
+  (* two may have the same fields if they hold other documents, refuse others, stand for others or have another order *)
   let alike (a : spec) (b : spec) =
-    Bson.equal a.keys b.keys && a.unique = b.unique && a.sparse = b.sparse
+    Bson.equal a.keys b.keys && a.unique = b.unique && a.sparse = b.sparse && paths a = paths b && Collation.same a.collation b.collation
     && Option.equal Bson.equal (Option.map fst a.partial) (Option.map fst b.partial)
   in
   let refuse code why o = Refused.refuse code "%s. Requested index: %s, existing index: %s" why (Bson.to_string (written t)) (Bson.to_string (written o)) in
@@ -218,17 +274,41 @@ let arrays (spec : spec) doc =
 
 let placed (spec : spec) = List.map (fun (f : field) -> (f.path, f.is_place)) spec.fields
 
+(* the ordinary fields of a text index, those before the texts and those after them *)
+let around_texts (spec : spec) (text : Text_index.t) doc =
+  let value (f : field) =
+    if Path.arrays f.path doc <> 0 then Refused.refuse 201 "Field '%s' of text index contains an array in document: %s" f.name (Bson.to_string doc);
+    Option.value ~default:Bson.Null (Path.find f.path doc)
+  in
+  let values = List.mapi (fun at f -> (at < text.before, value f)) spec.fields in
+  let those before = List.filter_map (fun (is_before, v) -> if is_before = before then Some v else None) values in
+  (those true, those false)
+
+(* A text index has its words in a way of its own, and this only where no two documents may have the same: the same word with the same score, as MongoDB means it. *)
+let of_terms spec (text : Text_index.t) doc =
+  let before, after = around_texts spec text doc in
+  List.map (fun (term, score) -> before @ (Bson.String term :: Float score :: after)) (text.terms doc)
+
 let tuples (spec : spec) doc =
   match spec with
-  | { kind = Wildcard | Text; _ } -> []
+  | { kind = Wildcard; _ } | { kind = Text; unique = false; _ } -> []
   | { partial = Some (_, m); _ } when not (Matcher.matches m doc) -> []
+  | { text = Some text; _ } -> of_terms spec text doc
   | { kind = Sphere | Plane; frame; _ } -> Placed.tuples frame (placed spec) doc
   | { kind = Hashed; _ } when arrays spec doc <> [] -> Refused.refuse 16766 "hashed indexes do not currently support array values"
   | { sparse; fields; _ } -> Path.tuples ~sparse ~parallel:171 (List.map (fun (f : field) -> f.path) fields) doc
 
+let key_of_term = "u"
+
 let key (spec : spec) values =
-  let one (f : field) v = if f.is_place then Placed.encode v else let e = Key_codec.encode v in if f.down then Key_codec.complement e else e in
-  match (spec.fields, values) with [ f ], [ v ] -> one f v | fields, _ -> String.concat "" (List.map2 one fields values)
+  let one (f : field) v =
+    if f.is_place then Placed.encode v
+    else let e = Key_codec.encode (Collation.entry spec.collation v) in if f.down then Key_codec.complement e else e
+  in
+  match (spec.fields, values) with
+  | _ when spec.kind = Text -> String.concat "" (key_of_term :: List.map Key_codec.encode values)
+  | [ f ], [ v ] -> one f v
+  | fields, _ -> String.concat "" (List.map2 one fields values)
 
 type entries = { keys : string list; arrays : int list }
 
@@ -238,7 +318,7 @@ let entries spec doc =
   match tuples spec doc with
   | [] -> none
   | several when spec.kind = Sphere || spec.kind = Plane ->
-    { keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = Placed.arrays (placed spec) several doc }
+    { keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = Placed.arrays spec.frame (placed spec) several doc }
   | [ values ] -> { keys = [ key spec values ]; arrays = arrays spec doc }
   | several -> { keys = List.sort_uniq String.compare (List.map (key spec) several); arrays = arrays spec doc }
 
@@ -249,24 +329,30 @@ let rec minus a b =
   | x :: a', y :: b' -> ( match String.compare x y with 0 -> minus a' b' | c when c < 0 -> x :: minus a' b | _ -> minus a b')
 
 let values spec doc ~of_key = List.find (fun values -> of_key (key spec values)) (tuples spec doc)
+let duplicate (spec : spec) values = Refused.duplicate ~index:spec.name (List.map2 (fun (f : field) v -> (f.name, v)) spec.fields values)
 
 let reads (spec : spec) =
   let own = List.map (fun (f : field) -> f.path.name) spec.fields in
-  match spec.partial with None -> Some own | Some (_, filter) -> Option.map (List.append own) (Matcher.fields filter)
+  let texts = Option.fold ~none:(Some []) ~some:(fun (text : Text_index.t) -> text.reads) spec.text in
+  let filter = Option.fold ~none:(Some []) ~some:(fun (_, filter) -> Matcher.fields filter) spec.partial in
+  match (texts, filter) with Some texts, Some filter -> Some (own @ texts @ filter) | _ -> None
 
 (* ---- what a text index has for one -------------------------------------------------- *)
 
 let text_document (spec : spec) (text : Text_index.t) ~id doc =
   let is_one = match spec.partial with Some (_, m) -> Matcher.matches m doc | None -> true in
-  let value (f : field) =
-    if Path.arrays f.path doc <> 0 then Refused.refuse 201 "Field '%s' of text index contains an array in document: %s" f.name (Bson.to_string doc);
-    Option.value ~default:Bson.Null (Path.find f.path doc)
-  in
-  if not is_one then None
-  else
-    let values = List.map value spec.fields in
-    Some { Text_index.id; prefix = fst (Text_index.prefix (List.filteri (fun at _ -> at < text.before) values)); value = doc }
+  if is_one then Some { Text_index.id; prefix = fst (Text_index.prefix (fst (around_texts spec text doc))); value = doc; size = text.size doc } else None
+
+let text_change (spec : spec) (text : Text_index.t) ~id ?before ?after () =
+  let told doc = Option.bind doc (text_document spec text ~id) in
+  (* one that no index can hold may have been there before this one, which nobody uses yet then *)
+  match ((try told before with Refused.Refused _ -> None), told after) with
+  | None, None -> None
+  | Some a, Some b when String.equal a.prefix b.prefix && text.same a.value b.value -> None
+  | _, now -> Some now
 
 let untouched (spec : spec) before after =
   let same name = match (Bson.get before name, Bson.get after name) with Some a, Some b -> a == b | None, None -> true | _ -> false in
-  spec.partial = None && List.for_all (fun (f : field) -> same f.path.name) spec.fields
+  spec.partial = None
+  && List.for_all (fun (f : field) -> same f.path.name) spec.fields
+  && Option.fold ~none:true ~some:(fun (text : Text_index.t) -> text.same before after) spec.text

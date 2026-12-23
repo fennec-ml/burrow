@@ -9,7 +9,7 @@ let say what n = if n = 0 then [] else [ Printf.sprintf "%s: %d" what n ]
 type counted = { index : Catalog.index; mutable right : int; mutable missing : int; mutable unnoted : int }
 
 let look (w : _ Catalog.work) ~place doc counted =
-  let table = counted.index.table in
+  let table = Catalog.to_read w counted.index in
   match Index.entries counted.index.spec doc with
   | { keys; arrays; cut } ->
     let there, missing = List.partition (fun key -> Store.get w.txn table (key ^ place) = Some place) keys in
@@ -20,7 +20,7 @@ let look (w : _ Catalog.work) ~place doc counted =
 
 (* what no document has asked for is of none *)
 let result (w : _ Catalog.work) { index; right; missing; unnoted } =
-  let entries = Store.entries w.txn index.table in
+  let entries = Store.entries w.txn (Catalog.to_read w index) in
   { spec = index.spec;
     entries;
     multikey = List.exists (( <> ) 0) index.arrays;
@@ -35,7 +35,7 @@ let collection (w : _ Catalog.work) (c : Catalog.collection) =
     incr documents;
     match Codec.decode bytes with
     | doc ->
-      if by_id && Index.id (Option.value ~default:Bson.Null (Bson.get doc "_id")) <> place then incr misplaced;
+      if by_id && Index.id ?collation:c.collation (Option.value ~default:Bson.Null (Bson.get doc "_id")) <> place then incr misplaced;
       if not (fits doc) then incr invalid;
       List.iter (look w ~place doc) counted
     | exception Codec.Malformed _ -> incr unreadable

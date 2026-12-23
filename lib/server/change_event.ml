@@ -55,12 +55,12 @@ let described options delta =
 
 (* ---- of collections --------------------------------------------------------------------------------------- *)
 
-let on_id = ("idIndex", Bson.Document (Key.description Key.id))
+let on_id given = ("idIndex", Bson.Document (Key.description Key.id @ Option.fold ~none:[] ~some:(fun c -> [ ("collation", c) ]) (Bson.get given "collation")))
 
-(* Here MongoDB says [unique] before the key. *)
+(* Here MongoDB has these two before the key. *)
 let index (spec : Bson.t) =
-  let unique, rest = List.partition (fun (name, _) -> name = "unique") (Bson.fields spec) in
-  match rest with v :: rest -> Bson.Document (v :: (unique @ rest)) | [] -> spec
+  let first, rest = List.partition (fun (name, _) -> name = "unique" || name = "hidden") (Bson.fields spec) in
+  match rest with v :: rest -> Bson.Document (v :: (first @ rest)) | [] -> spec
 
 let indexes = function Bson.Array specs -> ("indexes", Bson.Array (List.map index specs)) | spec -> ("indexes", Array [ index spec ])
 
@@ -75,7 +75,16 @@ let made name given =
   | Series series -> (as_a_view name series, "timeseries")
   | View _ -> (Bson.fields given, "view")
   | Clustered _ -> (Bson.fields given, "collection")
-  | Ordinary | Capped _ -> (Bson.fields given @ [ on_id ], "collection")
+  | Ordinary | Capped _ -> (Bson.fields given @ [ on_id given ], "collection")
+
+(* Seconds that are changed are a long number, of whatever kind they were given. *)
+let rec with_seconds fields =
+  let field : string * Bson.t -> string * Bson.t = function
+    | "expireAfterSeconds", ((Int _ | Float _) as v) -> ("expireAfterSeconds", Int64 (Int64.of_float (Option.get (Bson.as_float v))))
+    | "index", Document index -> ("index", Document (with_seconds index))
+    | field -> field
+  in
+  List.map field fields
 
 (* Of a time series one hears only that its buckets are longer, for that is in the view. *)
 let modified (e : Oplog.entry) given what =
@@ -85,9 +94,9 @@ let modified (e : Oplog.entry) given what =
     match (Kind.changed kind given, Bson.get given "timeseries") with Series series, Some _ -> Some (as_a_view e.ns series, []) | _ -> None)
   | View _ -> Some (Bson.fields given, [])
   | Ordinary | Capped _ | Clustered _ ->
-    let index = Option.fold ~none:[] ~some:(fun was -> [ ("indexOptions", was) ]) (Bson.get what "indexWas") in
+    let index = Option.fold ~none:[] ~some:(fun was -> [ ("indexOptions", Bson.Document (with_seconds (Bson.fields was))) ]) (Bson.get what "indexWas") in
     let state = ("collectionOptions", Bson.Document (("uuid", uuid e.uuid) :: Bson.fields was)) :: index in
-    Some (Bson.fields given, [ v "stateBeforeChange" (Bson.doc state) ])
+    Some (with_seconds (Bson.fields given), [ v "stateBeforeChange" (Bson.doc state) ])
 
 (* ---- all of them --------------------------------------------------------------------------------------------- *)
 
@@ -102,15 +111,14 @@ let of_command options ~about ~db ~id (e : Oplog.entry) what =
   let expanded kind fields = if options.expanded && ours then one (event kind (ns :: fields)) else [] in
   let operation l = v "operationDescription" (Bson.doc l) in
   (* the new place is said first of all *)
-  let renamed ?(more = []) ~ns name =
+  let renamed name more =
     let into = place db name in
     last (v "to" into :: event "rename" (ns :: (if options.expanded then [ operation (("to", into) :: more) ] else [])))
   in
   match Bson.fields what with
   | ("drop", _) :: _ -> if not ours || (e.uuid = "" && not options.expanded) then [] else last (event "drop" [ ns ])
-  | ("rename", String name) :: over ->
-    if ours || is name then renamed name ~ns ~more:(List.map (fun (_, uuid) -> ("dropTarget", uuid)) over) else []
-  | ("cap", _) :: _ -> if ours then renamed e.ns ~ns:(v "ns" (place db ("tmp.convertToCapped." ^ e.ns))) else []
+  | ("rename", String name) :: _ ->
+    if ours || is name then renamed name (Option.fold ~none:[] ~some:(fun uuid -> [ ("dropTarget", uuid) ]) (Bson.get what "over")) else []
   | ("dropDatabase", _) :: _ -> (
     let gone = one (event "dropDatabase" [ v "ns" (Bson.doc [ ("db", String db) ]) ]) in
     match about with Collection _ -> [] | Everything -> gone | Database -> gone @ [ end_ ~id e ])
@@ -129,6 +137,7 @@ let of_entry options ~about ~db ~id ~find (e : Oplog.entry) =
   | _ when is_of_the_system e.ns -> []
   | Command what -> of_command options ~about ~db ~id e what
   | _ when not is_told -> []
+  | Measured _ -> []
   | Inserted doc -> one "insert" [ ("fullDocument", Raw doc); ns; key ]
   | Replaced doc -> one "replace" (("fullDocument", Codec.Raw doc) :: ns :: key :: before options ~db e "replace")
   | Changed delta -> one "update" ((ns :: key :: described options delta :: before options ~db e "update") @ after options ~db ~find e delta)

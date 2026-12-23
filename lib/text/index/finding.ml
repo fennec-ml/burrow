@@ -98,15 +98,16 @@ type window = {
 let window () =
   { scores = Array.make at_once 0.; shown = Array.make at_once 0; places = Array.make at_once []; strings = Array.make at_once [||] }
 
-let each_until lookup next f reader =
+(* of the word that is [at] this place among those that are looked for *)
+let each_until lookup ~at next f reader =
   while Postings.document reader < next do
-    lookup.passed <- lookup.passed + 1;
+    lookup.passed.(at) <- lookup.passed.(at) + 1;
     f (Postings.document reader);
     Postings.next reader
   done
 
 (* Several forms of a term may be in one document, and what it adds to the score depends on all of them. *)
-let add_term t w documents forms =
+let add_term t w documents at forms =
   let first = Documents.first documents in
   let touched = ref [] in
   let add_places slot (places : Postings.places) =
@@ -126,7 +127,7 @@ let add_term t w documents forms =
       end
       else if Documents.is_there documents number then w.scores.(slot) <- 0.
     in
-    each_until t.lookup (first + at_once) see reader
+    each_until t.lookup ~at (first + at_once) see reader
   in
   List.iter read forms;
   let score slot =
@@ -150,8 +151,9 @@ let next_window t part w =
     Array.fill w.scores 0 at_once (-1.);
     Array.fill w.shown 0 at_once 0;
     Array.fill w.strings 0 at_once [||];
-    List.iter (add_term t w documents) part.terms;
-    List.iter (each_until t.lookup (first + at_once) (fun number -> if number >= first then w.scores.(number - first) <- -1.)) part.not_terms;
+    List.iteri (add_term t w documents) part.terms;
+    let exclude number = if number >= first then w.scores.(number - first) <- -1. in
+    List.iter (each_until t.lookup ~at:(List.length part.terms) (first + at_once) exclude) part.not_terms;
     let candidate slot =
       let score = w.scores.(slot) and shown = w.shown.(slot) in
       if score < 0. || List.exists (shows shown) t.not_phrases then None else Some { number = first + slot; score; shown }

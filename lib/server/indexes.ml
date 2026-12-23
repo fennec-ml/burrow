@@ -1,31 +1,35 @@
 open Burrow
 open Query
 
-let of_id = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ]
+let shown spec = Bson.Document (Key.description spec)
 
-(* In a clustered collection the documents themselves are the first one. *)
 let on_id c =
-  match Engine.kind c with
-  | Clustered _ as kind ->
-    let index = List.assoc "clusteredIndex" (Kind.options kind) in
-    [ Bson.Document (Bson.fields index @ [ ("clustered", Bson.Bool true) ]) ]
-  | Series _ | View _ -> []
-  | Ordinary | Capped _ -> if Engine.name c = Kind.profile then [] else [ of_id ]
+  match (Engine.on_id c, Engine.kind c) with
+  | None, _ -> []
+  (* in a clustered collection the documents themselves are the first one *)
+  | Some spec, Clustered _ ->
+    let first, collation = List.partition (fun (name, _) -> name <> "collation") (Key.description spec) in
+    [ Bson.Document (first @ [ ("unique", Bson.Bool true) ] @ collation @ [ ("clustered", Bson.Bool true) ]) ]
+  | Some spec, _ -> [ shown spec ]
 
-let described c = on_id c @ List.map (fun spec -> Bson.Document (Key.description spec)) (Engine.indexes c)
+let described c = on_id c @ List.map shown (Engine.indexes c)
+let all c = Option.to_list (Engine.on_id c) @ Engine.indexes c
 
 (* the documents themselves are not counted *)
 let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with Ordinary | Capped _ -> List.length (on_id c) | Clustered _ | Series _ | View _ -> 0
 
 (* ---- making them -------------------------------------------------------------------------------------- *)
 
-(* [ns] and [dropDups] mean nothing any more *)
+(* [ns], [dropDups] and [bucketSize] mean nothing any more, and what is said to WiredTiger means nothing to Burrow *)
 let known =
   [ "key"; "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "v"; "ns"; "background"; "dropDups"; "collation"; "hidden"; "clustered";
-    "prepareUnique"; "2dsphereIndexVersion"; "bits"; "min"; "max" ]
+    "prepareUnique"; "storageEngine"; "bucketSize" ]
+  @ Key.option_names
 
 let check_known d =
-  let one (name, _) = if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Shown.value d) in
+  let one (name, _) =
+    if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Shown.value d)
+  in
   List.iter one (Bson.fields d)
 
 let check_name = function
@@ -45,13 +49,25 @@ let check_flag d name =
   | None | Some (Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _) -> ()
   | Some v -> Refused.refuse 14 "The field '%s has value %s: %s, which is not convertible to bool" name name (Shown.value v)
 
+let check_number d name =
+  match Bson.get d name with
+  | Some v when Bson.as_float v = None -> Refused.refuse 14 "The field '%s' must be a number, but got %s" name (Schema.type_name v)
+  | _ -> ()
+
+let check_text d name =
+  match Bson.get d name with
+  | None | Some (String _) -> ()
+  | Some v -> Refused.refuse 14 "The field '%s' must be a string, but got %s" name (Schema.type_name v)
+
 let check_version d =
   match Bson.get d "v" with
   | None -> ()
-  | Some v when Bson.as_float v = None -> Refused.refuse 14 "The field 'v' must be a number, but got %s" (Schema.type_name v)
   | Some v -> (
-    match Fields.whole v with
+    match Num.to_int32 v with
+    | Some 1 when Fields.there d "collation" ->
+      Refused.refuse 67 "Invalid index specification %s; cannot create an index with the 'collation' option and v=1" (Shown.value d)
     | Some (1 | 2) -> ()
+    | None -> Refused.refuse 2 "Index version must be representable as a 32-bit integer, but got %s" (Shown.value v)
     | _ -> Refused.refuse 67 "Invalid index specification %s; cannot create an index with v=%s" (Shown.value d) (Shown.value v))
 
 let check_expiry = function
@@ -77,18 +93,55 @@ let is_on_id d =
   | Document [ ("_id", _) ] as keys -> Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value keys)
   | _ -> false
 
-let spec d =
+(* What does not say one has that of the collection, and that on [_id] can have no other. *)
+let collated ~usual d =
+  let shown c = Shown.value (Option.fold ~none:(Bson.doc [ ("locale", String "simple") ]) ~some:Collation.to_bson c) in
+  let own =
+    match Bson.get d "collation" with
+    | None -> usual
+    | Some (Document []) -> Refused.refuse 2 "The field 'collation' cannot be an empty object."
+    | v -> must_be_object "collation" v; Collation.of_bson (Option.get v)
+  in
+  if is_on_id d && not (Collation.same own usual) then
+    Refused.refuse 2 "The _id index must have the same collation as the collection. Index collation: %s, collection collation: %s" (shown own) (shown usual);
+  let others = List.remove_assoc "collation" (Bson.fields d) in
+  Bson.Document (others @ Option.fold ~none:[] ~some:(fun c -> [ ("collation", Collation.to_bson c) ]) own)
+
+(* there is no other engine than the one that everybody talks to, for which Burrow stands *)
+let check_storage (v : Bson.t) =
+  let one : string * Bson.t -> unit = function
+    | "wiredTiger", Document _ -> ()
+    | name, Document _ -> Refused.refuse 72 "%s is not a registered storage engine for this server" name
+    | name, _ -> Refused.refuse 2 "'storageEngine.%s' has to be an embedded document." name
+  in
+  List.iter one (Bson.fields v)
+
+let check_strict cmd d =
+  if Stable.is_strict cmd && Text_index.is_one (Bson.fields (Fields.object_ d "key")) then
+    Refused.refuse 323 "text indexes cannot be created with apiStrict: true"
+
+let spec cmd ~usual d =
   let field = Bson.get d in
   check_known d;
   must_be_object "key" (field "key");
   check_name (field "name");
-  List.iter (check_flag d) [ "unique"; "prepareUnique"; "sparse"; "background" ];
+  List.iter (check_flag d) [ "unique"; "prepareUnique"; "sparse"; "background"; "clustered" ];
+  List.iter (check_number d) [ "v"; "bucketSize"; "textIndexVersion" ];
+  List.iter (check_text d) [ "default_language"; "language_override" ];
+  (match field "storageEngine" with
+   | None -> ()
+   | Some (Document (_ :: _) as v) -> check_storage v
+   | Some _ -> Refused.refuse 67 "\"storageEngine\" options must be a document that is not empty");
   check_hidden (field "hidden");
   check_expiry (field "expireAfterSeconds");
   if field "partialFilterExpression" <> None then must_be_object "partialFilterExpression" (field "partialFilterExpression");
-  Ask.collation d;
   check_version d;
+  check_strict cmd d;
+  let d = collated ~usual d in
   if is_on_id d then None else Some (Key.of_description d)
+
+let check_on_id cmd ~usual d =
+  if Option.is_some (spec cmd ~usual d) then Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value (Fields.object_ d "key"))
 
 let no_collection = 6100900
 
@@ -105,7 +158,9 @@ let check_alike (wanted : Key.spec list) ~there =
 
 (* A clustered index comes with its collection: it can only be asked for again. *)
 let check_clustered ask name c d =
+  if Bson.get d "clustered" = Some (Bool false) then Refused.refuse 6492800 "Value 'false' for field 'clustered' is invalid";
   if Fields.flag d "clustered" then begin
+    if not (Fields.flag d "unique") then Refused.refuse 67 "The 'unique' field is required when 'clustered' is specified";
     if Engine.collection_opt (Ask.engine ask) ?tx:(Ask.tx ask) name = None then
       Refused.refuse no_collection "Cannot implicitly create a new collection with createIndex 'clustered' option";
     match Engine.kind c with
@@ -131,12 +186,14 @@ let create (ask : Ask.t) =
   let e = Ask.engine ask and tx = Ask.tx ask in
   let c = Engine.collection e name in
   Ask.no_view ask c;
+  let { Vars.collation = usual; _ } = Engine.vars e ?tx c Vars.none in
   (* all are looked at before the first is built *)
-  let without_unknown d = if Fields.flag ask.cmd "ignoreUnknownIndexOptions" then Bson.Document (List.filter (fun (name, _) -> List.mem name known) (Bson.fields d)) else d in
+  let only_known d = Bson.Document (List.filter (fun (name, _) -> List.mem name known) (Bson.fields d)) in
+  let without_unknown = if Fields.flag ask.cmd "ignoreUnknownIndexOptions" then only_known else Fun.id in
   let wanted =
     match Fields.list ask.cmd "indexes" with
     | [] -> Refused.refuse 2 "Must specify at least one index to create"
-    | specs -> List.filter_map (fun d -> explained (without_unknown d) (fun d -> check_clustered ask name c d; spec d)) specs
+    | specs -> List.filter_map (fun d -> explained (without_unknown d) (fun d -> check_clustered ask name c d; spec ask.cmd ~usual d)) specs
   in
   check_alike wanted ~there:(Engine.indexes ?tx c);
   let made = Engine.collection_opt e name = None and before = number ?tx c in
@@ -158,9 +215,8 @@ let list_fields = Fields.[ ("cursor", Part (make [ ("batchSize", Count) ])); ("i
 
 let list ask =
   let name = Ask.collection ask in
-  let _, c = Ask.there ask name in
-  Ask.no_view ask c;
-  Batches.listed ask ~ns:(Ask.namespace ask name) (described c)
+  let of_collection () = let _, c = Ask.there ask name in Ask.no_view ask c; described c in
+  Batches.listed ask ~ns:(Ask.namespace ask name) (if Ask.is_log ask name then [] else of_collection ())
 
 let search _ = Refused.refuse 31082 "Burrow has no search indexes, which are a part of MongoDB Atlas"
 
@@ -177,9 +233,10 @@ let named c name =
 
 (* Several may have the same keys, if they hold other documents or refuse others: then it takes a name to say which. *)
 let with_keys c keys ~told =
-  let shown (spec : Key.spec) = Shown.value (Document (Key.description spec)) in
-  match List.filter (fun (spec : Key.spec) -> Bson.equal spec.keys keys) (Key.id :: Engine.indexes c) with
-  | _ :: _ :: _ as several -> Refused.refuse 181 "%s%s" (told (Shown.value keys) (List.length several)) (String.concat ", " (List.map shown several))
+  match List.filter (fun (spec : Key.spec) -> Bson.equal spec.keys keys) (all c) with
+  | _ :: _ :: _ as several ->
+    let names = String.concat ", " (List.map (fun spec -> Shown.value (shown spec)) several) in
+    Refused.refuse 181 "%s%s" (told (Shown.value keys) (List.length several)) names
   | one -> one
 
 let is_all : Bson.t option -> bool = function Some (String "*" | Array (String "*" :: _)) -> true | _ -> false
@@ -209,7 +266,11 @@ let drop (ask : Ask.t) =
 
 (* ---- changing one -------------------------------------------------------------------------------------------- *)
 
-let change_fields = Fields.(make [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth); ("forceNonUnique", Truth) ])
+let change_fields =
+  Fields.(
+    make
+      [ ("name", Text); ("keyPattern", Object); ("expireAfterSeconds", Number); ("hidden", Truth); ("unique", Truth); ("prepareUnique", Truth);
+        ("forceNonUnique", Truth) ])
 
 (* It is made unique in two steps: from the first on no document comes that is like another, and the second waits until those are gone
    that were there before. *)
@@ -250,7 +311,7 @@ let check_change d (spec : Key.spec) =
   if on_id && Fields.flag d "hidden" then Refused.refuse 2 "can't hide _id index";
   match Fields.number d "expireAfterSeconds" with
   | Some _ when on_id -> Refused.refuse 72 "the _id field does not support TTL indexes"
-  | Some _ when List.compare_length_with spec.fields 1 <> 0 -> Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
+  | Some _ when spec.expire_after = None && List.compare_length_with (Bson.fields spec.keys) 1 <> 0 -> Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
   | _ -> ()
 
 let longest = 0x7fffffff
@@ -259,7 +320,7 @@ let longest = 0x7fffffff
 let change ask c d =
   let find =
     match (Fields.text d "name", Fields.object_opt d "keyPattern") with
-    | Some name, None -> fun () -> List.filter (fun (s : Key.spec) -> s.name = name) (Key.id :: Engine.indexes c)
+    | Some name, None -> fun () -> List.filter (fun (s : Key.spec) -> s.name = name) (all c)
     | None, Some keys ->
       let told keys n = Printf.sprintf "index keyPattern %s matches %d indexes, must use index name. Conflicting indexes:" keys n in
       fun () -> with_keys c keys ~told

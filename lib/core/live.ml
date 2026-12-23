@@ -9,13 +9,14 @@ type found = int * (int * Bson.t) list
 
 module Numbers = Map.Make (Int)
 
-module Ids = Hashtbl.Make (struct type t = Bson.t let equal = Bson.equal let hash = Bson.hash end)
+module Ids = Hashtbl.Make (Bson)
 
 module Queries = Hashtbl.Make (struct
   type t = Backend.query
 
   let equal (a : t) (b : t) =
     a.skip = b.skip && a.limit = b.limit && Bson.same a.selector b.selector && Bson.same a.sort b.sort && Bson.same a.fields b.fields
+    && Option.equal Bson.same a.collation b.collation
 
   let hash (q : t) = Bson.hash (Array [ q.selector; q.sort; q.fields; Int q.skip; Int q.limit ])
 end)

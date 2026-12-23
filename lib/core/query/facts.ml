@@ -33,8 +33,11 @@ let of_nodes nodes =
    there is not. *)
 let ends_early { name; elements; _ } = List.length (String.split_on_char '.' name) > 1 + List.fold_left (fun n (names, _) -> max n names) 0 elements
 
-let implies ({ condition = given; _ } as fact) (wanted : Matcher.condition) =
-  let is_met v = v <> Bson.Null && Matcher.holds [ wanted ] v in
+let implies ?collation ({ condition; _ } as fact) (wanted : Matcher.condition) =
+  let given, by = Matcher.written condition in
+  (* a value that is the same as another to a collation is so only to who compares by it as well *)
+  let alike = Option.is_none by || Collation.same by (snd (Matcher.written wanted)) in
+  let is_met v = alike && v <> Bson.Null && Matcher.holds [ wanted ] v in
   match (given, wanted) with
   | Not _, Exists when ends_early fact -> false
   | _, Exists -> not (Matcher.missing given)
@@ -44,13 +47,14 @@ let implies ({ condition = given; _ } as fact) (wanted : Matcher.condition) =
   | Eq v, _ -> is_met v
   | In (values, []), _ when Array.for_all is_met values -> true
   | _ -> (
-    match (Bounds.of_condition ~arrays:true given, Bounds.of_condition ~arrays:true wanted) with
+    let bounds = Bounds.of_condition ?collation ~arrays:true in
+    match (bounds condition, bounds wanted) with
     | Some (inner, _), Some (outer, true) -> Bounds.is_within inner outer
     | _ -> false)
 
-let rec implied facts (node : Matcher.node) =
+let rec implied ?collation facts (node : Matcher.node) =
   match node with
-  | And l -> List.for_all (implied facts) l
-  | Or l -> List.exists (implied facts) l
-  | Field (name, wanted) -> List.exists (fun f -> String.equal f.name name && implies f wanted) facts
+  | And l -> List.for_all (implied ?collation facts) l
+  | Or l -> List.exists (implied ?collation facts) l
+  | Field (name, wanted) -> List.exists (fun f -> String.equal f.name name && implies ?collation f wanted) facts
   | Nor _ | Text _ | Doc _ -> false

@@ -1,9 +1,12 @@
 (** Which collections and indexes there are, on disk and in memory, and the transaction that everything else works in. *)
 
+type table
+
 type index = {
   spec : Query.Key.spec;  (** what its entries are, which in a time series are of the buckets *)
   shown : Query.Key.spec;  (** as it was asked for *)
-  table : Store.db;  (** the encoded key and the document's id, to that id *)
+  table : table;  (** the encoded key and the document's id, to that id; see {!to_read} *)
+  number : int;  (** of the table *)
   mutable arrays : int list;
       (** of each field, where on the way there are arrays in some documents, as {!Query.Path.arrays} says it. Such a document has
           several entries. *)
@@ -14,11 +17,14 @@ type index = {
 
 type collection = {
   name : string;
-  mutable records : Store.db option;  (** the encoded [_id] to the document, once there has been one *)
+  mutable records : Store.db option;  (** the encoded [_id] to the document, as long as it is listed *)
+  mutable number : int;  (** of this table *)
   mutable listed : bool;
   mutable life : int;  (** goes up when it is dropped, for who still holds on to what it was *)
   mutable long_ids : bool;  (** as [cut], for the ids *)
   mutable indexes : index list;
+  mutable collation : Query.Collation.t option;
+      (** what texts are compared by where nothing else is said, and the documents ordered by, as their [_id]s are; it never changes *)
   mutable validation : Validation.t option;
   mutable kind : Kind.t;  (** see {!val:kind} *)
   mutable images : bool;  (** the log has its documents as they were, too, for change streams that ask for that *)
@@ -43,23 +49,27 @@ type hint = {
   index : string;  (** the one of its indexes that is to be used *)
   min : Bson.t option;  (** from this key of the index, as {!Query.Key.key} takes it *)
   max : Bson.t option;  (** up to and without this one *)
+  collation : Query.Collation.t option;  (** the one of the query, by which these are meant *)
 }
 
-type late = { enter : Bson.t -> unit; settle : unit -> unit }
+type late = { enter : Bson.t -> unit; pack : unit -> unit }
 (** Measurements of a time series that wait for their buckets, for each time a bucket is written it is written as a whole: one more of
     them, and all of them to their places. *)
 
 type +'m work = {
   txn : 'm Store.txn;
   mutable created : (collection * Store.db) list;  (** the collections that only this transaction knows so far, with their tables *)
+  mutable gone : (collection * [ `Dropped | `Replaced ]) list;
+      (** those that it has dropped, or put another one in the place of: it cannot use them any more *)
   mutable kinds : (collection * Kind.t) list;  (** those that this transaction has changed *)
   mutable built : index list;  (** as [created] *)
-  mutable late : (collection * late) list;  (** see {!val:table} *)
+  mutable late : (collection * late) list;  (** see {!pack} *)
   mutable log : Oplog.added;
   mutable touched : (collection * Live.written list option) list;
       (** the collections that it writes to; and what it writes, the latest first, if somebody has observed it from the
           beginning and it is not too much *)
   mutable kept : int;  (** how many changes these are *)
+  mutable texts : Text_writer.t;  (** see {!write_texts} *)
   mutable undo : (unit -> unit) list;  (** if it is given up *)
   mutable after : (unit -> unit) list;  (** once it is on disk *)
   mutable pace : (unit -> unit) option;  (** called again and again while it reads or writes many documents *)
@@ -70,6 +80,8 @@ type +'m work = {
   mutable misfit : (Bson.t -> unit) option;  (** who wants to know of those that it took all the same *)
   mutable unchecked : bool;  (** documents are written without validation *)
   mutable verbatim : bool;  (** empty timestamps in them stay empty *)
+  mutable written : int;  (** documents, since somebody has read *)
+  mutable gathered : (index * Filling.t) list;  (** see {!val:gathered} *)
 }
   constraint 'm = [< `R | `W ]
 
@@ -89,11 +101,11 @@ val is_there : _ work -> collection -> bool
 val changed_much : [ `W ] work -> collection -> unit
 (** In a way that would take long to say here. {!Commits} finds it out if somebody wants to know. *)
 
-val table : _ work -> collection -> Store.db option
-(** What is late is in it then. *)
+val write_texts : _ work -> unit
+(** What was written of texts can be searched. To be called before that, and at the end of the transaction. *)
 
-val settle_all : _ work -> unit
-(** Before the transaction ends, or another one begins within it. *)
+val table : _ work -> collection -> Store.db option
+(** @raise Query.Refused.Refused (263) if it is [gone] *)
 
 val accompanied : 'm work -> ?pace:(unit -> unit) -> ?effort:Effort.t -> ?hint:hint -> ('m work -> 'a) -> 'a
 (** With these and no others as long as it takes. *)
@@ -104,6 +116,31 @@ val series : _ work -> collection -> Kind.series option
 (** If it is one, its documents are buckets, and those that are asked of it are {!Unpacked}. *)
 
 val usable : _ work -> index -> bool
+val index_named : collection -> string -> index option
+
+(** {2 What waits}
+
+    Where many documents are written one after the other, their entries are not put into the index one by one, where each would
+    look for its place from the root. They wait until somebody reads or the transaction ends, and go there in the order of their
+    keys. Measurements of a time series wait too, for others that go into the same bucket. *)
+
+val gathered : [ `W ] work -> index -> Filling.t
+(** Where entries wait. *)
+
+val settle : _ work -> unit
+(** Now all is there. This writes, so it comes before a scan is opened and not while one goes on. *)
+
+val pack : _ work -> unit
+(** The measurements only. The log has to be told of the buckets before it ends. *)
+
+val put_down : _ work -> unit
+(** The entries only, for {!Packing}. *)
+
+val to_read : _ work -> index -> Store.db
+(** @raise Invalid_argument if some still wait *)
+
+val to_write : index -> Store.db
+(** For whoever puts entries there himself. None may be waiting. *)
 
 val fresh : t -> _ Store.txn -> bool
 (** Whether the catalog is still as this one, or another process has changed it. *)
@@ -119,8 +156,11 @@ val announce : t -> [ `W ] work -> unit
 val collection : t -> string -> collection
 (** Nothing is written for a new one before its first document. *)
 
+val passing : t -> string -> collection
+(** One that nobody else will ever ask for: when the transaction that makes it is over, it is dropped or has another name. *)
+
 val existing : ?within:_ work -> t -> string -> collection option
-(** A listed one, or one that this transaction has made. *)
+(** A listed one, and in a transaction one that it has made and none that it has dropped. *)
 
 val all : t -> collection list
 (** The listed ones, by name. *)
@@ -132,10 +172,16 @@ val create : t -> [ `W ] work -> collection -> Store.db
 (** Its table, made now if it is not listed. It is once the transaction is committed. *)
 
 val drop : t -> [ `W ] work -> collection -> unit
-(** The [collection] stays usable, and comes back with the next document. *)
+(** The [collection] stays usable for later transactions, and comes back with the next document. *)
 
 val rename : t -> [ `W ] work -> collection -> collection -> unit
-(** Copies it all into the other, which is not there or was just dropped, and drops it. *)
+(** The other, which is not there or was just dropped, takes its tables, and this one is not there any more. Nothing is copied. *)
+
+val lies : t -> _ Store.txn -> collection -> Store.db option
+(** Where its documents were in a state that this catalog has gone through. *)
+
+val set_collation : t -> [ `W ] work -> collection -> Query.Collation.t option -> unit
+(** When it is made, before anything else: its [_id]s and its validation go by it. *)
 
 val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> unit
 val set_images : t -> [ `W ] work -> collection -> bool -> unit

@@ -1,8 +1,10 @@
 open Burrow
 open Query
 
-let refuse_capped ask c =
-  match Engine.kind c with Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" (Ask.namespace ask (Engine.name c)) | _ -> ()
+let check_replaced ask c =
+  match Engine.kind c with
+  | Capped _ -> Refused.refuse 17152 "namespace '%s' is capped so it can't be used for $out" (Ask.namespace ask (Engine.name c))
+  | Ordinary | View _ | Clustered _ | Series _ -> ()
 
 (* Of a document that is not like the others: whether it had to be new, or was to change one that is there. *)
 let not_merged spec (e : Answer.error) =
@@ -18,14 +20,12 @@ let not_merged spec (e : Answer.error) =
   | 66 -> because "failed to update the matching document, did you attempt to modify the _id or the shard key?"
   | _ -> e
 
-let by (there : Ask.t) ~ns stage (output : Output.t) f =
+let by (there : Ask.t) ~ns (name, spec) (output : Output.t) f =
   let is_there = Option.map snd (Ask.existing there output.into) in
-  let write ~explained =
-    let write () = Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx)) in
-    try write () with Answer.Failed e -> raise (Answer.Failed (explained e))
-  in
-  match stage with
-  | Bson.Document [ ("$merge", spec) ] ->
+  let write () = Writing.as_one there (Writing.into there output.into) (fun tx -> ignore (f (Ask.engine there) tx)) in
+  let during f = Batches.during (Batches.command "aggregate" ns) f in
+  if name = "$merge" then begin
     Option.iter (Ask.no_view there) is_there;
-    Batches.during (Batches.command "aggregate" ns) (fun () -> write ~explained:(not_merged spec))
-  | _ -> Batches.during (Batches.command "aggregate" ns) (fun () -> Option.iter (refuse_capped there) is_there; write ~explained:Fun.id)
+    during (fun () -> try write () with Answer.Failed e -> raise (Answer.Failed (not_merged spec e)))
+  end
+  else during (fun () -> Option.iter (check_replaced there) is_there; write ())

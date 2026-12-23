@@ -21,6 +21,7 @@ let check_name name =
 let texts keys =
   match List.map fst (List.filter is_text keys) with
   | [ "_fts"; "_ftsx" ] -> None
+  | "_fts" :: "_ftsx" :: _ -> refuse "'text' fields in index must all be adjacent"
   | "_fts" :: _ -> refuse "expected _ftsx after _fts"
   | names when List.mem "_ftsx" names || List.mem "_fts" names -> refuse "text index with reserved fields _fts/_ftsx not allowed"
   | names -> List.iter check_name names; Some names

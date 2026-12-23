@@ -3,6 +3,8 @@ open Term
 
 let float f = Bson.Float f
 let is_decimal = function Bson.Decimal128 _ -> true | _ -> false
+let is_int = function Bson.Int n -> Bson.is_int32 n | _ -> false
+let of_type_of v n = if is_int v then Num.of_int64 n else Bson.Int64 n
 let numeric code op v = if not (Num.is_number v) then needs code op "a number" v
 
 (* ---- sums and products ---------------------------------------------------------- *)
@@ -32,7 +34,7 @@ let sum op env terms =
       match value env t with
       | v when nothing v -> Null
       | (Int _ | Int64 _ | Float _ | Decimal128 _ | Date _) as v ->
-        go (add op total v) (ints && match v with Int n -> Bson.is_int32 n | _ -> false) rest
+        go (add op total v) (ints && is_int v) rest
       | v -> needs 14 op "numbers or a date" v)
   in
   go (Bson.Int 0) true terms
@@ -49,7 +51,7 @@ let product op env terms =
         let () = numeric 14 op v in
         let approximate = if is_decimal exact then approximate else approximate *. Num.to_float v in
         let exact = match Num.times exact v with Float _ -> float approximate | n -> n in
-        go exact (ints && match v with Int n -> Bson.is_int32 n | _ -> false) approximate rest
+        go exact (ints && is_int v) approximate rest
   in
   go (Bson.Int 1) true 1. terms
 
@@ -73,8 +75,6 @@ let modulo op a b =
   Num.rem a b
 
 (* ---- rounding -------------------------------------------------------------------------- *)
-
-let of_type_of (v : Bson.t) n = match v with Int m when Bson.is_int32 m -> Num.of_int64 n | _ -> Bson.Int64 n
 
 let abs op (v : Bson.t) =
   numeric 28765 op v;
@@ -170,18 +170,9 @@ let log op a b =
     if base = 1. then needs 28759 op "a base other than 1" b;
     float (Stdlib.log (Num.to_float a) /. Stdlib.log base))
 
-(* [None] when it does not fit *)
-let rec whole_power base n =
-  let is_even = Int64.logand n 1L = 0L in
-  let times a b = Option.bind a (fun a -> match Num.times (Int64 a) (Int64 b) with Int64 n -> Some n | _ -> None) in
-  if n = 0L then Some 1L
-  else if n = 1L || base = 0L || base = 1L then Some base
-  else if base = -1L then Some (if is_even then 1L else -1L)
-  else if n < 0L || n > 62L then None
-  else
-    let half = whole_power base (Int64.div n 2L) in
-    let square = Option.bind half (times half) in
-    if is_even then square else times square base
+(* [product] times [a], [n] times; [None] when that does not fit *)
+let rec whole_power product a n =
+  if n = 0 then Some product else match Num.times product a with Float _ -> None | product -> whole_power product a (n - 1)
 
 let pow op (a : Bson.t) (b : Bson.t) =
   numeric 28762 op a;
@@ -193,12 +184,12 @@ let pow op (a : Bson.t) (b : Bson.t) =
     Num.(of_decimal (Decimal_math.pow (to_decimal a) power)))
   else
     let () = zero_and (Num.to_float b < 0.) in
-    let power () = Float.pow (Num.to_float a) (Num.to_float b) in
-    if Num.is_whole a && Num.is_whole b then
-      match whole_power (Num.long a) (Num.long b) with
-      | Some n -> ( match b with Int _ -> of_type_of a n | _ -> Int64 n)
-      | None -> float (power ())
-    else float (power ())
+    let n = Num.long b in
+    (* of 0, 1 and -1 it only matters whether that is even; of others no power above the 62nd fits *)
+    let n = if n <> 0L && Int64.abs (Num.long a) <= 1L then Int64.add 2L (Int64.rem n 2L) else n in
+    match if Num.is_whole a && Num.is_whole b && n >= 0L && n <= 62L then whole_power (Int 1) a (Int64.to_int n) else None with
+    | Some p -> of_type_of (if is_int b then a else b) (Num.long p)
+    | None -> float (Float.pow (Num.to_float a) (Num.to_float b))
 
 (* ---- trigonometry ----------------------------------------------------------------------------- *)
 
@@ -244,7 +235,7 @@ let bits f start op env terms =
     | t :: rest -> (
       match value env t with
       | v when nothing v -> Bson.Null
-      | v when Num.is_whole v -> go (f bits (Num.long v)) (match v with Int n when Bson.is_int32 n -> kind_of | _ -> v) rest
+      | v when Num.is_whole v -> go (f bits (Num.long v)) (if is_int v then kind_of else v) rest
       | v -> needs 14 op "ints or longs" v)
   in
   go start (Int 0) terms

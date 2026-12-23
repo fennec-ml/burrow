@@ -7,22 +7,27 @@ let document t = copy t.at t.size
 let key t = copy t.key t.key_size
 
 external seed : int -> unit = "burrow_raw_seed" [@@noalloc]
-external decode : string array -> int -> int -> string list option -> Bson.t = "burrow_raw_decode"
+external decode_bytes : string array -> int -> int -> int -> string list option -> Bson.t = "burrow_raw_decode"
 
 (* the names of fields that came by last, so that each is made once; the length has to be a power of two *)
 let names = Array.make 2048 ""
 let () = seed (Random.State.bits (Random.State.make_self_init ()))
 
-(* C answers with null, which no document is, if it does not know better than Codec. To look for each of very many names takes
-   longer than to read everything. *)
-let decode ?only t =
-  let only = match only with Some names when List.compare_length_with names 64 > 0 -> None | _ -> only in
-  match (decode names t.at t.size only, only) with
+(* C answers with null, which no document is, if it does not know better than Codec. *)
+let read only t =
+  match (decode_bytes names t.at t.size 3 only, only) with
   | Null, None -> Codec.decode (document t)
   | Null, Some only -> Codec.decode_fields only (document t)
   | doc, _ -> doc
 
-external decode_value : string array -> int -> int -> int -> Bson.t = "burrow_raw_decode_value"
+(* C goes through the names for each field. If they are very many it is faster to read everything and to ask a table. *)
+let decode ?only =
+  match only with
+  | Some names when List.compare_length_with names 64 > 0 ->
+    let wanted = Hashtbl.create 256 in
+    List.iter (fun name -> Hashtbl.replace wanted name ()) names;
+    fun t -> Bson.Document (List.filter (fun (name, _) -> Hashtbl.mem wanted name) (Bson.fields (read None t)))
+  | only -> read only
 
 (* Codec knows documents only *)
 let as_field kind bytes =
@@ -51,6 +56,7 @@ and within : Query.Matcher.condition -> int = function
   | In (values, _) -> 1 + Array.fold_left (fun n v -> max n (levels v)) 0 values
   | Not l | Element { inner = Itself l; _ } -> 1 + most within l
   | Element { inner = Within test; _ } -> 1 + calls test
+  | Collated { keys; _ } -> 1 + within keys
   | Regex _ | Exists | Type _ | Size _ | Mod _ | Bits _ | Place _ | Near _ | Never -> 1
 
 and levels : Bson.t -> int = function Document fields -> 1 + most (fun (_, v) -> levels v) fields | Array l -> 1 + most levels l | _ -> 0
@@ -61,6 +67,6 @@ let test matcher =
   if calls test > 100 then Query.Matcher.Whole (Query.Matcher.matches matcher) else test
 
 let value ~at ~size ~kind =
-  match decode_value names at size kind with
+  match decode_bytes names at size kind None with
   | Null when kind <> 0 -> ( match Codec.decode (as_field kind (copy at size)) with Document [ (_, v) ] -> v | _ -> Null)
   | v -> v

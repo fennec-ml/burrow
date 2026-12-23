@@ -13,16 +13,13 @@ val remove : Write.t -> Write.work -> Catalog.collection -> Kind.series -> multi
 (** How many it were. *)
 
 val update :
-  Write.t -> Write.work -> Catalog.collection -> Kind.series -> multi:bool -> upsert:bool -> ?filters:Bson.t list -> ?vars:Query.Expr.vars -> Bson.t ->
+  Write.t -> Write.work -> Catalog.collection -> Kind.series -> multi:bool -> upsert:bool -> ?filters:Bson.t list -> vars:Query.Vars.t -> Bson.t ->
   Bson.t -> Write.updated
 (** All those that are about the meta alone: what it asks, and what it changes. *)
 
 val find_and_modify :
   Write.t -> Write.work -> Catalog.collection -> Kind.series -> Observer.query -> [ `Remove | `Update of Bson.t ] -> Bson.t option * Bson.t option * Write.updated
 (** As {!Write.find_and_modify}; it can only remove. *)
-
-val output : Write.t -> Write.work -> Catalog.collection -> Kind.series -> Query.Output.t -> Bson.t list -> unit
-(** As {!Write.output}. *)
 
 val expire : Write.t -> Write.work -> Catalog.collection -> Kind.series -> before:int64 -> ?of_these:Bson.t -> unit -> int * bool
 (** Some of the buckets go that have nothing but older measurements, which match: how many measurements it were, and whether no other

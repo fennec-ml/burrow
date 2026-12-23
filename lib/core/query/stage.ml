@@ -5,19 +5,23 @@ open Options
 
 type change = { apply : Bson.t -> Bson.t; keeps : string -> bool; reads : string list option }
 
-let fields spec p =
-  let named = List.map (fun (name, _) -> Path.top name) (Bson.fields spec) in
-  let reads = match Projection.fields p with None when Projection.keeps p "" -> Option.map (List.append named) (Expr.fields spec) | reads -> reads in
+(* [spec] says what is computed. What changes something inside of a field needs that one. *)
+let fields ?(spec = Bson.Null) p ~changed =
+  let reads =
+    match Projection.paths p with None when Projection.keeps p "" -> Option.map (List.append (Path.tops changed)) (Expr.paths spec) | reads -> reads
+  in
   { apply = Projection.apply p; keeps = Projection.keeps p; reads }
+
+let inside = List.filter (fun path -> String.contains path '.')
 
 let root ?vars ?late e =
   let value = Expr.compile ?vars ?late e in
   let apply doc =
     match Expr.run value doc with
     | Document _ as doc -> doc
-    | v -> refuse 40228 "'newRoot' expression must evaluate to an object, but resulting value was: %s" (Bson.to_string (Fold.or_null v))
+    | v -> refuse 40228 "'newRoot' expression must evaluate to an object, but resulting value was: %s" (Bson.brief (Fold.or_null v))
   in
-  { apply; keeps = Fun.const false; reads = Expr.fields e }
+  { apply; keeps = Fun.const false; reads = Expr.paths e }
 
 let unset : Bson.t -> string list = function
   | String name -> [ name ]
@@ -26,15 +30,17 @@ let unset : Bson.t -> string list = function
   | _ -> refuse 31002 "$unset specification must be a string or an array"
 
 (* What is made of a document has its score. *)
-let scored vars change =
-  if not (Scored.is_known vars) then change
+let scored (vars : Vars.t) change =
+  if not vars.scored then change
   else { change with apply = (fun doc -> Scored.carry doc (change.apply doc)); keeps = (fun name -> name == Scored.field || change.keeps name) }
 
-let change ?(vars = []) ?late name spec =
+let change ?(vars = Vars.none) ?late name spec =
+  let names spec = List.map fst (Bson.fields spec) in
   match name with
-  | "$project" -> Some (scored vars (fields spec (Projection.project ~vars ?late spec)))
-  | "$addFields" | "$set" -> Some (fields spec (Projection.add_fields ~vars ?late spec))
-  | "$unset" -> Some (fields spec (Projection.remove (unset spec)))
+  | "$project" -> Some (scored vars (fields ~spec (Projection.project ~vars ?late spec) ~changed:(inside (names spec))))
+  (* a field that is there keeps its place *)
+  | "$addFields" | "$set" -> Some (fields ~spec (Projection.add_fields ~vars ?late spec) ~changed:(names spec))
+  | "$unset" -> let paths = unset spec in Some (fields (Projection.remove paths) ~changed:(inside paths))
   | "$replaceRoot" -> Some (scored vars (root ~vars ?late (need any (read name [ "newRoot" ] spec ~wrong:40229) "newRoot")))
   | "$replaceWith" -> Some (scored vars (root ~vars ?late spec))
   | _ -> None
@@ -43,7 +49,7 @@ let names =
   [ "$match"; "$project"; "$addFields"; "$set"; "$unset"; "$replaceRoot"; "$replaceWith"; "$sort"; "$skip"; "$limit"; "$sample"; "$count"; "$group"; "$sortByCount";
     "$bucket"; "$bucketAuto"; "$unwind"; "$redact"; "$lookup"; "$graphLookup"; "$unionWith"; "$facet"; "$setWindowFields"; "$fill"; "$densify"; "$geoNear";
     "$documents"; "$out"; "$merge"; "$collStats"; "$indexStats"; "$planCacheStats"; "$currentOp"; "$listSessions"; "$listLocalSessions"; "$queryStats";
-    "$querySettings"; "$changeStream"; "$search"; "$searchMeta"; "$vectorSearch"; "$listSearchIndexes" ]
+    "$querySettings"; "$changeStream"; "$changeStreamSplitLargeEvent"; "$search"; "$searchMeta"; "$vectorSearch"; "$listSearchIndexes" ]
 
 let of_spec : Bson.t -> string * Bson.t = function
   | Document [ ((name, _) as stage) ] -> if List.mem name names then stage else refuse 40324 "Unrecognized pipeline stage name: '%s'" name
@@ -102,11 +108,12 @@ let unwind (spec : Bson.t) : Flow.stage =
     { out with push }
 
 (* What the expression says of each document inside of a document. For it that one is the current one, the root stays. *)
-let redact ?(vars = []) e : Flow.stage =
+let redact ?(vars = Vars.none) e : Flow.stage =
   let root = ref Bson.Null in
   let constant name = (name, ref (Bson.String (String.lowercase_ascii name))) in
-  let decide = Expr.compile ~vars:(("ROOT", root) :: constant "KEEP" :: constant "PRUNE" :: constant "DESCEND" :: vars) e in
+  let decide = Expr.compile ~vars:(Vars.and_ [ ("ROOT", root); constant "KEEP"; constant "PRUNE"; constant "DESCEND" ] vars) e in
   let rec visible (v : Bson.t) =
+    Pace.step ();
     match v with
     | Document fields -> (
       match Expr.run decide v with
@@ -125,9 +132,9 @@ let first ?(prefix = Fun.const 0) compare worth most : Flow.stage =
       let best = Best.make ~prefix:(fun (a, _) -> prefix a) (Option.value ~default:max_int most) (fun (a, _) (b, _) -> compare a b) in
       { add = (fun doc -> Best.add best (worth doc, doc)); result = (fun () -> Seq.map snd (List.to_seq (Best.list best))) })
 
-let sort ?(vars = []) spec =
+let sort ?vars spec =
   if spec = Bson.Document [] then refuse 15976 "$sort stage must have at least one sort key";
-  let order = Sorter.compile ~scored:(Scored.is_known vars) spec in
+  let order = Sorter.compile ?vars spec in
   (List.map fst (Sorter.fields order), first ~prefix:(Sorter.prefix order) (Sorter.compare_keys order) (Sorter.key order))
 
 (* an order made by chance *)
@@ -160,7 +167,7 @@ let count (spec : Bson.t) : Flow.stage =
 (* ---- updates --------------------------------------------------------------------------------------------- *)
 
 (* As with an aggregation, the names of all come first and then what each is given; what is not for updates comes last. *)
-let update ?(vars = []) stages =
+let update ?(vars = Vars.none) stages =
   check_length stages;
   let vars = Expr.at_one_time vars in
   let read (name, spec) =

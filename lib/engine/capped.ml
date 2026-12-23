@@ -14,8 +14,6 @@ let too_much t (w : _ Catalog.work) c =
 
 (* ---- of an ordinary collection ----------------------------------------------------------------------- *)
 
-let at_a_time = 1000
-
 (* the key of the first of the newest documents that fit *)
 let first_that_fits (w : _ Catalog.work) records size =
   let rec go used key entries =
@@ -25,22 +23,14 @@ let first_that_fits (w : _ Catalog.work) records size =
   in
   go 0 "" (Store.entries_of w.txn records ~rev:true Store.everything)
 
-(* A number sorts before every encoded id, so the new places are behind who goes through the old ones. *)
-let take_over t (w : _ Catalog.work) (c : Catalog.collection) ~size =
-  let records = Catalog.create t w c in
-  let first = first_that_fits w records size and tally = ref { Catalog.next = 1; bytes = 0 } in
-  let move (key, data) =
-    ignore (Store.del w.txn records key);
-    if key >= first then begin
-      Store.put w.txn records (Place.numbered !tally.next) data;
-      tally := { next = !tally.next + 1; bytes = !tally.bytes + String.length data }
-    end
-  in
-  let rec go from =
-    match List.of_seq (Store.entries_of w.txn records ~most:at_a_time { lo = from; hi = None }) with
-    | [] -> ()
-    | some -> Catalog.keep_pace w; List.iter move some; go (fst (List.nth some (List.length some - 1)) ^ "\000")
-  in
-  go "\001";
-  Catalog.changed_much w c;
-  Catalog.set_tally t w c !tally
+let take t (w : _ Catalog.work) (c : Catalog.collection) ~from =
+  match (limits w c, Catalog.table w from) with
+  | Some { size; _ }, Some theirs ->
+    let records = Catalog.create t w c in
+    let put (tally : Catalog.tally) (_, data) : Catalog.tally =
+      Catalog.keep_pace w;
+      Store.put w.txn records (Place.numbered tally.next) data;
+      { next = tally.next + 1; bytes = tally.bytes + String.length data }
+    in
+    Catalog.set_tally t w c (Seq.fold_left put { next = 1; bytes = 0 } (Store.entries_of w.txn theirs { lo = first_that_fits w theirs size; hi = None }))
+  | _ -> ()

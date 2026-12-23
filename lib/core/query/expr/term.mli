@@ -74,18 +74,18 @@ type env = { root : Bson.t; slots : Bson.t array; mutable turns : int }
 
 type t = Constant of Bson.t | Computed of (env -> Bson.t)
 
-type vars = (string * Bson.t ref) list
-(** Variables from outside. *)
-
 type frame = { mutable size : int; mutable failed : exn option; mutable used : t list }
 (** What is found out about an expression while it is read: how many slots it needs, the first constant part that MongoDB refuses, and
     the variables that occur. *)
 
-type scope = { vars : vars; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }
+type scope = { vars : Vars.t; locals : (string * t) list; depth : int; late : bool; frame : frame; build : scope -> Bson.t -> t }
 type call = { op : string; arg : Bson.t; scope : scope }
 
 val value : env -> t -> Bson.t
 val is_constant : t -> bool
+
+val joined : int -> string -> env -> t list -> Bson.t list
+(** The {!elements} of several arrays, one after the other. @raise Exit if one of them is {!nothing} *)
 
 val nowhere : env
 (** No document at all, for what is constant. *)
@@ -153,6 +153,14 @@ val unary_or_null : (string -> Bson.t -> Bson.t) -> call -> t
 val binary : (string -> Bson.t -> Bson.t -> Bson.t) -> call -> t
 val binary_or_null : (string -> Bson.t -> Bson.t -> Bson.t) -> call -> t
 
+val collation : call -> Collation.t option
+
+val seen : call -> t -> t
+(** What the collation sees of it, for who compares it and does not give it away. *)
+
+val compared : (string -> Bson.t -> Bson.t -> Bson.t) -> call -> t
+(** {!binary} of what is {!seen} of both. *)
+
 (** What MongoDB makes of many arguments beforehand, which the last digit of a sum shows, or the type of the smallest number. It
     computes some of the constants: those at the beginning, each run of them, or all, which then come last. The last two also take
     the arguments of the same operator among theirs for their own: [{$sum: [a, {$sum: [b, c]}]}] is [{$sum: [a, b, c]}]. *)
@@ -165,13 +173,16 @@ val nary : order -> (string -> env -> t list -> Bson.t) -> call -> t
 val named : ?needed:(int * string) list -> call -> not_object:int -> unknown:int -> string list -> (string * t) list
 (** The parts of [{$op: {input: …, as: …}}], which are refused with [unknown] if they have another name than these. Those that are
     [needed] are looked for before any is read, and refused with their number if they are not there; then all are read in the order of
-    the names. *)
+    the names. Of a part that is written twice the last one counts. *)
 
 val unread : ?needed:(int * string) list -> call -> not_object:int -> unknown:int -> string list -> (string * Bson.t) list
 (** The same as they were written. *)
 
 val named_by :
   ?needed:(int * string) list -> (string -> Bson.t -> 'a) -> call -> not_object:int -> unknown:int -> string list -> (string * 'a) list
+
+val last_ones : (string * 'a) list -> (string * 'a) list
+(** Without those that come again later. *)
 
 val part : string -> (string * 'a) list -> 'a option
 

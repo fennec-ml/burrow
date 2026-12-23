@@ -6,21 +6,30 @@ type context = {
   matched : int option;  (** what [$] stands for *)
 }
 
+type place = Top | Under of place * string | Nth of place * int
+(** Where in the document: [a.3] is [Nth (Under (Top, "a"), 3)]. It becomes a text only when something is refused. *)
+
+val name : place -> string
+(** Of the last part. *)
+
+val path : place -> string
+
 type kind =
   | Puts  (** a value *)
   | Takes  (** elements out of an array *)
   | Pushes of (int -> bool)  (** elements into an array: whether one of so many is said to have got them at its end, or to be a new one *)
 
 type t = {
-  change : context -> Bson.t -> Bson.t option;
-      (** From the value, or {!Fold.missing}, to the new one, which can be missing too. [None] when there is nothing to do. *)
+  change : context -> place -> Bson.t -> Bson.t option;
+      (** From the value, or {!Fold.missing}, to the new one, which can be missing too. [None] when there is nothing to do. The very
+          same, by [==], is no change either, but one that is told of when something else changes. *)
   kind : kind;
 }
 
-val compile : ?now:int64 -> string -> path:string -> Bson.t -> t
+val compile : ?now:int64 -> ?collation:Collation.t -> string -> path:string -> Bson.t -> t
 (** From the name of the operator, which is refused if there is none, and its operand for one path. Without [$rename], which
     has two.
-    @param path is for saying where it could not be applied
+    @param path is for saying where the operand is wrong
     @param now what [$currentDate] is to take for the present
     @raise Refused.Refused *)
 
@@ -33,6 +42,6 @@ val index : string -> int
 val uses : string -> Bson.t -> bool
 (** Whether a selector has this operator, which is one about a whole document. *)
 
-val selector : Bson.t -> Matcher.t
+val selector : ?collation:Collation.t -> Bson.t -> Matcher.t
 (** For the elements of an array, which cannot ask about the document around them.
     @raise Refused.Refused *)

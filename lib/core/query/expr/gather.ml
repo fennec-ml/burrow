@@ -33,7 +33,7 @@ let some_n ~not_object fold c =
 let shares = "numbers from 0 to 1 as 'p'"
 
 let share op v =
-  match Bson.as_float v with Some f when f >= 0. && f <= 1. -> f | found -> needs (if found = None then 7750302 else 7750303) op shares v
+  match Bson.as_float v with Some f when Fold.is_share f -> f | found -> needs (if found = None then 7750302 else 7750303) op shares v
 
 let percentiles c =
   let median = c.op = "$median" in
@@ -42,6 +42,7 @@ let percentiles c =
     match e with String _ | Null -> e | _ -> if name = "method" then needs 14 c.op "a string as 'method'" e else e
   in
   let parts = named_by read c ~not_object:(if median then 7436201 else 7436200) ~unknown:40415 names in
+  if List.compare_lengths parts (Bson.fields c.arg) < 0 then refuse 40413 "%s has something twice" c.op;
   let input, p, way =
     match (part "input" parts, (if median then Some (Bson.Array [ Float 0.5 ]) else part "p" parts), part "method" parts) with
     | Some input, Some p, Some (String way) -> (input, p, way)
@@ -58,19 +59,24 @@ let percentiles c =
   in
   if way <> "approximate" then refuse 2 "%s knows no method '%s'" c.op way;
   let make = if median then List.hd else fun l -> Bson.Array l in
-  Computed (fun env -> result (Fold.percentiles ps make) (fun add -> match value env input with Array l -> List.iter add l | v -> add v))
+  Computed
+    (fun env ->
+      match value env input with
+      | Array l -> result (Fold.percentiles ps make) (fun add -> List.iter add l)
+      (* a single number is each of them, and NaN, too *)
+      | v -> let v = match Bson.as_float v with Some f -> Bson.Float f | None -> Null in make (List.map (fun _ -> v) ps))
 
 let find : string -> (call -> t) option = function
   | "$sum" -> Some (over ~order:In_any_order Fold.sum)
   | "$avg" -> Some (over Fold.average)
-  | "$min" -> Some (over ~order:In_any_order Fold.min)
-  | "$max" -> Some (over ~order:In_any_order Fold.max)
+  | "$min" -> Some (fun c -> over ~order:In_any_order (Fold.min ?collation:(collation c)) c)
+  | "$max" -> Some (fun c -> over ~order:In_any_order (Fold.max ?collation:(collation c)) c)
   | "$stdDevPop" -> Some (over (Fold.deviation ~sample:false))
   | "$stdDevSamp" -> Some (over (Fold.deviation ~sample:true))
   | "$mergeObjects" -> Some (over Fold.merge)
   | "$firstN" -> Some (some_n ~not_object:5787801 Fold.first_n)
   | "$lastN" -> Some (some_n ~not_object:5787801 Fold.last_n)
-  | "$minN" -> Some (some_n ~not_object:5787900 Fold.min_n)
-  | "$maxN" -> Some (some_n ~not_object:5787900 Fold.max_n)
+  | "$minN" -> Some (fun c -> some_n ~not_object:5787900 (Fold.min_n ?collation:(collation c)) c)
+  | "$maxN" -> Some (fun c -> some_n ~not_object:5787900 (Fold.max_n ?collation:(collation c)) c)
   | "$median" | "$percentile" -> Some percentiles
   | _ -> None

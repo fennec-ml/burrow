@@ -45,6 +45,16 @@ let%test_unit "without a configuration each client is told where it came by" =
 
 let set what = [ ("setDefaultRWConcern", i 1); ("defaultWriteConcern", d what) ]
 
+let%test_unit "it is the primary at all times" =
+  with_server ~replica_set:(rs ()) (fun server ->
+      let step_down seconds more () = admin server ([ ("replSetStepDown", i seconds) ] @ more) in
+      let forced = ("force", yes) and catch_up seconds = ("secondaryCatchUpPeriodSecs", i seconds) in
+      refused 2 (step_down 9 []);
+      refused 262 (step_down 10 []);
+      refused 2 (step_down (-1) [ forced ]);
+      refused 2 (step_down 4 [ forced; catch_up 5 ]);
+      refused 72 (step_down 5 [ forced ]))
+
 let%test_unit "what counts for a write that says nothing" =
   let dir = directory () and shown = [ ("getDefaultRWConcern", i 1) ] in
   with_server ~dir ~replica_set:(rs ()) (fun server ->
