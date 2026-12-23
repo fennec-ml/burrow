@@ -4,12 +4,21 @@
 ; when, lock.c is the lock among processes, bell.c wakes those that wait, and lmdb_stubs.c is the binding.
 
 ; LMDB 1.0 gives a key of odd length one byte more, and does not count that where it splits a page. So one half could be too
-; small for what goes there, and an ordinary put failed with MDB_PAGE_FULL.
+; small for what goes there, and an ordinary put failed with MDB_PAGE_FULL. page_full.c shows it, for LMDB's authors. This fails
+; with an LMDB that does not have the line any more.
 
 (rule
- (with-stdout-to
-  mdb_padded.c
-  (run sed "s/NODESIZE + NODEKSZ(node) + sizeof(indx_t)/NODESIZE + EVEN(NODEKSZ(node)) + sizeof(indx_t)/" %{dep:mdb.c})))
+ (target mdb_padded.c)
+ (deps mdb.c)
+ (action
+  (progn
+   (run grep -q "psize += NODESIZE + NODEKSZ(node) + sizeof(indx_t);" mdb.c)
+   (with-stdout-to
+    %{target}
+    (run
+     sed
+     "s/psize += NODESIZE + NODEKSZ(node)/psize += NODESIZE + EVEN(NODEKSZ(node))/"
+     mdb.c)))))
 
 (library
  (name burrow_lmdb)
