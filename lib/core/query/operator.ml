@@ -79,18 +79,13 @@ let each name code : Bson.t -> Bson.t list = function
   | Array l -> l
   | v -> refuse code "The argument to $each in %s must be an array but it was of type %s" name (type_name v)
 
-(* What an element has at a path, for sorting: an array is taken whole. A name with dots in it goes before the path. *)
-let rec at path (v : Bson.t) : Bson.t =
-  let field name =
-    match v with
-    | Document d -> Bson.field name d
-    | Array l when index name >= 0 && string_of_int (index name) = name -> List.nth_opt l (index name)
-    | _ -> None
-  in
-  match (field path, String.index_opt path '.') with
-  | Some v, _ -> v
-  | None, None -> Null
-  | None, Some i -> ( match field (String.sub path 0 i) with Some v -> at (String.sub path (i + 1) (String.length path - i - 1)) v | None -> Null)
+(* What an element has at a path, for sorting. An array is taken whole, and one of its elements by a number without zeros. *)
+let rec at names (v : Bson.t) : Bson.t =
+  match (names, v) with
+  | [], _ -> v
+  | name :: rest, Document d -> ( match Bson.field name d with Some v -> at rest v | None -> Null)
+  | name :: rest, Array l when index name >= 0 && string_of_int (index name) = name -> ( match List.nth_opt l (index name) with Some v -> at rest v | None -> Null)
+  | _ -> Null
 
 let sorting (order : Bson.t) =
   let direction v = match Bson.as_float v with Some 1. -> Fun.id | Some -1. -> Int.neg | _ -> refuse 2 "The $sort element value must be either 1 or -1" in
@@ -98,11 +93,12 @@ let sorting (order : Bson.t) =
   | Document [] -> refuse 2 "The $sort pattern is empty when it should be a set of fields."
   | Document fields ->
     let field (path, v) =
-      if List.mem "" (String.split_on_char '.' path) then refuse 2 "The $sort field '%s' has an empty part" path;
-      (path, direction v)
+      let names = String.split_on_char '.' path in
+      if List.mem "" names then refuse 2 "The $sort field '%s' has an empty part" path;
+      (names, direction v)
     in
     let fields = List.map field fields in
-    let key (e : Bson.t) = match e with Document _ -> List.map (fun (path, _) -> at path e) fields | _ -> List.map (fun _ -> Bson.Null) fields in
+    let key (e : Bson.t) = match e with Document _ -> List.map (fun (names, _) -> at names e) fields | _ -> List.map (fun _ -> Bson.Null) fields in
     let rec compare fields a b =
       match (fields, a, b) with
       | (_, turn) :: fields, x :: a, y :: b -> ( match Bson.compare x y with 0 -> compare fields a b | c -> turn c)
