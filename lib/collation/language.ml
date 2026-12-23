@@ -30,8 +30,10 @@ let define_letters order all =
   in
   List.iter define (String.split_on_char ' ' all)
 
-(* U+FDD0 and the next character are one text, the first of all that are listed under this letter in a dictionary. *)
+(* U+FDD0 and the next character are one text, the first of all that are listed under this letter in a dictionary. The weight of [_] is
+   that of a name of several characters, which is among the letters. *)
 let rec texts = function
+  | 0x5f :: rest -> [] :: texts rest
   | 0xfdd0 :: c :: rest -> [ 0xfdd0; c ] :: texts rest
   | from :: 0x2d :: until :: rest -> List.init (until - from + 1) (fun i -> [ from + i ]) @ texts rest
   | c :: rest -> [ c ] :: texts rest
@@ -43,7 +45,7 @@ let define_sorted order ~first text =
   let has_case c = List.exists (fun (_, weights) -> weights land 0xc000 <> 0) (Order.elements_of order c) in
   (* with a capital letter in it a text is neither in small letters nor in large ones *)
   let weights = function [ _; c ] when has_case c -> Elements.common lor 0x4000 | _ -> Elements.common in
-  List.iteri (fun i text -> Order.define order text [ (weight i lsl 16, weights text) ]) all
+  List.iteri (fun i text -> if text <> [] then Order.define order text [ (weight i lsl 16, weights text) ]) all
 
 (* A Korean syllable is followed by the ideographs that are read like it. They differ from it in the accent of its last letter, and those
    of later syllables that end with the same letter come first. *)

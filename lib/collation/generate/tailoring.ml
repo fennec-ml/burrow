@@ -39,6 +39,15 @@ let single order c =
   | e when Order.composed e || Order.count e <> 1 -> None
   | e -> ( match Elements.primary (Order.elements order) (Order.at e) with 0 -> None | p -> Some p)
 
+(* U+FDD1 and the first letter of a script have a weight before all letters of that script, for the index of a book. That of Hangul is not
+   among them, for it has it with a syllable, which is composed. *)
+let beginnings base =
+  let weight = function
+    | [ 0xfdd1; c ] -> Some (Elements.primary (Order.elements base) (Order.at (Order.ending base (Order.step base 0xfdd1 c))))
+    | _ -> None
+  in
+  List.sort compare (0x78040200 :: List.filter_map weight (Order.longer base))
+
 (* Whole scripts can have another place. That changes the first byte of their weights and nothing else. *)
 let moves base characters keys =
   let step (c, key) =
@@ -56,18 +65,23 @@ let moves base characters keys =
     | _ -> (p, by, 1) :: runs
   in
   let runs = List.rev (List.fold_left add [] (List.sort compare (List.filter_map step (List.combine characters keys)))) in
+  let beginnings = beginnings base in
+  let beginning letter = List.fold_left (fun last weight -> if weight <= letter then weight else last) letter beginnings in
   let rec apart before = function
     (* a letter that a language moves by itself can look like that; a script has more *)
     | (_, _, n) :: rest when n < 10 -> apart before rest
     | (_, by, _) :: rest when by = before -> apart before rest
     (* there is nothing between the last letter and the ideographs but those that a language sorts by itself *)
-    | (from, by, _) :: rest -> ((if is_ideograph from then 0x7d000000 else from), by) :: apart by rest
+    | (from, by, _) :: rest -> ((if is_ideograph from then 0x7d000000 else beginning from), by) :: apart by rest
     (* what Unicode has not assigned stays where it is *)
     | [] -> if before = 0 then [] else [ (0xfe000000, 0) ]
   in
   apart 0 runs
 
 let is_composed order c = match Order.find order c with e -> e <> Order.unknown && Order.composed e
+
+(* grave, acute, circumflex, tilde, macron, breve, dots, ring, caron, horn, and what stands below *)
+let usual_marks = [ 0x300; 0x301; 0x302; 0x303; 0x304; 0x306; 0x307; 0x308; 0x30a; 0x30b; 0x30c; 0x31b; 0x323; 0x326; 0x327; 0x328 ]
 
 let learn server base locale =
   let known_to_all = Order.characters base in
@@ -86,7 +100,12 @@ let learn server base locale =
   if own_ideographs then ignore (Learning.learn t (List.map (fun c -> [ 0xfdd0; c ]) (simple known_to_all)));
   let in_script c = List.exists (fun (from, until) -> c >= from && c <= until) (scripts locale) in
   let letters = List.filter (fun c -> c < 0x250 || in_script c || Order.class_of base c > 0 || List.mem c [ 0x2bb; 0x2bc; 0x2010; 0x2019 ]) known_to_all in
-  let own = List.filter (fun c -> not (Ideographs.among c || c >= 0xac00)) own in
-  Learning.learn_longer t (List.sort_uniq compare (simple (letters @ own)));
+  Learning.learn_longer t (List.sort_uniq compare (simple (letters @ List.filter (fun c -> not (Ideographs.among c || c >= 0xac00)) own)));
+  (* some names are not read as each of their ideographs is by itself *)
+  Learning.learn_longer ~names:true t (List.filter (fun c -> c >= 0x4e00 && c < 0xa000) own);
+  (* A letter with two marks can have a place of its own, though it is no character: there are such ones in Pinyin. *)
+  let marks = List.sort_uniq compare (usual_marks @ List.filter (fun c -> Order.class_of base c > 0) (List.concat_map fst (Learning.said t))) in
+  let marked c = let parts = Learning.apart t (List.hd (Server.texts_of [ [ c ] ])) in List.map (fun mark -> parts @ [ mark ]) marks in
+  ignore (Learning.learn t (List.concat_map marked (List.filter (fun c -> c < 0x2000 && is_composed base c) known_to_all)));
   Learning.finish t;
   t
