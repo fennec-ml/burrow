@@ -18,6 +18,12 @@ type replica_set = Replica_set.t
 
 let replica_set ?host ?begun name = Replica_set.make ?host ?begun name
 
+type profiling = { sample_rate : float; settings : Profiles.settings }
+
+let profiling ?(sample_rate = 1.) ?filter what =
+  if not (sample_rate >= 0. && sample_rate <= 1.) then invalid_arg "the sample rate is from 0 to 1";
+  { sample_rate; settings = { level = (match what with `Nothing -> 0 | `Slow -> 1 | `All -> 2); filter = Option.map Profiles.filter filter } }
+
 type t = { server : Server.t; hear : Event.t -> unit; mutable clients : int }
 
 let seeded = lazy (Mirage_crypto_rng_unix.use_default ())
@@ -28,11 +34,14 @@ let account (tuning : Tuning.t) u =
   (account, u.roles)
 
 let make ~sw ?(users = []) ?(login_needed = false) ?(read_only = false) ?replica_set ?log ?(max_message_bytes = 48_000_000) ?(max_connections = 10_000)
-    ?(test_commands = false) ?(on_event = ignore) ?slow_ms ?program databases =
+    ?max_command_memory ?(test_commands = false) ?(on_event = ignore) ?slow_ms ?(profiling = profiling `Nothing) ?program databases =
   Lazy.force seeded;
-  let tuning = Tuning.usual ?slow_ms () in
+  let tuning = { (Tuning.usual ?slow_ms ?command_memory:max_command_memory ()) with sample_rate = profiling.sample_rate } in
   let accounts = Accounts.make databases ~given:(List.map (account tuning) users) ~required:login_needed in
-  let server = Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ?replica_set ?log ?program ~test_commands databases in
+  let server =
+    Server.make ~sw ~read_only ~max_message_bytes ~most_connections:max_connections ~accounts ~tuning ~profiling:profiling.settings ?replica_set ?log ?program
+      ~test_commands databases
+  in
   Member.resume server;
   Server.look_after server;
   let hear (e : Event.t) = match e.what with (Came | Went | Says _) when tuning.quiet -> () | _ -> on_event e in
@@ -124,8 +133,8 @@ let listen t ~net ?tls ?(plain_too = false) addr =
   Eio.Net.listening_addr socket
 
 let serve ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Url.default_port)) ?users ?read_only ?replica_set ?log ?tls ?max_message_bytes ?max_connections
-    ?test_commands ?on_event ?slow_ms databases =
-  let t = make ~sw ?users ?read_only ?replica_set ?log ?max_message_bytes ?max_connections ?test_commands ?on_event ?slow_ms databases in
+    ?max_command_memory ?test_commands ?on_event ?slow_ms databases =
+  let t = make ~sw ?users ?read_only ?replica_set ?log ?max_message_bytes ?max_connections ?max_command_memory ?test_commands ?on_event ?slow_ms databases in
   ignore (listen t ~net ?tls addr : Eio.Net.Sockaddr.stream)
 
 (* ---- by an address -------------------------------------------------------------------------------------- *)

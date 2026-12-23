@@ -5,7 +5,18 @@ type what =
   | Logged_in
   | Login_failed
   | Denied of { command : string; db : string }
-  | Slow of { command : string; db : string; seconds : float; asked : Bson.t }
+  | Slow of {
+      command : string;
+      db : string;
+      seconds : float;
+      asked : Bson.t;
+      origin : Bson.t option;
+      plan : string option;
+      keys : int;
+      documents : int;
+      returned : int option;
+      error : (int * string) option;
+    }
   | Failed of { command : string; db : string; error : exn }
   | Broken of exn
   | Configured of { first : bool; configuration : Bson.t }
@@ -22,7 +33,9 @@ let pp ppf t =
   | Logged_in -> Format.pp_print_string ppf "logged in"
   | Login_failed -> Format.pp_print_string ppf "failed to log in"
   | Denied { command; db } -> Format.fprintf ppf "may not %s in %s" command db
-  | Slow { command; db; seconds; _ } -> Format.fprintf ppf "%s in %s took %.0f ms" command db (seconds *. 1000.)
+  | Slow { command; db; seconds; plan; documents; _ } ->
+    Format.fprintf ppf "%s in %s took %.0f ms" command db (seconds *. 1000.);
+    Option.iter (fun plan -> Format.fprintf ppf " for %d documents (%s)" documents plan) plan
   | Failed { command; db; error } -> Format.fprintf ppf "%s in %s failed: %s" command db (Printexc.to_string error)
   | Broken e -> Format.fprintf ppf "did not end as it should: %s" (Printexc.to_string e)
   | Configured { first; configuration } ->

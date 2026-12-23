@@ -175,4 +175,4 @@ let now () = Int64.of_float (Unix.gettimeofday () *. 1000.)
 let install () =
   Calendar.zones := zone;
   Calendar.now := now;
-  Pattern.categories := Unicode.category
+  Pattern.properties := Unicode.property

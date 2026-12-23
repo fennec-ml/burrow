@@ -63,13 +63,13 @@ let subtract op (a : Bson.t) (b : Bson.t) =
 let divide op a b =
   numeric 14 op a;
   numeric 14 op b;
-  if not (truthy b) then refuse 2 "%s by zero" op;
+  if not (truthy b) then refuse 2 "can't %s by zero" op;
   Num.over a b
 
 let modulo op a b =
   numeric 16611 op a;
   numeric 16611 op b;
-  if not (truthy b) then refuse (if is_decimal a || is_decimal b then 5733415 else 16610) "%s by zero" op;
+  if not (truthy b) then refuse (if is_decimal a || is_decimal b then 5733415 else 16610) "can't %s by zero" op;
   Num.rem a b
 
 (* ---- rounding -------------------------------------------------------------------------- *)

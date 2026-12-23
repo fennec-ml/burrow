@@ -8,6 +8,7 @@ type dbi = int
 
 external env_open : string -> map_size:int -> max_dbs:int -> max_readers:int -> syncs:bool -> env = "burrow_env_open"
 external env_close : env -> unit = "burrow_env_close"
+external env_destroy : env -> next:int -> bool = "burrow_env_destroy"
 external newest : env -> int = "burrow_env_newest"
 external wait : env -> int -> unit = "burrow_env_wait"
 external env_copy : env -> string -> compact:bool -> unit = "burrow_env_copy"

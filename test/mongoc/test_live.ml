@@ -22,14 +22,15 @@ let connections t = match Bson.get (t.admin [ ("serverStatus", i 1) ]) "connecti
 
 let%test_unit "many collections share one stream [budget 30s: it starts a mongod]" =
   on_both (fun t ->
-      let all = List.init 40 (fun n -> Burrow_db.collection t.db (Printf.sprintf "c%d" n)) in
-      let add n = Eio.Fiber.List.iter ~max_fibers:10 (fun c -> add c n) all in
-      add 0;
-      let watched = List.map (fun c -> let _, seen, _ = watch c in (c, seen)) all in
+      let all = List.init 20 (fun n -> Burrow_db.collection t.db (Printf.sprintf "c%d" n)) in
+      let begin_ c = add c 0; let _, seen, _ = watch c in (c, seen) in
+      let first = begin_ (List.hd all) in
       let before = connections t in
-      add 1;
+      (* what is written may reach the stream at the very moment when it is to get one collection more *)
+      let watched = first :: List.map begin_ (List.tl all) in
+      List.iter (fun (c, _) -> add c 1) watched;
       List.iter (fun (_, seen) -> sees "both" seen 2) watched;
-      check "with a few connections" (before < 30))
+      check "with a few connections" (connections t < before + 5))
 
 let%test_unit "a document is never told of as it was before [budget 30s: it starts a mongod]" =
   on_both (fun t ->

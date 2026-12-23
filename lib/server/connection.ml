@@ -59,11 +59,9 @@ let do_ t running ~size ~name ~db cmd =
     let names = match Commands.find name with Some c -> c.name :: c.also | None -> [ name ] in
     Failing.command failing t.peer running ~names ~db cmd (fun () -> do_ t running ~size ~name cmd)
 
-let without_password cmd = Bson.Document (List.map (fun (name, v) -> (name, if name = "pwd" then Bson.String "xxx" else v)) (Bson.fields cmd))
-
 (* A command as it is told to who may not give it: not all of a large one. *)
 let shown (cmd : Bson.t) =
-  let text = Shown.value (without_password cmd) and most = 10_000 in
+  let text = Shown.value (Shown.for_others cmd) and most = 10_000 in
   if String.length text <= most then text else String.sub text 0 most ^ "..."
 
 (* What a command has written has the time that a change stream tells of it, for programs wait there until they hear of their own write.
@@ -77,12 +75,19 @@ let with_times t ~db f =
     answer @ Hello.times ~operation:(max present !written)
   end
 
+(* These do not go the way of the others. *)
+let tell_of_login t ~name ~db cmd ~seconds =
+  if List.mem name [ "saslStart"; "saslContinue"; "logout" ] && Tuning.is_told t.server.tuning ~slow:(Tuning.is_slow t.server.tuning seconds) then
+    Peer.tell t.peer
+      (Slow { command = name; db; seconds; asked = Shown.for_others cmd; origin = None; plan = None; keys = 0; documents = 0; returned = None; error = None })
+
 let answer t ~size cmd =
   let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in
   let db = Option.value ~default:"" (Fields.text cmd "$db") in
-  let running = Running.start ~takes_long:(fun _ -> if t.listening = None then listen t) () in
-  Peer.does t.peer (Some { running; db; command = cmd; session = None });
   let server = t.server in
+  let takes_long _ = if t.listening = None then listen t in
+  let running = Running.start ~takes_long ~memory:server.tuning.command_memory () in
+  Peer.does t.peer (Some { running; db; command = cmd; session = None });
   let refused e = Counts.refused server.counts; Answer.refused e in
   let refuse code why = refused { code; why; more = [] } in
   let answer =
@@ -102,7 +107,7 @@ let answer t ~size cmd =
   let seconds = Running.worked running in
   let is_a_write = match Commands.find name with Some { kind = Writes; _ } -> true | _ -> false in
   Option.iter (fun top -> Top.note top ~db cmd ~writes:is_a_write ~seconds) t.server.top;
-  if Tuning.is_slow t.server.tuning seconds then Peer.tell t.peer (Slow { command = name; db; seconds; asked = without_password cmd });
+  tell_of_login t ~name ~db cmd ~seconds;
   answer
 
 (* ---- several answers to one message ------------------------------------------------------------------------ *)
@@ -147,6 +152,8 @@ let serve (server : Server.t) flow ~local ~reached ~hear address =
       Hashtbl.replace server.peers peer.number peer;
       Peer.tell peer Came;
       Eio.Switch.on_release sw (fun () -> Hashtbl.remove server.peers peer.number; Peer.tell peer Went);
+      (* what takes long inside of a document's work, wherever that is, lets others go on in the name of the command *)
+      let step () = Option.iter (fun (doing : Peer.doing) -> Running.look doing.running) peer.doing in
       let rec go () =
         let message = receive t in
         (match message.command with
@@ -154,7 +161,7 @@ let serve (server : Server.t) flow ~local ~reached ~hear address =
          | Error (code, why) -> if not message.no_reply then send t (Frame.reply message (Answer.refused { code; why; more = [] })));
         if not (is_ending t) then go ()
       in
-      try go () with
+      try Burrow.Turns.taking step go with
       | End_of_file | Failing.Closed -> ()
       | Eio.Cancel.Cancelled _ as e -> raise e
       | e -> Peer.tell peer (Broken e))

@@ -106,8 +106,6 @@ let%test_unit "a full map refuses the write and nothing else" =
       check "some went in" (n > 0);
       Store.read store (fun txn -> check_eq "all of them are there" ~show:string_of_int ~expected:n ~got:(Store.entries txn t));
       write store (fun txn -> Store.clear txn t);
-      (* what a transaction frees can be used from the second after it on: a crash may still go back to the one before *)
-      write store (fun txn -> Store.put txn t "small" "x");
       write store (fun txn -> Store.put txn t "again" big);
       Store.close store)
 
@@ -145,6 +143,15 @@ let%test_unit "a file outgrows its addresses, while others read" =
   let store = growing dir in
   let t = write store (fun txn -> Store.db txn "t") in
   check "also when it is opened anew" (Store.read store (fun txn -> is_whole txn t 6000));
+  Store.close store
+
+let%test_unit "a record is larger than all the addresses there are" =
+  let dir = directory () in
+  Unix.mkdir dir 0o700;
+  let store = growing dir in
+  let large = String.make (16 lsl 20) 'x' in
+  let t = write store (fun txn -> let t = Store.db txn "t" in Store.put txn t "large" large; t) in
+  check "it is there" (Store.read store (fun txn -> Store.get txn t "large" = Some large));
   Store.close store
 
 let%test_unit "a file outgrows its addresses because of another process" =

@@ -53,6 +53,17 @@ value burrow_env_close(value v) {
   return Val_unit;
 }
 
+value burrow_env_destroy(value v, value next) {
+  burrow_env *env = Env_val(v);
+  const uint64_t number = (uint64_t)Long_val(next);
+  caml_enter_blocking_section();
+  int rc = burrow_destroy(env, number);
+  caml_leave_blocking_section();
+  if (rc == EBUSY) return Val_false;
+  check(rc);
+  return Val_true;
+}
+
 value burrow_env_newest(value env) { return Val_long((intnat)burrow_newest(Env_val(env))); }
 
 value burrow_env_wait(value v, value id) {
@@ -208,14 +219,14 @@ value burrow_bytes(value txn, value dbi) {
 
 value burrow_put(value txn, value dbi, value key, value data) {
   MDB_val k = Slice_val(key), d = Slice_val(data);
-  burrow_make_room(Txn_val(txn));
+  burrow_make_room(Txn_val(txn), k.mv_size + d.mv_size);
   check(mdb_put(Txn_val(txn), Dbi_val(dbi), &k, &d, 0));
   return Val_unit;
 }
 
 value burrow_add(value txn, value dbi, value key, value data) {
   MDB_val k = Slice_val(key), d = Slice_val(data);
-  burrow_make_room(Txn_val(txn));
+  burrow_make_room(Txn_val(txn), k.mv_size + d.mv_size);
   int rc = mdb_put(Txn_val(txn), Dbi_val(dbi), &k, &d, MDB_NOOVERWRITE);
   if (rc == MDB_KEYEXIST) return Val_false;
   check(rc);

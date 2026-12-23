@@ -20,22 +20,28 @@ let compile op (regex : Bson.t) (options : Bson.t) =
 (* Each match begins where the one before it ends, or a character later if that one was empty. *)
 let all_matches ~at_end pattern s =
   let n = String.length s in
-  let rec go from found =
+  let rec go i from found =
+    Pace.at i;
     if from > n || (from = n && n > 0 && not at_end) then List.rev found
     else
       match Pattern.exec pattern ~from s with
       | None -> List.rev found
       | Some groups ->
         let first, last = groups.(0) in
-        go (if last > first then last else Text.next s last) (groups :: found)
+        go (i + 1) (if last > first then last else Text.next s last) (groups :: found)
   in
-  go 0 []
+  go 0 0 []
 
-let found s groups : Bson.t =
+(* [counted] characters are before the byte [from], which is where another match begins, or where the text does *)
+let found s ~from ~counted groups =
   let text = function -1, _ -> Bson.Null | a, b -> str (String.sub s a (b - a)) in
-  match List.map text (Array.to_list groups) with
-  | matched :: captures -> Document [ ("match", matched); ("idx", int (Text.points s (fst groups.(0)))); ("captures", Array captures) ]
-  | [] -> Null
+  let first = fst groups.(0) in
+  let index = counted + Text.points ~from s first in
+  let captures = List.tl (List.map text (Array.to_list groups)) in
+  ((first, index), Bson.Document [ ("match", text groups.(0)); ("idx", int index); ("captures", Array captures) ])
+
+let all_found s matches =
+  snd (List.fold_left_map (fun (from, counted) groups -> found s ~from ~counted groups) (0, 0) matches)
 
 let search answer c =
   let parts = named c ~not_object:51103 ~unknown:31024 [ "input"; "regex"; "options" ] in
@@ -54,6 +60,7 @@ let search answer c =
 let find : string -> (call -> t) option = function
   | "$regexMatch" -> Some (search (function Some (p, s) -> bool (Pattern.matches p s) | None -> bool false))
   | "$regexFind" ->
-    Some (search (function Some (p, s) -> ( match Pattern.exec p ~from:0 s with Some groups -> found s groups | None -> Null) | None -> Null))
-  | "$regexFindAll" -> Some (search (function Some (p, s) -> Array (List.map (found s) (all_matches ~at_end:false p s)) | None -> Array []))
+    let first p s = match Pattern.exec p ~from:0 s with Some groups -> snd (found s ~from:0 ~counted:0 groups) | None -> Bson.Null in
+    Some (search (function Some (p, s) -> first p s | None -> Null))
+  | "$regexFindAll" -> Some (search (function Some (p, s) -> Array (all_found s (all_matches ~at_end:false p s)) | None -> Array []))
   | _ -> None

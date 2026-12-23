@@ -15,4 +15,5 @@ module Kind = Kind
 module Oplog = Oplog
 module Replica = Replica
 module Store = Store
+module Turns = Turns
 module Validation = Validation

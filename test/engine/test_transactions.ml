@@ -270,6 +270,13 @@ let child dir what =
                  go (n + 1)
                in
                go 0))
+      | "restless" ->
+        for n = 1 to 1500 do
+          ignore (Engine.update db c ~multi:false ~upsert:false (d [ ("_id", i (n * 7 mod 5000)) ]) (set [ ("n", i n) ]));
+          ignore (Engine.remove db c (d [ ("_id", i (4999 - n)) ]));
+          ignore (Engine.insert db c (d [ ("_id", i (5000 + n)); ("n", i n) ]))
+        done;
+        Engine.close db
       | _ ->
         index db c [ ("n", up) ];
         for n = 0 to 199 do ignore (Engine.insert db c (d [ ("_id", s (Printf.sprintf "%s%d" what n)); ("n", i n) ])) done;
@@ -309,5 +316,31 @@ let%test_unit "two processes write to one database" =
       count "through the index that another made" 500 (Engine.count db c (d [ ("n", d [ ("$gte", i 0) ]) ]));
       check "it is known here" (Engine.index_names c <> []);
       check "and so are the collections" (Engine.collection_names db = [ "one"; "t"; "two" ]))
+
+let%test_unit "indexes are built while another process writes" =
+  let dir = directory () and built = ref 0 in
+  with_db ~dir (fun db ->
+      let c = Engine.collection db "t" in
+      for n = 0 to 4999 do ignore (Engine.insert db c (d [ ("_id", i n); ("n", i 0) ])) done;
+      let pid = spawn dir "restless" and over = ref false in
+      Eio.Fiber.both
+        (fun () -> check "it ended well" (Eio_unix.run_in_systhread (fun () -> ended pid) = WEXITED 0); over := true)
+        (fun () ->
+          while not (!over || !built = 12) do
+            incr built;
+            index db c [ ("n", up); (Printf.sprintf "x%d" !built, up) ]
+          done));
+  check "several" (!built > 1);
+  eio (fun _ ->
+      let store = Store.open_ ~durability:No_sync dir in
+      let c = Catalog.collection (Catalog.open_ ~bell:(Bell.make ()) store) "t" and txn = Store.begin_read store in
+      let docs = List.of_seq (Store.entries_of txn (Option.get c.records) Store.everything) in
+      count "all are there" !built (List.length c.indexes);
+      List.iter
+        (fun (index : Catalog.index) ->
+          let entries (id, doc) = List.map (fun key -> (key ^ id, id)) (Index.entries index.spec (Codec.decode doc)).keys in
+          check index.spec.name (List.sort compare (List.concat_map entries docs) = List.of_seq (Store.entries_of txn index.table Store.everything)))
+        c.indexes;
+      Store.close store)
 
 let () = run_or_be child

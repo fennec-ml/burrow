@@ -44,3 +44,35 @@ let rec closely : Bson.t -> string = function
   | Document fields -> "{" ^ String.concat ", " (List.map (fun (name, v) -> name ^ ": " ^ closely v) fields) ^ "}"
   | Array l -> "[" ^ String.concat ", " (List.map closely l) ^ "]"
   | v -> value v
+
+(* ---- not all of it ----------------------------------------------------------------------------------- *)
+
+let most_text = 150
+
+(* no character is cut in two *)
+let cut most s =
+  let rec boundary at = if at > 0 && Char.code s.[at] land 0xC0 = 0x80 then boundary (at - 1) else at in
+  if String.length s <= most then s else String.sub s 0 (boundary most)
+
+exception Enough
+
+let brief ~most v =
+  let b = Buffer.create 256 in
+  let add s = Buffer.add_string b s; if Buffer.length b > most then raise_notrace Enough in
+  let listed before one after items =
+    add before;
+    List.iteri (fun i item -> if i > 0 then add ", "; one item) items;
+    add after
+  in
+  let rec go : Bson.t -> unit = function
+    | Document (_ :: _ as fields) -> listed "{ " (fun (name, v) -> add name; add ": "; go v) " }" fields
+    | Array (_ :: _ as l) -> listed "[ " go " ]" l
+    | String s when String.length s > most_text -> add "\""; add (cut most_text s); add "...\""
+    | v -> add (value v)
+  in
+  (try go v with Enough -> ());
+  cut most (Buffer.contents b)
+
+let for_others command =
+  let one (name, v) = (name, if name = "pwd" || name = "payload" then Bson.String "xxx" else v) in
+  Bson.Document (List.map one (Bson.fields command))

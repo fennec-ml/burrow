@@ -103,7 +103,7 @@ let take_writer ~sw t way =
   match t.ground with
   | Writer tx ->
     t.since <- Unix.gettimeofday ();
-    Eio.Fiber.fork_daemon ~sw (fun () -> watch t way tx; `Stop_daemon);
+    Turns.alone (fun () -> Eio.Fiber.fork_daemon ~sw (fun () -> watch t way tx; `Stop_daemon));
     tx
   | _ -> Answer.conflict "others have been writing for too long. Please retry your operation or multi-document transaction."
 

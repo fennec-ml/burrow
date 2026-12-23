@@ -23,7 +23,9 @@ type t = {
   replica_set : string option;
   changes : Burrow.Oplog.reach option;  (** how far the log goes back that they are kept in, if somebody chose that *)
   slow_ms : int;
+  profiling : Burrow_server.profiling;
   parameters : (string * string) list;
+  test_commands : bool;  (** clients may make commands fail *)
   log : log;
   fork : bool;
   pid_file : string option;

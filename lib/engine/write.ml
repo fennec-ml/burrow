@@ -18,8 +18,11 @@ let validate (w : work) (c : Catalog.collection) ?before doc =
 (* Of views and time series change streams tell little, and nothing by their UUID. *)
 let uuid w (c : Catalog.collection) = match Catalog.kind w c with View _ | Series _ -> "" | Ordinary | Capped _ | Clustered _ -> c.uuid
 
+(* what has no _id cannot be told of *)
+let is_logged t c = Oplog.kept t.log && Place.has_ids c
+
 let log t (w : work) (c : Catalog.collection) ~id ?was what =
-  if Oplog.kept t.log then
+  if is_logged t c then
     let before = match was with Some doc when c.images -> Some (Codec.encode doc) | _ -> None in
     w.log <- Oplog.append t.log w.txn w.log ~ns:c.name ~uuid:(uuid w c) ~id ?before what
 
@@ -70,12 +73,14 @@ let moves w (c : Catalog.collection) ~check ~id ?before ?after () =
 
 let move t w c ~id moves =
   List.iter
-    (fun (index, now, lost, gained) ->
+    (fun ((index : Catalog.index), now, lost, gained) ->
+      Option.iter (fun filling -> Filling.leave_out filling id) index.building;
       note t w c index now;
       List.iter (leave w index ~id) lost;
       List.iter (enter w index ~id) gained)
     moves;
-  Option.iter (fun effort -> List.iter (fun (_, _, lost, gained) -> Effort.move effort ~entered:(List.length gained) ~left:(List.length lost)) moves) w.effort
+  let all of_ = List.fold_left (fun n move -> n + List.length (of_ move)) 0 moves in
+  Option.iter (fun effort -> Effort.write effort ~entered:(all (fun (_, _, _, gained) -> gained)) ~left:(all (fun (_, _, lost, _) -> lost))) w.effort
 
 (* ---- single documents ---------------------------------------------------------------------------------- *)
 
@@ -113,7 +118,7 @@ let delete t (w : work) c { key; doc; size } =
 let rec make_room t w c = match Capped.too_much t.catalog w c with Some oldest -> delete t w c (found oldest); make_room t w c | None -> ()
 
 let add t (w : work) c ?(make_id = new_id) doc =
-  let id, doc = with_id make_id doc in
+  let id, doc = if Place.has_ids c then with_id make_id doc else (Bson.Null, doc) in
   let key = Place.next t.catalog w c id in
   let encoded = Limits.encode doc in
   validate w c doc;
@@ -136,7 +141,9 @@ let insert t w c ?make_id doc = add t w c ?make_id (if w.Catalog.verbatim then d
 let nothing = Bson.Document []
 
 let query ?(sort = nothing) ~multi selector : Observer.query =
-  { selector; order = Sorter.compile sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none }
+  let scored = Option.is_some (Matcher.text selector) in
+  { selector; order = Sorter.compile ~scored sort; skip = 0; limit = (if multi then 0 else 1); projection = Projection.none; scored = scored && Scored.is_asked sort;
+    score = None }
 
 (* read to the end before the first of them is written *)
 let targets w c q = Reader.find w c q ~give:found
@@ -235,24 +242,36 @@ let replay t (w : work) (e : Oplog.entry) =
   if before <> None || after <> None then Catalog.changed w c ?before:old ?after ();
   w.log <- Oplog.copy t.log w.txn e
 
+let enter_all t (w : work) c (index : Catalog.index) ~id doc =
+  let e = Index.entries index.spec doc in
+  check_unique w index ~id doc e.keys;
+  note t w c index e;
+  List.iter (enter w index ~id) e.keys
+
+let enter_again t (w : work) c index id =
+  Option.iter (fun raw -> enter_all t w c index ~id (Raw.decode raw)) (Option.bind (Catalog.table w c) (fun records -> Store.find w.txn records id))
+
+let has_twice (w : work) c (index : Catalog.index) ~key ~id =
+  let doc = Raw.decode (Option.get (Store.find w.txn (Option.get (Catalog.table w c)) id)) in
+  duplicate w index.spec (Key.values index.spec doc ~of_key:(fun k -> String.equal (Index.shorten k) key))
+
 let fill t (w : work) c (index : Catalog.index) ~from ~most =
   match Catalog.table w c with
   | None -> None
   | Some records ->
     let scan, close = Store.walk w.txn records { lo = from; hi = None } and decode = Raw.decode ?only:(Key.reads index.spec) in
-    let read raw = let doc = decode raw in (Raw.key raw, doc, Index.entries index.spec doc) in
     (* where the documents lie, so nothing is written before all are read *)
     let rec batches left =
       if left = 0 || Scan.at_end scan then []
-      else let batch = List.map read (Scan.next scan None ~most:left) in batch :: batches (left - List.length batch)
+      else
+        let batch = List.map (fun raw -> (Raw.key raw, decode raw)) (Scan.next scan None ~most:left) in
+        batch :: batches (left - List.length batch)
     in
     let found = List.concat (batches most) in
     close ();
     List.iter
-      (fun (id, doc, (e : Index.entries)) ->
+      (fun (id, doc) ->
         Catalog.keep_pace w;
-        check_unique w index ~id doc e.keys;
-        note t w c index e;
-        List.iter (enter w index ~id) e.keys)
+        enter_all t w c index ~id doc)
       found;
-    if List.compare_length_with found most < 0 then None else Option.map (fun (id, _, _) -> id ^ "\000") (List.nth_opt found (most - 1))
+    if List.compare_length_with found most < 0 then None else Option.map (fun (id, _) -> id ^ "\000") (List.nth_opt found (most - 1))

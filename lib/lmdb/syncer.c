@@ -256,11 +256,11 @@ int burrow_syncer_wait(burrow_env *b, uint64_t id) {
   return rc;
 }
 
-int burrow_syncer_stop(burrow_env *b) {
+int burrow_syncer_stop(burrow_env *b, int wanted) {
   int rc = 0;
   if (b->life != NONE) {
     pthread_mutex_lock(&b->mutex);
-    if (b->syncs) rc = wait_for(b, b->written);
+    if (b->syncs && wanted) rc = wait_for(b, b->written);
     b->stop = 1;
     pthread_cond_signal(&b->wake);
     pthread_mutex_unlock(&b->mutex);
@@ -368,12 +368,18 @@ static int gate(burrow_env *b, short type) {
 }
 
 int burrow_syncer_enter(burrow_env *b) {
-  if (!b->file) {
-    const int file = open_in(b->dir, "sync.mdb", O_CREAT);
-    if (file < 0) return errno;
-    b->file = file;
+  for (;;) {
+    struct stat s;
+    if (!b->file) {
+      const int file = open_in(b->dir, "sync.mdb", O_CREAT);
+      if (file < 0) return errno;
+      b->file = file;
+    }
+    const int rc = gate(b, F_WRLCK);
+    if (rc || fstat(b->file, &s) || s.st_nlink) return rc;
+    close(b->file); /* it was removed while we waited */
+    b->file = 0;
   }
-  return gate(b, F_WRLCK);
 }
 
 void burrow_syncer_leave(burrow_env *b) { if (b->file) gate(b, F_UNLCK); }
