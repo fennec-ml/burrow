@@ -17,8 +17,11 @@ let scalar () : Bson.t =
   | _ -> String (pick [ "x"; "y" ] ^ String.make 1500 'l' ^ pick [ "a"; "b" ])
 
 let value () : Bson.t =
-  match Random.int 10 with
+  match Random.int 11 with
   | 0 | 1 -> Array (List.init (Random.int 4) (fun _ -> scalar ()))
+  | 10 ->
+    let inner () = if Random.bool () then scalar () else Bson.Array (List.init (Random.int 3) (fun _ -> scalar ())) in
+    if Random.int 4 = 0 then Document [] else Array (List.init (1 + Random.int 2) (fun _ -> inner ()))
   | 2 -> Document [ ("k", scalar ()) ]
   | 3 -> Array (List.init (1 + Random.int 2) (fun _ -> d [ ("k", scalar ()); ("m", scalar ()) ]))
   | _ -> scalar ()
@@ -54,7 +57,9 @@ let rec condition () : Bson.t =
   | 9 -> d [ ("$ne", scalar ()) ]
   | 10 -> d [ ("$exists", Bool (Random.bool ())) ]
   | 11 -> d [ ("$regex", s (pick [ "^x"; "y"; "^" ])) ]
-  | 12 -> d [ ("$elemMatch", pick [ d [ ("$gte", scalar ()) ]; d [ ("$gt", scalar ()); ("$lt", scalar ()) ]; d [ ("k", scalar ()) ] ]) ]
+  | 12 ->
+    let of_element () = pick [ d [ ("$gte", scalar ()) ]; d [ ("$gt", scalar ()); ("$lt", scalar ()) ]; d [ ("k", scalar ()) ]; d [ ("$in", l [ scalar (); value () ]) ] ] in
+    d [ ("$elemMatch", if Random.int 3 = 0 then d [ ("$elemMatch", of_element ()) ] else of_element ()) ]
   | 13 | 14 -> d [ ("$elemMatch", d (uniq (List.init (1 + Random.int 2) (fun _ -> (pick [ "k"; "m" ], if Random.int 4 = 0 then condition () else pick [ scalar (); d [ ("$gt", scalar ()) ] ]))))) ]
   | 15 -> d [ ("$type", pick [ s "number"; s "string"; s "array"; i 10; l [ i 2; i 8 ] ]) ]
   | 16 -> d [ ("$nin", l (List.init (Random.int 3) (fun _ -> scalar ()))) ]

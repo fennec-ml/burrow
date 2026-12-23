@@ -40,7 +40,9 @@ let rec condition () : Bson.t =
   | 1 -> d [ ("$gte", scalar ()); ("$lt", scalar ()) ]
   | 2 | 3 | 4 -> d [ (pick [ "$in"; "$in"; "$nin" ], l (some 4 (fun () -> value 1))) ]
   | 5 -> d [ ("$exists", Bool (Random.bool ())) ]
-  | 6 -> d [ ("$elemMatch", pick [ d [ ("$gte", scalar ()) ]; fields_of condition [ pick [ "k"; "m" ] ] ]) ]
+  | 6 ->
+    let of_element = [ d [ ("$gte", scalar ()) ]; fields_of condition [ pick [ "k"; "m" ] ]; d [ ("$elemMatch", d [ ("$gte", scalar ()) ]) ] ] in
+    d [ ("$elemMatch", pick of_element) ]
   | 7 -> d [ ("$type", pick [ s "number"; s "array"; i 10 ]) ]
   | 8 -> d [ ("$regex", s (pick [ "^x"; "y" ])) ]
   | _ -> scalar ()
@@ -124,6 +126,8 @@ let%test_unit "and where random questions seldom get to" =
   ask [ [ ("a", i 1); ("b", i 2) ]; [ ("a", i 1); ("b", l [ i 1; i 2 ]) ] ] (index [ ("a", up); ("b", up) ]) [ ("a", at_least 0); ("b", i 2) ] ~sort:[ ("a", up) ];
   (* a sparse index does not know that an element has no such field, and a sort goes by that *)
   ask [ [ ("a", l [ d [ ("k", i 0) ] ]) ]; [ ("a", l [ d [ ("k", i 1) ]; d [] ]) ] ] (index ~sparse:true [ ("a.k", up) ]) [ ("a.k", at_least 0) ] ~sort:[ ("a.k", up) ];
+  (* of an array in the array the index has the whole *)
+  ask [ [ ("a", l [ l [ i 1; i 2 ] ]) ]; [ ("a", l [ i 1 ]) ] ] (index [ ("a", up) ]) [ ("a", d [ ("$elemMatch", d [ ("$elemMatch", d [ ("$gte", i 1) ]) ]) ]) ];
   (* 1 is no int alone *)
   ask [ [ ("a", i 1) ]; [ ("a", Float 1.) ] ] (index ~partial:(d [ ("a", d [ ("$type", s "int") ]) ]) [ ("b", up) ]) [ ("a", i 1) ]
 

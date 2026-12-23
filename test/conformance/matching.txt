@@ -129,6 +129,20 @@
 => [{"$numberInt":"1"}]
 {"docs":[{"a":[{"$ref":"x","$id":5}]}],"q":{"a":{"$elemMatch":{"$ref":"x"}}}}
 => [{"$numberInt":"0"}]
+{"docs":[{"a":[[1,2]]},{"a":[1]},{"a":1},{"a":[[5],1]},{"a":[[[1]]]},{"a":[{"0":1}]},{"a":[[]]}],"q":{"a":{"$elemMatch":{"$elemMatch":{"$eq":1}}}}}
+=> [{"$numberInt":"0"}]
+{"docs":[{"a":[[1,2]]},{"a":[1]},{"a":1},{"a":[[5],1]},{"a":[[[1]]]},{"a":[{"0":1}]},{"a":[[]]}],"q":{"a":{"$elemMatch":{"$elemMatch":{"$gte":1}}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"3"}]
+{"docs":[{"a":[[1,2]]},{"a":[1]},{"a":[[5],1]},{"a":[["x"]]}],"q":{"a":{"$elemMatch":{"$elemMatch":{"$in":[1,5]}}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"2"}]
+{"docs":[{"a":[[1,2]]},{"a":[1]},{"a":[["x"]]}],"q":{"a":{"$elemMatch":{"$not":{"$elemMatch":{"$eq":1}}}}}}
+=> [{"$numberInt":"1"},{"$numberInt":"2"}]
+{"docs":[{"a":[[{"b":1}]]},{"a":[{"b":1}]},{"a":[[[{"b":1}]]]},{"a":[[{"b":[1]}]]}],"q":{"a":{"$elemMatch":{"$elemMatch":{"b":1}}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"3"}]
+{"docs":[{"a":[{"b":[[1]]}]},{"a":[{"b":[1]}]},{"a":[[{"b":[1]}]]},{"a":{"b":[[1]]}}],"q":{"a.b":{"$elemMatch":{"$elemMatch":{"$eq":1}}}}}
+=> [{"$numberInt":"0"},{"$numberInt":"3"}]
+{"docs":[{"a":[{"b":[[1]]}]},{"a":[{"b":[1]}]},{"a":{"b":[[1]]}}],"q":{"a":{"$elemMatch":{"b":{"$elemMatch":{"$elemMatch":{"$eq":1}}}}}}}
+=> [{"$numberInt":"0"}]
 {"docs":[],"q":{"a":{"$elemMatch":{"$expr":true}}}}
 => {"error":{"$numberInt":"2"}}
 {"docs":[],"q":{"a":{"$elemMatch":{"$gt":1,"b":1}}}}

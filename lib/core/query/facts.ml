@@ -15,7 +15,10 @@ let of_nodes nodes =
       incr made;
       all := false;
       let elements = (List.length (String.split_on_char '.' name), !made) :: elements in
-      match inner with Itself l -> List.concat_map (fact name elements) l | Within test -> within name elements test)
+      match inner with
+      (* of an array in the array an index has the whole, and nothing by what is in it *)
+      | Itself l -> List.concat_map (function Selector.Element _ -> [] | c -> fact name elements c) l
+      | Within test -> within name elements test)
     | condition -> [ { name; condition; elements } ]
   (* a number there means another element *)
   and within name elements (test : Selector.test) =
