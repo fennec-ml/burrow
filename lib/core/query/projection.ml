@@ -143,12 +143,15 @@ let rec field r before (name, (v : Bson.t)) =
     put r (path ()) (Compute value);
     tells r false (fun () -> refuse 31310 "Cannot use an expression %s: %s in an exclusion projection" name (Bson.to_string v))
 
-let computed ?(vars = []) ?late () =
+(* What is constant is computed when all has been read, so a mistake in it is told only if there is no other. *)
+let computing ?(vars = []) ?(late = false) read =
   let vars = Expr.at_one_time vars in
-  fun e -> Expr.run (Expr.compile ~vars ?late e)
+  let read ~late = read (fun e -> Expr.run (Expr.compile ~vars ~late e)) in
+  if late then read ~late else try read ~late with Refused _ as mistake -> ignore (read ~late:true); raise mistake
 
 let read ~stage ?vars ?late fields =
-  let r = { stage; compute = computed ?vars ?late (); chosen = empty; stay = None; cut = []; id = false; element = false } in
+  computing ?vars ?late @@ fun compute ->
+  let r = { stage; compute; chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen.nodes <> None then r.chosen else tree (("_id", Keep) :: r.chosen.nodes) in
@@ -201,7 +204,8 @@ let leaves fields =
 let add_fields ?vars ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
-    let leaves = leaves fields and compute = computed ?vars ?late () in
+    let leaves = leaves fields in
+    computing ?vars ?late @@ fun compute ->
     let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (compute v) in
     { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)

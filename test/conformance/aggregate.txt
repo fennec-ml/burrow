@@ -298,3 +298,5 @@
 # In the newer stages null stands for an option that is not given.
 [{"$sort":{"_id":1}},{"$limit":2},{"$setWindowFields":{"partitionBy":null,"sortBy":null,"output":{"n":{"$sum":1}}}},{"$fill":{"partitionByFields":null,"output":{"x":{"value":1}}}},{"$project":{"n":1,"x":1}}]
 => [{"_id":{"$numberInt":"1"},"n":{"$numberInt":"2"},"x":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"n":{"$numberInt":"2"},"x":{"$numberInt":"1"}}]
+[{"$addFields":{"n":{"$slice":[1,1]},"m":{"$foo":1}}}]
+=> {"error":{"$numberInt":"168"}}
