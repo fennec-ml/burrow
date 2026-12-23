@@ -75,7 +75,7 @@ val lookup : search -> table -> (string -> Bson.t option) -> lookup
 (** In which nothing was looked at yet. *)
 
 val places : search -> int
-(** How many numbers {!lookup} has in [passed]. *)
+(** How many numbers {!type-lookup} has in [passed]. *)
 
 (** {2 An index} *)
 
@@ -126,9 +126,13 @@ val is_one : (string * Bson.t) list -> bool
 val library : ((string * Bson.t) list -> options:(string * Bson.t) list -> t) option ref
 (** What [Burrow_text.install] puts here. *)
 
+val no_library : int
+(** The number of the refusal without it. *)
+
 val make : ?stored:bool -> (string * Bson.t) list -> options:(string * Bson.t) list -> t
 (** Of its keys, and what was said of it.
-    @param stored it is there already. Without the library everything but this index can be used then
+    @param stored it is there already. Without the library it can be dropped then, and its collection be read without it: but whatever the index would have
+    to be told of is refused
     @raise Refused.Refused for what MongoDB does not take, and without the library *)
 
 val option_names : string list

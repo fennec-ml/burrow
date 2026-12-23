@@ -361,7 +361,8 @@ let text_document (spec : spec) (text : Text_index.t) ~id doc =
 let text_change (spec : spec) (text : Text_index.t) ~id ?before ?after () =
   let told doc = Option.bind doc (text_document spec text ~id) in
   (* one that no index can hold may have been there before this one, which nobody uses yet then *)
-  match ((try told before with Refused.Refused _ -> None), told after) with
+  let before = try told before with Refused.Refused (code, _) when code <> Text_index.no_library -> None in
+  match (before, told after) with
   | None, None -> None
   | Some a, Some b when String.equal a.prefix b.prefix && text.same a.value b.value -> None
   | _, now -> Some now

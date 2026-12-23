@@ -72,7 +72,8 @@ type t = {
 let is_one keys = List.exists (fun (_, v) -> v = Bson.String "text") keys
 let library = ref None
 let option_names = [ "weights"; "default_language"; "language_override"; "textIndexVersion" ]
-let missing _ = refuse 67 "text indexes are a library of their own, burrow.text: call Burrow_text.install () at the beginning of the program"
+let no_library = 67
+let missing _ = refuse no_library "text indexes are a library of their own, burrow.text: call Burrow_text.install () at the beginning of the program"
 
 (* It is known what it is, and that nobody can write into it. *)
 let unusable keys options =

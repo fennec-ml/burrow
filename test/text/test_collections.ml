@@ -13,11 +13,14 @@ let refused code what f = check_raises (Printf.sprintf "%s: %d" what code) (func
 
 module Engine = Burrow.Engine
 
-let with_engine f =
+(* [f] may open it, and open it again *)
+let with_engines f =
   Eio_main.run @@ fun _ ->
   Eio.Switch.run @@ fun sw ->
   let dir = Filename.temp_dir "burrow" "" in
-  Fun.protect (fun () -> f (Engine.open_ ~sw ~durability:No_sync dir)) ~finally:(fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)))
+  Fun.protect (fun () -> f (fun () -> Engine.open_ ~sw ~durability:No_sync dir)) ~finally:(fun () -> ignore (Sys.command ("rm -r " ^ Filename.quote dir)))
+
+let with_engine f = with_engines (fun open_ -> f (open_ ()))
 
 let on_disk f = with_engine (fun engine -> f (embedded engine))
 
@@ -276,5 +279,40 @@ let%test_unit "without an index" =
       refused 27 "count" (fun () -> count c (of_json tea));
       refused 27 "remove" (fun () -> remove c (of_json tea));
       refused 27 "a collection that is not there" (fun () -> find (collection db "nope") (query tea)))
+
+(* as a program is that does not call [Burrow_text.install] *)
+let without_library f =
+  let library = Query.Text_index.library in
+  let there = !library in
+  library := None;
+  Fun.protect f ~finally:(fun () -> library := there)
+
+let%test_unit "what a program without the library does with a file that has such an index" =
+  let tea = {|{"$text": {"$search": "tea"}}|} in
+  with_engines (fun open_ ->
+      let opened f =
+        let engine = open_ () in
+        Fun.protect (fun () -> let db = embedded engine in f engine db (collection db "mails")) ~finally:(fun () -> Engine.close engine)
+      in
+      opened (fun _ db c -> ignore (filled db); index c {|{"subject": "text", "body": "text"}|} ~partial:{|{"box": {"$lt": 9}}|});
+      without_library (fun () ->
+          opened (fun engine _ c ->
+              refused 67 "find" (fun () -> find c (query tea));
+              refused 67 "count" (fun () -> count c (of_json tea));
+              finds c "another way" [ 1; 2 ] {|{"box": 1}|};
+              refused 67 "insert" (fun () -> insert c (of_json {|{"_id": 5, "box": 1}|}));
+              refused 67 "update" (fun () -> update c ~multi:false ~upsert:false (of_json {|{"_id": 1}|}) (of_json {|{"$set": {"read": true}}|}));
+              refused 67 "remove" (fun () -> remove c (of_json {|{"_id": 1}|}));
+              refused 67 "another one" (fun () -> index c ~name:"others" {|{"body": "text"}|});
+              refused 67 "check" (fun () -> Engine.check engine (Engine.collection engine "mails"));
+              ignore (insert c (of_json {|{"_id": 9, "box": 9, "subject": "tea"}|}));
+              check_eq "one of which the index knows nothing" ~expected:1 ~got:(remove c (of_json {|{"_id": 9}|}))));
+      opened (fun engine _ c ->
+          finds c "all as it was" [ 1; 2; 3 ] {|{"box": {"$lt": 9}, "$text": {"$search": "tea"}}|};
+          check_eq "whole" ~expected:true ~got:(Burrow.Check.is_sound (Engine.check engine (Engine.collection engine "mails"))));
+      without_library (fun () ->
+          opened (fun engine _ c ->
+              Engine.drop_index engine (Engine.collection engine "mails") ~name:"words";
+              check_eq "as long as it is there" ~expected:1 ~got:(remove c (of_json {|{"_id": 1}|})))))
 
 let () = exit (run ())
