@@ -84,12 +84,42 @@ let texts =
   @ List.concat_map rows [ 2; 33; 34; 66; 67; 97; 98; 194; 195; 500; 501 ]
   @ [ ""; "ab"; "c\u{30c}"; "c\u{30c}b"; "ch"; "Ch"; "hc"; "a\u{301}"; "\u{e1}"; "a\000b"; "a b"; "ab-"; "\xff"; "a\xff" ]
 
-let%test_unit "every text against every other one" =
-  let ask of_ collation =
-    let selectors () = List.concat_map (fun text -> List.map (fun op -> d [ ("t", d [ (op, Bson.str text) ]) ]) [ "$eq"; "$lt"; "$gte" ]) texts in
-    agree ?collation ~rounds:1 ~documents:(fun () -> List.map (fun text -> d [ ("t", Bson.str text) ]) texts) ~selectors ~of_ ()
+let each_against_each values of_ collation =
+  let selectors () = List.concat_map (fun v -> List.map (fun op -> d [ ("t", d [ (op, v) ]) ]) [ "$eq"; "$lt"; "$gte" ]) values in
+  agree ?collation ~rounds:1 ~documents:(fun () -> List.map (fun v -> d [ ("t", v) ]) values) ~selectors ~of_ ()
+
+let%test_unit "every text against every other one" = List.iter2 (each_against_each (List.map Bson.str texts)) [ 10; 10; 10; 10; 0 ] collations
+
+let%test_unit "and those that are deep in a value" =
+  let with_ text = [ text; d [ ("x", text) ]; Bson.array [ text ]; Bson.array [ d [ ("x", text) ] ] ] in
+  let values = List.concat_map with_ (List.map Bson.str [ ""; "a"; "A"; "b"; "aB"; "ab"; "c\u{30c}" ]) in
+  List.iter (each_against_each values 0) collations
+
+(* The short way to a sort key takes nothing but ASCII. A character behind the text that means nothing sends it the long way. *)
+let%test_unit "a text has one sort key, whichever way it is made" =
+  Random.init 11;
+  let some () = String.init (Random.int 12) (fun _ -> Char.chr (if Random.int 3 = 0 then Random.int 128 else 97 + Random.int 26 - (32 * Random.int 2))) in
+  let of_language name =
+    let ask strength =
+      let said = d [ ("locale", Bson.str name); ("strength", Bson.int strength); ("caseFirst", Bson.str "off"); ("backwards", Bson.bool false) ] in
+      let { Query.Collation.key; _ } = Option.get (vars (Some said)).collation in
+      let same text = check (Printf.sprintf "%s %d %S" name strength text) (String.equal (key text) (key (text ^ "\u{200b}"))) in
+      List.iter same texts;
+      for _ = 1 to 100 do same (some ()) done
+    in
+    List.iter ask [ 1; 2; 3 ]
   in
-  List.iter2 ask [ 10; 10; 10; 10; 0 ] collations
+  List.iter of_language (List.filter (fun name -> name.[0] <> '@') (Burrow_collation.Languages.names ()))
+
+(* As a real mongod shows them, with a dot here for each U+FFFD that it counts. *)
+let%test_unit "bytes that are no character count as one if they begin like one" =
+  let { Query.Collation.key; _ } = Option.get (vars (List.hd collations)).collation in
+  let shown text = String.concat "\u{fffd}" (String.split_on_char '.' text) in
+  List.iter
+    (fun (bytes, text) -> check (Printf.sprintf "%S" bytes) (String.equal (key bytes) (key (shown text))))
+    [ ("\x80\x80", ".."); ("\xff", "."); ("\xfe\x80", ".."); ("\xc3", "."); ("\xc3A", ".A"); ("\xc0\x80", "."); ("\xc3\xa4\x80", "\u{e4}."); ("\xe4\xb8A", ".A");
+      ("\xe4\xb8\xe4\xb8\x80", ".\u{4e00}"); ("\xed\xa0\x80\xed\xb0\x80", ".."); ("\xf0\x9f\x98", "."); ("\xf0\x9f\x98\x80\x80", "\u{1f600}."); ("\xf5\x80\x80\x80", ".");
+      ("\xf8\x88\x80\x80\x80\x80", ".."); ("\xfc\x84\x80\x80\x80\x80", ".") ]
 
 (* What is longer than a word is compared from its end, and that can go well nearly to its beginning wherever it is tried. *)
 let%test_unit "a text in a long one" =

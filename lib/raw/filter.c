@@ -273,10 +273,8 @@ static answer on_path(raw v, value path, value at, int forks) {
   }
 }
 
-/* What an expression has there. An array on the way makes one of all that is in it, which is for OCaml. */
 static answer of_value(raw v, value test) {
-  value path = Field(test, PATH);
-  if (!follow(&path, &v) || path || v.type == POINTER) return MAYBE;
+  if (!value_at(Field(test, PATH), &v) || v.type == POINTER) return MAYBE;
   return v.type == ABSENT ? yes(Bool_val(Field(test, WITHOUT))) : holds(v, Field(test, OF_VALUE));
 }
 

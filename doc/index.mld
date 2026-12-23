@@ -18,6 +18,20 @@ MongoDB's documents, queries and live queries inside your program. The
 - {!page-server}: the same as a program of its own, in the place of a [mongod].
 - {!page-operation}: what to know before it holds data that matters.
 
+{1 Texts as people compare them}
+
+To MongoDB ["Zoe"] comes before ["ada"], and ["Ada@example.com"] is not ["ada@example.com"], for it compares their bytes. A [collation] compares them in the order
+of a language, and with the [strength] 2 it does not see whether a letter is a capital. With this index nobody gets in twice, and everybody is found however
+the address is written:
+
+{[
+  let any_case = Bson.(doc [ ("locale", str "en"); ("strength", int 2) ])
+  let () = Burrow_db.ensure_index users ~name:"email" ~keys:(Bson.doc [ ("email", Bson.int 1) ]) ~unique:true ~sparse:false ~collation:any_case
+  let ada = Burrow_db.find_one users (Backend.query ~selector:(Bson.doc [ ("email", Bson.str "ADA@example.com") ]) ~collation:any_case ())
+]}
+
+A collection can have one that counts wherever nothing else is said, see {!Burrow_core.Backend.S.ensure_collation}.
+
 {1 What is refused}
 
 A mistake that MongoDB would refuse raises {!Burrow_core.Query.Refused.Refused} with MongoDB's number, on every kind of database. So a
