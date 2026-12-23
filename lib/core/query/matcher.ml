@@ -102,6 +102,45 @@ and holds conditions v = List.for_all (fun c -> holds_one c v) conditions
 let holds_missing = function (Eq _ | Lt _ | Lte _ | Gt _ | Gte _ | In _) as c -> holds_one c Null | _ -> false
 let opens = function Exists | Size _ | Element _ | Place _ -> false | _ -> true
 
+(* ---- what MongoDB makes of a selector before it asks ----------------------------
+
+   That shows in what $ stands for, and in what an upsert takes from the selector. [And []] is met by every document and
+   [Or []] by none. *)
+
+let rec simplify node =
+  match node with
+  | Field (path, c) -> (
+    match (foregone c, c) with
+    | Some true, _ -> And []
+    | Some false, _ -> Or []
+    | None, In ([| v |], []) -> Field (path, Eq v)
+    | None, _ -> node)
+  | And l -> (
+    let others, ands = List.partition_map (fun n -> match simplify n with And l -> Right l | n -> Left n) l in
+    match others @ List.concat ands with
+    | [ one ] -> one
+    | l -> if List.exists (function Or [] -> true | _ -> false) l then Or [] else And l)
+  | Or l -> (
+    let others, ors = List.partition_map (fun n -> match simplify n with Or l -> Right l | n -> Left n) l in
+    match others @ List.concat ors with
+    | [ one ] -> one
+    | Field (path, _) :: _ as l when List.for_all (function Field (p, (Eq _ | In _ | Regex _)) -> String.equal p path | _ -> false) l ->
+      let values = List.concat_map (function Field (_, Eq v) -> [ v ] | Field (_, In (values, _)) -> Array.to_list values | _ -> []) l in
+      let patterns = List.concat_map (function Field (_, Regex p) -> [ p ] | Field (_, In (_, patterns)) -> patterns | _ -> []) l in
+      simplify (Field (path, In (Array.of_list (List.sort_uniq Bson.compare values), patterns)))
+    | l -> if List.exists (function And [] -> true | _ -> false) l then And [] else Or l)
+  | Nor l -> ( match simplify (Or l) with And [] -> Or [] | Or [] -> And [] | _ -> node)
+  | Doc _ -> node
+
+(* the answer of a condition that has the same one for every value *)
+and foregone = function
+  | Never | In ([||], []) -> Some false
+  | Not l ->
+    let answers = List.map foregone l in
+    if List.mem (Some false) answers then Some true else if List.for_all (( = ) (Some true)) answers then Some false else None
+  | Element { inner = Itself l; _ } when List.exists (fun c -> foregone c = Some false) l -> Some false
+  | _ -> None
+
 (* ---- reading a selector --------------------------------------------------------- *)
 
 let truthy : Bson.t -> bool = function
@@ -214,7 +253,8 @@ and operator ?vars all (name, (v : Bson.t)) =
 
 and inner ?vars (v : Bson.t) =
   let logical = List.exists (fun k -> Bson.get v k <> None) [ "$and"; "$or"; "$nor"; "$expr" ] in
-  if is_operators v && not logical then Itself (condition ?vars v) else Within (read ?vars v)
+  if is_operators v && not logical then Itself (condition ?vars v)
+  else match read ?vars v with node when simplify node = Or [] -> Itself [ Never ] | node -> Within node
 
 and inside = function
   | Itself conditions -> holds conditions
@@ -289,6 +329,7 @@ let compile ?vars selector =
 
 let matches t doc = eval t.prepared doc
 let node t = t.node
+let simplified t = simplify t.node
 let source t = t.selector
 let condition v = condition v
 let element ?vars v = inside (inner ?vars v)
@@ -312,38 +353,35 @@ let fields t =
 let turn = function
   | Element { inner = Within _; _ } -> 0
   | Element _ -> 1
-  | Eq _ | In ([| _ |], []) -> 2
-  | Lte _ -> 3
-  | Lt _ -> 4
-  | Gt _ -> 5
-  | Gte _ -> 6
-  | Regex _ -> 7
-  | Mod _ -> 8
-  | Exists -> 9
-  | In _ -> 10
-  | Bits { set; all; _ } -> 11 + (if all then 0 else 2) + if set then 0 else 1
-  | Type _ -> 15
-  | Size _ | Not _ | Place _ | Never -> 16
+  | Size _ -> 2
+  | Eq _ -> 3
+  | Lte _ -> 4
+  | Lt _ -> 5
+  | Gt _ -> 6
+  | Gte _ -> 7
+  | Regex _ -> 8
+  | Mod _ -> 9
+  | Exists -> 10
+  | In _ -> 11
+  | Bits { set; all; _ } -> 12 + (if all then 0 else 2) + if set then 0 else 1
+  | Type _ -> 16
+  | Place _ | Not _ | Never -> 17
 
-(* What is asked last tells the place. An $or tells none, unless it is an $in in other words. *)
+(* What is asked last tells the place. *)
 let position t =
-  let rec asked l = function
-    | Field (name, c) -> (turn c, name, [ c ]) :: l
-    | And nodes -> List.fold_left asked l nodes
-    | Or [ node ] -> asked l node
-    | Or (Field (name, _) :: _ as nodes) -> (
-      let value = function Field (n, ((Eq _ | Regex _) as c)) when n = name -> Some c | _ -> None in
-      match List.filter_map value nodes with cs when List.compare_lengths cs nodes = 0 -> (10, name, cs) :: l | _ -> l)
-    | Or _ | Nor _ | Doc _ -> l
+  let at_end c ~opened (v : Bson.t) =
+    let itself () = if holds_one c v then Path.alone else Path.nowhere in
+    match (c, v) with
+    | Element { test; _ }, Array l -> Path.first test l
+    | Size _, _ -> itself ()
+    | _, Array l when opened -> ( match Path.first (holds_one c) l with i when i = Path.nowhere -> itself () | i -> i)
+    | _ -> itself ()
   in
-  let find (_, name, cs) =
-    let any f = List.exists f cs and tests = List.map (function Element { test; _ } -> test | c -> holds_one c) cs in
-    let open_last = any (function Element _ -> true | c -> opens c) and missing = any (function Element _ -> false | c -> holds_missing c) in
-    Path.position (Path.parse name) ~open_last ~missing (fun v -> List.exists (fun test -> test v) tests)
-  in
-  let last_first (turn, name, _) (turn', name', _) = Stdlib.compare (turn', name') (turn, name) in
-  let finds = List.map find (List.stable_sort last_first (asked [] t.node)) in
-  fun doc -> List.find_map (fun find -> match find doc with -1 -> None | i -> Some i) finds
+  let find ((_, path), c) = Path.position (Path.parse path) ~missing:(if holds_missing c then Path.alone else Path.nowhere) ~at_end:(at_end c) in
+  let asked = function Field (_, Not _) -> None | Field (path, c) -> Some ((turn c, path), c) | _ -> None in
+  let conditions = List.filter_map asked (match simplify t.node with And l -> l | node -> [ node ]) in
+  let finds = List.map find (List.stable_sort (fun (a, _) (b, _) -> Stdlib.compare b a) (List.rev conditions)) in
+  fun doc -> List.find_map (fun find -> match find doc with i when i >= 0 -> Some i | _ -> None) finds
 
 let nearest t =
   let near = function

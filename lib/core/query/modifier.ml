@@ -320,34 +320,10 @@ let compile ?filters:(specs = []) (update : Bson.t) =
 
 (* ---- a new document ------------------------------------------------------------------------------------------ *)
 
-(* Whether the answer is [what] for every document, as far as MongoDB works that out beforehand. *)
-let rec always what = function
-  | Matcher.Field (_, c) -> asks what c
-  | And l -> (if what then List.for_all else List.exists) (always what) l
-  | Or l -> (if what then List.exists else List.for_all) (always what) l
-  | Nor l -> (if what then List.for_all else List.exists) (always (not what)) l
-  | Doc _ -> false
-
-and asks what = function
-  | Never | In ([||], []) -> not what
-  | Not l -> (if what then List.exists else List.for_all) (asks (not what)) l
-  | Element { inner = Itself l; _ } -> (not what) && List.exists (asks what) l
-  | Element { inner = Within node; _ } -> (not what) && always what node
-  | _ -> false
-
 (* What a selector says that a document has. *)
-let rec equalities = function
-  | Matcher.Field (path, (Eq v | In ([| v |], []))) -> [ (path, v) ]
-  | And l -> List.concat_map equalities l
-  | Or l -> (
-    match List.filter (fun part -> not (always false part)) l with
-    | [ part ] -> equalities part
-    | parts -> (
-      (* one field asked for several values is an $in *)
-      match List.map (function Matcher.And (_ :: _ :: _) -> [] | part -> equalities part) parts with
-      | [ (path, v) ] :: rest when List.for_all (function [ (p, w) ] -> String.equal p path && Bson.equal w v | _ -> false) rest -> [ (path, v) ]
-      | _ -> []))
-  | _ -> []
+let equalities selector =
+  let said = function Matcher.Field (path, Eq v) -> Some (path, v) | _ -> None in
+  List.filter_map said (match Matcher.simplified selector with And l -> l | node -> [ node ])
 
 let rec has_expr (selector : Bson.t) =
   match selector with
@@ -366,13 +342,11 @@ let seed c equalities =
 let check_upsert selector = if has_expr (Matcher.source selector) then refuse 224 "$expr is not allowed in the query predicate for an upsert"
 
 let insert t selector =
-  let node = Matcher.node selector in
-  let equalities = if always false node then [] else equalities node in
   let of_id (path, _) =
     if String.starts_with ~prefix:"_id." path then refuse 111 "field at '_id' must be exactly specified, field at sub-path '%s' found" path;
     path = "_id"
   in
-  let equalities = match t with Replacement _ -> List.filter of_id equalities | _ -> equalities in
+  let equalities = match t with Replacement _ -> List.filter of_id (equalities selector) | _ -> equalities selector in
   let c : Operator.context = { doc = Null; insert = true; matched = None } in
   let doc = id_first (run { c with doc = seed c equalities } t) in
   Option.iter check_id (Bson.get doc "_id");

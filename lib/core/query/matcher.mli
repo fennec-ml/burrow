@@ -68,6 +68,10 @@ and node =
 
 val node : t -> node
 
+val simplified : t -> node
+(** As MongoDB simplifies it: without the parts that do not matter, and [{$or: [{a: 1}, {a: 2}]}] is an [$in]. Every document
+    meets [And []] and none [Or []]. *)
+
 val condition : Bson.t -> condition list
 (** What the operand of a field asks: [{$gt: 1}], a pattern, or a value to equal.  *)
 
