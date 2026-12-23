@@ -93,7 +93,7 @@ let forget c = c.listed <- false; c.indexes <- []; c.validator <- None; c.long_i
 let load t txn =
   t.generation <- generation t.meta txn;
   let flag doc name = Bson.get_bool doc name = Some true in
-  let entries prefix = Store.scan txn t.meta { lo = prefix ^ "\000"; hi = Some (prefix ^ "\001") } in
+  let entries prefix = Store.entries_of txn t.meta { lo = prefix ^ "\000"; hi = Some (prefix ^ "\001") } in
   let after n s = String.sub s n (String.length s - n) in
   let listed =
     Seq.map
@@ -174,7 +174,7 @@ let drop t w c =
 
 let copy (w : [ `W ] work) from into =
   Store.clear w.txn into;
-  Seq.iter (fun (key, data) -> Store.put w.txn into key data) (Store.scan w.txn from Store.everything)
+  Seq.iter (fun (key, data) -> Store.put w.txn into key data) (Store.entries_of w.txn from Store.everything)
 
 (* [into] is not listed, or dropped in the same transaction *)
 let rename t w c into =

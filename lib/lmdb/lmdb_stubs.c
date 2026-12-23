@@ -1,4 +1,4 @@
-/* The binding to LMDB. Every key and value is copied: nothing on the OCaml side points into the map. */
+/* The binding to LMDB. Every key and value is copied; lib/raw is what reads them where they lie. */
 
 #include <errno.h>
 #include <string.h>
@@ -11,11 +11,10 @@
 #include <caml/mlvalues.h>
 #include <caml/threads.h>
 
-#include "lmdb.h"
+#include "leaves.h"
 
 #define Env_val(v) ((MDB_env *)Nativeint_val(v))
 #define Txn_val(v) ((MDB_txn *)Nativeint_val(v))
-#define Cursor_val(v) ((MDB_cursor *)Nativeint_val(v))
 #define Dbi_val(v) ((MDB_dbi)Int_val(v))
 #define Slice_val(v) { caml_string_length(v), (void *)String_val(v) }
 
@@ -201,81 +200,12 @@ value burrow_del(value txn, value dbi, value key) {
   return Val_true;
 }
 
-/* ---- cursors ------------------------------------------------------------------ */
-
-static int before(const MDB_val *a, const char *b, size_t b_size) {
-  int c = memcmp(a->mv_data, b, a->mv_size < b_size ? a->mv_size : b_size);
-  return c < 0 || (c == 0 && a->mv_size < b_size);
-}
-
 value burrow_count(value txn, value dbi, value lo, value hi, value most) {
-  MDB_cursor *cursor;
-  MDB_val k = Slice_val(lo), d;
-  const char *end = Is_some(hi) ? String_val(Some_val(hi)) : NULL;
-  size_t end_size = end ? caml_string_length(Some_val(hi)) : 0;
-  intnat n = 0, limit = Long_val(most);
-  check(mdb_cursor_open(Txn_val(txn), Dbi_val(dbi), &cursor));
-  int rc = mdb_cursor_get(cursor, &k, &d, MDB_SET_RANGE);
-  while (rc == MDB_SUCCESS && n < limit && (!end || before(&k, end, end_size))) {
-    n++;
-    rc = mdb_cursor_get(cursor, &k, &d, MDB_NEXT);
-  }
-  mdb_cursor_close(cursor);
-  if (rc != MDB_NOTFOUND) check(rc);
+  walk w;
+  MDB_val from = Slice_val(lo), to = { 0, NULL };
+  size_t n;
+  if (Is_some(hi)) to = (MDB_val)Slice_val(Some_val(hi));
+  check(walk_start(&w, Txn_val(txn), Dbi_val(dbi), from, to, 0));
+  check(walk_skip(&w, Long_val(most), &n));
   return Val_long(n);
-}
-
-value burrow_cursor_open(value txn, value dbi) {
-  MDB_cursor *cursor;
-  check(mdb_cursor_open(Txn_val(txn), Dbi_val(dbi), &cursor));
-  return handle(cursor);
-}
-
-value burrow_cursor_close(value cursor) {
-  mdb_cursor_close(Cursor_val(cursor));
-  return Val_unit;
-}
-
-static value entry(int rc, const MDB_val *key, const MDB_val *data) {
-  CAMLparam0();
-  CAMLlocal3(k, d, pair);
-  if (rc == MDB_NOTFOUND) CAMLreturn(Val_none);
-  check(rc);
-  k = caml_alloc_initialized_string(key->mv_size, key->mv_data);
-  d = caml_alloc_initialized_string(data->mv_size, data->mv_data);
-  pair = caml_alloc_small(2, 0);
-  Field(pair, 0) = k;
-  Field(pair, 1) = d;
-  CAMLreturn(caml_alloc_some(pair));
-}
-
-value burrow_cursor_from(value cursor, value key) {
-  MDB_val k = Slice_val(key), d;
-  int rc = mdb_cursor_get(Cursor_val(cursor), &k, &d, MDB_SET_RANGE);
-  return entry(rc, &k, &d);
-}
-
-value burrow_cursor_before(value cursor, value key) {
-  MDB_cursor *c = Cursor_val(cursor);
-  MDB_val k = { 0, NULL }, d;
-  int rc = MDB_NOTFOUND;
-  if (Is_some(key)) {
-    k.mv_size = caml_string_length(Some_val(key));
-    k.mv_data = (void *)String_val(Some_val(key));
-    rc = mdb_cursor_get(c, &k, &d, MDB_SET_RANGE);
-  }
-  rc = mdb_cursor_get(c, &k, &d, rc == MDB_SUCCESS ? MDB_PREV : MDB_LAST);
-  return entry(rc, &k, &d);
-}
-
-value burrow_cursor_next(value cursor) {
-  MDB_val k, d;
-  int rc = mdb_cursor_get(Cursor_val(cursor), &k, &d, MDB_NEXT);
-  return entry(rc, &k, &d);
-}
-
-value burrow_cursor_prev(value cursor) {
-  MDB_val k, d;
-  int rc = mdb_cursor_get(Cursor_val(cursor), &k, &d, MDB_PREV);
-  return entry(rc, &k, &d);
 }

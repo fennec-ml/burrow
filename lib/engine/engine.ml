@@ -247,7 +247,7 @@ let query ?sort ?skip ?limit ?fields selector = Observer.query (Backend.query ~s
 
 let find t ?tx ?sort ?skip ?limit ?fields c selector =
   let q = query ?sort ?skip ?limit ?fields selector in
-  reading t ?tx (fun w -> List.of_seq (Seq.map (Reader.project q) (Reader.find ?most:t.most w c q)))
+  reading t ?tx (fun w -> Reader.find ?most:t.most w c q ~give:(Reader.project q))
 
 type cursor = { of_ : collection; q : Observer.query; mutable rest : [ `All | `Rest of Reader.rest | `Nothing ]; engine : t }
 
@@ -266,7 +266,7 @@ let next_with cursor ~docs ~bytes ~give ~size =
 let next cursor docs = next_with cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~size:(fun _ -> 0)
 
 let next_encoded cursor ~docs ~bytes =
-  let give = if cursor.q.projection == Query.Projection.none then Reader.encoded else fun f -> Codec.encode (Reader.project cursor.q f) in
+  let give = if cursor.q.projection == Query.Projection.none then Raw.document else fun raw -> Codec.encode (Reader.project cursor.q raw) in
   next_with cursor ~docs ~bytes ~give ~size:String.length
 
 let find_one t ?tx ?sort ?skip ?fields c selector =
@@ -299,7 +299,7 @@ let observe_changes t (c : collection) q ~added ~changed ~removed =
   let window () =
     reading t (fun w ->
         since := Store.id w.txn;
-        List.of_seq (Seq.map Reader.document (Reader.find ?most:t.most w c q)))
+        Reader.find ?most:t.most w c q ~give:Raw.decode)
   in
   let observer = Observer.create q ~window ~added ~changed ~removed in
   let hear (id, (change : Catalog.change)) = if id > !since then Observer.change observer ~before:change.before ~after:change.after in
@@ -416,7 +416,7 @@ let drop_in t (w : Write.work) name =
   | None -> false
   | Some c ->
     if Fanout.count c.fan > 0 then
-      Seq.iter (fun f -> w.changes <- (c, { before = Some (Reader.document f); after = None }) :: w.changes) (Reader.find w c (query (Bson.doc [])));
+      List.iter (fun d -> w.changes <- (c, { before = Some d; after = None }) :: w.changes) (Reader.find w c (query (Bson.doc [])) ~give:Raw.decode);
     Catalog.drop t.catalog w c;
     true
 
@@ -430,7 +430,7 @@ let rename_in t (w : Write.work) name into =
   | Some c ->
     let target = Catalog.collection t.catalog into in
     let told (c : collection) = Fanout.count c.fan > 0 in
-    let docs = if told c || told target then List.of_seq (Seq.map Reader.document (Reader.find w c (query (Bson.doc [])))) else [] in
+    let docs = if told c || told target then Reader.find w c (query (Bson.doc [])) ~give:Raw.decode else [] in
     Catalog.rename t.catalog w c target;
     let tell c change = if told c then List.iter (fun d -> w.changes <- (c, change d) :: w.changes) docs in
     tell c (fun d -> { Catalog.before = Some d; after = None });
