@@ -1,4 +1,4 @@
-; answers.json is what a real mongod said to cases.json; record.sh asks again.
+; Below each question in the *.txt files is what a real mongod says to it; record.sh asks again.
 
 (library
  (name answers)
@@ -9,5 +9,7 @@
  (name test_conformance)
  (modules test_conformance)
  (package burrow)
- (deps cases.json answers.json)
+ (deps
+  documents.json
+  (glob_files *.txt))
  (libraries answers burrow.system hunt.unit))

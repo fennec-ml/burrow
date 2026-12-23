@@ -1,0 +1,62 @@
+# Pipelines from "docs" that write into "target", which has a unique index on k.
+
+[{"$out":"target"}]
+=> [{"_id":{"$numberInt":"1"},"name":"ann","age":{"$numberInt":"30"},"tags":["a","b"],"addr":{"city":"Bonn","zip":"53111"},"emails":[{"address":"ann@x.de","ok":true},{"address":"a@y.de","ok":false}],"n":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}],"g":[[{"$numberInt":"1"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"4"}]],"flags":{"$numberInt":"5"}},{"_id":{"$numberInt":"2"},"name":"bob","age":{"$numberInt":"25"},"tags":["b"],"addr":{"city":"Köln"},"emails":[{"address":"bob@x.de","ok":false}],"n":[],"flags":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"name":"cy","age":{"$numberInt":"30"},"tags":[],"addr":null,"emails":[],"n":[{"$numberInt":"10"},{"$numberInt":"20"}],"flags":{"$numberInt":"0"}},{"_id":{"$numberInt":"4"},"name":"dee","tags":"a","addr":[{"city":"Bonn"},{"city":"Ulm"}],"n":{"$numberInt":"2"},"flags":{"$numberLong":"7"}},{"_id":{"$numberInt":"5"},"name":"Eve","age":null,"tags":["c","a","a"],"addr":{"city":["Bonn","Ulm"]},"emails":{"address":"eve@x.de","ok":true},"n":[[{"$numberInt":"1"},{"$numberInt":"2"}],{"$numberInt":"3"}]},{"_id":{"$numberInt":"6"},"name":"fay\nfox","age":"30","a":[{"b":[{"c":{"$numberInt":"1"}},{"c":{"$numberInt":"2"}}]},{"b":{"c":{"$numberInt":"3"}}}],"n":{"0":{"$numberInt":"2"},"1":{"$numberInt":"5"}}},{"_id":{"$numberInt":"7"},"age":{"$numberDouble":"30.5"},"a":[{"b":{"$numberInt":"4"}},{"$numberInt":"5"},{"b":[{"$numberInt":"6"},{"$numberInt":"7"}]}],"d":{"$date":{"$numberLong":"1767323045678"}},"r":{"$regularExpression":{"pattern":"^a","options":"i"}}},{"_id":{"$numberInt":"8"},"name":"gus","age":{"$numberInt":"-7"},"a":{"b":{"c":{"$numberInt":"1"}}},"addr":{"zip":null},"n":[{"$numberInt":"2"}],"dec":{"$numberDecimal":"1.10"},"flags":{"$numberInt":"-1"}}]
+[{"$match":{"_id":1}},{"$project":{"name":1}},{"$out":"target"}]
+=> [{"_id":{"$numberInt":"1"},"name":"ann"}]
+[{"$match":{"_id":99}},{"$out":"target"}]
+=> []
+[{"$out":"target"},{"$match":{}}]
+=> {"error":{"$numberInt":"40601"}}
+[{"$out":5}]
+=> {"error":{"$numberInt":"16990"}}
+[{"$project":{"name":1}},{"$merge":"target"}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"},"name":"ann"},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}},"name":"bob"},{"_id":{"$numberInt":"3"},"k":"c","name":"cy"},{"_id":{"$numberInt":"4"},"name":"dee"},{"_id":{"$numberInt":"5"},"name":"Eve"},{"_id":{"$numberInt":"6"},"name":"fay\nfox"},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"},"name":"gus"}]
+[{"$project":{"name":1}},{"$merge":{"into":"target"}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"},"name":"ann"},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}},"name":"bob"},{"_id":{"$numberInt":"3"},"k":"c","name":"cy"},{"_id":{"$numberInt":"4"},"name":"dee"},{"_id":{"$numberInt":"5"},"name":"Eve"},{"_id":{"$numberInt":"6"},"name":"fay\nfox"},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"},"name":"gus"}]
+[{"$project":{"name":1}},{"$merge":{"into":"target","whenMatched":"replace"}}]
+=> [{"_id":{"$numberInt":"1"},"name":"ann"},{"_id":{"$numberInt":"2"},"name":"bob"},{"_id":{"$numberInt":"3"},"name":"cy"},{"_id":{"$numberInt":"4"},"name":"dee"},{"_id":{"$numberInt":"5"},"name":"Eve"},{"_id":{"$numberInt":"6"},"name":"fay\nfox"},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"},"name":"gus"}]
+[{"$project":{"name":1}},{"$merge":{"into":"target","whenMatched":"keepExisting"}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}}},{"_id":{"$numberInt":"3"},"k":"c"},{"_id":{"$numberInt":"4"},"name":"dee"},{"_id":{"$numberInt":"5"},"name":"Eve"},{"_id":{"$numberInt":"6"},"name":"fay\nfox"},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"},"name":"gus"}]
+[{"$project":{"name":1}},{"$merge":{"into":"target","whenMatched":"fail"}}]
+=> {"error":{"$numberInt":"11000"}}
+[{"$project":{"name":1}},{"$merge":{"into":"target","whenNotMatched":"discard"}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"},"name":"ann"},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}},"name":"bob"},{"_id":{"$numberInt":"3"},"k":"c","name":"cy"}]
+[{"$project":{"name":1}},{"$merge":{"into":"target","whenMatched":"replace","whenNotMatched":"fail"}}]
+=> {"error":{"$numberInt":"13113"}}
+[{"$match":{"_id":{"$lte":2}}},{"$merge":{"into":"target","whenMatched":[{"$set":{"n":{"$add":["$n","$$new.age"]},"who":"$$new.name"}}],"whenNotMatched":"discard"}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"31"},"who":"ann"},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"27"},"deep":{"x":{"$numberInt":"1"}},"who":"bob"},{"_id":{"$numberInt":"3"},"k":"c"}]
+[{"$match":{"_id":1}},{"$merge":{"into":"target","let":{"y":{"$multiply":["$age",2]}},"whenMatched":[{"$set":{"y":"$$y"}}]}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"},"y":{"$numberInt":"60"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}}},{"_id":{"$numberInt":"3"},"k":"c"}]
+[{"$match":{"_id":1}},{"$merge":{"into":"target","let":{"y":1}}}]
+=> {"error":{"$numberInt":"51199"}}
+[{"$match":{"_id":1}},{"$merge":{"into":"target","whenMatched":[{"$group":{"_id":1}}]}}]
+=> {"error":{"$numberInt":"72"}}
+[{"$match":{"_id":1}},{"$merge":{"into":"target","whenMatched":"nope"}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$match":{"_id":1}},{"$merge":{"into":"target","whenNotMatched":"nope"}}]
+=> {"error":{"$numberInt":"2"}}
+[{"$match":{"_id":1}},{"$merge":{"into":"target","on":"n"}}]
+=> {"error":{"$numberInt":"51183"}}
+[{"$match":{"_id":1}},{"$project":{"_id":0,"k":{"$literal":"b"},"m":{"$literal":7}}},{"$merge":{"into":"target","on":"k"}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"x":{"$numberInt":"1"}},"m":{"$numberInt":"7"}},{"_id":{"$numberInt":"3"},"k":"c"}]
+[{"$match":{"_id":1}},{"$project":{"_id":0,"k":{"$literal":"b"},"m":{"$literal":7}}},{"$merge":{"into":"target","on":["k"],"whenMatched":"replace"}}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","m":{"$numberInt":"7"}},{"_id":{"$numberInt":"3"},"k":"c"}]
+[{"$match":{"_id":1}},{"$project":{"k":{"$literal":"b"},"m":{"$literal":7}}},{"$merge":{"into":"target","on":"k"}}]
+=> {"error":{"$numberInt":"66"}}
+[{"$match":{"_id":1}},{"$project":{"m":{"$literal":7}}},{"$merge":{"into":"target","on":"k"}}]
+=> {"error":{"$numberInt":"51132"}}
+[{"$match":{"_id":1}},{"$project":{"k":["a"]}},{"$merge":{"into":"target","on":"k"}}]
+=> {"error":{"$numberInt":"51185"}}
+[{"$match":{"_id":1}},{"$merge":{"into":"target","on":[]}}]
+=> {"error":{"$numberInt":"51187"}}
+[{"$match":{"_id":1}},{"$merge":{"into":"target","on":5}}]
+=> {"error":{"$numberInt":"51186"}}
+[{"$match":{"_id":1}},{"$merge":{"on":"_id"}}]
+=> {"error":{"$numberInt":"40414"}}
+[{"$match":{"_id":1}},{"$merge":{"into":"target","nope":1}}]
+=> {"error":{"$numberInt":"40415"}}
+[{"$match":{"_id":2}},{"$project":{"deep":{"y":{"$literal":2}}}},{"$merge":"target"}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"y":{"$numberInt":"2"}}},{"_id":{"$numberInt":"3"},"k":"c"}]
+[{"$match":{"_id":2}},{"$project":{"deep.y":{"$literal":2}}},{"$merge":"target"}]
+=> [{"_id":{"$numberInt":"1"},"k":"a","n":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"},"k":"b","n":{"$numberInt":"2"},"deep":{"y":{"$numberInt":"2"}}},{"_id":{"$numberInt":"3"},"k":"c"}]

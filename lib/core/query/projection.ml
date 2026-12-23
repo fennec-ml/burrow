@@ -42,7 +42,7 @@ let slice (v : Bson.t) =
 let rec leaves ?vars ~add prefix (fields : (string * Bson.t) list) =
   List.concat_map
     (fun (name, (v : Bson.t)) ->
-      if Bson.is_operator_key name && prefix = [] then refuse 16410 "FieldPath field names may not start with '$': %s" name;
+      if Bson.is_operator_key name then refuse 16410 "FieldPath field names may not start with '$': %s" name;
       let matched = (not add) && String.ends_with ~suffix:".$" name in
       let name = if matched then String.sub name 0 (String.length name - 2) else name in
       let path = prefix @ split name in
@@ -51,7 +51,7 @@ let rec leaves ?vars ~add prefix (fields : (string * Bson.t) list) =
       | (Bool _ | Int _ | Int64 _ | Float _ | Decimal128 _) when not add -> [ (path, if Expr.truthy v then Keep else Drop) ]
       | Document [ ("$slice", ((Int _ | Int64 _ | Float _ | Array [ (Int _ | Int64 _ | Float _); _ ]) as v)) ] when not add -> [ (path, slice v) ]
       | Document [ ("$elemMatch", v) ] when not add -> [ (path, Element (Matcher.element ?vars v)) ]
-      | Document ((op, _) :: _) when Bson.is_operator_key op -> [ (path, Compute (Expr.compile ?vars v)) ]
+      | Document [ (op, _) ] when Bson.is_operator_key op -> [ (path, Compute (Expr.compile ?vars v)) ]
       | Document (_ :: _ as sub) -> leaves ?vars ~add path sub
       | Document [] when not add -> refuse 51270 "An empty sub-projection is not a valid value"
       | v -> [ (path, Compute (Expr.compile ?vars v)) ])

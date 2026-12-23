@@ -13,8 +13,8 @@ dune exec --release bench/databases.exe  # memory, disk and mongod side by side
 
 Compare a benchmark only with another run on the same machine, a moment before or after.
 
-- An answer that differs from MongoDB's is a bug. Do not guess what it says: add the question to `test/conformance/cases.json` and run `record.sh`, which asks a
-  real `mongod`. An option that Burrow does not have is refused, with MongoDB's number, never passed over.
+- An answer that differs from MongoDB's is a bug. Do not guess what it says: add the question as a line to its topic in `test/conformance/*.txt` and run
+  `record.sh`, which asks a real `mongod` and writes the answer below it. An option that Burrow does not have is refused, with MongoDB's number, never passed over.
 - What every kind of database can do is tested in `test/contract`, once for all of them. `test/engine` is for what only the engine has.
 - `lib/core` runs in the browser: no C, no Unix, no Eio, no dependency but `re`, and `Int` has 32 bits there. `test/js` compares its answers and its size.
 - The tests of this package are in `test`, not beside the code: what is built into `lib` is built into every program and page.

@@ -1,5 +1,8 @@
 #!/bin/sh
-# Records what a real mongod answers to cases.json. Run it after adding a case; needs mongod and mongosh.
+# Asks a real mongod every question in the *.txt files here and writes its answer below it. Needs mongod and mongosh.
+#
+#   ./record.sh              all topics
+#   ./record.sh find expr    only these
 set -eu
 cd "$(dirname "$0")"
 dir=$(mktemp -d)
@@ -7,4 +10,4 @@ port=${PORT:-28761}
 mongod --dbpath "$dir" --port "$port" --bind_ip 127.0.0.1 --logpath "$dir/log" &
 pid=$!
 trap 'kill $pid; wait $pid || true; rm -r "$dir"' EXIT
-mongosh --quiet --retryWrites=false "mongodb://127.0.0.1:$port" record.js
+TOPICS="$*" mongosh --quiet --retryWrites=false "mongodb://127.0.0.1:$port" record.js

@@ -34,6 +34,9 @@ let count name ~least code v =
   | Some n when Int64.compare n (Int64.of_int least) >= 0 -> if n > 0x3fffffffL then max_int else Int64.to_int n
   | _ -> refuse code "invalid argument to %s stage: %s" name (Bson.to_string v)
 
+let limit v = match count "$limit" ~least:0 5107201 v with 0 -> refuse 15958 "the limit must be positive" | n -> n
+let skip = count "$skip" ~least:0 5107200
+
 let path name = function
   | Bson.String s when String.length s > 1 && s.[0] = '$' && s.[1] <> '$' -> String.sub s 1 (String.length s - 1)
   | _ -> refuse 28818 "%s needs a path that begins with '$'" name
@@ -307,8 +310,8 @@ let rec compile ?(vars = []) ?(read = fun _ _ -> Seq.empty) stages : t =
       (* only the first so many need sorting *)
       let limit =
         match rest with
-        | ("$limit", n) :: _ -> Some (count "$limit" ~least:1 15958 n)
-        | ("$skip", s) :: ("$limit", n) :: _ -> Some (count "$skip" ~least:0 5107200 s + count "$limit" ~least:1 15958 n)
+        | ("$limit", n) :: _ -> Some (limit n)
+        | ("$skip", s) :: ("$limit", n) :: _ -> Some (skip s + limit n)
         | _ -> None
       in
       if spec = everything then refuse 15976 "%s stage must have at least one sort key" name;
@@ -331,11 +334,8 @@ and stage ~vars ~read name (spec : Bson.t) : stage =
       match spec with
       | Document _ -> Seq.filter (Matcher.matches (Matcher.compile ~vars spec))
       | _ -> refuse 15959 "the match filter must be an expression in an object")
-    | "$limit" ->
-      let n = count "$limit" ~least:0 5107201 spec in
-      if n = 0 then refuse 15958 "the limit must be positive";
-      Seq.take n
-    | "$skip" -> Seq.drop (count "$skip" ~least:0 5107200 spec)
+    | "$limit" -> Seq.take (limit spec)
+    | "$skip" -> Seq.drop (skip spec)
     | "$count" ->
       let field = match spec with String s when s <> "" && s.[0] <> '$' && not (String.contains s '.') -> s | _ -> refuse 40157 "the count field must be a name" in
       fun docs () ->
@@ -505,8 +505,8 @@ let split stages =
     | Bson.Document [ ("$match", (Document _ as s)) ] :: _ when stage = 0 ->
       continue_ { h with selector = (if h.selector = everything then s else Document [ ("$and", Array [ h.selector; s ]) ]) } 0
     | Document [ ("$sort", (Document (_ :: _) as sort)) ] :: _ when stage = 0 -> continue_ { h with sort } 1
-    | Document [ ("$skip", n) ] :: _ when stage <= 1 -> continue_ { h with skip = count "$skip" ~least:0 5107200 n } 2
-    | Document [ ("$limit", n) ] :: _ when stage <= 2 -> continue_ { h with limit = Some (count "$limit" ~least:1 15958 n) } 3
+    | Document [ ("$skip", n) ] :: _ when stage <= 1 -> continue_ { h with skip = skip n } 2
+    | Document [ ("$limit", n) ] :: _ when stage <= 2 -> continue_ { h with limit = Some (limit n) } 3
     | rest -> { h with rest }
   in
   go { selector = everything; sort = everything; skip = 0; limit = None; rest = [] } 0 stages

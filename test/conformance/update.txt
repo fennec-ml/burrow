@@ -1,0 +1,280 @@
+# Updates of one document "d" (with the _id 1), or of an empty collection.
+
+{"d":{"a":1},"u":{"$set":{"a":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$set":{"b.c":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"},"b":{"c":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":{"b":1}},"u":{"$set":{"a.c":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"b":{"$numberInt":"1"},"c":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$set":{"a.b":2}}}
+=> {"error":{"$numberInt":"28"}}
+{"d":{"a":null},"u":{"$set":{"a.b":2}}}
+=> {"error":{"$numberInt":"28"}}
+{"d":{"a":[1,2,3]},"u":{"$set":{"a.1":9}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"9"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1]},"u":{"$set":{"a.3":9}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},null,null,{"$numberInt":"9"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1]},"u":{"$set":{"a.x":9}}}
+=> {"error":{"$numberInt":"28"}}
+{"d":{"a":[{"b":1},{"b":2}]},"u":{"$set":{"a.1.b":9}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"b":{"$numberInt":"1"}},{"b":{"$numberInt":"9"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{},"u":{"$set":{"a.0":9}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"0":{"$numberInt":"9"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"b":1,"a":1},"u":{"$set":{"d":1,"c":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"b":{"$numberInt":"1"},"a":{"$numberInt":"1"},"c":{"$numberInt":"2"},"d":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$set":{"_id":5}}}
+=> {"error":{"$numberInt":"66"}}
+{"d":{"a":1},"u":{"$set":{"_id":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":1},"u":{"$set":{}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":1},"u":{"$set":{"a":1,"a.b":2}}}
+=> {"error":{"$numberInt":"40"}}
+{"d":{"a":1},"u":{"$set":{"a":1},"$inc":{"a":1}}}
+=> {"error":{"$numberInt":"40"}}
+{"d":{"a":1},"u":{"$set":5}}
+=> {"error":{"$numberInt":"9"}}
+{"d":{"a":1,"b":2},"u":{"$unset":{"a":""}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":{"b":1,"c":2}},"u":{"$unset":{"a.b":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"c":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2,3]},"u":{"$unset":{"a.1":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},null,{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"b":1}]},"u":{"$unset":{"a.0.b":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$unset":{"x.y":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":1},"u":{"$unset":{"_id":1}}}
+=> {"error":{"$numberInt":"66"}}
+{"d":{"a":1},"u":{"$inc":{"a":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"3"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$inc":{"a":2.5}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberDouble":"3.5"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$inc":{"b":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":2147483647},"u":{"$inc":{"a":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberLong":"2147483648"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":{"$numberLong":"9223372036854775807"}},"u":{"$inc":{"a":1}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":1},"u":{"$inc":{"a":{"$numberLong":"1"}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberLong":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":"x"},"u":{"$inc":{"a":1}}}
+=> {"error":{"$numberInt":"14"}}
+{"d":{"a":1},"u":{"$inc":{"a":"x"}}}
+=> {"error":{"$numberInt":"14"}}
+{"d":{"a":null},"u":{"$inc":{"a":1}}}
+=> {"error":{"$numberInt":"14"}}
+{"d":{"a":[1,2]},"u":{"$inc":{"a.1":5}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"7"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":{"$numberDecimal":"1.10"}},"u":{"$inc":{"a":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberDecimal":"2.10"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":3},"u":{"$mul":{"a":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"6"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":3},"u":{"$mul":{"b":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"3"},"b":{"$numberInt":"0"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":3},"u":{"$mul":{"b":2.5}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"3"},"b":{"$numberInt":"0"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":3},"u":{"$mul":{"a":1.5}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberDouble":"4.5"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":2147483647},"u":{"$mul":{"a":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberLong":"4294967294"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":3},"u":{"$min":{"a":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":3},"u":{"$min":{"a":5}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"3"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":3},"u":{"$min":{"b":5}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"3"},"b":{"$numberInt":"5"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":3},"u":{"$min":{"a":"x"}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"3"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":3},"u":{"$max":{"a":"x"}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":"x"}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":3},"u":{"$max":{"a":null}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"3"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":{"$date":{"$numberLong":"5"}}},"u":{"$max":{"a":{"$date":{"$numberLong":"9"}}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$date":{"$numberLong":"9"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1,"b":2},"u":{"$rename":{"a":"c"}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"b":{"$numberInt":"2"},"c":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1,"b":2},"u":{"$rename":{"a":"b"}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"b":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":{"x":1}},"u":{"$rename":{"a.x":"y"}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{},"y":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$rename":{"z":"y"}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":1},"u":{"$rename":{"a":"a"}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[{"x":1}]},"u":{"$rename":{"a.0.x":"y"}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":1},"u":{"$rename":{"a":"p.q"}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"p":{"q":{"$numberInt":"1"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1]},"u":{"$push":{"a":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{},"u":{"$push":{"a":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"2"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":5},"u":{"$push":{"a":2}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":null},"u":{"$push":{"a":2}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1]},"u":{"$push":{"a":[2,3]}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},[{"$numberInt":"2"},{"$numberInt":"3"}]]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1]},"u":{"$push":{"a":{"$each":[2,3]}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,4]},"u":{"$push":{"a":{"$each":[2,3],"$position":1}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,4]},"u":{"$push":{"a":{"$each":[2,3],"$position":-1}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[5,1]},"u":{"$push":{"a":{"$each":[3],"$sort":1}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"3"},{"$numberInt":"5"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[5,1]},"u":{"$push":{"a":{"$each":[3],"$sort":-1,"$slice":2}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"5"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[5,1]},"u":{"$push":{"a":{"$each":[3],"$slice":-2}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[5,1]},"u":{"$push":{"a":{"$each":[],"$slice":0}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"x":2},{"x":1}]},"u":{"$push":{"a":{"$each":[{"x":0,"y":1}],"$sort":{"x":1}}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"x":{"$numberInt":"0"},"y":{"$numberInt":"1"}},{"x":{"$numberInt":"1"}},{"x":{"$numberInt":"2"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1]},"u":{"$push":{"a":{"$each":5}}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1]},"u":{"$push":{"a":{"$each":[1],"$foo":1}}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":{"b":[1]}},"u":{"$push":{"a.b":2,"a.c":3}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"b":[{"$numberInt":"1"},{"$numberInt":"2"}],"c":[{"$numberInt":"3"}]}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2]},"u":{"$addToSet":{"a":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":[1,2]},"u":{"$addToSet":{"a":{"$numberDouble":"2.0"}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":[1,2]},"u":{"$addToSet":{"a":3}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2]},"u":{"$addToSet":{"a":{"$each":[2,3,3]}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"x":1,"y":2}]},"u":{"$addToSet":{"a":{"y":2,"x":1}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"x":{"$numberInt":"1"},"y":{"$numberInt":"2"}},{"y":{"$numberInt":"2"},"x":{"$numberInt":"1"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":5},"u":{"$addToSet":{"a":3}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{},"u":{"$addToSet":{"a":{"$each":[1,1]}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2,3,2]},"u":{"$pull":{"a":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2,3]},"u":{"$pull":{"a":{"$gte":2}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"x":1,"y":1},{"x":2}]},"u":{"$pull":{"a":{"x":1}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"x":{"$numberInt":"2"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"x":1},{"x":5}]},"u":{"$pull":{"a":{"x":{"$gt":3}}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"x":{"$numberInt":"1"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[[1,2],[3]]},"u":{"$pull":{"a":[1,2]}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[[{"$numberInt":"3"}]]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":["ab","cd"]},"u":{"$pull":{"a":{"$regularExpression":{"pattern":"^a","options":""}}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":["cd"]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":5},"u":{"$pull":{"a":2}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"b":5},"u":{"$pull":{"a":2}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"b":{"$numberInt":"5"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":[1,2,3]},"u":{"$pull":{"a":{"$in":[1,3]}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"2"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,null,2]},"u":{"$pull":{"a":null}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2,1]},"u":{"$pullAll":{"a":[1]}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"2"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2,1]},"u":{"$pullAll":{"a":1}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1,2,3]},"u":{"$pop":{"a":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"2"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2,3]},"u":{"$pop":{"a":-1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"2"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[]},"u":{"$pop":{"a":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":[1]},"u":{"$pop":{"a":2}}}
+=> {"error":{"$numberInt":"9"}}
+{"d":{"a":5},"u":{"$pop":{"a":1}}}
+=> {"error":{"$numberInt":"14"}}
+{"d":{"b":5},"u":{"$pop":{"a":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"b":{"$numberInt":"5"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"d":{"a":13},"u":{"$bit":{"a":{"and":10}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"8"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":3},"u":{"$bit":{"a":{"or":5}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"7"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"$bit":{"a":{"xor":5}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"4"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{},"u":{"$bit":{"a":{"or":5}}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"5"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1.5},"u":{"$bit":{"a":{"or":5}}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1,5,8]},"q":{"a":{"$gt":3}},"u":{"$set":{"a.$":0}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"0"},{"$numberInt":"8"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"k":1,"v":1},{"k":2,"v":1}]},"q":{"a.k":2},"u":{"$set":{"a.$.v":9}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"k":{"$numberInt":"1"},"v":{"$numberInt":"1"}},{"k":{"$numberInt":"2"},"v":{"$numberInt":"9"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"k":1,"v":1},{"k":2,"v":1}]},"q":{"a":{"$elemMatch":{"k":2}}},"u":{"$inc":{"a.$.v":9}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"k":{"$numberInt":"1"},"v":{"$numberInt":"1"}},{"k":{"$numberInt":"2"},"v":{"$numberInt":"10"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,2]},"q":{},"u":{"$set":{"a.$":0}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1,2]},"u":{"$inc":{"a.$[]":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"2"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"v":1},{"v":2}]},"u":{"$set":{"a.$[].v":0}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"v":{"$numberInt":"0"}},{"v":{"$numberInt":"0"}}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1,5,8]},"u":{"$set":{"a.$[big]":0}},"filters":[{"big":{"$gt":3}}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"$numberInt":"1"},{"$numberInt":"0"},{"$numberInt":"0"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[{"k":1,"v":[1,2]},{"k":2,"v":[1,2]}]},"u":{"$inc":{"a.$[x].v.$[y]":10}},"filters":[{"x.k":2},{"y":2}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":[{"k":{"$numberInt":"1"},"v":[{"$numberInt":"1"},{"$numberInt":"2"}]},{"k":{"$numberInt":"2"},"v":[{"$numberInt":"1"},{"$numberInt":"12"}]}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":[1]},"u":{"$set":{"a.$[x]":0}}}
+=> {"error":{"$numberInt":"2"}}
+{"d":{"a":[1]},"u":{"$set":{"a":0}},"filters":[{"x":1}]}
+=> {"error":{"$numberInt":"9"}}
+{"d":{"a":1},"u":{"b":2}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"_id":1,"b":2}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"_id":9,"b":2}}
+=> {"error":{"$numberInt":"66"}}
+{"d":{"a":1},"u":{}}
+=> {"docs":[{"_id":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":{"b":1,"$set":{"c":1}}}
+=> {"error":{"$numberInt":"52"}}
+{"d":{"a":1},"u":{"$foo":{"a":1}}}
+=> {"error":{"$numberInt":"9"}}
+{"d":{"a":1},"u":{"$set":{"$x":1}}}
+=> {"error":{"$numberInt":"52"}}
+{"d":{"a":1},"u":{"$set":{"a..b":1}}}
+=> {"error":{"$numberInt":"56"}}
+{"d":{"a":1},"u":{"$set":{"":1}}}
+=> {"error":{"$numberInt":"56"}}
+{"d":{"a":1},"u":{"$setOnInsert":{"b":1},"$set":{"c":1}}}
+=> {"docs":[{"_id":{"$numberInt":"1"},"a":{"$numberInt":"1"},"c":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1,"b":2},"u":[{"$set":{"c":{"$add":["$a","$b"]}}},{"$unset":"a"}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"b":{"$numberInt":"2"},"c":{"$numberInt":"3"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":[{"$replaceWith":{"z":"$a"}}]}
+=> {"docs":[{"_id":{"$numberInt":"1"},"z":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"1"}}
+{"d":{"a":1},"u":[{"$group":{"_id":1}}]}
+=> {"error":{"$numberInt":"72"}}
+{"q":{"_id":7,"a":1},"u":{"$set":{"b":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"$numberInt":"1"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":{"$gt":1}},"u":{"$set":{"b":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":{"$eq":3}},"u":{"$set":{"b":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"$numberInt":"3"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a.b":3},"u":{"$set":{"a.c":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"b":{"$numberInt":"3"},"c":{"$numberInt":"2"}}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":{"x":1}},"u":{"$set":{"b":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"x":{"$numberInt":"1"}},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":[1,2]},"u":{"$push":{"a":3}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}]}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"$and":[{"_id":7},{"a":1}]},"u":{"$set":{"b":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"$numberInt":"1"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"$or":[{"_id":7}]},"u":{"$set":{"b":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"$or":[{"a":1},{"a":2}]},"u":{"$set":{"b":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":{"$in":[4]}},"u":{"$set":{"b":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"$numberInt":"4"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7},"u":{"$setOnInsert":{"b":1},"$set":{"c":1}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"b":{"$numberInt":"1"},"c":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":1},"u":{"b":2},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"b":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7},"u":{"$inc":{"n":1}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"n":{"$numberInt":"1"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7},"u":{"$unset":{"n":1}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":7,"a":1},"u":{"$set":{"a":2}},"upsert":true}
+=> {"docs":[{"_id":{"$numberInt":"7"},"a":{"$numberInt":"2"}}],"n":{"$numberInt":"1"},"nModified":{"$numberInt":"0"}}
+{"q":{"_id":{"$in":[7]}},"u":{"$set":{"_id":8}},"upsert":true}
+=> {"error":{"$numberInt":"66"}}
+{"q":{"_id":7},"u":{"$set":{"_id":8}},"upsert":true}
+=> {"error":{"$numberInt":"66"}}

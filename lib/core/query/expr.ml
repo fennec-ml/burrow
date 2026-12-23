@@ -33,7 +33,7 @@ let whole name v =
   | Some n when Int64.abs n < 0x40000000L -> Int64.to_int n
   | _ -> refuse 28690 "%s needs a whole number, not %s" name (kind v)
 
-let string name = function Bson.String s | Symbol s -> s | v -> refuse 28656 "%s requires a string, not %s" name (kind v)
+let string ?(code = 28656) name = function Bson.String s | Symbol s -> s | v -> refuse code "%s requires a string, not %s" name (kind v)
 let list name = function Bson.Array l -> l | v -> refuse 28664 "The argument to %s must be an array, but was of type: %s" name (kind v)
 
 let oid_seconds s = Int64.of_string ("0x" ^ String.sub s 0 8)
@@ -401,8 +401,9 @@ and operator scope op arg : t =
           let last =
             if len < 0 then n else if points then byte_of s (from + len) else min n (first + len)
           in
-          if (first < n && not (is_lead s.[first])) || (last < n && not (is_lead s.[last])) then
-            refuse 28656 "%s: Invalid range, a boundary is in the middle of a UTF-8 character." op;
+          let inside at = at < n && not (is_lead s.[at]) in
+          if inside first then refuse 28656 "%s: Invalid range, starting index is a UTF-8 continuation byte." op;
+          if inside last then refuse 28657 "%s: Invalid range, ending index is in the middle of a UTF-8 character." op;
           str (String.sub s first (last - first))
     | _ -> arity 3
   in
@@ -613,8 +614,8 @@ and operator scope op arg : t =
   | "$toUpper" -> unary (fun v -> str (String.uppercase_ascii (to_text v)))
   | "$strcasecmp" ->
     binary (fun a b -> let up v = String.uppercase_ascii (to_text v) in let c = String.compare (up a) (up b) in Int (if c < 0 then -1 else if c > 0 then 1 else 0))
-  | "$strLenBytes" -> unary (fun v -> Int (String.length (string op v)))
-  | "$strLenCP" -> unary (fun v -> let s = string op v in Int (count_points s (String.length s)))
+  | "$strLenBytes" -> unary (fun v -> Int (String.length (string ~code:34473 op v)))
+  | "$strLenCP" -> unary (fun v -> let s = string ~code:34471 op v in Int (count_points s (String.length s)))
   | "$substr" | "$substrBytes" -> sub_string ~points:false
   | "$substrCP" -> sub_string ~points:true
   | "$indexOfBytes" -> index_of ~points:false

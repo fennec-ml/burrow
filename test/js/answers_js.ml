@@ -7,7 +7,7 @@ let most = 300_000
 let size = (Unix.stat "small.js").st_size
 
 let () =
-  let wrong = List.filter_map different Answers.all in
+  let wrong = List.filter_map different Answers.topics in
   let wrong = if size > most then Printf.sprintf "small.js has %d bytes, and should have at most %d" size most :: wrong else wrong in
   List.iter prerr_endline wrong;
   if wrong <> [] then exit 1

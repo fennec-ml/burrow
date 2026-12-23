@@ -17,6 +17,9 @@
  (alias runtest)
  (package burrow)
  (enabled_if %{bin-available:node})
- (deps ../conformance/cases.json ../conformance/answers.json small.js)
+ (deps
+  ../conformance/documents.json
+  (glob_files ../conformance/*.txt)
+  small.js)
  (action
   (run node %{dep:answers.js})))

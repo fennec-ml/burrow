@@ -40,7 +40,7 @@ let merge (spec : Bson.t) =
       let given = match part "let" with Some v -> List.filter (fun (k, _) -> k <> "new") (Bson.fields v) @ incoming | None -> incoming in
       let lets = List.map (fun (name, e) -> (name, Expr.compile e, ref Bson.Null)) given in
       Pipeline (lets, Aggregate.update ~vars:(List.map (fun (name, _, cell) -> (name, cell)) lets) stages)
-    | Some v -> refuse 14 "%s is not a value for $merge.whenMatched" (Bson.to_string v)
+    | Some v -> refuse (match v with String _ -> 2 | _ -> 14) "%s is not a value for $merge.whenMatched" (Bson.to_string v)
   in
   (match (matched, part "let") with Pipeline _, _ | _, None -> () | _ -> refuse 51199 "Cannot use 'let' variables with 'whenMatched' mode that is not a pipeline");
   let unmatched =
@@ -74,8 +74,8 @@ let write t target docs =
     let one doc =
       let value name =
         match Bson.get doc name with
-        | Some (Null | Array _) | None ->
-          refuse 51132 "$merge write error: 'on' field '%s' cannot be missing, null, undefined or an array" name
+        | Some Null | None -> refuse 51132 "$merge write error: 'on' field '%s' cannot be missing, null or undefined" name
+        | Some (Array _) -> refuse 51185 "$merge write error: 'on' field '%s' cannot be an array" name
         | Some v -> (name, Bson.Document [ ("$eq", v) ])
       in
       if on = [ "_id" ] && Bson.get doc "_id" = None then target.insert doc

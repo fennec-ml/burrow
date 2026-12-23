@@ -17,7 +17,8 @@
  (modules :standard)
  (package burrow)
  (deps
-  (glob_files ../conformance/*.json))
+  ../conformance/documents.json
+  (glob_files ../conformance/*.txt))
  (flags
   (:standard -open Burrow_core -open Burrow__))
  (libraries answers burrow eio_main hunt.unit unix)

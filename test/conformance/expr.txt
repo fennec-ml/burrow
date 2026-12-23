@@ -1,0 +1,612 @@
+# Expressions, asked of the only document in the collection "one".
+
+{"$sin":1}
+=> {"v":{"$numberDouble":"0.8414709848078965"},"t":"double"}
+{"$cos":1}
+=> {"v":{"$numberDouble":"0.5403023058681398"},"t":"double"}
+{"$tan":1}
+=> {"v":{"$numberDouble":"1.557407724654902"},"t":"double"}
+{"$asin":1}
+=> {"v":{"$numberDouble":"1.5707963267948966"},"t":"double"}
+{"$asin":2}
+=> {"error":{"$numberInt":"50989"}}
+{"$acos":0.5}
+=> {"v":{"$numberDouble":"1.0471975511965976"},"t":"double"}
+{"$atan":1}
+=> {"v":{"$numberDouble":"0.7853981633974483"},"t":"double"}
+{"$atan2":[1,2]}
+=> {"v":{"$numberDouble":"0.4636476090008061"},"t":"double"}
+{"$sinh":1}
+=> {"v":{"$numberDouble":"1.1752011936438014"},"t":"double"}
+{"$cosh":1}
+=> {"v":{"$numberDouble":"1.5430806348152437"},"t":"double"}
+{"$tanh":1}
+=> {"v":{"$numberDouble":"0.7615941559557649"},"t":"double"}
+{"$asinh":1}
+=> {"v":{"$numberDouble":"0.881373587019543"},"t":"double"}
+{"$acosh":1}
+=> {"v":{"$numberInt":"0"},"t":"double"}
+{"$acosh":0}
+=> {"error":{"$numberInt":"50989"}}
+{"$atanh":0.5}
+=> {"v":{"$numberDouble":"0.5493061443340549"},"t":"double"}
+{"$degreesToRadians":180}
+=> {"v":{"$numberDouble":"3.141592653589793"},"t":"double"}
+{"$radiansToDegrees":1}
+=> {"v":{"$numberDouble":"57.29577951308232"},"t":"double"}
+{"$sin":null}
+=> {"v":null,"t":"null"}
+{"$sin":"a"}
+=> {"error":{"$numberInt":"28765"}}
+{"$firstN":{"input":[1,2,3],"n":2}}
+=> {"v":[{"$numberInt":"1"},{"$numberInt":"2"}],"t":"array"}
+{"$lastN":{"input":[1,2,3],"n":2}}
+=> {"v":[{"$numberInt":"2"},{"$numberInt":"3"}],"t":"array"}
+{"$maxN":{"input":[1,3,2,null],"n":2}}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"2"}],"t":"array"}
+{"$minN":{"input":[1,3,2,null],"n":9}}
+=> {"v":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}],"t":"array"}
+{"$firstN":{"input":[1],"n":0}}
+=> {"error":{"$numberInt":"5787908"}}
+{"$setField":{"field":"a.b","input":{"x":1},"value":2}}
+=> {"v":{"x":{"$numberInt":"1"},"a.b":{"$numberInt":"2"}},"t":"object"}
+{"$unsetField":{"field":"x","input":{"x":1,"y":2}}}
+=> {"v":{"y":{"$numberInt":"2"}},"t":"object"}
+{"$setField":{"field":"x","input":{"x":1},"value":"$$REMOVE"}}
+=> {"v":{},"t":"object"}
+{"$getField":"one"}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$getField":{"field":"nope","input":{"x":1}}}
+=> {"t":"missing"}
+{"$median":{"input":[1,2,3,4],"method":"approximate"}}
+=> {"v":{"$numberInt":"2"},"t":"double"}
+{"$percentile":{"input":[1,2,3,4,5],"p":[0.5,0.9],"method":"approximate"}}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"5"}],"t":"array"}
+{"$stdDevPop":[1,2,3,4]}
+=> {"v":{"$numberDouble":"1.118033988749895"},"t":"double"}
+{"$stdDevSamp":[1,2,3,4]}
+=> {"v":{"$numberDouble":"1.2909944487358056"},"t":"double"}
+{"$stdDevSamp":[1]}
+=> {"v":null,"t":"null"}
+{"$sum":["$one",2.5]}
+=> {"v":{"$numberDouble":"3.5"},"t":"double"}
+{"$sum":[2147483647,1]}
+=> {"v":{"$numberLong":"2147483648"},"t":"long"}
+{"$avg":[1,2]}
+=> {"v":{"$numberDouble":"1.5"},"t":"double"}
+{"$avg":["a"]}
+=> {"v":null,"t":"null"}
+{"$add":[2147483647,1]}
+=> {"v":{"$numberLong":"2147483648"},"t":"long"}
+{"$multiply":[2147483647,2]}
+=> {"v":{"$numberLong":"4294967294"},"t":"long"}
+{"$gt":[{"$add":[{"$numberLong":"9223372036854775807"},1]},9e+18]}
+=> {"v":true,"t":"bool"}
+{"$type":{"$add":[{"$numberLong":"9223372036854775807"},1]}}
+=> {"v":"double","t":"string"}
+{"$lt":[{"$subtract":[{"$numberLong":"-9223372036854775808"},1]},-9e+18]}
+=> {"v":true,"t":"bool"}
+{"$add":[1,{"$numberDecimal":"0.1"}]}
+=> {"v":{"$numberDecimal":"1.1"},"t":"decimal"}
+{"$divide":[1,{"$numberDecimal":"3"}]}
+=> {"v":{"$numberDecimal":"0.3333333333333333333333333333333333"},"t":"decimal"}
+{"$mod":[{"$numberDecimal":"5.5"},2]}
+=> {"v":{"$numberDecimal":"1.5"},"t":"decimal"}
+{"$mod":[-7,3]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$mod":[7,-3]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$pow":[2,10]}
+=> {"v":{"$numberInt":"1024"},"t":"int"}
+{"$pow":[2,0.5]}
+=> {"v":{"$numberDouble":"1.4142135623730951"},"t":"double"}
+{"$pow":[2,-1]}
+=> {"v":{"$numberDouble":"0.5"},"t":"double"}
+{"$pow":[2,40]}
+=> {"v":{"$numberLong":"1099511627776"},"t":"long"}
+{"$abs":-2147483648}
+=> {"v":{"$numberLong":"2147483648"},"t":"long"}
+{"$sortArray":{"input":[3,1,2],"sortBy":-1}}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"2"},{"$numberInt":"1"}],"t":"array"}
+{"$sortArray":{"input":[{"a":2},{"a":1}],"sortBy":{"a":1}}}
+=> {"v":[{"a":{"$numberInt":"1"}},{"a":{"$numberInt":"2"}}],"t":"array"}
+{"$dateToString":{"date":{"$date":"2026-03-04T05:06:07.089Z"},"timezone":"+02:00"}}
+=> {"v":"2026-03-04T07:06:07.089","t":"string"}
+{"$dateToString":{"date":{"$date":"2026-03-04T05:06:07.089Z"},"format":"%d.%m.%Y %H:%M %z %Z","timezone":"Europe/Berlin"}}
+=> {"v":"04.03.2026 06:06 +0100 60","t":"string"}
+{"$dateFromParts":{"isoWeekYear":2026,"isoWeek":1,"isoDayOfWeek":1}}
+=> {"v":{"$date":{"$numberLong":"1766966400000"}},"t":"date"}
+{"$dateFromParts":{"year":2026,"month":14,"day":0}}
+=> {"v":{"$date":{"$numberLong":"1801353600000"}},"t":"date"}
+{"$dateToParts":{"date":{"$date":"2026-01-01T05:06:07.089Z"},"iso8601":true}}
+=> {"v":{"isoWeekYear":{"$numberInt":"2026"},"isoWeek":{"$numberInt":"1"},"isoDayOfWeek":{"$numberInt":"4"},"hour":{"$numberInt":"5"},"minute":{"$numberInt":"6"},"second":{"$numberInt":"7"},"millisecond":{"$numberInt":"89"}},"t":"object"}
+{"$dateDiff":{"startDate":{"$date":"2025-12-31T23:00:00Z"},"endDate":{"$date":"2026-01-01T01:00:00Z"},"unit":"year"}}
+=> {"v":{"$numberLong":"1"},"t":"long"}
+{"$dateDiff":{"startDate":{"$date":"2026-01-03T00:00:00Z"},"endDate":{"$date":"2026-01-04T00:00:00Z"},"unit":"week"}}
+=> {"v":{"$numberLong":"1"},"t":"long"}
+{"$dateDiff":{"startDate":{"$date":"2026-01-04T00:00:00Z"},"endDate":{"$date":"2026-01-05T00:00:00Z"},"unit":"week","startOfWeek":"monday"}}
+=> {"v":{"$numberLong":"1"},"t":"long"}
+{"$dateTrunc":{"date":{"$date":"2026-05-14T05:06:07Z"},"unit":"quarter"}}
+=> {"v":{"$date":{"$numberLong":"1775001600000"}},"t":"date"}
+{"$dateTrunc":{"date":{"$date":"2026-05-14T05:06:07Z"},"unit":"week","startOfWeek":"mon"}}
+=> {"v":{"$date":{"$numberLong":"1778457600000"}},"t":"date"}
+{"$dateTrunc":{"date":{"$date":"2026-05-14T05:06:07Z"},"unit":"hour","binSize":6}}
+=> {"v":{"$date":{"$numberLong":"1778716800000"}},"t":"date"}
+{"$dateTrunc":{"date":{"$date":"2026-05-14T05:06:07Z"},"unit":"month","timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1777586400000"}},"t":"date"}
+{"$dateTrunc":{"date":{"$date":"2026-05-14T05:06:07Z"},"unit":"month","binSize":5}}
+=> {"v":{"$date":{"$numberLong":"1775001600000"}},"t":"date"}
+{"$dateAdd":{"startDate":{"$date":"2026-01-31T00:00:00Z"},"unit":"month","amount":1}}
+=> {"v":{"$date":{"$numberLong":"1772236800000"}},"t":"date"}
+{"$dateAdd":{"startDate":{"$date":"2026-03-28T12:00:00Z"},"unit":"day","amount":1,"timezone":"Europe/Berlin"}}
+=> {"v":{"$date":{"$numberLong":"1774782000000"}},"t":"date"}
+{"$tsSecond":{"$timestamp":{"t":5,"i":7}}}
+=> {"v":{"$numberLong":"5"},"t":"long"}
+{"$tsIncrement":{"$timestamp":{"t":5,"i":7}}}
+=> {"v":{"$numberLong":"7"},"t":"long"}
+{"$regexFindAll":{"input":"aXbXc","regex":"[a-c]"}}
+=> {"v":[{"match":"a","idx":{"$numberInt":"0"},"captures":[]},{"match":"b","idx":{"$numberInt":"2"},"captures":[]},{"match":"c","idx":{"$numberInt":"4"},"captures":[]}],"t":"array"}
+{"$regexFindAll":{"input":"ab","regex":"x*"}}
+=> {"v":[{"match":"","idx":{"$numberInt":"0"},"captures":[]},{"match":"","idx":{"$numberInt":"1"},"captures":[]}],"t":"array"}
+{"$regexFind":{"input":"Köln am Rhein","regex":"(l)(x)?n"}}
+=> {"v":{"match":"ln","idx":{"$numberInt":"2"},"captures":["l",null]},"t":"object"}
+{"$trim":{"input":"  a b "}}
+=> {"v":"a b","t":"string"}
+{"$ltrim":{"input":"xxa","chars":"x"}}
+=> {"v":"a","t":"string"}
+{"$indexOfCP":["Köln","l"]}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+{"$indexOfBytes":["Köln","l"]}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$substrCP":["Köln",1,2]}
+=> {"v":"öl","t":"string"}
+{"$substrBytes":["Köln",1,1]}
+=> {"error":{"$numberInt":"28657"}}
+{"$toUpper":"köln"}
+=> {"v":"KöLN","t":"string"}
+{"$add":[1,2]}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$add":[1,2.5]}
+=> {"v":{"$numberDouble":"3.5"},"t":"double"}
+{"$add":["$one",{"$numberLong":"1"}]}
+=> {"v":{"$numberLong":"2"},"t":"long"}
+{"$add":["$when",1000]}
+=> {"v":{"$date":{"$numberLong":"1772600768089"}},"t":"date"}
+{"$add":[1,null]}
+=> {"v":null,"t":"null"}
+{"$add":[1,"x"]}
+=> {"error":{"$numberInt":"14"}}
+{"$add":[2147483647,1]}
+=> {"v":{"$numberLong":"2147483648"},"t":"long"}
+{"$subtract":[5,3]}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+{"$subtract":["$when","$epoch"]}
+=> {"v":{"$numberLong":"1772600767089"},"t":"long"}
+{"$subtract":["$when",1000]}
+=> {"v":{"$date":{"$numberLong":"1772600766089"}},"t":"date"}
+{"$multiply":[3,"$one",2]}
+=> {"v":{"$numberInt":"6"},"t":"int"}
+{"$multiply":[{"$numberDecimal":"1.1"},2]}
+=> {"v":{"$numberDecimal":"2.2"},"t":"decimal"}
+{"$divide":[7,2]}
+=> {"v":{"$numberDouble":"3.5"},"t":"double"}
+{"$divide":[6,3]}
+=> {"v":{"$numberInt":"2"},"t":"double"}
+{"$divide":[1,0]}
+=> {"error":{"$numberInt":"2"}}
+{"$mod":[7,3]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$mod":[-7,3]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$mod":[7.5,2]}
+=> {"v":{"$numberDouble":"1.5"},"t":"double"}
+{"$abs":-5}
+=> {"v":{"$numberInt":"5"},"t":"int"}
+{"$abs":null}
+=> {"v":null,"t":"null"}
+{"$ceil":1.2}
+=> {"v":{"$numberInt":"2"},"t":"double"}
+{"$ceil":3}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$floor":-1.2}
+=> {"v":{"$numberInt":"-2"},"t":"double"}
+{"$round":2.5}
+=> {"v":{"$numberInt":"2"},"t":"double"}
+{"$round":3.5}
+=> {"v":{"$numberInt":"4"},"t":"double"}
+{"$round":[1234.567,2]}
+=> {"v":{"$numberDouble":"1234.57"},"t":"double"}
+{"$round":[1234,-2]}
+=> {"v":{"$numberInt":"1200"},"t":"int"}
+{"$trunc":-1.7}
+=> {"v":{"$numberInt":"-1"},"t":"double"}
+{"$trunc":[1.279,2]}
+=> {"v":{"$numberDouble":"1.27"},"t":"double"}
+{"$sqrt":16}
+=> {"v":{"$numberInt":"4"},"t":"double"}
+{"$pow":[2,10]}
+=> {"v":{"$numberInt":"1024"},"t":"int"}
+{"$pow":[2,0.5]}
+=> {"v":{"$numberDouble":"1.4142135623730951"},"t":"double"}
+{"$pow":[2,-1]}
+=> {"v":{"$numberDouble":"0.5"},"t":"double"}
+{"$exp":0}
+=> {"v":{"$numberInt":"1"},"t":"double"}
+{"$ln":1}
+=> {"v":{"$numberInt":"0"},"t":"double"}
+{"$log10":1000}
+=> {"v":{"$numberInt":"3"},"t":"double"}
+{"$log":[8,2]}
+=> {"v":{"$numberInt":"3"},"t":"double"}
+{"$sqrt":-1}
+=> {"error":{"$numberInt":"28714"}}
+{"$sin":0}
+=> {"v":{"$numberInt":"0"},"t":"double"}
+{"$cos":0}
+=> {"v":{"$numberInt":"1"},"t":"double"}
+{"$eq":[1,{"$numberLong":"1"}]}
+=> {"v":true,"t":"bool"}
+{"$eq":[null,"$nope"]}
+=> {"v":false,"t":"bool"}
+{"$ne":["$nope",null]}
+=> {"v":true,"t":"bool"}
+{"$gt":["a",5]}
+=> {"v":true,"t":"bool"}
+{"$gte":[5,5]}
+=> {"v":true,"t":"bool"}
+{"$lt":[null,0]}
+=> {"v":true,"t":"bool"}
+{"$lt":["$nope",null]}
+=> {"v":true,"t":"bool"}
+{"$lte":[[1],[1,2]]}
+=> {"v":true,"t":"bool"}
+{"$cmp":["b","a"]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$and":[1,"x",true]}
+=> {"v":true,"t":"bool"}
+{"$and":[]}
+=> {"v":true,"t":"bool"}
+{"$or":[]}
+=> {"v":false,"t":"bool"}
+{"$or":[null,0]}
+=> {"v":false,"t":"bool"}
+{"$not":[0]}
+=> {"v":true,"t":"bool"}
+{"$not":["$nope"]}
+=> {"v":true,"t":"bool"}
+{"$cond":[true,1,2]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$cond":{"if":"$nope","then":1,"else":2}}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+{"$cond":[1,2]}
+=> {"error":{"$numberInt":"16020"}}
+{"$ifNull":["$nope","d"]}
+=> {"v":"d","t":"string"}
+{"$ifNull":["$nope",null,"e"]}
+=> {"v":"e","t":"string"}
+{"$ifNull":["$one","d"]}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$switch":{"branches":[{"case":{"$eq":[1,2]},"then":"a"},{"case":true,"then":"b"}],"default":"c"}}
+=> {"v":"b","t":"string"}
+{"$switch":{"branches":[{"case":false,"then":"a"}]}}
+=> {"error":{"$numberInt":"40069"}}
+{"$concat":["a","b","$word"]}
+=> {"v":"abw","t":"string"}
+{"$concat":["a",null]}
+=> {"v":null,"t":"null"}
+{"$concat":["a",1]}
+=> {"error":{"$numberInt":"16702"}}
+{"$toLower":"ÄBC"}
+=> {"v":"Äbc","t":"string"}
+{"$toUpper":"äbc"}
+=> {"v":"äBC","t":"string"}
+{"$toLower":null}
+=> {"v":"","t":"string"}
+{"$strLenBytes":"äb"}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$strLenCP":"äb"}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+{"$strLenCP":null}
+=> {"error":{"$numberInt":"34471"}}
+{"$substrBytes":["hello",1,3]}
+=> {"v":"ell","t":"string"}
+{"$substrCP":["äöü",1,1]}
+=> {"v":"ö","t":"string"}
+{"$substr":["hello",1,-1]}
+=> {"v":"ello","t":"string"}
+{"$substrBytes":["äb",1,1]}
+=> {"error":{"$numberInt":"28656"}}
+{"$split":["a-b-c","-"]}
+=> {"v":["a","b","c"],"t":"array"}
+{"$split":["abc",""]}
+=> {"error":{"$numberInt":"40087"}}
+{"$split":[null,"-"]}
+=> {"v":null,"t":"null"}
+{"$indexOfBytes":["hello","l"]}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+{"$indexOfCP":["äöü","ü"]}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+{"$indexOfCP":["hello","z"]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$indexOfBytes":["hello","l",3]}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$trim":{"input":"  x y  "}}
+=> {"v":"x y","t":"string"}
+{"$ltrim":{"input":"xxay","chars":"xa"}}
+=> {"v":"y","t":"string"}
+{"$rtrim":{"input":"ayxx","chars":"x"}}
+=> {"v":"ay","t":"string"}
+{"$strcasecmp":["Ab","aB"]}
+=> {"v":{"$numberInt":"0"},"t":"int"}
+{"$strcasecmp":["a","b"]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$replaceOne":{"input":"aaa","find":"a","replacement":"b"}}
+=> {"v":"baa","t":"string"}
+{"$replaceAll":{"input":"aaa","find":"a","replacement":"bc"}}
+=> {"v":"bcbcbc","t":"string"}
+{"$regexMatch":{"input":"Hello","regex":"^h","options":"i"}}
+=> {"v":true,"t":"bool"}
+{"$regexFind":{"input":"a1b22","regex":"([a-z])(\\d+)"}}
+=> {"v":{"match":"a1","idx":{"$numberInt":"0"},"captures":["a","1"]},"t":"object"}
+{"$regexFindAll":{"input":"a1b22","regex":"([a-z])(\\d+)"}}
+=> {"v":[{"match":"a1","idx":{"$numberInt":"0"},"captures":["a","1"]},{"match":"b22","idx":{"$numberInt":"2"},"captures":["b","22"]}],"t":"array"}
+{"$regexFind":{"input":"x","regex":"y"}}
+=> {"v":null,"t":"null"}
+{"$size":"$list"}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$size":"$nope"}
+=> {"error":{"$numberInt":"17124"}}
+{"$isArray":"$list"}
+=> {"v":true,"t":"bool"}
+{"$isArray":["$one"]}
+=> {"v":false,"t":"bool"}
+{"$arrayElemAt":["$list",0]}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$arrayElemAt":["$list",-1]}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+{"$arrayElemAt":["$list",9]}
+=> {"t":"missing"}
+{"$first":"$list"}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$last":"$list"}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+{"$concatArrays":["$list",[4]]}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"4"}],"t":"array"}
+{"$concatArrays":["$list",null]}
+=> {"v":null,"t":"null"}
+{"$reverseArray":"$list"}
+=> {"v":[{"$numberInt":"2"},{"$numberInt":"1"},{"$numberInt":"3"}],"t":"array"}
+{"$in":[2,"$list"]}
+=> {"v":true,"t":"bool"}
+{"$in":[2,"$one"]}
+=> {"error":{"$numberInt":"40081"}}
+{"$indexOfArray":["$list",2]}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+{"$indexOfArray":["$list",9]}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$slice":["$list",2]}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"1"}],"t":"array"}
+{"$slice":["$list",-1]}
+=> {"v":[{"$numberInt":"2"}],"t":"array"}
+{"$slice":["$list",1,1]}
+=> {"v":[{"$numberInt":"1"}],"t":"array"}
+{"$range":[0,5,2]}
+=> {"v":[{"$numberInt":"0"},{"$numberInt":"2"},{"$numberInt":"4"}],"t":"array"}
+{"$range":[3,0,-1]}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"2"},{"$numberInt":"1"}],"t":"array"}
+{"$filter":{"input":"$list","as":"x","cond":{"$gt":["$$x",1]}}}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"2"}],"t":"array"}
+{"$filter":{"input":"$list","cond":{"$gt":["$$this",1]},"limit":1}}
+=> {"v":[{"$numberInt":"3"}],"t":"array"}
+{"$map":{"input":"$list","as":"x","in":{"$multiply":["$$x",2]}}}
+=> {"v":[{"$numberInt":"6"},{"$numberInt":"2"},{"$numberInt":"4"}],"t":"array"}
+{"$reduce":{"input":"$list","initialValue":0,"in":{"$add":["$$value","$$this"]}}}
+=> {"v":{"$numberInt":"6"},"t":"int"}
+{"$zip":{"inputs":["$list",["a","b"]]}}
+=> {"v":[[{"$numberInt":"3"},"a"],[{"$numberInt":"1"},"b"]],"t":"array"}
+{"$zip":{"inputs":["$list",["a"]],"useLongestLength":true,"defaults":[0,"z"]}}
+=> {"v":[[{"$numberInt":"3"},"a"],[{"$numberInt":"1"},"z"],[{"$numberInt":"2"},"z"]],"t":"array"}
+{"$sortArray":{"input":"$list","sortBy":-1}}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"2"},{"$numberInt":"1"}],"t":"array"}
+{"$sortArray":{"input":"$objs","sortBy":{"k":1}}}
+=> {"v":[{"$numberInt":"5"},{"z":{"$numberInt":"1"}},{"k":{"$numberInt":"1"}},{"k":{"$numberInt":"2"}}],"t":"array"}
+{"$sum":"$list"}
+=> {"v":{"$numberInt":"6"},"t":"int"}
+{"$sum":["$one",2,"x"]}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$avg":"$list"}
+=> {"v":{"$numberInt":"2"},"t":"double"}
+{"$avg":["x"]}
+=> {"v":null,"t":"null"}
+{"$min":"$list"}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$max":[1,"$one",7]}
+=> {"v":{"$numberInt":"7"},"t":"int"}
+{"$maxN":{"input":"$list","n":2}}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"2"}],"t":"array"}
+{"$firstN":{"input":"$list","n":2}}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"1"}],"t":"array"}
+{"$arrayToObject":[[["a",1],["b",2]]]}
+=> {"v":{"a":{"$numberInt":"1"},"b":{"$numberInt":"2"}},"t":"object"}
+{"$arrayToObject":[[{"k":"a","v":1}]]}
+=> {"v":{"a":{"$numberInt":"1"}},"t":"object"}
+{"$objectToArray":"$obj"}
+=> {"v":[{"k":"x","v":{"$numberInt":"1"}},{"k":"y","v":{"z":{"$numberInt":"2"}}}],"t":"array"}
+{"$mergeObjects":["$obj",{"z":1}]}
+=> {"v":{"x":{"$numberInt":"1"},"y":{"z":{"$numberInt":"2"}},"z":{"$numberInt":"1"}},"t":"object"}
+{"$getField":"one"}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$getField":{"field":"x","input":"$obj"}}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$setField":{"field":"x","input":"$obj","value":9}}
+=> {"v":{"x":{"$numberInt":"9"},"y":{"z":{"$numberInt":"2"}}},"t":"object"}
+"$objs.k"
+=> {"v":[{"$numberInt":"2"},{"$numberInt":"1"}],"t":"array"}
+"$obj.x"
+=> {"v":{"$numberInt":"1"},"t":"int"}
+"$list.0"
+=> {"v":[],"t":"array"}
+{"$allElementsTrue":[[1,true]]}
+=> {"v":true,"t":"bool"}
+{"$anyElementTrue":[[0,false]]}
+=> {"v":false,"t":"bool"}
+{"$setUnion":["$list",[3,4]]}
+=> {"v":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"}],"t":"array"}
+{"$setIntersection":["$list",[3,2,9]]}
+=> {"v":[{"$numberInt":"2"},{"$numberInt":"3"}],"t":"array"}
+{"$setDifference":["$list",[1]]}
+=> {"v":[{"$numberInt":"3"},{"$numberInt":"2"}],"t":"array"}
+{"$setEquals":["$list",[3,2,1,1]]}
+=> {"v":true,"t":"bool"}
+{"$setIsSubset":[[1],"$list"]}
+=> {"v":true,"t":"bool"}
+{"$type":"$one"}
+=> {"v":"int","t":"string"}
+{"$type":"$nope"}
+=> {"v":"missing","t":"string"}
+{"$type":"$list"}
+=> {"v":"array","t":"string"}
+{"$toString":5}
+=> {"v":"5","t":"string"}
+{"$toString":1.5}
+=> {"v":"1.5","t":"string"}
+{"$toString":1e+21}
+=> {"v":"1e+21","t":"string"}
+{"$toString":true}
+=> {"v":"true","t":"string"}
+{"$toString":"$when"}
+=> {"v":"2026-03-04T05:06:07.089Z","t":"string"}
+{"$toString":{"$numberDecimal":"1.10"}}
+=> {"v":"1.10","t":"string"}
+{"$toString":"$oid"}
+=> {"v":"507f1f77bcf86cd799439011","t":"string"}
+{"$toInt":"12"}
+=> {"v":{"$numberInt":"12"},"t":"int"}
+{"$toInt":1.9}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$toInt":"x"}
+=> {"error":{"$numberInt":"241"}}
+{"$toInt":true}
+=> {"v":{"$numberInt":"1"},"t":"int"}
+{"$toLong":5}
+=> {"v":{"$numberLong":"5"},"t":"long"}
+{"$toDouble":"1.5"}
+=> {"v":{"$numberDouble":"1.5"},"t":"double"}
+{"$toDouble":5}
+=> {"v":{"$numberInt":"5"},"t":"double"}
+{"$toBool":0}
+=> {"v":false,"t":"bool"}
+{"$toBool":"x"}
+=> {"v":true,"t":"bool"}
+{"$toDate":"2026-01-02T03:04:05Z"}
+=> {"v":{"$date":{"$numberLong":"1767323045000"}},"t":"date"}
+{"$toDate":{"$numberLong":"5"}}
+=> {"v":{"$date":{"$numberLong":"5"}},"t":"date"}
+{"$toObjectId":"507f1f77bcf86cd799439011"}
+=> {"v":{"$oid":"507f1f77bcf86cd799439011"},"t":"objectId"}
+{"$toDecimal":"1.5"}
+=> {"v":{"$numberDecimal":"1.5"},"t":"decimal"}
+{"$convert":{"input":"x","to":"int","onError":-1}}
+=> {"v":{"$numberInt":"-1"},"t":"int"}
+{"$convert":{"input":null,"to":"int","onNull":0}}
+=> {"v":{"$numberInt":"0"},"t":"int"}
+{"$isNumber":5}
+=> {"v":true,"t":"bool"}
+{"$isNumber":"5"}
+=> {"v":false,"t":"bool"}
+{"$year":"$when"}
+=> {"v":{"$numberInt":"2026"},"t":"int"}
+{"$month":"$when"}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$dayOfMonth":"$when"}
+=> {"v":{"$numberInt":"4"},"t":"int"}
+{"$hour":"$when"}
+=> {"v":{"$numberInt":"5"},"t":"int"}
+{"$minute":"$when"}
+=> {"v":{"$numberInt":"6"},"t":"int"}
+{"$second":"$when"}
+=> {"v":{"$numberInt":"7"},"t":"int"}
+{"$millisecond":"$when"}
+=> {"v":{"$numberInt":"89"},"t":"int"}
+{"$dayOfWeek":"$when"}
+=> {"v":{"$numberInt":"4"},"t":"int"}
+{"$dayOfYear":"$when"}
+=> {"v":{"$numberInt":"63"},"t":"int"}
+{"$week":"$when"}
+=> {"v":{"$numberInt":"9"},"t":"int"}
+{"$isoWeek":"$when"}
+=> {"v":{"$numberInt":"10"},"t":"int"}
+{"$isoWeekYear":"$when"}
+=> {"v":{"$numberLong":"2026"},"t":"long"}
+{"$isoDayOfWeek":"$when"}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$year":{"date":"$when","timezone":"+02:00"}}
+=> {"v":{"$numberInt":"2026"},"t":"int"}
+{"$hour":{"date":"$when","timezone":"-0530"}}
+=> {"v":{"$numberInt":"23"},"t":"int"}
+{"$year":null}
+=> {"v":null,"t":"null"}
+{"$dateToString":{"date":"$when","format":"%Y-%m-%d"}}
+=> {"v":"2026-03-04","t":"string"}
+{"$dateToString":{"date":"$when"}}
+=> {"v":"2026-03-04T05:06:07.089Z","t":"string"}
+{"$dateToString":{"date":"$when","format":"%H:%M:%S.%L %j %u %V %G %%"}}
+=> {"v":"05:06:07.089 063 3 10 2026 %","t":"string"}
+{"$dateToString":{"date":null,"onNull":"none"}}
+=> {"v":"none","t":"string"}
+{"$dateFromString":{"dateString":"2026-05-06"}}
+=> {"v":{"$date":{"$numberLong":"1778025600000"}},"t":"date"}
+{"$dateFromParts":{"year":2026,"month":2,"day":3,"hour":4}}
+=> {"v":{"$date":{"$numberLong":"1770091200000"}},"t":"date"}
+{"$dateToParts":{"date":"$when"}}
+=> {"v":{"year":{"$numberInt":"2026"},"month":{"$numberInt":"3"},"day":{"$numberInt":"4"},"hour":{"$numberInt":"5"},"minute":{"$numberInt":"6"},"second":{"$numberInt":"7"},"millisecond":{"$numberInt":"89"}},"t":"object"}
+{"$dateAdd":{"startDate":"$when","unit":"day","amount":3}}
+=> {"v":{"$date":{"$numberLong":"1772859967089"}},"t":"date"}
+{"$dateAdd":{"startDate":{"$date":"2026-01-31T00:00:00Z"},"unit":"month","amount":1}}
+=> {"v":{"$date":{"$numberLong":"1772236800000"}},"t":"date"}
+{"$dateSubtract":{"startDate":"$when","unit":"hour","amount":5}}
+=> {"v":{"$date":{"$numberLong":"1772582767089"}},"t":"date"}
+{"$dateDiff":{"startDate":"$epoch","endDate":"$when","unit":"year"}}
+=> {"v":{"$numberLong":"56"},"t":"long"}
+{"$dateDiff":{"startDate":"$epoch","endDate":"$when","unit":"day"}}
+=> {"v":{"$numberLong":"20516"},"t":"long"}
+{"$dateTrunc":{"date":"$when","unit":"month"}}
+=> {"v":{"$date":{"$numberLong":"1772323200000"}},"t":"date"}
+{"$dateTrunc":{"date":"$when","unit":"hour"}}
+=> {"v":{"$date":{"$numberLong":"1772600400000"}},"t":"date"}
+{"$dateTrunc":{"date":"$when","unit":"week"}}
+=> {"v":{"$date":{"$numberLong":"1772323200000"}},"t":"date"}
+{"$let":{"vars":{"a":1,"b":"$one"},"in":{"$add":["$$a","$$b"]}}}
+=> {"v":{"$numberInt":"2"},"t":"int"}
+"$$ROOT.one"
+=> {"v":{"$numberInt":"1"},"t":"int"}
+"$$CURRENT.one"
+=> {"v":{"$numberInt":"1"},"t":"int"}
+"$$nope"
+=> {"error":{"$numberInt":"17276"}}
+{"$literal":"$one"}
+=> {"v":"$one","t":"string"}
+{"$literal":{"$add":[1,2]}}
+=> {"v":{"$add":[{"$numberInt":"1"},{"$numberInt":"2"}]},"t":"object"}
+{"a":"$one","b":"$nope"}
+=> {"v":{"a":{"$numberInt":"1"}},"t":"object"}
+["$one","$nope"]
+=> {"error":{"$numberInt":"16020"}}
+{"$bitAnd":[12,10]}
+=> {"v":{"$numberInt":"8"},"t":"int"}
+{"$bitOr":[12,3]}
+=> {"v":{"$numberInt":"15"},"t":"int"}
+{"$bitXor":[12,10]}
+=> {"v":{"$numberInt":"6"},"t":"int"}
+{"$bitNot":5}
+=> {"v":{"$numberInt":"-6"},"t":"int"}
+{"$binarySize":"abc"}
+=> {"v":{"$numberInt":"3"},"t":"int"}
+{"$bsonSize":"$obj"}
+=> {"v":{"$numberInt":"27"},"t":"int"}
+{"$foo":1}
+=> {"error":{"$numberInt":"31325"}}
+{"$add":1,"$subtract":[1,2]}
+=> {"error":{"$numberInt":"16410"}}
+{"$lt":[{"$rand":{}},1]}
+=> {"v":true,"t":"bool"}
