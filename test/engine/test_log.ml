@@ -263,7 +263,7 @@ let some_of_everything db =
   Engine.drop_index db c ~name:"n_1";
   let series = Engine.collection db "series" in
   let measured n = d [ ("t", Bson.Date (Int64.of_int (n * 60_000))); ("m", i (n mod 3)); ("v", Float (float_of_int n /. 10.)); ("_id", i n) ] in
-  Engine.create_collection db series ~kind:(Kind.series ~meta:"m" "t") ();
+  Engine.create_collection db series ~storage:(d [ ("wiredTiger", d []) ]) ~kind:(Kind.series ~meta:"m" "t") ();
   List.iter (fun from -> ignore (Engine.insert_many db series (List.init 150 (fun n -> measured (from + n))))) [ 0; 100; 50 ];
   ignore (Engine.update db series ~multi:true ~upsert:false (d [ ("m", i 1) ]) (set [ ("m", i 7) ]));
   ignore (Engine.remove db series (d [ ("v", d [ ("$lt", Bson.Float 3.3) ]) ]))

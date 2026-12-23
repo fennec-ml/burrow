@@ -23,6 +23,7 @@ type collection = {
   mutable validation : Validation.t option;
   mutable kind : Kind.t;
   mutable images : bool;
+  mutable storage : Bson.t option;
   mutable uuid : string;
   live : Live.t;
   bell : Bell.t;
@@ -181,7 +182,7 @@ let announce t w =
 (* [c] as it is in this transaction, or under another name *)
 let save_collection t w ?name c =
   let own = [ ("table", Bson.Int c.number); ("longIds", Bool c.long_ids); ("uuid", Binary { subtype = 4; data = c.uuid }) ] in
-  let options = Bson.fields (Create_options.all ?collation:c.collation (kind w c) ~images:c.images c.validation) in
+  let options = Bson.fields (Create_options.all ?collation:c.collation ?storage:c.storage (kind w c) ~images:c.images c.validation) in
   Store.put w.txn t.meta (collection_key (Option.value ~default:c.name name)) (Codec.encode (Bson.doc (own @ options)));
   announce t w
 
@@ -203,7 +204,7 @@ let new_uuid () =
 
 let nothing t name =
   { name; records = None; number = 0; listed = false; life = 0; long_ids = false; indexes = []; collation = None; validation = None; kind = Kind.ordinary;
-    images = false; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0 }
+    images = false; storage = None; uuid = new_uuid (); live = Live.create (); bell = Bell.make ~above:t.bell (); logged = 0 }
 
 let existing ?within t name =
   let is_there c = match within with Some w -> is_there w c | None -> c.listed in
@@ -230,6 +231,7 @@ let forget c =
   c.validation <- None;
   c.kind <- Kind.ordinary;
   c.images <- false;
+  c.storage <- None;
   c.uuid <- new_uuid ();
   c.long_ids <- false
 
@@ -266,6 +268,7 @@ let load t txn =
         c.validation <- Option.map (Validation.collated c.collation) (Validation.of_options doc);
         c.kind <- Kind.of_options doc;
         c.images <- Create_options.has_images doc;
+        c.storage <- Create_options.storage doc;
         (c, ref []))
       (entries "c")
     |> List.of_seq
@@ -355,7 +358,7 @@ let rename t w c into =
   pack w;
   if is_there w into then refuse_gone w into;
   let table = create t w c and kind = kind w c in
-  let { number; long_ids; collation; validation; images; uuid; indexes; _ } = c in
+  let { number; long_ids; collation; validation; images; storage; uuid; indexes; _ } = c in
   Option.iter (Store.put w.txn t.meta (tally_key into.name)) (Store.get w.txn t.meta (tally_key c.name));
   save_collection t w ~name:into.name c;
   List.iter (save_index t w into ~ready:true) indexes;
@@ -370,6 +373,7 @@ let rename t w c into =
     into.validation <- validation;
     into.kind <- kind;
     into.images <- images;
+    into.storage <- storage;
     into.uuid <- uuid;
     into.indexes <- indexes;
     into.listed <- true
@@ -385,6 +389,7 @@ let set t w c ~was ~now assign =
 
 let set_validation t w c v = set t w c ~was:c.validation ~now:(Option.map (Validation.collated c.collation) v) (fun v -> c.validation <- v)
 let set_images t w c images = set t w c ~was:c.images ~now:images (fun images -> c.images <- images)
+let set_storage t w c engine = set t w c ~was:c.storage ~now:engine (fun engine -> c.storage <- engine)
 
 (* before anybody else knows of the collection *)
 let set_collation t w c collation = set t w c ~was:c.collation ~now:collation (fun collation -> c.collation <- collation)

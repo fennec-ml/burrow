@@ -208,6 +208,59 @@ let%test_unit "a pipeline that makes a time series" =
       refused 1074330 [ [ ("$merge", s "series") ] ];
       is "and nothing is left of what was refused" "cursor.firstBatch" (l []) (run [ ("listCollections", i 1); ("filter", d [ ("name", s "timeless") ]) ]))
 
+(* All answers are those of a mongod 8.3. *)
+let%test_unit "what an index has of a document, instead of the document" =
+  with_client (fun _ run ->
+      ignore
+        (run
+           (insert
+              [ d [ ("_id", i 1); ("a", i 3); ("b", l [ i 1; i 2 ]); ("s", s "x") ]; d [ ("_id", i 2); ("a", i 1); ("b", i 5) ]; d [ ("_id", i 3); ("b", i 7) ];
+                d [ ("_id", i 4); ("a", l [ i 4; i 5 ]); ("c", d [ ("d", i 1) ]) ] ]));
+      let gives expected ?(more = []) filter =
+        let got = batch (run ([ ("find", s "c"); ("filter", d filter); ("returnKey", yes) ] @ more)) in
+        check_eq (Bson.to_string (d (filter @ more))) ~expected ~got:(String.concat " " (List.map Bson.to_string got))
+      in
+      let from n = d [ ("$gte", i n) ] and sort name = ("sort", d [ (name, i 1) ]) in
+      gives "{} {} {}" [ ("a", from 0) ];
+      gives "{_id: 2}" [ ("_id", i 2) ];
+      gives "{_id: 3} {_id: 4}" [ ("_id", from 3) ];
+      gives "{_id: 1} {_id: 2} {_id: 3} {_id: 4}" [] ~more:[ sort "_id" ];
+      let index name key = d [ ("key", d key); ("name", s name) ] in
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ index "a" [ ("a", i 1) ]; index "ba" [ ("b", i (-1)); ("a", i 1) ]; index "cd" [ ("c.d", i 1) ] ]) ]);
+      gives "{a: 1}" [ ("a", i 1) ];
+      gives "{a: null}" [ ("a", Bson.Null) ];
+      gives "{a: 1} {a: 3} {a: 4}" [ ("a", from 0) ];
+      gives "{a: 5} {a: 3} {a: 1}" [ ("a", from 0) ] ~more:[ ("sort", d [ ("a", i (-1)) ]) ];
+      gives "{a: null} {a: 1} {a: 3} {a: 4}" [] ~more:[ sort "a" ];
+      gives "{a: 1}" [] ~more:[ sort "a"; ("skip", i 1); ("limit", i 1) ];
+      gives "{b: 7, a: null} {b: 5, a: 1} {b: 2, a: 3}" [ ("b", from 1) ];
+      gives "{a: 1} {a: 4} {a: 3}" [ ("a", from 0) ] ~more:[ sort "s" ];
+      gives "{a: 1} {b: 7, a: null}" [ ("$or", l [ d [ ("a", i 1) ]; d [ ("b", i 7) ] ]) ];
+      gives "{c.d: 1}" [ ("c.d", i 1) ] ~more:[ ("projection", d [ ("a", i 1) ]) ];
+      gives "{} {} {} {}" [];
+      gives "{} {} {}" [ ("a", from 0) ] ~more:[ ("hint", d [ ("$natural", i 1) ]) ];
+      let first = run [ ("find", s "c"); ("filter", d [ ("a", from 0) ]); ("returnKey", yes); ("batchSize", i 1) ] in
+      check_eq "in parts" ~expected:"[{a: 3}, {a: 4}]" ~got:(Bson.to_string (get "cursor.nextBatch" (run [ ("getMore", cursor first); ("collection", s "c") ])));
+      ignore (run (insert [ d [ ("_id", i 5); ("a", l [ i 2; i 9 ]); ("b", i 3) ] ]));
+      gives "{b: 3, a: 9}" [ ("b", from 2); ("a", from 8) ] ~more:[ ("hint", s "ba") ];
+      gives "{b: 3, a: 2}" [ ("a", from 8) ] ~more:[ ("hint", s "ba") ];
+      ignore (run [ ("create", s "series"); ("timeseries", d [ ("timeField", s "at") ]) ]);
+      refused 168 (fun () -> run [ ("find", s "series"); ("returnKey", yes) ]);
+      refused 72 (fun () -> run [ ("find", s "c"); ("returnKey", yes); ("projection", d [ ("k", d [ ("$meta", s "sortKey") ]) ]) ]))
+
+let%test_unit "what is said of a storage engine is given back" =
+  with_client (fun server run ->
+      let storage text = ("storageEngine", d [ ("wiredTiger", d [ ("configString", s text) ]) ]) in
+      let create more = run (("create", s "x") :: more) in
+      let given_back name = is "as it was said" "cursor.firstBatch.0.options" (d [ storage "a" ]) (run [ ("listCollections", i 1); ("filter", d [ ("name", s name) ]) ]) in
+      ignore (create [ storage "a" ]);
+      given_back "x";
+      is "the same again" "ok" (i 1) (create [ storage "a" ]);
+      refused 48 (fun () -> create [ storage "b" ]);
+      refused 48 (fun () -> create []);
+      ignore (Client.run (server.connect ()) ~db:"admin" [ ("renameCollection", s "t.x"); ("to", s "t.y") ]);
+      given_back "y")
+
 let%test_unit "collections and indexes" =
   with_client (fun server run ->
       ignore (run (insert (numbered 30)));

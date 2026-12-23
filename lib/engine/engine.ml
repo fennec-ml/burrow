@@ -704,8 +704,9 @@ let with_the_first (c : collection) others =
 
 let number_of_indexes ?tx ?unfinished c = with_the_first c (indexes ?tx ?unfinished c)
 
-let options (c : collection) = Create_options.all ?collation:c.collation c.kind ~images:c.images c.validation
-let is_made_with c ?collation ~images validation kind = Bson.same (options c) (Create_options.all ?collation kind ~images validation)
+let storage (c : collection) = c.storage
+let options (c : collection) = Create_options.all ?collation:c.collation ?storage:c.storage c.kind ~images:c.images c.validation
+let is_made_with c ?collation ?storage ~images validation kind = Bson.same (options c) (Create_options.all ?collation ?storage kind ~images validation)
 let at_a_time = 1000
 
 let described = Collections.described
@@ -942,8 +943,8 @@ let modify t ?tx c options =
 
 let set_validation t ?tx c v = if not (Bson.same (Validation.all v) (Validation.all c.Catalog.validation)) then modify t ?tx c (Validation.all v)
 
-let create_collection t ?tx ?uuid (c : collection) ?collation ?validation ?(images = false) ?(kind = Kind.ordinary) () =
-  change t ?tx (fun w -> Collections.create t.write w c ?uuid ?collation validation ~images kind);
+let create_collection t ?tx ?uuid (c : collection) ?collation ?storage ?validation ?(images = false) ?(kind = Kind.ordinary) () =
+  change t ?tx (fun w -> Collections.create t.write w c ?uuid ?collation ?storage validation ~images kind);
   watch_expiry t
 
 let ensure_collation t ?tx (c : collection) spec =

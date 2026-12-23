@@ -13,16 +13,19 @@ let find_fields =
         ("returnKey", Flag); ("showRecordId", Flag); ("tailable", Flag); ("awaitData", Flag); ("noCursorTimeout", Flag); ("allowPartialResults", Flag);
         ("allowDiskUse", Flag); ("oplogReplay", Flag); ("mirrored", Flag) ])
 
-(* most have none of these, and are looked through once *)
-let not_there cmd = List.iter (function (("returnKey" | "showRecordId") as name), v when Expr.truthy v -> Ask.refuse_option name | _ -> ()) (Bson.fields cmd)
+(* Whether it wants the keys. Most do not, and what they say is looked through once. *)
+let wants_keys cmd =
+  let one wanted = function "showRecordId", v when Expr.truthy v -> Ask.refuse_option "showRecordId" | "returnKey", v -> Expr.truthy v | _ -> wanted in
+  List.fold_left one false (Bson.fields cmd)
+
+let refuse_in_aggregation name = Refused.refuse 168 "Option %s not supported in aggregation." name
 
 (* which a pipeline cannot do, and so not what is made by one *)
 let not_on_a_view cmd =
-  let refuse name = Refused.refuse 168 "Option %s not supported in aggregation." name in
   if Fields.flag cmd "tailable" then Refused.refuse 168 "Tailable cursors are not supported in aggregation.";
   if List.exists (fun name -> Scored.is_asked (Fields.object_ cmd name)) [ "projection"; "sort" ] then Scored.refuse "textScore";
-  List.iter (fun name -> if Fields.there cmd name && Fields.object_ cmd name <> Document [] then refuse name) [ "min"; "max" ];
-  List.iter (fun name -> if Fields.flag cmd name then refuse name) [ "returnKey"; "showRecordId"; "noCursorTimeout"; "allowPartialResults" ]
+  List.iter (fun name -> if Fields.there cmd name && Fields.object_ cmd name <> Document [] then refuse_in_aggregation name) [ "min"; "max" ];
+  List.iter (fun name -> if Fields.flag cmd name then refuse_in_aggregation name) [ "returnKey"; "showRecordId"; "noCursorTimeout"; "allowPartialResults" ]
 
 (* a [$text] needs an index, and nothing has one there *)
 let no_texts (ask : Ask.t) name selector =
@@ -51,22 +54,39 @@ let check_tail (ask : Ask.t) =
   if Fields.flag cmd "singleBatch" then Refused.refuse 2 "cannot use tailable option with the 'singleBatch' option";
   if ask.place <> None then Refused.refuse 72 "It is illegal to open a tailable cursor in a transaction"
 
+let check_keys c cmd ~tailable =
+  let is_meta = function _, Bson.Document [ ("$meta", _) ] -> true | _ -> false in
+  match Engine.kind c with
+  | Series _ -> refuse_in_aggregation "returnKey"
+  | _ -> if tailable || List.exists is_meta (Bson.fields (Fields.object_ cmd "projection")) then Ask.refuse_option "returnKey"
+
 let check_find (ask : Ask.t) found =
   let cmd = ask.cmd in
   let tailable = Fields.flag cmd "tailable" in
   if Fields.flag cmd "awaitData" && not tailable then Refused.refuse 9 "Cannot set 'awaitData' without also setting 'tailable'";
   Hint.check (Bson.get cmd "hint");
   match found with
-  | Some (_, c) when Staged.is_made ask c -> not_on_a_view cmd; no_texts ask (Engine.name c) (Fields.object_ cmd "filter")
-  | Some (_, c) -> not_there cmd; if tailable then begin no_tail_of_texts ask c; check_tail ask; check_capped ask c end
-  | None -> not_there cmd; if tailable then check_tail ask
+  | Some (_, c) when Staged.is_made ask c -> not_on_a_view cmd; no_texts ask (Engine.name c) (Fields.object_ cmd "filter"); false
+  | Some (_, c) ->
+    let wants_keys = wants_keys cmd in
+    if tailable then begin no_tail_of_texts ask c; check_tail ask; check_capped ask c end;
+    if wants_keys then check_keys c cmd ~tailable;
+    wants_keys
+  | None -> if tailable then check_tail ask; wants_keys cmd
+
+let keys ask c from ~sort ~hint plan : Cursors.source =
+  let by_id = hint = Some "_id_" || match sort with Bson.Document (("_id", _) :: _) -> true | _ -> false in
+  let is_plain = match Engine.kind c with Clustered _ -> false | _ -> true in
+  let key = match plan with Some plan when is_plain -> Return_key.of_plan ~by_id ~sort plan | _ -> fun _ -> Bson.Document [] in
+  let next ~pace ~effort ~docs = List.map (fun doc -> Codec.encode (key doc)) (Engine.next ?tx:(Ask.tx ask) ~pace ~effort from docs) in
+  Tail { next; at_end = (fun () -> Engine.at_end from); again = None }
 
 let find (ask : Ask.t) =
   let cmd = ask.cmd in
   let name = Ask.collection ask in
   let ns = Ask.namespace ask name and hint = Bson.get cmd "hint" in
   let found = Ask.existing ask name in
-  check_find ask found;
+  let wants_keys = check_find ask found in
   let vars = Ask.vars ask ?of_:found cmd in
   let sort = Fields.object_ cmd "sort" and filter = Fields.object_ cmd "filter" and fields = Fields.object_ cmd "projection" in
   let skip = Fields.number cmd "skip" and limit = Fields.number cmd "limit" and min, max = Hint.keys cmd in
@@ -80,6 +100,7 @@ let find (ask : Ask.t) =
     let sort = Hint.order hint sort in
     ignore (Observer.query ~vars (Backend.query ~selector:filter ~sort ~fields ()));
     no_texts ask name filter;
+    if wants_keys && List.mem name (Derived.names ask) then Ask.refuse_option "returnKey";
     first (Derived.find ask ~vars name ~sort ?skip ?limit ~fields filter)
   | Some (e, c) when Staged.is_made ask c ->
     let natural = if Hint.is_natural sort then Some sort else None in
@@ -94,8 +115,10 @@ let find (ask : Ask.t) =
       let again = if Fields.flag cmd "awaitData" then Some (fun ~seconds look -> Engine.await e ~of_:c ~seconds look) else None in
       first (Tail { next; at_end = (fun () -> Engine.at_end from); again })
     else
-      let from = Engine.cursor e ?hint:(Hint.name ?tx c hint) ?min ?max ~vars ~sort:(Hint.order hint sort) ?skip ?limit ~fields c (Hint.within ?tx c hint filter) in
-      first (Cursors.found from ~limit filter)
+      let selector = Hint.within ?tx c hint filter and sort = Hint.order hint sort and hint = Hint.name ?tx c hint in
+      let from fields = Engine.cursor e ?hint ?min ?max ~vars ~sort ?skip ?limit ~fields c selector in
+      if wants_keys then first (keys ask c (from (Document [])) ~sort ~hint (Engine.plan e ?tx ?hint ?min ?max ~vars ~sort ?skip ?limit c selector))
+      else first (Cursors.found (from fields) ~limit filter)
 
 (* ---- count and distinct --------------------------------------------------------------------------------- *)
 

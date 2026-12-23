@@ -28,6 +28,7 @@ type collection = {
   mutable validation : Validation.t option;
   mutable kind : Kind.t;  (** see {!val:kind} *)
   mutable images : bool;  (** the log has its documents as they were, too, for change streams that ask for that *)
+  mutable storage : Bson.t option;  (** see {!Create_options.storage} *)
   mutable uuid : string;  (** 16 bytes, others each time it is made *)
   live : Live.t;  (** who observes it *)
   bell : Bell.t;  (** is rung when something was written into it *)
@@ -185,6 +186,7 @@ val set_collation : t -> [ `W ] work -> collection -> Query.Collation.t option -
 
 val set_validation : t -> [ `W ] work -> collection -> Validation.t option -> unit
 val set_images : t -> [ `W ] work -> collection -> bool -> unit
+val set_storage : t -> [ `W ] work -> collection -> Bson.t option -> unit
 val set_kind : t -> [ `W ] work -> collection -> Kind.t -> unit
 
 val set_uuid : [ `W ] work -> collection -> string -> unit
