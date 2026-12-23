@@ -24,7 +24,8 @@ val take : docs:int -> bytes:int -> give:('a -> 'b) -> size:('b -> int) -> 'a li
 val with_score : ?only:string list -> ?score:float -> Raw.t -> Bson.t
 (** The document, see {!Query.Scored}. *)
 
-val project : Observer.query -> ?score:float -> Raw.t -> Bson.t
+val project : ?scored:bool -> Observer.query -> ?score:float -> Raw.t -> Bson.t
+(** @param scored the score stays with it, as with {!with_score} *)
 
 val count : _ Catalog.work -> Catalog.collection -> ?most:int -> Query.Matcher.t -> int
 (** @param most counts no further than that *)

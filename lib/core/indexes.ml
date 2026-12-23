@@ -98,9 +98,9 @@ let rec no_more_than most docs () =
   match docs () with Seq.Cons _ when most = 0 -> raise Too_many | Cons (one, rest) -> Seq.Cons (one, no_more_than (most - 1) rest) | Nil -> Nil
 
 (* what a [$text] finds, and after that the other branches of its [$or] *)
-let answers docs ({ index; search; prefix; beside } : index Text_way.t) ~scored others () =
+let answers docs ({ index; search; prefix; beside; _ } : index Text_way.t) ~scored others () =
   let document id = Docs.find docs (int_of_string id) in
-  let lookup = { Text_index.table = (Option.get index.words).table; document = (fun id -> Some (document id)); passed = 0 } in
+  let lookup = Text_index.lookup search (Option.get index.words).table (fun id -> Some (document id)) in
   let answer ({ id; score; _ } : Text_index.found) =
     let doc = document id in
     if Matcher.matches beside doc then Some (int_of_string id, if scored then Scored.put score doc else doc) else None

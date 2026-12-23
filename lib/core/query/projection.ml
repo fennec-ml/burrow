@@ -51,7 +51,8 @@ type reading = {
   mutable chosen : tree;
   mutable stay : bool option;  (* the other fields, once a field has told *)
   mutable cut : (string list * cut) list;
-  mutable id : bool;  (* [_id: 1], which tells if nothing else does *)
+  mutable id : bool;  (* [_id: 1], which tells if nothing else does, *)
+  mutable meta : bool;  (* and so does a [$meta] in a stage *)
   mutable element : bool;
 }
 
@@ -125,7 +126,7 @@ let operator r path op operand =
   | "$elemMatch" -> if r.stage then refuse 168 "Cannot use $elemMatch in this context" else element r path operand
   (* whatever speaks against the $slice of find, it may still be the expression *)
   | "$slice" when not r.stage -> ( try sliced r path operand with Refused _ -> expression ())
-  | "$meta" -> put r path (compute ())
+  | "$meta" -> put r path (compute ()); r.meta <- r.stage
   | _ -> expression ()
 
 let rec goes_on_after_place = function "$" :: _ :: _ -> true | _ :: rest -> goes_on_after_place rest | [] -> false
@@ -159,9 +160,9 @@ let computed ?(vars = []) ?late () =
     if !made land 15 = 0 then fun doc -> Pace.now (); run doc else run
 
 let read ~stage ?vars ?late fields =
-  let r = { stage; compute = computed ?vars ?late (); chosen = empty; stay = None; cut = []; id = false; element = false } in
+  let r = { stage; compute = computed ?vars ?late (); chosen = empty; stay = None; cut = []; id = false; meta = false; element = false } in
   List.iter (field r []) fields;
-  let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
+  let others = match r.stay with Some stay -> stay | None -> not (r.id || r.meta || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen <> None then r.chosen else add "_id" Keep r.chosen in
   let stays name = match find name tree with Some Drop -> false | _ -> true in
   let also names = List.sort_uniq String.compare (names @ List.filter stays tree.turns) in

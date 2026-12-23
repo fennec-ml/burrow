@@ -9,7 +9,8 @@
 type 'i t = {
   index : 'i;
   search : Text_index.search;
-  prefix : string;  (** what the selector says of the fields before the texts, see {!Text_index.document} *)
+  met : (string * Bson.t) list;  (** what the selector says of the fields before the texts, *)
+  prefix : string;  (** and that as {!Text_index.document} has it *)
   beside : Matcher.t;  (** the rest of what it says *)
 }
 

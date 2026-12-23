@@ -22,7 +22,8 @@ let number ?tx c = List.length (Engine.indexes ?tx c) + match Engine.kind c with
 (* [ns] and [dropDups] mean nothing any more *)
 let known =
   [ "key"; "name"; "unique"; "sparse"; "partialFilterExpression"; "expireAfterSeconds"; "v"; "ns"; "background"; "dropDups"; "collation"; "hidden"; "clustered";
-    "prepareUnique"; "2dsphereIndexVersion"; "bits"; "min"; "max" ]
+    "prepareUnique" ]
+  @ Key.option_names
 
 let check_known d =
   let one (name, _) = if not (List.mem name known) then Refused.refuse 197 "The field '%s' is not valid for an index specification. Specification: %s" name (Shown.value d) in
@@ -77,6 +78,13 @@ let is_on_id d =
   | Document [ ("_id", _) ] as keys -> Refused.refuse 2 "The field 'key' for an _id index must be {_id: 1}, but got %s" (Shown.value keys)
   | _ -> false
 
+let check_collation d =
+  let collation = Fields.object_ d "collation" in
+  match Fields.text collation "locale" with
+  | Some locale when locale <> "simple" && Text_index.is_one (Bson.fields (Fields.object_ d "key")) ->
+    Refused.refuse 67 "Index type 'text' does not support collation: %s" (Shown.value collation)
+  | _ -> Ask.collation d
+
 let spec d =
   let field = Bson.get d in
   check_known d;
@@ -86,7 +94,7 @@ let spec d =
   check_hidden (field "hidden");
   check_expiry (field "expireAfterSeconds");
   if field "partialFilterExpression" <> None then must_be_object "partialFilterExpression" (field "partialFilterExpression");
-  Ask.collation d;
+  check_collation d;
   check_version d;
   if is_on_id d then None else Some (Key.of_description d)
 
@@ -250,7 +258,7 @@ let check_change d (spec : Key.spec) =
   if on_id && Fields.flag d "hidden" then Refused.refuse 2 "can't hide _id index";
   match Fields.number d "expireAfterSeconds" with
   | Some _ when on_id -> Refused.refuse 72 "the _id field does not support TTL indexes"
-  | Some _ when List.compare_length_with spec.fields 1 <> 0 -> Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
+  | Some _ when spec.expire_after = None && List.compare_length_with (Bson.fields spec.keys) 1 <> 0 -> Refused.refuse 72 "TTL indexes are single-field indexes, compound indexes do not support TTL"
   | _ -> ()
 
 let longest = 0x7fffffff

@@ -99,6 +99,7 @@ let live log (settings : Settings.t) data ~arguments ~first ~ready =
   told.at_once <- (fun () -> Data.abandon data);
   Told.listen told;
   Option.iter Burrow_system.look_in settings.time_zones;
+  Burrow_text.install ();
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let net = Eio.Stdenv.net env and directory = Data.path data in

@@ -20,17 +20,22 @@ let rec is_asked_in (selector : Bson.t) =
 
 type table = { find : string -> string option; from : string -> (string * string) Seq.t; put : string -> string -> unit; remove : string -> unit }
 type memory = { table : table; edited : (table -> unit) -> memory }
-type lookup = { table : table; document : string -> Bson.t option; mutable passed : int }
+type lookup = { table : table; document : string -> Bson.t option; passed : int array }
 type found = { id : string; number : int; score : float }
 type reading = { next : lookup -> (found * reading) option }
 
 type search = {
+  words : int;
   score : Bson.t -> float option;
   count : prefix:string -> lookup -> int;
   all : prefix:string -> scored:bool -> reading;
   best : prefix:string -> reading;
+  in_full : Bson.t;
   explained : Bson.t;
 }
+
+let places search = search.words + 1
+let lookup search table document = { table; document; passed = Array.make (places search) 0 }
 
 type document = { id : string; prefix : string; value : Bson.t; size : int }
 

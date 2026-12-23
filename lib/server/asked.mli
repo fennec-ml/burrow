@@ -35,5 +35,8 @@ val writes : Bson.t -> bool
 
 val plan : Ask.t -> t -> Stages.plan option
 
+val in_full : t -> Stages.plan option -> t
+(** With all that a [$text] can be given, as the index has it that this plan reads. *)
+
 val stages : t -> ?work:Stages.work -> Stages.plan option -> Stages.t
 (** As MongoDB would say it. *)

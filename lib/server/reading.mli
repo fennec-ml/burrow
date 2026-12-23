@@ -12,6 +12,10 @@ val check_find : Ask.t -> (Engine.t * Engine.collection) option -> unit
 (** What it says that cannot be done in this collection, or in none; [explain] asks the same.
     @raise Query.Refused.Refused *)
 
+val no_texts : Ask.t -> string -> Bson.t -> unit
+(** For a selector where there is no collection of this name.
+    @raise Query.Refused.Refused (27) if it has a [$text] *)
+
 val count_fields : (string * Fields.kind) list
 val count : Ask.t -> Answer.t
 

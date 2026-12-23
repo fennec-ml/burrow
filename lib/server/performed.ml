@@ -61,13 +61,13 @@ let nowhere = { stages = None; keys = 0; documents = 0 }
 (* What was refused before it looked for something has no plan, and nor has a pipeline that begins with something else than a
    collection. *)
 let found (ask : Ask.t) effort ~given ~failed asked_of =
-  let look = List.nth_opt (Effort.looks effort) 0 in
+  let looks = Effort.looks effort in
   let shown () =
     let asked = asked_of () in
-    let plan = match look with Some look -> Some look.plan | None -> Asked.plan ask asked in
-    Asked.stages asked ~work:{ look; given } plan
+    let plan = match looks with look :: _ -> Some look.plan | [] -> Asked.plan ask asked in
+    Asked.stages asked ~work:{ looks; given } plan
   in
-  if failed <> None && look = None then nowhere
+  if failed <> None && List.is_empty looks then nowhere
   else
     match shown () with
     | stages -> let keys, documents = Stages.examined stages effort in { stages = Some stages; keys; documents }

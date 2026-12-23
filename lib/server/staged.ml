@@ -29,7 +29,8 @@ let cursor (ask : Ask.t) e ?vars t : Cursors.source =
   let first, rest = Aggregate.split (compile ask ?vars t) in
   if Aggregate.goes_one_by_one rest then begin
     let sort = match t.sort with Some natural when first.sort = Document [] -> natural | _ -> first.sort in
-    let from = Engine.cursor e ?hint:t.hint ?vars ~sort ~skip:first.skip ?limit:first.limit ~fields:(needed rest) t.base first.selector in
+    let scored = Aggregate.scored rest and fields = needed rest in
+    let from = Engine.cursor e ?hint:t.hint ?vars ~sort ~skip:first.skip ?limit:first.limit ~fields ~scored t.base first.selector in
     if Aggregate.is_empty rest then Cursors.found from ~limit:first.limit first.selector else Piped { from; through = rest; over = [] }
   end
   else Ready { rest = List.map Limits.encode_made (results ask e ?vars t) }

@@ -170,7 +170,10 @@ let run (ask : Ask.t) only stages =
     | None, Some name -> (
       match Ask.existing ask name with
       | Some there -> of_collection ask there ?vars ~ns ~docs stages
-      | None -> over ask ~ns ?vars (List.to_seq (Option.value ~default:[] (Derived.documents ask name))) stages))
+      | None ->
+        let begins = match stages with Document [ ("$match", selector) ] :: _ -> selector | _ -> Document [] in
+        if Text_index.is_asked_in begins then begin ignore (Aggregate.compile ?vars stages); Reading.no_texts ask name begins end;
+        over ask ~ns ?vars (List.to_seq (Option.value ~default:[] (Derived.documents ask name))) stages))
 
 let aggregate ~explain (ask : Ask.t) =
   let only =

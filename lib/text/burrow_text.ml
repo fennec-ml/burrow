@@ -8,16 +8,22 @@ let explained (search : Search.t) =
       ("phrases", strings (phrases search.phrases));
       ("negatedPhrases", strings (phrases search.not_phrases)) ]
 
-let search (fields : Fields.t) ({ search; language; case; diacritics } : Text_index.asked) : Text_index.search =
+let in_full (fields : Fields.t) ({ search; language; case; diacritics } : Text_index.asked) =
+  let language = Option.value ~default:fields.language.name language in
+  Bson.doc [ ("$search", String search); ("$language", String language); ("$caseSensitive", Bool case); ("$diacriticSensitive", Bool diacritics) ]
+
+let search (fields : Fields.t) ({ search; language; case; diacritics } as asked : Text_index.asked) : Text_index.search =
   let known name =
     match Language.of_name name with Some language -> language | None -> Refused.refuse 2 "unsupported language: \"%s\" for text index version 3" name
   in
   let search = Search.make ~case ~diacritics ~language:(Option.fold ~none:fields.language ~some:known language) search in
   let query prefix = { Finding.fields; search; prefix } in
-  { score = One.score fields search;
+  { words = List.length search.terms;
+    score = One.score fields search;
     count = (fun ~prefix lookup -> Finding.count (query prefix) lookup);
     all = (fun ~prefix ~scored -> Finding.all (query prefix) ~scored);
     best = (fun ~prefix -> Finding.best (query prefix));
+    in_full = in_full fields asked;
     explained = explained search }
 
 let make keys ~options : Text_index.t =

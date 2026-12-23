@@ -23,11 +23,20 @@ let not_on_a_view cmd =
    | Some locale when locale <> "simple" -> Refused.refuse 167 "Cannot override a view's default collation"
    | _ -> ());
   if Fields.flag cmd "tailable" then Refused.refuse 168 "Tailable cursors are not supported in aggregation.";
+  if List.exists (fun name -> Scored.is_asked (Fields.object_ cmd name)) [ "projection"; "sort" ] then
+    Refused.refuse 40218 "query requires text score metadata, but it is not available";
   List.iter (fun name -> if Fields.there cmd name && Fields.object_ cmd name <> Document [] then refuse name) [ "min"; "max" ];
   List.iter (fun name -> if Fields.flag cmd name then refuse name) [ "returnKey"; "showRecordId"; "noCursorTimeout"; "allowPartialResults" ]
 
+(* a [$text] needs an index, and nothing has one there *)
+let no_texts (ask : Ask.t) name selector =
+  if Text_index.is_asked_in selector then Refused.refuse 27 "text index required for $text query (no such collection '%s')" (Ask.namespace ask name)
+
 let check_tail (ask : Ask.t) c =
   let cmd = ask.cmd in
+  if Text_index.is_asked_in (Fields.object_ cmd "filter") && Fields.object_ cmd "sort" = Document [] then
+    if List.exists (fun (spec : Key.spec) -> Option.is_some spec.text) (Engine.indexes c) then Refused.refuse 2 "text and tailable cursor not allowed in same query"
+    else Refused.refuse 27 "text index required for $text query";
   (match Engine.kind c with
    | Capped _ -> ()
    | _ ->
@@ -47,7 +56,7 @@ let check_find (ask : Ask.t) found =
   if Fields.flag cmd "awaitData" && not tailable then Refused.refuse 9 "Cannot set 'awaitData' without also setting 'tailable'";
   Hint.check (Bson.get cmd "hint");
   (match found with
-   | Some (_, c) when Engine.is_view c -> not_on_a_view cmd
+   | Some (_, c) when Engine.is_view c -> not_on_a_view cmd; no_texts ask (Engine.name c) (Fields.object_ cmd "filter")
    | Some (_, c) -> not_there cmd; if tailable then check_tail ask c
    | None -> not_there cmd);
   Ask.collation cmd
@@ -69,6 +78,7 @@ let find (ask : Ask.t) =
   | None ->
     let sort = Hint.order hint sort in
     ignore (Observer.query ?vars (Backend.query ~selector:filter ~sort ~fields ()));
+    no_texts ask name filter;
     let derived = Derived.find ask ?vars name (Aggregate.of_find ~sort ?skip ?limit ~fields filter) in
     first (Ready { rest = List.map Limits.encode_made (Option.value ~default:[] derived) })
   | Some (e, c) when Engine.is_view c ->
@@ -131,9 +141,11 @@ let distinct (ask : Ask.t) =
   Ask.collation cmd;
   Hint.check hint;
   let values =
-    match Ask.existing ask (Ask.collection ask) with
-    | None -> ignore (Matcher.compile query); []
+    let name = Ask.collection ask in
+    match Ask.existing ask name with
+    | None -> ignore (Matcher.compile query); no_texts ask name query; []
     | Some (e, c) when Engine.is_view c ->
+      no_texts ask name query;
       Distinct.values (Distinct.path key) (List.to_seq (Staged.results ask e (Staged.make ask (e, c) ?hint (Aggregate.of_find query))))
     | Some (e, c) ->
       let tx = Ask.tx ask in

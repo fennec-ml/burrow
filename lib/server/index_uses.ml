@@ -26,8 +26,10 @@ let index_of (scan : Plan.about Plan.scan) =
   | Records -> if is_whole scan then None else Some Key.id.name
 
 let indexes_of (plan : _ Plan.t) =
-  let by_distance = Option.map (fun (nearest : Plan.about Plan.nearest) -> nearest.index.spec.name) plan.nearest in
-  List.sort_uniq String.compare (Option.to_list by_distance @ List.filter_map index_of plan.scans)
+  let by_distance = Option.map (fun (nearest : Plan.about Plan.nearest) -> nearest.index) plan.nearest in
+  let of_words = Option.map (fun (text : Plan.about Plan.searched) -> text.words.index) plan.text in
+  let names = List.map (fun (index : Plan.about) -> index.spec.name) (Option.to_list by_distance @ Option.to_list of_words) in
+  List.sort_uniq String.compare (names @ List.filter_map index_of plan.scans)
 
 let note t ~tailable (look : Effort.look) =
   let uses = of_collection t look.uuid in

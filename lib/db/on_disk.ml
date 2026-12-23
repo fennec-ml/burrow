@@ -41,6 +41,6 @@ let iter (e, c) ~size (q : Backend.query) f =
 let iter_aggregate (e, c) ~size stages f =
   let first, rest = Aggregate.split (Aggregate.compile ~indexes:(Engine.indexes c) stages) in
   if Aggregate.goes_one_by_one rest then
-    parts (Engine.cursor e ~sort:first.sort ~skip:first.skip ?limit:first.limit c first.selector) size (fun docs ->
-        List.iter f (Aggregate.run rest (List.to_seq docs)))
+    let from = Engine.cursor e ~sort:first.sort ~skip:first.skip ?limit:first.limit ~scored:(Aggregate.scored rest) c first.selector in
+    parts from size (fun docs -> List.iter f (Aggregate.run rest (List.to_seq docs)))
   else List.iter f (Engine.aggregate e c stages)

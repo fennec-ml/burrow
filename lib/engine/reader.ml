@@ -142,11 +142,13 @@ let by_distance ?most w records (q : Observer.query) near way =
 
 let is_text (q : Observer.query) = Option.is_some (Matcher.text q.selector)
 
+let without_texts name = Refused.refuse 27 "text index required for $text query (no such collection '%s')" name
+
 (* The documents, if there are any. For a [$text] there has to be an index, and what this transaction has written of texts in it. *)
 let table w (c : Catalog.collection) q =
   let table = Catalog.table w c in
   if is_text q then begin
-    if table = None then Refused.refuse 27 "text index required for $text query (no such collection '%s')" c.name;
+    if table = None then without_texts c.name;
     Catalog.write_texts w
   end;
   table
@@ -184,9 +186,9 @@ let find ?most w c (q : Observer.query) ~(give : ?score:float -> Raw.t -> 'a) =
 
 let with_score ?only ?score raw = Option.fold ~none:Fun.id ~some:Scored.put score (Raw.decode ?only raw)
 
-let project (q : Observer.query) =
-  let only = Projection.fields q.projection in
-  if q.scored then fun ?score raw -> Observer.project q (with_score ?score raw)
+let project ?(scored = false) (q : Observer.query) =
+  let only = if Projection.positional q.projection then None else Projection.fields q.projection in
+  if q.scored then fun ?score raw -> let doc = with_score ?only ?score raw in if scored then Scored.carry doc (Observer.project q doc) else Observer.project q doc
   else if Projection.positional q.projection then fun ?score:_ raw -> Observer.project q (Raw.decode raw)
   else if Projection.picks q.projection then fun ?score:_ raw -> Raw.decode ?only raw
   else fun ?score:_ raw -> Projection.apply q.projection (Raw.decode ?only raw)
@@ -405,7 +407,7 @@ let rec aggregate_over ?most (w : _ Catalog.work) catalog docs pipeline =
     let q = Observer.query (Backend.query ~selector ()) in
     let is_near = Option.is_some (Matcher.near q.selector) in
     match other name with
-    | None -> if is_near then no_collection name else Seq.empty
+    | None -> if is_near then no_collection name else if is_text q then without_texts name else Seq.empty
     | Some (c, []) -> documents w c { q with scored = is_text q }
     | Some _ when is_near -> Nearby.not_first ()
     | Some (c, stages) ->

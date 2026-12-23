@@ -12,7 +12,7 @@ type look = private {
   uuid : string;  (** of the collection, see {!Engine.uuid} *)
   plan : Query.Plan.about Query.Plan.t;
   mutable times : int;  (** a pipeline can look for one thing after the other in the same way *)
-  passed : int array;  (** for each run of the plan, scan by scan, or for the nearest or a text, how many entries of the index were read, or records *)
+  passed : int array;  (** for each run of the plan, scan by scan, or for the nearest, or as {!Query.Text_index.type-lookup} has it: how many entries of the index were read, or records *)
   mutable documents : int;  (** how many were looked at *)
   mutable matched : int;  (** how many of them were what is looked for, before a sort, a skip and a limit *)
 }
@@ -24,6 +24,9 @@ val make : ?stages:bool -> unit -> t
 
 val looks : t -> look list
 (** In the order in which they began: what a command itself looks for is the first. *)
+
+val alike : Query.Plan.about Query.Plan.t -> Query.Plan.about Query.Plan.t -> bool
+(** Whether what is looked for by these is looked for in the same way, and counted as one. *)
 
 val places : _ Query.Plan.t -> int
 (** How many numbers {!passed} has for this plan. *)

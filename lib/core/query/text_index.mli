@@ -43,7 +43,7 @@ type memory = {
 type lookup = {
   table : table;
   document : string -> Bson.t option;  (** by its id, for what the index cannot tell *)
-  mutable passed : int;  (** goes up by one for each entry of the index that is looked at: a word of a document *)
+  passed : int array;  (** for each word that is looked for how many of its entries, one for each document with it, and at the end those of words that are excluded *)
 }
 
 type found = {
@@ -57,13 +57,21 @@ type reading = { next : lookup -> (found * reading) option }
     found, and nothing twice. *)
 
 type search = {
+  words : int;  (** that are looked for *)
   score : Bson.t -> float option;  (** how well a document answers, if it does: this looks at the document and at no index *)
   count : prefix:string -> lookup -> int;
   all : prefix:string -> scored:bool -> reading;  (** in the order in which they were written *)
   best : prefix:string -> reading;  (** the best first *)
+  in_full : Bson.t;  (** what [$text] was given, with what it can be given besides as the index has it *)
   explained : Bson.t;  (** as MongoDB shows how it understood it *)
 }
 (** A [$text] as one index understands it. The prefix is the one of {!type-document}. *)
+
+val lookup : search -> table -> (string -> Bson.t option) -> lookup
+(** In which nothing was looked at yet. *)
+
+val places : search -> int
+(** How many numbers {!lookup} has in [passed]. *)
 
 (** {2 An index} *)
 

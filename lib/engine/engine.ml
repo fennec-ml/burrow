@@ -463,21 +463,23 @@ type cursor = {
   of_ : collection;
   life : int;
   q : Observer.query;
+  scored : bool;
   tail : bool;
   hint : Catalog.hint option;
   from_view : [ `R | `W ] Catalog.work -> Bson.t list;
   mutable rest : rest;
 }
 
-let cursor engine ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?(tail = false) c selector =
+let cursor engine ?hint ?min ?max ?vars ?sort ?skip ?limit ?fields ?(tail = false) ?(scored = false) c selector =
+  let q = query ?vars ?sort ?skip ?limit ?fields selector in
   let from_view w = from_view engine w ?vars ?sort:(Option.bind sort natural) c (stages_of ?sort ?skip ?limit ?fields selector) in
-  { engine; of_ = c; life = c.life; q = query ?vars ?sort ?skip ?limit ?fields selector; tail; hint = index_of ?min ?max c hint; from_view; rest = All }
+  { engine; of_ = c; life = c.life; q = { q with scored = q.scored || scored }; scored; tail; hint = index_of ?min ?max c hint; from_view; rest = All }
 
 let at_end cursor = cursor.rest = Nothing
 
 (* [give] is for the documents of a collection, [make] for those that a view has made *)
 let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~size =
-  let { engine; of_; life; q; tail; hint; from_view; rest } = cursor in
+  let { engine; of_; life; q; tail; hint; from_view; rest; _ } = cursor in
   let some_of made =
     let taken, rest = Reader.take ~docs ~bytes ~give:make ~size (Seq.return made) in
     (List.map snd taken, match List.concat (List.of_seq (Option.value ~default:Seq.empty rest)) with [] -> Nothing | rest -> Made rest)
@@ -504,7 +506,7 @@ let next_with ?tx ?pace ?effort cursor ~docs ~bytes ~give ~make ~size =
   taken
 
 let next ?tx ?pace ?effort cursor docs =
-  next_with ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give:(Reader.project cursor.q) ~make:Fun.id ~size:(fun _ -> 0)
+  next_with ?tx ?pace ?effort cursor ~docs ~bytes:max_int ~give:(Reader.project ~scored:cursor.scored cursor.q) ~make:Fun.id ~size:(fun _ -> 0)
 
 let next_encoded ?tx ?pace ?effort cursor ~docs ~bytes =
   let project = Reader.project cursor.q in

@@ -36,7 +36,7 @@ let fetch t key =
 let start (w : _ Catalog.work) records ({ plan; look } : Way.t) ~scored =
   let words = (searched plan).words in
   let txn = (w.txn : _ Store.txn :> [ `R | `W ] Store.txn) and text = Option.get words.index.spec.text in
-  let table = Text_writer.table txn words.index.table and only = Matcher.fields words.beside in
+  let table = Text_writer.table txn words.index.table and passed = Array.make (Text_index.places words.search) 0 and only = Matcher.fields words.beside in
   let rec t =
     { txn;
       records;
@@ -44,13 +44,13 @@ let start (w : _ Catalog.work) records ({ plan; look } : Way.t) ~scored =
       scored;
       words;
       text;
-      lookup = { table = { table with find = (fun key -> Catalog.keep_pace w; table.find key) }; document; passed = 0 };
+      lookup = { table = { table with find = (fun key -> Catalog.keep_pace w; table.find key) }; document; passed };
       matches = (fun raw -> Matcher.is_all words.beside || Matcher.matches words.beside (Raw.decode ?only raw));
       last = "";
       documents = 0;
       matched = 0 }
   and document id = Catalog.keep_pace w; Option.map (Raw.decode ?only:text.reads) (fetch t id) in
-  let tell look = Effort.read look [| t.lookup.passed |] ~documents:t.documents; Effort.matched look t.matched in
+  let tell look = Effort.read look passed ~documents:t.documents; Effort.matched look t.matched in
   Option.iter (fun look -> let _ : unit -> unit = Store.hold txn (fun () -> tell look) in ()) look;
   t
 
@@ -67,9 +67,14 @@ let document t ((found : Text_index.found), next) =
 
 (* ---- as the index has them ---------------------------------------------------------------------------------------- *)
 
+(* those that the index knows well enough *)
+let pass_over t skip found =
+  let count i it = if i < skip then t.matched <- t.matched + 1; it in
+  Seq.drop skip (Seq.mapi count found)
+
 let read t reading ~skip ~left =
   let found = from t reading in
-  let documents = if Matcher.is_all t.words.beside then Seq.filter_map (document t) (Seq.drop skip found) else Seq.drop skip (Seq.filter_map (document t) found) in
+  let documents = if Matcher.is_all t.words.beside then Seq.filter_map (document t) (pass_over t skip found) else Seq.drop skip (Seq.filter_map (document t) found) in
   let give i (raw, ({ score; _ } : known), reading) = { raw; score; behind = { plan = t.plan; scored = t.scored; at = Reading { reading; left = left - i - 1 } } } in
   Seq.mapi give (Seq.take left documents)
 
@@ -92,7 +97,8 @@ let rec known t ~again all () =
   match all with
   | [] -> Seq.Nil
   | it :: others -> (
-    match Option.bind (fetch t it.key) (fun raw -> Option.map (fun score -> (raw, score)) (if again then still t it raw else Some it.score)) with
+    let raw = if again then fetch t it.key else Store.find t.txn t.records it.key in
+    match Option.bind raw (fun raw -> Option.map (fun score -> (raw, score)) (if again then still t it raw else Some it.score)) with
     | None -> known t ~again others ()
     | Some (raw, score) -> Seq.Cons ({ raw; score; behind = { plan = t.plan; scored = t.scored; at = Known others } }, known t ~again others))
 
