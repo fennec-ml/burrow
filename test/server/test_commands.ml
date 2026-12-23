@@ -219,6 +219,22 @@ let%test_unit "collections and indexes" =
       is "gone" "databases" (l []) (admin [ ("listDatabases", i 1) ]))
 
 (* bypassEmptyTsReplacement is what mongorestore says *)
+let%test_unit "indexes with the same keys are told apart by their names" =
+  with_client (fun _ run ->
+      let index ?(more = []) name = d ([ ("key", d [ ("k", i 1) ]); ("name", s name) ] @ more) in
+      ignore (run [ ("createIndexes", s "c"); ("indexes", l [ index "all"; index "some" ~more:[ ("partialFilterExpression", d [ ("n", i 1) ]) ] ]) ]);
+      let left () = List.map (get "name") (batch (run [ ("listIndexes", s "c") ])) and drop index = run [ ("dropIndexes", s "c"); ("index", index) ] in
+      let k = d [ ("k", i 1) ] in
+      refused 181 (fun () -> drop k);
+      refused 181 (fun () -> run [ ("collMod", s "c"); ("index", d [ ("keyPattern", k); ("hidden", yes) ]) ]);
+      refused 27 (fun () -> run (find [ ("hint", k) ]));
+      check "none is gone" (left () = [ s "_id_"; s "all"; s "some" ]);
+      ignore (run (find [ ("hint", s "some") ]));
+      ignore (drop (l [ s "some" ]));
+      ignore (run (find [ ("hint", k) ]));
+      ignore (drop (l [ s "*" ]));
+      check "a star in a list is all" (left () = [ s "_id_" ]))
+
 let%test_unit "why a document does not fit its schema" =
   let told schema doc = Misfit.info ~rule:(d [ ("$jsonSchema", d schema) ]) (d doc) |> get "details.schemaRulesNotSatisfied" in
   let same what expected got = check_eq what ~show:Bson.to_string ~expected ~got and text = d [ ("bsonType", s "string") ] in

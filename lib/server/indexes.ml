@@ -169,26 +169,41 @@ let not_the_first c =
   | Clustered _ -> Refused.refuse 5979800 "It is illegal to drop the clusteredIndex"
   | _ -> Refused.refuse 72 "cannot drop _id index"
 
+let named c name =
+  let is_the_first = match Engine.kind c with Clustered { name = given; _ } -> name = given | _ -> name = "_id_" in
+  if is_the_first then not_the_first c else List.filter (String.equal name) (Engine.index_names c)
+
+(* Several may have the same keys, if they hold other documents or refuse others: then it takes a name to say which. *)
+let with_keys c keys ~told =
+  let shown (spec : Key.spec) = Shown.value (Document (Key.description spec)) in
+  match List.filter (fun (spec : Key.spec) -> Bson.equal spec.keys keys) (Key.id :: Engine.indexes c) with
+  | _ :: _ :: _ as several -> Refused.refuse 181 "%s%s" (told (Shown.value keys) (List.length several)) (String.concat ", " (List.map shown several))
+  | one -> one
+
+let is_all : Bson.t option -> bool = function Some (String "*" | Array (String "*" :: _)) -> true | _ -> false
+
+(* the names of those that a command is about *)
+let to_drop c : Bson.t option -> string list = function
+  | index when is_all index -> Engine.index_names c
+  | Some (String name) -> named c name
+  | Some (Array ([] | String _ :: _ as l)) ->
+    let one i = function Bson.String name -> named c name | v -> Fields.wrong (Printf.sprintf "dropIndexes.index.%d" i) v " 'string'" in
+    List.concat (List.mapi one l)
+  | Some (Array _ as v) -> Fields.wrong "dropIndexes.index" v "s '[string]'"
+  | Some (Document [ ("_id", _) ]) -> not_the_first c
+  | Some (Document _ as keys) ->
+    let told keys n = Printf.sprintf "%d indexes found for key: %s, identify by name instead. Conflicting indexes: " n keys in
+    List.map (fun (spec : Key.spec) -> spec.name) (with_keys c keys ~told)
+  | Some v -> Fields.wrong "dropIndexes.index" v "s '[string, object]'"
+  | None -> Fields.missing "dropIndexes" "index"
+
 let drop (ask : Ask.t) =
   let name = Ask.collection ask in
   let e, c = match Ask.existing ask name with Some there -> there | None -> Refused.refuse 26 "ns not found %s" (Ask.namespace ask name) in
   Ask.no_view ask c;
-  let was = number c in
-  let of_the_first name = match Engine.kind c with Clustered { name = given; _ } -> name = given | _ -> name = "_id_" in
-  let names which = List.filter_map (fun (s : Key.spec) -> if which s then Some s.name else None) (Engine.indexes c) in
-  let named name = if of_the_first name then not_the_first c else names (fun s -> s.name = name) in
-  let gone, note =
-    match Bson.get ask.cmd "index" with
-    | Some (String "*") -> (Engine.index_names c, [ ("msg", Bson.str "non-_id indexes dropped for collection") ])
-    | Some (String name) -> (named name, [])
-    | Some (Array l) -> (List.concat_map (function Bson.String name -> named name | v -> Fields.wrong "dropIndexes.index" v " 'string'") l, [])
-    | Some (Document [ ("_id", _) ]) -> not_the_first c
-    | Some (Document _ as keys) -> (names (fun s -> Bson.equal s.keys keys), [])
-    | Some v -> Fields.wrong "dropIndexes.index" v "s '[string, object]'"
-    | None -> Fields.missing "dropIndexes" "index"
-  in
-  List.iter (fun name -> Engine.drop_index e c ~name) gone;
-  Answer.values (("nIndexesWas", Bson.Int was) :: note)
+  let was = number c and index = Bson.get ask.cmd "index" in
+  List.iter (fun name -> Engine.drop_index e c ~name) (to_drop c index);
+  Answer.values (("nIndexesWas", Bson.Int was) :: if is_all index then [ ("msg", Bson.str "non-_id indexes dropped for collection") ] else [])
 
 (* ---- changing one -------------------------------------------------------------------------------------------- *)
 
@@ -217,10 +232,12 @@ let longest = 0x7fffffff
 
 (* what changes of it, and what is said of that *)
 let change ask c d =
-  let is =
+  let find =
     match (Fields.text d "name", Fields.object_opt d "keyPattern") with
-    | Some name, None -> fun (s : Key.spec) -> s.name = name
-    | None, Some keys -> fun (s : Key.spec) -> Bson.equal s.keys keys
+    | Some name, None -> fun () -> List.filter (fun (s : Key.spec) -> s.name = name) (Key.id :: Engine.indexes c)
+    | None, Some keys ->
+      let told keys n = Printf.sprintf "index keyPattern %s matches %d indexes, must use index name. Conflicting indexes:" keys n in
+      fun () -> with_keys c keys ~told
     | Some _, Some _ -> Refused.refuse 72 "Cannot specify both key pattern and name."
     | None, None -> Refused.refuse 72 "Must specify either index name or key pattern."
   in
@@ -228,11 +245,11 @@ let change ask c d =
     Refused.refuse 72 "no expireAfterSeconds, hidden, unique, or prepareUnique field";
   let expiry = Option.map (min longest) (Fields.number d "expireAfterSeconds") in
   if Option.fold ~none:false ~some:(fun n -> n < 0) expiry then Refused.refuse 72 "TTL index 'expireAfterSeconds' option cannot be less than 0";
-  match List.find_opt is (Key.id :: Engine.indexes c) with
-  | None ->
+  match find () with
+  | [] ->
     let what = match Fields.text d "name" with Some name -> name | None -> Shown.value (Fields.object_ d "keyPattern") in
     Refused.refuse 27 "cannot find index %s for ns %s" what (Ask.namespace ask (Engine.name c))
-  | Some spec ->
+  | spec :: _ ->
     check_change d spec;
     let long n = Bson.Int64 (Int64.of_int n) in
     let of_expiry seconds =

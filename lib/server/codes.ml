@@ -14,7 +14,7 @@ let names =
     (133, "FailedToSatisfyReadPreference"); (134, "ReadConcernMajorityNotAvailableYet"); (136, "CappedPositionLost");
     (140, "InvalidSSLConfiguration"); (143, "CursorInUse"); (146, "ExceededMemoryLimit"); (150, "StaleEpoch"); (165, "ViewDepthLimitExceeded");
     (166, "CommandNotSupportedOnView"); (167, "OptionNotSupportedOnView"); (168, "InvalidPipelineOperator"); (171, "CannotIndexParallelArrays");
-    (175, "QueryPlanKilled"); (182, "InvalidViewDefinition"); (183, "ClientMetadataMissingField"); (184, "ClientMetadataAppNameTooLarge"); (185, "ClientMetadataDocumentTooLarge"); (186, "ClientMetadataCannotBeMutated"); (189, "PrimarySteppedDown");
+    (175, "QueryPlanKilled"); (181, "AmbiguousIndexKeyPattern"); (182, "InvalidViewDefinition"); (183, "ClientMetadataMissingField"); (184, "ClientMetadataAppNameTooLarge"); (185, "ClientMetadataDocumentTooLarge"); (186, "ClientMetadataCannotBeMutated"); (189, "PrimarySteppedDown");
     (197, "InvalidIndexSpecificationOption"); (206, "NoSuchSession"); (207, "InvalidUUID"); (211, "KeyNotFound");
     (217, "IncompleteTransactionHistory"); (222, "CloseChangeStream"); (223, "IllegalOpMsgFlag"); (224, "QueryFeatureNotAllowed");
     (225, "TransactionTooOld"); (234, "RetryChangeStream"); (237, "CursorKilled"); (238, "NotImplemented"); (241, "ConversionFailure");
