@@ -1,10 +1,11 @@
 ; The pure part of Burrow for JavaScript. The sources are those of lib/core, compiled once more here, where stdlib/ has what
-; JavaScript brings along itself. That and the runtime below make it a quarter smaller.
+; JavaScript brings along itself, and capitals.ml asks it for the letters. That and the runtime below make it a quarter smaller.
 
 (copy_files#
  (files ../../lib/core/*.{ml,mli}))
 
 (copy_files#
+ (mode fallback)
  (files ../../lib/core/query/*.{ml,mli}))
 
 (copy_files#
