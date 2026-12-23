@@ -1,0 +1,131 @@
+# What a find gives back of the documents "docs". find.txt has the simple cases.
+
+# What is kept keeps its place, and what is made follows in the order of the specification.
+{"fields":{"b":"$name","_id":"$age","name":1}}
+=> [{"name":"ann","b":"ann","_id":{"$numberInt":"30"}},{"name":"bob","b":"bob","_id":{"$numberInt":"25"}},{"name":"cy","b":"cy","_id":{"$numberInt":"30"}},{"name":"dee","b":"dee"},{"name":"Eve","b":"Eve","_id":null},{"name":"fay\nfox","b":"fay\nfox","_id":"30"},{"_id":{"$numberDouble":"30.5"}},{"name":"gus","b":"gus","_id":{"$numberInt":"-7"}}]
+{"fields":{"addr.land":"DE","addr.city":1,"n.x.y":"$_id"}}
+=> [{"_id":{"$numberInt":"1"},"addr":{"city":"Bonn","land":"DE"},"n":[{"x":{"y":{"$numberInt":"1"}}},{"x":{"y":{"$numberInt":"1"}}},{"x":{"y":{"$numberInt":"1"}}}]},{"_id":{"$numberInt":"2"},"addr":{"city":"Köln","land":"DE"},"n":[]},{"_id":{"$numberInt":"3"},"addr":{"land":"DE"},"n":[{"x":{"y":{"$numberInt":"3"}}},{"x":{"y":{"$numberInt":"3"}}}]},{"_id":{"$numberInt":"4"},"addr":[{"city":"Bonn","land":"DE"},{"city":"Ulm","land":"DE"}],"n":{"x":{"y":{"$numberInt":"4"}}}},{"_id":{"$numberInt":"5"},"addr":{"city":["Bonn","Ulm"],"land":"DE"},"n":[[{"x":{"y":{"$numberInt":"5"}}},{"x":{"y":{"$numberInt":"5"}}}],{"x":{"y":{"$numberInt":"5"}}}]},{"_id":{"$numberInt":"6"},"n":{"x":{"y":{"$numberInt":"6"}}},"addr":{"land":"DE"}},{"_id":{"$numberInt":"7"},"addr":{"land":"DE"},"n":{"x":{"y":{"$numberInt":"7"}}}},{"_id":{"$numberInt":"8"},"addr":{"land":"DE"},"n":[{"x":{"y":{"$numberInt":"8"}}}]}]
+{"fields":{"a":{"b":{"c":1},"z":"$age"},"_id":0}}
+=> [{"a":{"z":{"$numberInt":"30"}}},{"a":{"z":{"$numberInt":"25"}}},{"a":{"z":{"$numberInt":"30"}}},{"a":{}},{"a":{"z":null}},{"a":[{"b":[{"c":{"$numberInt":"1"}},{"c":{"$numberInt":"2"}}],"z":"30"},{"b":{"c":{"$numberInt":"3"}},"z":"30"}]},{"a":[{"z":{"$numberDouble":"30.5"}},{"z":{"$numberDouble":"30.5"}},{"b":[],"z":{"$numberDouble":"30.5"}}]},{"a":{"b":{"c":{"$numberInt":"1"}},"z":{"$numberInt":"-7"}}}]
+{"fields":{"_id":{"x":1},"n.0":1}}
+=> [{"n":[]},{"n":[]},{"n":[]},{},{"n":[[]]},{"n":{"0":{"$numberInt":"2"}}},{},{"n":[]}]
+{"fields":{"age":"$$REMOVE","addr.zip":"$nothing"}}
+=> [{"_id":{"$numberInt":"1"},"addr":{}},{"_id":{"$numberInt":"2"},"addr":{}},{"_id":{"$numberInt":"3"},"addr":{}},{"_id":{"$numberInt":"4"},"addr":[{},{}]},{"_id":{"$numberInt":"5"},"addr":{}},{"_id":{"$numberInt":"6"},"addr":{}},{"_id":{"$numberInt":"7"},"addr":{}},{"_id":{"$numberInt":"8"},"addr":{}}]
+
+# Whether the other fields stay, if only these say something.
+{"fields":{"n":{"$slice":1},"emails":{"$elemMatch":{"ok":true}}}}
+=> [{"_id":{"$numberInt":"1"},"name":"ann","age":{"$numberInt":"30"},"tags":["a","b"],"addr":{"city":"Bonn","zip":"53111"},"emails":[{"address":"ann@x.de","ok":true}],"n":[{"$numberInt":"1"}],"g":[[{"$numberInt":"1"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"4"}]],"flags":{"$numberInt":"5"}},{"_id":{"$numberInt":"2"},"name":"bob","age":{"$numberInt":"25"},"tags":["b"],"addr":{"city":"Köln"},"n":[],"flags":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"name":"cy","age":{"$numberInt":"30"},"tags":[],"addr":null,"n":[{"$numberInt":"10"}],"flags":{"$numberInt":"0"}},{"_id":{"$numberInt":"4"},"name":"dee","tags":"a","addr":[{"city":"Bonn"},{"city":"Ulm"}],"n":{"$numberInt":"2"},"flags":{"$numberLong":"7"}},{"_id":{"$numberInt":"5"},"name":"Eve","age":null,"tags":["c","a","a"],"addr":{"city":["Bonn","Ulm"]},"n":[[{"$numberInt":"1"},{"$numberInt":"2"}]]},{"_id":{"$numberInt":"6"},"name":"fay\nfox","age":"30","a":[{"b":[{"c":{"$numberInt":"1"}},{"c":{"$numberInt":"2"}}]},{"b":{"c":{"$numberInt":"3"}}}],"n":{"0":{"$numberInt":"2"},"1":{"$numberInt":"5"}}},{"_id":{"$numberInt":"7"},"age":{"$numberDouble":"30.5"},"a":[{"b":{"$numberInt":"4"}},{"$numberInt":"5"},{"b":[{"$numberInt":"6"},{"$numberInt":"7"}]}],"d":{"$date":{"$numberLong":"1767323045678"}},"r":{"$regularExpression":{"pattern":"^a","options":"i"}}},{"_id":{"$numberInt":"8"},"name":"gus","age":{"$numberInt":"-7"},"a":{"b":{"c":{"$numberInt":"1"}}},"addr":{"zip":null},"n":[{"$numberInt":"2"}],"dec":{"$numberDecimal":"1.10"},"flags":{"$numberInt":"-1"}}]
+{"fields":{"n":{"$slice":1},"_id":1}}
+=> [{"_id":{"$numberInt":"1"},"n":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"2"},"n":[]},{"_id":{"$numberInt":"3"},"n":[{"$numberInt":"10"}]},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"},"n":[[{"$numberInt":"1"},{"$numberInt":"2"}]]},{"_id":{"$numberInt":"6"},"n":{"0":{"$numberInt":"2"},"1":{"$numberInt":"5"}}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"},"n":[{"$numberInt":"2"}]}]
+{"fields":{"n":{"$slice":1},"_id":"x"}}
+=> [{"n":[{"$numberInt":"1"}],"_id":"x"},{"n":[],"_id":"x"},{"n":[{"$numberInt":"10"}],"_id":"x"},{"n":{"$numberInt":"2"},"_id":"x"},{"n":[[{"$numberInt":"1"},{"$numberInt":"2"}]],"_id":"x"},{"n":{"0":{"$numberInt":"2"},"1":{"$numberInt":"5"}},"_id":"x"},{"_id":"x"},{"n":[{"$numberInt":"2"}],"_id":"x"}]
+{"fields":{"_id":{"$slice":1}}}
+=> [{"_id":{"$numberInt":"1"},"name":"ann","age":{"$numberInt":"30"},"tags":["a","b"],"addr":{"city":"Bonn","zip":"53111"},"emails":[{"address":"ann@x.de","ok":true},{"address":"a@y.de","ok":false}],"n":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}],"g":[[{"$numberInt":"1"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"4"}]],"flags":{"$numberInt":"5"}},{"_id":{"$numberInt":"2"},"name":"bob","age":{"$numberInt":"25"},"tags":["b"],"addr":{"city":"Köln"},"emails":[{"address":"bob@x.de","ok":false}],"n":[],"flags":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"name":"cy","age":{"$numberInt":"30"},"tags":[],"addr":null,"emails":[],"n":[{"$numberInt":"10"},{"$numberInt":"20"}],"flags":{"$numberInt":"0"}},{"_id":{"$numberInt":"4"},"name":"dee","tags":"a","addr":[{"city":"Bonn"},{"city":"Ulm"}],"n":{"$numberInt":"2"},"flags":{"$numberLong":"7"}},{"_id":{"$numberInt":"5"},"name":"Eve","age":null,"tags":["c","a","a"],"addr":{"city":["Bonn","Ulm"]},"emails":{"address":"eve@x.de","ok":true},"n":[[{"$numberInt":"1"},{"$numberInt":"2"}],{"$numberInt":"3"}]},{"_id":{"$numberInt":"6"},"name":"fay\nfox","age":"30","a":[{"b":[{"c":{"$numberInt":"1"}},{"c":{"$numberInt":"2"}}]},{"b":{"c":{"$numberInt":"3"}}}],"n":{"0":{"$numberInt":"2"},"1":{"$numberInt":"5"}}},{"_id":{"$numberInt":"7"},"age":{"$numberDouble":"30.5"},"a":[{"b":{"$numberInt":"4"}},{"$numberInt":"5"},{"b":[{"$numberInt":"6"},{"$numberInt":"7"}]}],"d":{"$date":{"$numberLong":"1767323045678"}},"r":{"$regularExpression":{"pattern":"^a","options":"i"}}},{"_id":{"$numberInt":"8"},"name":"gus","age":{"$numberInt":"-7"},"a":{"b":{"c":{"$numberInt":"1"}}},"addr":{"zip":null},"n":[{"$numberInt":"2"}],"dec":{"$numberDecimal":"1.10"},"flags":{"$numberInt":"-1"}}]
+{"fields":{"emails":{"$elemMatch":{"ok":false}},"_id":0}}
+=> [{"emails":[{"address":"a@y.de","ok":false}]},{"emails":[{"address":"bob@x.de","ok":false}]},{},{},{},{},{},{}]
+{"fields":{"emails":{"$elemMatch":{"ok":false}},"n":0}}
+=> [{"_id":{"$numberInt":"1"},"name":"ann","age":{"$numberInt":"30"},"tags":["a","b"],"addr":{"city":"Bonn","zip":"53111"},"emails":[{"address":"a@y.de","ok":false}],"g":[[{"$numberInt":"1"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"4"}]],"flags":{"$numberInt":"5"}},{"_id":{"$numberInt":"2"},"name":"bob","age":{"$numberInt":"25"},"tags":["b"],"addr":{"city":"Köln"},"emails":[{"address":"bob@x.de","ok":false}],"flags":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"name":"cy","age":{"$numberInt":"30"},"tags":[],"addr":null,"flags":{"$numberInt":"0"}},{"_id":{"$numberInt":"4"},"name":"dee","tags":"a","addr":[{"city":"Bonn"},{"city":"Ulm"}],"flags":{"$numberLong":"7"}},{"_id":{"$numberInt":"5"},"name":"Eve","age":null,"tags":["c","a","a"],"addr":{"city":["Bonn","Ulm"]}},{"_id":{"$numberInt":"6"},"name":"fay\nfox","age":"30","a":[{"b":[{"c":{"$numberInt":"1"}},{"c":{"$numberInt":"2"}}]},{"b":{"c":{"$numberInt":"3"}}}]},{"_id":{"$numberInt":"7"},"age":{"$numberDouble":"30.5"},"a":[{"b":{"$numberInt":"4"}},{"$numberInt":"5"},{"b":[{"$numberInt":"6"},{"$numberInt":"7"}]}],"d":{"$date":{"$numberLong":"1767323045678"}},"r":{"$regularExpression":{"pattern":"^a","options":"i"}}},{"_id":{"$numberInt":"8"},"name":"gus","age":{"$numberInt":"-7"},"a":{"b":{"c":{"$numberInt":"1"}}},"addr":{"zip":null},"dec":{"$numberDecimal":"1.10"},"flags":{"$numberInt":"-1"}}]
+
+# $slice of find, which can also be the $slice of expressions
+{"q":{"_id":{"$lt":4}},"fields":{"n":{"$slice":1.9}}}
+=> [{"_id":{"$numberInt":"1"},"name":"ann","age":{"$numberInt":"30"},"tags":["a","b"],"addr":{"city":"Bonn","zip":"53111"},"emails":[{"address":"ann@x.de","ok":true},{"address":"a@y.de","ok":false}],"n":[{"$numberInt":"1"}],"g":[[{"$numberInt":"1"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"4"}]],"flags":{"$numberInt":"5"}},{"_id":{"$numberInt":"2"},"name":"bob","age":{"$numberInt":"25"},"tags":["b"],"addr":{"city":"Köln"},"emails":[{"address":"bob@x.de","ok":false}],"n":[],"flags":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"name":"cy","age":{"$numberInt":"30"},"tags":[],"addr":null,"emails":[],"n":[{"$numberInt":"10"}],"flags":{"$numberInt":"0"}}]
+{"q":{"_id":{"$lt":4}},"fields":{"n":{"$slice":{"$numberDecimal":"1.5"}}}}
+=> [{"_id":{"$numberInt":"1"},"name":"ann","age":{"$numberInt":"30"},"tags":["a","b"],"addr":{"city":"Bonn","zip":"53111"},"emails":[{"address":"ann@x.de","ok":true},{"address":"a@y.de","ok":false}],"n":[{"$numberInt":"1"},{"$numberInt":"2"}],"g":[[{"$numberInt":"1"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"4"}]],"flags":{"$numberInt":"5"}},{"_id":{"$numberInt":"2"},"name":"bob","age":{"$numberInt":"25"},"tags":["b"],"addr":{"city":"Köln"},"emails":[{"address":"bob@x.de","ok":false}],"n":[],"flags":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"name":"cy","age":{"$numberInt":"30"},"tags":[],"addr":null,"emails":[],"n":[{"$numberInt":"10"},{"$numberInt":"20"}],"flags":{"$numberInt":"0"}}]
+{"q":{"_id":{"$lt":4}},"fields":{"n":{"$slice":[{"$numberDouble":"NaN"},{"$numberDouble":"Infinity"}]}}}
+=> [{"_id":{"$numberInt":"1"},"name":"ann","age":{"$numberInt":"30"},"tags":["a","b"],"addr":{"city":"Bonn","zip":"53111"},"emails":[{"address":"ann@x.de","ok":true},{"address":"a@y.de","ok":false}],"n":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"}],"g":[[{"$numberInt":"1"},{"$numberInt":"2"}],[{"$numberInt":"3"},{"$numberInt":"4"}]],"flags":{"$numberInt":"5"}},{"_id":{"$numberInt":"2"},"name":"bob","age":{"$numberInt":"25"},"tags":["b"],"addr":{"city":"Köln"},"emails":[{"address":"bob@x.de","ok":false}],"n":[],"flags":{"$numberInt":"2"}},{"_id":{"$numberInt":"3"},"name":"cy","age":{"$numberInt":"30"},"tags":[],"addr":null,"emails":[],"n":[{"$numberInt":"10"},{"$numberInt":"20"}],"flags":{"$numberInt":"0"}}]
+{"fields":{"a.b":{"$slice":1},"name":1}}
+=> [{"_id":{"$numberInt":"1"},"name":"ann"},{"_id":{"$numberInt":"2"},"name":"bob"},{"_id":{"$numberInt":"3"},"name":"cy"},{"_id":{"$numberInt":"4"},"name":"dee"},{"_id":{"$numberInt":"5"},"name":"Eve"},{"_id":{"$numberInt":"6"},"name":"fay\nfox","a":[{"b":[{"c":{"$numberInt":"1"}}]},{"b":{"c":{"$numberInt":"3"}}}]},{"_id":{"$numberInt":"7"},"a":[{"b":{"$numberInt":"4"}},{"b":[{"$numberInt":"6"}]}]},{"_id":{"$numberInt":"8"},"name":"gus","a":{"b":{"c":{"$numberInt":"1"}}}}]
+{"q":{"_id":{"$lt":4}},"fields":{"n":{"$slice":["$n",1]}}}
+=> [{"_id":{"$numberInt":"1"},"n":[{"$numberInt":"1"}]},{"_id":{"$numberInt":"2"},"n":[]},{"_id":{"$numberInt":"3"},"n":[{"$numberInt":"10"}]}]
+{"fields":{"n":{"$slice":[1,2,3,4]}}}
+=> {"error":{"$numberInt":"28667"}}
+{"fields":{"n":{"$slice":"x"}}}
+=> {"error":{"$numberInt":"28667"}}
+{"fields":{"n":0,"n.a":{"$slice":1}}}
+=> {"error":{"$numberInt":"31252"}}
+
+# The first thing that is wrong, from left to right
+{"fields":{"name":0,"age":1}}
+=> {"error":{"$numberInt":"31253"}}
+{"fields":{"name":0,"age":"$n"}}
+=> {"error":{"$numberInt":"31310"}}
+{"fields":{"name":0,"age":{"$add":[1,1]}}}
+=> {"error":{"$numberInt":"31252"}}
+{"fields":{"name":0,"name.a":{"$add":[1,1]}}}
+=> {"error":{"$numberInt":"31252"}}
+{"fields":{"name":"$n","age":0}}
+=> {"error":{"$numberInt":"31254"}}
+{"fields":{"addr":0,"addr.city":1}}
+=> {"error":{"$numberInt":"31249"}}
+{"fields":{"addr.city":0,"addr":1}}
+=> {"error":{"$numberInt":"31250"}}
+{"fields":{"addr.city":0,"addr":{"city":{"x":1}}}}
+=> {"error":{"$numberInt":"31250"}}
+{"fields":{"addr.zip":1,"addr":{"city":1}}}
+=> [{"_id":{"$numberInt":"1"},"addr":{"city":"Bonn","zip":"53111"}},{"_id":{"$numberInt":"2"},"addr":{"city":"Köln"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"},"addr":[{"city":"Bonn"},{"city":"Ulm"}]},{"_id":{"$numberInt":"5"},"addr":{"city":["Bonn","Ulm"]}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"},"addr":{"zip":null}}]
+{"fields":{"addr":{}}}
+=> {"error":{"$numberInt":"51270"}}
+{"fields":{"":1}}
+=> {"error":{"$numberInt":"40352"}}
+{"fields":{"addr":{"":1}}}
+=> {"error":{"$numberInt":"40352"}}
+{"fields":{"addr.":1}}
+=> {"error":{"$numberInt":"40353"}}
+{"fields":{"addr..city":1}}
+=> {"error":{"$numberInt":"15998"}}
+{"fields":{"$addr":1}}
+=> {"error":{"$numberInt":"16410"}}
+{"fields":{"addr":{"$id":1,"city":1}}}
+=> [{"_id":{"$numberInt":"1"},"addr":{"city":"Bonn"}},{"_id":{"$numberInt":"2"},"addr":{"city":"Köln"}},{"_id":{"$numberInt":"3"}},{"_id":{"$numberInt":"4"},"addr":[{"city":"Bonn"},{"city":"Ulm"}]},{"_id":{"$numberInt":"5"},"addr":{"city":["Bonn","Ulm"]}},{"_id":{"$numberInt":"6"}},{"_id":{"$numberInt":"7"}},{"_id":{"$numberInt":"8"},"addr":{}}]
+{"fields":{"addr":{"city":1,"$add":1}}}
+=> {"error":{"$numberInt":"16410"}}
+{"fields":{"addr":{"$nope":1}}}
+=> {"error":{"$numberInt":"31325"}}
+{"fields":{"addr.city":{"$elemMatch":{}}}}
+=> {"error":{"$numberInt":"31275"}}
+{"fields":{"n":{"$elemMatch":1}}}
+=> {"error":{"$numberInt":"31274"}}
+
+# The place that .$ stands for: MongoDB asks the conditions in an order of its own, and the last one tells.
+{"q":{"n":{"$lt":3,"$gte":2}},"fields":{"n.$":1}}
+=> [{"_id":{"$numberInt":"1"},"n":[{"$numberInt":"2"}]},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"2"}},{"_id":{"$numberInt":"8"},"n":[{"$numberInt":"2"}]}]
+{"q":{"n":{"$gte":2,"$lt":3}},"fields":{"n.$":1}}
+=> [{"_id":{"$numberInt":"1"},"n":[{"$numberInt":"2"}]},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"2"}},{"_id":{"$numberInt":"8"},"n":[{"$numberInt":"2"}]}]
+{"q":{"n":{"$in":[3,2]},"tags":"b"},"fields":{"n.$":1}}
+=> [{"_id":{"$numberInt":"1"},"n":[{"$numberInt":"2"}]}]
+{"q":{"tags":"b","n":3},"fields":{"tags.$":1}}
+=> [{"_id":{"$numberInt":"1"},"tags":["b"]}]
+{"q":{"$or":[{"n":3},{"n":2}]},"fields":{"n.$":1}}
+=> [{"_id":{"$numberInt":"1"},"n":[{"$numberInt":"2"}]},{"_id":{"$numberInt":"4"},"n":{"$numberInt":"2"}},{"_id":{"$numberInt":"5"},"n":[{"$numberInt":"3"}]},{"_id":{"$numberInt":"8"},"n":[{"$numberInt":"2"}]}]
+{"q":{"$or":[{"n":3},{"age":7}]},"fields":{"n.$":1}}
+=> {"error":{"$numberInt":"51246"}}
+{"q":{"a.b.c":3},"fields":{"a.b.$":1}}
+=> [{"_id":{"$numberInt":"6"},"a":[{"b":{"c":{"$numberInt":"3"}}}]}]
+{"q":{"a.0.b.c":2},"fields":{"a.$":1}}
+=> [{"_id":{"$numberInt":"6"},"a":[{"b":{"c":{"$numberInt":"3"}}}]}]
+{"q":{"n.1":2},"fields":{"n.$":1}}
+=> {"error":{"$numberInt":"51246"}}
+{"q":{"_id":1},"fields":{"n.$":1}}
+=> {"error":{"$numberInt":"51246"}}
+{"q":{"_id":4},"fields":{"n.$":1,"name":1}}
+=> [{"_id":{"$numberInt":"4"},"name":"dee","n":{"$numberInt":"2"}}]
+{"q":{"n":3},"fields":{"tags.$":1}}
+=> {"error":{"$numberInt":"51247"}}
+{"q":{"n":2},"fields":{"n.$":0}}
+=> {"error":{"$numberInt":"31395"}}
+{"q":{"n":2},"fields":{"n.$":"x"}}
+=> {"error":{"$numberInt":"31308"}}
+{"q":{"n":2},"fields":{"n.$":{"$slice":1}}}
+=> {"error":{"$numberInt":"31271"}}
+{"q":{"n":2},"fields":{"n.$":1,"tags.$":1}}
+=> {"error":{"$numberInt":"31276"}}
+{"q":{"n":2},"fields":{"n.$":1,"emails":{"$elemMatch":{}}}}
+=> {"error":{"$numberInt":"31255"}}
+{"q":{"n":2},"fields":{"emails":{"$elemMatch":{}},"n.$":1}}
+=> {"error":{"$numberInt":"31256"}}
+{"q":{"n":2},"fields":{"n.$":1,"n":{"$slice":1}}}
+=> {"error":{"$numberInt":"28667"}}
+{"q":{"n":2},"fields":{"name":0,"n.$":1}}
+=> {"error":{"$numberInt":"31253"}}
+{"q":{"n":2},"fields":{"n.$.x":1}}
+=> {"error":{"$numberInt":"31394"}}

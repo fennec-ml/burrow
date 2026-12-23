@@ -5,6 +5,13 @@ type t = private { name : string; index : int;  (** -1 unless [name] is a number
 
 val parse : string -> t
 
+val names : string -> string list
+(** The parts of a path that a projection, a sort or a stage names.
+    @raise Refused.Refused for the names MongoDB does not allow there: empty ones, and those that begin with [$] *)
+
+val is_reference : string -> bool
+(** [$ref], [$id] or [$db], the fields of a DBRef, which are allowed everywhere. *)
+
 val top : string -> string
 (** What comes before the first dot. *)
 
@@ -13,7 +20,8 @@ val exists : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -
     elements of an array found there. [missing] answers for a document without the field. *)
 
 val position : t -> open_last:bool -> missing:bool -> (Bson.t -> bool) -> Bson.t -> int
-(** The element of the first array on the way that satisfies {!exists}, or -1. *)
+(** For a document that satisfies {!exists}: which element of the first array on the way does, or -1 without one. An array
+    that the path goes into by a number does not count. *)
 
 val get : Bson.t -> string -> Bson.t option
 (** Through documents only; [None] when an array is in the way. *)

@@ -5,6 +5,19 @@ let index_of s =
   if n = 0 || n > 9 || (n > 1 && s.[0] = '0') || not (String.for_all (fun c -> c >= '0' && c <= '9') s) then -1
   else int_of_string s
 
+let is_reference name = name = "$ref" || name = "$id" || name = "$db"
+
+let names path =
+  if path = "" then Refused.refuse 40352 "FieldPath cannot be constructed with empty string";
+  if String.ends_with ~suffix:"." path then Refused.refuse 40353 "FieldPath must not end with a '.'";
+  let names = String.split_on_char '.' path in
+  let check name =
+    if name = "" then Refused.refuse 15998 "FieldPath field names may not be empty strings: '%s'" path;
+    if Bson.is_operator_key name && not (is_reference name) then Refused.refuse 16410 "FieldPath field names may not start with '$': '%s'" path
+  in
+  List.iter check names;
+  names
+
 let parse path =
   let rec go = function
     | [] -> None
@@ -40,17 +53,24 @@ and element path ~open_last ~missing test i (v : Bson.t) =
      | Some rest, (Document _ | Array _) -> exists rest ~open_last ~missing test v
      | Some _, _ -> false
 
-let find_index f l =
-  let rec go i = function [] -> -1 | x :: rest -> if f i x then i else go (i + 1) rest in
-  go 0 l
-
+(* An element that a number in the path leads to was named, not found; the search goes on inside of it. *)
 let rec position path ~open_last ~missing test (v : Bson.t) =
+  let rec first i = function
+    | [] -> -1
+    | (v : Bson.t) :: more -> (
+      match (v, path.rest) with
+      | Document fields, _ when in_fields path ~open_last ~missing test fields -> i
+      | (Document _ | Array _), Some rest when i = path.index && exists rest ~open_last ~missing test v -> position rest ~open_last ~missing test v
+      | _, None when i = path.index && test v -> -1
+      | _ -> first (i + 1) more)
+  in
+  let rec first_value i = function [] -> -1 | v :: more -> if test v then i else first_value (i + 1) more in
   match v with
-  | Array elements -> find_index (element path ~open_last ~missing test) elements
+  | Array elements -> first 0 elements
   | Document fields -> (
     match (Bson.field path.name fields, path.rest) with
     | Some v, Some rest -> position rest ~open_last ~missing test v
-    | Some (Array elements), None when open_last -> find_index (fun _ v -> test v) elements
+    | Some (Array elements), None when open_last -> first_value 0 elements
     | _ -> -1)
   | _ -> -1
 

@@ -307,15 +307,42 @@ let fields t =
   in
   match go [] t.node with names -> Some names | exception Whole -> None
 
-let position t doc =
-  let rec go = function
-    | `Field (path, _, _, _, Element { test; _ }) -> Path.position path ~open_last:true ~missing:false test doc
-    | `Field (path, open_last, missing, test, _) -> Path.position path ~open_last ~missing test doc
-    | `And l -> List.fold_left (fun found n -> match go n with -1 -> found | i -> i) (-1) l
-    | `Or l -> ( match List.find_opt (fun n -> eval n doc) l with Some n -> go n | None -> -1)
-    | `Not _ | `Nor _ | `Doc _ -> -1
+(* MongoDB asks the conditions of a selector in this order, and those of a kind by their path, however they are written. *)
+let turn = function
+  | Element { inner = Within _; _ } -> 0
+  | Element _ -> 1
+  | Eq _ | In ([| _ |], []) -> 2
+  | Lte _ -> 3
+  | Lt _ -> 4
+  | Gt _ -> 5
+  | Gte _ -> 6
+  | Regex _ -> 7
+  | Mod _ -> 8
+  | Exists -> 9
+  | In _ -> 10
+  | Bits { set; all; _ } -> 11 + (if all then 0 else 2) + if set then 0 else 1
+  | Type _ -> 15
+  | Size _ | Not _ | Place _ | Never -> 16
+
+(* What is asked last tells the place. An $or tells none, unless it is an $in in other words. *)
+let position t =
+  let rec asked l = function
+    | Field (name, c) -> (turn c, name, [ c ]) :: l
+    | And nodes -> List.fold_left asked l nodes
+    | Or [ node ] -> asked l node
+    | Or (Field (name, _) :: _ as nodes) -> (
+      let value = function Field (n, ((Eq _ | Regex _) as c)) when n = name -> Some c | _ -> None in
+      match List.filter_map value nodes with cs when List.compare_lengths cs nodes = 0 -> (10, name, cs) :: l | _ -> l)
+    | Or _ | Nor _ | Doc _ -> l
   in
-  match go t.prepared with -1 -> None | i -> Some i
+  let find (_, name, cs) =
+    let any f = List.exists f cs and tests = List.map (function Element { test; _ } -> test | c -> holds_one c) cs in
+    let open_last = any (function Element _ -> true | c -> opens c) and missing = any (function Element _ -> false | c -> holds_missing c) in
+    Path.position (Path.parse name) ~open_last ~missing (fun v -> List.exists (fun test -> test v) tests)
+  in
+  let last_first (turn, name, _) (turn', name', _) = Stdlib.compare (turn', name') (turn, name) in
+  let finds = List.map find (List.stable_sort last_first (asked [] t.node)) in
+  fun doc -> List.find_map (fun find -> match find doc with -1 -> None | i -> Some i) finds
 
 let nearest t =
   let near = function

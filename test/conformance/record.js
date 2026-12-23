@@ -20,6 +20,7 @@ const find = (name) => (c) => {
 const topics = {
   values: find("values"),
   find: find("docs"),
+  projection: find("docs"),
   geo: find("places"),
   update: (c) => {
     fill("u", c.d ? [Object.assign({ _id: 1 }, c.d)] : []);

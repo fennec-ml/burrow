@@ -86,7 +86,7 @@ let output kind ~from ~target q =
 
 let expression e =
   let shape = B.doc [ ("_id", B.int 0); ("v", e); ("t", B.doc [ ("$type", e) ]) ] in
-  Query.Projection.(apply (compile shape)) (List.hd (docs "one"))
+  Query.Projection.(apply (project shape)) (List.hd (docs "one"))
 
 (* ---- in memory ----------------------------------------------------------------------------------- *)
 
@@ -120,6 +120,7 @@ let found name indexes topic () =
 let topics =
   [ ("every operator between every pair of types", found "values" [ "a" ] "values");
     ("find", found "docs" [ "age"; "name"; "tags"; "addr.city"; "emails.address"; "n" ] "find");
+    ("projections", found "docs" [ "n"; "tags"; "a.b" ] "projection");
     ("places", found "places" [] "geo");
     ("update", fun () -> ask "update" (update memory (Minimongo.create ())));
     ("aggregate", fun () -> Hashtbl.replace others "others" (filled "others"); ask "aggregate" (aggregate memory (filled "docs")));
