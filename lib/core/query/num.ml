@@ -1,75 +1,130 @@
 open Bson
 
-let is_number v = type_rank v = 2
-let fits n = n >= -2147483648L && n <= 2147483647L
-let of_int64 n = if fits n then Int (Int64.to_int n) else Int64 n
-let small = function Int n -> is_int32 n | _ -> false
+let is_number = function Int _ | Int64 _ | Float _ | Decimal128 _ -> true | _ -> false
+let is_whole = function Int _ | Int64 _ -> true | _ -> false
+let of_int64 n = if n >= -2147483648L && n <= 2147483647L then Int (Int64.to_int n) else Int64 n
 let long = function Int n -> Int64.of_int n | Int64 n -> n | _ -> 0L
-let number v = Option.value ~default:Float.nan (as_float v)
-
-let to_decimal = function Float f -> Decimal.of_float f | v -> decimal v
+let to_float v = match v with Float f -> f | Int n -> float_of_int n | v -> Option.value ~default:Float.nan (as_float v)
+let to_decimal = function Float f -> Decimal.of_float f | v -> Bson.decimal v
 let of_decimal d = Decimal128 (Decimal.to_string d)
 
-let arithmetic ints floats decimals a b =
+let small a b n = is_int32 a && is_int32 b && is_int32 n
+
+(* in the wider of the two kinds *)
+let widened longs floats decimals a b =
   match (a, b) with
-  | (Decimal128 _, _ | _, Decimal128 _) -> Some (of_decimal (decimals (to_decimal a) (to_decimal b)))
-  | (Float _, _ | _, Float _) -> Some (Float (floats (number a) (number b)))
-  | _ -> Option.map (fun n -> if small a && small b then of_int64 n else Int64 n) (ints (long a) (long b))
+  | Decimal128 _, _ | _, Decimal128 _ -> of_decimal (decimals (to_decimal a) (to_decimal b))
+  | Float _, _ | _, Float _ -> Float (floats (to_float a) (to_float b))
+  | _ -> (
+    match (longs (long a) (long b), a, b) with
+    | Some n, Int x, Int y when is_int32 x && is_int32 y -> of_int64 n
+    | Some n, _, _ -> Int64 n
+    | None, _, _ -> Float (floats (to_float a) (to_float b)))
 
-let add_long a b =
-  let r = Int64.add a b in
-  if Int64.logand (Int64.logxor a r) (Int64.logxor b r) < 0L then None else Some r
+let add_longs a b =
+  let n = Int64.add a b in
+  if Int64.logand (Int64.logxor a n) (Int64.logxor b n) < 0L then None else Some n
 
-let sub_long a b =
-  let r = Int64.sub a b in
-  if Int64.logand (Int64.logxor a b) (Int64.logxor a r) < 0L then None else Some r
+let sub_longs a b =
+  let n = Int64.sub a b in
+  if Int64.logand (Int64.logxor a b) (Int64.logxor a n) < 0L then None else Some n
 
-let mul_long a b =
+let mul_longs a b =
   if a = 0L || b = 0L then Some 0L
   else
-    let r = Int64.mul a b in
-    if (a = -1L && b = Int64.min_int) || (b = -1L && a = Int64.min_int) || Int64.div r b <> a then None else Some r
+    let n = Int64.mul a b in
+    if (a = -1L && b = Int64.min_int) || (b = -1L && a = Int64.min_int) || Int64.div n b <> a then None else Some n
 
-let add = arithmetic add_long ( +. ) Decimal.add
-let sub = arithmetic sub_long ( -. ) (fun a b -> Decimal.add a (Decimal.neg b))
-let mul = arithmetic mul_long ( *. ) Decimal.mul
+(* The first cases are only faster. The second condition is for JavaScript, whose ints wrap around at 32 bits. *)
+let plus a b =
+  match (a, b) with
+  | Int x, Int y when small x y (x + y) && (x lxor (x + y)) land (y lxor (x + y)) >= 0 -> Int (x + y)
+  | Float x, Float y -> Float (x +. y)
+  | Int x, Float y -> Float (float_of_int x +. y)
+  | Float x, Int y -> Float (x +. float_of_int y)
+  | _ -> widened add_longs ( +. ) Decimal.add a b
 
-let to_int64 = function
-  | Int n -> Some (Int64.of_int n)
-  | Int64 n -> Some n
-  | (Float _ | Decimal128 _) as v -> (
-    match as_float v with
-    | Some f when Float.is_integer f && f >= -9223372036854775808. && f < 9223372036854775808. -> Some (Int64.of_float f)
-    | _ -> None)
-  | _ -> None
+let minus a b =
+  match (a, b) with
+  | Int x, Int y when small x y (x - y) && (x lxor y) land (x lxor (x - y)) >= 0 -> Int (x - y)
+  | Float x, Float y -> Float (x -. y)
+  | Int x, Float y -> Float (float_of_int x -. y)
+  | Float x, Int y -> Float (x -. float_of_int y)
+  | _ -> widened sub_longs ( -. ) (fun a b -> Decimal.add a (Decimal.neg b)) a b
 
-let float_to_string f =
-  if Float.is_nan f then "NaN"
-  else if not (Float.is_finite f) then if f > 0. then "Infinity" else "-Infinity"
-  else
-    let rec go digits =
-      let s = Printf.sprintf "%.*g" digits f in
-      if digits >= 17 || float_of_string s = f then s else go (digits + 1)
-    in
-    go 15
-
-(* where a long overflows, a double *)
-let always op floats a b = match op a b with Some v -> v | None -> Float (floats (number a) (number b))
-let plus = always add ( +. )
-let minus = always sub ( -. )
-let times = always mul ( *. )
+let times a b =
+  match (a, b) with
+  | Int 1, b -> b
+  | Int x, Int y when abs x < 0x8000 && abs y < 0x8000 -> Int (x * y)
+  | Float x, Float y -> Float (x *. y)
+  | Int x, Float y -> Float (float_of_int x *. y)
+  | Float x, Int y -> Float (x *. float_of_int y)
+  | _ -> widened mul_longs ( *. ) Decimal.mul a b
 
 let over a b =
   match (a, b) with
   | Decimal128 _, _ | _, Decimal128 _ -> of_decimal (Decimal.div (to_decimal a) (to_decimal b))
-  | _ -> Float (number a /. number b)
+  | _ -> Float (to_float a /. to_float b)
 
-let to_long v =
-  let even f = let r = Float.round f in if Float.abs (r -. f) = 0.5 then 2. *. Float.round (f /. 2.) else r in
-  match (v, as_float v) with
-  | (Int _ | Int64 _), _ -> Some (long v)
-  | Decimal128 _, Some f -> to_int64 (Float (even f))
-  | _, Some f -> to_int64 (Float (Float.trunc f))
-  | _, None -> None
+let rem = widened (fun a b -> Some (Int64.rem a b)) Float.rem Decimal.rem
+let fitting op a b = match op a b with Float _ when is_whole a && is_whole b -> None | n -> Some n
+let add = fitting plus
+let mul = fitting times
+
+let to_int64 = function
+  | Int n -> Some (Int64.of_int n)
+  | Int64 n -> Some n
+  | Float f when Float.is_integer f && f >= -9223372036854775808. && f < 9223372036854775808. -> Some (Int64.of_float f)
+  | Decimal128 _ as v -> (
+    let d = decimal v in
+    match Decimal.to_int64 d with Some n when Decimal.compare d (Decimal.of_int64 n) = 0 -> Some n | _ -> None)
+  | _ -> None
+
+let to_long = function
+  | Float f -> if f >= -9223372036854775808. && f < 9223372036854775808. then Some (Int64.of_float f) else None
+  | Decimal128 _ as v -> Decimal.(to_int64 (rescale `Even ~places:0 (decimal v)))
+  | v -> if is_whole v then Some (long v) else None
+
+let to_int32 v =
+  match v with
+  | Int n when is_int32 n -> Some n
+  | v -> ( match to_int64 v with Some n when n >= -2147483648L && n <= 2147483647L -> Some (Int64.to_int n) | _ -> None)
 
 let clamp n = Int64.to_int (Int64.max (Int64.of_int min_int) (Int64.min (Int64.of_int max_int) n))
+
+(* the number of 17 digits that is above the nearest of 16, unless it has fewer: [None] if it is not read as [f] *)
+let above f =
+  let s = Bytes.of_string (Printf.sprintf "%.15e" f) in
+  let last = Bytes.index s 'e' - 1 in
+  Bytes.set s last (Char.chr (Char.code (Bytes.get s last) + 1));
+  let s = Bytes.to_string s in
+  if s.[last] <= '9' && float_of_string s = f then Some s else None
+
+(* Up to 15 digits tell doubles apart, so the first number of places that says the same is the shortest way to write it. *)
+let rec with_places places unit size =
+  let digits = Float.round (size *. unit) in
+  if digits >= 1e15 then None
+  else if digits /. unit <> size then with_places (places + 1) (unit *. 10.) size
+  else
+    let digits = if digits < 1e9 then string_of_int (int_of_float digits) else Printf.sprintf "%.0f" digits in
+    let digits = String.make (Int.max 0 (places + 1 - String.length digits)) '0' ^ digits in
+    let point = String.length digits - places in
+    Some (if places = 0 then digits else String.sub digits 0 point ^ "." ^ String.sub digits point places)
+
+let float_to_string f =
+  let size = Float.abs f in
+  if Float.is_nan f then "NaN"
+  else if size = infinity then if f > 0. then "Infinity" else "-Infinity"
+  else
+    let rec go digits =
+      let s = Printf.sprintf "%.*g" digits f in
+      if float_of_string s = f then s
+      else if digits < 16 then go (digits + 1)
+      else
+        match above f with
+        | Some s -> s
+        | None -> if size < 1e16 then Printf.sprintf "%.17g" f else Printf.sprintf "%.16e" f
+    in
+    match if size < 1e-4 then None else with_places 0 1. size with
+    | Some s -> if f < 0. then "-" ^ s else s
+    | None -> go (if size < Float.min_float then 1 else if size >= 1e15 && size < 1e16 then 16 else 15)

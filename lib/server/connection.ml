@@ -14,22 +14,29 @@ let largest t = if Login.missing t.login then 65_536 else t.server.max_message_b
 
 let receive t =
   Option.iter (fun listening -> t.listening <- None; Eio.Promise.await_exn listening) t.listening;
-  Frame.parse (Wire.message t.wire ~largest:(largest t))
+  let message = Wire.message t.wire ~largest:(largest t) in
+  Counts.received t.server.counts (String.length message);
+  Frame.parse message
 
 (* A client sends nothing more until it is answered. So when something comes, or nothing can come any more, while a command
    takes long, that is mostly the end of the client, and then nobody wants the answer. *)
-let listen t running =
+let listen t =
   let heard, tell = Eio.Promise.create () in
   t.listening <- Some heard;
+  let gone e =
+    Option.iter (fun (doing : Peer.doing) -> Running.end_ doing.running 279 "the client is gone") t.peer.doing;
+    Eio.Promise.resolve_error tell e
+  in
   Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
-      (match Wire.wait t.wire with
-       | () -> Eio.Promise.resolve_ok tell ()
-       | exception (End_of_file as e) -> Running.end_ running 279 "the client is gone"; Eio.Promise.resolve_error tell e);
+      (match Wire.wait t.wire with () -> Eio.Promise.resolve_ok tell () | exception (End_of_file as e) -> gone e);
       `Stop_daemon)
+
+let is_gone t = match Option.bind t.listening Eio.Promise.peek with Some (Error e) -> raise e | Some (Ok ()) | None -> ()
 
 (* ---- out ---------------------------------------------------------------------------------------------- *)
 
 let send t (bytes, length) =
+  Counts.sent t.server.counts length;
   Peer.is_sent t.peer (Some length);
   Wire.send t.wire bytes ~length;
   Peer.is_sent t.peer None
@@ -46,7 +53,7 @@ let do_ t running ~size ~name (cmd : Bson.t) =
   | _ -> Dispatch.run t.server t.peer running ~size cmd
 
 (* Who reads, and then watches for changes from the time of the answer on, is to miss none. *)
-let time name ~before = match Commands.find name with Some { reads = true; _ } -> before | _ -> Burrow.Clock.now ()
+let time name ~before = match Commands.find name with Some { levels = All | All_but_snapshot; _ } -> before | _ -> Burrow.Clock.now ()
 
 let do_ t running ~size ~name ~db cmd =
   match t.server.failing with
@@ -55,37 +62,74 @@ let do_ t running ~size ~name ~db cmd =
     let names = match Commands.find name with Some c -> c.name :: c.also | None -> [ name ] in
     Failing.command failing t.peer running ~names ~db cmd (fun () -> do_ t running ~size ~name cmd)
 
-(* A command as it is told to who may not give it: without a password, and not all of a large one. *)
+let without_password cmd = Bson.Document (List.map (fun (name, v) -> (name, if name = "pwd" then Bson.String "xxx" else v)) (Bson.fields cmd))
+
+(* A command as it is told to who may not give it: not all of a large one. *)
 let shown (cmd : Bson.t) =
-  let hidden (name, v) = (name, if name = "pwd" then Bson.String "xxx" else v) in
-  let text = Shown.value (Bson.Document (List.map hidden (Bson.fields cmd))) and most = 10_000 in
+  let text = Shown.value (without_password cmd) and most = 10_000 in
   if String.length text <= most then text else String.sub text 0 most ^ "..."
 
 let answer t ~size cmd =
   let name = match (cmd : Bson.t) with Document ((name, _) :: _) -> name | _ -> "" in
   let db = Option.value ~default:"" (Fields.text cmd "$db") in
-  let running = Running.start ~takes_long:(listen t) () and before = Burrow.Clock.now () in
+  let running = Running.start ~takes_long:(fun _ -> if t.listening = None then listen t) () and before = Burrow.Clock.now () in
   Peer.does t.peer (Some { running; db; command = cmd; session = None });
-  let refused code why = Answer.refused { code; why; more = [] } in
+  let server = t.server in
+  let refused e = Counts.refused server.counts; Answer.refused e in
+  let refuse code why = refused { code; why; more = [] } in
   let answer =
     match do_ t running ~size ~name ~db cmd with
     | answer -> answer
-    | exception Scram.Failed -> refused 18 "Authentication failed."
+    | exception Scram.Failed -> refuse 18 "Authentication failed."
     | exception Access.Denied ->
       Peer.tell t.peer (Denied { command = name; db });
-      refused 13 (Printf.sprintf "not authorized on %s to execute command %s" db (shown cmd))
+      refuse 13 (Printf.sprintf "not authorized on %s to execute command %s" db (shown cmd))
     | exception ((Eio.Cancel.Cancelled _ | Out_of_memory | Failing.Closed) as e) -> raise e
     | exception e -> (
       match Answer.error e with
-      | Some e -> Answer.refused e
-      | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refused 1 (Printexc.to_string e))
+      | Some e -> refused e
+      | None -> Peer.tell t.peer (Failed { command = name; db; error = e }); refuse 1 (Printexc.to_string e))
   in
-  let seconds = Unix.gettimeofday () -. Running.since running in
-  (match t.server.tuning.slow_ms with
-   (* one that waits for changes is meant to *)
-   | Some ms when name <> "getMore" && seconds *. 1000. >= float_of_int ms -> Peer.tell t.peer (Slow { command = name; db; seconds })
-   | _ -> ());
+  let seconds = Running.worked running in
+  let is_a_write = match Commands.find name with Some { kind = Writes; _ } -> true | _ -> false in
+  Option.iter (fun top -> Top.note top ~db cmd ~writes:is_a_write ~seconds) t.server.top;
+  if Tuning.is_slow t.server.tuning seconds then Peer.tell t.peer (Slow { command = name; db; seconds; asked = without_password cmd });
   answer @ Hello.times t.server (time name ~before)
+
+(* ---- several answers to one message ------------------------------------------------------------------------ *)
+
+(* What the client would ask next: for the rest of a cursor, and for the state of this server after the one that it knows now. *)
+let next (cmd : Bson.t) (answer : Answer.t) =
+  let part name = List.assoc_opt name answer in
+  let at version (name, v) = (name, if name = "topologyVersion" then version else v) in
+  match (cmd, part "cursor", part "topologyVersion") with
+  | Document (("getMore", _) :: _), Some (Parts cursor), _ when List.assoc_opt "id" cursor <> Some (Value (Int64 0L)) -> Some cmd
+  | Document fields, _, Some (Value version) when List.mem_assoc "topologyVersion" fields && part "code" = None ->
+    Some (Bson.Document (List.map (at version) fields))
+  | _ -> None
+
+let forget_cursor t (cmd : Bson.t) =
+  match cmd with
+  | Document (("getMore", Int64 id) :: _) -> Option.iter (Cursors.kill t.server.cursors) (Cursors.find t.server.cursors ~owner:t.peer.owner id)
+  | _ -> ()
+
+let is_ending t = Eio.Promise.is_resolved t.server.ending
+
+let exchange t (message : Frame.message) cmd =
+  let rec go nth cmd =
+    let answer = answer t ~size:message.size cmd in
+    let next = if message.goes_on then next cmd answer else None in
+    if not message.no_reply then send t (Frame.reply message ~nth ~more:(next <> None) answer);
+    Peer.does t.peer None;
+    match next with
+    | Some cmd when not (is_ending t) ->
+      Eio.Fiber.yield ();
+      is_gone t;
+      go (nth + 1) cmd
+    | _ -> ()
+  in
+  (* a client that does not want the rest ends its connection *)
+  try go 0 cmd with e when message.goes_on -> forget_cursor t cmd; raise e
 
 let serve (server : Server.t) flow ~local ~reached ~hear address =
   Eio.Switch.run ~name:"connection" (fun sw ->
@@ -96,14 +140,10 @@ let serve (server : Server.t) flow ~local ~reached ~hear address =
       Eio.Switch.on_release sw (fun () -> Hashtbl.remove server.peers peer.number; Peer.tell peer Went);
       let rec go () =
         let message = receive t in
-        let answer =
-          match message.command with
-          | Ok command -> answer t ~size:message.size command
-          | Error (code, why) -> Answer.refused { code; why; more = [] }
-        in
-        if not message.no_reply then send t (Frame.reply message answer);
-        Peer.does t.peer None;
-        if not (Eio.Promise.is_resolved server.ending) then go ()
+        (match message.command with
+         | Ok cmd -> exchange t message cmd
+         | Error (code, why) -> if not message.no_reply then send t (Frame.reply message (Answer.refused { code; why; more = [] })));
+        if not (is_ending t) then go ()
       in
       try go () with
       | End_of_file | Failing.Closed -> ()

@@ -7,15 +7,16 @@ let index_of s =
 
 let is_reference name = name = "$ref" || name = "$id" || name = "$db"
 
+let check_name name =
+  if name = "" then Refused.refuse 15998 "FieldPath field names may not be empty strings";
+  if Bson.is_operator_key name && not (is_reference name) then Refused.refuse 16410 "FieldPath field names may not start with '$': '%s'" name;
+  if String.contains name '\000' then Refused.refuse 16411 "FieldPath field names may not contain null bytes: %S" name
+
 let names path =
   if path = "" then Refused.refuse 40352 "FieldPath cannot be constructed with empty string";
   if String.ends_with ~suffix:"." path then Refused.refuse 40353 "FieldPath must not end with a '.'";
   let names = String.split_on_char '.' path in
-  let check name =
-    if name = "" then Refused.refuse 15998 "FieldPath field names may not be empty strings: '%s'" path;
-    if Bson.is_operator_key name && not (is_reference name) then Refused.refuse 16410 "FieldPath field names may not start with '$': '%s'" path
-  in
-  List.iter check names;
+  List.iter check_name names;
   names
 
 let parse path =
@@ -24,6 +25,9 @@ let parse path =
     | name :: rest -> Some { name; index = index_of name; rest = go rest }
   in
   Option.get (go (String.split_on_char '.' path))
+
+let rec to_string path = match path.rest with None -> path.name | Some rest -> path.name ^ "." ^ to_string rest
+let rec unnumbered path = { path with index = -1; rest = Option.map unnumbered path.rest }
 
 let rec exists path ~open_last ~missing test (v : Bson.t) =
   match v with
@@ -123,7 +127,21 @@ let rec follow start element path (v : Bson.t) =
   | _ -> Nothing
 
 let place path doc = let path = Some path in follow path (-1) path doc
-let opens path doc = match place path doc with Opens _ -> true | Value _ | Nothing -> false
+
+(* [bit] is the one for the value behind the next name *)
+let rec arrays bit path (v : Bson.t) =
+  match v with Document fields -> ( match Bson.field path.name fields with Some v -> arrays_at bit path.rest v | None -> 0) | _ -> 0
+
+and arrays_at bit rest (v : Bson.t) =
+  match (v, rest) with
+  | Array _, None -> bit
+  | Array elements, Some path ->
+    let numbered = match List.nth_opt elements path.index with Some e -> arrays_at (2 * bit) path.rest e | None | (exception Invalid_argument _) -> 0 in
+    List.fold_left (fun found e -> found lor arrays (2 * bit) path e) (bit lor numbered) elements
+  | v, Some path -> arrays (2 * bit) path v
+  | _, None -> 0
+
+let arrays = arrays 1
 
 let same_array a b =
   match (a, b) with
@@ -154,6 +172,17 @@ let enter elements = function
       | Some v when numbered = None -> follow path i p.rest v
       | Some _ -> Refused.refuse 16746 "Ambiguous field name found in array: '%s' is a field of an element, and an element" p.name)
 
+(* without an array on the way, which most documents have not *)
+let rec straight path (v : Bson.t) =
+  match v with
+  | Document fields -> (
+    match (Bson.field path.name fields, path.rest) with
+    | Some (Array _), _ -> raise_notrace Exit
+    | Some v, None -> v
+    | Some v, Some rest -> straight rest v
+    | None, _ -> Bson.Null)
+  | _ -> Bson.Null
+
 let tuples ?(sparse = false) ~parallel paths doc =
   let rec expand places =
     match List.find_opt (function Opens _ -> true | Value _ | Nothing -> false) places with
@@ -167,7 +196,9 @@ let tuples ?(sparse = false) ~parallel paths doc =
     | _ when sparse && List.for_all (fun place -> place = Nothing) places -> []
     | _ -> [ List.map (function Value v -> v | Nothing | Opens _ -> Bson.Null) places ]
   in
-  expand (List.map (fun path -> place path doc) paths)
+  match if sparse then raise_notrace Exit else List.map (fun path -> straight path doc) paths with
+  | values -> [ values ]
+  | exception Exit -> expand (List.map (fun path -> place path doc) paths)
 
 let rec put names v (doc : Bson.t) : Bson.t =
   match names with

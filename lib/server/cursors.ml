@@ -4,6 +4,7 @@ open Query
 type source =
   | Found of Engine.cursor
   | Piped of { from : Engine.cursor; through : Aggregate.t; mutable over : string list }
+  | Tail of { from : Engine.cursor; look_again : seconds:float -> (unit -> string list option) -> string list option; waits : bool }
   | Ready of { mutable rest : string list }
   | Changes of Changes.t
 
@@ -13,6 +14,8 @@ type cursor = {
   owner : string;
   session : string option;
   transaction : int64 option;
+  snapshot : Snapshots.state option;
+  asked : Bson.t;
   source : source;
   bytes : int;
   no_timeout : bool;
@@ -37,7 +40,7 @@ let rec new_id t =
   if id = 0L || Hashtbl.mem t.table id then new_id t else id
 
 let remove t c =
-  (match c.source with Changes s -> Changes.close s | Found _ | Piped _ | Ready _ -> ());
+  (match c.source with Changes s -> Changes.close s | Found _ | Piped _ | Tail _ | Ready _ -> ());
   if Hashtbl.mem t.table c.id then begin
     Hashtbl.remove t.table c.id;
     t.bytes <- t.bytes - c.bytes
@@ -48,15 +51,15 @@ let kill t c =
   Option.iter (fun running -> Running.end_ running 237 "cursor was killed") c.busy;
   remove t c
 
-let add t ~id ~ns ~owner ?session ?transaction ?(no_timeout = false) ?(left = infinity) source =
-  let bytes = match source with Ready { rest } -> List.fold_left (fun n doc -> n + String.length doc) 0 rest | Found _ | Piped _ | Changes _ -> 0 in
+let add t ~id ~ns ~owner ?session ?transaction ?snapshot ~asked ?(no_timeout = false) ?(left = infinity) source =
+  let bytes = match source with Ready { rest } -> List.fold_left (fun n doc -> n + String.length doc) 0 rest | Found _ | Piped _ | Tail _ | Changes _ -> 0 in
   (* a statement that is done again has the cursor that it had *)
   Option.iter (remove t) (Hashtbl.find_opt t.table id);
   if count t >= most then Refused.refuse 146 "there are %d open cursors, and no more are possible" most;
   if t.bytes + bytes > most_bytes then Refused.refuse 146 "the results that open cursors keep are too large in all";
   t.bytes <- t.bytes + bytes;
   Hashtbl.replace t.table id
-    { id; ns; owner; session; transaction; source; bytes; no_timeout; left; used = Unix.gettimeofday (); busy = None }
+    { id; ns; owner; session; transaction; snapshot; asked; source; bytes; no_timeout; left; used = Unix.gettimeofday (); busy = None }
 
 (* ---- using one ----------------------------------------------------------------------------------------- *)
 

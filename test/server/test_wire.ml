@@ -7,16 +7,9 @@ let int32 n = let b = Bytes.create 4 in Bytes.set_int32_le b 0 (Int32.of_int n);
 let request ?(id = 1) command = Frame.request ~id (d (command @ [ ("$db", s "t") ]))
 let ping ?(more = []) id = request ~id (("ping", i 1) :: more)
 
-type socket = { write : string -> unit; from : Eio.Buf_read.t; close : unit -> unit }
-
-let socket server =
-  let flow = server.socket () in
-  { write = (fun bytes -> Eio.Flow.copy_string bytes flow); from = Eio.Buf_read.of_flow flow ~max_size:(100 * 1024 * 1024); close = (fun () -> Eio.Flow.close flow) }
-
 (* the number of the message that is answered, and the answer *)
 let answer t =
-  let head = Eio.Buf_read.take 4 t.from in
-  let whole = head ^ Eio.Buf_read.take (Frame.length (Bytes.of_string head) 0 - 4) t.from in
+  let whole = message t in
   match (Frame.parse whole).command with
   | Ok answer -> (Int32.to_int (String.get_int32_le whole 8), answer)
   | Error (_, why) -> fail why

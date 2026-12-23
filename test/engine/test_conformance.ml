@@ -56,11 +56,35 @@ let%test_unit "what an index refuses" =
       let fresh () = incr n; Engine.collection db (Printf.sprintf "c%d" !n) in
       compare (Answers.ask "indexes" (Answers.indexes (kind db) ~fresh)))
 
-let%test_unit "places" = everywhere "places" [] "geo" ~only:(fun kind -> kind = "without an index") Answers.find
+let%test_unit "places" =
+  let sphere = s "2dsphere" and plane = s "2d" in
+  let ask what ?(all = false) indexes =
+    with_db (fun db ->
+        let c = filled db "places" ~indexes:(List.map (fun keys -> (false, keys)) indexes) in
+        (* mongod had an index of each kind when it was asked, and what is near needs one *)
+        let counts (r : Answers.row) = all || r.burrow <> "refused with 291" in
+        Option.iter (fun why -> fail (what ^ ": " ^ why)) (Answers.differences (List.filter counts (Answers.ask "geo" (Answers.find (kind db) c)))))
+  in
+  ask "without an index" [];
+  ask "with an index of each kind" [ [ ("at", sphere) ]; [ ("p", plane) ] ] ~all:true;
+  ask "with other fields behind" [ [ ("at", sphere); ("_id", down); ("p", sphere) ]; [ ("p", plane); ("_id", up) ] ] ~all:true;
+  ask "with other fields before" [ [ ("_id", up); ("at", sphere) ] ]
+
+let%test_unit "matching" = everywhere "values" [ "a" ] "matching" Answers.matching
 let%test_unit "update" = with_db (fun db -> compare (Answers.ask "update" (Answers.update (kind db) (Engine.collection db "u"))))
 
 let%test_unit "aggregate" =
   everywhere "docs" [ "age"; "name"; "tags" ] "aggregate" ~only:(fun kind -> kind = "without an index" || kind = "with an index") Answers.aggregate
+
+let%test_unit "stages" =
+  with_db (fun db ->
+      let others = filled db "others" in
+      let collection name =
+        let c = Engine.collection db name in
+        if Engine.count db c all = 0 then filled db name else c
+      in
+      compare (Answers.ask "stages" (Answers.aggregate_of (kind db) collection));
+      ignore (others : Engine.collection))
 
 let%test_unit "$out and $merge" =
   with_db (fun db ->

@@ -1,0 +1,137 @@
+/* A database file as Burrow has it open: the environment of LMDB, and what is added to it. */
+
+#ifndef BURROW_ENV_H
+#define BURROW_ENV_H
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <sys/uio.h>
+
+#include "disk.h"
+#include "lmdb.h"
+#include "lock.h"
+
+/* A state of the database is what a transaction leaves behind: the meta page that everything in it is reached from. Whether
+   a file has this state is told by the number of the file, and by a sum over the first pages of the two trees. */
+enum { BURROW_META = 136 };
+typedef struct {
+  uint64_t id; /* the number of the transaction, never 0 */
+  uint64_t file, roots;
+  unsigned char meta[BURROW_META];
+} burrow_state;
+
+/* What the processes that have the file open share: the first page of sync.mdb. */
+typedef struct {
+  char run[BURROW_RUN]; /* when the rest was written; see [burrow_disk_run] */
+  burrow_lock_word readers, writer, recorder;
+  _Atomic uint32_t syncs;       /* somebody wants to be safe from a power failure */
+  _Atomic uint32_t error;       /* what the disk said when it failed; nothing is written any more */
+  _Atomic uint64_t synced;      /* the last state that is on the disk, and recorded there */
+  _Atomic uint64_t recorded[2]; /* the states that a power failure may lead back to */
+} burrow_shared;
+
+typedef struct { uint64_t page, by; } burrow_birth;
+
+typedef struct {
+  MDB_env *lmdb;
+  char *dir;
+  int syncs;
+
+  /* map.c */
+  size_t most; /* bytes that the file can grow to */
+  pthread_mutex_t enlarging;
+  struct iovec outgrown[24]; /* each at least twice as large as the one before it */
+  int outgrowns;
+
+  /* lmdb.c and pages.c */
+  burrow_shared *shared;
+  burrow_lock readers, writer;
+  burrow_disk *disk;
+  burrow_birth *births; /* which transaction wrote a page, for pages written lately */
+  uint64_t looked_at;   /* what was freed up to this transaction was looked through */
+  uint64_t held_back;   /* how many transactions found a reader of an older state */
+
+  /* syncer.c */
+  int file; /* sync.mdb */
+  burrow_lock recorder;
+  pthread_mutex_t mutex; /* over all that follows */
+  pthread_cond_t wake, done;
+  pthread_t thread;
+  enum { NONE, RUNNING, OVER /* it ended by itself, and is to be joined */ } life;
+  int asleep, stop;
+  int writing, pinned;
+  MDB_txn *pin, *next;
+  uint64_t written; /* the last transaction of this process */
+  uint64_t wanted;  /* the last one that somebody waits for */
+} burrow_env;
+
+/* An int that comes back is 0, an errno or a number of LMDB. */
+
+/* ---- map.c ---- */
+
+/* To be called before something is written: from then on there are addresses for as much again as the file has. */
+void burrow_make_room(MDB_txn *);
+
+/* ---- pages.c ---- */
+
+/* The file can grow to [most] bytes. */
+int burrow_open(const char *dir, size_t most, unsigned max_dbs, unsigned max_readers, int syncs, burrow_env **);
+
+/* It is closed also if something comes back: then what was written last is not saved. */
+int burrow_close(burrow_env *);
+
+/* Into an existing directory. The copy is on the disk when it is done. */
+int burrow_copy(burrow_env *, const char *dir, int compact);
+
+/* EBUSY if it would have to wait and is not to: for another process, or for the disk. */
+int burrow_begin_write(burrow_env *, int wait, MDB_txn **);
+
+/* Whatever comes back, the transaction is over. [id] is its number, or 0 if it wrote nothing: then the next one has it. */
+int burrow_commit(MDB_txn *, uint64_t *id);
+
+/* any transaction, also one that reads, or a child */
+void burrow_abort(MDB_txn *);
+
+/* A transaction that reads, new or used again. */
+int burrow_begin_read(burrow_env *, MDB_txn **);
+
+uint64_t burrow_newest(burrow_env *);
+
+/* Keeps the pages of all states from [id] on, as a reader would. The transaction is one that was reset; 0 lets go. */
+void burrow_pin(MDB_txn *, uint64_t id);
+
+void burrow_state_of(MDB_txn *reader, burrow_state *);
+int burrow_state_fits(int data, const burrow_state *);
+int burrow_state_restore(int data, const burrow_state *);
+
+/* The first state of a new file; and whether one has none yet. */
+int burrow_state_begin(int data);
+int burrow_state_none(int data);
+
+/* 64 bits of FNV-1a, begun with [BURROW_SUM] */
+#define BURROW_SUM 0xcbf29ce484222325u
+uint64_t burrow_sum(uint64_t sum, const void *data, size_t size);
+
+/* ---- syncer.c ---- */
+
+/* One process at a time opens or closes the file. If it is killed meanwhile, the next one begins anew. */
+int burrow_syncer_enter(burrow_env *);
+void burrow_syncer_leave(burrow_env *);
+
+/* Between the two. [first]: nobody else has the file open. Every process has the byte of its number locked in the file
+   [locks]. That is [me], and not always the one that the system gave it. */
+int burrow_syncer_open(burrow_env *, int locks, uint32_t me, int first);
+void burrow_syncer_close(burrow_env *);
+
+/* Around each transaction that writes, inside of the writer's lock; [id] is 0 if it left nothing. */
+int burrow_syncer_begin(burrow_env *, uint64_t newest, int wait);
+void burrow_syncer_end(burrow_env *, uint64_t id);
+
+/* until this state is on the disk */
+int burrow_syncer_wait(burrow_env *, uint64_t id);
+
+/* Saves what this process has written, and ends its thread. */
+int burrow_syncer_stop(burrow_env *);
+
+#endif

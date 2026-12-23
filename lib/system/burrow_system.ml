@@ -131,7 +131,13 @@ let offset z at =
     let rec go lo hi = if hi - lo <= 1 then z.offsets.(lo) else let mid = (lo + hi) / 2 in if at >= z.changes.(mid) then go mid hi else go lo mid in
     go 0 n
 
-let folders = [ "/usr/share/zoneinfo"; "/usr/lib/zoneinfo"; "/usr/share/lib/zoneinfo"; "/etc/zoneinfo" ]
+let folders = ref [ "/usr/share/zoneinfo"; "/usr/lib/zoneinfo"; "/usr/share/lib/zoneinfo"; "/etc/zoneinfo" ]
+let look_in folder = folders := folder :: !folders
+
+(* the disk of a Mac does not tell "europe" from "Europe", but MongoDB does *)
+let rec is_spelled folder = function
+  | [] -> true
+  | part :: rest -> Array.mem part (Sys.readdir folder) && is_spelled (Filename.concat folder part) rest
 
 let read name =
   (* the name comes with a query: nothing but Region/City *)
@@ -140,10 +146,11 @@ let read name =
   else
     List.find_map
       (fun folder ->
-        match In_channel.with_open_bin (Filename.concat folder name) In_channel.input_all with
-        | s -> ( match parse s with z -> Some z | exception (No | Invalid_argument _) -> None)
-        | exception Sys_error _ -> None)
-      folders
+        try
+          if not (is_spelled folder (String.split_on_char '/' name)) then None
+          else Some (parse (In_channel.with_open_bin (Filename.concat folder name) In_channel.input_all))
+        with Sys_error _ | No | Invalid_argument _ -> None)
+      !folders
 
 (* a zone is read once *)
 let known : (string * file) list Atomic.t = Atomic.make []
@@ -159,7 +166,7 @@ let zone name =
   in
   Option.map
     (fun z ms ->
-      let seconds = Int64.to_int (Int64.div (if ms < 0L then Int64.sub ms 999L else ms) 1000L) in
+      let seconds = Int64.to_int (if ms < 0L then Int64.pred (Int64.div (Int64.succ ms) 1000L) else Int64.div ms 1000L) in
       Int64.of_int (1000 * offset z seconds))
     zone
 
@@ -167,4 +174,5 @@ let now () = Int64.of_float (Unix.gettimeofday () *. 1000.)
 
 let install () =
   Calendar.zones := zone;
-  Calendar.now := now
+  Calendar.now := now;
+  Pattern.categories := Unicode.category

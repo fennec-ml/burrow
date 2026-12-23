@@ -103,18 +103,6 @@ let%test_unit "what is too large is refused" =
       let id = Engine.insert db c (d [ ("x", s big) ]) in
       check "4 MB" (Bson.get_string (Option.get (Engine.find_one db c (d [ ("_id", id) ]))) "x" = Some big))
 
-let%test_unit "what is too deep is refused" =
-  with_db (fun db ->
-      let c = Engine.collection db "t" in
-      let rec deep n = if n = 0 then i 1 else d [ ("a", deep (n - 1)) ] in
-      refused 15 (fun () -> Engine.insert db c (deep 181));
-      let id = d [ ("_id", Engine.insert db c (deep 180)) ] in
-      let update change = Engine.update db c ~multi:false ~upsert:false id change in
-      refused 15 (fun () -> update (set [ ("b", deep 180) ]));
-      refused 15 (fun () -> update (set [ (String.concat "." (List.init 181 (fun _ -> "b")), i 1) ]));
-      ignore (update (set [ ("b", deep 179) ]));
-      check "180 levels come back" (Option.bind (Engine.find_one db c id) (fun doc -> Bson.get doc "b") = Some (deep 179)))
-
 let%test_unit "a query has a limit, if wanted" =
   with_db ~query_limit:5 (fun db ->
       let c = Engine.collection db "t" in

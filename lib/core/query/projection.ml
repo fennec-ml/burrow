@@ -42,7 +42,7 @@ let rec insert ~meets { nodes; _ } path node =
 
 type reading = {
   stage : bool;  (* of $project, which has neither [$elemMatch] nor [a.$], and no [$slice] of its own *)
-  vars : Expr.vars option;
+  compute : Bson.t -> Bson.t -> Bson.t;
   mutable chosen : tree;
   mutable stay : bool option;  (* the other fields, once a field has told *)
   mutable cut : (string list * cut) list;
@@ -61,7 +61,7 @@ let has_matched r = List.exists (fun (_, cut) -> cut = Matched) r.cut
 
 (* a double loses its fraction and a decimal is rounded; no array has more than a billion elements *)
 let count (v : Bson.t) =
-  let whole = match v with Decimal128 _ -> Some Decimal.(to_float (round `Even ~places:0 (Bson.decimal v))) | _ -> Bson.as_float v in
+  let whole = match v with Decimal128 _ -> Some Decimal.(to_float (rescale `Even ~places:0 (Bson.decimal v))) | _ -> Bson.as_float v in
   Option.map (fun f -> if Float.is_nan f then 0 else int_of_float (Float.min 1e9 (Float.max (-1e9) f))) whole
 
 let slice (v : Bson.t) =
@@ -103,7 +103,7 @@ let sliced r path operand =
   r.cut <- (path, cut) :: r.cut
 
 let operator r path op operand =
-  let compute () = Compute (Expr.run (Expr.compile ?vars:r.vars (Document [ (op, operand) ]))) in
+  let compute () = Compute (r.compute (Document [ (op, operand) ])) in
   let expression () =
     if not (exists op) then refuse 31325 "Unknown expression %s" op;
     if r.stay = Some true then refuse 31252 "Cannot use expression other than $meta in exclusion projection";
@@ -135,12 +135,14 @@ let rec field r before (name, (v : Bson.t)) =
     put r path (Tree empty);
     List.iter (field r path) fields
   | v ->
-    let value = Expr.compile ?vars:r.vars v in
-    put r (path ()) (Compute (Expr.run value));
+    let value = r.compute v in
+    put r (path ()) (Compute value);
     tells r false ~else_:31310 "Cannot use an expression in an exclusion"
 
-let read ~stage ?vars fields =
-  let r = { stage; vars; chosen = empty; stay = None; cut = []; id = false; element = false } in
+let computed ?vars ?late e = Expr.run (Expr.compile ?vars ?late e)
+
+let read ~stage ?vars ?late fields =
+  let r = { stage; compute = computed ?vars ?late; chosen = empty; stay = None; cut = []; id = false; element = false } in
   List.iter (field r []) fields;
   let others = match r.stay with Some stay -> stay | None -> not (r.id || (r.element && r.cut = [])) in
   let tree = if others || find "_id" r.chosen.nodes <> None then r.chosen else tree (("_id", Keep) :: r.chosen.nodes) in
@@ -154,10 +156,10 @@ let compile ?vars (spec : Bson.t) =
   | Document fields -> read ~stage:false ?vars fields
   | _ -> refuse 14 "BSON field 'projection' is the wrong type '%s', expected type 'object'" (Schema.type_name spec)
 
-let project ?vars (spec : Bson.t) =
+let project ?vars ?late (spec : Bson.t) =
   match spec with
   | Document [] -> refuse 51272 "projection specification must have at least one field"
-  | Document fields -> read ~stage:true ?vars fields
+  | Document fields -> read ~stage:true ?vars ?late fields
   | _ -> refuse 15969 "$project specification must be an object"
 
 let remove names = read ~stage:true (List.map (fun name -> (name, Bson.Bool false)) names)
@@ -190,11 +192,11 @@ let leaves fields =
   List.iter (fun (name, v) -> nested (Path.names name) v) fields;
   List.rev !found
 
-let add_fields ?vars (spec : Bson.t) =
+let add_fields ?vars ?late (spec : Bson.t) =
   match spec with
   | Document fields ->
     let leaves = leaves fields in
-    let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (Expr.run (Expr.compile ?vars v)) in
+    let node path v = if List.exists (fun (other, _) -> below path other) leaves then Tree empty else Compute (computed ?vars ?late v) in
     { none with tree = List.fold_left (fun tree (path, v) -> insert ~meets:ignore tree path (node path v)) empty leaves }
   | _ -> refuse 40272 "$addFields specification stage must be an object, got %s" (Schema.type_name spec)
 

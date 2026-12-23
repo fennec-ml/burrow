@@ -2,12 +2,12 @@ exception Unreachable = Burrow_db.Driver.Unreachable
 
 let unreachable why = raise (Unreachable { why; maybe_done = false })
 
-type time = int * int
+type time = int
 type t = { pool : Raw.pool; ask : (Raw.inbox -> int -> Raw.job) -> Raw.outcome; time : time Atomic.t }
 type kind = Raw.kind = Plain | Read | Primary | Write | Once | News
 type fields = (string * Bson.t) list
 
-let never = (0, 0)
+let never = 0
 
 (* a program that ends does not wait for a server that does not answer *)
 let patience = 2.
@@ -31,8 +31,12 @@ let connect ~sw address =
 (* ---- answers ------------------------------------------------------------------------------------- *)
 
 let time t = Atomic.get t.time
-let stamp d field = match Bson.get d field with Some (Timestamp { t; i }) -> (t, i) | _ -> never
-let timestamp (t, i) : Bson.t = Timestamp { t; i }
+
+(* seconds, and which one it was in that second *)
+let bits = 30
+let moment t i = (t lsl bits) lor min i ((1 lsl bits) - 1)
+let stamp d field = match Bson.get d field with Some (Timestamp { t; i }) -> moment t i | _ -> never
+let timestamp time : Bson.t = Timestamp { t = time lsr bits; i = time land ((1 lsl bits) - 1) }
 
 let rec heard t now =
   let before = Atomic.get t.time in

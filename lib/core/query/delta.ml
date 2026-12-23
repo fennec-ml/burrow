@@ -19,13 +19,10 @@ let elements ?length l : t =
 
 (* ---- between two documents --------------------------------------------------------------------- *)
 
-(* the bytes of a value, without those of the document around it *)
-let size v = String.length (Codec.encode (Document [ ("", v) ])) - 7
-
 (* What changed inside is told if that is shorter than the new value. *)
 let rec value (before : Bson.t) (after : Bson.t) =
   let within = match (before, after) with Document a, Document b -> Some (documents a b) | Array a, Array b -> Some (arrays a b) | _ -> None in
-  match within with Some t when size t < size after -> Within t | _ -> Is after
+  match within with Some t when Codec.length t < Codec.length after -> Within t | _ -> Is after
 
 (* The fields that both have in the same order stay. Another one is gone, and new again if it is behind them now. *)
 and documents before after =
@@ -50,7 +47,7 @@ and arrays before after =
 (* A document of the log with changes in it has 15 bytes more than one with a document. *)
 let between ~before ~after =
   let t = documents (Bson.fields before) (Bson.fields after) in
-  if size t + 15 < size after then Some t else None
+  if Codec.length t + 15 < Codec.length after then Some t else None
 
 (* ---- done again ----------------------------------------------------------------------------------- *)
 

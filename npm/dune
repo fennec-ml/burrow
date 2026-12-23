@@ -1,0 +1,16 @@
+; The package is the directory that this makes: `npm pack` in _build/default/npm takes from it what package.json names.
+
+(copy_files engine/engine.js)
+
+(copy_files ../LICENSE)
+
+(alias
+ (name package)
+ (deps
+  package.json
+  README.md
+  LICENSE
+  (glob_files *.js)
+  (glob_files *.d.ts)
+  (glob_files lite/*.js)
+  (glob_files lite/*.d.ts)))

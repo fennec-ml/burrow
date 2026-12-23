@@ -2,7 +2,7 @@ open Refused
 
 (* lib/raw/sort.c reads these *)
 type field = { name : string; path : Path.t; dir : int }
-type t = { fields : field list; paths : Path.t list; backwards : bool }
+type t = { fields : field list; paths : Path.t list; backwards : bool; natural : bool; whole : bool }
 
 let direction name (v : Bson.t) =
   match v with
@@ -17,9 +17,14 @@ let direction name (v : Bson.t) =
     | None when not (Num.is_number v) -> refuse 15974 "Illegal key in $sort specification: %s: %s" name (Bson.to_string v)
     | _ -> refuse 15975 "$sort key ordering must be 1 (for ascending) or -1 (for descending)")
 
-let make ?(backwards = false) fields = { fields; paths = List.map (fun f -> f.path) fields; backwards }
+(* In a collection an _id is no array. Where a stage makes one of it, an order by nothing else does not look into it. *)
+let make ?(alone = true) ?(natural = false) ?(backwards = false) fields =
+  let whole = alone && match fields with [ { name; _ } ] -> name = "_id" | _ -> false in
+  { fields; paths = List.map (fun f -> f.path) fields; backwards; natural; whole }
 
-let compile (spec : Bson.t) =
+let none = make []
+
+let compile ?alone (spec : Bson.t) =
   let field fields (name, v) =
     if List.exists (fun f -> f.name = name) fields then refuse 7472500 "$sort key must not contain duplicate keys: '%s'" name;
     let dir = direction name v in
@@ -28,19 +33,22 @@ let compile (spec : Bson.t) =
   in
   match spec with
   | Document fields when List.compare_length_with fields 32 > 0 -> refuse 13103 "too many compound keys"
-  | Document fields -> make (List.rev (List.fold_left field [] fields))
+  | Document fields -> make ?alone (List.rev (List.fold_left field [] fields))
   | _ -> refuse 15973 "the $sort key specification must be an object"
+
+let of_top spec = make ~alone:false (List.map (fun f -> { f with path = Path.unnumbered f.path }) (compile spec).fields)
 
 let of_find (spec : Bson.t) =
   match spec with
-  | Document [ ("$natural", v) ] when Bson.as_float v = Some 1. -> make []
-  | Document [ ("$natural", v) ] when Bson.as_float v = Some (-1.) -> make ~backwards:true []
+  | Document [ ("$natural", v) ] when Bson.as_float v = Some 1. -> make ~natural:true []
+  | Document [ ("$natural", v) ] when Bson.as_float v = Some (-1.) -> make ~natural:true ~backwards:true []
   | Document l when List.mem_assoc "$natural" l -> refuse 2 "$natural sort cannot be set to a value other than -1 or 1, nor have other fields beside it"
   | Document _ -> compile spec
   | _ -> refuse 14 "Expected field sort to be of type object"
 
 let fields t = List.map (fun f -> (f.name, f.dir)) t.fields
 let backwards t = t.backwards
+let natural t = t.natural
 
 (* nothing else sorts before null but MinKey *)
 let compare_values (a : Bson.t) (b : Bson.t) =
@@ -57,10 +65,12 @@ let compare_keys t a b =
   go t.fields a b
 
 let key t doc =
-  match Path.tuples ~parallel:2 t.paths doc with
-  | [ key ] -> key
-  | first :: others -> List.fold_left (fun best key -> if compare_keys t key best < 0 then key else best) first others
-  | [] -> []
+  if t.whole then [ Option.value ~default:Bson.Null (Bson.get doc "_id") ]
+  else
+    match Path.tuples ~parallel:2 t.paths doc with
+    | [ key ] -> key
+    | first :: others -> List.fold_left (fun best key -> if compare_keys t key best < 0 then key else best) first others
+    | [] -> []
 
 let keys t doc = List.map2 (fun v f -> (v, f.dir < 0)) (key t doc) t.fields
 let compare t a b = compare_keys t (key t a) (key t b)

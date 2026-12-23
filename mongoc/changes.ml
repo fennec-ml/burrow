@@ -1,0 +1,280 @@
+type feed = {
+  live : Live.t;
+  mutable watched : bool; (* the open stream has it *)
+  mutable unused : float; (* since when nobody observes it *)
+  mutable written : Client.time; (* when this program last wrote to it *)
+  mutable fences : (Client.time * (unit -> unit)) list; (* the latest first *)
+}
+
+type t = {
+  client : Client.t;
+  db : string;
+  lock : Mutex.t;
+  feeds : (string, feed) Hashtbl.t;
+  mutable waiting : (unit, exn) result Eio.Promise.u list; (* for a stream with their collection *)
+  bell : unit Eio.Stream.t; (* rings when somebody waits *)
+  mutable heard : Client.time; (* all until then has been told *)
+  mutable exact : bool; (* the server reads as of a given time *)
+}
+
+let locked t f = Mutex.protect t.lock f
+
+(* ---- the stream ------------------------------------------------------------------------------------- *)
+
+(* How long the server waits for a change before it answers that there is none, in ms. *)
+let patience = 1000
+
+(* Before something that failed is tried again, in s. *)
+let pause = 0.5
+
+(* A collection nobody observes any more stays in the stream for a while, for opening it anew has a price too. *)
+let keep = 60.
+
+(* How many changes wait for an observer who takes his time. After that his queries are read again when he is done. *)
+let most = 10_000
+
+let str s = Bson.String s
+
+(* Without what no observer looks at, the list of changed fields above all. A collection can also get the name of another. *)
+let stages names : Bson.t list =
+  let concerns field = Bson.Document [ (field, Document [ ("$in", Array (List.map str names)) ]) ] in
+  let fields = [ "operationType"; "ns"; "to"; "documentKey"; "fullDocument"; "clusterTime" ] in
+  [ Document [ ("$match", Document [ ("$or", Array [ concerns "ns.coll"; concerns "to.coll" ]) ]) ];
+    Document [ ("$project", Document (List.map (fun f -> (f, Bson.Int 1)) fields)) ] ]
+
+let open_stream t names ~after =
+  let options = ("fullDocument", str "updateLookup") :: (match after with Some token -> [ ("startAfter", token) ] | None -> []) in
+  Client.ask_there (Client.any t.client) News ~db:t.db
+    [ ("aggregate", Int 1); ("pipeline", Array (Document [ ("$changeStream", Document options) ] :: stages names)); ("cursor", Document []);
+      ("readConcern", Document [ ("level", str "majority") ]) ]
+
+(* What it means for the collection, if anything: when a document is gone by the time it is looked up, that is what comes next. *)
+let news event ~at =
+  let id = Option.bind (Bson.get event "documentKey") (fun key -> Bson.get key "_id") in
+  let written is_new after = Option.map (fun id -> Live.Written { at; id; place = Observer.nowhere; is_new; before = None; after }) id in
+  match (Bson.get_string event "operationType", Bson.get event "fullDocument") with
+  | Some "insert", (Some (Document _) as doc) -> written true doc
+  | Some ("update" | "replace"), (Some (Document _) as doc) -> written false doc
+  | Some ("insert" | "update" | "replace"), _ -> None
+  | Some "delete", _ -> written false None
+  | _ -> Some (Again at)
+
+let feeds_of t event =
+  let name field = Option.bind (Bson.get event field) (fun ns -> Bson.get_string ns "coll") in
+  List.filter_map (Hashtbl.find_opt t.feeds) (List.filter_map name [ "ns"; "to" ])
+
+let enqueue feed ~at news = Fanout.enqueue_or (Live.fan feed.live) ~most ~instead:(Live.Again at) news
+
+(* One collection with a slow query does not hold up the others. *)
+let pump ~sw feeds = List.iter (fun feed -> Eio.Fiber.fork ~sw (fun () -> Fanout.pump (Live.fan feed.live))) feeds
+
+let deliver t ~sw events =
+  let one told event =
+    let at = Client.stamp event "clusterTime" in
+    match news event ~at with
+    | None -> told
+    | Some news ->
+      let feeds = feeds_of t event in
+      List.iter (fun feed -> enqueue feed ~at news) feeds;
+      List.filter (fun feed -> not (List.memq feed told)) feeds @ told
+  in
+  pump ~sw (locked t (fun () -> List.fold_left one [] events))
+
+(* The stream begins only now, so all is read again. *)
+let all_again t ~sw ~at =
+  pump ~sw
+    (locked t (fun () ->
+         let feeds = Hashtbl.fold (fun _ feed all -> feed :: all) t.feeds [] in
+         List.iter (fun feed -> enqueue feed ~at (Live.Again at)) feeds;
+         feeds))
+
+let come_to t at =
+  let due =
+    locked t (fun () ->
+        t.heard <- max t.heard at;
+        let open_fences feed due =
+          let rest, ready = List.partition (fun (until, _) -> until > t.heard) feed.fences in
+          feed.fences <- rest;
+          List.rev_map (fun (_, run) -> (feed, run)) ready @ due
+        in
+        Hashtbl.fold (fun _ feed due -> if List.is_empty feed.fences then due else open_fences feed due) t.feeds [])
+  in
+  List.iter (fun (feed, run) -> Fanout.on_drained (Live.fan feed.live) run) due
+
+let forget_unused t =
+  let now = Unix.gettimeofday () in
+  locked t (fun () ->
+      let old = Hashtbl.fold (fun name f old -> if Fanout.count (Live.fan f.live) = 0 && f.unused +. keep < now then name :: old else old) t.feeds [] in
+      List.iter (Hashtbl.remove t.feeds) old;
+      old <> [])
+
+(* Where the stream has come to. A place from where it did not get on is not a good one to begin at. *)
+type place = { mutable token : Bson.t option; mutable moved : bool }
+
+let move place token =
+  if token <> place.token then begin
+    place.token <- token;
+    place.moved <- true
+  end
+
+(* A token begins with its time. *)
+let time_of_token token =
+  match Option.bind token (fun token -> Bson.get_string token "_data") with
+  | Some data when String.length data >= 18 && String.starts_with ~prefix:"82" data -> (
+    let number from = int_of_string_opt ("0x" ^ String.sub data from 8) in
+    match (number 2, number 10) with Some seconds, Some i -> Client.moment seconds i | _ -> Client.never)
+  | _ -> Client.never
+
+let rec last = function [] -> None | [ event ] -> Some event | _ :: events -> last events
+
+(* Reads until there are more collections to watch, or fewer. *)
+let follow t ~sw place first =
+  let rec go name (answer, rest) =
+    let id, events, coll = Client.cursor answer name in
+    deliver t ~sw events;
+    let token = Option.bind (Bson.get answer "cursor") (fun c -> Bson.get c "postBatchResumeToken") in
+    if token <> None then move place token;
+    (* All changes of a transaction have one time, and need not come in one answer. If this one ends with an event and not behind it,
+       it is asked at once whether that was all. *)
+    let is_all = match last events with Some event -> Bson.get event "_id" <> token | None -> true in
+    let at = time_of_token token in
+    come_to t (if is_all then at else at - 1);
+    Option.iter (more id coll ~patience:(if is_all then patience else 1)) rest
+  and more id coll ~patience rest =
+    let command = [ ("getMore", Bson.Int64 id); ("collection", str coll); ("maxTimeMS", Int patience) ] in
+    if forget_unused t then Client.leave rest
+    else
+      match Eio.Fiber.first (fun () -> Some (Client.ask_there rest News ~db:t.db command)) (fun () -> Eio.Stream.take t.bell; None) with
+      | Some next -> go "nextBatch" next
+      | None -> ()
+  in
+  go "firstBatch" first
+
+let tell waiting result = List.iter (fun u -> Eio.Promise.resolve u result) waiting
+
+let rec run t ~sw place =
+  let names, waiting =
+    locked t (fun () ->
+        let waiting = t.waiting in
+        t.waiting <- [];
+        while Eio.Stream.take_nonblocking t.bell <> None do () done;
+        (Hashtbl.fold (fun name _ all -> name :: all) t.feeds [], waiting))
+  in
+  let opened () =
+    locked t (fun () -> List.iter (fun n -> Option.iter (fun f -> f.watched <- true) (Hashtbl.find_opt t.feeds n)) names);
+    tell waiting (Ok ())
+  in
+  if names = [] then begin
+    opened ();
+    place.token <- None;
+    Eio.Stream.take t.bell
+  end
+  else begin
+    let resumed = place.token <> None in
+    match open_stream t names ~after:place.token with
+    | (answer, _) as first -> (
+      if not resumed then begin
+        let at = Client.stamp answer "operationTime" in
+        all_again t ~sw ~at;
+        come_to t at
+      end;
+      opened ();
+      try follow t ~sw place first with
+      | Client.Unreachable _ -> ()
+      | Query.Refused.Refused _ -> if place.moved then place.moved <- false else place.token <- None)
+    | exception Query.Refused.Refused _ when resumed ->
+      (* the server does not remember that far back *)
+      place.token <- None;
+      locked t (fun () -> t.waiting <- waiting @ t.waiting)
+    | exception ((Client.Unreachable _ | Query.Refused.Refused _) as e) ->
+      tell waiting (Error e);
+      Eio_unix.sleep pause
+  end;
+  run t ~sw place
+
+let create ~sw client ~db =
+  let t =
+    { client; db; lock = Mutex.create (); feeds = Hashtbl.create 16; waiting = []; bell = Eio.Stream.create max_int; heard = Client.never; exact = true }
+  in
+  Eio.Fiber.fork_daemon ~sw (fun () -> Eio.Switch.run ~name:"live" (fun sw -> run t ~sw { token = None; moved = false }));
+  t
+
+(* ---- observers ----------------------------------------------------------------------------------------- *)
+
+(* How many queries of a collection are read at the same time, when all have to be. *)
+let at_once = 16
+
+let failed = function Client.Unreachable _ | Query.Refused.Refused _ -> Eio_unix.sleep pause; true | _ -> false
+
+let new_feed () =
+  let live = Live.create ~remember:true ~each:(Eio.Fiber.List.iter ~max_fibers:at_once (fun f -> f ())) ~failed () in
+  { live; watched = false; unused = 0.; written = Client.never; fences = [] }
+
+(* From any domain. *)
+let feed t name =
+  let feed, opened =
+    locked t (fun () ->
+        let feed =
+          match Hashtbl.find_opt t.feeds name with
+          | Some f -> f
+          | None -> let f = new_feed () in Hashtbl.replace t.feeds name f; f
+        in
+        feed.unused <- Unix.gettimeofday ();
+        if feed.watched then (feed, None)
+        else begin
+          let opened, u = Eio.Promise.create () in
+          t.waiting <- u :: t.waiting;
+          Eio.Stream.add t.bell ();
+          (feed, Some opened)
+        end)
+  in
+  match Option.map Eio.Promise.await opened with
+  | None | Some (Ok ()) -> feed
+  | Some (Error e) ->
+    locked t (fun () -> if not feed.watched then Hashtbl.remove t.feeds name);
+    raise e
+
+(* What was committed until that time and nothing later: so what a change stream tells of is in it, or not, by its time. Nor can it
+   be rolled back when another server takes over. One that does not read like this, such as ours, reads what there is by now. *)
+let rec documents t command ~at =
+  let concern level field = [ ("readConcern", Bson.Document [ ("level", str level); (field, Client.timestamp at) ]) ] in
+  let find concern = Client.all (Client.any t.client) Read ~db:t.db (command @ concern) in
+  if at = Client.never then find []
+  else if not t.exact then find (concern "majority" "afterClusterTime")
+  else
+    try find (concern "snapshot" "atClusterTime")
+    with Query.Refused.Refused (72, _) ->
+      t.exact <- false;
+      documents t command ~at
+
+let rec read t command =
+  let at = Client.time t.client in
+  match documents t command ~at with
+  | docs -> (at, List.map (fun doc -> (Observer.nowhere, doc)) docs)
+  | exception Query.Refused.Refused ((239 | 246), _) -> read t command (* too long ago by now *)
+
+let until_stopped t feed stop () = stop (); locked t (fun () -> feed.unused <- Unix.gettimeofday ())
+
+let observe t name ~command q tell =
+  let feed = feed t name in
+  let read asked = let command = command asked in fun () -> read t command in
+  (* others who observe the same can tell a newcomer what is there, if they have heard of what this program wrote *)
+  let known at = Fanout.is_quiet (Live.fan feed.live) && feed.written <= max at t.heard in
+  until_stopped t feed (Live.observe feed.live ~known ~read q tell)
+
+let watch t name tell =
+  let feed = feed t name in
+  until_stopped t feed (Live.watch feed.live ~after:(Client.time t.client) tell)
+
+let wrote t name ~at = locked t (fun () -> Option.iter (fun feed -> feed.written <- max at feed.written) (Hashtbl.find_opt t.feeds name))
+
+let fence t name run =
+  let found =
+    locked t (fun () ->
+        match Hashtbl.find_opt t.feeds name with
+        | Some feed when Fanout.count (Live.fan feed.live) = 0 -> `Nobody
+        | Some feed when feed.written > t.heard -> feed.fences <- (feed.written, run) :: feed.fences; `Waits
+        | Some feed -> `Told (Live.fan feed.live)
+        | None -> `Nobody)
+  in
+  match found with `Waits -> () | `Told fan -> Fanout.on_drained fan run | `Nobody -> run ()

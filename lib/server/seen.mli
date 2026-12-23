@@ -1,0 +1,28 @@
+(** What is seen of a command while it is done, for those who are told about it afterwards: the profiler, the log of what was slow, and
+    the counts of how often each index is used. *)
+
+open Burrow
+
+type statement = {
+  index : int;  (** which one of the command *)
+  effort : Effort.t;
+  seconds : float;
+  result : (Retries.result, Answer.error) result;
+}
+
+type t
+
+val start : ?stages:bool -> each:bool -> unit -> t
+(** @param stages see {!Effort.make}
+    @param each every statement of an [update] or a [delete] is to be told of by itself *)
+
+val effort : t -> Effort.t
+(** Of the whole command, or of the statement that is being done. *)
+
+val efforts : t -> Effort.t list
+
+val statement : t -> int -> (unit -> (Retries.result, Answer.error) result) -> (Retries.result, Answer.error) result
+(** Does one that has this place in the command. One that is done again, for others were faster, counts once. *)
+
+val statements : t -> statement list
+(** In their order. *)

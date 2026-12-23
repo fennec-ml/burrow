@@ -454,6 +454,12 @@
 => {"v":[{"$numberInt":"1"},{"$numberInt":"2"},{"$numberInt":"3"},{"$numberInt":"4"}],"t":"array"}
 {"$setIntersection":["$list",[3,2,9]]}
 => {"v":[{"$numberInt":"2"},{"$numberInt":"3"}],"t":"array"}
+{"$setUnion":[[{"$numberLong":"1"},1,{"$numberDouble":"1.0"},{"$numberDecimal":"1"}]]}
+=> {"v":[{"$numberLong":"1"}],"t":"array"}
+{"$setUnion":[[{"$numberDouble":"2.0"},{"$numberLong":"2"}],[2,{"$numberDecimal":"2.0"}]]}
+=> {"v":[{"$numberInt":"2"}],"t":"array"}
+{"$setIntersection":[[{"$numberLong":"2"},2,{"$numberDouble":"2.0"}],[{"$numberDouble":"2.0"},2]]}
+=> {"v":[{"$numberLong":"2"}],"t":"array"}
 {"$setDifference":["$list",[1]]}
 => {"v":[{"$numberInt":"3"},{"$numberInt":"2"}],"t":"array"}
 {"$setEquals":["$list",[3,2,1,1]]}
@@ -610,3 +616,10 @@
 => {"error":{"$numberInt":"16410"}}
 {"$lt":[{"$rand":{}},1]}
 => {"v":true,"t":"bool"}
+# a group in a loop keeps what it matched last, also from a turn before
+{"$regexFind":{"input":"abcab","regex":"(?:(a)|(b)|(c))+"}}
+=> {"v":{"match":"abcab","idx":{"$numberInt":"0"},"captures":["a","b","c"]},"t":"object"}
+{"$regexFindAll":{"input":"aXbéX","regex":"(?<=(a|é))X|b*"}}
+=> {"v":[{"match":"","idx":{"$numberInt":"0"},"captures":[null]},{"match":"X","idx":{"$numberInt":"1"},"captures":["a"]},{"match":"b","idx":{"$numberInt":"2"},"captures":[null]},{"match":"","idx":{"$numberInt":"3"},"captures":[null]},{"match":"X","idx":{"$numberInt":"4"},"captures":["é"]}],"t":"array"}
+{"$regexFindAll":{"input":"foobar foo","regex":"foo\\Kb?|(o)$"}}
+=> {"v":[{"match":"b","idx":{"$numberInt":"3"},"captures":[null]},{"match":"","idx":{"$numberInt":"10"},"captures":[null]}],"t":"array"}

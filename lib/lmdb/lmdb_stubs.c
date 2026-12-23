@@ -11,9 +11,10 @@
 #include <caml/mlvalues.h>
 #include <caml/threads.h>
 
+#include "env.h"
 #include "leaves.h"
 
-#define Env_val(v) ((MDB_env *)Nativeint_val(v))
+#define Env_val(v) ((burrow_env *)Nativeint_val(v))
 #define Txn_val(v) ((MDB_txn *)Nativeint_val(v))
 #define Dbi_val(v) ((MDB_dbi)Int_val(v))
 #define Slice_val(v) { caml_string_length(v), (void *)String_val(v) }
@@ -30,43 +31,34 @@ static void check(int rc) {
 
 /* ---- the environment ---------------------------------------------------- */
 
-static int open_env(MDB_env **out, value path, value flags, size_t map_size, value max_dbs, value max_readers) {
-  MDB_env *env;
-  int rc = mdb_env_create(&env);
-  if (rc != MDB_SUCCESS) return rc;
-  if ((rc = mdb_env_set_mapsize(env, map_size)) == MDB_SUCCESS
-      && (rc = mdb_env_set_maxdbs(env, Int_val(max_dbs))) == MDB_SUCCESS
-      && (rc = mdb_env_set_maxreaders(env, Int_val(max_readers))) == MDB_SUCCESS
-      && (rc = mdb_env_open(env, String_val(path), Int_val(flags), 0600)) == MDB_SUCCESS) {
-    /* the places of readers that were killed keep old pages from being used again */
-    int dead;
-    mdb_reader_check(env, &dead);
-    *out = env;
-    return MDB_SUCCESS;
-  }
-  mdb_env_close(env);
-  return rc;
-}
-
-value burrow_env_open(value path, value flags, value map_size, value max_dbs, value max_readers) {
-  CAMLparam5(path, flags, map_size, max_dbs, max_readers);
-  MDB_env *env = NULL;
-  size_t size = (size_t)Int64_val(map_size);
-  int rc;
-  while ((rc = open_env(&env, path, flags, size, max_dbs, max_readers)) == ENOMEM && size > ((size_t)1 << 30)) size /= 2;
+value burrow_env_open(value path, value most, value max_dbs, value max_readers, value syncs) {
+  CAMLparam5(path, most, max_dbs, max_readers, syncs);
+  burrow_env *env;
+  char *dir = caml_stat_strdup(String_val(path));
+  const size_t size = (size_t)Long_val(most);
+  caml_enter_blocking_section();
+  int rc = burrow_open(dir, size, (unsigned)Int_val(max_dbs), (unsigned)Int_val(max_readers), Bool_val(syncs), &env);
+  caml_leave_blocking_section();
+  caml_stat_free(dir);
   check(rc);
   CAMLreturn(handle(env));
 }
 
-value burrow_env_close(value env) {
-  mdb_env_close(Env_val(env));
+value burrow_env_close(value v) {
+  burrow_env *env = Env_val(v);
+  caml_enter_blocking_section();
+  int rc = burrow_close(env);
+  caml_leave_blocking_section();
+  check(rc);
   return Val_unit;
 }
 
-value burrow_env_sync(value v) {
-  MDB_env *env = Env_val(v);
+value burrow_env_newest(value env) { return Val_long((intnat)burrow_newest(Env_val(env))); }
+
+value burrow_env_wait(value v, value id) {
+  burrow_env *env = Env_val(v);
   caml_enter_blocking_section();
-  int rc = mdb_env_sync(env, 1);
+  int rc = burrow_syncer_wait(env, (uint64_t)Long_val(id));
   caml_leave_blocking_section();
   check(rc);
   return Val_unit;
@@ -74,11 +66,10 @@ value burrow_env_sync(value v) {
 
 value burrow_env_copy(value v, value path, value compact) {
   CAMLparam3(v, path, compact);
-  MDB_env *env = Env_val(v);
-  unsigned flags = Bool_val(compact) ? MDB_CP_COMPACT : 0;
+  burrow_env *env = Env_val(v);
   char *to = caml_stat_strdup(String_val(path));
   caml_enter_blocking_section();
-  int rc = mdb_env_copy2(env, to, flags);
+  int rc = burrow_copy(env, to, Bool_val(compact));
   caml_leave_blocking_section();
   caml_stat_free(to);
   check(rc);
@@ -90,44 +81,36 @@ value burrow_env_usage(value v) {
   CAMLlocal1(pair);
   MDB_envinfo info;
   MDB_stat stat;
-  check(mdb_env_info(Env_val(v), &info));
-  check(mdb_env_stat(Env_val(v), &stat));
+  check(mdb_env_info(Env_val(v)->lmdb, &info));
+  check(mdb_env_stat(Env_val(v)->lmdb, &stat));
   pair = caml_alloc_tuple(2);
   Store_field(pair, 0, caml_copy_int64((int64_t)(info.me_last_pgno + 1) * stat.ms_psize));
-  Store_field(pair, 1, caml_copy_int64((int64_t)info.me_mapsize));
+  Store_field(pair, 1, caml_copy_int64((int64_t)Env_val(v)->most));
   CAMLreturn(pair);
+}
+
+value burrow_sync_names(value path) {
+  CAMLparam1(path);
+  char *dir = caml_stat_strdup(String_val(path));
+  caml_enter_blocking_section();
+  int rc = burrow_disk_sync_names(dir);
+  caml_leave_blocking_section();
+  caml_stat_free(dir);
+  check(rc);
+  CAMLreturn(Val_unit);
 }
 
 /* ---- transactions --------------------------------------------------------- */
 
-value burrow_txn_begin(value env, value read_only) {
-  MDB_txn *txn;
-  check(mdb_txn_begin(Env_val(env), NULL, Bool_val(read_only) ? MDB_RDONLY : 0, &txn));
+value burrow_txn_read(value env) {
+  MDB_txn *txn = NULL;
+  check(burrow_begin_read(Env_val(env), &txn));
   return handle(txn);
 }
 
-value burrow_txn_begin_child(value parent) {
-  MDB_txn *p = Txn_val(parent), *txn;
-  check(mdb_txn_begin(mdb_txn_env(p), p, 0, &txn));
-  return handle(txn);
-}
-
-value burrow_txn_commit(value txn) {
-  check(mdb_txn_commit(Txn_val(txn)));
-  return Val_unit;
-}
-
-value burrow_txn_commit_blocking(value v) {
+value burrow_txn_renew(value env, value v) {
   MDB_txn *txn = Txn_val(v);
-  caml_enter_blocking_section();
-  int rc = mdb_txn_commit(txn);
-  caml_leave_blocking_section();
-  check(rc);
-  return Val_unit;
-}
-
-value burrow_txn_abort(value txn) {
-  mdb_txn_abort(Txn_val(txn));
+  check(burrow_begin_read(Env_val(env), &txn));
   return Val_unit;
 }
 
@@ -136,8 +119,47 @@ value burrow_txn_reset(value txn) {
   return Val_unit;
 }
 
-value burrow_txn_renew(value txn) {
-  check(mdb_txn_renew(Txn_val(txn)));
+value burrow_txn_write(value env) {
+  MDB_txn *txn;
+  int rc = burrow_begin_write(Env_val(env), 0, &txn);
+  if (rc == EBUSY) return Val_none;
+  check(rc);
+  return caml_alloc_some(handle(txn));
+}
+
+value burrow_txn_write_waiting(value v) {
+  burrow_env *env = Env_val(v);
+  MDB_txn *txn;
+  caml_enter_blocking_section();
+  int rc = burrow_begin_write(env, 1, &txn);
+  caml_leave_blocking_section();
+  check(rc);
+  return handle(txn);
+}
+
+value burrow_txn_child(value parent) {
+  MDB_txn *p = Txn_val(parent), *txn;
+  check(mdb_txn_begin(mdb_txn_env(p), p, 0, &txn));
+  return handle(txn);
+}
+
+value burrow_txn_commit(value v) {
+  MDB_txn *txn = Txn_val(v);
+  uint64_t id;
+  caml_enter_blocking_section();
+  int rc = burrow_commit(txn, &id);
+  caml_leave_blocking_section();
+  check(rc);
+  return Val_long((intnat)id);
+}
+
+value burrow_txn_commit_child(value txn) {
+  check(mdb_txn_commit(Txn_val(txn)));
+  return Val_unit;
+}
+
+value burrow_txn_abort(value txn) {
+  burrow_abort(Txn_val(txn));
   return Val_unit;
 }
 
@@ -172,12 +194,14 @@ value burrow_bytes(value txn, value dbi) {
 
 value burrow_put(value txn, value dbi, value key, value data) {
   MDB_val k = Slice_val(key), d = Slice_val(data);
+  burrow_make_room(Txn_val(txn));
   check(mdb_put(Txn_val(txn), Dbi_val(dbi), &k, &d, 0));
   return Val_unit;
 }
 
 value burrow_add(value txn, value dbi, value key, value data) {
   MDB_val k = Slice_val(key), d = Slice_val(data);
+  burrow_make_room(Txn_val(txn));
   int rc = mdb_put(Txn_val(txn), Dbi_val(dbi), &k, &d, MDB_NOOVERWRITE);
   if (rc == MDB_KEYEXIST) return Val_false;
   check(rc);
@@ -200,12 +224,3 @@ value burrow_del(value txn, value dbi, value key) {
   return Val_true;
 }
 
-value burrow_count(value txn, value dbi, value lo, value hi, value most) {
-  walk w;
-  MDB_val from = Slice_val(lo), to = { 0, NULL };
-  size_t n;
-  if (Is_some(hi)) to = (MDB_val)Slice_val(Some_val(hi));
-  check(walk_start(&w, Txn_val(txn), Dbi_val(dbi), from, to, 0));
-  check(walk_skip(&w, Long_val(most), &n));
-  return Val_long(n);
-}

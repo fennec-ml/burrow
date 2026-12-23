@@ -1,0 +1,407 @@
+/* When what was written comes to the disk.
+
+   A commit that does not wait for the disk outlives its process: the system has it. But if the power fails, the disk may
+   have a meta page by then and not all of the pages that it leads to, and the file is broken. So a thread saves a state of
+   the database from time to time. It sends all that was written to the disk, then it records the meta page of the state in
+   another file, sync.mdb, and sends that to the disk, too. From then on until a later state is saved, no page of this one
+   is used again, for which it is entered as a reader. After a power failure its meta page is put back.
+
+   sync.mdb has room for two records. The older one makes room for the next, so that one of them is always whole. The first
+   page is not a record, but memory that the processes share which have the file open. */
+
+#define _GNU_SOURCE 1
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "env.h"
+
+enum { PART = 16384, PAUSE = 100, PATIENCE = 5000 /* milliseconds */ };
+
+typedef struct { uint64_t kind; burrow_state state; uint64_t sum; } record;
+
+#define KIND 0x31636e79534b5242u /* "BRKSync1" */
+
+/* ---- records ------------------------------------------------------------------------------------------------------- */
+
+static off_t place(int k) { return (off_t)(k + 1) * PART; }
+static uint64_t sum_of(const record *r) { return burrow_sum(BURROW_SUM, r, offsetof(record, sum)); }
+
+static int read_record(burrow_env *b, int k, record *r) {
+  return pread(b->file, r, sizeof *r, place(k)) == sizeof *r && r->kind == KIND && r->sum == sum_of(r);
+}
+
+static int record_state(burrow_env *b, record *r) {
+  burrow_shared *s = b->shared;
+  int rc = 0;
+  burrow_lock_take(&b->recorder, 1); /* what a process that was killed left half done is written over */
+  const uint64_t synced = atomic_load(&s->synced);
+  if (synced < r->state.id) {
+    const int k = synced && atomic_load(&s->recorded[0]) == synced;
+    r->kind = KIND;
+    r->sum = sum_of(r);
+    atomic_store(&s->recorded[k], r->state.id);
+    rc = burrow_disk_put(b->file, r, sizeof *r, place(k));
+    if (!rc && !synced) rc = burrow_disk_sync_names(b->dir);
+    if (!rc) rc = burrow_disk_sync(b->file);
+    if (!rc) atomic_store(&s->synced, r->state.id);
+  }
+  burrow_lock_give(&b->recorder);
+  return rc;
+}
+
+/* None of the records counts any more. Without them, the file has to be whole as it is; so it is synced first. And the
+   older one goes first, for its pages may have been used again since the other was made. */
+static int forget(burrow_env *b, int data) {
+  static const record none;
+  burrow_shared *s = b->shared;
+  record r[2];
+  int rc = 0;
+  burrow_lock_take(&b->recorder, 1);
+  const int first = read_record(b, 0, &r[0]), second = read_record(b, 1, &r[1]);
+  if (first || second) {
+    const int older = first && second && r[1].state.id < r[0].state.id;
+    rc = burrow_disk_sync(data);
+    if (!rc) rc = burrow_disk_put(b->file, &none, sizeof none, place(older));
+    if (!rc) rc = burrow_disk_order(b->file);
+    if (!rc) rc = burrow_disk_put(b->file, &none, sizeof none, place(!older));
+    if (!rc) rc = burrow_disk_sync(b->file);
+  }
+  if (!rc) {
+    atomic_store(&s->synced, 0);
+    for (int k = 0; k < 2; k++) atomic_store(&s->recorded[k], 0);
+  }
+  burrow_lock_give(&b->recorder);
+  return rc;
+}
+
+/* ---- saving a state ------------------------------------------------------------------------------------------------ */
+
+static uint64_t synced(burrow_env *b) { return atomic_load(&b->shared->synced); }
+
+static int data_file(burrow_env *b) {
+  int fd;
+  mdb_env_get_fd(b->lmdb, &fd);
+  return fd;
+}
+
+static int save(burrow_env *b) {
+  record r;
+  int rc = burrow_begin_read(b, &b->next);
+  if (rc) return rc;
+  memset(&r, 0, sizeof r);
+  burrow_state_of(b->next, &r.state);
+  if (r.state.id > synced(b)) {
+    rc = burrow_disk_order(data_file(b));
+    if (!rc) rc = record_state(b, &r);
+  }
+  pthread_mutex_lock(&b->mutex);
+  if (!rc && b->pinned) burrow_pin(b->pin, r.state.id);
+  pthread_mutex_unlock(&b->mutex);
+  mdb_txn_reset(b->next);
+  return rc;
+}
+
+/* When the disk has failed, nobody knows which pages it has. So no more is written, and who opens the file next goes back
+   to the last state that was saved. */
+static void fail(burrow_env *b, int rc) {
+  memset(b->shared->run, 0, sizeof b->shared->run);
+  atomic_store(&b->shared->error, (uint32_t)rc);
+}
+
+static int64_t milliseconds(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* Waits to be woken, but no longer than that, by a clock that nobody sets. Says whether it was woken. */
+static int nap(burrow_env *b, int64_t ms) {
+  struct timespec t = { ms / 1000, ms % 1000 * 1000000 };
+#ifdef __APPLE__
+  return pthread_cond_timedwait_relative_np(&b->wake, &b->mutex, &t) != ETIMEDOUT;
+#else
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  t.tv_sec += now.tv_sec + (now.tv_nsec + t.tv_nsec) / 1000000000;
+  t.tv_nsec = (now.tv_nsec + t.tv_nsec) % 1000000000;
+  return pthread_cond_timedwait(&b->wake, &b->mutex, &t) != ETIMEDOUT;
+#endif
+}
+
+static void unpin(burrow_env *b) {
+  if (!b->pinned || b->writing || b->written > synced(b)) return;
+  burrow_pin(b->pin, 0);
+  b->pinned = 0;
+}
+
+/* There may be thousands of databases in which nobody writes for hours, so the thread ends when there was nothing to do for a
+   while. The next one who writes finds that nothing is pinned, and starts another. */
+static void *syncing(void *env) {
+  burrow_env *b = env;
+  int64_t since = 0;
+  pthread_mutex_lock(&b->mutex);
+  while (!b->stop) {
+    unpin(b); /* another process may have saved it all */
+    pthread_cond_broadcast(&b->done);
+    const int wanted = b->wanted > synced(b), unsaved = b->written > synced(b);
+    const int64_t left = since + PAUSE - milliseconds();
+    if (!wanted && !unsaved) {
+      b->asleep = 1;
+      const int woken = nap(b, PATIENCE);
+      b->asleep = 0;
+      since = milliseconds();
+      if (!woken && !b->stop && !b->pinned && b->wanted <= synced(b)) { b->life = OVER; break; }
+    } else if (!wanted && left > 0) {
+      nap(b, left);
+    } else {
+      since = milliseconds();
+      pthread_mutex_unlock(&b->mutex);
+      const int rc = save(b);
+      pthread_mutex_lock(&b->mutex);
+      if (rc) { fail(b, rc); b->written = b->wanted = 0; }
+    }
+  }
+  pthread_mutex_unlock(&b->mutex);
+  return NULL;
+}
+
+static int start(burrow_env *b) {
+  sigset_t all, before;
+  if (b->life == RUNNING) return 0;
+  if (b->life == OVER) pthread_join(b->thread, NULL);
+  sigfillset(&all);
+  pthread_sigmask(SIG_SETMASK, &all, &before);
+  const int rc = pthread_create(&b->thread, NULL, syncing, b);
+  pthread_sigmask(SIG_SETMASK, &before, NULL);
+  b->life = rc ? NONE : RUNNING;
+  return rc;
+}
+
+static int failed(burrow_env *b) { return (int)atomic_load(&b->shared->error); }
+
+/* with the mutex */
+static int wait_for(burrow_env *b, uint64_t id) {
+  int rc;
+  while (!(rc = failed(b)) && synced(b) < id) {
+    if (b->wanted < id) b->wanted = id;
+    pthread_cond_signal(&b->wake);
+    pthread_cond_wait(&b->done, &b->mutex);
+  }
+  return rc;
+}
+
+/* ---- for who writes ------------------------------------------------------------------------------------------------- */
+
+/* Each process that writes keeps the pages of the last saved state itself, for all others can end any time. So whoever
+   wrote before has kept them, too. Only if nothing was saved yet, the newest state has to be, before it is changed. */
+static int pin(burrow_env *b, uint64_t newest, int wait) {
+  int rc = start(b);
+  if (rc) return rc;
+  if (!b->pin) {
+    if ((rc = burrow_begin_read(b, &b->pin))) return rc;
+    mdb_txn_reset(b->pin);
+  }
+  uint64_t id = synced(b);
+  if (!id) {
+    if (!wait) return EBUSY;
+    if ((rc = wait_for(b, newest))) return rc;
+    id = newest;
+  }
+  burrow_pin(b->pin, id);
+  b->pinned = 1;
+  return 0;
+}
+
+int burrow_syncer_begin(burrow_env *b, uint64_t newest, int wait) {
+  burrow_shared *s = b->shared;
+  int rc = failed(b);
+  if (rc) return rc;
+  if (!atomic_load(&s->syncs)) return atomic_load(&s->recorded[0]) || atomic_load(&s->recorded[1]) ? forget(b, data_file(b)) : 0;
+  pthread_mutex_lock(&b->mutex);
+  if (b->pinned || !(rc = pin(b, newest, wait))) b->writing = 1;
+  pthread_mutex_unlock(&b->mutex);
+  return rc;
+}
+
+void burrow_syncer_end(burrow_env *b, uint64_t id) {
+  if (!b->writing) return;
+  pthread_mutex_lock(&b->mutex);
+  b->writing = 0;
+  if (id) b->written = id;
+  if (id && b->asleep) pthread_cond_signal(&b->wake);
+  unpin(b);
+  pthread_mutex_unlock(&b->mutex);
+}
+
+int burrow_syncer_wait(burrow_env *b, uint64_t id) {
+  if (!atomic_load(&b->shared->syncs)) {
+    const int rc = burrow_disk_sync(data_file(b));
+    return rc ? rc : burrow_disk_sync_names(b->dir);
+  }
+  pthread_mutex_lock(&b->mutex);
+  int rc = start(b);
+  if (!rc) rc = wait_for(b, id);
+  pthread_mutex_unlock(&b->mutex);
+  return rc;
+}
+
+int burrow_syncer_stop(burrow_env *b) {
+  int rc = 0;
+  if (b->life != NONE) {
+    pthread_mutex_lock(&b->mutex);
+    if (b->syncs) rc = wait_for(b, b->written);
+    b->stop = 1;
+    pthread_cond_signal(&b->wake);
+    pthread_mutex_unlock(&b->mutex);
+    pthread_join(b->thread, NULL);
+    b->life = NONE;
+    b->stop = 0;
+  }
+  if (b->pin) mdb_txn_abort(b->pin);
+  if (b->next) mdb_txn_abort(b->next);
+  b->pin = b->next = NULL;
+  return rc;
+}
+
+/* ---- opening -------------------------------------------------------------------------------------------------------- */
+
+static int open_in(const char *dir, const char *name, int flags) {
+  char path[PATH_MAX];
+  if (snprintf(path, sizeof path, "%s/%s", dir, name) >= (int)sizeof path) { errno = ENAMETOOLONG; return -1; }
+  return open(path, O_RDWR | O_CLOEXEC | flags, 0600);
+}
+
+/* The last state that was saved, if this data file has it: -1 if not. */
+static int last_saved(burrow_env *b, int data, record *last) {
+  record r;
+  int found = -1;
+  for (int k = 0; k < 2; k++)
+    if (read_record(b, k, &r) && (found < 0 || r.state.id > last->state.id)) { *last = r; found = k; }
+  return found >= 0 && burrow_state_fits(data, &last->state) ? found : -1;
+}
+
+/* If the system still has all that was written to the file since, there is nothing to do. */
+static int come_back(burrow_env *b, int data, const char run[BURROW_RUN]) {
+  burrow_shared *s = b->shared;
+  record last;
+  const int k = last_saved(b, data, &last);
+  if (k < 0) return forget(b, data);
+  if (run[0] && memcmp(run, s->run, BURROW_RUN) == 0) return 0;
+  const int rc = burrow_state_restore(data, &last.state);
+  atomic_store(&s->synced, last.state.id);
+  atomic_store(&s->recorded[k], last.state.id);
+  atomic_store(&s->recorded[!k], 0);
+  return rc;
+}
+
+/* The file gets its name when it is whole, so that there never is a part of one. */
+static int make_data(burrow_env *b) {
+  char from[PATH_MAX], to[PATH_MAX];
+  const int file = open_in(b->dir, "new.mdb", O_CREAT | O_TRUNC);
+  if (file < 0) return errno;
+  int rc = burrow_state_begin(file);
+  if (!rc && b->syncs) rc = burrow_disk_sync(file);
+  close(file);
+  snprintf(from, sizeof from, "%s/new.mdb", b->dir);
+  snprintf(to, sizeof to, "%s/data.mdb", b->dir);
+  if (!rc && rename(from, to)) rc = errno;
+  return !rc && b->syncs ? burrow_disk_sync_names(b->dir) : rc;
+}
+
+/* Nobody else has the file open. */
+static int first_of_all(burrow_env *b) {
+  burrow_shared *s = b->shared;
+  char run[BURROW_RUN];
+  int rc = 0, data;
+  memset(&s->readers, 0, sizeof s->readers);
+  memset(&s->writer, 0, sizeof s->writer);
+  memset(&s->recorder, 0, sizeof s->recorder);
+  atomic_store(&s->syncs, 0);
+  atomic_store(&s->error, 0);
+  data = open_in(b->dir, "data.mdb", 0);
+  if (data < 0 ? errno == ENOENT : burrow_state_none(data)) {
+    if (data >= 0) close(data);
+    if ((rc = make_data(b))) return rc;
+    data = open_in(b->dir, "data.mdb", 0);
+  }
+  if (data < 0) return errno;
+  burrow_disk_run(data, run);
+  rc = come_back(b, data, run);
+  close(data);
+  if (!rc) memcpy(s->run, run, sizeof run);
+  return rc;
+}
+
+static void prepare(burrow_env *b) {
+  pthread_condattr_t clock;
+  pthread_condattr_init(&clock);
+#ifndef __APPLE__
+  pthread_condattr_setclock(&clock, CLOCK_MONOTONIC);
+#endif
+  pthread_mutex_init(&b->mutex, NULL);
+  pthread_cond_init(&b->wake, &clock);
+  pthread_cond_init(&b->done, NULL);
+  pthread_condattr_destroy(&clock);
+}
+
+static int gate(burrow_env *b, short type) {
+  struct flock l;
+  memset(&l, 0, sizeof l);
+  l.l_type = type;
+  l.l_whence = SEEK_SET;
+  l.l_len = 1;
+  while (fcntl(b->file, F_SETLKW, &l)) if (errno != EINTR) return errno;
+  return 0;
+}
+
+int burrow_syncer_enter(burrow_env *b) {
+  if (!b->file) {
+    const int file = open_in(b->dir, "sync.mdb", O_CREAT);
+    if (file < 0) return errno;
+    b->file = file;
+  }
+  return gate(b, F_WRLCK);
+}
+
+void burrow_syncer_leave(burrow_env *b) { if (b->file) gate(b, F_UNLCK); }
+
+int burrow_syncer_open(burrow_env *b, int locks, uint32_t me, int first) {
+  static const char part[PART];
+  struct stat st;
+  if (fstat(b->file, &st)) return errno;
+  /* that there is room for it on the disk is found out now, and not when something has to be saved */
+  for (off_t at = st.st_size / PART * PART; first && at < place(2); at += PART) {
+    const int rc = burrow_disk_put(b->file, part, PART, at);
+    if (rc) return rc;
+  }
+  void *map = mmap(NULL, sizeof *b->shared, PROT_READ | PROT_WRITE, MAP_SHARED, b->file, 0);
+  if (map == MAP_FAILED) return errno;
+  b->shared = map;
+  prepare(b);
+  b->readers = (burrow_lock){ &b->shared->readers, locks, me };
+  b->writer = (burrow_lock){ &b->shared->writer, locks, me };
+  b->recorder = (burrow_lock){ &b->shared->recorder, locks, me };
+  const int rc = first ? first_of_all(b) : 0;
+  if (!rc && b->syncs) atomic_store(&b->shared->syncs, 1);
+  return rc;
+}
+
+void burrow_syncer_close(burrow_env *b) {
+  if (!b->shared) return;
+  pthread_mutex_destroy(&b->mutex);
+  pthread_cond_destroy(&b->wake);
+  pthread_cond_destroy(&b->done);
+  munmap(b->shared, sizeof *b->shared);
+  b->shared = NULL;
+}

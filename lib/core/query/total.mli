@@ -19,8 +19,14 @@ val remove : t -> Bson.t -> unit
 
 val count : t -> int
 
+val is_whole : t -> bool
+(** Whether all the numbers are ints and longs. *)
+
 val sum : t -> Bson.t
 (** Of the widest kind among the numbers: int, long, double, decimal. An int that outgrows it is a long, a long a double. *)
+
+val double : t -> float
+(** The same, less exact for large longs. *)
 
 val average : t -> Bson.t
 (** A double or a decimal; null without any number. *)
@@ -33,6 +39,7 @@ type floats = { mutable sum : float; mutable lost : float; mutable plain : float
 val floats : unit -> floats
 val add_float : floats -> float -> unit
 val float : floats -> float
+val clear : floats -> unit
 
 val given : floats -> ints:int -> longs:int -> doubles:int -> t
 (** Of so many numbers of each kind that were added elsewhere in the same way. *)

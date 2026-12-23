@@ -109,6 +109,32 @@ let%test_unit "a collection that is dropped, and a database [budget 30s: it star
       sees "and again" others 1;
       a.stop (); b.stop ())
 
+let%test_unit "a collection that takes the place of another [budget 30s: it starts a mongod]" =
+  on_server (fun t ->
+      let c = Burrow_db.collection t.db "c" and next = Burrow_db.collection t.db "next" in
+      let h, seen, _ = watch c in
+      add c 1;
+      sees "there" seen 1;
+      List.iter (add next) [ 1; 2; 3 ];
+      ignore (t.admin [ ("renameCollection", s (t.name ^ ".next")); ("to", s (t.name ^ ".c")); ("dropTarget", Bson.bool true) ]);
+      sees "the documents of the other one" seen 3;
+      add c 4;
+      sees "and what comes to them" seen 4;
+      h.stop ())
+
+(* The documents of a transaction are one point in time, and these are more than the 16 MB of one answer. *)
+let%test_unit "a fence waits for all of a large transaction [budget 30s: it starts a mongod]" =
+  on_server (fun t ->
+      let c = Burrow_db.collection t.db "c" in
+      let h, seen, _ = watch c in
+      let long = String.make 6_000 'x' in
+      Burrow_db.transaction (fun () -> ignore (Burrow_db.insert_many c (List.init 3000 (fun n -> d [ ("n", i n); ("long", s long) ]))));
+      let there = ref (-1) in
+      Burrow_db.fence c (fun () -> there := Hashtbl.length seen);
+      settle (fun () -> !there >= 0);
+      check_eq "all of them" ~expected:3000 ~got:!there;
+      h.stop ())
+
 let%test_unit "from several domains at once [budget 30s: it starts a mongod]" =
   on_both (fun t ->
       let domains = Eio.Stdenv.domain_mgr t.env in

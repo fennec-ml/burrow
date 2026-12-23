@@ -6,10 +6,13 @@ type context = { doc : Bson.t; insert : bool; matched : int option }
 type kind = Puts | Takes | Pushes of (int -> bool)
 type t = { change : context -> Bson.t -> Bson.t option; kind : kind }
 
+(* longer than every array, and still an Int in JavaScript *)
+let endless = 1_000_000_000
+
 let index name =
   let digit n c = (n *. 10.) +. float (Char.code c - 48) in
   if name = "" || String.exists (fun c -> c < '0' || c > '9') name then -1
-  else match String.fold_left digit 0. name with n when n > 4294967295. -> -1 | n -> int_of_float (Float.min n 1e9)
+  else match String.fold_left digit 0. name with n when n > 4294967295. -> -1 | n -> int_of_float (Float.min n (float endless))
 
 let puts change = { change = (fun _ v -> change v); kind = Puts }
 let type_name v = if v == missing then "missing" else Schema.type_name v
@@ -38,15 +41,27 @@ let arithmetic name combine absent by =
 
 let bit (operand : Bson.t) =
   let operation (name, (by : Bson.t)) =
-    let f = match name with "and" -> Int64.logand | "or" -> Int64.logor | "xor" -> Int64.logxor | _ -> refuse 2 "The $bit modifier only supports 'and', 'or', and 'xor', not '%s'" name in
-    match by with Int _ | Int64 _ -> (f, by) | _ -> refuse 2 "The $bit modifier field must be an Integer(32/64 bit); a '%s' is not supported here" (type_name by)
+    let f =
+      match name with
+      | "and" -> Int64.logand
+      | "or" -> Int64.logor
+      | "xor" -> Int64.logxor
+      | _ -> refuse 2 "The $bit modifier only supports 'and', 'or', and 'xor', not '%s'" name
+    in
+    match by with
+    | Int _ | Int64 _ -> (f, by)
+    | _ -> refuse 2 "The $bit modifier field must be an Integer(32/64 bit); a '%s' is not supported here" (type_name by)
   in
   let operations =
     match operand with
     | Document (_ :: _ as l) -> List.map operation l
-    | _ -> refuse 2 "The $bit modifier is not compatible with a %s. You must pass in an embedded document: {$bit: {field: {and/or/xor: #}}" (type_name operand)
+    | _ -> refuse 2 "The $bit modifier takes {and: #}, {or: #} or {xor: #}, and no %s" (type_name operand)
   in
-  let long : Bson.t -> int64 = function Int n -> Int64.of_int n | Int64 n -> n | v -> refuse 2 "Cannot apply $bit to a value of non-integral type %s" (type_name v) in
+  let long : Bson.t -> int64 = function
+    | Int n -> Int64.of_int n
+    | Int64 n -> n
+    | v -> refuse 2 "Cannot apply $bit to a value of non-integral type %s" (type_name v)
+  in
   let apply v (f, by) : Bson.t =
     let r = f (long v) (long by) in
     match (v, by) with Bson.Int _, Bson.Int _ -> Int (Int64.to_int r) | _ -> Int64 r
@@ -62,34 +77,46 @@ let current_date now (operand : Bson.t) =
 
 (* ---- arrays ---------------------------------------------------------------------------- *)
 
-let rec take n = function x :: l when n > 0 -> x :: take (n - 1) l | _ -> []
+let[@tail_mod_cons] rec take n = function x :: l when n > 0 -> x :: take (n - 1) l | _ -> []
 let rec drop n = function _ :: l when n > 0 -> drop (n - 1) l | l -> l
 
+(* there are none where nothing is *)
+let elements ?(code = 2) name (v : Bson.t) =
+  match v with
+  | Array l -> l
+  | _ when v == missing -> []
+  | _ -> refuse code "Cannot apply %s to a value of non-array type %s" name (type_name v)
+
+let rec uses name (selector : Bson.t) =
+  match selector with
+  | Document l -> List.exists (fun (k, v) -> k = name || (List.mem k [ "$and"; "$or"; "$nor" ] && uses name v)) l
+  | Array l -> List.exists (uses name) l
+  | _ -> false
+
 let selector spec =
+  let ban code name = refuse code "%s is not allowed here: %s" name (Bson.to_string spec) in
+  List.iter (fun (name, code) -> if uses name spec then ban code name) [ ("$expr", 224); ("$jsonSchema", 224); ("$text", 2) ];
   let selector = Matcher.compile spec in
-  let rec check = function
-    | Matcher.Doc _ -> refuse 224 "$expr and $jsonSchema are not allowed here: %s" (Bson.to_string spec)
-    | And l | Or l | Nor l -> List.iter check l
-    | Field _ -> ()
-  in
-  check (Matcher.node selector);
-  if Matcher.nearest selector <> None then refuse 5626500 "$near is not allowed here: %s" (Bson.to_string spec);
+  if Matcher.near selector <> None then ban 5626500 "$near";
   selector
 
 let each name code : Bson.t -> Bson.t list = function
   | Array l -> l
   | v -> refuse code "The argument to $each in %s must be an array but it was of type %s" name (type_name v)
 
-(* What an element has at a path, for sorting. An array is taken whole, and one of its elements by a number without zeros. *)
-let rec at names (v : Bson.t) : Bson.t =
+(* What a document has at a path, for sorting. An array is taken whole, and one of its elements by a number without zeros. *)
+let rec at names (v : Bson.t) =
+  let below rest = function Some v -> at rest v | None -> Bson.Null in
   match (names, v) with
   | [], _ -> v
-  | name :: rest, Document d -> ( match Bson.field name d with Some v -> at rest v | None -> Null)
-  | name :: rest, Array l when index name >= 0 && string_of_int (index name) = name -> ( match List.nth_opt l (index name) with Some v -> at rest v | None -> Null)
+  | name :: rest, Document d -> below rest (Bson.field name d)
+  | name :: rest, Array l when index name >= 0 && string_of_int (index name) = name -> below rest (List.nth_opt l (index name))
   | _ -> Null
 
 let sorting (order : Bson.t) =
-  let direction v = match Bson.as_float v with Some 1. -> Fun.id | Some -1. -> Int.neg | _ -> refuse 2 "The $sort element value must be either 1 or -1" in
+  let direction v =
+    match Bson.as_float v with Some 1. -> Fun.id | Some -1. -> Int.neg | _ -> refuse 2 "The $sort element value must be either 1 or -1"
+  in
   match order with
   | Document [] -> refuse 2 "The $sort pattern is empty when it should be a set of fields."
   | Document fields ->
@@ -99,7 +126,7 @@ let sorting (order : Bson.t) =
       (names, direction v)
     in
     let fields = List.map field fields in
-    let key (e : Bson.t) = match e with Document _ -> List.map (fun (names, _) -> at names e) fields | _ -> List.map (fun _ -> Bson.Null) fields in
+    let key (e : Bson.t) = List.map (fun (names, _) -> match e with Document _ -> at names e | _ -> Bson.Null) fields in
     let rec compare fields a b =
       match (fields, a, b) with
       | (_, turn) :: fields, x :: a, y :: b -> ( match Bson.compare x y with 0 -> compare fields a b | c -> turn c)
@@ -110,38 +137,39 @@ let sorting (order : Bson.t) =
     let turn = direction v in
     List.stable_sort (fun a b -> turn (Bson.compare a b))
 
+let count name v =
+  match Num.to_int64 v with
+  | Some n -> Int64.to_int (Int64.max (Int64.of_int (-endless)) (Int64.min (Int64.of_int endless) n))
+  | None -> refuse 2 "The value for %s must be an integer value but was given %s" name (Bson.to_string v)
+
+(* before the one at this position of [n], which is counted from the end if it is negative *)
+let put_in values position n l =
+  if position >= n then l @ values
+  else
+    let position = if position < 0 then max 0 (n + position) else position in
+    take position l @ values @ drop position l
+
 let push (operand : Bson.t) =
-  let values, clauses = match operand with Document d when List.mem_assoc "$each" d -> (each "$push" 2 (List.assoc "$each" d), d) | v -> ([ v ], []) in
-  let names = List.map fst clauses in
-  List.iter (fun name -> if not (List.mem name [ "$each"; "$position"; "$slice"; "$sort" ]) then refuse 2 "Unrecognized clause in $push: %s" name) names;
-  if List.compare_lengths names (List.sort_uniq String.compare names) <> 0 then refuse 2 "Each clause of $push can be there only once: %s" (Bson.to_string operand);
-  (* no array is as long as a billion *)
-  let count name =
-    let read v =
-      match Num.to_int64 v with
-      | Some n -> Int64.(to_int (max (-1_000_000_000L) (min 1_000_000_000L n)))
-      | None -> refuse 2 "The value for %s must be an integer value but was given %s" name (Bson.to_string v)
-    in
-    Option.map read (List.assoc_opt name clauses)
+  let values, clauses =
+    match operand with Document d when List.mem_assoc "$each" d -> (each "$push" 2 (List.assoc "$each" d), d) | v -> ([ v ], [])
   in
-  let position = count "$position" and slice = count "$slice" and sort = Option.map sorting (List.assoc_opt "$sort" clauses) in
+  let names = List.map fst clauses in
+  let known = [ "$each"; "$position"; "$slice"; "$sort" ] in
+  List.iter (fun name -> if not (List.mem name known) then refuse 2 "Unrecognized clause in $push: %s" name) names;
+  if List.compare_lengths names (List.sort_uniq String.compare names) <> 0 then
+    refuse 2 "Each clause of $push can be there only once: %s" (Bson.to_string operand);
+  let clause name read = Option.map read (List.assoc_opt name clauses) in
+  let position = clause "$position" (count "$position") and slice = clause "$slice" (count "$slice") and sort = clause "$sort" sorting in
   let more = List.length values in
-  let cuts n = match slice with Some s -> n + more > abs s | None -> false in
-  let change (v : Bson.t) =
-    let l = match v with Array l -> l | _ when v == missing -> [] | _ -> refuse 2 "The field must be an array for $push but is of type %s" (type_name v) in
+  let cuts n = match slice with Some most -> n + more > abs most | None -> false in
+  let change v =
+    let l = elements "$push" v in
     let n = List.length l in
     if more = 0 && (n = 0 || Option.is_none sort) && (not (cuts n)) && v != missing then None
-    else begin
-      let l =
-        match position with
-        | Some p when p < n ->
-          let p = if p < 0 then max 0 (n + p) else p in
-          take p l @ values @ drop p l
-        | _ -> l @ values
-      in
+    else
+      let l = match position with Some position -> put_in values position n l | None -> l @ values in
       let l = match sort with Some sort -> sort l | None -> l in
-      Some (Bson.Array (match slice with Some s when cuts n -> if s < 0 then drop (n + more + s) l else take s l | _ -> l))
-    end
+      Some (Bson.Array (match slice with Some most when cuts n -> if most < 0 then drop (n + more + most) l else take most l | _ -> l))
   in
   let at_end n = n > 0 && Option.is_none sort && (match position with Some p -> p > n | None -> true) && not (cuts n) in
   { change = (fun _ v -> change v); kind = Pushes at_end }
@@ -153,32 +181,28 @@ let add_to_set (operand : Bson.t) =
     | Document (("$each", _) :: _) -> refuse 2 "Found unexpected fields after $each in $addToSet: %s" (Bson.to_string operand)
     | v -> [ v ]
   in
-  let change (v : Bson.t) =
-    let l = match v with Array l -> l | _ when v == missing -> [] | _ -> refuse 2 "Cannot apply $addToSet to a value of non-array type %s" (type_name v) in
+  let change v =
+    let l = elements "$addToSet" v in
     let add added v = if List.exists (Bson.equal v) l || List.exists (Bson.equal v) added then added else v :: added in
     match List.fold_left add [] values with [] when v != missing -> None | added -> Some (Bson.Array (l @ List.rev added))
   in
   { change = (fun _ v -> change v); kind = Pushes (fun _ -> true) }
 
-let taking ?(code = 2) name f =
-  let change (v : Bson.t) =
-    match v with
-    | Array l -> let kept = f l in if List.compare_lengths l kept = 0 then None else Some (Bson.Array kept)
-    | _ when v == missing -> None
-    | _ -> refuse code "Cannot apply %s to a value of non-array type %s" name (type_name v)
+let taking ?code name f =
+  let change v =
+    let l = elements ?code name v in
+    let kept = f l in
+    if List.compare_lengths l kept = 0 then None else Some (Bson.Array kept)
   in
   { change = (fun _ v -> change v); kind = Takes }
 
 let without name test = taking name (List.filter (fun e -> not (test e)))
 
-let of_documents = [ "$and"; "$or"; "$nor"; "$not"; "$expr"; "$jsonSchema"; "$where"; "$text"; "$comment"; "$ref"; "$id"; "$db" ]
-
 (* A condition is asked of a field that holds the element, a selector of an element that is a document. *)
 let pull (operand : Bson.t) =
-  let asks = match operand with Document ((k, _) :: _) -> Bson.is_operator_key k && not (List.mem k of_documents) | Regex _ -> true | _ -> false in
   without "$pull"
     (match operand with
-     | _ when asks -> let field = selector (Document [ ("", operand) ]) in fun e -> Matcher.matches field (Document [ ("", e) ])
+     | _ when Matcher.is_condition operand -> let field = selector (Document [ ("", operand) ]) in fun e -> Matcher.matches field (Document [ ("", e) ])
      | Document _ -> let selector = selector operand in (function Bson.Document _ as e -> Matcher.matches selector e | _ -> false)
      | _ -> Bson.equal operand)
 

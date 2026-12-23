@@ -27,7 +27,7 @@ let rec value : Bson.t -> string = function
   | Binary { subtype; data } -> Printf.sprintf "BinData(%d, %s)" subtype (String.uppercase_ascii (hex data))
   | Regex { pattern; options } -> "/" ^ pattern ^ "/" ^ options
   | Code s -> s
-  | Code_with_scope (s, scope) -> Printf.sprintf "CodeWScope(%s, %s)" s (value (Document scope))
+  | Code_with_scope (s, scope) -> Printf.sprintf "CodeWScope( %s, %s)" s (value (Document scope))
   | Min_key -> "MinKey"
   | Max_key -> "MaxKey"
   | Document [] -> "{}"

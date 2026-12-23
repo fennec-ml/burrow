@@ -12,7 +12,7 @@ type t
 val read : ?wrong:int -> ?unknown:int -> string -> string list -> Bson.t -> t
 (** [read stage known spec]: [wrong] when it is no object, [unknown] when it has other options. *)
 
-(** An option by its name; {!any} takes every type. *)
+(** An option by its name. {!any} takes every type, and the others take null for no value, unless the stage is one of the older ones. *)
 type 'a reader = t -> string -> 'a option
 
 val any : Bson.t reader
@@ -27,14 +27,21 @@ val path : ?wrong:int -> string list reader
 
 val need : ?missing:int -> 'a reader -> t -> string -> 'a
 
+val paths : t -> string -> string list
+(** A list of paths, or none. *)
+
+val at_paths : string list -> Bson.t
+(** The expression for what a document has at these paths, by which others are told to be of the same partition: [{a: {b: "$a.b"}}]
+    for [["a.b"]]. *)
+
 val selector : ?vars:Expr.vars -> Bson.t -> Matcher.t
 (** All but [$near], which gives an order. *)
 
 val constant : ?vars:Expr.vars -> int -> Bson.t -> Bson.t
 (** The value of an expression that must not depend on a document, or else is refused with this number. *)
 
-val or_null : 'a reader -> 'a reader
-(** Null is no value either. *)
+val check_collection : string -> string -> unit
+(** Of a stage, the name of a collection that it reads or writes. *)
 
 type lets = {
   vars : Expr.vars;  (** the variables alone that it gives *)

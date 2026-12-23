@@ -86,8 +86,8 @@ val commit : transaction -> Bson.t
 
 val abort : transaction -> unit
 
-type time = int * int
-(** Of the server: seconds, and a number within them. *)
+type time = int
+(** Of the server. What happens later has a higher one. *)
 
 val never : time
 (** Before all others. A server that is not in a replica set says no other. *)
@@ -100,3 +100,5 @@ val stamp : Bson.t -> string -> time
 (** From a field with a [Timestamp]. For a write it is [operationTime] in the answer. *)
 
 val timestamp : time -> Bson.t
+val moment : int -> int -> time
+(** Of these seconds, and which one it was in that second. *)

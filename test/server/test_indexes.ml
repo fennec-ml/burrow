@@ -1,0 +1,62 @@
+(* What can be said of an index, which two are alike, and one that is hidden. *)
+open Support
+
+let make run ?(more = []) specs = run ([ ("createIndexes", s "c"); ("indexes", l (List.map (fun (key, name, options) -> d ([ ("key", d [ (key, i 1) ]); ("name", s name) ] @ options)) specs)) ] @ more)
+let expiring = ("expireAfterSeconds", i 60)
+
+let%test_unit "what can be said of one" =
+  with_client (fun _ run ->
+      let make = make run in
+      ignore (make [ ("n", "n_1", [ ("background", i 1); ("dropDups", yes); ("ns", s "t.x") ]) ]);
+      check_eq "listed" ~show:Bson.to_string
+        ~expected:(l [ d [ ("v", i 2); ("key", d [ ("_id", i 1) ]); ("name", s "_id_") ]; d [ ("v", i 2); ("key", d [ ("n", i 1) ]); ("name", s "n_1"); ("background", yes) ] ])
+        ~got:(l (batch (run [ ("listIndexes", s "c") ])));
+      refused 197 (fun () -> make [ ("m", "m_1", [ ("uniq", yes) ]) ]);
+      is "passes over it when told to" "numIndexesAfter" (i 3) (make ~more:[ ("ignoreUnknownIndexOptions", yes) ] [ ("m", "m_1", [ ("uniq", yes) ]) ]);
+      List.iter (fun (code, field) -> refused code (fun () -> make [ ("x", "x_1", [ field ]) ])) [ (67, ("v", i 3)); (14, ("v", s "2")); (14, ("hidden", i 1)); (14, ("unique", s "x")) ];
+      is "that of the _id is there" "note" (s "all indexes already exist") (make [ ("_id", "any", []) ]);
+      List.iter (fun field -> refused 197 (fun () -> make [ ("_id", "_id_", [ field ]) ])) [ ("unique", yes); ("hidden", Bool false); expiring ];
+      refused 2 (fun () -> make [ ("x", "_id_", []) ]))
+
+let%test_unit "which are alike" =
+  with_client (fun _ run ->
+      let make = make run in
+      ignore (make [ ("n", "n_1", []) ]);
+      is "the same again" "note" (s "all indexes already exist") (make [ ("n", "n_1", [ ("background", yes) ]) ]);
+      let refused code why specs =
+        let say = function Query.Refused.Refused (c, text) -> c = code && String.starts_with ~prefix:why text | _ -> false in
+        check_raises why say (fun () -> make specs)
+      in
+      refused 85 "Index already exists with a different name: n_1" [ ("n", "other", []) ];
+      refused 85 "An equivalent index already exists with a different name and options." [ ("n", "other", [ expiring ]) ];
+      refused 85 "An equivalent index already exists with the same name but different options." [ ("n", "n_1", [ expiring ]) ];
+      refused 86 "An existing index has the same name as the requested index." [ ("n", "n_1", [ ("unique", yes) ]) ];
+      refused 86 "An existing index has the same name as the requested index." [ ("m", "n_1", []) ];
+      refused 68 "Identical index already exists: m_1" [ ("m", "m_1", []); ("m", "m_1", []) ];
+      is "one that refuses duplicates is another" "numIndexesAfter" (i 3) (make [ ("n", "unique", [ ("unique", yes) ]) ]))
+
+let%test_unit "one that is hidden" =
+  with_client (fun _ run ->
+      ignore (run [ ("insert", s "c"); ("documents", l [ d [ ("_id", i 1); ("n", i 1) ] ]) ]);
+      ignore (make run [ ("n", "n_1", [ ("hidden", yes); ("unique", yes) ]) ]);
+      let find = [ ("find", s "c"); ("filter", d [ ("n", i 1) ]) ] in
+      is "is listed" "cursor.firstBatch.1.hidden" yes (run [ ("listIndexes", s "c") ]);
+      is "is not used" "queryPlanner.winningPlan.stage" (s "COLLSCAN") (run [ ("explain", d find) ]);
+      refused 2 (fun () -> run (find @ [ ("hint", s "n_1") ]));
+      is "but obeyed" "writeErrors.0.code" (i 11000) (run [ ("insert", s "c"); ("documents", l [ d [ ("n", i 1) ] ]) ]);
+      let show = run [ ("collMod", s "c"); ("index", d [ ("keyPattern", d [ ("n", i 1) ]); ("hidden", no) ]) ] in
+      is "it was" "hidden_old" yes show;
+      is "and is no more" "hidden_new" no show;
+      check "used again" (get "queryPlanner.winningPlan.stage" (run [ ("explain", d find) ]) <> s "COLLSCAN"))
+
+let%test_unit "a stream is told what changed of one" =
+  with_client (fun _ run ->
+      ignore (make run [ ("n", "n_1", [ expiring ]) ]);
+      let stream = run [ ("aggregate", s "c"); ("pipeline", l [ d [ ("$changeStream", d [ ("showExpandedEvents", yes) ]) ] ]); ("cursor", d []) ] in
+      ignore (run [ ("collMod", s "c"); ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 5); ("hidden", yes) ]); ("validationLevel", s "moderate") ]);
+      let event = List.hd (batch (run [ ("getMore", cursor stream); ("collection", s "c") ])) in
+      is "what" "operationDescription"
+        (d [ ("index", d [ ("name", s "n_1"); ("expireAfterSeconds", i 5); ("hidden", yes) ]); ("validationLevel", s "moderate") ]) event;
+      is "how it was" "stateBeforeChange.indexOptions" (d [ ("expireAfterSeconds", i 60); ("hidden", no) ]) event)
+
+let () = exit (run ())

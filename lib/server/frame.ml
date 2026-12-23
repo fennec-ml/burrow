@@ -1,6 +1,6 @@
 exception Malformed of string
 
-type message = { id : int; command : (Bson.t, int * string) result; size : int; old : bool; no_reply : bool }
+type message = { id : int; command : (Bson.t, int * string) result; size : int; old : bool; no_reply : bool; goes_on : bool }
 
 let malformed why = raise (Malformed why)
 let refuse = Query.Refused.refuse
@@ -34,7 +34,8 @@ let add fields (name, docs) =
   fields @ [ (name, docs) ]
 
 let has_checksum = 1
-let wants_no_answer = 2
+let more_to_come = 2
+let exhaust_allowed = 0x10000
 
 (* the others of the first sixteen are for those who have to know them *)
 let unknown = 0xfffc
@@ -79,11 +80,11 @@ let told command =
 let parse s =
   let size = String.length s in
   if size < header + 4 || int32 s 0 <> size then malformed "a message of another length than it says";
-  let flags = int32 s header and message = { id = int32 s 4; command = Error (0, ""); size; old = false; no_reply = false } in
+  let flags = int32 s header and message = { id = int32 s 4; command = Error (0, ""); size; old = false; no_reply = false; goes_on = false } in
   match int32 s 12 with
   | op when op = op_msg ->
     if flags land unknown <> 0 then malformed (Printf.sprintf "the flags %#x" flags);
-    { message with command = told (fun () -> msg s flags); no_reply = flags land wants_no_answer <> 0 }
+    { message with command = told (fun () -> msg s flags); no_reply = flags land more_to_come <> 0; goes_on = flags land exhaust_allowed <> 0 }
   | op when op = op_query -> { message with command = told (fun () -> query s); old = true }
   | op -> malformed (Printf.sprintf "operation %d" op)
 
@@ -101,13 +102,19 @@ let message ~op ~id ~to_ ~before parts =
   List.iteri (fun i n -> Bytes.set_int32_le bytes (4 * i) (Int32.of_int n)) [ length; id; to_; op ];
   (bytes, length)
 
-let reply m parts =
+(* each answers the one before it *)
+let reply m ?(nth = 0) ?(more = false) parts =
+  let id = nth + 1 and to_ = if nth = 0 then m.id else nth in
   if m.old then begin
-    let bytes, length = message ~op:op_reply ~id:0 ~to_:m.id ~before:before_old parts in
+    let bytes, length = message ~op:op_reply ~id ~to_ ~before:before_old parts in
     Bytes.set_int32_le bytes (header + before_old - 4) 1l;
     (bytes, length)
   end
-  else message ~op:op_msg ~id:0 ~to_:m.id ~before:before_document parts
+  else begin
+    let bytes, length = message ~op:op_msg ~id ~to_ ~before:before_document parts in
+    if more then Bytes.set_int32_le bytes header (Int32.of_int more_to_come);
+    (bytes, length)
+  end
 
 let request ~id command =
   let bytes, length = message ~op:op_msg ~id ~to_:0 ~before:before_document (List.map (fun (name, v) -> (name, Codec.Value v)) (Bson.fields command)) in

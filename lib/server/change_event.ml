@@ -84,11 +84,20 @@ let of_entry options ~about ~db ~find (e : Oplog.entry) =
       gone (event ~first:(v "to" into) "rename" (if options.expanded then described [ ("to", into) ] else []))
     | Document [ ("dropDatabase", _) ] when ours -> (if about = Database then last else one) (event "dropDatabase" ~ns:(v "ns" (Bson.doc [ ("db", String db) ])) [])
     | Document [ ("create", given) ] when ours ->
+      let is name = Bson.get given name <> None in
       let of_id = Bson.doc [ ("v", Int 2); ("key", Bson.doc [ ("_id", Int 1) ]); ("name", String "_id_") ] in
-      expanded "create" (described (Bson.fields given @ [ ("idIndex", of_id) ]) @ v "nsType" (String "collection"))
+      let of_id = if is "viewOn" || is "clusteredIndex" || is "timeseries" then [] else [ ("idIndex", of_id) ] in
+      let kind = if is "viewOn" then "view" else if is "timeseries" then "timeseries" else "collection" in
+      expanded "create" (described (Bson.fields given @ of_id) @ v "nsType" (String kind))
     | Document [ ("createIndex", spec) ] when ours -> expanded "createIndexes" (described [ ("indexes", Array [ spec ]) ])
     | Document [ ("dropIndex", spec) ] when ours -> expanded "dropIndexes" (described [ ("indexes", Array [ spec ]) ])
-    | Document [ ("expiry", index) ] when ours -> expanded "modify" (described [ ("index", index) ])
-    | Document [ ("validator", given) ] when ours -> expanded "modify" (described (match given with Null -> [ ("validator", Bson.doc []) ] | given -> Bson.fields given))
+    | Document (("modify", given) :: ("was", was) :: more) when ours ->
+      let of_index = match more with [ ("index", was) ] -> [ ("indexOptions", was) ] | _ -> [] in
+      let before = if Bson.get was "viewOn" = None then v "stateBeforeChange" (Bson.doc (("collectionOptions", was) :: of_index)) else [] in
+      expanded "modify" (described (Bson.fields given) @ before)
+    | Document [ ("cap", _) ] when ours ->
+      let into = place db e.ns in
+      let from = v "ns" (place db ("tmp.convertToCapped." ^ e.ns)) in
+      gone (event ~first:(v "to" into) ~ns:from "rename" (if options.expanded then described [ ("to", into) ] else []))
     | _ -> [])
   | _ -> []

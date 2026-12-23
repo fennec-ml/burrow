@@ -44,5 +44,5 @@ val concat : unit -> t
 
     Both take points, as arrays of an x and a y. The results are for a change of x by [unit]. *)
 
-val derivative : unit:float option -> unit -> t
-val integral : unit:float option -> unit -> t
+val derivative : unit:Bson.t option -> unit -> t
+val integral : unit:Bson.t option -> unit -> t

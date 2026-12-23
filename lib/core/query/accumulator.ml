@@ -44,7 +44,7 @@ let ranked ?vars o n ~last =
   let order =
     match need ~missing:5788005 (document ~wrong:10065) o "sortBy" with
     | Document [] -> refuse 9657900 "Value for 'sortBy' must be a non-empty object"
-    | v -> Sorter.compile v
+    | v -> Sorter.of_top v
   in
   let compare (a : Bson.t) (b : Bson.t) = match (a, b) with Array (_ :: a), Array (_ :: b) -> Sorter.compare_keys order a b | _ -> 0 in
   let output_of = function Bson.Array (v :: _) -> v | v -> v in
@@ -119,13 +119,10 @@ let compile ?vars ?(window = false) op (arg : Bson.t) =
   | _ -> if window then refuse 9 "Unrecognized window function, %s" op else refuse 15952 "unknown group operator '%s'" op
 
 let of_group ?vars (name, (spec : Bson.t)) =
-  (match spec with
-   | Document (_ :: _) ->
-     if String.contains name '.' then refuse 40235 "The field name '%s' cannot contain '.'" name;
-     if Bson.is_operator_key name then refuse 40236 "The field name '%s' cannot be an operator name" name
-   | _ -> ());
   match spec with
-  | Document [ (op, Array _) ] when Bson.is_operator_key op -> refuse 40237 "The %s accumulator is a unary operator" op
-  | Document [ (op, arg) ] when Bson.is_operator_key op -> compile ?vars op arg
-  | Document ((op, _) :: _) when Bson.is_operator_key op -> refuse 40238 "The field '%s' must specify one accumulator" name
+  | Document ((op, arg) :: others) when Bson.is_operator_key op -> (
+    if String.contains name '.' then refuse 40235 "The field name '%s' cannot contain '.'" name;
+    if Bson.is_operator_key name then refuse 40236 "The field name '%s' cannot be an operator name" name;
+    if others <> [] then refuse 40238 "The field '%s' must specify one accumulator" name;
+    match arg with Array _ -> refuse 40237 "The %s accumulator is a unary operator" op | _ -> compile ?vars op arg)
   | _ -> refuse 40234 "The field '%s' must be an accumulator object" name
